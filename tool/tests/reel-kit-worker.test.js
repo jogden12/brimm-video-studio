@@ -1765,6 +1765,69 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
     }
   });
 
+  it("starts a job over a write Claude Code left half done by a worker that died with its runner: set aside, said, and gone on", async () => {
+    const w = world();
+    // What a claude that died in the middle of a write leaves, when no look was made after it (its runner died too).
+    mkdirSync(join(w.project, ".claude", ".cc-writes"), { recursive: true });
+    writeFileSync(join(w.project, ".claude", ".cc-writes", "half a write"), "torn\n");
+    const lines = [];
+    const claude = standIn(w);
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
+    assert.equal(claude.runs().length, 1, "the job was started");
+    assert.equal(end.state, "storyboard", lines.join(" | "));
+    assert.equal(readFileSync(join(asides(w)[0], ".claude", ".cc-writes", "half a write"), "utf8"), "torn\n", "kept, in the set-aside folder");
+    assert.ok(lines.some((line) => /Before the Reel Kit worker/.test(line) && /a write Claude Code left half done/.test(line)), lines.join(" | "));
+    // Anything else found before a run still starts nothing.
+    const v = world();
+    mkdirSync(join(v.project, ".claude", ".cc-writes"), { recursive: true });
+    writeFileSync(join(v.project, ".claude", ".cc-writes", "half a write"), "torn\n");
+    writeFileSync(join(v.project, ".claude", "settings.json"), "{}\n");
+    const planted = standIn(v);
+    const refused = await runJob(ctxOf(v), { dir: v.project, job: "edit" }, depsOf(v, planted));
+    assert.deepEqual([refused.state, refused.why, planted.runs().length], ["failed", "own", 0]);
+  });
+
+  it("ends a job as it ended even when its studio.json can't be written at the last", async () => {
+    const w = world();
+    const lines = [];
+    // Once the stand-in has ended, the project's studio.json can be neither read nor written.
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w, "", { CLAUDE_WORKER_LOCKED: "1" }), { log: (line) => lines.push(line) }));
+    assert.deepEqual([end.state, end.why], ["stopped", "unfinished"], "the job's end is given, not a throw");
+    assert.ok(lines.some((line) => /studio\.json could not/.test(line)), lines.join(" | "));
+  });
+
+  it("stops everything a dead runner left within one grace, however many calls ignore being asked", async () => {
+    const w = world();
+    // Six calls and a worker, each a group of its own that ignores SIGTERM, each saying when it is ready to.
+    const stubborn = (name) => {
+      const ready = join(w.home, `ready-${name}`);
+      const child = spawn(process.execPath, ["-e", "process.on('SIGTERM',()=>{});require('fs').writeFileSync(process.argv[1],'');setInterval(()=>{},1000)", ready], { stdio: "ignore", detached: true });
+      child.unref();
+      return { child, ready };
+    };
+    const all = ["worker", "a", "b", "c", "d", "e", "f"].map(stubborn);
+    try {
+      await until(() => all.every((one) => existsSync(one.ready)), "the stand-ins to be ready");
+      const [worker, ...calls] = all.map((one) => one.child.pid);
+      mkdirSync(dirname(macWorkerFile(w.home)), { recursive: true });
+      writeFileSync(macWorkerFile(w.home), JSON.stringify({ pid: worker, start: processStart(worker), dir: w.project, at: new Date().toISOString(), hf: calls.map((pid) => ({ pid, start: processStart(pid) })) }));
+      const grace = 400;
+      const began = Date.now();
+      await stopLeftOver(w.home, { alive: isRunningPid, startOf: processStart, grace, wait: (ms) => new Promise((r) => setTimeout(r, ms)), log: () => {} });
+      const took = Date.now() - began;
+      await until(() => all.every((one) => !isRunningPid(one.child.pid)), "every one of them to be gone");
+      assert.ok(took < 4 * grace, `one grace for the lot, not one each: it took ${took} ms for seven`);
+    } finally {
+      for (const one of all) {
+        try {
+          process.kill(-one.child.pid, "SIGKILL");
+        } catch {
+          // gone, as it should be
+        }
+      }
+    }
+  });
+
   it("starts no worker when Studio can't serve its HyperFrames requests, and says so", async () => {
     const w = world();
     // Where Studio's answers go can't be made: a file is in the way.
@@ -1927,6 +1990,36 @@ describe("a project swapped for a link while the worker ran is never looked over
     assert.equal(readState(w.project).state, "storyboard");
     assert.equal(readState(w.project).step, steps.at(-1));
     assert.ok(!lines.some((line) => /no longer the folder Studio made/.test(line)), lines.join(" | "));
+  });
+
+  it("starts the worker in the project itself, never in the folder a link at its path leads to at that moment", async () => {
+    const w = world();
+    const her = herFolder(w);
+    const away = `${w.project} away`;
+    // Until the worker has been started, the project's path is a link to her folder whenever Studio has just checked the project.
+    let swapping = true;
+    pinHooks.afterCheck = (dir) => {
+      if (!swapping || dir !== w.project) return;
+      renameSync(w.project, away);
+      symlinkSync(her.hers, w.project);
+    };
+    pinHooks.afterRun = (dir) => {
+      if (dir !== w.project || !lstatSync(w.project).isSymbolicLink()) return;
+      rmSync(w.project);
+      renameSync(away, w.project);
+    };
+    const claude = standIn(w);
+    let end;
+    try {
+      end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { started: () => (swapping = false) }));
+    } finally {
+      pinHooks.afterCheck = null;
+      pinHooks.afterRun = null;
+    }
+    assert.equal(end.state, "storyboard");
+    assert.deepEqual(readdirSync(her.hers).sort(), [".claude", "CLAUDE.md"], "nothing was made in her folder");
+    assert.deepEqual(readdirSync(join(her.hers, ".claude")), ["settings.json"], "no .cc-writes of a claude started there");
+    assert.equal(realpathSync(claude.runs()[0].cwd), realpathSync(w.project), "the worker ran in the project");
   });
 
   it("never writes a refusal inside the lock through a link put at the project's path while the job waited", async () => {

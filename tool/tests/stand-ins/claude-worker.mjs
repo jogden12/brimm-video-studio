@@ -189,5 +189,11 @@ for (const [i, step] of steps.entries()) {
     for (;;) await pause(1000);
   }
 }
+// CLAUDE_WORKER_LOCKED: once it has ended, the project's studio.json can't be written any more (a folder that holds something is in
+// its place: no worker could do that in its sandbox, but a disk can fail a write just as well), so the runner's last mark can't be made.
+if (process.env.CLAUDE_WORKER_LOCKED) {
+  rmSync(join(cwd, "studio.json"), { force: true });
+  mkdirSync(join(cwd, "studio.json", "in the way"), { recursive: true });
+}
 logged();
 emit({ type: "result", subtype: "success", is_error: false, result: "Done." });

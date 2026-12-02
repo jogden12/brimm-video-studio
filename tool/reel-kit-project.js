@@ -28,6 +28,7 @@
 //     agent in its public/, and why an episode's edit may not be opened there (any record the gate holds, any session).
 //
 // What she reads holds no path, no flag and no name of a command.
+import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { KEPT, copyOf, fromOf, plainName, projectDirOf } from "./app.js";
@@ -194,12 +195,18 @@ export function linkProject(home, slug, dir) {
     cannot be written, and leaves no file of its own behind. */
 export function writeStateHere(state) {
   if (!isObject(state)) throw new Error("writeState: the state is an object");
-  const temporary = `.studio.json.${process.pid}.${Date.now()}`;
+  // A name no one can know beforehand: a worker that planted folders under the names a write would use (they were once made of the
+  // runner's pid and the time) could otherwise make every write throw, the last mark of its own job among them.
+  const temporary = `.studio.json.${randomUUID()}`;
   try {
     writeFileSync(temporary, `${JSON.stringify(state, null, 2)}\n`, { flag: "wx" });
     renameSync(temporary, "studio.json");
   } catch (e) {
-    rmSync(temporary, { force: true });
+    try {
+      rmSync(temporary, { force: true });
+    } catch {
+      // What is at that name is not this write's (a folder, say): the write's own error is the one to say.
+    }
     throw e;
   }
 }

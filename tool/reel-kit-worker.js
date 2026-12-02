@@ -33,7 +33,7 @@ import { appsOwn, killGroup, noteOwn, rootOf, stopHolders, sweepOwn, writeWhole 
 /** How a process group is stopped (reel-kit-worker-own.js), named here for the render. */
 export { killGroup };
 import { WORKER_TOOLS, styleWrapperOf, workerArgs, workerSettings } from "./reel-kit-worker-tools.js";
-import { answersDirOf, askDirOf, clearAnswers, serveHyperframes, stopCall } from "./reel-kit-hf.js";
+import { answersDirOf, askDirOf, clearAnswers, serveHyperframes, stopLeft } from "./reel-kit-hf.js";
 import { programsOf, renderProfile, sandboxProgram } from "./reel-kit-profile.js";
 import { isRunning } from "./run.js";
 import { findPrograms } from "./unedited.js";
@@ -313,7 +313,8 @@ const RECORD_HF_MOST = 1000;
 
 /** Stop a worker an earlier runner left running (macWorkerFile), and the HyperFrames calls it was served, before this one starts: it is
     the Mac's one worker. Each is stopped only when it is surely the process the record names (its pid and when it started), with
-    whatever runs under it (reel-kit-hf.js stopCall, which checks each number again before it kills). Its own project's studio.json
+    whatever runs under it, all of them together and within one `grace` (reel-kit-hf.js stopLeft, which checks each number again
+    before it kills). Its own project's studio.json
     then reads stopped at its step (statusOf). A render (reel-kit-render.js) records its own process group there too, and stops one
     left running before it starts. A record that was read is taken away; one that can't be read (not a plain file of its size, not
     JSON) is left where it is and said in the log: nothing it names was stopped, and the next worker's own record takes its place. */
@@ -330,17 +331,19 @@ export async function stopLeftOver(home, { alive, startOf, grace, wait, log, run
     log("The record a runner left of its Reel Kit worker on this Mac could not be read, so nothing it names was stopped, and it is left as it is.");
     return;
   }
-  const stop = (pid, start) => stopCall(pid, { grace, gone: () => !alive(pid), wait, run, start, child: false });
+  // The worker, and the HyperFrames calls Studio was running for it (the record's `hf`), each with whatever it started under it (its
+  // browser): all asked to stop together, and one `grace` waited for the lot (reel-kit-hf.js stopLeft), as this is inside the Mac's lock.
+  const entries = [];
   if (surely(left.pid, left.start, alive, startOf)) {
     log(`A Reel Kit worker left running (process ${left.pid}) was stopped before the next one started.`);
-    await stop(left.pid, left.start);
+    entries.push({ pid: left.pid, start: left.start });
   }
-  // And the HyperFrames calls Studio was running for it (the record's `hf`), each with whatever it started under it (its browser).
   for (const call of Array.isArray(left.hf) ? left.hf.filter(isObject) : []) {
-    if (!surely(call.pid, call.start, alive, startOf)) continue;
+    if (!surely(call.pid, call.start, alive, startOf) || entries.some((one) => one.pid === call.pid)) continue;
     log(`A HyperFrames call left running for a Reel Kit worker (process ${call.pid}) was stopped before the next one started.`);
-    await stop(call.pid, call.start);
+    entries.push({ pid: call.pid, start: call.start });
   }
+  await stopLeft(entries, { grace, alive, wait, run });
   rmSync(file, { force: true });
 }
 
@@ -471,7 +474,10 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
     await stopHolders({ dirs: [dir, workerTmp(home, slug)], said, run: deps.run, startOf: (pid) => deps.startOf(pid, deps.run), log });
     return sweepProject(home, slug, dir, { said, log, root });
   };
-  if ((await look(`Before the Reel Kit worker for ${slug} started`)).planted.length) return fail("own");
+  // A write Claude Code left half done (a worker that died with its runner, in the middle of a write) is set aside and said by the
+  // look itself, and the job goes on: it is no one's planting. Anything else found, or anything that could not be set aside, starts nothing.
+  const found = await look(`Before the Reel Kit worker for ${slug} started`);
+  if (found.planted.length && !(found.left.length === 0 && found.planted.every((rel) => found.torn.includes(rel)))) return fail("own");
 
   // Her notes (a style job's: her ask) go with the job, so that a resume sends them again.
   const given = resume ? (job === "revise" || job === "style" ? keptNotes(home, slug) : []) : notesOf(notes);
@@ -540,12 +546,19 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
 
   // Its own process group, so that everything it starts (Python, ffmpeg) is stopped with it. HyperFrames and its browser are Studio's
   // own children, each a group of its own, stopped by `hf.stop()`.
+  // It is started from inside the project itself (pinned, the folder recorded) and given no folder by name, so that it starts in
+  // that folder whatever its path leads to at that moment: a start by the path would follow a link put there, and the worker's
+  // claude, which is not sandboxed itself, would be at work in the folder the link names.
   let child;
   try {
-    child = spawn(claude, args, { cwd: dir, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
+    child = inProject(() => spawn(claude, args, { env, stdio: ["pipe", "pipe", "pipe"], detached: true }), null);
   } catch (e) {
     await hf.stop();
     throw e;
+  }
+  if (child === null) {
+    await hf.stop();
+    return unsafeEnd();
   }
   let exited = false;
   const closed = new Promise((done) => {
@@ -710,7 +723,12 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
   if (end.state === "failed" && !unsafe && end.why !== "fingerprint") log(`Reel Kit's worker for ${slug} ended ${code ?? signal}: ${stderr.trim().split("\n").at(-1) ?? ""}`);
   // What it said last, when it ended short of its last step (WORKER.md: a refused command it needed is said there), for Jason.
   if (end.state !== JOB_ENDS[job] && typeof result?.result === "string") log(`Reel Kit's worker for ${slug} stopped at ${at.step ?? from} (${end.why}): ${result.result.slice(0, 300)}`);
-  mark({ ...end, ...recorded, worker: undefined, workerStart: undefined, minutesLeft: undefined });
+  // The job ended as it ended whether or not its studio.json can say so: a write that fails here is said, and the end is given.
+  try {
+    mark({ ...end, ...recorded, worker: undefined, workerStart: undefined, minutesLeft: undefined });
+  } catch (e) {
+    log(`Reel Kit's worker for ${slug} ended ${end.state}${end.why ? ` (${end.why})` : ""}, and its studio.json could not say so: ${e.code || e.message}.`);
+  }
   try {
     const left = JSON.parse(readCapped(macWorkerFile(home), 64 * 1024) ?? "null");
     if (isObject(left) && left.pid === child.pid) rmSync(macWorkerFile(home), { force: true });

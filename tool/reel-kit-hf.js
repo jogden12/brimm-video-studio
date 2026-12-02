@@ -266,6 +266,38 @@ export async function stopCall(pid, { grace, gone, wait, run = spawnSync, start,
   for (const group of [...now, ...before]) send(group, "SIGKILL");
 }
 
+/** Stop everything a runner that died left running, together: `entries` are `{ pid, start }`, each surely the process its record names
+    a moment ago (the caller checked), a worker's claude and the calls Studio ran for it. One listing finds every group under each;
+    SIGTERM goes to all of them; then one `grace` is waited for the lot (not one each: a dead runner's calls are no one's children any
+    more, and each can ignore being asked), until none of the entries is alive (`alive`); then, by one more listing, SIGKILL to every
+    group that is still the one noted (stillThat) and to what an entry that is still that process started since. With no second
+    listing, an entry still alive is killed by its own group alone. */
+export async function stopLeft(entries, { grace, alive, wait, run = spawnSync, kill = (target, signal) => process.kill(target, signal) }) {
+  if (!entries.length) return;
+  const send = (group, signal) => {
+    try {
+      kill(-group, signal);
+    } catch {
+      // the group is gone
+    }
+  };
+  const first = processesNow(run);
+  const noted = new Map();
+  for (const { pid, start } of entries) for (const one of groupsIn(first, pid)) if (!noted.has(one.group)) noted.set(one.group, one.group === pid ? start : one.start);
+  for (const group of noted.keys()) send(group, "SIGTERM");
+  for (let waited = 0; waited < grace && entries.some(({ pid }) => alive(pid)); waited += 25) await wait(25);
+  const rows = processesNow(run);
+  if (rows === null) {
+    for (const { pid } of entries) if (alive(pid)) send(pid, "SIGKILL");
+    return;
+  }
+  for (const { pid, start } of entries) {
+    if (rows.find((row) => row.pid === pid)?.start !== start) continue;
+    for (const one of groupsIn(rows, pid)) if (!noted.has(one.group)) noted.set(one.group, one.start);
+  }
+  for (const [group, start] of noted) if (stillThat(rows, group, start)) send(group, "SIGKILL");
+}
+
 /** Serve the HyperFrames requests of one run of the Reel Kit worker, from now until `stop()`. Given:
     - `ask` (askDirOf of the run's temp folder, made here: the temp folder is fresh) and `answers` (answersDirOf, made fresh here: what
       an earlier run of this project left is taken away, and no other project's: a second server may be at work in the same place.

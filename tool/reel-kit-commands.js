@@ -19,7 +19,8 @@
 //                                          the first waits. The project is made inside the queued job (scaffold, under the Mac's worker
 //                                          lock), and the record's entry (entryOf) is written there, once it is made.
 //   reelkit status "<episode>"             each edit's state, its step and the worker's guess of the time left, and Reel Kit's NEEDS in its
-//                                          own words, with the edit's from-you/ folder opened in Finder for them.
+//                                          own words, with the edit's from-you/ folder opened in Finder for them once the edit waits for
+//                                          her (while it is being made the folder is named, not made or opened).
 //   reelkit note "<episode>" <slug> <beat> "<text>"
 //                                          her note on a beat (p<digits>) or on all of it, as she said it, at most 4,000 characters, added to
 //                                          Reel Kit's own <project>/storyboard/notes.json as { beat, text, at }, written whole.

@@ -105,6 +105,17 @@ describe("a folder pinned", () => {
     assert.equal(readState(join(w.top, "none such")), null);
   });
 
+  it("writes studio.json whatever is planted under the names its writing files once had", () => {
+    const w = world();
+    // The names a write of this very process would have used, were they made from its pid and the time: folders, for seconds to come.
+    const now = Date.now();
+    for (let ms = now - 5; ms < now + 3000; ms++) mkdirSync(join(w.project, `.studio.json.${process.pid}.${ms}`));
+    writeState(w.project, { slug: "p", step: "storyboard" });
+    assert.deepEqual(JSON.parse(readFileSync(stateFile(w.project), "utf8")), { slug: "p", step: "storyboard" });
+    // And it leaves no writing file of its own behind.
+    assert.deepEqual(readdirSync(w.project).filter((name) => /^\.studio\.json\./.test(name) && !/^\.studio\.json\.\d+\.\d+$/.test(name)), []);
+  });
+
   it("never reads or writes studio.json through a link at the project's path", () => {
     const w = world();
     writeFileSync(join(w.hers, "studio.json"), `${JSON.stringify({ slug: "hers", approved: { at: "x" } })}\n`);
