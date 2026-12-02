@@ -468,7 +468,7 @@ else
       stop_at 6 "Apple has not finished with build $next yet. Run the same command again later: it waits on the same submission and sends nothing again." ;;
     Accepted) ;;
     *)
-      limited 6 xcrun notarytool log "$id" --keychain-profile "$profile"
+      limited 6 xcrun notarytool log "$id" --keychain-profile "$profile" || say "Apple's log could not be fetched."
       rm -f $notary_id
       stop_at 6 "Apple did not accept build $next. What it said is above." ;;
   esac

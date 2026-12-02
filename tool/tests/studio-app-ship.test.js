@@ -4,7 +4,8 @@
 // --promote (Task 13): its gates, its one-line edit of the appcast, its put and its record.
 // Each test runs the script in a made-up world: a temporary git repository holding copies of the files ship.sh needs, committed, with
 // refs/remotes/origin/main set by hand, a sealed vendor folder of copies of /usr/bin/true, and a releases folder whose appcast, like the
-// made-up bucket's, holds builds 1 to 4. Stand-ins come first on PATH: git does nothing for a fetch but write its line into the `ran`
+// made-up bucket's, holds builds 1 to 4. A promotion's world differs there: its appcasts hold builds 1 to 5 with only build 5 tagged
+// beta, and its releases folder holds shipped.json, as shipWorld's comment says. Stand-ins come first on PATH: git does nothing for a fetch but write its line into the `ran`
 // file, and hands everything else to the real git, inside the world's own repository; curl copies a file out of the made-up bucket.
 // The repository's build-app.sh is a stand-in that makes a small app and its zip, and its release.sh one that writes the appcast of
 // builds 1 to 5; cf copies a file into the made-up bucket; xcrun's notarytool and stapler, codesign, spctl,
@@ -54,6 +55,7 @@ const notaryWaiting = (n) => `Apple has not finished with build ${n} yet. Run th
 const notaryRejected = (n) => `Apple did not accept build ${n}. What it said is above.`;
 const runZipChanged = (run, file) =>
   `${run}/${file} was kept for another zip than the one in ${run}/out, so this run neither waits on Apple nor sends anything again. Remove ${run} and run the same command again.`;
+const LOG_NOT_FETCHED = "Apple's log could not be fetched.";
 const checkFailed = (check) => `The zip's app did not pass ${check}.`;
 const otherCommit = (run, kept) => `${run} is a release of ${kept} that Apple has been asked about. Remove ${run} to release another commit as ${VERSION}.`;
 const worktreeStuck = (run, c) => `The worktree in ${run} is not at ${c} and could not be taken away. Remove ${run}/source and run the same command again.`;
@@ -211,7 +213,7 @@ ditto -c -k --norsrc --noextattr --keepParent "$app" "$zip"
   // release.sh's stand-in, committed in place of the real one: it writes its line into $RAN, keeps the appcast as appcast.xml.before,
   // copies $APPCAST_SAYS over appcast.xml and the zip beside --app into --releases, and says what release.sh says. With RELEASE_FAIL
   // set it leaves unfinished-release.txt too, as a release.sh stopped part way does, and ends with 1. With EMPTIES set it empties that
-  // file.
+  // file, and with DELTA set it writes a delta of that name into --releases.
   writeFileSync(
     join(tool, "studio-app", "release.sh"),
     `#!/bin/sh
@@ -229,6 +231,7 @@ if [ -n "\${RELEASE_FAIL:-}" ]; then echo "${VERSION}" > "$releases/unfinished-r
 cp "$APPCAST_SAYS" "$releases/appcast.xml" || exit 1
 cp "$(dirname "$app")/${ZIP}" "$releases/${ZIP}" || exit 1
 if [ -n "\${EMPTIES:-}" ]; then : > "$EMPTIES"; fi
+if [ -n "\${DELTA:-}" ]; then echo "a made-up delta" > "$releases/$DELTA"; fi
 if [ -n "\${RELEASE_FAIL:-}" ]; then echo "release.sh failed here"; exit 1; fi
 rm -f "$releases/appcast.xml.before"
 echo "Made $releases/appcast.xml for BRIMM Video Studio ${VERSION}, build 5, tagged for the early Macs."
@@ -328,16 +331,25 @@ cp "$BUCKET/$path" "$out"
 `,
   );
   // notarytool answers with NOTARY_STATUS (Accepted unless said); stapler staple puts Contents/CodeResources into the app, and stapler
-  // validate passes only when it is there. NOTARY_WARNS, when set, is a line notarytool submit and wait also write on stderr.
+  // validate passes only when it is there. NOTARY_WARNS, when set, is a line notarytool submit and wait also write on stderr;
+  // FAIL_NOTARY_LOG fails notarytool log; FAIL_STAPLER_COPY fails stapler validate of the zip's copy; and STAPLER_ADDS, file or link,
+  // has stapler validate of the built app add one more of those to it, after the zip was made.
   standIn(
     bin,
     "xcrun",
     `echo "xcrun $*" >> "$RAN"
 case "$1 $2" in
   "notarytool submit"|"notarytool wait") [ -n "\${NOTARY_WARNS:-}" ] && echo "$NOTARY_WARNS" >&2; printf '{"id":"${NOTARY_ID}","status":"%s","message":"x"}\\n' "\${NOTARY_STATUS:-Accepted}"; exit 0 ;;
-  "notarytool log") echo "a made-up log"; exit 0 ;;
+  "notarytool log") [ -n "\${FAIL_NOTARY_LOG:-}" ] && exit 1; echo "a made-up log"; exit 0 ;;
   "stapler staple") : > "$3/Contents/CodeResources"; exit 0 ;;
-  "stapler validate") [ -f "$3/Contents/CodeResources" ]; exit $? ;;
+  "stapler validate")
+    case $3 in
+      */check/*) [ -z "\${FAIL_STAPLER_COPY:-}" ] || exit 1 ;;
+      *)
+        [ "\${STAPLER_ADDS:-}" = file ] && : > "$3/Contents/Resources/extra.txt"
+        [ "\${STAPLER_ADDS:-}" = link ] && ln -s x.txt "$3/Contents/Resources/extra-link" ;;
+    esac
+    [ -f "$3/Contents/CodeResources" ]; exit $? ;;
 esac
 exit 1
 `,
@@ -350,7 +362,7 @@ exit 1
   ]) {
     standIn(bin, name, `echo "${name} $*" >> "$RAN"\n[ -z "\${${fail}:-}" ]\n`);
   }
-  standIn(bin, "spctl", `echo "spctl $*" >> "$RAN"\necho "$4: accepted" >&2\necho "\${SPCTL_SAYS:-source=Notarized Developer ID}" >&2\n`);
+  standIn(bin, "spctl", `echo "spctl $*" >> "$RAN"\necho "$5: accepted" >&2\necho "\${SPCTL_SAYS:-source=Notarized Developer ID}" >&2\n`);
   // cf r2 objects put <key> … --file <file> … copies the file to $BUCKET/<key>. It writes other bytes there in its place when the key
   // ends with $CF_CORRUPT, and ends with 1 when it ends with $CF_FAIL. With CF_MOVE_FEED set, putting the zip also copies that file over
   // the bucket's appcast.xml, as a release put by hand during the run would.
@@ -790,12 +802,22 @@ describe("ship.sh", { skip: notAMac }, () => {
       assert.equal(existsSync(join(w.run, "notarized.txt")), false);
     }));
 
+  it("a rejected notarization whose log cannot be fetched says so", () =>
+    inWorld((w) => {
+      const r = w.ship(["--version", VERSION], { NOTARY_STATUS: "Invalid", FAIL_NOTARY_LOG: "1" });
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(linesOf(r.stdout).slice(-3), [LOG_NOT_FETCHED, notaryRejected(5), stopped(6)]);
+    }));
+
   it("each of the zip's checks stops the release", () => {
     for (const [more, check] of [
       [{ FAIL_CODESIGN: "1" }, "codesign --verify --deep --strict"],
       [{ SPCTL_SAYS: "source=Developer ID" }, "spctl, which must say Notarized Developer ID"],
       [{ FAIL_SYSPOLICY_CHECK: "1" }, "syspolicy_check distribution"],
       [{ FAIL_GKTOOL: "1" }, "gktool scan"],
+      [{ FAIL_STAPLER_COPY: "1" }, "stapler validate"],
+      [{ STAPLER_ADDS: "file" }, "the count of its files"],
+      [{ STAPLER_ADDS: "link" }, "the count of its links"],
     ]) {
       inWorld((w) => {
         const r = w.ship(["--version", VERSION], more);
@@ -859,6 +881,39 @@ describe("ship.sh", { skip: notAMac }, () => {
       });
     }
   });
+
+  it("a delta is put as application/octet-stream, after the zip and before the appcast", () =>
+    inWorld((w) => {
+      const delta = "BRIMM-Video-Studio5-4.delta";
+      const withDelta = join(w.root, "appcast-5-delta.xml");
+      const zipEnclosure = `${ZIP}" length="1" type="application/octet-stream" sparkle:edSignature="${SIG}"/>\n`;
+      const text = appcastTo(5).replace(
+        zipEnclosure,
+        `$&            <sparkle:deltas>\n                <enclosure url="${RELEASES_URL}${delta}" sparkle:deltaFrom="4" length="1" type="application/octet-stream" sparkle:edSignature="${SIG}"/>\n            </sparkle:deltas>\n`,
+      );
+      assert.notEqual(text, appcastTo(5));
+      writeFileSync(withDelta, text);
+      const r = w.ship(["--version", VERSION], { APPCAST_SAYS: withDelta, DELTA: delta });
+      assert.equal(r.status, 0, said(r));
+      const put = (key, file, type) => `cf r2 objects put ${key} --bucket-name brimm-studio-updates --file ${file} --content-type ${type}`;
+      assert.deepEqual(cfLines(w), [
+        put(`releases/${ZIP}`, `${w.releases}/${ZIP}`, "application/zip"),
+        put(`releases/${delta}`, `${w.releases}/${delta}`, "application/octet-stream"),
+        put("appcast.xml", `${w.releases}/appcast.xml`, "application/xml"),
+      ]);
+      assert.deepEqual(readFileSync(join(w.bucket, "releases", delta)), readFileSync(join(w.releases, delta)));
+    }));
+
+  it("a put that runs out of time in step 9 puts the releases folder back", () =>
+    inWorld((w) => {
+      const before = folderOf(w.releases);
+      const r = w.ship(["--version", VERSION, "--step-limit", "9=20"], { CURL_ZIP_SLEEPS: "1" });
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(lastTwo(r), [timedOut(9), stopped(9)]);
+      assert.ok(!cfLines(w).some((l) => l.includes("appcast.xml")), w.ranText());
+      assert.deepEqual(folderOf(w.releases), before);
+      assert.equal(existsSync(w.shippedFile), false);
+    }));
 
   it("a file that comes back different stops before the appcast is put, and the releases folder is put back", () => {
     for (const [more, sentence] of [
