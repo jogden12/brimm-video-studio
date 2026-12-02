@@ -315,9 +315,11 @@ export async function runHealth({ home, app, build, now = Date.now(), tools, cop
   const d = {
     ...DEFAULT_DEPS,
     guard: ({ checkout, node }) => runGuardCases({ checkout, node }).result,
+    runPipeline,
     // Only the app's own folder, then /opt/homebrew/bin and /usr/local/bin, are looked in, and no BRIMM_WHISPER_MODEL stands in for
-    // the installed model.
-    pipeline: ({ home, tools }) => runPipeline({ home, tools: findPrograms({ bin: tools, env: { HOME: realHome, PATH: "" } }) }),
+    // the installed model. The pipeline's run is reached through the deps, so that a test can stand in for it while the choice of
+    // programs stays this one.
+    pipeline: ({ home, tools }) => d.runPipeline({ home, tools: findPrograms({ bin: tools, env: { HOME: realHome, PATH: "" } }) }),
     macos: systemVersion,
     claudeApp: claudeAppVersion,
     env: process.env,
