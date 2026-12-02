@@ -72,3 +72,7 @@ Choices made for Studio, newest first within each heading, with who decided and 
 - **Mac app review findings went in their own small PR from main** (Jason: "Own small PR"; #58); the macOS CI job (finding 5) is left out as his cost call. Source: Mac app review ledgers.
 - **`install.sh` keeps exit 75 when busy, as the fail-safe**; the setup engine caps retries. Source: Phase 4 ledger, Phase 5 plan review.
 - **Parallel builders in separate worktrees, merged one at a time with the whole suite after each**, with a fresh read-only reviewer per task and a fix pass test-first. Source: every ledger.
+- **Studio goes into a Reel Kit project by pinning the folder** (`process.chdir`, then the folder's own names), the coordinating session's pick of two sound ways (the other: write nothing into a project while sandboxed code can run). Node has no way to open a file by a folder's handle; this is the same thing, and one helper covers every site. Source: RK21 branch review, A1, 2026-12-01.
+- **Only an empty `.claude/.cc-writes` is Claude Code's own and taken away by the look**; anything else under the name, a `.cc-writes` that holds something among it, is set aside and fails the run, never deleted. Source: RK21 branch review, A6, 2026-12-01.
+- **A group is killed after a grace only while its leader is still that process, or no process has its number.** With no listing to go by, nothing is signalled but the runner's own child that has not ended. Source: RK21 branch review, A2, 2026-12-01.
+

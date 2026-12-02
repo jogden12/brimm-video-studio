@@ -284,3 +284,19 @@ Lessons from the repo's review notes, the 5 Nov team review, the Mac app reviews
 - **Lesson:** A by-hand step that shows a `node --test` summary pipes it through `tail -8`, not `tail -4`: the last four lines are cancelled, skipped, todo and duration, with no pass or fail.
   - **Why:** BRIMM Ops' two runs on the MacBook came back without their counts and had to be run again.
   - **Source:** MacBook travel setup, step 4, 2026-11-24. **Times:** 1.
+- **Lesson:** A look at a path followed by a write through the path is never safe when sandboxed code may write the folder: it can swap the folder for a link between the two. Go into the folder once and use only its own names (`reel-kit-state.js` `pinned`), for writes, deletes, moves and reads that are trusted alike.
+  - **Why:** `ours()` looked at the project with lstat and `writeState` then resolved the path again; two sceptics landed a `studio.json` in another folder in about half their runs. The same shape was in the status file, her notes, the app's notes, the look's moves and the render's copy.
+  - **Source:** RK21 branch review, A1, 2026-12-01. **Times:** 1.
+- **Lesson:** A stand-in that is cleaner than the program it stands for hides what the real one does. When the real program is known to leave something behind (Claude Code makes `<working folder>/.claude/.cc-writes/` at each start), the stand-in leaves it too.
+  - **Why:** The look took Claude Code's own `.claude` for a planted name, so every job run with the real `claude` would have ended `failed`, why `own`, on main too. No test showed it; with the stand-in changed, 25 failed at once.
+  - **Source:** RK21 branch review, A6, 2026-12-01. **Times:** 1.
+- **Lesson:** A pid or a process group's number is only good at the moment it is read. Before a signal that comes later (after a grace, at a call's end), check it is still that process by when it started, from one `ps` listing; and never stop again a child that has already ended.
+  - **Why:** `stopCall` sent SIGKILL to group numbers up to five seconds old, and was run on calls whose leader had been reaped.
+  - **Source:** RK21 branch review, A2, 2026-12-01. **Times:** 1.
+- **Lesson:** A test of code that signals processes by made-up numbers is given a stand-in `kill`: with the real one, a made-up group number is some real process's on this Mac. Write the code that takes the stand-in before the test is ever run.
+  - **Why:** The tests of the stale-number rule use pids like 4000 and 5001; run against code with no `kill` to hand in, they would have signalled whatever had those numbers.
+  - **Source:** RK21 branch review, A2's tests, 2026-12-01. **Times:** 1.
+- **Lesson:** A program a test must never run (macOS's `sandbox-exec`) is never a default below the layer that knows it is a real run. Take it as a parameter with no default, and make the real one a throw under node's test runner (`reel-kit-profile.js` `sandboxProgram`).
+  - **Why:** The default was fixed at one hop (runJob to work) and still there at the next (`jobDeps`), arming twenty servers in three test files with the real program.
+  - **Source:** RK21 branch review, A5, 2026-12-01. **Times:** 2.
+
