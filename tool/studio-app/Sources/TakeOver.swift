@@ -55,8 +55,8 @@ private func wholeNumber(_ value: Any?) -> Int64? {
 }
 
 /// What take-over.js's line in `out` says: its last line that is not blank, read as a JSON object that is exactly {"next":"begin"},
-/// {"next":"end"} or {"next":"swap","until":<whole number>}. Nil for anything else, such as a log line last, a key more or a word it
-/// does not know, or an until with a fraction, in quotes, or true.
+/// {"next":"end"} or {"next":"swap","until":<whole number>}. Nil for anything else, such as a log line last, a key or a next it does
+/// not know, or an until with a fraction, in quotes, below 0, or true.
 func takeOverNext(_ out: String) -> TakeOverNext? {
     let lines = out.split(separator: "\n", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
     guard let line = lines.last(where: { !$0.isEmpty }),
