@@ -79,6 +79,81 @@ describe("the engine's Studio Check", () => {
     });
   });
 
+  it("the check bar starts only after the installer's bar is done, so a window may tell the installer is over", async () => {
+    await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
+      answering(m);
+      const { code, events } = await drive(m, { run: "update" });
+      assert.equal(code, 0);
+      const at = (pred) => events.findIndex(pred);
+      const installerDone = at((e) => e.event === "progress" && e.part === "installer" && e.state === "done");
+      assert.ok(installerDone >= 0);
+      assert.ok(at((e) => e.event === "progress" && e.part === "check" && e.state === "running") > installerDone);
+    });
+  });
+
+  it("a copy whose build file is broken stops before any check, and a repair keeps the code damaged", async () => {
+    await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
+      answering(m);
+      writeFileSync(join(m.checkout, "build.json"), "{");
+      const { code, events, checks } = await drive(m, { run: "repair" });
+      assert.equal(code, 1);
+      assert.equal(events.at(-1).code, "damaged");
+      assert.deepEqual(checkBars(events), []);
+      assert.deepEqual(checks, []);
+      assert.equal(readLastRun(m.home), "damaged");
+    });
+  });
+
+  /** A stage that says it is running, waits long enough for a line from the shell to be read, then says it is done or throws. */
+  const slowStage = (part, { fail } = {}) => async ({ progress }) => {
+    progress({ part, label: part, done: 0, total: null, state: "running" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    if (fail) throw new Error("the stage broke");
+    progress({ part, label: part, done: 0, total: null, state: "done" });
+    return "done";
+  };
+  const onModel = (line) => (event) => (event.event === "progress" && event.part === "model" && event.state === "running" ? line : undefined);
+
+  it("an update cancelled while it stages keeps the code stopped, and no check runs", async () => {
+    await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
+      answering(m);
+      const { code, events, checks } = await drive(m, { run: "update", stages: { model: slowStage("model") }, answers: onModel({ cancel: true }) });
+      assert.equal(code, 0);
+      assert.equal(events.at(-1).outcome, "cancelled");
+      assert.deepEqual(checks, []);
+      assert.equal(readLastRun(m.home), "stopped");
+    });
+  });
+
+  it("an update stopped by a line it cannot take keeps the code protocol", async () => {
+    await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
+      answering(m);
+      const { code, events } = await drive(m, { run: "update", stages: { model: slowStage("model") }, answers: onModel("not json") });
+      assert.equal(code, 1);
+      assert.equal(events.at(-1).code, "protocol");
+      assert.equal(readLastRun(m.home), "protocol");
+    });
+  });
+
+  it("a repair stopped by a fault of the engine's own keeps the code engine", async () => {
+    await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
+      answering(m);
+      const { code, events } = await drive(m, { run: "repair", stages: { model: slowStage("model", { fail: true }) } });
+      assert.equal(code, 1);
+      assert.equal(events.at(-1).code, "engine");
+      assert.equal(readLastRun(m.home), "engine");
+    });
+  });
+
+  it("a setup that is cancelled writes no last run", async () => {
+    await withMac({}, async (m) => {
+      const { code, events } = await drive(m, { run: "setup", answers: (event) => (event.event === "question" && event.id === "welcome" ? { cancel: true } : undefined) });
+      assert.equal(code, 0);
+      assert.equal(events.at(-1).outcome, "cancelled");
+      assert.equal(readLastRun(m.home), null);
+    });
+  });
+
   it("a status run sends no check bar", async () => {
     await withMac({ settings: "installed", apps: EVERY_APP }, async (m) => {
       const { code, events, checks } = await drive(m, { run: "status" });
