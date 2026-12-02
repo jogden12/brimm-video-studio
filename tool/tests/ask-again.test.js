@@ -106,7 +106,7 @@ describe("reels, the list of an episode's Reel candidates (phase 3)", () => {
     t.ctx.deps.build = INSTALLED;
     writeFile(join(found.folder, "reels.json"), JSON.stringify({ ...JSON.parse(PHASE_3.files["reels.json"]), version: 3 }));
     assert.equal(await editMain(["reels", "Pricing"], t.ctx.deps), 1);
-    assert.equal(t.said(), 'Its list of Reel candidates cannot be read: it was written by a newer BRIMM Video Studio. Say "update Studio" to update this Mac.');
+    assert.equal(t.said(), "Its list of Reel candidates cannot be read: it was written by a newer BRIMM Video Studio. The newer version reaches this Mac by itself within a day or two. Until then, ask Jason.");
     t.done();
   });
   it("offers to ask again on a Mac that can, though the importing Mac had no Claude Code (PR 19's review)", async () => {
@@ -408,7 +408,7 @@ describe("ask, when the list or Claude's reply is not as it was read (PR 19's re
     })(p.t.ctx.deps.run);
     assert.equal(await editMain(["ask", "--now", FOLDER], p.t.ctx.deps), 1);
     assert.equal(readFileSync(at, "utf8"), newer);
-    assert.deepEqual(readResult(p.t.home, FOLDER, "ask").failed, ['The list of Reel candidates cannot be read: it was written by a newer BRIMM Video Studio. Say "update Studio" to update this Mac.']);
+    assert.deepEqual(readResult(p.t.home, FOLDER, "ask").failed, ["The list of Reel candidates cannot be read: it was written by a newer BRIMM Video Studio. The newer version reaches this Mac by itself within a day or two. Until then, ask Jason."]);
     p.t.done();
   });
   it("says which of Claude's clips were left out, and what was wrong with its reply, when another clip is taken", async () => {
@@ -1392,7 +1392,7 @@ describe("ask, what it refuses (from the review)", () => {
     rmSync(join(p.found.folder, "reels.json"));
     writeFile(join(p.found.folder, "reels.json"), JSON.stringify({ ...reels, version: 3 }));
     const r = await askedBoth(p);
-    const why = 'The list of Reel candidates cannot be read: it was written by a newer BRIMM Video Studio. Say "update Studio" to update this Mac.';
+    const why = "The list of Reel candidates cannot be read: it was written by a newer BRIMM Video Studio. The newer version reaches this Mac by itself within a day or two. Until then, ask Jason.";
     assert.deepEqual([r.quick, r.started, r.now, r.claude, r.kept, r.rev], [1, 0, 1, 0, true, 1]);
     assert.ok(p.t.said().includes(why), p.t.said());
     assert.deepEqual(r.failed, [why]);

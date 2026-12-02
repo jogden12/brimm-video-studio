@@ -56,7 +56,7 @@ describe("the record of the build that set this Mac up", () => {
 
   it("an update is unfinished only on an installed, readable build whose record is another's", () => {
     withHome((home) => {
-      assert.equal(UNFINISHED, "BRIMM Video Studio was updated on this Mac. Open it once so it finishes the update, then start a new chat.");
+      assert.equal(UNFINISHED, "BRIMM Video Studio was updated on this Mac and is finishing by itself. If this still shows in ten minutes, open BRIMM Video Studio once, then start a new chat.");
       assert.equal(unfinished(home, BUILD), true, "no record");
       writeSetUp(home, { ...BUILD, build: 141, version: "1.4.1" });
       assert.equal(unfinished(home, BUILD), true, "another build's record");

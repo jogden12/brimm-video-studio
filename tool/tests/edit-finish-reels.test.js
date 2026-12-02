@@ -20,6 +20,7 @@ import { FOLDER, NAME, episodeAs, episodeFor, listAll, reread, setup } from "./e
 import { PIN } from "../hyperframes.js";
 import { REEL1, REEL2, changeAt, entry, exportOf, named } from "./exports-world.js";
 import { HANDOFF_REL, REEL2_OPENING, finishedWorld } from "./reels-world.js";
+import { NEWER_REACHES } from "../build.js";
 
 const AT = "2026-10-20T15:00:00-05:00";
 // An installed Mac's build, as build.json gives it: no Jason is at hand there.
@@ -420,7 +421,7 @@ describe("6. numbers: a Reel number is never given twice within a video", () => 
 
 describe("7. a list of suggestions a newer BRIMM Video Studio wrote (review finding 2)", () => {
   it("says how to update, not to ask Jason, on an installed Mac, in a finished video's own hand-off, and writes nothing", async () => {
-    for (const [build, update] of [[undefined, "Ask Jason to update this Mac"], [INSTALLED, 'Say "update Studio" to update this Mac']]) {
+    for (const [build, update] of [[undefined, "Ask Jason to update this Mac"], [INSTALLED, NEWER_REACHES.replace(/\.$/, "")]]) {
       const w = await W({ handoff: false });
       if (build) w.t.ctx.build = build;
       const text = JSON.stringify({ format: "brimm-video reels", version: 99, video: "Pricing talk.mp4", candidates: [] });

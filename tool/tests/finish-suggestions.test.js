@@ -13,6 +13,7 @@ import { handoffFaultV2 } from "../handoff-v2.js";
 import { suggestionsFor } from "../suggestions-in-main.js";
 import { EDITED, PROJECT, reread } from "./episodes.js";
 import { CANDIDATES, FOUR, MAIN_WORDS, ONE, THREE, TWO, exportOf, fw, suggestion as candidate } from "./exports-world.js";
+import { NEWER_REACHES } from "../build.js";
 
 const HANDOFF = "Pricing- what to charge-.brimm-ops.json";
 const RAW_FIXTURE = JSON.parse(readFileSync(new URL("./fixtures/handoff-v2-raw.json", import.meta.url), "utf8"));
@@ -147,7 +148,7 @@ describe("F3. what is said in the result", () => {
     w.t.done();
   });
   it("says how to update, not to ask Jason, on an installed Mac, when a newer BRIMM Video Studio wrote the list (review finding 2)", async () => {
-    for (const [build, update] of [[undefined, "Ask Jason to update this Mac."], [INSTALLED, 'Say "update Studio" to update this Mac.']]) {
+    for (const [build, update] of [[undefined, "Ask Jason to update this Mac."], [INSTALLED, NEWER_REACHES]]) {
       const w = ready();
       if (build) w.t.ctx.build = build;
       const found = await asked(w);

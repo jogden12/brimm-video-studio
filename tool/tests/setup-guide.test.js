@@ -33,6 +33,7 @@ describe("the Getting Started guide", () => {
     assert.equal(d.build, "abc1234");
     assert.equal(d.support, "help@example.test");
     assert.equal(d.update, UPDATE_SAY);
+    assert.equal(d.update, "BRIMM Video Studio keeps itself up to date.");
     assert.equal(d.repair, REPAIR);
     assert.deepEqual(d.notes, ["A note."]);
     assert.deepEqual(d.toInstall, ["Nothing: every app is here."]);

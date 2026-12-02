@@ -36,6 +36,7 @@ import { TOLD, PAUSES, SRT, probed } from "./fixtures.js";
 import { setup, episodeFor, episodeAs, reread, listAll, FOLDER, ID } from "./episodes.js";
 import { rawProbe } from "./phase4.js";
 import { OWN_COMMIT, WITHOUT_COMMIT } from "./own-checkout.js";
+import { NEWER_REACHES, NEWER_SAY } from "../build.js";
 
 /** Run a command of edit.js by its deps: { code, said, text }, with each line it said. */
 async function on(deps, ...argv) {
@@ -987,7 +988,7 @@ describe("read reads the record again right before every call to Claude (fix 2, 
   });
   it("says how to update, not to ask Jason, on an installed Mac, when a newer BRIMM Video Studio wrote the record meanwhile (review finding 2)", async () => {
     const newerAt = (found) => () => writeFileSync(recordFile(found.folder, 2), recordText({ ...reread(found), rev: 2, version: 99 }));
-    for (const [build, update] of [[undefined, "Ask Jason to update this Mac."], [{ mode: "dev" }, "Ask Jason to update this Mac."], [INSTALLED, 'Say "update Studio" to update this Mac.']]) {
+    for (const [build, update] of [[undefined, "Ask Jason to update this Mac."], [{ mode: "dev" }, "Ask Jason to update this Mac."], [INSTALLED, NEWER_REACHES]]) {
       // Before Claude is asked: the record is read again once the account is known (reading.js).
       const before = reading("finished");
       const asks = [];
@@ -1004,8 +1005,8 @@ describe("read reads the record again right before every call to Claude (fix 2, 
       assert.equal((await on(during.t.ctx.deps, ...readArgs("finished"))).code, 1);
       assert.ok(!existsSync(join(during.found.folder, "reels.json")));
       const failed = readResult(during.t.home, FOLDER, "read").failed;
-      assert.ok(failed.includes(`the episode was written by a newer BRIMM Video Studio. ${update}`), failed.join(" | "));
-      if (build === INSTALLED) assert.doesNotMatch(failed.join(" "), /Jason|install\.sh/);
+      assert.ok(failed.includes(build === INSTALLED ? NEWER_SAY : `the episode was written by a newer BRIMM Video Studio. ${update}`), failed.join(" | "));
+      if (build === INSTALLED) assert.doesNotMatch(failed.join(" "), /Jason has a newer|install\.sh/);
       during.t.done();
     }
   });

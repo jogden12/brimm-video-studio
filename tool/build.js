@@ -9,8 +9,10 @@ export const BUILD_FILE = "build.json";
 
 /** What to tell a Mac to do when its build file is no good. */
 export const REPAIR = "Open BRIMM Video Studio and choose Repair.";
-/** What to tell an installed Mac to do to get a newer BRIMM Video Studio. */
-export const UPDATE_SAY = 'Say "update Studio" to update this Mac.';
+/** What the guide says of updates: an installed Mac's BRIMM Video Studio keeps itself up to date (upkeep.js), so no one has to ask for one. */
+export const UPDATE_SAY = "BRIMM Video Studio keeps itself up to date.";
+/** How an installed Mac's refusal of something a newer BRIMM Video Studio wrote ends: the newer build comes to it by itself. */
+export const NEWER_REACHES = "The newer version reaches this Mac by itself within a day or two. Until then, ask Jason.";
 
 /** Whether `build` (what buildOf gave) is an installed Mac's. Nothing at all counts as dev mode. */
 export const isInstalled = (build) => build?.mode === "installed";
@@ -22,10 +24,10 @@ export const repairLine = (build) => (build.support ? `${REPAIR} If that does no
 export const brokenLine = (build) => `This Mac's BRIMM Video Studio cannot read its own build file. ${repairLine(build)}`;
 
 /** What an installed Mac is told when an episode's record was written by a newer BRIMM Video Studio than its own. */
-export const NEWER_SAY = `the episode was written by a newer BRIMM Video Studio. ${UPDATE_SAY}`;
+export const NEWER_SAY = "the episode was written by a newer BRIMM Video Studio, which reaches this Mac by itself within a day or two. Until then, ask Jason.";
 
 /** A failed record write's error `e`, as this Mac is to hear it. episode.js knows no build, so its NEWER error asks for Jason; on an
-    installed Mac, where no Jason is at hand, that error is given again in the update's words, with its code kept. Every other error,
+    installed Mac, which the newer build reaches by itself, that error is given again in NEWER_SAY's words, with its code kept. Every other error,
     and every error on a checkout, comes back as it is. Whoever prints a failed write's own message passes it through here first. */
 export const forThisMac = (e, build) => (e && e.code === "NEWER" && isInstalled(build) ? Object.assign(new Error(NEWER_SAY), { code: "NEWER" }) : e);
 

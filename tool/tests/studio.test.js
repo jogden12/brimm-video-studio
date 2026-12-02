@@ -14,6 +14,7 @@ import { COMMAND_NAMES, HELP, LOCK_CHANGED, editMain, wordsLine } from "../edit.
 import { HELD_NARROWED, HELD_REFUSED } from "../held.js";
 import { UNTRUSTED } from "../loosened.js";
 import { REPAIR } from "../build.js";
+import { UNFINISHED } from "../set-up.js";
 import { NO_RECEIPT, cardOf } from "../receipts.js";
 import { EDITS } from "../sessions.js";
 import { MODE_ASK } from "../reel-kit-project.js";
@@ -535,19 +536,21 @@ describe("her skill, and the card she answers what a video is on (spec 2026-10-2
     assert.match(start.slice(start.indexOf("`episodes`")), /card/);
     assert.match(skill, /^\| "What's waiting\?" \| `episodes`, then the card/m);
   });
-  it("passes the update line on in one line, offers \"update Studio\", and keeps a git checkout's line (Studio app, phase 3)", () => {
+  it("keeps Jason's line, passes the unfinished update on, and offers no update (Studio app, phase 3)", () => {
     for (const name of ["SKILL.md", "SKILL-open.md"]) {
       const text = readFileSync(new URL(`../studio/${name}`, import.meta.url), "utf8");
       const start = sectionOf(text, "## At the start of each session");
       for (const words of [
         'If it says "Jason has a newer BRIMM Video Studio", tell her: "Jason has a newer BRIMM Video Studio; ask him to update this Mac when it suits."',
-        'If it says "A newer BRIMM Video Studio is ready", tell her that line as it is said, in one line, and that she can say "update Studio" whenever it suits.',
+        'If it says "BRIMM Video Studio was updated on this Mac", tell her that line as it is said, in one line.',
         'If it says "Her folder for Claude is out of date", tell her: "Your Claude folder needs an update from Jason; ask him when it suits."',
         "If a line says to open BRIMM Video Studio and choose Repair, tell her that line as it is said."
       ]) assert.ok(start.includes(words), `${name}: ${words}`);
+      for (const words of ["A newer BRIMM Video Studio is ready", '"update Studio" whenever it suits.']) assert.ok(!start.includes(words), `${name}: ${words}`);
       // The skill listens for the first words of what edit.js prints, which are said word for word.
       assert.ok(REPAIR.includes("Open BRIMM Video Studio and choose Repair"), name);
-      assert.equal(lineOf(text, '| "Update Studio" |'), '| "Update Studio" | `update`: tell her what it says, in plain words. |', name);
+      assert.ok(UNFINISHED.startsWith("BRIMM Video Studio was updated on this Mac"), name);
+      assert.equal(lineOf(text, '| "Update Studio" |'), '| "Update Studio" | `update`: tell her what it says, in plain words. BRIMM Video Studio keeps itself up to date, so this is only for when she asks. |', name);
     }
   });
   it("stops when behind says the folder's lock is changed: tells her to ask Jason, and runs nothing else (spec 2026-10-22, section 7)", () => {

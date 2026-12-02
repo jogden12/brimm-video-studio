@@ -112,7 +112,7 @@ import { approve, EDITS } from "./sessions.js";
 import { ITEM_LISTS, CHECK_NAMES, SESSION_LABEL, SESSION_NAME_MOST, accountWhy, teachingsWhy, sessionReading, readTeachings, itemsOf, seenFrom, sessionSeen, herWordsName, isFilesName, isTeachingsName, isTeachingsFile, principleLines, recurringLine, ideaLines, takenLines } from "./teachings.js";
 import { isMedia } from "./lib.js";
 import { quotable, shellWord, studioFiles, studioFolder } from "./studio.js";
-import { UPDATE_SAY, brokenLine, buildOf, forThisMac, isInstalled, repairLine } from "./build.js";
+import { NEWER_REACHES, brokenLine, buildOf, forThisMac, isInstalled, repairLine } from "./build.js";
 import { AGENT_LABEL, KICK_TIMEOUT_MS, launchdPid, noteChat, updatingWaitedFile, updatingWhy } from "./busy.js";
 import { UNFINISHED, unfinished } from "./set-up.js";
 import { LOCK_CHANGED, factsFor, lockFor, lockLoosened, trustWhy } from "./loosened.js";
@@ -527,9 +527,9 @@ const listed = (things) => (things.length < 2 ? things.join("") : `${things.slic
 const newerName = (record) => `an episode a newer BRIMM Video Studio wrote (${record.id.slice(-6)})`;
 
 /** Why a command ends at an episode written by a newer brimm-video, in the words it has always used: by its short id alone. On an installed
-    Mac (build.js) it is told to update Studio instead. */
+    Mac (build.js) it is told the newer build reaches it by itself instead. */
 const newerWhy = (record, build) =>
-  isInstalled(build) ? `That is ${newerName(record)}. ${UPDATE_SAY}` : `That is ${newerName(record)}. Jason has a newer BRIMM Video Studio. Ask him to update this Mac.`;
+  isInstalled(build) ? `That is ${newerName(record)}. ${NEWER_REACHES}` : `That is ${newerName(record)}. Jason has a newer BRIMM Video Studio. Ask him to update this Mac.`;
 
 /** What the gate says when the record in force is not the newest file in the episode's record folder, for a record that may be a
     session: Dropbox is still bringing the newer one, or it is one this code rejects. */

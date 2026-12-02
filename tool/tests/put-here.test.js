@@ -11,6 +11,7 @@ import { dirname, join } from "node:path";
 import { layoutOf, newEpisode, readEpisode, recordFile, recordText } from "../episode.js";
 import { episodeFilesFolder } from "../settings.js";
 import { putHere } from "../unedited.js";
+import { NEWER_SAY } from "../build.js";
 
 const NAME = "2026-10-20 IMG_0042 (Mac Studio)";
 const WRITER = { commit: "c709b57", on: "Mac Studio" };
@@ -215,7 +216,7 @@ describe("putHere", () => {
   it("says how to update, not to ask Jason, on an installed Mac, when a newer BRIMM Video Studio wrote the record (review finding 2)", async () => {
     class Killed extends Error {}
     const ASK = "the episode was written by a newer BRIMM Video Studio. Ask Jason to update this Mac";
-    const SAY = 'the episode was written by a newer BRIMM Video Studio. Say "update Studio" to update this Mac';
+    const SAY = NEWER_SAY.replace(/\.$/, "");
     for (const [build, why] of [[undefined, ASK], [{ mode: "dev" }, ASK], [INSTALLED, SAY]]) {
       const more = build ? { build } : {};
       // The record is a newer Studio's when the put begins.
@@ -245,7 +246,7 @@ describe("putHere", () => {
       assert.deepEqual(refused, { put: false, why: `the episode's record could not be written again: ${said}` }, `build ${JSON.stringify(build)}`);
       assert.deepEqual(c.inVideo(), was);
       c.done();
-      if (build === INSTALLED) for (const said of [r.why, left.why, refused.why]) assert.doesNotMatch(said, /Jason|install\.sh/);
+      if (build === INSTALLED) for (const said of [r.why, left.why, refused.why]) assert.doesNotMatch(said, /Jason has a newer|install\.sh/);
     }
   });
   it("waits for nothing and calls no check", async () => {

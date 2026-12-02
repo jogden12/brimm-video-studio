@@ -1,4 +1,4 @@
-// The words an installed Mac is told (Phase 3, Task 5): choose Repair, or say "update Studio", with the support contact, in place of
+// The words an installed Mac is told (Phase 3, Task 5): choose Repair, or that a newer one reaches it by itself, with the support contact, in place of
 // "Jason runs install.sh" and "Jason has a newer BRIMM Video Studio". A dev checkout keeps today's words. Every Mac here is made up in a
 // temp home, and no program is real.
 import { describe, it } from "node:test";
@@ -10,6 +10,7 @@ import { COMMAND_NAMES, contextFor, editMain } from "../edit.js";
 import { UNSCOPED } from "../gate.js";
 import { NEWEST_VERSION, recordFile } from "../episode.js";
 import { notWritten } from "../plan.js";
+import { NEWER_REACHES } from "../build.js";
 import { setup, episodeFor, FOLDER, ID } from "./episodes.js";
 
 const INSTALLED = { mode: "installed", version: "1.4.2", build: 142, commit: "0123456789abcdef0123456789abcdef01234567", short: "0123456", feed: "https://updates.example.invalid/appcast.xml", channel: "stable", support: "help@example.invalid", broken: false };
@@ -58,7 +59,7 @@ describe("an installed Mac's words", () => {
       assert.equal(r.code, 1, name);
       const lines = r.said.filter((l) => l.includes("a newer BRIMM Video Studio wrote"));
       assert.ok(lines.length > 0, name);
-      for (const l of lines) assert.ok(l.endsWith('Say "update Studio" to update this Mac.'), `${name}: ${l}`);
+      for (const l of lines) assert.ok(l.endsWith(NEWER_REACHES), `${name}: ${l}`);
       assert.ok(!r.said.some((l) => l.includes("Jason has a newer")), name);
       t.done();
     }
@@ -75,7 +76,7 @@ describe("an installed Mac's words", () => {
   });
 
   it("says a plan a newer Studio wrote is for an update", () => {
-    assert.equal(notWritten({ code: "NEWER" }, INSTALLED), 'a newer BRIMM Video Studio wrote it: say "update Studio" to update this Mac');
+    assert.equal(notWritten({ code: "NEWER" }, INSTALLED), "a newer BRIMM Video Studio wrote it: the newer version reaches this Mac by itself within a day or two, and until then, ask Jason");
     assert.equal(notWritten({ code: "NEWER" }), "Jason has a newer BRIMM Video Studio. Ask him to update this Mac");
     assert.equal(notWritten({ code: "CHANGED" }, INSTALLED), "this plan changed on the other Mac: say it again");
   });
