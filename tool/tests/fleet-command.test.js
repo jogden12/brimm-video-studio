@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHECKS } from "../health-status.js";
 import { settingsFile, writeSettings } from "../settings.js";
-import { command } from "../studio-app/fleet.js";
+import { command, STATUS_MAX_BYTES } from "../studio-app/fleet.js";
 import { shippedFault } from "../studio-app/ship.js";
 
 const NOW = Date.UTC(2026, 11, 8, 12);
@@ -84,6 +84,13 @@ describe("fleet.js's report", () => {
       assert.match(r.text, /^Jason's MacBook: unhealthy: its status file cannot be read\.$/m);
       assert.equal(/Ignore|ship\.sh|xxxx/.test(r.text), false);
     }
+  });
+  it("counts a status that holds to the schema but is padded past STATUS_MAX_BYTES as unreadable", async () => {
+    const padded = JSON.stringify(status()) + " ".repeat(STATUS_MAX_BYTES);
+    assert.equal(JSON.parse(padded).machine, "Jason's MacBook");
+    writeFileSync(join(root, ".studio-status", "jason-s-macbook.json"), padded);
+    const r = await command(["--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")], deps);
+    assert.equal(r.text.split("\n")[0], "Jason's MacBook: unhealthy: its status file cannot be read.");
   });
   it("takes a status whose machine makes the listed name's file name: macOS's curly apostrophe reads as the list's straight one", async () => {
     writeFileSync(join(root, ".studio-status", "jason-s-macbook.json"), JSON.stringify(status({ machine: "Jason’s MacBook" })));
@@ -222,6 +229,19 @@ describe("fleet.js canary", () => {
     }
     writeFileSync(join(root, ".studio-status", "jason-s-macbook.json"), JSON.stringify(status({ app: { version: "1.0.0", build: 5, commit: "aaaaaaa" }, setUp: 5 })));
     assert.deepEqual(await command(args, deps), { text: "No early Mac has reported build 6 yet.\n", status: 1 });
+  });
+  it("canary: takes no proof from a Mac listed as proven, even one that reports the build with every check passed", async () => {
+    const args = ["canary", "--build", "6", "--commit", "b".repeat(40), "--published", "2026-12-07T13:30:00.000Z", "--releases", rel, "--root", root];
+    rmSync(join(root, ".studio-status", "jason-s-macbook.json"));
+    writeFileSync(join(root, ".studio-status", "sallie-s-laptop.json"), JSON.stringify(sallie({ app: { version: "1.0.1", build: 6, commit: "bbbbbbb" }, setUp: 6 })));
+    assert.deepEqual(await command(args, deps), { text: "No early Mac has reported build 6 yet.\n", status: 1 });
+  });
+  it("canary: 0 when only the second of two early Macs proves the build, naming the second", async () => {
+    const args = ["canary", "--build", "6", "--commit", "b".repeat(40), "--published", "2026-12-07T13:30:00.000Z", "--releases", rel, "--root", root];
+    writeFileSync(join(rel, "fleet.json"), JSON.stringify({ version: 1, macs: [LIST.macs[0], { machine: "Studio Mini", updates: "early" }, SALLIE] }));
+    writeFileSync(join(root, ".studio-status", "jason-s-macbook.json"), JSON.stringify(status({ app: { version: "1.0.0", build: 5, commit: "aaaaaaa" }, setUp: 5 })));
+    writeFileSync(join(root, ".studio-status", "studio-mini.json"), JSON.stringify(status({ machine: "Studio Mini" })));
+    assert.deepEqual(await command(args, deps), { text: "Studio Mini reports build 6, finished, with every check passed.\n", status: 0 });
   });
   it("canary: refuses a faulty call", async () => {
     const base = ["--releases", rel, "--root", root];
