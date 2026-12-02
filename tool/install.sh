@@ -68,6 +68,7 @@
 #                                    that macOS names the app when it asks for access and in Login Items; without it, node from
 #                                    <bin>. It takes the other options of --machine. A real run stops, with 75, before it touches this
 #                                    Mac's drop folder, its settings or its background job, while an import, an episode's command or a video being made ready for HyperFrames is at work
+#                                    --from-upkeep, given only by BRIMM Video Studio's own update run, writes the upkeep agent's file and leaves the job loaded as it is.
 #   ./install.sh --machine "Sallie's laptop" --user-deny "/path/to/The BRIMM DB/BRIMM Video"
 #                                    also add to her user settings, ~/.claude/settings.json, the Read deny rules for the places
 #                                    her folder's open lock keeps from Claude, so that every Claude Code session on this Mac
@@ -115,6 +116,11 @@ LOG="$HOME/Library/Logs/brimm-video.log"
 CHECK_LABEL="com.thebrimm.claude-check"
 CHECK_FILE="$HOME/Library/LaunchAgents/$CHECK_LABEL.plist"
 CHECK_LOG="$HOME/Library/Logs/brimm-video-claude-check.log"
+# The upkeep agent, with --app only: the app's own program with --upkeep, every fifteen minutes, which finishes an update, runs the
+# daily check and takes a new build when the Mac is quiet.
+UPKEEP_LABEL="com.thebrimm.upkeep"
+UPKEEP_FILE="$HOME/Library/LaunchAgents/$UPKEEP_LABEL.plist"
+UPKEEP_LOG="$HOME/Library/Logs/brimm-video-upkeep.log"
 MODEL_DIR="$HOME/Library/Application Support/BRIMM Transcribe"
 MODEL="$MODEL_DIR/ggml-large-v3-turbo.bin"
 # The model's address, at one revision of Hugging Face's whisper.cpp, and its SHA-256, from tool/whisper-model.pin.json, which the
@@ -184,6 +190,9 @@ user_deny=""
 # Neither goes to settings.js, so neither is in switch_options.
 tools_given=""
 app_given=""
+# --from-upkeep: this run is BRIMM Video Studio's own update, started by the upkeep agent, which writes that agent's file and
+# leaves the job loaded as it is: a job is never booted out from inside itself.
+from_upkeep=""
 # Set, with --machine, when her folder gets the open lock: the settings say open and a Claude Code is named for it.
 open_lock=""
 while (( $# )); do
@@ -195,6 +204,7 @@ while (( $# )); do
     --rules-only) rules_only="$arg" ;;
     --yes) yes="yes" ;;
     --user-deny) user_deny="yes" ;;
+    --from-upkeep) from_upkeep="yes" ;;
     --drop|--import|--handoff|--drop-folder|--exports-folder)
       if (( $# )) && [[ "$1" != -* ]]; then switch_options+=("$arg" "$1"); shift; else switch_missing="${switch_missing:-$arg}"; fi ;;
     # --switch-back goes with --drop, and --switch-local picks the default drop folder: both say what to do with no value.
@@ -277,6 +287,11 @@ if [[ ( -n "$tools_given" || -n "$app_given" ) && "$mode" == "remove" ]]; then
 fi
 if [[ -n "$app_given" && -z "$tools_given" ]]; then
   say "--app goes with --tools, the folder of the app's own programs: ./install.sh --machine \"<this Mac>\" --tools \"<bin>\" --app \"<BRIMM Video Studio.app>\" \"<path to BRIMM Video>\""
+  exit 2
+fi
+# --from-upkeep is given only by the app's own update, which always names the app: the upkeep agent is the app's program.
+if [[ -n "$from_upkeep" && -z "$app_given" ]]; then
+  say "--from-upkeep is for BRIMM Video Studio's own update, which gives --app too."
   exit 2
 fi
 if [[ ( -n "$tools_given" || -n "$app_given" ) && "$machined" != "yes" ]]; then
@@ -498,11 +513,44 @@ $(agent_program "$1")
 </plist>
 EOF
 }
+# The upkeep agent, with --app only: the app's own program with --upkeep, every fifteen minutes and again 30 seconds after a run
+# that ended with anything but 0 (75, while an update is handed over), in the log-in session alone, with the main agent's PATH,
+# into a log of its own. It is not run when it is loaded. --print shows this and the Mac is given this, so the two cannot differ.
+upkeep_agent() {
+  cat <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$UPKEEP_LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$(xml "$app_exe")</string>
+    <string>--upkeep</string>
+  </array>$(agent_bundle)
+  <key>StartInterval</key><integer>900</integer>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>$(xml "$AGENT_PATH")</string></dict>
+  <key>StandardOutPath</key><string>$(xml "$UPKEEP_LOG")</string>
+  <key>StandardErrorPath</key><string>$(xml "$UPKEEP_LOG")</string>
+</dict>
+</plist>
+EOF
+}
 # Takes the check's launch agent away: stops it, if it is loaded, and deletes its file. The check does this once Claude has
 # answered or the wait is over, a trap does it however else the setup ends, and --remove does it too.
 drop_check() {
   launchctl bootout "gui/$(id -u)/$CHECK_LABEL" 2>/dev/null || true
   rm -f "$CHECK_FILE"
+}
+# Takes the upkeep agent away: stops it, if it is loaded, and deletes its file. A setup without --app does this, since the agent is
+# the app's own program, and --remove does it too.
+drop_upkeep() {
+  launchctl bootout "gui/$(id -u)/$UPKEEP_LABEL" 2>/dev/null || true
+  rm -f "$UPKEEP_FILE"
 }
 
 # The folders that a launch agent's file in this Mac's LaunchAgents lists, by the file's name ($1: the label and .plist), one to a
@@ -529,6 +577,7 @@ if [[ "$mode" == "remove" ]]; then
   if [[ "$print" == "yes" ]]; then
     say "This is what would be stopped:"
     say "  $LABEL, and its file $AGENT_FILE"
+    say "  $UPKEEP_LABEL, and its file $UPKEEP_FILE"
     if [[ -e "$CHECK_FILE" ]]; then
       say "  $CHECK_LABEL, and its file $CHECK_FILE, which a setup left behind"
     else
@@ -540,6 +589,7 @@ if [[ "$mode" == "remove" ]]; then
   fi
   launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
   rm -f "$AGENT_FILE"
+  drop_upkeep
   # The setup's one-shot check of Claude, in case a setup that was cut short left it behind: launchd would run it at every login.
   drop_check
   say "Stopped watching for unedited video. The folders, the model, the programs and the transcript tool's own launch agent are still here."
@@ -1075,6 +1125,12 @@ if [[ "$print" == "yes" ]]; then
   say "This is what the Mac would be given, at $AGENT_FILE:"
   say ""
   agent "${node:-/opt/homebrew/bin/node}"
+  if [[ -n "$app_exe" ]]; then
+    say ""
+    say "This is what the Mac would be given for its upkeep, at $UPKEEP_FILE:"
+    say ""
+    upkeep_agent
+  fi
   say ""
   say "Nothing was changed."
   exit 0
@@ -1231,10 +1287,22 @@ if [[ -n "$machine" ]]; then
   if [[ -n "$user_deny" && -z "$studio_why" ]] && ! "$node" "$HERE/settings.js" user-deny; then user_deny_why="yes"; fi
 fi
 
+# The import's agent, and then, with --app, the upkeep agent beside it; without --app any upkeep agent is taken away. With
+# --from-upkeep this run is upkeep's own update, so upkeep's file is written and checked and its job is left loaded as it is.
 agent "$node" > "$AGENT_FILE"
 plutil -lint "$AGENT_FILE" >/dev/null
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$AGENT_FILE"
+if [[ -n "$app_exe" ]]; then
+  upkeep_agent > "$UPKEEP_FILE"
+  plutil -lint "$UPKEEP_FILE" >/dev/null
+  if [[ -z "$from_upkeep" ]]; then
+    launchctl bootout "gui/$(id -u)/$UPKEEP_LABEL" 2>/dev/null || true
+    launchctl bootstrap "gui/$(id -u)" "$UPKEEP_FILE"
+  fi
+else
+  drop_upkeep
+fi
 
 # The check of Claude from the background job: one real call, made by a launch agent of its own, which runs as the readings'
 # Claude does (the import never asks Claude now; her readings do), so that a sign-in it cannot see shows now and not at the first reading. It is taken away when Claude answers or after
