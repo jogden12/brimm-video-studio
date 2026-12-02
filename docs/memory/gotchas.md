@@ -302,4 +302,13 @@ Lessons from the repo's review notes, the 5 Nov team review, the Mac app reviews
 - **Lesson:** A test that gives a stand-in a few hundred milliseconds to start fails on a busy Mac. Let the stand-in end the run itself (a scenario that stops at a step), or give the clock seconds, and run the whole suite when no other session is running tests.
   - **Why:** With the coordinating session's own agents running tests beside it, the load average passed 80 and two tests with 400 ms and 600 ms limits failed; both pass alone.
   - **Source:** RK21 branch review's fix wave, 2026-12-02. **Times:** 1.
+- **Lesson:** A real path taken inside a pinned folder is used as it is, everywhere after: never handed to something that resolves it again (`realpathSync`, a program that looks the folder up by its path). The second look is by path, and the path can lead elsewhere by then.
+  - **Why:** `localPage` took the storyboard's real path inside the pin and `pageProfile` resolved it again several steps later: a link put there in between made her whole home the local page's to read. `serve.py`, handed the project, also fell back to the project's root.
+  - **Source:** RK21 third list, R1, 2026-12-02. **Times:** 1.
+- **Lesson:** Two spellings of one folder are told to be one by device and inode (`statSync`), not by `realpath`. On a Mac `/System/Volumes/Data/Users/<name>` is the home and `realpathSync.native` leaves that spelling as typed; `process.cwd()` is the path as it was gone into, not the folder the process is in.
+  - **Why:** The RK21 harness took the real home through the Data volume for a made-up one, so its stand-ins would have run against the real home; and a comment claimed a read "by the folder the process is in" that was a read by the old path.
+  - **Source:** RK21 third list, R5 and R9, 2026-12-02. **Times:** 1.
+- **Lesson:** "Asked to stop" is not "stopped". Before work that must not run beside a process (a job beside the page that serves its folder), wait until nothing is left in its group, kill what will not go, and refuse when it is still there or can't be told from another process. And never leave running a process whose record (pid and start) could not be kept: nothing can stop it later.
+  - **Why:** `go` and `revise` sent the local page one SIGTERM, never looked, and started their worker; a page whose start `ps` had not given was recorded with no start and could never be stopped at all.
+  - **Source:** RK21 third list, R6, 2026-12-02. **Times:** 1.
 
