@@ -1,0 +1,228 @@
+// The cutout (Jason, 2026-12-02: "Build it, after this merge"): HyperFrames' background removal, which Reel Kit's cutout.py asks for so
+// that type and artifacts can go behind the speaker's head. Studio runs it as it runs every HyperFrames call of its worker (reel-kit-hf.js),
+// under a profile of its own that reads exactly the model and onnxruntime-node the install laid out, and has no network.
+// Here: the table admits exactly cutout.py's own call (reel-kit-worker-tools.js hfDecision), and the profile (reel-kit-profile.js
+// cutoutProfile) reads and writes what it says. Nothing is run: the table reads only the made-up folders below, and the profile is text.
+import { describe, it, after } from "node:test";
+import assert from "node:assert/strict";
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { PIN, binDir, cutoutHome, cutoutLayout, hfDir, kitDir, reelKitHome, venvPython } from "../reel-kit.js";
+import { CHROME_NEEDS, cutoutProfile, renderProfile } from "../reel-kit-profile.js";
+import { CUTOUT_WORDS, OWN_NAMES, STYLE_WORK, hfDecision, hfRefusal, hfSaid, workerDecision } from "../reel-kit-worker-tools.js";
+import { factsOf, workFolder } from "../settings.js";
+
+const homes = [];
+after(() => {
+  for (const home of homes) rmSync(home, { recursive: true, force: true });
+});
+
+/** A Mac with Reel Kit in place and one edit's project, cut as cut.py leaves it (assets/aroll.mp4), and a style job's copy. */
+function world() {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "rk cutout-")));
+  homes.push(home);
+  const kit = kitDir(home);
+  mkdirSync(join(kit, "pipeline"), { recursive: true });
+  const rkHome = reelKitHome(home);
+  mkdirSync(dirname(venvPython(home)), { recursive: true });
+  const bin = binDir(home);
+  mkdirSync(bin, { recursive: true });
+  const project = join(workFolder(home), "Pricing", "Pricing, Reel 2 Reel Kit v1");
+  for (const folder of ["public", "assets", "cards/c1", "work"]) mkdirSync(join(project, folder), { recursive: true });
+  writeFileSync(join(project, "assets", "aroll.mp4"), "the J-cut picture");
+  const style = join(rkHome, STYLE_WORK, "change-1");
+  for (const folder of ["assets", "style/board/_work/hifi"]) mkdirSync(join(style, folder), { recursive: true });
+  writeFileSync(join(style, "assets", "aroll.mp4"), "a frame's clip");
+  const outside = join(home, "Outside");
+  mkdirSync(outside, { recursive: true });
+  writeFileSync(join(outside, "her.mp4"), "hers");
+  return { home, kit, rkHome, bin, project, style, outside, ctx: { project, kit, rkHome, bin }, styleCtx: { project: style, kit, rkHome, bin } };
+}
+const decide = (w, at, args, ctx = w.ctx) => hfDecision({ cwd: at, args }, ctx);
+/** The worker's own command for the same words, as the hook is handed it (reel-kit-hf.test.js `hooked`). */
+const hooked = (w, at, args) => {
+  const command = [`"${join(w.bin, "npx")}"`, "--in", `"${at}"`, "-y", `hyperframes@${PIN.hyperframes.version}`, ...args].join(" ");
+  return workerDecision({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command, description: "a step" }, cwd: w.project, session_id: "s" }, w.ctx).decision;
+};
+
+describe("the table admits exactly cutout.py's own call", () => {
+  it("is cutout.py's words, word for word, as Reel Kit 1.2.0 writes them", () => {
+    assert.deepEqual(CUTOUT_WORDS, ["remove-background", "assets/aroll.mp4", "-o", "assets/subject.webm", "--quality", "best"]);
+    assert.ok(Object.isFrozen(CUTOUT_WORDS));
+  });
+
+  it("runs it in the edit's own folder, as the cutout, and nothing else as the cutout", () => {
+    const w = world();
+    const said = decide(w, w.project, [...CUTOUT_WORDS]);
+    assert.deepEqual([said.decision, said.cwd, said.cutout], ["run", w.project, true]);
+    // A cutout made before (cutout.py run again) is written over: a plain file is there.
+    writeFileSync(join(w.project, "assets", "subject.webm"), "the cutout before");
+    assert.equal(decide(w, w.project, [...CUTOUT_WORDS]).decision, "run");
+    // Every other call Studio runs is no cutout.
+    const check = decide(w, join(w.project, "public"), ["check"]);
+    assert.deepEqual([check.decision, check.cutout], ["run", false]);
+  });
+
+  it("refuses any other background removal, by the cutout's own reason: other words, another folder, a style job's board", () => {
+    const w = world();
+    const words = [
+      ["remove-background", "assets/aroll.mp4", "-o", "assets/subject.webm"],
+      ["remove-background", "assets/aroll.mp4", "-o", "assets/subject.webm", "--quality", "fast"],
+      ["remove-background", "assets/aroll.mp4", "-o", "assets/subject.webm", "--quality", "best", "--device", "cpu"],
+      ["remove-background", "assets/aroll.mp4", "-o", "assets/subject.webm", "--quality", "best", "--background-output", "assets/plate.webm"],
+      ["remove-background", "assets/aroll.mp4", "-o", "assets/subject.mov", "--quality", "best"],
+      ["remove-background", "assets/aroll.mp4", "-o", join(w.project, "assets", "subject.webm"), "--quality", "best"],
+      ["remove-background", join(w.outside, "her.mp4"), "-o", "assets/subject.webm", "--quality", "best"],
+      ["remove-background", "../../Outside/her.mp4", "-o", "assets/subject.webm", "--quality", "best"],
+      ["remove-background", "assets/aroll.mp4", "--output", "assets/subject.webm", "--quality", "best"],
+      ["remove-background", "--quality", "best", "assets/aroll.mp4", "-o", "assets/subject.webm"],
+      ["remove-background", "--info"],
+      ["remove-background", "frame.jpg", "-o", "subject.png"]
+    ];
+    for (const args of words) {
+      const said = decide(w, w.project, args);
+      assert.deepEqual([said.decision, said.why], ["refuse", "cutout"], args.join(" "));
+    }
+    for (const at of [join(w.project, "public"), join(w.project, "assets"), join(w.project, "cards", "c1"), join(w.project, "work")]) {
+      assert.deepEqual([decide(w, at, [...CUTOUT_WORDS]).decision, decide(w, at, [...CUTOUT_WORDS]).why], ["refuse", "cutout"], at);
+    }
+    // A style job's board asks for a frame's cutout; its copy runs none.
+    assert.equal(decide(w, join(w.style, "style", "board", "_work", "hifi"), ["remove-background", "frame.jpg", "-o", "subject.png"], w.styleCtx).why, "cutout");
+    assert.equal(decide(w, w.style, [...CUTOUT_WORDS], w.styleCtx).why, "cutout");
+  });
+
+  it("runs it only on the edit's own picture and into its own assets: never through a link, a folder or a picture that isn't there", () => {
+    const refusedFor = (change) => {
+      const w = world();
+      change(w);
+      const said = decide(w, w.project, [...CUTOUT_WORDS]);
+      return [said.decision, said.why];
+    };
+    const assets = (w) => join(w.project, "assets");
+    // assets/ a link: out of the project, or to another folder in it.
+    assert.deepEqual(refusedFor((w) => (rmSync(assets(w), { recursive: true }), symlinkSync(w.outside, assets(w)))), ["refuse", "cutout"]);
+    assert.deepEqual(refusedFor((w) => (rmSync(assets(w), { recursive: true }), symlinkSync(join(w.project, "public"), assets(w)))), ["refuse", "cutout"]);
+    // aroll.mp4 a link to her file, a folder, or not there.
+    assert.deepEqual(refusedFor((w) => (rmSync(join(assets(w), "aroll.mp4")), symlinkSync(join(w.outside, "her.mp4"), join(assets(w), "aroll.mp4")))), ["refuse", "cutout"]);
+    assert.deepEqual(refusedFor((w) => (rmSync(join(assets(w), "aroll.mp4")), mkdirSync(join(assets(w), "aroll.mp4")))), ["refuse", "cutout"]);
+    assert.deepEqual(refusedFor((w) => rmSync(join(assets(w), "aroll.mp4"))), ["refuse", "cutout"]);
+    // A hard link is a plain file to a sandbox: aroll.mp4 with a second name (her file's) is not the edit's own picture.
+    assert.deepEqual(refusedFor((w) => (rmSync(join(assets(w), "aroll.mp4")), linkSync(join(w.outside, "her.mp4"), join(assets(w), "aroll.mp4")))), ["refuse", "cutout"]);
+    // subject.webm a link (HyperFrames renames its output over the name, so a link there would be replaced, but nothing is run through
+    // one) or a folder.
+    assert.deepEqual(refusedFor((w) => symlinkSync(join(w.outside, "her.mp4"), join(assets(w), "subject.webm"))), ["refuse", "cutout"]);
+    assert.deepEqual(refusedFor((w) => mkdirSync(join(assets(w), "subject.webm"))), ["refuse", "cutout"]);
+    // The project itself reached by a link is judged by its real path, as every call is: it is the project, and runs.
+    const w = world();
+    const link = join(w.home, "a-link");
+    symlinkSync(w.project, link);
+    assert.deepEqual([decide(w, link, [...CUTOUT_WORDS]).decision, decide(w, link, [...CUTOUT_WORDS]).cwd], ["run", w.project]);
+  });
+
+  it("is Reel Kit's Python's to ask for: the worker's own command is refused it", () => {
+    const w = world();
+    assert.equal(hooked(w, w.project, [...CUTOUT_WORDS]), "deny");
+    assert.equal(hooked(w, join(w.project, "public"), [...CUTOUT_WORDS]), "deny");
+  });
+
+  it("says why in one plain line each: any other background removal, and a Mac whose cutout isn't set up", () => {
+    assert.match(hfRefusal("cutout"), /^Studio's Reel Kit worker [^\n]+cutout\.py/);
+    assert.match(hfRefusal("cutoutMissing"), /^Studio's Reel Kit worker [^\n]+set up/);
+    assert.match(hfRefusal("cutoutMissing"), /install/);
+    for (const line of [hfRefusal("cutout"), hfRefusal("cutoutMissing")]) assert.ok(!line.includes("\n") && line.length < 220, line);
+    assert.notEqual(hfRefusal("cutout"), hfRefusal("cutoutMissing"));
+    assert.match(hfSaid(["remove-background", "S3CRET"], "cutoutMissing"), /^remove-background, .*set up/);
+    assert.doesNotMatch(hfSaid(["remove-background", "S3CRET"], "cutout"), /S3CRET/);
+  });
+});
+
+// --- The cutout's profile ---
+
+const FIXED = "/Users/sallie";
+const facts = factsOf(FIXED, { root: `${FIXED}/Dropbox/BRIMM Video`, machine: "Mac Studio" }, { tmp: "/private/tmp", uid: 501, env: {} });
+const project = `${FIXED}/BRIMM Video Work/Pricing/Pricing, Reel 2 Reel Kit v1`;
+const tmp = `${FIXED}/BRIMM Video Work/.reel-kit/tmp/abc123-reel-2-v1`;
+const rkHome = reelKitHome(FIXED);
+const NODE = "/opt/homebrew/Cellar/node/26.11.1/bin/node";
+const OWN_FFMPEG = `${rkHome}/tools/ffmpeg-9.0.2/ffmpeg`;
+const given = { checkout: `${FIXED}/Studio`, project, kit: kitDir(FIXED), rkHome, facts, tmp, cutout: cutoutHome(FIXED), programs: [NODE, OWN_FFMPEG, `${rkHome}/tools/ffmpeg-9.0.2/ffprobe`] };
+/** Every place a kind of rule names, by `(subpath …)` or `(literal …)`: `{ subpath: [...], literal: [...] }`. */
+function placesOf(text, start) {
+  const found = { subpath: [], literal: [] };
+  for (const line of text.split("\n").filter((l) => l.startsWith(start))) {
+    for (const [, kind, path] of line.matchAll(/\((subpath|literal) "((?:[^"\\]|\\.)*)"\)/g)) found[kind].push(path.replace(/\\(["\\])/g, "$1"));
+  }
+  return found;
+}
+const under = (paths, place) => paths.some((path) => place === path || place.startsWith(`${path}/`));
+
+describe("the cutout's profile", () => {
+  it("has no network at all: not even the loopback a render's Chrome is given", () => {
+    const text = cutoutProfile(given);
+    const lines = text.trim().split("\n");
+    assert.equal(lines.at(-1), "(deny network*)");
+    assert.equal(lines.filter((line) => /network/.test(line)).length, 1);
+    for (const need of CHROME_NEEDS) assert.ok(!text.includes(need), need);
+    assert.doesNotMatch(text, /localhost|mach-register|Chromium|system-sched/);
+    assert.match(lines[0], /^\(version 1\)$/);
+    assert.equal(lines[1], "(deny default)");
+  });
+
+  it("reads exactly the model and onnxruntime-node of the cutout's home, and none of the rest of it", () => {
+    const text = cutoutProfile(given);
+    const reads = placesOf(text, "(allow file-read* ");
+    const { model, runtime } = cutoutLayout(cutoutHome(FIXED));
+    assert.ok(reads.literal.includes(model) && reads.literal.includes(`/System/Volumes/Data${model}`), "the model, by itself, in both spellings");
+    assert.ok(reads.subpath.includes(runtime) && reads.subpath.includes(`/System/Volumes/Data${runtime}`), "onnxruntime-node's folder");
+    assert.ok(!under(reads.subpath, cutoutHome(FIXED)) && !reads.literal.includes(cutoutHome(FIXED)), "never the cutout's home as a whole");
+    assert.ok(!under([...reads.subpath, ...reads.literal], join(cutoutHome(FIXED), ".studio-pin.json")));
+    // And of the rest of Reel Kit: its own HyperFrames, which it runs, and nothing else.
+    assert.ok(reads.subpath.includes(hfDir(FIXED)));
+    for (const place of [kitDir(FIXED), `${rkHome}/tools`, `${rkHome}/tools/studio/hf-answers/other`, `${rkHome}/tools/bin`, `${rkHome}/.venv`, `${rkHome}/models`, `${rkHome}/style`, `${rkHome}/fx`, `${rkHome}/cards`, `${rkHome}/hf`, `${rkHome}/trials`, `${FIXED}/.cache/hyperframes/chrome`, `${FIXED}/.cache/hyperframes/background-removal/models/u2net_human_seg.onnx`]) {
+      assert.ok(!under(reads.subpath, place) && !reads.literal.includes(place), place);
+    }
+  });
+
+  it("runs only the programs it is given, one inside REEL_KIT_HOME by itself, and denies every gated place after them", () => {
+    const text = cutoutProfile(given);
+    const reads = placesOf(text, "(allow file-read* ");
+    assert.ok(reads.subpath.includes("/opt/homebrew/Cellar/node/26.11.1"), "Studio's node, by the folder it is installed in");
+    assert.ok(reads.literal.includes(OWN_FFMPEG) && reads.literal.includes(`${rkHome}/tools/ffmpeg-9.0.2/ffprobe`), "Reel Kit's own ffmpeg and ffprobe, each by itself");
+    assert.ok(!reads.subpath.includes(`${rkHome}/tools/ffmpeg-9.0.2`) && !reads.subpath.includes(`${rkHome}/tools`));
+    const lines = text.split("\n");
+    const programs = lines.findIndex((line) => line.startsWith("(allow file-read* ") && line.includes(NODE.split("/bin/")[0]));
+    const homeDeny = lines.findIndex((line) => line.startsWith("(deny file-read* ") && line.includes(`(subpath "${FIXED}")`));
+    assert.ok(homeDeny > 0 && programs > homeDeny, "the home is denied, then the programs read back");
+  });
+
+  it("writes only the project and the run's temp folder, never Studio's own names there, and never takes either away", () => {
+    const text = cutoutProfile(given);
+    const writes = placesOf(text, "(allow file-write* ");
+    assert.deepEqual(writes.subpath.sort(), [project, tmp, `/System/Volumes/Data${project}`, `/System/Volumes/Data${tmp}`].sort());
+    assert.deepEqual(writes.literal, []);
+    // Studio's own names, at any depth under either, as the render's profile denies them for the same two folders.
+    const ownLine = (profile) => profile.split("\n").filter((line) => line.startsWith("(deny file-write* "));
+    assert.deepEqual(ownLine(text), ownLine(renderProfile(given)));
+    assert.ok(ownLine(text).some((line) => line.includes("(regex ") && line.includes("[eE][nN][vV]")) && OWN_NAMES.length > 0);
+    assert.deepEqual(placesOf(text, "(deny file-write-unlink ").literal.sort(), writes.subpath.sort());
+  });
+
+  it("reads no .env, after every read it allows", () => {
+    const lines = cutoutProfile(given).split("\n");
+    const at = lines.findIndex((line) => line.startsWith("(deny file-read* (regex "));
+    const lastAllow = lines.reduce((last, line, i) => (line.startsWith("(allow file-read") ? i : last), -1);
+    assert.ok(at > lastAllow, lines.join("\n"));
+  });
+
+  it("leaves the render's profile as it was", () => {
+    const render = renderProfile(given);
+    for (const need of CHROME_NEEDS) assert.ok(render.includes(need), need);
+    assert.notEqual(render, cutoutProfile(given));
+  });
+
+  it("throws for a cutout's home that isn't a whole path", () => {
+    assert.throws(() => cutoutProfile({ ...given, cutout: "tools/cutout" }), /whole path/);
+    assert.throws(() => cutoutProfile({ ...given, cutout: undefined }), /whole path/);
+  });
+});

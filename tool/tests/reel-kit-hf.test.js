@@ -218,7 +218,8 @@ describe("the one table for HyperFrames: the hook's and Studio's own, exactly th
         assert.equal(hooked(w, join(w.project, at), [command]), "deny", command);
       }
     }
-    // cutout.py's own call, in the project's top: refused for now, by its own line (Jason's to decide: the model it needs is not set up).
+    // cutout.py's own call, in the project's top, with no picture cut there to cut out: refused by the cutout's own line (the shapes the
+    // cutout runs in are tests/reel-kit-cutout.test.js's).
     const cutout = hfDecision({ cwd: w.project, args: ["remove-background", "assets/aroll.mp4", "-o", "assets/subject.webm", "--quality", "best"] }, w.ctx);
     assert.deepEqual([cutout.decision, cutout.why], ["refuse", "cutout"]);
     assert.match(hfRefusal("cutout"), /cutout/);
@@ -277,7 +278,7 @@ describe("the one table for HyperFrames: the hook's and Studio's own, exactly th
     assert.equal(said(w, join(w.style, "style", "board", "_work"), snap, w.styleCtx), "refuse");
     assert.equal(said(w, join(w.style, "style", "board"), snap, w.styleCtx), "refuse");
     assert.equal(said(w, join(w.style, "style", "board", "_work", "hifi"), ["render", "-o", "x.mp4"], w.styleCtx), "refuse");
-    // board.py's own cutout of a frame is refused as the edit's is, and board.py goes on without it.
+    // board.py's own cutout of a frame is refused (Studio makes only cutout.py's), and board.py goes on without it.
     assert.equal(why(w, join(w.style, "style", "board", "_work", "hifi"), ["remove-background", "frame.jpg", "-o", "subject.png"], w.styleCtx), "cutout");
     // An edit has no board: the same folder in an edit's project is refused.
     assert.equal(said(w, join(w.project, "style", "board", "_work", "hifi"), snap), "refuse");

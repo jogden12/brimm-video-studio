@@ -493,6 +493,38 @@ function outputInto(output, cwd, into, roots) {
   }
 }
 
+/** cutout.py's one call (Reel Kit 1.2.0's pipeline/cutout.py), word for word: the speaker cut out of the J-cut picture into
+    `assets/subject.webm`, run in the edit's own folder. The only background removal Studio runs (Jason, 2026-12-02: "Build it, after
+    this merge"), and it runs it under a profile of its own (reel-kit-profile.js cutoutProfile). */
+export const CUTOUT_WORDS = Object.freeze(["remove-background", "assets/aroll.mp4", "-o", "assets/subject.webm", "--quality", "best"]);
+
+/** Whether a path (no link followed) is a plain file with no second name (a hard link is a plain file to a sandbox, and its bytes may
+    be another file's), or nothing at all when `absent` allows it. */
+function plainFile(path, absent = false) {
+  try {
+    const at = lstatSync(path);
+    return at.isFile() && at.nlink === 1;
+  } catch (e) {
+    return absent && e.code === "ENOENT";
+  }
+}
+
+/** Why the background removal `words` run in `cwd` (real) is NOT cutout.py's, as a fixed word ("cutout"), or "" when it is: exactly
+    CUTOUT_WORDS, in an edit's own folder (never a style job's), its assets/ a folder of its own there (no link), its aroll.mp4 a plain
+    file of one name (no link, no hard link), and its subject.webm a plain file of one name or not there yet (HyperFrames writes it beside, then renames it over the name: never
+    a folder or a link there). */
+function cutoutWhy(words, cwd, roots) {
+  if (words.length !== CUTOUT_WORDS.length || words.some((word, i) => word.quoted || word.text !== CUTOUT_WORDS[i])) return "cutout";
+  if (roots.style || cwd !== roots.project) return "cutout";
+  const assets = join(roots.project, "assets");
+  try {
+    if (!lstatSync(assets).isDirectory()) return "cutout";
+  } catch {
+    return "cutout";
+  }
+  return plainFile(join(assets, "aroll.mp4")) && plainFile(join(assets, "subject.webm"), true) ? "" : "cutout";
+}
+
 /** The one table for HyperFrames, the hook's (the worker's own command) and Studio's (what the worker's npx asks, for the worker and for
     Reel Kit's Python alike: hfDecision): why it may NOT be run with `words` (what follows `npx -y hyperframes@<pin>`: its command first)
     in the folder `cwd` (real), as a fixed word, or "" when it may. Exactly the shapes Reel Kit makes:
@@ -506,14 +538,14 @@ function outputInto(output, cwd, into, roots) {
       by Studio's review of the cards, not by this table;
     - "words" for anything else after a command it knows: no folder or file named on its own (HyperFrames takes one as the project to
       work on, so the video could be rendered from a card's folder), no other option;
-    - "cutout" for `remove-background` (cutout.py's, and board.py's: the model it needs is not set up on any Mac, and whether Studio
-      serves it is Jason's to decide) and "browser" for `browser` (an effect's own script asking where the browser is, to start it
-      itself): each refused in its own plain line;
+    - `remove-background` only as cutout.py asks for it (CUTOUT_WORDS, cutoutWhy), and "cutout" for any other (board.py's frame, an
+      effect's own script's), and "browser" for `browser` (an effect's own script asking where the browser is, to start it itself):
+      each refused in its own plain line;
     - "command" for every other command (publish, cloud, lambda, cloudrun, auth, preview, open, …). */
 function hfWhy(words, cwd, roots) {
   const [command, ...rest] = words;
   if (command === undefined || command.quoted) return "command";
-  if (command.text === "remove-background") return "cutout";
+  if (command.text === "remove-background") return cutoutWhy(words, cwd, roots);
   if (command.text === "browser") return "browser";
   if (!Object.hasOwn(HF_OPTIONS, command.text)) return "command";
   const given = hfOptions(command.text, rest);
@@ -642,7 +674,8 @@ export function workerDecision(input, ctx) {
 export const HF_REFUSED = "Studio's Reel Kit worker does not run HyperFrames that way: only what tool/reel-kit/WORKER.md lists, inside this project.";
 /** What the two refusals with a reason of their own are told, each one fixed line. */
 const HF_REFUSALS = Object.freeze({
-  cutout: "Studio's Reel Kit worker can't run HyperFrames' background removal yet, so the cutout can't be made here: that waits on Jason.",
+  cutout: "Studio's Reel Kit worker runs HyperFrames' background removal only as cutout.py asks for it, in the edit's own folder: no other cutout is made here.",
+  cutoutMissing: "Studio's Reel Kit worker can't make the cutout yet: it isn't set up on this Mac, and Reel Kit's install sets it up. Ask Jason.",
   browser: "Studio's Reel Kit worker has no browser to hand to a script: an effect whose own script starts a browser can't be made here."
 });
 /** The one line a refused request is told, by the table's reason `why`. */
@@ -650,7 +683,8 @@ export const hfRefusal = (why) => (typeof why === "string" && Object.hasOwn(HF_R
 /** What the log says of each reason. */
 const HF_WHYS = Object.freeze({
   command: "not a command Studio runs", folder: "not in a folder it may run in", words: "not with those words", output: "its output is not where it may write",
-  cutout: "the cutout is not set up", browser: "no browser is handed to a script", request: "it was not a request Studio reads"
+  cutout: "not the cutout cutout.py asks for", cutoutMissing: "the cutout is not set up on this Mac", browser: "no browser is handed to a script",
+  request: "it was not a request Studio reads"
 });
 /** HyperFrames 0.8.139's commands, by name: the only words of a request a log may hold. */
 const HF_NAMES = Object.freeze(["check", "lint", "snapshot", "render", "remove-background", "browser", "init", "add", "catalog", "media-use", "play", "present", "preview",
@@ -671,11 +705,12 @@ const HF_WORDS_MOST = 200;
     HyperFrames' Chrome can't run in the worker's sandbox; RK21, option 1), by the hook's own table (hfWhy): `request` is `{ cwd, args }`,
     the folder the npx was run in and its words after `-y hyperframes@<pin>`, both written by code inside the worker's sandbox, so
     nothing in them is believed: the folder is judged by its real path and must be there, inside the project, and every word by the
-    table. `{ decision: "run", cwd, why: "", reason: "" }`, `cwd` the real folder to run it in, or `{ decision: "refuse", cwd: null,
-    why, reason }`, `why` the table's fixed word ("request" for one that is no request at all) and `reason` the one line it is told
-    (hfRefusal). `ctx` is `{ project, kit, rkHome, bin }`, as WORKER_TOOLS takes it. Anything it cannot judge is refused. */
+    table. `{ decision: "run", cwd, cutout, why: "", reason: "" }`, `cwd` the real folder to run it in and `cutout` true for cutout.py's
+    background removal (run under the cutout's own profile and home), or `{ decision: "refuse", cwd: null, cutout: false, why, reason }`,
+    `why` the table's fixed word ("request" for one that is no request at all) and `reason` the one line it is told (hfRefusal). `ctx` is
+    `{ project, kit, rkHome, bin }`, as WORKER_TOOLS takes it. Anything it cannot judge is refused. */
 export function hfDecision(request, ctx) {
-  const refuse = (why) => ({ decision: "refuse", cwd: null, why, reason: hfRefusal(why) });
+  const refuse = (why) => ({ decision: "refuse", cwd: null, cutout: false, why, reason: hfRefusal(why) });
   try {
     if (!isObject(request) || typeof request.cwd !== "string" || !Array.isArray(request.args)) return refuse("request");
     const { args } = request;
@@ -685,7 +720,7 @@ export function hfDecision(request, ctx) {
     const cwd = realOf(request.cwd);
     if (!within(roots.project, cwd) || !isFolder(cwd)) return refuse("folder");
     const why = hfWhy(args.map((text) => ({ text, quoted: false })), cwd, roots);
-    return why === "" ? { decision: "run", cwd, why: "", reason: "" } : refuse(why);
+    return why === "" ? { decision: "run", cwd, cutout: args[0] === CUTOUT_WORDS[0], why: "", reason: "" } : refuse(why);
   } catch {
     return refuse("request");
   }
