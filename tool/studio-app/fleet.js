@@ -165,7 +165,9 @@ export function linesOf(report, { feedRead = true, shippedFault = null } = {}) {
 
 /** What was read of each listed Mac's status file, by its name: null when there is none, { unreadable: true } when it cannot be
     brought down or read, is longer than STATUS_MAX_BYTES, is not JSON, does not hold to the schema or names another Mac, and
-    { status } when it will do. Only each listed Mac's own file is read; the folder is never listed. */
+    { status } when it will do. The file's name is the Mac's identity: a status names the listed Mac when its machine makes the
+    same file name (macOS's curly apostrophe and the list's straight one alike), and fleetFault lets no two listed Macs share one.
+    Only each listed Mac's own file is read; the folder is never listed. */
 export async function readStatuses({ list, root, deps }) {
   const statuses = Object.create(null);
   for (const mac of list.macs) {
@@ -182,7 +184,7 @@ async function readStatus(file, machine, deps) {
     if (!deps.isWhole(file)) await deps.readThrough(file);
     if (deps.size(file) > STATUS_MAX_BYTES) return unreadable;
     const status = JSON.parse(deps.readFile(file));
-    if (statusFault(status) !== "" || status.machine !== machine) return unreadable;
+    if (statusFault(status) !== "" || statusFileName(status.machine) !== statusFileName(machine)) return unreadable;
     return { status };
   } catch {
     return unreadable;
@@ -257,7 +259,7 @@ async function itemsOf(file, deps) {
 }
 
 /** ship.sh --promote's question: whether an early Mac's status proves the release, as the text and status the command gives. When
-    none does, the reason is the first early Mac's. */
+    none does, the reason is the first early Mac's: that its status file cannot be read, or why its status does not prove it. */
 function canaryAnswer(list, statuses, release) {
   const n = release.build;
   const early = list.macs.filter((mac) => mac.updates === "early");
@@ -265,7 +267,9 @@ function canaryAnswer(list, statuses, release) {
   const proving = early.find((mac) => entryOf(statuses, mac.machine)?.status && proves(entryOf(statuses, mac.machine).status, release) === "");
   if (proving) return { text: `${proving.machine} reports build ${n}, finished, with every check passed.\n`, status: 0 };
   const { machine } = early[0];
-  const status = entryOf(statuses, machine)?.status;
+  const entry = entryOf(statuses, machine);
+  if (entry !== null && !entry.status) return { text: `${machine}'s status file cannot be read.\n`, status: 1 };
+  const status = entry?.status;
   const why = status ? proves(status, release) : "build";
   if (why === "commit") return { text: `${machine} reports build ${n} from another commit.\n`, status: 1 };
   if (why === "check") {
