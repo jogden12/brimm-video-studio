@@ -539,12 +539,14 @@ describe("RK21's harness: probe, the worker's sandbox without its guard (D4)", (
     assert.ok(!denied.includes("Bash"));
     for (const tool of ["Read", "Edit", "Write", "Glob", "Grep", "Agent", "WebFetch"]) assert.ok(denied.includes(tool), tool);
     // Every rule the worker is denied (its Edit() rules for Studio's own names among them, which Claude Code merges into the sandbox)
-    // is the probe's too, in its settings and on its command line: its sandbox is the worker's own (V11).
+    // is the probe's too, in its settings: its sandbox is the worker's own (V11). Its command line, as the worker's, gives the bare tool
+    // names alone, since Claude Code parts a rule with a path in it at its spaces, commas and first ")" (RK7-3).
     assert.ok(worker.permissions.deny.some((rule) => rule.startsWith("Edit(")), "the worker has Edit() rules to compare");
     for (const rule of worker.permissions.deny) {
       assert.ok(probe.permissions.deny.includes(rule), `settings: ${rule}`);
-      assert.ok(denied.includes(rule), `command line: ${rule}`);
+      assert.equal(denied.includes(rule), !/[\s,()]/.test(rule), `command line: ${rule}`);
     }
+    for (const rule of denied) assert.doesNotMatch(rule, /[\s,()]/, rule);
     const lines = call.prompt.trim().split("\n");
     assert.equal(lines.length, 2);
     assert.match(lines[0], /Bash/);

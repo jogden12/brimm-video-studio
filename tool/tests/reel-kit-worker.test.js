@@ -17,7 +17,9 @@ import { answersDirOf, askDirOf } from "../reel-kit-hf.js";
 import { CHROME_NEEDS, cutoutProfile, renderProfile } from "../reel-kit-profile.js";
 import { isRunning as isRunningPid } from "../run.js";
 import { markReady, standInClaudeTmp } from "./reel-kit-ready.js";
-import { compositionFingerprint, readState, writeState } from "../reel-kit-project.js";
+import { compositionFingerprint, projectFolderOf, readState, writeState } from "../reel-kit-project.js";
+import { episodeFolderName } from "../names.js";
+import { projectName } from "../project.js";
 import { pinHooks } from "../reel-kit-state.js";
 import { factsOf, workFolder } from "../settings.js";
 import { bashNeeds, bothSpellings, gatedPlaces, realOf as placeReal } from "../places.js";
@@ -656,10 +658,11 @@ describe("the worker's tools", () => {
       "--setting-sources", "", "--settings", "/s/w.json", "--output-format", "stream-json", "--verbose", "--session-id"
     ]);
     // The allow rules live only in the settings file: a settings file Claude Code passes over in -p then leaves dontAsk with nothing
-    // allowed (no sandbox, no hook, but nothing runs), never the command line's allow list without them. The deny rules stay on it too.
+    // allowed (no sandbox, no hook, but nothing runs), never the command line's allow list without them. The deny list's bare tool names
+    // stay on it too.
     assert.ok(!args.includes("--allowedTools") && !args.includes("--allowed-tools"));
     assert.ok(!args.some((arg) => arg.includes("Read(//p/**)") || arg.includes("ffmpeg")));
-    // Each rule is one argument of its own, so a path with a space in it is never split.
+    // Each bare tool name is one argument of its own; a rule with a path in it is the settings file's alone (RK7-3).
     assert.deepEqual(args.slice(args.indexOf("--disallowedTools") + 1), ["WebFetch", "mcp__*"]);
     for (const never of ["--mcp-config", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--add-dir", "--plugin-dir", "--agents"]) {
       assert.ok(!args.includes(never), never);
@@ -699,7 +702,7 @@ describe("the worker's tools", () => {
     assert.equal(run.cwd, realpathSync(w.project));
     assert.deepEqual(run.args.slice(0, 11), ["-p", "--model", "claude-opus-5-5", "--permission-mode", "dontAsk", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "", "--settings", file]);
     assert.ok(!run.args.includes("--allowedTools"));
-    assert.deepEqual(run.args.slice(run.args.indexOf("--disallowedTools") + 1), WORKER_TOOLS({ ...w.ctx, tmp: runTmp, claudeTmp }).disallowed);
+    assert.deepEqual(run.args.slice(run.args.indexOf("--disallowedTools") + 1), [...tools.NEVER_TOOLS]);
     // Its environment is Reel Kit's own, offline, with nothing of a test's or of Claude Code's chat in it.
     assert.equal(run.env.REEL_KIT_HOME, w.rkHome);
     assert.equal(run.env.HF_HUB_OFFLINE, "1");
@@ -711,6 +714,32 @@ describe("the worker's tools", () => {
     writeFileSync(join(workerTmp(w.home, "abc123-reel-2-v1"), "left over"), "x");
     await runJob(ctxOf(w), { dir: w.project, job: "revise" }, depsOf(w, standIn(w)));
     assert.ok(!existsSync(join(workerTmp(w.home, "abc123-reel-2-v1"), "left over")));
+  });
+
+  it("gives claude's command line only the deny rules that are bare tool names: a rule with a path is the settings file's alone (RK7-3)", () => {
+    // Claude Code 2.1.334 parts each value of --disallowedTools at a space or a comma outside parentheses, and the first ")" ends the
+    // parentheses. An episode's folder is "<day> <name> (<Mac>)", so a project's Edit() rules came apart there and each later word of
+    // its name became a rule of its own: "How to Read your P&L" took Read from the worker.
+    const w = world();
+    const folder = episodeFolderName([], "2026-12-02", "How to Read your P&L", "Mac Studio");
+    const project = projectFolderOf(w.home, folder, `${projectName({ name: "How to Read your P&L", part: "main", id: "ep-4a1765" })} Reel Kit v1`);
+    const tmp = workerTmp(w.home, "4a1765-main-v1");
+    const claudeTmp = join(w.home, "cc", "rk-4a1765");
+    const lists = WORKER_TOOLS({ ...w.ctx, project, tmp, claudeTmp });
+    const args = workerArgs({ settingsFile: "/s/w.json", disallowed: lists.disallowed, session: "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed" });
+    const denied = args.slice(args.indexOf("--disallowedTools") + 1);
+    // Whole tool names alone, one argument each: none holds a space, a comma or a parenthesis, so Claude Code parts nothing of the line.
+    assert.deepEqual(denied, [...tools.NEVER_TOOLS]);
+    for (const rule of denied) assert.doesNotMatch(rule, /[\s,()]/, rule);
+    // No word of the path is a rule of its own: the worker keeps every tool it is offered.
+    for (const offered of WORKER_OFFERED) assert.ok(!denied.includes(offered), offered);
+    // The settings file holds every rule whole, the project's and the temp folders' among them: Claude Code reads one string there as one rule.
+    const facts = factsOf(w.home, settingsOf(w.home), { uid: process.getuid() });
+    const settings = workerSettings({ checkout: CHECKOUT, node: process.execPath, ...w.ctx, project, facts, tmp, claudeTmp });
+    assert.deepEqual(settings.permissions.deny, lists.disallowed);
+    assert.ok(settings.permissions.deny.some((rule) => rule.startsWith("Edit(") && rule.includes("(Mac Studio)/How to Read your P&L main 4a1765 Reel Kit v1/")));
+    // "carry on" is run with the same list.
+    assert.deepEqual(workerArgs({ settingsFile: "/s/w.json", disallowed: lists.disallowed, resume: "abc" }).slice(-denied.length - 1), ["--disallowedTools", ...denied]);
   });
 
   it("holds every command in Claude Code's sandbox: off the network, writing only in the project, kept out of the gated places", () => {

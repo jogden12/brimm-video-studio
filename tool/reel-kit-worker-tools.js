@@ -182,8 +182,8 @@ function programsOf({ kit, rkHome, bin }) {
 
 /** The worker's tools for the project `project`, the kit `kit`, REEL_KIT_HOME `rkHome`, its tools/bin `bin`, the run's temp folder `tmp`
     and its folder for Claude Code's temp files `claudeTmp` (each, when given: its Edit() deny rules), `allowed` and `disallowed`,
-    Claude Code's permission rules as the settings file's allow and deny lists hold them (only the deny list also goes on the command line,
-    as --disallowedTools), and `programs`, the exact spellings the hook's table checks a command against. One table for both: the hook (workerDecision) is
+    Claude Code's permission rules as the settings file's allow and deny lists hold them (only the deny list's bare tool names also go on
+    the command line, as --disallowedTools: workerArgs), and `programs`, the exact spellings the hook's table checks a command against. One table for both: the hook (workerDecision) is
     built on this, never beside it. Glob and Grep are under the Read rules, as Claude Code judges them. */
 export function WORKER_TOOLS({ project, kit, rkHome, bin, tmp, claudeTmp }) {
   for (const [name, path] of Object.entries({ project, kit, rkHome, bin })) {
@@ -938,7 +938,7 @@ export function workerSandbox({ checkout, project, kit, rkHome, facts, tmp, clau
     folder's guard: studio.js settingsOf); the permission lists of WORKER_TOOLS in the mode that refuses anything not on them without asking;
     the bypass and auto modes off; Claude Code's /feedback and its transcript-share survey off; the helper agents on the worker's model;
     memory, dreams and skills' shell off; hooks said to be on; and every command in Claude Code's sandbox (workerSandbox). Only keys Claude Code knows: in `-p` a settings file that fails its check is
-    passed over without a word; the allow rules are only here (workerArgs gives only the deny list), so nothing is allowed then. */
+    passed over without a word; the allow rules are only here (workerArgs gives only the deny list's bare tool names), so nothing is allowed then. */
 export function workerSettings({ checkout, node, project, kit, rkHome, bin, facts, tmp, claudeTmp }) {
   const { allowed, disallowed } = WORKER_TOOLS({ project, kit, rkHome, bin, tmp, claudeTmp });
   return {
@@ -955,20 +955,27 @@ export function workerSettings({ checkout, node, project, kit, rkHome, bin, fact
   };
 }
 
+/** Whether a deny rule goes on claude's command line too: a bare tool name, with no space, comma or parenthesis in it (RK7-3). Claude Code
+    2.1.334 parts each value of --disallowedTools at a space or a comma outside parentheses, and the first ")" ends the parentheses, so a
+    rule with a path in it came apart there (an episode's folder is "<day> <name> (<Mac>)") and each later word of the path became a rule of
+    its own: one that is a tool's name, as "Read" in "How to Read your P&L", took that tool from the worker. The settings file holds every
+    rule, whole (workerSettings: permissions.deny, where one string is one rule), as Claude Code's own warning for such a list says to. */
+const bareRule = (rule) => !/[\s,()]/.test(rule);
+
 /** What `claude` is run with for the worker (Decision 4): it prints and stops, on the worker's model, in the mode that refuses anything not
     allowed without asking, with no MCP server, no skill or slash command, no setting source but its own settings file (`--setting-sources ""`
     keeps out the user's, the project's and the local settings; `--settings` is loaded beside them, checked against `claude --help` 2.1.318),
     and its stream of events as JSON lines. `session` names a new session (`--session-id`, so it is known before the first event); `resume`
-    carries on an earlier one (`--resume`). The deny list last, each rule one argument of its own, so a path with a space in it is never
-    split. No allow list: the allow rules live only in the settings file, beside its sandbox and hook, so a settings file Claude Code
-    passes over in `-p` leaves dontAsk with nothing allowed (the job ends unfinished) rather than the allow rules without the sandbox.
-    The prompt goes in on standard input. */
+    carries on an earlier one (`--resume`). The deny list's bare tool names last, each one argument of its own (bareRule): every rule with a
+    path in it is the settings file's alone (RK7-3). No allow list: the allow rules live only in the settings file, beside its sandbox and
+    hook, so a settings file Claude Code passes over in `-p` leaves dontAsk with nothing allowed (the job ends unfinished) rather than the
+    allow rules without the sandbox. The prompt goes in on standard input. */
 export function workerArgs({ settingsFile, disallowed, session, resume }) {
   return [
     "-p", "--model", WORKER_MODEL, "--permission-mode", "dontAsk", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "",
     "--settings", settingsFile, "--output-format", "stream-json", "--verbose",
     ...(resume ? ["--resume", resume] : session ? ["--session-id", session] : []),
     "--tools", WORKER_OFFERED.join(","),
-    "--disallowedTools", ...disallowed
+    "--disallowedTools", ...disallowed.filter(bareRule)
   ];
 }
