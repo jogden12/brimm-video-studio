@@ -13,7 +13,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { accessFile } from "../access.js";
 import { markUpdating, updatingFile } from "../busy.js";
-import { RUN_LOCK_BUSY, RUN_LOCK_WAIT, runLockFile } from "../run-lock.js";
+import { readLastRun, writeLastRun } from "../health-status.js";
+import { RUN_LOCK_BUSY, RUN_LOCK_EVERY_MS, RUN_LOCK_LIMIT_MS, RUN_LOCK_WAIT, runLockFile } from "../run-lock.js";
 import { readSetUp, setUpFile } from "../set-up.js";
 import { DEV_REFUSAL, defaultDropFolder, downloadsFolder, episodesFolder, folderWords, writeSettings } from "../settings.js";
 import { studioFolder } from "../studio.js";
@@ -553,6 +554,14 @@ describe("the one-run lock, and an update from upkeep", () => {
     writeFileSync(runLockFile(m.home), `${pid}\n`);
   };
   const waitedFor = (events) => events.some((e) => e.event === "progress" && e.state === "waiting" && e.detail === RUN_LOCK_WAIT);
+  /** The asks of launchctl in what `ran()` holds: the ask to the import's job to look is the only one a run makes. */
+  const launchctlLines = (m) => m.ran().split("\n").filter((line) => line.startsWith("launchctl "));
+  /** Another run's update under way, and the code the last run ended with, as a run that waits for the lock must leave them. */
+  const anotherRunsMarks = (m) => {
+    assert.equal(markUpdating({ home: m.home }), true);
+    writeLastRun(m.home, "ok");
+    return readLastRun(m.home);
+  };
 
   it("a second run waits for the lock, then looks at this Mac again", async () => {
     await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
@@ -579,13 +588,16 @@ describe("the one-run lock, and an update from upkeep", () => {
     });
   });
 
-  it("a lock that is never let go ends the run with busy", async () => {
+  it("a lock that is never let go ends the run with busy, after thirty minutes of waits", async () => {
     await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
       answering(m);
       const child = liveHolder();
       lockFor(m, child.pid);
-      let t = Date.parse("2026-12-02T10:00:00.000Z");
-      const { code, events } = await go(m, { run: "update", now: () => new Date(t), wait: async (ms) => { t += ms; } });
+      const lastRun = anotherRunsMarks(m);
+      const start = Date.parse("2026-12-02T10:00:00.000Z");
+      let t = start;
+      const waits = [];
+      const { code, events } = await go(m, { run: "update", now: () => new Date(t), wait: async (ms) => { waits.push(ms); t += ms; } });
       assert.equal(code, 1);
       const last = lastOf(events);
       assert.equal(last.event, "error");
@@ -596,6 +608,14 @@ describe("the one-run lock, and an update from upkeep", () => {
       assert.equal(stepsOf(events).includes("install"), false);
       assert.deepEqual(installCalls(m.ran()), []);
       assert.equal(readFileSync(runLockFile(m.home), "utf8"), `${child.pid}\n`);
+      // Every wait is RUN_LOCK_EVERY_MS, and the run gives up only once RUN_LOCK_LIMIT_MS have gone: 360 of them, not one fewer.
+      assert.ok(waits.every((ms) => ms === RUN_LOCK_EVERY_MS), JSON.stringify([...new Set(waits)]));
+      assert.equal(waits.length, RUN_LOCK_LIMIT_MS / RUN_LOCK_EVERY_MS);
+      assert.equal(t - start, RUN_LOCK_LIMIT_MS);
+      // The run never got under way: the other run's marker, the last run's code and this Mac's import job are as they were.
+      assert.equal(existsSync(updatingFile(m.home)), true);
+      assert.equal(readLastRun(m.home), lastRun);
+      assert.deepEqual(launchctlLines(m), []);
     });
     // The Mac's settings say dev by the time the lock is let go: the run looks again, and ends with error dev.
     await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
@@ -648,6 +668,31 @@ describe("the one-run lock, and an update from upkeep", () => {
       assert.deepEqual(installCalls(m.ran()), []);
       assert.equal(readFileSync(runLockFile(m.home), "utf8"), `${child.pid}\n`);
     });
+  });
+
+  it("a run cancelled while it waits for the lock leaves another run's marker, the last run's code and this Mac's import job alone", async () => {
+    for (const run of ["setup", "repair", "update"]) {
+      await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
+        answering(m);
+        const child = liveHolder();
+        lockFor(m, child.pid);
+        const lastRun = anotherRunsMarks(m);
+        const answers = (event) => (event.event === "progress" && event.part === "installer" && event.state === "waiting" && event.detail === RUN_LOCK_WAIT ? { cancel: true } : undefined);
+        // A wait that gives the event loop a turn, so that the cancel is read between two tries.
+        const { code, events } = await go(m, { run, answers, wait: () => new Promise((resolve) => setTimeout(resolve, 20)) });
+        assert.equal(code, 0, `${run}: ${JSON.stringify(lastOf(events))}`);
+        assert.equal(lastOf(events).outcome, "cancelled", run);
+        const installer = events.filter((e) => e.event === "progress" && e.part === "installer");
+        assert.deepEqual(installer.at(-1), { event: "progress", part: "installer", label: LABELS.installer, done: 0, total: null, state: "failed", detail: "Stopped, since setup was cancelled." }, run);
+        assert.deepEqual(installCalls(m.ran()), [], run);
+        // The run never got under way: the marker of the update the other run keeps is there, the last run's code is as it was, the
+        // import's job was not asked to look, and the lock still names the other run.
+        assert.equal(existsSync(updatingFile(m.home)), true, run);
+        assert.equal(readLastRun(m.home), lastRun, run);
+        assert.deepEqual(launchctlLines(m), [], run);
+        assert.equal(readFileSync(runLockFile(m.home), "utf8"), `${child.pid}\n`, run);
+      });
+    }
   });
 
   it("the engine's own wait ends early when its signal is aborted", async () => {
