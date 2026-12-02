@@ -451,7 +451,10 @@ describe("the app's sources", () => {
     const sparkle = source("SparkleUpdater.swift");
     assert.equal(indexesOf(sparkle, "var channels: [String] = []").length, 2, "both halves of SparkleUpdater.swift do not keep a settable channels");
     assert.match(sparkle, /func allowedChannels\(for updater: SPUUpdater\) -> Set<String> \{ Set\(channels\) \}/);
-    assert.match(sparkle, /func feedURLString\(for updater: SPUUpdater\) -> String\? \{[\s\S]*?forInfoDictionaryKey: "SUFeedURL"/);
+    // Both updaters take the feed from one function, so the two can never read different feeds.
+    assert.equal(indexesOf(sparkle, "func feedURLString(for updater: SPUUpdater) -> String? { infoPlistFeed() }").length, 2, "both updaters do not take the feed from infoPlistFeed()");
+    assert.match(sparkle, /private func infoPlistFeed\(\) -> String\? \{ Bundle\.main\.object\(forInfoDictionaryKey: "SUFeedURL"\) as\? String \}/);
+    assert.equal(indexesOf(sparkle, 'forInfoDictionaryKey: "SUFeedURL"').length, 1, "the feed is read from the Info.plist in more than one place");
     const start = body(sparkle, "func startUpdater()");
     const cleared = start.indexOf("clearFeedURLFromUserDefaults()");
     assert.ok(cleared >= 0 && cleared < start.indexOf(".start()"), "startUpdater does not clear a kept feed before it starts the updater");
@@ -593,6 +596,13 @@ describe("the app's sources", () => {
     assert.match(body(sparkle, "func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit"), /return true/);
     for (const key of ["SUSkippedVersion", "SUSkippedMajorVersion", "SUSkippedMajorSubreleaseVersion"]) assert.ok(sparkle.includes(`"${key}"`), key);
     assert.ok(sparkle.includes("automaticallyDownloadsUpdates = true"));
+  });
+
+  it("upkeep reads no update only from the updater's own error", () => {
+    const sparkle = source("SparkleUpdater.swift").split("\n#else\n")[0];
+    const silent = sparkle.slice(sparkle.indexOf("final class SilentUpdater"));
+    const ended = body(silent, "func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor");
+    assert.match(ended, /noUpdate: failure\?\.domain == SUSparkleErrorDomain && failure\?\.code == 1001/, "no update is read from an error of any domain");
   });
 
   it("the window app refuses a check in the background", () => {

@@ -72,7 +72,7 @@ final class SparkleUpdater: NSObject, SPUUpdaterDelegate {
     func allowedChannels(for updater: SPUUpdater) -> Set<String> { Set(channels) }
 
     /// The feed is only ever the one in the app's own Info.plist.
-    func feedURLString(for updater: SPUUpdater) -> String? { Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String }
+    func feedURLString(for updater: SPUUpdater) -> String? { infoPlistFeed() }
 
     func updater(_ updater: SPUUpdater, willExtractUpdate item: SUAppcastItem) { onUnpacked?() }
 
@@ -152,7 +152,7 @@ final class SilentUpdater: NSObject, SPUUpdaterDelegate {
     func allowedChannels(for updater: SPUUpdater) -> Set<String> { Set(channels) }
 
     /// The feed is only ever the one in the app's own Info.plist.
-    func feedURLString(for updater: SPUUpdater) -> String? { Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String }
+    func feedURLString(for updater: SPUUpdater) -> String? { infoPlistFeed() }
 
     /// Every check is upkeep's to make.
     func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {}
@@ -167,10 +167,15 @@ final class SilentUpdater: NSObject, SPUUpdaterDelegate {
 
     func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) { onSaid?(.installingNow) }
 
+    /// No update is the updater's own error 1001 (SUNoUpdateError), never a code of that number from some other domain.
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
-        onSaid?(.ended(noUpdate: (error as NSError?)?.code == 1001, failed: error != nil, needsPerson: driver.needsPerson))
+        let failure = error as NSError?
+        onSaid?(.ended(noUpdate: failure?.domain == SUSparkleErrorDomain && failure?.code == 1001, failed: error != nil, needsPerson: driver.needsPerson))
     }
 }
+
+/// The feed both updaters take: only ever the one in the app's own Info.plist.
+private func infoPlistFeed() -> String? { Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String }
 
 /// Upkeep's user driver: it shows nothing, never answers Skip or Install, and keeps a download's cancel for cancelDownload().
 private final class SilentDriver: NSObject, SPUUserDriver {
