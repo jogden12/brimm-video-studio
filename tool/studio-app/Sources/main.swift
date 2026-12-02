@@ -1,7 +1,7 @@
-// The app's program, started in three ways. With --agent it is the background job, and with --upkeep it is upkeep, which may update
-// the app with no window; neither touches AppKit's application. With --take-over it ends at once with 2, changing nothing, until the
-// take-over's own program is part of the app; any other first word that starts with two dashes ends it at once with 0. Otherwise it is
-// the window, unless an update is under way, when macOS's notice says so and the program ends.
+// The app's program, started in four ways. With --agent it is the background job, with --upkeep it is upkeep, which may update the
+// app with no window, and with --take-over it is the take-over, which get-studio.sh starts so that this copy takes the place of the
+// Mac's older ones; none of the three touches AppKit's application. Any other first word that starts with two dashes ends it at once
+// with 0. Otherwise it is the window, unless an update is under way, when macOS's notice says so and the program ends.
 import AppKit
 
 switch launchOf(Array(CommandLine.arguments.dropFirst())) {
@@ -9,8 +9,8 @@ case .agent(let rest):
     exit(runAgent(rest: rest, app: Bundle.main.bundlePath))
 case .upkeep:
     exit(runUpkeep(app: Bundle.main.bundlePath))
-case .takeOver:
-    exit(2)
+case .takeOver(let rest):
+    exit(runTakeOver(app: Bundle.main.bundlePath, rest: rest))
 case .end:
     exit(0)
 case .window:

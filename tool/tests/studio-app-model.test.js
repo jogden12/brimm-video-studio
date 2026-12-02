@@ -692,7 +692,7 @@ describe("the app's sources", () => {
       .join("\n");
     const appKit = code.indexOf("NSApplication");
     assert.ok(appKit >= 0, "main.swift never makes the NSApplication");
-    for (const name of ["launchOf", "runAgent", "runUpkeep", "updateUnderWay(", "showUpdatingNotice("]) {
+    for (const name of ["launchOf", "runAgent", "runUpkeep", "runTakeOver", "updateUnderWay(", "showUpdatingNotice("]) {
       const at = code.indexOf(name);
       assert.ok(at >= 0 && at < appKit, `main.swift does not ask ${name} before its first NSApplication`);
     }
@@ -818,6 +818,49 @@ describe("the app's sources", () => {
       }
     }
     assert.equal(longCalls, 1, "runUpkeep does not run the plain upkeep.js exactly once");
+  });
+
+  // The take-over's Swift half runs take-over.js's three phases and only asks the app's other copies to quit: may first, which only
+  // reads, so a refused line closes no window; then the copies, so a window at a setup question lets the one-run lock go before begin
+  // waits for it; then begin, the wait, in which a copy opened since is asked too, and the swap.
+  it("the take-over's program runs may before it asks any copy to quit, and lets node do the rest", () => {
+    const text = codeOf(source("TakeOverMain.swift"));
+    for (const name of ["takeOverWords(", "takeOverPhase(", "takeOverCommand(", "takeOverNext(", "quitAct(", "otherCopies(", "toAsk(", "askOthers(", "updatingCommands(app:", "runToEnd(", ".terminate()", "\"may\"", "\"begin\"", "\"swap\""]) assert.ok(text.includes(name), name);
+    for (const word of ["Process()", "NSApplication", "exit(", "FileManager.default.moveItem", "trashItem", "forceTerminate"]) assert.ok(!text.includes(word), word);
+    for (const word of ['"done"', '"open"']) assert.ok(text.includes(word), `the swap is never told ${word}`);
+    const body = text.slice(text.indexOf("func runTakeOver("));
+    for (const words of ["func runTakeOver(", 'takeOverPhase("may"', "askOthers(", 'takeOverPhase("begin"', 'takeOverPhase("swap"']) assert.ok(body.includes(words), `runTakeOver never holds ${words}`);
+    assert.ok(body.indexOf('takeOverPhase("may"') < body.indexOf("askOthers(") && body.indexOf("askOthers(") < body.indexOf('takeOverPhase("begin"'), "may, then the copies asked, then begin");
+    const begin = body.indexOf('takeOverPhase("begin"');
+    const again = body.indexOf("askOthers(", begin);
+    assert.ok(again > begin && again < body.indexOf('takeOverPhase("swap"'), "the copies are not asked again in the wait before the swap");
+  });
+
+  // A limit would end take-over.js in the middle of its work, a swap among it, so its runs have none; the marker's short run, which
+  // keeps the update marker written while the copies are waited for, has lookLimit. A run's command is the name runToEnd is given
+  // first, read back to where that name is bound.
+  it("the take-over's three node runs have no limit, and the marker's has lookLimit", () => {
+    const text = codeOf(source("TakeOverMain.swift"));
+    let node = 0;
+    let marker = 0;
+    for (const at of indexesOf(text, "runToEnd(")) {
+      const line = text.slice(at, text.indexOf("\n", at));
+      const given = line.slice("runToEnd(".length).split(/[,.)]/)[0].trim();
+      const bound = given ? text.lastIndexOf(`let ${given} = `, at) : -1;
+      assert.ok(bound >= 0, `runToEnd is given ${given || "nothing"}, which is not bound before it: ${line}`);
+      const from = text.slice(bound, text.indexOf("\n", bound));
+      if (from.includes("takeOverCommand(")) {
+        node += 1;
+        assert.ok(!line.includes("limit:"), `a run of take-over.js has a limit: ${line}`);
+      } else if (from.includes("updatingCommands(app:")) {
+        marker += 1;
+        assert.ok(line.includes("limit: lookLimit"), `the marker's run has no lookLimit: ${line}`);
+      } else {
+        assert.fail(`runToEnd runs ${given}, which is neither take-over.js nor the marker: ${from}`);
+      }
+    }
+    assert.ok(node >= 1, "TakeOverMain.swift never runs take-over.js");
+    assert.equal(marker, 1, "TakeOverMain.swift does not write the marker in exactly one place");
   });
 
   it("the setup page says that a run stopped, and shows its top", () => {
