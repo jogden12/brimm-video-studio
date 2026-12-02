@@ -1,12 +1,13 @@
 // SparkleUpdater: the one file that names the updater's own framework. It holds two updaters: the window's, SparkleUpdater, and
 // upkeep's, SilentUpdater, which shows nothing: it looks in the background, downloads and unpacks by itself, installs only when the
 // app quits, never answers Skip or Install, and tells upkeep what the updater said. The window's never looks in the background.
-// The window's starts the updater only when a check is first asked for,
-// gives the updater the Info.plist's feed and clears any feed kept in the app's preferences, so nothing outside the bundle can move
-// it, takes the channels the model sets from the status, hands a check over to the updater's window, and tells the model, through
-// four closures, when an update is unpacked, when a check has ended, when an update was skipped and when its install asks to
-// relaunch, which it always postpones. It decides nothing: the model asks Updates.swift. Without the framework, as in a typecheck
-// with no -F, the class has the same members and never starts; a real build links the framework, so it can never ship that class.
+// The window's starts the updater only when a check is first asked for, gives the updater the Info.plist's feed and clears any
+// feed kept in the app's preferences, so nothing outside the bundle can move it (upkeep's does the same), takes the channels the
+// model sets from the status, hands a check over to the updater's window, and tells the model, through four closures, when an
+// update is unpacked, when a check has ended, when an update was skipped and when its install asks to relaunch, which it always
+// postpones. Neither decides anything: the model asks Updates.swift, upkeep asks Upkeep.swift. Without the framework, as in a
+// typecheck with no -F, each class has the same members and never starts; a real build links the framework, so it can never ship
+// those classes.
 // The updater's types are main-actor, and every call here is made on the main thread.
 #if canImport(Sparkle)
 import Foundation
