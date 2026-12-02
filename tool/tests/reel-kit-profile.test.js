@@ -13,10 +13,11 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HF_ANSWERS, HF_ASK, binDir, hyperframesPins, kitDir, reelKitEnv, reelKitHome } from "../reel-kit.js";
-import { renderProfile } from "../reel-kit-profile.js";
+import { SANDBOX_EXEC, renderProfile, sandboxProgram } from "../reel-kit-profile.js";
 import { copyProject } from "../reel-kit-render.js";
 import { OWN_NAMES, ownName, workerDecision, workerSandbox } from "../reel-kit-worker-tools.js";
 import { factsOf } from "../settings.js";
+import { standInSandbox } from "./reel-kit-ready.js";
 
 const FIXED = "/Users/sallie";
 const facts = factsOf(FIXED, { root: `${FIXED}/Dropbox/BRIMM Video`, machine: "Mac Studio" }, { tmp: "/private/tmp", uid: 501, env: {} });
@@ -176,5 +177,23 @@ describe("Studio's own names under the profile's write roots", () => {
     const denied = (path) => rules.some((rule) => rule.test(path));
     for (const path of [`${project}/public/.env.local`, `${project}/a/b/.ENV.production`, `${project}/public/.env`, `${project}/x/CLAUDE.md`, `${tmp}/.Env.x`]) assert.ok(denied(path), path);
     for (const path of [`${project}/public/.venv/x`, `${project}/public/env.txt`, `${project}/my.env`]) assert.ok(!denied(path), path);
+  });
+});
+
+describe("the sandbox program a caller gives (sandboxProgram)", () => {
+  it("is never taken by default: none given, or an empty one, is refused", () => {
+    assert.throws(() => sandboxProgram(undefined, "renderReelKit"), /renderReelKit: the sandbox program is given by the caller/);
+    assert.throws(() => sandboxProgram(null, "runJob"), /runJob: the sandbox program is given by the caller/);
+    assert.throws(() => sandboxProgram("", "serveHyperframes"), /serveHyperframes: the sandbox program is given by the caller/);
+  });
+
+  it("is never macOS's own under the test runner, and a stand-in's path comes back as given", () => {
+    assert.ok(process.env.NODE_TEST_CONTEXT, "run by node's test runner");
+    assert.throws(() => sandboxProgram(SANDBOX_EXEC, "renderReelKit"), /a test gives a stand-in for sandbox-exec, never macOS's own/);
+    const home = mkdtempSync(join(tmpdir(), "rk-sandbox-"));
+    homes.push(home);
+    const stand = standInSandbox(home);
+    assert.equal(sandboxProgram(stand, "renderReelKit"), stand);
+    assert.equal(sandboxProgram("/made/up/sandbox-exec", "runJob"), "/made/up/sandbox-exec");
   });
 });

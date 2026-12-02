@@ -14,7 +14,7 @@ import { editMain } from "../edit.js";
 import { gateFor, heldGateFor, namesNoEpisode } from "../gate.js";
 import { HELD_NARROWED } from "../held.js";
 import { folderFingerprint, kitDir, reelKitHome, venvPython } from "../reel-kit.js";
-import { markReady } from "./reel-kit-ready.js";
+import { markReady, standInSandbox } from "./reel-kit-ready.js";
 import { FOR_CLAUDE } from "../reel-kit-commands.js";
 import { readState } from "../reel-kit-project.js";
 import { SHIPPED_PACK, ensureHerPack, herPack, shippedMoved, syncPack } from "../reel-kit-style.js";
@@ -50,6 +50,8 @@ function world() {
   mkdirSync(dirname(venvPython(t.home)), { recursive: true });
   writeFileSync(venvPython(t.home), "#!/bin/sh\n");
   markReady(t.home);
+  // The stand-in for sandbox-exec, which every call on this Mac is given (style and runChange lay a test's own stand-ins over it).
+  t.ctx.deps.reelKit = { sandboxExec: standInSandbox(t.home) };
   mkdirSync(join(reelKitHome(t.home), "tools", "bin"), { recursive: true });
   mkdirSync(studioFolder(t.home), { recursive: true });
   const shipped = join(t.dir, "shipped");
@@ -69,7 +71,7 @@ function world() {
 /** Run `reelkit style <words…>` on the made-up Mac: { code, said }. `reelKit` is what a test gives in place of this Mac's own. */
 async function style(w, words, { reelKit = {}, env = {}, more = {} } = {}) {
   const said = [];
-  const code = await editMain(["reelkit", "style", ...words], { ...w.t.ctx.deps, env, reelKit: { shipped: w.shipped, lockWaitMs: 0, ...reelKit }, say: (line) => said.push(line), ...more });
+  const code = await editMain(["reelkit", "style", ...words], { ...w.t.ctx.deps, env, reelKit: { ...w.t.ctx.deps.reelKit, shipped: w.shipped, lockWaitMs: 0, ...reelKit }, say: (line) => said.push(line), ...more });
   return { code, said };
 }
 
@@ -94,7 +96,7 @@ async function runChange(w, change) {
   const said = [];
   const code = await editMain(["reelkit", ...words], {
     ...w.t.ctx.deps, env: {}, say: (line) => said.push(line),
-    reelKit: { shipped: w.shipped, claude: claudeOf(w, change), run, every: 20, grace: 200 }
+    reelKit: { ...w.t.ctx.deps.reelKit, shipped: w.shipped, claude: claudeOf(w, change), run, every: 20, grace: 200 }
   });
   return { code, said, stamp: words[3] };
 }

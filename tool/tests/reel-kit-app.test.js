@@ -17,7 +17,7 @@ import { appVersionFile } from "../app-version.js";
 import { NOT_FOR_SESSION } from "../gate.js";
 import { projectFiles } from "../project.js";
 import { kitDir, venvPython } from "../reel-kit.js";
-import { markReady } from "./reel-kit-ready.js";
+import { markReady, standInSandbox } from "./reel-kit-ready.js";
 import { EDIT_SAY, notesFile } from "../reel-kit-commands.js";
 import { REEL_KIT_LINE, compositionFingerprint, entryOf, readState, writeState } from "../reel-kit-project.js";
 import { RENDER_SAY, renderWhy } from "../reel-kit-render.js";
@@ -74,6 +74,8 @@ function world({ record = {}, state = {}, open = "opened", app = "writes", plist
   mkdirSync(join(venvPython(t.home), ".."), { recursive: true });
   writeFileSync(venvPython(t.home), "#!/bin/sh\n");
   markReady(t.home);
+  // The stand-in for sandbox-exec, which every call on this Mac is given (reelkit lays a test's own stand-ins over it).
+  t.ctx.deps.reelKit = { sandboxExec: standInSandbox(t.home) };
   const live = new Set();
   let next = 50000;
   t.ctx.deps.start = (cmd, args) => {
@@ -106,7 +108,7 @@ function world({ record = {}, state = {}, open = "opened", app = "writes", plist
 /** Run `reelkit <words…>` on the made-up Mac: { code, said }, every line she reads checked plain. */
 async function reelkit(w, words, { reelKit = {}, env = {} } = {}) {
   const all = [];
-  const code = await editMain(["reelkit", ...words], { ...w.t.ctx.deps, env, reelKit: { plutil: w.plutil.run, ...reelKit }, say: (line) => all.push(line) });
+  const code = await editMain(["reelkit", ...words], { ...w.t.ctx.deps, env, reelKit: { ...w.t.ctx.deps.reelKit, plutil: w.plutil.run, ...reelKit }, say: (line) => all.push(line) });
   // Her lines alone: a line for her chat (an edit's id after its status line) is not hers.
   const said = all.filter((line) => !line.startsWith("For Claude: "));
   for (const line of said) assert.doesNotMatch(line, PLAIN, line);
@@ -353,7 +355,7 @@ describe("the app's own writes in public/", () => {
     assert.deepEqual(hfRuns(w).length, 2);
     // A job of the worker's is refused for an opened project before anything is marked, looked at or run.
     const before = readFileSync(join(w.dir, "studio.json"), "utf8");
-    const ended = await runJob(w.t.ctx, { dir: w.dir, job: "revise", notes: [{ beat: "p02", text: "Shorter." }] }, { claude: claudeOf(w), run, alive: w.t.ctx.deps.alive, every: 20, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))) });
+    const ended = await runJob(w.t.ctx, { dir: w.dir, job: "revise", notes: [{ beat: "p02", text: "Shorter." }] }, { claude: claudeOf(w), run, alive: w.t.ctx.deps.alive, sandboxExec: w.t.ctx.deps.reelKit.sandboxExec, every: 20, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))) });
     assert.deepEqual([ended.state, ended.why], ["ready", "opened"]);
     assert.equal(readFileSync(join(w.dir, "studio.json"), "utf8"), before);
     assert.ok(existsSync(join(w.dir, "public", ".claude", "settings.local.json")));

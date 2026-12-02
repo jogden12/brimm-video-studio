@@ -4,6 +4,7 @@
 // A test that makes its own kit and Python calls this after.
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { PIN, binDir, hfCli, kitDir, npxShim, reelKitHome } from "../reel-kit.js";
 
 export function markReady(home) {
@@ -21,4 +22,19 @@ export function markReady(home) {
     writeFileSync(npx, npxShim({ node: process.execPath, cli: hfCli(home), version: PIN.hyperframes.version }));
     chmodSync(npx, 0o755);
   }
+}
+
+const SANDBOX = fileURLToPath(new URL("./stand-ins/sandbox-exec.mjs", import.meta.url));
+
+/** The stand-in for macOS's sandbox-exec (tests/stand-ins/sandbox-exec.mjs) in a made-up home: a small script that runs it, writing down
+    each run in the home's sandbox-exec.log, as tests/reel-kit-worker.test.js does. Its path is what a test gives as `sandboxExec`
+    (ctx.deps.reelKit on the commands path), so that no test runs the real one. */
+export function standInSandbox(home) {
+  const program = join(home, "sandbox-exec");
+  if (!existsSync(program)) {
+    mkdirSync(home, { recursive: true });
+    writeFileSync(program, `#!/bin/sh\nSANDBOX_EXEC_LOG='${join(home, "sandbox-exec.log")}' exec '${process.execPath}' '${SANDBOX}' "$@"\n`);
+    chmodSync(program, 0o755);
+  }
+  return program;
 }

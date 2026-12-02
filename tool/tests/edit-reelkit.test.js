@@ -15,7 +15,7 @@ import { byReelKit, isMain, projectOnAnotherMac } from "../app.js";
 import { madeInApp } from "../app-reel.js";
 import { HELD, NOT_FOR_SESSION, gateFor, heldGateFor, namesNoEpisode } from "../gate.js";
 import { kitDir, reelKitHome, venvPython } from "../reel-kit.js";
-import { markReady } from "./reel-kit-ready.js";
+import { markReady, standInSandbox } from "./reel-kit-ready.js";
 import { installLockFile, installUnfinishedFile } from "../reel-kit-install.js";
 import { EDIT_SAY, FOR_CLAUDE, NOTE_MOST, notesFile, readNotes } from "../reel-kit-commands.js";
 import { compositionFingerprint, entryOf, readState, writeState } from "../reel-kit-project.js";
@@ -60,6 +60,8 @@ function world({ record = {}, edits = [] } = {}) {
   mkdirSync(join(venvPython(t.home), ".."), { recursive: true });
   writeFileSync(venvPython(t.home), "#!/bin/sh\n");
   markReady(t.home);
+  // The stand-in for sandbox-exec, which every call on this Mac is given (reelkit lays a test's own stand-ins over it).
+  t.ctx.deps.reelKit = { sandboxExec: standInSandbox(t.home) };
   const live = new Set();
   let next = 50000;
   t.ctx.deps.start = (cmd, args) => {
@@ -80,7 +82,7 @@ function world({ record = {}, edits = [] } = {}) {
 /** Run `reelkit <words…>`: { code, said, forClaude }, `said` her lines and `forClaude` the lines for her chat alone (FOR_CLAUDE). */
 async function reelkit(w, words, { reelKit = {}, env = {} } = {}) {
   const all = [];
-  const code = await editMain(["reelkit", ...words], { ...w.t.ctx.deps, env, reelKit, say: (line) => all.push(line) });
+  const code = await editMain(["reelkit", ...words], { ...w.t.ctx.deps, env, reelKit: { ...w.t.ctx.deps.reelKit, ...reelKit }, say: (line) => all.push(line) });
   return { code, said: all.filter((line) => !line.startsWith(FOR_CLAUDE)), forClaude: all.filter((line) => line.startsWith(FOR_CLAUDE)) };
 }
 /** Run any command of edit.js on the made-up Mac. */
