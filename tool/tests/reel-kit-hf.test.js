@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { realOf as realOfPlace } from "../places.js";
 import { HF_ANSWERS, HF_ASK, PIN, binDir, kitDir, reelKitEnv, reelKitHome, venvPython } from "../reel-kit.js";
-import { answersDirOf, askDirOf, serveHyperframes } from "../reel-kit-hf.js";
+import { answersDirOf, askDirOf, groupsIn, groupsUnder, processesNow, readAsk, serveHyperframes, stopCall } from "../reel-kit-hf.js";
 import { processStart } from "../reel-kit-worker.js";
 import { isRunning } from "../run.js";
 import { factsOf, workFolder } from "../settings.js";
@@ -314,7 +314,8 @@ const kill = (pid) => {
     folder it is run in steers it, never a word, as the table admits only Reel Kit's own shapes: `stand-in-wait` makes it write its pid
     (pid.txt) and stay until it is stopped, SIGTERM ignored; `stand-in-orphan` makes it first start a "browser" in a session of its own,
     as puppeteer starts Chrome, its pid in orphan.txt; `stand-in-die` makes it end as a crash does, a while after it started;
-    `stand-in-holder` makes it start one that keeps its output open (holder.txt), then end at once. It is started through the stand-in
+    `stand-in-holder` makes it start one that keeps its output open (holder.txt), then end at once; `stand-in-child` makes it leave a
+    child in its own group (child.txt) and end at once; `stand-in-fail` makes it end 7. It is started through the stand-in
     sandbox-exec. */
 function serving(more = {}) {
   const w = world();
@@ -330,6 +331,14 @@ if (here("stand-in-orphan")) {
   const browser = spawn("/bin/sleep", ["120"], { stdio: "ignore", detached: true });
   browser.unref();
   writeFileSync("orphan.txt", String(browser.pid));
+}
+if (here("stand-in-fail")) process.exit(7);
+if (here("stand-in-child")) {
+  // Ends at once and well, leaving a child in its own group that holds nothing of its output open.
+  const child = spawn("/bin/sleep", ["120"], { stdio: "ignore" });
+  child.unref();
+  writeFileSync("child.txt", String(child.pid));
+  process.exit(0);
 }
 if (here("stand-in-die")) {
   // Ends as a crash does (no exit handler runs), a while after it started its "browser".
@@ -855,6 +864,198 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
     }
   });
 
+  it("never stops again a call that has ended, when the command that asked for it goes while its output is still waited for", async () => {
+    const sent = [];
+    const s = serving({ deps: { settle: 1500, track: 1 << 30, kill: (target, signal) => (sent.push([target, signal]), process.kill(target, signal)) } });
+    const first = asker();
+    const pub = join(s.project, "public");
+    let holder = 0;
+    try {
+      writeFileSync(join(pub, "stand-in-holder"), "");
+      const id = s.request(pub, ["check"], { pid: first.pid });
+      await until(() => existsSync(join(pub, "holder.txt")));
+      holder = Number(readFileSync(join(pub, "holder.txt"), "utf8"));
+      // HyperFrames has ended; what it started holds its output open, so its answer waits. Its asker goes meanwhile.
+      await new Promise((r) => setTimeout(r, 300));
+      assert.ok(!s.answered(id), "its output is still waited for");
+      await first.end();
+      await until(() => s.answered(id));
+      assert.deepEqual(s.answer(id), { out: "done\n", err: "", code: "0" }, "it is answered as it ended");
+      assert.ok(!s.said.some((line) => /was stopped/.test(line)), s.said.join(" | "));
+      assert.deepEqual(sent.filter(([, signal]) => signal === "SIGTERM"), [], "nothing was asked to stop: its number may be another process's by then");
+    } finally {
+      kill(holder);
+      await first.end();
+      await s.server.stop();
+    }
+  });
+
+  it("takes with a call the child it left in its own group", async () => {
+    const s = serving();
+    const pub = join(s.project, "public");
+    let child = 0;
+    try {
+      writeFileSync(join(pub, "stand-in-child"), "");
+      const id = s.request(pub, ["check"]);
+      await until(() => s.answered(id));
+      child = Number(readFileSync(join(pub, "child.txt"), "utf8"));
+      assert.equal(s.answer(id).code, "0");
+      await until(() => !isRunning(child), "the child it left is gone with it");
+    } finally {
+      kill(child);
+      await s.server.stop();
+    }
+  });
+
+  it("never signals a group noted under a call once its number is another process's", async () => {
+    // The listing is the real one while HyperFrames lives. Once it has died, the "browser"'s row says it started at another time, as
+    // a number given to a new process would: that is the listing the call's end looks at.
+    let browser = 0;
+    let hyperframes = 0;
+    const run = (program, args, options) => {
+      const ran = spawnSync(program, args, options);
+      if (!browser || !hyperframes || !args.includes("-A") || ran.status !== 0) return ran;
+      const rows = String(ran.stdout).split("\n");
+      if (rows.some((line) => Number(line.trim().split(/\s+/)[0]) === hyperframes)) return ran;
+      return { ...ran, stdout: rows.map((line) => (Number(line.trim().split(/\s+/)[0]) === browser ? line.replace(/\d\d:\d\d:\d\d \d{4}\s*$/, "00:00:01 1999") : line)).join("\n") };
+    };
+    const s = serving({ deps: { track: 100, startOf: processStart, run } });
+    const pub = join(s.project, "public");
+    try {
+      writeFileSync(join(pub, "stand-in-orphan"), "");
+      writeFileSync(join(pub, "stand-in-die"), "");
+      const id = s.request(pub, ["check"]);
+      await until(() => existsSync(join(pub, "orphan.txt")));
+      browser = Number(readFileSync(join(pub, "orphan.txt"), "utf8"));
+      hyperframes = Number(readFileSync(join(pub, "pid.txt"), "utf8"));
+      await until(() => s.kept.some((list) => list.some((one) => one.pid === browser)), "the browser's group is noted");
+      await until(() => s.answered(id));
+      await new Promise((r) => setTimeout(r, 200));
+      assert.ok(isRunning(browser), "what has that number now was not signalled");
+    } finally {
+      kill(browser);
+      await s.server.stop();
+    }
+  });
+
+  it("notes no more groups under one call than its cap, by one listing a look, however many there are", async () => {
+    // A call under which three thousand processes each lead a group of their own (numbers no Mac gives a process), in every listing.
+    let call = 0;
+    let listings = 0;
+    const run = (program, args, options) => {
+      const ran = spawnSync(program, args, options);
+      if (!args.includes("-A") || ran.status !== 0) return ran;
+      listings++;
+      if (!call) return ran;
+      const made = Array.from({ length: 3000 }, (_, i) => `${900000 + i} ${call} ${900000 + i} Tue Dec  1 10:00:00 2026`).join("\n");
+      return { ...ran, stdout: `${ran.stdout}\n${made}\n` };
+    };
+    const sent = [];
+    // Nothing is ever signalled by one of the made-up numbers.
+    const safe = (target, signal) => (Math.abs(target) >= 900000 ? void sent.push([target, signal]) : process.kill(target, signal));
+    const s = serving({ deps: { track: 30, under: 5, startOf: processStart, run, kill: safe } });
+    const pub = join(s.project, "public");
+    try {
+      writeFileSync(join(pub, "stand-in-wait"), "");
+      s.request(pub, ["check"]);
+      await until(() => existsSync(join(pub, "pid.txt")));
+      call = s.kept.at(-1)[0].pid;
+      await until(() => s.said.some((line) => /more process groups than Studio notes/.test(line)), "the cap is said");
+      const before = listings;
+      await new Promise((r) => setTimeout(r, 200));
+      assert.ok(listings - before <= 12, `one listing a look, not one for each group (${listings - before} in 200 ms)`);
+      assert.ok(s.kept.every((list) => list.length <= 1 + 5), "the call and five groups under it at most");
+      assert.equal(s.kept.at(-1).length, 6);
+      assert.equal(s.said.filter((line) => /more process groups than Studio notes/.test(line)).length, 1, "said once");
+    } finally {
+      await s.server.stop();
+    }
+    assert.ok(sent.every(([, signal]) => signal === "SIGKILL" || signal === "SIGTERM"));
+  });
+
+  it("stops once: asked to stop again, it gives the same promise, and every caller waits for the end", async () => {
+    const s = serving();
+    const pub = join(s.project, "public");
+    writeFileSync(join(pub, "stand-in-wait"), "");
+    s.request(pub, ["check"]);
+    await until(() => existsSync(join(pub, "pid.txt")));
+    const pid = Number(readFileSync(join(pub, "pid.txt"), "utf8"));
+    const first = s.server.stop();
+    const second = s.server.stop();
+    assert.equal(second, first);
+    await second;
+    assert.ok(!isRunning(pid), "what ran is stopped by the time the second caller goes on");
+    assert.ok(!existsSync(s.answers), "and the answers are gone");
+  });
+
+  it("takes away, as it starts, the answers an earlier run left for any project", async () => {
+    let other = "";
+    const s = serving({
+      before: (w) => {
+        other = join(dirname(answersDirOf(w.rkHome, SLUG)), "another-project-v1", "Old000000001");
+        mkdirSync(other, { recursive: true });
+        writeFileSync(join(other, "out"), "what HyperFrames printed for another project");
+      }
+    });
+    try {
+      assert.ok(!existsSync(dirname(other)), "another project's answers are not this run's worker's to read");
+      assert.ok(existsSync(s.answers));
+    } finally {
+      await s.server.stop();
+    }
+  });
+
+  it("says in one fixed line that a snapshot or a render ended badly, and never for a check or a lint", async () => {
+    const s = serving({ deps: { name: SLUG } });
+    try {
+      const pub = join(s.project, "public");
+      const card = join(s.project, "cards", "c1");
+      const lint = s.request(card, ["lint"]);
+      await until(() => s.answered(lint));
+      assert.equal(s.answer(lint).code, "3");
+      writeFileSync(join(pub, "stand-in-fail"), "");
+      writeFileSync(join(card, "stand-in-fail"), "");
+      const check = s.request(pub, ["check"]);
+      const snap = s.request(pub, ["snapshot", "--at", "0.500", "--no-end", "--describe", "false"]);
+      const render = s.request(card, ["render", "-q", "delivery", "--quiet", "-o", "S3CRET.mp4"]);
+      await until(() => s.answered(check) && s.answered(snap) && s.answered(render));
+      assert.deepEqual([s.answer(check).code, s.answer(snap).code, s.answer(render).code], ["7", "7", "7"]);
+      const ended = s.said.filter((line) => /ended \d+\.$/.test(line)).sort();
+      assert.deepEqual(ended, [`A HyperFrames render of Reel Kit's worker for ${SLUG} ended 7.`, `A HyperFrames snapshot of Reel Kit's worker for ${SLUG} ended 7.`]);
+      assert.ok(!s.said.some((line) => /S3CRET/.test(line)));
+    } finally {
+      await s.server.stop();
+    }
+  });
+
+  it("reads a request only as a plain file of its own and of a request's size, however good what a link leads to is", async () => {
+    const s = serving();
+    try {
+      const pub = join(s.project, "public");
+      const good = [pub, String(process.pid), "check"].map((line) => `${line}\n`).join("");
+      // Each of the two leads to a file that is, by itself, a perfectly good request.
+      writeFileSync(join(s.tmp, "good-one"), good);
+      writeFileSync(join(s.tmp, "good-two"), good);
+      symlinkSync(join(s.tmp, "good-one"), join(s.ask, "Linked000001.ask"));
+      linkSync(join(s.tmp, "good-two"), join(s.ask, "Hardlink0001.ask"));
+      // And one good but for its size: a snapshot with more times than fit a request.
+      const times = Array.from({ length: 4000 }, (_, i) => `${i}.500`).join(",");
+      const big = s.request(pub, ["snapshot", "--at", times, "--no-end", "--describe", "false"], { id: "Toolarge0001" });
+      await until(() => ["Linked000001", "Hardlink0001", big].every((id) => s.answered(id)));
+      for (const id of ["Linked000001", "Hardlink0001", big]) assert.equal(s.answer(id).code, "126", id);
+      assert.equal(s.said.filter((line) => /not a request Studio reads/.test(line)).length, 3, s.said.join(" | "));
+      assert.deepEqual(s.hfRuns(), [], "nothing ran");
+      // The reader itself: a folder is no request (it opens, and is then seen not to be a file), a plain file of its own is.
+      mkdirSync(join(s.tmp, "a folder"));
+      assert.equal(readAsk(join(s.tmp, "a folder")), null);
+      assert.deepEqual(readAsk(join(s.tmp, "good-one")), { cwd: pub, pid: process.pid, args: ["check"] });
+      assert.equal(readAsk(join(s.ask, "Linked000001.ask")), null);
+      assert.equal(readAsk(join(s.ask, "Hardlink0001.ask")), null);
+    } finally {
+      await s.server.stop();
+    }
+  });
+
   it("answers 126 when the sandbox program can't be started, never running HyperFrames without it", async () => {
     const s = serving({ deps: { sandboxExec: "/nowhere/sandbox-exec" } });
     try {
@@ -868,5 +1069,102 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
     } finally {
       await s.server.stop();
     }
+  });
+});
+
+// --- What is under a call, and what is stopped with it ---
+
+describe("what runs under a call, and what is stopped with it", () => {
+  const WHEN = "Tue Dec  1 10:00:00 2026";
+  const LATER = "Tue Dec  1 10:30:00 2026";
+  /** A stand-in `ps`: each listing in turn (the last one again after that), rows as [pid, parent, group, start]. */
+  const psOf = (...listings) => {
+    let asked = 0;
+    const run = () => {
+      const rows = listings[Math.min(asked++, listings.length - 1)];
+      if (rows === null) return { status: 1, stdout: "" };
+      return { status: 0, stdout: rows.map((row) => (typeof row === "string" ? row : `${String(row[0]).padStart(5)} ${String(row[1]).padStart(5)} ${String(row[2]).padStart(5)} ${row[3] ?? WHEN}    `)).join("\n") };
+    };
+    return Object.assign(run, { asked: () => asked });
+  };
+  /** What stopCall would signal, in order: [target, signal]. `absent` are the numbers no process has. */
+  const signals = () => {
+    const sent = [];
+    return { sent, kill: (target, signal) => void sent.push([target, signal]) };
+  };
+  const mine = () => processesNow().find((row) => row.pid === process.pid).group;
+
+  it("lists every process once, with when it started as the worker's processStart reads it", () => {
+    const rows = processesNow();
+    const me = rows.find((row) => row.pid === process.pid);
+    assert.equal(me.parent, process.ppid);
+    assert.equal(me.start, processStart(process.pid));
+    assert.equal(processesNow(() => ({ status: 1, stdout: "" })), null);
+    assert.equal(processesNow(() => { throw new Error("no ps"); }), null);
+  });
+
+  it("finds the groups under a call, never the runner's own group, group 0 or 1, or a row that is not a process", () => {
+    const group = mine();
+    const run = psOf([
+      [process.pid, 1, group], [4000, process.pid, 4000], [4001, 4000, group], [4002, 4000, 1], [4003, 4000, 0],
+      [4004, 4000, 4004, LATER], [4005, 4004, 4004], [4006, 4005, 4006], [6000, 1, 6000], [6001, 6000, 6001], "not a row at all", "7 8"
+    ]);
+    assert.deepEqual(groupsUnder(4000, run), [4000, 4004, 4006]);
+    assert.deepEqual(groupsIn(processesNow(run), 4000), [{ group: 4000, start: WHEN }, { group: 4004, start: LATER }, { group: 4006, start: WHEN }]);
+    // When ps can't be asked: the call's own group alone.
+    assert.deepEqual(groupsUnder(4000, psOf(null)), [4000]);
+    assert.deepEqual(groupsUnder(4000, () => { throw new Error("no ps"); }), [4000]);
+  });
+
+  it("asks every group to stop before it kills any, and kills what the call started since", async () => {
+    const { sent, kill } = signals();
+    const run = psOf(
+      [[4000, process.pid, 4000], [4004, 4000, 4004]],
+      [[4000, process.pid, 4000], [4004, 4000, 4004], [4007, 4000, 4007]]
+    );
+    await stopCall(4000, { grace: 50, gone: () => false, wait: async () => {}, run, kill });
+    assert.deepEqual(sent, [[-4000, "SIGTERM"], [-4004, "SIGTERM"], [-4000, "SIGKILL"], [-4004, "SIGKILL"], [-4007, "SIGKILL"]]);
+    assert.equal(run.asked(), 2, "two listings, however many groups");
+  });
+
+  it("kills a group of its first look that is no longer under the call only while it is still that group", async () => {
+    // The call's browser, 5001, was under it at the first look. By the second it is under launchd: the call died without closing it.
+    const first = [[4000, process.pid, 4000], [5001, 4000, 5001]];
+    const cases = [
+      ["its leader is the same process: killed", [[5001, 1, 5001]], true],
+      ["no process has its number: what is left of the group is killed", [[5002, 1, 5001]], true],
+      ["its number is another process's now: never signalled", [[5001, 1, 5001, LATER]], false]
+    ];
+    for (const [what, second, killed] of cases) {
+      const { sent, kill } = signals();
+      await stopCall(4000, { grace: 50, gone: () => true, wait: async () => {}, run: psOf(first, second), kill });
+      assert.equal(sent.some(([target, signal]) => target === -5001 && signal === "SIGKILL"), killed, what);
+      assert.ok(sent.some(([target, signal]) => target === -4000 && signal === "SIGKILL"), "the call's own group, which no process has the number of, goes");
+    }
+  });
+
+  it("never looks under, or kills, a call's number once it is another process's", async () => {
+    const { sent, kill } = signals();
+    // The call has ended and been reaped; by the second look its number leads another process, with a child in a group of its own.
+    const run = psOf([[4000, process.pid, 4000]], [[4000, 1, 4000, LATER], [4009, 4000, 4009]]);
+    await stopCall(4000, { grace: 50, gone: () => true, wait: async () => {}, run, kill });
+    assert.deepEqual(sent, [[-4000, "SIGTERM"]], "only the first look's own signal, while it was still the call");
+    // While it has not ended, its number is the runner's own child's: its groups are looked for again and killed.
+    const live = signals();
+    await stopCall(4000, { grace: 50, gone: () => false, wait: async () => {}, run: psOf([[4000, process.pid, 4000]], [[4000, process.pid, 4000], [4009, 4000, 4009]]), kill: live.kill });
+    assert.deepEqual(live.sent, [[-4000, "SIGTERM"], [-4000, "SIGKILL"], [-4009, "SIGKILL"]]);
+    // A start handed in (a record's) is what its number is checked against.
+    const record = signals();
+    await stopCall(4000, { grace: 50, gone: () => true, wait: async () => {}, run: psOf([[4000, 1, 4000]], [[4000, 1, 4000], [4009, 4000, 4009]]), start: LATER, kill: record.kill });
+    assert.deepEqual(record.sent, [[-4000, "SIGTERM"]], "the process there never was the one recorded");
+  });
+
+  it("kills only the call's own group, and only while it has not ended, when ps can't be asked again", async () => {
+    const running = signals();
+    await stopCall(4000, { grace: 50, gone: () => false, wait: async () => {}, run: psOf([[4000, process.pid, 4000], [4004, 4000, 4004]], null), kill: running.kill });
+    assert.deepEqual(running.sent, [[-4000, "SIGTERM"], [-4004, "SIGTERM"], [-4000, "SIGKILL"]]);
+    const ended = signals();
+    await stopCall(4000, { grace: 50, gone: () => true, wait: async () => {}, run: psOf([[4000, process.pid, 4000]], null), kill: ended.kill });
+    assert.deepEqual(ended.sent, [[-4000, "SIGTERM"]]);
   });
 });

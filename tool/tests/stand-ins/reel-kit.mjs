@@ -28,9 +28,11 @@
 //     left in the copy's own source/, as a deliver would beside its clip) and `deliver-link` (a link there with such a name), and
 //     `swap-link` (its first act: the copy it was given renamed to a sibling, `<copy> moved`, and a link put in its place to
 //     $HOME/her-folder, then it ends 0 having rendered nothing: what edit.py could do to its own write root), `swap-tmp` (its first act:
-//     its whole temp folder, TMPDIR, removed and a link put at its path to $HOME/victim, then it ends 0); later tasks add theirs
+//     its whole temp folder, TMPDIR, removed and a link put at its path to $HOME/victim, then it ends 0), `browser` (it starts a process
+//     in a session of its own, as HyperFrames starts its browser, its pid in $HOME/browser.pid, then dies as a crash does; with
+//     `hang`, it stays until it is stopped); later tasks add theirs
 //     (no-ready, usage-limit).
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -104,6 +106,17 @@ const SCRIPTS = {
       rmSync(process.env.TMPDIR, { recursive: true, force: true });
       symlinkSync(join(process.env.HOME, "victim"), process.env.TMPDIR);
       process.exit(0);
+    }
+    // As HyperFrames starts its browser: a process in a session of its own, its pid in $HOME/browser.pid. Then the render hangs
+    // (`hang`), or dies a while later as a crash does, with no clean-up of its own.
+    if (scenes.has("browser")) {
+      const browser = spawn("/bin/sleep", ["120"], { stdio: "ignore", detached: true });
+      browser.unref();
+      writeFileSync(join(process.env.HOME, "browser.pid"), String(browser.pid));
+      const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+      if (scenes.has("hang")) for (;;) pause(1000);
+      pause(700);
+      process.kill(process.pid, "SIGKILL");
     }
     if (scenes.has("swap-link")) {
       renameSync(project, `${project} moved`);

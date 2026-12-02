@@ -301,28 +301,44 @@ export function freshTmp(tmp) {
   mkdirSync(tmp, { recursive: true });
 }
 
+/** The most of the Mac's worker record read: the worker's claude and what Studio ran for it, a few hundred entries at the very most
+    (RECORD_HF_MOST), far under this. */
+const RECORD_MOST = 1 << 20;
+/** The most HyperFrames calls and groups under them kept in the record: more than a run notes (reel-kit-hf.js: HF_AT_ONCE calls, each
+    with the groups noted under it), so that the record is always one the next job can read. */
+const RECORD_HF_MOST = 1000;
+
 /** Stop a worker an earlier runner left running (macWorkerFile), and the HyperFrames calls it was served, before this one starts: it is
-    the Mac's one worker. Each is stopped only when it is surely the process the record names (its pid and when it started). Its own
-    project's studio.json then reads stopped at its step (statusOf). A render (reel-kit-render.js) records its own process group there too, and
-    stops one left running before it starts. */
-export async function stopLeftOver(home, { alive, startOf, grace, wait, log }) {
+    the Mac's one worker. Each is stopped only when it is surely the process the record names (its pid and when it started), with
+    whatever runs under it (reel-kit-hf.js stopCall, which checks each number again before it kills). Its own project's studio.json
+    then reads stopped at its step (statusOf). A render (reel-kit-render.js) records its own process group there too, and stops one
+    left running before it starts. A record that was read is taken away; one that can't be read (not a plain file of its size, not
+    JSON) is left where it is and said in the log: nothing it names was stopped, and the next worker's own record takes its place. */
+export async function stopLeftOver(home, { alive, startOf, grace, wait, log, run = spawnSync }) {
+  const file = macWorkerFile(home);
+  if (!isThere(file)) return;
   let left = null;
   try {
-    left = JSON.parse(readCapped(macWorkerFile(home), 64 * 1024) ?? "null");
+    left = JSON.parse(readCapped(file, RECORD_MOST) ?? "null");
   } catch {
     left = null;
   }
-  if (isObject(left) && surely(left.pid, left.start, alive, startOf)) {
+  if (!isObject(left)) {
+    log("The record a runner left of its Reel Kit worker on this Mac could not be read, so nothing it names was stopped, and it is left as it is.");
+    return;
+  }
+  const stop = (pid, start) => stopCall(pid, { grace, gone: () => !alive(pid), wait, run, start, child: false });
+  if (surely(left.pid, left.start, alive, startOf)) {
     log(`A Reel Kit worker left running (process ${left.pid}) was stopped before the next one started.`);
-    await killGroup(left.pid, { grace, gone: () => !alive(left.pid), wait });
+    await stop(left.pid, left.start);
   }
   // And the HyperFrames calls Studio was running for it (the record's `hf`), each with whatever it started under it (its browser).
-  for (const call of isObject(left) && Array.isArray(left.hf) ? left.hf.filter(isObject) : []) {
+  for (const call of Array.isArray(left.hf) ? left.hf.filter(isObject) : []) {
     if (!surely(call.pid, call.start, alive, startOf)) continue;
     log(`A HyperFrames call left running for a Reel Kit worker (process ${call.pid}) was stopped before the next one started.`);
-    await stopCall(call.pid, { grace, gone: () => !alive(call.pid), wait });
+    await stop(call.pid, call.start);
   }
-  rmSync(macWorkerFile(home), { force: true });
+  rmSync(file, { force: true });
 }
 
 /** Take the worker's status file away before a run, so that a step from an earlier job is never read as this one's: in the project's
@@ -494,7 +510,7 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
       every: Math.min(every, 200), limit, grace, wait, startOf: (pid) => deps.startOf(pid, deps.run), alive: deps.alive, log,
       // Each call it runs is kept beside the worker's claude in the Mac's one record, never in its place.
       running: (list) => {
-        if (record !== null) writeWhole(macWorkerFile(home), `${JSON.stringify({ ...record, hf: list })}\n`);
+        if (record !== null) writeWhole(macWorkerFile(home), `${JSON.stringify({ ...record, hf: list.slice(0, RECORD_HF_MOST) })}\n`);
       }
     });
   } catch (e) {

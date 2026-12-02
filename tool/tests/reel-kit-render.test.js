@@ -15,7 +15,7 @@ import { hfDir, kitDir, reelKitHome, venvPython } from "../reel-kit.js";
 import { markReady } from "./reel-kit-ready.js";
 import { compositionFingerprint, projectDirOf, readState, writeState } from "../reel-kit-project.js";
 import { MACH_SERVICES, RENDER_SAY, copyProject, renderProfile, renderReelKit, renderWhy, sweepCopies, writeMeta } from "../reel-kit-render.js";
-import { asideDir, macLock, noteOwnFile } from "../reel-kit-worker.js";
+import { asideDir, macLock, macWorkerFile, noteOwnFile } from "../reel-kit-worker.js";
 import { workerSandbox } from "../reel-kit-worker-tools.js";
 import { factsOf, workFolder } from "../settings.js";
 
@@ -694,5 +694,68 @@ describe("a render's copy swapped for a link", () => {
     const roots = [...lines.find((line) => line.startsWith("(allow file-write* ")).matchAll(/\(subpath ("(?:[^"\\]|\\.)*")\)/g)].map((m) => m[1]);
     assert.ok(roots.includes(JSON.stringify(project)) && roots.includes(JSON.stringify(tmp)));
     assert.equal(lines[at], `(deny file-write-unlink ${roots.map((root) => `(literal ${root})`).join(" ")})`);
+  });
+});
+
+describe("what a render starts in a session of its own goes with it", () => {
+  const wait = async (test, what) => {
+    for (let i = 0; i < 800 && !test(); i++) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(test(), what);
+  };
+  const running = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  /** End one process of the test's own, by its pid alone. */
+  const end = (pid) => {
+    if (!Number.isInteger(pid) || pid <= 1) return;
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // gone already
+    }
+  };
+  const browserOf = (w) => Number(readFileSync(join(w.home, "browser.pid"), "utf8"));
+
+  it("a render that dies leaving a browser running leaves nothing running, and the Mac's record named the browser while it ran", async () => {
+    const w = world({ scenario: "browser" });
+    let browser = 0;
+    try {
+      const rendering = renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, track: 50 });
+      await wait(() => existsSync(join(w.home, "browser.pid")), "the render started its browser");
+      browser = browserOf(w);
+      const named = () => {
+        try {
+          return JSON.parse(readFileSync(macWorkerFile(w.home), "utf8")).hf.some((one) => one.pid === browser && typeof one.start === "string");
+        } catch {
+          return false;
+        }
+      };
+      await wait(named, "the record names the browser, with when it started");
+      const r = await rendering;
+      assert.equal(r.ok, false);
+      await wait(() => !running(browser), "the browser it left went with it");
+      assert.ok(!existsSync(macWorkerFile(w.home)), "and its record is taken away");
+    } finally {
+      end(browser);
+    }
+  });
+
+  it("a render stopped at its time limit takes its browser with it", async () => {
+    const w = world({ scenario: "browser hang" });
+    let browser = 0;
+    try {
+      // Too slow a look to note anything: what is under the render is found when it is stopped.
+      const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, limit: 600, grace: 200, track: 1 << 30 });
+      browser = browserOf(w);
+      assert.equal(r.ok, false);
+      await wait(() => !running(browser), "the browser went with the render");
+    } finally {
+      end(browser);
+    }
   });
 });

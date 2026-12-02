@@ -22,7 +22,7 @@ import { bashNeeds, bothSpellings, gatedPlaces, realOf as placeReal } from "../p
 import { ENVIRONMENT, studioFolder } from "../studio.js";
 import { CLAUDE_MODEL } from "../unedited.js";
 import {
-  JOBS, OWN_NAMES, WORKER_MODEL, WORKER_TOOLS, enqueue, jobNotesFile, macLock, queuedOf, readWorkerStatus, workerStatusFile as statusFileOf, macWorkerFile, noteOwnFile, ownFile, processStart, queueFile, queuedFor, runJob, settingsFileOf, statusOf, usageLimited,
+  JOBS, OWN_NAMES, WORKER_MODEL, WORKER_TOOLS, enqueue, jobNotesFile, macLock, queuedOf, readWorkerStatus, workerStatusFile as statusFileOf, macWorkerFile, noteOwnFile, ownFile, processStart, queueFile, queuedFor, runJob, settingsFileOf, statusOf, stopLeftOver, usageLimited,
   workerArgs, workerDecision, workerPrompt, workerSettings, workerStatusFile, workerTmp, hfProfileFile
 } from "../reel-kit-worker.js";
 import * as own from "../reel-kit-worker-own.js";
@@ -1530,6 +1530,46 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
         } catch {
           // gone, as it should be
         }
+      }
+    }
+  });
+
+  it("stops the worker a dead runner left even when its record names thousands of calls, and leaves a record it can't read", async () => {
+    const w = world();
+    const worker = spawn("/bin/sleep", ["60"], { stdio: "ignore", detached: true });
+    worker.unref();
+    const deps = { alive: isRunningPid, startOf: processStart, grace: 200, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))) };
+    try {
+      mkdirSync(dirname(macWorkerFile(w.home)), { recursive: true });
+      // Far more than a run could note, each a number no process has: the record is larger than the 64 KB it was once read to.
+      const many = Array.from({ length: 3000 }, (_, i) => ({ pid: 900000 + i, start: "Mon Jan  1 00:00:00 2001" }));
+      writeFileSync(macWorkerFile(w.home), JSON.stringify({ pid: worker.pid, start: processStart(worker.pid), dir: w.project, at: new Date().toISOString(), hf: many }));
+      assert.ok(lstatSync(macWorkerFile(w.home)).size > 64 * 1024);
+      const lines = [];
+      await stopLeftOver(w.home, { ...deps, log: (line) => lines.push(line) });
+      await until(() => !isRunningPid(worker.pid), "the worker left running was stopped");
+      assert.ok(lines.some((line) => /worker left running/.test(line)), lines.join(" | "));
+      assert.ok(!existsSync(macWorkerFile(w.home)), "a record that was read and acted on is taken away");
+
+      // One that can't be read is left where it is, and said: what it names was not stopped.
+      for (const unread of ["not JSON", "x".repeat((1 << 20) + 1)]) {
+        writeFileSync(macWorkerFile(w.home), unread);
+        const said = [];
+        await stopLeftOver(w.home, { ...deps, log: (line) => said.push(line) });
+        assert.equal(readFileSync(macWorkerFile(w.home), "utf8"), unread);
+        assert.equal(said.length, 1);
+        assert.match(said[0], /could not be read/);
+      }
+      // None there: nothing is said.
+      rmSync(macWorkerFile(w.home));
+      const none = [];
+      await stopLeftOver(w.home, { ...deps, log: (line) => none.push(line) });
+      assert.deepEqual(none, []);
+    } finally {
+      try {
+        process.kill(-worker.pid, "SIGKILL");
+      } catch {
+        // gone, as it should be
       }
     }
   });

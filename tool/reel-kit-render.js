@@ -37,7 +37,8 @@ import { hyperframesPins, kitDir, reelKitEnv, reelKitHome, venvPython } from "./
 import { reelKitReady } from "./reel-kit-install.js";
 import { changedInApp, compositionFingerprint, readCapped, readState, writeStateHere } from "./reel-kit-project.js";
 import { pinned, readStateHere, unpinned } from "./reel-kit-state.js";
-import { freshTmp, killGroup, macLock, macWorkerFile, processStart, settingsFileOf, stopLeftOver, sweepProject, workerTmp } from "./reel-kit-worker.js";
+import { killLeft, noteGroups, processesNow, stopCall } from "./reel-kit-hf.js";
+import { freshTmp, macLock, macWorkerFile, processStart, settingsFileOf, stopLeftOver, sweepProject, workerTmp } from "./reel-kit-worker.js";
 import { holdersOf, rootOf, stopHolders, writeWhole } from "./reel-kit-worker-own.js";
 import { CHROME_NEEDS, MACH_SERVICES, SANDBOX_EXEC, programsOf, renderProfile, sandboxProgram } from "./reel-kit-profile.js";
 import { foldName, ownName } from "./reel-kit-worker-tools.js";
@@ -285,8 +286,10 @@ const plainFile = (path) => {
 
 /** Run the render: `sandboxExec -f <profile> <PY> <kit>/pipeline/render.py <dir> <name> --no-deliver` in the project, in its own process
     group, recorded as the Mac's one worker (macWorkerFile) while it runs, so that the next job stops it if this run died; stopped whole
-    when it runs out of time. { code, signal, out, timedOut }, `out` the end of what it printed. */
-async function runRender({ home, dir, name, profile, env, sandboxExec, limit, grace, wait }) {
+    when it runs out of time, with whatever runs under it in groups of their own (reel-kit-hf.js stopCall). Those groups are noted
+    while it runs (every `track` ms; HyperFrames' browser is one), kept in the record, and killed at its end when they were left
+    behind (killLeft). { code, signal, out, timedOut }, `out` the end of what it printed. */
+async function runRender({ home, dir, name, profile, env, sandboxExec, limit, grace, wait, track, run }) {
   const args = ["-f", profile, venvPython(home), join(kitDir(home), "pipeline", "render.py"), dir, name, "--no-deliver"];
   const child = spawn(sandboxExec, args, { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
   let out = "";
@@ -299,23 +302,40 @@ async function runRender({ home, dir, name, profile, env, sandboxExec, limit, gr
     child.on("exit", () => (exited = true));
     child.on("close", (code, signal) => done({ code, signal }));
   });
-  if (child.pid) writeWhole(macWorkerFile(home), `${JSON.stringify({ pid: child.pid, start: processStart(child.pid), dir, at: new Date().toISOString(), render: true })}\n`);
+  // The Mac's record names the render and, as they are noted, the groups under it (`hf`, as a worker's record names its HyperFrames
+  // calls): what a runner that died leaves is found there by the next job (stopLeftOver).
+  const start = child.pid ? processStart(child.pid) : null;
+  const at = new Date().toISOString();
+  const under = new Map();
+  const record = () => writeWhole(macWorkerFile(home), `${JSON.stringify({ pid: child.pid, start, dir, at, render: true, hf: [...under].map(([pid, began]) => ({ pid, start: began })) })}\n`);
+  if (child.pid) record();
+  // HyperFrames starts its browser in a session of its own: while the render runs, the groups under it are noted (every `track` ms,
+  // one listing a look), so that a browser left by a HyperFrames that died with no clean-up goes with the render all the same.
+  const tracker = setInterval(() => {
+    if (!child.pid || exited) return;
+    const rows = processesNow(run);
+    if (rows === null) return;
+    try {
+      if (noteGroups(rows, child.pid, under).changed) record();
+    } catch {
+      // The record could not be written: the groups are noted here all the same.
+    }
+  }, track);
   let timedOut = false;
   const clock = setTimeout(() => {
     timedOut = true;
-    void killGroup(child.pid, { grace, gone: () => exited, wait });
+    // Everything under it, in whatever groups, is asked to stop and then killed (stopCall).
+    if (child.pid && !exited) void stopCall(child.pid, { grace, gone: () => exited, wait, run, start });
   }, limit);
   try {
     const { code, signal } = await closed;
     return { code, signal, out, timedOut };
   } finally {
     clearTimeout(clock);
+    clearInterval(tracker);
     if (child.pid) {
-      try {
-        process.kill(-child.pid, "SIGKILL");
-      } catch {
-        // nothing left of it
-      }
+      // What it left in its own group and in the groups noted under it, each only while it is surely still that (killLeft).
+      killLeft(processesNow(run), child.pid, start, under);
       try {
         const left = JSON.parse(readCapped(macWorkerFile(home), 64 * 1024) ?? "null");
         if (isObject(left) && left.pid === child.pid) rmSync(macWorkerFile(home), { force: true });
@@ -430,7 +450,7 @@ function othersHolding(dir, run) {
 export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
   const {
     sandboxExec, trash, run = spawnSync, alive = isRunning, startOf = processStart, wait = (ms) => new Promise((r) => setTimeout(r, ms)),
-    every = 2000, limit = RENDER_MS, grace = 5000, facts, node = ctx.node ?? process.execPath, log = () => {}, copy = copyProject
+    every = 2000, limit = RENDER_MS, grace = 5000, track = 2000, facts, node = ctx.node ?? process.execPath, log = () => {}, copy = copyProject
   } = deps;
   const home = ctx.home;
   sandboxProgram(sandboxExec, "renderReelKit");
@@ -554,7 +574,7 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
     // Reel Kit's own environment, and the variables no file of the copy may set for the HyperFrames render.py starts (reel-kit.js
     // hyperframesPins: its `.env` loader adds only what is not there already).
     const env = { ...reelKitEnv({ home, node, base: ctx.base ?? { HOME: home } }), ...hyperframesPins(home), TMPDIR: tmp };
-    const ran = await runRender({ home, dir: clone, name, profile, env, sandboxExec, limit, grace, wait });
+    const ran = await runRender({ home, dir: clone, name, profile, env, sandboxExec, limit, grace, wait, track, run });
     const last = { at: began.toISOString(), name };
     const leave = (fields, said) => {
       mark({ rendering: undefined, ...fields });
