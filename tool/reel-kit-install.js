@@ -12,13 +12,13 @@
 // and ffprobe from findPrograms, curl, /bin/sh, tar, and ditto as `unzip`), `run` starts them and `fetch` downloads, by default
 // `curl -fsSL --proto =https --proto-redir =https -o <dest> <url>` through setup/install.js runProgram. Tests give stand-ins for all of them.
 import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { runningRun } from "./detached.js";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { releaseEpisodeLock, runningRun, takeEpisodeLock } from "./detached.js";
 import { PIN, kitDir, pinFrom, reelKitHome, venvPython, npxAsks } from "./reel-kit.js";
 import { isRunning } from "./run.js";
 import { runProgram } from "./setup/install.js";
 import { workFolder } from "./settings.js";
-import { INSTALL_WHY, STAGES, pathsOf } from "./reel-kit-stages.js";
+import { INSTALL_WHY, STAGES, ownFfmpegHere, pathsOf } from "./reel-kit-stages.js";
 import { commit, recoverAll, rollBack, takeAway } from "./reel-kit-swap.js";
 
 export { INSTALL_WHY };
@@ -48,8 +48,23 @@ function textOf(path) {
     no install is running (its lock held by a live run) and none was left half way (its mark).
     `alive` is how a run is known to be running. */
 export function reelKitReady(home, { alive = isRunning } = {}) {
+  // Its npx asks Studio for HyperFrames inside a worker (RK21, option 1): one set up before that would start HyperFrames itself, in the
+  // worker's sandbox, where its Chrome can't run. The install writes it anew, and so does an app update (refreshReelKitPrograms).
+  return kitHere(home) && setUpBesidesNpx(home) && npxAsks(home) && settledWhy(home, alive) === "";
+}
+
+/** Whether the pin's kit is there. */
+function kitHere(home) {
   try {
-    if (!lstatSync(join(kitDir(home), "pipeline", "new.py")).isFile()) return false;
+    return lstatSync(join(kitDir(home), "pipeline", "new.py")).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** Whether everything an install makes but the npx is as the pin has it: Reel Kit's Python, `.setup-version` and the venv's `reel-kit.pth`. */
+function setUpBesidesNpx(home) {
+  try {
     // A venv's python is a link to the Python it was made from: what it leads to must be a file.
     if (!statSync(venvPython(home)).isFile()) return false;
   } catch {
@@ -57,16 +72,141 @@ export function reelKitReady(home, { alive = isRunning } = {}) {
   }
   if (textOf(join(reelKitHome(home), ".setup-version")) !== PIN.version) return false;
   const minor = PIN.python.split(".").slice(0, 2).join(".");
-  if (textOf(join(reelKitHome(home), ".venv", "lib", `python${minor}`, "site-packages", "reel-kit.pth")) !== join(kitDir(home), "pipeline")) return false;
-  // Its npx asks Studio for HyperFrames inside a worker (RK21, option 1): one set up before that would start HyperFrames itself, in the
-  // worker's sandbox, where its Chrome can't run. The install writes it anew.
-  if (!npxAsks(home)) return false;
-  if (runningRun(home, "", alive, installLockFile(home)) !== null) return false;
+  return textOf(join(reelKitHome(home), ".venv", "lib", `python${minor}`, "site-packages", "reel-kit.pth")) === join(kitDir(home), "pipeline");
+}
+
+/** "" when no install is running (its lock held by a live run) and none was left half way (its mark), else which: "installing" or
+    "unfinished". */
+function settledWhy(home, alive) {
+  if (runningRun(home, "", alive, installLockFile(home)) !== null) return "installing";
   try {
     lstatSync(installUnfinishedFile(home));
-    return false;
+    return "unfinished";
   } catch {
-    return true;
+    return "";
+  }
+}
+
+/** What refreshReelKitPrograms says, each a fixed line: why it did nothing, or what went wrong. */
+export const REFRESH_WHY = Object.freeze({
+  noKit: "Reel Kit isn't set up on this Mac, so there is nothing to refresh.",
+  current: "Reel Kit's programs are already the ones this Studio writes.",
+  installing: "A Reel Kit install is running, so its programs are left to it.",
+  unfinished: "A Reel Kit install was left half way: only a whole install, from a chat, sets that right.",
+  busy: "A Reel Kit edit holds this Mac, so its programs are left as they are until the next update.",
+  notSetUp: "Reel Kit needs more than its programs set up again: run its install from a chat.",
+  download: "Reel Kit's programs would need its own ffmpeg downloaded, which an update never does: run its install from a chat.",
+  putBack: "Reel Kit's programs couldn't be set up again, and were left as they were.",
+  notPutBack: "Reel Kit's programs couldn't be set up again, nor put back whole: run its install from a chat."
+});
+
+/** The Mac's worker lock, which one Reel Kit job at a time holds (reel-kit-worker.js macLock, which imports this file, names the same). */
+export const workerLockOf = (home) => join(home, "Library", "Application Support", "BRIMM Video", "reel-kit-worker.lock");
+
+/** How long Studio's ffmpeg is given to say what it encodes. */
+const ENCODERS_MS = 20000;
+
+/** The update path's hook: at the end of each app update, silent ones included, it sets Reel Kit's programs (tools/bin, the bin stage)
+    up again on a Mac whose Reel Kit is set up but whose npx is an old one, so that Reel Kit doesn't read "needs setting up again" until
+    someone runs its install from a chat. Resolves `{ state, why }` and never throws:
+    - "fresh": nothing to do. No kit is set up, or the npx already asks Studio.
+    - "skipped" (`why` one of REFRESH_WHY's lines): it must not run with no one there. An install is running or was left half way; a
+      Reel Kit job holds the Mac's worker lock; something else an install makes is not as the pin has it (Reel Kit's Python,
+      `.setup-version`, the venv's `reel-kit.pth`); or the stage would have to download Reel Kit's own ffmpeg (Studio's ffmpeg has no
+      libvpx-vp9, or didn't answer in time, and tools/ffmpeg-<version> isn't already there, stamped).
+    - "done": under the Mac's worker lock (taken as a job takes it, let go at the end), it ran the bin stage's own `make`, with the
+      install's journal, and the npx now asks Studio. What it set aside is taken away.
+    - "failed": the stage failed, or the npx it wrote still doesn't ask, and tools/bin was put back as it was (REFRESH_WHY.putBack), or
+      could not be put back whole (notPutBack).
+    It asks nothing, opens no window and downloads nothing (the stage is given a fetch that refuses). It is bounded in time: one run of
+    Studio's ffmpeg (`-hide_banner -encoders`) with a time limit, `encodersMs`, after which it is given up on; the stage is given that
+    answer and runs nothing else. It writes only REEL_KIT_HOME/tools/bin, its `.new` and `.old` beside it during the swap, and the
+    worker lock while it holds it. `programs` are Studio's node, ffmpeg and ffprobe by their whole paths (unedited.js findPrograms);
+    `alive` tells a live run; `run` runs a program (runCaptured); `asks` is reel-kit.js npxAsks (a test gives its own). */
+export async function refreshReelKitPrograms(home, { programs, alive = isRunning, run = runCaptured, encodersMs = ENCODERS_MS, asks = npxAsks } = {}) {
+  const say = (state, why = "") => ({ state, why });
+  let held = null;
+  let ctx = null;
+  // Undoes what this run swapped in and takes away what it was building: true when tools/bin is whole as it was.
+  const putBack = () => {
+    if (!ctx) return true;
+    let whole = rollBack(ctx);
+    try {
+      takeAway(ctx, `${ctx.paths.bin}.new`);
+    } catch {
+      whole = false;
+    }
+    return whole;
+  };
+  try {
+    if (typeof home !== "string" || home === "" || !kitHere(home)) return say("fresh", REFRESH_WHY.noKit);
+    // Each check is made again once the lock is held: an install or a job may have started meanwhile.
+    const judged = () => {
+      if (asks(home)) return say("fresh", REFRESH_WHY.current);
+      const settled = settledWhy(home, alive);
+      if (settled) return say("skipped", REFRESH_WHY[settled]);
+      if (!setUpBesidesNpx(home)) return say("skipped", REFRESH_WHY.notSetUp);
+      return null;
+    };
+    const before = judged();
+    if (before) return before;
+    const given = programs ?? {};
+    if (!["node", "ffmpeg", "ffprobe"].every((name) => typeof given[name] === "string" && isAbsolute(given[name]))) return say("failed", REFRESH_WHY.putBack);
+    const lock = workerLockOf(home);
+    const took = takeEpisodeLock(lock, "reelkit refresh", alive);
+    if (!took.taken) return say("skipped", REFRESH_WHY.busy);
+    held = { lock, text: took.text };
+    const inLock = judged();
+    if (inLock) return inLock;
+
+    // One run of Studio's ffmpeg about its encoders, given up on after encodersMs.
+    const stop = new AbortController();
+    let timer = null;
+    const gaveUp = new Promise((resolveIt) => {
+      timer = setTimeout(() => {
+        stop.abort();
+        resolveIt({ code: null, out: "" });
+      }, encodersMs);
+    });
+    const encoders = await Promise.race([
+      Promise.resolve().then(() => run(given.ffmpeg, ["-hide_banner", "-encoders"], { env: { HOME: home, PATH: "/usr/bin:/bin", LANG: "en_US.UTF-8" }, signal: stop.signal })).catch(() => ({ code: null, out: "" })),
+      gaveUp
+    ]);
+    clearTimeout(timer);
+    const vp9 = encoders?.code === 0 && /\blibvpx-vp9\b/.test(String(encoders.out ?? ""));
+    ctx = {
+      home, drop: null, pin: PIN, version: PIN.version, programs: given, signal: undefined, journal: [], paths: pathsOf(home, PIN, PIN.version),
+      // The stage asks Studio's ffmpeg about its encoders again: it is given the answer above, and may run nothing else.
+      run: (program, args) => Promise.resolve(program === given.ffmpeg && args.join(" ") === "-hide_banner -encoders" ? encoders : { code: 1, out: "" }),
+      fetch: () => Promise.resolve({ code: 1 })
+    };
+    if (!vp9 && !ownFfmpegHere(ctx)) return say("skipped", REFRESH_WHY.download);
+    const bin = STAGES.find((stage) => stage.id === "bin");
+    try {
+      await bin.make(ctx);
+    } catch {
+      return say("failed", putBack() ? REFRESH_WHY.putBack : REFRESH_WHY.notPutBack);
+    }
+    if (!asks(home)) return say("failed", putBack() ? REFRESH_WHY.putBack : REFRESH_WHY.notPutBack);
+    // Whole: what was set aside goes. One that can't be taken away is left: the next swap takes it away.
+    for (const { aside } of ctx.journal.splice(0)) {
+      try {
+        if (aside) takeAway(ctx, aside);
+      } catch {
+        // Left for the next swap.
+      }
+    }
+    return say("done");
+  } catch {
+    return say("failed", putBack() ? REFRESH_WHY.putBack : REFRESH_WHY.notPutBack);
+  } finally {
+    if (held) {
+      try {
+        releaseEpisodeLock(held.lock, held.text);
+      } catch {
+        // A lock that can't be let go is a dead run's to the next job, which takes it over.
+      }
+    }
   }
 }
 

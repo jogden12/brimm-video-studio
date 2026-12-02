@@ -428,11 +428,15 @@ function binHolds(ctx, want, node) {
   });
 }
 
+/** Whether Reel Kit's own ffmpeg and ffprobe are already in tools/ffmpeg-<version>/, stamped with the pin's: then the bin stage fetches
+    nothing even when Studio's ffmpeg has no libvpx-vp9. */
+export const ownFfmpegHere = (ctx) => stamped(ctx.paths.ffmpeg, ffmpegWant(ctx.pin)) && ["ffmpeg", "ffprobe"].every((name) => kindOf(join(ctx.paths.ffmpeg, name)) === "file");
+
 /** Reel Kit's own ffmpeg and ffprobe 9.0.2, each from its pinned zip, in tools/ffmpeg-<version>/. */
 async function ownFfmpeg(ctx, words) {
   const dir = ctx.paths.ffmpeg;
   const want = ffmpegWant(ctx.pin);
-  if (stamped(dir, want) && ["ffmpeg", "ffprobe"].every((name) => kindOf(join(dir, name)) === "file")) return dir;
+  if (ownFfmpegHere(ctx)) return dir;
   const made = fresh(ctx, dir);
   for (const name of ["ffmpeg", "ffprobe"]) {
     const zip = join(made, `${name}.zip`);
