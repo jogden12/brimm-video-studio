@@ -423,6 +423,13 @@ describe("RK21's harness: the real home is the real home however it is reached (
     assert.equal(out.stdout, "");
     assert.match(out.stderr, /real home/);
     assert.equal(out.stderr.trim().split("\n").length, 1, out.stderr);
+    // Nor is one that leads nowhere: what it would lead to is not this home's own either.
+    rmSync(python);
+    symlinkSync(join(w.home, "nowhere", "python3"), python);
+    const nowhere = run(["prepare", w.project], w.env);
+    assert.equal(nowhere.status, 2, nowhere.stdout + nowhere.stderr);
+    assert.match(nowhere.stderr, /real home/);
+    assert.equal(nowhere.stderr.trim().split("\n").length, 1, nowhere.stderr);
     // And the venv's own folders are never links.
     rmSync(python);
     rmSync(dirname(python), { recursive: true });

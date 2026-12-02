@@ -28,7 +28,7 @@ import { gatedIndex, gatedPlaces, realOf } from "../places.js";
 import { HELP, editMain } from "../edit.js";
 import { kitDir, venvPython } from "../reel-kit.js";
 import { markReady, standInSandbox } from "./reel-kit-ready.js";
-import { EDIT_SAY, notesFile, readNotes, STORYBOARD_SAY } from "../reel-kit-commands.js";
+import { EDIT_SAY, localHooks, notesFile, readNotes, STORYBOARD_SAY } from "../reel-kit-commands.js";
 import { entryOf, readState, writeState } from "../reel-kit-project.js";
 import { processStart } from "../reel-kit-worker.js";
 import { episodeWork } from "../settings.js";
@@ -1069,40 +1069,100 @@ describe("reelkit storyboard", () => {
     }
   });
 
-  it("never leaves a page beside the job when her go and a start come at the same moment", async () => {
-    for (const order of [["go", "local"], ["local", "go"]]) {
+  it("never leaves a page beside the job when her go, or a revise, and a start come at the same moment", async () => {
+    for (const job of ["go", "revise"]) {
+      for (const order of [[job, "local"], ["local", job]]) {
+        const w = edited();
+        if (job === "revise") withChange(w);
+        const atStart = [];
+        // The job's run is a live one (this process): the edit then reads as being made.
+        w.t.ctx.deps.start = () => {
+          atStart.push(pagesOf(w));
+          return process.pid;
+        };
+        const asks = { [job]: () => reelkit(w, [job, FOLDER, SLUG]), local: () => reelkit(w, ["storyboard", FOLDER, SLUG, "local"]) };
+        const [state, notes] = [readState(w.dir), readNotes(w.dir)];
+        try {
+          const [first, second] = await Promise.all(order.map((name) => asks[name]()));
+          // The one that came first did its part; the other did nothing, and is told to say it again.
+          assert.equal(first.code, 0, `${order}: ${first.said.join("\n")}`);
+          assert.deepEqual([second.code, second.said], [1, [EDIT_SAY.pageBusy]], String(order));
+          if (order[0] === job) {
+            assert.deepEqual(atStart, [[]], `${order}: the job was started, with no page up`);
+            assert.deepEqual(w.sandboxRuns(), [], `${order}: and no page was started beside it`);
+            // Said again, the start finds the edit being made, and starts no page.
+            const again = await asks.local();
+            assert.deepEqual([again.code, again.said], [1, [EDIT_SAY.busy]], String(order));
+            assert.deepEqual(w.sandboxRuns(), []);
+          } else {
+            assert.deepEqual(atStart, [], `${order}: no job was started beside the page that was being opened`);
+            assert.deepEqual([readState(w.dir), readNotes(w.dir)], [state, notes], `${order}: and nothing of the edit was written`);
+            // Said again, it closes that page, and then starts its job.
+            const again = await asks[job]();
+            assert.equal(again.code, 0, again.said.join("\n"));
+            assert.deepEqual(atStart, [[]], String(order));
+          }
+        } finally {
+          endPages(w);
+        }
+      }
+    }
+  });
+
+  it("reads the edit only once it holds the lock: what her go did a moment before is seen by a start, a second go and a revise", async () => {
+    for (const late of ["local", "go", "revise"]) {
       const w = edited();
-      const atStart = [];
-      // The job's run is a live one (this process): the edit then reads as being made.
+      if (late === "revise") withChange(w);
+      let jobs = 0;
       w.t.ctx.deps.start = () => {
-        atStart.push(pagesOf(w));
+        jobs++;
         return process.pid;
       };
-      const asks = { go: () => reelkit(w, ["go", FOLDER, SLUG]), local: () => reelkit(w, ["storyboard", FOLDER, SLUG, "local"]) };
-      const [state, notes] = [readState(w.dir), readNotes(w.dir)];
+      const asks = { local: ["storyboard", FOLDER, SLUG, "local"], go: ["go", FOLDER, SLUG], revise: ["revise", FOLDER, SLUG] };
+      // The late one has been asked, and has not taken the lock yet: in that moment, the whole of her go.
+      localHooks.beforeLock = async () => {
+        localHooks.beforeLock = null;
+        const go = await reelkit(w, asks.go);
+        assert.equal(go.code, 0, go.said.join("\n"));
+      };
+      let r;
       try {
-        const [first, second] = await Promise.all(order.map((name) => asks[name]()));
-        // The one that came first did its part; the other did nothing, and is told to say it again.
-        assert.equal(first.code, 0, `${order}: ${first.said.join("\n")}`);
-        assert.deepEqual([second.code, second.said], [1, [EDIT_SAY.pageBusy]], String(order));
-        if (order[0] === "go") {
-          assert.deepEqual(atStart, [[]], "her go's job was started, with no page up");
-          assert.deepEqual(w.sandboxRuns(), [], "and no page was started beside it");
-          // Said again, the start finds the edit being made, and starts no page.
-          const again = await asks.local();
-          assert.deepEqual([again.code, again.said], [1, [EDIT_SAY.busy]]);
-          assert.deepEqual(w.sandboxRuns(), []);
-        } else {
-          assert.deepEqual(atStart, [], "no job was started beside the page that was being opened");
-          assert.deepEqual([readState(w.dir), readNotes(w.dir)], [state, notes], "and nothing of her go was written");
-          // Said again, her go closes that page, and then starts its job.
-          const again = await asks.go();
-          assert.equal(again.code, 0, again.said.join("\n"));
-          assert.deepEqual(atStart, [[]]);
-        }
+        r = await reelkit(w, asks[late]);
       } finally {
+        localHooks.beforeLock = null;
         endPages(w);
       }
+      assert.deepEqual([r.code, r.said], [1, [EDIT_SAY.busy]], late);
+      assert.equal(jobs, 1, `${late}: the one job is her go's`);
+      assert.deepEqual(w.sandboxRuns(), [], `${late}: and no page beside it`);
+    }
+  });
+
+  it("takes over the lock a run that died left, also when its number is another process's by now", async () => {
+    const other = spawn("/bin/sleep", ["30"], { stdio: "ignore" });
+    const lockOf = (w) => join(dirname(recordOf(w)), "storyboard-local.lock");
+    const left = (w) => {
+      mkdirSync(dirname(lockOf(w)), { recursive: true });
+      writeFileSync(lockOf(w), JSON.stringify({ pid: other.pid, command: "reelkit storyboard local", nonce: "left" }));
+    };
+    try {
+      // Taken an hour ago, by a run that has gone since: the process at its number started only now, so it is not that run.
+      const w = edited();
+      left(w);
+      const hourAgo = new Date(Date.now() - 3600 * 1000);
+      utimesSync(lockOf(w), hourAgo, hourAgo);
+      const go = await reelkit(w, ["go", FOLDER, SLUG]);
+      assert.equal(go.code, 0, go.said.join("\n"));
+      assert.ok(!existsSync(lockOf(w)), "taken over, and let go");
+      // A lock whose holder was there before it was taken is that run's still: she is told to say it again.
+      const held = edited();
+      left(held);
+      const busy = await reelkit(held, ["go", FOLDER, SLUG]);
+      assert.deepEqual([busy.code, busy.said], [1, [EDIT_SAY.pageBusy]]);
+      assert.deepEqual(held.t.started, []);
+      assert.ok(existsSync(lockOf(held)), "and its lock is left to it");
+    } finally {
+      other.kill("SIGKILL");
     }
   });
 

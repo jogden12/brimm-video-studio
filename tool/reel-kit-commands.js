@@ -63,7 +63,7 @@
 // of renderReelKit) or renderReelKit's own `sandboxExec`.
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { KEPT, NOT_SET_UP as APP_NOT_SET_UP, byReelKit, openOnly } from "./app.js";
 import { picked } from "./app-reel.js";
@@ -1026,18 +1026,37 @@ async function localPage(ctx, edit) {
 /** The Mac's one lock for its local page, beside the page's record. */
 const localLock = (home) => join(home, "Library", "Application Support", "BRIMM Video", "storyboard-local.lock");
 
+/** A test's way in (as reel-kit-state.js pinHooks): `beforeLock`, awaited by a run that is about to take the local page's lock,
+    so that a test can let another command run whole in that moment. Null outside a test. */
+export const localHooks = { beforeLock: null };
+
+/** Whether the process `pid`, which the local page's lock names, is still the run that took it: it is alive, and it did not start
+    after the lock was taken (the lock's own time). A number is used again: a run that died while it held the lock would
+    otherwise hold it for as long as whatever got its number lives, and her go, the one way an edit is built, would be told to
+    wait for ever. What can't be read (its start, the lock's time) counts as holding still. */
+const holdsLocal = (ctx, lock) => (pid) => {
+  if (!ctx.alive(pid)) return false;
+  try {
+    const began = Date.parse((kitOf(ctx).startOf ?? processStart)(pid) ?? "");
+    return !(Number.isFinite(began) && began > statSync(lock).mtimeMs);
+  } catch {
+    return true;
+  }
+};
+
 /** Run `fn` while this run holds the Mac's lock for the local page, and give what it gives; or, while another run holds it, say so
     in her words (EDIT_SAY.pageBusy) and give 1, having run nothing. Three things take it, so that no two of them are ever under
     way at once: a local page's start (the page before it closed, the new one started and recorded), her go, and a revise (each
     closes its edit's page, then starts its job and marks it queued). Without it, two starts at one moment left a page that no
     record names, and a go beside a start left a page serving the folder its job writes. A lock a run that died left is taken
-    over (detached.js takeEpisodeLock). */
+    over (detached.js takeEpisodeLock), also when its number is another process's by now (holdsLocal). */
 async function underLocalLock(ctx, fn) {
+  if (localHooks.beforeLock) await localHooks.beforeLock();
   const lock = localLock(ctx.home);
   let held = null;
   try {
     mkdirSync(dirname(lock), { recursive: true });
-    held = takeEpisodeLock(lock, "reelkit storyboard local", ctx.alive);
+    held = takeEpisodeLock(lock, "reelkit storyboard local", holdsLocal(ctx, lock));
   } catch {
     held = null;
   }

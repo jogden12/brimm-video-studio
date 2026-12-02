@@ -54,7 +54,8 @@
 // real claude never runs against a made-up home. A made-up home is refused when it is the real home by any spelling; when one of
 // the places a run uses in it (the list is at the check) is reached through a link, however deep; and when such a place lies in
 // the real home's work folder or BRIMM Video folder, or holds one of them. Reel Kit's Python alone may be a link, as an install
-// makes it, into the made-up home's own Reel Kit folder. And a dry `serve` stops only what a record of this made-up home's own
+// makes it, when it leads to a file in the made-up home's own Reel Kit folder (one that leads anywhere else, or nowhere, is
+// refused). And a dry `serve` stops only what a record of this made-up home's own
 // names: a record of a worker whose project is not in its work folder (one copied or linked in from the real home) is refused.
 // What is not looked at: links inside the folders whose own path is on that list but whose contents a run reads or runs (KIT's
 // files, its storyboard/serve.py among them; the toolchain's packages; tools/bin beyond the npx: its ffmpeg, ffprobe and the
@@ -175,8 +176,8 @@ const linkOnTheWay = (top, path) => {
 // A made-up home keeps nothing of the real one. Every place a run reads, writes or runs in it is its own: its work folder (Reel
 // Kit's tools, npx and Python, the toolchain and HyperFrames in it, the temp folder, the answers' place, the runs' records) and
 // its BRIMM Video folder (the settings, the Mac's lock and record, the worker's settings, Studio's profile, what a look sets
-// aside). None is reached through a link, at any depth; none lies in the real home's work folder or BRIMM Video folder; and none
-// holds one of those.
+// aside). None is reached through a link, at any depth (Reel Kit's Python alone may be one: see below); none lies in the real
+// home's work folder or BRIMM Video folder; and none holds one of those.
 if (dry) {
   const made = realOf(givenHome);
   const realPlaces = trueHomes.flatMap((one) => [workFolder(one), dirname(settingsFile(one))]);
@@ -190,7 +191,13 @@ if (dry) {
   ];
   const link = own.map((place) => linkOnTheWay(made, place)).find((at) => at !== null);
   if (link !== undefined) refuse(`RK21_HOME's ${link} is a link: a dry run needs a made-up home that keeps nothing of the real home, each of its places its own.`);
-  if (idOf(python) !== null && !within(reelKitHome(made), python)) refuse(`RK21_HOME's ${python} leads out of its own Reel Kit folder: a dry run needs a made-up home that keeps nothing of the real home.`);
+  let pythonLink = false;
+  try {
+    pythonLink = lstatSync(python).isSymbolicLink();
+  } catch {
+    // not there: nothing runs it
+  }
+  if (idOf(python) === null ? pythonLink : !within(reelKitHome(made), python)) refuse(`RK21_HOME's ${python} leads out of its own Reel Kit folder: a dry run needs a made-up home that keeps nothing of the real home.`);
   own.push(python);
   const kept = own.find((place) => realPlaces.some((real) => within(real, place) || within(place, real)));
   if (kept !== undefined) refuse(`RK21_HOME's ${kept} is the real home's own, lies in it, or holds it: a dry run needs a made-up home that keeps nothing of the real home.`);
