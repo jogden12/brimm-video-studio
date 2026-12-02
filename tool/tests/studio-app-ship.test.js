@@ -296,8 +296,8 @@ exec /usr/bin/git "$@"
     bin,
     "curl",
     `echo "curl $*" >> "$RAN"
-if [ -n "\${CURL_SLEEP:-}" ]; then echo $$ >> "$SLEEPERS"; exec sleep 300; fi
-if [ -n "\${CURL_GRANDCHILD:-}" ]; then sleep 300 & echo $! >> "$SLEEPERS"; wait; exit 0; fi
+if [ -n "\${CURL_SLEEP:-}" ]; then date +%s > "$SLEEPERS.started"; echo $$ >> "$SLEEPERS"; exec sleep 300; fi
+if [ -n "\${CURL_GRANDCHILD:-}" ]; then date +%s > "$SLEEPERS.started"; sleep 300 & echo $! >> "$SLEEPERS"; wait; exit 0; fi
 out= url=
 while [ $# -gt 0 ]; do
   case $1 in
@@ -404,13 +404,17 @@ exit 0
     PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin:${dirname(process.execPath)}`,
     ...more,
   });
-  const ship = (args, more = {}) =>
+  // A run on a Mac busy with many test files at once can take a minute or more with nothing wrong, so a run is ended only after 300
+  // seconds, or `timeout` when given.
+  const ship = (args, more = {}, timeout = 300000) =>
     spawnSync("/bin/zsh", [shipSh, "--builds", builds, "--releases", releases, "--vendor", vendor, "--sparkle", sparkle, ...args], {
       encoding: "utf8",
       env: env(more),
       cwd: root,
-      timeout: 120000,
+      timeout,
     });
+  /** When the stand-in that sleeps began, in milliseconds, or null when none did. */
+  const sleepStarted = () => (existsSync(`${sleepers}.started`) ? Number(readFileSync(`${sleepers}.started`, "utf8")) * 1000 : null);
   return {
     root,
     repo,
@@ -436,6 +440,7 @@ exit 0
     writeShipped,
     addFleet,
     env,
+    sleepStarted,
     shipped: () => JSON.parse(readFileSync(shippedFile, "utf8")),
     ranText: () => readFileSync(ran, "utf8"),
     clearRan: () => writeFileSync(ran, ""),
@@ -498,11 +503,14 @@ describe("ship.sh", { skip: notAMac }, () => {
       assert.equal(existsSync(w.builds), false);
     }));
 
-  it("the first four steps, from a worktree of its own, within seconds though each limit is minutes", () =>
+  it("the first four steps, from a worktree of its own, within minutes though each limit is half an hour", () =>
     inWorld((w) => {
+      // Each step's limit is 1800 seconds, so a limit that held the run would hold it far beyond the bound of 240 seconds, which a busy
+      // Mac's run keeps well within.
+      const limits = Array.from({ length: 10 }, (_, i) => ["--step-limit", `${i + 1}=1800`]).flat();
       const started = Date.now();
-      const r = w.ship(["--version", VERSION]);
-      assert.ok(Date.now() - started < 60000, "it ends within 60 seconds");
+      const r = w.ship(["--version", VERSION, ...limits], {}, 900000);
+      assert.ok(Date.now() - started < 240000, "it ends within 240 seconds");
       const ran = linesOf(w.ranText());
       assert.equal(ran[0], `git -C ${w.repo} fetch origin main`);
       assert.ok(ran.indexOf("ok.test.js main") > 0, said(r) + w.ranText());
@@ -517,9 +525,10 @@ describe("ship.sh", { skip: notAMac }, () => {
 
   it("a step that runs out of time says a question may be waiting", () =>
     inWorld((w) => {
-      const started = Date.now();
+      // Only the step that runs out of time is timed: from when its 300-second stand-in began to when the run ended.
       const r = w.ship(["--version", VERSION, "--step-limit", "4=2"], { CURL_SLEEP: "1" });
-      assert.ok(Date.now() - started < 60000, "it ends within 60 seconds");
+      assert.ok(w.sleepStarted() !== null, said(r));
+      assert.ok(Date.now() - w.sleepStarted() < 60000, "it ends within 60 seconds of the step's start");
       assert.equal(r.status, 1, said(r));
       assert.deepEqual(lastTwo(r), [timedOut(4), stopped(4)]);
     }));
@@ -527,9 +536,9 @@ describe("ship.sh", { skip: notAMac }, () => {
   it("a step that runs out of time stops the command's own children too, so its caller is not held", () =>
     inWorld((w) => {
       // The stand-in waits on a sleep of its own, which holds the run's output open as node --test's files or codesign would.
-      const started = Date.now();
       const r = w.ship(["--version", VERSION, "--step-limit", "4=2"], { CURL_GRANDCHILD: "1" });
-      assert.ok(Date.now() - started < 60000, "it ends within 60 seconds, not when the 300-second sleep does");
+      assert.ok(w.sleepStarted() !== null, said(r));
+      assert.ok(Date.now() - w.sleepStarted() < 60000, "it ends within 60 seconds of the step's start, not when the 300-second sleep does");
       assert.equal(r.status, 1, said(r));
       assert.deepEqual(lastTwo(r), [timedOut(4), stopped(4)]);
     }));
@@ -967,7 +976,8 @@ describe("ship.sh", { skip: notAMac }, () => {
 
   it("an appcast read back that runs out of time says how to record the build by hand", () =>
     inWorld((w) => {
-      const r = w.ship(["--version", VERSION, "--step-limit", "9=8"], { CURL_FEED_SLEEPS: "3" });
+      // Step 9's other commands are quick stand-ins, well within 20 seconds; the read back's sleeps 300.
+      const r = w.ship(["--version", VERSION, "--step-limit", "9=20"], { CURL_FEED_SLEEPS: "3" });
       assert.equal(r.status, 1, said(r));
       const lines = linesOf(r.stdout);
       assert.deepEqual(lines.slice(-2), [timedOut(9), stopped(9)], said(r));
