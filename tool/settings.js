@@ -72,8 +72,7 @@ export const importingFolder = (root) => join(episodesFolder(root), ".importing"
 /** The folder of each Mac's Studio Check status file. It sits directly in BRIMM Video beside Episodes, so it is never inside a drop
     folder (root/Drop/<Mac>, root/Unedited Video/<Mac>, or a Mac's own drop folder, which dropFolderFault forbids to be or to hold BRIMM Video). */
 export const studioStatusFolder = (root) => join(root, ".studio-status");
-/** The name of a Mac's status file in studioStatusFolder: its name in lower case, each run of characters outside a-z and 0-9 one "-",
-    trimmed of "-", and ".json"; a name with nothing left gets "mac-" and the first 12 hex of its SHA-256. */
+/** The name of the Mac `machine`'s status file in studioStatusFolder: its name folded to a-z, 0-9 and "-", then ".json". */
 export function statusFileName(machine) {
   const name = String(machine);
   const folded = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
