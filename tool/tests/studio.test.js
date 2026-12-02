@@ -4,7 +4,7 @@
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1224,6 +1224,45 @@ describe("writing her folder", () => {
     writeStudio(home, { checkout: CHECKOUT, node: NODE });
     assert.equal(readFileSync(join(folder, "Pictures", "chart.png"), "utf8"), "x");
     rmSync(home, { recursive: true, force: true });
+  });
+  it("writes each file of her folder whole, by a rename, and its text is studioFiles' to the byte (design section 5)", () => {
+    // Writes her folder again with `options` and checks that each file is a new one (another inode) holding studioFiles' text,
+    // that a reader holding the old settings.json still reads it whole, and that no temp is left.
+    const rewritten = (home, options) => {
+      const folder = realpathSync(studioFolder(home));
+      const names = Object.keys(studioFiles({ ...options, folder }));
+      const inodes = Object.fromEntries(names.map((name) => [name, statSync(join(folder, name)).ino]));
+      const fd = openSync(join(folder, ".claude/settings.json"), "r");
+      try {
+        const before = readFileSync(fd, "utf8");
+        assert.equal(writeStudio(home, options), folder);
+        for (const [name, text] of Object.entries(studioFiles({ ...options, folder }))) {
+          assert.equal(readFileSync(join(folder, name), "utf8"), text, name);
+          assert.notEqual(statSync(join(folder, name)).ino, inodes[name], `${name} was written over, not replaced`);
+        }
+        // Read from position 0 with room for one byte more, so that a file grown or shrunk in place shows.
+        const old = Buffer.alloc(Buffer.byteLength(before) + 1);
+        const read = readSync(fd, old, 0, old.length, 0);
+        assert.equal(old.subarray(0, read).toString("utf8"), before, "the old settings.json was replaced, not written over");
+      } finally {
+        closeSync(fd);
+      }
+      assert.deepEqual(readdirSync(folder, { recursive: true }).filter((name) => String(name).endsWith(".tmp")), []);
+    };
+    const home = mkdtempSync(join(tmpdir(), "brimm-studio-whole-"));
+    try {
+      writeStudio(home, { checkout: CHECKOUT, node: NODE });
+      rewritten(home, { checkout: CHECKOUT, node: NODE });
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+    // The same, once, with the open lock, on the open lock's made-up Mac (its folder is written open already).
+    const w = openWorld();
+    try {
+      rewritten(w.home, { checkout: w.checkout, node: w.node, lock: "open", facts: w.facts });
+    } finally {
+      w.done();
+    }
   });
   it("tells Claude in its CLAUDE.md to use the skill, run nothing else, and speak plainly", () => {
     const text = studioFiles({ checkout: CHECKOUT, node: NODE })["CLAUDE.md"];
