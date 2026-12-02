@@ -30,6 +30,10 @@
 //     call is stopped when the command that asked for it has gone (the worker's own time limit ended it, say), when it has run as
 //     long as the job may, and when the server stops, which the runner awaits before it looks the project over.
 //
+// The final render's Python (reel-kit-render.js: Reel Kit's render.py, run with no network at all) asks the same way, and is served the
+// same way around its run, by the table's entry for that render alone (reel-kit-worker-tools.js finalWhy: its `check` and its `render -q
+// delivery` in the render's copy's public/, and nothing else).
+//
 // The cost Jason chose with option 1 stands: a model-written composition, run in Studio's profile, reaches the services listening on
 // this Mac's loopback (no internet, and no file outside the project and the run's temp folder). And a limit stays, as for the worker's
 // own commands (gotchas): a process under the profile that leaves both its group and its parent is not found by this, only held by the

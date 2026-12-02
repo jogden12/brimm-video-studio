@@ -210,7 +210,8 @@ export function hyperframesPins(home) {
   };
 }
 
-/** The two variables Studio sets for its Reel Kit worker alone (reel-kit-worker.js workerEnv), each a folder's whole path: where the
+/** The two variables Studio sets for its Reel Kit worker (reel-kit-worker.js workerEnv) and the final render's Python (reel-kit-render.js),
+    each a folder's whole path: where the
     worker's npx leaves its requests for HyperFrames (in the run's temp folder, which the worker may write), and where Studio leaves its
     answers (in REEL_KIT_HOME's tools/, which the worker may read and never write). reel-kit-hf.js serves them. */
 export const HF_ASK = "STUDIO_HF_ASK";
@@ -248,9 +249,9 @@ const ASK_LOOKS = 108000;
       answer's `out` and `err` and ends with its code. Its pid is how Studio knows the asking command has gone (the worker's own
       time limit ended it, say) and stops the call. It stops waiting, with 125, once the answers' folder itself is gone: the run is
       over. This is the worker's own `"BIN/npx" …` and Reel Kit's Python alike (storyboard.py's snapshot, fxclip.py's render),
-      since both find this file.
-    - Anywhere else (Studio's own render, already inside its profile) it runs the pinned HyperFrames program by absolute path with
-      Studio's node. */
+      since both find this file; and the final render's Python too (reel-kit-render.js sets both for render.py, which has no
+      network: Studio runs its `check` and its `render`).
+    - Anywhere else (the install's check) it runs the pinned HyperFrames program by absolute path with Studio's node. */
 export function npxShim({ node, cli, version }) {
   const ask = `"$${HF_ASK}"`;
   const answer = `"$${HF_ANSWERS}/$id`;

@@ -8,8 +8,9 @@
 //     `edit.py` from the fixture, naming TITLE, STYLE, KIT_VERSION and SRC as the real one does, and prints the project's path. It
 //     refuses a project that has an edit.py already, a clip that is not there, and no mode or one it does not know, as the real one does.
 //   - render.py <project> [name] [--no-deliver]: as Reel Kit's own (plan Task 14), its build (it writes public/build.json, so that the
-//     composition's fingerprint moves as a real build's may), its render into <project>/renders/<name>.mp4 (snapshots made and taken
-//     away), then qa.py run as the real one runs it; a QA that fails ends it 1, "QA failed: … Nothing was delivered.", and a pass
+//     composition's fingerprint moves as a real build's may), HyperFrames' check and its render into <project>/renders/<name>.mp4, each
+//     asked of the npx first on PATH in public/ as common.py's hf() asks (`-y hyperframes@<pin> render -q delivery --quiet -o
+//     ../renders/<name>.mp4`; a call that fails ends it 1; snapshots made and taken away), then qa.py run as the real one runs it; a QA that fails ends it 1, "QA failed: … Nothing was delivered.", and a pass
 //     without --no-deliver copies the render and its phone copy beside edit.py's SRC as '<Title> v<n>.mp4' and '<Title> v<n> (phone).mp4',
 //     the title without the characters a file name can't hold, as the real deliver() does.
 //   - qa.py <project> renders/<file>.mp4 [--phone]: its cut sheet in work/qa/, the phone copy <file>-phone.mp4 with --phone, and
@@ -30,7 +31,7 @@
 //     $HOME/her-folder, then it ends 0 having rendered nothing: what edit.py could do to its own write root), `swap-tmp` (its first act:
 //     its whole temp folder, TMPDIR, removed and a link put at its path to $HOME/victim, then it ends 0), `browser` (it starts a process
 //     in a session of its own, as HyperFrames starts its browser, its pid in $HOME/browser.pid, then dies as a crash does; with
-//     `hang`, it stays until it is stopped), `holder` and `holder-session` (it starts a process that holds its output open, in its own
+//     `hang`, it stays until it is stopped), `hf-wide` (its render asked for under another name than its own), `holder` and `holder-session` (it starts a process that holds its output open, in its own
 //     group or in a session of its own, its pid in $HOME/holder.pid, then ends 0 having rendered nothing); later tasks add theirs
 //     (no-ready, usage-limit).
 import { spawn, spawnSync } from "node:child_process";
@@ -39,6 +40,8 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const FIXTURES = new URL("../fixtures/reel-kit-1.2.0/", import.meta.url);
+/** Reel Kit's HyperFrames, as its common.py pins it (`npx -y hyperframes@<pin>`). */
+const PIN_HF = JSON.parse(readFileSync(new URL("../../reel-kit.pin.json", import.meta.url), "utf8")).hyperframes.version;
 // Python's -I (isolated), which Studio gives serve.py, comes before the script.
 const isolated = process.argv[2] === "-I";
 const [script, ...args] = process.argv.slice(isolated ? 3 : 2);
@@ -171,7 +174,14 @@ const SCRIPTS = {
     // build.py: the composition made again from edit.py.
     mkdirSync(pub, { recursive: true });
     writeFileSync(join(pub, "build.json"), `${JSON.stringify({ built: "by build.py", title: said("TITLE") })}\n`);
-    process.stdout.write("hyperframes check: ok\n");
+    // As Reel Kit's common.py hf() does: the npx first on PATH (Reel Kit's tools/bin), `-y hyperframes@<pin>` and the words, in public/,
+    // and a call that fails stops the render with its output. `hf-wide` asks for a render to another name than its own.
+    const hf = (words) => {
+      const ran = spawnSync("npx", ["-y", `hyperframes@${PIN_HF}`, ...words], { cwd: pub, encoding: "utf8" });
+      if (ran.status !== 0) stop(`${ran.stdout ?? ""}${ran.stderr ?? ""}hyperframes ${words[0]} failed.`);
+      process.stdout.write(ran.stdout ?? "");
+    };
+    hf(["check"]);
     // What the scenario says the run leaves that is not its own.
     // The project itself, as the app and Studio see it: edit.py's SRC is its source/clip.mp4 (the copy it renders is elsewhere).
     const real = dirname(dirname(resolve(said("SRC"))));
@@ -206,7 +216,7 @@ const SCRIPTS = {
     mkdirSync(join(pub, "snapshots"), { recursive: true });
     writeFileSync(join(pub, "snapshots", "frame.png"), "PNG");
     const final = join(project, "renders", `${name}.mp4`);
-    writeFileSync(final, "A MADE-UP RENDER");
+    hf(["render", "-q", "delivery", "--quiet", "-o", join("..", "renders", `${scenes.has("hf-wide") ? "another" : name}.mp4`)]);
     rmSync(join(pub, "snapshots"), { recursive: true, force: true });
     const qa = spawnSync(process.execPath, [fileURLToPath(import.meta.url), join(dirname(String(script)), "qa.py"), project, join("renders", `${name}.mp4`), "--phone"], { stdio: "inherit" });
     if (qa.status !== 0) stop("QA failed: fix what it reports, render again. Nothing was delivered.");

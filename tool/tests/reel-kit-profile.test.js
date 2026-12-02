@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HF_ANSWERS, HF_ASK, binDir, hyperframesPins, kitDir, reelKitEnv, reelKitHome } from "../reel-kit.js";
-import { SANDBOX_EXEC, renderProfile, sandboxProgram } from "../reel-kit-profile.js";
+import { CHROME_NEEDS, SANDBOX_EXEC, renderProfile, sandboxProgram } from "../reel-kit-profile.js";
 import { copyProject } from "../reel-kit-render.js";
 import { OWN_NAMES, ownName, workerDecision, workerSandbox } from "../reel-kit-worker-tools.js";
 import { factsOf } from "../settings.js";
@@ -233,6 +233,22 @@ describe("the profile's process and Mach rules", () => {
       '(allow mach-register (global-name-prefix "org.chromium.Chromium.MachPortRendezvousServer."))',
       '(allow mach-lookup (global-name-prefix "org.chromium.Chromium.MachPortRendezvousServer."))'
     ]);
+  });
+});
+
+describe("the profile of the final render's own Python (chrome: false)", () => {
+  // Reel Kit's render.py imports the edit.py the worker wrote. Python is not held by a browser's CORS, and a local server on this Mac
+  // with no login for local requests could be told to post (the 2 December review of the two servers). So the render's Python has no
+  // network at all, as the worker's own sandbox has none: its HyperFrames calls go through Studio's broker, which runs HyperFrames
+  // under the profile with Chrome's needs.
+  it("is the render's profile line for line, with none of what HyperFrames' Chrome needs: no network, no Mach rendezvous, no priority", () => {
+    const chrome = renderProfile(given).split("\n");
+    const python = renderProfile({ ...given, chrome: false }).split("\n");
+    assert.deepEqual(python, chrome.filter((line) => !CHROME_NEEDS.includes(line)));
+    for (const line of CHROME_NEEDS) assert.ok(chrome.includes(line), `the default keeps ${line}`);
+    // Written out here, not taken from CHROME_NEEDS, so that a network line added anywhere fails this test.
+    assert.deepEqual(python.filter((line) => /network|system-sched|MachPortRendezvous|mach-register/.test(line)), ["(deny network*)"]);
+    assert.ok(!python.some((line) => /localhost|\(remote |\(local /.test(line)), "no address of any kind is let through");
   });
 });
 
