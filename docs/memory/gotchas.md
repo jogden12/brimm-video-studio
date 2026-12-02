@@ -395,5 +395,8 @@ Lessons from the repo's review notes, the 5 Nov team review, the Mac app reviews
 - **Lesson:** zsh runs backticks inside double quotes, in a `git commit -m "…"` too. Put text with backticks in single quotes or a heredoc with a quoted delimiter.
   - **Why:** A commit message naming `claude` in backticks ran the real `claude` once during the review's fix pull request.
   - **Source:** the review's fix pull request, 2 December. **Times:** 1.
+- **Lesson:** A line the worker puts in `NEEDS` is not only shown on the storyboard: `reelkit status` repeats it and opens `from-you/` for it, and her skill tells her to drop something there. A line that asks her for nothing to send is one Studio knows word for word (`CUTOUT_LEFT_OUT`), so that no folder opens for it.
+  - **Why:** The cutout's line (cutout-serve-1) would have opened an empty folder for "Ask Jason".
+  - **Source:** the review's fix pull request, 2 December. **Times:** 1.
 - **Lesson:** A name the worker's commands can't carry (`!`, `$`, a backtick, `"`, `\`, `[` or `]`, or an odd space such as the narrow no-break space macOS puts before PM in a screenshot's name) makes every command that holds it fail: Studio names project folders and `from-you/` files plainly, and the title keeps her words.
   - **Source:** the 2 December review, RK7-4. **Times:** 1.
