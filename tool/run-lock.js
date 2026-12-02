@@ -170,8 +170,9 @@ export function takeRunLock(options = {}) {
       throw e;
     }
     // Another run may have taken the lock between the look and the rename. A lock renamed aside that is not the one judged is
-    // renamed back when no lock is there, and is otherwise taken away. That leaves one case open: should a third run take the lock
-    // between the rename and the look back, the second run's lock is taken away, and it goes on believing it holds the lock.
+    // renamed back when no lock is there, and is otherwise taken away. Without a link, one case stays open, in a moment no longer
+    // than these few lines: should a third run take the lock between the rename and the put-back, one of those two runs goes on
+    // believing it holds a lock that is no longer its own.
     const moved = lockAt(stale);
     if (moved === null || moved.ino !== lock.ino || moved.text !== lock.text) {
       try {
