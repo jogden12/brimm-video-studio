@@ -84,20 +84,41 @@ const recordCommand = (w) =>
 const pasted = (w, line) => spawnSync("/bin/sh", ["-c", line], { cwd: w.repo, encoding: "utf8", env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` } });
 const NOT_PUT_BACK = "The releases folder could not be put back as it was before this run. Look at it, and at the live feed, before anything else.";
 const noItemHere = (n) => `The appcast holds no item for build ${n}, so nothing was put. The releases folder is as it was before this run.`;
-const lockHeld = (releases, pid, what) => `Another release or promotion is using ${releases} (process ${pid}), so ${what}.`;
+const lockHeld = (releases, pid, what) =>
+  `Another release or promotion is using ${releases} (process ${pid}), so ${what}. Its lock is ${releases}/.ship-lock, which may be removed by hand when no release or promotion is running.`;
+const lockNotTaken = (releases, what) => `The lock ${releases}/.ship-lock could not be taken, though no running release or promotion holds it, so ${what}.`;
+const noReleasesFolder = (path) => `There is no releases folder at ${path}.`;
+/** The name of the source zip this checkout's vendor pins name, which the world's copy of vendor.pin.json names too. */
+const SOURCE_NAME = spawnSync(process.execPath, [VENDOR_JS, "source-name"], { encoding: "utf8" }).stdout.trim();
+const sourceMissing = (name) => `The source zip this build's licences name, ${name}, is not on the update host. Put it there first: release.sh's --source prints the command.`;
+const NOT_SAME_FEED =
+  "The releases folder's appcast is not the live feed, though they agree on the newest build. They must be the same before a release: when a promotion did not finish, run it again with zsh tool/studio-app/ship.sh --promote <its build>; otherwise find out why first.";
+const APPCAST_NOT_PUT = "appcast.xml could not be put: the live feed is as it was. The releases folder is as it was before this run, so the same command can be run again.";
+const cfEndedRelease = (code) => `cf ended with ${code}, but the live feed is this release's appcast, so the release goes on.`;
+const PUT_TIMED_OUT = "The put of appcast.xml ran out of time, so the live feed is read back to see whether it landed.";
+const worktreeChanged = (run) => `The worktree in ${run} has changes of its own and could not be taken away. Remove ${run}/source and run the same command again.`;
 const lockTaken = (releases, pid) => `An earlier run left its lock in ${releases}, and its process ${pid} has ended, so this run takes the lock over.`;
 const done = (v, n) => `Published BRIMM Video Studio ${v}, build ${n}, to the early Macs. To promote it: zsh tool/studio-app/ship.sh --promote ${n}`;
 const MADE = (releases) => `Made ${releases}/appcast.xml for BRIMM Video Studio ${VERSION}, build 5, tagged for the early Macs.`;
 const BY_HAND = "Publishing is a by-hand step, on Jason's yes. In this order, each only when the line before it answered:";
 const PROMOTED = (n) => `Build ${n} is promoted: every Mac on the proven channel is offered it now.`;
 const PROMOTE_PUT_FAILED = (n) => `The promoted appcast could not be put, so build ${n} is not promoted. The releases folder's appcast is as it was.`;
-const PROMOTE_CAME_BACK = (n, releases) =>
-  `The live feed came back different from the promoted appcast, and the releases folder's appcast is promoted already, so nothing was recorded. Look at the live feed before anything else: when it is the releases folder's appcast, record the promotion by hand with node tool/studio-app/ship.js promoted ${releases}/shipped.json ${n} <the time, as date -u +%Y-%m-%dT%H:%M:%S.000Z gives it> and the flags given.`;
+const PROMOTE_CAME_BACK = (n, releases, at) =>
+  `The live feed came back different from the promoted appcast, and the releases folder's appcast is promoted already, so nothing was recorded. Look at the live feed before anything else: when it is the releases folder's appcast, record the promotion by hand with node tool/studio-app/ship.js promoted ${releases}/shipped.json ${n} ${at} and the flags given.`;
 const worktreeLeft = (run) =>
   `The release is published and recorded, but its worktree in ${run}/source could not be taken away. Remove it with git worktree remove --force when nothing is using it.`;
 const FEED_UNREAD = "The live feed could not be read again, so the appcast was not put. The releases folder is as it was before this run.";
-const PROMOTE_NOT_READ = (n, releases) =>
-  `The live feed could not be read after the promoted appcast was put, and the releases folder's appcast is promoted already, so nothing was recorded. Look at the live feed before anything else: when it is the releases folder's appcast, record the promotion by hand with node tool/studio-app/ship.js promoted ${releases}/shipped.json ${n} <the time, as date -u +%Y-%m-%dT%H:%M:%S.000Z gives it> and the flags given.`;
+const PROMOTE_NOT_READ = (n, releases, at) =>
+  `The live feed could not be read after the promoted appcast was put, and the releases folder's appcast is promoted already, so nothing was recorded. Look at the live feed before anything else: when it is the releases folder's appcast, record the promotion by hand with node tool/studio-app/ship.js promoted ${releases}/shipped.json ${n} ${at} and the flags given.`;
+const cfEndedPromote = (code) => `cf ended with ${code}, but the live feed is the promoted appcast, so the promotion goes on.`;
+const MAY_HAVE_BEEN_PUT =
+  "The promoted appcast may have been put: the live feed could not be read, or is neither the appcast as it was nor the promoted one. Look at the live feed before anything else. Nothing was recorded, and the releases folder's appcast is as it was.";
+const alreadyPromotedLive = (n) => `The live feed already has build ${n} promoted, from a promotion that did not finish, so this run goes on to record it.`;
+const promotedNotRecorded = (n) =>
+  `The live feed offers build ${n} to the proven Macs now, but shipped.json does not record it. Do not run --promote again: record it by hand:`;
+/** The ship.js promoted command a promotion gives to record build `n` by hand, ready to paste; its first group is the time. */
+const promotedCommand = (w, n, flags) =>
+  new RegExp(`^node tool/studio-app/ship\\.js promoted "${literally(w.releases)}/shipped\\.json" ${n} (\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.000Z)${flags.map((f) => ` ${f}`).join("")}$`);
 const shipJsUnasked = (n) => `ship.js could not be asked, so build ${n} was not promoted.`;
 const liveNotRead = (n) => `The live feed could not be read, so build ${n} was not promoted.`;
 const notTheLiveFeed = (n) => `The releases folder's appcast is not the live feed, so build ${n} was not promoted. They must agree before a promotion: find out why first.`;
@@ -306,8 +327,6 @@ exec /usr/bin/git "$@"
     bin,
     "curl",
     `echo "curl $*" >> "$RAN"
-if [ -n "\${CURL_SLEEP:-}" ]; then date +%s > "$SLEEPERS.started"; echo $$ >> "$SLEEPERS"; exec sleep 300; fi
-if [ -n "\${CURL_GRANDCHILD:-}" ]; then date +%s > "$SLEEPERS.started"; sleep 300 & echo $! >> "$SLEEPERS"; wait; exit 0; fi
 out= url=
 while [ $# -gt 0 ]; do
   case $1 in
@@ -319,10 +338,13 @@ while [ $# -gt 0 ]; do
 done
 case $url in
   */appcast.xml)
+    if [ -n "\${CURL_SLEEP:-}" ]; then date +%s > "$SLEEPERS.started"; echo $$ >> "$SLEEPERS"; exec sleep 300; fi
+    if [ -n "\${CURL_GRANDCHILD:-}" ]; then date +%s > "$SLEEPERS.started"; sleep 300 & echo $! >> "$SLEEPERS"; wait; exit 0; fi
     feeds=$(grep -c '^curl .*/appcast\\.xml$' "$RAN")
     [ "$feeds" = "\${CURL_FEED_FAILS:-}" ] && exit 22
-    if [ "$feeds" = "\${CURL_FEED_SLEEPS:-}" ]; then echo $$ >> "$SLEEPERS"; exec sleep 300; fi ;;
-  *.zip)
+    if [ "$feeds" = "\${CURL_FEED_SLEEPS:-}" ]; then echo $$ >> "$SLEEPERS"; exec sleep 300; fi
+    if [ "$feeds" = "\${CURL_FEED_OTHER:-}" ]; then printf 'other bytes' > "$out"; exit 0; fi ;;
+  */releases/*.zip)
     if [ -n "\${CURL_ZIP_SLEEPS:-}" ]; then echo $$ >> "$SLEEPERS"; exec sleep 300; fi ;;
 esac
 path=\${url#https://*/}
@@ -364,7 +386,8 @@ exit 1
   }
   standIn(bin, "spctl", `echo "spctl $*" >> "$RAN"\necho "$5: accepted" >&2\necho "\${SPCTL_SAYS:-source=Notarized Developer ID}" >&2\n`);
   // cf r2 objects put <key> … --file <file> … copies the file to $BUCKET/<key>. It writes other bytes there in its place when the key
-  // ends with $CF_CORRUPT, and ends with 1 when it ends with $CF_FAIL. With CF_MOVE_FEED set, putting the zip also copies that file over
+  // ends with $CF_CORRUPT, and ends with 1 when it ends with $CF_FAIL. When the key ends with $CF_FAIL_AFTER it copies the file and then
+  // ends with 1, and when it ends with $CF_SLEEPS it copies the file and then sleeps, as a cf whose object landed before it failed. With CF_MOVE_FEED set, putting the zip also copies that file over
   // the bucket's appcast.xml, as a release put by hand during the run would.
   standIn(
     bin,
@@ -380,6 +403,8 @@ while [ $# -gt 0 ]; do
 done
 if [ -n "\${CF_FAIL:-}" ]; then case $key in *"$CF_FAIL") exit 1 ;; esac; fi
 mkdir -p "$(dirname "$BUCKET/$key")" || exit 1
+if [ -n "\${CF_FAIL_AFTER:-}" ]; then case $key in *"$CF_FAIL_AFTER") cp "$file" "$BUCKET/$key"; exit 1 ;; esac; fi
+if [ -n "\${CF_SLEEPS:-}" ]; then case $key in *"$CF_SLEEPS") cp "$file" "$BUCKET/$key"; echo $$ >> "$SLEEPERS"; exec sleep 300 ;; esac; fi
 corrupt=
 if [ -n "\${CF_CORRUPT:-}" ]; then case $key in *"$CF_CORRUPT") corrupt=1 ;; esac; fi
 if [ -n "$corrupt" ]; then printf 'other bytes' > "$BUCKET/$key"; else cp "$file" "$BUCKET/$key" || exit 1; fi
@@ -389,6 +414,9 @@ exit 0
   );
   writeFileSync(join(releases, "appcast.xml"), promoted ? appcastTo(5, { betaFrom: 5 }) : appcastTo(4));
   writeFileSync(join(bucket, "appcast.xml"), promoted ? appcastTo(5, { betaFrom: 5 }) : appcastTo(4));
+  // The source zip the vendor pins name is on the made-up update host, as today's is on the real one.
+  mkdirSync(join(bucket, "source"));
+  writeFileSync(join(bucket, "source", SOURCE_NAME), "a made-up source zip\n");
   const shippedFile = join(releases, "shipped.json");
   const promoted4 = ago(4 * DAY);
   // Writes shipped.json with build 4 of `commit4` and build 5 of `commit5`, build 5 published at `published5`.
@@ -576,6 +604,52 @@ describe("ship.sh", { skip: notAMac }, () => {
       assert.equal(r.status, 1, said(r));
       assert.deepEqual(lastTwo(r), [feedsDiffer(4, 3), stopped(4)]);
       assert.equal(existsSync(join(w.run, "build.txt")), false);
+    }));
+
+  it("a releases folder whose appcast agrees with the live feed on the newest build but is not the same bytes stops at step 4", () =>
+    inWorld((w) => {
+      // A promotion whose put landed and was not recorded leaves the live feed with a tag fewer than the releases folder's appcast.
+      writeFileSync(join(w.bucket, "appcast.xml"), appcastTo(4, { betaFrom: 2 }));
+      const r = w.ship(["--version", VERSION]);
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(lastTwo(r), [NOT_SAME_FEED, stopped(4)]);
+      assert.equal(existsSync(join(w.run, "build.txt")), false);
+      assert.ok(!w.ranText().includes("build-app.sh"), w.ranText());
+    }));
+
+  it("a source zip that is not on the update host stops at step 3", () =>
+    inWorld((w) => {
+      rmSync(join(w.bucket, "source", SOURCE_NAME));
+      const r = w.ship(["--version", VERSION]);
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(lastTwo(r), [sourceMissing(SOURCE_NAME), stopped(3)]);
+      assert.ok(linesOf(w.ranText()).includes(`curl -sfI --max-time 60 -o /dev/null https://updates.thebrimminsights.com/source/${SOURCE_NAME}`), w.ranText());
+      assert.ok(!w.ranText().includes("build-app.sh"), w.ranText());
+    }));
+
+  it("a releases folder that is not a folder stops at step 4, before the lock", () =>
+    inWorld((w) => {
+      rmSync(w.releases, { recursive: true });
+      const r = w.ship(["--version", VERSION]);
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(lastTwo(r), [noReleasesFolder(w.releases), stopped(4)]);
+      writeFileSync(w.releases, "a file\n");
+      const file = w.ship(["--version", VERSION]);
+      assert.equal(file.status, 1, said(file));
+      assert.deepEqual(lastTwo(file), [noReleasesFolder(w.releases), stopped(4)]);
+    }));
+
+  it("a lock that cannot be taken, though no run holds it, is said plainly", () =>
+    inWorld((w) => {
+      chmodSync(w.releases, 0o555);
+      try {
+        const r = w.ship(["--version", VERSION]);
+        assert.equal(r.status, 1, said(r));
+        assert.deepEqual(lastTwo(r), [lockNotTaken(w.releases, "nothing was built"), stopped(4)]);
+        assert.ok(!r.stdout.includes("process )"), said(r));
+      } finally {
+        chmodSync(w.releases, 0o755);
+      }
     }));
 
   it("an unfinished release in the releases folder stops at step 4 with release.sh's own sentence", () =>
@@ -779,6 +853,28 @@ describe("ship.sh", { skip: notAMac }, () => {
       assert.ok(!w.ranText().includes("ok.test.js"), w.ranText());
     }));
 
+  it("a kept worktree with changes of its own is made again, and one that cannot be taken away stops at step 1", () => {
+    inWorld((w) => {
+      const first = w.ship(["--version", VERSION], { FAIL_GKTOOL: "1" });
+      assert.deepEqual(lastTwo(first), [checkFailed("gktool scan"), stopped(7)]);
+      const stray = join(w.run, "source", "tool", "stray.txt");
+      writeFileSync(stray, "left in the worktree\n");
+      const r = w.ship(["--version", VERSION]);
+      assert.equal(r.status, 0, said(r));
+      assert.equal(existsSync(stray), false, "the worktree was made again");
+    });
+    inWorld((w) => {
+      const first = w.ship(["--version", VERSION], { FAIL_GKTOOL: "1" });
+      assert.deepEqual(lastTwo(first), [checkFailed("gktool scan"), stopped(7)]);
+      writeFileSync(join(w.run, "source", "tool", "stray.txt"), "left in the worktree\n");
+      w.clearRan();
+      const r = w.ship(["--version", VERSION], { WORKTREE_REMOVE_FAILS: "1", RM_KEEPS: "1" });
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(lastTwo(r), [worktreeChanged(w.run), stopped(1)]);
+      assert.ok(!w.ranText().includes("ok.test.js"), w.ranText());
+    });
+  });
+
   it("the worktree's own copy stops before step 2 when its worktree is not at the commit it was given", () =>
     inWorld((w) => {
       const first = w.ship(["--version", VERSION], { FAIL_GKTOOL: "1" });
@@ -922,6 +1018,13 @@ describe("ship.sh", { skip: notAMac }, () => {
       assert.equal(existsSync(w.shippedFile), false);
     }));
 
+  it("a put that runs out of time in step 9, whose releases folder cannot be put back, says so", () =>
+    inWorld((w) => {
+      const r = w.ship(["--version", VERSION, "--step-limit", "9=20"], { CURL_ZIP_SLEEPS: "1", EMPTIES: join(w.run, "releases-before.txt") });
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(linesOf(r.stdout).slice(-3), [timedOut(9), NOT_PUT_BACK, stopped(9)]);
+    }));
+
   it("a file that comes back different stops before the appcast is put, and the releases folder is put back", () => {
     for (const [more, sentence] of [
       [{ CF_CORRUPT: ".zip" }, cameBack(ZIP)],
@@ -1037,18 +1140,48 @@ describe("ship.sh", { skip: notAMac }, () => {
       assert.equal(readFileSync(join(w.releases, "appcast.xml"), "utf8"), appcastTo(5));
     }));
 
-  it("an appcast that cannot be put says to look at the live feed", () =>
+  it("an appcast that could not be put, the live feed as it was, puts the releases folder back, and the same command runs again", () =>
     inWorld((w) => {
+      const before = folderOf(w.releases);
+      const live = readFileSync(join(w.bucket, "appcast.xml"));
       const r = w.ship(["--version", VERSION], { CF_FAIL: "appcast.xml" });
       assert.equal(r.status, 1, said(r));
-      assert.deepEqual(lastTwo(r), [APPCAST_FAILED, stopped(9)]);
-      assert.equal(readFileSync(join(w.releases, "appcast.xml"), "utf8"), appcastTo(5));
+      assert.deepEqual(lastTwo(r), [APPCAST_NOT_PUT, stopped(9)]);
+      assert.deepEqual(readFileSync(join(w.bucket, "appcast.xml")), live);
+      assert.deepEqual(folderOf(w.releases), before);
       assert.equal(existsSync(join(w.releases, "shipped.json")), false);
       assert.ok(!r.stdout.includes("ship.js record"), "a put that failed put nothing live, so there is nothing to record");
+      const again = w.ship(["--version", VERSION]);
+      assert.equal(again.status, 0, said(again));
+      assert.equal(linesOf(again.stdout).at(-1), done(VERSION, 5));
+      assert.equal(w.shipped().releases[0].build, 5);
+    }));
+
+  it("an appcast put by a cf that then ends with 1 is judged by the live feed, and the release goes on", () =>
+    inWorld((w) => {
+      const r = w.ship(["--version", VERSION], { CF_FAIL_AFTER: "appcast.xml" });
+      assert.equal(r.status, 0, said(r));
+      const lines = linesOf(r.stdout);
+      assert.ok(lines.includes(cfEndedRelease(1)), said(r));
+      assert.equal(lines.at(-1), done(VERSION, 5));
+      assert.equal(w.shipped().releases[0].build, 5);
+      assert.deepEqual(readFileSync(join(w.bucket, "appcast.xml")), readFileSync(join(w.releases, "appcast.xml")));
+    }));
+
+  it("an appcast put that runs out of time after the object landed is judged by the live feed, and the release goes on", () =>
+    inWorld((w) => {
+      const r = w.ship(["--version", VERSION, "--step-limit", "9=20"], { CF_SLEEPS: "appcast.xml" });
+      assert.equal(r.status, 0, said(r));
+      const lines = linesOf(r.stdout);
+      const timed = lines.indexOf(PUT_TIMED_OUT);
+      assert.ok(timed >= 0, said(r));
+      assert.equal(lines[timed + 1], cfEndedRelease(124), said(r));
+      assert.equal(lines.at(-1), done(VERSION, 5));
+      assert.equal(w.shipped().releases[0].build, 5);
     }));
 
   it("an appcast put that comes back different, or cannot be read back, says how to record the build by hand", () => {
-    for (const more of [{ CF_CORRUPT: "appcast.xml" }, { CURL_FEED_FAILS: "3" }]) {
+    for (const more of [{ CF_CORRUPT: "appcast.xml" }, { CURL_FEED_FAILS: "3" }, { CF_FAIL: "appcast.xml", CURL_FEED_FAILS: "3" }]) {
       inWorld((w) => {
         const r = w.ship(["--version", VERSION], more);
         assert.equal(r.status, 1, said(r));
@@ -1114,10 +1247,11 @@ describe("ship.sh --promote", { skip: notAMac }, () => {
         const lines = linesOf(r.stdout);
         assert.equal(lines.at(-1), "Nothing was done.");
         assert.ok(lines.length > 1, said(r));
-        // The live feed is compared with the releases folder's appcast after the verdict and before the edit is written.
-        const compared = lines.findIndex((l) => l.includes("before anything is written"));
-        assert.ok(compared > lines.findIndex((l) => l.includes("ship.js verdict")), said(r));
-        assert.ok(compared < lines.findIndex((l) => l.includes("ship.js promote:")), said(r));
+        // The verdict, then the edit written to appcast.xml.promoting, then the live feed read once, then the move and the record.
+        const order = ["ship.js verdict", "ship.js promote:", "curl the live feed once", "moved over appcast.xml", "ship.js promoted:"].map((part) =>
+          lines.findIndex((l) => l.includes(part)),
+        );
+        assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1])), said(r));
         assert.equal(w.ranText(), "", build);
         assert.deepEqual(readFileSync(w.shippedFile), shipped);
         assert.equal(appcastOf(w.releases), TAGGED);
@@ -1223,13 +1357,110 @@ describe("ship.sh --promote", { skip: notAMac }, () => {
       assert.equal(w.shipped().releases.find((x) => x.build === 5).promoted, null);
     }));
 
-  it("a live feed that comes back different says how to record by hand", () =>
+  it("a put whose live feed is neither the appcast as it was nor the promoted one, or cannot be read, may have been put", () => {
+    for (const more of [{ CF_CORRUPT: "appcast.xml" }, { CURL_FEED_FAILS: "2" }]) {
+      inPromoteWorld((w) => {
+        const r = promote(w, ["5", "--without-canary"], more);
+        assert.equal(r.status, 1, said(r));
+        assert.equal(linesOf(r.stdout).at(-1), MAY_HAVE_BEEN_PUT);
+        assert.equal(appcastOf(w.releases), TAGGED);
+        assert.equal(existsSync(join(w.releases, "appcast.xml.promoting")), false);
+        assert.equal(w.shipped().releases.find((x) => x.build === 5).promoted, null);
+      });
+    }
+  });
+
+  it("a put by a cf that then ends with 1 is judged by the live feed, and the promotion is recorded", () =>
     inPromoteWorld((w) => {
-      const r = promote(w, ["5", "--without-canary"], { CF_CORRUPT: "appcast.xml" });
+      const r = promote(w, ["5", "--without-canary"], { CF_FAIL_AFTER: "appcast.xml" });
+      assert.equal(r.status, 0, said(r));
+      assert.ok(linesOf(r.stdout).includes(cfEndedPromote(1)), said(r));
+      assert.equal(linesOf(r.stdout).at(-1), PROMOTED(5));
+      assert.equal(appcastOf(w.releases), UNTAGGED);
+      assert.equal(appcastOf(w.bucket), UNTAGGED);
+      assert.equal(existsSync(join(w.releases, "appcast.xml.promoting")), false);
+      assert.match(w.shipped().releases.find((x) => x.build === 5).promoted, TIME);
+    }));
+
+  it("a promotion run again after one whose put landed and then stopped records it, with no second put", () =>
+    inPromoteWorld((w) => {
+      const first = promote(w, ["5", "--without-canary"], { CF_FAIL_AFTER: "appcast.xml", CURL_FEED_FAILS: "2" });
+      assert.equal(first.status, 1, said(first));
+      assert.equal(linesOf(first.stdout).at(-1), MAY_HAVE_BEEN_PUT);
+      assert.equal(appcastOf(w.bucket), UNTAGGED);
+      assert.equal(appcastOf(w.releases), TAGGED);
+      w.clearRan();
+      const r = promote(w, ["5", "--without-canary"]);
+      assert.equal(r.status, 0, said(r));
+      assert.ok(linesOf(r.stdout).includes(alreadyPromotedLive(5)), said(r));
+      assert.equal(linesOf(r.stdout).at(-1), PROMOTED(5));
+      assert.deepEqual(cfLines(w), []);
+      assert.equal(appcastOf(w.releases), UNTAGGED);
+      const five = w.shipped().releases.find((x) => x.build === 5);
+      assert.match(five.promoted, TIME);
+      assert.deepEqual(five.flags, ["without-canary"]);
+    }));
+
+  it("a live feed that comes back different after the move says how to record by hand, with the command ready", () =>
+    inPromoteWorld((w) => {
+      const r = promote(w, ["5", "--without-canary"], { CURL_FEED_OTHER: "3" });
       assert.equal(r.status, 1, said(r));
-      assert.equal(linesOf(r.stdout).at(-1), PROMOTE_CAME_BACK(5, w.releases));
+      const lines = linesOf(r.stdout);
+      const [, at] = lines.at(-1).match(promotedCommand(w, 5, ["without-canary"])) ?? [];
+      assert.ok(at, said(r));
+      assert.equal(lines.at(-2), PROMOTE_CAME_BACK(5, w.releases, at));
       assert.equal(appcastOf(w.releases), UNTAGGED);
       assert.equal(w.shipped().releases.find((x) => x.build === 5).promoted, null);
+      const recorded = pasted(w, lines.at(-1));
+      assert.equal(recorded.status, 0, said(recorded));
+      const five = w.shipped().releases.find((x) => x.build === 5);
+      assert.equal(five.promoted, at);
+      assert.deepEqual(five.flags, ["without-canary"]);
+    }));
+
+  it("a record that fails after the live feed is promoted says what ship.js said and the command that records it", () =>
+    inPromoteWorld((w) => {
+      const shipJs = join(w.tool, "studio-app", "ship.js");
+      const real = join(w.tool, "studio-app", "ship-real.js");
+      copyFileSync(shipJs, real);
+      // ship.js answers every command but promoted, which it refuses as a shipped.json it cannot write would be.
+      writeFileSync(
+        shipJs,
+        `import { spawnSync } from "node:child_process";\nconst args = process.argv.slice(2);\nif (args[0] === "promoted") {\n  process.stdout.write("shipped.json could not be written.\\n");\n  process.exitCode = 1;\n} else {\n  process.exitCode = spawnSync(process.execPath, [new URL("./ship-real.js", import.meta.url).pathname, ...args], { stdio: "inherit" }).status;\n}\n`,
+      );
+      const r = promote(w, ["5", "--without-canary", "--now"]);
+      assert.equal(r.status, 1, said(r));
+      const lines = linesOf(r.stdout);
+      assert.equal(lines.at(-3), "shipped.json could not be written.", said(r));
+      assert.equal(lines.at(-2), promotedNotRecorded(5));
+      const [, at] = lines.at(-1).match(promotedCommand(w, 5, ["now", "without-canary"])) ?? [];
+      assert.ok(at, said(r));
+      assert.equal(appcastOf(w.bucket), UNTAGGED);
+      assert.equal(w.shipped().releases.find((x) => x.build === 5).promoted, null);
+      copyFileSync(real, shipJs);
+      const recorded = pasted(w, lines.at(-1));
+      assert.equal(recorded.status, 0, said(recorded));
+      const five = w.shipped().releases.find((x) => x.build === 5);
+      assert.equal(five.promoted, at);
+      assert.deepEqual(five.flags, ["now", "without-canary"]);
+    }));
+
+  it("a promotion with no releases folder, or whose lock cannot be taken though no run holds it, says so plainly", () =>
+    inPromoteWorld((w) => {
+      chmodSync(w.releases, 0o555);
+      try {
+        const r = promote(w, ["5", "--without-canary"]);
+        assert.equal(r.status, 1, said(r));
+        assert.equal(linesOf(r.stdout).at(-1), lockNotTaken(w.releases, "build 5 was not promoted"));
+        assert.ok(!r.stdout.includes("process )"), said(r));
+      } finally {
+        chmodSync(w.releases, 0o755);
+      }
+      rmSync(w.releases, { recursive: true });
+      const none = promote(w, ["5", "--without-canary"]);
+      assert.equal(none.status, 1, said(none));
+      assert.equal(linesOf(none.stdout).at(-1), noReleasesFolder(w.releases));
+      assert.equal(w.ranText(), "");
     }));
 
   it("a promotion is refused while another run holds the releases folder's lock", () =>
@@ -1273,11 +1504,14 @@ describe("ship.sh --promote", { skip: notAMac }, () => {
     }
   });
 
-  it("a live feed that cannot be read after the put says so, and how to record by hand", () =>
+  it("a live feed that cannot be read after the move says so, and how to record by hand", () =>
     inPromoteWorld((w) => {
-      const r = promote(w, ["5", "--without-canary"], { CURL_FEED_FAILS: "2" });
+      const r = promote(w, ["5", "--without-canary"], { CURL_FEED_FAILS: "3" });
       assert.equal(r.status, 1, said(r));
-      assert.equal(linesOf(r.stdout).at(-1), PROMOTE_NOT_READ(5, w.releases));
+      const lines = linesOf(r.stdout);
+      const [, at] = lines.at(-1).match(promotedCommand(w, 5, ["without-canary"])) ?? [];
+      assert.ok(at, said(r));
+      assert.equal(lines.at(-2), PROMOTE_NOT_READ(5, w.releases, at));
       assert.equal(appcastOf(w.releases), UNTAGGED);
       assert.equal(w.shipped().releases.find((x) => x.build === 5).promoted, null);
     }));

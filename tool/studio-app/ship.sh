@@ -19,15 +19,19 @@
 #   zsh tool/studio-app/ship.sh --promote <build> [--now] [--without-canary] [--lock-checked] [--print] [--releases <folder>]
 #                               [--builds <folder>] [--step-limit 11=<seconds>]
 #   --promote         promotes that build, only on Jason's own word in chat: once its gates pass, its appcast item loses its beta tag,
-#                     the appcast is put and read back, and shipped.json records it. It runs from the copy it is started from, builds
-#                     nothing and makes no worktree; its run's folder is <builds>/promote-<build>, and each command has 300 seconds.
+#                     the appcast is put and read back, and shipped.json records it. A promotion whose put landed but which did not
+#                     finish is run again with the same command: it finds the live feed promoted already, puts nothing and records it.
+#                     It runs from the copy it is started from, builds nothing and makes no worktree; its run's folder is
+#                     <builds>/promote-<build>, and each command has 300 seconds.
 #   --now             promotes it before the day after it was published is out, only on Jason's own word in chat.
 #   --without-canary  promotes it without asking whether an early Mac has proved it, only on Jason's own word in chat.
 #   --lock-checked    promotes it although it changes the lock's files, once Jason has done the by-hand pass on the MacBook, only on
 #                     Jason's own word in chat.
 #   --print           says the promotion's steps and does nothing.
 # A refusal is the reason the build may not be promoted, and ends with 1. A release and a promotion share one lock in the releases
-# folder, so that they never change it at once: a run that finds another holding it ends with 1 and changes nothing.
+# folder, so that they never change it at once: a run that finds another holding it ends with 1 and changes nothing. cf's own exit code is
+# never taken as the truth about a put of appcast.xml, since cf can fail, or run out of time, after the object has landed: the live feed
+# read back is.
 # Each step has a time limit, since a question on the Mac Studio's screen, such as macOS asking whether a program may use the keychain,
 # would hold it for ever with nobody there. Claude runs it only on Jason's yes for that release; --print changes nothing.
 # Step 1 is run by the copy that was started. It makes the worktree at the commit, then starts the worktree's own ship.sh with
@@ -138,11 +142,11 @@ if (( want_print )) && [[ -n $promote ]]; then
     "ship.js last-promoted, and git diff --no-renames --name-only from that build's commit to build $promote's" \
     "the canary: fleet.js canary, unless --without-canary is given" \
     "ship.js verdict, with the flags given" \
-    "curl the live feed, which must be the same as appcast.xml before anything is written" \
     "ship.js promote: the appcast with build $promote's beta tag taken off, written to appcast.xml.promoting" \
-    "cf r2 objects put appcast.xml from appcast.xml.promoting, then appcast.xml.promoting moved over appcast.xml" \
+    "curl the live feed once: when it is appcast.xml, cf r2 objects put appcast.xml from appcast.xml.promoting and curl the live feed back, which must be the promoted appcast; when it is appcast.xml.promoting already, nothing is put" \
+    "appcast.xml.promoting moved over appcast.xml" \
     "curl the live feed, which must come back the same as appcast.xml" \
-    "ship.js promoted: the promotion recorded in shipped.json"; do
+    "ship.js promoted: the promotion recorded in shipped.json, at the time taken before the put"; do
     say "  $line, at most ${limit[promote_step]} seconds a command"
   done
   say "Nothing was done."
@@ -171,24 +175,42 @@ mkdir -p "$run" || stop "$run could not be made."
 
 # The one lock a release and a promotion share, so that two runs never change the releases folder or shipped.json at once (a
 # promotion may be started by a scheduled task with nobody watching): a link in the releases folder whose target is the process id of
-# the run that holds it. take_lock ends with 1, holder set to that id, while a live run holds it, and takes over a lock whose run has
-# ended. The caller lets it go when this run ends with `trap let_go EXIT`, at the top level, since zsh runs an EXIT trap set inside a
-# function when that function returns. A release takes it before step 4, so the releases folder holds it before step 8 and put_back
-# leaves it where it is.
+# the run that holds it. take_lock ends with 1, holder set to that id, while a live run holds it, takes over a lock whose run has ended,
+# and ends with 2 when the lock cannot be taken though no live run holds it (a releases folder that cannot be written, say). The caller
+# lets it go when this run ends with `trap let_go EXIT`, at the top level, since zsh runs an EXIT trap set inside a function when that
+# function returns; a promotion's let_go also takes away appcast.xml.promoting while drop_promoting is set. A release takes the lock
+# before step 4, so the releases folder holds it before step 8 and put_back leaves it where it is. Both say first, before the lock, a
+# releases folder that is not a folder ($no_folder).
 lock=$releases/.ship-lock
 holder=
+no_folder="There is no releases folder at $releases."
 take_lock() {
   if ! ln -s $$ "$lock" 2>/dev/null; then
+    [[ -L $lock || -e $lock ]] || return 2
     holder=$(readlink "$lock" 2>/dev/null)
     [[ $holder =~ '^[0-9]+$' ]] && kill -0 $holder 2>/dev/null && return 1
-    say "An earlier run left its lock in $releases, and its process $holder has ended, so this run takes the lock over."
+    if [[ -n $holder ]]; then
+      say "An earlier run left its lock in $releases, and its process $holder has ended, so this run takes the lock over."
+    else
+      say "An earlier run left its lock in $releases, and no process holds it, so this run takes the lock over."
+    fi
     rm -f -- "$lock"
-    ln -s $$ "$lock" 2>/dev/null || return 1
+    ln -s $$ "$lock" 2>/dev/null || return 2
   fi
-  holder=$(readlink "$lock" 2>/dev/null)
-  [[ $holder == "$$" ]]
+  [[ $(readlink "$lock" 2>/dev/null) == "$$" ]] || return 2
 }
-let_go() { [[ $(readlink "$lock" 2>/dev/null) == "$$" ]] && rm -f -- "$lock" }
+# The sentence for a lock take_lock did not take, it having ended with $1, when what that stops is $2 ("nothing was built", say).
+lock_said() {
+  if (( $1 == 1 )); then
+    print -r -- "Another release or promotion is using $releases (process $holder), so $2. Its lock is $lock, which may be removed by hand when no release or promotion is running."
+  else
+    print -r -- "The lock $lock could not be taken, though no running release or promotion holds it, so $2."
+  fi
+}
+let_go() {
+  (( ${drop_promoting:-0} )) && rm -f -- "${promoting:-}"
+  [[ $(readlink "$lock" 2>/dev/null) == "$$" ]] && rm -f -- "$lock"
+}
 
 # Runs one external command, held to step $1's limit, and gives its exit code. When the limit runs out it stops the command and the
 # run, saying that a question may be waiting. The watchdog writes nothing to the run's stdout and keeps no sleep holding it, so a caller
@@ -214,11 +236,14 @@ limited() {
   if [[ -e $run/timed-out ]]; then
     # With soft_limit set, a limit that runs out is the command's failure, for the caller to say, and the run goes on.
     (( ${soft_limit:-0} )) && return 124
-    # A limit that runs out while the releases folder is being changed (steps 8 and 9) puts it back first, as any other failure there does.
-    (( ${putting_back:-0} )) && put_back
+    # A limit that runs out while the releases folder is being changed (steps 8 and 9) puts it back first, as any other failure there
+    # does, and says so in undo_at's words when it could not.
+    local back=1
+    (( ${putting_back:-0} )) && { put_back || back=0 }
     # Once the appcast is put, what the person must do by hand is said before the time-out, as any other failure there says it.
     [[ -n ${timeout_note:-} ]] && say "$timeout_note"
     say "$(timed_out $step)"
+    (( back )) || say "$not_put_back"
     stop "$(stopped $step)"
   fi
   return $code
@@ -244,9 +269,10 @@ if [[ -n $promote ]]; then
     exit 1
   }
 
-  take_lock || stop "Another release or promotion is using $releases (process $holder), so build $n was not promoted."
+  [[ -d $releases ]] || stop "$no_folder"
+  take_lock || stop "$(lock_said $? "build $n was not promoted")"
   trap let_go EXIT
-  # A promoted appcast an earlier promotion left, when its put ran out of time, is taken away.
+  # A promoted appcast an earlier promotion left is taken away.
   rm -f -- "$promoting"
 
   # The build's commit and when it was published.
@@ -290,32 +316,64 @@ if [[ -n $promote ]]; then
   promote_into $run/verdict.txt node $here/ship.js verdict "$shipped" $n "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" $canary "$canary_said" \
     "$changed" "${flags[@]}" || refused $run/verdict.txt $?
 
-  # A promotion edits what is live, so the releases folder's appcast must be the live feed before anything is written or put.
+  # The one-line edit, written beside the appcast. From here until it is moved over the appcast, every stop takes it away (let_go).
+  drop_promoting=1
+  promote_into $run/promote.txt node $here/ship.js promote "$appcast" $n "$promoting" || refused $run/promote.txt $?
+
+  # A promotion edits what is live, so the live feed is read once before anything is put.
   rm -f $run/live-before.xml
   limited $promote_step curl -sf --max-time 120 -o "$run/live-before.xml" $feed ||
     stop "The live feed could not be read, so build $n was not promoted."
-  [[ $(sha256_of "$run/live-before.xml") == $(sha256_of "$appcast") ]] ||
+  # The time the promotion is recorded with, taken once, before the put, and the command that records it by hand, ready to paste.
+  at=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
+  promoted_line="node tool/studio-app/ship.js promoted ${(qqq)shipped} $n $at"
+  (( ${#flags} )) && promoted_line+=" ${flags[*]}"
+  live_sha=$(sha256_of "$run/live-before.xml")
+  if [[ $live_sha == $(sha256_of "$promoting") ]]; then
+    # An earlier promotion's put landed without being recorded: nothing is put again.
+    say "The live feed already has build $n promoted, from a promotion that did not finish, so this run goes on to record it."
+  elif [[ $live_sha == $(sha256_of "$appcast") ]]; then
+    # The put, judged by the live feed read back, whatever cf ended with: both are held with soft_limit, so that a put that ran out of
+    # time after the object landed still goes on to the read back.
+    soft_limit=1
+    limited $promote_step cf r2 objects put appcast.xml --bucket-name brimm-studio-updates --file "$promoting" --content-type application/xml
+    put_code=$?
+    [[ -e $run/timed-out ]] && say "The put of appcast.xml ran out of time, so the live feed is read back to see whether it landed."
+    rm -f $run/live-put.xml
+    limited $promote_step curl -sf --max-time 120 -o "$run/live-put.xml" $feed
+    read_code=$?
+    soft_limit=0
+    if (( read_code == 0 )) && [[ $(sha256_of "$run/live-put.xml") == $(sha256_of "$promoting") ]]; then
+      (( put_code == 0 )) || say "cf ended with $put_code, but the live feed is the promoted appcast, so the promotion goes on."
+    elif (( read_code == 0 )) && [[ $(sha256_of "$run/live-put.xml") == $live_sha ]]; then
+      stop "The promoted appcast could not be put, so build $n is not promoted. The releases folder's appcast is as it was."
+    else
+      stop "The promoted appcast may have been put: the live feed could not be read, or is neither the appcast as it was nor the promoted one. Look at the live feed before anything else. Nothing was recorded, and the releases folder's appcast is as it was."
+    fi
+  else
     stop "The releases folder's appcast is not the live feed, so build $n was not promoted. They must agree before a promotion: find out why first."
-
-  # The one-line edit, written beside the appcast, put, and only then moved over it.
-  promote_into $run/promote.txt node $here/ship.js promote "$appcast" $n "$promoting" || { code=$?; rm -f "$promoting"; refused $run/promote.txt $code }
-  limited $promote_step cf r2 objects put appcast.xml --bucket-name brimm-studio-updates --file "$promoting" --content-type application/xml || {
-    rm -f "$promoting"
-    stop "The promoted appcast could not be put, so build $n is not promoted. The releases folder's appcast is as it was."
-  }
+  fi
   mv -f "$promoting" "$appcast" ||
     stop "The promoted appcast was put, but could not be moved over the releases folder's appcast, so nothing was recorded. Look at the live feed before anything else."
+  drop_promoting=0
 
   # The live feed must come back as the appcast that was put; otherwise nothing is recorded, and the person is told how to record it.
-  came_back="The live feed came back different from the promoted appcast, and the releases folder's appcast is promoted already, so nothing was recorded. Look at the live feed before anything else: when it is the releases folder's appcast, record the promotion by hand with node tool/studio-app/ship.js promoted $releases/shipped.json $n <the time, as date -u +%Y-%m-%dT%H:%M:%S.000Z gives it> and the flags given."
-  not_read="The live feed could not be read after the promoted appcast was put, and the releases folder's appcast is promoted already, so nothing was recorded. Look at the live feed before anything else: when it is the releases folder's appcast, record the promotion by hand with node tool/studio-app/ship.js promoted $releases/shipped.json $n <the time, as date -u +%Y-%m-%dT%H:%M:%S.000Z gives it> and the flags given."
+  came_back="The live feed came back different from the promoted appcast, and the releases folder's appcast is promoted already, so nothing was recorded. Look at the live feed before anything else: when it is the releases folder's appcast, record the promotion by hand with node tool/studio-app/ship.js promoted $releases/shipped.json $n $at and the flags given."
+  not_read="The live feed could not be read after the promoted appcast was put, and the releases folder's appcast is promoted already, so nothing was recorded. Look at the live feed before anything else: when it is the releases folder's appcast, record the promotion by hand with node tool/studio-app/ship.js promoted $releases/shipped.json $n $at and the flags given."
+  timeout_note="$not_read"$'\n'"$promoted_line"
   rm -f $run/live.xml
-  limited $promote_step curl -sf --max-time 120 -o "$run/live.xml" $feed || stop "$not_read"
-  [[ $(sha256_of "$run/live.xml") == $(sha256_of "$appcast") ]] || stop "$came_back"
+  limited $promote_step curl -sf --max-time 120 -o "$run/live.xml" $feed || stop "$not_read"$'\n'"$promoted_line"
+  [[ $(sha256_of "$run/live.xml") == $(sha256_of "$appcast") ]] || stop "$came_back"$'\n'"$promoted_line"
 
-  # The record. The live feed is promoted by now, so ship.js that cannot be asked is said as that.
-  promote_into $run/promoted.txt node $here/ship.js promoted "$shipped" $n "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "${flags[@]}" ||
-    refused $run/promoted.txt $? "ship.js could not be asked to record the promotion, and the live feed is promoted already, so nothing was recorded. Record the promotion by hand with node tool/studio-app/ship.js promoted $releases/shipped.json $n <the time, as date -u +%Y-%m-%dT%H:%M:%S.000Z gives it> and the flags given."
+  # The record. The live feed is promoted by now, so a record that fails says what ship.js said and the command that records it.
+  not_recorded="The live feed offers build $n to the proven Macs now, but shipped.json does not record it. Do not run --promote again: record it by hand:"
+  timeout_note="$not_recorded"$'\n'"$promoted_line"
+  promote_into $run/promoted.txt node $here/ship.js promoted "$shipped" $n "$at" "${flags[@]}" || {
+    [[ -s $run/promoted.txt ]] && say "$(<$run/promoted.txt)"
+    say "$not_recorded"
+    stop "$promoted_line"
+  }
+  timeout_note=
   say "Build $n is promoted: every Mac on the proven channel is offered it now."
   exit 0
 fi
@@ -354,13 +412,21 @@ if [[ -z $in_worktree ]]; then
     stop_at 1 "That commit's Core.swift could not be read, so whether its app knows the launch words is not known."
   limited 1 node $here/ship.js launch-words "$run/Core.swift" || stop "$(stopped 1)"
 
-  # A worktree kept from a run Apple was asked about is used again when it is at that commit.
-  if [[ -e $run/source && $(git -C "$run/source" rev-parse HEAD 2>/dev/null) != $c ]]; then
+  # A worktree kept from a run Apple was asked about is used again only when it is at that commit and git status finds no change in it;
+  # otherwise it is taken away and made again.
+  stale=
+  if [[ -e $run/source ]]; then
+    if [[ $(git -C "$run/source" rev-parse HEAD 2>/dev/null) != $c ]]; then
+      stale="The worktree in $run is not at $c and could not be taken away."
+    elif ! said_status=$(git -C "$run/source" status --porcelain 2>/dev/null) || [[ -n $said_status ]]; then
+      stale="The worktree in $run has changes of its own and could not be taken away."
+    fi
+  fi
+  if [[ -n $stale ]]; then
     git -C "$repo" worktree remove --force "$run/source"
     rm -rf -- "$run/source"
     git -C "$repo" worktree prune
-    [[ -e $run/source ]] &&
-      stop_at 1 "The worktree in $run is not at $c and could not be taken away. Remove $run/source and run the same command again."
+    [[ -e $run/source ]] && stop_at 1 "$stale Remove $run/source and run the same command again."
   fi
   if [[ ! -e $run/source ]]; then
     limited 1 git -C "$repo" worktree add --detach "$run/source" "$c" || stop_at 1 "The worktree of $c could not be made in $run."
@@ -396,10 +462,15 @@ limited 2 node --test || stop_at 2 "The tests did not all pass in a clean copy o
 limited 3 node $here/vendor.js check "$vendor" || stop "$(stopped 3)"
 limited 3 node $here/vendor.js built "$vendor" || stop "$(stopped 3)"
 [[ -f $sparkle ]] || stop_at 3 "Sparkle's archive is not a file at $sparkle."
+# The GPL source zip the built app's licences point at on the update host, under source/, must be there: one request for its headers.
+source_name=$(node $here/vendor.js source-name) || stop_at 3 "The vendor pins could not be read, so the source zip's name is not known."
+limited 3 curl -sfI --max-time 60 -o /dev/null "https://updates.thebrimminsights.com/source/$source_name" ||
+  stop_at 3 "The source zip this build's licences name, $source_name, is not on the update host. Put it there first: release.sh's --source prints the command."
 
-# 4. The number: one above the newest build, on which the releases folder and the live feed must agree. The lock is taken first and
-# held to the end of the run.
-take_lock || stop_at 4 "Another release or promotion is using $releases (process $holder), so nothing was built."
+# 4. The number: one above the newest build, on which the releases folder and the live feed must agree, and they must be the same
+# bytes. The lock is taken first and held to the end of the run.
+[[ -d $releases ]] || stop_at 4 "$no_folder"
+take_lock || stop_at 4 "$(lock_said $? "nothing was built")"
 trap let_go EXIT
 unfinished=$releases/unfinished-release.txt
 if [[ -e $unfinished ]]; then
@@ -410,6 +481,9 @@ rm -f "$run/live.xml"
 # A feed that could not be fetched leaves no live.xml, and ship.js says so.
 limited 4 curl -sf --max-time 120 -o "$run/live.xml" $feed || rm -f "$run/live.xml"
 next=$(node $here/ship.js next "$releases/appcast.xml" "$run/live.xml" "$version") || stop_at 4 "${next:-The next build number could not be worked out: what ship.js said is above.}"
+# Every release and promotion that ended well leaves the two the same bytes; a promotion whose put landed unrecorded leaves them not.
+[[ $(sha256_of "$run/live.xml") == $(sha256_of "$releases/appcast.xml") ]] ||
+  stop_at 4 "The releases folder's appcast is not the live feed, though they agree on the newest build. They must be the same before a release: when a promotion did not finish, run it again with zsh tool/studio-app/ship.sh --promote <its build>; otherwise find out why first."
 if [[ -e $run/build.txt ]]; then
   begun=$(<$run/build.txt)
   [[ $begun == $next ]] ||
@@ -535,8 +609,9 @@ put_back() {
 }
 # Puts the releases folder back, then says why ($2) and that the release stopped at step $1. Should the folder not go back, it says so
 # in place of $2, which says that it did.
+not_put_back="The releases folder could not be put back as it was before this run. Look at it, and at the live feed, before anything else."
 undo_at() {
-  put_back || stop_at $1 "The releases folder could not be put back as it was before this run. Look at it, and at the live feed, before anything else."
+  put_back || stop_at $1 "$not_put_back"
   stop_at $1 "$2"
 }
 
@@ -587,13 +662,10 @@ was=$(node $here/release.js newest "$run/live.xml") && now_newest=$(node $here/r
   [[ $was == $now_newest ]] || undo_at 9 "$moved"
 # The whole feed must be as step 4 read it, not only its newest build: a promotion changes a tag and nothing else.
 [[ $(sha256_of "$run/live.xml") == $(sha256_of "$run/live-again.xml") ]] || undo_at 9 "$moved"
-# From here the appcast is put, so the releases folder keeps this release's appcast whatever happens.
+# The appcast is put, and the put is judged by the live feed read back, whatever cf ended with. A failure from here on says how to
+# record the build by hand: the whole command step 10 would run, ready to paste, with the time the appcast was put.
 putting_back=0
 appcast_failed="appcast.xml could not be put, or came back different. Look at the live feed before anything else: the releases folder keeps this release's appcast."
-limited 9 cf r2 objects put appcast.xml --bucket-name $bucket --file "$releases/appcast.xml" --content-type application/xml ||
-  stop_at 9 "$appcast_failed"
-# From here the build may be live to the early Macs, so a failure says how to record it by hand: the whole command step 10 would run,
-# ready to paste, with the time the appcast was put.
 shipped_file=$releases/shipped.json
 zip_sha=$(sha256_of "$zip")
 published=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
@@ -606,9 +678,25 @@ record_by_hand() {
   [[ -n ${3:-} ]] && say "$3"
   stop "$(stopped $2)"
 }
+# The put is held with soft_limit, so that one that runs out of time after the object landed still goes on to the read back.
+soft_limit=1
+limited 9 cf r2 objects put appcast.xml --bucket-name $bucket --file "$releases/appcast.xml" --content-type application/xml
+put_code=$?
+soft_limit=0
+[[ -e $run/timed-out ]] && say "The put of appcast.xml ran out of time, so the live feed is read back to see whether it landed."
 timeout_note="$not_recorded"$'\n'"$record_line"
+rm -f "$down/appcast.xml"
 limited 9 curl -sf --max-time 600 -o "$down/appcast.xml" $feed || record_by_hand "$not_recorded" 9 "$appcast_failed"
-[[ $(sha256_of "$down/appcast.xml") == $(sha256_of "$releases/appcast.xml") ]] || record_by_hand "$not_recorded" 9 "$appcast_failed"
+live_now=$(sha256_of "$down/appcast.xml")
+if [[ $live_now == $(sha256_of "$releases/appcast.xml") ]]; then
+  (( put_code == 0 )) || say "cf ended with $put_code, but the live feed is this release's appcast, so the release goes on."
+elif [[ $live_now == $(sha256_of "$run/live.xml") ]]; then
+  # Nothing was put, so the releases folder goes back as for any other failure of step 9.
+  timeout_note=
+  undo_at 9 "appcast.xml could not be put: the live feed is as it was. The releases folder is as it was before this run, so the same command can be run again."
+else
+  record_by_hand "$not_recorded" 9 "$appcast_failed"
+fi
 
 # 10. The record. The copy that started this one takes the worktree away once this ends with 0. A record that fails leaves a build
 # that is live but cannot be promoted, and that the next run counts on from, so the run says how to record it by hand.
