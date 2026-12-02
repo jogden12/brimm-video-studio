@@ -60,33 +60,71 @@ export function engineEnv(base, tools) {
   return made;
 }
 
+/** How long a finish may send no event before the engine's install step has begun: thirty minutes. Its input is then ended, as a
+    cancel. */
+export const FINISH_STALL_MS = 1800000;
+
 /**
  * Runs the engine's update with no window: `node engine --run update --app <app> --tools <tools> --protocol 1 --from-upkeep`. Its
- * stdin is a pipe that nothing is written to and that is ended only once the engine has exited, since the engine reads stdin closing
- * as a cancel. Its stdout's lines (split at a line feed only) are read as the protocol's events, and its stderr goes where upkeep's
- * does. Gives { outcome } of the last `done` event or { code } of the last `error` event, whichever came last, and { code: "engine" }
- * when neither came or the engine could not be started. Never rejects.
+ * stdin is a pipe that nothing is written to, since the engine reads stdin closing as a cancel. It is ended once the engine has
+ * exited, or sooner in one case: before the engine's `install` step has begun, a finish that has sent no event for FINISH_STALL_MS
+ * has its input ended, which the engine takes as a cancel before its installer starts, and it gives { code: "timeout" }. Once the
+ * `install` step has begun there is no limit: the installer is never stopped halfway, as the window's own rule is. Its stdout's lines
+ * (split at a line feed only) are read as the protocol's events, and its stderr goes where upkeep's does. Gives { outcome } of the
+ * last `done` event or { code } of the last `error` event, whichever came last, and { code: "engine" } when neither came or the
+ * engine could not be started. Never rejects.
  */
 export function finishWith({ node, engine, app, tools, env, spawn: start = spawn }) {
   return new Promise((done) => {
     let answer = null;
     let rest = "";
     let settled = false;
+    let child;
+    // The stall's limit: it starts again with each event, until the engine's install step has begun or the engine has exited.
+    // `stalled` says that it ran out and the engine's input was ended.
+    let limited = true;
+    let stalled = false;
+    let timer = null;
+    const endInput = () => {
+      try {
+        child.stdin.end();
+      } catch (e) {
+        // An input that is already gone needs no end.
+      }
+    };
+    const unwatch = () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+    };
+    const watch = () => {
+      unwatch();
+      if (!limited || stalled) return;
+      timer = setTimeout(() => {
+        timer = null;
+        stalled = true;
+        endInput();
+      }, FINISH_STALL_MS);
+    };
     const settle = () => {
       if (settled) return;
       settled = true;
-      done(answer ?? { code: "engine" });
+      unwatch();
+      done(stalled ? { code: "timeout" } : (answer ?? { code: "engine" }));
     };
     const take = (line) => {
+      let event;
       try {
-        const event = JSON.parse(line);
-        if (event?.event === "done" && typeof event.outcome === "string") answer = { outcome: event.outcome };
-        else if (event?.event === "error" && typeof event.code === "string") answer = { code: event.code };
+        event = JSON.parse(line);
       } catch (e) {
         // A line that is not JSON is no event.
+        return;
       }
+      if (event === null || typeof event !== "object" || typeof event.event !== "string") return;
+      if (event.event === "step" && event.id === "install") limited = false;
+      if (event.event === "done" && typeof event.outcome === "string") answer = { outcome: event.outcome };
+      else if (event.event === "error" && typeof event.code === "string") answer = { code: event.code };
+      watch();
     };
-    let child;
     try {
       child = start(node, [engine, "--run", "update", "--app", app, "--tools", tools, "--protocol", "1", "--from-upkeep"], { env, stdio: ["pipe", "pipe", "inherit"] });
     } catch (e) {
@@ -103,16 +141,15 @@ export function finishWith({ node, engine, app, tools, env, spawn: start = spawn
       for (const line of lines) take(line);
     });
     child.on("exit", () => {
-      try {
-        child.stdin.end();
-      } catch (e) {
-        // An input that is already gone needs no end.
-      }
+      limited = false;
+      unwatch();
+      endInput();
     });
     child.on("close", () => {
       if (rest) take(rest);
       settle();
     });
+    watch();
   });
 }
 

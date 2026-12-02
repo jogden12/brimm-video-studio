@@ -2,8 +2,9 @@
 // after a swap, the finish of an update the app has yet to finish, the day's Studio Check and the choice to update. Each test has a
 // home of its own, and every dep that would reach this Mac (the lock's holder, idle and quiet, the engine, Studio Check, the feed) is
 // a recorder with a default. Runs on Linux.
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -14,7 +15,7 @@ import { kindOf } from "../setup/checks.js";
 import { writeSetUp } from "../set-up.js";
 import { writeSettings } from "../settings.js";
 import { readUpkeep, upkeepNoteFile, writeUpkeep } from "../upkeep-record.js";
-import { engineEnv, engineFinish, finishWith, runDeps, upkeepMain } from "../upkeep.js";
+import { FINISH_STALL_MS, engineEnv, engineFinish, finishWith, runDeps, upkeepMain } from "../upkeep.js";
 
 const NOW = Date.parse("2026-12-05T14:00:00.000Z");
 const INSTALLED = { mode: "installed", version: "1.0.0", build: 5, commit: "0123456789abcdef0123456789abcdef01234567", short: "0123456", feed: "https://updates.example.invalid/appcast.xml", channel: "stable", support: "", broken: false };
@@ -90,6 +91,43 @@ function noteAt(home, text, age) {
 const NOTE_4 = '{"version":1,"build":4}\n';
 const NOTE_5 = '{"version":1,"build":5}\n';
 const finishCalls = (w) => w.calls.finish;
+
+/** A spawn for finishWith that keeps the child and what its stdout gave, so that a test can wait for a line finishWith has read. */
+function keeper() {
+  const kept = { child: null, out: "", closed: false };
+  let waiters = [];
+  const wake = () => {
+    const now = waiters;
+    waiters = [];
+    for (const one of now) one();
+  };
+  kept.spawn = (...args) => {
+    const child = spawn(...args);
+    kept.child = child;
+    child.stdout.on("data", (chunk) => {
+      kept.out += chunk;
+      wake();
+    });
+    child.on("close", () => {
+      kept.closed = true;
+      wake();
+    });
+    return child;
+  };
+  /** Waits until stdout has given `text`. This reader comes before finishWith's on each chunk, so one more turn lets that one read it. */
+  kept.saw = async (text) => {
+    while (!kept.out.includes(text)) {
+      if (kept.closed) throw new Error(`the stand-in ended without saying ${text}: ${kept.out}`);
+      await new Promise((one) => waiters.push(one));
+    }
+    await new Promise((next) => setImmediate(next));
+  };
+  /** Ends a stand-in that a failed test left running. */
+  kept.stop = () => {
+    if (kept.child && kept.child.exitCode === null && kept.child.signalCode === null) kept.child.kill("SIGKILL");
+  };
+  return kept;
+}
 
 describe("upkeep's run", () => {
   it("prints exactly one line, and ends at once on a development Mac, a checkout or a lock that is held", async () => {
@@ -622,6 +660,105 @@ describe("upkeep's run", () => {
 
       assert.deepEqual(await finishWith({ node: join(dir, "no node here"), engine: silent, app: "/A", tools: "/T", env }), { code: "engine" });
     } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a finish that sends no event for FINISH_STALL_MS before the engine's install step is ended as a cancel and records timeout; after that step it is waited for", async () => {
+    assert.equal(FINISH_STALL_MS, 1800000);
+    const dir = mkdtempSync(join(tmpdir(), "brimm-upkeep-stall-"));
+    const kept = [];
+    const keep = () => {
+      const k = keeper();
+      kept.push(k);
+      return k;
+    };
+    const file = (name) => join(dir, name);
+    const line = (event) => `process.stdout.write(${JSON.stringify(`${JSON.stringify(event)}\n`)}`;
+    // Stalls before its install step: one event, a second once "more" is there, and on its input's end it writes "ended" and says
+    // what the engine says to a cancel.
+    writeFileSync(file("before.mjs"), [
+      'import { existsSync, writeFileSync } from "node:fs";',
+      `process.stdin.on("end", () => { writeFileSync(${JSON.stringify(file("ended-before"))}, ""); ${line({ event: "done", outcome: "cancelled", summary: "" })}, () => process.exit(0)); });`,
+      "process.stdin.resume();",
+      `${line({ event: "progress", part: "installer", label: "x", done: 0, total: null, state: "waiting" })});`,
+      "let told = false;",
+      `setInterval(() => { if (!told && existsSync(${JSON.stringify(file("more"))})) { told = true; ${line({ event: "progress", part: "model", label: "x", done: 0, total: null, state: "running" })}); } }, 20);`,
+      ""
+    ].join("\n"));
+    // Says nothing at all.
+    writeFileSync(file("silent.mjs"), [
+      'import { writeFileSync } from "node:fs";',
+      `process.stdin.on("end", () => { writeFileSync(${JSON.stringify(file("ended-silent"))}, ""); process.exit(0); });`,
+      "process.stdin.resume();",
+      "setInterval(() => {}, 1000);",
+      ""
+    ].join("\n"));
+    // Stalls after its install step has begun, until "go" is there; it writes "ended" if its input ends before then.
+    writeFileSync(file("after.mjs"), [
+      'import { existsSync, writeFileSync } from "node:fs";',
+      `process.stdin.on("end", () => writeFileSync(${JSON.stringify(file("ended-after"))}, ""));`,
+      "process.stdin.resume();",
+      `${line({ event: "step", id: "install", n: 1, of: 2, title: "Install", body: [] })});`,
+      `const timer = setInterval(() => { if (existsSync(${JSON.stringify(file("go"))})) { clearInterval(timer); ${line({ event: "done", outcome: "updated", summary: "" })}, () => process.exit(0)); } }, 20);`,
+      ""
+    ].join("\n"));
+    const paths = { node: process.execPath, app: "/A/BRIMM Video Studio.app", tools: "/A/tools", env: { PATH: process.env.PATH ?? "/usr/bin:/bin" } };
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      // Before the install step each event starts the limit again; a whole FINISH_STALL_MS with none ends the engine's input.
+      let k = keep();
+      let pending = finishWith({ ...paths, engine: file("before.mjs"), spawn: k.spawn });
+      await k.saw('"installer"');
+      mock.timers.tick(FINISH_STALL_MS - 1000);
+      writeFileSync(file("more"), "");
+      await k.saw('"model"');
+      mock.timers.tick(FINISH_STALL_MS - 1000);
+      assert.equal(k.child.stdin.writableEnded, false);
+      mock.timers.tick(1000);
+      assert.equal(k.child.stdin.writableEnded, true);
+      assert.deepEqual(await pending, { code: "timeout" });
+      assert.equal(existsSync(file("ended-before")), true);
+
+      // An engine that says nothing at all is ended the same way, FINISH_STALL_MS after it was started.
+      k = keep();
+      pending = finishWith({ ...paths, engine: file("silent.mjs"), spawn: k.spawn });
+      mock.timers.tick(FINISH_STALL_MS - 1);
+      assert.equal(k.child.stdin.writableEnded, false);
+      mock.timers.tick(1);
+      assert.deepEqual(await pending, { code: "timeout" });
+      assert.equal(existsSync(file("ended-silent")), true);
+
+      // Once the install step has begun there is no limit: the installer is never stopped halfway.
+      k = keep();
+      pending = finishWith({ ...paths, engine: file("after.mjs"), spawn: k.spawn });
+      await k.saw('"install"');
+      mock.timers.tick(FINISH_STALL_MS * 4);
+      assert.equal(k.child.stdin.writableEnded, false);
+      writeFileSync(file("go"), "");
+      assert.deepEqual(await pending, { outcome: "updated" });
+      assert.equal(existsSync(file("ended-after")), false);
+
+      // The run records the stall as a failed finish of this build, with the code timeout.
+      rmSync(file("ended-before"));
+      rmSync(file("more"));
+      const w = world({ setUp: 4 });
+      try {
+        k = keep();
+        const going = run(w, { finish: () => finishWith({ ...paths, engine: file("before.mjs"), spawn: k.spawn }) });
+        await k.saw('"installer"');
+        mock.timers.tick(FINISH_STALL_MS);
+        assert.equal((await going).line.next, "none");
+        const at = new Date(NOW).toISOString();
+        assert.deepEqual(readUpkeep(w.home).finish, { build: 5, failures: 1, unrecorded: false, at });
+        assert.deepEqual(readUpkeep(w.home).outcome, { code: "timeout", build: 5, at });
+        assert.equal(existsSync(file("ended-before")), true);
+      } finally {
+        w.cleanup();
+      }
+    } finally {
+      mock.timers.reset();
+      for (const k of kept) k.stop();
       rmSync(dir, { recursive: true, force: true });
     }
   });
