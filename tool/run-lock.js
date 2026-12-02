@@ -8,13 +8,14 @@
 // ends a holder without its letting go. Each is taken over at once. No wait for the lock is endless: `waitForRun` gives up after
 // RUN_LOCK_LIMIT_MS. `node run-lock.js run <program> …` waits for the lock, and for an update under way (busy.js's marker), then runs
 // the program holding it: Uninstall runs install.sh --remove through it, so that it never stops a setup, a repair or an update in
-// the middle, which would leave the Mac half-installed.
+// the middle, which would leave the Mac half-installed. After a wait it asks again whether anything is at work (idleWhy), and ends
+// with 75 and that line instead of running the program; it also ends with 75, running nothing, if the program that started it goes.
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { constants, uptime } from "node:os";
 import { dirname, join } from "node:path";
-import { updatingWhy } from "./busy.js";
+import { idleWhy, updatingWhy } from "./busy.js";
 import { homeRefusal, studioHome } from "./home.js";
 import { isMain } from "./is-main.js";
 import { settingsFile } from "./settings.js";
@@ -238,7 +239,15 @@ if (isMain(import.meta.url)) {
   }
   const home = studioHome();
   const cell = new Int32Array(new SharedArrayBuffer(4));
-  const sleep = (ms) => Atomics.wait(cell, 0, 0, ms);
+  const parent = process.ppid;
+  let waited = false;
+  // A wait holds nothing while it sleeps. When the program that started this one has gone (a window that quit while it waited), the
+  // wait ends there, running nothing: the Uninstall it was for would otherwise stop the agents later, after a Repair started since.
+  const sleep = (ms) => {
+    waited = true;
+    Atomics.wait(cell, 0, 0, ms);
+    if (process.ppid !== parent) process.exit(BUSY_STATUS);
+  };
   let ready;
   try {
     ready = waitForRun({ home, sleep });
@@ -249,6 +258,18 @@ if (isMain(import.meta.url)) {
   if (!ready) {
     process.stdout.write(`${RUN_LOCK_BUSY}\n`);
     process.exit(BUSY_STATUS);
+  }
+  if (waited) {
+    // Uninstall asked whether this Mac is at work before the wait, and something may have started since: the end of an update starts
+    // the import's job. So it is asked again, and a Mac at work is told so and the program is not run, since Uninstall runs
+    // install.sh --remove only when nothing is at work (the Mac app's design, 2026-11-09). A run with a home of its own
+    // (BRIMM_VIDEO_HOME, as every test has) does not ask launchd about this Mac's own import job, as busy.js's kick does not.
+    const why = idleWhy({ home, ...(process.env.BRIMM_VIDEO_HOME ? { agentPid: null } : {}) });
+    if (why !== "") {
+      releaseRunLock({ home });
+      process.stdout.write(`${why}\n`);
+      process.exit(BUSY_STATUS);
+    }
   }
   let status = 1;
   try {

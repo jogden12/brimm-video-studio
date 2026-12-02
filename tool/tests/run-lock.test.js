@@ -3,6 +3,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir, uptime } from "node:os";
 import { dirname, join } from "node:path";
@@ -58,11 +59,57 @@ const OTHER_USER = (() => {
   }
 })();
 
-/** Runs `node run-lock.js` with `words`, with a home and a temp folder of its own. */
-function runCli(home, words) {
+/** Run `body`, which is async, with a home of its own, removed after. */
+async function withHomeAsync(body) {
+  const home = mkdtempSync(join(tmpdir(), "run-lock-"));
+  try {
+    return await body(home);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+/** The environment `node run-lock.js` is run with: a home and a temp folder of its own. */
+function cliEnv(home) {
   const temp = join(home, "its temp folder");
   mkdirSync(temp, { recursive: true });
-  return spawnSync(process.execPath, [RUN_LOCK, ...words], { env: { BRIMM_VIDEO_HOME: home, HOME: home, PATH: "/usr/bin:/bin", TMPDIR: temp }, encoding: "utf8" });
+  return { BRIMM_VIDEO_HOME: home, HOME: home, PATH: "/usr/bin:/bin", TMPDIR: temp };
+}
+
+/** Runs `node run-lock.js` with `words`, with a home and a temp folder of its own. */
+function runCli(home, words) {
+  return spawnSync(process.execPath, [RUN_LOCK, ...words], { env: cliEnv(home), encoding: "utf8" });
+}
+
+/** The same, without holding this process while it waits: { status, stdout, stderr }. */
+async function runCliAsync(home, words) {
+  const child = spawn(process.execPath, [RUN_LOCK, ...words], { env: cliEnv(home), stdio: ["ignore", "pipe", "pipe"] });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk) => (stdout += chunk));
+  child.stderr.on("data", (chunk) => (stderr += chunk));
+  const [status] = await once(child, "close");
+  return { status, stdout, stderr };
+}
+
+/** Whether process `pid` is running, whoever's it is. */
+function holderAliveHere(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+
+/** Whether process `pid` ends within `ms`. */
+async function endsWithin(pid, ms) {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    if (!holderAliveHere(pid)) return true;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return !holderAliveHere(pid);
 }
 
 /** A fake clock and a sleep that moves it on, noting each sleep. */
@@ -270,6 +317,79 @@ describe("the one-run lock", () => {
       assert.equal(waitForRun({ home, pid: 5151, alive: (p) => !(p === 4242 && gone), now: clock.now, sleep, updating: () => "" }), true);
       assert.deepEqual(clock.slept, [5000, 5000]);
       assert.equal(readFileSync(runLockFile(home), "utf8"), "5151\n");
+    });
+  });
+
+  it("run ends with the program's own fault: 127 for one that cannot be started, 128 and the signal for one a signal ended", () => {
+    withHome((home) => {
+      const ran = runCli(home, ["run", join(home, "no such program")]);
+      assert.equal(ran.status, 127, ran.stderr);
+      assert.equal(ran.stdout, "");
+      assert.equal(existsSync(runLockFile(home)), false);
+    });
+    withHome((home) => {
+      const ran = runCli(home, ["run", "/bin/sh", "-c", "kill -TERM $$"]);
+      assert.equal(ran.status, 143, ran.stderr);
+      assert.equal(existsSync(runLockFile(home)), false);
+    });
+  });
+
+  it("run whose lock cannot be taken says so on stderr, ends with 1 and runs nothing", () => {
+    withHome((home) => {
+      // A file where the support folder would be.
+      mkdirSync(dirname(dirname(runLockFile(home))), { recursive: true });
+      writeFileSync(dirname(runLockFile(home)), "");
+      const ran = runCli(home, ["run", "/bin/sh", "-c", `touch '${join(home, "ran")}'`]);
+      assert.equal(ran.status, 1);
+      assert.equal(ran.stderr, "The one-run lock of BRIMM Video Studio could not be taken on this Mac.\n");
+      assert.equal(ran.stdout, "");
+      assert.equal(existsSync(join(home, "ran")), false);
+    });
+  });
+
+  it("run asks again whether this Mac is at work once it has waited, and a Mac at work is told so and nothing is run", async () => {
+    await withHomeAsync(async (home) => {
+      const temp = join(home, "its temp folder");
+      mkdirSync(temp, { recursive: true });
+      // An import holds its lock: a live process (this test's own), written now.
+      writeFileSync(join(temp, "brimm-transcribe-0123456789abcdef.lock"), String(process.pid));
+      const ran = join(home, "ran");
+      // Without a wait nothing is asked: Uninstall asked a moment before.
+      assert.equal(runCli(home, ["run", "/bin/sh", "-c", `touch '${ran}'`]).status, 0);
+      assert.equal(existsSync(ran), true);
+      rmSync(ran);
+      // After a wait for a run that held the lock, an import that started meanwhile is said, and install.sh --remove never runs.
+      const holder = spawn("/bin/sleep", ["2"], { stdio: "ignore" });
+      writeLock(home, `${holder.pid}\n`);
+      const cli = await runCliAsync(home, ["run", "/bin/sh", "-c", `touch '${ran}'`]);
+      assert.equal(cli.status, 75, cli.stderr);
+      assert.match(cli.stdout, /^An import is at work: it holds its lock \(process \d+\)\.\n$/);
+      assert.equal(existsSync(ran), false);
+      assert.equal(existsSync(runLockFile(home)), false);
+    });
+  });
+
+  it("run ends, holding nothing and running nothing, once the program that started it has gone", async () => {
+    await withHomeAsync(async (home) => {
+      const holder = spawn("/bin/sleep", ["30"], { stdio: "ignore" });
+      let orphan = 0;
+      try {
+        writeLock(home, `${holder.pid}\n`);
+        const temp = join(home, "its temp folder");
+        mkdirSync(temp, { recursive: true });
+        const ran = join(home, "ran");
+        // A window that quit: the shell that started run-lock.js ends a second later, and run-lock.js is left waiting.
+        const started = spawnSync("/bin/sh", ["-c", `"$0" "$1" run /bin/sh -c "touch '${ran}'" >/dev/null 2>&1 </dev/null & echo $!; sleep 1`, process.execPath, RUN_LOCK], { env: { BRIMM_VIDEO_HOME: home, HOME: home, PATH: "/usr/bin:/bin", TMPDIR: temp }, encoding: "utf8" });
+        orphan = Number(started.stdout.trim());
+        assert.ok(orphan > 0, started.stderr);
+        const gone = await endsWithin(orphan, RUN_LOCK_EVERY_MS * 2);
+        assert.equal(gone, true, "run-lock.js was still waiting");
+        assert.equal(existsSync(ran), false);
+        assert.equal(readFileSync(runLockFile(home), "utf8"), `${holder.pid}\n`);
+      } finally {
+        holder.kill();
+        if (orphan > 0 && holderAliveHere(orphan)) process.kill(orphan);
+      }
     });
   });
 
