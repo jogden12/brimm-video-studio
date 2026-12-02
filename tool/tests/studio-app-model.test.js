@@ -408,9 +408,18 @@ describe("the app's sources", () => {
 
     const model = source("AppModel.swift");
     assert.ok(model.includes("updater = SparkleUpdater()"), "the model does not make its updater with no channels");
+    assert.ok(updates.includes("func channelsAfterStatus(word: String?, remembered: String?) -> (channels: [String], remember: String?)"), "Updates.swift has no channelsAfterStatus(word:remembered:)");
     const begin = body(model, "func begin(chosen:");
-    assert.ok(begin.includes("updater.channels = allowedChannels(updates:"), "begin never gives the updater the status's channels");
-    assert.ok(begin.includes(".status?.updates"), "begin never reads the status's updates word");
+    assert.ok(!begin.includes("updater.channels = allowedChannels(updates:"), "begin still drops a Mac to proven when its status run ends with no status");
+    assert.ok(begin.includes("channelsAfterStatus(word: ended.status?.updates, remembered: "), "begin never asks channelsAfterStatus with the status's word");
+    assert.ok(begin.includes("updater.channels = after.channels"), "begin never gives the updater the channels channelsAfterStatus gives");
+    const kept = begin.indexOf("if let word = after.remember");
+    assert.ok(kept >= 0 && begin.indexOf('forKey: "updatesWord")', kept) > kept, "begin never keeps the word under updatesWord, only when there is one");
+    // At the start, the channels come once from the word kept, so a check before any status has ended asks for what this Mac last said.
+    const made = body(model, "init()");
+    assert.match(made, /updater\.channels = channelsAfterStatus\(word: nil, remembered: [^\n]*forKey: "updatesWord"\)\)\.channels/, "the model never starts the updater's channels from the kept word");
+    // The shell keeps only what the engine told it: it never reads the settings file.
+    assert.ok(!model.includes("settings.json"), "the model reads the settings file");
 
     const sparkle = source("SparkleUpdater.swift");
     assert.equal(indexesOf(sparkle, "var channels: [String] = []").length, 2, "both halves of SparkleUpdater.swift do not keep a settable channels");

@@ -211,6 +211,23 @@ describe("the channels and the commands", { skip: noChecker }, () => {
     assert.deepEqual(channels(""), []);
   });
 
+  it("a status's word is kept, and a run that ends with no status asks for what this Mac last said", () => {
+    // "-" stands for nil: no word (the run ended with no status), or nothing kept.
+    const after = (word, remembered) => ask("channels-after", [word, remembered]);
+    // A run that ends in failure "engine" with no status, after an earlier "early": still the beta channel, and "early" stays kept.
+    assert.deepEqual(after("-", "early"), { channels: ["beta"], remember: null });
+    // A status that says "proven" gives none and keeps "proven", over an earlier "early".
+    assert.deepEqual(after("proven", "early"), { channels: [], remember: "proven" });
+    assert.deepEqual(after("proven", "-"), { channels: [], remember: "proven" });
+    // A Mac that has never had a status gets none.
+    assert.deepEqual(after("-", "-"), { channels: [], remember: null });
+    // A status that says "early" gives the beta channel and keeps "early"; any other word is kept as "proven".
+    assert.deepEqual(after("early", "-"), { channels: ["beta"], remember: "early" });
+    assert.deepEqual(after("Early", "early"), { channels: [], remember: "proven" });
+    assert.deepEqual(after("", "early"), { channels: [], remember: "proven" });
+    assert.deepEqual(after("-", "proven"), { channels: [], remember: null });
+  });
+
   it("the two commands are busy.js's, from the bundle's own node", () => {
     // The command line is only compared here, never run. Its last word is put together, so that the check in busy-updating.test.js,
     // which lets no test ask this Mac's own job to look, does not take this line for a run.

@@ -602,6 +602,14 @@ func checkChannels(_ args: [String]) -> Never {
     emit(allowedChannels(updates: exactly(1, args, "channels")[0]))
 }
 
+/// channels-after <word> <remembered>: { channels, remember } for a status run that ended with <word>, with <remembered> kept. A "-"
+/// stands for nil: a run that ended with no status, or nothing kept. A remember of null leaves what is kept as it is.
+func checkChannelsAfter(_ args: [String]) -> Never {
+    let words = exactly(2, args, "channels-after")
+    let after = channelsAfterStatus(word: words[0] == "-" ? nil : words[0], remembered: words[1] == "-" ? nil : words[1])
+    emit(["channels": after.channels, "remember": after.remember ?? NSNull()] as [String: Any])
+}
+
 /// updating-commands <app>: { begin, end }, or null.
 func checkUpdatingCommands(_ args: [String]) -> Never {
     guard let commands = updatingCommands(app: exactly(1, args, "updating-commands")[0]) else { emit(nil) }
@@ -650,6 +658,7 @@ case "keeps-ask": checkKeepsAsk(rest)
 case "mark-due": checkMarkDue(rest)
 case "waited-too-long": checkWaitedTooLong(rest)
 case "channels": checkChannels(rest)
+case "channels-after": checkChannelsAfter(rest)
 case "updating-commands": checkUpdatingCommands(rest)
 default: fail("studio-check does not know the command \"\(command)\".")
 }

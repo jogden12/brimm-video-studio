@@ -126,6 +126,15 @@ func allowedChannels(updates: String) -> [String] {
     updates == "early" ? ["beta"] : []
 }
 
+/// The channels after a status run ends, and the word to keep. `word` is the status's word, nil when the run ended with no status;
+/// `remembered` is the word kept from the last status that had one. A word gives its own channels and is kept as "early" or
+/// "proven"; no word asks for what was kept, and a remember of nil leaves what is kept as it is. A Mac that has never had a status
+/// gets none.
+func channelsAfterStatus(word: String?, remembered: String?) -> (channels: [String], remember: String?) {
+    if let word { return (allowedChannels(updates: word), word == "early" ? "early" : "proven") }
+    return (allowedChannels(updates: remembered ?? ""), nil)
+}
+
 /// busy.js's two command lines for the marker, from inside the app as Uninstall's idle-why is: updating begin, and updating end
 /// --look. Nil where the engine's own command line is nil, for an app that is not absolute or holds a colon.
 func updatingCommands(app: String) -> (begin: Command, end: Command)? {
