@@ -1,0 +1,78 @@
+# BRIMM Video Studio: releases, updates and checks
+
+For Jason. Since the release of 2 December, a Mac that BRIMM Video Studio.app set up looks after itself: it takes each new version by itself when nothing is at work, checks itself every day, and writes what it found where the Mac Studio can read it. Nobody pastes a command to find out how a Mac stands, and Sallie does nothing for an update and sees nothing. Why, and what was weighed: `docs/superpowers/specs/2026-12-02-distribution-updates-and-checks-design.md`. How a laptop was set up before the app: `docs/setup/sallies-laptop.md`, kept as the record.
+
+The Mac Studio is the development Mac. It runs Studio from its git checkout, and has no upkeep job, no Studio Check and no status file. Releases are made there, since the signing identity, the notary sign-in and the update key are in its keychain and never leave it.
+
+## What each Mac reports
+
+**Studio Check** is what the by-hand checks were, done by the Mac itself. It runs at the end of every setup, repair and update, and once a day while nothing is at work. It asks nothing, shows nothing, and changes nothing but its own files. It looks at:
+
+- the app: whole, its seal holding, notarized, and run from an Applications folder;
+- the two background jobs: the import's and upkeep's, each loaded and naming this copy;
+- her BRIMM Video Studio folder: its four files exactly as this build writes them, and its lock giving the answers it should to a fixed list of asks;
+- a few seconds of sound and picture, made on the spot, taken through the app's own programs to a transcript;
+- Claude Code: there, new enough, and signed in;
+- the import's access to its folders, BRIMM Video and its Episodes folder in Dropbox, and at least 10 GB free;
+- the last update: finished, ended well, and no step back to an older build.
+
+**The status file.** Studio Check writes what it found in two places: on the Mac, as `status.json` in `~/Library/Application Support/BRIMM Video/`, and in Dropbox, as `.studio-status/<this Mac>.json` in the BRIMM Video folder, where Finder does not show it. The Dropbox copy is written only when that folder is there, at most once a day and when something has changed, and its time is to the hour. It holds codes only: each check is `ok`, `fail:` and a short code, or `skipped:` and why. It never holds a path, a file's or an episode's name, a person's name, an email or a line of a log. The Mac's own name is the one name in it.
+
+**How Jason hears.** At the start of every session on the Mac Studio, Claude reads the status files with `fleet.js` and says one line when a Mac is unhealthy, behind or quiet, or a build is ready to promote:
+
+- **healthy**: every check passed, on the newest build of its channel (a Mac within a day of a new build is still healthy);
+- **unhealthy**: a check failed, named with its code, or the status file cannot be read;
+- **behind**: an older build, reported more than a day after the newer one reached its channel;
+- **quiet**: no report for three days. A shut laptop is quiet, not broken.
+
+`fleet.js` knows the Macs by a list on the Mac Studio, `fleet.json` in the releases folder (`~/BRIMM Video Work/App releases`), with each Mac's name and whether it is early or proven. It reads no other file, and prints nothing from a file but the names on that list and the checked codes.
+
+## How a release is made
+
+One command on the Mac Studio, run by Claude on Jason's yes for that release:
+
+```
+zsh tool/studio-app/ship.sh --version <version> --print   # what it would do; it changes nothing
+zsh tool/studio-app/ship.sh --version <version>           # the release
+```
+
+It builds from a clean copy of `origin/main`, runs every test, builds and signs the app, has Apple notarize it, checks the zip, writes the update feed, publishes it to `updates.thebrimminsights.com`, and records the release in `shipped.json` in the releases folder. It stops at the first step that fails and says which. A step that waits too long says that a question may be waiting on the Mac Studio's screen.
+
+- **The yes.** Jason's yes to a release is his yes to that version installing itself on each laptop. A release that adds or changes a launch agent says so when it asks: the release of 2 December adds upkeep's.
+- **The keychain, once.** At the first release macOS may ask whether `codesign`, `notarytool` or `generate_appcast` may use the keychain. Jason chooses Always Allow, for those three only.
+- **Early first, then proven.** Every release goes first to the early Macs. It reaches the proven Macs when it is promoted, `ship.sh --promote <build>`, on Jason's word: at least a day after it was published, once an early Mac's status file shows that build with every check passed. "Promote now" (`--now`) skips the day's wait, and `--without-canary` the early Mac's report, each only on his own word.
+- **When a release changes the lock.** If a build changes her folder's lock since the last promoted build, Jason first does a short pass on the MacBook of the asks only the Claude app can show (a page of a handful of steps), and the promotion is then given `--lock-checked`. The first promotion always needs it.
+- **Undoing a release.** The updater never installs an older build, so a bad release is undone by releasing the last good commit again as the next build: `ship.sh --version <next version> --commit <good commit>`. One yes.
+
+## How a Mac takes updates now
+
+By itself. A second background job, upkeep (`com.thebrimm.upkeep`), runs every fifteen minutes while the Mac is awake. It finishes an update that has landed, runs the day's Studio Check, and takes a newer build once the Mac is quiet: nothing being taken in or made ready, no Reel Kit job at work, and no chat that has used Studio in the last ten minutes. A chat that keeps using Studio puts an update off; it can never force one.
+
+- **Nothing shows.** The app does not open. While an update lands, Studio's commands in a chat say: "BRIMM Video Studio is being updated on this Mac. Try again once it has finished." If someone opens the app in those minutes, it shows "BRIMM Video Studio is updating itself. Open it again in a minute." and closes.
+- **Early or proven.** Each Mac says how it takes new versions, in its own settings. An early Mac takes a release as soon as it is published; a proven Mac takes it once it is promoted. A Mac with no setting is proven. Jason's MacBook is early and Sallie's laptop is proven. Claude sets it with one command on that Mac (settings.js's `set --updates early`, or `proven`); a chat in her folder cannot change it.
+- **Her Claude says nothing of versions.** Whether a Mac is behind is said to Jason, on the Mac Studio.
+- **When a finish fails**, the status file says so (its `update` check fails), and upkeep tries again.
+
+## Bringing a Mac on 1.0.0-beta.4 over, today
+
+1.0.0-beta.4 never updates by itself. So a Mac that runs it takes the release of 2 December by hand, once, with the Mac at hand once the release is published:
+
+1. In a chat in that Mac's BRIMM Video Studio folder, say "update Studio".
+2. In the window that opens, choose Install Update, then Install and Relaunch.
+3. The app opens again on the new build and finishes the update itself: it adds the upkeep job, writes her folder again, and runs Studio Check, which writes the Mac's first status file. macOS may show its own notice, once, that BRIMM Video Studio added an item that runs in the background. If macOS asks anything during that first check, it asks now, with someone there.
+4. Claude on the Mac Studio reads the new status file. On Jason's MacBook only, Claude then sets it to early.
+
+Jason's MacBook goes first, on 2 December. Because that release changes the lock's files, the short pass on the MacBook follows, and the notice the app shows during an update is seen once by eye. Sallie's laptop waits: Jason does not have it, and it takes the new build later, by the pasted line below. Until then its 1.0.0-beta.4 is offered every build on the feed, so her chat may say a newer version is ready.
+
+From then on that Mac takes every update by itself. It is never asked to update again.
+
+## A new Mac, or an older copy
+
+The next release brings one line, pasted and run on any Mac, that installs the newest build: on a Mac with no copy, or over 1.0.0-beta.4 or any older copy, wherever it is. Nobody unzips, drags or answers anything, but on a Mac never set up, where the setup window asks what a new Mac must. Jason's MacBook tries it before that release reaches it by itself. Until it comes, a new Mac is set up from the app's zip, as before.
+
+## What stays by hand
+
+- Jason's yes for each release.
+- On the Mac Studio, once: Always Allow for the three keychain tools.
+- When a release changes the lock's files: the short pass on the MacBook.
+- On a new Mac: the pasted line (from the next release), the setup window, macOS's own questions and the sign-ins.
