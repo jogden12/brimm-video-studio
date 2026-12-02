@@ -225,8 +225,9 @@ const startClock = (ms, fn) => {
     behind (killLeft). Once it has ended, its output is waited for `settle` ms at most, as the broker waits for a HyperFrames call's
     (reel-kit-hf.js serveHyperframes): something it started may hold the pipe open long after, and the render must still end, so that
     what was left is killed, the record taken away and the Mac's lock let go. Its time limit runs on `timer` ((ms, fn), giving what
-    cancels it; startClock by default). { code, signal, out, timedOut }, `out` the end of what it printed. */
-async function runRender({ home, dir, name, profile, env, sandboxExec, limit, grace, wait, track, run, settle, timer, log = () => {} }) {
+    cancels it; startClock by default). When it started is read by `startOf` (processStart by default). { code, signal, out, timedOut },
+    `out` the end of what it printed. */
+async function runRender({ home, dir, name, profile, env, sandboxExec, limit, grace, wait, track, run, settle, timer, startOf = processStart, log = () => {} }) {
   const args = ["-f", profile, venvPython(home), join(kitDir(home), "pipeline", "render.py"), dir, name, "--no-deliver"];
   const child = spawn(sandboxExec, args, { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
   let out = "";
@@ -253,7 +254,7 @@ async function runRender({ home, dir, name, profile, env, sandboxExec, limit, gr
   });
   // The Mac's record names the render and, as they are noted, the groups under it (`hf`, as a worker's record names its HyperFrames
   // calls): what a runner that died leaves is found there by the next job (stopLeftOver).
-  const start = child.pid ? processStart(child.pid) : null;
+  const start = child.pid ? startOf(child.pid) : null;
   const at = new Date().toISOString();
   const under = new Map();
   const record = () => writeWhole(macWorkerFile(home), `${JSON.stringify({ pid: child.pid, start, dir, at, render: true, hf: [...under].map(([pid, began]) => ({ pid, start: began })) })}\n`);
@@ -292,6 +293,17 @@ async function runRender({ home, dir, name, profile, env, sandboxExec, limit, gr
     cancelClock();
     clearTimeout(drain);
     clearInterval(tracker);
+    if (child.pid && !exited) {
+      // Not seen to end (the record could not be written, and nothing was waited for): the render is this runner's own child, and its
+      // number and its group stay its own until this runner has seen it end, so its group is killed with no start to check by (as
+      // reel-kit-hf.js stopCall kills its own child). killLeft below needs a start for one still listed, and when `ps` could not give
+      // one, the render would be left running with no record and the Mac's lock let go.
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        // the group is gone
+      }
+    }
     if (child.pid) {
       // What it left in its own group and in the groups noted under it, each only while it is surely still that (killLeft). First,
       // one more look: what is still alive in the render's own group may have started something in a group of its own since the
@@ -554,7 +566,7 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
     // Reel Kit's own environment, and the variables no file of the copy may set for the HyperFrames render.py starts (reel-kit.js
     // hyperframesPins: its `.env` loader adds only what is not there already).
     const env = { ...reelKitEnv({ home, node, base: ctx.base ?? { HOME: home } }), ...hyperframesPins(home), TMPDIR: tmp };
-    const ran = await runRender({ home, dir: clone, name, profile, env, sandboxExec, limit, grace, wait, track, run, settle, timer, log });
+    const ran = await runRender({ home, dir: clone, name, profile, env, sandboxExec, limit, grace, wait, track, run, settle, timer, startOf, log });
     const last = { at: began.toISOString(), name };
     const leave = (fields, said) => {
       mark({ rendering: undefined, ...fields });

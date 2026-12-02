@@ -964,6 +964,36 @@ describe("what a render starts in a session of its own goes with it", () => {
     assert.ok(!existsSync(macLock(w.home)), "and the Mac's lock is let go");
   });
 
+  it("stops the render it has started when its record can't be written and its start can't be read, and lets the Mac go", async () => {
+    const w = world();
+    // As above, the record can't be written; and when the render started can't be read either (`ps` timed out on a loaded Mac), so
+    // nothing checks its number by its start. It is the runner's own child that has not been seen to end: its number is still its own.
+    w.hold(() => {
+      mkdirSync(join(macWorkerFile(w.home), "in the way"), { recursive: true });
+      return [];
+    });
+    // A sandbox stand-in that stays until it is stopped, with what it was given in its command: the render's copy and temp folder are
+    // taken away at its end, and a render that read them only then would end by itself and prove nothing.
+    const stays = join(w.home, "stays.mjs");
+    writeFileSync(stays, "setInterval(() => {}, 1000);\n");
+    const sandboxExec = join(w.home, "sandbox-exec that stays");
+    writeFileSync(sandboxExec, `#!/bin/sh\nexec ${q(process.execPath)} ${q(stays)} "$@"\n`);
+    chmodSync(sandboxExec, 0o755);
+    const ours = () => spawnSync("/bin/ps", ["-Ao", "pid=,command="], { encoding: "utf8" }).stdout.split("\n").filter((line) => line.includes(w.home) && /render\.py/.test(line));
+    try {
+      const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, sandboxExec, startOf: () => null, limit: 60000, track: 1 << 30 });
+      assert.deepEqual(r, { ok: false, file: null, why: RENDER_SAY.failed });
+      // Nothing of it is left: no process whose command names this made-up Mac's render (a moment for a killed one to be gone).
+      // Each look runs `ps`, so the looks are few: five seconds at most.
+      for (let i = 0; i < 50 && ours().length; i++) await new Promise((done) => setTimeout(done, 100));
+      assert.deepEqual(ours(), [], "nothing of the render is left running");
+      assert.ok(!existsSync(macLock(w.home)), "and the Mac's lock is let go");
+    } finally {
+      // The test's own processes, found by this made-up Mac's folder in their command.
+      for (const line of ours()) end(Number(line.trim().split(/\s+/)[0]));
+    }
+  });
+
   it("a render whose program ends while a process in a session of its own holds its output ends, and leaves nothing running", async () => {
     const w = world({ scenario: "holder-session" });
     let holder = 0;
