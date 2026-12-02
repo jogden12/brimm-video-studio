@@ -749,8 +749,9 @@ describe("what a render starts in a session of its own goes with it", () => {
     const w = world({ scenario: "browser hang" });
     let browser = 0;
     try {
-      // Too slow a look to note anything: what is under the render is found when it is stopped.
-      const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, limit: 600, grace: 200, track: 1 << 30 });
+      // Too slow a look to note anything: what is under the render is found when it is stopped. (The limit leaves the stand-in time
+      // to start its browser first, on a busy Mac too: one started after the look at the limit is the noting's to find, not this.)
+      const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, limit: 2500, grace: 200, track: 1 << 30 });
       browser = browserOf(w);
       assert.equal(r.ok, false);
       await wait(() => !running(browser), "the browser went with the render");

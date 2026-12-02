@@ -100,7 +100,7 @@ function above(path) {
     - every read the worker's sandbox denies (the whole home in both spellings, the gated places, the checkout, the worker settings' folder
       and her folder) denied;
     - reads of each program in `programs` (real paths: Studio's node, the programs Reel Kit's tools/bin links to), by the folder it is
-      installed in (the folder above its own) unless that is the home or above it, then by itself; after the home's deny, so that a
+      installed in (the folder above its own) unless that is the home, above it, or a folder straight in the home, then by itself; after the home's deny, so that a
       program in the home (the app in ~/Applications, an nvm node) can run; then what the worker's sandbox denies that lies inside such
       a folder (the checkout, in an app whose node sits in Contents/Resources/bin) denied again, so the program's folder never opens it;
     - (after the reads below: no `.env` file anywhere, ENV_FILE)
@@ -124,7 +124,9 @@ export function renderProfile({ checkout, project, kit, rkHome, facts, tmp, prog
   const homes = unique([facts.home, facts.claudeHome ?? facts.home]);
   const installed = programs.filter((p) => typeof p === "string" && isAbsolute(p)).map((program) => {
     const root = dirname(dirname(program));
-    const tooHigh = root === "/" || homes.some((home) => home === root || home.startsWith(`${root}/`));
+    // The folder it is installed in is too wide to open when it is the home, above it, or a folder straight in the home
+    // (~/.local, for a program in ~/.local/bin: no one program's own). The program alone is read then.
+    const tooHigh = root === "/" || homes.some((home) => home === root || home.startsWith(`${root}/`) || dirname(root) === home);
     return tooHigh ? { kind: "literal", path: program } : { kind: "subpath", path: root };
   });
   // What the worker's sandbox denies that lies inside a program's install folder (the checkout, in an app whose node sits in

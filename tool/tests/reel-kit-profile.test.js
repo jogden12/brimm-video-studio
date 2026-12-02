@@ -147,6 +147,13 @@ describe("a program Studio runs that is installed in the home", () => {
     assert.ok(text.includes(`(literal "${direct}")`) && !text.includes(`(subpath "${FIXED}/bin")`));
     assert.ok(readable(text, direct), "the program itself is read");
     assert.ok(!readable(text, `${FIXED}/bin/other`) && !readable(text, `${FIXED}/Documents/x`), "nothing else beside it");
+    // A program in a folder that is itself straight in the home (~/.local/bin, where many tools put theirs): its "install folder"
+    // would be all of ~/.local, which is no one program's. The program alone is read.
+    const local = `${FIXED}/.local/bin/node`;
+    const wide = renderProfile({ ...given, programs: [local] });
+    assert.ok(readable(wide, local), "the program itself is read");
+    assert.ok(!wide.includes(`(subpath "${FIXED}/.local")`));
+    assert.ok(!readable(wide, `${FIXED}/.local/share/keys.json`) && !readable(wide, `${FIXED}/.local/bin/other`), "nothing else in ~/.local");
   });
 });
 

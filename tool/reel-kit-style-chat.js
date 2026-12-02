@@ -40,6 +40,7 @@ import { HELD_NARROWED } from "./held.js";
 import { lockFor } from "./loosened.js";
 import { reelKitHome } from "./reel-kit.js";
 import { readState, writeState } from "./reel-kit-project.js";
+import { pinned, unpinned } from "./reel-kit-state.js";
 import {
   SHIPPED_PACK, adoptPack, backupPack, backupsOf, carryPack, carryPlan, ensureHerPack, herPack, makeWorkingCopy, packDiff, packFault, packLines,
   packPrint, restorePack, shippedMoved, withHerBoard
@@ -122,6 +123,18 @@ export function changeDir(home, stamp) {
 }
 /** The copy of her pack inside a change's folder. */
 export const changePack = (dir) => join(dir, "style");
+
+/** Take a change's working copy away (the `style/` in its folder `dir`), in the change's own folder, gone into from the folder itself
+    (reel-kit-state.js pinned): the change is a write root of the style job's sandbox, so its path could be a link by now, and a
+    delete of `<path>/style` would then take away the `style` of whatever folder the link led to (every Reel Kit project has one,
+    and so has Reel Kit's home). A change whose path is a link, or that is not there, has nothing taken away. */
+export function dropPack(dir) {
+  try {
+    pinned(dir, () => rmSync("style", { recursive: true, force: true }));
+  } catch (e) {
+    if (!unpinned(e)) throw e;
+  }
+}
 
 const two = (n) => String(n).padStart(2, "0");
 /** The stamp of the time `ms`, in this Mac's own time. */
@@ -369,7 +382,7 @@ async function yes(ctx, more, h) {
     if (!now || now.stamp !== pending.stamp || now.status.state !== "storyboard") return refuse(ctx, STYLE_SAY.noWaiting);
     const pack = changePack(now.dir);
     const notKept = (why, line) => {
-      rmSync(pack, { recursive: true, force: true });
+      dropPack(now.dir);
       markChange(ctx, now.dir, { state: "refused", why });
       return refuse(ctx, line ?? why);
     };
@@ -398,7 +411,7 @@ async function yes(ctx, more, h) {
       return refuse(ctx, e.message);
     }
     markChange(ctx, now.dir, { state: "kept", keptAt: new Date(ctx.now()).toISOString() });
-    rmSync(pack, { recursive: true, force: true });
+    dropPack(now.dir);
     ctx.say(STYLE_SAY.changed);
     ctx.say(STYLE_SAY.kept(backup));
     return 0;
@@ -530,8 +543,13 @@ function lookAtChange(dir) {
     }
   }
   if (!fault) return "";
-  rmSync(pack, { recursive: true, force: true });
-  writeState(dir, { ...(readState(dir) ?? {}), state: "refused", why: fault });
+  dropPack(dir);
+  try {
+    writeState(dir, { ...(readState(dir) ?? {}), state: "refused", why: fault });
+  } catch (e) {
+    // A change whose folder is no longer a folder of Studio's own is never written through: it reads as it did, and is not shown.
+    if (!unpinned(e)) throw e;
+  }
   return fault;
 }
 
