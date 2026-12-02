@@ -567,8 +567,10 @@ function hfOptions(command, words) {
 
 /** Whether a render's output `output`, as it was written, run in `cwd` (real), is a new or plain `.mp4` file directly inside `into`
     (real): judged by its real path, never by its letters (a project's name may hold an apostrophe or a bracket, and nothing here goes
-    through a shell); no `..` in it; not one of Studio's own names; and neither a folder nor a link there already, as HyperFrames puts a
-    folder at its output's path away and writes through a link. */
+    through a shell); no `..` in it; not one of Studio's own names; and neither a folder nor a link there already. HyperFrames 0.8.139
+    renders into a staging folder of its own beside the output and renames the file over the name: whatever is there (a folder, a file,
+    a link) is first renamed into that staging folder and deleted with it, no link followed. Serving only a new or plain file is stricter
+    than that needs, so that a render Studio runs never deletes a folder of the worker's (E3). */
 function outputInto(output, cwd, into, roots) {
   if (output.split("/").includes("..") || !/\.mp4$/.test(output)) return false;
   const path = isAbsolute(output) ? output : join(cwd, output);
@@ -625,8 +627,13 @@ function passOutput(roots, real) {
   return k === undefined ? null : join(roots.project, "work", "fx", parts[2], "passes", `o${k}`);
 }
 
-/** Whether `output`, as it was written, is the whole path of `folder` (real), and nothing is there: HyperFrames writes a png sequence
-    into a folder that is there already, and through any link in it, so only a new one is served. */
+/** Whether `output`, as it was written, is the whole path of `folder` (real), and nothing is there. HyperFrames 0.8.139 stages a png
+    sequence in a sibling folder of its own (`passes/.o<k>.hf-transaction-XXXXXX/o<k>/`) and swaps it in: whatever is at the output (a
+    folder, a file, a link to something that is there) is renamed into that staging folder and deleted with it, no link followed, and a
+    link to nothing makes the rename fail. Beside the output it also makes and removes `work-<job id>-XXXXXX`, and at its start deletes
+    any folder there that looks like an abandoned render's (`work-<uuid>-XXXXXX`, `hf-render-XXXXXX` or `.<name>.hf-transaction-XXXXXX`,
+    with an owner.json naming a pid that is gone): all in passes/, inside the project. Only a new output is served, stricter than that
+    needs, so that a render Studio runs never replaces or deletes what is there (E3). */
 function newFolder(output, folder) {
   if (realOf(output) !== folder) return false;
   try {
