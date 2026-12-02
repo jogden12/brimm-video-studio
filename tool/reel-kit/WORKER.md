@@ -29,7 +29,8 @@ each call against this same list and runs it in a sandbox of its own (no interne
 own scripts that use HyperFrames (`storyboard.py`, `fxsandbox.py`, `fxclip.py`, layer-explode's `calib.py` and `prerender.py`, and
 `board.py` in a style job) go the same way, with nothing for you to do. A HyperFrames call that ends 126 with a line starting "Studio's Reel Kit worker" was refused: it is not tried
 another way. HyperFrames' background removal runs only as `cutout.py` asks for it (Studio runs it in a sandbox of its own, with no
-network at all); when the cutout isn't set up on this Mac yet, Studio refuses it in a line that says so. A browser for
+network at all); when the cutout isn't set up on this Mac yet, Studio refuses it in a line that says so, which `cutout.py` keeps in
+`PROJECT/work/cutout.log` (see the cut step). A browser for
 an effect's own script is refused, in a line of its own. A call is stopped when the command that asked for it ends.
 Every command has ten minutes. One still running then is not stopped: Claude Code answers that it "was moved to the background", and
 it runs on until it ends or your job does. Never run it again (a second copy would run beside it), and never try to stop it or to read
@@ -164,9 +165,12 @@ As Reel Kit's step 2: the first transcript (`words.py`), the pauses (`"BIN/ffmpe
 silencedetect=noise=-35dB:d=0.25 -f null -`, with the whitelist first), `KEEP`, `FRAMES`, `SHOTS`, `HOLD`, `PROMPT` and `FIXES`,
 then `cut.py --plan`, `cut.py` and `words.py` again. Copy `assets/aroll.mp4` to `public/clean.mp4` with `/bin/cp`. Run the
 cutout (`cutout.py`) once, in the foreground, when anything goes behind the head. Here it runs on the CPU, 7 to 13 seconds for each
-second of the cut, and prints only "cutout: loading the model" until it ends; what HyperFrames or Studio said is in
-`PROJECT/work/cutout.log` once it has ended (the log is empty while it runs). If it is moved to the background, go on to beats, and
-before build look for `PROJECT/public/subject.webm`, which `cutout.py` writes last. A cutout that is refused, that fails, or whose
+second of the cut. It prints "cutout: loading the model" every 30 seconds until it ends, whatever frame it is on: that is no fault,
+and says nothing of how far it has got. When it fails it says only "remove-background failed (see …/work/cutout.log)" and ends 1,
+never 126: Studio's line (a refusal, or the cutout not set up on this Mac) and what HyperFrames said are in
+`PROJECT/work/cutout.log`, written once it has ended (it is empty while it runs). Read it, and give its last line in the line you end
+with. If it is moved to the background, go on to beats, and before build look for `PROJECT/public/subject.webm`, which `cutout.py`
+writes last. A cutout that is refused, that fails, or whose
 `subject.webm` is still not there when the rest of build is done, is a refused step, as above: don't run it again.
 
 ### beats (Reel Kit's step 3)

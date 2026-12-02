@@ -244,8 +244,17 @@ describe("what the worker is told of the cutout", () => {
   it("says what a refusal of the cutout means, how long it takes here, and what to do when it is moved to the background (RK7-1)", () => {
     assert.match(text, /cutout isn't set up on this Mac/);
     assert.match(text, /Here it runs on the CPU, 7 to 13 seconds for each second of the cut/);
-    assert.match(text, /what HyperFrames or Studio said is in `PROJECT\/work\/cutout\.log` once it has ended/);
     assert.match(text, /If it is moved to the background, go on to beats, and before build look for `PROJECT\/public\/subject\.webm`, which `cutout\.py` writes last/);
     assert.match(text, /A cutout that is refused, that fails, or whose `subject\.webm` is still not there when the rest of build is done, is a refused step/);
+  });
+
+  it("says it prints only \"loading the model\" until it ends, and that its failure and Studio's line are in work/cutout.log (cutout-serve-3, RK7-9)", () => {
+    // Studio's npx hands HyperFrames' output over only once a call has ended, so cutout.py, which reads its progress from its log as it
+    // is written, prints its first line every 30 seconds to the end; and on any failure it ends 1 with its own words, never 126 or
+    // Studio's line, which only the log holds.
+    assert.match(text, /It prints "cutout: loading the model" every 30 seconds until it ends, whatever frame it is on: that is no fault, and says nothing of how far it has got\./);
+    assert.match(text, /When it fails it says only "remove-background failed \(see …\/work\/cutout\.log\)" and ends 1, never 126: Studio's line \(a refusal, or the cutout not set up on this Mac\) and what HyperFrames said are in `PROJECT\/work\/cutout\.log`, written once it has ended \(it is empty while it runs\)\. Read it, and give its last line in the line you end with\./);
+    // Where WORKER.md first speaks of Studio's line for the cutout, it says where that line is.
+    assert.match(text, /when the cutout isn't set up on this Mac yet, Studio refuses it in a line that says so, which `cutout\.py` keeps in `PROJECT\/work\/cutout\.log` \(see the cut step\)\./);
   });
 });
