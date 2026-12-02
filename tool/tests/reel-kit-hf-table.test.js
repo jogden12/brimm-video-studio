@@ -4,7 +4,7 @@
 // Nothing is run: the table reads only the made-up folders below. Each home has a space in its name, as BRIMM Video Work has.
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PIN, binDir, kitDir, reelKitHome, venvPython } from "../reel-kit.js";
@@ -130,6 +130,114 @@ describe("the worker's allow list for --in says what the hook does", () => {
     for (const to of [w.project, join(w.project, "public"), join(sb, "public"), join(w.project, "cards", "c1")]) {
       assert.equal(cd(w, to), "deny", to);
       assert.match(workerDecision({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: `cd "${to}"`, description: "a step" }, cwd: w.project, session_id: "s" }, w.ctx).reason, /--in "<folder>"/);
+    }
+  });
+});
+
+/** The final render's copy of a project, as reel-kit-render.js makes one (in the render's own temp folder: `public/` and an empty
+    `renders/`), and the context Studio's broker judges its requests by: that copy, and the render's own name (`final`). */
+function finalWorld() {
+  const w = world();
+  const copy = join(w.rkHome, "tmp", "abc123-reel-2-v1.render", "project");
+  for (const folder of ["public", "renders", "cards/c1"]) mkdirSync(join(copy, folder), { recursive: true });
+  const name = "abc123-reel-2-v1-v1";
+  return { ...w, copy, name, finalCtx: { ...w.ctx, project: copy, final: name } };
+}
+/** render.py's own words for the final render: `hf(["render", "-q", "delivery", "--quiet", "-o", "../renders/<name>.mp4"], <copy>/public)`. */
+const FINAL = (name) => ["render", "-q", "delivery", "--quiet", "-o", `../renders/${name}.mp4`];
+
+describe("the final render's own shape, for Studio's render alone", () => {
+  it("runs render.py's check and render in the copy's public/, exactly as render.py asks for them", () => {
+    const f = finalWorld();
+    const pub = join(f.copy, "public");
+    for (const args of [["check"], FINAL(f.name), ["render", "--quiet", "-o", `../renders/${f.name}.mp4`, "-q", "delivery"]]) {
+      const d = hfDecision({ cwd: pub, args }, f.finalCtx);
+      assert.deepEqual([d.decision, d.why, d.cwd], ["run", "", realpathSync(pub)], args.join(" "));
+    }
+  });
+
+  it("is nothing wider: another output, other words, another folder or any other command is refused", () => {
+    const f = finalWorld();
+    const pub = join(f.copy, "public");
+    const card = join(f.copy, "cards", "c1");
+    const tries = [
+      [pub, ["render", "-q", "delivery", "--quiet", "-o", "../renders/another-v1.mp4"], "output"],
+      [pub, ["render", "-q", "delivery", "--quiet", "-o", join(f.copy, "renders", `${f.name}.mp4`)], "output"],
+      [pub, ["render", "-q", "delivery", "--quiet", "-o", `${f.name}.mp4`], "output"],
+      [pub, ["render", "-q", "delivery", "--quiet", "-o", `../../${f.name}.mp4`], "output"],
+      [pub, ["render", "-q", "delivery", "--quiet", "-o", `../public/../renders/${f.name}.mp4`], "output"],
+      [pub, ["render", "-q", "draft", "--quiet", "-o", `../renders/${f.name}.mp4`], "words"],
+      [pub, ["render", "-q", "delivery", "-o", `../renders/${f.name}.mp4`], "words"],
+      [pub, [...FINAL(f.name), "-w", "4"], "words"],
+      [pub, [...FINAL(f.name), pub], "words"],
+      [pub, ["check", pub], "words"],
+      [card, ["check"], "folder"],
+      [card, [...CARD, "c1.mp4"], "folder"],
+      [f.copy, FINAL(f.name), "folder"],
+      [pub, ["lint"], "command"],
+      [pub, snap(3), "command"],
+      [pub, ["remove-background", "a.mp4", "-o", "b.webm"], "command"],
+      [pub, ["publish"], "command"]
+    ];
+    for (const [at, args, reason] of tries) {
+      const d = hfDecision({ cwd: at, args }, f.finalCtx);
+      assert.deepEqual([d.decision, d.why], ["refuse", reason], `${args.join(" ")} in ${at}`);
+    }
+  });
+
+  it("writes only a new plain file in the copy's own renders/: never through a link, and never over a folder", () => {
+    const f = finalWorld();
+    const pub = join(f.copy, "public");
+    const out = join(f.copy, "renders", `${f.name}.mp4`);
+    writeFileSync(out, "an earlier one");
+    assert.equal(hfDecision({ cwd: pub, args: FINAL(f.name) }, f.finalCtx).decision, "run", "a plain file there already");
+    rmSync(out);
+    symlinkSync(join(f.home, "Outside.mp4"), out);
+    assert.equal(hfDecision({ cwd: pub, args: FINAL(f.name) }, f.finalCtx).why, "output", "a link at its path");
+    rmSync(out);
+    mkdirSync(out);
+    assert.equal(hfDecision({ cwd: pub, args: FINAL(f.name) }, f.finalCtx).why, "output", "a folder at its path");
+    rmSync(out, { recursive: true });
+    // renders/ itself a link out of the copy.
+    const away = join(f.home, "Away");
+    mkdirSync(away);
+    rmSync(join(f.copy, "renders"), { recursive: true });
+    symlinkSync(away, join(f.copy, "renders"));
+    assert.equal(hfDecision({ cwd: pub, args: FINAL(f.name) }, f.finalCtx).why, "output", "renders/ a link");
+    // public/ itself a link: the folder asked is judged by its real path.
+    rmSync(join(f.copy, "renders"));
+    mkdirSync(join(f.copy, "renders"));
+    const elsewhere = join(f.copy, "cards", "c1");
+    rmSync(pub, { recursive: true });
+    symlinkSync(elsewhere, pub);
+    assert.equal(hfDecision({ cwd: pub, args: FINAL(f.name) }, f.finalCtx).why, "folder", "public/ a link to a card");
+  });
+
+  it("is never the worker's: without the render's own name the shape is refused, by Studio's table and by the hook", () => {
+    const f = finalWorld();
+    // The worker's own project, the same shape in its public/, with a renders/ there.
+    mkdirSync(join(f.project, "renders"));
+    const pub = join(f.project, "public");
+    const args = FINAL(f.name);
+    assert.deepEqual([said(f, pub, args), why(f, pub, args)], ["refuse", "folder"]);
+    assert.equal(hooked(f, pub, args), "deny");
+    // The hook takes its context from its own command line, which never names a render: given one all the same, it still refuses.
+    const word = (text) => (/^[A-Za-z0-9_./:,=+@%-]+$/.test(text) ? text : `"${text}"`);
+    const command = [`"${join(f.bin, "npx")}"`, "--in", `"${pub}"`, "-y", `hyperframes@${PIN.hyperframes.version}`, ...args.map(word)].join(" ");
+    const input = { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command, description: "a step" }, cwd: f.project, session_id: "s" };
+    assert.equal(workerDecision(input, { ...f.ctx, final: f.name }).decision, "deny");
+    // And the copy's own public/ without the name: the worker's table, which never runs the video's render.
+    assert.equal(hfDecision({ cwd: join(f.copy, "public"), args }, { ...f.finalCtx, final: undefined }).why, "folder");
+  });
+
+  it("refuses everything when the render's name is not one", () => {
+    const f = finalWorld();
+    const pub = join(f.copy, "public");
+    for (const final of ["", "../x", "a/b", ".hidden", "x\ny", 7, null]) {
+      for (const args of [["check"], FINAL(String(final))]) {
+        const d = hfDecision({ cwd: pub, args }, { ...f.finalCtx, final });
+        assert.deepEqual([d.decision, d.why], ["refuse", "request"], `${JSON.stringify(final)}: ${args.join(" ")}`);
+      }
     }
   });
 });

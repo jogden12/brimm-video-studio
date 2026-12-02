@@ -9,14 +9,15 @@ import { spawnSync } from "node:child_process";
 import fs, { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync, renameSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { metaNameOf, metaOf } from "../exports.js";
-import { hfDir, kitDir, reelKitHome, venvPython } from "../reel-kit.js";
-import { markReady } from "./reel-kit-ready.js";
+import { hfCli, hfDir, hyperframesPins, kitDir, reelKitEnv, reelKitHome, venvPython } from "../reel-kit.js";
+import { answersDirOf, askDirOf } from "../reel-kit-hf.js";
+import { markReady, standInReelKitHf } from "./reel-kit-ready.js";
 import { compositionFingerprint, projectDirOf, readState, writeState } from "../reel-kit-project.js";
-import { FINAL_RENDER_OFF, MACH_SERVICES, RENDER_SAY, copyProject, renderProfile, renderReelKit, renderWhy, writeMeta } from "../reel-kit-render.js";
-import { asideDir, macLock, macWorkerFile, noteOwnFile } from "../reel-kit-worker.js";
+import { CHROME_NEEDS, MACH_SERVICES, RENDER_SAY, copyProject, renderProfile, renderReelKit, renderWhy, writeMeta } from "../reel-kit-render.js";
+import { asideDir, macLock, macWorkerFile, noteOwnFile, settingsFileOf } from "../reel-kit-worker.js";
 import { workerSandbox } from "../reel-kit-worker-tools.js";
 import { pinHooks } from "../reel-kit-state.js";
 import { factsOf, workFolder } from "../settings.js";
@@ -48,6 +49,7 @@ function world({ scenario = "" } = {}) {
   writeFileSync(venvPython(home), `#!/bin/sh\nREEL_KIT_STANDIN_LOG=${q(log)} REEL_KIT_STANDIN=${q(scenario)} exec ${q(process.execPath)} ${q(REEL_KIT)} "$@"\n`);
   chmodSync(venvPython(home), 0o755);
   markReady(home);
+  standInReelKitHf(home);
   const sandboxLog = join(home, "sandbox-exec.log");
   const sandboxExec = join(home, "sandbox-exec");
   writeFileSync(sandboxExec, `#!/bin/sh\nSANDBOX_EXEC_LOG=${q(sandboxLog)} exec ${q(process.execPath)} ${q(SANDBOX)} "$@"\n`);
@@ -75,14 +77,13 @@ function world({ scenario = "" } = {}) {
     const pids = held(looks++, args);
     return { status: pids.length ? 0 : 1, stdout: pids.map((pid) => `${pid}\n`).join(""), stderr: "" };
   };
-  // The final render is switched off in this branch (FINAL_RENDER_OFF); these tests are of the render as it runs once it is on again.
-  const deps = { sandboxExec, run, every: 10, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 10))), log: () => {}, renderOff: false };
+  const deps = { sandboxExec, run, every: 10, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 10))), log: () => {} };
   const runs = (path) => (existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
   const hold = (fn) => {
     held = fn;
     looks = 0;
   };
-  return { home, kit, dir, work, src, outside, entry, ctx, deps, hold, reelKitRuns: () => runs(log), sandboxRuns: () => runs(sandboxLog) };
+  return { home, kit, dir, work, src, outside, entry, ctx, deps, hold, reelKitRuns: () => runs(log), sandboxRuns: () => runs(sandboxLog), hfRuns: () => runs(join(home, "hyperframes.log")) };
 }
 
 /** The copy of the project a render runs in: in the render's own temp folder. */
@@ -90,33 +91,97 @@ const cloneOf = (w) => join(reelKitHome(w.home), "tmp", `${SLUG}.render`, "proje
 const metas = (w) => (existsSync(join(w.dir, "public", "renders")) ? readdirSync(join(w.dir, "public", "renders")).filter((n) => n.endsWith(".meta.json")) : []);
 
 describe("the headless render", () => {
-  it("refuses every real render while the final render is switched off: nothing runs, the lock is not taken, and she reads one plain line", async () => {
-    // Switched off until the render's Python runs with no network (its own PR after RK21's merge): render.py imports the edit.py the
-    // worker writes, and the render profile let it reach this Mac's loopback, where a local server with no login can post for her.
-    assert.equal(FINAL_RENDER_OFF, true);
+  it("has no switch left: nothing turns a real render off, and no line of hers says it is switched off", async () => {
+    // The final render was switched off (2 December) until its Python ran with no network; it runs so now, and the switch is gone.
+    const module = await import("../reel-kit-render.js");
+    assert.ok(!("FINAL_RENDER_OFF" in module));
+    assert.ok(!Object.hasOwn(RENDER_SAY, "off"));
     const w = world();
-    const calls = [];
+    // The old test-only key, given all the same, changes nothing.
+    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, renderOff: true });
+    assert.equal(r.ok, true, r.why);
+    assert.equal(readState(w.dir).state, "rendered");
+  });
+
+  it("runs its Python with no network at all, and its HyperFrames calls through Studio, under the loopback profile, in the copy's public/", async () => {
+    const w = world();
     const lines = [];
-    const { renderOff, ...deps } = w.deps;
-    const run = (program, args, options) => {
-      calls.push(program);
-      return w.deps.run(program, args, options);
-    };
-    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...deps, run, log: (line) => lines.push(line) });
-    assert.deepEqual(r, { ok: false, file: null, why: RENDER_SAY.off });
-    assert.equal(RENDER_SAY.off, "Reel Kit's final render is switched off on this Mac until Jason's next update: ask Jason.");
-    assert.deepEqual(calls, [], "nothing is run, not even lsof");
-    assert.deepEqual(w.sandboxRuns(), [], "the sandbox is never started");
-    assert.deepEqual(w.reelKitRuns(), [], "Reel Kit's Python is never started");
-    assert.ok(!existsSync(macLock(w.home)), "the Mac's worker lock is not taken");
-    assert.equal(readState(w.dir).rendering, undefined, "the edit is not marked rendering");
-    assert.equal(readState(w.dir).lastRender, undefined, "no render is recorded: it is a refusal, not a failure of her edit");
-    assert.equal(lines.length, 1);
-    assert.match(lines[0], /switched off.*FINAL_RENDER_OFF/);
-    // Her chat's own mark for this very run comes off.
-    writeState(w.dir, { ...readState(w.dir), rendering: { pid: process.pid, at: new Date().toISOString() } });
-    await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, deps);
+    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, log: (line) => lines.push(line) });
+    assert.equal(r.ok, true, r.why);
+    assert.equal(readFileSync(r.file, "utf8"), "A MADE-UP RENDER", "HyperFrames, run by Studio, made the render");
+    const tmp = join(reelKitHome(w.home), "tmp", `${SLUG}.render`);
+    const answers = answersDirOf(reelKitHome(w.home), `${SLUG}.render`);
+    // Reel Kit's Python asks Studio for HyperFrames, as the worker's does: the requests in its temp folder, the answers in a place of
+    // Studio's that it reads and never writes.
+    const [py] = w.reelKitRuns().filter((run) => run.script === "render.py");
+    assert.equal(py.env.STUDIO_HF_ASK, askDirOf(tmp));
+    assert.equal(py.env.STUDIO_HF_ANSWERS, answers);
+    // Three runs through the sandbox: the Python under its own profile, then each of its two calls under HyperFrames'.
+    const [box, ...calls] = w.sandboxRuns();
+    assert.deepEqual(box.args.slice(2), [venvPython(w.home), join(w.kit, "pipeline", "render.py"), cloneOf(w), `${SLUG}-v1`, "--no-deliver"]);
+    assert.deepEqual(calls.map((call) => call.args.slice(2)), [[process.execPath, hfCli(w.home), "check"], [process.execPath, hfCli(w.home), "render", "-q", "delivery", "--quiet", "-o", `../renders/${SLUG}-v1.mp4`]]);
+    const pyProfile = box.args[1];
+    const hfProfile = calls[0].args[1];
+    assert.ok(calls.every((call) => call.args[0] === "-f" && call.args[1] === hfProfile));
+    assert.notEqual(pyProfile, hfProfile);
+    for (const file of [pyProfile, hfProfile]) {
+      assert.equal(dirname(file), dirname(settingsFileOf(w.home, SLUG)), "beside the worker's settings: out of the render's reach");
+    }
+    // The Python's profile: the render's, line for line, but none of what HyperFrames' Chrome needs. No network, no loopback.
+    const pyLines = box.profile.split("\n");
+    const hfLines = calls[0].profile.split("\n");
+    assert.deepEqual(pyLines, hfLines.filter((line) => !CHROME_NEEDS.includes(line)));
+    for (const line of CHROME_NEEDS) assert.ok(hfLines.includes(line), line);
+    assert.deepEqual(pyLines.filter((line) => /network|localhost|system-sched|mach-register|MachPortRendezvous/.test(line)), ["(deny network*)"]);
+    // HyperFrames is run in the copy's own public/, in Studio's environment alone: nothing of the Python's, nor the two folders.
+    const ran = w.hfRuns();
+    assert.deepEqual(ran.map((one) => one.args[0]), ["check", "render"]);
+    const pub = join(realpathSync(join(reelKitHome(w.home), "tmp")), `${SLUG}.render`, "project", "public");
+    assert.deepEqual(ran.map((one) => one.cwd), [pub, pub]);
+    const own = ["__CF_USER_TEXT_ENCODING", "PWD", "OLDPWD", "SHLVL", "_", "SANDBOX_EXEC_LOG"];
+    for (const one of ran) {
+      const given = Object.fromEntries(Object.entries(one.env).filter(([name]) => !own.includes(name)));
+      assert.deepEqual(given, { ...reelKitEnv({ home: w.home, node: process.execPath, base: w.ctx.base }), ...hyperframesPins(w.home), TMPDIR: tmp });
+    }
+    // The answers go with the render, and so does the Mac's record of it.
+    assert.ok(!existsSync(answers), "the answers' folder is taken away");
+    assert.ok(!existsSync(macWorkerFile(w.home)));
+    assert.ok(!existsSync(macLock(w.home)));
+  });
+
+  it("refuses any HyperFrames call of its Python's beyond render.py's own two, and keeps nothing", async () => {
+    const w = world({ scenario: "hf-wide" });
+    const lines = [];
+    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, log: (line) => lines.push(line) });
+    assert.deepEqual(r, { ok: false, file: null, why: RENDER_SAY.failed });
+    // Its check ran; its render under another name was refused before anything ran, and said in the log in fixed words.
+    assert.deepEqual(w.hfRuns().map((one) => one.args[0]), ["check"]);
+    assert.equal(w.sandboxRuns().length, 2);
+    assert.ok(lines.some((line) => /HyperFrames request.*refused: render, its output is not where it may write/.test(line)), lines.join(" | "));
+    assert.ok(!existsSync(join(w.dir, "renders", "another.mp4")));
+    assert.equal(readState(w.dir).state, "ready");
+    assert.equal(readState(w.dir).lastRender.why, "error");
+  });
+
+  it("renders nothing when Studio can't be set up to serve its HyperFrames calls, and lets the Mac go", async () => {
+    // Studio's place for answers is a link: nothing is taken away or written through it, the broker can't start, and Reel Kit's Python
+    // is never started without it (every HyperFrames call it made would wait unanswered).
+    const w = world();
+    const place = join(reelKitHome(w.home), "tools", "studio", "hf-answers");
+    mkdirSync(dirname(place), { recursive: true });
+    symlinkSync(w.outside, place);
+    const lines = [];
+    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, log: (line) => lines.push(line) });
+    assert.deepEqual(r, { ok: false, file: null, why: RENDER_SAY.failed });
+    assert.deepEqual(w.sandboxRuns(), [], "nothing ran");
+    assert.deepEqual(w.reelKitRuns(), []);
+    assert.deepEqual(readdirSync(w.outside), [], "nothing was written where the link leads");
+    assert.ok(lines.some((line) => /could not be set up to run HyperFrames/.test(line)), lines.join(" | "));
+    assert.equal(readState(w.dir).state, "ready");
     assert.equal(readState(w.dir).rendering, undefined);
+    assert.equal(readState(w.dir).lastRender.why, "error");
+    assert.ok(!existsSync(cloneOf(w)), "its copy is taken away");
+    assert.ok(!existsSync(macLock(w.home)), "and the Mac let go");
   });
 
   it("renders only an approved edit whose fingerprint still matches", async () => {
@@ -170,14 +235,14 @@ describe("the headless render", () => {
     assert.equal(render[0].folder, "pipeline");
     assert.equal(render[0].env.REEL_KIT_HOME, reelKitHome(w.home));
     assert.equal(render[0].env.HF_HUB_OFFLINE, "1");
-    // The variables no file of the copy may set for the HyperFrames render.py starts are there already (hyperframesPins), and the
-    // render's own npx runs HyperFrames itself: the worker's two folders are never in its environment.
+    // The variables no file of the copy may set are there already (hyperframesPins), and its npx asks Studio for HyperFrames, as the
+    // worker's does: the two folders are in its environment.
     assert.deepEqual([render[0].env.NODE_OPTIONS, render[0].env.HYPERFRAMES_BROWSER_PATH, render[0].env.PRODUCER_HEADLESS_SHELL_PATH, render[0].env.HTTPS_PROXY, render[0].env.GEMINI_API_KEY], ["", "", "", "", ""]);
     assert.equal(render[0].env.HYPERFRAMES_FFMPEG_PATH, join(reelKitHome(w.home), "tools", "bin", "ffmpeg"));
-    assert.ok(!("STUDIO_HF_ASK" in render[0].env) && !("STUDIO_HF_ANSWERS" in render[0].env));
-    // It is run through sandbox-exec, with the profile Studio wrote outside the project.
+    assert.ok("STUDIO_HF_ASK" in render[0].env && "STUDIO_HF_ANSWERS" in render[0].env);
+    // It is run through sandbox-exec, with the profile Studio wrote outside the project; then its two HyperFrames calls, each Studio's.
     const [box] = w.sandboxRuns();
-    assert.equal(w.sandboxRuns().length, 1, "one sandbox for the whole render: its own npx runs HyperFrames itself, and nothing nests another");
+    assert.equal(w.sandboxRuns().length, 3, "the Python's sandbox, and one for each HyperFrames call Studio ran for it: nothing nests another");
     assert.equal(box.args[0], "-f");
     const profile = box.args[1];
     assert.ok(!profile.startsWith(`${w.dir}/`), "the profile is out of the project's reach");
@@ -509,12 +574,16 @@ describe("fix round 1: what the render may not take for its own", () => {
   });
 
   it("writes the meta record only for a render in the project's own renders folder, and keeps no record it did not write", async () => {
+    // The copy's renders/ made a link out of it before the render: Studio's table refuses the render's output through it, so
+    // HyperFrames never writes there, and nothing is kept.
     const w = world({ scenario: "renders-link" });
     const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, w.deps);
-    assert.deepEqual(r, { ok: false, file: null, why: RENDER_SAY.oddRender });
+    assert.deepEqual(r, { ok: false, file: null, why: RENDER_SAY.failed });
     assert.match(RENDER_SAY.oddRender, /nothing was kept as an export/);
     assert.deepEqual(metas(w), []);
     assert.deepEqual(readdirSync(join(w.dir, "renders")), [], "nothing was brought into the project");
+    assert.deepEqual(w.hfRuns().map((one) => one.args[0]), ["check"], "the render was refused before HyperFrames ran it");
+    assert.deepEqual(readdirSync(join(dirname(cloneOf(w)), "renders elsewhere")), [], "and nothing was written where the link led");
     assert.throws(() => writeMeta(w.dir, { name: NAME, file: join(w.outside, "x.mp4"), at: new Date() }), /renders/);
     assert.throws(() => writeMeta(w.dir, { name: NAME, file: join(w.dir, "renders", "..", "edit.py"), at: new Date() }), /renders/);
     // A record the render wrote into public/renders/ itself stays in its copy, and goes with it: only Studio's own is in the project.
@@ -1067,6 +1136,37 @@ describe("what a render starts in a session of its own goes with it", () => {
       await ends(w, rendering, () => holder);
     } finally {
       end(holder);
+    }
+  });
+
+  it("names a HyperFrames call in the Mac's record while it runs, and stops it with the render at its time limit", async () => {
+    const w = world();
+    writeFileSync(join(w.home, "hf-wait"), "");
+    let call = 0;
+    try {
+      const rendering = renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, limit: 300, grace: 200, timer: clockFrom(() => existsSync(join(w.home, "hf.pid"))) });
+      await wait(() => existsSync(join(w.home, "hf.pid")), "HyperFrames' render started");
+      call = Number(readFileSync(join(w.home, "hf.pid"), "utf8"));
+      // The call leads a process group of its own (the sandbox program Studio started, which runs HyperFrames): the record names that.
+      const group = Number(spawnSync("/bin/ps", ["-o", "pgid=", "-p", String(call)], { encoding: "utf8" }).stdout.trim());
+      assert.ok(group > 1 && group !== process.pid);
+      const named = () => {
+        try {
+          const record = JSON.parse(readFileSync(macWorkerFile(w.home), "utf8"));
+          return record.render === true && record.hf.some((one) => one.pid === group && typeof one.start === "string");
+        } catch {
+          return false;
+        }
+      };
+      await wait(named, "the Mac's record names the call, with when it started");
+      const r = await rendering;
+      assert.equal(r.ok, false);
+      assert.equal(readState(w.dir).lastRender?.why, "time");
+      await wait(() => !running(call), "the call went with the render");
+      assert.ok(!existsSync(macWorkerFile(w.home)));
+      assert.ok(!existsSync(answersDirOf(reelKitHome(w.home), `${SLUG}.render`)));
+    } finally {
+      end(call);
     }
   });
 });
