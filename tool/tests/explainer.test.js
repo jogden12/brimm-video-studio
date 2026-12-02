@@ -7,7 +7,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { editMain } from "../edit.js";
 import { episodeFault, isFromPlan, isPart, isPlannedRecord, layoutOf, localStamp, newEpisode, newPlannedEpisode, readEpisode, recordFile, recordText } from "../episode.js";
@@ -20,6 +20,7 @@ import { onMac, voiceIn, voiceSeconds } from "../explainer.js";
 import { PIN } from "../hyperframes.js";
 import { nextFor } from "../guide.js";
 import { changedSince } from "../app.js";
+import { chatNoteFile } from "../busy.js";
 import { FONTS, explainerHtml, projectFiles } from "../project.js";
 
 import { NO_RECEIPT, PLANNED_Q, cardOf, footageOption, formOf, notSessionCardOf, plannedCardOf, receiptFrom, voiceoverOption, writeReceipt } from "../receipts.js";
@@ -201,8 +202,9 @@ describe("episodes, under a video of sound alone (PR H6)", () => {
 describe("footage … voiceover: sound alone answered as the voiceover of an explainer (PR H6)", () => {
   const SAID = (label, title = TITLE) => `${label} is the voiceover for "${title}". It is being taken in now. A notice comes when it is ready.`;
   const ASK = (n, ...more) => ["footage", labelOf(n), TITLE, "voiceover", ...more];
-  /** Every file of the test's folders, whole, by its path. */
-  const snapshot = (t) => Object.fromEntries(listAll(t.dir).map((rel) => [rel, readFileSync(join(t.dir, rel), "utf8")]));
+  /** Every file of the test's folders, whole, by its path. The support folder's chat-used.json is left out: that note belongs
+   * to the chat, which every chat command marks, not to the command that refused. */
+  const snapshot = (t) => Object.fromEntries(listAll(t.dir).filter((rel) => rel !== relative(t.dir, chatNoteFile(t.home))).map((rel) => [rel, readFileSync(join(t.dir, rel), "utf8")]));
   const unchanged = (t, before, why = "") => {
     assert.deepEqual(snapshot(t), before, why);
     assert.deepEqual(t.started, [], why);
