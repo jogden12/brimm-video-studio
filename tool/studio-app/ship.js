@@ -30,8 +30,8 @@ import { FEED_SIGNED, mayFault, newestBuild, zipName } from "./release.js";
 
 /** The file in the releases folder that records each release and its promotion. */
 export const SHIPPED_FILE = "shipped.json";
-/** The words the laptops' launch agents start the app with, which the released commit's app must know. */
-export const LAUNCH_WORDS = ["--agent", "--upkeep"];
+/** The words the laptops' launchd jobs start the app with, get-studio.sh's take-over among them, which the released commit's app must know. */
+export const LAUNCH_WORDS = ["--agent", "--upkeep", "--take-over"];
 /**
  * The lock's files: everything under LOCK_FOLDER, and LOCK_FILES. LOCK_FILES names every module the lock runs that is not under
  * LOCK_FOLDER: tool/studio.js, and each file tool/studio/guard.mjs and tool/studio.js import from a relative path, and what those import,

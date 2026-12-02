@@ -98,6 +98,7 @@ func checkLaunch(_ args: [String]) -> Never {
     switch launchOf(args) {
     case .agent(let rest): emit(["agent": rest])
     case .upkeep: emit(["upkeep": true])
+    case .takeOver(let rest): emit(["takeOver": rest])
     case .end: emit(["end": true])
     case .window: emit(["window": true])
     }
@@ -797,6 +798,64 @@ func checkUpkeepSentences(_ args: [String]) -> Never {
     emit(["notice": updatingNotice, "limits": [upkeepIdleLimit, upkeepUpdateLimit, upkeepUnpackLimit, upkeepNoteFresh, upkeepMarkerLive, upkeepSleptAfter]])
 }
 
+// MARK: TakeOver.swift
+
+/// The number of milliseconds since 1970 that `word` says.
+func millisecondsOf(_ word: String) -> Int64 {
+    guard let milliseconds = Int64(word) else { fail("\"\(word)\" is not a number of milliseconds.") }
+    return milliseconds
+}
+
+/// The process numbers that `word` lists, a comma between each: none for an empty word.
+func pidListOf(_ word: String) -> [Int32] { word.split(separator: ",").map { pidOf(String($0)) } }
+
+/// take-over-words [<word>…]: { early }, or null.
+func checkTakeOverWords(_ args: [String]) -> Never {
+    guard let words = takeOverWords(args) else { emit(nil) }
+    emit(["early": words.early])
+}
+
+/// take-over-phase <phase> <holder> <early yes|no> [<quit> <until>]: the words take-over.js is given for that phase.
+func checkTakeOverPhase(_ args: [String]) -> Never {
+    if args.count != 3 && args.count != 5 { fail("take-over-phase takes 3 or 5 words, and was given \(args.count).") }
+    let words = TakeOverWords(early: yesNo(args[2]))
+    if args.count == 5 { emit(takeOverPhase(args[0], words: words, holder: pidOf(args[1]), quit: args[3], until: millisecondsOf(args[4]))) }
+    emit(takeOverPhase(args[0], words: words, holder: pidOf(args[1])))
+}
+
+/// take-over-command <app> [<word>…].
+func checkTakeOverCommand(_ args: [String]) -> Never {
+    let words = atLeast(1, args, "take-over-command")
+    emit(commandValue(takeOverCommand(app: words[0], arguments: Array(words.dropFirst()))))
+}
+
+/// take-over-next: stdin is take-over.js's stdout. Prints "begin", "end" or { swap: <until> }, or null.
+func checkTakeOverNext(_ args: [String]) -> Never {
+    _ = exactly(0, args, "take-over-next")
+    guard let next = takeOverNext(String(decoding: readInput(), as: UTF8.self)) else { emit(nil) }
+    switch next {
+    case .begin: emit("begin")
+    case .swap(let until): emit(["swap": until])
+    case .end: emit("end")
+    }
+}
+
+/// quit-act <others yes|no> <now> <until>: "done", "wait" or "gaveUp".
+func checkQuitAct(_ args: [String]) -> Never {
+    let words = exactly(3, args, "quit-act")
+    switch quitAct(others: yesNo(words[0]), now: millisecondsOf(words[1]), until: millisecondsOf(words[2])) {
+    case .done: emit("done")
+    case .wait: emit("wait")
+    case .gaveUp: emit("gaveUp")
+    }
+}
+
+/// to-ask <me> <running, a comma between each> <asked, a comma between each>: the process numbers to ask to quit, in order.
+func checkToAsk(_ args: [String]) -> Never {
+    let words = exactly(3, args, "to-ask")
+    emit(toAsk(running: pidListOf(words[1]), me: pidOf(words[0]), asked: Set(pidListOf(words[2]))))
+}
+
 // MARK: The commands
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -858,5 +917,11 @@ case "decide": checkDecide(rest)
 case "hand-over": checkHandOver(rest)
 case "window-may-check": checkWindowMayCheck(rest)
 case "upkeep-sentences": checkUpkeepSentences(rest)
+case "take-over-words": checkTakeOverWords(rest)
+case "take-over-phase": checkTakeOverPhase(rest)
+case "take-over-command": checkTakeOverCommand(rest)
+case "take-over-next": checkTakeOverNext(rest)
+case "quit-act": checkQuitAct(rest)
+case "to-ask": checkToAsk(rest)
 default: fail("studio-check does not know the command \"\(command)\".")
 }

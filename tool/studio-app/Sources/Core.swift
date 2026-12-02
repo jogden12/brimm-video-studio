@@ -98,20 +98,24 @@ func childEnvironment(from: [String: String], home: String, app: String) -> [Str
     return made
 }
 
-/// How the app was started: as the background job, when its first argument is `--agent`; as upkeep, when it is `--upkeep`; to end
-/// at once, when it is any other word that starts with two dashes; or as the window.
+/// How the app was started: as the background job, when its first argument is `--agent`; as upkeep, when it is `--upkeep`; as the
+/// take-over, when it is `--take-over`, the words after it being the take-over's own; to end at once, when it is any other word that
+/// starts with two dashes; or as the window.
 enum Launch: Equatable {
     case agent([String])
     case upkeep
+    case takeOver([String])
     case end
     case window
 }
 
-/// What the app's arguments, its own program's name left out, ask for. macOS's own words, such as `-psn_…` and `-NS…`, start with
-/// one dash, so they open the window.
+/// What the app's arguments, its own program's name left out, ask for. The three words launchd's jobs start the app with, `--agent`,
+/// `--upkeep` and `--take-over`, are each written out in quotes in this function, where ship.js looks for them before a release.
+/// macOS's own words, such as `-psn_…` and `-NS…`, start with one dash, so they open the window.
 func launchOf(_ arguments: [String]) -> Launch {
     if arguments.first == "--agent" { return .agent(Array(arguments.dropFirst())) }
     if arguments.first == "--upkeep" { return .upkeep }
+    if arguments.first == "--take-over" { return .takeOver(Array(arguments.dropFirst())) }
     guard let first = arguments.first, first.hasPrefix("--") else { return .window }
     return .end
 }
