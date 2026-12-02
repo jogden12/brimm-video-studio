@@ -81,7 +81,7 @@ describe("the one table for HyperFrames: the hook's and Studio's own, exactly th
     assert.equal(cd(join(sb, "public")), "pass");
     assert.equal(cd(join(sb, "clips")), "deny");
     assert.equal(cd(join(w.project, "work")), "deny");
-    assert.ok(WORKER_TOOLS({ ...w.ctx }).allowed.includes(`Bash(cd "${w.project}/work/sandbox/*")`));
+    assert.ok(WORKER_TOOLS({ ...w.ctx }).allowed.includes(`Bash(cd "${w.project}/work/sandbox/*/public")`), "the list says what the hook does: its public/ alone");
   });
 
   it("serves a clip's render whatever letters the project's name holds", () => {
