@@ -152,10 +152,11 @@ const TAKEN = new Set(["EEXIST", "ENOTEMPTY", "ENOTDIR"]);
 const codeOf = (error) => (typeof error?.code === "string" && error.code ? error.code : "ETRASH");
 
 /** Puts the copy at `path` in the Trash under the name `as`, its own unless said, and gives { trashed: true }, or { trashed: false,
-    code } with the copy where it was. It never throws. A copy whose name is not `as` is first renamed into TRASH_STAGE beside it,
-    as `as` (a staging folder already there stops it, EEXIST, before anything moves), renamed back if it was not trashed, and the
-    staging folder is removed either way. Apple's trash program comes first; where it is not there, a rename into the home's
-    Trash. `run` and `fs` are a test's stand-ins: by default they reach the real /usr/bin/trash and the real files. */
+    code } with the copy where it was (unless even the rename back from the staging folder is refused: then the copy stays there,
+    and so does the folder). It never throws. A copy whose name is not `as` is first renamed into TRASH_STAGE beside it, as `as`
+    (a staging folder already there stops it, EEXIST, before anything moves), renamed back if it was not trashed, and the staging
+    folder is removed either way, when it is empty. Apple's trash program comes first; where it is not there, a rename into the
+    home's Trash. `run` and `fs` are a test's stand-ins: by default they reach the real /usr/bin/trash and the real files. */
 export function trashCopy(path, { home, as = basename(path), run = spawnSync, fs = { rename: renameSync, mkdir: mkdirSync, rmdir: rmdirSync, lstat: lstatSync } } = {}) {
   const stage = as === basename(path) ? null : join(dirname(path), TRASH_STAGE);
   let target = path;
@@ -179,7 +180,7 @@ export function trashCopy(path, { home, as = basename(path), run = spawnSync, fs
       try {
         fs.rename(target, path);
       } catch {
-        // Left in the staging folder, which then stays: the next take-over finds it there.
+        // Refused too: the copy stays in the staging folder, which removeStage then leaves, since it is not empty.
       }
     }
     removeStage(stage, fs);

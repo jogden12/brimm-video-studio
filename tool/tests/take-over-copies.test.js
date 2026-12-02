@@ -231,6 +231,18 @@ describe("a copy in the Trash", () => {
       assert.equal(buildIn(old), "2");
       assert.equal(buildIn(join(stage, APP_FILE)), "1");
       assert.deepEqual(w.calls, []);
+      // A rename back that is refused too leaves the copy in the staging folder, and the folder with it: nothing is removed
+      // with a copy in it.
+      rmSync(stage, { recursive: true });
+      w.trash = { status: 1 };
+      const backRefused = (from, to) => {
+        if (to === old) throw failing("EPERM");
+        renameSync(from, to);
+      };
+      const noWayBack = { ...REAL_FS, rename: backRefused };
+      assert.deepEqual(trashCopy(old, { home: w.home, as: APP_FILE, run: w.run, fs: noWayBack }), { trashed: false, code: "ETRASH" });
+      assert.deepEqual(readdirSync(w.apps), [TRASH_STAGE]);
+      assert.equal(buildIn(join(stage, APP_FILE)), "2");
     });
   });
 

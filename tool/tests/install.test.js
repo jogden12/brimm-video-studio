@@ -416,27 +416,96 @@ describe("the installer's own text", () => {
   it("gives the Mac the very launch agent that --print shows, by the one writer, and has plutil check the file before it is loaded", () => {
     const print = text.slice(text.indexOf('if [[ "$print" == "yes" ]]; then', text.indexOf("\nbrew=")));
     const shown = print.slice(0, print.indexOf("\nfi\n"));
-    const given = text.slice(text.lastIndexOf('\nagent "$node"'));
+    const given = text.slice(text.lastIndexOf('\nwrite_whole "$AGENT_FILE"'));
     assert.match(shown, /\n {2}agent "\$\{node:-\/opt\/homebrew\/bin\/node\}"\n/);
-    assert.match(given, /^\nagent "\$node" > "\$AGENT_FILE"\nplutil -lint "\$AGENT_FILE" >\/dev\/null\nlaunchctl bootout "gui\/\$\(id -u\)\/\$LABEL" 2>\/dev\/null \|\| true\nlaunchctl bootstrap "gui\/\$\(id -u\)" "\$AGENT_FILE"\n/);
-    // Nowhere else is a launch agent's file written or an agent loaded, and the writer is the one place the agent is made.
+    assert.match(given, /^\nwrite_whole "\$AGENT_FILE" agent "\$node"\nlaunchctl bootout "gui\/\$\(id -u\)\/\$LABEL" 2>\/dev\/null \|\| true\nlaunchctl bootstrap "gui\/\$\(id -u\)" "\$AGENT_FILE"\n/);
+    // Nowhere else is a launch agent's file written or an agent loaded, and the writer is the one place the agent is made. Its file
+    // and upkeep's are each written whole, by write_whole (whose lines are run alone below), and never in place.
     const count = (what) => text.split(what).length - 1;
-    assert.deepEqual([count('> "$AGENT_FILE"'), count('launchctl bootstrap "gui/$(id -u)" "$AGENT_FILE"'), count('\n  agent "'), count('\nagent "')], [1, 1, 1, 1]);
+    assert.deepEqual([count('> "$AGENT_FILE"'), count('launchctl bootstrap "gui/$(id -u)" "$AGENT_FILE"'), count('\n  agent "'), count('\nagent "')], [0, 1, 1, 0]);
+    assert.equal(count('write_whole "'), 2);
     // The two other agents are the one-shot check of Claude, loaded once and taken away (below), and, with --app, the upkeep agent.
     assert.equal(count("launchctl bootstrap"), 3);
     // The upkeep agent's file is written in one place and loaded in one place: right after the import's agent, and only with --app.
     // Without it any upkeep agent is taken away; with --from-upkeep (upkeep's own update) its file is written and the job is left loaded.
-    assert.deepEqual([count('> "$UPKEEP_FILE"'), count('launchctl bootstrap "gui/$(id -u)" "$UPKEEP_FILE"')], [1, 1]);
+    assert.deepEqual([count('> "$UPKEEP_FILE"'), count('launchctl bootstrap "gui/$(id -u)" "$UPKEEP_FILE"')], [0, 1]);
     const importLoaded = 'launchctl bootstrap "gui/$(id -u)" "$AGENT_FILE"\n';
     const upkeep = text.slice(text.indexOf(importLoaded) + importLoaded.length - 1);
-    assert.match(upkeep, /^\nif \[\[ -n "\$app_exe" \]\]; then\n {2}upkeep_agent > "\$UPKEEP_FILE"\n {2}plutil -lint "\$UPKEEP_FILE" >\/dev\/null\n {2}if \[\[ -z "\$from_upkeep" \]\]; then\n {4}launchctl bootout "gui\/\$\(id -u\)\/\$UPKEEP_LABEL" 2>\/dev\/null \|\| true\n {4}launchctl bootstrap "gui\/\$\(id -u\)" "\$UPKEEP_FILE"\n {2}fi\nelse\n {2}drop_upkeep\nfi\n/);
-    assert.ok(text.indexOf("\n  upkeep_agent > ") < text.indexOf("# The check of Claude"), "the upkeep agent comes before the check of Claude");
+    assert.match(upkeep, /^\nif \[\[ -n "\$app_exe" \]\]; then\n {2}write_whole "\$UPKEEP_FILE" upkeep_agent\n {2}if \[\[ -z "\$from_upkeep" \]\]; then\n {4}launchctl bootout "gui\/\$\(id -u\)\/\$UPKEEP_LABEL" 2>\/dev\/null \|\| true\n {4}launchctl bootstrap "gui\/\$\(id -u\)" "\$UPKEEP_FILE"\n {2}fi\nelse\n {2}drop_upkeep\nfi\n/);
+    assert.ok(text.indexOf("\n  write_whole \"$UPKEEP_FILE\"") < text.indexOf("# The check of Claude"), "the upkeep agent comes before the check of Claude");
     assert.match(text, /\nUPKEEP_LABEL="com\.thebrimm\.upkeep"\n/);
     assert.match(text, /\nUPKEEP_FILE="\$HOME\/Library\/LaunchAgents\/\$UPKEEP_LABEL\.plist"\n/);
     assert.match(text, /\nUPKEEP_LOG="\$HOME\/Library\/Logs\/brimm-video-upkeep\.log"\n/);
     assert.match(text, /\nLABEL="com\.thebrimm\.unedited"\n/);
     assert.match(text, /\nAGENT_FILE="\$HOME\/Library\/LaunchAgents\/\$LABEL\.plist"\n/);
     assert.match(text, /\nLOG="\$HOME\/Library\/Logs\/brimm-video\.log"\n/);
+  });
+  // A job's file is written whole, so that a setup stopped part way never leaves one cut off, which launchd would not load at the
+  // next log-in. write_whole's lines are run here alone, in zsh, as the installer runs them, with a home folder made for the test and
+  // the Mac's own plutil. Each writer notes, as it starts to write, what LaunchAgents and BRIMM Video's own folder hold.
+  it("writes a job's file whole: a writer that fails leaves the old file, and nothing is made in LaunchAgents", { skip: notAMac }, () => {
+    const name = "com.thebrimm.unedited.plist";
+    const old = '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict><key>Label</key><string>com.thebrimm.unedited</string></dict>\n</plist>\n';
+    const writers = [
+      "noted() {",
+      '  local -a agents=( "$HOME"/Library/LaunchAgents/*(DN:t) ) temps=( "$HOME/Library/Application Support/BRIMM Video"/*(DN:t) )',
+      '  print -r -- "$$|${(j:,:)agents}|${(j:,:)temps}" >> "$NOTED"',
+      "}",
+      // A whole plist, made of its words.
+      "whole() {",
+      "  noted",
+      "  print -r -- '<?xml version=\"1.0\" encoding=\"UTF-8\"?>'",
+      "  print -r -- '<plist version=\"1.0\">'",
+      '  print -r -- "<dict><key>Label</key><string>$1</string><key>Words</key><string>$2</string></dict>"',
+      "  print -r -- '</plist>'",
+      "}",
+      // Half a plist, and then a failure.
+      "half() {",
+      "  noted",
+      "  print -r -- '<?xml version=\"1.0\" encoding=\"UTF-8\"?>'",
+      "  print -r -- '<plist version=\"1.0\">'",
+      '  print -r -- "<dict><key>Label</key><string>$1</string>"',
+      "  return 1",
+      "}",
+      // Text that plutil refuses, and no failure.
+      "refused() {",
+      "  noted",
+      '  print -r -- "Not a property list, for $1."',
+      "}",
+      ""
+    ].join("\n");
+    const run = (writer) => {
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), "brimm-whole-")));
+      try {
+        const home = join(dir, "home");
+        const agents = join(home, "Library", "LaunchAgents");
+        // BRIMM Video's own folder is not there yet: write_whole makes it.
+        const folder = join(home, "Library", "Application Support", "BRIMM Video");
+        mkdirSync(agents, { recursive: true });
+        writeFileSync(join(agents, name), old);
+        const script = `set -euo pipefail\n${functionOf("write_whole")}${writers}write_whole "$HOME/Library/LaunchAgents/${name}" ${writer} com.thebrimm.unedited "two words"\nprint -r -- "went on"\n`;
+        const r = spawnSync("/bin/zsh", ["-c", script], { encoding: "utf8", env: { HOME: home, PATH: "/usr/bin:/bin", NOTED: join(dir, "noted") } });
+        const [pid, during, temps] = readFileSync(join(dir, "noted"), "utf8").trimEnd().split("|");
+        return { r, pid, during, temps, file: readFileSync(join(agents, name), "utf8"), agents: readdirSync(agents), left: readdirSync(folder) };
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    // A writer that prints a whole plist of its words: the file holds it, and no temp file is left. While it wrote, LaunchAgents held
+    // only the old file, and the temp file was in BRIMM Video's own folder, made for it, named for the job's file and this run.
+    const made = run("whole");
+    assert.deepEqual([made.r.status, made.r.stdout, made.r.stderr], [0, "went on\n", ""]);
+    assert.equal(made.file, '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict><key>Label</key><string>com.thebrimm.unedited</string><key>Words</key><string>two words</string></dict>\n</plist>\n');
+    assert.deepEqual([made.during, made.temps, made.agents, made.left], [name, `.${name}.${made.pid}.new`, [name], []]);
+    // A writer that prints half a plist and fails, or one that prints text plutil refuses: the old file as it was, no temp file left,
+    // nothing else in LaunchAgents, and the run ends there, as the setup does.
+    for (const writer of ["half", "refused"]) {
+      const kept = run(writer);
+      assert.notEqual(kept.r.status, 0, writer);
+      assert.equal(kept.r.stdout, "", writer);
+      assert.equal(kept.file, old, writer);
+      assert.deepEqual([kept.during, kept.temps, kept.agents, kept.left], [name, `.${name}.${kept.pid}.new`, [name], []], writer);
+    }
   });
   // The line of what macOS answered the import is printed by a real setup only, after the check of Claude, and never fails it.
   it("ends a Mac's real setup with the line access.js says of what macOS answered, outside the check, and never fails on it", { skip: notAMac }, () => {
@@ -577,7 +646,7 @@ describe("the installer's own text", () => {
     assert.ok(closing.replace(/"\n *say "/g, " ").includes("No video is made, and Claude is not asked."), closing);
   });
   it("for one of the two Macs, makes Episodes, marks the drop folder and writes the settings through settings.js, and ends by saying where to drop a video", () => {
-    const made = text.slice(text.indexOf('if [[ -n "$machine" ]]; then\n  mkdir -p'), text.indexOf("agent \"$node\" > \"$AGENT_FILE\""));
+    const made = text.slice(text.indexOf('if [[ -n "$machine" ]]; then\n  mkdir -p'), text.indexOf('write_whole "$AGENT_FILE" agent "$node"'));
     assert.ok(made.includes('mkdir -p "$root/Episodes" "$root/References"\n  [[ -n "$local_drop" ]] || mkdir -p "$root/Episodes/.importing"'), made);
     assert.ok(!text.includes("From Final Cut"), "no folder for Final Cut's work is made or named");
     // A library's backups stay on Final Cut's default (B4, the lead's ruling), so no folder is made for them. The one line that names
@@ -683,7 +752,7 @@ describe("the installer's own text", () => {
     const toolchainStep = text.indexOf('if [[ -n "$machine" ]] && ! toolchain_here "$TOOLCHAIN" "$node"; then\n');
     assert.ok(toolchainStep > 0 && start > text.indexOf("\nfi\n", toolchainStep) + 4, "after the step that installs the command line");
     assert.ok(start > text.indexOf('if node_old "$node" say; then\n  exit 1\nfi'), "after node is in place");
-    for (const later of ['if [[ ! -f "$MODEL" || "$model_has" != "$MODEL_SHA256" ]]; then', 'if ! settings_plan "$node"; then', 'mkdir -p "${folders[@]}"', '"$node" "$HERE/settings.js" marker "$drop" "$machine"', '"$node" "$HERE/settings.js" write ', 'agent "$node" > "$AGENT_FILE"']) {
+    for (const later of ['if [[ ! -f "$MODEL" || "$model_has" != "$MODEL_SHA256" ]]; then', 'if ! settings_plan "$node"; then', 'mkdir -p "${folders[@]}"', '"$node" "$HERE/settings.js" marker "$drop" "$machine"', '"$node" "$HERE/settings.js" write ', 'write_whole "$AGENT_FILE" agent "$node"']) {
       assert.ok(start < text.indexOf(later), later);
     }
     // The Chrome first, then the check, and the check is the step's last.
@@ -3015,7 +3084,7 @@ describe("BRIMM Video Studio's background job through the app (--app; Studio app
     }
   });
   it("a run without --app takes any upkeep agent away (its lines, read)", () => {
-    const at = text.indexOf('\nif [[ -n "$app_exe" ]]; then\n  upkeep_agent > "$UPKEEP_FILE"\n');
+    const at = text.indexOf('\nif [[ -n "$app_exe" ]]; then\n  write_whole "$UPKEEP_FILE" upkeep_agent\n');
     assert.ok(at >= 0, "the upkeep agent's lines, in install.sh");
     const block = text.slice(at + 1, text.indexOf("\nfi\n", at) + 4);
     assert.ok(block.endsWith("\nelse\n  drop_upkeep\nfi\n"), block);
@@ -3286,7 +3355,7 @@ describe("waiting for nothing at work (Studio app phase 4)", { skip: notAMac }, 
       return i;
     };
     assert.ok(start > at('curl -L --fail --progress-bar -o "$MODEL.part" "$MODEL_URL"') && start > at("run_hyperframes doctor"));
-    for (const later of ['if ! settings_plan "$node"; then', 'mkdir -p "${folders[@]}"', 'agent "$node" > "$AGENT_FILE"']) assert.ok(start < text.indexOf(later, start), later);
+    for (const later of ['if ! settings_plan "$node"; then', 'mkdir -p "${folders[@]}"', 'write_whole "$AGENT_FILE" agent "$node"']) assert.ok(start < text.indexOf(later, start), later);
   });
   it("its own lines, run alone in zsh, stop while the background job runs, and go on when nothing is at work", { skip: noZsh }, () => {
     const model = text.indexOf('mv "$MODEL.part" "$MODEL"');
