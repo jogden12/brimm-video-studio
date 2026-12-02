@@ -19,7 +19,8 @@
 //     "hook" (before its steps, each call of CLAUDE_WORKER_CALLS, a JSON list, handed to the PreToolUse hook its --settings file names, as
 //     Claude Code does: `<command> <args…>` with the call on standard input),
 //     "hf" (at its first step, each call of CLAUDE_WORKER_HF, a JSON list of { cwd, args }, `cwd` inside the project, made through the npx
-//     first on PATH as `npx -y hyperframes@<CLAUDE_WORKER_HF_PIN> <args…>`, and what it gave back kept in the log as `hf`),
+//     first on PATH as `npx -y hyperframes@<CLAUDE_WORKER_HF_PIN> <args…>`, and what it gave back kept in the log as `hf`; a call with
+//     `leave: true` is started and not waited for; with CLAUDE_WORKER_HF_HOLD it then waits for <project>/work/go-on before its next step),
 //     "style" (a style job's steps as the worker would do them: at "style", CLAUDE_WORKER_STYLE, a JSON object, merged into
 //     <project>/style/style.json; at "board", a new board in <project>/style/board, as Reel Kit's board.py writes one).
 import { spawn, spawnSync } from "node:child_process";
@@ -126,9 +127,16 @@ for (const [i, step] of steps.entries()) {
     // As a command of the worker's, or Reel Kit's Python, would: the npx first on PATH, in the folder named, in the worker's own environment.
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("CLAUDE_WORKER_")));
     for (const one of JSON.parse(process.env.CLAUDE_WORKER_HF ?? "[]")) {
-      const got = spawnSync("npx", ["-y", `hyperframes@${process.env.CLAUDE_WORKER_HF_PIN}`, ...one.args], { cwd: join(cwd, one.cwd), env, encoding: "utf8" });
+      const words = ["-y", `hyperframes@${process.env.CLAUDE_WORKER_HF_PIN}`, ...one.args];
+      if (one.leave) {
+        // Started and not waited for: it is left asking when this stand-in ends.
+        spawn("npx", words, { cwd: join(cwd, one.cwd), env, stdio: "ignore", detached: true }).unref();
+        continue;
+      }
+      const got = spawnSync("npx", words, { cwd: join(cwd, one.cwd), env, encoding: "utf8" });
       hfAnswers.push({ status: got.status, stdout: got.stdout, stderr: got.stderr });
     }
+    if (process.env.CLAUDE_WORKER_HF_HOLD) while (!existsSync(join(cwd, "work", "go-on"))) await pause(10);
   }
   if (scenario === "stubborn" && i === 0) {
     process.on("SIGTERM", () => {});

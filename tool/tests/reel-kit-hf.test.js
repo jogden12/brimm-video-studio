@@ -258,7 +258,9 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
         s.request(join(s.project, "public"), ["render", "-o", "video.mp4"]),
         s.request(join(s.project, "public"), ["publish"]),
         s.request(s.outside, ["check"]),
-        s.request(join(s.project, "public"), ["snapshot", "--out", join(s.outside, "frames")])
+        s.request(join(s.project, "public"), ["snapshot", "--out", join(s.outside, "frames")]),
+        // Words that would write over a terminal's screen, or start a line of their own, if a log printed them as they are.
+        s.request(join(s.project, "public"), ["check", "a\u001b[2Jb\rc\u0007", "x".repeat(900)])
       ];
       await until(() => ids.every(s.answered));
       for (const id of ids) {
@@ -269,8 +271,14 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
       }
       assert.deepEqual(s.sandboxRuns(), []);
       assert.deepEqual(s.hfRuns(), []);
-      assert.equal(s.said.filter((line) => /refused/.test(line)).length, 4);
+      assert.equal(s.said.filter((line) => /refused/.test(line)).length, 5);
       assert.ok(s.said.some((line) => line.includes("publish")), "the log names what was asked");
+      // What a request says is the worker's own text: the log holds it with no control character, and only its start.
+      for (const line of s.said) {
+        assert.doesNotMatch(line, /\p{Cc}/u, JSON.stringify(line));
+        assert.ok(line.length <= 400, String(line.length));
+      }
+      assert.ok(s.said.some((line) => line.includes("a?[2Jb?c?")), s.said.join(" | "));
     } finally {
       await s.server.stop();
     }
@@ -379,8 +387,25 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
     }
   });
 
+  it("serves no more once a run has asked more times than a run may, and says so once", async () => {
+    const s = serving({ deps: { most: 2 } });
+    try {
+      const pub = join(s.project, "public");
+      const first = [s.request(pub, ["check"]), s.request(pub, ["publish"])];
+      await until(() => first.every(s.answered));
+      const more = [s.request(pub, ["check"]), s.request(pub, ["check"])];
+      await until(() => s.said.some((line) => /more times than/.test(line)));
+      await new Promise((r) => setTimeout(r, 150));
+      assert.ok(!more.some(s.answered), "past the most, nothing is answered or run");
+      assert.equal(s.hfRuns().length, 1);
+      assert.equal(s.said.filter((line) => /more times than/.test(line)).length, 1);
+    } finally {
+      await s.server.stop();
+    }
+  });
+
   it("stops a call that runs too long and answers 124, and keeps only the end of a very long output", async () => {
-    const s = serving({ deps: { limit: 1000 } });
+    const s = serving({ deps: { limit: 3000 } });
     try {
       const pub = join(s.project, "public");
       const slow = s.request(pub, ["snapshot", "--describe", "wait"]);

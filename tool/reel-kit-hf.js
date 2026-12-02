@@ -29,14 +29,23 @@ import { HF_REFUSED, hfDecision } from "./reel-kit-worker-tools.js";
 
 /** How long one HyperFrames call may run before Studio stops it: an hour. A card or a clip renders in minutes. */
 export const HF_MS = 60 * 60 * 1000;
-/** How many HyperFrames calls run at once (each starts a Chrome): Reel Kit's helper agents ask together; the rest wait their turn. */
-export const HF_AT_ONCE = 3;
+/** How many HyperFrames calls run at once (each starts a Chrome). Reel Kit launches its card and effect builders together and each asks
+    on its own, as they would run side by side without Studio in between; the worker's own commands time out in minutes, so a call is
+    not kept waiting behind a small number. Past this many the rest wait their turn: a stop against a run that asks without end. */
+export const HF_AT_ONCE = 8;
+/** How many requests one run may make before Studio serves no more of them: far more than an edit asks for (a storyboard's frames, each
+    card's and effect's checks, stills and renders), and a stop against code that asks without end. */
+export const ASKS_MOST = 2000;
 /** The largest request read: 64 KB. */
 const ASK_MOST = 64 * 1024;
 /** How much of what a call printed goes into its answer, from its end: 1 MB each of its output and its errors. */
 const OUT_MOST = 1 << 20;
 /** A request's name, as the worker's npx makes one (mktemp's twelve letters and digits). */
 const ASK_NAME = /^([A-Za-z0-9]{12})\.ask$/;
+/** Text from a request, as a log may hold it: the request is written by code inside the worker's sandbox, so nothing in it is printed as
+    it is. Every control character (an escape, a carriage return, a bell) becomes `?`. */
+const plain = (text) => String(text).replace(/\p{Cc}/gu, "?");
+
 /** What a refused or failed request ends with, as a shell says a command could not be run; and one stopped for running too long. */
 const CODE_REFUSED = 126;
 const CODE_TIME = 124;
@@ -91,11 +100,12 @@ function readAsk(path) {
       (how a group is stopped: SIGTERM, then SIGKILL).
     Each look: the folder must still be the one made here (a folder, not a link, the same device and inode), or nothing more is served,
     said once in the log; each `<id>.ask` not seen before is read (readAsk), judged (hfDecision), and refused (answered 126, HF_REFUSED,
-    named in the log) or put in line. A call that runs past `limit` is stopped and answered 124; one whose sandbox program can't be
+    named in the log by its own words, with no control character and only their start) or put in line. Once a run has asked `most`
+    times (ASKS_MOST) no more are served, said once in the log. A call that runs past `limit` is stopped and answered 124; one whose sandbox program can't be
     started is answered 126, and HyperFrames is never run without it. `stop()` starts nothing more, stops every call still running
     (its whole group) and waits for them; a call it cut short gets no answer, as nothing waits for one. */
 export function serveHyperframes({
-  ask, answers, profile, node, cli, env, tools, name = "", sandboxExec = SANDBOX_EXEC, every = 200, limit = HF_MS, atOnce = HF_AT_ONCE, grace = 5000,
+  ask, answers, profile, node, cli, env, tools, name = "", sandboxExec = SANDBOX_EXEC, every = 200, limit = HF_MS, atOnce = HF_AT_ONCE, most = ASKS_MOST, grace = 5000,
   wait = (ms) => new Promise((r) => setTimeout(r, ms)), startOf = () => null, running = () => {}, log = () => {}
 }) {
   const of = name ? ` of Reel Kit's worker for ${name}` : "";
@@ -174,7 +184,7 @@ export function serveHyperframes({
             log(`A HyperFrames request${of} could not be started: ${failed.code || failed.message}.`);
           } else if (run.timedOut) {
             answer(id, { out, err: `${err}Studio stopped HyperFrames: it ran too long.\n`, code: CODE_TIME });
-            log(`A HyperFrames call${of} was stopped for running too long: ${args.join(" ").slice(0, 200)}.`);
+            log(`A HyperFrames call${of} was stopped for running too long: ${plain(args.join(" ")).slice(0, 200)}.`);
           } else answer(id, { out, err, code: Number.isInteger(code) ? code : 128 + 9 });
         }
         tell();
@@ -211,13 +221,18 @@ export function serveHyperframes({
     for (const file of names.sort()) {
       const id = ASK_NAME.exec(file)?.[1];
       if (id === undefined || seen.has(id)) continue;
+      if (seen.size >= most) {
+        lost = true;
+        log(`Reel Kit's worker${name ? ` for ${name}` : ""} asked for HyperFrames more times than a run may (${most}), so no more of its requests are run.`);
+        break;
+      }
       seen.add(id);
       const request = readAsk(join(ask, file));
       if (request === null) continue;
       const decision = request.fault ? { decision: "refuse" } : hfDecision(request, tools);
       if (decision.decision !== "run") {
         answer(id, { err: `${HF_REFUSED}\n`, code: CODE_REFUSED });
-        log(`A HyperFrames request${of} was refused: ${request.fault ?? `${request.args.join(" ")} in ${request.cwd}`}`.slice(0, 400));
+        log(`A HyperFrames request${of} was refused: ${plain(request.fault ?? `${request.args.join(" ")} in ${request.cwd}`)}`.slice(0, 400));
         continue;
       }
       line.push({ id, cwd: decision.cwd, args: request.args });

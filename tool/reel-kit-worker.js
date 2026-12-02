@@ -396,19 +396,33 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
   const args = workerArgs({ settingsFile, ...lists, ...(carryOn ? { resume: carryOn } : { session }) });
   const prompt = workerPrompt({ job, ...tools, title: typeof before.title === "string" ? before.title : null, notes: given, from, resumed: Boolean(resume) });
 
-  clearStatus(dir);
-  mark({ state: "working", job, step: from, pid: process.pid, why: "", session, needs: resume && Array.isArray(before.needs) ? before.needs : [] });
-
-  // Its own process group, so that everything it starts (Python, ffmpeg, HyperFrames' browser) is stopped with it.
+  // Studio serves the worker's HyperFrames requests from before it starts until it has ended (stopped in the `finally` below). When that
+  // can't be set up (its answers' folder can't be made), no worker is started: without it every HyperFrames call would wait unanswered.
   const base = ctx.base ?? { HOME: home };
   const env = workerEnv({ home, node, base, tmp, slug });
-  // Studio serves the worker's HyperFrames requests from before it starts until it has ended (stopped in the `finally` below).
-  const hf = serveHyperframes({
-    ask: askDirOf(tmp), answers: answersDirOf(reelKitHome(home), slug), profile: hfProfile, node, cli: hfCli(home), tools, name: slug,
-    env: { ...reelKitEnv({ home, node, base }), TMPDIR: tmp }, ...(deps.sandboxExec ? { sandboxExec: deps.sandboxExec } : {}),
-    every: Math.min(every, 200), grace, wait, startOf: (pid) => deps.startOf(pid, deps.run), log,
-    running: (list) => writeWhole(hfRunningFile(home), `${JSON.stringify(list)}\n`)
-  });
+  let hf;
+  try {
+    hf = serveHyperframes({
+      ask: askDirOf(tmp), answers: answersDirOf(reelKitHome(home), slug), profile: hfProfile, node, cli: hfCli(home), tools, name: slug,
+      env: { ...reelKitEnv({ home, node, base }), TMPDIR: tmp }, ...(deps.sandboxExec ? { sandboxExec: deps.sandboxExec } : {}),
+      every: Math.min(every, 200), grace, wait, startOf: (pid) => deps.startOf(pid, deps.run), log,
+      running: (list) => writeWhole(hfRunningFile(home), `${JSON.stringify(list)}\n`)
+    });
+  } catch (e) {
+    log(`Studio could not be set up to run HyperFrames for Reel Kit's worker for ${slug}, so no worker was started: ${e.code || e.message}.`);
+    return fail("hf");
+  }
+
+  clearStatus(dir);
+  try {
+    mark({ state: "working", job, step: from, pid: process.pid, why: "", session, needs: resume && Array.isArray(before.needs) ? before.needs : [] });
+  } catch (e) {
+    await hf.stop();
+    throw e;
+  }
+
+  // Its own process group, so that everything it starts (Python, ffmpeg) is stopped with it. HyperFrames and its browser are Studio's
+  // own children, each a group of its own, stopped by `hf.stop()`.
   let child;
   try {
     child = spawn(claude, args, { cwd: dir, env, stdio: ["pipe", "pipe", "pipe"], detached: true });

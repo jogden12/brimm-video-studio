@@ -1405,19 +1405,45 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
     assert.ok(!("allowLocalBinding" in settings.sandbox.network) && !("allowMachLookup" in settings.sandbox.network));
   });
 
-  it("stops what it runs for the worker when the worker is stopped, and leaves no list of them behind", async () => {
+  it("stops what it still runs for the worker once the worker has ended, and leaves no list of them behind", async () => {
     const w = world();
-    const claude = standIn(w, "hf", asks([{ cwd: "public", args: ["snapshot", "--describe", "wait"] }]));
-    const ending = runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { limit: 1500, grace: 200 }));
+    // The worker starts a call and goes on without waiting for it (a helper agent's, say), and ends while Studio still runs it.
+    const claude = standIn(w, "hf", { ...asks([{ cwd: "public", args: ["snapshot", "--describe", "wait"], leave: true }]), CLAUDE_WORKER_HF_HOLD: "1" });
+    const ending = runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { grace: 200 }));
     const pidFile = join(w.project, "public", "pid.txt");
     await until(() => existsSync(pidFile), "Studio started HyperFrames for the worker");
     const pid = Number(readFileSync(pidFile, "utf8"));
     assert.deepEqual(JSON.parse(readFileSync(hfRunningFile(w.home), "utf8")).map((one) => typeof one.pid), ["number"], "what runs is noted for the next job");
+    writeFileSync(join(w.project, "work", "go-on"), "");
     const end = await ending;
-    assert.equal(end.state, "stopped");
-    assert.equal(end.why, "time");
+    assert.equal(end.state, "storyboard", JSON.stringify(end));
     await until(() => !isRunningPid(pid), "HyperFrames went with the worker, SIGTERM ignored or not");
     assert.deepEqual(JSON.parse(readFileSync(hfRunningFile(w.home), "utf8")), []);
+  });
+
+  it("stops what it runs for the worker when the worker runs out of time", async () => {
+    const w = world();
+    const claude = standIn(w, "hf", asks([{ cwd: "public", args: ["snapshot", "--describe", "wait"] }]));
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { limit: 3000, grace: 200 }));
+    assert.deepEqual([end.state, end.why], ["stopped", "time"]);
+    // Whether or not the call had started by then, nothing of it is left, and the list is empty or was never written.
+    const pidFile = join(w.project, "public", "pid.txt");
+    if (existsSync(pidFile)) await until(() => !isRunningPid(Number(readFileSync(pidFile, "utf8"))), "HyperFrames went with the worker");
+    assert.deepEqual(existsSync(hfRunningFile(w.home)) ? JSON.parse(readFileSync(hfRunningFile(w.home), "utf8")) : [], []);
+  });
+
+  it("starts no worker when Studio can't serve its HyperFrames requests, and says so", async () => {
+    const w = world();
+    // Where Studio's answers go can't be made: a file is in the way.
+    mkdirSync(join(w.rkHome, "tools", "studio"), { recursive: true });
+    writeFileSync(join(w.rkHome, "tools", "studio", "hf-answers"), "in the way\n");
+    const claude = standIn(w);
+    const lines = [];
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
+    assert.deepEqual([end.state, end.why], ["failed", "hf"]);
+    assert.deepEqual(claude.runs(), [], "claude was never started");
+    assert.equal(readState(w.project).state, "failed");
+    assert.ok(lines.some((line) => /HyperFrames/.test(line) && /could not be/.test(line)), lines.join(" | "));
   });
 
   it("stops, before the next job, a HyperFrames call a dead runner left running", async () => {
