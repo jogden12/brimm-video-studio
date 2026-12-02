@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { RELEASES_URL } from "../studio-app/release.js";
-import { feedsDiffer, launchWordsSentence } from "../studio-app/ship.js";
+import { feedsDiffer, launchWordsSentence, lockChanged, noFleet, notProved, notShipped, promotedAlready, tooSoon } from "../studio-app/ship.js";
 
 const TOOL = fileURLToPath(new URL("..", import.meta.url));
 const VENDOR_JS = join(TOOL, "studio-app", "vendor.js");
@@ -55,6 +55,16 @@ const APPCAST_FAILED = "appcast.xml could not be put, or came back different. Lo
 const done = (v, n) => `Published BRIMM Video Studio ${v}, build ${n}, to the early Macs. To promote it: zsh tool/studio-app/ship.sh --promote ${n}`;
 const MADE = (releases) => `Made ${releases}/appcast.xml for BRIMM Video Studio ${VERSION}, build 5, tagged for the early Macs.`;
 const BY_HAND = "Publishing is a by-hand step, on Jason's yes. In this order, each only when the line before it answered:";
+const PROMOTED = (n) => `Build ${n} is promoted: every Mac on the proven channel is offered it now.`;
+const PROMOTE_PUT_FAILED = (n) => `The promoted appcast could not be put, so build ${n} is not promoted. The releases folder's appcast is as it was.`;
+const PROMOTE_CAME_BACK = (n, releases) =>
+  `The live feed came back different from the promoted appcast, and the releases folder's appcast is promoted already, so nothing was recorded. Look at the live feed before anything else: when it is the releases folder's appcast, record the promotion by hand with node tool/studio-app/ship.js promoted ${releases}/shipped.json ${n} <the time, as date -u +%Y-%m-%dT%H:%M:%S.000Z gives it> and the flags given.`;
+/** When this file's tests began, and a time that many milliseconds before it, as shipped.json keeps times. */
+const START = Date.now();
+const HOUR = 3600000;
+const DAY = 24 * HOUR;
+const before = (ms) => new Date(Math.floor((START - ms) / 1000) * 1000).toISOString();
+const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z$/;
 
 /** The files of this checkout's tool/ that the world's repository holds, as paths from tool/. */
 const COPIED = [
@@ -65,8 +75,8 @@ const COPIED = [
   ...["ship.sh", "ship.js", "release.js", "vendor.js", "vendor.pin.json", "common.zsh", "sparkle.js", "sparkle.pin.json", "Sources/Core.swift"].map((p) => `studio-app/${p}`),
 ];
 
-/** One item as generate_appcast writes it: one element a line, twelve spaces before each. */
-const item = (build) =>
+/** One item as generate_appcast writes it: one element a line, twelve spaces before each, tagged beta when `beta`. */
+const item = (build, beta = true) =>
   [
     "        <item>\n",
     `            <title>1.0.${build}</title>\n`,
@@ -74,13 +84,24 @@ const item = (build) =>
     `            <sparkle:version>${build}</sparkle:version>\n`,
     `            <sparkle:shortVersionString>1.0.${build}</sparkle:shortVersionString>\n`,
     "            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>\n",
-    "            <sparkle:channel>beta</sparkle:channel>\n",
+    beta ? "            <sparkle:channel>beta</sparkle:channel>\n" : "",
     `            <enclosure url="${RELEASES_URL}BRIMM-Video-Studio-1.0.${build}.zip" length="1" type="application/octet-stream" sparkle:edSignature="${SIG}"/>\n`,
     "        </item>\n",
   ].join("");
-/** An appcast of builds 1 to `newest`, as generate_appcast writes it. */
-const appcastTo = (newest) =>
-  `<?xml version="1.0" standalone="yes"?>\n<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">\n    <channel>\n        <title>BRIMM Video Studio</title>\n${Array.from({ length: newest }, (_, i) => item(i + 1)).join("")}    </channel>\n</rss>\n`;
+/** An appcast of builds 1 to `newest`, as generate_appcast writes it, each build from `betaFrom` on tagged beta. */
+const appcastTo = (newest, { betaFrom = 1 } = {}) =>
+  `<?xml version="1.0" standalone="yes"?>\n<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">\n    <channel>\n        <title>BRIMM Video Studio</title>\n${Array.from({ length: newest }, (_, i) => item(i + 1, i + 1 >= betaFrom)).join("")}    </channel>\n</rss>\n`;
+/** A release as shipped.json records it. */
+const releaseRecord = (build, commit, published, promoted = null, flags = []) => ({
+  build,
+  app: `1.0.${build}`,
+  commit,
+  zip: `BRIMM-Video-Studio-1.0.${build}.zip`,
+  sha256: "0".repeat(64),
+  published,
+  promoted,
+  flags,
+});
 
 /** The repository's one test: it writes `ok.test.js <mark>` into $RAN, then passes. */
 const okTest = (mark) => `import { appendFileSync } from "node:fs";\nimport { test } from "node:test";\nappendFileSync(process.env.RAN, "ok.test.js ${mark}\\n");\ntest("ok", () => {});\n`;
@@ -92,11 +113,14 @@ function standIn(bin, name, body) {
 
 /** A made-up world. Its repository's history, oldest first: `early`, a good commit whose test says `early`; `noShip`, without ship.sh;
     `badWords`, whose Core.swift's launchOf knows "--agents" in place of "--agent"; and `main`, a good commit whose test says `main`,
-    which refs/remotes/origin/main names. `commit(message, change)` makes one more commit on top, and `setMain(c)` moves origin/main. */
-function shipWorld() {
+    which refs/remotes/origin/main names. `commit(message, change)` makes one more commit on top, and `setMain(c)` moves origin/main.
+    With `promoted`, the world is one for a promotion: its releases folder's appcast, like the bucket's, holds builds 1 to 5 with only
+    build 5 tagged beta, and its shipped.json holds build 4 (the first commit, promoted) and build 5 (origin/main's commit, published two
+    days before the tests began, not promoted). */
+function shipWorld({ promoted = false } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "studio-ship-")));
   try {
-    return madeIn(root);
+    return madeIn(root, { promoted });
   } catch (e) {
     rmSync(root, { recursive: true, force: true });
     throw e;
@@ -104,7 +128,7 @@ function shipWorld() {
 }
 
 /** shipWorld's world, made in the folder `root`. */
-function madeIn(root) {
+function madeIn(root, { promoted }) {
   const repo = join(root, "repo");
   const bin = join(root, "bin");
   const home = join(root, "home");
@@ -291,8 +315,23 @@ if [ -n "\${CF_MOVE_FEED:-}" ] && [ "$key" = "releases/${ZIP}" ]; then cp "$CF_M
 exit 0
 `,
   );
-  writeFileSync(join(releases, "appcast.xml"), appcastTo(4));
-  writeFileSync(join(bucket, "appcast.xml"), appcastTo(4));
+  writeFileSync(join(releases, "appcast.xml"), promoted ? appcastTo(5, { betaFrom: 5 }) : appcastTo(4));
+  writeFileSync(join(bucket, "appcast.xml"), promoted ? appcastTo(5, { betaFrom: 5 }) : appcastTo(4));
+  const shippedFile = join(releases, "shipped.json");
+  const promoted4 = before(4 * DAY);
+  // Writes shipped.json with build 4 and build 5, build 5 of `commit5` published at `published5`.
+  const writeShipped = ({ commit5 = main, published5 = before(2 * DAY) } = {}) =>
+    writeFileSync(
+      shippedFile,
+      `${JSON.stringify({ version: 1, releases: [releaseRecord(4, early, before(5 * DAY), promoted4), releaseRecord(5, commit5, published5)] }, null, 2)}\n`,
+    );
+  if (promoted) writeShipped();
+  // fleet.js's stand-in, beside the copy's ship.sh: it writes its line into $RAN, prints $FLEET_SAYS, and ends with 0 only when that is ok.
+  const addFleet = () =>
+    writeFileSync(
+      join(tool, "studio-app", "fleet.js"),
+      `import { appendFileSync } from "node:fs";\nappendFileSync(process.env.RAN, \`fleet.js \${process.argv.slice(2).join(" ")}\\n\`);\nconst says = process.env.FLEET_SAYS ?? "";\nprocess.stdout.write(\`\${says}\\n\`);\nprocess.exitCode = says === "ok" ? 0 : 1;\n`,
+    );
   const appcastSays = join(root, "appcast-5.xml");
   writeFileSync(appcastSays, appcastTo(5));
   const movedFeed = join(root, "appcast-6.xml");
@@ -336,6 +375,11 @@ exit 0
     setMain,
     reseal,
     ship,
+    shippedFile,
+    promoted4,
+    writeShipped,
+    addFleet,
+    shipped: () => JSON.parse(readFileSync(shippedFile, "utf8")),
     ranText: () => readFileSync(ran, "utf8"),
     clearRan: () => writeFileSync(ran, ""),
     cleanup: () => rmSync(root, { recursive: true, force: true }),
@@ -357,9 +401,9 @@ function changeAByte(file) {
   writeFileSync(file, bytes);
 }
 
-/** Runs `test` in a new world, removed after it. */
-function inWorld(test) {
-  const w = shipWorld();
+/** Runs `test` in a new world, made with shipWorld's `options`, removed after it. */
+function inWorld(test, options) {
+  const w = shipWorld(options);
   try {
     test(w);
   } finally {
@@ -735,5 +779,149 @@ describe("ship.sh", { skip: notAMac }, () => {
       assert.deepEqual(lastTwo(r), [APPCAST_FAILED, stopped(9)]);
       assert.equal(readFileSync(join(w.releases, "appcast.xml"), "utf8"), appcastTo(5));
       assert.equal(existsSync(join(w.releases, "shipped.json")), false);
+    }));
+});
+
+describe("ship.sh --promote", { skip: notAMac }, () => {
+  const TAGGED = appcastTo(5, { betaFrom: 5 });
+  const UNTAGGED = appcastTo(5, { betaFrom: 6 });
+  const inPromoteWorld = (test) => inWorld(test, { promoted: true });
+  const promote = (w, args, more) => w.ship(["--promote", ...args], more);
+  const cfLines = (w) => linesOf(w.ranText()).filter((l) => l.startsWith("cf "));
+  const appcastOf = (dir) => readFileSync(join(dir, "appcast.xml"), "utf8");
+
+  it("--print says what a promotion would do and runs nothing", () =>
+    inPromoteWorld((w) => {
+      const shipped = readFileSync(w.shippedFile);
+      for (const build of ["5", "99"]) {
+        const r = promote(w, [build, "--print"]);
+        assert.equal(r.status, 0, said(r));
+        const lines = linesOf(r.stdout);
+        assert.equal(lines.at(-1), "Nothing was done.");
+        assert.ok(lines.length > 1, said(r));
+        assert.equal(w.ranText(), "", build);
+        assert.deepEqual(readFileSync(w.shippedFile), shipped);
+        assert.equal(appcastOf(w.releases), TAGGED);
+        assert.equal(existsSync(w.builds), false);
+      }
+    }));
+
+  it("with no fleet.js, a promotion is refused without --without-canary", () =>
+    inPromoteWorld((w) => {
+      const shipped = readFileSync(w.shippedFile);
+      const r = promote(w, ["5"]);
+      assert.equal(r.status, 1, said(r));
+      assert.equal(linesOf(r.stdout).at(-1), noFleet(5));
+      assert.equal(appcastOf(w.releases), TAGGED);
+      assert.deepEqual(readFileSync(w.shippedFile), shipped);
+      assert.deepEqual(cfLines(w), []);
+    }));
+
+  it("--without-canary still waits the day, and --now as well promotes", () =>
+    inPromoteWorld((w) => {
+      w.writeShipped({ published5: before(HOUR) });
+      const soon = promote(w, ["5", "--without-canary"]);
+      assert.equal(soon.status, 1, said(soon));
+      assert.equal(linesOf(soon.stdout).at(-1), tooSoon(5, 1));
+      assert.deepEqual(cfLines(w), []);
+      const r = promote(w, ["5", "--without-canary", "--now"]);
+      assert.equal(r.status, 0, said(r));
+      assert.equal(linesOf(r.stdout).at(-1), PROMOTED(5));
+      assert.equal(appcastOf(w.releases), UNTAGGED);
+      assert.equal(appcastOf(w.bucket), UNTAGGED);
+      assert.equal(existsSync(join(w.releases, "appcast.xml.promoting")), false);
+      const five = w.shipped().releases.find((x) => x.build === 5);
+      assert.match(five.promoted, TIME);
+      assert.deepEqual(five.flags, ["now", "without-canary"]);
+      assert.deepEqual(cfLines(w), [
+        `cf r2 objects put appcast.xml --bucket-name brimm-studio-updates --file ${w.releases}/appcast.xml.promoting --content-type application/xml`,
+      ]);
+    }));
+
+  it("the canary is asked with the build, its commit and when it was published", () =>
+    inPromoteWorld((w) => {
+      w.addFleet();
+      const published = w.shipped().releases.find((x) => x.build === 5).published;
+      const asked = `fleet.js canary --build 5 --commit ${w.main} --published ${published} --releases ${w.releases}`;
+      const reason = "Jason's MacBook has not reported build 5.";
+      const no = promote(w, ["5"], { FLEET_SAYS: reason });
+      assert.equal(no.status, 1, said(no));
+      assert.equal(linesOf(no.stdout).at(-1), notProved(5, reason));
+      assert.ok(linesOf(w.ranText()).includes(asked), w.ranText());
+      assert.equal(appcastOf(w.releases), TAGGED);
+      w.clearRan();
+      const r = promote(w, ["5"], { FLEET_SAYS: "ok" });
+      assert.equal(r.status, 0, said(r));
+      assert.equal(linesOf(r.stdout).at(-1), PROMOTED(5));
+      assert.ok(linesOf(w.ranText()).includes(asked), w.ranText());
+      assert.equal(appcastOf(w.releases), UNTAGGED);
+      assert.deepEqual(w.shipped().releases.find((x) => x.build === 5).flags, []);
+    }));
+
+  it("a change to the lock's files needs --lock-checked", () =>
+    inPromoteWorld((w) => {
+      const changed = w.commit("lock", () => writeFileSync(join(w.tool, "settings.js"), "export {};\n"));
+      w.setMain(changed);
+      w.writeShipped({ commit5: changed });
+      const refused = promote(w, ["5", "--without-canary"]);
+      assert.equal(refused.status, 1, said(refused));
+      assert.equal(linesOf(refused.stdout).at(-1), lockChanged(5, ["tool/settings.js"]));
+      assert.deepEqual(cfLines(w), []);
+      const r = promote(w, ["5", "--without-canary", "--lock-checked"]);
+      assert.equal(r.status, 0, said(r));
+      assert.equal(linesOf(r.stdout).at(-1), PROMOTED(5));
+      assert.deepEqual(w.shipped().releases.find((x) => x.build === 5).flags, ["without-canary", "lock-checked"]);
+    }));
+
+  it("an appcast that cannot be put leaves the build unpromoted", () =>
+    inPromoteWorld((w) => {
+      const r = promote(w, ["5", "--without-canary"], { CF_FAIL: "appcast.xml" });
+      assert.equal(r.status, 1, said(r));
+      assert.equal(linesOf(r.stdout).at(-1), PROMOTE_PUT_FAILED(5));
+      assert.equal(appcastOf(w.releases), TAGGED);
+      assert.equal(appcastOf(w.bucket), TAGGED);
+      assert.equal(existsSync(join(w.releases, "appcast.xml.promoting")), false);
+      assert.equal(w.shipped().releases.find((x) => x.build === 5).promoted, null);
+    }));
+
+  it("a live feed that comes back different says how to record by hand", () =>
+    inPromoteWorld((w) => {
+      const r = promote(w, ["5", "--without-canary"], { CF_CORRUPT: "appcast.xml" });
+      assert.equal(r.status, 1, said(r));
+      assert.equal(linesOf(r.stdout).at(-1), PROMOTE_CAME_BACK(5, w.releases));
+      assert.equal(appcastOf(w.releases), UNTAGGED);
+      assert.equal(w.shipped().releases.find((x) => x.build === 5).promoted, null);
+    }));
+
+  it("a build promoted already, or not in shipped.json, is refused", () =>
+    inPromoteWorld((w) => {
+      for (const [build, sentence] of [
+        ["4", promotedAlready(4, w.promoted4)],
+        ["6", notShipped(6)],
+      ]) {
+        const r = promote(w, [build]);
+        assert.equal(r.status, 1, `${build}: ${said(r)}`);
+        assert.equal(linesOf(r.stdout).at(-1), sentence);
+        assert.deepEqual(cfLines(w), []);
+        assert.equal(appcastOf(w.releases), TAGGED);
+      }
+    }));
+
+  it("--promote with --version or --commit, a build that is not a number, or a promotion's flag without --promote ends with 2", () =>
+    inPromoteWorld((w) => {
+      const shipped = readFileSync(w.shippedFile);
+      for (const args of [
+        ["--promote", "5", "--version", VERSION],
+        ["--promote", "5", "--commit", w.main],
+        ["--promote", "five"],
+        ["--version", VERSION, "--now"],
+        ["--version", VERSION, "--without-canary"],
+        ["--version", VERSION, "--lock-checked"],
+      ]) {
+        const r = w.ship(args);
+        assert.equal(r.status, 2, `${args.join(" ")}: ${said(r)}`);
+        assert.equal(w.ranText(), "", args.join(" "));
+        assert.deepEqual(readFileSync(w.shippedFile), shipped);
+      }
     }));
 });

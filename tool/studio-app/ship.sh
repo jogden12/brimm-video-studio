@@ -14,6 +14,18 @@
 #   --vendor      the sealed vendored programs (by default /Users/Shared/brimm-studio-vendor/vendor).
 #   --sparkle     Sparkle's pinned archive (by default ~/Library/Caches/brimm-studio-app/sparkle/Sparkle-2.10.1.tar.xz).
 #   --step-limit  gives step <step> (1 to 10) a limit of <seconds> in place of its own; it may be said more than once.
+# A published build is promoted to the proven Macs with:
+#   zsh tool/studio-app/ship.sh --promote <build> [--now] [--without-canary] [--lock-checked] [--print] [--releases <folder>]
+#                               [--builds <folder>]
+#   --promote         promotes that build, only on Jason's own word in chat: once its gates pass, its appcast item loses its beta tag,
+#                     the appcast is put and read back, and shipped.json records it. It runs from the copy it is started from, builds
+#                     nothing and makes no worktree; its run's folder is <builds>/promote-<build>, and each command has 300 seconds.
+#   --now             promotes it before the day after it was published is out, only on Jason's own word in chat.
+#   --without-canary  promotes it without asking whether an early Mac has proved it, only on Jason's own word in chat.
+#   --lock-checked    promotes it although it changes the lock's files, once Jason has done the by-hand pass on the MacBook, only on
+#                     Jason's own word in chat.
+#   --print           says the promotion's steps and does nothing.
+# A refusal is the reason the build may not be promoted, and ends with 1.
 # Each step has a time limit, since a question on the Mac Studio's screen, such as macOS asking whether a program may use the keychain,
 # would hold it for ever with nobody there. Claude runs it only on Jason's yes for that release; --print changes nothing.
 # Step 1 is run by the copy that was started. It makes the worktree at the commit, then starts the worktree's own ship.sh with
@@ -40,13 +52,17 @@ for n name seconds in \
   7 "the zip's checks" 900 \
   8 "the appcast" 900 \
   9 "publish" 3600 \
-  10 "the record" 120; do
+  10 "the record" 120 \
+  11 "promote" 300; do
   names[n]=$name
   limit[n]=$seconds
 done
+# A promotion's commands are held to the limit of step 11, the one named promote.
+promote_step=11
 
 usage() {
   say "Say the version to release: --version <v> [--commit <40 hex>] [--print] [--builds <folder>] [--releases <folder>] [--vendor <folder>] [--sparkle <archive>] [--step-limit <step>=<seconds>]…"
+  say "Or the build to promote: --promote <build> [--now] [--without-canary] [--lock-checked] [--print] [--releases <folder>] [--builds <folder>]"
   exit 2
 }
 
@@ -60,20 +76,24 @@ stop_at() {
   stop "$(stopped $1)"
 }
 
-version= commit= in_worktree=
+version= commit= in_worktree= promote=
 builds="$HOME/BRIMM Video Work/App builds"
 releases="$HOME/BRIMM Video Work/App releases"
 vendor=/Users/Shared/brimm-studio-vendor/vendor
 sparkle="$HOME/Library/Caches/brimm-studio-app/sparkle/Sparkle-2.10.1.tar.xz"
 want_print=0
 passed=()
+# The promotion's flags, in the order shipped.json records them.
+flags=()
+want_now=0 without_canary=0 lock_checked=0
 while (( $# )); do
   case $1 in
-    --version|--commit|--builds|--releases|--vendor|--sparkle|--step-limit|--in-worktree)
+    --version|--commit|--builds|--releases|--vendor|--sparkle|--step-limit|--in-worktree|--promote)
       (( $# >= 2 )) || usage
       case $1 in
         --version) version=$2 ;;
         --commit) commit=$2 ;;
+        --promote) promote=$2 ;;
         --builds) builds=$2 ;;
         --releases) releases=$2 ;;
         --vendor) vendor=$2 ;;
@@ -86,14 +106,44 @@ while (( $# )); do
       esac
       shift 2 ;;
     --print) want_print=1; shift ;;
+    --now) want_now=1; shift ;;
+    --without-canary) without_canary=1; shift ;;
+    --lock-checked) lock_checked=1; shift ;;
     *) usage ;;
   esac
 done
-# The version is one build.js's VERSION takes, so that it names one folder under the builds folder.
-[[ $version =~ '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' ]] || usage
-[[ -z $commit || $commit =~ '^[0-9a-f]{40}$' ]] || usage
-[[ -z $in_worktree || $in_worktree =~ '^[0-9a-f]{40}$' ]] || usage
+(( want_now )) && flags+=(now)
+(( without_canary )) && flags+=(without-canary)
+(( lock_checked )) && flags+=(lock-checked)
+if [[ -n $promote ]]; then
+  # A promotion releases nothing, so it takes no version and no commit, and the build is a whole number above 0.
+  [[ -z $version && -z $commit && -z $in_worktree ]] || usage
+  [[ $promote =~ '^[1-9][0-9]*$' ]] || usage
+else
+  # The promotion's flags are taken only with --promote.
+  (( ${#flags} == 0 )) || usage
+  # The version is one build.js's VERSION takes, so that it names one folder under the builds folder.
+  [[ $version =~ '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' ]] || usage
+  [[ -z $commit || $commit =~ '^[0-9a-f]{40}$' ]] || usage
+  [[ -z $in_worktree || $in_worktree =~ '^[0-9a-f]{40}$' ]] || usage
+fi
 
+if (( want_print )) && [[ -n $promote ]]; then
+  for line in \
+    "ship.js release: build $promote's commit and when it was published, from shipped.json" \
+    "git fetch origin main" \
+    "ship.js last-promoted, and git diff --name-only from that build's commit to build $promote's" \
+    "the canary: fleet.js canary, unless --without-canary is given or this checkout has no fleet.js" \
+    "ship.js verdict, with the flags given" \
+    "ship.js promote: the appcast with build $promote's beta tag taken off, written to appcast.xml.promoting" \
+    "cf r2 objects put appcast.xml from appcast.xml.promoting, then appcast.xml.promoting moved over appcast.xml" \
+    "curl the live feed, which must come back the same as appcast.xml" \
+    "ship.js promoted: the promotion recorded in shipped.json"; do
+    say "  $line, at most ${limit[promote_step]} seconds a command"
+  done
+  say "Nothing was done."
+  exit 0
+fi
 if (( want_print )); then
   for (( n = 1; n <= 10; n++ )); do say "  $n. ${names[n]}, at most ${limit[n]} seconds a command"; done
   say "Nothing was done."
@@ -101,7 +151,11 @@ if (( want_print )); then
 fi
 
 builds=${builds:A} releases=${releases:A} vendor=${vendor:A} sparkle=${sparkle:A}
-run=$builds/release-$version
+if [[ -n $promote ]]; then
+  run=$builds/promote-$promote
+else
+  run=$builds/release-$version
+fi
 # Only ship.sh passes --in-worktree, and only to the copy in its run's worktree, whose commit commit.txt names.
 if [[ -n $in_worktree ]]; then
   [[ $repo == $run/source && -f $run/commit.txt && $(<$run/commit.txt) == $in_worktree ]] || usage
@@ -139,6 +193,81 @@ limited() {
   fi
   return $code
 }
+
+# The promotion: the gates in the design's order, the one-line edit of the appcast, the put, the read back and the record. It runs from
+# this copy, builds nothing and makes no worktree.
+if [[ -n $promote ]]; then
+  n=$promote
+  shipped=$releases/shipped.json
+  appcast=$releases/appcast.xml
+  promoting=$appcast.promoting
+  # Runs a command held to the promotion's limit with its stdout written to the file $1, so that the run's own words never go there.
+  promote_into() {
+    local file=$1; shift
+    limited $promote_step /bin/sh -c 'exec "$@" > "$0"' "$file" "$@"
+  }
+  # Says what ship.js wrote to the file $1, its refusal, and ends with 1.
+  refused() {
+    [[ -s $1 ]] && say "$(<$1)"
+    exit 1
+  }
+
+  # The build's commit and when it was published.
+  promote_into $run/release.txt node $here/ship.js release "$shipped" $n || refused $run/release.txt
+  line=$(<$run/release.txt)
+  c=${line%%$'\t'*} published=${line#*$'\t'}
+
+  # The files changed since the last promoted build's commit, which the verdict reads for the lock's files. With no build promoted
+  # before, the verdict is given - in their place.
+  limited $promote_step git -C "$repo" fetch origin main || stop "origin/main could not be fetched, so build $n was not promoted."
+  promote_into $run/last-promoted.txt node $here/ship.js last-promoted "$shipped" || refused $run/last-promoted.txt
+  base=$(<$run/last-promoted.txt)
+  changed=-
+  rm -f $run/changed.txt
+  if [[ -n $base ]]; then
+    promote_into $run/changed.txt git -C "$repo" diff --name-only "$base" "$c" ||
+      stop "The files changed since the last promoted build could not be listed, so build $n was not promoted."
+    changed=$run/changed.txt
+  fi
+
+  # The canary: whether an early Mac has proved the build. fleet.js ends with 0 when one has, and with 1, the reason on its stdout, when
+  # none has; anything else is counted as not proved.
+  canary=none canary_said=-
+  rm -f $run/canary.txt
+  if (( ! without_canary )) && [[ -f $here/fleet.js ]]; then
+    promote_into $run/canary.txt node "$here/fleet.js" canary --build $n --commit "$c" --published "$published" --releases "$releases"
+    case $? in
+      0) canary=ok ;;
+      1) canary=no canary_said=$run/canary.txt ;;
+      *) print -r -- "fleet.js could not be asked." > $run/canary.txt; canary=no canary_said=$run/canary.txt ;;
+    esac
+  fi
+
+  # The verdict: a refusal is its sentence, and ends with 1.
+  promote_into $run/verdict.txt node $here/ship.js verdict "$shipped" $n "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" $canary "$canary_said" \
+    "$changed" "${flags[@]}" || refused $run/verdict.txt
+
+  # The one-line edit, written beside the appcast, put, and only then moved over it.
+  promote_into $run/promote.txt node $here/ship.js promote "$appcast" $n "$promoting" || { rm -f "$promoting"; refused $run/promote.txt }
+  limited $promote_step cf r2 objects put appcast.xml --bucket-name brimm-studio-updates --file "$promoting" --content-type application/xml || {
+    rm -f "$promoting"
+    stop "The promoted appcast could not be put, so build $n is not promoted. The releases folder's appcast is as it was."
+  }
+  mv -f "$promoting" "$appcast" ||
+    stop "The promoted appcast was put, but could not be moved over the releases folder's appcast, so nothing was recorded. Look at the live feed before anything else."
+
+  # The live feed must come back as the appcast that was put; otherwise nothing is recorded, and the person is told how to record it.
+  came_back="The live feed came back different from the promoted appcast, and the releases folder's appcast is promoted already, so nothing was recorded. Look at the live feed before anything else: when it is the releases folder's appcast, record the promotion by hand with node tool/studio-app/ship.js promoted $releases/shipped.json $n <the time, as date -u +%Y-%m-%dT%H:%M:%S.000Z gives it> and the flags given."
+  rm -f $run/live.xml
+  limited $promote_step curl -sf --max-time 120 -o "$run/live.xml" $feed || stop "$came_back"
+  [[ $(sha256_of "$run/live.xml") == $(sha256_of "$appcast") ]] || stop "$came_back"
+
+  # The record.
+  promote_into $run/promoted.txt node $here/ship.js promoted "$shipped" $n "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "${flags[@]}" ||
+    refused $run/promoted.txt
+  say "Build $n is promoted: every Mac on the proven channel is offered it now."
+  exit 0
+fi
 
 if [[ -z $in_worktree ]]; then
   # 1. A clean source. A run's folder binds its commit only once Apple has been asked about it; until then an earlier run's folder is
