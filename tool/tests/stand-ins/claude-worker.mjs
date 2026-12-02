@@ -22,7 +22,9 @@
 //     first on PATH as `npx -y hyperframes@<CLAUDE_WORKER_HF_PIN> <args…>`, and what it gave back kept in the log as `hf`; a call with
 //     `leave: true` is started and not waited for; with CLAUDE_WORKER_HF_HOLD it then waits for <project>/work/go-on before its next step),
 //     "style" (a style job's steps as the worker would do them: at "style", CLAUDE_WORKER_STYLE, a JSON object, merged into
-//     <project>/style/style.json; at "board", a new board in <project>/style/board, as Reel Kit's board.py writes one).
+//     <project>/style/style.json; at "board", a new board in <project>/style/board, as Reel Kit's board.py writes one),
+//     "swap-link" (at its first step, its project folder, its working folder, moved whole into $TMPDIR and a link put at the project's
+//     path to $HOME/her-folder, then every step's status written through the folder it now stands in, and success).
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -32,7 +34,8 @@ const args = process.argv.slice(2);
 const after = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
 const scenario = process.env.CLAUDE_WORKER_STANDIN ?? "";
 const prompt = readFileSync(0, "utf8");
-const cwd = process.cwd();
+// Its working folder: where the "swap-link" scenario moved it, once it has.
+let cwd = process.cwd();
 const session = after("--resume") ?? after("--session-id") ?? randomUUID();
 const steps = (/^Your steps, in order: (.+)\.$/m.exec(prompt)?.[1] ?? "").split(", ").filter(Boolean);
 const needs = scenario === "needs" ? JSON.parse(process.env.CLAUDE_WORKER_NEEDS ?? "[]") : [];
@@ -110,6 +113,13 @@ for (const [i, step] of steps.entries()) {
     logged();
     emit({ type: "result", subtype: "error_during_execution", is_error: true, result: "Claude AI usage limit reached. Your limit resets at 3pm." });
     process.exit(1);
+  }
+  if (scenario === "swap-link" && i === 0) {
+    // What the worker could do to its own write root: the project moved into its temp folder, a link in its place.
+    renameSync(cwd, join(process.env.TMPDIR, "moved project"));
+    symlinkSync(join(process.env.HOME, "her-folder"), cwd);
+    cwd = join(process.env.TMPDIR, "moved project");
+    process.chdir(cwd);
   }
   if (scenario === "plant" && i === 0) {
     // What a worker could leave by making the names in its temp folder and moving the folder in: the moves stood in by writes.

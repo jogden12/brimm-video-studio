@@ -27,7 +27,7 @@ import { HF_ANSWERS, HF_ASK, binDir, hfCli, kitDir, npxAsks, reelKitEnv, reelKit
 import { compositionFingerprint, readCapped, readState, scaffold, writeState } from "./reel-kit-project.js";
 import { factsOf } from "./settings.js";
 import { JOBS, JOB_ENDS, notesOf, startFault, usageLimited, workerPrompt } from "./reel-kit-worker-jobs.js";
-import { appsOwn, killGroup, noteOwn, stopHolders, sweepOwn, writeWhole } from "./reel-kit-worker-own.js";
+import { appsOwn, killGroup, noteOwn, rootOf, stopHolders, sweepOwn, writeWhole } from "./reel-kit-worker-own.js";
 
 /** How a process group is stopped (reel-kit-worker-own.js), named here for the render. */
 export { killGroup };
@@ -83,8 +83,9 @@ export const noteOwnFile = (home, slug, projectDir, rel) => noteOwn(ownFile(home
 export const asideDir = (home, slug) => join(appSupport(home), "reel-kit-worker", `${settingsSlug(slug)} set aside`);
 /** Look the project `projectDir` over for Studio's own names and set aside what Studio did not note (reel-kit-worker-own.js sweepOwn, with
     this project's list and set-aside place): { planted, left }. `said` starts each line of `log`. For a run of the worker, and for
-    Task 17's `reelkit app`, immediately before it opens the app. */
-export const sweepProject = (home, slug, projectDir, { said, log, opened = false } = {}) => sweepOwn({ file: ownFile(home, slug), dir: projectDir, aside: asideDir(home, slug), said, log, ...(opened ? { leave: appsOwn } : {}) });
+    Task 17's `reelkit app`, immediately before it opens the app. `root`, the id (idOf) Studio recorded for `projectDir` before sandboxed
+    code had it (null: it had none), is passed on: a folder that is no longer that one is not looked over (sweepOwn). */
+export const sweepProject = (home, slug, projectDir, { said, log, opened = false, root } = {}) => sweepOwn({ file: ownFile(home, slug), dir: projectDir, aside: asideDir(home, slug), said, log, ...(opened ? { leave: appsOwn } : {}), ...(root !== undefined ? { root } : {}) });
 /** Studio's own mark that it opened the project `slug` in the HyperFrames app (plan Task 17, `reelkit app`): { opened: [ISO times] },
     written whole beside the worker's settings, out of the worker's reach, and only once the app opened it. A project so marked is never
     run by the worker again (runJob), and the look before a later open leaves the app's own public/.claude/ alone (sweepProject's
@@ -338,17 +339,36 @@ function keptNotes(home, slug) {
 /** Whether a project's studio.json names its slug, which names its settings, notes and temp folder: no two projects share them. */
 const hasSlug = (state) => isObject(state) && typeof state.slug === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(state.slug);
 
-/** Run the worker for `job` in the project `dir`, once it holds the Mac, and resolve how it ended. */
+/** Run the worker for `job` in the project `dir`, once it holds the Mac, and resolve how it ended.
+    The project is a write root of the worker's sandbox, so the worker could move it away and put a link (or another folder) at its path.
+    What it is (rootOf: device and inode) is recorded first, before the first look, and Studio goes into `dir` only while it is still that
+    folder (`ours`): every look (sweepProject's `root`), every write of its studio.json (`mark`, `fail`), the status file taken away
+    before the run, the status copied while it runs, and the fingerprint. Once it is not (or it never was a folder: a link from the
+    start), nothing more is looked at or written through it, a line of the log says so once, and the job ends `failed`, `why: "unsafe"`;
+    while the worker runs, the status copy notices and stops it. */
 async function work(ctx, { dir, job, notes, from, resume }, deps) {
   const { claude, log, every, limit, grace, wait } = deps;
   const home = ctx.home;
   const steps = JOBS[job];
+  const root = rootOf(dir);
+  let replaced = false;
+  const ours = () => {
+    if (!replaced && root !== null && rootOf(dir) === root) return true;
+    if (!replaced) log(`Reel Kit's project at ${dir} is no longer the folder Studio made (it was replaced, by a link or another folder), so nothing more was looked at or written through it.`);
+    replaced = true;
+    return false;
+  };
+  const unsafeEnd = () => ({ state: "failed", why: "unsafe", step: from });
   const before = readState(dir) ?? {};
-  const mark = (fields) => writeState(dir, { ...(readState(dir) ?? {}), ...fields });
+  const mark = (fields) => {
+    if (ours()) writeState(dir, { ...(readState(dir) ?? {}), ...fields });
+  };
   const tools = { project: dir, kit: kitDir(home), rkHome: reelKitHome(home), bin: binDir(home) };
+  if (!ours()) return unsafeEnd();
   if (!hasSlug(before)) return { state: "failed", why: "no slug", step: from };
   const slug = before.slug;
   const fail = (why) => {
+    if (!ours()) return unsafeEnd();
     mark({ state: "failed", job, step: from, pid: process.pid, why });
     return { state: "failed", why, step: from };
   };
@@ -366,7 +386,7 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
   // Before each look, whatever still holds the project or the temp folder open is named in the log, and left running: it may be hers.
   const look = async (said) => {
     await stopHolders({ dirs: [dir, workerTmp(home, slug)], said, run: deps.run, startOf: (pid) => deps.startOf(pid, deps.run), log });
-    return sweepProject(home, slug, dir, { said, log }).planted;
+    return sweepProject(home, slug, dir, { said, log, root }).planted;
   };
   if ((await look(`Before the Reel Kit worker for ${slug} started`)).length) return fail("own");
 
@@ -413,6 +433,10 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
     return fail("hf");
   }
 
+  if (!ours()) {
+    await hf.stop();
+    return unsafeEnd();
+  }
   clearStatus(dir);
   try {
     mark({ state: "working", job, step: from, pid: process.pid, why: "", session, needs: resume && Array.isArray(before.needs) ? before.needs : [] });
@@ -464,6 +488,8 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
     const stopAll = () => (child.pid ? killGroup(child.pid, { grace, gone: () => exited, wait }) : Promise.resolve());
     const copy = () => {
       if (unsafe) return;
+      // A project swapped for a link while it runs: the worker is stopped, and nothing is read or written through it.
+      if (!ours()) return void stop("its project folder was replaced while it ran");
       try {
         const status = readWorkerStatus(dir, job);
         if (status === null) return;
@@ -558,7 +584,7 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
   const reached = at.step === steps.at(-1);
   const finished = result !== null && result.is_error === false && code === 0;
   let end;
-  if (unsafe) end = { state: "failed", why: "unsafe" };
+  if (unsafe || !ours()) end = { state: "failed", why: "unsafe" };
   else if (planted.length) end = { state: "failed", why: "own" };
   else if (usage && !(finished && reached)) end = { state: "stopped", why: "usage" };
   else if (timedOut) end = { state: "stopped", why: "time" };
@@ -646,6 +672,11 @@ export async function runJob(ctx, spec, deps = {}) {
     if ((status.state === "working" || status.state === "queued") && runs) return { state: status.state, why: "running", step: status.step, dir };
     if (spec.resume) from = JOBS[job].includes(status.step) ? status.step : JOBS[job][0];
     if (!JOBS[job].includes(from)) throw new Error(`runJob: ${JSON.stringify(from)} is not a step of ${job}`);
+    // A project whose path is a link, or not a folder (a worker before may have swapped it), is never written through: nothing is run.
+    if (rootOf(dir) === null) {
+      log(`Reel Kit's project at ${dir} is no longer the folder Studio made (it is a link, or not a folder), so its ${job} was not run and nothing was written through it.`);
+      return { state: "failed", why: "unsafe", step: status.step, dir };
+    }
     writeState(dir, { ...readState(dir), state: "queued", job, step: from, pid: process.pid, why: "", queuedAt: at });
   } else {
     // The entry her chat's first half wrote for this run (`queued`, its id) is taken for its own: one entry per job.

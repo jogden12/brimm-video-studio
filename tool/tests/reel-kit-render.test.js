@@ -593,3 +593,35 @@ describe("fix round 1: what the render may not take for its own", () => {
     for (const line of Object.values(RENDER_SAY)) if (typeof line === "string" && /nothing was kept/.test(line)) assert.match(line, /nothing was kept as an export/, line);
   });
 });
+
+describe("a render's copy swapped for a link", () => {
+  it("a copy swapped for a link during the render is refused, and nothing is moved out of where the link leads", async () => {
+    // Her folder, as `~/BRIMM Video Studio` holds her lock and her notes for Claude, with a file in its source/ named as a delivered copy.
+    const w = world({ scenario: "swap-link" });
+    const hers = join(w.home, "her-folder");
+    mkdirSync(join(hers, ".claude"), { recursive: true });
+    mkdirSync(join(hers, "source"), { recursive: true });
+    writeFileSync(join(hers, ".claude", "settings.json"), "{ \"her\": \"lock\" }\n");
+    writeFileSync(join(hers, "CLAUDE.md"), "her notes\n");
+    writeFileSync(join(hers, "source", `${TITLE} v1.mp4`), "HERS");
+    const ino = (p) => lstatSync(p).ino;
+    const was = { settings: ino(join(hers, ".claude", "settings.json")), notes: ino(join(hers, "CLAUDE.md")), copy: ino(join(hers, "source", `${TITLE} v1.mp4`)) };
+    const lines = [];
+    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, log: (line) => lines.push(line) });
+    assert.equal(w.reelKitRuns().length, 1, "render.py ran, and swapped its copy");
+    assert.deepEqual(r, { ok: false, file: null, why: RENDER_SAY.own });
+    assert.equal(ino(join(hers, ".claude", "settings.json")), was.settings, "her lock is where it was");
+    assert.equal(ino(join(hers, "CLAUDE.md")), was.notes, "her notes are where they were");
+    assert.equal(ino(join(hers, "source", `${TITLE} v1.mp4`)), was.copy, "nothing of hers was sent to the Trash");
+    assert.deepEqual(w.trashed, []);
+    const aside = asideDir(w.home, SLUG);
+    assert.ok(!existsSync(aside) || readdirSync(aside).every((when) => readdirSync(join(aside, when)).length === 0), "nothing was set aside");
+    assert.ok(!existsSync(join(hers, "renders")), "nothing was brought back through the link");
+    const state = readState(w.dir);
+    assert.equal(state.state, "failed");
+    assert.equal(state.why, "own");
+    assert.equal(state.lastRender?.why, "own");
+    assert.equal(state.rendering, undefined);
+    assert.ok(lines.some((line) => /no longer the folder Studio made/.test(line)), lines.join(" | "));
+  });
+});

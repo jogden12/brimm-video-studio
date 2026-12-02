@@ -44,6 +44,18 @@ const FACTS = Object.freeze(["dev", "ino", "size", "ctimeMs", "sha256"]);
 /** What stands for a project that could not be looked over, where a path would be: its line in the log is its own. */
 export const UNSEEN = "(the project could not be looked over)";
 
+/** What Studio records of a write root before sandboxed code has it, and checks again before an unsandboxed step goes into it: the id
+    (idOf: device and inode) of the folder at `dir` itself, looked at with lstat, no link followed; null when it is a link, not a folder,
+    or not there. A root recorded as null is never one Studio's own: every step guarded by it refuses. */
+export function rootOf(dir) {
+  try {
+    const at = lstatSync(dir);
+    return at.isDirectory() ? idOf(at) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Write a file whole: under a name of this run's own beside it, then renamed. */
 export function writeWhole(file, text) {
   mkdirSync(dirname(file), { recursive: true });
@@ -196,9 +208,19 @@ const whyLeft = (e) => (e.code === "EXDEV" ? "Studio's set-aside folder is on an
     said loudly when it is not what was found. Gives { planted, left }: the paths found, and those of them not moved. A project that
     can't be looked over gives UNSEEN in both, with a line of its own. Never throws, never copies, deletes or writes over anything.
     `leave(rel, { kind })` says an entry found is let be, as `appsOwn` lets the app's own .claude folder be in a project Studio opened in
-    the app: none by default. `entries` and `rename` are ownEntries and renameSync (a test's, to change the tree between the steps). */
-export function sweepOwn({ file, dir, aside, said, log = () => {}, entries = ownEntries, rename = renameSync, leave = () => false }) {
+    the app: none by default. `entries` and `rename` are ownEntries and renameSync (a test's, to change the tree between the steps).
+    Before anything else, `dir` itself is looked at with lstat, no link followed (its parent folders may be reached through a link, as
+    /var is /private/var on a Mac): sandboxed code may write in it, and so could move it away and put a link, or another folder, at its
+    path. When it is a link or not a folder, or `root` is given (the id, idOf, Studio recorded for it before any sandboxed code ran; null
+    when it had none) and it is not that device and inode, nothing in it is looked at or moved: a line of `log` says its folder is no
+    longer the folder Studio made, and it gives UNSEEN, as a project that can't be looked over does. */
+export function sweepOwn({ file, dir, aside, said, log = () => {}, entries = ownEntries, rename = renameSync, leave = () => false, root }) {
   try {
+    const at = lstatSync(dir);
+    if (!at.isDirectory() || (root !== undefined && idOf(at) !== root)) {
+      log(`${said}, its folder is no longer the folder Studio made (it was replaced, by a link or another folder), so it was not looked over.`);
+      return { planted: [UNSEEN], left: [UNSEEN] };
+    }
     const real = realpathSync.native(dir);
     const found = entries(real);
     if (found === null) {

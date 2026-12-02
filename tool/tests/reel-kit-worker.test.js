@@ -1498,3 +1498,87 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
     assert.equal(readState(w.project).state, "failed");
   });
 });
+
+describe("a project swapped for a link while the worker ran is never looked over or written through", () => {
+  /** Her folder, as `~/BRIMM Video Studio` holds her lock and her notes for Claude, and the inode of each. */
+  const herFolder = (w) => {
+    const hers = join(w.home, "her-folder");
+    mkdirSync(join(hers, ".claude"), { recursive: true });
+    writeFileSync(join(hers, ".claude", "settings.json"), "{ \"her\": \"lock\" }\n");
+    writeFileSync(join(hers, "CLAUDE.md"), "her notes\n");
+    return { hers, settings: lstatSync(join(hers, ".claude", "settings.json")).ino, notes: lstatSync(join(hers, "CLAUDE.md")).ino };
+  };
+  const studioFiles = (hers) => readdirSync(hers).filter((name) => /^\.?studio\.json/.test(name));
+
+  it("a project swapped for a link while the worker ran is never looked over or written through", async () => {
+    const w = world();
+    const her = herFolder(w);
+    const claude = standIn(w, "swap-link");
+    const lines = [];
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
+    assert.ok(lstatSync(w.project).isSymbolicLink(), "the worker ran, and the project's path is the link it left");
+    assert.equal(lstatSync(join(her.hers, ".claude", "settings.json")).ino, her.settings, "her lock is where it was");
+    assert.equal(lstatSync(join(her.hers, "CLAUDE.md")).ino, her.notes, "her notes are where they were");
+    assert.deepEqual(studioFiles(her.hers), [], "no studio.json was written into her folder");
+    assert.ok(!existsSync(join(her.hers, "work")), "nothing of the worker's status was written there either");
+    assert.deepEqual(asides(w).flatMap((place) => readdirSync(place)), [], "nothing was set aside");
+    assert.equal(end.state, "failed");
+    assert.equal(end.why, "unsafe");
+    assert.ok(lines.some((line) => /no longer the folder Studio made/.test(line)), lines.join(" | "));
+  });
+
+  it("refuses a project whose path is already a link, before anything is written through it and before claude starts", async () => {
+    const w = world();
+    const her = herFolder(w);
+    // Where the link leads looks like a project: its studio.json names a slug.
+    writeState(her.hers, readState(w.project));
+    const before = readFileSync(join(her.hers, "studio.json"), "utf8");
+    const stateIno = lstatSync(join(her.hers, "studio.json")).ino;
+    rmSync(w.project, { recursive: true, force: true });
+    symlinkSync(her.hers, w.project);
+    const claude = standIn(w);
+    const lines = [];
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
+    assert.deepEqual(claude.runs(), [], "claude was never started");
+    assert.equal(end.state, "failed");
+    assert.equal(end.why, "unsafe");
+    assert.equal(readFileSync(join(her.hers, "studio.json"), "utf8"), before, "her folder's studio.json is as it was");
+    assert.equal(lstatSync(join(her.hers, "studio.json")).ino, stateIno);
+    assert.deepEqual(studioFiles(her.hers), ["studio.json"]);
+    assert.equal(lstatSync(join(her.hers, ".claude", "settings.json")).ino, her.settings);
+    assert.equal(lstatSync(join(her.hers, "CLAUDE.md")).ino, her.notes);
+    assert.deepEqual(asides(w).flatMap((place) => readdirSync(place)), []);
+    assert.ok(lines.some((line) => /no longer the folder Studio made|not the folder Studio made/.test(line)), lines.join(" | "));
+  });
+
+  it("sweepOwn looks over only the folder Studio recorded: never a link, never another folder", () => {
+    const w = world();
+    const her = herFolder(w);
+    const look = (dir, more = {}) => {
+      const lines = [];
+      return { ...own.sweepOwn({ file: ownFile(w.home, SLUG), dir, aside: asideOf(w), said: "In a test", log: (line) => lines.push(line), ...more }), lines };
+    };
+    // A link at the project's path, to her folder: not walked, nothing moved.
+    const link = join(w.home, "a link");
+    symlinkSync(her.hers, link);
+    const linked = look(link);
+    assert.deepEqual(linked.planted, [own.UNSEEN]);
+    assert.deepEqual(linked.left, [own.UNSEEN]);
+    assert.ok(linked.lines.some((line) => /no longer the folder Studio made/.test(line)), linked.lines.join(" | "));
+    assert.equal(lstatSync(join(her.hers, "CLAUDE.md")).ino, her.notes);
+    assert.equal(lstatSync(join(her.hers, ".claude", "settings.json")).ino, her.settings);
+    // A real folder, but not the one recorded (or none recorded): the same.
+    writeFileSync(join(w.project, "CLAUDE.md"), "planted\n");
+    for (const root of ["0:0", null]) {
+      const other = look(w.project, { root });
+      assert.deepEqual(other.planted, [own.UNSEEN], String(root));
+      assert.ok(existsSync(join(w.project, "CLAUDE.md")), "nothing was moved");
+    }
+    assert.deepEqual(asides(w).flatMap((place) => readdirSync(place)), []);
+    // The folder recorded: looked over as before.
+    const right = look(w.project, { root: tools.idOf(lstatSync(w.project)) });
+    assert.deepEqual(right.planted, ["CLAUDE.md"]);
+    assert.deepEqual(right.left, []);
+    assert.ok(!existsSync(join(w.project, "CLAUDE.md")));
+  });
+});

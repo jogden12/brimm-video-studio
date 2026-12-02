@@ -37,7 +37,7 @@ import { kitDir, reelKitEnv, reelKitHome, venvPython } from "./reel-kit.js";
 import { reelKitReady } from "./reel-kit-install.js";
 import { changedInApp, compositionFingerprint, readCapped, readState, writeState } from "./reel-kit-project.js";
 import { freshTmp, killGroup, macLock, macWorkerFile, processStart, settingsFileOf, stopLeftOver, sweepProject, workerTmp } from "./reel-kit-worker.js";
-import { holdersOf, stopHolders, writeWhole } from "./reel-kit-worker-own.js";
+import { holdersOf, rootOf, stopHolders, writeWhole } from "./reel-kit-worker-own.js";
 import { CHROME_NEEDS, MACH_SERVICES, SANDBOX_EXEC, programsOf, renderProfile } from "./reel-kit-profile.js";
 import { OWN_NAMES, foldName } from "./reel-kit-worker-tools.js";
 import { isRunning } from "./run.js";
@@ -403,7 +403,9 @@ function othersHolding(dir, run) {
       (renderProfile: the copy and the temp folder written, the project only read, for edit.py's source clip) written beside the worker's
       settings, and Reel Kit's render.py run on the copy through sandbox-exec in Reel Kit's own environment (reel-kit.js reelKitEnv, TMPDIR
       the temp folder) as `<slug>-v<n>`, n the next render's number, always with --no-deliver;
-    - after it, whatever it ended with: the copy looked over again for Studio's own names (any found set aside, and the render failed,
+    - after it, whatever it ended with: first, the copy must still be the folder made for it (rootOf, recorded right after the copy:
+      not a link, the same device and inode), or nothing under its path is looked at, swept or brought back, and the render fails as a
+      find does (`state: "failed"`, `why: "own"`, RENDER_SAY.own); then the copy looked over again for Studio's own names (any found set aside, and the render failed,
       `state: "failed"`, `why: "own"`, RENDER_SAY.own, as the worker's run fails), the copies a deliver left in the copy's source/ swept to
       the Trash (sweepCopies; the project's own source/ is never looked in, and what the copy held there before the run is left), and only the render and its phone copy brought back into the project's renders/ (bringBack); what else the
       render made (its own records in public/renders/, a link) stays in the copy, which is then taken away. `state.fingerprint` is never
@@ -483,9 +485,12 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
     const began = new Date(ctx.now ? ctx.now() : Date.now());
     freshTmp(tmp);
     copy(dir, clone);
+    // The copy is a write root of the render's sandbox: what it is (device and inode) is recorded now, before anything sandboxed runs,
+    // and every look into it after is only into that folder.
+    const root = rootOf(clone);
     // What the copy holds before the render runs: anything under Studio's own names fails it (said as such in status), and so does a copy
     // that is not the edit she approved (an app save between the look above and the copy), which renders nothing.
-    if (sweepProject(home, slug, clone, { said: `Before Reel Kit's render of ${slug}`, log }).planted.length) {
+    if (sweepProject(home, slug, clone, { said: `Before Reel Kit's render of ${slug}`, log, root }).planted.length) {
       mark({ rendering: undefined, lastRender: { at: began.toISOString(), name, qa: "", why: "planted" } });
       return refuse(RENDER_SAY.planted);
     }
@@ -508,17 +513,24 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
     }));
     const env = { ...reelKitEnv({ home, node, base: ctx.base ?? { HOME: home } }), TMPDIR: tmp };
     const ran = await runRender({ home, dir: clone, name, profile, env, sandboxExec, limit, grace, wait });
-
-    // What the render left: Studio's own names in its copy fail it; the copies a deliver left beside the copy's source go to the Trash,
-    // and the project's own source/ is never looked in (a file of that name there is hers).
-    const planted = sweepProject(home, slug, clone, { said: `After Reel Kit's render of ${slug}`, log }).planted;
-    const swept = sweepCopies(join(clone, "source"), state.title, { ...(trash ? { trash } : {}), log, except: hers });
-    if (swept.left.length || swept.refused) log(`Reel Kit's render of ${slug} left copies beside its source that couldn't be moved to the Trash.`);
     const last = { at: began.toISOString(), name };
     const leave = (fields, said) => {
       mark({ rendering: undefined, ...fields });
       return refuse(said);
     };
+    // The render could move its copy away and put a link (or another folder) at its path, so that what follows went wherever that led:
+    // a copy that is no longer the folder recorded is not looked over, swept or brought back from, and fails as the render's own find
+    // does. The project itself is never the render's to write, so its studio.json says so.
+    if (rootOf(clone) === null || rootOf(clone) !== root) {
+      log(`After Reel Kit's render of ${slug}, its copy is no longer the folder Studio made (it was replaced, by a link or another folder), so nothing in it was looked at or brought back.`);
+      return leave({ state: "failed", why: "own", lastRender: { ...last, qa: "", why: "own" } }, RENDER_SAY.own);
+    }
+
+    // What the render left: Studio's own names in its copy fail it; the copies a deliver left beside the copy's source go to the Trash,
+    // and the project's own source/ is never looked in (a file of that name there is hers).
+    const planted = sweepProject(home, slug, clone, { said: `After Reel Kit's render of ${slug}`, log, root }).planted;
+    const swept = sweepCopies(join(clone, "source"), state.title, { ...(trash ? { trash } : {}), log, except: hers });
+    if (swept.left.length || swept.refused) log(`Reel Kit's render of ${slug} left copies beside its source that couldn't be moved to the Trash.`);
     if (planted.length) return leave({ state: "failed", why: "own", lastRender: { ...last, qa: "", why: "own" } }, RENDER_SAY.own);
     if (ran.code !== 0 || !plainFile(join(clone, "renders", `${name}.mp4`))) {
       const qa = /QA failed/.test(ran.out);
