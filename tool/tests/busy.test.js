@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CANNOT_TELL, RUNS_LOCK_STALE_MS, idleWhy, launchdPid, markUpdating, pidFromPrint } from "../busy.js";
+import * as detached from "../detached.js";
 import { lockOf, whenReadyLockOf } from "../detached.js";
 import { installLockFile, workerLockOf } from "../reel-kit-install.js";
 import { macLock } from "../reel-kit-worker.js";
@@ -253,6 +254,21 @@ describe("idleWhy", () => {
   it("reads those locks without loading the working copy's or Reel Kit's modules, which install.sh and the app would then need whole", () => {
     const imports = readFileSync(BUSY, "utf8").split("\n").filter((line) => line.startsWith("import "));
     assert.deepEqual(imports.filter((line) => /workcopy|reel-kit|setup\//.test(line)), []);
+  });
+
+  it("names those locks by detached.js's names for them, which the working copy and Reel Kit take them by too", () => {
+    // One source for each path: the run that takes a lock and idleWhy, which reads it, can never part.
+    assert.equal(typeof detached.workCopyLockOf, "function");
+    assert.equal(workCopyLockOf, detached.workCopyLockOf);
+    assert.equal(typeof detached.reelKitWorkerLockOf, "function");
+    assert.equal(macLock, detached.reelKitWorkerLockOf);
+    assert.equal(workerLockOf, detached.reelKitWorkerLockOf);
+    assert.equal(typeof detached.reelKitInstallLockOf, "function");
+    assert.equal(installLockFile, detached.reelKitInstallLockOf);
+    const source = readFileSync(BUSY, "utf8");
+    const fromDetached = source.split("\n").find((line) => line.startsWith("import ") && line.endsWith('from "./detached.js";')) ?? "";
+    for (const name of ["workCopyLockOf", "reelKitWorkerLockOf", "reelKitInstallLockOf"]) assert.match(fromDetached, new RegExp(`\\b${name}\\b`), name);
+    assert.doesNotMatch(source, /"workcopy\.lock"|"reel-kit-worker\.lock"|"reel-kit-install\.lock"/, "busy.js spells no lock's name itself");
   });
 
   it("idle-why says the same with a live marker", () => {

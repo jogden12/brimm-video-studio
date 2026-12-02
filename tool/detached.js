@@ -7,8 +7,8 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { studioHome } from "./home.js";
-import { join } from "node:path";
-import { episodeWork } from "./settings.js";
+import { dirname, join } from "node:path";
+import { episodeWork, settingsFile } from "./settings.js";
 import { caffeinate, thisCheckout } from "./filing.js";
 import { isRunning } from "./run.js";
 
@@ -265,6 +265,18 @@ export function startDetached(ctx, { command, folder, args = [] }) {
 /** The lock of an `app --when-ready` run (Phase 3, L7) for the episode `folder`: held as long as the run waits for the video for HyperFrames, which the
     episode's own lock is not, so that nothing she says meanwhile is refused for it. */
 export const whenReadyLockOf = (home, folder) => join(episodeWork(home, folder), "when-ready.lock");
+
+/** The working copy's own lock for the episode `folder` (workcopy.js), which its run holds for as long as it works, beside the
+    episode's. busy.js's idleWhy reads it by this name too. */
+export const workCopyLockOf = (home, folder) => join(episodeWork(home, folder), "workcopy.lock");
+
+/** The Mac-wide lock that one Reel Kit job, render or install at a time holds (reel-kit-worker.js macLock, reel-kit-install.js
+    workerLockOf), beside settings.json. busy.js's idleWhy reads it by this name too. */
+export const reelKitWorkerLockOf = (home) => join(dirname(settingsFile(home)), "reel-kit-worker.lock");
+
+/** The lock Reel Kit's install holds while it sets Reel Kit up (reel-kit-install.js installLockFile): one for the whole Mac, beside
+    settings.json. busy.js's idleWhy reads it by this name too. */
+export const reelKitInstallLockOf = (home) => join(dirname(settingsFile(home)), "reel-kit-install.lock");
 
 /** Start `app --when-ready <folder>`, the run that opens an episode kept on this Mac in HyperFrames once its video is ready: the same edit.js as
     startDetached starts, and the folder itself, with no `--now`. `asked` is the token of the request for the main video's copy that this run answers (workcopy.js

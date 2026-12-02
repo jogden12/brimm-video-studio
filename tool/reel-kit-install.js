@@ -13,7 +13,7 @@
 // `curl -fsSL --proto =https --proto-redir =https -o <dest> <url>` through setup/install.js runProgram. Tests give stand-ins for all of them.
 import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { releaseEpisodeLock, runningRun, takeEpisodeLock } from "./detached.js";
+import { reelKitInstallLockOf as installLockFile, reelKitWorkerLockOf as workerLockOf, releaseEpisodeLock, runningRun, takeEpisodeLock } from "./detached.js";
 import { PIN, kitDir, pinFrom, reelKitHome, venvPython, npxAsks } from "./reel-kit.js";
 import { isRunning } from "./run.js";
 import { runProgram } from "./setup/install.js";
@@ -27,8 +27,10 @@ export const STEP_IDS = Object.freeze(STAGES.map((s) => s.id));
 
 const HERE_ALREADY = ": here already";
 
-/** The lock an install holds while it runs: one for the whole Mac, beside the settings in Application Support. */
-export const installLockFile = (home) => join(home, "Library", "Application Support", "BRIMM Video", "reel-kit-install.lock");
+/** The lock an install holds while it runs: one for the whole Mac, beside the settings in Application Support. It is detached.js's
+    reelKitInstallLockOf, the name busy.js reads it by too, passed on as it is (an export of the import, so that no cycle of imports
+    can find it not yet made). */
+export { installLockFile };
 /** The mark an install of the version in use leaves while it changes the shared world (runInstall): written before its first stage,
     taken away once it is whole or put back whole. One left there is an install killed half way: nothing is ready until an install ends. */
 export const installUnfinishedFile = (home) => join(home, "Library", "Application Support", "BRIMM Video", "reel-kit-install.unfinished");
@@ -100,8 +102,9 @@ export const REFRESH_WHY = Object.freeze({
   notPutBack: "Reel Kit's programs couldn't be set up again, nor put back whole: run its install from a chat."
 });
 
-/** The Mac's worker lock, which one Reel Kit job at a time holds (reel-kit-worker.js macLock, which imports this file, names the same). */
-export const workerLockOf = (home) => join(home, "Library", "Application Support", "BRIMM Video", "reel-kit-worker.lock");
+/** The Mac's worker lock, which one Reel Kit job at a time holds (reel-kit-worker.js macLock, which imports this file, is the same):
+    detached.js's reelKitWorkerLockOf, the name busy.js reads it by too, passed on as it is. */
+export { workerLockOf };
 
 /** How long Studio's ffmpeg is given to say what it encodes. */
 const ENCODERS_MS = 20000;

@@ -19,7 +19,7 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { colourOf, encodeArgs, factsOf, framesASecond, probeArgs, streamsOf } from "./cuts.js";
-import { runningCommand, startDetached } from "./detached.js";
+import { runningCommand, startDetached, workCopyLockOf } from "./detached.js";
 import { runGuarded } from "./guard.js";
 import { sizeText } from "./kinds.js";
 import { noProgress } from "./progress.js";
@@ -549,8 +549,8 @@ export const WORK_COPY_COMMAND = "workcopy";
 
 /** The working copy's own lock for the episode in `folder` on this Mac, beside the episode's (detached.js lockOf). The run writes
     no record, only files in the episode's folder of copies, so it runs beside the reading `kind` starts at the same moment, and
-    beside any other command: one working copy at a time is all this lock keeps. */
-export const workCopyLockOf = (home, folder) => join(episodeWork(home, folder), "workcopy.lock");
+    beside any other command: one working copy at a time is all this lock keeps. It is detached.js's, where busy.js reads it too. */
+export { workCopyLockOf };
 
 /** Ask for the working copy of the episode in `folder` to be made: start its detached run (startDetached, which returns at once),
     unless a run of it is at work already, since its lock lets one at a time make it and a second would only find the lock taken.
