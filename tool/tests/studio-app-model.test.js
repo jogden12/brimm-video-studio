@@ -701,8 +701,9 @@ describe("the app's sources", () => {
     assert.equal(returns.length, 3, "UpkeepMain.swift does not end with 75 in exactly three places");
     for (const at of returns) {
       const before = text.slice(0, at);
-      const opened = Math.max(...[...before.matchAll(/\b(case|if)\b/g)].map((found) => found.index));
-      const arm = before.slice(opened);
+      const opens = [...before.matchAll(/\b(case|if)\b/g)].map((found) => found.index);
+      assert.ok(opens.length > 0, "a return 75 comes before every case and if");
+      const arm = before.slice(Math.max(...opens));
       assert.ok([".again", '"handed"', ".modificationDate"].some((word) => arm.includes(word)), `a return 75 follows none of its reasons: ${arm}`);
     }
   });
@@ -720,6 +721,17 @@ describe("the app's sources", () => {
     const began = said.indexOf("unpackingSince = now()");
     const asked = said.indexOf("afterUpdater(said, handingOver: handingOver, unpackingBegan: unpackingSince != nil)");
     assert.ok(began >= 0 && asked > began, "onSaid does not note the unpacking before it asks afterUpdater with it");
+  });
+
+  it("upkeep starts no updater it cannot keep the marker for, and the hand-over asks twice more", () => {
+    const text = codeOf(source("UpkeepMain.swift"));
+    const update = topLevel(text, "func runSilentUpdate(");
+    const marker = update.indexOf("guard let marker = updatingCommands(app: app) else { return 0 }");
+    assert.ok(marker >= 0 && marker < update.indexOf('"begin"') && marker < update.indexOf(".startUpdater()"), "runSilentUpdate goes on with no marker to write");
+    assert.ok(update.includes("short(marker.begin)"), "the marker is not written with the command it checked");
+    // Design section 6, step 6: the hand-over asks twice more, so the idle answers of step 3 are not counted again.
+    const handOver = update.slice(update.indexOf("case .handOver:"), update.indexOf("case .end("));
+    assert.match(handOver, /idleBefore = false/);
   });
 
   it("the long upkeep run has no limit, and only the short ones do", () => {

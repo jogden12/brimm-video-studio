@@ -38,6 +38,8 @@ func runUpkeep(app: String) -> Int32 {
 /// update is handed over or is being installed, and turns the main run loop in its default mode until one of those is decided.
 /// Each program it runs here is a short one, given lookLimit; it runs them on the main thread, since there is no window to keep.
 func runSilentUpdate(app: String, updates: String) -> Int32 {
+    // The updater is never started unless the marker is live, so a run that could not write it starts nothing.
+    guard let marker = updatingCommands(app: app) else { return 0 }
     let home = FileManager.default.homeDirectoryForCurrentUser.path
     let environment = ProcessInfo.processInfo.environment
     let me = getpid()
@@ -85,7 +87,7 @@ func runSilentUpdate(app: String, updates: String) -> Int32 {
         let asleep = lastMarked.map { slept(lastMarked: $0, now: at) } ?? false
         if asleep { idleBefore = false }
         guard asleep || lastMarked.map({ at - $0 >= updateMarkEvery }) ?? true else { return }
-        _ = short(updatingCommands(app: app)?.begin)
+        _ = short(marker.begin)
         lastMarked = now()
     }
 
@@ -125,7 +127,8 @@ func runSilentUpdate(app: String, updates: String) -> Int32 {
     var handingOver = false
     var unpackingSince: Double?
 
-    /// What follows `act`: nothing yet, or the program's status. A hand-over starts the two-idle count afresh.
+    /// What follows `act`: nothing yet, or the program's status. A hand-over starts the two-idle count afresh and asks at once: the
+    /// design's step 6 asks twice more, and the idle answers of step 3, from before the download, are not counted again.
     func outcome(_ act: UpkeepAct) -> Int32? {
         switch act {
         case .keepWaiting:
