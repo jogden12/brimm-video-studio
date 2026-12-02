@@ -95,8 +95,11 @@ function styleStep(step) {
 // As the real Claude Code does at each start, in the folder it is started in: its own staging folder for file writes, empty.
 try {
   mkdirSync(join(cwd, ".claude", ".cc-writes"), { recursive: true, mode: 0o700 });
-  // CLAUDE_WORKER_TORN: a write it was stopped in the middle of, left in that folder.
+  // CLAUDE_WORKER_TORN: a write it was stopped in the middle of, left in that folder. "beside" also leaves a settings file beside
+  // that folder, and "elsewhere" one of Studio's own names in public/: neither is Claude Code's doing.
   if (process.env.CLAUDE_WORKER_TORN) writeFileSync(join(cwd, ".claude", ".cc-writes", "half a write"), "torn\n");
+  if (process.env.CLAUDE_WORKER_TORN === "beside") writeFileSync(join(cwd, ".claude", "settings.json"), "{}\n");
+  if (process.env.CLAUDE_WORKER_TORN === "elsewhere") writeFileSync(join(cwd, "public", "AGENTS.md"), "planted\n");
 } catch {
   // The folder is not one it can make it in (a test's project that is a link, say).
 }

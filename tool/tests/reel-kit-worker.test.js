@@ -1190,6 +1190,13 @@ describe("the worker's status", () => {
       mkdirSync(join(dir, ".cc-writes", "deeper"), { recursive: true });
     });
     assert.deepEqual([odd.planted, odd.torn], [[".claude"], []]);
+    // A half-done write with anything beside its folder is not Claude Code's own any more: planted, not torn.
+    const more = plant((dir) => {
+      mkdirSync(join(dir, ".cc-writes"), { recursive: true });
+      writeFileSync(join(dir, ".cc-writes", "half"), "x");
+      writeFileSync(join(dir, "settings.json"), "{}\n");
+    });
+    assert.deepEqual([more.planted, more.torn], [[".claude"], []]);
     // The .claude the walk saw swapped for another of the same shape before it is taken away: not the one looked at, so it stays a find.
     const swapped = (() => {
       rmSync(join(w.project, ".claude"), { recursive: true, force: true });
@@ -1704,10 +1711,17 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
     // One a run whose runner died left is there before the job too.
     mkdirSync(join(w.project, "public", ".claude", ".cc-writes"), { recursive: true, mode: 0o700 });
     const lines = [];
-    const claude = standIn(w);
-    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
+    // The stand-in waits before its last step: while it does, the folder it made at its start, as the real claude does, is there.
+    const claude = standIn(w, "wait");
+    const running = runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
+    await until(() => readState(w.project)?.step === JOBS.edit.at(-2), "the worker to reach its last step but one");
+    assert.ok(lstatSync(join(w.project, ".claude", ".cc-writes")).isDirectory(), "the stand-in made its own at its start");
+    assert.deepEqual(readdirSync(join(w.project, ".claude")), [".cc-writes"]);
+    assert.ok(!existsSync(join(w.project, "public", ".claude")), "the one left before the job was taken away by the look before it");
+    writeFileSync(join(w.project, "work", "go-on"), "");
+    const end = await running;
     assert.equal(end.state, "storyboard", lines.join(" | "));
-    assert.equal(claude.runs().length, 1, "the stand-in ran, and made its own as the real one does");
+    assert.equal(claude.runs().length, 1);
     assert.ok(!existsSync(join(w.project, ".claude")) && !existsSync(join(w.project, "public", ".claude")));
     assert.deepEqual(asides(w), [], "nothing was set aside");
   });
@@ -1726,6 +1740,14 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
     const v = world();
     const ended = await runJob(ctxOf(v), { dir: v.project, job: "edit" }, depsOf(v, standIn(v, "", { CLAUDE_WORKER_TORN: "1" })));
     assert.deepEqual([ended.state, ended.why], ["failed", "own"]);
+    // And a stopped run is excused for nothing but the half-done write: a settings file beside it, or one of Studio's own names
+    // somewhere else in the project, is planted, and the run fails as it always did.
+    for (const also of ["beside", "elsewhere"]) {
+      const x = world();
+      const failed = await runJob(ctxOf(x), { dir: x.project, job: "edit" }, depsOf(x, standIn(x, "usage-limit", { CLAUDE_WORKER_TORN: also })));
+      assert.deepEqual([failed.state, failed.why], ["failed", "own"], also);
+      assert.equal(readState(x.project).state, "failed", also);
+    }
   });
 
   it("throws for a job that is handed no sandbox program, before anything is marked, queued or locked", async () => {
@@ -2020,6 +2042,31 @@ describe("a project swapped for a link while the worker ran is never looked over
     assert.deepEqual(readdirSync(her.hers).sort(), [".claude", "CLAUDE.md"], "nothing was made in her folder");
     assert.deepEqual(readdirSync(join(her.hers, ".claude")), ["settings.json"], "no .cc-writes of a claude started there");
     assert.equal(realpathSync(claude.runs()[0].cwd), realpathSync(w.project), "the worker ran in the project");
+  });
+
+  it("never marks a job queued through a link put at the project's path just before the mark", async () => {
+    const w = world();
+    const her = herFolder(w);
+    // The project reads as queued by a run that has died. As the job looks whether that run still lives (the last look before its
+    // own mark), a process that run left behind puts a link to her folder at the project's path.
+    writeState(w.project, { ...readState(w.project), state: "queued", job: "edit", step: JOBS.edit[0], pid: 999999 });
+    let swapped = false;
+    const alive = (pid) => {
+      if (pid === 999999 && !swapped) {
+        swapped = true;
+        renameSync(w.project, `${w.project} away`);
+        symlinkSync(her.hers, w.project);
+      }
+      return isRunningPid(pid);
+    };
+    const claude = standIn(w);
+    const lines = [];
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { alive, log: (line) => lines.push(line) }));
+    assert.ok(swapped, "the swap was made before the mark");
+    assert.deepEqual([end.state, end.why], ["failed", "unsafe"]);
+    assert.deepEqual(studioFiles(her.hers), [], "nothing was written into her folder");
+    assert.deepEqual(claude.runs(), [], "and nothing was started");
+    assert.ok(lines.some((line) => /no longer the folder Studio made/.test(line)), lines.join(" | "));
   });
 
   it("never writes a refusal inside the lock through a link put at the project's path while the job waited", async () => {

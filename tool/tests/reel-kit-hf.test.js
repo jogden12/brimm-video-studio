@@ -890,6 +890,36 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
     }
   });
 
+  it("never stops again a call that has ended, at its time limit or when serving stops, while its output is still waited for", async () => {
+    // HyperFrames ends at once and well; what it started holds its output open, so its answer waits for `settle`.
+    for (const how of ["its time limit passes", "serving stops"]) {
+      const sent = [];
+      const s = serving({ deps: { settle: 1500, limit: how === "its time limit passes" ? 300 : 60000, track: 1 << 30, kill: (target, signal) => (sent.push([target, signal]), process.kill(target, signal)) } });
+      const pub = join(s.project, "public");
+      let holder = 0;
+      try {
+        writeFileSync(join(pub, "stand-in-holder"), "");
+        const id = s.request(pub, ["check"]);
+        await until(() => existsSync(join(pub, "holder.txt")));
+        holder = Number(readFileSync(join(pub, "holder.txt"), "utf8"));
+        await new Promise((r) => setTimeout(r, 500));
+        assert.ok(!s.answered(id), `${how}: its output is still waited for`);
+        if (how === "serving stops") {
+          await s.server.stop();
+          assert.deepEqual(sent.filter(([, signal]) => signal === "SIGTERM"), [], "nothing was asked to stop: the call had ended, and its number may be another process's");
+        } else {
+          await until(() => s.answered(id));
+          assert.deepEqual(s.answer(id), { out: "done\n", err: "", code: "0" }, "it is answered as it ended, not as one that ran too long");
+          assert.deepEqual(sent.filter(([, signal]) => signal === "SIGTERM"), []);
+          assert.ok(!s.said.some((line) => /running too long/.test(line)), s.said.join(" | "));
+        }
+      } finally {
+        kill(holder);
+        await s.server.stop();
+      }
+    }
+  });
+
   it("takes with a call the child it left in its own group", async () => {
     const s = serving();
     const pub = join(s.project, "public");
@@ -1094,7 +1124,9 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
       for (const id of ["Linked000001", "Hardlink0001", big]) assert.equal(s.answer(id).code, "126", id);
       assert.equal(s.said.filter((line) => /not a request Studio reads/.test(line)).length, 3, s.said.join(" | "));
       assert.deepEqual(s.hfRuns(), [], "nothing ran");
-      // The reader itself: a folder is no request (it opens, and is then seen not to be a file), a plain file of its own is.
+      // The reader itself: a folder is no request, a plain file of its own is. (A folder gives none either way, as reading one
+      // fails: nothing here shows the reader's "is it a plain file" look by itself. That look is for what opens and reads without
+      // being a file, a device or a socket, and each of those is refused by another check too: it holds nothing alone.)
       mkdirSync(join(s.tmp, "a folder"));
       assert.equal(readAsk(join(s.tmp, "a folder")), null);
       assert.deepEqual(readAsk(join(s.tmp, "good-one")), { cwd: pub, pid: process.pid, args: ["check"] });

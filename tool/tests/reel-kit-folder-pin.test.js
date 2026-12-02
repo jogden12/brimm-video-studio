@@ -42,6 +42,7 @@ describe("a folder pinned", () => {
   afterEach(() => {
     pinHooks.afterCheck = null;
     pinHooks.afterRun = null;
+    pinHooks.beforeStep = null;
     assert.equal(process.cwd(), started, "every pin puts the process back where it was");
   });
 
@@ -85,6 +86,26 @@ describe("a folder pinned", () => {
     assert.throws(() => pinned(w.project, () => 1, { into: ["work"] }), { code: UNPINNED });
     assert.throws(() => pinned(w.project, () => 1, { into: ["studio.json"] }), { code: UNPINNED });
     for (const name of ["..", ".", "", "a/b", "a\0"]) assert.throws(() => pinned(w.project, () => 1, { into: [name] }), { code: UNPINNED }, JSON.stringify(name));
+  });
+
+  it("goes into a folder inside only when it is the folder that was looked at: one swapped for a link at that very moment is refused", () => {
+    const w = world();
+    writeFileSync(join(w.hers, "work", "worker-status.json"), "hers\n");
+    writeFileSync(join(w.project, "work", "worker-status.json"), "the project's\n");
+    const ran = [];
+    // Between the look at `work` (a folder of the project's own) and the going into it, it is moved away and a link to hers put there.
+    pinHooks.beforeStep = (name) => {
+      if (name !== "work") return;
+      renameSync(join(w.project, "work"), join(w.project, "work away"));
+      symlinkSync(join(w.hers, "work"), join(w.project, "work"));
+    };
+    assert.throws(() => pinned(w.project, () => ran.push(readFileSync("worker-status.json", "utf8")), { into: ["work"] }), { code: UNPINNED });
+    assert.deepEqual(ran, [], "nothing ran in the folder the link leads to");
+    pinHooks.beforeStep = null;
+    // Put back, it is gone into as before.
+    rmSync(join(w.project, "work"));
+    renameSync(join(w.project, "work away"), join(w.project, "work"));
+    assert.equal(pinned(w.project, () => readFileSync("worker-status.json", "utf8"), { into: ["work"] }), "the project's\n");
   });
 
   it("is never taken inside another pin: what runs in one uses the names of the folder it is in", () => {

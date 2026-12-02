@@ -18,8 +18,9 @@ const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v)
     all is ENOENT.) */
 export const UNPINNED = "EUNPINNED";
 /** A test's hooks into a pin: `afterCheck(dir)` is called once the folder has been checked and before anything runs in it, the moment
-    a swap of its path would matter most; `afterRun(dir)` once what ran in it is done. Never set outside tests. */
-export const pinHooks = { afterCheck: null, afterRun: null };
+    a swap of its path would matter most; `afterRun(dir)` once what ran in it is done; `beforeStep(name)` between the look at a step
+    inside (`into`) and the going into it, the moment a swap of that step would matter. Never set outside tests. */
+export const pinHooks = { afterCheck: null, afterRun: null, beforeStep: null };
 
 const coded = (code, message) => Object.assign(new Error(message), { code });
 const sameEntry = (a, b) => a.dev === b.dev && a.ino === b.ino;
@@ -55,6 +56,7 @@ function enter(full, root, into) {
       throw pinFault(e, "a folder inside could not be looked at");
     }
     if (!step.isDirectory()) throw coded(UNPINNED, "a folder inside is a link, or no folder");
+    pinHooks.beforeStep?.(name);
     try {
       process.chdir(name);
       if (!sameEntry(statSync("."), step)) throw coded(UNPINNED, "a folder inside is not the one looked at");
