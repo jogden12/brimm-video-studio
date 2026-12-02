@@ -24,9 +24,10 @@ import { bashNeeds, bothSpellings, gatedPlaces, realOf as placeReal } from "../p
 import { ENVIRONMENT, studioFolder } from "../studio.js";
 import { CLAUDE_MODEL } from "../unedited.js";
 import {
-  CLAUDE_TMP_MOST, JOBS, OWN_NAMES, WORKER_MODEL, WORKER_TOOLS, claudeTmpOf, enqueue, freshClaudeTmp, freshTmp, jobNotesFile, macLock, queuedOf, readWorkerStatus, workerStatusFile as statusFileOf, macWorkerFile, noteOwnFile, ownFile, processStart, queueFile, queuedFor, runJob, settingsFileOf, statusOf, stopLeftOver, usageLimited,
+  CLAUDE_TMP_MOST, JOBS, MAC_WAIT_MS, OWN_NAMES, WORKER_MODEL, WORKER_TOOLS, claudeTmpOf, enqueue, freshClaudeTmp, freshTmp, jobNotesFile, macLock, queuedOf, readWorkerStatus, workerStatusFile as statusFileOf, macWorkerFile, noteOwnFile, ownFile, processStart, queueFile, queuedFor, runJob, settingsFileOf, statusOf, stopLeftOver, stoppedLine, usageLimited, waitForMac,
   WORKER_OFFERED, workerArgs, workerDecision, workerPrompt, workerSettings, workerStatusFile, workerTmp, hfProfileFile, hfCutoutProfileFile
 } from "../reel-kit-worker.js";
+import { takeEpisodeLock } from "../detached.js";
 import * as own from "../reel-kit-worker-own.js";
 import * as tools from "../reel-kit-worker-tools.js";
 
@@ -2618,5 +2619,155 @@ describe("Claude Code's own temp folder for the worker is a short one of the run
     assert.deepEqual(claude.runs(), []);
     assert.ok(said.some((line) => line.includes("Claude Code's temp folder") && line.includes("44 bytes")), said.join("\n"));
     assert.ok(!existsSync(join(w.home, `claude-${uid}`)));
+  });
+});
+
+describe("a runner that died, its number another process's by now (seam-1)", () => {
+  // As `ps -o lstart=` says a start (processStart): the run that marked it, and whatever got its number since.
+  const THEN = "Mon Oct 26 09:00:00 2026";
+  const NOW = "Tue Dec  1 08:00:00 2026";
+  const reused = (pid) => (pid === 4242 ? NOW : processStart(pid));
+
+  it("reads an edit whose runner died as stopped, also when its number is another process's by now", () => {
+    const w = world();
+    writeState(w.project, { ...readState(w.project), state: "working", job: "edit", step: "cut", pid: 4242, runner: { pid: 4242, start: THEN } });
+    assert.deepEqual([statusOf(w.project, () => true, reused).state, statusOf(w.project, () => true, reused).why], ["stopped", "died"]);
+    writeState(w.project, { ...readState(w.project), state: "queued" });
+    assert.equal(statusOf(w.project, () => true, reused).state, "stopped");
+    // The very run that marked it: at work still.
+    writeState(w.project, { ...readState(w.project), state: "working", runner: { pid: 4242, start: NOW } });
+    assert.equal(statusOf(w.project, () => true, reused).state, "working");
+    // A mark made before a run's start was kept with its number: the number alone, as before.
+    writeState(w.project, { ...readState(w.project), runner: undefined });
+    assert.equal(statusOf(w.project, () => true, reused).state, "working");
+    // A start kept for another number (a mark that changed the pid alone) is never this number's: the number alone.
+    writeState(w.project, { ...readState(w.project), runner: { pid: 999, start: THEN } });
+    assert.equal(statusOf(w.project, () => true, reused).state, "working");
+  });
+
+  it("carries on an edit whose runner died, also when its number is another process's by now, and leaves the live run's", async () => {
+    const w = world();
+    writeState(w.project, { ...readState(w.project), state: "queued", job: "edit", step: "intake", pid: 4242, runner: { pid: 4242, start: THEN } });
+    const ran = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w), { alive: () => true, startOf: reused }));
+    assert.equal(ran.state, "storyboard", JSON.stringify(ran));
+    writeState(w.project, { ...readState(w.project), state: "queued", job: "edit", step: "intake", pid: 4242, runner: { pid: 4242, start: NOW } });
+    const left = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w), { alive: () => true, startOf: reused }));
+    assert.deepEqual([left.state, left.why], ["queued", "running"]);
+  });
+
+  it("marks the project with its runner's start beside its number, at each mark", async () => {
+    const w = world();
+    const marks = [];
+    const watch = setInterval(() => {
+      const s = readState(w.project);
+      if (s?.pid === process.pid) marks.push([s.state, s.runner]);
+    }, 1);
+    try {
+      const ended = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w)));
+      assert.equal(ended.state, "storyboard");
+    } finally {
+      clearInterval(watch);
+    }
+    const mine = processStart(process.pid);
+    assert.equal(typeof mine, "string");
+    assert.ok(marks.length > 0, "a mark of this run's was seen");
+    for (const [state, runner] of marks) assert.deepEqual(runner, { pid: process.pid, start: mine }, state);
+    // A start an earlier run left is never kept with this run's number.
+    writeState(w.project, { ...readState(w.project), state: "failed", pid: 4242, runner: { pid: 4242, start: THEN } });
+    const again = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w), { startOf: (pid) => (pid === process.pid ? null : processStart(pid)) }));
+    assert.equal(again.state, "storyboard");
+    assert.equal(readState(w.project).runner, undefined);
+  });
+
+  it("leaves out a queued job whose run died, also when its number is another process's by now", () => {
+    const w = world();
+    const entry = { id: "q1", episode: "e-1", key: "reel 3", version: null, mode: "lofi", job: "edit", at: "now", pid: 4242, runner: { pid: 4242, start: THEN } };
+    enqueue(w.home, entry, () => true, reused);
+    assert.deepEqual(queuedOf(w.home, "e-1", () => true, reused), []);
+    assert.equal(queuedFor(w.home, "e-1", "reel 3", () => true, reused), null);
+    // The run that queued it: queued still, and kept when the record is next changed.
+    const mine = { pid: process.pid, start: processStart(process.pid) };
+    enqueue(w.home, { ...entry, runner: { pid: 4242, start: NOW } }, () => true, reused);
+    enqueue(w.home, { ...entry, id: "q2", key: "reel 4", pid: process.pid, runner: mine }, () => true, reused);
+    assert.deepEqual(queuedOf(w.home, "e-1", () => true, reused).map((j) => j.id), ["q1", "q2"]);
+    assert.equal(queuedFor(w.home, "e-1", "reel 3", () => true, reused).id, "q1");
+    // One its run died with is left out when the record is next changed, too.
+    const later = (pid) => (pid === 4242 ? "Wed Dec  2 07:00:00 2026" : processStart(pid));
+    enqueue(w.home, { ...entry, id: "q3", key: "reel 5", pid: process.pid, runner: mine }, () => true, later);
+    assert.deepEqual(JSON.parse(readFileSync(queueFile(w.home), "utf8")).jobs.map((j) => j.id), ["q2", "q3"]);
+    // An entry written before a run's start was kept: the number alone, as before.
+    enqueue(w.home, { ...entry, id: "q4", key: "reel 6", runner: undefined }, () => true, reused);
+    assert.equal(queuedFor(w.home, "e-1", "reel 6", () => true, reused).id, "q4");
+  });
+
+  it("puts its runner's start in its own queue entry", async () => {
+    const w = world();
+    let seen = null;
+    const third = join(workFolder(w.home), "Pricing", "Pricing, Reel 3 Reel Kit v1");
+    const scaffold = async (ctx, make) => {
+      seen = queuedOf(w.home, "e-1");
+      mkdirSync(join(third, "work"), { recursive: true });
+      writeState(third, { slug: "abc123-reel-3-v1", key: make.key, mode: make.mode, version: 1, title: make.title });
+      return { dir: third, slug: "abc123-reel-3-v1", version: 1, name: "Pricing, Reel 3 Reel Kit v1" };
+    };
+    const ended = await runJob(ctxOf(w), { job: "edit", episode: "e-1", key: "reel 3", version: null, mode: "lofi", make: { key: "reel 3", mode: "lofi", title: "Reel three" } },
+      depsOf(w, standIn(w), { scaffold }));
+    assert.equal(ended.state, "storyboard");
+    assert.deepEqual(seen.map((j) => [j.pid, j.runner]), [[process.pid, { pid: process.pid, start: processStart(process.pid) }]]);
+  });
+});
+
+describe("waiting for the Mac's Reel Kit lock (seam-1)", () => {
+  /** The Mac's lock held by a run that never lets it go: this very process, which a job of the same process can't take it from. */
+  const holdMac = (w) => {
+    mkdirSync(dirname(macLock(w.home)), { recursive: true });
+    const held = takeEpisodeLock(macLock(w.home), "reelkit edit", () => true);
+    assert.equal(held.taken, true);
+    return held;
+  };
+
+  it("waits longer than any job or render holds the Mac", () => {
+    assert.ok(MAC_WAIT_MS > 4 * 3600 * 1000 && MAC_WAIT_MS > 3 * 3600 * 1000, String(MAC_WAIT_MS));
+  });
+
+  it("gives up once one run has held the Mac that long, and starts the count again for each new holder", async () => {
+    const w = world();
+    const lock = macLock(w.home);
+    holdMac(w);
+    let waits = 0;
+    // A new holder at each of the first five looks: a queue of short jobs ahead of this one.
+    const wait = async () => {
+      waits++;
+      if (waits <= 5) writeFileSync(lock, JSON.stringify({ pid: process.pid, command: "reelkit edit", nonce: `next-${waits}` }));
+    };
+    const took = await waitForMac(lock, "reelkit edit", { alive: () => true, startOf: processStart, wait, every: 1000, most: 3000 });
+    assert.equal(took, null);
+    assert.equal(waits, 5 + 3, "three waits on the last holder, after five holders that each started the count again");
+  });
+
+  it("stops a made project's job that waited that long, marked so, with her line and one for Jason", async () => {
+    const w = world();
+    holdMac(w);
+    const said = [];
+    const claude = standIn(w);
+    const ended = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { waitMost: 60, log: (line) => said.push(line) }));
+    assert.deepEqual([ended.state, ended.why, ended.step], ["stopped", "waited", "intake"]);
+    assert.deepEqual(claude.runs(), []);
+    const status = statusOf(w.project);
+    assert.deepEqual([status.state, status.why], ["stopped", "waited"]);
+    assert.match(stoppedLine(status), /waited/);
+    assert.match(stoppedLine(status), /carry on/);
+    assert.ok(said.some((line) => line.includes("reelkit edit") && line.includes(SLUG)), said.join("\n"));
+  });
+
+  it("takes a new edit that waited that long out of the queue, and makes nothing", async () => {
+    const w = world();
+    holdMac(w);
+    let made = false;
+    const ended = await runJob(ctxOf(w), { job: "edit", episode: "e-1", key: "reel 3", version: null, mode: "lofi", queued: "q1", make: { key: "reel 3", mode: "lofi", title: "Reel three" } },
+      depsOf(w, standIn(w), { waitMost: 60, scaffold: async () => ((made = true), { why: "not made" }) }));
+    assert.deepEqual([ended.state, ended.why, ended.dir], ["failed", "waited", null]);
+    assert.equal(made, false);
+    assert.deepEqual(queuedOf(w.home, "e-1"), []);
   });
 });

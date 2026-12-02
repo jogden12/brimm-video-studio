@@ -1216,3 +1216,24 @@ describe("what a render starts in a session of its own goes with it", () => {
     }
   });
 });
+
+describe("a render that waits for the Mac (seam-1)", () => {
+  it("gives up once one run has held the Mac longer than any job may, renders nothing, and says so, to her and in the log", async () => {
+    const w = world();
+    const lock = macLock(w.home);
+    mkdirSync(dirname(lock), { recursive: true });
+    const held = JSON.stringify({ pid: 424242, command: "reelkit edit", nonce: "n" });
+    writeFileSync(lock, held);
+    const said = [];
+    const alive = (pid) => pid === 424242 || pid === process.pid;
+    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, alive, waitMost: 30, log: (line) => said.push(line) });
+    assert.deepEqual([r.ok, r.why], [false, RENDER_SAY.waited]);
+    assert.deepEqual(w.reelKitRuns(), [], "nothing ran");
+    const state = readState(w.dir);
+    assert.equal(state.rendering, undefined, "its mark comes off");
+    assert.equal(state.lastRender.why, "waited");
+    assert.equal(state.state, "ready", "the edit stays as it was, to render again");
+    assert.equal(readFileSync(lock, "utf8"), held, "the lock is left to the run that holds it");
+    assert.ok(said.some((line) => line.includes("reelkit edit") && line.includes(SLUG)), said.join("\n"));
+  });
+});

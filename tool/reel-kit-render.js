@@ -34,14 +34,14 @@ import { spawn, spawnSync } from "node:child_process";
 import { constants, cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { plainName } from "./app.js";
-import { releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
+import { releaseEpisodeLock } from "./detached.js";
 import { thisCheckout } from "./filing.js";
 import { HF_ANSWERS, HF_ASK, binDir, hfCli, hyperframesPins, kitDir, reelKitEnv, reelKitHome, venvPython } from "./reel-kit.js";
 import { reelKitReady } from "./reel-kit-install.js";
 import { changedInApp, compositionFingerprint, readCapped, readState, writeStateHere } from "./reel-kit-project.js";
 import { pinned, readStateHere, unpinned } from "./reel-kit-state.js";
 import { UNDER_MOST, answersDirOf, askDirOf, clearAnswers, groupsIn, killLeft, noteGroups, processesNow, serveHyperframes, stillThat, stopCall } from "./reel-kit-hf.js";
-import { macLock, macWorkerFile, processStart, settingsFileOf, stopLeftOver, sweepProject, workerTmp } from "./reel-kit-worker.js";
+import { MAC_WAIT_MS, macLock, macWorkerFile, processStart, settingsFileOf, stopLeftOver, sweepProject, waitForMac, workerTmp } from "./reel-kit-worker.js";
 import { holdersOf, rootOf, stopHolders, writeWhole } from "./reel-kit-worker-own.js";
 import { CHROME_NEEDS, MACH_SERVICES, SANDBOX_EXEC, programsOf, renderProfile, sandboxProgram } from "./reel-kit-profile.js";
 import { ownName } from "./reel-kit-worker-tools.js";
@@ -74,6 +74,7 @@ export const RENDER_SAY = Object.freeze({
   unread: "Its project can't be read, so it wasn't rendered: ask Jason.",
   notSetUp: "Reel Kit isn't set up on this Mac as it should be, so it wasn't rendered: ask Jason.",
   busy: "It is being rendered already.",
+  waited: "It waited hours for this Mac while another Reel Kit job held it, so it wasn't rendered: say it again.",
   qaFailed: "Reel Kit's own checks of the render didn't pass, so nothing was kept as an export: ask Jason.",
   failed: "The render didn't finish, so nothing was kept as an export: ask Jason.",
   open: "It is open in HyperFrames or another app on this Mac, so it wasn't rendered: close it there first, then say it again.",
@@ -495,7 +496,8 @@ function othersHolding(dir, run) {
       `error`, `time`, `odd`, `record`, `own`, `planted`), the state left as it is, and she reads its line. The mark comes off, the copy is taken
       away and the lock is let go, whatever happened.
     `deps`: `sandboxExec` (always given: reel-kit-profile.js sandboxProgram), `run` (spawnSync: lsof and ps), `alive`, `startOf`, `wait`, `every` (ms
-    between looks at the lock), `limit`, `grace`, `track`, `settle` (ms its output is waited for once it has ended), `timer` (the clock
+    between looks at the lock), `waitMost` (the worker's MAC_WAIT_MS: once one run has held the Mac's lock that long while this one waited,
+    it gives up, seam-1: nothing is rendered, its mark comes off, `lastRender.why` is "waited" and she reads RENDER_SAY.waited), `limit`, `grace`, `track`, `settle` (ms its output is waited for once it has ended), `timer` (the clock
     its limit runs on: a test's, to start it only once its stand-in is ready), `facts` (settings.js factsOf of ctx.settings by default), `node` (Studio's), `log`,
     `copy` (copyProject; a test's, to change the copy between the steps).
     `ctx`: `home`, `settings`, `checkout`, `node`, `base`, `now`. */
@@ -503,7 +505,7 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
   const {
     sandboxExec, run = spawnSync, alive = isRunning, startOf = processStart, wait = (ms) => new Promise((r) => setTimeout(r, ms)),
     every = 2000, limit = RENDER_MS, grace = 5000, track = 2000, settle = 2000, timer = startClock, facts, node = ctx.node ?? process.execPath,
-    log = () => {}, copy = copyProject
+    log = () => {}, copy = copyProject, waitMost = MAC_WAIT_MS
   } = deps;
   const home = ctx.home;
   sandboxProgram(sandboxExec, "renderReelKit");
@@ -545,11 +547,17 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
 
   const lock = macLock(home);
   mkdirSync(dirname(lock), { recursive: true });
-  let took;
-  for (;;) {
-    took = takeEpisodeLock(lock, "reelkit render", alive);
-    if (took.taken) break;
-    await wait(every);
+  const took = await waitForMac(lock, "reelkit render", { alive, startOf, wait, every, most: waitMost });
+  if (took === null) {
+    // One run held the Mac longer than any job or render may (seam-1): nothing is rendered, and the edit stays ready, to render again.
+    const holder = readCapped(lock, 4096) ?? "";
+    log(`Reel Kit's render of ${slug} waited ${Math.round(waitMost / 3600000)} hours for this Mac, held the whole time by ${holder.slice(0, 300)}, and was not run: Jason looks at what holds the Mac's Reel Kit lock (${lock}).`);
+    try {
+      if (readState(dir)?.rendering?.pid === process.pid) mark({ rendering: undefined, lastRender: { at: at.toISOString(), qa: "", why: "waited" } });
+    } catch {
+      // the mark dies with this run
+    }
+    return refuse(RENDER_SAY.waited);
   }
   // The render's temp folder: one of its own, made new by this run in Reel Kit's tmp/ under a name no one can know before (mkdtemp, for
   // this user alone), never a fixed path (RENDER-1). A process an earlier render left, still confined by that render's profile, may

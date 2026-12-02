@@ -20,7 +20,7 @@ import { installLockFile, installUnfinishedFile } from "../reel-kit-install.js";
 import { EDIT_SAY, FOR_CLAUDE, NOTE_MOST, notesFile, readNotes } from "../reel-kit-commands.js";
 import { compositionFingerprint, entryOf, readState, writeState } from "../reel-kit-project.js";
 import { RENDER_SAY } from "../reel-kit-render.js";
-import { macLock, queueFile, queuedOf } from "../reel-kit-worker.js";
+import { macLock, processStart, queueFile, queuedOf, stoppedLine } from "../reel-kit-worker.js";
 import { pinHooks } from "../reel-kit-state.js";
 import { releaseEpisodeLock, takeEpisodeLock } from "../detached.js";
 import { recordFile, recordText } from "../episode.js";
@@ -61,9 +61,11 @@ function world({ record = {}, edits = [] } = {}) {
   mkdirSync(join(venvPython(t.home), ".."), { recursive: true });
   writeFileSync(venvPython(t.home), "#!/bin/sh\n");
   markReady(t.home);
-  // The stand-in for sandbox-exec, which every call on this Mac is given (reelkit lays a test's own stand-ins over it).
-  t.ctx.deps.reelKit = { sandboxExec: standInSandbox(t.home), claudeTmp: standInClaudeTmp(t.home) };
   const live = new Set();
+  // The stand-in for sandbox-exec, which every call on this Mac is given (reelkit lays a test's own stand-ins over it). The runs her chat
+  // starts here are made-up numbers (from 50000), whose starts no `ps` can say: whatever process has such a number on this Mac is not
+  // theirs (seam-1).
+  t.ctx.deps.reelKit = { sandboxExec: standInSandbox(t.home), claudeTmp: standInClaudeTmp(t.home), startOf: (pid) => (live.has(pid) ? null : processStart(pid)) };
   let next = 50000;
   t.ctx.deps.start = (cmd, args) => {
     t.started.push([cmd, args]);
@@ -812,5 +814,70 @@ describe("her render (plan Task 14)", () => {
     assert.ok(typeof EDIT_SAY.renderPlanted === "string" && EDIT_SAY.renderPlanted !== EDIT_SAY.renderOdd && EDIT_SAY.renderPlanted !== EDIT_SAY.renderBroke);
     assert.match(EDIT_SAY.renderPlanted, /wasn't rendered/);
     assert.doesNotMatch(EDIT_SAY.renderPlanted, /\/|--|\.py\b|\.json\b/);
+  });
+});
+
+describe("a run her chat started, its number another process's by now (seam-1)", () => {
+  const THEN = "Mon Nov 23 10:00:00 2026";
+  /** As `ps` says the starts of the runs her chat starts here (50000 on): first as they started, then once each number is another's. */
+  const startedThen = { reelKit: { startOf: (pid) => (pid >= 50000 && pid < 60000 ? THEN : processStart(pid)) } };
+  const reusedNow = { reelKit: { startOf: (pid) => (pid >= 50000 && pid < 60000 ? "Wed Dec  2 07:00:00 2026" : processStart(pid)) } };
+
+  it("puts each part in the queue with the start of the run it started, and a part whose run is gone waits no more", async () => {
+    const w = world();
+    const r = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "lo-fi"], startedThen);
+    assert.equal(r.code, 0, r.said.join("\n"));
+    const [job] = JSON.parse(readFileSync(queueFile(w.t.home), "utf8")).jobs;
+    assert.deepEqual([job.pid, job.runner], [50000, { pid: 50000, start: THEN }]);
+    assert.deepEqual((await reelkit(w, ["status", FOLDER], startedThen)).said, ["Reel 2 (lo-fi): waiting for its turn."]);
+    // Its number another process's by now: nothing waits, and the part may be asked for again.
+    assert.deepEqual((await reelkit(w, ["status", FOLDER], reusedNow)).said, [EDIT_SAY.none]);
+    const again = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "lo-fi"], reusedNow);
+    assert.equal(again.code, 0, again.said.join("\n"));
+  });
+
+  it("marks an edit with the start of the run it started, and one whose run is gone reads as stopped, to carry on", async () => {
+    const w = world({ edits: [{ n: 2, state: { state: "storyboard", step: "storyboard" } }] });
+    const r = await reelkit(w, ["go", FOLDER, slugOf(2)], startedThen);
+    assert.equal(r.code, 0, r.said.join("\n"));
+    const state = readState(w.dirOf(2));
+    assert.deepEqual([state.state, state.pid, state.runner], ["queued", 50000, { pid: 50000, start: THEN }]);
+    const stopped = stoppedLine({ state: "stopped", step: state.step, why: "died" });
+    assert.ok(!(await reelkit(w, ["status", FOLDER], startedThen)).said.some((line) => line.includes(stopped)));
+    const now = await reelkit(w, ["status", FOLDER], reusedNow);
+    assert.ok(now.said.some((line) => line.includes(stopped)), now.said.join("\n"));
+  });
+
+  it("says a start didn't start when it waited longer than any job holds the Mac, and takes it out of the queue", async () => {
+    const w = world();
+    assert.equal((await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "lofi"])).code, 0);
+    const [words] = startedWords(w);
+    const held = takeEpisodeLock(macLock(w.t.home), "reelkit edit", () => true);
+    assert.ok(held.taken);
+    try {
+      const scaffold = async () => ({ why: "never here" });
+      const half = await reelkit(w, words, { reelKit: { scaffold, claude: claudeOf(w), run, every: 20, waitMost: 60, wait: (ms) => new Promise((done) => setTimeout(done, Math.min(ms, 20))) } });
+      assert.equal(half.code, 1, half.said.join("\n"));
+    } finally {
+      releaseEpisodeLock(macLock(w.t.home), held.text);
+    }
+    w.live.clear();
+    assert.deepEqual(queuedOf(w.t.home, ID, w.t.ctx.deps.alive), []);
+    assert.deepEqual((await reelkit(w, ["status", FOLDER])).said, [`Reel 2: its Reel Kit edit didn't start. ${EDIT_SAY.waited}`]);
+  });
+
+  it("says a render that waited longer than any job holds the Mac rendered nothing, and hands the render its limit", async () => {
+    const w = world({ edits: [{ n: 2 }] });
+    const dir = w.dirOf(2);
+    writeFileSync(join(dir, "edit.py"), `TITLE = "Know your costs"\n`);
+    mkdirSync(join(dir, "public"), { recursive: true });
+    writeFileSync(join(dir, "public", "index.html"), "<html>the composition</html>\n");
+    writeState(dir, { ...readState(dir), state: "ready", job: "finalize", step: "ready", approved: { at: "2026-11-23T10:00:00.000Z" }, fingerprint: compositionFingerprint(dir), lastRender: { at: "2026-12-02T10:00:00.000Z", qa: "", why: "waited" } });
+    assert.deepEqual((await reelkit(w, ["status", FOLDER])).said, [`Reel 2 (lo-fi, version 1): ${EDIT_SAY.renderWaited}`]);
+    const seen = [];
+    const render = async (ctx, given, deps) => (seen.push(deps), { ok: false, file: null, why: RENDER_SAY.waited });
+    const half = await reelkit(w, ["--now", FOLDER, "render", slugOf(2)], { reelKit: { render, waitMost: 60 } });
+    assert.equal(half.code, 1);
+    assert.equal(seen[0].waitMost, 60);
   });
 });

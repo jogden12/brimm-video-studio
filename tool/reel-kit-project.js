@@ -343,7 +343,7 @@ export function startWhy({ record, key, mode, title, home, folder, held, planned
   const projects = projectsOf(record).filter((p) => isObject(p) && p.key === key);
   if (projects.some((p) => !isReelKit(p) && p.state !== KEPT)) return inHyperFrames(part);
   const runs = typeof alive === "function" ? alive : isRunning;
-  if (typeof home === "string" && queuedOf(home, record.id, runs).some((j) => j.key === key && j.id !== queued)) return busy(part);
+  if (typeof home === "string" && queuedOf(home, record.id, runs, startOf).some((j) => j.key === key && j.id !== queued)) return busy(part);
   if (projects.some((p) => isReelKit(p) && atWork(home, folder, p, runs, startOf))) return busy(part);
   return "";
 }
