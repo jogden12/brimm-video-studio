@@ -15,7 +15,7 @@ import { metaNameOf, metaOf } from "../exports.js";
 import { hfDir, kitDir, reelKitHome, venvPython } from "../reel-kit.js";
 import { markReady } from "./reel-kit-ready.js";
 import { compositionFingerprint, projectDirOf, readState, writeState } from "../reel-kit-project.js";
-import { MACH_SERVICES, RENDER_SAY, copyProject, renderProfile, renderReelKit, renderWhy, writeMeta } from "../reel-kit-render.js";
+import { FINAL_RENDER_OFF, MACH_SERVICES, RENDER_SAY, copyProject, renderProfile, renderReelKit, renderWhy, writeMeta } from "../reel-kit-render.js";
 import { asideDir, macLock, macWorkerFile, noteOwnFile } from "../reel-kit-worker.js";
 import { workerSandbox } from "../reel-kit-worker-tools.js";
 import { pinHooks } from "../reel-kit-state.js";
@@ -75,7 +75,8 @@ function world({ scenario = "" } = {}) {
     const pids = held(looks++, args);
     return { status: pids.length ? 0 : 1, stdout: pids.map((pid) => `${pid}\n`).join(""), stderr: "" };
   };
-  const deps = { sandboxExec, run, every: 10, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 10))), log: () => {} };
+  // The final render is switched off in this branch (FINAL_RENDER_OFF); these tests are of the render as it runs once it is on again.
+  const deps = { sandboxExec, run, every: 10, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 10))), log: () => {}, renderOff: false };
   const runs = (path) => (existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
   const hold = (fn) => {
     held = fn;
@@ -89,6 +90,35 @@ const cloneOf = (w) => join(reelKitHome(w.home), "tmp", `${SLUG}.render`, "proje
 const metas = (w) => (existsSync(join(w.dir, "public", "renders")) ? readdirSync(join(w.dir, "public", "renders")).filter((n) => n.endsWith(".meta.json")) : []);
 
 describe("the headless render", () => {
+  it("refuses every real render while the final render is switched off: nothing runs, the lock is not taken, and she reads one plain line", async () => {
+    // Switched off until the render's Python runs with no network (its own PR after RK21's merge): render.py imports the edit.py the
+    // worker writes, and the render profile let it reach this Mac's loopback, where a local server with no login can post for her.
+    assert.equal(FINAL_RENDER_OFF, true);
+    const w = world();
+    const calls = [];
+    const lines = [];
+    const { renderOff, ...deps } = w.deps;
+    const run = (program, args, options) => {
+      calls.push(program);
+      return w.deps.run(program, args, options);
+    };
+    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...deps, run, log: (line) => lines.push(line) });
+    assert.deepEqual(r, { ok: false, file: null, why: RENDER_SAY.off });
+    assert.equal(RENDER_SAY.off, "Reel Kit's final render is switched off on this Mac until Jason's next update: ask Jason.");
+    assert.deepEqual(calls, [], "nothing is run, not even lsof");
+    assert.deepEqual(w.sandboxRuns(), [], "the sandbox is never started");
+    assert.deepEqual(w.reelKitRuns(), [], "Reel Kit's Python is never started");
+    assert.ok(!existsSync(macLock(w.home)), "the Mac's worker lock is not taken");
+    assert.equal(readState(w.dir).rendering, undefined, "the edit is not marked rendering");
+    assert.equal(readState(w.dir).lastRender, undefined, "no render is recorded: it is a refusal, not a failure of her edit");
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /switched off.*FINAL_RENDER_OFF/);
+    // Her chat's own mark for this very run comes off.
+    writeState(w.dir, { ...readState(w.dir), rendering: { pid: process.pid, at: new Date().toISOString() } });
+    await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, deps);
+    assert.equal(readState(w.dir).rendering, undefined);
+  });
+
   it("renders only an approved edit whose fingerprint still matches", async () => {
     const w = world();
     assert.equal(renderWhy(w.dir, readState(w.dir)), "");

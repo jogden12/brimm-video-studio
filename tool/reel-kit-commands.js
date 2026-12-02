@@ -80,7 +80,7 @@ import { PAGE_URL, pageStart } from "./reel-kit-page.js";
 import { processesNow, stopCall } from "./reel-kit-hf.js";
 import { pinned, unpinned } from "./reel-kit-state.js";
 import { JOBS, dequeue, enqueue, macLock, markOpened, noteOwnFile, processStart, queuedOf, runJob, statusOf, stoppedLine, sweepProject, wasOpened } from "./reel-kit-worker.js";
-import { RENDER_SAY, renderReelKit, renderWhy, renderedChanged, renderingBy } from "./reel-kit-render.js";
+import { FINAL_RENDER_OFF, RENDER_SAY, renderReelKit, renderWhy, renderedChanged, renderingBy } from "./reel-kit-render.js";
 import { ownFacts, writeWhole as writeFileWhole } from "./reel-kit-worker-own.js";
 import { appOf, episodeWork, exportsWords, factsOf } from "./settings.js";
 import { PIN, pinFrom } from "./reel-kit.js";
@@ -389,6 +389,7 @@ export const EDIT_SAY = Object.freeze({
   storyboard: `its storyboard is made: say "show me the storyboard" to see it.`,
   pageGo: `its storyboard is made, and you said go on its page: say "go" to have it built.`,
   ready: "it is built and ready to render.",
+  readyOff: "it is built, but Reel Kit's final render is switched off on this Mac until Jason's next update: ask Jason.",
   failed: "it couldn't be made: ask Jason.",
   unread: "what it is at can't be read: ask Jason.",
   notHere: "its project isn't on this Mac.",
@@ -689,11 +690,15 @@ function openFromYou(ctx, dir, status) {
 
 /** Whether the edit whose studio.json says `state` is marked rendering by a run that still runs (her chat's mark, or the render's own), by
     its pid and, when recorded, its start (reel-kit-render.js renderingBy). */
+/** Whether the final render is switched off on this Mac: reel-kit-render.js FINAL_RENDER_OFF (a test gives `renderOff: false` to test the
+    render itself, as it gives renderReelKit's other stand-ins). */
+const renderSwitchedOff = (ctx) => (kitOf(ctx).renderOff ?? FINAL_RENDER_OFF) !== false;
+
 const renderingNow = (ctx, state) => renderingBy(state, (pid) => Boolean(ctx.alive?.(pid)), kitOf(ctx).startOf ?? processStart);
 
 /** An edit's line in `status`, by where it is: its state, and for a ready one, why a render would refuse it (renderWhy) or its last
     render's outcome (studio.json `state`, in the project `dir`). */
-function stateLine(status, state = null, dir = null) {
+function stateLine(status, state = null, dir = null, off = FINAL_RENDER_OFF) {
   if (status === null) return EDIT_SAY.notHere;
   if (status.state === "queued") return EDIT_SAY.waiting;
   if (status.state === "working") return EDIT_SAY.working(status.step, status.minutesLeft);
@@ -707,7 +712,8 @@ function stateLine(status, state = null, dir = null) {
     if (last?.why === "record") return EDIT_SAY.renderUnrecorded;
     if (last?.why === "odd") return EDIT_SAY.renderOdd;
     if (last?.why === "planted") return EDIT_SAY.renderPlanted;
-    return last && typeof last.why === "string" && last.why !== "" ? EDIT_SAY.renderBroke : EDIT_SAY.ready;
+    if (last && typeof last.why === "string" && last.why !== "") return EDIT_SAY.renderBroke;
+    return off ? EDIT_SAY.readyOff : EDIT_SAY.ready;
   }
   if (status.state === "rendered") return (dir === null ? "" : renderedChanged(dir, state)) || EDIT_SAY.rendered;
   if (status.state === "failed") return EDIT_SAY.failed;
@@ -733,7 +739,7 @@ async function editStatus(ctx, words, h) {
     const status = statusFor(ctx, edit.dir);
     const state = edit.dir === null ? null : readState(edit.dir);
     const shown = status && status.state === "storyboard" ? { ...status, pageGo: wentAhead(edit.dir) } : status;
-    ctx.say(`${editSaid(edit.key, edit.mode, edit.version)}: ${renderingNow(ctx, state) ? EDIT_SAY.renderingNow : stateLine(shown, state, edit.dir)}`);
+    ctx.say(`${editSaid(edit.key, edit.mode, edit.version)}: ${renderingNow(ctx, state) ? EDIT_SAY.renderingNow : stateLine(shown, state, edit.dir, renderSwitchedOff(ctx))}`);
     // For her chat alone: the edit's id, which every other edit word names it by (her skill's <edit>).
     if (edit.slug !== "") ctx.say(`${FOR_CLAUDE}${edit.slug}`);
     const needs = (status?.needs ?? []).filter((n) => n && typeof n.text === "string" && typeof n.beat === "string");
@@ -1190,6 +1196,8 @@ async function renderCommand(ctx, words, h) {
   if (isBusy(status)) return refuse(ctx, EDIT_SAY.busy);
   if (status.state === "stopped") return refuse(ctx, stoppedLine(status));
   if (status.state === "failed") return refuse(ctx, EDIT_SAY.failed);
+  // Switched off: refused before anything is marked or started (reel-kit-render.js FINAL_RENDER_OFF).
+  if (renderSwitchedOff(ctx)) return refuse(ctx, RENDER_SAY.off);
   const why = renderWhy(edit.dir, state);
   if (why) return refuse(ctx, why);
   const pid = startJob(ctx, found, ["render", edit.slug]);
@@ -1214,9 +1222,11 @@ async function renderNow(ctx, { found, record }, [slug, ...more], h) {
   }
   const kit = kitOf(ctx);
   const render = kit.render ?? renderReelKit;
-  const given = Object.fromEntries(["run", "startOf", "wait", "every", "limit", "grace", "facts"].filter((k) => kit[k] !== undefined).map((k) => [k, kit[k]]));
+  const given = Object.fromEntries(["run", "startOf", "wait", "every", "limit", "grace", "facts", "renderOff"].filter((k) => kit[k] !== undefined).map((k) => [k, kit[k]]));
   // The sandbox program is always handed on: macOS's own on a Mac, a test's stand-in in a test (renderReelKit takes none by default).
   const ended = await render(ctx, { dir: edit.dir, entry: edit.entry }, { alive: ctx.alive, log: (line) => ctx.say(line), sandboxExec: kit.sandboxExec ?? SANDBOX_EXEC, ...given });
+  // Switched off: said as the refusal it is, not as a render that made nothing.
+  if (!ended.ok && ended.why === RENDER_SAY.off) return refuse(ctx, RENDER_SAY.off);
   ctx.say(`Reel Kit's render of ${slug} ${ended.ok ? "is done" : "made nothing to keep"}.${ended.why ? ` ${ended.why}` : ""}`);
   return ended.ok ? 0 : 1;
 }

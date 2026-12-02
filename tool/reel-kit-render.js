@@ -58,7 +58,17 @@ const OUT_MOST = 8000;
 const SLUG = /^[0-9a-z]{6}-(?:main|reel-[1-9]\d*)-v[1-9]\d*$/;
 
 /** What a render says, in her words. */
+/** The final render is switched off (Jason, 2 December: "Close it before any real render"). Reel Kit's render.py imports the edit.py the
+    worker writes and runs under the render profile, which lets it reach this Mac's loopback; Python is not held by a browser's CORS, and
+    a local server there with no login for local requests (the BRIMM Social Media Tools backend on 127.0.0.1:8000) can turn its approval
+    gate off and schedule posts. So a worker-written edit could post what Sallie never approved. Until the render's Python runs with no
+    network at all, its HyperFrames calls going through Studio's broker (its own pull request, right after RK21's merge), every real
+    render is refused before anything starts. The follow-up takes this switch away, here, and nothing else turns it: no setting, no
+    file, nothing she or a worker can change. (A test gives renderReelKit `renderOff: false` to test the render itself.) */
+export const FINAL_RENDER_OFF = true;
+
 export const RENDER_SAY = Object.freeze({
+  off: "Reel Kit's final render is switched off on this Mac until Jason's next update: ask Jason.",
   changed: (name) => `${name} was changed in HyperFrames, so Reel Kit won't render it: export it from HyperFrames on This Mac.`,
   notBuilt: `It isn't built to render yet: say "go" when its storyboard is right.`,
   rendered: "It is rendered already.",
@@ -437,7 +447,7 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
   const {
     sandboxExec, run = spawnSync, alive = isRunning, startOf = processStart, wait = (ms) => new Promise((r) => setTimeout(r, ms)),
     every = 2000, limit = RENDER_MS, grace = 5000, track = 2000, settle = 2000, timer = startClock, facts, node = ctx.node ?? process.execPath,
-    log = () => {}, copy = copyProject
+    log = () => {}, copy = copyProject, renderOff = FINAL_RENDER_OFF
   } = deps;
   const home = ctx.home;
   sandboxProgram(sandboxExec, "renderReelKit");
@@ -463,6 +473,12 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
       // the mark dies with this run
     }
   };
+  // Switched off (FINAL_RENDER_OFF): refused before anything is run, looked at or locked, and not recorded as a render that failed.
+  if (renderOff !== false) {
+    unmark();
+    log("Reel Kit's final render was refused before it started: it is switched off (reel-kit-render.js FINAL_RENDER_OFF) until the render's Python runs with no network.");
+    return refuse(RENDER_SAY.off);
+  }
   const why = renderWhy(dir, first);
   if (why) {
     unmark();
