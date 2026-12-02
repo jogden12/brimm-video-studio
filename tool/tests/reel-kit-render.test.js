@@ -146,6 +146,11 @@ describe("the headless render", () => {
     assert.equal(render[0].folder, "pipeline");
     assert.equal(render[0].env.REEL_KIT_HOME, reelKitHome(w.home));
     assert.equal(render[0].env.HF_HUB_OFFLINE, "1");
+    // The variables no file of the copy may set for the HyperFrames render.py starts are there already (hyperframesPins), and the
+    // render's own npx runs HyperFrames itself: the worker's two folders are never in its environment.
+    assert.deepEqual([render[0].env.NODE_OPTIONS, render[0].env.HYPERFRAMES_BROWSER_PATH, render[0].env.PRODUCER_HEADLESS_SHELL_PATH, render[0].env.HTTPS_PROXY, render[0].env.GEMINI_API_KEY], ["", "", "", "", ""]);
+    assert.equal(render[0].env.HYPERFRAMES_FFMPEG_PATH, join(reelKitHome(w.home), "tools", "bin", "ffmpeg"));
+    assert.ok(!("STUDIO_HF_ASK" in render[0].env) && !("STUDIO_HF_ANSWERS" in render[0].env));
     // It is run through sandbox-exec, with the profile Studio wrote outside the project.
     const [box] = w.sandboxRuns();
     assert.equal(box.args[0], "-f");

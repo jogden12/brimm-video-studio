@@ -14,7 +14,7 @@
 import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { runningRun } from "./detached.js";
-import { PIN, kitDir, pinFrom, reelKitHome, venvPython } from "./reel-kit.js";
+import { PIN, kitDir, pinFrom, reelKitHome, venvPython, npxAsks } from "./reel-kit.js";
 import { isRunning } from "./run.js";
 import { runProgram } from "./setup/install.js";
 import { workFolder } from "./settings.js";
@@ -44,7 +44,8 @@ function textOf(path) {
 
 /** Whether this Mac's Reel Kit may run a job (spec section 2): the pin's kit is there with Reel Kit's Python, its own check ended READY for
     the pin's version (`.setup-version`, which only that check writes), the venv's `reel-kit.pth` names this kit's pipeline (a pin bumped
-    with the old venv left is not set up), no install is running (its lock held by a live run) and none was left half way (its mark).
+    with the old venv left is not set up), its npx is the one that asks Studio for HyperFrames inside a worker (reel-kit.js npxAsks),
+    no install is running (its lock held by a live run) and none was left half way (its mark).
     `alive` is how a run is known to be running. */
 export function reelKitReady(home, { alive = isRunning } = {}) {
   try {
@@ -57,6 +58,9 @@ export function reelKitReady(home, { alive = isRunning } = {}) {
   if (textOf(join(reelKitHome(home), ".setup-version")) !== PIN.version) return false;
   const minor = PIN.python.split(".").slice(0, 2).join(".");
   if (textOf(join(reelKitHome(home), ".venv", "lib", `python${minor}`, "site-packages", "reel-kit.pth")) !== join(kitDir(home), "pipeline")) return false;
+  // Its npx asks Studio for HyperFrames inside a worker (RK21, option 1): one set up before that would start HyperFrames itself, in the
+  // worker's sandbox, where its Chrome can't run. The install writes it anew.
+  if (!npxAsks(home)) return false;
   if (runningRun(home, "", alive, installLockFile(home)) !== null) return false;
   try {
     lstatSync(installUnfinishedFile(home));

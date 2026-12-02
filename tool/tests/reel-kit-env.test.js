@@ -104,7 +104,7 @@ describe("npxShim inside Studio's Reel Kit worker", () => {
   /** Start the npx as the worker would, and say how it ended once it has. */
   const start = (f, args) => {
     const child = spawn("/bin/sh", [shim, "-y", `hyperframes@${V}`, ...args], { cwd: where, env: f.env });
-    const got = { out: "", err: "", code: null };
+    const got = { out: "", err: "", code: null, pid: child.pid };
     child.stdout.on("data", (d) => (got.out += d));
     child.stderr.on("data", (d) => (got.err += d));
     got.ended = new Promise((done) => child.on("close", (code) => done((got.code = code))));
@@ -123,7 +123,8 @@ describe("npxShim inside Studio's Reel Kit worker", () => {
     await until(() => asked(f.ask).length === 1);
     const [name] = asked(f.ask);
     assert.match(name, /^[A-Za-z0-9]{12}\.ask$/);
-    assert.equal(readFileSync(join(f.ask, name), "utf8"), `${realpathSync(where)}\nsnapshot\n--at\n0.500,1.250\na b\n$x\n\n`);
+    // Its folder, its own pid (Studio stops the call once the npx is gone), then its words, a line each.
+    assert.equal(readFileSync(join(f.ask, name), "utf8"), `${realpathSync(where)}\n${run.pid}\nsnapshot\n--at\n0.500,1.250\na b\n$x\n\n`);
     await new Promise((r) => setTimeout(r, 300));
     assert.equal(run.code, null, "it waits for Studio");
     assert.ok(!existsSync(ran), "HyperFrames was not started");
@@ -146,6 +147,25 @@ describe("npxShim inside Studio's Reel Kit worker", () => {
     await until(() => asked(g.ask).length === 1);
     answer(g, asked(g.ask)[0].slice(0, -4), { code: "0; rm -rf x" });
     assert.equal(await odd.ended, 1);
+  });
+
+  it("stops waiting when Studio's folder for answers has gone: the run is over", async () => {
+    const f = folders();
+    const run = start(f, ["check"]);
+    await until(() => asked(f.ask).length === 1);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(run.code, null, "it waits while the folder is there");
+    rmSync(f.answers, { recursive: true });
+    assert.equal(await run.ended, 125);
+    assert.match(run.err, /Studio/);
+    assert.ok(!existsSync(ran));
+  });
+
+  it("waits longer than a worker's whole job may run, and no longer", () => {
+    const text = npxShim({ node: "/n/node", cli: "/c/x.mjs", version: V });
+    const looks = Number(/-gt (\d+) \]/.exec(text)?.[1]);
+    assert.ok(looks * 0.2 > 4 * 3600, "five looks a second, for more than the four hours a job may take");
+    assert.ok(looks * 0.2 <= 8 * 3600);
   });
 
   it("asks nothing for a word with a new line in it", async () => {

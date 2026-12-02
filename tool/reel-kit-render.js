@@ -33,13 +33,13 @@ import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { plainName } from "./app.js";
 import { releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
 import { thisCheckout } from "./filing.js";
-import { kitDir, reelKitEnv, reelKitHome, venvPython } from "./reel-kit.js";
+import { hyperframesPins, kitDir, reelKitEnv, reelKitHome, venvPython } from "./reel-kit.js";
 import { reelKitReady } from "./reel-kit-install.js";
 import { changedInApp, compositionFingerprint, readCapped, readState, writeState } from "./reel-kit-project.js";
 import { freshTmp, killGroup, macLock, macWorkerFile, processStart, settingsFileOf, stopLeftOver, sweepProject, workerTmp } from "./reel-kit-worker.js";
 import { holdersOf, rootOf, stopHolders, writeWhole } from "./reel-kit-worker-own.js";
 import { CHROME_NEEDS, MACH_SERVICES, SANDBOX_EXEC, programsOf, renderProfile } from "./reel-kit-profile.js";
-import { OWN_NAMES, foldName } from "./reel-kit-worker-tools.js";
+import { foldName, ownName } from "./reel-kit-worker-tools.js";
 import { isRunning } from "./run.js";
 import { factsOf } from "./settings.js";
 
@@ -323,18 +323,17 @@ async function runRender({ home, dir, name, profile, env, sandboxExec, limit, gr
 
 /** Copy the project `dir` into `clone` for a render, by APFS cloning (copy-on-write, so the 4K source costs nothing; a plain copy where
     the disk can't clone), links copied as links (a link in the composition is refused by its fingerprint before this), and with none
-    of Studio's own names (OWN_NAMES, as the Mac's disk folds a name, at any depth: studio.json, the notes for the app's agent, a
-    .claude folder): the copy is the render's, and anything under one of those names found in it afterwards was put there by the render.
+    of Studio's own names (ownName, as the Mac's disk folds a name, at any depth: studio.json, the notes for the app's agent, a
+    .claude folder, a `.env`, which HyperFrames would read its browser's program from): the copy is the render's, and anything under one of those names found in it afterwards was put there by the render.
     The project's renders/ is not copied (an empty one is made): the render's file is all that comes back from it. */
 export function copyProject(dir, clone) {
-  const own = new Set(OWN_NAMES.map(foldName));
   cpSync(dir, clone, {
     recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false, mode: constants.COPYFILE_FICLONE,
     filter: (source) => {
       const rel = relative(dir, source);
       if (rel === "") return true;
       if (rel === "renders") return false;
-      return !rel.split(sep).some((part) => own.has(foldName(part)));
+      return !rel.split(sep).some(ownName);
     }
   });
   mkdirSync(join(clone, "renders"));
@@ -511,7 +510,9 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
       checkout: ctx.checkout ?? thisCheckout(), project: clone, readOnly: [dir], kit: kitDir(home), rkHome: reelKitHome(home),
       facts: facts ?? factsOf(home, ctx.settings, {}), tmp, programs: programsOf(home, node)
     }));
-    const env = { ...reelKitEnv({ home, node, base: ctx.base ?? { HOME: home } }), TMPDIR: tmp };
+    // Reel Kit's own environment, and the variables no file of the copy may set for the HyperFrames render.py starts (reel-kit.js
+    // hyperframesPins: its `.env` loader adds only what is not there already).
+    const env = { ...reelKitEnv({ home, node, base: ctx.base ?? { HOME: home } }), ...hyperframesPins(home), TMPDIR: tmp };
     const ran = await runRender({ home, dir: clone, name, profile, env, sandboxExec, limit, grace, wait });
     const last = { at: began.toISOString(), name };
     const leave = (fields, said) => {

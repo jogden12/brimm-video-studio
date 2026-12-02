@@ -20,7 +20,8 @@
 //     Claude Code does: `<command> <args…>` with the call on standard input),
 //     "hf" (at its first step, each call of CLAUDE_WORKER_HF, a JSON list of { cwd, args }, `cwd` inside the project, made through the npx
 //     first on PATH as `npx -y hyperframes@<CLAUDE_WORKER_HF_PIN> <args…>`, and what it gave back kept in the log as `hf`; a call with
-//     `leave: true` is started and not waited for; with CLAUDE_WORKER_HF_HOLD it then waits for <project>/work/go-on before its next step),
+//     `leave: true` is started and not waited for; with CLAUDE_WORKER_HF_HOLD it then waits for <project>/work/go-on before its next step;
+//     with CLAUDE_WORKER_HF_THEN "usage" it waits for <project>/public/pid.txt, then ends as on a usage limit),
 //     "style" (a style job's steps as the worker would do them: at "style", CLAUDE_WORKER_STYLE, a JSON object, merged into
 //     <project>/style/style.json; at "board", a new board in <project>/style/board, as Reel Kit's board.py writes one),
 //     "swap-link" (at its first step, its project folder, its working folder, moved whole into $TMPDIR and a link put at the project's
@@ -139,14 +140,23 @@ for (const [i, step] of steps.entries()) {
     for (const one of JSON.parse(process.env.CLAUDE_WORKER_HF ?? "[]")) {
       const words = ["-y", `hyperframes@${process.env.CLAUDE_WORKER_HF_PIN}`, ...one.args];
       if (one.leave) {
-        // Started and not waited for: it is left asking when this stand-in ends.
-        spawn("npx", words, { cwd: join(cwd, one.cwd), env, stdio: "ignore", detached: true }).unref();
+        // Started and not waited for, in this stand-in's own process group (as a command of the worker's is in claude's): it is left
+        // asking when this stand-in ends, and goes when the runner stops the group.
+        spawn("npx", words, { cwd: join(cwd, one.cwd), env, stdio: "ignore" }).unref();
         continue;
       }
+      const began = Date.now();
       const got = spawnSync("npx", words, { cwd: join(cwd, one.cwd), env, encoding: "utf8" });
-      hfAnswers.push({ status: got.status, stdout: got.stdout, stderr: got.stderr });
+      hfAnswers.push({ status: got.status, stdout: got.stdout, stderr: got.stderr, ms: Date.now() - began });
     }
     if (process.env.CLAUDE_WORKER_HF_HOLD) while (!existsSync(join(cwd, "work", "go-on"))) await pause(10);
+    if (process.env.CLAUDE_WORKER_HF_THEN === "usage") {
+      // Her usage runs out while Studio is running a call for the worker: only once the call is at work.
+      while (!existsSync(join(cwd, "public", "pid.txt"))) await pause(10);
+      logged();
+      emit({ type: "result", subtype: "error_during_execution", is_error: true, result: "Claude AI usage limit reached. Your limit resets at 3pm." });
+      process.exit(1);
+    }
   }
   if (scenario === "stubborn" && i === 0) {
     process.on("SIGTERM", () => {});

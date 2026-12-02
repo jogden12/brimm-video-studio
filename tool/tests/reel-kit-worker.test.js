@@ -10,7 +10,7 @@ import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, rea
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HF_ANSWERS, HF_ASK, PIN, binDir, hfCli, hfDir, kitDir, npxShim, reelKitHome, venvPython } from "../reel-kit.js";
+import { HF_ANSWERS, HF_ASK, PIN, binDir, hfCli, hfDir, hyperframesPins, kitDir, npxShim, reelKitEnv, reelKitHome, venvPython } from "../reel-kit.js";
 import { answersDirOf, askDirOf } from "../reel-kit-hf.js";
 import { CHROME_NEEDS, renderProfile } from "../reel-kit-profile.js";
 import { isRunning as isRunningPid } from "../run.js";
@@ -22,7 +22,7 @@ import { ENVIRONMENT, studioFolder } from "../studio.js";
 import { CLAUDE_MODEL } from "../unedited.js";
 import {
   JOBS, OWN_NAMES, WORKER_MODEL, WORKER_TOOLS, enqueue, jobNotesFile, macLock, queuedOf, readWorkerStatus, workerStatusFile as statusFileOf, macWorkerFile, noteOwnFile, ownFile, processStart, queueFile, queuedFor, runJob, settingsFileOf, statusOf, usageLimited,
-  workerArgs, workerDecision, workerPrompt, workerSettings, workerStatusFile, workerTmp, hfProfileFile, hfRunningFile
+  workerArgs, workerDecision, workerPrompt, workerSettings, workerStatusFile, workerTmp, hfProfileFile
 } from "../reel-kit-worker.js";
 import * as own from "../reel-kit-worker-own.js";
 import * as tools from "../reel-kit-worker-tools.js";
@@ -59,13 +59,14 @@ function world() {
   mkdirSync(bin, { recursive: true });
   for (const name of ["ffmpeg", "ffprobe", "node", "python3"]) writeFileSync(join(bin, name), "#!/bin/sh\n");
   // Reel Kit's npx as an install writes it, and a stand-in for the pinned HyperFrames' program where an install puts it: it writes each
-  // run to a log (its words, its folder), prints a line for `check`, and for a word `wait` writes its pid and stays until it is stopped.
+  // run to a log (its words, its folder, its whole environment) and prints a line. A file `stand-in-wait` in the folder it is run in
+  // makes it write its pid (pid.txt) and stay until it is stopped, SIGTERM ignored: never a word, as the table admits only Reel Kit's.
   const cli = hfCli(home);
   mkdirSync(dirname(cli), { recursive: true });
-  writeFileSync(cli, `import { appendFileSync, writeFileSync } from "node:fs";
+  writeFileSync(cli, `import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
-appendFileSync(${JSON.stringify(join(home, "hyperframes.log"))}, JSON.stringify({ args, cwd: process.cwd() }) + "\\n");
-if (args.includes("wait")) {
+appendFileSync(${JSON.stringify(join(home, "hyperframes.log"))}, JSON.stringify({ args, cwd: process.cwd(), env: process.env }) + "\\n");
+if (existsSync("stand-in-wait")) {
   writeFileSync("pid.txt", String(process.pid));
   process.on("SIGTERM", () => {});
   setInterval(() => {}, 1000);
@@ -560,7 +561,7 @@ describe("the worker's tools", () => {
     const both = (path) => bothSpellings(real(path));
     const AS = join(w.home, "Library", "Application Support");
     const cased = (name) => [...new Set([name, name.toLowerCase(), name.toUpperCase()])];
-    assert.deepEqual(OWN_NAMES, ["studio.json", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude", ".mcp.json", ".git", ".npmrc"]);
+    assert.deepEqual(OWN_NAMES, ["studio.json", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude", ".mcp.json", ".git", ".npmrc", ".env"]);
     assert.deepEqual(settings.sandbox, {
       enabled: true,
       failIfUnavailable: true,
@@ -1367,10 +1368,22 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
   const jsonLines = (path) => (existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
   const SLUG = "abc123-reel-2-v1";
   const asks = (list) => ({ CLAUDE_WORKER_HF: JSON.stringify(list), CLAUDE_WORKER_HF_PIN: PIN.hyperframes.version });
+  /** The stand-in HyperFrames' runs on this made-up Mac: its words, its folder, its whole environment. */
+  const hfRuns = (w) => jsonLines(join(w.home, "hyperframes.log"));
 
-  it("gives the worker the two folders, runs what it asks under Studio's profile, and refuses what the table refuses", async () => {
+  it("gives the worker the two folders, runs what it asks under Studio's profile and in Studio's own environment, and refuses the rest at once", async () => {
     const w = world();
-    const claude = standIn(w, "hf", asks([{ cwd: "public", args: ["check"] }, { cwd: "public", args: ["render", "-o", "video.mp4"] }, { cwd: "cards/c1", args: ["snapshot", "--at", "0.500", "--no-end", "--describe", "false"] }]));
+    const sb = join(w.project, "work", "sandbox", "s1");
+    for (const folder of ["clip", "clips"]) mkdirSync(join(sb, folder), { recursive: true });
+    mkdirSync(join(w.project, "assets"), { recursive: true });
+    const clip = ["render", "-q", "looks", "--quiet", "-w", "3", "-o", join(sb, "clips", "0.50-2.00.silent.mp4")];
+    const claude = standIn(w, "hf", asks([
+      { cwd: "public", args: ["check"] },
+      { cwd: "public", args: ["render", "-q", "delivery", "--quiet", "-o", "video.mp4"] },
+      { cwd: "cards/c1", args: ["snapshot", "--at", "0.500", "--no-end", "--describe", "false"] },
+      { cwd: "work/sandbox/s1/clip", args: clip },
+      { cwd: ".", args: ["remove-background", "assets/aroll.mp4", "-o", "assets/subject.webm", "--quality", "best"] }
+    ]));
     const lines = [];
     const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
     assert.equal(end.state, "storyboard", JSON.stringify(end));
@@ -1379,16 +1392,27 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
     // The worker is told where to ask and where the answers come: its temp folder, and a place it reads and never writes.
     assert.equal(run.env[HF_ASK], askDirOf(tmp));
     assert.equal(run.env[HF_ANSWERS], answersDirOf(w.rkHome, SLUG));
-    // What its npx gave back, call by call: Studio's answer.
-    assert.deepEqual(run.hf.map((r) => r.status), [0, 126, 0]);
+    // What its npx gave back, call by call: Studio's answer. A refusal comes at once, in one plain line.
+    assert.deepEqual(run.hf.map((r) => r.status), [0, 126, 0, 0, 126]);
     assert.equal(run.hf[0].stdout, "9 layout samples\n");
     assert.match(run.hf[1].stderr, /does not run HyperFrames that way/);
-    assert.ok(lines.some((line) => /refused/.test(line) && line.includes("video.mp4")));
-    // Studio ran the two allowed ones, each through sandbox-exec with the run's profile, in the folder asked.
+    assert.match(run.hf[4].stderr, /cutout/);
+    for (const refused of [run.hf[1], run.hf[4]]) assert.ok(refused.ms < 5000, `a refusal waited ${refused.ms} ms`);
+    assert.ok(lines.some((line) => /refused/.test(line) && /render/.test(line)) && lines.some((line) => /refused/.test(line) && /remove-background/.test(line)), lines.join(" | "));
+    // Studio ran the three allowed ones, each through sandbox-exec with the run's profile, in the folder asked, word for word.
     const profile = hfProfileFile(w.home, SLUG);
     const ran = jsonLines(join(w.home, "sandbox-exec.log"));
-    assert.deepEqual(ran.map((r) => r.args.slice(0, 5)), [["-f", profile, process.execPath, hfCli(w.home), "check"], ["-f", profile, process.execPath, hfCli(w.home), "snapshot"]]);
-    assert.deepEqual(jsonLines(join(w.home, "hyperframes.log")).map((r) => r.cwd), [realpathSync(join(w.project, "public")), realpathSync(join(w.project, "cards", "c1"))]);
+    assert.deepEqual(ran.map((r) => r.args.slice(0, 5)), [["-f", profile, process.execPath, hfCli(w.home), "check"], ["-f", profile, process.execPath, hfCli(w.home), "snapshot"], ["-f", profile, process.execPath, hfCli(w.home), "render"]]);
+    assert.deepEqual(hfRuns(w).map((r) => r.cwd), [realpathSync(join(w.project, "public")), realpathSync(join(w.project, "cards", "c1")), realpathSync(join(sb, "clip"))]);
+    assert.deepEqual(hfRuns(w)[2].args, clip);
+    // HyperFrames' environment is Studio's alone: Reel Kit's own, the variables no file may set, the run's temp folder. Never the two
+    // folders (it asks Studio for nothing), and nothing of the worker's or of the command that asked.
+    const own = ["__CF_USER_TEXT_ENCODING", "PWD", "OLDPWD", "SHLVL", "_", "SANDBOX_EXEC_LOG"];
+    for (const one of hfRuns(w)) {
+      const given = Object.fromEntries(Object.entries(one.env).filter(([name]) => !own.includes(name)));
+      assert.deepEqual(given, { ...reelKitEnv({ home: w.home, node: process.execPath, base: { HOME: w.home, LANG: "en_US.UTF-8" } }), ...hyperframesPins(w.home), TMPDIR: tmp });
+      assert.ok(!(HF_ASK in one.env) && !(HF_ANSWERS in one.env) && one.env.NODE_OPTIONS === "" && one.env.PRODUCER_HEADLESS_SHELL_PATH === "");
+    }
     // The profile is the render's, for this project and this run's temp folder, with what RK21 found Chrome needs, kept beside the
     // worker's settings: out of the worker's reach.
     const facts = factsOf(w.home, settingsOf(w.home), {});
@@ -1403,33 +1427,77 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
     assert.equal(settings.sandbox.allowUnsandboxedCommands, false);
     assert.ok(!("excludedCommands" in settings.sandbox));
     assert.ok(!("allowLocalBinding" in settings.sandbox.network) && !("allowMachLookup" in settings.sandbox.network));
+    // What Studio answered is gone with the run: the next project's worker reads the same place.
+    assert.ok(!existsSync(answersDirOf(w.rkHome, SLUG)));
   });
 
-  it("stops what it still runs for the worker once the worker has ended, and leaves no list of them behind", async () => {
+  it("keeps the Mac's record naming the worker's claude while it serves, with each call it runs beside it, and stops them when the worker ends", async () => {
     const w = world();
+    writeFileSync(join(w.project, "public", "stand-in-wait"), "");
     // The worker starts a call and goes on without waiting for it (a helper agent's, say), and ends while Studio still runs it.
-    const claude = standIn(w, "hf", { ...asks([{ cwd: "public", args: ["snapshot", "--describe", "wait"], leave: true }]), CLAUDE_WORKER_HF_HOLD: "1" });
-    const ending = runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { grace: 200 }));
+    const claude = standIn(w, "hf", { ...asks([{ cwd: "public", args: ["check"], leave: true }]), CLAUDE_WORKER_HF_HOLD: "1" });
+    let claudePid = 0;
+    const ending = runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { grace: 200, started: (pid) => (claudePid = pid) }));
     const pidFile = join(w.project, "public", "pid.txt");
     await until(() => existsSync(pidFile), "Studio started HyperFrames for the worker");
     const pid = Number(readFileSync(pidFile, "utf8"));
-    assert.deepEqual(JSON.parse(readFileSync(hfRunningFile(w.home), "utf8")).map((one) => typeof one.pid), ["number"], "what runs is noted for the next job");
+    await until(() => JSON.parse(readFileSync(macWorkerFile(w.home), "utf8")).hf?.length === 1, "the call is in the record");
+    const record = JSON.parse(readFileSync(macWorkerFile(w.home), "utf8"));
+    assert.equal(record.pid, claudePid, "the record still names the worker's claude");
+    assert.equal(record.start, processStart(claudePid));
+    assert.equal(record.dir, w.project);
+    // Each call by its pid and when it started: without the start, the next job would stop nothing (a pid is used again).
+    assert.ok(Number.isInteger(record.hf[0].pid) && record.hf[0].pid !== claudePid);
+    assert.equal(record.hf[0].start, processStart(record.hf[0].pid));
     writeFileSync(join(w.project, "work", "go-on"), "");
     const end = await ending;
     assert.equal(end.state, "storyboard", JSON.stringify(end));
-    await until(() => !isRunningPid(pid), "HyperFrames went with the worker, SIGTERM ignored or not");
-    assert.deepEqual(JSON.parse(readFileSync(hfRunningFile(w.home), "utf8")), []);
+    await until(() => !isRunningPid(pid) && !isRunningPid(record.hf[0].pid), "HyperFrames went with the worker, SIGTERM ignored or not");
+    assert.ok(!existsSync(macWorkerFile(w.home)), "the record goes when the worker has");
   });
 
-  it("stops what it runs for the worker when the worker runs out of time", async () => {
+  it("stops a call in flight when the worker is stopped: her usage ran out while HyperFrames was at work", async () => {
     const w = world();
-    const claude = standIn(w, "hf", asks([{ cwd: "public", args: ["snapshot", "--describe", "wait"] }]));
-    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { limit: 3000, grace: 200 }));
-    assert.deepEqual([end.state, end.why], ["stopped", "time"]);
-    // Whether or not the call had started by then, nothing of it is left, and the list is empty or was never written.
-    const pidFile = join(w.project, "public", "pid.txt");
-    if (existsSync(pidFile)) await until(() => !isRunningPid(Number(readFileSync(pidFile, "utf8"))), "HyperFrames went with the worker");
-    assert.deepEqual(existsSync(hfRunningFile(w.home)) ? JSON.parse(readFileSync(hfRunningFile(w.home), "utf8")) : [], []);
+    writeFileSync(join(w.project, "public", "stand-in-wait"), "");
+    const claude = standIn(w, "hf", { ...asks([{ cwd: "public", args: ["check"], leave: true }]), CLAUDE_WORKER_HF_THEN: "usage" });
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { grace: 200 }));
+    assert.deepEqual([end.state, end.why], ["stopped", "usage"]);
+    // The stand-in ended only once the call was running, so it was in flight when the worker stopped.
+    const pid = Number(readFileSync(join(w.project, "public", "pid.txt"), "utf8"));
+    await until(() => !isRunningPid(pid), "HyperFrames went with the worker");
+    assert.equal(hfRuns(w).length, 1);
+    assert.ok(!existsSync(macWorkerFile(w.home)));
+  });
+
+  it("stops, before the next job, a worker and the HyperFrames calls a dead runner left running", async () => {
+    const w = world();
+    const worker = spawn("/bin/sleep", ["60"], { stdio: "ignore", detached: true });
+    const left = spawn("/bin/sleep", ["60"], { stdio: "ignore", detached: true });
+    const mine = spawn("/bin/sleep", ["60"], { stdio: "ignore", detached: true });
+    for (const child of [worker, left, mine]) child.unref();
+    try {
+      mkdirSync(dirname(macWorkerFile(w.home)), { recursive: true });
+      // The record a runner that died left: its claude, a call it surely started (its start time matches), a pid with another start
+      // (used again since, so never stopped), and an entry that is no pid at all.
+      writeFileSync(macWorkerFile(w.home), JSON.stringify({
+        pid: worker.pid, start: processStart(worker.pid), dir: w.project, at: new Date().toISOString(),
+        hf: [{ pid: left.pid, start: processStart(left.pid) }, { pid: mine.pid, start: "Mon Jan  1 00:00:00 2001" }, { pid: "x" }, null]
+      }));
+      const lines = [];
+      const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w), { grace: 200, log: (line) => lines.push(line) }));
+      assert.equal(end.state, "storyboard");
+      await until(() => !isRunningPid(left.pid) && !isRunningPid(worker.pid), "the worker and the call left running were stopped");
+      assert.ok(isRunningPid(mine.pid), "a pid that is another process now is left alone");
+      assert.ok(lines.some((line) => /HyperFrames call left running/.test(line)), lines.join(" | "));
+    } finally {
+      for (const child of [worker, left, mine]) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          // gone, as it should be
+        }
+      }
+    }
   });
 
   it("starts no worker when Studio can't serve its HyperFrames requests, and says so", async () => {
@@ -1446,40 +1514,13 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
     assert.ok(lines.some((line) => /HyperFrames/.test(line) && /could not be/.test(line)), lines.join(" | "));
   });
 
-  it("stops, before the next job, a HyperFrames call a dead runner left running", async () => {
-    const w = world();
-    const left = spawn("/bin/sleep", ["60"], { stdio: "ignore", detached: true });
-    left.unref();
-    try {
-      const mine = spawn("/bin/sleep", ["60"], { stdio: "ignore", detached: true });
-      mine.unref();
-      try {
-        mkdirSync(dirname(hfRunningFile(w.home)), { recursive: true });
-        // One it surely started (its start time matches), and a pid with another start: used again since, so never killed.
-        writeFileSync(hfRunningFile(w.home), JSON.stringify([{ pid: left.pid, start: processStart(left.pid) }, { pid: mine.pid, start: "Mon Jan  1 00:00:00 2001" }, { pid: "x" }]));
-        const lines = [];
-        const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w), { grace: 200, log: (line) => lines.push(line) }));
-        assert.equal(end.state, "storyboard");
-        await until(() => !isRunningPid(left.pid), "the call left running was stopped");
-        assert.ok(isRunningPid(mine.pid), "a pid that is another process now is left alone");
-        assert.ok(lines.some((line) => /HyperFrames call left running/.test(line)));
-      } finally {
-        process.kill(-mine.pid, "SIGKILL");
-      }
-    } finally {
-      try {
-        process.kill(-left.pid, "SIGKILL");
-      } catch {
-        // gone, as it should be
-      }
-    }
-  });
-
-  it("tells the worker so in WORKER.md: the same commands, run by Studio, and a refusal is not tried another way", () => {
+  it("tells the worker so in WORKER.md: the same commands, run by Studio, their exact words, and a refusal is not tried another way", () => {
     const worker = readFileSync(join(CHECKOUT, "tool", "reel-kit", "WORKER.md"), "utf8");
     assert.match(worker, /Studio runs HyperFrames for you/);
     assert.match(worker, /ends 126/);
     assert.match(worker, /storyboard\.py.*fxclip\.py|fxclip\.py.*storyboard\.py/s);
+    assert.match(worker, /--describe false/);
+    assert.match(worker, /timeout/);
     assert.doesNotMatch(worker, /whether HyperFrames' headless browser runs inside/);
     assert.doesNotMatch(worker, /excludedCommands|dangerouslyDisableSandbox/);
   });

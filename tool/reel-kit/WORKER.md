@@ -25,14 +25,17 @@ Reel Kit's own tools and HyperFrames. HyperFrames' headless browser can't run in
 `"BIN/npx"` starts nothing itself, it hands the call to Studio and waits for what HyperFrames printed and how it ended. Studio checks
 each call against this same list and runs it in a sandbox of its own (no internet, writes only in `PROJECT` and `TMPDIR`). Reel Kit's
 own scripts that use HyperFrames (`storyboard.py`, `fxsandbox.py`, `fxclip.py`, and `board.py` in a style job) go the same way, with
-nothing for you to do. A HyperFrames call that ends 126 with "Studio's Reel Kit worker does not run HyperFrames that way" was refused:
-it is not tried another way. Studio looks over the project
+nothing for you to do. A HyperFrames call that ends 126 with a line starting "Studio's Reel Kit worker" was refused: it is not tried
+another way. Two things Studio refuses for now, each with a line that says so: HyperFrames' background removal (so `cutout.py`
+can't make the cutout yet), and a browser for an effect's own script. A call is stopped when the command that asked for it ends,
+so give a long command its time: pass a `timeout` of 600000 with `storyboard.py`, `fxsandbox.py`, `fxclip.py` and a card's
+`render`. Studio looks over the project
 before and after every run, once your process group has stopped (a process still holding the project open is noted, not stopped): one of Studio's
 own names anywhere in it, in any case or any letters the Mac's disk takes for the same name, that Studio did not write itself (it
 keeps its own list, where you can't reach it) is moved out of the project, to a place of Studio's you can't reach, and fails the run.
 
 - **Files:** Read, Glob and Grep inside `PROJECT` and `KIT`. Write and Edit inside `PROJECT` only. Never write `studio.json`
-  (Studio's own), a `CLAUDE.md`, an `AGENTS.md`, a `.mcp.json`, an `.npmrc`, or anything in a `.claude` or `.git` folder. Always give a whole path, never one with `..`.
+  (Studio's own), a `CLAUDE.md`, an `AGENTS.md`, a `.mcp.json`, an `.npmrc`, a `.env`, or anything in a `.claude` or `.git` folder. Always give a whole path, never one with `..`.
   A link that leads out of `PROJECT` is refused.
 - **Commands:** one program and its words per command, in the foreground (never `run_in_background`), with every path in double quotes when it has a space in it. No `;`, `&&`,
   `||`, `|`, redirects (`>`, `<`), `&` at the end, `$`, backticks, `~`, globs (`*`, `?`), single quotes or new lines. The
@@ -48,11 +51,14 @@ keeps its own list, where you can't reach it) is moved out of the project, to a 
     `KIT` too), named plainly: no protocol (`http:`, `concat:`, `file:`, `pipe:`), no `|`, `'`, `[`, `]`, `;` or `*` in any word,
     no option read from a file (`-/…`, `*_script`), no `-safe`, and `-f` only for a plain format (`null`, `mp4`, `mov`, `wav`,
     `mp3`, `image2`, `png` and the like; never `tee`, `concat`, `hls`, `segment` or `lavfi`).
-  - `"BIN/npx" -y hyperframes@0.8.139 check`, `lint` or `snapshot …`, run in `PROJECT/public` or a folder under
-    `PROJECT/cards/` or `PROJECT/fx/`. To get there, `cd "<that folder>"` on its own first. Never `--url`, `publish` or anything of
-    the cloud. (Studio runs it, as said above: the command is the same.)
-  - `"BIN/npx" -y hyperframes@0.8.139 render … -o <id>.mp4` only for a card: run in its own folder under `PROJECT/cards/`, with one
-    `-o` (or `--output`) inside that same folder. Never a render of the video, in `public/` or anywhere else: Studio renders it.
+  - `"BIN/npx" -y hyperframes@0.8.139 check`, `lint`, or `snapshot --at <t1,t2,…> --no-end --describe false`, run in
+    `PROJECT/public`, a folder under `PROJECT/cards/` or `PROJECT/fx/`, or an effect's sandbox, `PROJECT/work/sandbox/<name>/public`.
+    To get there, `cd "<that folder>"` on its own first. Exactly these words: `check` and `lint` take no other word, and a snapshot
+    always says `--describe false`. Never a folder or a file named on its own, never another option, `--url`, `publish` or anything
+    of the cloud. (Studio runs it, as said above: the command is the same.)
+  - `"BIN/npx" -y hyperframes@0.8.139 render -q delivery --quiet -o <id>.mp4` only for a card: run in its own folder under
+    `PROJECT/cards/`, its one `-o` (or `--output`) a new `.mp4` directly in that card's folder (`-q` may be `draft` or `looks`, and
+    `-w <n>` may be added; nothing else). Never a render of the video, in `public/` or anywhere else: Studio renders it.
   - `/bin/cp "<source>" "<destination>"`, or `/bin/cp -R …` for a folder: one source, from `KIT`, `PROJECT` or `REEL_KIT_HOME`'s
     `vendor/`, `style/`, `fx/` or `cards/`, one destination inside `PROJECT`, and no other flag. This is how a card's folder is
     started, as `CARD_BRIEF.md` says.
@@ -122,8 +128,9 @@ As Reel Kit's step 3, with these changes:
   Read KIT, never write in it. Every command is one program and its words, spelled exactly as listed here, with no shell operators:
   `"PY" "KIT/pipeline/<script>.py" "PROJECT" …`, `"BIN/ffmpeg" -protocol_whitelist file,pipe …` (again before every further
   `-i`), `"BIN/ffprobe" -protocol_whitelist file,pipe …`, `/bin/cp [-R] "<source>" "<destination>"`
-  (one source, into PROJECT), and `"BIN/npx" -y hyperframes@0.8.139 check|lint|snapshot …` after `cd` into your own folder; a card
-  renders only itself, in its own folder, with `-o <id>.mp4`. No web, no generators, no other agents, never render the video."
+  (one source, into PROJECT), and `"BIN/npx" -y hyperframes@0.8.139 check`, `lint` or `snapshot --at <times> --no-end --describe false`
+  after `cd` into your own folder, with no other word; a card renders only itself, in its own folder, with `render -q delivery --quiet
+  -o <id>.mp4`. No web, no generators, no other agents, never render the video."
   Give the places spelled as the job below spells them, with no `PATH=` prefix.
 - Review every still at full size; send fixes back to the same agent. With no helper agents, build each yourself from the same brief.
 - Layered effects (the room, tracks, depth) as Reel Kit's step 4, with the room only from the take (`EMPTY`), a clip of it she gave

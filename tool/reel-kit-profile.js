@@ -48,6 +48,12 @@ export const CHROME_NEEDS = Object.freeze([
   "(allow system-sched)"
 ]);
 
+/** Any `.env` or `.env.<something>` file, in any case, wherever it is, as a regular expression of the profile's: never read under the
+    profile. HyperFrames 0.8.139 reads `<the folder it is run in>/.env` before any command and adds every variable not already set (the
+    program it starts as its browser, its ffmpeg, node's own options); denied, its read fails and it goes on without (the RK21 design
+    review, 2026-12-01). A folder of that name is not meant, nor `.venv`. */
+const ENV_FILE = "/\\.[eE][nN][vV](\\.[^/]*)?$";
+
 /** A name in a regular expression that matches it in either case, letter by letter: `[cC][lL]…`, anything else escaped. */
 const anyCase = (name) => [...name].map((ch) => (ch.toLowerCase() !== ch.toUpperCase() ? `[${ch.toLowerCase()}${ch.toUpperCase()}]` : ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).join("");
 /** A path as the start of a regular expression, each character that means something in one escaped. */
@@ -84,6 +90,7 @@ function above(path) {
       links to), by the folder it is installed in unless that is the home or above it, then by itself;
     - every read the worker's sandbox denies (the whole home in both spellings, the gated places, the checkout, the worker settings' folder
       and her folder) denied;
+    - (after the reads below: no `.env` file anywhere, ENV_FILE)
     - the folders above each place read back in looked at (their names only, never their contents), and the places the worker's sandbox
       reads back in, but for the three of Claude Code's own (places.js bashNeeds), which no render needs: the project, `tmp`, KIT, Reel
       Kit's HyperFrames, HyperFrames' Chrome and REEL_KIT_HOME's own folders; and `readOnly`, read and never written;
@@ -125,6 +132,7 @@ export function renderProfile({ checkout, project, kit, rkHome, facts, tmp, prog
     `(deny file-read* ${filter("subpath", box.denyRead)})`,
     `(allow file-read-metadata ${filter("literal", looks)})`,
     `(allow file-read* ${filter("subpath", reads)})`,
+    `(deny file-read* (regex ${stringOf(ENV_FILE)}))`,
     `(allow file-write* ${filter("subpath", writes)})`,
     `(allow file-write-data ${filter("literal", DEVICE_WRITES)})`,
     `(deny file-write* ${filter("subpath", box.denyWrite)})`,

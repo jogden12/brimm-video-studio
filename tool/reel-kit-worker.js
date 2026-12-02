@@ -23,7 +23,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
 import { thisCheckout } from "./filing.js";
-import { HF_ANSWERS, HF_ASK, binDir, hfCli, kitDir, npxAsks, reelKitEnv, reelKitHome } from "./reel-kit.js";
+import { HF_ANSWERS, HF_ASK, binDir, hfCli, hyperframesPins, kitDir, npxAsks, reelKitEnv, reelKitHome } from "./reel-kit.js";
 import { compositionFingerprint, readCapped, readState, scaffold, writeState } from "./reel-kit-project.js";
 import { factsOf } from "./settings.js";
 import { JOBS, JOB_ENDS, notesOf, startFault, usageLimited, workerPrompt } from "./reel-kit-worker-jobs.js";
@@ -32,7 +32,7 @@ import { appsOwn, killGroup, noteOwn, rootOf, stopHolders, sweepOwn, writeWhole 
 /** How a process group is stopped (reel-kit-worker-own.js), named here for the render. */
 export { killGroup };
 import { WORKER_TOOLS, styleWrapperOf, workerArgs, workerSettings } from "./reel-kit-worker-tools.js";
-import { answersDirOf, askDirOf, serveHyperframes } from "./reel-kit-hf.js";
+import { answersDirOf, askDirOf, serveHyperframes, stopCall } from "./reel-kit-hf.js";
 import { programsOf, renderProfile } from "./reel-kit-profile.js";
 import { isRunning } from "./run.js";
 import { findPrograms } from "./unedited.js";
@@ -116,11 +116,10 @@ export const markOpened = (home, slug, at) => writeWhole(openedFile(home, slug),
 /** Where Studio's sandbox-exec profile for the HyperFrames calls of the project `slug`'s worker is written (reel-kit-hf.js): beside the
     worker's settings, out of the worker's reach. */
 export const hfProfileFile = (home, slug) => join(appSupport(home), "reel-kit-worker", `${settingsSlug(slug)}.hf.sb`);
-/** The HyperFrames calls Studio now runs for the Mac's one worker, `[{ pid, start }]`, each leading a process group of its own: kept so
-    that the next job stops what a runner that died left running (stopLeftOver). */
-export const hfRunningFile = (home) => join(appSupport(home), "reel-kit-hf.json");
-/** The record of the worker at work on this Mac, { pid, start, dir, at }: its `claude`, whose process group holds everything it started,
-    so that a worker left running by a runner that died is found and stopped before the next one starts. */
+/** The record of the worker at work on this Mac, { pid, start, dir, at, hf }: its `claude`, whose process group holds everything it started,
+    and, beside it (`hf`: `[{ pid, start }]`, never in its place), each HyperFrames call Studio is running for it, a process group of its
+    own (reel-kit-hf.js), so that a worker and its calls left running by a runner that died are found and stopped before the next one
+    starts. */
 export const macWorkerFile = (home) => join(appSupport(home), "reel-kit-worker.json");
 /** The run's own temporary folder (TMPDIR and CLAUDE_CODE_TMPDIR), made fresh each run, one of the two places its sandbox lets it write. */
 export const workerTmp = (home, slug) => {
@@ -287,8 +286,9 @@ export function freshTmp(tmp) {
   mkdirSync(tmp, { recursive: true });
 }
 
-/** Stop a worker an earlier runner left running (macWorkerFile), before this one starts: it is the Mac's one worker. Its own project's
-    studio.json then reads stopped at its step (statusOf). A render (reel-kit-render.js) records its own process group there too, and
+/** Stop a worker an earlier runner left running (macWorkerFile), and the HyperFrames calls it was served, before this one starts: it is
+    the Mac's one worker. Each is stopped only when it is surely the process the record names (its pid and when it started). Its own
+    project's studio.json then reads stopped at its step (statusOf). A render (reel-kit-render.js) records its own process group there too, and
     stops one left running before it starts. */
 export async function stopLeftOver(home, { alive, startOf, grace, wait, log }) {
   let left = null;
@@ -301,20 +301,13 @@ export async function stopLeftOver(home, { alive, startOf, grace, wait, log }) {
     log(`A Reel Kit worker left running (process ${left.pid}) was stopped before the next one started.`);
     await killGroup(left.pid, { grace, gone: () => !alive(left.pid), wait });
   }
-  rmSync(macWorkerFile(home), { force: true });
-  // And the HyperFrames calls it ran for that worker (reel-kit-hf.js), each a process group of its own.
-  let calls = [];
-  try {
-    calls = JSON.parse(readCapped(hfRunningFile(home), 64 * 1024) ?? "[]");
-  } catch {
-    calls = [];
-  }
-  for (const call of Array.isArray(calls) ? calls.filter(isObject) : []) {
+  // And the HyperFrames calls Studio was running for it (the record's `hf`), each with whatever it started under it (its browser).
+  for (const call of isObject(left) && Array.isArray(left.hf) ? left.hf.filter(isObject) : []) {
     if (!surely(call.pid, call.start, alive, startOf)) continue;
     log(`A HyperFrames call left running for a Reel Kit worker (process ${call.pid}) was stopped before the next one started.`);
-    await killGroup(call.pid, { grace, gone: () => !alive(call.pid), wait });
+    await stopCall(call.pid, { grace, gone: () => !alive(call.pid), wait });
   }
-  rmSync(hfRunningFile(home), { force: true });
+  rmSync(macWorkerFile(home), { force: true });
 }
 
 /** Take the worker's status file away before a run, so that a step from an earlier job is never read as this one's. */
@@ -416,6 +409,8 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
   const args = workerArgs({ settingsFile, ...lists, ...(carryOn ? { resume: carryOn } : { session }) });
   const prompt = workerPrompt({ job, ...tools, title: typeof before.title === "string" ? before.title : null, notes: given, from, resumed: Boolean(resume) });
 
+  /** What the Mac's worker record says of this run's claude, once it runs. */
+  let record = null;
   // Studio serves the worker's HyperFrames requests from before it starts until it has ended (stopped in the `finally` below). When that
   // can't be set up (its answers' folder can't be made), no worker is started: without it every HyperFrames call would wait unanswered.
   const base = ctx.base ?? { HOME: home };
@@ -424,9 +419,12 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
   try {
     hf = serveHyperframes({
       ask: askDirOf(tmp), answers: answersDirOf(reelKitHome(home), slug), profile: hfProfile, node, cli: hfCli(home), tools, name: slug,
-      env: { ...reelKitEnv({ home, node, base }), TMPDIR: tmp }, ...(deps.sandboxExec ? { sandboxExec: deps.sandboxExec } : {}),
-      every: Math.min(every, 200), grace, wait, startOf: (pid) => deps.startOf(pid, deps.run), log,
-      running: (list) => writeWhole(hfRunningFile(home), `${JSON.stringify(list)}\n`)
+      env: { ...reelKitEnv({ home, node, base }), ...hyperframesPins(home), TMPDIR: tmp }, ...(deps.sandboxExec ? { sandboxExec: deps.sandboxExec } : {}),
+      every: Math.min(every, 200), limit, grace, wait, startOf: (pid) => deps.startOf(pid, deps.run), alive: deps.alive, log,
+      // Each call it runs is kept beside the worker's claude in the Mac's one record, never in its place.
+      running: (list) => {
+        if (record !== null) writeWhole(macWorkerFile(home), `${JSON.stringify({ ...record, hf: list })}\n`);
+      }
     });
   } catch (e) {
     log(`Studio could not be set up to run HyperFrames for Reel Kit's worker for ${slug}, so no worker was started: ${e.code || e.message}.`);
@@ -476,7 +474,8 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
   try {
     const workerStart = child.pid ? processStart(child.pid) : null;
     if (child.pid) {
-      writeWhole(macWorkerFile(home), `${JSON.stringify({ pid: child.pid, start: workerStart, dir, at: new Date().toISOString() })}\n`);
+      record = { pid: child.pid, start: workerStart, dir, at: new Date().toISOString() };
+      writeWhole(macWorkerFile(home), `${JSON.stringify(record)}\n`);
       mark({ worker: child.pid, workerStart: workerStart ?? undefined });
       deps.started?.(child.pid);
     }

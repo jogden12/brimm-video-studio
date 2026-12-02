@@ -39,7 +39,9 @@ const FIXTURES = new URL("../fixtures/reel-kit-1.2.0/", import.meta.url);
 const isolated = process.argv[2] === "-I";
 const [script, ...args] = process.argv.slice(isolated ? 3 : 2);
 const name = basename(String(script ?? ""));
-const SEEN = ["REEL_KIT_HOME", "HF_HOME", "HF_HUB_OFFLINE", "PIP_NO_INDEX", "UV_OFFLINE", "PYTHONNOUSERSITE", "PATH", "HOME"];
+const SEEN = ["REEL_KIT_HOME", "HF_HOME", "HF_HUB_OFFLINE", "PIP_NO_INDEX", "UV_OFFLINE", "PYTHONNOUSERSITE", "PATH", "HOME",
+  "NODE_OPTIONS", "HYPERFRAMES_BROWSER_PATH", "PRODUCER_HEADLESS_SHELL_PATH", "HYPERFRAMES_FFMPEG_PATH", "HYPERFRAMES_FFPROBE_PATH", "HTTPS_PROXY", "GEMINI_API_KEY",
+  "STUDIO_HF_ASK", "STUDIO_HF_ANSWERS"];
 const log = process.env.REEL_KIT_STANDIN_LOG;
 if (log) {
   const env = Object.fromEntries(SEEN.filter((v) => v in process.env).map((v) => [v, process.env[v]]));

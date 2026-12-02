@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url";
 
 const TOOL = fileURLToPath(new URL("../../tool/", import.meta.url));
 const from = (name) => import(join(TOOL, name));
-const { HF_ANSWERS, HF_ASK, PIN, binDir, hfCli, kitDir, npxAsks, reelKitEnv, reelKitHome } = await from("reel-kit.js");
+const { HF_ANSWERS, HF_ASK, PIN, binDir, hfCli, hyperframesPins, kitDir, npxAsks, reelKitEnv, reelKitHome } = await from("reel-kit.js");
 const { answersDirOf, askDirOf, serveHyperframes } = await from("reel-kit-hf.js");
 const { programsOf, renderProfile } = await from("reel-kit-profile.js");
 const { freshTmp, hfProfileFile, processStart, settingsFileOf, workerEnv, workerTmp } = await from("reel-kit-worker.js");
@@ -73,7 +73,7 @@ if (command === "prepare") {
 if (command === "serve") {
   const server = serveHyperframes({
     ask: askDirOf(tmp), answers: answersDirOf(tools.rkHome, SLUG), profile: hfProfileFile(home, SLUG), node, cli: hfCli(home), tools, name: SLUG,
-    env: { ...reelKitEnv({ home, node, base }), TMPDIR: tmp }, startOf: processStart,
+    env: { ...reelKitEnv({ home, node, base }), ...hyperframesPins(home), TMPDIR: tmp }, startOf: processStart,
     ...(process.env.RK21_SANDBOX_EXEC ? { sandboxExec: process.env.RK21_SANDBOX_EXEC } : {}),
     log: (line) => console.log(`${new Date().toISOString()} ${line}`),
     running: (list) => console.log(`${new Date().toISOString()} Running now: ${list.length ? list.map((one) => one.pid).join(", ") : "nothing"}`)

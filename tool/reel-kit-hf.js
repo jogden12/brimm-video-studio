@@ -6,29 +6,45 @@
 // (storyboard.py's snapshot, fxclip.py's render), which start HyperFrames through the `npx` first on PATH. So nothing is let out of the
 // worker's sandbox at all, and the worker never starts HyperFrames or its Chrome:
 //   - the worker's npx (reel-kit.js npxShim), for the worker's own commands and Reel Kit's Python alike, leaves a request in the run's temp
-//     folder, `<tmp>/hf-ask/<id>.ask` (the folder it was run in, then its words, a line each), and waits;
+//     folder, `<tmp>/hf-ask/<id>.ask` (the folder it was run in, its own pid, then its words, a line each), and waits;
 //   - Studio's job runner (reel-kit-worker.js), outside any sandbox, serves them while the worker runs (serveHyperframes): each is read the
-//     safe way, judged by the guard's own table (reel-kit-worker-tools.js hfDecision: nothing a request says is believed), and, when
+//     safe way, judged by the hook's own table (reel-kit-worker-tools.js hfDecision: nothing a request says is believed), and, when
 //     allowed, run as `sandbox-exec -f <profile> <node> <HyperFrames> <words…>` in the folder asked, under Studio's own profile
 //     (reel-kit-profile.js renderProfile: the worker's very places, plus the loopback, Mach port and priority HyperFrames' Chrome needs),
-//     in Reel Kit's own environment without the two folders, so that HyperFrames run by Studio asks Studio for nothing;
+//     in an environment that is Studio's alone: nothing of the request's, of the asking command's, or of a file in the folder;
 //   - the answer (what it printed, and how it ended) is written where the worker reads and never writes, REEL_KIT_HOME's
 //     `tools/studio/hf-answers/<slug>/<id>/`: `out`, `err`, then `code`, which the npx waits for.
 //
-// The requests' folder is one sandboxed code writes, so Studio only reads there, never through a link, and takes nothing away from it
-// (gotchas: code that moves or deletes in a folder sandboxed code wrote); once the folder is no longer the one Studio made, it serves
-// nothing more. A refused request is answered 126 with one line, and named in the log. The cost Jason chose with option 1 stands: a
-// model-written composition, run in Studio's profile, reaches the services listening on this Mac's loopback (no internet, and no file
-// outside the project and the run's temp folder).
-import { spawn } from "node:child_process";
+// What holds, whatever the worker's code does (the RK21 design review's list, 2026-12-01):
+//   - Studio writes nothing in the folder the worker writes, never through a path the worker can change, and takes no path from a
+//     request but the folder to run in, which the table judges by its real path. In the requests' folder it only reads, never through a
+//     link, and takes nothing away (gotchas: code that moves or deletes in a folder sandboxed code wrote). Once that folder is no longer
+//     the one Studio made, it serves nothing more.
+//   - A request is read once: a plain file with one name (no link, no second hard link, no pipe), of 16 KB at most. Only that copy is
+//     judged and run. None of its bytes go into an answer or the log: a refusal is one fixed line, and the log names why by a fixed
+//     word and the command by its name only when HyperFrames has a command of that name.
+//   - Every request found gets one answer, a refusal at once (126). Nothing here waits on a request: every run is its own process,
+//     its output read through a pipe and kept only from its end, and a fault in handling one request refuses that one alone.
+//   - Nothing a call starts outlives it: it leads a process group of its own, and what it started in groups of their own (puppeteer
+//     starts Chrome so) is found under it and stopped with it, SIGTERM first, so that HyperFrames closes its browser, then SIGKILL. A
+//     call is stopped when the command that asked for it has gone (the worker's own time limit ended it, say), when it has run as
+//     long as the job may, and when the server stops, which the runner awaits before it looks the project over.
+//
+// The cost Jason chose with option 1 stands: a model-written composition, run in Studio's profile, reaches the services listening on
+// this Mac's loopback (no internet, and no file outside the project and the run's temp folder). And a limit stays, as for the worker's
+// own commands (gotchas): a process under the profile that leaves both its group and its parent is not found by this, only held by the
+// profile.
+import { spawn, spawnSync } from "node:child_process";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SANDBOX_EXEC } from "./reel-kit-profile.js";
-import { killGroup, writeWhole } from "./reel-kit-worker-own.js";
-import { HF_REFUSED, hfDecision } from "./reel-kit-worker-tools.js";
+import { writeWhole } from "./reel-kit-worker-own.js";
+import { HF_REFUSED, hfDecision, hfRefusal, hfSaid } from "./reel-kit-worker-tools.js";
+import { isRunning } from "./run.js";
 
-/** How long one HyperFrames call may run before Studio stops it: an hour. A card or a clip renders in minutes. */
-export const HF_MS = 60 * 60 * 1000;
+/** How long one HyperFrames call may run before Studio stops it: as long as a worker's whole job may (the runner gives its own limit).
+    A call whose asking command has gone is stopped long before. */
+export const HF_MS = 4 * 3600 * 1000;
 /** How many HyperFrames calls run at once (each starts a Chrome). Reel Kit launches its card and effect builders together and each asks
     on its own, as they would run side by side without Studio in between; the worker's own commands time out in minutes, so a call is
     not kept waiting behind a small number. Past this many the rest wait their turn: a stop against a run that asks without end. */
@@ -36,16 +52,14 @@ export const HF_AT_ONCE = 8;
 /** How many requests one run may make before Studio serves no more of them: far more than an edit asks for (a storyboard's frames, each
     card's and effect's checks, stills and renders), and a stop against code that asks without end. */
 export const ASKS_MOST = 2000;
-/** The largest request read: 64 KB. */
-const ASK_MOST = 64 * 1024;
+/** The largest request read: 16 KB. Reel Kit's longest (a storyboard's times, a clip's whole path) is well under one. */
+const ASK_MOST = 16 * 1024;
 /** How much of what a call printed goes into its answer, from its end: 1 MB each of its output and its errors. */
 const OUT_MOST = 1 << 20;
 /** A request's name, as the worker's npx makes one (mktemp's twelve letters and digits). */
 const ASK_NAME = /^([A-Za-z0-9]{12})\.ask$/;
-/** Text from a request, as a log may hold it: the request is written by code inside the worker's sandbox, so nothing in it is printed as
-    it is. Every control character (an escape, a carriage return, a bell) becomes `?`. */
-const plain = (text) => String(text).replace(/\p{Cc}/gu, "?");
-
+/** A pid as a request gives its asker's: a whole number above 1 (never 0 or a group). */
+const PID = /^[1-9]\d{0,9}$/;
 /** What a refused or failed request ends with, as a shell says a command could not be run; and one stopped for running too long. */
 const CODE_REFUSED = 126;
 const CODE_TIME = 124;
@@ -59,16 +73,16 @@ export const answersDirOf = (rkHome, slug) => {
   return join(rkHome, "tools", "studio", "hf-answers", slug);
 };
 
-/** The request in the file `path`, read the safe way (no link followed, no pipe waited on, looked at once it is open): `{ cwd, args }`;
-    `{ fault }` for a plain file that is not a request (too large, no line's end, nothing in it); null for anything that is not a plain
-    file (a folder, a link), which is passed over without a word. */
+/** The request in the file `path`, read once and the safe way: opened with no link followed and no pipe waited on, and looked at once it
+    is open, so the facts and the bytes are one file's. `{ cwd, pid, args }` (the folder the npx was run in, the npx's own pid, its
+    words), or null for anything that is not a request: not a plain file (a folder, a link, a pipe, a device), a file with a second name
+    (a hard link: its bytes may be another file's), one larger than 16 KB, one with no line's end, or one whose second line is no pid. */
 function readAsk(path) {
   let fd;
   try {
     fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     const opened = fstatSync(fd);
-    if (!opened.isFile()) return null;
-    if (opened.size > ASK_MOST) return { fault: "too large" };
+    if (!opened.isFile() || opened.nlink !== 1 || opened.size > ASK_MOST) return null;
     const buffer = Buffer.alloc(opened.size);
     let got = 0;
     while (got < buffer.length) {
@@ -77,9 +91,10 @@ function readAsk(path) {
       got += n;
     }
     const text = buffer.subarray(0, got).toString("utf8");
-    if (!text.endsWith("\n")) return { fault: "not whole" };
-    const [cwd, ...args] = text.slice(0, -1).split("\n");
-    return { cwd, args };
+    if (!text.endsWith("\n")) return null;
+    const [cwd, pid, ...args] = text.slice(0, -1).split("\n");
+    if (typeof pid !== "string" || !PID.test(pid) || Number(pid) < 2) return null;
+    return { cwd, pid: Number(pid), args };
   } catch {
     return null;
   } finally {
@@ -87,26 +102,78 @@ function readAsk(path) {
   }
 }
 
+/** The process groups of `pid` and of every process under it now, as `ps` lists them (`run`: spawnSync), the runner's own group and
+    anything at or below 1 left out: what a call started in groups of its own (puppeteer starts Chrome detached, a session and group of
+    its own) is found while its parent still lives. `[pid]` alone when `ps` can't be asked. */
+export function groupsUnder(pid, run = spawnSync) {
+  const groups = new Set([pid]);
+  try {
+    const listed = run("/bin/ps", ["-A", "-o", "pid=,ppid=,pgid="], { encoding: "utf8", timeout: 10000, env: { LC_ALL: "C" } });
+    if (!listed || listed.status !== 0) return [pid];
+    const rows = String(listed.stdout ?? "").split("\n").map((line) => line.trim().split(/\s+/).map(Number)).filter((row) => row.length === 3 && row.every(Number.isInteger));
+    const mine = rows.find(([p]) => p === process.pid)?.[2];
+    const under = new Set([pid]);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const [p, parent] of rows) {
+        if (under.has(parent) && !under.has(p)) {
+          under.add(p);
+          grew = true;
+        }
+      }
+    }
+    for (const [p, , group] of rows) if (under.has(p) && group > 1 && group !== mine && group !== process.pid) groups.add(group);
+  } catch {
+    // ps could not be asked: the call's own group is what is stopped
+  }
+  return [...groups];
+}
+
+/** Stop the call `pid` leads and everything under it, in whatever groups (groupsUnder): SIGTERM to each, so that HyperFrames closes its
+    browser itself, then, once `gone()` or `grace` ms have passed, SIGKILL to each and to any group found under it since. */
+export async function stopCall(pid, { grace, gone, wait, run = spawnSync }) {
+  const signal = (groups, sig) => {
+    for (const group of groups) {
+      try {
+        process.kill(-group, sig);
+      } catch {
+        // the group is gone
+      }
+    }
+  };
+  const first = groupsUnder(pid, run);
+  signal(first, "SIGTERM");
+  for (let waited = 0; waited < grace && !gone(); waited += 25) await wait(25);
+  signal([...new Set([...first, ...groupsUnder(pid, run)])], "SIGKILL");
+}
+
 /** Serve the HyperFrames requests of one run of the Reel Kit worker, from now until `stop()`. Given:
     - `ask` (askDirOf of the run's temp folder, made here: the temp folder is fresh) and `answers` (answersDirOf, made fresh here: what an
       earlier run left is taken away);
     - `profile`, the file of Studio's sandbox-exec profile for this run's project (written by the runner, out of the worker's reach),
-      `node` and `cli` (Studio's node and the pinned HyperFrames program), `env` (Reel Kit's own environment, without the two folders),
-      and `tools` (`{ project, kit, rkHome, bin }`, what the table judges by);
+      `node` and `cli` (Studio's node and the pinned HyperFrames program), `env` (the whole environment of every run: Studio's own,
+      never the two folders, nothing from a request), and `tools` (`{ project, kit, rkHome, bin }`, what the table judges by);
     - `name`, what the log calls the run; `log`; `running`, called with the list `[{ pid, start }]` of the calls now running, each
-      leading a process group of its own, whenever it changes (the runner keeps it where the next job finds it, to stop what a dead
-      runner left); `startOf` (the worker's processStart);
-    - `sandboxExec` (macOS's own), `every` (ms between looks at the folder), `limit` (HF_MS), `atOnce` (HF_AT_ONCE), `grace` and `wait`
-      (how a group is stopped: SIGTERM, then SIGKILL).
-    Each look: the folder must still be the one made here (a folder, not a link, the same device and inode), or nothing more is served,
-    said once in the log; each `<id>.ask` not seen before is read (readAsk), judged (hfDecision), and refused (answered 126, HF_REFUSED,
-    named in the log by its own words, with no control character and only their start) or put in line. Once a run has asked `most`
-    times (ASKS_MOST) no more are served, said once in the log. A call that runs past `limit` is stopped and answered 124; one whose sandbox program can't be
-    started is answered 126, and HyperFrames is never run without it. `stop()` starts nothing more, stops every call still running
-    (its whole group) and waits for them; a call it cut short gets no answer, as nothing waits for one. */
+      leading a process group of its own, whenever it changes (the runner keeps it in the Mac's worker record, where the next job finds
+      it, to stop what a dead runner left); `startOf` (the worker's processStart); `alive` (whether a pid still runs);
+    - `sandboxExec` (macOS's own), `every` (ms between looks at the folder), `limit` (HF_MS), `atOnce` (HF_AT_ONCE), `most`
+      (ASKS_MOST), `grace` and `wait` (how a call is stopped), `settle` (ms a call's output is waited for once it has ended), `run`
+      (spawnSync, for `ps`), `decide` (hfDecision; a test's).
+    Each look: a call whose asking command has gone (`alive` of the request's pid) is stopped, and one still waiting its turn is
+    dropped, neither answered: no one waits. The folder must still be the one made here (a folder, not a link, the same device and
+    inode), and hold no more files than a run's requests could be, or nothing more is served, said once in the log. Then each
+    `<id>.ask` not seen before is read (readAsk) and judged (`decide`): refused (answered 126 with the table's one fixed line, and named
+    in the log by hfSaid, which holds none of its bytes) or put in line; once a run has asked `most` times no more are served, said
+    once. A call that runs past `limit` is stopped and answered 124; one whose sandbox program can't be started is answered 126, and
+    HyperFrames is never run without it. A call is answered when it has ended, its output waited for `settle` ms at most (something it
+    started may hold the pipe open). A request is judged once more when its turn comes, and refused if it is no longer allowed in the
+    folder first judged. `stop()` starts nothing more, stops every call still running (stopCall) and waits for them (a call it cut short
+    gets no answer), then takes the answers' folder away. Nothing a request holds can throw out of a look: a fault refuses that one
+    request. */
 export function serveHyperframes({
-  ask, answers, profile, node, cli, env, tools, name = "", sandboxExec = SANDBOX_EXEC, every = 200, limit = HF_MS, atOnce = HF_AT_ONCE, most = ASKS_MOST, grace = 5000,
-  wait = (ms) => new Promise((r) => setTimeout(r, ms)), startOf = () => null, running = () => {}, log = () => {}
+  ask, answers, profile, node, cli, env, tools, name = "", sandboxExec = SANDBOX_EXEC, every = 200, limit = HF_MS, atOnce = HF_AT_ONCE, most = ASKS_MOST,
+  grace = 5000, settle = 2000, wait = (ms) => new Promise((r) => setTimeout(r, ms)), startOf = () => null, alive = isRunning, run = spawnSync,
+  decide = hfDecision, running = () => {}, log = () => {}
 }) {
   const of = name ? ` of Reel Kit's worker for ${name}` : "";
   rmSync(answers, { recursive: true, force: true });
@@ -121,7 +188,7 @@ export function serveHyperframes({
 
   const tell = () => {
     try {
-      running([...active.values()].map(({ pid, start }) => ({ pid, start })));
+      running([...active.values()].filter((call) => call.pid).map(({ pid, start }) => ({ pid, start })));
     } catch (e) {
       log(`The HyperFrames calls now running${of} could not be noted: ${e.code || e.message}.`);
     }
@@ -138,84 +205,124 @@ export function serveHyperframes({
       log(`A HyperFrames request${of} could not be answered: ${e.code || e.message}.`);
     }
   };
-  const start = ({ id, cwd, args }) => {
+  const refuse = (id, text = HF_REFUSED) => answer(id, { err: `${text}\n`, code: CODE_REFUSED });
+  const start = ({ id, cwd, args, asker }) => {
+    const call = { id, asker, pid: null, start: null, exited: false, timedOut: false, cancelled: false, closed: Promise.resolve() };
+    // Judged again now that its turn has come: the worker's code may have changed the folder since (a card's folder swapped for a link
+    // to the video's). Only a request that is still allowed, in the very folder first judged, is run. A small window stays between
+    // this look and the start itself; the profile, not the table, is what holds whatever runs.
+    let still = null;
+    try {
+      still = decide({ cwd, args }, tools);
+    } catch {
+      still = null;
+    }
+    if (still?.decision !== "run" || still.cwd !== cwd) {
+      refuse(id, hfRefusal(still?.why));
+      log(`A HyperFrames request${of} was refused when its turn came: ${hfSaid(args, still?.why ?? "folder")}.`);
+      return;
+    }
     let child;
     try {
       child = spawn(sandboxExec, ["-f", profile, node, cli, ...args], { cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
     } catch (e) {
-      answer(id, { err: "Studio couldn't start HyperFrames.\n", code: CODE_REFUSED });
+      refuse(id, "Studio couldn't start HyperFrames.");
       log(`A HyperFrames request${of} could not be started: ${e.code || e.message}.`);
       return;
     }
-    const run = { pid: child.pid ?? null, start: null, exited: false, timedOut: false, closed: null };
+    call.pid = child.pid ?? null;
     let out = "";
     let err = "";
     child.stdout.on("data", (d) => (out = (out + d).slice(-OUT_MOST)));
     child.stderr.on("data", (d) => (err = (err + d).slice(-OUT_MOST)));
-    child.on("exit", () => (run.exited = true));
     const clock = setTimeout(() => {
-      run.timedOut = true;
-      if (run.pid) void killGroup(run.pid, { grace, gone: () => run.exited, wait });
+      call.timedOut = true;
+      if (call.pid) void stopCall(call.pid, { grace, gone: () => call.exited, wait, run });
     }, limit);
-    run.closed = new Promise((done) => {
+    call.closed = new Promise((done) => {
       let failed = null;
-      child.on("error", (e) => {
-        failed = e;
-        if (!run.pid) finish(null, null);
-      });
       let finished = false;
+      let drain = null;
       const finish = (code) => {
-        // A call that could not be started may say so twice (its error, then its close): it is answered once.
+        // A call that could not be started may say so twice (its error, then its close), and one whose output is held open is ended by
+        // the wait after its exit: it is answered once.
         if (finished) return;
         finished = true;
         clearTimeout(clock);
+        clearTimeout(drain);
         active.delete(id);
-        // Anything it left running in its group goes with it.
-        if (run.pid) {
+        // Anything it left running in its own group goes with it.
+        if (call.pid) {
           try {
-            process.kill(-run.pid, "SIGKILL");
+            process.kill(-call.pid, "SIGKILL");
           } catch {
             // nothing left of it
           }
         }
-        if (!stopped) {
+        if (!stopped && !call.cancelled) {
           if (failed !== null) {
-            answer(id, { err: "Studio couldn't start HyperFrames.\n", code: CODE_REFUSED });
+            refuse(id, "Studio couldn't start HyperFrames.");
             log(`A HyperFrames request${of} could not be started: ${failed.code || failed.message}.`);
-          } else if (run.timedOut) {
+          } else if (call.timedOut) {
             answer(id, { out, err: `${err}Studio stopped HyperFrames: it ran too long.\n`, code: CODE_TIME });
-            log(`A HyperFrames call${of} was stopped for running too long: ${plain(args.join(" ")).slice(0, 200)}.`);
+            log(`A HyperFrames call${of} was stopped for running too long.`);
           } else answer(id, { out, err, code: Number.isInteger(code) ? code : 128 + 9 });
         }
         tell();
         done();
         pump();
       };
-      child.on("close", finish);
+      child.on("error", (e) => {
+        failed = e;
+        if (!call.pid) finish(null);
+      });
+      child.on("exit", (code) => {
+        call.exited = true;
+        // Its output is waited for a moment: something it started may hold the pipe open long after.
+        drain = setTimeout(() => {
+          child.stdout.destroy();
+          child.stderr.destroy();
+          finish(code);
+        }, settle);
+      });
+      child.on("close", (code) => finish(code));
     });
-    if (run.pid) {
-      run.start = startOf(run.pid);
-      active.set(id, run);
+    if (call.pid) {
+      call.start = startOf(call.pid);
+      active.set(id, call);
       tell();
     }
   };
   function pump() {
     while (!stopped && active.size < atOnce && line.length) start(line.shift());
   }
+  /** Stop the calls whose asking command has gone, and drop those still waiting their turn: no one waits for their answers. */
+  const cancelGone = () => {
+    for (let i = line.length - 1; i >= 0; i--) if (!alive(line[i].asker)) line.splice(i, 1);
+    for (const call of active.values()) {
+      if (call.cancelled || call.timedOut || alive(call.asker)) continue;
+      call.cancelled = true;
+      log(`A HyperFrames call${of} was stopped: the command that asked for it had ended.`);
+      if (call.pid) void stopCall(call.pid, { grace, gone: () => call.exited, wait, run });
+    }
+  };
   const look = () => {
-    if (stopped || lost) return;
+    if (stopped) return;
+    cancelGone();
+    if (lost) return;
+    let names = [];
     try {
       const now = lstatSync(ask);
       if (now.isSymbolicLink() || !now.isDirectory() || now.dev !== made.dev || now.ino !== made.ino) throw new Error("another folder");
+      names = readdirSync(ask);
     } catch {
       lost = true;
       log(`The folder for HyperFrames requests${of} is no longer the one Studio made, so no more of them are run.`);
       return;
     }
-    let names = [];
-    try {
-      names = readdirSync(ask);
-    } catch {
+    if (names.length > 2 * most + 100) {
+      lost = true;
+      log(`Reel Kit's worker${name ? ` for ${name}` : ""} left more files than a run's requests could be in the folder for them, so no more of its requests are run.`);
       return;
     }
     for (const file of names.sort()) {
@@ -227,19 +334,35 @@ export function serveHyperframes({
         break;
       }
       seen.add(id);
-      const request = readAsk(join(ask, file));
-      if (request === null) continue;
-      const decision = request.fault ? { decision: "refuse" } : hfDecision(request, tools);
-      if (decision.decision !== "run") {
-        answer(id, { err: `${HF_REFUSED}\n`, code: CODE_REFUSED });
-        log(`A HyperFrames request${of} was refused: ${plain(request.fault ?? `${request.args.join(" ")} in ${request.cwd}`)}`.slice(0, 400));
-        continue;
+      try {
+        const request = readAsk(join(ask, file));
+        if (request === null) {
+          refuse(id);
+          log(`A HyperFrames request${of} was refused: it was not a request Studio reads.`);
+          continue;
+        }
+        const decision = decide({ cwd: request.cwd, args: request.args }, tools);
+        if (decision?.decision !== "run" || typeof decision.cwd !== "string") {
+          refuse(id, hfRefusal(decision?.why));
+          log(`A HyperFrames request${of} was refused: ${hfSaid(request.args, decision?.why)}.`);
+          continue;
+        }
+        line.push({ id, cwd: decision.cwd, args: request.args, asker: request.pid });
+      } catch (e) {
+        refuse(id);
+        log(`A HyperFrames request${of} could not be judged, so it was refused: ${e.code || e.name}.`);
       }
-      line.push({ id, cwd: decision.cwd, args: request.args });
     }
     pump();
   };
-  const timer = setInterval(look, every);
+  const guarded = () => {
+    try {
+      look();
+    } catch (e) {
+      log(`A look at the HyperFrames requests${of} went wrong: ${e.code || e.name}.`);
+    }
+  };
+  const timer = setInterval(guarded, every);
 
   return {
     async stop() {
@@ -248,11 +371,18 @@ export function serveHyperframes({
       clearInterval(timer);
       line.length = 0;
       const left = [...active.values()];
-      await Promise.all(left.map(async (run) => {
-        await killGroup(run.pid, { grace, gone: () => run.exited, wait });
-        await run.closed;
+      await Promise.all(left.map(async (call) => {
+        if (call.pid) await stopCall(call.pid, { grace, gone: () => call.exited, wait, run });
+        await call.closed;
       }));
       tell();
+      // The answers go with the run: every worker reads this place, and what HyperFrames printed for one project is not the next's
+      // to read. (An npx still waiting somewhere ends when it finds the folder gone.)
+      try {
+        rmSync(answers, { recursive: true, force: true });
+      } catch (e) {
+        log(`The answers to the HyperFrames requests${of} could not be taken away: ${e.code || e.message}.`);
+      }
     }
   };
 }
