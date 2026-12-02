@@ -1,13 +1,22 @@
-// Studio Check's own checks of this Mac (health.js): the copy, its notarization and place, the import's job, Claude Code, the
-// import's access, BRIMM Video's folder and the free disk. Every program is a stand-in (health-world.js), so this runs on Linux too.
+// Studio Check's own checks of this Mac (health.js): the copy, its notarization and place, the import's job, her folder, Claude Code,
+// the import's access, BRIMM Video's folder, the free disk and the update, and the whole status runHealth gives. Every program is a
+// stand-in (health-world.js), so this runs on Linux too.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { noteState, readAccess, writeAccess } from "../access.js";
+import { buildOf } from "../build.js";
 import { AGENT_LABEL } from "../busy.js";
-import { FREE_FLOOR, PROGRAMS, accessCheck, appPaths, claudeCheck, copyCheck, diskCheck, jobCheck, notarizedCheck, placeCheck, rootCheck } from "../health.js";
+import {
+  FREE_FLOOR, PROGRAMS, accessCheck, appPaths, claudeAppVersion, claudeCheck, copyCheck, diskCheck, folderCheck, highestBuildFile, jobCheck,
+  notarizedCheck, noteHighestBuild, placeCheck, readHighestBuild, rootCheck, runHealth, updateCheck
+} from "../health.js";
+import { CHECKS, statusFault, writeLastRun } from "../health-status.js";
+import { writeSetUp } from "../set-up.js";
 import { episodesFolder } from "../settings.js";
+import { studioFolder, writeStudio } from "../studio.js";
+import { WHOLE } from "./app-copy.js";
 import { healthWorld } from "./health-world.js";
 
 /** Runs `fn` with a new made-up Mac, and takes the Mac away afterwards whatever happens. */
@@ -18,6 +27,45 @@ const withWorld = (fn, opts) => {
   } finally {
     w.done();
   }
+};
+
+/** The same, for a test whose body awaits. */
+const withWorldAsync = async (fn, opts) => {
+  const w = healthWorld(opts);
+  try {
+    return await fn(w);
+  } finally {
+    w.done();
+  }
+};
+
+/** Writes `value` as JSON to `file`, making its folder. */
+const writeJson = (file, value) => {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(value, null, 2));
+};
+
+/** Changes her folder's .claude/settings.json, in folder `f`, by `change`. */
+const edit = (f, change) => {
+  const file = join(f, ".claude", "settings.json");
+  writeJson(file, change(JSON.parse(readFileSync(file, "utf8"))));
+};
+
+/** Every file and folder under `dir`, with each file's bytes, so that two looks can be compared. */
+const snapshot = (dir) => {
+  const seen = {};
+  const walk = (at) => {
+    for (const name of readdirSync(at).sort()) {
+      const path = join(at, name);
+      const stat = lstatSync(path);
+      if (stat.isDirectory()) {
+        seen[path] = "folder";
+        walk(path);
+      } else seen[path] = stat.isSymbolicLink() ? "link" : readFileSync(path, "latin1");
+    }
+  };
+  walk(dir);
+  return seen;
 };
 
 /** An error with only a code, as a look at a folder meets. */
@@ -222,5 +270,155 @@ describe("the made-up Mac", () => {
     assert.equal(w.node, appPaths(w.app).node);
     assert.equal(w.tools, appPaths(w.app).tools);
     assert.equal(w.checkout, appPaths(w.app).checkout);
+  }));
+});
+
+describe("folder: her folder's four files, byte for byte, and what would loosen the lock", () => {
+  const given = (w) => ({ home: w.home, checkout: w.checkout, node: w.node, deps: w.deps });
+
+  it("passes as the installer writes it, and is skipped when there is no folder", () => withWorld((w) => {
+    assert.equal(folderCheck(given(w)), "skipped:no-folder");
+    writeStudio(w.home, { checkout: w.checkout, node: w.node });
+    assert.equal(folderCheck(given(w)), "ok");
+  }));
+
+  it("names the first thing that differs, in the lock's order", () => {
+    const cases = [
+      [(w, f) => rmSync(join(f, ".claude", "skills", "brimm-edit", "SKILL.md")), "fail:missing"],
+      [(w, f) => writeFileSync(join(f, ".claude", "settings.json"), "{"), "fail:settings"],
+      [(w, f) => edit(f, (s) => ({ ...s, disableAllHooks: true })), "fail:hooks"],
+      [(w, f) => edit(f, (s) => ({ ...s, hooks: { PostToolUse: s.hooks.PostToolUse } })), "fail:guard"],
+      [(w, f) => edit(f, (s) => ({ ...s, permissions: { ...s.permissions, disableBypassPermissionsMode: undefined } })), "fail:bypass"],
+      [(w, f) => edit(f, (s) => ({ ...s, permissions: { ...s.permissions, disableAutoMode: "enable" } })), "fail:auto"],
+      [(w, f) => writeFileSync(join(f, ".claude", "settings.local.json"), "{}"), "fail:local"],
+      [(w) => writeJson(join(w.home, ".claude", "settings.json"), { disableAllHooks: true }), "fail:user-hooks"],
+      [(w) => writeJson(join(w.dir, "managed", "managed-settings.json"), { allowManagedHooksOnly: true }), "fail:managed-hooks"],
+      [(w) => writeJson(join(w.dir, "managed", "managed-settings.json"), { disableAllHooks: true }), "fail:managed-hooks"],
+      [(w, f) => edit(f, (s) => ({ ...s, env: {} })), "fail:settings"],
+      [(w, f) => appendFileSync(join(f, ".claude", "skills", "brimm-edit", "SKILL.md"), "x"), "fail:skill"],
+      [(w, f) => appendFileSync(join(f, "CLAUDE.md"), "x"), "fail:claude-md"],
+      [(w, f) => appendFileSync(join(f, ".claude", "skills", "brimm-edit", "script.md"), "x"), "fail:script"]
+    ];
+    for (const [change, code] of cases) {
+      withWorld((w) => {
+        writeStudio(w.home, { checkout: w.checkout, node: w.node });
+        const f = realpathSync(studioFolder(w.home));
+        change(w, f);
+        assert.equal(folderCheck(given(w)), code, String(change));
+      });
+    }
+  });
+
+  it("expects the app's own node in the hook", () => withWorld((w) => {
+    writeStudio(w.home, { checkout: w.checkout, node: "/opt/homebrew/bin/node" });
+    assert.equal(folderCheck(given(w)), "fail:settings");
+  }));
+});
+
+describe("update: finished, ended well, never gone back", () => {
+  it("is ok after a finish, and names what is wrong otherwise", () => withWorld((w) => {
+    writeSetUp(w.home, WHOLE);
+    assert.equal(updateCheck({ home: w.home, build: buildOf(w.checkout) }), "ok");
+    writeLastRun(w.home, "install");
+    assert.equal(updateCheck({ home: w.home, build: buildOf(w.checkout) }), "fail:install");
+    writeLastRun(w.home, "ok");
+    writeSetUp(w.home, { build: 141, version: "1.4.1" });
+    assert.equal(updateCheck({ home: w.home, build: buildOf(w.checkout) }), "fail:unfinished");
+    noteHighestBuild(w.home, 150);
+    assert.equal(updateCheck({ home: w.home, build: buildOf(w.checkout) }), "fail:older");
+  }));
+
+  it("keeps the highest build this Mac has run, and never lowers it", () => withWorld((w) => {
+    assert.equal(readHighestBuild(w.home), null);
+    noteHighestBuild(w.home, 142);
+    noteHighestBuild(w.home, 7);
+    assert.equal(readHighestBuild(w.home), 142);
+    assert.equal(readFileSync(highestBuildFile(w.home), "utf8"), '{"version":1,"build":142}\n');
+    assert.equal(highestBuildFile(w.home), join(w.home, "Library", "Application Support", "BRIMM Video", "highest-build.json"));
+    writeFileSync(highestBuildFile(w.home), '{"version":1,"build":"many"}\n');
+    assert.equal(readHighestBuild(w.home), null);
+  }));
+});
+
+describe("the Claude app's own Claude Code", () => {
+  it("is the highest version folder that holds the app's copy, digits and dots only", () => withWorld((w) => {
+    const versions = join(w.home, "Library", "Application Support", "Claude", "claude-code");
+    const place = (version, hex) => {
+      const exe = join(versions, version, hex, "claude.app", "Contents", "MacOS", "claude");
+      mkdirSync(dirname(exe), { recursive: true });
+      writeFileSync(exe, "");
+    };
+    place("2.1.300", "0123456789ab");
+    place("2.1.312", "a1b2c3d4e5f6");
+    place("2.1.99", "0123456789ab");
+    place("9.9.9", "notahexname");
+    place("evil;rm", "0123456789ab");
+    // A folder where the program should be is not the program.
+    mkdirSync(join(versions, "9.9.10", "0123456789ab", "claude.app", "Contents", "MacOS", "claude"), { recursive: true });
+    assert.equal(claudeAppVersion(w.home), "2.1.312");
+    assert.equal(claudeAppVersion(join(w.dir, "nobody")), null);
+  }));
+});
+
+describe("runHealth", () => {
+  it("gives a status that passes statusFault, every check ok, with the build, both Claude Codes and the hour", () => withWorldAsync(async (w) => {
+    writeStudio(w.home, { checkout: w.checkout, node: w.node });
+    writeSetUp(w.home, WHOLE);
+    const now = Date.UTC(2026, 11, 5, 14, 3);
+    const status = await runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), now, tools: w.tools, deps: w.deps });
+    assert.equal(statusFault(status), "");
+    assert.deepEqual({ ...status, checks: undefined }, { schema: 1, machine: "Studio Test", written: "2026-12-05T14", macos: "27.0.1", app: { version: "1.4.2", build: 142, commit: "0123456" }, setUp: 142, updates: "proven", claudeCode: "2.1.296", claudeApp: "2.1.312", checks: undefined });
+    assert.deepEqual(Object.entries(status.checks), CHECKS.map((c) => [c, "ok"]));
+  }));
+
+  it("passes the guard and the pipeline this copy's own checkout, node and tools", () => withWorldAsync(async (w) => {
+    writeStudio(w.home, { checkout: w.checkout, node: w.node });
+    writeSetUp(w.home, WHOLE);
+    let guarded;
+    let piped;
+    const deps = { ...w.deps, guard: async (g) => ((guarded = g), "ok"), pipeline: async (p) => ((piped = p), "skipped:busy") };
+    const status = await runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), deps });
+    assert.deepEqual(guarded, { checkout: w.checkout, node: join(w.tools, "node") });
+    assert.deepEqual(piped, { home: w.home, tools: w.tools });
+    assert.equal(status.checks.pipeline, "skipped:busy");
+  }));
+
+  it("takes the real path of an app given through a link, as the installer wrote her folder", () => withWorldAsync(async (w) => {
+    writeStudio(w.home, { checkout: w.checkout, node: w.node });
+    writeSetUp(w.home, WHOLE);
+    const link = join(w.dir, "linked.app");
+    symlinkSync(w.app, link);
+    let guarded;
+    const status = await runHealth({ home: w.home, app: link, build: buildOf(w.checkout), deps: { ...w.deps, guard: async (g) => ((guarded = g), "ok") } });
+    assert.equal(status.checks.folder, "ok");
+    assert.equal(status.checks.job, "ok");
+    assert.deepEqual(guarded, { checkout: w.checkout, node: join(w.tools, "node") });
+  }));
+
+  it("takes copy as checked when the engine has just checked it, and runs no codesign", () => withWorldAsync(async (w) => {
+    const status = await runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), copyChecked: true, deps: { ...w.deps, copyFault: () => { throw new Error("codesign ran"); } } });
+    assert.equal(status.checks.copy, "ok");
+    const fresh = await runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), deps: { ...w.deps, copyFault: () => "the signature does not verify" } });
+    assert.equal(fresh.checks.copy, "fail:damaged");
+  }));
+
+  it("writes nothing", () => withWorldAsync(async (w) => {
+    writeStudio(w.home, { checkout: w.checkout, node: w.node });
+    writeSetUp(w.home, WHOLE);
+    const before = snapshot(w.home);
+    await runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), deps: w.deps });
+    assert.deepEqual(snapshot(w.home), before);
+  }));
+
+  it("keeps a macOS version that is not digits and dots out", () => withWorldAsync(async (w) => {
+    const status = await runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), deps: { ...w.deps, macos: () => "27.0.1 (Build 25A)", claudeApp: () => "2.1.312; rm" } });
+    assert.equal(status.macos, null);
+    assert.equal(status.claudeApp, null);
+    assert.equal(statusFault(status), "");
+  }));
+
+  it("throws when this Mac's settings cannot be read", () => withWorldAsync(async (w) => {
+    rmSync(join(w.home, "Library", "Application Support", "BRIMM Video", "settings.json"));
+    await assert.rejects(runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), deps: w.deps }), { message: "This Mac's BRIMM Video settings cannot be read." });
   }));
 });

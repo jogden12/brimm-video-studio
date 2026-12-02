@@ -2,13 +2,23 @@
 // "fail:<code>" with a code of its own list (health-status.js) or "skipped:<code>", and keeps nothing of what a program printed:
 // no path, file name, episode, person's name, email or log line. Every program is reached through `deps`, so the tests give
 // stand-ins. Design: docs/superpowers/specs/2026-12-02-distribution-updates-and-checks-design.md, section 3.
-import { existsSync, statfsSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { readAccess } from "./access.js";
 import { AGENT_LABEL } from "./busy.js";
+import { appVersionOf } from "./chain.js";
+import { runGuardCases } from "./health-guard.js";
+import { runPipeline } from "./health-pipeline.js";
+import { CHECKS, DOTTED, STATUS_SCHEMA, hourOf, readLastRun } from "./health-status.js";
+import { programHome } from "./home.js";
+import { sources } from "./loosened.js";
+import { readSetUp, unfinishedBy } from "./set-up.js";
 import { claudeState, copyFault } from "./setup/checks.js";
-import { dropFolderOf, episodesFolder, rootGone } from "./settings.js";
+import { dropFolderOf, episodesFolder, readSettings, rootGone, settingsFile, updatesOf } from "./settings.js";
+import { lockBroken, studioFiles, studioFolder } from "./studio.js";
+import { findPrograms } from "./unedited.js";
+import { systemVersion } from "./update-check.js";
 
 /** The system's programs the checks run, by their whole paths. */
 export const PROGRAMS = { codesign: "/usr/bin/codesign", spctl: "/usr/sbin/spctl", plutil: "/usr/bin/plutil", launchctl: "/bin/launchctl" };
@@ -107,4 +117,223 @@ export function diskCheck({ home, deps = DEFAULT_DEPS }) {
   } catch {
     return "fail:low";
   }
+}
+
+const isObject = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
+
+/** Her folder's four files, by their paths in it, each with the code its bytes give when they are not what the installer writes, in
+    the order they are compared. */
+const FOLDER_FILES = [
+  [".claude/settings.json", "settings"],
+  [".claude/skills/brimm-edit/SKILL.md", "skill"],
+  ["CLAUDE.md", "claude-md"],
+  [".claude/skills/brimm-edit/script.md", "script"]
+];
+
+/** The parts of the strict lock lockBroken names, in the order the check names them. */
+const LOCK_PARTS = ["hooks", "guard", "bypass", "auto"];
+
+/** Whether anything is at `path`: a file, a folder or a link to nowhere. Anything that cannot be looked at counts as there, since then
+    it is not known that nothing is. */
+const somethingAt = (path) => {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (e) {
+    return e?.code !== "ENOENT";
+  }
+};
+
+/** Whether her folder is as the installer writes it for this copy's checkout and node, under the strict lock, and nothing on this Mac
+    would loosen that lock. The first that holds gives its code: a file missing; its settings not an object; a part of the lock gone
+    (lockBroken); a settings.local.json beside its settings; the user's settings turning hooks off; managed settings turning hooks off
+    or letting only managed hooks run; then each file's bytes. Skipped when this Mac has no folder of hers. No file's text is kept. */
+export function folderCheck({ home, checkout, node, deps = {} }) {
+  let folder;
+  try {
+    folder = realpathSync.native(studioFolder(home));
+  } catch {
+    return "skipped:no-folder";
+  }
+  const want = studioFiles({ checkout, node, folder, lock: "strict" });
+  const have = {};
+  for (const [name] of FOLDER_FILES) {
+    try {
+      have[name] = readFileSync(join(folder, name));
+    } catch {
+      return "fail:missing";
+    }
+  }
+  let settings;
+  try {
+    settings = JSON.parse(have[".claude/settings.json"].toString("utf8"));
+  } catch {
+    return "fail:settings";
+  }
+  if (!isObject(settings)) return "fail:settings";
+  const broken = lockBroken(settings, { checkout, folder });
+  const part = LOCK_PARTS.find((p) => broken.includes(p));
+  if (part) return `fail:${part}`;
+  if (somethingAt(join(folder, ".claude", "settings.local.json"))) return "fail:local";
+  const [[, user], ...managed] = sources({ home, deps: deps.loosened });
+  if (user?.disableAllHooks === true) return "fail:user-hooks";
+  if (managed.some(([, set]) => set?.disableAllHooks === true || set?.allowManagedHooksOnly === true)) return "fail:managed-hooks";
+  for (const [name, code] of FOLDER_FILES) if (!have[name].equals(Buffer.from(want[name]))) return `fail:${code}`;
+  return "ok";
+}
+
+/** Where this Mac keeps the highest build it has run, beside its settings. */
+export const highestBuildFile = (home) => join(dirname(settingsFile(home)), "highest-build.json");
+
+const wholeBuild = (n) => Number.isSafeInteger(n) && n > 0;
+
+/** The highest build this Mac has run: a whole number above 0, or null when there is none that can be read. Never throws. */
+export function readHighestBuild(home) {
+  try {
+    const build = JSON.parse(readFileSync(highestBuildFile(home), "utf8"))?.build;
+    return wholeBuild(build) ? build : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps the higher of `build` and the highest build kept, written to a temp name beside the file and renamed over it, so the kept
+    build never goes down. Gives whether a build is kept; never throws. */
+export function noteHighestBuild(home, build) {
+  const file = highestBuildFile(home);
+  const temp = `${file}.${process.pid}.tmp`;
+  try {
+    const kept = readHighestBuild(home);
+    const highest = Math.max(kept ?? 0, wholeBuild(build) ? build : 0);
+    if (highest === 0) return false;
+    if (highest === kept) return true;
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(temp, `${JSON.stringify({ version: 1, build: highest })}\n`);
+    renameSync(temp, file);
+    return true;
+  } catch {
+    try {
+      rmSync(temp, { force: true });
+    } catch {}
+    return false;
+  }
+}
+
+/** Whether this copy's update is finished and ended well, and the Mac has not gone back to an older build than one it has run: in
+    this order, "fail:older", "fail:unfinished", "fail:<the last run's code>", else "ok". */
+export function updateCheck({ home, build }) {
+  const highest = readHighestBuild(home);
+  if (highest !== null && highest > build.build) return "fail:older";
+  if (unfinishedBy(readSetUp(home), build)) return "fail:unfinished";
+  const last = readLastRun(home);
+  if (last !== null && last !== "ok") return `fail:${last}`;
+  return "ok";
+}
+
+/** Whether version `a` is above, the same as or below `b`, part by part as numbers: above 0, 0 or below 0. */
+const compareVersions = (a, b) => {
+  const x = a.split(".").map(Number);
+  const y = b.split(".").map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] ?? 0) - (y[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+};
+
+/** The version of the Claude app's own Claude Code in `realHome`: the highest version folder that holds the app's copy as a file, at
+    the place appVersionOf takes, and null when there is none. */
+export function claudeAppVersion(realHome) {
+  const root = join(realHome, "Library", "Application Support", "Claude", "claude-code");
+  let versions;
+  try {
+    versions = readdirSync(root);
+  } catch {
+    return null;
+  }
+  let best = null;
+  for (const version of versions) {
+    let copies;
+    try {
+      copies = readdirSync(join(root, version));
+    } catch {
+      continue;
+    }
+    const holds = copies.some((copy) => {
+      const exe = join(root, version, copy, "claude.app", "Contents", "MacOS", "claude");
+      if (appVersionOf(exe, realHome) !== version) return false;
+      try {
+        return statSync(exe).isFile();
+      } catch {
+        return false;
+      }
+    });
+    if (holds && (best === null || compareVersions(version, best) > 0)) best = version;
+  }
+  return best;
+}
+
+/** `path` with its links followed, or as it is given when that cannot be done. */
+const realOr = (path) => {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
+};
+
+/** A version of digits and dots, or null. */
+const dottedOrNull = (version) => (typeof version === "string" && DOTTED.test(version) ? version : null);
+
+/** Runs every check of this Mac and gives the status, its checks in CHECKS order. The app's and the tools' real paths are taken first,
+    as the installer takes them, and every path after that is from these. The guard and the pipeline, the slow ones, run last. With
+    `copyChecked`, the engine has just run the deep copy check itself, so copy is "ok" and is not run again. Throws when this Mac's
+    settings cannot be read. Writes nothing. */
+export async function runHealth({ home, app, build, now = Date.now(), tools, copyChecked = false, deps = {} }) {
+  app = realOr(app);
+  tools = realOr(tools ?? appPaths(app).tools);
+  const realHome = programHome(home, deps.env ?? process.env);
+  const d = {
+    ...DEFAULT_DEPS,
+    guard: ({ checkout, node }) => runGuardCases({ checkout, node }).result,
+    // Only the app's own folder, then /opt/homebrew/bin and /usr/local/bin, are looked in, and no BRIMM_WHISPER_MODEL stands in for
+    // the installed model.
+    pipeline: ({ home, tools }) => runPipeline({ home, tools: findPrograms({ bin: tools, env: { HOME: realHome, PATH: "" } }) }),
+    macos: systemVersion,
+    claudeApp: claudeAppVersion,
+    env: process.env,
+    loosened: {},
+    ...deps
+  };
+  const { settings } = readSettings(home);
+  if (!settings) throw new Error("This Mac's BRIMM Video settings cannot be read.");
+  const { checkout } = appPaths(app);
+  const node = join(tools, "node");
+  const claude = claudeCheck({ realHome, tools, deps: d });
+  const checks = {
+    copy: copyChecked ? "ok" : copyCheck({ app, tools, checkout, deps: d }),
+    notarized: notarizedCheck({ app, deps: d }),
+    place: placeCheck({ app, realHome }),
+    job: jobCheck({ app, home, realHome, settings, deps: d }),
+    folder: folderCheck({ home, checkout, node, deps: d }),
+    claude: claude.result,
+    access: accessCheck({ home, settings }),
+    root: rootCheck({ settings }),
+    disk: diskCheck({ home, deps: d }),
+    update: updateCheck({ home, build })
+  };
+  checks.guard = await d.guard({ checkout, node });
+  checks.pipeline = await d.pipeline({ home, tools });
+  return {
+    schema: STATUS_SCHEMA,
+    machine: settings.machine,
+    written: hourOf(now),
+    macos: dottedOrNull(d.macos()),
+    app: { version: build.version, build: build.build, commit: build.short },
+    setUp: readSetUp(home),
+    updates: updatesOf(settings),
+    claudeCode: claude.version,
+    claudeApp: dottedOrNull(d.claudeApp(realHome)),
+    checks: Object.fromEntries(CHECKS.map((name) => [name, checks[name]]))
+  };
 }
