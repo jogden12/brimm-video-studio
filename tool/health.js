@@ -17,12 +17,12 @@ import { runPipeline } from "./health-pipeline.js";
 import { CHECKS, DOTTED, STATUS_SCHEMA, hourOf, hourStart, localStatusFile, readLastRun, statusFault } from "./health-status.js";
 import { homeRefusal, programHome, studioHome } from "./home.js";
 import { isMain } from "./is-main.js";
-import { sources } from "./loosened.js";
+import { factsFor, lockFor, sources } from "./loosened.js";
 import { fold, realOf } from "./places.js";
 import { readSetUp, unfinishedBy } from "./set-up.js";
 import { claudeState, copyFault } from "./setup/checks.js";
 import {
-  dropFolderOf, episodesFolder, readSettings, rootGone, runsFolder, settingsFile, statusFileName, studioStatusFolder, updatesOf
+  dropFolderOf, episodesFolder, readSettings, rootGone, runsFolder, settingsFile, statusFileName, studioNodeOf, studioStatusFolder, updatesOf
 } from "./settings.js";
 import { lockBroken, studioFiles, studioFolder } from "./studio.js";
 import { findPrograms } from "./unedited.js";
@@ -160,7 +160,8 @@ const somethingAt = (path) => {
   }
 };
 
-/** Whether her folder is as the installer writes it for this copy's checkout and node, under the strict lock, and nothing on this Mac
+/** Whether her folder is as the installer writes it for this copy's checkout and node, under the lock in effect from this Mac's
+    settings (effectiveLock, strict while OPEN_LOCK_CLAUDE is null), and nothing on this Mac
     would loosen that lock. The first that holds gives its code: a file missing; its settings not an object; a part of the lock gone
     (lockBroken); a settings.local.json beside its settings; the user's settings turning hooks off; managed settings turning hooks off
     or letting only managed hooks run; then each file's bytes. Skipped when this Mac has no folder of hers. No file's text is kept. */
@@ -171,7 +172,12 @@ export function folderCheck({ home, checkout, node, deps = {} }) {
   } catch {
     return "skipped:no-folder";
   }
-  const want = studioFiles({ checkout, node, folder, lock: "strict" });
+  // The lock the installer writes her folder with (settings.js studio): the lock in effect from this Mac's settings, strict while
+  // OPEN_LOCK_CLAUDE is null, and with the open lock the facts of this Mac it is written for.
+  const own = readSettings(home).settings ?? null;
+  const lock = lockFor(own, deps.loosened);
+  const facts = lock === "open" ? factsFor(home, own, deps.loosened) : undefined;
+  const want = studioFiles({ checkout, node, folder, lock, facts });
   const have = {};
   for (const [name] of FOLDER_FILES) {
     try {
@@ -187,7 +193,7 @@ export function folderCheck({ home, checkout, node, deps = {} }) {
     return "fail:settings";
   }
   if (!isObject(settings)) return "fail:settings";
-  const broken = lockBroken(settings, { checkout, folder });
+  const broken = lock === "open" ? lockBroken(settings, { checkout, folder, lock, facts, node: studioNodeOf(own) }) : lockBroken(settings, { checkout, folder });
   const part = LOCK_PARTS.find((p) => broken.includes(p));
   if (part) return `fail:${part}`;
   if (somethingAt(join(folder, ".claude", "settings.local.json"))) return "fail:local";

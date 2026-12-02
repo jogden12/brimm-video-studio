@@ -14,7 +14,8 @@ import {
 } from "../health.js";
 import { CHECKS, statusFault, writeLastRun } from "../health-status.js";
 import { writeSetUp } from "../set-up.js";
-import { episodesFolder } from "../settings.js";
+import { factsFor } from "../loosened.js";
+import { episodesFolder, readSettings, writeSettings } from "../settings.js";
 import { studioFolder, writeStudio } from "../studio.js";
 import { WHOLE } from "./app-copy.js";
 import { healthWorld } from "./health-world.js";
@@ -323,6 +324,20 @@ describe("folder: her folder's four files, byte for byte, and what would loosen 
       });
     }
   });
+
+  it("compares with the lock in effect on this Mac, as the installer chooses it (effectiveLock)", () => withWorld((w) => {
+    writeSettings(w.home, { lock: "open", studioNode: w.node, proxyPort: 50123 });
+    const settings = readSettings(w.home).settings;
+    // A Claude Code the open lock was checked on is named, so the lock in effect here is open, as settings.js studio writes it.
+    const loosened = { ...w.deps.loosened, minimum: "2.1.0", tmp: w.dir, uid: 501 };
+    writeStudio(w.home, { checkout: w.checkout, node: w.node, lock: "open", facts: factsFor(w.home, settings, loosened) });
+    assert.equal(folderCheck({ ...given(w), deps: { ...w.deps, loosened } }), "ok");
+    // With none named (OPEN_LOCK_CLAUDE is null) the lock in effect is strict, and the folder written open is not what it writes.
+    assert.notEqual(folderCheck(given(w)), "ok");
+    writeStudio(w.home, { checkout: w.checkout, node: w.node });
+    assert.equal(folderCheck(given(w)), "ok");
+    assert.notEqual(folderCheck({ ...given(w), deps: { ...w.deps, loosened } }), "ok");
+  }));
 
   it("expects the app's own node in the hook", () => withWorld((w) => {
     writeStudio(w.home, { checkout: w.checkout, node: "/opt/homebrew/bin/node" });
