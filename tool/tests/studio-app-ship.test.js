@@ -224,6 +224,7 @@ describe("ship.sh", { skip: notAMac }, () => {
       assert.equal(r.status, 0, said(r));
       const lines = linesOf(r.stdout);
       assert.equal(lines.at(-1), "Nothing was done.");
+      assert.equal(lines.length, 11, "the ten steps, then that nothing was done");
       let at = -1;
       for (const name of STEPS) {
         const found = lines.findIndex((line, i) => i > at && line.includes(name));
@@ -243,6 +244,11 @@ describe("ship.sh", { skip: notAMac }, () => {
       assert.equal(ran[0], `git -C ${w.repo} fetch origin main`);
       assert.ok(ran.indexOf("ok.test.js main") > 0, said(r) + w.ranText());
       assert.equal(readFileSync(join(w.run, "commit.txt"), "utf8").trim(), w.main);
+      assert.equal(readFileSync(join(w.run, "build.txt"), "utf8").trim(), "5");
+      // Run again, Apple not yet asked: the earlier run's worktree and files are taken away and it starts afresh.
+      w.clearRan();
+      const again = w.ship(["--version", VERSION]);
+      assert.ok(linesOf(w.ranText()).includes("ok.test.js main"), said(again) + w.ranText());
       assert.equal(readFileSync(join(w.run, "build.txt"), "utf8").trim(), "5");
     }));
 

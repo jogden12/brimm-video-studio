@@ -94,7 +94,6 @@ done
 [[ -z $in_worktree || $in_worktree =~ '^[0-9a-f]{40}$' ]] || usage
 
 if (( want_print )); then
-  say "A release of BRIMM Video Studio $version would run, each step held to its limit:"
   for (( n = 1; n <= 10; n++ )); do say "  $n. ${names[n]}, at most ${limit[n]} seconds a command"; done
   say "Nothing was done."
   exit 0
@@ -145,11 +144,10 @@ if [[ -z $in_worktree ]]; then
       stop_at 1 "$run is a release of $kept that Apple has been asked about. Remove $run to release another commit as $version."
     say "Going on with the release of $kept begun before."
   else
-    if [[ -e $run/source ]]; then
-      git -C "$repo" worktree remove --force "$run/source"
-      git -C "$repo" worktree prune
-    fi
+    [[ -e $run/source ]] && git -C "$repo" worktree remove --force "$run/source"
     rm -rf -- $run/*(DN) || stop_at 1 "The earlier run's files in $run could not be taken away."
+    # Forgets a worktree whose folder went with the rest, should git not have removed it itself.
+    git -C "$repo" worktree prune
   fi
 
   limited 1 git -C "$repo" fetch origin main || stop "$(stopped 1)"
@@ -171,8 +169,8 @@ if [[ -z $in_worktree ]]; then
   # A worktree kept from a run Apple was asked about is used again when it is at that commit.
   if [[ -e $run/source && $(git -C "$run/source" rev-parse HEAD 2>/dev/null) != $c ]]; then
     git -C "$repo" worktree remove --force "$run/source"
-    git -C "$repo" worktree prune
     rm -rf -- "$run/source"
+    git -C "$repo" worktree prune
   fi
   if [[ ! -e $run/source ]]; then
     limited 1 git -C "$repo" worktree add --detach "$run/source" "$c" || stop_at 1 "The worktree of $c could not be made in $run."
