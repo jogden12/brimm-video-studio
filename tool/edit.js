@@ -80,7 +80,7 @@ import { fileURLToPath } from "node:url";
 import { isMain } from "./is-main.js";
 import { stamp, localDay } from "./shared/text.js";
 import { readEpisode, filesProblems, fileProblems, fileProblemWords, undone, writeEpisode, localStamp, acceptRev, shown as shownAt, claimed, heldElsewhere, heldText, conflictedCopies, conflictedOf, conflictedBy, recordFile, recordNumbers, otherNames, RECORD_DIR, isAnswered, isFromPlan, isPart, isPlannedRecord, shownName, currentReading, answerOf, kindOf as recordKind } from "./episode.js";
-import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess, updatesOf } from "./settings.js";
+import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess } from "./settings.js";
 import { MATCHED_SESSION, SESSION as SESSION_COMMANDS, SESSION_TAUGHT, gateFor, namesNoEpisode, heldGateFor, printWhy, noFootageWhy, gated, leftAlone, sessionNotCleared, heldName, gatedName, gatedAsOf, withShortId } from "./gate.js";
 import { isSeenLine, isZoomName, namesOf, sessionLabel, sizeText, spokenMac, unlabelled, withoutNames } from "./kinds.js";
 import { aboutLeft, progressFolder, readRates, reporter } from "./progress.js";
@@ -115,7 +115,6 @@ import { quotable, shellWord, studioFiles, studioFolder } from "./studio.js";
 import { UPDATE_SAY, brokenLine, buildOf, forThisMac, isInstalled, repairLine } from "./build.js";
 import { AGENT_LABEL, KICK_TIMEOUT_MS, launchdPid, noteChat, updatingWaitedFile, updatingWhy } from "./busy.js";
 import { UNFINISHED, unfinished } from "./set-up.js";
-import { checkForUpdate, updateLine } from "./update-check.js";
 import { LOCK_CHANGED, factsFor, lockFor, lockLoosened, trustWhy } from "./loosened.js";
 import { sandboxedWhy } from "./sandboxed.js";
 import { afterAllNoted, clearOldWords, markChat, noteAfterAll, writeWords } from "./held.js";
@@ -3015,7 +3014,7 @@ function lookAfterUpdate(ctx) {
     main, and counts the changes there that this checkout has not. First it clears the copies `show` opened (clearShown), the one thing it
     writes. Then it looks at the lock on her folder for Claude (lockLoosened): when that is loosened it says so, to ask Jason, and
     ends with 1 without asking git, since she is not to go on (editMain asks it too when this Mac has no settings for episodes). On her laptop git reaches GitHub with the deploy key. It changes nothing in the
-    checkout, and otherwise always ends with 0: a check that could not be made is said. A checkout with no .git of its own is not asked of git (phase 1): it says in one line that it could not check, and that this is why. An installed Mac's line is the update check's (phase 3), and before it, on a Mac whose app has an update to finish, UNFINISHED (set-up.js). With the open lock in effect on this Mac it
+    checkout, and otherwise always ends with 0: a check that could not be made is said. A checkout with no .git of its own is not asked of git (phase 1): it says in one line that it could not check, and that this is why. An installed Mac asks git nothing and the update feed nothing, and says no line of versions, since BRIMM Video Studio keeps itself up to date (upkeep.js); on a Mac whose app has an update to finish it says UNFINISHED (set-up.js), and on one whose build file cannot be read, brokenLine. With the open lock in effect on this Mac it
     also says, and goes on, when Claude Code has not trusted her folder yet (UNTRUSTED, first), and, after its other lines, the entries
     this Mac's settings add to what her folder allows, so that a change shows (design section 2). On a Mac whose settings turn the app
     on it also says, whatever git answered and before those entries, one line when the pinned HyperFrames command line is not the one
@@ -3073,12 +3072,9 @@ async function behind(ctx) {
     return 0;
   };
   if (installed) {
-    // An installed Mac has no git: the update feed says whether a newer one is ready, in the place of git's line (update-check.js).
-    if (ctx.build.broken) {
-      ctx.say(brokenLine(ctx.build));
-    } else {
-      ctx.say(updateLine(await checkForUpdate({ build: ctx.build, home: ctx.home, now: ctx.now(), updates: updatesOf(ctx.settings), fetch: ctx.deps.fetch ?? globalThis.fetch, system: ctx.deps.system })));
-    }
+    // An installed Mac has no git, and Studio keeps itself up to date (upkeep.js): no feed is asked and no line of versions is said.
+    // Only a build file that cannot be read is said here.
+    if (ctx.build.broken) ctx.say(brokenLine(ctx.build));
     return folderLine();
   }
   if (!(ctx.deps.isGitCheckout || isGitCheckout)(ctx.settings.checkout)) {

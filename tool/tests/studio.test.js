@@ -14,7 +14,6 @@ import { COMMAND_NAMES, HELP, LOCK_CHANGED, editMain, wordsLine } from "../edit.
 import { HELD_NARROWED, HELD_REFUSED } from "../held.js";
 import { UNTRUSTED } from "../loosened.js";
 import { REPAIR } from "../build.js";
-import { updateLine } from "../update-check.js";
 import { NO_RECEIPT, cardOf } from "../receipts.js";
 import { EDITS } from "../sessions.js";
 import { MODE_ASK } from "../reel-kit-project.js";
@@ -547,7 +546,6 @@ describe("her skill, and the card she answers what a video is on (spec 2026-10-2
         "If a line says to open BRIMM Video Studio and choose Repair, tell her that line as it is said."
       ]) assert.ok(start.includes(words), `${name}: ${words}`);
       // The skill listens for the first words of what edit.js prints, which are said word for word.
-      assert.ok(updateLine({ state: "newer", version: "1.5.0", have: "1.4.2" }).startsWith("A newer BRIMM Video Studio is ready"), name);
       assert.ok(REPAIR.includes("Open BRIMM Video Studio and choose Repair"), name);
       assert.equal(lineOf(text, '| "Update Studio" |'), '| "Update Studio" | `update`: tell her what it says, in plain words. |', name);
     }

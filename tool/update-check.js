@@ -206,10 +206,3 @@ export async function checkForUpdate({ build, home, now, updates = "proven", max
     return { state: "unknown" };
   }
 }
-
-/** The line to tell for an answer of checkForUpdate. */
-export function updateLine(answer) {
-  if (answer.state === "newer") return `A newer BRIMM Video Studio is ready: ${answer.version} (this Mac has ${answer.have}).`;
-  if (answer.state === "newest") return "This Mac has the newest BRIMM Video Studio.";
-  return "Could not check for a newer BRIMM Video Studio. Is this Mac offline?";
-}
