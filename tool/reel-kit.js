@@ -5,7 +5,7 @@
 //     name of its licence (which stays with it: in the skill folder or the plugin folder above it), and everything it fetches at
 //     setup, each by URL and SHA-256 (or npm integrity, or a hash-locked requirements file): its own HyperFrames, GSAP, uv, the
 //     Python uv installs, the two lock files, its four models (each with every source models.py lists, in its order), the
-//     faster-whisper model and ffmpeg;
+//     faster-whisper model, ffmpeg, and the cutout's model and onnxruntime-node (HyperFrames' background removal);
 //   - where everything is kept: the kit (KIT) in the toolchain folder, read only, and REEL_KIT_HOME, both in the work folder, which
 //     is on the Mac's own disk and never in Dropbox. Nothing of Studio's uses ~/reel-kit;
 //   - the folder fingerprint, which says whether a dropped Reel Kit is the pinned one.
@@ -51,6 +51,12 @@ const SHAPE = {
   whisper: (v) => object(v) && typeof v.repo === "string" && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(v.repo) && !v.repo.split("/").some((p) => p === "." || p === "..")
     && /^[0-9a-f]{40}$/.test(v.revision) && Array.isArray(v.files) && v.files.length > 0 && v.files.every((f) => object(f) && inside(f.path) && SHA256.test(f.sha256)),
   ffmpeg: (v) => object(v) && VERSION.test(v.version) && fetched(v.ffmpeg) && fetched(v.ffprobe),
+  // HyperFrames' background removal (cutout.py's): its one model, and onnxruntime-node with what it needs at run time, each an npm
+  // tarball by name, exact version (no scope: each goes into a folder's name) and size, onnxruntime-node among them, no name twice.
+  cutout: (v) => object(v) && object(v.model) && plainName(v.model.name) && Number.isInteger(v.model.bytes) && v.model.bytes > 0 && fetched(v.model)
+    && Array.isArray(v.packages) && v.packages.length > 0
+    && v.packages.every((p) => object(p) && /^[a-z][a-z0-9-]*$/.test(p.name) && VERSION.test(p.version) && Number.isInteger(p.bytes) && p.bytes > 0 && fetched(p))
+    && new Set(v.packages.map((p) => p.name)).size === v.packages.length && v.packages.some((p) => p.name === "onnxruntime-node"),
 };
 
 /** The pin from the text of the pin file, frozen, or a throw naming the first key that is missing or not shaped right. The version
@@ -87,6 +93,21 @@ export const hfDir = (home, version = PIN.hyperframes.version) => {
 };
 /** Its program, the file node is given to run. */
 export const hfCli = (home, version = PIN.hyperframes.version) => join(hfDir(home, version), "node_modules", "hyperframes", "bin", "hyperframes.mjs");
+
+/** Where Studio keeps the cutout (HyperFrames' background removal, which cutout.py asks for): a folder of its own in REEL_KIT_HOME's
+    tools/, made by the install's cutout stage and given to that one HyperFrames call as its HOME (reel-kit-hf.js). HyperFrames 0.8.139
+    can be told no other way where its model and onnxruntime-node are: it looks under the home alone (cutoutLayout). */
+export const cutoutHome = (home) => join(reelKitHome(home), "tools", "cutout");
+/** Where HyperFrames 0.8.139 looks, under the home `dir`, for what the cutout needs, read from its own code on 2026-12-02: the model at
+    `~/.cache/hyperframes/background-removal/models/<name>` (background-removal/manager.ts, MODELS_DIR and modelPath; missing, it
+    downloads it there with no hash), and onnxruntime-node in `~/.cache/hyperframes/optional/onnxruntime-node@<version>`, whose
+    `node_modules` holds it and onnxruntime-common (utils/optionalPackages.ts, optionalPackageDir: the version is its own pin, 1.21.1;
+    missing, it runs `npm install` there). `{ model, runtime, modules }`, for the pin `pin`. */
+export function cutoutLayout(dir, pin = PIN) {
+  const node = pin.cutout.packages.find((p) => p.name === "onnxruntime-node");
+  const runtime = join(dir, ".cache", "hyperframes", "optional", `onnxruntime-node@${node.version}`);
+  return { model: join(dir, ".cache", "hyperframes", "background-removal", "models", pin.cutout.model.name), runtime, modules: join(runtime, "node_modules") };
+}
 
 /** The `code` of folderFingerprint's throw for a link inside the folder, and for anything there that is neither a file nor a folder. */
 /** A name folded as the Mac's disk folds one, near enough: APFS takes two names for one when they are equal under Unicode's full case

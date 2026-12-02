@@ -372,3 +372,6 @@ Lessons from the repo's review notes, the 5 Nov team review, the Mac app reviews
 - **Lesson:** Studio's HyperFrames broker asks the Mac itself whether a call's asker still runs (`isRunning`), never a caller's `alive`. A fake or stale `alive` reads every asker as gone: the broker stops each call, answers none, and the npx that asked waits until the run is over.
   - **Why:** Giving `serveHyperframes` the render's `alive` (a test's fake, for the lock's holder) hung the final render's lock test: the npx never got an answer, and only the render's three-hour limit would have ended it.
   - **Source:** the final render's no-network follow-up, 2026-12-02. **Times:** 1.
+- **Lesson:** Run a new sandbox profile once under macOS's own sandbox-exec, on a throwaway input, before calling it done. A program looks at things a reading of its code passes over: HyperFrames stats the ffmpeg path it is given (a link in Reel Kit's `tools/bin`) before running it, and onnxruntime's CoreML writes to macOS's per-user temp folder (`/var/folders/…/T`), not `TMPDIR`.
+  - **Why:** The cutout's profile passed every unit test and still failed at once for real ("ffmpeg and ffprobe are required"); and CoreML fell back to the CPU, halving the speed the ten-minute cap was weighed against.
+  - **Source:** the cutout's scratch run, 2026-12-02. **Times:** 1.

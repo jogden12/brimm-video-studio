@@ -12,13 +12,14 @@
 // `.toolchain/reel-kit-<version>.LICENSE` (so the kit's fingerprint is the drop's); Reel Kit's own HyperFrames in
 // `.toolchain/hyperframes-<version>/`; and in REEL_KIT_HOME (`.reel-kit/`): `tools/uv/uv`, `tools/python/` (uv's Python, with
 // Studio's stamp), `.venv/` and `.venv-mp/` (each with `reel-kit.pth` and Studio's stamp), `vendor/gsap.min.js`, `models/<name>`,
-// `hf/hub/models--Systran--faster-whisper-medium/` (Hugging Face's cache layout), `tools/ffmpeg-<version>/` (only when Studio's ffmpeg
+// `hf/hub/models--Systran--faster-whisper-medium/` (Hugging Face's cache layout), `tools/cutout/` (the cutout's model and onnxruntime-node,
+// laid out as HyperFrames looks for them under a home: reel-kit.js cutoutLayout), `tools/ffmpeg-<version>/` (only when Studio's ffmpeg
 // has no libvpx-vp9), `tools/bin/` (links, and the `npx` file) and `.setup-version`, which only a check that ends READY writes.
 import { chmodSync, closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readlinkSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { binDir, filesUnder, folderFingerprint, hfCli, hfDir, kitDir, leftover, manifestFingerprint, npxShim, reelKitEnv, reelKitHome } from "./reel-kit.js";
+import { binDir, cutoutHome, cutoutLayout, filesUnder, folderFingerprint, hfCli, hfDir, kitDir, leftover, manifestFingerprint, npxShim, reelKitEnv, reelKitHome } from "./reel-kit.js";
 import { PIN as HF_PIN } from "./hyperframes.js";
 import { sha256Of } from "./setup/install.js";
 import { workFolder } from "./settings.js";
@@ -77,6 +78,7 @@ export function pathsOf(home, pin, version) {
     models: join(rkh, "models"),
     whisper: join(rkh, "hf", "hub", `models--${pin.whisper.repo.replace("/", "--")}`),
     ffmpeg: join(tools, `ffmpeg-${pin.ffmpeg.version}`),
+    cutout: cutoutHome(home),
     bin: binDir(home),
     setupVersion: join(rkh, ".setup-version"),
   };
@@ -417,6 +419,64 @@ const whisper = {
   },
 };
 
+/** What Studio notes in the cutout's folder: the pin's model and packages it was made from. */
+const cutoutWant = (pin) => ({ model: pin.cutout.model.sha256, packages: pin.cutout.packages.map((p) => `${p.name}@${p.version} ${p.sha256}`) });
+
+/** Whether the folder `dir` holds the cutout as `pin` has it: a folder (no link) with Studio's note of that pin, the model where
+    HyperFrames looks, of the pin's size and SHA-256, and each package's manifest naming it at the pin's version. */
+export function cutoutHeld(dir, pin) {
+  if (!stamped(dir, cutoutWant(pin))) return false;
+  const { model, modules } = cutoutLayout(dir, pin);
+  try {
+    if (kindOf(model) !== "file" || statSync(model).size !== pin.cutout.model.bytes || sha256Sync(model) !== pin.cutout.model.sha256) return false;
+  } catch {
+    return false;
+  }
+  return pin.cutout.packages.every((p) => {
+    const manifest = readJson(join(modules, p.name, "package.json"));
+    return kindOf(join(modules, p.name)) === "folder" && manifest?.name === p.name && manifest?.version === p.version;
+  });
+}
+
+// HyperFrames' background removal, which cutout.py asks for (Jason, 2026-12-02: "Build it, after this merge"): its model and
+// onnxruntime-node, each pinned by SHA-256, in REEL_KIT_HOME's tools/cutout/, laid out as HyperFrames 0.8.139 looks for them under a
+// home (reel-kit.js cutoutLayout), so that it finds both and fetches neither. Each npm tarball is unpacked by the pinned tar into a
+// folder of the stage's own, and its package/ taken whole; none of the packages' own scripts is run (onnxruntime-node's postinstall
+// fetches only Linux's CUDA libraries; its macOS libraries are in the tarball). Its runtime needs only onnxruntime-common beside it.
+// A model the folder in use already holds, with the pin's SHA-256, is copied rather than downloaded again.
+const cutout = {
+  id: "cutout",
+  words: () => "Reel Kit's cutout model",
+  targets: (ctx) => [ctx.paths.cutout],
+  here: (ctx) => cutoutHeld(ctx.paths.cutout, ctx.pin),
+  async make(ctx) {
+    const words = this.words();
+    const { model: pinned, packages } = ctx.pin.cutout;
+    const made = fresh(ctx, ctx.paths.cutout);
+    const { model, modules } = cutoutLayout(made, ctx.pin);
+    mkdirSync(dirname(model), { recursive: true });
+    mkdirSync(modules, { recursive: true });
+    const held = cutoutLayout(ctx.paths.cutout, ctx.pin).model;
+    if (kindOf(ctx.paths.cutout) === "folder" && kindOf(held) === "file" && (await sha256Of(held)) === pinned.sha256) copyFileSync(held, model);
+    else await fetchChecked(ctx, { url: pinned.url, sha256: pinned.sha256, dest: model, what: words });
+    for (const p of packages) {
+      const archive = join(made, `${p.name}-${p.version}.tgz`);
+      await fetchChecked(ctx, { url: p.url, sha256: p.sha256, dest: archive, what: words });
+      const into = join(made, `${p.name}.unpacked`);
+      mkdirSync(into);
+      const untar = await run(ctx, ctx.programs.tar, ["-xzf", archive, "-C", into], plainEnv(ctx));
+      const pkg = join(into, "package");
+      const manifest = readJson(join(pkg, "package.json"));
+      if (untar.code !== 0 || kindOf(pkg) !== "folder" || manifest?.name !== p.name || manifest?.version !== p.version) throw fault(INSTALL_WHY.failed(words));
+      renameSync(pkg, join(modules, p.name));
+      takeAway(ctx, into);
+      takeAway(ctx, archive);
+    }
+    stamp(made, cutoutWant(ctx.pin));
+    swapIn(ctx, made, ctx.paths.cutout);
+  },
+};
+
 /** The names tools/bin holds: links to programs, and the npx file. */
 const LINKS = ["node", "ffmpeg", "ffprobe", "python3"];
 const ffmpegWant = (pin) => ({ ffmpeg: pin.ffmpeg.ffmpeg.sha256, ffprobe: pin.ffmpeg.ffprobe.sha256 });
@@ -528,6 +588,7 @@ export const STAGES = Object.freeze([
   gsap,
   models,
   whisper,
+  cutout,
   bin,
   check,
 ]);

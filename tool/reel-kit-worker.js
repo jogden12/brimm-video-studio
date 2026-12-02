@@ -23,7 +23,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { reelKitWorkerLockOf as macLock, releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
 import { thisCheckout } from "./filing.js";
-import { HF_ANSWERS, HF_ASK, binDir, hfCli, hyperframesPins, kitDir, npxAsks, reelKitEnv, reelKitHome } from "./reel-kit.js";
+import { HF_ANSWERS, HF_ASK, binDir, cutoutHome, hfCli, hyperframesPins, kitDir, npxAsks, reelKitEnv, reelKitHome } from "./reel-kit.js";
 import { compositionFingerprint, readCapped, readState, scaffold, writeStateHere } from "./reel-kit-project.js";
 import { UNPINNED, pinned, readStateHere, unpinned } from "./reel-kit-state.js";
 import { factsOf } from "./settings.js";
@@ -34,7 +34,8 @@ import { appsOwn, killGroup, noteOwn, rootOf, stopHolders, sweepOwn, writeWhole 
 export { killGroup };
 import { WORKER_TOOLS, styleWrapperOf, workerArgs, workerSettings } from "./reel-kit-worker-tools.js";
 import { answersDirOf, askDirOf, clearAnswers, serveHyperframes, stopLeft } from "./reel-kit-hf.js";
-import { programsOf, renderProfile, sandboxProgram } from "./reel-kit-profile.js";
+import { cutoutProfile, cutoutProgramsOf, programsOf, renderProfile, sandboxProgram } from "./reel-kit-profile.js";
+import { cutoutReady } from "./reel-kit-install.js";
 import { isRunning } from "./run.js";
 import { findPrograms } from "./unedited.js";
 
@@ -121,6 +122,9 @@ export const markOpened = (home, slug, at) => writeWhole(openedFile(home, slug),
 /** Where Studio's sandbox-exec profile for the HyperFrames calls of the project `slug`'s worker is written (reel-kit-hf.js): beside the
     worker's settings, out of the worker's reach. */
 export const hfProfileFile = (home, slug) => join(appSupport(home), "reel-kit-worker", `${settingsSlug(slug)}.hf.sb`);
+/** Where the profile of a run's cutout is written (reel-kit-profile.js cutoutProfile), beside the run's own: cutout.py's background
+    removal runs under it, and only on a Mac whose cutout is set up. */
+export const hfCutoutProfileFile = (home, slug) => join(appSupport(home), "reel-kit-worker", `${settingsSlug(slug)}.cutout.sb`);
 /** The record of the worker at work on this Mac, { pid, start, dir, at, hf }: its `claude`, whose process group holds everything it started,
     and, beside it (`hf`: `[{ pid, start }]`, never in its place), each HyperFrames call Studio is running for it, a process group of its
     own (reel-kit-hf.js), so that a worker and its calls left running by a runner that died are found and stopped before the next one
@@ -518,10 +522,19 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
   // can't be set up (its answers' folder can't be made), no worker is started: without it every HyperFrames call would wait unanswered.
   const base = ctx.base ?? { HOME: home };
   const env = workerEnv({ home, node, base, tmp, slug });
+  // The cutout (cutout.py's background removal) runs only on a Mac whose cutout is set up as the pin has it, under a profile of its own
+  // written beside the run's, and with the cutout's home as HOME, where HyperFrames finds its model and onnxruntime-node. Otherwise
+  // Studio refuses that one call in a line that says so.
+  let cutout = null;
+  if ((deps.cutoutReady ?? cutoutReady)(home)) {
+    const file = hfCutoutProfileFile(home, slug);
+    writeWhole(file, cutoutProfile({ checkout: ctx.checkout ?? thisCheckout(), ...tools, facts, tmp, cutout: cutoutHome(home), programs: cutoutProgramsOf(home, node) }));
+    cutout = { profile: file, env: { ...reelKitEnv({ home, node, base: { ...base, HOME: cutoutHome(home) } }), ...hyperframesPins(home), TMPDIR: tmp } };
+  }
   let hf;
   try {
     hf = serveHyperframes({
-      ask: askDirOf(tmp), answers: answersDirOf(reelKitHome(home), slug), profile: hfProfile, node, cli: hfCli(home), tools, name: slug,
+      ask: askDirOf(tmp), answers: answersDirOf(reelKitHome(home), slug), profile: hfProfile, node, cli: hfCli(home), tools, name: slug, cutout,
       env: { ...reelKitEnv({ home, node, base }), ...hyperframesPins(home), TMPDIR: tmp }, sandboxExec: deps.sandboxExec,
       every: Math.min(every, 200), limit, grace, wait, startOf: (pid) => deps.startOf(pid, deps.run), alive: deps.alive, log,
       // Each call it runs is kept beside the worker's claude in the Mac's one record, never in its place.
@@ -761,7 +774,7 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
     `deps`: `claude` (the program; findPrograms' by default), `scaffold` and `scaffoldDeps`, `inLock` (a made project's last look, inside
     the lock: "" or why the job is not run), `alive`, `startOf` (processStart), `wait` (ms
     to a promise), `every` (how often, in ms, the lock and the status file are looked at), `limit`, `grace`, `facts` (settings.js factsOf of
-    ctx.settings by default), `log`, `run` (spawnSync: `lsof` and `ps`, for what holds the project open), and `started`, called with the `claude` pid once it runs (a test's, to throw there). `sandboxExec`, the program Studio runs the worker's HyperFrames calls through: always given (her chat's detached half gives macOS's own, reel-kit-commands.js jobDeps), and a job with none is a throw before anything is marked (reel-kit-profile.js sandboxProgram). `ctx`: `home`, `settings` (this Mac's: BRIMM Video's place for the sandbox), `checkout`, `node`, `base`. */
+    ctx.settings by default), `log`, `run` (spawnSync: `lsof` and `ps`, for what holds the project open), `started`, called with the `claude` pid once it runs (a test's, to throw there), and `cutoutReady` (reel-kit-install.js cutoutReady by default: whether this Mac's cutout is set up; a test's). `sandboxExec`, the program Studio runs the worker's HyperFrames calls through: always given (her chat's detached half gives macOS's own, reel-kit-commands.js jobDeps), and a job with none is a throw before anything is marked (reel-kit-profile.js sandboxProgram). `ctx`: `home`, `settings` (this Mac's: BRIMM Video's place for the sandbox), `checkout`, `node`, `base`. */
 export async function runJob(ctx, spec, deps = {}) {
   const {
     claude = findPrograms().claude, scaffold: make = scaffold, scaffoldDeps = {}, inLock, alive = isRunning, startOf = processStart,
@@ -860,7 +873,7 @@ export async function runJob(ctx, spec, deps = {}) {
       if (!isObject(made) || typeof made.dir !== "string") return { state: "failed", why: made?.why ?? "not made", step: "", dir: null };
       dir = made.dir;
     }
-    const ended = await work(ctx, { dir, job, notes: spec.notes ?? [], from, resume: spec.resume }, { claude, log, every, limit, grace, wait, alive, startOf, facts, run, started: deps.started, sandboxExec: deps.sandboxExec });
+    const ended = await work(ctx, { dir, job, notes: spec.notes ?? [], from, resume: spec.resume }, { claude, log, every, limit, grace, wait, alive, startOf, facts, run, started: deps.started, sandboxExec: deps.sandboxExec, cutoutReady: deps.cutoutReady });
     return { ...ended, dir, ...(made ? { made } : {}) };
   } finally {
     releaseEpisodeLock(lock, took.text);
