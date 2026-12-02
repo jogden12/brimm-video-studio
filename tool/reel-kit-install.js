@@ -18,7 +18,7 @@ import { PIN, kitDir, pinFrom, reelKitHome, venvPython, npxAsks } from "./reel-k
 import { isRunning } from "./run.js";
 import { runProgram } from "./setup/install.js";
 import { workFolder } from "./settings.js";
-import { INSTALL_WHY, STAGES, ownFfmpegHere, pathsOf } from "./reel-kit-stages.js";
+import { INSTALL_WHY, STAGES, cutoutHeld, ownFfmpegHere, pathsOf } from "./reel-kit-stages.js";
 import { commit, recoverAll, rollBack, takeAway } from "./reel-kit-swap.js";
 
 export { INSTALL_WHY };
@@ -86,6 +86,14 @@ function settledWhy(home, alive) {
     return "";
   }
 }
+
+/** Whether this Mac's cutout is set up as the pin `pin` has it (PIN by default): REEL_KIT_HOME's tools/cutout is a folder (no link) with
+    Studio's note of that pin, the model by its SHA-256 and each package at its version, where HyperFrames looks (reel-kit.js
+    cutoutLayout). Only then does Studio run cutout.py's background removal (reel-kit-worker.js); without it an edit still runs, and
+    the cutout is refused in a line that says it isn't set up. Reel Kit's readiness (reelKitReady) does not wait on it: a Mac set up
+    before the cutout stage has none until its install is run again from a chat, which the update path never does (it downloads
+    nothing: refreshReelKitPrograms). Reading only; it hashes the model, about 176 MB. */
+export const cutoutReady = (home, pin = PIN) => cutoutHeld(pathsOf(home, pin, pin.version).cutout, pin);
 
 /** What refreshReelKitPrograms says, each a fixed line: why it did nothing, or what went wrong. */
 export const REFRESH_WHY = Object.freeze({

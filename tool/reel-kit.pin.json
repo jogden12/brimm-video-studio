@@ -73,5 +73,17 @@
       "url": "https://ffmpeg.martin-riedl.de/download/macos/arm64/1789931890_9.0.2/ffprobe.zip",
       "sha256": "fcbe839537485eaee7a7a8bc5cbc0f90d53617e80943e8a5b2e31cb851197ea6"
     }
+  },
+  "cutout": {
+    "model": {
+      "name": "u2net_human_seg.onnx",
+      "bytes": 175997641,
+      "url": "https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2net_human_seg.onnx",
+      "sha256": "01eb6a29a5c4d8edb30b56adad9bb3a2a0535338e480724a213e0acfd2d1c73c"
+    },
+    "packages": [
+      { "name": "onnxruntime-node", "version": "1.21.1", "url": "https://registry.npmjs.org/onnxruntime-node/-/onnxruntime-node-1.21.1.tgz", "sha256": "94c8c061f889e88894888666af226d92e7d3f84593c30b98bf881b6404d99a17" },
+      { "name": "onnxruntime-common", "version": "1.21.1", "url": "https://registry.npmjs.org/onnxruntime-common/-/onnxruntime-common-1.21.1.tgz", "sha256": "c0872a95e5058e854cfa22579bb8c8bfa3054918553514069b7fb7a978070527" }
+    ]
   }
 }
