@@ -50,7 +50,7 @@ By itself. A second background job, upkeep (`com.thebrimm.upkeep`), runs every f
 
 - **Nothing shows.** The app does not open. While an update lands, Studio's commands in a chat say: "BRIMM Video Studio is being updated on this Mac. Try again once it has finished." If someone opens the app in those minutes, it shows "BRIMM Video Studio is updating itself. Open it again in a minute." and closes.
 - **Early or proven.** Each Mac says how it takes new versions, in its own settings. An early Mac takes a release as soon as it is published; a proven Mac takes it once it is promoted. A Mac with no setting is proven. Jason's MacBook is early and Sallie's laptop is proven. Claude sets it with one command on that Mac (settings.js's `set --updates early`, or `proven`); a chat in her folder cannot change it.
-- **Her Claude says nothing of versions.** Whether a Mac is behind is said to Jason, on the Mac Studio.
+- **Her Claude says nothing of versions** (from release 1 on; on 1.0.0-beta.4 it still offers each release, below). Whether a Mac is behind is said to Jason, on the Mac Studio.
 - **When a finish fails**, the status file says so (its `update` check fails), and upkeep tries again.
 
 ## Bringing a Mac on 1.0.0-beta.4 over, today
@@ -62,9 +62,11 @@ By itself. A second background job, upkeep (`com.thebrimm.upkeep`), runs every f
 3. The app opens again on the new build and finishes the update itself: it adds the upkeep job, writes her folder again, and runs Studio Check, which writes the Mac's first status file. macOS may show its own notice, once, that BRIMM Video Studio added an item that runs in the background. If macOS asks anything during that first check, it asks now, with someone there.
 4. Claude on the Mac Studio reads the new status file. On Jason's MacBook only, Claude then sets it to early.
 
-Jason's MacBook goes first, on 2 December. Because that release changes the lock's files, the short pass on the MacBook follows, and the notice the app shows during an update is seen once by eye. Sallie's laptop waits: Jason does not have it, and it takes the new build later, by the pasted line below. Until then its 1.0.0-beta.4 is offered every build on the feed, so her chat may say a newer version is ready.
+Jason's MacBook goes first, on 2 December. Because that release changes the lock's files, the short pass on the MacBook follows, and the notice the app shows during an update is seen once by eye. Sallie's laptop waits: Jason does not have it, and it takes the new build later, by the pasted line below.
 
 From then on that Mac takes every update by itself. It is never asked to update again.
+
+**Until her laptop moves, Sallie waits for Jason's word.** Her 1.0.0-beta.4 counts every build on the feed, promoted or not. So for each release, from the day it is published, her Claude says at the start of every chat that "A newer BRIMM Video Studio is ready", and that she can say "update Studio" whenever it suits. If she does, a build that has not been promoted installs on her laptop: it skips the promotion's gates and the short pass on the MacBook, and any question macOS asks (a password, the notice of an item that runs in the background) comes with only her there. So before release 1 is published, Jason tells her not to say "update Studio", nor to install an update in BRIMM Video Studio's own window, and to let that line go by, until he says so. It is a step on release 1's by-hand page, before `ship.sh` runs. The harm is bounded: once her laptop is on release 1 it has no `updates` setting, so it is proven, later early builds wait for their promotion, and her Claude no longer offers an update. He gives his word for release 2's pasted line, or for "update Studio" only while the newest build on the feed is a promoted one (the design's section 9, step 4).
 
 ## A new Mac, or an older copy
 
@@ -73,6 +75,7 @@ The next release brings one line, pasted and run on any Mac, that installs the n
 ## What stays by hand
 
 - Jason's yes for each release.
+- Before release 1 is published: Jason tells Sallie to wait for his word before she says "update Studio".
 - On the Mac Studio, once: Always Allow for the three keychain tools.
 - When a release changes the lock's files: the short pass on the MacBook.
 - On a new Mac: the pasted line (from the next release), the setup window, macOS's own questions and the sign-ins.
