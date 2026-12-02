@@ -2,11 +2,12 @@
 // Every test builds a temp home (with a space in its name, as BRIMM Video Work has) holding a made-up kit, Reel Kit's Python and a project
 // whose edit she approved and the worker finalized (studio.json `ready`, with its fingerprint). Nothing real is run: Reel Kit's Python is
 // the stand-in tests/stand-ins/reel-kit.mjs (its render.py and qa.py), `sandbox-exec` is tests/stand-ins/sandbox-exec.mjs (it writes down
-// what it was given, then runs the rest), and the Trash is a folder of the test's own.
+// what it was given, then runs the rest).
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync, renameSync } from "node:fs";
+import fs, { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync, renameSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,9 +15,10 @@ import { metaNameOf, metaOf } from "../exports.js";
 import { hfDir, kitDir, reelKitHome, venvPython } from "../reel-kit.js";
 import { markReady } from "./reel-kit-ready.js";
 import { compositionFingerprint, projectDirOf, readState, writeState } from "../reel-kit-project.js";
-import { MACH_SERVICES, RENDER_SAY, copyProject, renderProfile, renderReelKit, renderWhy, sweepCopies, writeMeta } from "../reel-kit-render.js";
-import { asideDir, macLock, noteOwnFile } from "../reel-kit-worker.js";
+import { FINAL_RENDER_OFF, MACH_SERVICES, RENDER_SAY, copyProject, renderProfile, renderReelKit, renderWhy, writeMeta } from "../reel-kit-render.js";
+import { asideDir, macLock, macWorkerFile, noteOwnFile } from "../reel-kit-worker.js";
 import { workerSandbox } from "../reel-kit-worker-tools.js";
+import { pinHooks } from "../reel-kit-state.js";
 import { factsOf, workFolder } from "../settings.js";
 
 const CHECKOUT = fileURLToPath(new URL("../../", import.meta.url)).replace(/\/$/, "");
@@ -26,6 +28,8 @@ const q = (p) => `'${String(p).replace(/'/g, "'\\''")}'`;
 const SLUG = "abc123-reel-2-v1";
 const NAME = "Pricing, Reel 2 Reel Kit v1";
 const TITLE = "Pricing, plainly";
+/** RK21's loopback lines, word for word: HyperFrames' server on a random loopback port, and its Chrome reaching it. */
+const LOOPBACK = ['(allow network-bind (local ip "localhost:*"))', '(allow network-inbound (local ip "localhost:*"))', '(allow network-outbound (remote ip "localhost:*"))'];
 
 const homes = [];
 after(() => {
@@ -59,14 +63,6 @@ function world({ scenario = "" } = {}) {
   writeFileSync(join(dir, "cards", "c1", "index.html"), "<html>a card</html>\n");
   writeFileSync(join(dir, "fx", "f1", "fx.js"), "// an effect\n");
   writeState(dir, { slug: SLUG, key: "reel 2", mode: "hifi", version: 1, title: TITLE, name: NAME, state: "ready", job: "finalize", step: "ready", approved: { at: "2026-11-23T10:00:00Z" }, fingerprint: compositionFingerprint(dir) });
-  const trash = join(home, "Trash");
-  mkdirSync(trash);
-  const trashed = [];
-  const toTrash = (path) => {
-    trashed.push(path);
-    renameSync(path, join(trash, basename(path)));
-    return true;
-  };
   const outside = join(home, "Outside");
   mkdirSync(outside);
   const entry = { key: "reel 2", name: NAME, maker: "reel-kit", mode: "hifi", version: 1, state: "made" };
@@ -79,13 +75,14 @@ function world({ scenario = "" } = {}) {
     const pids = held(looks++, args);
     return { status: pids.length ? 0 : 1, stdout: pids.map((pid) => `${pid}\n`).join(""), stderr: "" };
   };
-  const deps = { sandboxExec, trash: toTrash, run, every: 10, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 10))), log: () => {} };
+  // The final render is switched off in this branch (FINAL_RENDER_OFF); these tests are of the render as it runs once it is on again.
+  const deps = { sandboxExec, run, every: 10, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 10))), log: () => {}, renderOff: false };
   const runs = (path) => (existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
   const hold = (fn) => {
     held = fn;
     looks = 0;
   };
-  return { home, kit, dir, work, src, trash, trashed, outside, entry, ctx, deps, hold, reelKitRuns: () => runs(log), sandboxRuns: () => runs(sandboxLog) };
+  return { home, kit, dir, work, src, outside, entry, ctx, deps, hold, reelKitRuns: () => runs(log), sandboxRuns: () => runs(sandboxLog) };
 }
 
 /** The copy of the project a render runs in: in the render's own temp folder. */
@@ -93,6 +90,35 @@ const cloneOf = (w) => join(reelKitHome(w.home), "tmp", `${SLUG}.render`, "proje
 const metas = (w) => (existsSync(join(w.dir, "public", "renders")) ? readdirSync(join(w.dir, "public", "renders")).filter((n) => n.endsWith(".meta.json")) : []);
 
 describe("the headless render", () => {
+  it("refuses every real render while the final render is switched off: nothing runs, the lock is not taken, and she reads one plain line", async () => {
+    // Switched off until the render's Python runs with no network (its own PR after RK21's merge): render.py imports the edit.py the
+    // worker writes, and the render profile let it reach this Mac's loopback, where a local server with no login can post for her.
+    assert.equal(FINAL_RENDER_OFF, true);
+    const w = world();
+    const calls = [];
+    const lines = [];
+    const { renderOff, ...deps } = w.deps;
+    const run = (program, args, options) => {
+      calls.push(program);
+      return w.deps.run(program, args, options);
+    };
+    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...deps, run, log: (line) => lines.push(line) });
+    assert.deepEqual(r, { ok: false, file: null, why: RENDER_SAY.off });
+    assert.equal(RENDER_SAY.off, "Reel Kit's final render is switched off on this Mac until Jason's next update: ask Jason.");
+    assert.deepEqual(calls, [], "nothing is run, not even lsof");
+    assert.deepEqual(w.sandboxRuns(), [], "the sandbox is never started");
+    assert.deepEqual(w.reelKitRuns(), [], "Reel Kit's Python is never started");
+    assert.ok(!existsSync(macLock(w.home)), "the Mac's worker lock is not taken");
+    assert.equal(readState(w.dir).rendering, undefined, "the edit is not marked rendering");
+    assert.equal(readState(w.dir).lastRender, undefined, "no render is recorded: it is a refusal, not a failure of her edit");
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /switched off.*FINAL_RENDER_OFF/);
+    // Her chat's own mark for this very run comes off.
+    writeState(w.dir, { ...readState(w.dir), rendering: { pid: process.pid, at: new Date().toISOString() } });
+    await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, deps);
+    assert.equal(readState(w.dir).rendering, undefined);
+  });
+
   it("renders only an approved edit whose fingerprint still matches", async () => {
     const w = world();
     assert.equal(renderWhy(w.dir, readState(w.dir)), "");
@@ -144,8 +170,14 @@ describe("the headless render", () => {
     assert.equal(render[0].folder, "pipeline");
     assert.equal(render[0].env.REEL_KIT_HOME, reelKitHome(w.home));
     assert.equal(render[0].env.HF_HUB_OFFLINE, "1");
+    // The variables no file of the copy may set for the HyperFrames render.py starts are there already (hyperframesPins), and the
+    // render's own npx runs HyperFrames itself: the worker's two folders are never in its environment.
+    assert.deepEqual([render[0].env.NODE_OPTIONS, render[0].env.HYPERFRAMES_BROWSER_PATH, render[0].env.PRODUCER_HEADLESS_SHELL_PATH, render[0].env.HTTPS_PROXY, render[0].env.GEMINI_API_KEY], ["", "", "", "", ""]);
+    assert.equal(render[0].env.HYPERFRAMES_FFMPEG_PATH, join(reelKitHome(w.home), "tools", "bin", "ffmpeg"));
+    assert.ok(!("STUDIO_HF_ASK" in render[0].env) && !("STUDIO_HF_ANSWERS" in render[0].env));
     // It is run through sandbox-exec, with the profile Studio wrote outside the project.
     const [box] = w.sandboxRuns();
+    assert.equal(w.sandboxRuns().length, 1, "one sandbox for the whole render: its own npx runs HyperFrames itself, and nothing nests another");
     assert.equal(box.args[0], "-f");
     const profile = box.args[1];
     assert.ok(!profile.startsWith(`${w.dir}/`), "the profile is out of the project's reach");
@@ -161,41 +193,21 @@ describe("the headless render", () => {
     assert.ok(w.reelKitRuns().filter((run) => run.script === "render.py").every((run) => run.args.includes("--no-deliver")));
   });
 
-  it("leaves no copy beside the source clip", async () => {
-    // A render whose deliver left its copies in its copy's source/ (fix round 3: the project's own source/ is never swept), a link there
-    // with such a name, and her own files.
+  it("leaves no copy beside the source clip: what a render leaves in its copy goes with the copy", async () => {
+    // V3: a render always runs with --no-deliver, so Reel Kit's deliver never runs, and whatever the render's code leaves in its copy's
+    // source/ (here the copies a deliver would leave, and a link with such a name) goes with the copy, taken away whole. Nothing there is
+    // looked for by its path after the render's code had the copy, and nothing is moved to the Trash: neither a copy nor a file of hers.
     const w = world({ scenario: "deliver deliver-link" });
     const source = join(w.dir, "source");
     writeFileSync(join(w.outside, "hers.mp4"), "HERS");
     writeFileSync(join(source, "notes.mp4"), "NOT A COPY");
-    const lines = [];
-    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, log: (line) => lines.push(line) });
+    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, w.deps);
     assert.equal(r.ok, true, r.why);
-    assert.deepEqual(readdirSync(w.trash).sort(), [`${TITLE} v1 (phone).mp4`, `${TITLE} v1.mp4`]);
-    assert.ok(lines.some((line) => line.includes(`${TITLE} v2.mp4`)), "the link was refused and left, never followed");
+    assert.equal(w.reelKitRuns().filter((run) => run.script === "render.py").length, 1, "the render ran, and left its copies in its copy");
+    assert.ok(!existsSync(cloneOf(w)), "the copy, and what it left in its source/, is taken away whole");
     assert.deepEqual(readdirSync(source).sort(), ["clip.mp4", "notes.mp4"]);
     assert.equal(readFileSync(join(w.outside, "hers.mp4"), "utf8"), "HERS");
     assert.equal(readFileSync(w.src, "utf8"), "THE 4K COPY");
-    // sweepCopies alone: only the two names, only plain files, only to the Trash.
-    writeFileSync(join(source, `${TITLE} v1.mp4`), "A COPY");
-    writeFileSync(join(source, `${TITLE} v1 (phone).mp4`), "A PHONE COPY");
-    symlinkSync(join(w.outside, "hers.mp4"), join(source, `${TITLE} v2.mp4`));
-    assert.deepEqual(sweepCopies(source, TITLE, { trash: () => true, except: [`${TITLE} v1.mp4`, `${TITLE} v1 (phone).mp4`, `${TITLE} v2.mp4`] }), { trashed: [], left: [], refused: false }, "a name it is told to leave is left");
-    rmSync(join(source, `${TITLE} v1.mp4`));
-    rmSync(join(source, `${TITLE} v1 (phone).mp4`));
-    writeFileSync(join(source, `${TITLE} v3.mp4`), "A COPY");
-    mkdirSync(join(source, `${TITLE} v4.mp4`));
-    const swept = sweepCopies(source, TITLE, { trash: w.deps.trash });
-    assert.deepEqual(swept.trashed, [`${TITLE} v3.mp4`]);
-    assert.deepEqual(swept.left.sort(), [`${TITLE} v2.mp4`, `${TITLE} v4.mp4`]);
-    // A source folder that is a link is never looked in.
-    const linked = join(w.home, "linked source");
-    symlinkSync(source, linked);
-    assert.deepEqual(sweepCopies(linked, TITLE, { trash: w.deps.trash }), { trashed: [], left: [], refused: true });
-    // Reel Kit's own title rule: the characters a file name can't hold are left out.
-    writeFileSync(join(source, "Why: costs v1.mp4"), "X");
-    writeFileSync(join(source, "Why costs v1.mp4"), "A COPY");
-    assert.deepEqual(sweepCopies(source, "Why costs?", { trash: w.deps.trash }).trashed, ["Why costs v1.mp4"]);
   });
 
   it("writes the meta record exports.js reads, pointing at the render", async () => {
@@ -294,7 +306,10 @@ describe("where the render runs", () => {
     const sb = (p) => JSON.stringify(p);
     assert.match(text, /^\(version 1\)\n\(deny default\)\n/);
     assert.match(text, /\(deny network\*\)/);
-    assert.doesNotMatch(text, /\(allow network/);
+    // The network only on this Mac's loopback (RK21: HyperFrames serves the composition to its Chrome from a random loopback port).
+    const nets = text.split("\n").filter((line) => /^\(allow network/.test(line));
+    assert.deepEqual(nets, LOOPBACK);
+    assert.ok(text.indexOf(LOOPBACK[0]) > text.indexOf("(deny network*)"), "loopback is let back in after the network is denied");
     assert.match(text, new RegExp(`\\(allow file-write\\*[^)]*\\(subpath ${sb(project).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\)`));
     assert.ok(text.includes(`(subpath ${sb(tmp)})`));
     // Studio's own names in the project are never written, and they come after the writes they hold back.
@@ -322,6 +337,19 @@ describe("where the render runs", () => {
     const homeReads = [...text.slice(denied).matchAll(/\(allow file-read\* ((?:\(subpath "[^"]*"\) ?)+)\)/g)].flatMap((m) => [...m[1].matchAll(/"([^"]*)"/g)].map((x) => x[1])).filter((p) => p.startsWith(`${FIXED}/`));
     assert.ok(homeReads.length >= 14);
     for (const place of homeReads) assert.ok(box.filesystem.allowRead.includes(place) || box.filesystem.allowWrite.includes(place), place);
+  });
+
+  it("RK21: lets HyperFrames' Chrome run, and nothing more: loopback, its own Mach port, and its own priority", () => {
+    const { text } = fixed();
+    const lines = text.split("\n");
+    // Exactly the three additions the first run of RK21 found, and nothing wider.
+    assert.deepEqual(lines.filter((line) => /^\(allow network/.test(line)), LOOPBACK);
+    assert.ok(!/\(remote ip "\*/.test(text) && !/\(remote tcp/.test(text) && !/\(remote unix/.test(text), "no network but loopback");
+    assert.deepEqual(lines.filter((line) => /^\(allow mach-register/.test(line)), [`(allow mach-register (global-name-prefix "org.chromium.Chromium.MachPortRendezvousServer."))`]);
+    assert.ok(lines.includes(`(allow mach-lookup (global-name-prefix "org.chromium.Chromium.MachPortRendezvousServer."))`));
+    assert.ok(lines.includes("(allow system-sched)"));
+    // Nothing else of a process's controls: not another's priority, not a register of any other name.
+    assert.ok(!lines.some((line) => /process-info-setcontrol|\(allow mach-register \(global-name "/.test(line)));
   });
 
   it("names no network daemon among the services it may reach", async () => {
@@ -536,7 +564,7 @@ describe("fix round 1: what the render may not take for its own", () => {
     assert.ok(!existsSync(cloneOf(w)), "the copy is taken away");
   });
 
-  it("fix round 3: sweeps the copies in the render's copy of source/, never the project's own", async () => {
+  it("fix round 3: never touches the project's own source/, and the copy's goes with the copy", async () => {
     // Her own files in the project's source/, named as Reel Kit's copies are, and a render whose deliver left its copies in its copy's source/.
     const w = world({ scenario: "deliver" });
     const source = join(w.dir, "source");
@@ -544,10 +572,9 @@ describe("fix round 1: what the render may not take for its own", () => {
     writeFileSync(join(source, `${TITLE} v7 (phone).mp4`), "HERS TOO");
     const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, w.deps);
     assert.equal(r.ok, true, r.why);
-    assert.deepEqual(readdirSync(source).sort(), [`${TITLE} v7 (phone).mp4`, `${TITLE} v7.mp4`, "clip.mp4"], "the project's source/ is never swept");
+    assert.deepEqual(readdirSync(source).sort(), [`${TITLE} v7 (phone).mp4`, `${TITLE} v7.mp4`, "clip.mp4"], "the project's source/ is never looked in");
     assert.equal(readFileSync(join(source, `${TITLE} v7.mp4`), "utf8"), "HERS");
-    assert.ok(w.trashed.length > 0 && w.trashed.every((path) => path.startsWith(`${cloneOf(w)}/source/`)), "only the copy's source/ is swept");
-    assert.deepEqual(readdirSync(w.trash).sort(), [`${TITLE} v1 (phone).mp4`, `${TITLE} v1.mp4`], "only what the render left, never a clone of hers");
+    assert.ok(!existsSync(cloneOf(w)), "what the render left in its copy goes with the copy");
   });
 
   it("fix round 3: a find before the run is recorded as planted, not as an odd render", async () => {
@@ -573,5 +600,473 @@ describe("fix round 1: what the render may not take for its own", () => {
     assert.match(RENDER_SAY.unrecorded, /render(ed)? (finished|was made)/i);
     assert.match(RENDER_SAY.unrecorded, /nothing was kept as an export/);
     for (const line of Object.values(RENDER_SAY)) if (typeof line === "string" && /nothing was kept/.test(line)) assert.match(line, /nothing was kept as an export/, line);
+  });
+});
+
+describe("V6: the pins that bring a render and its record into the project", () => {
+  // Each test swaps a folder of the project for a link to her folder at the moment after Studio's check of it, and then nothing may land
+  // where the link leads: bringBack and writeMeta go into the project only through a pin (reel-kit-state.js pinned), never by a path.
+  // The moment comes from the pin just before (pinHooks.afterRun), or, where Studio's own look comes first (writeMeta's lstat of public/),
+  // from that look itself, so that the swap comes in the same place whether the code pins or goes by its path.
+
+  /** Her folder, with the folders a render and its record would land in were a link at the project's path followed. */
+  const herFolder = (w, { publicRenders = true } = {}) => {
+    const hers = join(w.home, "her-folder");
+    mkdirSync(join(hers, "renders"), { recursive: true });
+    mkdirSync(join(hers, "public", publicRenders ? "renders" : ""), { recursive: true });
+    return hers;
+  };
+  /** Every file and folder under `root`, by its path inside it. */
+  const under = (root) => {
+    const all = [];
+    const walk = (at, rel) => {
+      for (const name of readdirSync(at)) {
+        const path = join(at, name);
+        const inside = rel ? `${rel}/${name}` : name;
+        all.push(inside);
+        if (lstatSync(path).isDirectory()) walk(path, inside);
+      }
+    };
+    walk(root, "");
+    return all.sort();
+  };
+  /** The folder at `path` moved aside and a link to `to` put in its place; what puts it back. */
+  const swap = (path, to) => {
+    renameSync(path, `${path} swapped`);
+    symlinkSync(to, path);
+    return () => {
+      rmSync(path);
+      renameSync(`${path} swapped`, path);
+    };
+  };
+  const renderInCopy = (w) => existsSync(join(cloneOf(w), "renders", `${SLUG}-v1.mp4`));
+  const renderInProject = (w) => existsSync(join(w.dir, "renders", `${SLUG}-v1.mp4`));
+  /** Run the render with the hooks `hooks` (pinHooks), `look` (called after each lstatSync with its arguments) set while it runs. */
+  const renderWith = async (w, { afterRun = null, look = null } = {}) => {
+    const lstat = fs.lstatSync;
+    pinHooks.afterRun = afterRun;
+    if (look) {
+      fs.lstatSync = (...args) => {
+        const seen = lstat(...args);
+        look(...args);
+        return seen;
+      };
+      syncBuiltinESMExports();
+    }
+    try {
+      return await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, w.deps);
+    } finally {
+      pinHooks.afterRun = null;
+      fs.lstatSync = lstat;
+      syncBuiltinESMExports();
+    }
+  };
+
+  it("bringBack: a project swapped for a link once the render has ended brings nothing into where the link leads", async () => {
+    const w = world();
+    const hers = herFolder(w);
+    let putBack = null;
+    // The last pin of the project before bringBack is the look at its state once the render has ended.
+    const r = await renderWith(w, { afterRun: (full) => {
+      if (!putBack && full === w.dir && renderInCopy(w)) putBack = swap(w.dir, hers);
+    } });
+    assert.ok(putBack, "the project was swapped for a link");
+    putBack();
+    assert.deepEqual(under(hers), ["public", "public/renders", "renders"], "nothing landed in her folder");
+    assert.equal(r.why, RENDER_SAY.oddRender);
+    assert.ok(!renderInProject(w));
+  });
+
+  it("bringBack: a renders/ swapped for a link once it was looked at brings nothing into where the link leads", async () => {
+    const w = world();
+    const hers = herFolder(w);
+    const real = realpathSync(w.dir);
+    let putBack = null;
+    // bringBack looks at the project's renders/ (ownFolder) before it goes into it to move the render in.
+    const r = await renderWith(w, { look: (path) => {
+      if (putBack || path !== "renders" || !renderInCopy(w)) return;
+      let here = "";
+      try {
+        here = realpathSync(process.cwd());
+      } catch {
+        return;
+      }
+      if (here === real) putBack = swap(join(w.dir, "renders"), join(hers, "renders"));
+    } });
+    assert.ok(putBack, "renders/ was swapped for a link");
+    putBack();
+    assert.deepEqual(under(hers), ["public", "public/renders", "renders"], "nothing landed in her folder");
+    assert.equal(r.why, RENDER_SAY.oddRender);
+    assert.ok(!renderInProject(w));
+  });
+
+  it("writeMeta: a public/ swapped for a link once it was looked at writes nothing where the link leads", async () => {
+    const w = world();
+    const hers = herFolder(w, { publicRenders: false });
+    let putBack = null;
+    const r = await renderWith(w, { look: (path) => {
+      if (!putBack && path === join(w.dir, "public") && renderInProject(w)) putBack = swap(join(w.dir, "public"), join(hers, "public"));
+    } });
+    assert.ok(putBack, "public/ was swapped for a link");
+    putBack();
+    assert.deepEqual(under(hers), ["public", "renders"], "nothing was made or written in her folder");
+    assert.equal(r.why, RENDER_SAY.unrecorded);
+    assert.deepEqual(metas(w), []);
+  });
+
+  it("writeMeta: a public/renders/ swapped for a link once it was made writes no record where the link leads", async () => {
+    const w = world();
+    const hers = herFolder(w);
+    const pub = join(w.dir, "public");
+    let putBack = null;
+    // writeMeta's first pin makes public/renders/ (in public/); its second goes into it to write the record.
+    const r = await renderWith(w, { afterRun: (full) => {
+      if (putBack || full !== w.dir || !renderInProject(w)) return;
+      if (realpathSync(process.cwd()) === realpathSync(pub)) putBack = swap(join(pub, "renders"), join(hers, "public", "renders"));
+    } });
+    assert.ok(putBack, "public/renders/ was swapped for a link");
+    putBack();
+    assert.deepEqual(under(hers), ["public", "public/renders", "renders"], "no record was written in her folder");
+    assert.equal(r.why, RENDER_SAY.unrecorded);
+    assert.deepEqual(metas(w), []);
+  });
+});
+
+describe("a render's copy swapped for a link", () => {
+  it("a copy swapped for a link during the render is refused, and nothing is moved out of where the link leads", async () => {
+    // Her folder, as `~/BRIMM Video Studio` holds her lock and her notes for Claude, with a file in its source/ named as a delivered copy.
+    const w = world({ scenario: "swap-link" });
+    const hers = join(w.home, "her-folder");
+    mkdirSync(join(hers, ".claude"), { recursive: true });
+    mkdirSync(join(hers, "source"), { recursive: true });
+    writeFileSync(join(hers, ".claude", "settings.json"), "{ \"her\": \"lock\" }\n");
+    writeFileSync(join(hers, "CLAUDE.md"), "her notes\n");
+    writeFileSync(join(hers, "source", `${TITLE} v1.mp4`), "HERS");
+    const ino = (p) => lstatSync(p).ino;
+    const was = { settings: ino(join(hers, ".claude", "settings.json")), notes: ino(join(hers, "CLAUDE.md")), copy: ino(join(hers, "source", `${TITLE} v1.mp4`)) };
+    const lines = [];
+    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, log: (line) => lines.push(line) });
+    assert.equal(w.reelKitRuns().length, 1, "render.py ran, and swapped its copy");
+    assert.deepEqual(r, { ok: false, file: null, why: RENDER_SAY.own });
+    assert.equal(ino(join(hers, ".claude", "settings.json")), was.settings, "her lock is where it was");
+    assert.equal(ino(join(hers, "CLAUDE.md")), was.notes, "her notes are where they were");
+    assert.equal(ino(join(hers, "source", `${TITLE} v1.mp4`)), was.copy, "nothing of hers was sent to the Trash");
+    const aside = asideDir(w.home, SLUG);
+    assert.ok(!existsSync(aside) || readdirSync(aside).every((when) => readdirSync(join(aside, when)).length === 0), "nothing was set aside");
+    assert.ok(!existsSync(join(hers, "renders")), "nothing was brought back through the link");
+    const state = readState(w.dir);
+    assert.equal(state.state, "failed");
+    assert.equal(state.why, "own");
+    assert.equal(state.lastRender?.why, "own");
+    assert.equal(state.rendering, undefined);
+    assert.ok(lines.some((line) => /no longer the folder Studio made/.test(line)), lines.join(" | "));
+  });
+
+  it("a project whose path is a link by the time of the copy is never copied, written through or rendered", async () => {
+    const w = world();
+    const hers = join(w.home, "her-folder");
+    mkdirSync(join(hers, "public"), { recursive: true });
+    writeFileSync(join(hers, "CLAUDE.md"), "her notes\n");
+    writeFileSync(join(hers, "public", "secret.html"), "hers\n");
+    const lines = [];
+    // What got away from an earlier worker of this project swaps its path once the last look has passed: here, as lsof is asked.
+    w.hold(() => {
+      renameSync(w.dir, `${w.dir} away`);
+      symlinkSync(hers, w.dir);
+      return [];
+    });
+    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, log: (line) => lines.push(line) });
+    assert.deepEqual(r, { ok: false, file: null, why: RENDER_SAY.unread });
+    assert.deepEqual(w.reelKitRuns(), [], "nothing was rendered");
+    assert.deepEqual(w.sandboxRuns(), []);
+    assert.ok(!existsSync(join(cloneOf(w), "public", "secret.html")), "nothing of hers was copied to where the render's code reads");
+    assert.deepEqual(readdirSync(hers).sort(), ["CLAUDE.md", "public"], "and nothing was written into her folder");
+    assert.deepEqual(readdirSync(join(hers, "public")), ["secret.html"]);
+    assert.ok(lines.some((line) => /no longer the folder Studio made/.test(line)), lines.join(" | "));
+  });
+
+  it("a temp folder swapped for a link during the render is never cleaned up through: nothing is deleted where the link leads", async () => {
+    // Any folder on the Mac that holds one named `project`, as several in BRIMM Video Work do.
+    const w = world({ scenario: "swap-tmp" });
+    const victim = join(w.home, "victim");
+    mkdirSync(join(victim, "project", "deep"), { recursive: true });
+    writeFileSync(join(victim, "project", "keep.txt"), "hers");
+    writeFileSync(join(victim, "project", "deep", "keep.txt"), "hers");
+    mkdirSync(join(victim, "project", "source"));
+    writeFileSync(join(victim, "project", "source", `${TITLE} v1.mp4`), "HERS");
+    const lines = [];
+    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, log: (line) => lines.push(line) });
+    assert.equal(w.reelKitRuns().length, 1, "render.py ran, and swapped its temp folder");
+    assert.deepEqual(r, { ok: false, file: null, why: RENDER_SAY.own });
+    assert.equal(readFileSync(join(victim, "project", "keep.txt"), "utf8"), "hers", "nothing was deleted through the link");
+    assert.equal(readFileSync(join(victim, "project", "deep", "keep.txt"), "utf8"), "hers");
+    assert.equal(readFileSync(join(victim, "project", "source", `${TITLE} v1.mp4`), "utf8"), "HERS");
+    assert.deepEqual(readdirSync(victim), ["project"], "and nothing was written there");
+    const state = readState(w.dir);
+    assert.deepEqual([state.state, state.why, state.lastRender?.why, state.rendering], ["failed", "own", "own", undefined]);
+    assert.ok(lines.some((line) => /temp folder/.test(line) && /no longer/.test(line)), lines.join(" | "));
+    // The next render starts clean: the link is taken away as a link, and what it led to is still whole.
+    writeState(w.dir, { ...readState(w.dir), state: "ready", why: "" });
+    const again = world({ scenario: "" });
+    void again;
+    assert.equal(readFileSync(join(victim, "project", "keep.txt"), "utf8"), "hers");
+  });
+
+  it("lets nothing under the profile take a write root itself away: neither the project (or the render's copy) nor the temp folder", () => {
+    const FIXED = "/Users/sallie";
+    const facts = factsOf(FIXED, { root: `${FIXED}/Dropbox/BRIMM Video`, machine: "Mac Studio" }, { tmp: "/private/tmp", uid: 501, env: {} });
+    const project = `${FIXED}/BRIMM Video Work/Pricing/${NAME}`;
+    const tmp = `${FIXED}/BRIMM Video Work/.reel-kit/tmp/${SLUG}.render`;
+    const lines = renderProfile({ checkout: `${FIXED}/Studio`, project, kit: kitDir(FIXED), rkHome: reelKitHome(FIXED), facts, tmp }).split("\n");
+    const at = lines.findIndex((line) => line.startsWith("(deny file-write-unlink "));
+    assert.ok(at > lines.findIndex((line) => line.startsWith("(allow file-write* ")), "after the writes it holds back");
+    // Every root the profile lets it write (each in both of the Mac's spellings of a path), by the folder's own path alone.
+    const roots = [...lines.find((line) => line.startsWith("(allow file-write* ")).matchAll(/\(subpath ("(?:[^"\\]|\\.)*")\)/g)].map((m) => m[1]);
+    assert.ok(roots.includes(JSON.stringify(project)) && roots.includes(JSON.stringify(tmp)));
+    assert.equal(lines[at], `(deny file-write-unlink ${roots.map((root) => `(literal ${root})`).join(" ")})`);
+  });
+});
+
+describe("a render is handed its sandbox program", () => {
+  it("throws for a render that is handed none, before anything is marked or locked", async () => {
+    const w = world();
+    const before = readFileSync(join(w.dir, "studio.json"), "utf8");
+    const { sandboxExec, ...without } = w.deps;
+    assert.ok(sandboxExec);
+    await assert.rejects(renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, without), /renderReelKit: the sandbox program is given by the caller/);
+    await assert.rejects(renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...without, sandboxExec: "/usr/bin/sandbox-exec" }), /a test gives a stand-in/);
+    assert.equal(readFileSync(join(w.dir, "studio.json"), "utf8"), before, "no rendering mark was made");
+    assert.ok(!existsSync(macLock(w.home)));
+    assert.deepEqual(w.reelKitRuns(), []);
+  });
+});
+
+describe("what a render starts in a session of its own goes with it", () => {
+  const wait = async (test, what) => {
+    // Generous, for a loaded Mac: at least 30 seconds of looks.
+    for (let i = 0; i < 3000 && !test(); i++) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(test(), what);
+  };
+  const running = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  /** End one process of the test's own, by its pid alone. */
+  const end = (pid) => {
+    if (!Number.isInteger(pid) || pid <= 1) return;
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // gone already
+    }
+  };
+  const browserOf = (w) => Number(readFileSync(join(w.home, "browser.pid"), "utf8"));
+
+  it("a render that dies leaving a browser running leaves nothing running, and the Mac's record named the browser while it ran", async () => {
+    const w = world({ scenario: "browser" });
+    let browser = 0;
+    try {
+      const rendering = renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, track: 50 });
+      await wait(() => existsSync(join(w.home, "browser.pid")), "the render started its browser");
+      browser = browserOf(w);
+      const named = () => {
+        try {
+          return JSON.parse(readFileSync(macWorkerFile(w.home), "utf8")).hf.some((one) => one.pid === browser && typeof one.start === "string");
+        } catch {
+          return false;
+        }
+      };
+      await wait(named, "the record names the browser, with when it started");
+      const r = await rendering;
+      assert.equal(r.ok, false);
+      await wait(() => !running(browser), "the browser it left went with it");
+      assert.ok(!existsSync(macWorkerFile(w.home)), "and its record is taken away");
+    } finally {
+      end(browser);
+    }
+  });
+
+  /** A render's clock that starts counting only once `ready()` is true: the test, not the Mac's load, says when the limit may run
+      (the render's `timer`, which by default counts from the start). */
+  const clockFrom = (ready) => (ms, fn) => {
+    let t = null;
+    const look = setInterval(() => {
+      if (!ready()) return;
+      clearInterval(look);
+      t = setTimeout(fn, ms);
+    }, 10);
+    return () => {
+      clearInterval(look);
+      clearTimeout(t);
+    };
+  };
+
+  it("a render stopped at its time limit takes its browser with it", async () => {
+    const w = world({ scenario: "browser hang" });
+    let browser = 0;
+    try {
+      // Too slow a look to note anything: what is under the render is found when it is stopped. Its limit only starts once the stand-in
+      // has started its browser, so a slow start on a busy Mac is never taken for the limit (V20).
+      const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, limit: 300, grace: 200, track: 1 << 30, timer: clockFrom(() => existsSync(join(w.home, "browser.pid"))) });
+      browser = browserOf(w);
+      assert.equal(r.ok, false);
+      assert.equal(readState(w.dir).lastRender?.why, "time", "it was the limit that stopped it");
+      await wait(() => !running(browser), "the browser went with the render");
+    } finally {
+      end(browser);
+    }
+  });
+
+  // W1 (V7): a render's program that ends while something it started still holds its output open. Its output is waited for a moment
+  // (`settle`), then let go, so the render ends, its record is taken away and the Mac's lock let go; and what was left is killed.
+  const holderOf = (w) => Number(readFileSync(join(w.home, "holder.pid"), "utf8"));
+  const ends = async (w, rendering, holder) => {
+    // A render that never ends fails here, and the test's own clean-up still runs.
+    let late;
+    const r = await Promise.race([rendering, new Promise((done) => (late = setTimeout(() => done("still rendering"), 60000)))]);
+    clearTimeout(late);
+    assert.notEqual(r, "still rendering", "the render ended");
+    assert.equal(r.ok, false, "nothing was rendered");
+    assert.ok(!existsSync(macWorkerFile(w.home)), "the Mac's record is taken away");
+    assert.ok(!existsSync(macLock(w.home)), "and its lock let go");
+    await wait(() => !running(holder()), "what held its output went with it");
+  };
+
+  it("a render whose program ends while a process in its own group holds its output ends, and leaves nothing running", async () => {
+    const w = world({ scenario: "holder" });
+    let holder = 0;
+    try {
+      // No limit comes into it: only the wait for its output once it has ended.
+      const lines = [];
+      const rendering = renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, settle: 200, track: 50, log: (line) => lines.push(line) });
+      await wait(() => existsSync(join(w.home, "holder.pid")), "the render started its holder");
+      holder = holderOf(w);
+      await ends(w, rendering, () => holder);
+      // It is said, for Jason: something held the render's output after it ended.
+      assert.ok(lines.some((line) => /still held its output after it ended/.test(line)), lines.join(" | "));
+    } finally {
+      end(holder);
+    }
+  });
+
+  it("at its end, finds what a process still in its own group started in a session of its own, however many are in that group", async () => {
+    // Seventy-one processes are left in the render's group, more than Studio notes groups for; one of them started a child in a
+    // session of its own, which nothing noted while the render ran (no look was made). Only the look at the render's end can find it.
+    const w = world({ scenario: "late-child" });
+    const pidsOf = (name) => (existsSync(join(w.home, name)) ? readFileSync(join(w.home, name), "utf8").split("\n").map(Number).filter((pid) => pid > 1) : []);
+    try {
+      const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, settle: 300, track: 1 << 30 });
+      assert.equal(r.ok, false);
+      const [late] = pidsOf("late.pid");
+      assert.ok(late > 1, "the child in a session of its own was started");
+      await wait(() => !running(late), "what a process in the render's group started in a session of its own went with the render");
+      await wait(() => pidsOf("members.pids").every((pid) => !running(pid)), "and so did everything in its own group");
+    } finally {
+      for (const pid of [...pidsOf("late.pid"), ...pidsOf("members.pids")]) end(pid);
+    }
+  });
+
+  it("stops the render it has started when the Mac's record of it can't be written, and lets the Mac go", async () => {
+    const w = world({ scenario: "browser hang" });
+    // The record's place is taken by a folder that holds something: writing it fails, just after the render's program was started.
+    w.hold(() => {
+      mkdirSync(join(macWorkerFile(w.home), "in the way"), { recursive: true });
+      return [];
+    });
+    // Every listing of processes the render asks for (its look at what it leaves, at its end) is counted.
+    let listings = 0;
+    const run = (program, args, options) => {
+      if (program === "/bin/ps" && args.includes("-A")) listings++;
+      return w.deps.run(program, args, options);
+    };
+    const lines = [];
+    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, run, limit: 60000, track: 1 << 30, log: (line) => lines.push(line) });
+    assert.deepEqual(r, { ok: false, file: null, why: RENDER_SAY.failed });
+    assert.ok(lines.some((line) => /could not be done/.test(line)), lines.join(" | "));
+    assert.ok(listings >= 1, "its end was run: what it had started was looked for and stopped, not left running with no clock");
+    // Nothing of it is left: no process whose command names this made-up Mac's render.
+    const left = spawnSync("/bin/ps", ["-Ao", "pid=,command="], { encoding: "utf8" }).stdout.split("\n").filter((line) => line.includes(w.home) && /render\.py/.test(line));
+    assert.deepEqual(left, []);
+    assert.ok(!existsSync(macLock(w.home)), "and the Mac's lock is let go");
+  });
+
+  it("stops the render it has started when its record can't be written and its start can't be read, and lets the Mac go", async () => {
+    const w = world();
+    // As above, the record can't be written; and when the render started can't be read either (`ps` timed out on a loaded Mac), so
+    // nothing checks its number by its start. It is the runner's own child that has not been seen to end: its number is still its own.
+    w.hold(() => {
+      mkdirSync(join(macWorkerFile(w.home), "in the way"), { recursive: true });
+      return [];
+    });
+    // A sandbox stand-in that stays until it is stopped, with what it was given in its command: the render's copy and temp folder are
+    // taken away at its end, and a render that read them only then would end by itself and prove nothing.
+    const stays = join(w.home, "stays.mjs");
+    writeFileSync(stays, "setInterval(() => {}, 1000);\n");
+    const sandboxExec = join(w.home, "sandbox-exec that stays");
+    writeFileSync(sandboxExec, `#!/bin/sh\nexec ${q(process.execPath)} ${q(stays)} "$@"\n`);
+    chmodSync(sandboxExec, 0o755);
+    const ours = () => spawnSync("/bin/ps", ["-Ao", "pid=,command="], { encoding: "utf8" }).stdout.split("\n").filter((line) => line.includes(w.home) && /render\.py/.test(line));
+    try {
+      const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, sandboxExec, startOf: () => null, limit: 60000, track: 1 << 30 });
+      assert.deepEqual(r, { ok: false, file: null, why: RENDER_SAY.failed });
+      // Nothing of it is left: no process whose command names this made-up Mac's render (a moment for a killed one to be gone).
+      // Each look runs `ps`, so the looks are few: five seconds at most.
+      for (let i = 0; i < 50 && ours().length; i++) await new Promise((done) => setTimeout(done, 100));
+      assert.deepEqual(ours(), [], "nothing of the render is left running");
+      assert.ok(!existsSync(macLock(w.home)), "and the Mac's lock is let go");
+    } finally {
+      // The test's own processes, found by this made-up Mac's folder in their command.
+      for (const line of ours()) end(Number(line.trim().split(/\s+/)[0]));
+    }
+  });
+
+  it("a render whose program ends while a process in a session of its own holds its output ends, and leaves nothing running", async () => {
+    const w = world({ scenario: "holder-session" });
+    let holder = 0;
+    try {
+      const rendering = renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, settle: 200, track: 50 });
+      await wait(() => existsSync(join(w.home, "holder.pid")), "the render started its holder");
+      holder = holderOf(w);
+      // The render ends only once the Mac's record names its holder: it was noted while the render lived.
+      const named = () => {
+        try {
+          return JSON.parse(readFileSync(macWorkerFile(w.home), "utf8")).hf.some((one) => one.pid === holder);
+        } catch {
+          return false;
+        }
+      };
+      await wait(named, "the record names the holder");
+      writeFileSync(join(w.home, "holder.go"), "");
+      await ends(w, rendering, () => holder);
+    } finally {
+      end(holder);
+    }
+  });
+
+  it("a render whose time runs out after its program ended kills what holds its output, and ends", async () => {
+    const w = world({ scenario: "holder" });
+    let holder = 0;
+    let program = 0;
+    try {
+      // Its output is waited for far longer than the test runs: the limit, run once the render's own process has gone, is what ends it.
+      const gone = () => {
+        try {
+          program ||= JSON.parse(readFileSync(macWorkerFile(w.home), "utf8")).pid;
+        } catch {
+          return false;
+        }
+        return Number.isInteger(program) && program > 1 && !running(program);
+      };
+      const rendering = renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, settle: 10 * 60 * 1000, limit: 100, track: 50, timer: clockFrom(gone) });
+      await wait(() => existsSync(join(w.home, "holder.pid")), "the render started its holder");
+      holder = holderOf(w);
+      await ends(w, rendering, () => holder);
+    } finally {
+      end(holder);
+    }
   });
 });

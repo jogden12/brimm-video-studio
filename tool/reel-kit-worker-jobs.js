@@ -56,6 +56,7 @@ export function workerPrompt({ job, project, kit, rkHome, bin, title = null, not
     `- The job: ${job}. ${JOB_WORDS[job]}`,
     `- PROJECT: "${project}"`,
     `- KIT: "${kit}"`,
+    ...(rkHome ? [`- HOME: "${rkHome}"`] : []),
     ...(rkHome ? [`- PY: "${join(rkHome, ".venv", "bin", "python")}"`] : []),
     ...(bin ? [`- BIN: "${bin}"`] : []),
     ...(job === "style" && rkHome ? [`- STYLE: "${styleWrapperOf(rkHome)}"`] : []),

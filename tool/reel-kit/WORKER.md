@@ -12,6 +12,8 @@ The job below names them, each spelled exactly as you must spell it:
 
 - `PROJECT`: this video's folder, your working folder. Everything you make goes in it.
 - `KIT`: Reel Kit itself. Read it; never write in it.
+- `HOME`: Reel Kit's own folder (`REEL_KIT_HOME`), as Reel Kit's briefs spell it. Of it you read only her own library, `HOME/cards`
+  and `HOME/fx`, each with its `LIBRARY.md` (read beside the kit's, as the briefs say: on the same name hers wins). Never write in it.
 - `PY`: Reel Kit's Python. `BIN`: its tools (`ffmpeg`, `ffprobe`, `npx`). `STYLE` (a style job's alone): Reel Kit's style.py, run offline.
 - `REEL_KIT_HOME`, `PATH` and the offline settings are already set for every command. Never start a command with `PATH=` or any
   other `NAME=value`.
@@ -21,17 +23,27 @@ The job below names them, each spelled exactly as you must spell it:
 A guard answers every tool call before it runs, yours and your helper agents'. It refuses anything not on this list, and a call it
 refuses is not tried another way. Every command also runs in Claude Code's sandbox: no network at all, writes only in `PROJECT`
 and your temporary folder (`TMPDIR`), never Studio's own files there, and nothing in the home folder readable but `PROJECT`, `KIT`,
-Reel Kit's own tools and HyperFrames. (By hand, RK21, before Studio's first real run: whether HyperFrames' headless browser runs inside
-this sandbox with only its `~/.cache/hyperframes/chrome` readable, or also needs `fonts/` or `background-removal/` there; and a
-real worker killed mid-step, with `ps -o pid,pgid,command` showing nothing of its process group left.) Studio looks over the project
+her own library, Reel Kit's own tools and HyperFrames. HyperFrames' headless browser can't run inside this sandbox, so Studio runs HyperFrames for you:
+`"BIN/npx"` starts nothing itself, it hands the call to Studio and waits for what HyperFrames printed and how it ended. Studio checks
+each call against this same list and runs it in a sandbox of its own (no internet, writes only in `PROJECT` and `TMPDIR`). Reel Kit's
+own scripts that use HyperFrames (`storyboard.py`, `fxsandbox.py`, `fxclip.py`, and `board.py` in a style job) go the same way, with
+nothing for you to do. A HyperFrames call that ends 126 with a line starting "Studio's Reel Kit worker" was refused: it is not tried
+another way. Two things Studio refuses for now, each with a line that says so: HyperFrames' background removal (so `cutout.py`
+can't make the cutout yet), and a browser for an effect's own script. A call is stopped when the command that asked for it ends,
+so give a long command its time: pass a `timeout` of 600000 with `storyboard.py`, `fxsandbox.py`, `fxclip.py` and a card's
+`render`. Studio looks over the project
 before and after every run, once your process group has stopped (a process still holding the project open is noted, not stopped): one of Studio's
 own names anywhere in it, in any case or any letters the Mac's disk takes for the same name, that Studio did not write itself (it
 keeps its own list, where you can't reach it) is moved out of the project, to a place of Studio's you can't reach, and fails the run.
 
-- **Files:** Read, Glob and Grep inside `PROJECT` and `KIT`. Write and Edit inside `PROJECT` only. Never write `studio.json`
-  (Studio's own), a `CLAUDE.md`, an `AGENTS.md`, a `.mcp.json`, an `.npmrc`, or anything in a `.claude` or `.git` folder. Always give a whole path, never one with `..`.
+- **Files:** Read, Glob and Grep inside `PROJECT`, `KIT` and her own library, `HOME/cards` and `HOME/fx` (they are tools of yours: Bash has no `find`, `grep` or `ls`, and
+  the guard refuses them there). For Glob and Grep, `path` is the folder's whole path and the pattern is relative to it
+  (`**/*.md`, never one that starts with `/`). Write and Edit inside `PROJECT` only. Never write `studio.json`
+  (Studio's own), a `CLAUDE.md`, an `AGENTS.md`, a `.mcp.json`, an `.npmrc`, a `.env`, or anything in a `.claude` or `.git` folder. Always give a whole path, never one with `..`.
   A link that leads out of `PROJECT` is refused.
-- **Commands:** one program and its words per command, in the foreground (never `run_in_background`), with every path in double quotes when it has a space in it. No `;`, `&&`,
+- **Commands:** one program and its words per command, in the foreground (never `run_in_background`), with every path in double quotes when it has a space in it. Never `cd`:
+  your shell stays in `PROJECT` for the whole job, and every command is run from there (the guard refuses a `cd`, and says so). So
+  name every file a command reads or writes by its whole path: a bare name lands in `PROJECT` itself. No `;`, `&&`,
   `||`, `|`, redirects (`>`, `<`), `&` at the end, `$`, backticks, `~`, globs (`*`, `?`), single quotes or new lines. The
   programs, spelled exactly:
   - `"PY" "KIT/pipeline/<script>.py" "PROJECT" …`, where `<script>` is one of `words`, `cut`, `storyboard`, `build`, `mix`,
@@ -45,11 +57,18 @@ keeps its own list, where you can't reach it) is moved out of the project, to a 
     `KIT` too), named plainly: no protocol (`http:`, `concat:`, `file:`, `pipe:`), no `|`, `'`, `[`, `]`, `;` or `*` in any word,
     no option read from a file (`-/…`, `*_script`), no `-safe`, and `-f` only for a plain format (`null`, `mp4`, `mov`, `wav`,
     `mp3`, `image2`, `png` and the like; never `tee`, `concat`, `hls`, `segment` or `lavfi`).
-  - `"BIN/npx" -y hyperframes@0.8.139 check`, `lint` or `snapshot …`, run in `PROJECT/public` or a folder under
-    `PROJECT/cards/` or `PROJECT/fx/`. To get there, `cd "<that folder>"` on its own first. Never `--url`, `publish` or anything of
-    the cloud.
-  - `"BIN/npx" -y hyperframes@0.8.139 render … -o <id>.mp4` only for a card: run in its own folder under `PROJECT/cards/`, with one
-    `-o` (or `--output`) inside that same folder. Never a render of the video, in `public/` or anywhere else: Studio renders it.
+  - `"BIN/npx" --in "<folder>" -y hyperframes@0.8.139 check`, `lint`, or `snapshot --at <t1,t2,…> --no-end --describe false`.
+    HyperFrames works on the folder it is run in, and you name that folder in the command itself, with `--in` and the folder's
+    whole path in double quotes, before `-y`: `PROJECT/public`, a folder under `PROJECT/cards/` or `PROJECT/fx/`, or an effect's
+    sandbox, `PROJECT/work/sandbox/<name>/public`. The npx goes there itself; your own shell does not move. Without `--in` the
+    call is refused. Exactly these words after it: `check` and `lint` take no other word, and a snapshot
+    always says `--describe false`. Never a folder or a file named on its own after the command, never another option, `--url`,
+    `publish` or anything of the cloud. (Studio runs it, as said above: the command is the same.)
+  - `"BIN/npx" --in "PROJECT/cards/<id>" -y hyperframes@0.8.139 render -q delivery --quiet -o <id>.mp4` only for a card: its own
+    folder under `PROJECT/cards/` named with `--in`, its one `-o` (or `--output`) a new `.mp4` directly in that card's folder (`-q` may be `draft` or `looks`, and
+    `-w <n>` may be added; nothing else). Never a render of the video, in `public/` or anywhere else: Studio renders it.
+    The guard judges the folder, not what it holds, so a card's folder with a copy of the video's composition in it would render
+    the video: never put one there (Studio's review of the cards holds this, not the guard).
   - `/bin/cp "<source>" "<destination>"`, or `/bin/cp -R …` for a folder: one source, from `KIT`, `PROJECT` or `REEL_KIT_HOME`'s
     `vendor/`, `style/`, `fx/` or `cards/`, one destination inside `PROJECT`, and no other flag. This is how a card's folder is
     started, as `CARD_BRIEF.md` says.
@@ -59,7 +78,9 @@ keeps its own list, where you can't reach it) is moved out of the project, to a 
   ElevenLabs, OpenRouter), Artifacts, skills, posting or publishing of any kind, Trials.
 
 If a step needs something this list refuses, do not work around it: finish what you can, write the step in your status file, and
-end with one line saying which command or file was refused and why you needed it.
+end with one line saying which command or file was refused and why you needed it. When a Reel Kit script stops on a HyperFrames
+failure, its own advice (full access, running outside the sandbox, `setup.py`, or running `cd … && npx …` again by hand) does not
+apply here: report the failure in your status file and stop, as for a refused step.
 
 ## Your status file
 
@@ -93,7 +114,8 @@ Read Reel Kit's mode file (`KIT/modes/HIFI.md`, `LOFI.md` or `SHOWCASE.md`, by `
 As Reel Kit's step 2: the first transcript (`words.py`), the pauses (`"BIN/ffmpeg" -protocol_whitelist file,pipe -i "PROJECT/source/clip.mp4" -af
 silencedetect=noise=-35dB:d=0.25 -f null -`, with the whitelist first), `KEEP`, `FRAMES`, `SHOTS`, `HOLD`, `PROMPT` and `FIXES`,
 then `cut.py --plan`, `cut.py` and `words.py` again. Copy `assets/aroll.mp4` to `public/clean.mp4` with `/bin/cp`. Run the
-cutout (`cutout.py`) in the foreground when anything goes behind the head.
+cutout (`cutout.py`) in the foreground when anything goes behind the head. (For now Studio refuses the background removal it
+needs, as said above: an edit that needs the cutout meets a refused step.)
 
 ### beats (Reel Kit's step 3)
 As Reel Kit's step 3, with these changes:
@@ -116,11 +138,16 @@ As Reel Kit's step 3, with these changes:
   one Reel Kit showcase video." then: read `KIT/kit/FX_BRIEF.md` first and follow it exactly; then `PROJECT/style/STYLE.md` (its
   Showcase section) and the library entries named; report frames, SFX, `edit.py` changes and snapshot paths.
 - Give each agent everything Reel Kit's step 4 lists, and these limits, word for word in its prompt: "Work only inside PROJECT.
-  Read KIT, never write in it. Every command is one program and its words, spelled exactly as listed here, with no shell operators:
+  Read KIT, never write in it. Read HOME/cards and HOME/fx (her own library), never write in them. Every command is one program and its words, spelled exactly as listed here, with no shell operators:
   `"PY" "KIT/pipeline/<script>.py" "PROJECT" …`, `"BIN/ffmpeg" -protocol_whitelist file,pipe …` (again before every further
   `-i`), `"BIN/ffprobe" -protocol_whitelist file,pipe …`, `/bin/cp [-R] "<source>" "<destination>"`
-  (one source, into PROJECT), and `"BIN/npx" -y hyperframes@0.8.139 check|lint|snapshot …` after `cd` into your own folder; a card
-  renders only itself, in its own folder, with `-o <id>.mp4`. No web, no generators, no other agents, never render the video."
+  (one source, into PROJECT), and `"BIN/npx" --in "<your folder>" -y hyperframes@0.8.139 check`, `lint` or `snapshot --at <times>
+  --no-end --describe false`, with no other word: your folder's whole path named with `--in`, and never `cd` (your shell stays in
+  PROJECT, and a `cd` is refused); a card renders only itself, with `"BIN/npx" --in "<its folder>" -y hyperframes@0.8.139 render -q
+  delivery --quiet -o <id>.mp4`. Name every file a command reads or writes by its whole path: a card's files (`still.jpg` among
+  them) in `PROJECT/cards/<id>/`, an effect's frames in its own folder under `PROJECT/work/`. Read, Glob and Grep are your tools for
+  finding and reading files (`path` is the folder's whole path and the pattern is relative to it): Bash has no `find`, `grep` or
+  `ls`. No web, no generators, no other agents, never render the video."
   Give the places spelled as the job below spells them, with no `PATH=` prefix.
 - Review every still at full size; send fixes back to the same agent. With no helper agents, build each yourself from the same brief.
 - Layered effects (the room, tracks, depth) as Reel Kit's step 4, with the room only from the take (`EMPTY`), a clip of it she gave
@@ -143,8 +170,8 @@ and effects through their agents), rebuild, and make the next storyboard version
 on its beat and take it out of `NEEDS`. A note you can't apply within these rules: say so on the storyboard.
 
 ### After her go (Reel Kit's step 8, without the render)
-A finalize job: `cards` (the cards' and effects' last phase, as their briefs say: each card renders itself, in its own folder,
-`-o <id>.mp4`), `build` (`build.py "PROJECT"`), `sound`
+A finalize job: `cards` (the cards' and effects' last phase, as their briefs say: each card renders itself, its own folder named
+with `--in`, `-o <id>.mp4`), `build` (`build.py "PROJECT"`), `sound`
 (`mix.py` again if anything changed), and `ready`: write your status file with `ready` and stop. Never run `render.py`: Studio
 renders the video, checks it, and nothing is ever copied beside the source clip.
 

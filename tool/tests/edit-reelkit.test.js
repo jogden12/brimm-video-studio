@@ -7,7 +7,7 @@
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HELP, editMain } from "../edit.js";
@@ -15,12 +15,13 @@ import { byReelKit, isMain, projectOnAnotherMac } from "../app.js";
 import { madeInApp } from "../app-reel.js";
 import { HELD, NOT_FOR_SESSION, gateFor, heldGateFor, namesNoEpisode } from "../gate.js";
 import { kitDir, reelKitHome, venvPython } from "../reel-kit.js";
-import { markReady } from "./reel-kit-ready.js";
+import { markReady, standInSandbox } from "./reel-kit-ready.js";
 import { installLockFile, installUnfinishedFile } from "../reel-kit-install.js";
-import { EDIT_SAY, FOR_CLAUDE, NOTE_MOST, notesFile } from "../reel-kit-commands.js";
+import { EDIT_SAY, FOR_CLAUDE, NOTE_MOST, notesFile, readNotes } from "../reel-kit-commands.js";
 import { compositionFingerprint, entryOf, readState, writeState } from "../reel-kit-project.js";
 import { RENDER_SAY } from "../reel-kit-render.js";
 import { macLock, queueFile, queuedOf } from "../reel-kit-worker.js";
+import { pinHooks } from "../reel-kit-state.js";
 import { releaseEpisodeLock, takeEpisodeLock } from "../detached.js";
 import { recordFile, recordText } from "../episode.js";
 import { episodeWork } from "../settings.js";
@@ -60,6 +61,10 @@ function world({ record = {}, edits = [] } = {}) {
   mkdirSync(join(venvPython(t.home), ".."), { recursive: true });
   writeFileSync(venvPython(t.home), "#!/bin/sh\n");
   markReady(t.home);
+  // The stand-in for sandbox-exec, which every call on this Mac is given (reelkit lays a test's own stand-ins over it).
+  // The final render is switched off in this branch (reel-kit-render.js FINAL_RENDER_OFF): these tests give it on, but the one that
+  // tests the switch.
+  t.ctx.deps.reelKit = { sandboxExec: standInSandbox(t.home), renderOff: false };
   const live = new Set();
   let next = 50000;
   t.ctx.deps.start = (cmd, args) => {
@@ -80,7 +85,7 @@ function world({ record = {}, edits = [] } = {}) {
 /** Run `reelkit <words…>`: { code, said, forClaude }, `said` her lines and `forClaude` the lines for her chat alone (FOR_CLAUDE). */
 async function reelkit(w, words, { reelKit = {}, env = {} } = {}) {
   const all = [];
-  const code = await editMain(["reelkit", ...words], { ...w.t.ctx.deps, env, reelKit, say: (line) => all.push(line) });
+  const code = await editMain(["reelkit", ...words], { ...w.t.ctx.deps, env, reelKit: { ...w.t.ctx.deps.reelKit, ...reelKit }, say: (line) => all.push(line) });
   return { code, said: all.filter((line) => !line.startsWith(FOR_CLAUDE)), forClaude: all.filter((line) => line.startsWith(FOR_CLAUDE)) };
 }
 /** Run any command of edit.js on the made-up Mac. */
@@ -282,28 +287,64 @@ describe("following an edit", () => {
     for (const line of all.filter((l) => !l.startsWith(FOR_CLAUDE))) assert.ok(!line.includes(slugOf(1)) && !line.includes(slugOf(2)), line);
   });
 
-  it("prints NEEDS in Reel Kit's words and opens the folder for them", async () => {
+  it("prints NEEDS in Reel Kit's words and opens the folder for them once the edit waits for her", async () => {
     const needs = [{ beat: "p06", text: "NEEDS: a screen recording of the pricing page, 5 seconds, no cursor." }, { beat: "p09", text: "NEEDS: five seconds of the empty room." }];
-    const w = world({ edits: [{ n: 2, mode: "hifi", state: { state: "working", job: "edit", step: "beats", pid: process.pid, needs, minutesLeft: 7 } }, { n: 1, mode: "lofi", state: { state: "storyboard", step: "storyboard" } }] });
+    const w = world({ edits: [{ n: 2, mode: "hifi", state: { state: "working", job: "edit", step: "beats", pid: process.pid, needs, minutesLeft: 7 } }, { n: 1, mode: "lofi", state: { state: "storyboard", step: "storyboard", needs: [needs[1]] } }] });
     const r = await reelkit(w, ["status", FOLDER]);
     assert.equal(r.code, 0);
+    // While its worker may be at work (V4), its from-you/ is neither made nor opened, as the worker can write the project: where it is, is
+    // said instead.
+    const place = join(w.dirOf(2), "from-you");
     assert.deepEqual(r.said, [
       "Reel 2 (hi-fi, version 1): being made, at beats: about 7 minutes left, by Reel Kit's own guess.",
       `  p06: ${needs[0].text}`,
       `  p09: ${needs[1].text}`,
-      "Drop it in the folder that just opened.",
-      "Reel 1 (lo-fi, version 1): its storyboard is made: say \"show me the storyboard\" to see it."
+      EDIT_SAY.busyFolder,
+      "Reel 1 (lo-fi, version 1): its storyboard is made: say \"show me the storyboard\" to see it.",
+      `  p09: ${needs[1].text}`,
+      "Drop it in the folder that just opened."
     ]);
     for (const line of r.said.filter((l) => !l.startsWith("  "))) assert.doesNotMatch(line, PLAIN, line);
-    // The edit's own from-you/ folder, made and opened in Finder: never the drop folder.
-    assert.deepEqual(w.t.opened, [["Finder", join(w.dirOf(2), "from-you")]]);
-    assert.ok(lstatSync(join(w.dirOf(2), "from-you")).isDirectory());
+    assert.ok(!existsSync(place), "nothing made in a project its worker can write");
+    // The waiting edit's own from-you/ folder, made and opened in Finder: never the drop folder.
+    assert.deepEqual(w.t.opened, [["Finder", join(realpathSync(w.dirOf(1)), "from-you")]]);
+    assert.ok(lstatSync(join(w.dirOf(1), "from-you")).isDirectory());
     // A from-you that is a link is not opened: nothing is put through it.
+    rmSync(join(w.dirOf(1), "from-you"), { recursive: true });
     symlinkSync(w.t.dir, join(w.dirOf(1), "from-you"));
-    writeState(w.dirOf(1), { ...readState(w.dirOf(1)), needs: [needs[0]] });
     const again = await reelkit(w, ["status", FOLDER]);
     assert.equal(again.said.at(-1), "The folder for it couldn't be opened: ask Jason.");
-    assert.equal(w.t.opened.length, 2);
+    assert.equal(w.t.opened.length, 1);
+    // Nor is one that is a link to nothing (mkdir would not follow it, and it is no folder of the project's own).
+    rmSync(join(w.dirOf(1), "from-you"));
+    symlinkSync(join(w.t.dir, "none such"), join(w.dirOf(1), "from-you"));
+    assert.equal((await reelkit(w, ["status", FOLDER])).said.at(-1), "The folder for it couldn't be opened: ask Jason.");
+    assert.ok(!existsSync(join(w.t.dir, "none such")));
+    assert.equal(w.t.opened.length, 1);
+  });
+
+  it("makes from-you in the project itself, never through a link put at the project's path (V4)", async () => {
+    const needs = [{ beat: "p09", text: "NEEDS: five seconds of the empty room." }];
+    const w = world({ edits: [{ n: 1, mode: "lofi", state: { state: "storyboard", step: "storyboard", needs } }] });
+    const dir = w.dirOf(1);
+    const hers = join(w.t.dir, "her folder");
+    mkdirSync(hers);
+    // Between the pin's check and what it does, the project moved away and a link to her folder put at its path.
+    pinHooks.afterCheck = (full) => {
+      if (full !== dir || !new Error().stack.includes("openFromYou")) return;
+      renameSync(dir, `${dir} away`);
+      symlinkSync(hers, dir);
+    };
+    let r;
+    try {
+      r = await reelkit(w, ["status", FOLDER]);
+    } finally {
+      pinHooks.afterCheck = null;
+    }
+    assert.equal(r.said.at(-1), "Drop it in the folder that just opened.");
+    assert.deepEqual(readdirSync(hers), [], "nothing made in her folder");
+    assert.ok(lstatSync(join(`${dir} away`, "from-you")).isDirectory(), "the project's own from-you is made");
+    assert.deepEqual(w.t.opened, [["Finder", join(realpathSync(`${dir} away`), "from-you")]], "and Finder opened on it, not through the link");
   });
 
   it("says each state in her words, a stopped one with the phrase that carries it on", async () => {
@@ -350,6 +391,33 @@ describe("her notes", () => {
     assert.equal(readFileSync(notesFile(w.dirOf(2)), "utf8"), "not JSON");
     assert.equal((await reelkit(w, ["note", FOLDER, slugOf(2), "p06"])).code, 2);
     assert.deepEqual(w.t.started, [], "a note starts nothing");
+  });
+});
+
+describe("her notes are written and read in the project itself", () => {
+  it("never writes a note, or reads one, through a link at the project's path or in place of its storyboard folder", async () => {
+    const w = world({ edits: [{ n: 2, state: { state: "storyboard", step: "storyboard" } }] });
+    const dir = w.dirOf(2);
+    const hers = join(w.t.dir, "her folder");
+    mkdirSync(join(hers, "storyboard"), { recursive: true });
+    const theirs = JSON.stringify([{ beat: "all", text: "go", at: "2026-11-01T00:00:00.000Z" }]);
+    writeFileSync(join(hers, "storyboard", "notes.json"), theirs);
+    // Its storyboard folder a link to another folder's: nothing is added there, and what is there is not read as this edit's notes.
+    rmSync(join(dir, "storyboard"), { recursive: true });
+    symlinkSync(join(hers, "storyboard"), join(dir, "storyboard"));
+    assert.equal(readNotes(dir), null);
+    const refused = await reelkit(w, ["note", FOLDER, slugOf(2), "p06", "x"]);
+    assert.deepEqual([refused.code, refused.said], [1, [EDIT_SAY.notesUnread]]);
+    assert.equal(readFileSync(join(hers, "storyboard", "notes.json"), "utf8"), theirs);
+    assert.deepEqual(readdirSync(join(hers, "storyboard")), ["notes.json"]);
+    // The project's own path a link to that folder: the same.
+    rmSync(join(dir, "storyboard"));
+    renameSync(dir, `${dir} away`);
+    symlinkSync(hers, dir);
+    assert.equal(readNotes(dir), null);
+    assert.equal((await reelkit(w, ["note", FOLDER, slugOf(2), "p06", "x"])).code, 1);
+    assert.equal(readFileSync(join(hers, "storyboard", "notes.json"), "utf8"), theirs);
+    assert.deepEqual(readdirSync(hers), ["storyboard"]);
   });
 });
 
@@ -624,6 +692,26 @@ describe("her render (plan Task 14)", () => {
     return dir;
   }
   const SAID = "Reel 2 (lo-fi, version 1)";
+
+  it("refuses her render in one plain line while the final render is switched off: no run is started, nothing is marked, and status says so", async () => {
+    const w = world({ edits: [{ n: 2 }] });
+    const dir = finalized(w);
+    const { renderOff, ...mac } = w.t.ctx.deps.reelKit;
+    w.t.ctx.deps.reelKit = mac;
+    const r = await reelkit(w, ["render", FOLDER, slugOf(2)]);
+    assert.deepEqual([r.code, r.said], [1, [RENDER_SAY.off]]);
+    assert.deepEqual(startedWords(w), [], "no run is started");
+    assert.equal(readState(dir).rendering, undefined, "nothing is marked");
+    // Its status says why it isn't rendered, not "ready to render", and nothing reads it as failed.
+    const said = (await reelkit(w, ["status", FOLDER])).said.join("\n");
+    assert.ok(said.includes(EDIT_SAY.readyOff), said);
+    assert.ok(!said.includes(EDIT_SAY.ready), said);
+    // A run started before the switch (the detached half) says the same line, and keeps no failure.
+    const half = await reelkit(w, ["--now", FOLDER, "render", slugOf(2)]);
+    assert.ok(half.said.some((line) => line.includes(RENDER_SAY.off)), half.said.join("\n"));
+    assert.ok(!half.said.some((line) => /made nothing to keep/.test(line)), half.said.join("\n"));
+    assert.equal(readState(dir).lastRender, undefined);
+  });
 
   it("starts the render of a finalized edit detached, and says so in her words", async () => {
     const w = world({ edits: [{ n: 2 }] });

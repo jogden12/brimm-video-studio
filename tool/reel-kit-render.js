@@ -10,8 +10,8 @@
 // REEL_KIT_HOME's .venv, .venv-mp, tools, models, vendor, style, fx, cards and hf. The render never writes the project, so an edit she
 // saves in the app while it renders is never built over, and the fingerprint finalize recorded stays what a render is judged by. Only the
 // render and its phone copy come back into the project's renders/. Whether HyperFrames' headless Chrome renders
-// inside it (its Mach services, its GPU, a loopback port) is RK21's, a by-hand spike before any real render: the profile is written as if
-// it does, and MACH_SERVICES and the network line are the places RK21 may change.
+// inside it was RK21's: its first run (2026-11-24) found it needs loopback, its own Mach port and `system-sched`, the three additions in
+// CHROME_NEEDS, and nothing more.
 //
 // What is here:
 //   - renderWhy: why an edit may not be rendered, in her words, or "": only a `ready` one whose composition is still what finalize
@@ -19,11 +19,10 @@
 //   - renderProfile: the sandbox-exec profile's text;
 //   - renderReelKit: the render, the detached half's job, under the Mac-wide worker lock (reel-kit-worker.js macLock), so that a render and
 //     a worker never run at once: `PY <kit>/pipeline/render.py <the copy> <slug>-v<n> --no-deliver`, never without --no-deliver, and only of
-//     a copy whose own fingerprint is the one finalize recorded; then the copies Reel Kit's deliver would leave beside the copy's source
-//     clip swept to the Trash (sweepCopies, never in the project's own source/), and, when QA passed, the render
-//     brought into the project's renders/, the meta record exports.js reads (writeMeta) and the state `rendered`. A QA that failed keeps
-//     nothing as an export, and says so. The copy is taken away;
-//   - sweepCopies: `<Title> v<n>.mp4` and `<Title> v<n> (phone).mp4` in the copy's source/ moved to the Trash, never deleted, refusing links;
+//     a copy whose own fingerprint is the one finalize recorded; then, when QA passed, the render brought into the project's renders/,
+//     the meta record exports.js reads (writeMeta) and the state `rendered`. A QA that failed keeps nothing as an export, and says so.
+//     The copy is taken away whole, with anything the render's code left in it (no deliver runs, so no copy is left beside the project's
+//     own source clip, and nothing in the copy is gone into by its path after the render's code had it: V3);
 //   - writeMeta: `<project>/public/renders/<entry name>_<YYYY-MM-DD>_<HH-MM-SS>.meta.json` (Decision 7).
 //
 // What she reads holds no path, no flag and no name of a command.
@@ -33,24 +32,25 @@ import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { plainName } from "./app.js";
 import { releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
 import { thisCheckout } from "./filing.js";
-import { bashNeeds, bothSpellings, realOf as placeOf } from "./places.js";
-import { binDir, kitDir, reelKitEnv, reelKitHome, venvPython } from "./reel-kit.js";
+import { hyperframesPins, kitDir, reelKitEnv, reelKitHome, venvPython } from "./reel-kit.js";
 import { reelKitReady } from "./reel-kit-install.js";
-import { changedInApp, compositionFingerprint, readCapped, readState, writeState } from "./reel-kit-project.js";
-import { freshTmp, killGroup, macLock, macWorkerFile, processStart, settingsFileOf, stopLeftOver, sweepProject, workerTmp } from "./reel-kit-worker.js";
-import { holdersOf, stopHolders, writeWhole } from "./reel-kit-worker-own.js";
-import { OWN_NAMES, foldName, workerSandbox } from "./reel-kit-worker-tools.js";
+import { changedInApp, compositionFingerprint, readCapped, readState, writeStateHere } from "./reel-kit-project.js";
+import { pinned, readStateHere, unpinned } from "./reel-kit-state.js";
+import { UNDER_MOST, groupsIn, killLeft, noteGroups, processesNow, stillThat, stopCall } from "./reel-kit-hf.js";
+import { freshTmp, macLock, macWorkerFile, processStart, settingsFileOf, stopLeftOver, sweepProject, workerTmp } from "./reel-kit-worker.js";
+import { holdersOf, rootOf, stopHolders, writeWhole } from "./reel-kit-worker-own.js";
+import { CHROME_NEEDS, MACH_SERVICES, SANDBOX_EXEC, programsOf, renderProfile, sandboxProgram } from "./reel-kit-profile.js";
+import { ownName } from "./reel-kit-worker-tools.js";
 import { isRunning } from "./run.js";
 import { factsOf } from "./settings.js";
+
+/** The profile a render runs in, and macOS's own sandbox program: reel-kit-profile.js's, named here for those that read them of a render. */
+export { CHROME_NEEDS, MACH_SERVICES, SANDBOX_EXEC, renderProfile };
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
 /** What a render is, as the meta record says it: Reel Kit renders an upright 1080 by 1920 MP4. */
 export const RENDER_SETTINGS = Object.freeze({ format: "mp4", resolution: "1080x1920" });
-/** macOS's own sandbox program. */
-export const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
-/** macOS's own program that moves a file to the Trash, as Finder does (macOS 15 and later). */
-const TRASH = "/usr/bin/trash";
 /** How long a render may run before it is stopped: three hours. A Reel renders in minutes. */
 const RENDER_MS = 3 * 3600 * 1000;
 /** How much of what the render prints is kept for the log. */
@@ -58,7 +58,17 @@ const OUT_MOST = 8000;
 const SLUG = /^[0-9a-z]{6}-(?:main|reel-[1-9]\d*)-v[1-9]\d*$/;
 
 /** What a render says, in her words. */
+/** The final render is switched off (Jason, 2 December: "Close it before any real render"). Reel Kit's render.py imports the edit.py the
+    worker writes and runs under the render profile, which lets it reach this Mac's loopback; Python is not held by a browser's CORS, and
+    a local server there with no login for local requests (the BRIMM Social Media Tools backend on 127.0.0.1:8000) can turn its approval
+    gate off and schedule posts. So a worker-written edit could post what Sallie never approved. Until the render's Python runs with no
+    network at all, its HyperFrames calls going through Studio's broker (its own pull request, right after RK21's merge), every real
+    render is refused before anything starts. The follow-up takes this switch away, here, and nothing else turns it: no setting, no
+    file, nothing she or a worker can change. (A test gives renderReelKit `renderOff: false` to test the render itself.) */
+export const FINAL_RENDER_OFF = true;
+
 export const RENDER_SAY = Object.freeze({
+  off: "Reel Kit's final render is switched off on this Mac until Jason's next update: ask Jason.",
   changed: (name) => `${name} was changed in HyperFrames, so Reel Kit won't render it: export it from HyperFrames on This Mac.`,
   notBuilt: `It isn't built to render yet: say "go" when its storyboard is right.`,
   rendered: "It is rendered already.",
@@ -118,198 +128,13 @@ export function renderedChanged(dir, state) {
   return changedInApp(dir, state) === "changed" ? RENDER_SAY.changed(typeof state.name === "string" && state.name.trim() !== "" ? state.name : "This edit") : "";
 }
 
-// --- Where it runs ---
-
-/** The system places a render reads: its programs, libraries, frameworks and fonts, Homebrew's programs (Studio's node and ffmpeg on the
-    Mac Studio), the system's settings, time zones and shared caches, and its devices. */
-const SYSTEM_READS = Object.freeze(["/System", "/usr", "/bin", "/sbin", "/Library", "/opt/homebrew", "/private/etc", "/private/var/db/timezone", "/private/var/db/dyld", "/private/var/select", "/dev"]);
-/** The names of the system's own links and folders above those, which a program looks at to find its way. */
-const SYSTEM_LOOKS = Object.freeze(["/", "/etc", "/tmp", "/var", "/private", "/private/var", "/private/var/db"]);
-/** The system's devices a render may write to. */
-const DEVICE_WRITES = Object.freeze(["/dev/null", "/dev/zero", "/dev/tty", "/dev/dtracehelper"]);
-/** The system services a render may ask by name: the log, notifications, user and preference lookups, fonts, the GPU and Core Animation
-    that a headless Chrome and VideoToolbox ask for. None that reaches the network (no nsurlsessiond, mDNSResponder, trustd or networkd),
-    and none that starts a program outside the sandbox: Launch Services (launchservicesd, lsd.mapdb and coreservicesd) would let the
-    model-written edit.py `open` an app or a link, which runs outside it, and the window server is left out with them. RK21 settles the
-    list: it runs `open -g https://example.com` and `open -a TextEdit` inside the profile and expects both refused. */
-export const MACH_SERVICES = Object.freeze([
-  "com.apple.system.logger", "com.apple.logd", "com.apple.diagnosticd", "com.apple.system.notification_center", "com.apple.distributed_notifications@Uv3",
-  "com.apple.system.opendirectoryd.libinfo", "com.apple.system.opendirectoryd.membership", "com.apple.cfprefsd.daemon", "com.apple.cfprefsd.agent",
-  "com.apple.fonts", "com.apple.FontObjectsServer", "com.apple.SecurityServer", "com.apple.CARenderServer", "com.apple.MTLCompilerService",
-  "com.apple.gpumemd.source", "com.apple.PowerManagement.control", "com.apple.audio.coreaudiod", "com.apple.audio.audiohald"
-]);
-
-/** A name in a regular expression that matches it in either case, letter by letter: `[cC][lL]…`, anything else escaped. */
-const anyCase = (name) => [...name].map((ch) => (ch.toLowerCase() !== ch.toUpperCase() ? `[${ch.toLowerCase()}${ch.toUpperCase()}]` : ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).join("");
-/** A path as the start of a regular expression, each character that means something in one escaped. */
-const literally = (path) => path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** A path as a string of the profile's language, between double quotes with `\` and `"` escaped. A control character in it (a new
-    line) throws: no path Studio makes holds one. */
-function quoted(path) {
-  if (typeof path !== "string" || !isAbsolute(path)) throw new Error(`renderProfile: ${JSON.stringify(path)} is not a whole path the profile can hold`);
-  return stringOf(path);
-}
-/** Any text as a string of the profile's language (a regular expression's, say), `\` and `"` escaped; a control character throws. */
-function stringOf(text) {
-  if (/\p{Cc}/u.test(text)) throw new Error(`renderProfile: ${JSON.stringify(text)} holds a character the profile can't`);
-  return `"${text.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
-}
-const unique = (list) => [...new Set(list)];
-const filter = (kind, paths) => unique(paths).map((path) => `(${kind} ${quoted(path)})`).join(" ");
-/** Every folder above `path`, up to and with /. */
-function above(path) {
-  const all = [];
-  for (let at = dirname(path); ; at = dirname(at)) {
-    all.push(at);
-    if (dirname(at) === at) return all;
-  }
-}
-
-/** The text of the sandbox-exec profile a render runs in, for the project it may write, `project` (the render's copy of the edit, inside
-    its fresh temp folder `tmp`), and the folders it may only read, `readOnly` (the edit's own project, whose source clip edit.py names),
-    from the inputs of the worker's sandbox (workerSandbox: `checkout`, `kit`, `rkHome`, this Mac's `facts`, settings.js factsOf) and its
-    very lists, in this order, the last rule that matches being the one that holds:
-    - nothing at all (deny default); then the processes, signals and system lookups a program needs, and the Mach services of MACH_SERVICES;
-    - reads of the system (SYSTEM_READS) and of each program in `programs` (real paths: Studio's node, the programs Reel Kit's tools/bin
-      links to), by the folder it is installed in unless that is the home or above it, then by itself;
-    - every read the worker's sandbox denies (the whole home in both spellings, the gated places, the checkout, the worker settings' folder
-      and her folder) denied;
-    - the folders above each place read back in looked at (their names only, never their contents), and the places the worker's sandbox
-      reads back in, but for the three of Claude Code's own (places.js bashNeeds), which no render needs: the project, `tmp`, KIT, Reel
-      Kit's HyperFrames, HyperFrames' Chrome and REEL_KIT_HOME's own folders; and `readOnly`, read and never written;
-    - writes of the project and `tmp` (the worker's allowWrite) and a few devices; then Studio's own names in both (the worker's
-      denyWrite) denied, and again at any depth under either, in either case, by a regular expression (the worker's Edit() rules do
-      that in its sandbox; the look over the project after the render, sweepProject, is for the spellings the disk folds that no
-      expression names);
-    - the network denied, last. */
-export function renderProfile({ checkout, project, kit, rkHome, facts, tmp, programs = [], readOnly = [] }) {
-  const box = workerSandbox({ checkout, project, kit, rkHome, facts, tmp }).filesystem;
-  const claudeOwn = new Set(bashNeeds({ ...facts, folder: project }));
-  const reads = unique([...box.allowRead.filter((path) => !claudeOwn.has(path)), ...readOnly.map(placeOf)].flatMap(bothSpellings));
-  const writes = unique(box.allowWrite.flatMap(bothSpellings));
-  const homes = unique([facts.home, facts.claudeHome ?? facts.home]);
-  const installed = programs.filter((p) => typeof p === "string" && isAbsolute(p)).map((program) => {
-    const root = dirname(dirname(program));
-    const tooHigh = root === "/" || homes.some((home) => home === root || home.startsWith(`${root}/`));
-    return tooHigh ? { kind: "literal", path: program } : { kind: "subpath", path: root };
-  });
-  const looks = unique([...SYSTEM_LOOKS, ...[...reads, ...writes].flatMap(above)]);
-  const own = `(${OWN_NAMES.map(anyCase).join("|")})`;
-  const ownAnywhere = writes.map((root) => `(regex ${stringOf(`^${literally(root)}/(.*/)?${own}(/.*)?$`)})`).join(" ");
-  const lines = [
-    "(version 1)",
-    "(deny default)",
-    "(allow process-fork)",
-    "(allow process-exec)",
-    "(allow process-info* (target same-sandbox))",
-    "(allow signal (target same-sandbox))",
-    "(allow sysctl-read)",
-    "(allow user-preference-read)",
-    "(allow ipc-posix-shm*)",
-    "(allow ipc-posix-sem)",
-    "(allow iokit-open)",
-    "(allow file-ioctl)",
-    `(allow mach-lookup ${MACH_SERVICES.map((name) => `(global-name ${JSON.stringify(name)})`).join(" ")})`,
-    `(allow file-read* (literal "/") ${filter("subpath", SYSTEM_READS)})`,
-    ...(installed.length ? [`(allow file-read* ${installed.map(({ kind, path }) => `(${kind} ${quoted(path)})`).join(" ")})`] : []),
-    `(deny file-read* ${filter("subpath", box.denyRead)})`,
-    `(allow file-read-metadata ${filter("literal", looks)})`,
-    `(allow file-read* ${filter("subpath", reads)})`,
-    `(allow file-write* ${filter("subpath", writes)})`,
-    `(allow file-write-data ${filter("literal", DEVICE_WRITES)})`,
-    `(deny file-write* ${filter("subpath", box.denyWrite)})`,
-    `(deny file-write* ${ownAnywhere})`,
-    "(deny network*)"
-  ];
-  return `${lines.join("\n")}\n`;
-}
+// --- Where it runs (the profile itself is reel-kit-profile.js's) ---
 
 /** Where a render's profile is written for the project `slug`: beside the worker's settings, out of the render's reach. */
 export const renderProfileFile = (home, slug) => join(dirname(settingsFileOf(home, slug)), `${slug}.render.sb`);
 
-/** The real paths of the programs a render runs that live outside the places it reads: Studio's node (`node`) and what each entry of Reel
-    Kit's tools/bin links to (its node, ffmpeg, ffprobe and Python; its npx is a file there). A link that leads nowhere is left out. */
-function programsOf(home, node) {
-  const found = [];
-  let inBin = [];
-  try {
-    inBin = readdirSync(binDir(home)).map((name) => join(binDir(home), name));
-  } catch {
-    // no tools/bin
-  }
-  for (const path of [node, ...inBin]) {
-    try {
-      found.push(realpathSync(path));
-    } catch {
-      // not there
-    }
-  }
-  return unique(found);
-}
-
-// --- The copies beside the source ---
-
-/** The title as Reel Kit's deliver() names its copies: without the characters a file name can't hold, its spaces at the ends taken off,
-    "Video" when nothing is left. */
-const deliveredTitle = (title) => [...String(title ?? "")].filter((ch) => !'/\\:*?"<>|'.includes(ch)).join("").trim() || "Video";
+/** `text` as a regular expression matches it, letter for letter. */
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** Move to the Trash, through macOS's own trash, the file at `path`: whether it is gone. Never a delete. */
-function trashFile(path) {
-  try {
-    return spawnSync(TRASH, [path], { stdio: "ignore", timeout: 60000 }).status === 0;
-  } catch {
-    return false;
-  }
-}
-
-/** Sweep the copies a render's deliver would leave beside the source clip, in the `source/` of the render's copy of the project
-    (`sourceDir`; never the project's own, where a file of that name is hers): every `<Title> v<n>.mp4` and `<Title> v<n> (phone).mp4`
-    there, the title as Reel Kit names them and each name matched as the Mac's disk folds it, is moved to the Trash (`trash`, macOS's own
-    by default), never deleted, by the safe-delete rules: only a plain file, looked at again just before its move and moved only while it
-    is the same file (device and inode); a link or a folder with such a name is left, and named in the log. A name in `except` (the names
-    the copy held before the render ran: clones of her own files) is left alone. A `sourceDir` that is a link, or not a folder, is never
-    looked in: `refused`. { trashed, left, refused }, the names. */
-export function sweepCopies(sourceDir, title, { trash = trashFile, log = () => {}, except = [] } = {}) {
-  const before = new Set(except);
-  let there;
-  try {
-    there = lstatSync(sourceDir);
-  } catch {
-    return { trashed: [], left: [], refused: false };
-  }
-  if (there.isSymbolicLink() || !there.isDirectory()) return { trashed: [], left: [], refused: true };
-  const copy = new RegExp(`^${escaped(foldName(deliveredTitle(title)))} v\\d+(?: \\(phone\\))?\\.mp4$`);
-  const trashed = [];
-  const left = [];
-  for (const name of readdirSync(sourceDir)) {
-    if (before.has(name) || !copy.test(foldName(name))) continue;
-    const path = join(sourceDir, name);
-    try {
-      const seen = lstatSync(path);
-      if (seen.isSymbolicLink() || !seen.isFile()) {
-        log(`A copy's name beside Reel Kit's source is not a plain file, so it was left: ${name}.`);
-        left.push(name);
-        continue;
-      }
-      const now = lstatSync(path);
-      if (!now.isFile() || now.dev !== seen.dev || now.ino !== seen.ino || !trash(path)) {
-        left.push(name);
-        continue;
-      }
-      try {
-        lstatSync(path);
-        left.push(name);
-      } catch {
-        trashed.push(name);
-      }
-    } catch {
-      left.push(name);
-    }
-  }
-  return { trashed, left, refused: false };
-}
 
 // --- The meta record (Decision 7) ---
 
@@ -356,16 +181,20 @@ export function writeMeta(dir, { name, file, at }) {
   const kind = lstatSync(pub);
   if (kind.isSymbolicLink() || !kind.isDirectory()) throw new Error("writeMeta: public/ is not a folder of the project's own");
   const renders = join(pub, "renders");
-  ownFolder(renders);
-  const path = join(renders, `${name}_${metaStamp(at)}.meta.json`);
-  try {
-    lstatSync(path);
-    throw Object.assign(new Error("writeMeta: a record of that name is there already"), { code: "EEXIST" });
-  } catch (e) {
-    if (e.code !== "ENOENT") throw e;
-  }
-  writeWhole(path, `${JSON.stringify({ status: "complete", exportedTo: file, settings: { ...RENDER_SETTINGS } }, null, 2)}\n`);
-  return path;
+  // Made and written in the project's own folders, gone into from the project itself (reel-kit-state.js pinned): never where a
+  // link put at one of those paths meanwhile leads.
+  pinned(dir, () => ownFolder("renders"), { into: ["public"] });
+  const record = `${name}_${metaStamp(at)}.meta.json`;
+  pinned(dir, () => {
+    try {
+      lstatSync(record);
+      throw Object.assign(new Error("writeMeta: a record of that name is there already"), { code: "EEXIST" });
+    } catch (e) {
+      if (e.code !== "ENOENT") throw e;
+    }
+    writeWhole(record, `${JSON.stringify({ status: "complete", exportedTo: file, settings: { ...RENDER_SETTINGS } }, null, 2)}\n`);
+  }, { into: ["public", "renders"] });
+  return join(renders, record);
 }
 
 // --- The render ---
@@ -384,15 +213,6 @@ function nextRender(dir, slug, state) {
   return all.length ? Math.max(...all) + 1 : 1;
 }
 
-/** The names in the folder `path`, or none when it can't be read. */
-const namesIn = (path) => {
-  try {
-    return readdirSync(path);
-  } catch {
-    return [];
-  }
-};
-
 /** Whether `path` is a plain file. */
 const plainFile = (path) => {
   try {
@@ -402,10 +222,22 @@ const plainFile = (path) => {
   }
 };
 
+/** A clock: `fn` run once `ms` have passed. What cancels it. */
+const startClock = (ms, fn) => {
+  const t = setTimeout(fn, ms);
+  return () => clearTimeout(t);
+};
+
 /** Run the render: `sandboxExec -f <profile> <PY> <kit>/pipeline/render.py <dir> <name> --no-deliver` in the project, in its own process
     group, recorded as the Mac's one worker (macWorkerFile) while it runs, so that the next job stops it if this run died; stopped whole
-    when it runs out of time. { code, signal, out, timedOut }, `out` the end of what it printed. */
-async function runRender({ home, dir, name, profile, env, sandboxExec, limit, grace, wait }) {
+    when it runs out of time, with whatever runs under it in groups of their own (reel-kit-hf.js stopCall). Those groups are noted
+    while it runs (every `track` ms; HyperFrames' browser is one), kept in the record, and killed at its end when they were left
+    behind (killLeft). Once it has ended, its output is waited for `settle` ms at most, as the broker waits for a HyperFrames call's
+    (reel-kit-hf.js serveHyperframes): something it started may hold the pipe open long after, and the render must still end, so that
+    what was left is killed, the record taken away and the Mac's lock let go. Its time limit runs on `timer` ((ms, fn), giving what
+    cancels it; startClock by default). When it started is read by `startOf` (processStart by default). { code, signal, out, timedOut },
+    `out` the end of what it printed. */
+async function runRender({ home, dir, name, profile, env, sandboxExec, limit, grace, wait, track, run, settle, timer, startOf = processStart, log = () => {} }) {
   const args = ["-f", profile, venvPython(home), join(kitDir(home), "pipeline", "render.py"), dir, name, "--no-deliver"];
   const child = spawn(sandboxExec, args, { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
   let out = "";
@@ -413,28 +245,92 @@ async function runRender({ home, dir, name, profile, env, sandboxExec, limit, gr
   child.stdout.on("data", keep);
   child.stderr.on("data", keep);
   let exited = false;
+  let drain = null;
+  /** Whether something still held the render's output once it had ended and been waited for. */
+  let held = false;
   const closed = new Promise((done) => {
     child.on("error", (e) => done({ code: 127, signal: "", error: e }));
-    child.on("exit", () => (exited = true));
+    child.on("exit", (code, signal) => {
+      exited = true;
+      // Its output is waited for a moment, then let go: a process it started may hold the pipe open, and the render ends all the same.
+      drain = setTimeout(() => {
+        held = true;
+        child.stdout.destroy();
+        child.stderr.destroy();
+        done({ code, signal });
+      }, settle);
+    });
     child.on("close", (code, signal) => done({ code, signal }));
   });
-  if (child.pid) writeWhole(macWorkerFile(home), `${JSON.stringify({ pid: child.pid, start: processStart(child.pid), dir, at: new Date().toISOString(), render: true })}\n`);
+  // The Mac's record names the render and, as they are noted, the groups under it (`hf`, as a worker's record names its HyperFrames
+  // calls): what a runner that died leaves is found there by the next job (stopLeftOver).
+  const start = child.pid ? startOf(child.pid) : null;
+  const at = new Date().toISOString();
+  const under = new Map();
+  const record = () => writeWhole(macWorkerFile(home), `${JSON.stringify({ pid: child.pid, start, dir, at, render: true, hf: [...under].map(([pid, began]) => ({ pid, start: began })) })}\n`);
+  // HyperFrames starts its browser in a session of its own: while the render runs, the groups under it are noted (every `track` ms,
+  // one listing a look), so that a browser left by a HyperFrames that died with no clean-up goes with the render all the same.
+  const tracker = setInterval(() => {
+    if (!child.pid || exited) return;
+    const rows = processesNow(run);
+    if (rows === null) return;
+    try {
+      if (noteGroups(rows, child.pid, under).changed) record();
+    } catch {
+      // The record could not be written: the groups are noted here all the same.
+    }
+  }, track);
   let timedOut = false;
-  const clock = setTimeout(() => {
+  const cancelClock = timer(limit, () => {
+    if (!child.pid) return;
+    // A render that has ended is never stopped again (its number may be another process's by now): what it left holding its output is
+    // killed, each only while it is surely still that (killLeft), so that its output closes. One still running: everything under it,
+    // in whatever groups, is asked to stop and then killed (stopCall).
+    if (exited) {
+      killLeft(processesNow(run), child.pid, start, under);
+      return;
+    }
     timedOut = true;
-    void killGroup(child.pid, { grace, gone: () => exited, wait });
-  }, limit);
+    void stopCall(child.pid, { grace, gone: () => exited, wait, run, start });
+  });
   try {
+    // Written here, where a write that fails still runs the end below: the render it has started is stopped, its clock and its
+    // look taken away, and nothing is left running that no record names.
+    if (child.pid) record();
     const { code, signal } = await closed;
     return { code, signal, out, timedOut };
   } finally {
-    clearTimeout(clock);
-    if (child.pid) {
+    cancelClock();
+    clearTimeout(drain);
+    clearInterval(tracker);
+    if (child.pid && !exited) {
+      // Not seen to end (the record could not be written, and nothing was waited for): the render is this runner's own child, and its
+      // number and its group stay its own until this runner has seen it end, so its group is killed with no start to check by (as
+      // reel-kit-hf.js stopCall kills its own child). killLeft below needs a start for one still listed, and when `ps` could not give
+      // one, the render would be left running with no record and the Mac's lock let go.
       try {
         process.kill(-child.pid, "SIGKILL");
       } catch {
-        // nothing left of it
+        // the group is gone
       }
+    }
+    if (child.pid) {
+      // What it left in its own group and in the groups noted under it, each only while it is surely still that (killLeft). First,
+      // one more look: what is still alive in the render's own group may have started something in a group of its own since the
+      // last noting, and it is found only while that parent lives.
+      const rows = processesNow(run);
+      if (rows !== null && stillThat(rows, child.pid, start)) {
+        for (const row of rows) {
+          if (row.group !== child.pid) continue;
+          for (const one of groupsIn(rows, row.pid)) {
+            // Not the member itself (groupsIn gives the process asked about first, as if it led a group: it is in the render's own).
+            if (one.group !== child.pid && one.group !== row.pid && typeof one.start === "string" && !under.has(one.group) && under.size < UNDER_MOST) under.set(one.group, one.start);
+          }
+        }
+      }
+      killLeft(rows, child.pid, start, under);
+      // Said for Jason: what held it may be something Studio could not find (a process that left both its group and its parent).
+      if (held) log(`Something Reel Kit's render ${name} started still held its output after it ended, so its output was let go: what Studio could find of it was stopped.`);
       try {
         const left = JSON.parse(readCapped(macWorkerFile(home), 64 * 1024) ?? "null");
         if (isObject(left) && left.pid === child.pid) rmSync(macWorkerFile(home), { force: true });
@@ -447,18 +343,17 @@ async function runRender({ home, dir, name, profile, env, sandboxExec, limit, gr
 
 /** Copy the project `dir` into `clone` for a render, by APFS cloning (copy-on-write, so the 4K source costs nothing; a plain copy where
     the disk can't clone), links copied as links (a link in the composition is refused by its fingerprint before this), and with none
-    of Studio's own names (OWN_NAMES, as the Mac's disk folds a name, at any depth: studio.json, the notes for the app's agent, a
-    .claude folder): the copy is the render's, and anything under one of those names found in it afterwards was put there by the render.
+    of Studio's own names (ownName, as the Mac's disk folds a name, at any depth: studio.json, the notes for the app's agent, a
+    .claude folder, a `.env`, which HyperFrames would read its browser's program from): the copy is the render's, and anything under one of those names found in it afterwards was put there by the render.
     The project's renders/ is not copied (an empty one is made): the render's file is all that comes back from it. */
 export function copyProject(dir, clone) {
-  const own = new Set(OWN_NAMES.map(foldName));
   cpSync(dir, clone, {
     recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false, mode: constants.COPYFILE_FICLONE,
     filter: (source) => {
       const rel = relative(dir, source);
       if (rel === "") return true;
       if (rel === "renders") return false;
-      return !rel.split(sep).some((part) => own.has(foldName(part)));
+      return !rel.split(sep).some(ownName);
     }
   });
   mkdirSync(join(clone, "renders"));
@@ -474,7 +369,7 @@ function bringBack(clone, dir, name, log) {
     log(`Reel Kit's render ${name} is not a file in its copy's own renders folder, so it was not kept.`);
     return null;
   }
-  const into = join(dir, "renders");
+  /** Move `source` in under the name `target`, the process being in the project's own renders/ (pinned): never over a file there. */
   const moveIn = (source, target) => {
     try {
       lstatSync(target);
@@ -485,15 +380,18 @@ function bringBack(clone, dir, name, log) {
     renameSync(source, target);
     return true;
   };
+  /** Run `fn` in the project's own renders/, gone into from the project itself (reel-kit-state.js pinned): never where a link at the
+      project's path, or in that folder's place, leads. */
+  const inRenders = (fn) => pinned(dir, fn, { into: ["renders"] });
   try {
-    ownFolder(into);
-    const final = join(into, `${name}.mp4`);
-    if (!moveIn(from, final) || !renderInProject(dir, final)) {
+    pinned(dir, () => ownFolder("renders"));
+    const final = join(dir, "renders", `${name}.mp4`);
+    if (!inRenders(() => moveIn(from, `${name}.mp4`)) || !renderInProject(dir, final)) {
       log(`Reel Kit's render ${name} could not be brought into its project's renders folder.`);
       return null;
     }
     const phone = join(clone, "renders", `${name}-phone.mp4`);
-    if (renderInProject(clone, phone) && !moveIn(phone, join(into, `${name}-phone.mp4`))) log(`Reel Kit's phone copy of ${name} could not be brought into its project.`);
+    if (renderInProject(clone, phone) && !inRenders(() => moveIn(phone, `${name}-phone.mp4`))) log(`Reel Kit's phone copy of ${name} could not be brought into its project.`);
     return final;
   } catch (e) {
     log(`Reel Kit's render ${name} could not be brought into its project's renders folder: ${e.code || e.message}.`);
@@ -527,10 +425,12 @@ function othersHolding(dir, run) {
       (renderProfile: the copy and the temp folder written, the project only read, for edit.py's source clip) written beside the worker's
       settings, and Reel Kit's render.py run on the copy through sandbox-exec in Reel Kit's own environment (reel-kit.js reelKitEnv, TMPDIR
       the temp folder) as `<slug>-v<n>`, n the next render's number, always with --no-deliver;
-    - after it, whatever it ended with: the copy looked over again for Studio's own names (any found set aside, and the render failed,
-      `state: "failed"`, `why: "own"`, RENDER_SAY.own, as the worker's run fails), the copies a deliver left in the copy's source/ swept to
-      the Trash (sweepCopies; the project's own source/ is never looked in, and what the copy held there before the run is left), and only the render and its phone copy brought back into the project's renders/ (bringBack); what else the
-      render made (its own records in public/renders/, a link) stays in the copy, which is then taken away. `state.fingerprint` is never
+    - after it, whatever it ended with: first, the copy must still be the folder made for it (rootOf, recorded right after the copy:
+      not a link, the same device and inode), or nothing under its path is looked at, swept or brought back, and the render fails as a
+      find does (`state: "failed"`, `why: "own"`, RENDER_SAY.own); then the copy looked over again for Studio's own names (any found set aside, and the render failed,
+      `state: "failed"`, `why: "own"`, RENDER_SAY.own, as the worker's run fails), and only the render and its phone copy brought back
+      into the project's renders/ (bringBack); what else the render made (its own records in public/renders/, a link, anything in its
+      copy's source/) stays in the copy, which is then taken away whole. `state.fingerprint` is never
       recorded again: it stays as finalize recorded it, so an edit she made in the app while it rendered is refused at her next render as
       changed in HyperFrames;
     - a render that ended 0 and came back, and an edit still `ready`: the meta record (writeMeta), then `state: "rendered"`, `lastRender`
@@ -538,19 +438,33 @@ function othersHolding(dir, run) {
       takes it only while the edit is still that one; any other: nothing kept as an export, `lastRender` says why (`qa` when Reel Kit's QA failed,
       `error`, `time`, `odd`, `record`, `own`, `planted`), the state left as it is, and she reads its line. The mark comes off, the copy is taken
       away and the lock is let go, whatever happened.
-    `deps`: `sandboxExec` (SANDBOX_EXEC), `trash` (sweepCopies'), `run` (spawnSync: lsof and ps), `alive`, `startOf`, `wait`, `every` (ms
-    between looks at the lock), `limit`, `grace`, `facts` (settings.js factsOf of ctx.settings by default), `node` (Studio's), `log`,
+    `deps`: `sandboxExec` (always given: reel-kit-profile.js sandboxProgram), `run` (spawnSync: lsof and ps), `alive`, `startOf`, `wait`, `every` (ms
+    between looks at the lock), `limit`, `grace`, `track`, `settle` (ms its output is waited for once it has ended), `timer` (the clock
+    its limit runs on: a test's, to start it only once its stand-in is ready), `facts` (settings.js factsOf of ctx.settings by default), `node` (Studio's), `log`,
     `copy` (copyProject; a test's, to change the copy between the steps).
     `ctx`: `home`, `settings`, `checkout`, `node`, `base`, `now`. */
 export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
   const {
-    sandboxExec = SANDBOX_EXEC, trash, run = spawnSync, alive = isRunning, startOf = processStart, wait = (ms) => new Promise((r) => setTimeout(r, ms)),
-    every = 2000, limit = RENDER_MS, grace = 5000, facts, node = ctx.node ?? process.execPath, log = () => {}, copy = copyProject
+    sandboxExec, run = spawnSync, alive = isRunning, startOf = processStart, wait = (ms) => new Promise((r) => setTimeout(r, ms)),
+    every = 2000, limit = RENDER_MS, grace = 5000, track = 2000, settle = 2000, timer = startClock, facts, node = ctx.node ?? process.execPath,
+    log = () => {}, copy = copyProject, renderOff = FINAL_RENDER_OFF
   } = deps;
   const home = ctx.home;
+  sandboxProgram(sandboxExec, "renderReelKit");
   const refuse = (why) => ({ ok: false, file: null, why });
   const first = readState(dir);
-  const mark = (fields) => writeState(dir, { ...(readState(dir) ?? {}), ...fields });
+  /** Mark the project, read and written in its own folder in one go (reel-kit-state.js pinned). A project whose path is a link, or
+      not a folder, is never written through: said once, and the render goes on to refuse it at its next look. */
+  let unwritten = false;
+  const mark = (fields) => {
+    try {
+      pinned(dir, () => writeStateHere({ ...(readStateHere() ?? {}), ...fields }));
+    } catch (e) {
+      if (!unpinned(e)) throw e;
+      if (!unwritten) log(`Reel Kit's project at ${dir} is no longer the folder Studio made (a link, or nothing, is at its path), so nothing was written through it.`);
+      unwritten = true;
+    }
+  };
   // Her chat's mark for this very run comes off when it renders nothing.
   const unmark = () => {
     try {
@@ -559,6 +473,12 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
       // the mark dies with this run
     }
   };
+  // Switched off (FINAL_RENDER_OFF): refused before anything is run, looked at or locked, and not recorded as a render that failed.
+  if (renderOff !== false) {
+    unmark();
+    log("Reel Kit's final render was refused before it started: it is switched off (reel-kit-render.js FINAL_RENDER_OFF) until the render's Python runs with no network.");
+    return refuse(RENDER_SAY.off);
+  }
   const why = renderWhy(dir, first);
   if (why) {
     unmark();
@@ -583,6 +503,9 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
   }
   const tmp = workerTmp(home, `${slug}.render`);
   const clone = join(tmp, "project");
+  /** What the render's temp folder is (rootOf: device and inode), once this run has made it fresh: a write root of the render's sandbox,
+      and the folder the copy is in. undefined until then: a temp folder an earlier render left is never gone into. */
+  let tmpRoot;
   try {
     await stopLeftOver(home, { alive, startOf, grace, wait, log });
     const state = readState(dir);
@@ -605,11 +528,38 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
     }
     const name = `${slug}-v${nextRender(dir, slug, state)}`;
     const began = new Date(ctx.now ? ctx.now() : Date.now());
-    freshTmp(tmp);
-    copy(dir, clone);
+    try {
+      freshTmp(tmp);
+    } catch (e) {
+      log(`The temp folder of Reel Kit's render of ${slug} could not be made fresh (${e.code || e.message}), so nothing was rendered: Jason takes away what an earlier render left there.`);
+      mark({ rendering: undefined });
+      return refuse(RENDER_SAY.failed);
+    }
+    tmpRoot = rootOf(tmp);
+    // The copy is made from the project's folder itself (pinned), by its own names: what a link at its path leads to is never
+    // copied to where the render's code can read it.
+    let threw = null;
+    try {
+      pinned(dir, () => {
+        try {
+          copy(".", clone);
+        } catch (e) {
+          threw = { e };
+        }
+      });
+    } catch (e) {
+      if (!unpinned(e)) throw e;
+      log(`Reel Kit's project at ${dir} is no longer the folder Studio made (a link, or nothing, is at its path), so it was not copied and nothing was rendered.`);
+      mark({ rendering: undefined });
+      return refuse(RENDER_SAY.unread);
+    }
+    if (threw) throw threw.e;
+    // The copy is a write root of the render's sandbox: what it is (device and inode) is recorded now, before anything sandboxed runs,
+    // and every look into it after is only into that folder.
+    const root = rootOf(clone);
     // What the copy holds before the render runs: anything under Studio's own names fails it (said as such in status), and so does a copy
     // that is not the edit she approved (an app save between the look above and the copy), which renders nothing.
-    if (sweepProject(home, slug, clone, { said: `Before Reel Kit's render of ${slug}`, log }).planted.length) {
+    if (sweepProject(home, slug, clone, { said: `Before Reel Kit's render of ${slug}`, log, root }).planted.length) {
       mark({ rendering: undefined, lastRender: { at: began.toISOString(), name, qa: "", why: "planted" } });
       return refuse(RENDER_SAY.planted);
     }
@@ -624,25 +574,30 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
       mark({ rendering: undefined });
       return refuse(RENDER_SAY.changed(typeof state.name === "string" && state.name.trim() !== "" ? state.name : "This edit"));
     }
-    const hers = namesIn(join(clone, "source"));
     const profile = renderProfileFile(home, slug);
     writeWhole(profile, renderProfile({
       checkout: ctx.checkout ?? thisCheckout(), project: clone, readOnly: [dir], kit: kitDir(home), rkHome: reelKitHome(home),
       facts: facts ?? factsOf(home, ctx.settings, {}), tmp, programs: programsOf(home, node)
     }));
-    const env = { ...reelKitEnv({ home, node, base: ctx.base ?? { HOME: home } }), TMPDIR: tmp };
-    const ran = await runRender({ home, dir: clone, name, profile, env, sandboxExec, limit, grace, wait });
-
-    // What the render left: Studio's own names in its copy fail it; the copies a deliver left beside the copy's source go to the Trash,
-    // and the project's own source/ is never looked in (a file of that name there is hers).
-    const planted = sweepProject(home, slug, clone, { said: `After Reel Kit's render of ${slug}`, log }).planted;
-    const swept = sweepCopies(join(clone, "source"), state.title, { ...(trash ? { trash } : {}), log, except: hers });
-    if (swept.left.length || swept.refused) log(`Reel Kit's render of ${slug} left copies beside its source that couldn't be moved to the Trash.`);
+    // Reel Kit's own environment, and the variables no file of the copy may set for the HyperFrames render.py starts (reel-kit.js
+    // hyperframesPins: its `.env` loader adds only what is not there already).
+    const env = { ...reelKitEnv({ home, node, base: ctx.base ?? { HOME: home } }), ...hyperframesPins(home), TMPDIR: tmp };
+    const ran = await runRender({ home, dir: clone, name, profile, env, sandboxExec, limit, grace, wait, track, run, settle, timer, startOf, log });
     const last = { at: began.toISOString(), name };
     const leave = (fields, said) => {
       mark({ rendering: undefined, ...fields });
       return refuse(said);
     };
+    // The render could move its copy away and put a link (or another folder) at its path, so that what follows went wherever that led:
+    // a copy that is no longer the folder recorded is not looked over, swept or brought back from, and fails as the render's own find
+    // does. The project itself is never the render's to write, so its studio.json says so.
+    if (tmpRoot === null || rootOf(tmp) !== tmpRoot || rootOf(clone) === null || rootOf(clone) !== root) {
+      log(`After Reel Kit's render of ${slug}, its copy or its temp folder is no longer the folder Studio made (it was replaced, by a link or another folder), so nothing in it was looked at or brought back.`);
+      return leave({ state: "failed", why: "own", lastRender: { ...last, qa: "", why: "own" } }, RENDER_SAY.own);
+    }
+
+    // What the render left: Studio's own names in its copy fail it. Nothing else in the copy is looked for: it is taken away whole.
+    const planted = sweepProject(home, slug, clone, { said: `After Reel Kit's render of ${slug}`, log, root }).planted;
     if (planted.length) return leave({ state: "failed", why: "own", lastRender: { ...last, qa: "", why: "own" } }, RENDER_SAY.own);
     if (ran.code !== 0 || !plainFile(join(clone, "renders", `${name}.mp4`))) {
       const qa = /QA failed/.test(ran.out);
@@ -676,9 +631,13 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
     }
     return refuse(RENDER_SAY.failed);
   } finally {
-    // The copy is the render's own, made by this run in its temp folder: taken away whole, a link in it as a link.
+    // The copy is the render's own, made by this run in its temp folder: taken away whole, a link in it as a link. But only while the
+    // temp folder is still the one this run made: the render could take that folder away and put a link at its path, and a delete of
+    // `<temp folder>/project` would then go wherever the link led, with no sandbox around it. A temp folder that is no longer ours is
+    // left as it is (the next render takes a link there away as a link: freshTmp), and so is one this run never made.
     try {
-      rmSync(clone, { recursive: true, force: true });
+      if (tmpRoot !== undefined && tmpRoot !== null && rootOf(tmp) === tmpRoot) rmSync(clone, { recursive: true, force: true });
+      else if (tmpRoot !== undefined) log(`Reel Kit's temp folder for the render of ${slug} is no longer the folder Studio made, so nothing was taken away through it.`);
     } catch (e) {
       log(`Reel Kit's copy of ${slug} for its render could not be taken away: ${e.code || e.message}.`);
     }

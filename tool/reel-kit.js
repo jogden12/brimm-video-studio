@@ -194,15 +194,99 @@ export function reelKitEnv(options) {
   };
 }
 
+/** What Studio sets, beyond reelKitEnv, in the environment of every HyperFrames it runs for model-written code (the worker's calls,
+    reel-kit-hf.js, and the render, reel-kit-render.js), so that nothing HyperFrames reads later can set them: its `.env` loader adds
+    only variables not already there, an empty one counted as there (the RK21 design review, 2026-12-01; each read from HyperFrames
+    0.8.139's own code). Empty: node's own options; both variables that name the program started as the browser (empty, HyperFrames
+    finds its own pinned Chrome in its cache, the only one the profile lets it read); every proxy; the keys that would send a
+    snapshot's frames to a model; the address its page runtime could be fetched from. Set: ffmpeg and ffprobe, Reel Kit's own in its
+    tools/bin (unset, HyperFrames would also look in the project's own `.hyperframes/bin`); and no telemetry, said a second way. */
+export function hyperframesPins(home) {
+  return {
+    NODE_OPTIONS: "", HYPERFRAMES_BROWSER_PATH: "", PRODUCER_HEADLESS_SHELL_PATH: "",
+    HYPERFRAMES_FFMPEG_PATH: join(binDir(home), "ffmpeg"), HYPERFRAMES_FFPROBE_PATH: join(binDir(home), "ffprobe"),
+    HTTPS_PROXY: "", HTTP_PROXY: "", https_proxy: "", http_proxy: "", NODE_USE_ENV_PROXY: "",
+    GEMINI_API_KEY: "", GOOGLE_API_KEY: "", HYPERFRAME_RUNTIME_URL: "", DO_NOT_TRACK: "1"
+  };
+}
+
+/** The two variables Studio sets for its Reel Kit worker alone (reel-kit-worker.js workerEnv), each a folder's whole path: where the
+    worker's npx leaves its requests for HyperFrames (in the run's temp folder, which the worker may write), and where Studio leaves its
+    answers (in REEL_KIT_HOME's tools/, which the worker may read and never write). reel-kit-hf.js serves them. */
+export const HF_ASK = "STUDIO_HF_ASK";
+export const HF_ANSWERS = "STUDIO_HF_ANSWERS";
+/** Whether this Mac's npx (the file in Reel Kit's tools/bin) is one that asks Studio inside a worker: a Reel Kit set up before RK21's
+    option 1 has one that would start HyperFrames itself, in the worker's sandbox, where its Chrome can't run. The install's own look
+    (reel-kit-stages.js binHolds) compares the whole text; this asks only that both folders are read, so that a worker is not started
+    on a Mac where the answer is no. */
+/** How the npx's text takes a folder named with --in: the worker names the folder of every HyperFrames call of its own so (it never
+    changes folder: reel-kit-worker-tools.js), so an npx without it would refuse every one of them. */
+const NPX_IN = 'if [ "$1" = "--in" ]; then';
+
+export function npxAsks(home) {
+  try {
+    const text = readFileSync(join(binDir(home), "npx"), "utf8");
+    return text.includes(`"$${HF_ASK}"`) && text.includes(`"$${HF_ANSWERS}`) && text.includes(NPX_IN);
+  } catch {
+    return false;
+  }
+}
+
+/** How many times the npx looks for Studio's answer, five times a second, before it gives up: six hours, longer than a worker's whole
+    job may run (four), which is as long as Studio lets any one call run (reel-kit-hf.js HF_MS). It ends long before when the run is
+    over: Studio takes its answers' folder away as it stops serving. */
+const ASK_LOOKS = 108000;
+
 /** The text of the `npx` Studio puts in Reel Kit's tools/bin (a /bin/sh script; Task 5 writes it). Reel Kit's common.py puts that
-    folder first on PATH and asks for `npx -y hyperframes@<version>`: this runs the pinned HyperFrames program by absolute path with
-    Studio's node and never calls the real npx. Only the exact two words `-y` and `hyperframes@<version>` first are served; anything
-    else prints one line on stderr and exits 1. */
+    folder first on PATH and asks for `npx -y hyperframes@<version>`: only the exact two words `-y` and `hyperframes@<version>` first
+    are served; anything else prints one line on stderr and exits 1. It never calls the real npx.
+    - Inside Studio's Reel Kit worker (both HF_ASK and HF_ANSWERS name a folder) it starts nothing itself (RK21, option 1: HyperFrames'
+      Chrome can't run in the worker's Claude Code sandbox, so Studio runs every call, under its own profile). It leaves Studio a
+      request, `<HF_ASK>/<id>.ask` (made whole under another name first: the folder it is run in, its own pid, then each of its
+      words, a line each, in one write whose status covers every word, so that a failed write of any of them leaves nothing; a
+      word with a new line in it is asked for by nothing), waits for `<HF_ANSWERS>/<id>/code`, prints that
+      answer's `out` and `err` and ends with its code. Its pid is how Studio knows the asking command has gone (the worker's own
+      time limit ended it, say) and stops the call. It stops waiting, with 125, once the answers' folder itself is gone: the run is
+      over. This is the worker's own `"BIN/npx" …` and Reel Kit's Python alike (storyboard.py's snapshot, fxclip.py's render),
+      since both find this file.
+    - Anywhere else (Studio's own render, already inside its profile) it runs the pinned HyperFrames program by absolute path with
+      Studio's node. */
 export function npxShim({ node, cli, version }) {
+  const ask = `"$${HF_ASK}"`;
+  const answer = `"$${HF_ANSWERS}/$id`;
   return `#!/bin/sh
-# Reel Kit's npx: it serves only the pinned HyperFrames and never reaches the network.
+# Reel Kit's npx: it serves only the pinned HyperFrames and never reaches the network. Inside Studio's Reel Kit worker it starts
+# nothing itself: it leaves Studio a request and waits for the answer (Studio runs HyperFrames, under its own profile).
+# With --in "<folder>" as its first two words (Studio's own, for the worker and its helper agents, whose shell never leaves the
+# project's folder), it goes into that folder itself first, and carries on as if it had been run there.
+if [ "$1" = "--in" ]; then
+  [ $# -ge 2 ] && cd -- "$2" 2>/dev/null || { echo "Studio's npx could not go into the folder named with --in." >&2; exit 1; }
+  shift 2
+fi
 if [ "$1" = "-y" ] && [ "$2" = ${shellWord(`hyperframes@${version}`)} ]; then
   shift 2
+  if [ -n ${ask} ] && [ -n "$${HF_ANSWERS}" ]; then
+    nl='
+'
+    for word in "$@"; do
+      case "$word" in *"$nl"*) echo "Studio's HyperFrames takes no word with a new line in it." >&2; exit 1;; esac
+    done
+    made=$(/usr/bin/mktemp ${ask}/new.XXXXXXXXXXXX) || { echo "Studio isn't taking HyperFrames requests here." >&2; exit 1; }
+    id=\${made##*/new.}
+    { pwd -P && printf '%s\\n' "$$" && { [ $# -eq 0 ] || printf '%s\\n' "$@"; }; } > "$made" && /bin/mv "$made" ${ask}/"$id.ask" || { /bin/rm -f "$made"; echo "Studio's HyperFrames request couldn't be left." >&2; exit 1; }
+    looks=0
+    while [ ! -f ${answer}/code" ]; do
+      looks=$((looks + 1))
+      [ "$looks" -gt ${ASK_LOOKS} ] && { echo "Studio didn't answer the HyperFrames request." >&2; exit 124; }
+      [ -d "$${HF_ANSWERS}" ] || { echo "Studio is no longer answering HyperFrames requests for this run." >&2; exit 125; }
+      /bin/sleep 0.2
+    done
+    /bin/cat ${answer}/out"
+    /bin/cat ${answer}/err" >&2
+    code=$(/bin/cat ${answer}/code")
+    case "$code" in ''|*[!0-9]*) exit 1;; esac
+    exit "$code"
+  fi
   exec ${shellWord(node)} ${shellWord(cli)} "$@"
 fi
 echo "This npx runs only HyperFrames ${version}." >&2

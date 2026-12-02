@@ -115,6 +115,21 @@ Lessons from the repo's review notes, the 5 Nov team review, the Mac app reviews
 - **Lesson:** A process a worker starts with `setsid` (or anything that leaves its process group) survives the group kill: `killGroup` stops only the group, and `stopHolders` names holders in the log but stops none.
   - **Why:** Known limit from final review A of Reel Kit in Studio (2026-11-23); the per-step checks (ownEntries, sweepOwn) are what is left.
   - **Source:** Reel Kit in Studio final review A. **Times:** 1.
+- **Lesson:** Before a rule is built around the commands a worker runs, find every place the kit it runs starts that program itself: a rule on the worker's own commands (the hook, a command let out of the sandbox) never reaches a child of a script.
+  - **Why:** RK21's first plan was one HyperFrames wrapper in `sandbox.excludedCommands`. Reel Kit's `storyboard.py`, `fxsandbox.py`, `fxclip.py` and `board.py` start HyperFrames from inside Python, through the `npx` on PATH, so no storyboard could have been made. Found by reading Reel Kit's `common.py` before building.
+  - **Source:** Reel Kit build ledger, "RK21, option 1 built" (2026-12-01). **Times:** 1.
+- **Lesson:** A program a test stands in for is passed all the way down: when a function hands only named `deps` on to the next, a new one left out runs the real program in the test, with no failure to say so.
+  - **Why:** `runJob` passes `work` a list of its own; `sandboxExec` was not on it, so one test of the worker's HyperFrames calls ran macOS's real `sandbox-exec` on the stand-in (seen only because the real profile refused the stand-in's log). Fixed before it was committed.
+  - **Source:** Reel Kit build ledger, "RK21, option 1 built" (2026-12-01). **Times:** 1.
+- **Lesson:** Code outside a sandbox that answers code inside it writes its answers where the sandboxed code can read and never write, and only reads in the folder the sandboxed code writes: never a write, a delete or a move there.
+  - **Why:** The worker may write its temp folder, so an answer written beside a request could be led anywhere by a link put in its place. Studio's HyperFrames answers go to `.reel-kit/tools/studio/hf-answers/`, and it stops serving once the requests' folder is no longer the one it made.
+  - **Source:** Reel Kit build ledger, "RK21, option 1 built" (2026-12-01). **Times:** 1.
+- **Lesson:** Before a program is run for untrusted code, read what the program itself reads at start and takes from its words: a rule about words that "name a file inside the project" is not a table of the program's shapes.
+  - **Why:** HyperFrames 0.8.139 loads `.env` from the folder it is run in (its browser's program, node's options), takes a bare word as the project folder (the video rendered from a card's folder), and describes a snapshot's frames with a model on the web unless told `--describe false`. The guard merged on 2026-11-24 let all three through. Found by reading its bundled code, not its help.
+  - **Source:** RK21 design review and the HyperFrames command-line sweep (2026-12-01). **Times:** 1.
+- **Lesson:** A test's helper that ends a process never takes pid 0 or below, and a stand-in never starts a child in a group of its own that nothing stops.
+  - **Why:** `process.kill(0, "SIGKILL")` ends the test run's own process group: a `finally` did it with a pid never read, and took the whole run (and the shell's next commands) with it. And a stand-in's detached "asker" outlived five test runs, polling for three hours each.
+  - **Source:** Reel Kit build ledger, "RK21, option 1 built" (2026-12-01). **Times:** 2.
 - **Lesson:** Never put a headless run's allow rules on its command line (`--allowedTools`): in `-p` a settings file that fails its check is passed over silently, and the command-line allow list then holds without the file's sandbox and hook. Allow rules live only in the settings file; deny rules may go on both.
   - **Source:** Reel Kit in Studio final review A1 (2026-11-23). **Times:** 1.
 - **Lesson:** Words withdrawn from BRIMM Ops are cleared in every copy (the second backup place, and Dropbox's version history by hand), and the withdraw tool says loudly when it stopped early.
@@ -269,3 +284,58 @@ Lessons from the repo's review notes, the 5 Nov team review, the Mac app reviews
 - **Lesson:** A by-hand step that shows a `node --test` summary pipes it through `tail -8`, not `tail -4`: the last four lines are cancelled, skipped, todo and duration, with no pass or fail.
   - **Why:** BRIMM Ops' two runs on the MacBook came back without their counts and had to be run again.
   - **Source:** MacBook travel setup, step 4, 2026-11-24. **Times:** 1.
+- **Lesson:** A look at a path followed by a write through the path is never safe when sandboxed code may write the folder: it can swap the folder for a link between the two. Go into the folder once and use only its own names (`reel-kit-state.js` `pinned`), for writes, deletes, moves and reads that are trusted alike.
+  - **Why:** `ours()` looked at the project with lstat and `writeState` then resolved the path again; two sceptics landed a `studio.json` in another folder in about half their runs. The same shape was in the status file, her notes, the app's notes, the look's moves and the render's copy.
+  - **Source:** RK21 branch review, A1, 2026-12-01. **Times:** 1.
+- **Lesson:** A stand-in that is cleaner than the program it stands for hides what the real one does. When the real program is known to leave something behind (Claude Code makes `<working folder>/.claude/.cc-writes/` at each start), the stand-in leaves it too.
+  - **Why:** The look took Claude Code's own `.claude` for a planted name, so every job run with the real `claude` would have ended `failed`, why `own`, on main too. No test showed it; with the stand-in changed, 25 failed at once.
+  - **Source:** RK21 branch review, A6, 2026-12-01. **Times:** 1.
+- **Lesson:** A pid or a process group's number is only good at the moment it is read. Before a signal that comes later (after a grace, at a call's end), check it is still that process by when it started, from one `ps` listing; and never stop again a child that has already ended.
+  - **Why:** `stopCall` sent SIGKILL to group numbers up to five seconds old, and was run on calls whose leader had been reaped.
+  - **Source:** RK21 branch review, A2, 2026-12-01. **Times:** 1.
+- **Lesson:** A test of code that signals processes by made-up numbers is given a stand-in `kill`: with the real one, a made-up group number is some real process's on this Mac. Write the code that takes the stand-in before the test is ever run.
+  - **Why:** The tests of the stale-number rule use pids like 4000 and 5001; run against code with no `kill` to hand in, they would have signalled whatever had those numbers.
+  - **Source:** RK21 branch review, A2's tests, 2026-12-01. **Times:** 1.
+- **Lesson:** A program a test must never run (macOS's `sandbox-exec`) is never a default below the layer that knows it is a real run. Take it as a parameter with no default, and make the real one a throw under node's test runner (`reel-kit-profile.js` `sandboxProgram`).
+  - **Why:** The default was fixed at one hop (runJob to work) and still there at the next (`jobDeps`), arming twenty servers in three test files with the real program.
+  - **Source:** RK21 branch review, A5, 2026-12-01. **Times:** 2.
+- **Lesson:** A test that gives a stand-in a few hundred milliseconds to start fails on a busy Mac. Let the stand-in end the run itself (a scenario that stops at a step), or give the clock seconds, and run the whole suite when no other session is running tests.
+  - **Why:** With the coordinating session's own agents running tests beside it, the load average passed 80 and two tests with 400 ms and 600 ms limits failed; both pass alone.
+  - **Source:** RK21 branch review's fix wave, 2026-12-02. **Times:** 1.
+- **Lesson:** A real path taken inside a pinned folder is used as it is, everywhere after: never handed to something that resolves it again (`realpathSync`, a program that looks the folder up by its path). The second look is by path, and the path can lead elsewhere by then.
+  - **Why:** `localPage` took the storyboard's real path inside the pin and `pageProfile` resolved it again several steps later: a link put there in between made her whole home the local page's to read. `serve.py`, handed the project, also fell back to the project's root.
+  - **Source:** RK21 third list, R1, 2026-12-02. **Times:** 1.
+- **Lesson:** Two spellings of one folder are told to be one by device and inode (`statSync`), not by `realpath`. On a Mac `/System/Volumes/Data/Users/<name>` is the home and `realpathSync.native` leaves that spelling as typed; `process.cwd()` is the path as it was gone into, not the folder the process is in.
+  - **Why:** The RK21 harness took the real home through the Data volume for a made-up one, so its stand-ins would have run against the real home; and a comment claimed a read "by the folder the process is in" that was a read by the old path.
+  - **Source:** RK21 third list, R5 and R9, 2026-12-02. **Times:** 1.
+- **Lesson:** "Asked to stop" is not "stopped". Before work that must not run beside a process (a job beside the page that serves its folder), wait until nothing is left in its group, kill what will not go, and refuse when it is still there or can't be told from another process. And never leave running a process whose record (pid and start) could not be kept: nothing can stop it later.
+  - **Why:** `go` and `revise` sent the local page one SIGTERM, never looked, and started their worker; a page whose start `ps` had not given was recorded with no start and could never be stopped at all.
+  - **Source:** RK21 third list, R6, 2026-12-02. **Times:** 1.
+- **Lesson:** A test's wait is bounded by the clock (`Date.now()`), never by a count of rounds, and is shorter than anything that would make the test pass by itself (a stand-in that ends after 20 seconds). After writing a test for a guard, remove the guard once and see it fail.
+  - **Why:** The test that a page with no record is killed at once passed with the kill removed: 500 rounds of "sleep 10 ms" each also ran `ps`, which made the wait 20 to 40 seconds, longer than the stand-in page lives.
+  - **Source:** RK21 third list's own check, 2026-12-02. **Times:** 1.
+- **Lesson:** A comment about what a read holds is checked by running the swap, not by reading the code. In Node, `process.cwd()` is the real path at its first call after a `chdir` and a remembered string after that; a path taken inside a pinned folder and resolved again later follows a link put there in between. Give the reader what the folder is (device and inode) and have it refuse another.
+  - **Why:** Two reviewers read `show`'s staging and came to opposite answers about `process.cwd()`; a probe showed both orderings, and that another pack's board was staged as the change's. The reworded comment had claimed the link was refused.
+  - **Source:** RK21 third list, R9 and its check, 2026-12-02. **Times:** 1.
+- **Lesson:** A record that names the one process that may be stopped (the local page's) is never written over while the process it names may still be up. Close that one first, and refuse the new start when it can't be closed.
+  - **Why:** A second local page's record replaced the first's while the first was still up; nothing named the first again, and a job was started beside it.
+  - **Source:** RK21 third list's own check, 2026-12-02. **Times:** 1.
+- **Lesson:** Before trusting a stand-in for a program's side effects, read where the real program makes them, in its own code. Claude Code makes `.claude/.cc-writes` not only where it is started but in every folder its shell is in as a command starts, and denies sandboxed code any write to it.
+  - **Why:** The stand-in made the folder at its start only, so no test met one in `public/`, where Reel Kit's `fxsandbox.py` links every entry into an effect's sandbox. The first real run found it.
+  - **Source:** RK21's second run, 2026-12-02. **Times:** 2 (the first: lock-k0's item 8, the folder itself).
+- **Lesson:** When a real run and a probe are both under way, build only what both outcomes need. Two cures were built for "the link can be made" and "the link is refused" while the probe ran; the probe then showed a third fact (a helper agent loses its folder) and one small change at the cause replaced both.
+  - **Why:** The look's rule for a link named `.claude` and the guard's clearing of Claude Code's folder were written, tested, committed and taken out again within three hours. The fix at the cause was that the worker never runs a command outside the project's folder.
+  - **Source:** RK21's second run, 2026-12-02. **Times:** 1.
+- **Lesson:** What tools a headless `claude` has is read from its first line in a real run, and from its program's text, never from memory of an older version. Name the tools at the launch (`--tools`) so that the list is Studio's, not the build's.
+  - **Why:** Claude Code 2.1.318 offers no Glob and no Grep unless the launch names them, and nine tools the worker never needs. WORKER.md promised Glob and Grep; the hook had cases for them that nothing reached; the real worker could list no folder.
+  - **Source:** RK21's second run, 2026-12-02. **Times:** 1.
+- **Lesson:** A record that gates work ("is something still running?") needs a way to go stale by itself. Flush it to the disk before it is renamed into place, and let one that can't be read count as nothing once it is older than the Mac's last start: nothing started before a restart is still running.
+  - **Why:** The local page's record, written with a rename and no fsync, could be left unreadable by a power loss; `localNow` then said "can't be told" for ever, and every go, revise and new page was refused until someone deleted the file by hand.
+  - **Source:** the coordinating session's check of the third RK21 wave, 2026-12-02. **Times:** 1.
+- **Lesson:** A sandbox profile is written for the one program it holds, not copied from a wider one. The local page's Python needs a dozen system places; a render's list (all of `/Library`, `/private/etc`, `/opt/homebrew`) let the page serve `/etc/hosts` through a link.
+  - **Why:** Seen in the page's first run under the real sandbox: links into the home were refused, a link to a system file was served.
+  - **Source:** RK21's second run, the page check, 2026-12-02. **Times:** 1.
+- **Lesson:** When a rule takes away a way of working (here: the worker's `cd`), read every brief that depended on it for what it now does instead. A bare file name in Reel Kit's briefs (`x.jpg`, `still.jpg`) now lands in the project's top folder, and a check that was refused for one reason (`npx` with no `--in`) can hide that it would be refused for another.
+  - **Why:** The `--in` change passed its own tests; its review found the card brief's `ffprobe -select_streams v:0` refused, bare names landing in the project, and four network tests that had become vacuous.
+  - **Source:** this wave's own check of 4f089a1, 2026-12-02. **Times:** 1.
+

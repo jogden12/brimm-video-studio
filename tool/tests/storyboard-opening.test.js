@@ -6,7 +6,9 @@
 // no test runs the real Artifact tools, Reel Kit's Python or a browser.
 import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, cpSync, utimesSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, utimesSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -25,9 +27,10 @@ const OPS_PAGE = "https://claude.ai/artifact/GCUQPLnSFWZe3VghyaKNtX";
 import { gatedIndex, gatedPlaces, realOf } from "../places.js";
 import { HELP, editMain } from "../edit.js";
 import { kitDir, venvPython } from "../reel-kit.js";
-import { markReady } from "./reel-kit-ready.js";
-import { EDIT_SAY, notesFile, readNotes, STORYBOARD_SAY } from "../reel-kit-commands.js";
-import { entryOf, writeState } from "../reel-kit-project.js";
+import { markReady, standInSandbox } from "./reel-kit-ready.js";
+import { bootTimeOf, EDIT_SAY, localHooks, notesFile, readNotes, STORYBOARD_SAY } from "../reel-kit-commands.js";
+import { entryOf, readState, writeState } from "../reel-kit-project.js";
+import { processStart } from "../reel-kit-worker.js";
 import { episodeWork } from "../settings.js";
 import { FOLDER, ID } from "./episodes.js";
 import { episode } from "./phase4.js";
@@ -636,7 +639,11 @@ function edited({ state = "storyboard", scenario = "" } = {}) {
   // A process runs while it can be signalled: this one, and the local page's stand-in.
   t.ctx.deps.alive = (pid) => running(pid);
   const opened = [];
-  return { t, found, dir, log, opened, reelKit: { open: (url) => opened.push(url), serveWaitMs: 5000 } };
+  // The local page is started through Studio's sandbox: a stand-in for it here, which writes each run down (its words and its profile).
+  const sandboxLog = join(t.home, "sandbox-exec.log");
+  const sandboxRuns = () => (existsSync(sandboxLog) ? readFileSync(sandboxLog, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []);
+  // This Mac last started a day ago, as far as these tests go (never `sysctl` itself): every record they write is newer.
+  return { t, found, dir, log, opened, sandboxRuns, reelKit: { open: (url) => opened.push(url), serveWaitMs: 5000, sandboxExec: standInSandbox(t.home), bootedAt: () => Date.now() - 24 * 3600 * 1000 } };
 }
 async function reelkit(w, words) {
   const said = [];
@@ -715,8 +722,21 @@ describe("reelkit storyboard", () => {
     for (const line of r.said) assert.doesNotMatch(line, PLAIN, line);
     assert.deepEqual(w.opened, ["http://127.0.0.1:8765/"]);
     const runs = readFileSync(w.log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    assert.deepEqual(runs.map((run) => [run.script, run.folder, run.args, run.isolated]), [["serve.py", "storyboard", [w.dir, "--port", "8765"], true]]);
+    // It is handed the storyboard folder's own real path, never the project.
+    const sb = realpathSync(join(w.dir, "storyboard"));
+    assert.deepEqual(runs.map((run) => [run.script, run.folder, run.args, run.isolated]), [["serve.py", "storyboard", [sb, "--port", "8765"], true]]);
     assert.equal(runs[0].env.HF_HUB_OFFLINE, "1");
+    // It runs under Studio's own sandbox, never bare: the page's Python follows links, and the page it serves is the worker's making.
+    const [ran] = w.sandboxRuns();
+    const profileFile = join(w.t.home, "Library", "Application Support", "BRIMM Video", "storyboard-local.sb");
+    assert.deepEqual(ran.args, ["-f", profileFile, venvPython(w.t.home), "-I", join(kitDir(w.t.home), "storyboard", "serve.py"), sb, "--port", "8765"]);
+    assert.ok(ran.profile.startsWith("(version 1)\n(deny default)\n"), "nothing is allowed that the profile does not name");
+    assert.ok(ran.profile.includes(`(subpath "${sb}")`), "it reads the storyboard folder, by its real path");
+    assert.ok(ran.profile.includes(`(allow file-write* (literal "${sb}/notes.json")`), "and writes its notes file alone");
+    assert.ok(!ran.profile.includes(`(subpath "${realpathSync(w.dir)}")`), "not the project");
+    assert.deepEqual(ran.profile.split("\n").filter((line) => /network/.test(line)), [
+      "(deny network*)", '(allow network-bind (local ip "localhost:8765"))', '(allow network-inbound (local ip "localhost:8765"))'
+    ], "its own port on this Mac, and no way out");
     // Its "Looks good: render it" lands in Reel Kit's notes file as a go: no change for revise, and status says to say go.
     await waitFor(() => (readNotes(w.dir) ?? []).some((n) => n.beat === "all" && n.text === "go"));
     const revise = await reelkit(w, ["revise", FOLDER, SLUG]);
@@ -730,7 +750,7 @@ describe("reelkit storyboard", () => {
     const second = JSON.parse(readFileSync(join(w.t.home, "Library", "Application Support", "BRIMM Video", "storyboard-local.json"), "utf8")).pid;
     assert.notEqual(first, second);
     await waitFor(() => !running(first));
-    process.kill(second, "SIGTERM");
+    endGroup(second);
   });
   it("serves no local page of a storyboard that is a link, or whose notes file is not a plain file", async () => {
     const w = edited();
@@ -753,6 +773,69 @@ describe("reelkit storyboard", () => {
     assert.ok(!existsSync(w.log), "serve.py never ran");
     assert.deepEqual(w.opened, []);
   });
+  it("serves no local page when anything in the storyboard is a link, a file with a second name, or no file or folder at all", async () => {
+    const secret = (w) => {
+      const file = join(w.t.dir, "outside", "a key");
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, "hers, outside the project\n");
+      return file;
+    };
+    const plants = [
+      ["a link to a file outside", (w, sb) => symlinkSync(secret(w), join(sb, "k"))],
+      ["a link to a folder outside", (w, sb) => symlinkSync(dirname(secret(w)), join(sb, "h"))],
+      ["a link in a folder of the page's own", (w, sb) => symlinkSync(secret(w), join(sb, "frames", "k.jpg"))],
+      ["a file that is another name of a file outside", (w, sb) => linkSync(secret(w), join(sb, "k.txt"))],
+      ["a pipe", (w, sb) => assert.equal(spawnSync("/usr/bin/mkfifo", [join(sb, "pipe")]).status, 0)]
+    ];
+    for (const [what, plant] of plants) {
+      const w = edited();
+      plant(w, join(w.dir, "storyboard"));
+      const r = await reelkit(w, ["storyboard", FOLDER, SLUG, "local"]);
+      assert.deepEqual([r.code, r.said], [1, [STORYBOARD_SAY.localFailed]], what);
+      assert.ok(!existsSync(w.log), `${what}: serve.py never ran`);
+      assert.deepEqual(w.sandboxRuns(), [], `${what}: nothing was started`);
+      assert.deepEqual(w.opened, [], what);
+    }
+  });
+
+  it("never gives the page another folder to read: a storyboard swapped for a link just after it was looked at is refused", async () => {
+    const w = edited();
+    // Another folder of hers that would pass every look by itself: plain files only.
+    const other = join(w.t.dir, "Her other folder");
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, "index.html"), "<!doctype html><title>hers</title>");
+    writeFileSync(join(other, "private.txt"), "hers\n");
+    // Right after the storyboard folder is looked at (by its whole path, or by its own name from inside the project), it is moved
+    // away and a link to that other folder is put at its path: the swap a worker's left-over process would time.
+    const sb = join(w.dir, "storyboard");
+    const real = fs.lstatSync;
+    let swapped = false;
+    fs.lstatSync = (path, ...rest) => {
+      const at = real(path, ...rest);
+      const here = path === sb || (path === "storyboard" && realpathSync(process.cwd()) === realpathSync(w.dir));
+      if (!swapped && here) {
+        swapped = true;
+        renameSync(sb, `${sb} away`);
+        symlinkSync(other, sb);
+      }
+      return at;
+    };
+    syncBuiltinESMExports();
+    let r;
+    try {
+      r = await reelkit(w, ["storyboard", FOLDER, SLUG, "local"]);
+    } finally {
+      fs.lstatSync = real;
+      syncBuiltinESMExports();
+    }
+    assert.ok(swapped, "the swap was made");
+    assert.deepEqual([r.code, r.said], [1, [STORYBOARD_SAY.localFailed]]);
+    assert.deepEqual(w.sandboxRuns(), [], "nothing was started");
+    const profileFile = join(w.t.home, "Library", "Application Support", "BRIMM Video", "storyboard-local.sb");
+    assert.ok(!existsSync(profileFile) || !readFileSync(profileFile, "utf8").includes("Her other folder"), "no profile names the other folder");
+    assert.deepEqual(w.opened, []);
+  });
+
   it("stops the edit's local page at go and at revise", async () => {
     for (const ask of ["go", "revise"]) {
       const w = edited();
@@ -766,6 +849,436 @@ describe("reelkit storyboard", () => {
       await waitFor(() => !running(pid));
     }
   });
+  /** The processes now whose command names this made-up home's serve.py: the stand-in sandbox-exec and the page it started. */
+  const pagesOf = (w) => {
+    const serve = join(kitDir(w.t.home), "storyboard", "serve.py");
+    const listed = spawnSync("/bin/ps", ["-A", "-o", "pid=,command="], { encoding: "utf8" });
+    assert.equal(listed.status, 0, listed.stderr);
+    return listed.stdout.split("\n").filter((line) => line.includes(serve)).map((line) => Number(line.trim().split(/\s+/)[0]));
+  };
+  const recordOf = (w) => join(w.t.home, "Library", "Application Support", "BRIMM Video", "storyboard-local.json");
+  const withChange = (w) => writeFileSync(notesFile(w.dir), JSON.stringify([...(readNotes(w.dir) ?? []), { beat: "p01", text: "Shorter.", at: "2026-11-23T10:05:00-06:00" }]));
+  const endGroup = (pid) => {
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      // gone already
+    }
+  };
+
+  it("kills a local page that does not stop when it is asked, and only then starts go's or revise's job (the third list's R6)", async () => {
+    for (const ask of ["go", "revise"]) {
+      const w = edited({ scenario: "stubborn" });
+      w.reelKit.pageGraceMs = 300;
+      if (ask === "revise") withChange(w);
+      const r = await reelkit(w, ["storyboard", FOLDER, SLUG, "local"]);
+      assert.equal(r.code, 0, r.said.join("\n"));
+      const pid = JSON.parse(readFileSync(recordOf(w), "utf8")).pid;
+      try {
+        await waitFor(() => pagesOf(w).length === 2);
+        // What is left of the page at the very moment the job is started.
+        const atStart = [];
+        w.t.ctx.deps.start = () => {
+          atStart.push(pagesOf(w));
+          return 4242;
+        };
+        const asked = await reelkit(w, [ask, FOLDER, SLUG]);
+        assert.equal(asked.code, 0, asked.said.join("\n"));
+        assert.deepEqual(atStart, [[]], `${ask}: one job, started with nothing of the page left`);
+      } finally {
+        endGroup(pid);
+      }
+    }
+  });
+
+  it("starts no job at go or revise while the edit's local page is still up, or can't be told from another process: says so in her words", async () => {
+    assert.doesNotMatch(EDIT_SAY.pageStillUp, PLAIN);
+    for (const ask of ["go", "revise"]) {
+      for (const how of ["no start in its record", "its start unread now", "its record unread", "signals that end nothing"]) {
+        const w = edited();
+        if (ask === "revise") withChange(w);
+        const r = await reelkit(w, ["storyboard", FOLDER, SLUG, "local"]);
+        assert.equal(r.code, 0, r.said.join("\n"));
+        const kept = JSON.parse(readFileSync(recordOf(w), "utf8"));
+        try {
+          if (how === "no start in its record") writeFileSync(recordOf(w), JSON.stringify({ ...kept, start: null }));
+          if (how === "its start unread now") w.reelKit.startOf = () => null;
+          if (how === "its record unread") writeFileSync(recordOf(w), "{ no record at all");
+          if (how === "signals that end nothing") Object.assign(w.reelKit, { pageKill: () => {}, pageGraceMs: 100, pageGoneMs: 200 });
+          const [state, notes] = [readState(w.dir), readNotes(w.dir)];
+          const asked = await reelkit(w, [ask, FOLDER, SLUG]);
+          assert.deepEqual([asked.code, asked.said], [1, [EDIT_SAY.pageStillUp]], `${ask}, ${how}`);
+          assert.deepEqual(w.t.started, [], `${ask}, ${how}: no job was started`);
+          assert.deepEqual([readState(w.dir), readNotes(w.dir)], [state, notes], `${ask}, ${how}: nothing of the edit changed, her go not written`);
+          assert.ok(running(kept.pid), `${ask}, ${how}: the page is as it was`);
+        } finally {
+          endGroup(kept.pid);
+        }
+      }
+    }
+  });
+
+  it("stops at once a local page it can't keep a record of, and opens no browser: such a page could never be stopped at her go", async () => {
+    for (const how of ["its start unread", "its record unwritten"]) {
+      const w = edited();
+      if (how === "its start unread") w.reelKit.startOf = () => null;
+      // A folder under the very name the record is written under before it is put in place (this test runs Studio in its own
+      // process): the write fails, and nothing is in the way of the look before the start.
+      else mkdirSync(`${recordOf(w)}.${process.pid}.writing`, { recursive: true });
+      const r = await reelkit(w, ["storyboard", FOLDER, SLUG, "local"]);
+      assert.deepEqual([r.code, r.said], [1, [STORYBOARD_SAY.localFailed]], how);
+      assert.deepEqual(w.opened, [], how);
+      assert.equal(w.sandboxRuns().length <= 1, true, how);
+      // Ended by Studio, at once: the stand-in page left alone lives 20 seconds.
+      await waitFor(() => pagesOf(w).length === 0, 3000);
+      assert.ok(!existsSync(recordOf(w)), `${how}: no record of a page that is not left running`);
+    }
+  });
+
+  it("starts no second local page while the one before it can't be closed, and keeps its record: her go still sees that page", async () => {
+    for (const how of ["its start unread now", "signals that end nothing"]) {
+      const w = edited();
+      const r = await reelkit(w, ["storyboard", FOLDER, SLUG, "local"]);
+      assert.equal(r.code, 0, r.said.join("\n"));
+      const kept = readFileSync(recordOf(w), "utf8");
+      const first = JSON.parse(kept).pid;
+      try {
+        // The start of the page that is up can't be read (of that page alone: a new page's could be), or it can't be made to go.
+        if (how === "its start unread now") w.reelKit.startOf = (pid) => (pid === first ? null : processStart(pid));
+        else Object.assign(w.reelKit, { pageKill: () => {}, pageGraceMs: 100, pageGoneMs: 200 });
+        const again = await reelkit(w, ["storyboard", FOLDER, SLUG, "local"]);
+        assert.deepEqual([again.code, again.said], [1, [STORYBOARD_SAY.localFailed]], how);
+        assert.equal(readFileSync(recordOf(w), "utf8"), kept, `${how}: the record still names the page that is up`);
+        assert.equal(w.sandboxRuns().length, 1, `${how}: no second page was started`);
+        assert.deepEqual(w.opened, ["http://127.0.0.1:8765/"], `${how}: nothing more was opened`);
+        assert.ok(running(first), how);
+        const refused = await reelkit(w, ["go", FOLDER, SLUG]);
+        assert.deepEqual([refused.code, refused.said], [1, [EDIT_SAY.pageStillUp]], how);
+        assert.deepEqual(w.t.started, [], how);
+        // Once it can be told and stopped again, her go closes it, and only then starts its job.
+        for (const name of ["startOf", "pageKill", "pageGraceMs", "pageGoneMs"]) delete w.reelKit[name];
+        const atStart = [];
+        w.t.ctx.deps.start = () => {
+          atStart.push(pagesOf(w));
+          return 4242;
+        };
+        const go = await reelkit(w, ["go", FOLDER, SLUG]);
+        assert.equal(go.code, 0, go.said.join("\n"));
+        assert.deepEqual(atStart, [[]], how);
+      } finally {
+        endGroup(first);
+      }
+    }
+  });
+
+  /** A record of a local page for the edit, by hand, naming a process of this test's own (a sleep, which no signal of these tests
+      reaches: `pageKill` only writes down what would be sent), and a stand-in `ps` that answers from `listings`, the last one for
+      every look after. */
+  const recorded = (w, listings) => {
+    const sleeper = spawn("/bin/sleep", ["30"], { stdio: "ignore" });
+    const sent = [];
+    let looks = 0;
+    let rows;
+    try {
+      const start = processStart(sleeper.pid);
+      assert.equal(typeof start, "string");
+      mkdirSync(dirname(recordOf(w)), { recursive: true });
+      writeFileSync(recordOf(w), `${JSON.stringify({ pid: sleeper.pid, start, dir: w.dir, at: "2026-11-23T10:00:00.000Z" })}\n`);
+      rows = listings(sleeper.pid, start);
+    } catch (e) {
+      sleeper.kill("SIGKILL");
+      throw e;
+    }
+    Object.assign(w.reelKit, {
+      pageKill: (target, signal) => sent.push([target, signal]), pageGraceMs: 50,
+      pagePs: () => ({ status: 0, stdout: rows[Math.min(looks++, rows.length - 1)].map((row) => row.join(" ")).join("\n") })
+    });
+    return { pid: sleeper.pid, sent, looks: () => looks, end: () => sleeper.kill("SIGKILL") };
+  };
+  const OTHER_START = "Mon Jan  1 00:00:00 2001";
+
+  it("signals nothing when the page's number is another process's by the time it is stopped, and goes on", async () => {
+    const w = edited();
+    // The record's process is alive and started when the record says; by the listing stopping goes by, that number is another's.
+    const page = recorded(w, (pid) => [[[pid, 1, pid, OTHER_START]]]);
+    try {
+      const go = await reelkit(w, ["go", FOLDER, SLUG]);
+      assert.equal(go.code, 0, go.said.join("\n"));
+      assert.deepEqual(page.sent, [], "nothing of that other process, or under it, is signalled");
+      assert.equal(w.t.started.length, 1, "the page went, so the job is started");
+    } finally {
+      page.end();
+    }
+  });
+
+  it("waits until nothing is left in the page's group before the job is started", async () => {
+    const w = edited();
+    // Two looks while it is stopped (it is there, with a child in its group), then three in which the child alone is left, then none.
+    const page = recorded(w, (pid, start) => {
+      const there = [[pid, 1, pid, start], [pid + 1, pid, pid, start]];
+      const child = [[pid + 1, 1, pid, start]];
+      return [there, there, child, child, child, [[1, 0, 1, start]]];
+    });
+    // The wait's own clock, a millisecond on at each look at it: however slow this Mac is just now, the wait is not over by then.
+    let clock = 0;
+    w.reelKit.pageClock = () => clock++;
+    try {
+      const atStart = [];
+      w.t.ctx.deps.start = () => {
+        atStart.push(page.looks());
+        return 4242;
+      };
+      const go = await reelkit(w, ["go", FOLDER, SLUG]);
+      assert.equal(go.code, 0, go.said.join("\n"));
+      assert.deepEqual(page.sent, [[-page.pid, "SIGTERM"], [-page.pid, "SIGKILL"]], "asked, then killed: its group, and nothing else");
+      assert.deepEqual(atStart, [6], "the job is started at the first look that shows nothing of the page's group");
+    } finally {
+      page.end();
+    }
+  });
+
+  it("gives up on a page that won't go by the clock, not by the number of looks: each look may take long on a loaded Mac", async () => {
+    const w = edited();
+    // Its child stays in its group whatever is sent, and each look at the processes takes a second and a half of the wait's clock.
+    const page = recorded(w, (pid, start) => [[[pid + 1, 1, pid, start]]]);
+    let clock = 1000000;
+    const looked = w.reelKit.pagePs;
+    Object.assign(w.reelKit, {
+      pageGoneMs: 2000, pageClock: () => clock,
+      pagePs: (...args) => {
+        clock += 1500;
+        return looked(...args);
+      }
+    });
+    try {
+      const go = await reelkit(w, ["go", FOLDER, SLUG]);
+      assert.deepEqual([go.code, go.said], [1, [EDIT_SAY.pageStillUp]]);
+      assert.deepEqual(w.t.started, []);
+      // Stopping looks twice; then the wait looks at 1.5 seconds, still within its 2, and at 3, past them: four in all.
+      assert.equal(page.looks(), 4);
+    } finally {
+      page.end();
+    }
+  });
+
+  it("names no page that can be up when its record can't be read, or holds no start, and was written before this Mac last started", async () => {
+    for (const how of ["its record unread", "no start in its record"]) {
+      for (const ask of ["go", "revise", "local"]) {
+        const w = edited();
+        if (ask === "revise") withChange(w);
+        // The record a page left before a power cut: written two hours ago, and the Mac started again an hour ago.
+        mkdirSync(dirname(recordOf(w)), { recursive: true });
+        writeFileSync(recordOf(w), how === "its record unread" ? "" : `${JSON.stringify({ pid: process.pid, dir: w.dir, at: "2026-11-23T10:00:00.000Z" })}\n`);
+        const twoHoursAgo = new Date(Date.now() - 2 * 3600 * 1000);
+        utimesSync(recordOf(w), twoHoursAgo, twoHoursAgo);
+        w.reelKit.bootedAt = () => Date.now() - 3600 * 1000;
+        try {
+          const r = await reelkit(w, ask === "local" ? ["storyboard", FOLDER, SLUG, "local"] : [ask, FOLDER, SLUG]);
+          assert.equal(r.code, 0, `${how}, ${ask}: ${r.said.join("\n")}`);
+          if (ask === "local") {
+            assert.equal(w.sandboxRuns().length, 1, `${how}: a new page is started`);
+            assert.notEqual(JSON.parse(readFileSync(recordOf(w), "utf8")).pid, process.pid, `${how}: and its record takes the old one's place`);
+          } else assert.equal(w.t.started.length, 1, `${how}, ${ask}: its job is started`);
+        } finally {
+          endPages(w);
+        }
+      }
+    }
+  });
+
+  it("keeps such a record unknown when it was written since this Mac last started, or when that can't be read", async () => {
+    for (const how of ["its record unread", "no start in its record"]) {
+      for (const when of ["written since", "the last start unread"]) {
+        const w = edited();
+        mkdirSync(dirname(recordOf(w)), { recursive: true });
+        writeFileSync(recordOf(w), how === "its record unread" ? "{ no record at all" : `${JSON.stringify({ pid: process.pid, dir: w.dir, at: "2026-11-23T10:00:00.000Z" })}\n`);
+        const twoHoursAgo = new Date(Date.now() - 2 * 3600 * 1000);
+        utimesSync(recordOf(w), twoHoursAgo, twoHoursAgo);
+        w.reelKit.bootedAt = when === "written since" ? () => Date.now() - 3 * 3600 * 1000 : () => null;
+        const go = await reelkit(w, ["go", FOLDER, SLUG]);
+        assert.deepEqual([go.code, go.said], [1, [EDIT_SAY.pageStillUp]], `${how}, ${when}`);
+        assert.deepEqual(w.t.started, [], `${how}, ${when}`);
+        const local = await reelkit(w, ["storyboard", FOLDER, SLUG, "local"]);
+        assert.deepEqual([local.code, local.said], [1, [STORYBOARD_SAY.localFailed]], `${how}, ${when}`);
+        assert.deepEqual(w.sandboxRuns(), [], `${how}, ${when}`);
+      }
+    }
+  });
+
+  it("reads when this Mac last started from what the system says of it, and nothing else", () => {
+    assert.equal(bootTimeOf("{ sec = 1764650000, usec = 250000 } Tue Dec  2 05:33:20 2025\n"), 1764650000250);
+    assert.equal(bootTimeOf("{ sec = 1764650000, usec = 0 }"), 1764650000000);
+    for (const text of ["", "{ sec = , usec = 0 }", "sec = 1764650000", null, undefined, "{ sec = -5, usec = 0 }"]) assert.equal(bootTimeOf(text), null, String(text));
+  });
+
+  it("says in a line of its own when the lock for the page can't be made, sends her to Jason, and starts nothing", async () => {
+    assert.doesNotMatch(EDIT_SAY.pageNoLock, PLAIN);
+    assert.match(EDIT_SAY.pageNoLock, /ask Jason/);
+    assert.notEqual(EDIT_SAY.pageNoLock, EDIT_SAY.pageBusy);
+    for (const ask of ["go", "revise", "local"]) {
+      const w = edited();
+      if (ask === "revise") withChange(w);
+      // The folder the lock is made in can be read (her settings are there), and nothing can be made in it.
+      const support = dirname(recordOf(w));
+      mkdirSync(support, { recursive: true });
+      const [state, notes] = [readState(w.dir), readNotes(w.dir)];
+      chmodSync(support, 0o555);
+      let r;
+      try {
+        r = await reelkit(w, ask === "local" ? ["storyboard", FOLDER, SLUG, "local"] : [ask, FOLDER, SLUG]);
+      } finally {
+        chmodSync(support, 0o755);
+        endPages(w);
+      }
+      assert.deepEqual([r.code, r.said], [1, [EDIT_SAY.pageNoLock]], ask);
+      assert.deepEqual(w.t.started, [], ask);
+      assert.deepEqual(w.sandboxRuns(), [], ask);
+      assert.deepEqual([readState(w.dir), readNotes(w.dir)], [state, notes], `${ask}: nothing of the edit changed`);
+    }
+  });
+
+  /** End every process of this made-up home's pages, whatever a test left. */
+  const endPages = (w) => {
+    for (const pid of pagesOf(w)) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // gone already
+      }
+    }
+  };
+
+  it("makes one page of two starts at the same moment, and tells the other one to say it again", async () => {
+    assert.doesNotMatch(EDIT_SAY.pageBusy, PLAIN);
+    const w = edited();
+    try {
+      const both = await Promise.all([reelkit(w, ["storyboard", FOLDER, SLUG, "local"]), reelkit(w, ["storyboard", FOLDER, SLUG, "local"])]);
+      assert.deepEqual(both.map((r) => r.code).sort(), [0, 1], JSON.stringify(both));
+      assert.deepEqual(both.find((r) => r.code === 1).said, [EDIT_SAY.pageBusy]);
+      assert.equal(w.sandboxRuns().length, 1, "one page was started");
+      assert.deepEqual(w.opened, ["http://127.0.0.1:8765/"]);
+      const pid = JSON.parse(readFileSync(recordOf(w), "utf8")).pid;
+      assert.ok(running(pid), "and the record names it");
+      // So her go finds it, and closes it before its job is started.
+      const atStart = [];
+      w.t.ctx.deps.start = () => {
+        atStart.push(pagesOf(w));
+        return 4242;
+      };
+      const go = await reelkit(w, ["go", FOLDER, SLUG]);
+      assert.equal(go.code, 0, go.said.join("\n"));
+      assert.deepEqual(atStart, [[]]);
+    } finally {
+      endPages(w);
+    }
+  });
+
+  it("never leaves a page beside the job when her go, or a revise, and a start come at the same moment", async () => {
+    for (const job of ["go", "revise"]) {
+      for (const order of [[job, "local"], ["local", job]]) {
+        const w = edited();
+        if (job === "revise") withChange(w);
+        const atStart = [];
+        // The job's run is a live one (this process): the edit then reads as being made.
+        w.t.ctx.deps.start = () => {
+          atStart.push(pagesOf(w));
+          return process.pid;
+        };
+        const asks = { [job]: () => reelkit(w, [job, FOLDER, SLUG]), local: () => reelkit(w, ["storyboard", FOLDER, SLUG, "local"]) };
+        const [state, notes] = [readState(w.dir), readNotes(w.dir)];
+        try {
+          const [first, second] = await Promise.all(order.map((name) => asks[name]()));
+          // The one that came first did its part; the other did nothing, and is told to say it again.
+          assert.equal(first.code, 0, `${order}: ${first.said.join("\n")}`);
+          assert.deepEqual([second.code, second.said], [1, [EDIT_SAY.pageBusy]], String(order));
+          if (order[0] === job) {
+            assert.deepEqual(atStart, [[]], `${order}: the job was started, with no page up`);
+            assert.deepEqual(w.sandboxRuns(), [], `${order}: and no page was started beside it`);
+            // Said again, the start finds the edit being made, and starts no page.
+            const again = await asks.local();
+            assert.deepEqual([again.code, again.said], [1, [EDIT_SAY.busy]], String(order));
+            assert.deepEqual(w.sandboxRuns(), []);
+          } else {
+            assert.deepEqual(atStart, [], `${order}: no job was started beside the page that was being opened`);
+            assert.deepEqual([readState(w.dir), readNotes(w.dir)], [state, notes], `${order}: and nothing of the edit was written`);
+            // Said again, it closes that page, and then starts its job.
+            const again = await asks[job]();
+            assert.equal(again.code, 0, again.said.join("\n"));
+            assert.deepEqual(atStart, [[]], String(order));
+          }
+        } finally {
+          endPages(w);
+        }
+      }
+    }
+  });
+
+  it("reads the edit only once it holds the lock: what her go did a moment before is seen by a start, a second go and a revise", async () => {
+    for (const late of ["local", "go", "revise"]) {
+      const w = edited();
+      if (late === "revise") withChange(w);
+      let jobs = 0;
+      w.t.ctx.deps.start = () => {
+        jobs++;
+        return process.pid;
+      };
+      const asks = { local: ["storyboard", FOLDER, SLUG, "local"], go: ["go", FOLDER, SLUG], revise: ["revise", FOLDER, SLUG] };
+      // The late one has been asked, and has not taken the lock yet: in that moment, the whole of her go.
+      localHooks.beforeLock = async () => {
+        localHooks.beforeLock = null;
+        const go = await reelkit(w, asks.go);
+        assert.equal(go.code, 0, go.said.join("\n"));
+      };
+      let r;
+      try {
+        r = await reelkit(w, asks[late]);
+      } finally {
+        localHooks.beforeLock = null;
+        endPages(w);
+      }
+      assert.deepEqual([r.code, r.said], [1, [EDIT_SAY.busy]], late);
+      assert.equal(jobs, 1, `${late}: the one job is her go's`);
+      assert.deepEqual(w.sandboxRuns(), [], `${late}: and no page beside it`);
+    }
+  });
+
+  it("takes over the lock a run that died left, also when its number is another process's by now", async () => {
+    const other = spawn("/bin/sleep", ["30"], { stdio: "ignore" });
+    const lockOf = (w) => join(dirname(recordOf(w)), "storyboard-local.lock");
+    const left = (w) => {
+      mkdirSync(dirname(lockOf(w)), { recursive: true });
+      writeFileSync(lockOf(w), JSON.stringify({ pid: other.pid, command: "reelkit storyboard local", nonce: "left" }));
+    };
+    try {
+      // Taken an hour ago, by a run that has gone since: the process at its number started only now, so it is not that run.
+      const w = edited();
+      left(w);
+      const hourAgo = new Date(Date.now() - 3600 * 1000);
+      utimesSync(lockOf(w), hourAgo, hourAgo);
+      const go = await reelkit(w, ["go", FOLDER, SLUG]);
+      assert.equal(go.code, 0, go.said.join("\n"));
+      assert.ok(!existsSync(lockOf(w)), "taken over, and let go");
+      // A lock whose holder was there before it was taken is that run's still: she is told to say it again.
+      const held = edited();
+      left(held);
+      const busy = await reelkit(held, ["go", FOLDER, SLUG]);
+      assert.deepEqual([busy.code, busy.said], [1, [EDIT_SAY.pageBusy]]);
+      assert.deepEqual(held.t.started, []);
+      assert.ok(existsSync(lockOf(held)), "and its lock is left to it");
+    } finally {
+      other.kill("SIGKILL");
+    }
+  });
+
+  it("starts no local page of an edit that is being made", async () => {
+    const w = edited({ state: "working" });
+    writeState(w.dir, { slug: SLUG, key: "reel 2", mode: "lofi", version: 1, title: "Know your costs", name: NAME_2, state: "working", step: "build", pid: process.pid });
+    const r = await reelkit(w, ["storyboard", FOLDER, SLUG, "local"]);
+    assert.deepEqual([r.code, r.said], [1, [EDIT_SAY.busy]]);
+    assert.deepEqual(w.sandboxRuns(), []);
+    assert.deepEqual(w.opened, []);
+  });
+
   it("says when the local page couldn't be opened, and opens no browser", async () => {
     const w = edited({ scenario: "fail" });
     const r = await reelkit(w, ["storyboard", FOLDER, SLUG, "local"]);
@@ -782,10 +1295,13 @@ function running(pid) {
     return false;
   }
 }
-async function waitFor(test) {
-  for (let i = 0; i < 500; i++) {
+/** Wait until `test()` holds, `ms` at most: by the clock, not by rounds (a round that asks `ps` takes far longer than its sleep). The
+    stand-in page ends by itself after 20 seconds, so a wait that must see Studio end it is given far less. */
+async function waitFor(test, ms = 10000) {
+  for (const until = Date.now() + ms; Date.now() < until; ) {
     if (test()) return;
     await new Promise((r) => setTimeout(r, 10));
   }
+  if (test()) return;
   assert.fail("waited too long");
 }
