@@ -1,6 +1,6 @@
 # Distribution, updates and checks: design
 
-- **Status:** approved. Jason approved the direction on 2026-12-02 ("Yes, write it up") and then the design ("consider the design approved and move forward with design and writing code"). Nothing of it is built yet.
+- **Status:** approved. Jason approved the direction on 2026-12-02 ("Yes, write it up") and then the design ("consider the design approved and move forward with design and writing code"). Nothing of it is built yet. (Later on 2 December: Phases 1 to 4 are built and reviewed on the branch `worktree-distribution-design`, not merged; Phase 5 comes in the second release.)
 - **Date:** 2 December 2026.
 - **Source:** the evening of 1 December at Sallie's laptop, and what was read and tried that night: eight research reports, four competing designs and three reviews of them, six readings of the code, three trials, and four reviews of this document. The build plan is `docs/superpowers/plans/2026-12-02-distribution-updates-and-checks-plan.md`.
 
@@ -452,6 +452,30 @@ The three phase plans were each drafted, reviewed against the code and revised. 
 - **A Mac's status file is named for it, or `mac-` and twelve characters of a hash** where its name has no plain letter or digit (section 3). A version in a status may end in `-alpha.N`, `-beta.N` or `-rc.N`.
 - **In the engine's run, `copy` is taken from the install's own deep check** made moments earlier, and the pipeline check waits up to a minute for the import the installer has just started (section 3).
 - **`fleet.js` does not yet say that the Claude app's Claude Code changed since the last by-hand pass** (section 10). Nothing records the version at that pass yet.
+
+## Settled by the reviews (2 December)
+
+The code of Phases 1 to 3 was reviewed (Phases 1 and 2 together, then Phase 3) and each finding that held was fixed. Where a ruling changed what a section above says a person would see or a Mac would do, the code follows the ruling:
+
+- **Section 1, step 3:** the GPL source zip the licences name must be on the update host.
+- **Section 1, step 4:** the releases folder's appcast must be the live feed byte for byte, not only agree on the newest build. A release takes only a version a status can carry (three numbers, with `-alpha.N`, `-beta.N` or `-rc.N` allowed).
+- **Section 1, step 9, and section 2, "Promotion":** a put of the appcast is judged by the live feed read back, never by cf's exit code. A promotion whose put landed but was not recorded is run again with the same command, and records.
+- **Section 1, step 10:** when the record fails after the appcast is live, `ship.sh` prints the record command ready to paste.
+- **Sections 1 and 2:** a release and a promotion share one lock in the releases folder; a run that finds it held ends with 1 and changes nothing. A promotion first checks that the releases folder's appcast is the live feed.
+- **Section 2, "Promotion":** the lock gate counts a file moved or renamed out of the lock under its old name too.
+- **Section 2:** `release.js` also refuses an appcast that has lost an item it had before the run.
+- **Section 2, "Who reads the setting":** the app remembers the last `updates` word a status gave it, and uses it when a status run ends with none.
+- **Section 3, the table:** `pipeline` gains `could-not-run`, for a fault that is no program's.
+- **Section 3:** her folder missing while Claude Code is there and new enough is `fail:missing`, not a skip.
+- **Section 3, "The status file":** a status that fails the schema is written to neither copy; the shared copy is read only when Dropbox has it whole; a shared copy dated in the future is written over.
+- **Section 3, the engine's `check`:** a quit or a logout during Studio Check goes ahead without waiting for it, so the status file may then be a day stale.
+- **Section 4:** a Mac is behind only when the time its channel's newest build reached the channel is known. A status dated more than an hour ahead is unreadable. `fleet.js` says so when `shipped.json` cannot be used, and still prints each Mac's standing. The canary says "cannot be read" for an unreadable file. (That a file is matched by the file name both names make is written into section 4.)
+- **Section 5, "One run at a time":** the lock is taken by an exclusive create, not a link, since the hard-link rule allows only two named places; a lock not yet written counts as held for ten seconds.
+- **Section 5, "Quiet":** `idleWhy` also counts a live Reel Kit job (its worker lock), so no update lands under one, and the finish refreshes Reel Kit's programs (`refreshReelKitPrograms`). Both come in the first release, with main merged in, ahead of Phase 5.
+- **Section 6, step 5:** a cycle that ends with no error after unpacking began is handed over as an update that waits for the quit.
+- **Section 6, step 7, and "The window during an update":** the note counts as fresh only from five minutes before now to five minutes after. When upkeep's node half cannot be run or read while the note is fresh, the run ends with 75, so launchd starts it again within half a minute.
+- **Constraints:** a sentence only the operator of a release reads, on the Mac Studio (`ship.sh`, `release.sh`, `build-app.sh`), may say Sparkle.
+- **Section 9 (Jason's plan, 2 December):** section 8 comes in the second release, not the first. The first release reaches the MacBook's 1.0.0-beta.4 by "update Studio", Install Update, then Install and Relaunch, as this section first said; the second release's pasted line is tried on the MacBook before that release arrives by itself; and a small third release, which arrives silently, is the trial of the silent path. Sallie's laptop takes the new build later, by the pasted line.
 
 ## Decided for Jason, and his to overturn
 
