@@ -133,7 +133,7 @@ The channel becomes a matter of each Mac, and of each release, and no longer of 
 - `shipped.json` holds the build, and it is not promoted yet.
 - An early Mac's status file (sections 3 and 4) is of this build and this commit, shows the update finished, and shows every check passed. A check that was skipped has not passed. The status's hour is not before the hour the build was published; the build and commit are the proof that it came after.
 - The build was published at least 24 hours ago.
-- If the build's commit changes any of the lock's files since the last promoted build's commit, Jason has done the by-hand pass of section 10 and said so. `ship.sh` works the difference out itself with `git diff`, over a list kept in the code: everything in `tool/studio/`, and `tool/studio.js`, `tool/open-lock.js`, `tool/held.js`, `tool/loosened.js` and `tool/settings.js`.
+- If the build's commit changes any of the lock's files since the last promoted build's commit, Jason has done the by-hand pass of section 10 and said so. `ship.sh` works the difference out itself with `git diff`, over a list kept in the code: everything in `tool/studio/`, and every module the lock runs (`tool/studio.js`, and each file `tool/studio/guard.mjs` and `tool/studio.js` import, through the whole chain of relative imports), which `ship.js`'s `LOCK_FILES` names and a test keeps in step with the code.
 
 Three flags set a condition aside, each only on Jason's own word in chat, each recorded in `shipped.json`: `--now` skips the day's wait; `--without-canary` skips the early Mac's status, for a week when the MacBook is shut, and the wait still holds unless `--now` is given too; `--lock-checked` says the by-hand pass was done. The scheduled task of section 4 never passes any of them.
 
@@ -463,6 +463,7 @@ The code of Phases 1 to 3 was reviewed (Phases 1 and 2 together, then Phase 3) a
 - **Section 1, step 10:** when the record fails after the appcast is live, `ship.sh` prints the record command ready to paste.
 - **Sections 1 and 2:** a release and a promotion share one lock in the releases folder; a run that finds it held ends with 1 and changes nothing. A promotion first checks that the releases folder's appcast is the live feed.
 - **Section 2, "Promotion":** the lock gate counts a file moved or renamed out of the lock under its old name too.
+- **Section 2, "Promotion" (2 December, whole-branch review):** the lock's files are everything in `tool/studio/` and every module the lock runs, through the whole chain of relative imports from `tool/studio/guard.mjs` and `tool/studio.js`, and no longer five named files: a change to a module the guard loads, such as `tool/never.js`, needs the by-hand pass too. `ship.js`'s `LOCK_FILES` names them, and a test walks the chain and names any module the list misses.
 - **Section 2:** `release.js` also refuses an appcast that has lost an item it had before the run.
 - **Section 2, "Who reads the setting":** the app remembers the last `updates` word a status gave it, and uses it when a status run ends with none.
 - **Section 3, the table:** `pipeline` gains `could-not-run`, for a fault that is no program's.
