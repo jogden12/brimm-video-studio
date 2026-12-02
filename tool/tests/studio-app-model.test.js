@@ -560,6 +560,29 @@ describe("the app's sources", () => {
     assert.match(source("SparkleUpdater.swift"), /choice == \.skip/);
   });
 
+  it("upkeep's updater is in both halves, with the same members", () => {
+    const text = source("SparkleUpdater.swift");
+    const [sparkle, plain] = text.split("\n#else\n");
+    for (const half of [sparkle, plain]) for (const member of ["final class SilentUpdater: NSObject", "var onSaid: ((UpdaterSaid) -> Void)?", "init(channels: [String])", "func startUpdater() -> Bool", "func checkInBackground()", "func cancelDownload()"]) assert.ok(half.includes(member), member);
+  });
+
+  it("upkeep's driver shows nothing, and never answers Skip or Install", () => {
+    const sparkle = source("SparkleUpdater.swift").split("\n#else\n")[0];
+    assert.doesNotMatch(sparkle, /reply\(\.skip\)|reply\(\.install\)/);
+    assert.match(sparkle, /showReady\(toInstallAndRelaunch reply: @escaping \(SPUUserUpdateChoice\) -> Void\) \{[^}]*reply\(\.dismiss\)/);
+    assert.match(sparkle, /SUUpdatePermissionResponse\(automaticUpdateChecks: false, sendSystemProfile: false\)/);
+    assert.ok(!/immediateInstallHandler\(|immediateInstallationBlock\(\)/.test(sparkle), "the block that installs at once is called");
+    assert.match(body(sparkle, "func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit"), /return true/);
+    for (const key of ["SUSkippedVersion", "SUSkippedMajorVersion", "SUSkippedMajorSubreleaseVersion"]) assert.ok(sparkle.includes(`"${key}"`), key);
+    assert.ok(sparkle.includes("automaticallyDownloadsUpdates = true"));
+  });
+
+  it("the window app refuses a check in the background", () => {
+    const sparkle = source("SparkleUpdater.swift").split("\n#else\n")[0];
+    assert.ok(sparkle.includes("mayPerform updateCheck: SPUUpdateCheck) throws"));
+    assert.ok(sparkle.includes("windowMayCheck(inBackground: updateCheck == .updatesInBackground)"));
+  });
+
   it("the page shows the plan's sentences and buttons", () => {
     const text = source("StatusViews.swift");
     const page = text.slice(text.indexOf("struct UpdatesPage"));
