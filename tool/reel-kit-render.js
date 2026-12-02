@@ -31,7 +31,7 @@
 //
 // What she reads holds no path, no flag and no name of a command.
 import { spawn, spawnSync } from "node:child_process";
-import { constants, cpSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { constants, cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { plainName } from "./app.js";
 import { releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
@@ -41,7 +41,7 @@ import { reelKitReady } from "./reel-kit-install.js";
 import { changedInApp, compositionFingerprint, readCapped, readState, writeStateHere } from "./reel-kit-project.js";
 import { pinned, readStateHere, unpinned } from "./reel-kit-state.js";
 import { UNDER_MOST, answersDirOf, askDirOf, clearAnswers, groupsIn, killLeft, noteGroups, processesNow, serveHyperframes, stillThat, stopCall } from "./reel-kit-hf.js";
-import { freshTmp, macLock, macWorkerFile, processStart, settingsFileOf, stopLeftOver, sweepProject, workerTmp } from "./reel-kit-worker.js";
+import { macLock, macWorkerFile, processStart, settingsFileOf, stopLeftOver, sweepProject, workerTmp } from "./reel-kit-worker.js";
 import { holdersOf, rootOf, stopHolders, writeWhole } from "./reel-kit-worker-own.js";
 import { CHROME_NEEDS, MACH_SERVICES, SANDBOX_EXEC, programsOf, renderProfile, sandboxProgram } from "./reel-kit-profile.js";
 import { ownName } from "./reel-kit-worker-tools.js";
@@ -368,6 +368,29 @@ async function runRender({ home, dir, name, profile, env, sandboxExec, limit, gr
   }
 }
 
+/** Take away what earlier renders of the edit `slug` left in Reel Kit's tmp/ (`parent`): the fixed `<slug>.render` of renders before
+    each had a folder of its own, and every `<slug>.render.<letters>` a runner that died left, a link taken away as a link. A render
+    that ends takes its own away; these are a dead runner's, or what a process it left made there. One that can't be taken away is
+    said in the log and left: the new render's own folder is never one of them. */
+function clearOldRenders(parent, slug, log) {
+  let names;
+  try {
+    names = readdirSync(parent);
+  } catch (e) {
+    if (e.code === "ENOENT") return;
+    throw e;
+  }
+  for (const name of names) {
+    if (name !== `${slug}.render` && !name.startsWith(`${slug}.render.`)) continue;
+    const path = join(parent, name);
+    try {
+      rmSync(path, { recursive: lstatSync(path).isDirectory(), force: true });
+    } catch (e) {
+      log(`What an earlier render of Reel Kit's ${slug} left in its temp folders could not be taken away (${e.code || e.message}).`);
+    }
+  }
+}
+
 /** Copy the project `dir` into `clone` for a render, by APFS cloning (copy-on-write, so the 4K source costs nothing; a plain copy where
     the disk can't clone), links copied as links (a link in the composition is refused by its fingerprint before this), and with none
     of Studio's own names (ownName, as the Mac's disk folds a name, at any depth: studio.json, the notes for the app's agent, a
@@ -446,7 +469,8 @@ function othersHolding(dir, run) {
     - as a courtesy, not a guard, a project that something else holds open (lsof: the HyperFrames app, a Terminal, QuickTime) is not
       rendered, RENDER_SAY.open, each holder named in the log and left running (stopHolders): the app may read files into memory and hold
       none, so the copy is the guard;
-    - the project is copied into the render's fresh temp folder (the worker's workerTmp of `<slug>.render`, as `project/`; copyProject:
+    - the project is copied into a temp folder made new for this render alone (`<slug>.render.<six letters>` beside the worker's temp
+      folders, by mkdtemp, so that nothing an earlier render left can know its path: RENDER-1), as `project/` (copyProject:
       APFS clones, without Studio's own names), the copy looked over for Studio's own names (sweepProject: a find refuses it,
       RENDER_SAY.planted, `lastRender.why` "planted"), and the copy's own fingerprint compared with `state.fingerprint`: a copy that is not
       the edit she approved (an app save between the look above and the copy) renders nothing, RENDER_SAY.changed; two profiles
@@ -527,9 +551,14 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
     if (took.taken) break;
     await wait(every);
   }
-  const tmp = workerTmp(home, `${slug}.render`);
-  const clone = join(tmp, "project");
-  /** What the render's temp folder is (rootOf: device and inode), once this run has made it fresh: a write root of the render's sandbox,
+  // The render's temp folder: one of its own, made new by this run in Reel Kit's tmp/ under a name no one can know before (mkdtemp, for
+  // this user alone), never a fixed path (RENDER-1). A process an earlier render left, still confined by that render's profile, may
+  // write that render's folder, and could have put a link at a fixed path, or swapped a folder of the copy for one while Studio copied
+  // the project in: it can write nothing of this one's.
+  const tmps = dirname(workerTmp(home, `${slug}.render`));
+  let tmp = null;
+  let clone = null;
+  /** What the render's temp folder is (rootOf: device and inode), once this run has made it: a write root of the render's sandbox,
       and the folder the copy is in. undefined until then: a temp folder an earlier render left is never gone into. */
   let tmpRoot;
   try {
@@ -562,13 +591,16 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
     const name = `${slug}-v${nextRender(dir, slug, state)}`;
     const began = new Date(ctx.now ? ctx.now() : Date.now());
     try {
-      freshTmp(tmp);
+      clearOldRenders(tmps, slug, log);
+      mkdirSync(tmps, { recursive: true });
+      tmp = mkdtempSync(join(tmps, `${slug}.render.`));
     } catch (e) {
-      log(`The temp folder of Reel Kit's render of ${slug} could not be made fresh (${e.code || e.message}), so nothing was rendered: Jason takes away what an earlier render left there.`);
+      log(`The temp folder of Reel Kit's render of ${slug} could not be made (${e.code || e.message}), so nothing was rendered.`);
       mark({ rendering: undefined });
       return refuse(RENDER_SAY.failed);
     }
     tmpRoot = rootOf(tmp);
+    clone = join(tmp, "project");
     // The copy is made from the project's folder itself (pinned), by its own names: what a link at its path leads to is never
     // copied to where the render's code can read it.
     let threw = null;
@@ -698,12 +730,12 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
     }
     return refuse(RENDER_SAY.failed);
   } finally {
-    // The copy is the render's own, made by this run in its temp folder: taken away whole, a link in it as a link. But only while the
-    // temp folder is still the one this run made: the render could take that folder away and put a link at its path, and a delete of
-    // `<temp folder>/project` would then go wherever the link led, with no sandbox around it. A temp folder that is no longer ours is
-    // left as it is (the next render takes a link there away as a link: freshTmp), and so is one this run never made.
+    // The temp folder is the render's own, made by this run, with the copy in it: taken away whole, a link in it as a link. But only
+    // while it is still the folder this run made: the render could take that folder away and put a link at its path, and a delete
+    // through that path would then go wherever the link led, with no sandbox around it. A temp folder that is no longer ours is left as
+    // it is (the next render of the edit takes a link there away as a link: clearOldRenders), and so is one this run never made.
     try {
-      if (tmpRoot !== undefined && tmpRoot !== null && rootOf(tmp) === tmpRoot) rmSync(clone, { recursive: true, force: true });
+      if (tmpRoot !== undefined && tmpRoot !== null && rootOf(tmp) === tmpRoot) rmSync(tmp, { recursive: true, force: true });
       else if (tmpRoot !== undefined) log(`Reel Kit's temp folder for the render of ${slug} is no longer the folder Studio made, so nothing was taken away through it.`);
     } catch (e) {
       log(`Reel Kit's copy of ${slug} for its render could not be taken away: ${e.code || e.message}.`);

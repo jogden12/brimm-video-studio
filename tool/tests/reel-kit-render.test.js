@@ -86,11 +86,56 @@ function world({ scenario = "" } = {}) {
   return { home, kit, dir, work, src, outside, entry, ctx, deps, hold, reelKitRuns: () => runs(log), sandboxRuns: () => runs(sandboxLog), hfRuns: () => runs(join(home, "hyperframes.log")) };
 }
 
-/** The copy of the project a render runs in: in the render's own temp folder. */
-const cloneOf = (w) => join(reelKitHome(w.home), "tmp", `${SLUG}.render`, "project");
+/** The copy of the project a render ran in, in the temp folder that render made for itself (`<slug>.render.<six letters and digits>`):
+    the one its Python was given, as the sandbox's first run says; a path that is nowhere when no Python ran. */
+const cloneOf = (w) => w.sandboxRuns()[0]?.args[4] ?? join(reelKitHome(w.home), "tmp", `${SLUG}.render.none`, "project");
+/** What renders of the edit left in Reel Kit's tmp/: nothing, once each has ended and taken its own temp folder away. */
+const renderTmps = (w) => {
+  const dir = join(reelKitHome(w.home), "tmp");
+  return existsSync(dir) ? readdirSync(dir).filter((name) => name.startsWith(`${SLUG}.render`)) : [];
+};
 const metas = (w) => (existsSync(join(w.dir, "public", "renders")) ? readdirSync(join(w.dir, "public", "renders")).filter((n) => n.endsWith(".meta.json")) : []);
 
 describe("the headless render", () => {
+  it("runs each render in a temp folder of its own, made for it alone and unguessable, never at a path an earlier render could write (RENDER-1)", async () => {
+    // Two renders of one edit, the first failing Reel Kit's QA (so the edit stays ready, and she asks again). A process the first left,
+    // still confined by its profile, may write that render's temp folder: never the second's.
+    const w = world({ scenario: "qa-fail" });
+    const fixed = join(reelKitHome(w.home), "tmp", `${SLUG}.render`);
+    // What a render before this one left at the old fixed path: a link to a place outside, which a render must never go into.
+    mkdirSync(dirname(fixed), { recursive: true });
+    symlinkSync(w.outside, fixed);
+    const copies = [];
+    const deps = {
+      ...w.deps,
+      copy: (from, clone) => {
+        copies.push({ tmp: dirname(clone), mode: lstatSync(dirname(clone)).mode & 0o777, entries: readdirSync(dirname(clone)) });
+        copyProject(from, clone);
+      }
+    };
+    const first = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, deps);
+    assert.equal(first.why, RENDER_SAY.qaFailed);
+    assert.equal(readState(w.dir).state, "ready");
+    const second = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, deps);
+    assert.equal(second.why, RENDER_SAY.qaFailed);
+    assert.equal(copies.length, 2);
+    const pattern = new RegExp(`^${join(reelKitHome(w.home), "tmp").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/${SLUG}\\.render\\.[A-Za-z0-9]{6}$`);
+    for (const one of copies) {
+      assert.match(one.tmp, pattern);
+      assert.equal(one.mode, 0o700, "made by this run alone, for its user alone");
+      assert.deepEqual(one.entries, [], "made new, empty");
+    }
+    assert.notEqual(copies[0].tmp, copies[1].tmp, "each render a folder of its own");
+    // Its Python's profile writes that folder and its copy: never the fixed path.
+    const [box] = w.sandboxRuns();
+    const writes = box.profile.split("\n").filter((line) => line.startsWith("(allow file-write*"));
+    assert.ok(writes.some((line) => line.includes(`"${join(realpathSync(join(reelKitHome(w.home), "tmp")), basename(copies[0].tmp))}"`)), writes.join("\n"));
+    assert.ok(writes.every((line) => !line.includes(`"${realpathSync(dirname(fixed))}/${SLUG}.render"`)), writes.join("\n"));
+    // Each takes its folder away whole when it ends, and what an earlier render left at the fixed path is taken away as a link.
+    assert.deepEqual(renderTmps(w), []);
+    assert.deepEqual(readdirSync(w.outside), [], "nothing was made where the left link led");
+  });
+
   it("has no switch left: nothing turns a real render off, and no line of hers says it is switched off", async () => {
     // The final render was switched off (2 December) until its Python ran with no network; it runs so now, and the switch is gone.
     const module = await import("../reel-kit-render.js");
@@ -109,7 +154,8 @@ describe("the headless render", () => {
     const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, log: (line) => lines.push(line) });
     assert.equal(r.ok, true, r.why);
     assert.equal(readFileSync(r.file, "utf8"), "A MADE-UP RENDER", "HyperFrames, run by Studio, made the render");
-    const tmp = join(reelKitHome(w.home), "tmp", `${SLUG}.render`);
+    // The render's own temp folder, made for it alone: the copy's.
+    const tmp = dirname(cloneOf(w));
     const answers = answersDirOf(reelKitHome(w.home), `${SLUG}.render`);
     // Reel Kit's Python asks Studio for HyperFrames, as the worker's does: the requests in its temp folder, the answers in a place of
     // Studio's that it reads and never writes.
@@ -136,7 +182,7 @@ describe("the headless render", () => {
     // HyperFrames is run in the copy's own public/, in Studio's environment alone: nothing of the Python's, nor the two folders.
     const ran = w.hfRuns();
     assert.deepEqual(ran.map((one) => one.args[0]), ["check", "render"]);
-    const pub = join(realpathSync(join(reelKitHome(w.home), "tmp")), `${SLUG}.render`, "project", "public");
+    const pub = join(realpathSync(join(reelKitHome(w.home), "tmp")), basename(tmp), "project", "public");
     assert.deepEqual(ran.map((one) => one.cwd), [pub, pub]);
     const own = ["__CF_USER_TEXT_ENCODING", "PWD", "OLDPWD", "SHLVL", "_", "SANDBOX_EXEC_LOG"];
     for (const one of ran) {
@@ -180,7 +226,7 @@ describe("the headless render", () => {
     assert.equal(readState(w.dir).state, "ready");
     assert.equal(readState(w.dir).rendering, undefined);
     assert.equal(readState(w.dir).lastRender.why, "error");
-    assert.ok(!existsSync(cloneOf(w)), "its copy is taken away");
+    assert.deepEqual(renderTmps(w), [], "its copy is taken away");
     assert.ok(!existsSync(macLock(w.home)), "and the Mac let go");
   });
 
@@ -269,7 +315,7 @@ describe("the headless render", () => {
     const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, w.deps);
     assert.equal(r.ok, true, r.why);
     assert.equal(w.reelKitRuns().filter((run) => run.script === "render.py").length, 1, "the render ran, and left its copies in its copy");
-    assert.ok(!existsSync(cloneOf(w)), "the copy, and what it left in its source/, is taken away whole");
+    assert.deepEqual(renderTmps(w), [], "the copy, and what it left in its source/, is taken away whole");
     assert.deepEqual(readdirSync(source).sort(), ["clip.mp4", "notes.mp4"]);
     assert.equal(readFileSync(join(w.outside, "hers.mp4"), "utf8"), "HERS");
     assert.equal(readFileSync(w.src, "utf8"), "THE 4K COPY");
@@ -506,7 +552,7 @@ describe("fix round 1: what the render may not take for its own", () => {
     assert.ok(lstatSync(join(w.dir, "renders", `${SLUG}-v1-phone.mp4`)).isFile());
     assert.equal(metaOf(readFileSync(join(w.dir, "public", "renders", metas(w)[0]), "utf8")).exportedTo, r.file);
     // The copy is gone afterwards.
-    assert.ok(!existsSync(cloneOf(w)));
+    assert.deepEqual(renderTmps(w), []);
     // The profile writes only the copy and the temp folder: the project itself is read, never written.
     const [box] = w.sandboxRuns();
     const writes = box.profile.split("\n").filter((line) => line.startsWith("(allow file-write*"));
@@ -560,7 +606,7 @@ describe("fix round 1: what the render may not take for its own", () => {
     assert.ok(asideFiles(w).includes("cards/c1/Claude.md"));
     assert.deepEqual(metas(w), []);
     assert.deepEqual([readState(w.dir).state, readState(w.dir).why], ["failed", "own"]);
-    assert.ok(!existsSync(cloneOf(w)));
+    assert.deepEqual(renderTmps(w), []);
   });
 
   it("fix round 2: copies none of Studio's own names into the copy, so its notes for the app never fail a render", async () => {
@@ -583,7 +629,7 @@ describe("fix round 1: what the render may not take for its own", () => {
     assert.deepEqual(metas(w), []);
     assert.deepEqual(readdirSync(join(w.dir, "renders")), [], "nothing was brought into the project");
     assert.deepEqual(w.hfRuns().map((one) => one.args[0]), ["check"], "the render was refused before HyperFrames ran it");
-    assert.deepEqual(readdirSync(join(dirname(cloneOf(w)), "renders elsewhere")), [], "and nothing was written where the link led");
+    assert.deepEqual(renderTmps(w), [], "and its temp folder, with the place the link led to, goes whole");
     assert.throws(() => writeMeta(w.dir, { name: NAME, file: join(w.outside, "x.mp4"), at: new Date() }), /renders/);
     assert.throws(() => writeMeta(w.dir, { name: NAME, file: join(w.dir, "renders", "..", "edit.py"), at: new Date() }), /renders/);
     // A record the render wrote into public/renders/ itself stays in its copy, and goes with it: only Studio's own is in the project.
@@ -592,7 +638,7 @@ describe("fix round 1: what the render may not take for its own", () => {
     assert.equal(c.ok, true, c.why);
     assert.equal(metas(cli).length, 1);
     assert.equal(metaOf(readFileSync(join(cli.dir, "public", "renders", metas(cli)[0]), "utf8")).exportedTo, c.file);
-    assert.ok(!existsSync(cloneOf(cli)));
+    assert.deepEqual(renderTmps(cli), []);
   });
 
   it("leaves a link the render makes in its copy, never in the project", async () => {
@@ -602,7 +648,7 @@ describe("fix round 1: what the render may not take for its own", () => {
     assert.equal(r.ok, true, r.why);
     assert.ok(!existsSync(join(w.dir, "public", "elsewhere")));
     assert.equal(compositionFingerprint(w.dir), before);
-    assert.ok(!existsSync(cloneOf(w)));
+    assert.deepEqual(renderTmps(w), []);
   });
 
   it("keeps nothing as an export when the edit was taken out of ready while it rendered", async () => {
@@ -630,7 +676,7 @@ describe("fix round 1: what the render may not take for its own", () => {
     assert.equal(readFileSync(join(w.dir, "public", "index.html"), "utf8"), "<html>saved in the app just before the copy</html>\n", "her edit is kept");
     const state = readState(w.dir);
     assert.deepEqual([state.state, state.fingerprint, state.rendering], ["ready", before, undefined]);
-    assert.ok(!existsSync(cloneOf(w)), "the copy is taken away");
+    assert.deepEqual(renderTmps(w), [], "the copy is taken away");
   });
 
   it("fix round 3: never touches the project's own source/, and the copy's goes with the copy", async () => {
@@ -643,7 +689,7 @@ describe("fix round 1: what the render may not take for its own", () => {
     assert.equal(r.ok, true, r.why);
     assert.deepEqual(readdirSync(source).sort(), [`${TITLE} v7 (phone).mp4`, `${TITLE} v7.mp4`, "clip.mp4"], "the project's source/ is never looked in");
     assert.equal(readFileSync(join(source, `${TITLE} v7.mp4`), "utf8"), "HERS");
-    assert.ok(!existsSync(cloneOf(w)), "what the render left in its copy goes with the copy");
+    assert.deepEqual(renderTmps(w), [], "what the render left in its copy goes with the copy");
   });
 
   it("fix round 3: a find before the run is recorded as planted, not as an odd render", async () => {
