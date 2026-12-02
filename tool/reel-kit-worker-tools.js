@@ -132,7 +132,7 @@ export function WORKER_TOOLS({ project, kit, rkHome, bin, tmp }) {
     ...HF_COMMANDS.flatMap((command) => both(`${q(p.npx)} ${HF_WORDS.join(" ")} ${command}`)),
     `Bash(${q(p.npx)} ${HF_WORDS.join(" ")} render *)`, `Bash(${CP} *)`,
     `Bash(cd ${q(project)})`, `Bash(cd ${q(join(project, "public"))})`, `Bash(cd ${q(`${project}/cards/*`)})`, `Bash(cd ${q(`${project}/fx/*`)})`,
-    `Bash(cd ${q(`${project}/work/sandbox/*`)})`,
+    `Bash(cd ${q(`${project}/work/sandbox/*/public`)})`,
     "Agent(general-purpose)"
   ];
   return { allowed, disallowed: [...NEVER_TOOLS, ...ownEditRules(project, tmp)], programs: p };
@@ -396,8 +396,10 @@ function sandboxOf(roots, real, name) {
 const checkFolder = (roots, real) => hfFolder(roots, real) || sandboxOf(roots, real, "public") !== null
   || (roots.style && real !== null && dirname(real) === join(roots.project, "style", "board", "_work"));
 
-/** The times a snapshot is asked for, as Reel Kit writes them: seconds, comma between, no sign, at most 200. */
-const TIMES = /^(?:0|[1-9]\d{0,4})(?:\.\d{1,6})?(?:,(?:0|[1-9]\d{0,4})(?:\.\d{1,6})?){0,199}$/;
+/** The times a snapshot is asked for, as Reel Kit writes them: seconds, comma between, no sign, at most 1,999. storyboard.py asks for
+    every beat's frames (up to three a beat) in one call, so a long edit asks for hundreds. A request may be no more than 16 KB
+    (reel-kit-hf.js), which about 2,000 such times fill, so that bounds it too. */
+const TIMES = /^(?:0|[1-9]\d{0,4})(?:\.\d{1,6})?(?:,(?:0|[1-9]\d{0,4})(?:\.\d{1,6})?){0,1998}$/;
 /** A render's capture workers: 1 to 24, as HyperFrames itself caps them. */
 const WORKERS = /^(?:[1-9]|1\d|2[0-4])$/;
 /** The options of each command the table admits, by every spelling: what its value must be (a pattern, a list, or "path": the one
@@ -465,7 +467,10 @@ function outputInto(output, cwd, into, roots) {
       or an effect's folder, an effect's sandbox's public/, or (a style job) a board's work folder: "folder" otherwise;
     - `render [-q draft|looks|delivery] [--quiet] [-w <1-24>] -o <file>.mp4`, for a card (run under its folder in cards/, the output
       directly in that card's own folder) or an effect's clip (run in its sandbox's clip/, the output directly in that sandbox's
-      clips/): "folder" for any other folder (never the video's own render: Studio renders it, Task 14), "output" for any other output;
+      clips/): "folder" for any other folder, the video's own public/ and a link to it among them (Studio renders the video, Task 14),
+      "output" for any other output. The table judges folders, never what they hold: a card's folder that holds a copy of the
+      video's composition renders the video. That the worker never renders the video itself is held by its prompt (WORKER.md) and
+      by Studio's review of the cards, not by this table;
     - "words" for anything else after a command it knows: no folder or file named on its own (HyperFrames takes one as the project to
       work on, so the video could be rendered from a card's folder), no other option;
     - "cutout" for `remove-background` (cutout.py's, and board.py's: the model it needs is not set up on any Mac, and whether Studio

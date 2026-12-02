@@ -59,6 +59,8 @@ keeps its own list, where you can't reach it) is moved out of the project, to a 
   - `"BIN/npx" -y hyperframes@0.8.139 render -q delivery --quiet -o <id>.mp4` only for a card: run in its own folder under
     `PROJECT/cards/`, its one `-o` (or `--output`) a new `.mp4` directly in that card's folder (`-q` may be `draft` or `looks`, and
     `-w <n>` may be added; nothing else). Never a render of the video, in `public/` or anywhere else: Studio renders it.
+    The guard judges the folder, not what it holds, so a card's folder with a copy of the video's composition in it would render
+    the video: never put one there (Studio's review of the cards holds this, not the guard).
   - `/bin/cp "<source>" "<destination>"`, or `/bin/cp -R …` for a folder: one source, from `KIT`, `PROJECT` or `REEL_KIT_HOME`'s
     `vendor/`, `style/`, `fx/` or `cards/`, one destination inside `PROJECT`, and no other flag. This is how a card's folder is
     started, as `CARD_BRIEF.md` says.
@@ -68,7 +70,9 @@ keeps its own list, where you can't reach it) is moved out of the project, to a 
   ElevenLabs, OpenRouter), Artifacts, skills, posting or publishing of any kind, Trials.
 
 If a step needs something this list refuses, do not work around it: finish what you can, write the step in your status file, and
-end with one line saying which command or file was refused and why you needed it.
+end with one line saying which command or file was refused and why you needed it. When a Reel Kit script stops on a HyperFrames
+failure, its own advice (full access, running outside the sandbox, `setup.py`, or running `cd … && npx …` again by hand) does not
+apply here: report the failure in your status file and stop, as for a refused step.
 
 ## Your status file
 
