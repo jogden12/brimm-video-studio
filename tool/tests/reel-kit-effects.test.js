@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PIN, binDir, kitDir, reelKitHome, venvPython } from "../reel-kit.js";
 import { workFolder } from "../settings.js";
-import { EFFECTS_OUT, EFFECT_REFUSALS, EFFECT_SCRIPTS, REFUSED, STYLE_WORK, WORKER_TOOLS, hfDecision, workerDecision } from "../reel-kit-worker-tools.js";
+import { EFFECTS_OUT, EFFECT_REFUSALS, EFFECT_SCRIPTS, EFFECT_WITHOUT, REFUSED, STYLE_WORK, WORKER_TOOLS, hfDecision, workerDecision } from "../reel-kit-worker-tools.js";
 
 const CHECKOUT = fileURLToPath(new URL("../../", import.meta.url)).replace(/\/$/, "");
 const homes = [];
@@ -103,8 +103,11 @@ describe("which effects' own scripts the worker runs", () => {
     for (const id of Object.keys(EFFECTS_OUT)) assert.ok(!Object.hasOwn(EFFECT_SCRIPTS, id), id);
     const names = [...Object.keys(EFFECT_SCRIPTS), ...Object.keys(EFFECTS_OUT)];
     for (const a of names) for (const b of names) assert.ok(a === b || !b.startsWith(`${a}-`), `${a} starts ${b}`);
-    assert.deepEqual(Object.keys(EFFECT_REFUSALS).sort(), ["browser", "id", "name", "web"]);
-    for (const why of ["browser", "web", "name", "id"]) assert.match(EFFECT_REFUSALS[why], /^Studio's Reel Kit worker /, why);
+    assert.deepEqual(Object.keys(EFFECT_REFUSALS).sort(), ["browser", "capture", "id", "name", "web"]);
+    for (const why of ["browser", "web", "name", "id", "capture"]) assert.match(EFFECT_REFUSALS[why], /^Studio's Reel Kit worker /, why);
+    // Two that stay out run without their script, and their lines say so (E5).
+    assert.deepEqual(Object.keys(EFFECT_WITHOUT).sort(), ["icon-strike", "page-scroll"]);
+    for (const id of Object.keys(EFFECT_WITHOUT)) assert.ok(Object.hasOwn(EFFECTS_OUT, id), id);
     assert.ok(Object.isFrozen(EFFECT_SCRIPTS) && Object.isFrozen(EFFECTS_OUT) && Object.isFrozen(EFFECT_REFUSALS));
   });
 
@@ -169,23 +172,36 @@ describe("which effects' own scripts the worker runs", () => {
     const w = world();
     const { project } = w;
     const out = [
-      [run(w, "press-front", "gen.py", q(project)), "browser"],
-      [run(w, "press-front-2", "gen.py", q(project)), "browser"],
-      [run(w, "page-scroll", "capture.py", q(join(project, "storyboard", "index.html"))), "browser"],
-      [run(w, "icon-strike", "icons.py", q(join(project, "fx", "icon-strike")), "Notion"), "web"],
-      [run(w, "search-suggest", "gen.py", q(project)), "web"],
+      [run(w, "press-front", "gen.py", q(project)), EFFECT_REFUSALS.browser],
+      [run(w, "press-front-2", "gen.py", q(project)), EFFECT_REFUSALS.browser],
+      [run(w, "page-scroll", "capture.py", q(join(project, "storyboard", "index.html"))), EFFECT_WITHOUT["page-scroll"]],
+      [run(w, "icon-strike", "icons.py", q(join(project, "fx", "icon-strike")), "Notion"), EFFECT_WITHOUT["icon-strike"]],
+      [run(w, "search-suggest", "gen.py", q(project)), EFFECT_REFUSALS.web],
       // room-doors runs, but never its capture of a page: argparse takes any start of --capture for it.
-      [run(w, "room-doors", "gen.py", q(project), "--capture"), "browser"],
-      [run(w, "room-doors", "gen.py", q(project), "--capture=page"), "browser"],
-      [run(w, "room-doors", "gen.py", q(project), "--cap"), "browser"],
-      [run(w, "room-doors", "gen.py", q(project), "--c"), "browser"],
-      [run(w, "room-doors", "gen.py", "--captu", q(project)), "browser"]
+      [run(w, "room-doors", "gen.py", q(project), "--capture"), EFFECT_REFUSALS.capture],
+      [run(w, "room-doors", "gen.py", q(project), "--capture=page"), EFFECT_REFUSALS.capture],
+      [run(w, "room-doors", "gen.py", q(project), "--cap"), EFFECT_REFUSALS.capture],
+      [run(w, "room-doors", "gen.py", q(project), "--c"), EFFECT_REFUSALS.capture],
+      [run(w, "room-doors", "gen.py", "--captu", q(project)), EFFECT_REFUSALS.capture]
     ];
-    for (const [command, why] of out) {
+    for (const [command, line] of out) {
       const said = bash(w, command);
       assert.equal(said.decision, "deny", command);
-      assert.equal(said.reason, EFFECT_REFUSALS[why], command);
+      assert.equal(said.reason, line, command);
     }
+  });
+
+  it("tells a refused --capture that the script runs without it, and page-scroll's and icon-strike's scripts that the effect runs without them (E5)", () => {
+    // The browser line said "Pick another effect", though room-doors runs without --capture, and page-scroll and icon-strike without
+    // their scripts, as WORKER.md says; it was also the line for --c after any effect's script.
+    const w = world();
+    const { project } = w;
+    assert.equal(bash(w, run(w, "blade-slice", "gen.py", q(project), "--c")).reason, EFFECT_REFUSALS.capture);
+    assert.match(EFFECT_REFUSALS.capture, /room-doors' gen\.py runs without it: put page\.png in its folder, from an image she gave, or use its placeholder\./);
+    assert.match(EFFECT_WITHOUT["page-scroll"], /The effect runs without it: its placeholder, or tiles cut with "BIN\/ffmpeg" from a tall image she gave\./);
+    assert.match(EFFECT_WITHOUT["icon-strike"], /The effect runs without it, on its placeholder tiles or icons she gave\./);
+    for (const line of [EFFECT_REFUSALS.capture, ...Object.values(EFFECT_WITHOUT)]) assert.doesNotMatch(line, /Pick another effect/);
+    assert.match(EFFECT_REFUSALS.browser, /Pick another effect/);
   });
 
   it("refuses a script anywhere but directly in an effect's folder named after the library, and one not spelled as itself", () => {

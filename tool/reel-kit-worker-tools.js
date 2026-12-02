@@ -74,11 +74,18 @@ export const EFFECT_SCRIPTS = Object.freeze(Object.fromEntries(Object.entries({
 /** The kit's effects whose own scripts stay out, each with why: press-front's and page-scroll's start a browser themselves, and so does
     room-doors' `--capture` (refused by its word: argument words, below); icon-strike's and search-suggest's need the web. */
 export const EFFECTS_OUT = Object.freeze({ "press-front": "browser", "page-scroll": "browser", "icon-strike": "web", "search-suggest": "web" });
+/** What a run of the script of an effect that stays out but runs without it is told, by the effect (E5): its own line, as WORKER.md
+    says it, never "pick another effect". */
+export const EFFECT_WITHOUT = Object.freeze({
+  "page-scroll": "Studio's Reel Kit worker does not run page-scroll's capture.py: it starts a browser of its own. The effect runs without it: its placeholder, or tiles cut with \"BIN/ffmpeg\" from a tall image she gave.",
+  "icon-strike": "Studio's Reel Kit worker does not run icon-strike's icons.py: it needs the web. The effect runs without it, on its placeholder tiles or icons she gave."
+});
 /** What a run of an effect's own script is told when it is refused: by why it stays out, or `name` for a script that is not one of an
     effect's own, where and as the worker must spell it. */
 export const EFFECT_REFUSALS = Object.freeze({
   browser: "Studio's Reel Kit worker does not run that effect's script: it starts a browser of its own. Pick another effect: WORKER.md lists those whose scripts run.",
   web: "Studio's Reel Kit worker does not run that effect's script: it needs the web. Pick another effect: WORKER.md lists those whose scripts run.",
+  capture: "Studio's Reel Kit worker runs an effect's own script without --capture (or any start of it, a bare - or --, or an empty word): --capture starts a browser of its own. room-doors' gen.py runs without it: put page.png in its folder, from an image she gave, or use its placeholder.",
   name: "Studio's Reel Kit worker runs an effect's own script only as \"PY\" \"PROJECT/fx/<id>/<script>.py\" …: the script one WORKER.md lists for that effect, its path whole and spelled as itself, <id> the library effect's name, or that name then - and more.",
   id: "Studio's Reel Kit worker runs layer-explode's scripts only with their folder's name as the id, or none: \"PY\" \"PROJECT/fx/<id>/<script>.py\" \"PROJECT\" <id>, the same <id> both times. Studio renders its passes only in work/fx/<id>/passes/ of a folder named after layer-explode."
 });
@@ -734,11 +741,11 @@ function effectAnswer(script, rest, cwd, ctx, roots) {
   const [folder, file] = script.slice(ctx.project.length + "/fx/".length).split("/");
   const effect = effectOf(folder);
   if (effect === null) return EFFECT_REFUSALS.name;
-  if (Object.hasOwn(EFFECTS_OUT, effect)) return EFFECT_REFUSALS[EFFECTS_OUT[effect]];
+  if (Object.hasOwn(EFFECTS_OUT, effect)) return EFFECT_WITHOUT[effect] ?? EFFECT_REFUSALS[EFFECTS_OUT[effect]];
   if (!EFFECT_SCRIPTS[effect].includes(file)) return EFFECT_REFUSALS.name;
   const path = join(roots.fx, folder, file);
   if (realOf(script) !== path || !plainFile(path)) return EFFECT_REFUSALS.name;
-  if (rest.some(({ text }) => captures(text))) return EFFECT_REFUSALS.browser;
+  if (rest.some(({ text }) => captures(text))) return EFFECT_REFUSALS.capture;
   // layer-explode's scripts keep their passes in work/fx/<id>/passes/, and Studio serves a pass only in a folder named after
   // layer-explode (passOutput): an id that is not the folder's own name is refused here, in its own line, never three passes later (E2).
   if (effect === "layer-explode" && layerPositionals(rest).slice(1).some((word) => word !== folder)) return EFFECT_REFUSALS.id;
