@@ -4,7 +4,7 @@
 // runs plutil or the real /usr/bin/trash, or looks in /Applications or this Mac's home. It runs on Linux.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { APP_FILE, BUNDLE_ID, RUN_FOLDER, TRASH_CHILD_MS, TRASH_STAGE, findCopies, infoOf, installRoot, ownRunFolder, placesOf, resultFile, stepDown, targetOf, trashCopy } from "../take-over-copies.js";
