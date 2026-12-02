@@ -5,7 +5,7 @@
 // cutoutProfile) reads and writes what it says. Nothing is run: the table reads only the made-up folders below, and the profile is text.
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
-import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PIN, binDir, cutoutHome, cutoutLayout, hfDir, kitDir, reelKitHome, venvPython } from "../reel-kit.js";
@@ -224,5 +224,20 @@ describe("the cutout's profile", () => {
   it("throws for a cutout's home that isn't a whole path", () => {
     assert.throws(() => cutoutProfile({ ...given, cutout: "tools/cutout" }), /whole path/);
     assert.throws(() => cutoutProfile({ ...given, cutout: undefined }), /whole path/);
+  });
+});
+
+describe("what the worker is told of the cutout", () => {
+  const text = readFileSync(new URL("../reel-kit/WORKER.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+
+  it("no longer says the cutout is refused, and gives cutout.py the whole ten minutes a command may have", () => {
+    assert.doesNotMatch(text, /can't make the cutout yet|For now Studio refuses the background removal/);
+    assert.match(text, /pass a `timeout` of 600000 with (`[^`]+`, )+`cutout\.py`/);
+  });
+
+  it("says what a refusal of the cutout means, and what to do when it is stopped for time", () => {
+    assert.match(text, /cutout isn't set up on this Mac/);
+    assert.match(text, /about 7 seconds for each second/);
+    assert.match(text, /refused or stopped for time is a refused step/);
   });
 });

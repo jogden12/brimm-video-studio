@@ -12,12 +12,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { realOf as realOfPlace } from "../places.js";
-import { HF_ANSWERS, HF_ASK, PIN, binDir, kitDir, reelKitEnv, reelKitHome, venvPython } from "../reel-kit.js";
+import { HF_ANSWERS, HF_ASK, PIN, binDir, cutoutHome, kitDir, reelKitEnv, reelKitHome, venvPython } from "../reel-kit.js";
 import { answersDirOf, askDirOf, clearAnswers, groupsIn, groupsUnder, killLeft, processesNow, readAsk, serveHyperframes, stopCall, stopLeft } from "../reel-kit-hf.js";
 import { processStart } from "../reel-kit-worker.js";
 import { isRunning } from "../run.js";
 import { factsOf, workFolder } from "../settings.js";
-import { HF_REFUSED, STYLE_WORK, WORKER_TOOLS, hfDecision, hfRefusal, hfSaid, workerDecision, workerSandbox } from "../reel-kit-worker-tools.js";
+import { CUTOUT_WORDS, HF_REFUSED, STYLE_WORK, WORKER_TOOLS, hfDecision, hfRefusal, hfSaid, workerDecision, workerSandbox } from "../reel-kit-worker-tools.js";
 
 const homes = [];
 after(() => {
@@ -402,9 +402,11 @@ if (here("stand-in-wait") || here("stand-in-orphan")) {
   const said = [];
   const kept = [];
   const env = { ...reelKitEnv({ home: w.home, node: process.execPath, base: { HOME: w.home } }), TMPDIR: tmp, ...more.env };
+  // The cutout's own profile and home, when the test sets one up (`more.cutout`, given the world): Studio's to run cutout.py's call in.
+  const cutout = more.cutout?.({ ...w, tmp, env }) ?? null;
   const server = serveHyperframes({
     ask, answers, profile, node: process.execPath, cli, env, tools: more.tools ?? w.ctx, sandboxExec, every: 10, grace: 200, settle: 200,
-    wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))), log: (line) => said.push(line), running: (list) => kept.push(list), ...more.deps
+    wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))), log: (line) => said.push(line), running: (list) => kept.push(list), ...(cutout ? { cutout } : {}), ...more.deps
   });
   let n = 0;
   /** Leave a request as the worker's npx does: whole, under another name first: its folder, the asking command's pid, its words. Its id. */
@@ -417,8 +419,20 @@ if (here("stand-in-wait") || here("stand-in-orphan")) {
   const answer = (id) => ({ out: readFileSync(join(answers, id, "out"), "utf8"), err: readFileSync(join(answers, id, "err"), "utf8"), code: readFileSync(join(answers, id, "code"), "utf8") });
   /** Everything Studio wrote for the worker to read, as one text. */
   const allAnswers = () => tree(answers).map((at) => (lstatSync(join(answers, at)).isFile() ? readFileSync(join(answers, at), "utf8") : "")).join("\n");
-  return { ...w, server, ask, answers, profile, tmp, cli, env, sandboxExec, said, kept, request, answered, answer, allAnswers, hfRuns: () => lines(hfLog), sandboxRuns: () => lines(sandboxLog) };
+  return { ...w, server, ask, answers, profile, tmp, cli, env, cutout, sandboxExec, said, kept, request, answered, answer, allAnswers, hfRuns: () => lines(hfLog), sandboxRuns: () => lines(sandboxLog) };
 }
+/** The cutout set up for `serving`: a profile file of its own beside the run's, and an environment whose HOME is the cutout's home. */
+const cutoutSetUp = ({ home, tmp, env }) => {
+  const profile = join(home, "Library", "Application Support", "BRIMM Video", "reel-kit-worker", `${SLUG}.cutout.sb`);
+  mkdirSync(dirname(profile), { recursive: true });
+  writeFileSync(profile, "(version 1)\n(deny default)\n; the cutout's own made-up profile\n");
+  return { profile, env: { ...env, HOME: cutoutHome(home), TMPDIR: tmp } };
+};
+/** An edit cut as cut.py leaves it: its J-cut picture in assets/. */
+const cut = (s) => {
+  mkdirSync(join(s.project, "assets"), { recursive: true });
+  writeFileSync(join(s.project, "assets", "aroll.mp4"), "the J-cut picture");
+};
 
 describe("Studio serves the worker's HyperFrames requests, outside the worker's sandbox and inside its own profile", () => {
   it("runs an allowed request through sandbox-exec with its profile, in the folder asked, and answers with what it printed and how it ended", async () => {
@@ -504,6 +518,84 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
       assert.equal(s.answer(browser).code, "126");
       assert.match(s.answer(browser).err, /browser/);
       assert.deepEqual(s.hfRuns(), []);
+    } finally {
+      await s.server.stop();
+    }
+  });
+
+  it("runs cutout.py's call under the cutout's own profile and with its home, and every other call as before", async () => {
+    const s = serving({ cutout: cutoutSetUp, deps: { name: SLUG } });
+    try {
+      cut(s);
+      const id = s.request(s.project, [...CUTOUT_WORDS]);
+      const check = s.request(join(s.project, "public"), ["check"]);
+      await until(() => s.answered(id) && s.answered(check));
+      assert.equal(s.answer(id).code, "0");
+      const runs = s.sandboxRuns();
+      const of = (command) => runs.find((r) => r.args[4] === command);
+      assert.deepEqual(of("remove-background").args, ["-f", s.cutout.profile, process.execPath, s.cli, ...CUTOUT_WORDS]);
+      assert.match(of("remove-background").profile, /the cutout's own made-up profile/);
+      assert.deepEqual(of("check").args.slice(0, 2), ["-f", s.profile]);
+      const own = ["__CF_USER_TEXT_ENCODING", "PWD", "OLDPWD", "SHLVL", "_", "SANDBOX_EXEC_LOG"];
+      const envOf = (command) => Object.fromEntries(Object.entries(s.hfRuns().find((r) => r.args[0] === command).env).filter(([name]) => !own.includes(name)));
+      assert.deepEqual(envOf("remove-background"), s.cutout.env);
+      assert.equal(envOf("remove-background").HOME, cutoutHome(s.home));
+      assert.deepEqual(envOf("check"), s.env);
+      assert.equal(s.hfRuns().find((r) => r.args[0] === "remove-background").cwd, realpathSync(s.project));
+    } finally {
+      await s.server.stop();
+    }
+  });
+
+  it("refuses cutout.py's call in one plain line on a Mac whose cutout isn't set up, running nothing", async () => {
+    const s = serving({ deps: { name: SLUG } });
+    try {
+      cut(s);
+      const id = s.request(s.project, [...CUTOUT_WORDS]);
+      await until(() => s.answered(id));
+      assert.deepEqual(s.answer(id), { out: "", err: `${hfRefusal("cutoutMissing")}\n`, code: "126" });
+      assert.deepEqual(s.sandboxRuns(), []);
+      assert.ok(s.said.some((line) => line === `A HyperFrames request of Reel Kit's worker for ${SLUG} was refused: ${hfSaid(["remove-background"], "cutoutMissing")}.`), s.said.join(" | "));
+    } finally {
+      await s.server.stop();
+    }
+  });
+
+  it("judges the cutout again when its turn comes: a picture swapped for a link to hers by then is not cut out", async () => {
+    const s = serving({ cutout: cutoutSetUp, deps: { atOnce: 1 } });
+    const first = asker();
+    try {
+      cut(s);
+      const pub = join(s.project, "public");
+      writeFileSync(join(pub, "stand-in-wait"), "");
+      s.request(pub, ["check"], { pid: first.pid });
+      await until(() => existsSync(join(pub, "pid.txt")));
+      const waiting = s.request(s.project, [...CUTOUT_WORDS]);
+      await new Promise((r) => setTimeout(r, 100));
+      assert.ok(!s.answered(waiting));
+      writeFileSync(join(s.outside, "hers.mp4"), "hers");
+      rmSync(join(s.project, "assets", "aroll.mp4"));
+      symlinkSync(join(s.outside, "hers.mp4"), join(s.project, "assets", "aroll.mp4"));
+      await first.end();
+      await until(() => s.answered(waiting));
+      assert.equal(s.answer(waiting).code, "126");
+      assert.equal(s.answer(waiting).err, `${hfRefusal("cutout")}\n`);
+      assert.equal(s.hfRuns().length, 1);
+    } finally {
+      await first.end();
+      await s.server.stop();
+    }
+  });
+
+  it("says in one fixed line that the cutout ended badly", async () => {
+    const s = serving({ cutout: cutoutSetUp, deps: { name: SLUG } });
+    try {
+      cut(s);
+      writeFileSync(join(s.project, "stand-in-fail"), "");
+      const id = s.request(s.project, [...CUTOUT_WORDS]);
+      await until(() => s.answered(id));
+      assert.equal(s.answer(id).code, "7");
+      assert.ok(s.said.includes(`A HyperFrames remove-background of Reel Kit's worker for ${SLUG} ended 7.`), s.said.join(" | "));
     } finally {
       await s.server.stop();
     }

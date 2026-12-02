@@ -248,6 +248,20 @@ export function cutoutProfile({ checkout, project, kit, rkHome, facts, tmp, cuto
   return `${lines.join("\n")}\n`;
 }
 
+/** The real paths of the programs the cutout runs: Studio's node (`node`), and the ffmpeg and ffprobe Reel Kit's tools/bin leads to
+    (HyperFrames is given both by name: hyperframesPins). A link that leads nowhere is left out. */
+export function cutoutProgramsOf(home, node) {
+  const found = [];
+  for (const path of [node, join(binDir(home), "ffmpeg"), join(binDir(home), "ffprobe")]) {
+    try {
+      found.push(realpathSync(path));
+    } catch {
+      // not there
+    }
+  }
+  return unique(found);
+}
+
 /** The real paths of the programs a render runs that live outside the places it reads: Studio's node (`node`) and what each entry of Reel
     Kit's tools/bin links to (its node, ffmpeg, ffprobe and Python; its npx is a file there). A link that leads nowhere is left out. */
 export function programsOf(home, node) {

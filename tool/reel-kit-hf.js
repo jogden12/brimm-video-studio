@@ -14,6 +14,10 @@
 //     in an environment that is Studio's alone: nothing of the request's, of the asking command's, or of a file in the folder;
 //   - the answer (what it printed, and how it ended) is written where the worker reads and never writes, REEL_KIT_HOME's
 //     `tools/studio/hf-answers/<slug>/<id>/`: `out`, `err`, then `code`, which the npx waits for.
+//   - cutout.py's background removal (the table's one shape of it: Jason, 2026-12-02, "Build it, after this merge") runs the same way
+//     but under the cutout's own profile (reel-kit-profile.js cutoutProfile: no network at all, and of the cutout's home only its model
+//     and onnxruntime-node) and with that home as HOME, where HyperFrames finds both (reel-kit.js cutoutLayout). On a Mac whose cutout
+//     isn't set up it is refused in a line that says so, and nothing is run: HyperFrames would try to download both.
 //
 // What holds, whatever the worker's code does (the RK21 design review's list, 2026-12-01):
 //   - Studio writes nothing in the folder the worker writes, never through a path the worker can change, and takes no path from a
@@ -324,6 +328,9 @@ export async function stopLeft(entries, { grace, alive, wait, run = spawnSync, k
     - `profile`, the file of Studio's sandbox-exec profile for this run's project (written by the runner, out of the worker's reach),
       `node` and `cli` (Studio's node and the pinned HyperFrames program), `env` (the whole environment of every run: Studio's own,
       never the two folders, nothing from a request), and `tools` (`{ project, kit, rkHome, bin }`, what the table judges by);
+    - `cutout`, `{ profile, env }` when this Mac's cutout is set up (reel-kit-install.js cutoutReady), null when it is not: the profile
+      file and the whole environment cutout.py's background removal runs with, in place of `profile` and `env` (the table says which
+      call that is: hfDecision's `cutout`). With none, that call is refused in its own line ("cutoutMissing");
     - `name`, what the log calls the run; `log`; `running`, called with the list `[{ pid, start }]` of the calls now running, each
       leading a process group of its own, whenever it changes (the runner keeps it in the Mac's worker record, where the next job finds
       it, to stop what a dead runner left); `startOf` (the worker's processStart); `alive` (whether a pid still runs);
@@ -349,7 +356,7 @@ export async function stopLeft(entries, { grace, alive, wait, run = spawnSync, k
     (stopCall) and waits for them (a call it cut short gets no answer), then takes the answers' folder away; asked again, it gives
     the same promise. Nothing a request holds can throw out of a look: a fault refuses that one request. */
 export function serveHyperframes({
-  ask, answers, profile, node, cli, env, tools, name = "", sandboxExec, every = 200, limit = HF_MS, atOnce = HF_AT_ONCE, most = ASKS_MOST,
+  ask, answers, profile, node, cli, env, tools, cutout = null, name = "", sandboxExec, every = 200, limit = HF_MS, atOnce = HF_AT_ONCE, most = ASKS_MOST,
   grace = 5000, settle = 2000, track = 2000, under = UNDER_MOST, wait = (ms) => new Promise((r) => setTimeout(r, ms)), startOf = () => null, alive = isRunning,
   run = spawnSync, kill = (target, signal) => process.kill(target, signal), decide = hfDecision, running = () => {}, log = () => {},
   clock = (ms, fn) => {
@@ -403,7 +410,7 @@ export function serveHyperframes({
     }
   };
   const refuse = (id, text = HF_REFUSED) => answer(id, { err: `${text}\n`, code: CODE_REFUSED });
-  const start = ({ id, cwd, args, asker }) => {
+  const start = ({ id, cwd, args, asker, isCutout }) => {
     const call = { id, asker, command: args[0], pid: null, start: null, under: new Map(), full: false, exited: false, timedOut: false, cancelled: false, closed: Promise.resolve() };
     // Judged again now that its turn has come: the worker's code may have changed the folder since (a card's folder swapped for a link
     // to the video's). Only a request that is still allowed, in the very folder first judged, is run. A small window stays between
@@ -414,14 +421,16 @@ export function serveHyperframes({
     } catch {
       still = null;
     }
-    if (still?.decision !== "run" || still.cwd !== cwd) {
+    if (still?.decision !== "run" || still.cwd !== cwd || still.cutout !== isCutout) {
       refuse(id, hfRefusal(still?.why));
       log(`A HyperFrames request${of} was refused when its turn came: ${hfSaid(args, still?.why ?? "folder")}.`);
       return;
     }
+    // The cutout runs under its own profile and with its own home; it is never put in line without them (look).
+    const use = isCutout ? cutout : { profile, env };
     let child;
     try {
-      child = spawn(sandboxExec, ["-f", profile, node, cli, ...args], { cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+      child = spawn(sandboxExec, ["-f", use.profile, node, cli, ...args], { cwd, env: use.env, stdio: ["ignore", "pipe", "pipe"], detached: true });
     } catch (e) {
       refuse(id, "Studio couldn't start HyperFrames.");
       log(`A HyperFrames request${of} could not be started: ${e.code || e.message}.`);
@@ -464,9 +473,9 @@ export function serveHyperframes({
           } else {
             const ended = Number.isInteger(code) ? code : 128 + 9;
             answer(id, { out, err, code: ended });
-            // A snapshot or a render that ends badly is said, for Jason: the command's name and the number, none of its bytes. Never
-            // for check or lint, which end nonzero on ordinary findings.
-            if (ended !== 0 && (call.command === "snapshot" || call.command === "render")) log(`A HyperFrames ${call.command}${of} ended ${ended}.`);
+            // A snapshot, a render or the cutout that ends badly is said, for Jason: the command's name and the number, none of its
+            // bytes. Never for check or lint, which end nonzero on ordinary findings.
+            if (ended !== 0 && ["snapshot", "render", "remove-background"].includes(call.command)) log(`A HyperFrames ${call.command}${of} ended ${ended}.`);
           }
         }
         tell();
@@ -568,7 +577,13 @@ export function serveHyperframes({
           log(`A HyperFrames request${of} was refused: ${hfSaid(request.args, decision?.why)}.`);
           continue;
         }
-        line.push({ id, cwd: decision.cwd, args: request.args, asker: request.pid });
+        const isCutout = decision.cutout === true;
+        if (isCutout && (cutout === null || typeof cutout?.profile !== "string" || cutout.env === null || typeof cutout.env !== "object")) {
+          refuse(id, hfRefusal("cutoutMissing"));
+          log(`A HyperFrames request${of} was refused: ${hfSaid(request.args, "cutoutMissing")}.`);
+          continue;
+        }
+        line.push({ id, cwd: decision.cwd, args: request.args, asker: request.pid, isCutout });
       } catch (e) {
         refuse(id);
         log(`A HyperFrames request${of} could not be judged, so it was refused: ${e.code || e.name}.`);

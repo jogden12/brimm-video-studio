@@ -28,9 +28,10 @@ her own library, Reel Kit's own tools and HyperFrames. HyperFrames' headless bro
 each call against this same list and runs it in a sandbox of its own (no internet, writes only in `PROJECT` and `TMPDIR`). Reel Kit's
 own scripts that use HyperFrames (`storyboard.py`, `fxsandbox.py`, `fxclip.py`, and `board.py` in a style job) go the same way, with
 nothing for you to do. A HyperFrames call that ends 126 with a line starting "Studio's Reel Kit worker" was refused: it is not tried
-another way. Two things Studio refuses for now, each with a line that says so: HyperFrames' background removal (so `cutout.py`
-can't make the cutout yet), and a browser for an effect's own script. A call is stopped when the command that asked for it ends,
-so give a long command its time: pass a `timeout` of 600000 with `storyboard.py`, `fxsandbox.py`, `fxclip.py` and a card's
+another way. HyperFrames' background removal runs only as `cutout.py` asks for it (Studio runs it in a sandbox of its own, with no
+network at all); when the cutout isn't set up on this Mac yet, Studio refuses it in a line that says so. A browser for
+an effect's own script is refused, in a line of its own. A call is stopped when the command that asked for it ends, so give a
+long command its time: pass a `timeout` of 600000 with `storyboard.py`, `fxsandbox.py`, `fxclip.py`, `cutout.py` and a card's
 `render`. Studio looks over the project
 before and after every run, once your process group has stopped (a process still holding the project open is noted, not stopped): one of Studio's
 own names anywhere in it, in any case or any letters the Mac's disk takes for the same name, that Studio did not write itself (it
@@ -114,8 +115,9 @@ Read Reel Kit's mode file (`KIT/modes/HIFI.md`, `LOFI.md` or `SHOWCASE.md`, by `
 As Reel Kit's step 2: the first transcript (`words.py`), the pauses (`"BIN/ffmpeg" -protocol_whitelist file,pipe -i "PROJECT/source/clip.mp4" -af
 silencedetect=noise=-35dB:d=0.25 -f null -`, with the whitelist first), `KEEP`, `FRAMES`, `SHOTS`, `HOLD`, `PROMPT` and `FIXES`,
 then `cut.py --plan`, `cut.py` and `words.py` again. Copy `assets/aroll.mp4` to `public/clean.mp4` with `/bin/cp`. Run the
-cutout (`cutout.py`) in the foreground when anything goes behind the head. (For now Studio refuses the background removal it
-needs, as said above: an edit that needs the cutout meets a refused step.)
+cutout (`cutout.py`) in the foreground, with its `timeout` of 600000, when anything goes behind the head. It takes about 7 seconds
+for each second of the cut, so a long cut may not finish in ten minutes. A cutout that is refused or stopped for time is a refused
+step (below): don't run it again.
 
 ### beats (Reel Kit's step 3)
 As Reel Kit's step 3, with these changes:
