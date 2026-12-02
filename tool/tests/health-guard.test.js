@@ -65,7 +65,7 @@ describe("the guard's canned cases, as installed", () => {
     assert.deepEqual(answers.filter((a) => !a.ok), []);
     assert.equal(result, "ok");
   });
-  it("reads an allow", () => assert.deepEqual(ask("edit").decision, "allow"));
+  it("reads an allow", () => assert.equal(ask("edit").decision, "allow"));
   it("reads a deny with its reason", () => assert.deepEqual(ask("date"), { decision: "deny", reason: GUARD_REFUSED }));
   it("reads a pass", () => assert.equal(ask("read-inside").decision, "pass"));
   it("reads a block", () => assert.equal(ask("no-node").decision, "blocked"));
@@ -129,6 +129,16 @@ describe("the guard's canned cases, as installed", () => {
   });
   it("cannot run when its home cannot be made", () => {
     assert.equal(runGuardCases({ checkout: THIS_CHECKOUT, node: process.execPath, tmp: join(home, "no-such-folder") }).result, "fail:could-not-run");
+  });
+  it("lets a fault in its own code be seen, not taken for a Mac that cannot run it, and still takes the home away", () => {
+    const parent = realpathSync(mkdtempSync(join(tmpdir(), "brimm-health-guard-parent-")));
+    try {
+      const spawn = () => { throw new TypeError("a fault in the code"); };
+      assert.throws(() => runGuardCases({ checkout: THIS_CHECKOUT, node: process.execPath, tmp: parent, spawn }), TypeError);
+      assert.deepEqual(readdirSync(parent), []);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
   });
   it("is wrong when one case answers otherwise", () => {
     const allowAll = () => ({ status: 0, stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "" } }), stderr: "" });

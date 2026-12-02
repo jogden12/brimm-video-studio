@@ -66,8 +66,13 @@ export const runGuardCases = ({ checkout, node, tmp = tmpdir(), spawn = spawnSyn
   }
   try {
     const folder = join(home, "BRIMM Video Studio");
-    mkdirSync(folder);
-    writeFileSync(join(folder, "CLAUDE.md"), "Studio Check\n");
+    // Only a folder or CLAUDE.md that cannot be written means this Mac cannot run the cases; a fault in the code below is let throw.
+    try {
+      mkdirSync(folder);
+      writeFileSync(join(folder, "CLAUDE.md"), "Studio Check\n");
+    } catch {
+      return { result: "fail:could-not-run", answers: [] };
+    }
     const guard = join(checkout, "tool", "studio", "guard.sh");
     const answers = guardCases({ checkout, node, folder }).map((c) => {
       const got = askGuard({ guard, node: c.node ?? node, folder, home, input: typeof c.input === "string" ? c.input : JSON.stringify(c.input), spawn });
@@ -78,9 +83,10 @@ export const runGuardCases = ({ checkout, node, tmp = tmpdir(), spawn = spawnSyn
     if (answers.some((a) => a.decision === "could-not-run") || others.every((a) => a.decision === "blocked")) return { result: "fail:could-not-run", answers };
     if (answers.some((a) => !a.ok)) return { result: "fail:wrong", answers };
     return { result: "ok", answers };
-  } catch {
-    return { result: "fail:could-not-run", answers: [] };
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    // A home that cannot be taken away does not replace the answer.
+    try {
+      rmSync(home, { recursive: true, force: true });
+    } catch {}
   }
 };
