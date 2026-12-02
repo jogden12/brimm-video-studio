@@ -209,7 +209,7 @@ func stateValue(_ s: SetupState, undecoded: Int) -> [String: Any] {
         "step": orNull(s.step.map(stepValue)), "question": orNull(s.question.map(questionValue)), "bars": s.bars.map(barValue),
         "review": orNull(s.review.map(summaryValue)), "result": orNull(s.result.map(summaryValue)), "status": orNull(s.status.map(summaryValue)),
         "done": orNull(s.done.map(doneValue)), "failure": orNull(s.failure.map(failureValue)),
-        "running": s.running, "installing": s.installing, "awaitingCheck": s.awaitingCheck, "undecoded": undecoded,
+        "running": s.running, "installing": s.installing, "checking": s.checking, "awaitingCheck": s.awaitingCheck, "undecoded": undecoded,
         "quit": quitRule(s).rawValue, "shouldCheck": shouldCheck(s),
     ]
 }

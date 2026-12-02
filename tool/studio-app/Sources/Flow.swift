@@ -73,7 +73,8 @@ enum Quit: String {
 }
 
 func quitRule(_ state: SetupState) -> Quit {
-    if state.installing { return .wait }
+    // Once Studio Check has begun, the installer has ended: the engine ignores the cancel and finishes on its own.
+    if state.installing && !state.checking { return .wait }
     if state.running { return .cancel }
     return .now
 }
