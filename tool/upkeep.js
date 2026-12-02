@@ -213,9 +213,10 @@ export function checkDue(status, build, now) {
     settings, for the line. */
 async function decide(deps, found) {
   const { home, build, now, kick } = deps;
-  if (!isInstalled(build) || build.broken) return "none";
+  // The settings are asked first, so that the line says their updates even on a run that ends at once.
   const kind = deps.kind();
   found.settings = kind?.settings;
+  if (!isInstalled(build) || build.broken) return "none";
   if (kind?.kind !== "installed") return "none";
   if (deps.holder() !== 0) return "none";
 

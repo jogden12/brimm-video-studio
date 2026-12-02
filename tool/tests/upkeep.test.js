@@ -142,6 +142,17 @@ describe("upkeep's run", () => {
     } finally {
       w.cleanup();
     }
+
+    // A run that ends at once still says the settings' updates: a checkout's build, or a build file that is broken.
+    for (const build of [{ mode: "dev" }, { ...INSTALLED, broken: true }]) {
+      w = world({ settings: { updates: "early" } });
+      try {
+        assert.deepEqual((await run(w, { build })).line, { next: "none", updates: "early" }, JSON.stringify(build));
+        assert.deepEqual(w.log, ["kind"], JSON.stringify(build));
+      } finally {
+        w.cleanup();
+      }
+    }
   });
 
   it("the note decides the run after the swap", async () => {
