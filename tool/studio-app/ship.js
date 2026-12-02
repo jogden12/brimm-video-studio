@@ -39,6 +39,11 @@ export const LOCK_FILES = ["tool/studio.js", "tool/open-lock.js", "tool/held.js"
 export const PROMOTE_WAIT_MS = 86400000;
 /** The promotion's flags, in the order shipped.json records them. */
 export const FLAGS = ["now", "without-canary", "lock-checked"];
+/**
+ * The versions a Mac's status can carry: health-status.js's APP_VERSION, the same pattern (a test pins it). It is not imported, because
+ * health-status.js reaches the whole of tool/ through settings.js, and a release's world holds only what ship.js needs.
+ */
+export const APP_VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}(-(alpha|beta|rc)\.\d{1,6})?$/;
 
 const HOUR_MS = 3600000;
 /** A time as shipped.json keeps it: UTC, with milliseconds. */
@@ -366,7 +371,8 @@ function command(args) {
 
   if (which === "next") {
     const [localFile, liveFile, version] = rest;
-    if (!VERSION.test(version)) return { fault: "The version is not one like 1.0.0 or 1.0.0-beta.1." };
+    // Also one a Mac's status can carry, so that Studio Check can say the Mac is on it.
+    if (!VERSION.test(version) || !APP_VERSION.test(version)) return { fault: "The version is not one like 1.0.0 or 1.0.0-beta.1." };
     let local;
     try {
       local = readIfThere(localFile);

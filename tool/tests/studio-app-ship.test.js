@@ -639,11 +639,18 @@ describe("ship.sh", { skip: notAMac }, () => {
         ["--version", VERSION, "--step-limit", "12=5"],
         ["--version", VERSION, "--step-limit", "4=soon"],
         ["--version", VERSION, "--in-worktree", w.main],
+        // A version a Mac's status cannot carry (health-status.js APP_VERSION).
+        ["--version", "1.1.0-beta"],
+        ["--version", "1.0.1-rc1"],
+        ["--version", "1.0.0-RC.1"],
       ]) {
         const r = w.ship(args);
         assert.equal(r.status, 2, `${args.join(" ")}: ${said(r)}`);
         assert.equal(w.ranText(), "", args.join(" "));
       }
+      // A pre-release a Mac's status can carry is still taken (1.0.5 is taken by every other test here).
+      const beta = w.ship(["--version", "1.0.0-beta.4", "--print"]);
+      assert.equal(beta.status, 0, said(beta));
     }));
 
   it("build, notarize and check, in order", () =>

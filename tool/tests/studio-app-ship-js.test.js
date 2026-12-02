@@ -10,7 +10,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { appcastItems } from "../update-check.js";
 import { FEED_SIGNED, RELEASES_URL } from "../studio-app/release.js";
+import { APP_VERSION as STATUS_APP_VERSION } from "../health-status.js";
 import {
+  APP_VERSION,
   FLAGS,
   LAUNCH_WORDS,
   LOCK_FILES,
@@ -385,6 +387,13 @@ describe("ship.js", () => {
       assert.equal(ship().status, 2);
       assert.equal(ship("verdict", shipped, "5", day, "maybe", "-", "-").status, 2);
       assert.equal(ship("verdict", shipped, "5", day, "ok", "-", "-", "soon").status, 2);
+
+      // next takes only a version a Mac's status can carry (health-status.js APP_VERSION, which ship.js keeps the same).
+      assert.equal(APP_VERSION.source, STATUS_APP_VERSION.source);
+      assert.equal(APP_VERSION.flags, STATUS_APP_VERSION.flags);
+      writeFileSync(live, appcast(B5, B4, B3));
+      for (const version of ["1.1.0-beta", "1.0.1-rc1", "1.0.0-RC.1"]) assert.equal(ship("next", local, live, version).status, 2, version);
+      for (const version of ["1.0.6", "1.0.6-beta.4"]) assert.equal(ship("next", local, live, version).status, 0, version);
     });
   });
 });

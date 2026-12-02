@@ -124,8 +124,9 @@ if [[ -n $promote ]]; then
 else
   # The promotion's flags are taken only with --promote.
   (( ${#flags} == 0 )) || usage
-  # The version is one build.js's VERSION takes, so that it names one folder under the builds folder.
-  [[ $version =~ '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' ]] || usage
+  # The version is one build.js's VERSION takes, so that it names one folder under the builds folder, and one a Mac's status can
+  # carry (health-status.js APP_VERSION), so that Studio Check can say the Mac is on it.
+  [[ $version =~ '^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(-(alpha|beta|rc)\.[0-9]{1,6})?$' ]] || usage
   [[ -z $commit || $commit =~ '^[0-9a-f]{40}$' ]] || usage
   [[ -z $in_worktree || $in_worktree =~ '^[0-9a-f]{40}$' ]] || usage
 fi
