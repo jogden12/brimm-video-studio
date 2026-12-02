@@ -4,7 +4,7 @@
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1263,6 +1263,28 @@ describe("writing her folder", () => {
       rewritten(w.home, { checkout: w.checkout, node: w.node, lock: "open", facts: w.facts });
     } finally {
       w.done();
+    }
+  });
+  it("replaces a link put at one of her folder's names with a plain file and leaves what it led to as it was, and a mode changed by hand goes back to a new file's", () => {
+    const home = mkdtempSync(join(tmpdir(), "brimm-studio-link-"));
+    const elsewhere = mkdtempSync(join(tmpdir(), "brimm-studio-elsewhere-"));
+    try {
+      const folder = writeStudio(home, { checkout: CHECKOUT, node: NODE });
+      const settings = join(folder, ".claude/settings.json");
+      const led = join(elsewhere, "settings.json");
+      writeFileSync(led, "not hers");
+      rmSync(settings);
+      symlinkSync(led, settings);
+      chmodSync(join(folder, "CLAUDE.md"), 0o640);
+      writeStudio(home, { checkout: CHECKOUT, node: NODE });
+      assert.ok(lstatSync(settings).isFile(), "the link at settings.json was replaced by a plain file");
+      assert.equal(readFileSync(settings, "utf8"), studioFiles({ checkout: CHECKOUT, node: NODE, folder })[".claude/settings.json"]);
+      assert.equal(readFileSync(led, "utf8"), "not hers", "the file the link led to was written through");
+      // script.md was written fresh by the same run, so its mode is a new file's.
+      assert.equal(statSync(join(folder, "CLAUDE.md")).mode & 0o777, statSync(join(folder, ".claude/skills/brimm-edit/script.md")).mode & 0o777, "CLAUDE.md kept the mode changed by hand");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(elsewhere, { recursive: true, force: true });
     }
   });
   it("tells Claude in its CLAUDE.md to use the skill, run nothing else, and speak plainly", () => {

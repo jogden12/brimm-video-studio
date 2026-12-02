@@ -259,6 +259,8 @@ export function writeStudio(home, { checkout, node, lock = "strict", facts }) {
     const target = join(folder, name);
     mkdirSync(dirname(target), { recursive: true });
     const temp = join(dirname(target), `.${basename(target)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
+    // The rename replaces the name itself: a link put at one of these names becomes a plain file, and what it led to is not
+    // written, and a file whose mode was changed by hand takes a new file's mode. Studio never puts either in her folder.
     try {
       writeFileSync(temp, text);
       renameSync(temp, target);
