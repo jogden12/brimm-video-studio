@@ -607,20 +607,21 @@ function soleFile(path, absent = false) {
   }
 }
 
-/** Why the background removal `words` run in `cwd` (real) is NOT cutout.py's, as a fixed word ("cutout"), or "" when it is: exactly
-    CUTOUT_WORDS, in an edit's own folder (never a style job's), its assets/ a folder of its own there (no link), its aroll.mp4 a plain
-    file of one name (no link, no hard link), and its subject.webm a plain file of one name or not there yet (HyperFrames writes it beside, then renames it over the name: never
-    a folder or a link there). */
+/** Why the background removal `words` run in `cwd` (real) may NOT be run, as a fixed word, or "" when it may: "cutout" when it is not
+    cutout.py's (exactly CUTOUT_WORDS, in an edit's own folder, never a style job's), and "cutoutFiles" when it is but the cut's files
+    are not as they must be (M6: cutout.py asks without looking): its assets/ a folder of its own there (no link), its aroll.mp4 a plain
+    file of one name (no link, no hard link), and its subject.webm a plain file of one name or not there yet (HyperFrames writes it
+    beside, then renames it over the name: never a folder or a link there). */
 function cutoutWhy(words, cwd, roots) {
   if (words.length !== CUTOUT_WORDS.length || words.some((word, i) => word.quoted || word.text !== CUTOUT_WORDS[i])) return "cutout";
   if (roots.style || cwd !== roots.project) return "cutout";
   const assets = join(roots.project, "assets");
   try {
-    if (!lstatSync(assets).isDirectory()) return "cutout";
+    if (!lstatSync(assets).isDirectory()) return "cutoutFiles";
   } catch {
-    return "cutout";
+    return "cutoutFiles";
   }
-  return soleFile(join(assets, "aroll.mp4")) && soleFile(join(assets, "subject.webm"), true) ? "" : "cutout";
+  return soleFile(join(assets, "aroll.mp4")) && soleFile(join(assets, "subject.webm"), true) ? "" : "cutoutFiles";
 }
 
 /** The one output a pass of layer-explode's film may name when HyperFrames runs in the folder at the real path `real`: Reel Kit's
@@ -668,8 +669,8 @@ function newFolder(output, folder) {
     - "words" for anything else after a command it knows: no folder or file named on its own (HyperFrames takes one as the project to
       work on, so the video could be rendered from a card's folder), no other option;
     - `remove-background` only as cutout.py asks for it (CUTOUT_WORDS, cutoutWhy), and "cutout" for any other (board.py's frame, an
-      effect's own script's), and "browser" for `browser` (an effect's own script asking where the browser is, to start it itself):
-      each refused in its own plain line;
+      effect's own script's), "cutoutFiles" for cutout.py's own before the cut's files are there as they must be, and "browser" for
+      `browser` (an effect's own script asking where the browser is, to start it itself): each refused in its own plain line;
     - "command" for every other command (publish, cloud, lambda, cloudrun, auth, preview, open, …).
     For Studio's final render alone (`roots.final`, the render's own name, which only hfDecision takes, from the context Studio's render
     gives its broker: never the hook, whose context is its own command line), the table is finalWhy's, and nothing above applies. */
@@ -877,10 +878,11 @@ export function workerDecision(input, ctx) {
 
 /** What a refused HyperFrames request is told. */
 export const HF_REFUSED = "Studio's Reel Kit worker does not run HyperFrames that way: only what tool/reel-kit/WORKER.md lists, inside this project.";
-/** What the two refusals with a reason of their own are told, each one fixed line. */
+/** What each refusal with a reason of its own is told, one fixed line each. */
 const HF_REFUSALS = Object.freeze({
   cutout: "Studio's Reel Kit worker runs HyperFrames' background removal only as cutout.py asks for it, in the edit's own folder: no other cutout is made here.",
   cutoutMissing: "Studio's Reel Kit worker can't make the cutout yet: it isn't set up on this Mac, and Reel Kit's install sets it up. Ask Jason.",
+  cutoutFiles: "Studio's Reel Kit worker makes the cutout only from the cut in assets/: aroll.mp4 a plain file of its own (run cut.py first), and subject.webm a plain file or not there yet.",
   browser: "Studio's Reel Kit worker has no browser to hand to a script: an effect whose own script starts a browser can't be made here."
 });
 /** The one line a refused request is told, by the table's reason `why`. */
@@ -889,6 +891,7 @@ export const hfRefusal = (why) => (typeof why === "string" && Object.hasOwn(HF_R
 const HF_WHYS = Object.freeze({
   command: "not a command Studio runs", folder: "not in a folder it may run in", words: "not with those words", output: "its output is not where it may write",
   cutout: "not the cutout cutout.py asks for", cutoutMissing: "the cutout is not set up on this Mac", browser: "no browser is handed to a script",
+  cutoutFiles: "the cut is not there yet, or its files are not plain ones",
   request: "it was not a request Studio reads"
 });
 /** HyperFrames 0.8.139's commands, by name: the only words of a request a log may hold. */

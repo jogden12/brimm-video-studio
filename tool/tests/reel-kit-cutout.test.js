@@ -100,19 +100,22 @@ describe("the table admits exactly cutout.py's own call", () => {
       return [said.decision, said.why];
     };
     const assets = (w) => join(w.project, "assets");
+    // cutout.py's own call, in the edit's own folder, with the cut's files not as they must be: a word and a line of its own (M6), never
+    // "only as cutout.py asks for it", which it was. No assets/ at all: cut.py has not run yet.
+    assert.deepEqual(refusedFor((w) => rmSync(assets(w), { recursive: true })), ["refuse", "cutoutFiles"]);
     // assets/ a link: out of the project, or to another folder in it.
-    assert.deepEqual(refusedFor((w) => (rmSync(assets(w), { recursive: true }), symlinkSync(w.outside, assets(w)))), ["refuse", "cutout"]);
-    assert.deepEqual(refusedFor((w) => (rmSync(assets(w), { recursive: true }), symlinkSync(join(w.project, "public"), assets(w)))), ["refuse", "cutout"]);
+    assert.deepEqual(refusedFor((w) => (rmSync(assets(w), { recursive: true }), symlinkSync(w.outside, assets(w)))), ["refuse", "cutoutFiles"]);
+    assert.deepEqual(refusedFor((w) => (rmSync(assets(w), { recursive: true }), symlinkSync(join(w.project, "public"), assets(w)))), ["refuse", "cutoutFiles"]);
     // aroll.mp4 a link to her file, a folder, or not there.
-    assert.deepEqual(refusedFor((w) => (rmSync(join(assets(w), "aroll.mp4")), symlinkSync(join(w.outside, "her.mp4"), join(assets(w), "aroll.mp4")))), ["refuse", "cutout"]);
-    assert.deepEqual(refusedFor((w) => (rmSync(join(assets(w), "aroll.mp4")), mkdirSync(join(assets(w), "aroll.mp4")))), ["refuse", "cutout"]);
-    assert.deepEqual(refusedFor((w) => rmSync(join(assets(w), "aroll.mp4"))), ["refuse", "cutout"]);
+    assert.deepEqual(refusedFor((w) => (rmSync(join(assets(w), "aroll.mp4")), symlinkSync(join(w.outside, "her.mp4"), join(assets(w), "aroll.mp4")))), ["refuse", "cutoutFiles"]);
+    assert.deepEqual(refusedFor((w) => (rmSync(join(assets(w), "aroll.mp4")), mkdirSync(join(assets(w), "aroll.mp4")))), ["refuse", "cutoutFiles"]);
+    assert.deepEqual(refusedFor((w) => rmSync(join(assets(w), "aroll.mp4"))), ["refuse", "cutoutFiles"]);
     // A hard link is a plain file to a sandbox: aroll.mp4 with a second name (her file's) is not the edit's own picture.
-    assert.deepEqual(refusedFor((w) => (rmSync(join(assets(w), "aroll.mp4")), linkSync(join(w.outside, "her.mp4"), join(assets(w), "aroll.mp4")))), ["refuse", "cutout"]);
+    assert.deepEqual(refusedFor((w) => (rmSync(join(assets(w), "aroll.mp4")), linkSync(join(w.outside, "her.mp4"), join(assets(w), "aroll.mp4")))), ["refuse", "cutoutFiles"]);
     // subject.webm a link (HyperFrames renames its output over the name, so a link there would be replaced, but nothing is run through
     // one) or a folder.
-    assert.deepEqual(refusedFor((w) => symlinkSync(join(w.outside, "her.mp4"), join(assets(w), "subject.webm"))), ["refuse", "cutout"]);
-    assert.deepEqual(refusedFor((w) => mkdirSync(join(assets(w), "subject.webm"))), ["refuse", "cutout"]);
+    assert.deepEqual(refusedFor((w) => symlinkSync(join(w.outside, "her.mp4"), join(assets(w), "subject.webm"))), ["refuse", "cutoutFiles"]);
+    assert.deepEqual(refusedFor((w) => mkdirSync(join(assets(w), "subject.webm"))), ["refuse", "cutoutFiles"]);
     // The project itself reached by a link is judged by its real path, as every call is: it is the project, and runs.
     const w = world();
     const link = join(w.home, "a-link");
@@ -126,12 +129,15 @@ describe("the table admits exactly cutout.py's own call", () => {
     assert.equal(hooked(w, join(w.project, "public"), [...CUTOUT_WORDS]), "deny");
   });
 
-  it("says why in one plain line each: any other background removal, and a Mac whose cutout isn't set up", () => {
+  it("says why in one plain line each: any other background removal, cutout.py's own before the cut is there, and a Mac whose cutout isn't set up", () => {
     assert.match(hfRefusal("cutout"), /^Studio's Reel Kit worker [^\n]+cutout\.py/);
     assert.match(hfRefusal("cutoutMissing"), /^Studio's Reel Kit worker [^\n]+set up/);
     assert.match(hfRefusal("cutoutMissing"), /install/);
-    for (const line of [hfRefusal("cutout"), hfRefusal("cutoutMissing")]) assert.ok(!line.includes("\n") && line.length < 220, line);
-    assert.notEqual(hfRefusal("cutout"), hfRefusal("cutoutMissing"));
+    assert.match(hfRefusal("cutoutFiles"), /^Studio's Reel Kit worker makes the cutout only from the cut in assets\/: aroll\.mp4 a plain file of its own \(run cut\.py first\)/);
+    const lines = [hfRefusal("cutout"), hfRefusal("cutoutMissing"), hfRefusal("cutoutFiles")];
+    for (const line of lines) assert.ok(!line.includes("\n") && line.length < 220, line);
+    assert.equal(new Set(lines).size, 3);
+    assert.match(hfSaid(["remove-background", "S3CRET"], "cutoutFiles"), /^remove-background, the cut is not there yet, or its files are not plain ones$/);
     assert.match(hfSaid(["remove-background", "S3CRET"], "cutoutMissing"), /^remove-background, .*set up/);
     assert.doesNotMatch(hfSaid(["remove-background", "S3CRET"], "cutout"), /S3CRET/);
   });

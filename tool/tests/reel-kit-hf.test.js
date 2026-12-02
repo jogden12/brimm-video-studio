@@ -220,10 +220,10 @@ describe("the one table for HyperFrames: the hook's and Studio's own, exactly th
         assert.equal(hooked(w, join(w.project, at), [command]), "deny", command);
       }
     }
-    // cutout.py's own call, in the project's top, with no picture cut there to cut out: refused by the cutout's own line (the shapes the
-    // cutout runs in are tests/reel-kit-cutout.test.js's).
+    // cutout.py's own call, in the project's top, with no picture cut there to cut out: refused in the line for a cut that is not there
+    // yet (M6; the shapes the cutout runs in are tests/reel-kit-cutout.test.js's).
     const cutout = hfDecision({ cwd: w.project, args: ["remove-background", "assets/aroll.mp4", "-o", "assets/subject.webm", "--quality", "best"] }, w.ctx);
-    assert.deepEqual([cutout.decision, cutout.why], ["refuse", "cutout"]);
+    assert.deepEqual([cutout.decision, cutout.why], ["refuse", "cutoutFiles"]);
     assert.match(hfRefusal("cutout"), /cutout/);
     assert.match(hfRefusal("cutout"), /^Studio's Reel Kit worker /);
     const browser = hfDecision({ cwd: join(w.project, "fx", "f1"), args: ["browser", "path"] }, w.ctx);
@@ -581,7 +581,7 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
       await first.end();
       await until(() => s.answered(waiting));
       assert.equal(s.answer(waiting).code, "126");
-      assert.equal(s.answer(waiting).err, `${hfRefusal("cutout")}\n`);
+      assert.equal(s.answer(waiting).err, `${hfRefusal("cutoutFiles")}\n`);
       assert.equal(s.hfRuns().length, 1);
     } finally {
       await first.end();
