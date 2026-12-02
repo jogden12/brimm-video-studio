@@ -1,6 +1,6 @@
 // The one table for HyperFrames (reel-kit-worker-tools.js hfDecision, and the guard hook's workerDecision built on it): shapes the
 // review of RK21's branch (2026-12-01) found no test held. A long storyboard's snapshot, an output that reads as an option, a folder
-// deeper than an effect's sandbox's own, and the worker's allow list for `cd` saying what the hook does.
+// deeper than an effect's sandbox's own, and the worker's allow list for `--in` saying what the hook does.
 // Nothing is run: the table reads only the made-up folders below. Each home has a space in its name, as BRIMM Video Work has.
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
@@ -33,14 +33,15 @@ function world() {
 }
 const said = (w, at, args) => hfDecision({ cwd: at, args }, w.ctx).decision;
 const why = (w, at, args) => hfDecision({ cwd: at, args }, w.ctx).why;
-/** The worker's own command for the same words, as the hook is handed it: Reel Kit's npx by its whole path, then each word, one with
-    anything but plain letters in double quotes. */
+/** The worker's own command for the same words, as the hook is handed it: Reel Kit's npx by its whole path, the folder named with
+    `--in`, then each word, one with anything but plain letters in double quotes. The worker's shell is in the project's own folder,
+    as it always is: it never changes folder. */
 const hooked = (w, at, args) => {
   const word = (text) => (/^[A-Za-z0-9_./:,=+@%-]+$/.test(text) ? text : `"${text}"`);
-  const command = [`"${join(w.bin, "npx")}"`, "-y", `hyperframes@${PIN.hyperframes.version}`, ...args.map(word)].join(" ");
-  return workerDecision({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command, description: "a step" }, cwd: at, session_id: "s" }, w.ctx).decision;
+  const command = [`"${join(w.bin, "npx")}"`, "--in", `"${at}"`, "-y", `hyperframes@${PIN.hyperframes.version}`, ...args.map(word)].join(" ");
+  return workerDecision({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command, description: "a step" }, cwd: w.project, session_id: "s" }, w.ctx).decision;
 };
-/** The hook's answer to the worker's `cd` into `to`. */
+/** The hook's answer to a `cd` into `to`: the worker never changes folder. */
 const cd = (w, to) => workerDecision({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: `cd "${to}"`, description: "a step" }, cwd: w.project, session_id: "s" }, w.ctx).decision;
 const CARD = ["render", "-q", "delivery", "--quiet", "-o"];
 const CLIP = ["render", "-q", "looks", "--quiet", "-w", "3", "-o"];
@@ -78,7 +79,7 @@ describe("the table holds what no test held before", () => {
     }
   });
 
-  it("refuses a folder deeper than an effect's sandbox's own public/ and clip/, and the hook's cd into one", () => {
+  it("refuses a folder deeper than an effect's sandbox's own public/ and clip/, for Studio and for the hook's --in", () => {
     const w = world();
     const sb = join(w.project, "work", "sandbox", "s1");
     // Made first: a folder that is not there is refused for that alone.
@@ -93,8 +94,6 @@ describe("the table holds what no test held before", () => {
       assert.equal(why(w, at, args), "folder", at);
       assert.equal(hooked(w, at, args), "deny", `the hook: ${args.join(" ")} in ${at}`);
     }
-    assert.equal(cd(w, join(sb, "public", "deeper")), "deny");
-    assert.equal(cd(w, join(sb, "clip", "sub")), "deny");
   });
 });
 
@@ -110,16 +109,27 @@ describe("never the video's own render: what the table holds of it, and what it 
   });
 });
 
-describe("the worker's allow list for cd says what the hook does", () => {
-  it("allows cd into an effect's sandbox's public/ alone, never the sandbox's other folders", () => {
+describe("the worker's allow list for --in says what the hook does", () => {
+  it("names an effect's sandbox's public/ alone, never the sandbox's other folders, and no cd at all", () => {
     const w = world();
     const sb = join(w.project, "work", "sandbox", "s1");
     const { allowed } = WORKER_TOOLS(w.ctx);
-    assert.ok(allowed.includes(`Bash(cd "${w.project}/work/sandbox/*/public")`), allowed.join("\n"));
-    assert.ok(!allowed.includes(`Bash(cd "${w.project}/work/sandbox/*")`), "no cd into a sandbox's every folder");
-    assert.deepEqual(allowed.filter((rule) => rule.startsWith("Bash(cd ") && rule.includes("/work/")), [`Bash(cd "${w.project}/work/sandbox/*/public")`]);
-    // The hook, beside it.
-    assert.equal(cd(w, join(sb, "public")), "pass");
-    for (const to of [sb, join(sb, "clip"), join(sb, "clips")]) assert.equal(cd(w, to), "deny", to);
+    const npx = `"${join(w.bin, "npx")}"`;
+    const pin = `-y hyperframes@${PIN.hyperframes.version}`;
+    assert.ok(allowed.includes(`Bash(${npx} --in "${w.project}/work/sandbox/*/public" ${pin} check)`), allowed.join("\n"));
+    assert.deepEqual([...new Set(allowed.filter((rule) => rule.includes(" --in ") && rule.includes("/work/")).map((rule) => rule.split(" --in ")[1].split(" -y ")[0]))], [`"${w.project}/work/sandbox/*/public"`], "its public/ alone");
+    assert.deepEqual(allowed.filter((rule) => rule.startsWith("Bash(cd")), [], "no cd: the worker never changes folder");
+    assert.deepEqual(allowed.filter((rule) => rule.startsWith(`Bash(${npx} -y`)), [], "and no HyperFrames call without its folder named");
+    // The hook, beside it: the worker's own call in an effect's sandbox's public/, and in no other folder of the sandbox, though
+    // Studio's table runs Reel Kit's own clip render there (fxclip.py asks for it; the worker never does).
+    assert.equal(hooked(w, join(sb, "public"), ["check"]), "pass");
+    for (const to of [sb, join(sb, "clip"), join(sb, "clips")]) assert.equal(hooked(w, to, ["check"]), "deny", to);
+    assert.equal(said(w, join(sb, "clip"), [...CLIP, join(sb, "clips", "a.silent.mp4")]), "run", "Studio's table, for fxclip.py's own call");
+    assert.equal(hooked(w, join(sb, "clip"), [...CLIP, join(sb, "clips", "a.silent.mp4")]), "deny", "never the worker's own");
+    // And every cd is refused, into the project's own folder too, in a line that says how a folder is named.
+    for (const to of [w.project, join(w.project, "public"), join(sb, "public"), join(w.project, "cards", "c1")]) {
+      assert.equal(cd(w, to), "deny", to);
+      assert.match(workerDecision({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: `cd "${to}"`, description: "a step" }, cwd: w.project, session_id: "s" }, w.ctx).reason, /--in "<folder>"/);
+    }
   });
 });

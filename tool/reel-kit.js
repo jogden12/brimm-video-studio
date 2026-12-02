@@ -219,10 +219,14 @@ export const HF_ANSWERS = "STUDIO_HF_ANSWERS";
     option 1 has one that would start HyperFrames itself, in the worker's sandbox, where its Chrome can't run. The install's own look
     (reel-kit-stages.js binHolds) compares the whole text; this asks only that both folders are read, so that a worker is not started
     on a Mac where the answer is no. */
+/** How the npx's text takes a folder named with --in: the worker names the folder of every HyperFrames call of its own so (it never
+    changes folder: reel-kit-worker-tools.js), so an npx without it would refuse every one of them. */
+const NPX_IN = 'if [ "$1" = "--in" ]; then';
+
 export function npxAsks(home) {
   try {
     const text = readFileSync(join(binDir(home), "npx"), "utf8");
-    return text.includes(`"$${HF_ASK}"`) && text.includes(`"$${HF_ANSWERS}`);
+    return text.includes(`"$${HF_ASK}"`) && text.includes(`"$${HF_ANSWERS}`) && text.includes(NPX_IN);
   } catch {
     return false;
   }
@@ -253,6 +257,12 @@ export function npxShim({ node, cli, version }) {
   return `#!/bin/sh
 # Reel Kit's npx: it serves only the pinned HyperFrames and never reaches the network. Inside Studio's Reel Kit worker it starts
 # nothing itself: it leaves Studio a request and waits for the answer (Studio runs HyperFrames, under its own profile).
+# With --in "<folder>" as its first two words (Studio's own, for the worker and its helper agents, whose shell never leaves the
+# project's folder), it goes into that folder itself first, and carries on as if it had been run there.
+if [ "$1" = "--in" ]; then
+  [ $# -ge 2 ] && cd -- "$2" 2>/dev/null || { echo "Studio's npx could not go into the folder named with --in." >&2; exit 1; }
+  shift 2
+fi
 if [ "$1" = "-y" ] && [ "$2" = ${shellWord(`hyperframes@${version}`)} ]; then
   shift 2
   if [ -n ${ask} ] && [ -n "$${HF_ANSWERS}" ]; then

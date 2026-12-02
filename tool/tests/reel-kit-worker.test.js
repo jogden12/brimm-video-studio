@@ -23,7 +23,7 @@ import { ENVIRONMENT, studioFolder } from "../studio.js";
 import { CLAUDE_MODEL } from "../unedited.js";
 import {
   JOBS, OWN_NAMES, WORKER_MODEL, WORKER_TOOLS, enqueue, jobNotesFile, macLock, queuedOf, readWorkerStatus, workerStatusFile as statusFileOf, macWorkerFile, noteOwnFile, ownFile, processStart, queueFile, queuedFor, runJob, settingsFileOf, statusOf, stopLeftOver, usageLimited,
-  workerArgs, workerDecision, workerPrompt, workerSettings, workerStatusFile, workerTmp, hfProfileFile
+  WORKER_OFFERED, workerArgs, workerDecision, workerPrompt, workerSettings, workerStatusFile, workerTmp, hfProfileFile
 } from "../reel-kit-worker.js";
 import * as own from "../reel-kit-worker-own.js";
 import * as tools from "../reel-kit-worker-tools.js";
@@ -163,10 +163,10 @@ function listsAllow(lists, input) {
     if (name === "Bash" && tool === "Bash") {
       const command = String(args.command);
       if (/[;&|`$<>\n]/.test(command)) return false;
-      const loose = inner.endsWith(" *") ? inner.slice(0, -2) : null;
-      if (loose !== null) return command === loose || command.startsWith(`${loose} `);
-      const pattern = new RegExp(`^${inner.split("*").map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
-      return pattern.test(command);
+      // A rule that ends with " *" takes the words before it alone, or with any more after; a * inside a rule stands for anything.
+      const loose = inner.endsWith(" *");
+      const body = (loose ? inner.slice(0, -2) : inner).split("*").map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*");
+      return new RegExp(`^${body}${loose ? "(?: .*)?" : ""}$`).test(command);
     }
     if (name === "Agent" && tool === "Agent") return args.subagent_type === inner;
     return false;
@@ -189,11 +189,13 @@ describe("the worker's tools", () => {
       [bash(`${q(`${bin}/ffmpeg`)} ${WL} -y -ss 2.5 -i ${q(`${project}/source/clip.mp4`)} -frames:v 1 work/frame.jpg`, project), "a frame"],
       [bash(`${q(`${bin}/ffmpeg`)} ${WL} -i assets/aroll.mp4 -c copy public/clean.mp4`, project), "a copy of the cut"],
       [bash(`${q(`${bin}/ffprobe`)} ${WL} -v error -show_format ${q(`${project}/source/clip.mp4`)}`, project), "ffprobe"],
-      [bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 check`, join(project, "public")), "check in public"],
-      [bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 lint`, join(project, "cards", "c1")), "lint in a card"],
-      [bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 snapshot --at 1,2.5 --no-end --describe false`, join(project, "fx", "f1")), "snapshot in an effect"],
-      [bash(`cd ${q(`${project}/public`)}`, project), "cd into public"],
-      [bash(`cd ${q(`${project}/cards/c1`)}`, project), "cd into a card"]
+      // HyperFrames with its folder named: the worker's shell is in the project's own folder for every one of them.
+      [bash(`${q(`${bin}/npx`)} --in ${q(`${project}/public`)} -y hyperframes@0.8.139 check`, project), "check in public"],
+      [bash(`${q(`${bin}/npx`)} --in ${q(`${project}/cards/c1`)} -y hyperframes@0.8.139 lint`, project), "lint in a card"],
+      [bash(`${q(`${bin}/npx`)} --in ${q(`${project}/fx/f1`)} -y hyperframes@0.8.139 snapshot --at 1,2.5 --no-end --describe false`, project), "snapshot in an effect"],
+      [bash(`${q(`${bin}/npx`)} --in ${q(`${project}/cards/c1`)} -y hyperframes@0.8.139 render -q delivery --quiet -o c1.mp4`, project), "a card's render"],
+      // A helper agent's shell is put back in the project's folder after every call: its card's check runs from there all the same.
+      [call("Bash", { command: `${q(`${bin}/npx`)} --in ${q(`${project}/cards/c1`)} -y hyperframes@0.8.139 check`, description: "a step" }, project, { agent_id: "a1", agent_type: "general-purpose" }), "a helper agent's check of its card"]
     ];
     for (const [input, what] of passes) assert.equal(answer(w, input), "pass", what);
 
@@ -209,16 +211,35 @@ describe("the worker's tools", () => {
       [bash(`${q(`${bin}/ffmpeg`)} -f lavfi -i amovie=/etc/hosts -f null -`, project), "a filter reading outside"],
       [bash(`${q(`${bin}/ffmpeg`)} -i source/clip.mp4 -y studio.json`, project), "ffmpeg over Studio's own status"],
       [bash(`${q(`${bin}/ffmpeg`)} -i http://example.com/a.mp4 -f null -`, project), "a web address"],
-      [bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 check`, project), "check outside public, a card or an effect"],
-      [bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 render -o out.mp4`, join(project, "public")), "render"],
-      [bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.208 check`, join(project, "public")), "another HyperFrames"],
-      [bash(`${q(`${bin}/npx`)} hyperframes@0.8.139 check`, join(project, "public")), "npx without -y"],
-      [bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 publish`, join(project, "public")), "publish"],
+      [bash(`${q(`${bin}/npx`)} --in ${q(project)} -y hyperframes@0.8.139 check`, project), "check outside public, a card or an effect"],
+      [bash(`${q(`${bin}/npx`)} --in ${q(`${project}/work`)} -y hyperframes@0.8.139 check`, project), "check in a folder that is none of them"],
+      [bash(`${q(`${bin}/npx`)} --in ${q(`${project}/public`)} -y hyperframes@0.8.139 render -o out.mp4`, project), "render"],
+      [bash(`${q(`${bin}/npx`)} --in ${q(`${project}/public`)} -y hyperframes@0.8.208 check`, project), "another HyperFrames"],
+      [bash(`${q(`${bin}/npx`)} --in ${q(`${project}/public`)} hyperframes@0.8.139 check`, project), "npx without -y"],
+      [bash(`${q(`${bin}/npx`)} --in ${q(`${project}/public`)} -y hyperframes@0.8.139 publish`, project), "publish"],
+      [bash(`${q(`${bin}/npx`)} --in ${q(w.outside)} -y hyperframes@0.8.139 check`, project), "a folder outside the project"],
+      [bash(`${q(`${bin}/npx`)} --in ${q(`${project}/cards/../..`)} -y hyperframes@0.8.139 check`, project), "a folder climbing out"],
+      [bash(`${q(`${bin}/npx`)} --in ${q(`${project}/cards/none`)} -y hyperframes@0.8.139 check`, project), "a folder that is not there"],
+      [bash(`${q(`${bin}/npx`)} --in ${q("public")} -y hyperframes@0.8.139 check`, project), "a folder not named by its whole path"],
+      [bash(`${q(`${bin}/npx`)} --in ${project}/public -y hyperframes@0.8.139 check`, "/"), "a call from outside the project"],
+      [bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 --in ${q(`${project}/public`)} check`, project), "--in after the two words"],
+      [bash(`${q(`${bin}/npx`)} --in ${q(`${project}/public`)} --in ${q(`${project}/cards/c1`)} -y hyperframes@0.8.139 check`, project), "--in twice"],
+      [bash(`${q(`${bin}/npx`)} --in`, project), "--in with no folder"],
+      // Without its folder named it is refused wherever the shell is: the worker never changes folder, and never needs to.
+      [bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 check`, join(project, "public")), "check with no folder named, from public"],
+      [bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 check`, project), "check with no folder named, from the project"],
+      [bash(`cd ${q(`${project}/public`)}`, project), "cd into public"],
+      [bash(`cd ${q(`${project}/cards/c1`)}`, project), "cd into a card"],
+      [bash(`cd ${q(project)}`, join(project, "public")), "cd back to the project"],
       [bash(`cd ${q(w.outside)}`, project), "cd out of the project"],
       [bash(`cd ${q(`${project}/cards/../..`)}`, project), "cd climbing out"],
       [bash(`${q(`${bin}/ffprobe`)} ${WL} -v error`, w.outside), "a command run outside the project"]
     ];
     for (const [input, what] of refusals) assert.equal(answer(w, input), "deny", what);
+    // A cd, and HyperFrames with no folder named, are refused in a line that says how the folder is named.
+    for (const command of [`cd ${q(`${project}/public`)}`, `${q(`${bin}/npx`)} -y hyperframes@0.8.139 check`]) {
+      assert.match(workerDecision(bash(command, project), w.ctx).reason, /"BIN\/npx" --in "<folder>" -y hyperframes@0\.8\.139/, command);
+    }
 
     // No shell: a command is one program and its words, nothing the shell would act on.
     const words = `${q(`${bin}/ffprobe`)} ${WL} -v error source/clip.mp4`;
@@ -253,7 +274,19 @@ describe("the worker's tools", () => {
       call("RemoteTrigger", {}, project),
       call("CronCreate", {}, project),
       call("Workflow", {}, project),
-      call("SomeToolNobodyNamed", {}, project)
+      call("SomeToolNobodyNamed", {}, project),
+      // What the real worker's first line listed besides its own (RK21's second run, Claude Code 2.1.318). They are no longer
+      // offered (WORKER_OFFERED), and the hook refuses each all the same.
+      call("ToolSearch", { query: "select:Glob,Grep", max_results: 5 }, project),
+      call("DesignSync", {}, project),
+      call("EnterWorktree", { name: "x" }, project),
+      call("ExitWorktree", {}, project),
+      call("ListAgents", {}, project),
+      call("PushNotification", { message: "x" }, project),
+      call("ReportFindings", { findings: [] }, project),
+      call("ScheduleWakeup", { delaySeconds: 60, prompt: "x", reason: "x" }, project),
+      call("TaskStop", { task_id: "x" }, project),
+      call("Task", { description: "d", prompt: "p", subagent_type: "general-purpose", run_in_background: false }, project)
     ];
     for (const input of tools) assert.equal(answer(w, input), "deny", input.tool_name);
     for (const name of ["trials", "effect", "render"]) {
@@ -384,7 +417,8 @@ describe("the worker's tools", () => {
   it("lets a card render only into its own folder, never the video", () => {
     const w = world();
     const { project, bin } = w;
-    const render = (words, cwd) => answer(w, bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 render ${words}`, cwd));
+    // The folder is named in the command; the worker's shell is in the project's own folder.
+    const render = (words, at) => answer(w, bash(`${q(`${bin}/npx`)} --in ${q(at)} -y hyperframes@0.8.139 render ${words}`, project));
     const card = join(project, "cards", "c1");
     assert.equal(render("-q delivery --quiet -o c1.mp4", card), "pass", "CARD_BRIEF's render, in the card's folder");
     assert.equal(render(`--output ${q(`${card}/c1.mp4`)}`, card), "pass", "its output by a whole path");
@@ -476,8 +510,12 @@ describe("the worker's tools", () => {
       bash(`${q(py)} ${q(`${kit}/pipeline/render.py`)} ${q(project)}`, project),
       bash(`${q(`${bin}/ffmpeg`)} ${WL} -i source/clip.mp4 -f null -`, project),
       bash(`${q(`${bin}/ffprobe`)} ${WL} source/clip.mp4`, project),
+      bash(`${q(`${bin}/npx`)} --in ${q(`${project}/public`)} -y hyperframes@0.8.139 check`, project),
+      bash(`${q(`${bin}/npx`)} --in ${q(`${project}/fx/f1`)} -y hyperframes@0.8.139 snapshot --at 1,2.5 --no-end --describe false`, project),
+      bash(`${q(`${bin}/npx`)} --in ${q(`${project}/cards/c1`)} -y hyperframes@0.8.139 render -q delivery --quiet -o c1.mp4`, project),
+      bash(`${q(`${bin}/npx`)} --in ${q(`${project}/public`)} -y hyperframes@0.8.139 render -q delivery --quiet -o video.mp4`, project),
+      bash(`${q(`${bin}/npx`)} --in ${q(`${project}/work`)} -y hyperframes@0.8.139 check`, project),
       bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 check`, join(project, "public")),
-      bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 render -q delivery --quiet -o c1.mp4`, join(project, "cards", "c1")),
       bash(`/bin/cp ${q(`${w.rkHome}/vendor/gsap.min.js`)} ${q(`${project}/cards/c1/gsap.min.js`)}`, project),
       bash(`/bin/rm -rf ${q(`${project}/cards`)}`, project),
       bash(`${q(`${bin}/ffmpeg`)} ${WL} -i source/clip.mp4 -f null - ; id`, project),
@@ -509,9 +547,14 @@ describe("the worker's tools", () => {
     assert.ok(!args.some((arg) => arg.includes("Read(//p/**)") || arg.includes("ffmpeg")));
     // Each rule is one argument of its own, so a path with a space in it is never split.
     assert.deepEqual(args.slice(args.indexOf("--disallowedTools") + 1), ["WebFetch", "mcp__*"]);
-    for (const never of ["--mcp-config", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--add-dir", "--plugin-dir", "--agents", "--tools"]) {
+    for (const never of ["--mcp-config", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--add-dir", "--plugin-dir", "--agents"]) {
       assert.ok(!args.includes(never), never);
     }
+    // The tools it is offered are named (WORKER_OFFERED), one argument, just before the deny rules. Claude Code 2.1.318 offers no
+    // Glob and no Grep unless the launch names them (it puts `find` and `grep` in Bash in their place, which the guard refuses),
+    // and offers nine more it never needs. Naming them allows nothing: the settings file's lists and the hook still decide.
+    assert.deepEqual(WORKER_OFFERED, ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "Agent"]);
+    assert.deepEqual(args.slice(args.indexOf("--tools"), args.indexOf("--disallowedTools")), ["--tools", "Read,Write,Edit,Glob,Grep,Bash,Agent"]);
     assert.deepEqual(workerArgs({ settingsFile: "/s/w.json", allowed: [], disallowed: [], resume: "abc" }).slice(14, 16), ["--resume", "abc"]);
 
     const w = world();
@@ -1706,213 +1749,35 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
     assert.ok(!lines.some((line) => /HyperFrames/.test(line)), "it is not said as a fault of serving HyperFrames");
   });
 
-  it("takes away, with Claude Code's own folder, the links Reel Kit's scripts make of it; and no other link under that name", () => {
-    /** One look over a new project, set up by `make(w)`: what it gave, what it said, and the world. */
-    const looked = (make, more = {}) => {
-      const w = world();
-      const made = make(w) ?? {};
-      const lines = [];
-      return { w, ...made, ...own.sweepOwn({ file: ownFile(w.home, SLUG), dir: w.project, aside: asideOf(w), said: "In a test", log: (line) => lines.push(line), ...more }), lines };
-    };
-    const claudes = (w, ...ats) => {
-      for (const at of ats) mkdirSync(join(w.project, at, ".claude", ".cc-writes"), { recursive: true, mode: 0o700 });
-    };
-    const sandbox = (w) => {
-      const sb = join(w.project, "work", "sandbox", "s1");
-      for (const folder of ["public", "clip"]) mkdirSync(join(sb, folder), { recursive: true });
-      return sb;
-    };
-    const there = (path) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
-
-    // Claude Code's own, in each folder a command of the worker's ran in. fxsandbox.py then linked public/'s into the effect's
-    // sandbox by the project's path as the worker was given it, and fxclip.py that one into clip/ by its real path: the two
-    // spellings of one folder (this made-up project is under /var, which is /private/var).
-    const clean = looked((w) => {
-      assert.notEqual(realpathSync(w.project), w.project, "this test needs the project's path to have two spellings");
-      claudes(w, "", "public");
-      const sb = sandbox(w);
-      symlinkSync(join(w.project, "public", ".claude"), join(sb, "public", ".claude"));
-      symlinkSync(join(realpathSync(w.project), "public", ".claude"), join(sb, "clip", ".claude"));
-      return { sb };
-    });
-    assert.deepEqual([clean.planted, clean.left, clean.took], [[], [], [".claude", "public/.claude", "work/sandbox/s1/clip/.claude", "work/sandbox/s1/public/.claude"]], clean.lines.join(" | "));
-    for (const at of [".claude", "public/.claude", "work/sandbox/s1/public/.claude", "work/sandbox/s1/clip/.claude"]) assert.ok(!there(join(clean.w.project, at)), at);
-    assert.deepEqual(asides(clean.w), [], "nothing was set aside");
-    assert.deepEqual(clean.lines, [], "and nothing is said: both are Claude Code's and Reel Kit's own doing, every run");
-
-    // A real folder of Claude Code's own in the sandbox's public (a command was run there), and fxclip's link to it.
-    const real = looked((w) => {
-      const sb = sandbox(w);
-      claudes(w, "work/sandbox/s1/public");
-      symlinkSync(join(realpathSync(sb), "public", ".claude"), join(sb, "clip", ".claude"));
-    });
-    assert.deepEqual([real.planted, real.took], [[], ["work/sandbox/s1/clip/.claude", "work/sandbox/s1/public/.claude"]], real.lines.join(" | "));
-
-    // The folder a write was left half done in is set aside and said, as ever; the link to it goes with no word of its own.
-    const torn = looked((w) => {
-      claudes(w, "public");
-      writeFileSync(join(w.project, "public", ".claude", ".cc-writes", "half"), "x");
-      symlinkSync(join(w.project, "public", ".claude"), join(sandbox(w), "public", ".claude"));
-    });
-    assert.deepEqual([torn.planted, torn.torn, torn.left, torn.took], [["public/.claude"], ["public/.claude"], [], ["work/sandbox/s1/public/.claude"]], torn.lines.join(" | "));
-    assert.equal(torn.lines.length, 1, torn.lines.join(" | "));
-
-    // Every other link under the name is planted, set aside as a link, and what it leads to is left where it is.
-    const planted = (what, make, rel = "work/sandbox/s1/public/.claude") => {
-      const got = looked(make);
-      assert.deepEqual([got.planted.includes(rel), got.took.includes(rel)], [true, false], `${what}: ${JSON.stringify([got.planted, got.took])}`);
-      assert.ok(!there(join(got.w.project, rel)), `${what}: it is out of the project`);
-      assert.ok(lstatSync(join(asides(got.w)[0], rel)).isSymbolicLink(), `${what}: set aside, as the link it is`);
-      return got;
-    };
-    const out = planted("a link out of the project", (w) => {
-      claudes(w, "public");
-      mkdirSync(join(w.outside, ".claude", ".cc-writes"), { recursive: true });
-      symlinkSync(join(w.outside, ".claude"), join(sandbox(w), "public", ".claude"));
-    });
-    assert.ok(there(join(out.w.outside, ".claude", ".cc-writes")), "what it led to is as it was");
-    planted("a link to a folder that is not Claude Code's own", (w) => {
-      mkdirSync(join(w.project, "public", ".claude"), { recursive: true });
-      writeFileSync(join(w.project, "public", ".claude", "settings.json"), "{}\n");
-      symlinkSync(join(w.project, "public", ".claude"), join(sandbox(w), "public", ".claude"));
-    });
-    planted("a link to a folder of another name", (w) => {
-      claudes(w, "public");
-      symlinkSync(join(w.project, "public"), join(sandbox(w), "public", ".claude"));
-    });
-    planted("a link to nothing: no folder of Claude Code's was there", (w) => {
-      symlinkSync(join(w.project, "public", ".claude"), join(sandbox(w), "public", ".claude"));
-    });
-    planted("a link that names the folder from where it is, not by its whole path", (w) => {
-      claudes(w, "public");
-      symlinkSync(join("..", "..", "..", "..", "public", ".claude"), join(sandbox(w), "public", ".claude"));
-    });
-    planted("a link under another spelling of the name", (w) => {
-      claudes(w, "public");
-      symlinkSync(join(w.project, "public", ".claude"), join(sandbox(w), "public", ".Claude"));
-    }, "work/sandbox/s1/public/.Claude");
-    planted("a link under another of Studio's names", (w) => {
-      claudes(w, "public");
-      symlinkSync(join(w.project, "public", ".claude"), join(sandbox(w), "public", "CLAUDE.md"));
-    }, "work/sandbox/s1/public/CLAUDE.md");
-    planted("a link to Claude Code's own folder at the project's top, which no script of Reel Kit's links", (w) => {
-      claudes(w, "");
-      symlinkSync(join(w.project, ".claude"), join(sandbox(w), "public", ".claude"));
-    });
-
-    // The link swapped, after it was looked at, for a folder of the worker's own under that name: not the entry that was seen,
-    // so it is not taken away as a link, and nothing in it is deleted.
-    const swapped = looked((w) => {
-      claudes(w, "public");
-      symlinkSync(join(w.project, "public", ".claude"), join(sandbox(w), "public", ".claude"));
-    }, {
-      entries: (dir, deps) => {
-        const found = own.ownEntries(dir, deps);
-        const at = join(dir, "work", "sandbox", "s1", "public", ".claude");
-        rmSync(at);
-        mkdirSync(at);
-        writeFileSync(join(at, "settings.json"), "planted\n");
-        return found;
-      }
-    });
-    assert.ok(!swapped.took.includes("work/sandbox/s1/public/.claude"), JSON.stringify(swapped));
-    const kept = [join(swapped.w.project, "work", "sandbox", "s1", "public", ".claude", "settings.json"), ...asides(swapped.w).map((aside) => join(aside, "work", "sandbox", "s1", "public", ".claude", "settings.json"))];
-    assert.ok(kept.some((path) => there(path)), "what was put there is in the project still, or set aside: never deleted");
-  });
-
-  it("a worker whose commands ran in public/, and whose Reel Kit scripts then linked public/ into an effect's sandbox, fails no job", async () => {
+  it("builds an effect's sandbox after HyperFrames calls in public/ and a card's folder: Claude Code's folder is made in the project alone", async () => {
     const w = world();
     const lines = [];
-    const claude = standIn(w, "hf", { CLAUDE_WORKER_HF: JSON.stringify([{ cwd: "public", args: ["check"] }]), CLAUDE_WORKER_HF_PIN: PIN.hyperframes.version, CLAUDE_WORKER_FX: "s1", CLAUDE_WORKER_FX_GIVEN: w.project });
-    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
-    assert.equal(end.state, "storyboard", `${JSON.stringify(end)} ${lines.join(" | ")}`);
-    // The stand-in did make them: its folder in public/, and Reel Kit's two links (their folders are there still).
-    assert.deepEqual(readdirSync(join(w.project, "work", "sandbox", "s1")).sort(), ["clip", "public"]);
-    const left = [];
-    const walk = (dir) => {
-      for (const name of readdirSync(dir)) {
-        const path = join(dir, name);
-        if (name.toLowerCase() === ".claude") left.push(path);
-        else if (lstatSync(path).isDirectory()) walk(path);
-      }
-    };
-    walk(w.project);
-    assert.deepEqual(left, [], "nothing under that name is left in the project");
-    assert.deepEqual(asides(w), [], "and nothing was set aside");
-    assert.ok(!lines.some((line) => /own names|set aside/.test(line)), lines.join(" | "));
-  });
-
-  it("lets Reel Kit's two linking scripts be run only from the project's own folder, and first takes Claude Code's folder out of what they list", () => {
-    const w = world();
-    const { py, kit, project } = w;
-    const script = (name, ...more) => [q(py), q(`${kit}/pipeline/${name}.py`), q(project), ...more].join(" ");
-    const inside = ["public", "cards/c1", "work/sandbox/s1/public"].map((rel) => join(project, rel));
-    mkdirSync(inside[2], { recursive: true });
-    // From the project itself both pass. From a folder inside it they are refused, in a line that says what to do: Claude Code makes
-    // its own folder wherever its shell is as a command starts, so run from public/ the script would always find one there.
-    for (const words of [["fxsandbox", "s1"], ["fxclip", "s1", "--from", "0.5", "--to", "2"]]) {
-      assert.equal(answer(w, bash(script(...words), project)), "pass", words[0]);
-      for (const cwd of inside) {
-        const said = workerDecision(bash(script(...words), cwd), w.ctx);
-        assert.equal(said.decision, "deny", `${words[0]} from ${cwd}`);
-        assert.match(said.reason, /PROJECT itself/, words[0]);
-        assert.match(said.reason, /cd "PROJECT"/, words[0]);
-      }
-    }
-    // Every other script is run from wherever the worker is, as before.
-    for (const name of ["build", "storyboard", "words"]) for (const cwd of [project, ...inside]) assert.equal(answer(w, bash(script(name), cwd)), "pass", `${name} from ${cwd}`);
-
-    // Through the real hook. Claude Code's own empty folder is in the project, in public/, in a card's folder and in a sandbox's
-    // public/; in another sandbox there is a folder under that name that is not Claude Code's, and in a third one with a write in it.
-    const guard = (input) => spawnSync("/bin/sh", [GUARD_SH, process.execPath, w.project, w.kit, w.rkHome, w.bin], { input: JSON.stringify(input), encoding: "utf8" });
-    const at = (rel) => join(project, rel, ".claude");
-    for (const rel of ["", "public", "cards/c1", "work/sandbox/s1/public", "work/sandbox/s3/public"]) mkdirSync(join(at(rel), ".cc-writes"), { recursive: true, mode: 0o700 });
-    mkdirSync(at("work/sandbox/s2/public"), { recursive: true });
-    writeFileSync(join(at("work/sandbox/s2/public"), "settings.json"), "{}\n");
-    writeFileSync(join(at("work/sandbox/s3/public"), ".cc-writes", "a write in flight"), "x");
-    const all = ["", "public", "cards/c1", "work/sandbox/s1/public", "work/sandbox/s2/public", "work/sandbox/s3/public"];
-    const thereNow = () => all.filter((rel) => existsSync(at(rel)));
-    // A script that links nothing, and a call that is refused, touch nothing.
-    assert.deepEqual([guard(bash(script("build"), project)).status, guard(bash(script("build"), project)).stdout], [0, ""]);
-    assert.equal(JSON.parse(guard(bash(script("fxsandbox", "s1"), inside[0])).stdout).hookSpecificOutput.permissionDecision, "deny");
-    assert.deepEqual(thereNow(), all);
-    // One of the two, let through: the folders they list hold none of Claude Code's own any more.
-    const passed = guard(bash(script("fxsandbox", "s1"), project));
-    assert.deepEqual([passed.status, passed.stdout], [0, ""], passed.stderr);
-    assert.deepEqual(thereNow(), ["", "cards/c1", "work/sandbox/s2/public", "work/sandbox/s3/public"], "public/ and the sandbox's public/ are clear");
-    // What is left: the project's own (Claude Code's for the folder its shell is in now), a folder the scripts never list (the look
-    // after the run takes it), and what is not Claude Code's empty folder, with every byte in it.
-    assert.ok(existsSync(join(at(""), ".cc-writes")));
-    assert.equal(readFileSync(join(at("work/sandbox/s2/public"), "settings.json"), "utf8"), "{}\n");
-    assert.equal(readFileSync(join(at("work/sandbox/s3/public"), ".cc-writes", "a write in flight"), "utf8"), "x");
-    // A link under the sandbox's name is never gone through.
-    const v = world();
-    mkdirSync(join(v.outside, "s9", "public", ".claude", ".cc-writes"), { recursive: true });
-    mkdirSync(join(v.project, "work"), { recursive: true });
-    symlinkSync(v.outside, join(v.project, "work", "sandbox"));
-    const through = spawnSync("/bin/sh", [GUARD_SH, process.execPath, v.project, v.kit, v.rkHome, v.bin], { input: JSON.stringify(bash([q(v.py), q(`${v.kit}/pipeline/fxsandbox.py`), q(v.project), "s9"].join(" "), v.project)), encoding: "utf8" });
-    assert.equal(through.status, 0, through.stderr);
-    assert.ok(existsSync(join(v.outside, "s9", "public", ".claude", ".cc-writes")), "what a link leads to is as it was");
-  });
-
-  it("builds an effect's sandbox when the worker's sandbox refuses a link named .claude: public/ holds none when the script lists it", async () => {
-    const w = world();
-    const lines = [];
-    // The worker ran a HyperFrames call in public/ (Claude Code's folder is there from then on), came back to the project, and runs
-    // fxsandbox.py: the guard sees that command first, and the script then links every entry of public/.
-    const command = [q(w.py), q(`${w.kit}/pipeline/fxsandbox.py`), q(w.project), "s1"].join(" ");
-    const claude = standIn(w, "hf", {
-      CLAUDE_WORKER_HF: JSON.stringify([{ cwd: "public", args: ["check"] }]), CLAUDE_WORKER_HF_PIN: PIN.hyperframes.version,
-      CLAUDE_WORKER_FX: "s1", CLAUDE_WORKER_FX_GIVEN: w.project, CLAUDE_WORKER_FX_COMMAND: command, CLAUDE_WORKER_FX_REFUSES: "1"
-    });
     writeFileSync(join(w.project, "public", "media.mp4"), "heavy media");
+    // The worker's own calls name their folder (its shell never leaves the project), then Reel Kit's fxsandbox.py links every entry
+    // of public/ into the effect's sandbox, in a sandbox that refuses a link named .claude.
+    const calls = [{ in: "public", args: ["check"] }, { in: "cards/c1", args: ["snapshot", "--at", "0.500", "--no-end", "--describe", "false"] }];
+    const claude = standIn(w, "hf", { CLAUDE_WORKER_HF: JSON.stringify(calls), CLAUDE_WORKER_HF_PIN: PIN.hyperframes.version, CLAUDE_WORKER_FX: "s1" });
     const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
     assert.equal(end.state, "storyboard", `${JSON.stringify(end)} ${lines.join(" | ")}`);
     const [run] = claude.runs();
-    assert.deepEqual(run.hook, [{ call: "Bash", decision: "pass" }]);
-    assert.deepEqual(readdirSync(join(w.project, "work", "sandbox", "s1", "public")), ["media.mp4"], "public/'s own entry was linked, and nothing of Claude Code's");
-    assert.deepEqual(readdirSync(join(w.project, "work", "sandbox", "s1", "clip")), ["media.mp4"]);
+    assert.deepEqual(run.hf.map((r) => [r.status, r.stdout]), [[0, "9 layout samples\n"], [0, "9 layout samples\n"]], "Studio ran both, each in the folder named");
+    assert.deepEqual(readdirSync(join(w.project, "work", "sandbox", "s1", "public")), ["media.mp4"], "public/'s own entry was linked, and nothing else was there");
+    const named = [];
+    const walk = (dir) => {
+      for (const name of readdirSync(dir)) {
+        if (name.toLowerCase() === ".claude") named.push(join(dir, name));
+        else if (lstatSync(join(dir, name)).isDirectory()) walk(join(dir, name));
+      }
+    };
+    walk(w.project);
+    assert.deepEqual(named, [], "the one in the project's own folder was taken away by the look, and there was no other");
     assert.deepEqual(asides(w), [], "nothing was set aside");
+
+    // The way it was: a shell that had gone into public/ for its call leaves Claude Code's folder there, and the script dies on it.
+    const v = world();
+    const before = standIn(v, "hf", { CLAUDE_WORKER_HF: JSON.stringify([{ session: "public", args: ["check"] }]), CLAUDE_WORKER_HF_PIN: PIN.hyperframes.version, CLAUDE_WORKER_FX: "s1" });
+    const died = await runJob(ctxOf(v), { dir: v.project, job: "edit" }, depsOf(v, before));
+    assert.equal(died.state, "failed", JSON.stringify(died));
   });
 
   it("the worker's own .claude/.cc-writes, as Claude Code leaves it at each start, fails no job and is gone after it", async () => {
@@ -2088,6 +1953,14 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
     assert.match(worker, /storyboard\.py.*fxclip\.py|fxclip\.py.*storyboard\.py/s);
     assert.match(worker, /--describe false/);
     assert.match(worker, /timeout/);
+    // Every HyperFrames call of its own names its folder, and it never changes folder: a command run in public/ would leave Claude
+    // Code's own folder there, and Reel Kit's fxsandbox.py would die on it.
+    assert.match(worker, /"BIN\/npx" --in "<folder>" -y hyperframes@0\.8\.139 check/);
+    assert.match(worker, /never `cd`/i);
+    assert.doesNotMatch(worker, /`cd "<that folder>"` on its own first|after `cd` into your own folder/);
+    // Glob and Grep are tools it has (the launch names them), and Bash has no find, grep or ls.
+    assert.match(worker, /Read, Glob and Grep inside `PROJECT` and `KIT`/);
+    assert.match(worker, /no `find`, `grep` or `ls`/);
     assert.doesNotMatch(worker, /whether HyperFrames' headless browser runs inside/);
     assert.doesNotMatch(worker, /excludedCommands|dangerouslyDisableSandbox/);
   });
@@ -2104,6 +1977,13 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
     assert.deepEqual(claude.runs(), [], "claude was never started");
     assert.ok(lines.some((line) => /sets Reel Kit up again/.test(line) && !/\/|--|\bnpx\b|\bnode\b|reelkit/.test(line)), lines.join(" | "));
     assert.equal(readState(w.project).state, "failed");
+    // And on one whose npx asks Studio but does not take a folder named with --in (as set up before the worker stopped changing
+    // folder): the worker's every call would be refused by it, so no worker is started there either.
+    const v = world();
+    writeFileSync(join(v.bin, "npx"), npxShim({ node: process.execPath, cli: hfCli(v.home), version: PIN.hyperframes.version }).replace(/^# With --in[\s\S]*?^fi\n/m, ""));
+    assert.doesNotMatch(readFileSync(join(v.bin, "npx"), "utf8"), /--in/);
+    const old = await runJob(ctxOf(v), { dir: v.project, job: "edit" }, depsOf(v, standIn(v)));
+    assert.deepEqual([old.state, old.why], ["failed", "npx"]);
   });
 });
 

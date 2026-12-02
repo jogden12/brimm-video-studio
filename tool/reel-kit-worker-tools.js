@@ -20,10 +20,11 @@
 //   - Bash for one program and its words, nothing a shell would act on (no `;`, `&&`, `||`, `|`, backticks, `$`, redirects, a trailing `&`,
 //     new lines, globs, `~`, single quotes, an assignment before the program): Reel Kit's Python with one of its pipeline scripts and the
 //     project first; Studio's ffmpeg and ffprobe in Reel Kit's tools/bin; the pinned HyperFrames' check, lint and snapshot, through that
-//     folder's npx, run in the project's public/ or a card's or effect's folder, and its render only for a card, in the card's folder and
-//     into it (Studio renders the video itself); `/bin/cp` (or `-R`) of one source from the kit, the project or REEL_KIT_HOME's vendor,
-//     style, fx or cards, into the project, as Reel Kit's card brief starts a card; and `cd` into those folders. Each word that names a
-//     file must be inside the project (ffprobe may read the kit too).
+//     folder's npx, with the folder named in the command (`--in`): the project's public/, a card's or an effect's folder or an
+//     effect's sandbox's public/, and its render only for a card, in the card's folder and into it (Studio renders the video
+//     itself); `/bin/cp` (or `-R`) of one source from the kit, the project or REEL_KIT_HOME's vendor, style, fx or cards, into the
+//     project, as Reel Kit's card brief starts a card. Never `cd`: the worker's shell stays in the project's folder
+//     (NAME_THE_FOLDER says why). Each word that names a file must be inside the project (ffprobe may read the kit too).
 //   - In a style job alone (its project a working copy of her pack, under REEL_KIT_HOME's style-work/: styleJob), Reel Kit's own
 //     pipeline/style.py, through Studio's offline wrapper (styleWrapperOf), on the copy's style.json and onboarding/board.py with `--pack` the copy's style/, each in the shape its own help
 //     gives, and none of the edit's pipeline scripts; never onboarding/refs.py, which fetches links (yt-dlp).
@@ -43,15 +44,6 @@ export const WORKER_MODEL = CLAUDE_MODEL;
 /** The pipeline scripts the worker may run, by name. Never trials (posting), effect (another video's effect, from a link) or render (Studio
     renders, after her go: Task 14). */
 export const WORKER_SCRIPTS = Object.freeze(["words", "cut", "storyboard", "build", "mix", "cutout", "matte", "plate", "plate_finish", "track", "depth", "fxclip", "fxsandbox", "fxlib"]);
-/** The two of them that link every entry of a folder into another: fxsandbox.py (the project's public/ into an effect's sandbox) and
-    fxclip.py (which runs it, then links the sandbox's public/ into its clip/). Claude Code makes a folder of its own, `.claude`, in
-    whatever folder its shell is in as it sets its sandbox up for a command (reel-kit-worker-own.js), and these two would make a link
-    of it under that name, which the worker's sandbox refuses as one of Studio's own names: the script then dies. So they are run
-    only from the project's own folder (LISTS_FROM says so to the worker), and the guard first takes Claude Code's folder out of what
-    they list (reel-kit/worker-guard.mjs, reel-kit-worker-own.js clearClaudes). */
-export const LISTING_SCRIPTS = Object.freeze(["fxclip", "fxsandbox"]);
-/** What a listing script run from a folder inside the project is told. */
-export const LISTS_FROM = 'Reel Kit\'s fxsandbox.py and fxclip.py are run from PROJECT itself, never from a folder inside it: run `cd "PROJECT"` on its own first, then the script again.';
 /** The folder of REEL_KIT_HOME the working copies of her style changes are in (reel-kit-style-chat.js): a project there is a style job's. */
 export const STYLE_WORK = "style-work";
 /** Whether the project `project` is a style job's working copy: a folder of its own directly under REEL_KIT_HOME's style-work/, as the
@@ -90,6 +82,22 @@ const COPY_HOME = Object.freeze(["vendor", "style", "fx", "cards"]);
 export const FOREGROUND = "Studio's Reel Kit worker runs its helper agents in the foreground only: pass run_in_background: false.";
 /** The words Reel Kit's npx is asked for (its common.py), which the npx in tools/bin serves alone. */
 const HF_WORDS = ["-y", `hyperframes@${PIN.hyperframes.version}`];
+
+/** How the worker and its helper agents name the folder of a HyperFrames call of their own: two words of Studio's, before the two the
+    npx serves (reel-kit.js npxShim goes into the folder itself). */
+const HF_IN = "--in";
+/** What a cd, and a HyperFrames call with no folder named, is told. The worker's shell never leaves the project's folder: Claude
+    Code makes a folder of its own, .claude, in whatever folder a command of its is run in (reel-kit-worker-own.js), Reel Kit's
+    fxsandbox.py and fxclip.py link every entry of public/ and of an effect's sandbox's public/ into another folder, and the
+    sandbox refuses a link under that name, so a command run in public/ made the next effect's script die (RK21's second run).
+    A helper agent's shell is put back in the project's folder after every call, so it could never get to its card's folder. */
+export const NAME_THE_FOLDER = `Never cd: your shell stays in PROJECT. Name the folder of a HyperFrames call in the command itself: "BIN/npx" ${HF_IN} "<folder>" ${HF_WORDS.join(" ")} <its words>.`;
+/** The built-in tools the worker is offered, as Claude Code's --tools takes them: what WORKER.md lists, and no other. Claude Code
+    2.1.318 offers a headless run no Glob and no Grep unless the launch names them: it puts find and grep in Bash in their place
+    (its own program text; the real worker's first line in RK21's second run), which the guard refuses, so the worker could list
+    nothing. It also offers tools the worker never needs (ToolSearch, TaskStop, EnterWorktree and others). Naming the tools
+    allows nothing: the settings file's lists and the hook decide every call. */
+export const WORKER_OFFERED = Object.freeze(["Read", "Write", "Edit", "Glob", "Grep", "Bash", "Agent"]);
 
 /** The tools the worker is never given, by name, as Claude Code's --disallowedTools takes them. */
 export const NEVER_TOOLS = Object.freeze(["WebFetch", "WebSearch", "Artifact", "ArtifactComments", "ArtifactData", "mcp__*", "Skill", "NotebookEdit", "Monitor",
@@ -138,10 +146,10 @@ export function WORKER_TOOLS({ project, kit, rkHome, bin, tmp }) {
     `Read(/${project}/**)`, `Read(/${kit}/**)`, `Edit(/${project}/**)`, `Write(/${project}/**)`,
     ...scripts,
     `Bash(${q(p.ffmpeg)} ${PROTOCOLS.join(" ")} *)`, `Bash(${q(p.ffprobe)} ${PROTOCOLS.join(" ")} *)`,
-    ...HF_COMMANDS.flatMap((command) => both(`${q(p.npx)} ${HF_WORDS.join(" ")} ${command}`)),
-    `Bash(${q(p.npx)} ${HF_WORDS.join(" ")} render *)`, `Bash(${CP} *)`,
-    `Bash(cd ${q(project)})`, `Bash(cd ${q(join(project, "public"))})`, `Bash(cd ${q(`${project}/cards/*`)})`, `Bash(cd ${q(`${project}/fx/*`)})`,
-    `Bash(cd ${q(`${project}/work/sandbox/*/public`)})`,
+    // HyperFrames, its folder named: the folders the hook admits for the worker's own calls (inFolder), and a render in a card's alone.
+    ...[join(project, "public"), `${project}/cards/*`, `${project}/fx/*`, `${project}/work/sandbox/*/public`]
+      .flatMap((folder) => HF_COMMANDS.flatMap((command) => both(`${q(p.npx)} ${HF_IN} ${q(folder)} ${HF_WORDS.join(" ")} ${command}`))),
+    `Bash(${q(p.npx)} ${HF_IN} ${q(`${project}/cards/*`)} ${HF_WORDS.join(" ")} render *)`, `Bash(${CP} *)`,
     "Agent(general-purpose)"
   ];
   return { allowed, disallowed: [...NEVER_TOOLS, ...ownEditRules(project, tmp)], programs: p };
@@ -304,7 +312,7 @@ function protocolsKept(args, ffmpeg) {
 /** Whether `words[i]` is `text`, spelled as the lists spell it: quoted for a path, bare for any other word. */
 const spelled = (word, text, quoted) => word !== undefined && word.text === text && word.quoted === quoted;
 
-/** Whether a folder is one the worker may cd into or run HyperFrames in: public/, or a folder under cards/ or fx/ (and, for cd, the project). */
+/** Whether a folder is one of the worker's own for HyperFrames: public/, or a folder under cards/ or fx/. */
 const hfFolder = (roots, real) => real !== null && (real === roots.public || below(roots.cards, real) || below(roots.fx, real));
 
 /** Whether a real path is a folder that is there. */
@@ -398,6 +406,12 @@ function sandboxOf(roots, real, name) {
   const parts = relative(roots.project, real).split(sep);
   return parts.length === 4 && parts[0] === "work" && parts[1] === "sandbox" && parts[3] === name ? join(roots.project, "work", "sandbox", parts[2]) : null;
 }
+
+/** Whether the worker's own command may name the folder at the real path `real` for a HyperFrames call (--in): one that is there,
+    and is public/, a card's or an effect's folder, or an effect's sandbox's public/. These are the folders it could go into
+    while it still changed folder, and no other: Studio's table also runs HyperFrames in an effect's sandbox's clip/ and, in a
+    style job, in a board's folder, but only Reel Kit's own scripts ask for those. */
+const inFolder = (roots, real) => isFolder(real) && (hfFolder(roots, real) || sandboxOf(roots, real, "public") !== null);
 
 /** Whether a folder is one HyperFrames' check, lint or snapshot may run in: the worker's own (hfFolder: public/, a card's or an
     effect's folder), a showcase effect's sandbox's public/ (fxsandbox.py's snapshots, and the brief's check there), and, in a style job
@@ -509,11 +523,8 @@ function bashAnswer(command, cwd, ctx, roots) {
   if (!within(roots.project, cwdReal)) return false;
   const p = WORKER_TOOLS(ctx).programs;
   const [first] = words;
-  if (spelled(first, "cd", false)) {
-    if (words.length !== 2 || !words[1].quoted) return false;
-    const to = realOf(words[1].text);
-    return isFolder(to) && (to === roots.project || hfFolder(roots, to) || sandboxOf(roots, to, "public") !== null);
-  }
+  // The worker never changes folder (NAME_THE_FOLDER).
+  if (spelled(first, "cd", false)) return NAME_THE_FOLDER;
   if (spelled(first, CP, false)) return copyAnswer(words, cwdReal, roots);
   if (!first.quoted) return false;
   if (first.text === p.python && roots.style) {
@@ -527,15 +538,19 @@ function bashAnswer(command, cwd, ctx, roots) {
   if (first.text === p.python) {
     const script = words[1];
     const name = script && script.quoted ? WORKER_SCRIPTS.find((n) => p.script(n) === script.text) : undefined;
-    if (name === undefined || !spelled(words[2], ctx.project, true) || !wordsStayIn(words.slice(3), cwdReal, [roots.project], roots.project)) return false;
-    // The two that link whole folders: from the project's own folder only (LISTING_SCRIPTS).
-    return LISTING_SCRIPTS.includes(name) && cwdReal !== roots.project ? LISTS_FROM : true;
+    return name !== undefined && spelled(words[2], ctx.project, true) && wordsStayIn(words.slice(3), cwdReal, [roots.project], roots.project);
   }
   if (first.text === p.ffmpeg) return protocolsKept(words.slice(1), true) && wordsStayIn(words.slice(1), cwdReal, [roots.project], roots.project);
   if (first.text === p.ffprobe) return protocolsKept(words.slice(1), false) && wordsStayIn(words.slice(1), cwdReal, [roots.project, roots.kit], roots.project);
   if (first.text === p.npx) {
-    if (!spelled(words[1], HF_WORDS[0], false) || !spelled(words[2], HF_WORDS[1], false)) return false;
-    return hfWhy(words.slice(3), cwdReal, roots) === "";
+    // A HyperFrames call of the worker's own names its folder, and is judged by the same table against that folder, by its real
+    // path, never against the folder the shell is in. Without one it is refused wherever the shell is.
+    if (!spelled(words[1], HF_IN, false)) return NAME_THE_FOLDER;
+    const named = words[2];
+    if (named === undefined || !named.quoted || !isAbsolute(named.text)) return false;
+    if (!spelled(words[3], HF_WORDS[0], false) || !spelled(words[4], HF_WORDS[1], false)) return false;
+    const to = realOf(named.text);
+    return inFolder(roots, to) && hfWhy(words.slice(5), to, roots) === "";
   }
   return false;
 }
@@ -594,22 +609,13 @@ function allows(input, ctx) {
   }
 }
 
-/** Whether the call `input`, which the table allows, runs one of the scripts that link whole folders (LISTING_SCRIPTS): the guard then
-    clears what they list of Claude Code's own folder before the script starts. */
-function listing(input, ctx) {
-  if (input?.tool_name !== "Bash") return false;
-  const words = commandWords(input.tool_input?.command);
-  const p = WORKER_TOOLS(ctx).programs;
-  return Boolean(words) && words[0].quoted && words[0].text === p.python && Boolean(words[1]?.quoted) && LISTING_SCRIPTS.some((name) => p.script(name) === words[1].text);
-}
-
 /** The hook's answer to a tool call: `{ decision: "pass" }` when the table allows it (the hook then says nothing, and the permission lists,
     which allow the same, decide), or `{ decision: "deny", reason }`. `ctx` is `{ project, kit, rkHome, bin }`, as WORKER_TOOLS takes it.
     Anything it cannot judge is refused. */
 export function workerDecision(input, ctx) {
   try {
     const said = allows(input, ctx);
-    return said === true ? { decision: "pass", reason: "", lists: listing(input, ctx) } : { decision: "deny", reason: typeof said === "string" ? said : REFUSED };
+    return said === true ? { decision: "pass", reason: "" } : { decision: "deny", reason: typeof said === "string" ? said : REFUSED };
   } catch {
     return { decision: "deny", reason: REFUSED };
   }
@@ -751,6 +757,7 @@ export function workerArgs({ settingsFile, disallowed, session, resume }) {
     "-p", "--model", WORKER_MODEL, "--permission-mode", "dontAsk", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "",
     "--settings", settingsFile, "--output-format", "stream-json", "--verbose",
     ...(resume ? ["--resume", resume] : session ? ["--session-id", session] : []),
+    "--tools", WORKER_OFFERED.join(","),
     "--disallowedTools", ...disallowed
   ];
 }

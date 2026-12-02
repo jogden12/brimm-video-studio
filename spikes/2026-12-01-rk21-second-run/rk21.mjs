@@ -14,8 +14,10 @@
 //                                                     closed); prints each line of its log. Once it is stopping, a second Control-C
 //                                                     does nothing: it ends only when what it ran has been stopped and the answers'
 //                                                     folder taken away
-//   node rk21.mjs ask "<project>" "<folder>" <words…> asks as the worker's npx does, with NO sandbox around it (Studio's side alone):
-//                                                     `npx -y hyperframes@<pin> <words…>` run in <project>/<folder>
+//   node rk21.mjs ask "<project>" "<folder>" <words…> asks as the worker itself does, with NO sandbox around it (Studio's side alone):
+//                                                     `npx --in "<project>/<folder>" -y hyperframes@<pin> <words…>`, run from the
+//                                                     project's own folder (the worker never changes folder: the npx goes into
+//                                                     the folder named)
 //   node rk21.mjs worker "<project>"                  runs the real `claude -p` with the worker's own arguments, settings and environment,
 //                                                     its prompt read from standard input, and prints its stream
 //   node rk21.mjs probe "<project>" <command…>        THE PROBE, WITH THE WORKER'S GUARD OFF: runs the real `claude -p` in the worker's
@@ -26,9 +28,8 @@
 //                                                     <work folder>/RK21 spike/<one name>
 //   node rk21.mjs look "<project>"                    makes the very look Studio's job runner makes over a project before a run and
 //                                                     after it (sweepProject), and prints what it found. It acts as that look does:
-//                                                     an empty .claude/.cc-writes (Claude Code's own, left in each folder a command
-//                                                     of claude's was run in) is taken away, with a link Reel Kit's own scripts
-//                                                     made of one, and anything else under one of Studio's own
+//                                                     an empty .claude/.cc-writes (Claude Code's own, left in each folder a claude
+//                                                     was started in) is taken away, and anything else under one of Studio's own
 //                                                     names is moved to the set-aside folder, never deleted. Ends 1 when it found
 //                                                     any of those: a job's look that finds them ends the job failed, why own. It
 //                                                     needs no Reel Kit set up again, so it can be made before the install. Only
@@ -287,7 +288,7 @@ const freshOrRefuse = () => {
 };
 
 // The look runs nothing of Reel Kit's, and the page only its serve.py, so neither needs the npx: both can be run before the install.
-if (!["look", "page"].includes(command) && !npxAsks(home)) refuse("Reel Kit's npx on this Mac is the old one: it would start HyperFrames itself. Run the Reel Kit install again first.", 1);
+if (!["look", "page"].includes(command) && !npxAsks(home)) refuse("Reel Kit's npx on this Mac is an old one: it would start HyperFrames itself, or takes no folder named with --in. Run the Reel Kit install again first.", 1);
 
 /** Every place a run leaves something (the header's list), for this home and project. */
 const places = () => [
@@ -405,7 +406,7 @@ if (command === "look") {
   // The very look Studio's job runner makes over a project before a run and after it (sweepProject): it acts as that look does.
   const looked = sweepProject(home, SLUG, project, { said: "At RK21's look", log: (line) => console.log(line) });
   const listed = (paths) => (paths.length ? paths.join(", ") : "none");
-  console.log(`Taken away as Claude Code's own (an empty .claude/.cc-writes, and a link Reel Kit's scripts made of one): ${listed(looked.took)}`);
+  console.log(`Taken away as Claude Code's own (an empty .claude/.cc-writes): ${listed(looked.took)}`);
   console.log(`Found under Studio's own names: ${listed(looked.planted)}`);
   console.log(`Of those, still in the project: ${listed(looked.left)}`);
   console.log(looked.planted.length ? "A job whose look finds this ends failed, why own (found before the run: nothing is started)." : "A job whose look finds this goes on.");
@@ -446,7 +447,7 @@ if (command === "page") {
 
 if (command === "ask") {
   const [folder, ...words] = rest;
-  const ran = spawnSync(join(tools.bin, "npx"), ["-y", `hyperframes@${PIN.hyperframes.version}`, ...words], { cwd: join(project, folder ?? ""), env: env(), encoding: "utf8" });
+  const ran = spawnSync(join(tools.bin, "npx"), ["--in", join(project, folder ?? ""), "-y", `hyperframes@${PIN.hyperframes.version}`, ...words], { cwd: project, env: env(), encoding: "utf8" });
   process.stdout.write(ran.stdout ?? "");
   process.stderr.write(ran.stderr ?? "");
   console.log(`Ended ${ran.status ?? ran.signal}.`);

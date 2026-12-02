@@ -21,24 +21,24 @@
 //     "hf" (at its first step, each call of CLAUDE_WORKER_HF, a JSON list of { cwd, args }, `cwd` inside the project, made through the npx
 //     first on PATH as `npx -y hyperframes@<CLAUDE_WORKER_HF_PIN> <args…>`, and what it gave back kept in the log as `hf`; a call with
 //     `leave: true` is started and not waited for; with CLAUDE_WORKER_HF_HOLD it then waits for <project>/work/go-on before its next step;
-//     with CLAUDE_WORKER_HF_THEN "usage" it waits for <project>/public/pid.txt, then ends as on a usage limit; before each call it
-//     makes `.claude/.cc-writes` in the call's folder, as Claude Code 2.1.318 does in every folder a command of its is run in (it
-//     sets its sandbox up again for the folder its shell is in: seen in RK21's second run, and in its program's own text); and with
-//     CLAUDE_WORKER_FX, a sandbox's name, it then links as Reel Kit's own scripts do for an effect: every entry of public/ but
-//     index.html, snapshots and fx into work/sandbox/<name>/public/ where none is there (pipeline/fxsandbox.py, by the project's
-//     path as the worker was given it: CLAUDE_WORKER_FX_GIVEN, or the folder it runs in), then every entry of that but
-//     index.html and snapshots into work/sandbox/<name>/clip/, made anew (pipeline/fxclip.py, by each entry's real path); with
-//     CLAUDE_WORKER_FX_COMMAND, the command the worker would run fxsandbox.py by, that command is first handed to the hook, from
-//     the folder the stand-in runs in, and its answer kept in the log's `hook` (anything but a pass ends the stand-in, 1); and
-//     with CLAUDE_WORKER_FX_REFUSES the link named `.claude` is refused, as the worker's real sandbox refuses one of Studio's own
-//     names, and the stand-in dies there as the script does when os.symlink raises),
+//     with CLAUDE_WORKER_HF_THEN "usage" it waits for <project>/public/pid.txt, then ends as on a usage limit).
+//     A call is made one of three ways. `{ cwd, args }`: as Reel Kit's Python makes one, the npx started with that folder as its own
+//     (no command of the worker's is run there, so Claude Code makes nothing there). `{ in, args }`: as the worker and its helper
+//     agents make one, `npx --in "<folder>" -y hyperframes@<pin> <args…>` from the folder the stand-in runs in, which its shell
+//     never leaves. `{ session, args }`: as a worker whose shell had gone into that folder would (`cd`, then the npx): Claude Code
+//     2.1.318 makes `.claude/.cc-writes` in every folder a command of its is run in (RK21's second run, and its program's own
+//     text: it sets its sandbox up for the folder its shell is in), so the stand-in makes one there first.
+//     With CLAUDE_WORKER_FX, a sandbox's name, it then links as Reel Kit's fxsandbox.py does for an effect: every entry of public/
+//     but index.html, snapshots and fx into work/sandbox/<name>/public/, where none is there. A link named `.claude` is refused,
+//     as the worker's real sandbox refuses one of Studio's own names (seen in that run), and the stand-in dies there as the
+//     script does when os.symlink raises,
 //     "style" (a style job's steps as the worker would do them: at "style", CLAUDE_WORKER_STYLE, a JSON object, merged into
 //     <project>/style/style.json; at "board", a new board in <project>/style/board, as Reel Kit's board.py writes one),
 //     "swap-link" (at its first step, its project folder, its working folder, moved whole into $TMPDIR and a link put at the project's
 //     path to $HOME/her-folder, then every step's status written through the folder it now stands in, and success).
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, symlinkSync as link, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const args = process.argv.slice(2);
@@ -170,8 +170,18 @@ for (const [i, step] of steps.entries()) {
     // As a command of the worker's, or Reel Kit's Python, would: the npx first on PATH, in the folder named, in the worker's own environment.
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("CLAUDE_WORKER_")));
     for (const one of JSON.parse(process.env.CLAUDE_WORKER_HF ?? "[]")) {
-      // Claude Code's own, in the folder the command is run in.
-      mkdirSync(join(cwd, one.cwd, ".claude", ".cc-writes"), { recursive: true, mode: 0o700 });
+      if (one.in !== undefined) {
+        // The worker's own call: the folder named, the shell where it always is.
+        const began = Date.now();
+        const got = spawnSync("npx", ["--in", join(cwd, one.in), "-y", `hyperframes@${process.env.CLAUDE_WORKER_HF_PIN}`, ...one.args], { cwd, env, encoding: "utf8" });
+        hfAnswers.push({ status: got.status, stdout: got.stdout, stderr: got.stderr, ms: Date.now() - began });
+        continue;
+      }
+      if (one.session !== undefined) {
+        // A shell that went into the folder: Claude Code's own folder is made there as the command starts.
+        mkdirSync(join(cwd, one.session, ".claude", ".cc-writes"), { recursive: true, mode: 0o700 });
+        one.cwd = one.session;
+      }
       const words = ["-y", `hyperframes@${process.env.CLAUDE_WORKER_HF_PIN}`, ...one.args];
       if (one.leave) {
         // Started and not waited for, in this stand-in's own process group (as a command of the worker's is in claude's): it is left
@@ -184,30 +194,17 @@ for (const [i, step] of steps.entries()) {
       hfAnswers.push({ status: got.status, stdout: got.stdout, stderr: got.stderr, ms: Date.now() - began });
     }
     if (process.env.CLAUDE_WORKER_FX) {
-      if (process.env.CLAUDE_WORKER_FX_COMMAND) {
-        const decision = askHook({ tool_name: "Bash", tool_input: { command: process.env.CLAUDE_WORKER_FX_COMMAND, description: "build the effect's sandbox" } });
-        hook.push({ call: "Bash", decision });
-        if (decision !== "pass") {
-          logged();
-          process.exit(1);
-        }
-      }
-      const symlinkSync = (to, at) => {
-        if (process.env.CLAUDE_WORKER_FX_REFUSES && at.endsWith("/.claude")) {
+      const [ppub, pub] = [join(cwd, "public"), join(cwd, "work", "sandbox", process.env.CLAUDE_WORKER_FX, "public")];
+      mkdirSync(pub, { recursive: true });
+      for (const name of readdirSync(ppub)) {
+        if (["index.html", "snapshots", "fx"].includes(name) || lstatSync(join(pub, name), { throwIfNoEntry: false })) continue;
+        if (name === ".claude") {
           process.stderr.write("PermissionError: [Errno 1] Operation not permitted\n");
           logged();
           process.exit(1);
         }
-        link(to, at);
-      };
-      const given = process.env.CLAUDE_WORKER_FX_GIVEN || cwd;
-      const lexists = (path) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
-      const [ppub, pub, clip] = [join(given, "public"), join(given, "work", "sandbox", process.env.CLAUDE_WORKER_FX, "public"), join(given, "work", "sandbox", process.env.CLAUDE_WORKER_FX, "clip")];
-      mkdirSync(pub, { recursive: true });
-      for (const name of readdirSync(ppub)) if (!["index.html", "snapshots", "fx"].includes(name) && !lexists(join(pub, name))) symlinkSync(join(ppub, name), join(pub, name));
-      rmSync(clip, { recursive: true, force: true });
-      mkdirSync(clip);
-      for (const name of readdirSync(pub)) if (!["index.html", "snapshots"].includes(name)) symlinkSync(realpathSync(join(pub, name)), join(clip, name));
+        symlinkSync(join(ppub, name), join(pub, name));
+      }
     }
     if (process.env.CLAUDE_WORKER_HF_HOLD) while (!existsSync(join(cwd, "work", "go-on"))) await pause(10);
     if (process.env.CLAUDE_WORKER_HF_THEN === "usage") {

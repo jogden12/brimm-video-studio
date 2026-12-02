@@ -136,6 +136,45 @@ describe("npxShim inside Studio's Reel Kit worker", () => {
     assert.deepEqual(readdirSync(f.ask), [name], "nothing else is left in the folder");
   });
 
+  it("goes into the folder named with --in itself and asks from there, whatever folder it was started in", async () => {
+    const f = folders();
+    // As the worker and its helper agents run it: their shell is in the project's own folder, and never leaves it.
+    const child = spawn("/bin/sh", [shim, "--in", where, "-y", `hyperframes@${V}`, "check"], { cwd: join(dir, "the project"), env: f.env });
+    const ended = new Promise((done) => child.on("close", done));
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    await until(() => asked(f.ask).length === 1);
+    const [name] = asked(f.ask);
+    // The request names the folder it went into, by its real path, and the words after the two it serves: never --in itself.
+    assert.equal(readFileSync(join(f.ask, name), "utf8"), `${realpathSync(where)}\n${child.pid}\ncheck\n`);
+    answer(f, name.slice(0, -4), { out: "9 layout samples\n", code: "0" });
+    assert.equal(await ended, 0);
+    assert.equal(out, "9 layout samples\n");
+    assert.ok(!existsSync(ran), "HyperFrames was never started by the npx");
+  });
+
+  it("asks nothing when the folder named with --in can't be gone into, or none is named; and takes --in only as its first word", async () => {
+    const f = folders();
+    const from = join(dir, "the project");
+    for (const words of [["--in", join(dir, "no such folder"), "-y", `hyperframes@${V}`, "check"], ["--in"], ["--in", where], ["--in", where, "check"]]) {
+      const got = spawnSync("/bin/sh", [shim, ...words], { cwd: from, env: f.env, encoding: "utf8" });
+      assert.equal(got.status, 1, words.join(" "));
+      assert.equal(got.stdout, "", words.join(" "));
+      assert.equal(got.stderr.trim().split("\n").length, 1, got.stderr);
+    }
+    assert.deepEqual(asked(f.ask), [], "no request was left");
+    // After the two words it serves, --in is a word like any other: the request holds it, from the folder the npx was started in,
+    // and Studio's table refuses those words.
+    const late = spawn("/bin/sh", [shim, "-y", `hyperframes@${V}`, "--in", where, "check"], { cwd: from, env: f.env });
+    const ended = new Promise((done) => late.on("close", done));
+    await until(() => asked(f.ask).length === 1);
+    const [name] = asked(f.ask);
+    assert.equal(readFileSync(join(f.ask, name), "utf8"), `${realpathSync(from)}\n${late.pid}\n--in\n${where}\ncheck\n`);
+    answer(f, name.slice(0, -4), { err: "refused\n", code: "126" });
+    assert.equal(await ended, 126);
+    assert.ok(!existsSync(ran));
+  });
+
   it("ends as Studio's answer says, and 1 for a code that is not a number", async () => {
     const f = folders();
     const ok = start(f, ["check"]);

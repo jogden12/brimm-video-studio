@@ -45,30 +45,30 @@ function world() {
 }
 const said = (w, at, args, ctx = w.ctx) => hfDecision({ cwd: at, args }, ctx).decision;
 const why = (w, at, args, ctx = w.ctx) => hfDecision({ cwd: at, args }, ctx).why;
-/** The worker's own command for the same words, as the hook is handed it: Reel Kit's npx by its whole path, then each word, one with
-    anything but plain letters in double quotes. */
+/** The worker's own command for the same words, as the hook is handed it: Reel Kit's npx by its whole path, the folder named with
+    `--in`, then each word, one with anything but plain letters in double quotes. Its shell is in the project's own folder, as always. */
 const hooked = (w, at, args, ctx = w.ctx) => {
   const word = (text) => (/^[A-Za-z0-9_./:,=+@%-]+$/.test(text) ? text : `"${text}"`);
-  const command = [`"${join(w.bin, "npx")}"`, "-y", `hyperframes@${PIN.hyperframes.version}`, ...args.map(word)].join(" ");
-  return workerDecision({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command, description: "a step" }, cwd: at, session_id: "s" }, ctx).decision;
+  const command = [`"${join(w.bin, "npx")}"`, "--in", `"${at}"`, "-y", `hyperframes@${PIN.hyperframes.version}`, ...args.map(word)].join(" ");
+  return workerDecision({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command, description: "a step" }, cwd: ctx.project, session_id: "s" }, ctx).decision;
 };
 const SNAP = ["snapshot", "--at", "0.500,1.250,7.033", "--no-end", "--describe", "false"];
 const CARD = ["render", "-q", "delivery", "--quiet", "-o"];
 const CLIP = ["render", "-q", "looks", "--quiet", "-w", "3", "-o"];
 
 describe("the one table for HyperFrames: the hook's and Studio's own, exactly the shapes Reel Kit makes", () => {
-  it("the hook and Studio answer every Reel Kit shape alike, and both allow it", () => {
+  it("the hook and Studio answer every shape of the worker's own alike, and both allow it", () => {
     const w = world();
     const sb = join(w.project, "work", "sandbox", "s1");
     const shapes = [
-      // The worker's and its builders' own, as WORKER.md, CARD_BRIEF and FX_BRIEF spell them.
+      // The worker's and its builders' own, as WORKER.md, CARD_BRIEF and FX_BRIEF spell them: the folder named with --in for the
+      // hook, and the same folder in the request the npx leaves Studio.
       ...["public", "cards/c1", "fx/f1"].flatMap((at) => [["check"], ["lint"], SNAP].map((args) => [join(w.project, at), args])),
       [join(w.project, "cards", "c1"), [...CARD, "c1.mp4"]],
       [join(w.project, "cards", "c1"), ["render", "--quality", "draft", "--output", join(w.project, "cards", "c1", "c1.mp4")]],
-      // storyboard.py's frames (public/ above), fxsandbox.py's, the brief's check there, and fxclip.py's clip.
+      // storyboard.py's frames (public/ above), fxsandbox.py's, and the brief's check there.
       [join(sb, "public"), ["snapshot", "--at", "0.500", "--no-end", "--describe", "false"]],
-      [join(sb, "public"), ["check"]],
-      [join(sb, "clip"), [...CLIP, join(sb, "clips", "0.50-2.00.silent.mp4")]]
+      [join(sb, "public"), ["check"]]
     ];
     for (const [at, args] of shapes) {
       const d = hfDecision({ cwd: at, args }, w.ctx);
@@ -76,12 +76,19 @@ describe("the one table for HyperFrames: the hook's and Studio's own, exactly th
       assert.equal(d.cwd, realpathSync(at));
       assert.equal(hooked(w, at, args), "pass", `the hook: ${args.join(" ")} in ${at}`);
     }
-    // The worker can get to an effect's sandbox to run the brief's check there.
+    // fxclip.py's clip is Reel Kit's own script's to ask for: Studio's table runs it, and the worker's own command never names
+    // that folder (it could never go there before either).
+    const clip = [join(sb, "clip"), [...CLIP, join(sb, "clips", "0.50-2.00.silent.mp4")]];
+    assert.equal(hfDecision({ cwd: clip[0], args: clip[1] }, w.ctx).decision, "run");
+    assert.equal(hooked(w, ...clip), "deny");
+    // The worker reaches an effect's sandbox by naming its public/, and no other folder of it; it never changes folder.
+    assert.equal(hooked(w, join(sb, "clips"), ["check"]), "deny");
+    assert.equal(hooked(w, join(w.project, "work"), ["check"]), "deny");
     const cd = (to) => workerDecision({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: `cd "${to}"`, description: "a step" }, cwd: w.project, session_id: "s" }, w.ctx).decision;
-    assert.equal(cd(join(sb, "public")), "pass");
-    assert.equal(cd(join(sb, "clips")), "deny");
-    assert.equal(cd(join(w.project, "work")), "deny");
-    assert.ok(WORKER_TOOLS({ ...w.ctx }).allowed.includes(`Bash(cd "${w.project}/work/sandbox/*/public")`), "the list says what the hook does: its public/ alone");
+    for (const to of [join(sb, "public"), join(w.project, "public"), w.project]) assert.equal(cd(to), "deny", to);
+    const { allowed } = WORKER_TOOLS({ ...w.ctx });
+    assert.ok(allowed.some((rule) => rule.includes(` --in "${w.project}/work/sandbox/*/public" `)), "the list says what the hook does: its public/ alone");
+    assert.ok(!allowed.some((rule) => rule.startsWith("Bash(cd")), "and holds no cd");
   });
 
   it("serves a clip's render whatever letters the project's name holds", () => {

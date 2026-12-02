@@ -38,7 +38,7 @@ import { programsOf, renderProfile, sandboxProgram } from "./reel-kit-profile.js
 import { isRunning } from "./run.js";
 import { findPrograms } from "./unedited.js";
 
-export { OWN_NAMES, WORKER_MODEL, WORKER_TOOLS, workerArgs, workerDecision, workerSettings } from "./reel-kit-worker-tools.js";
+export { OWN_NAMES, WORKER_MODEL, WORKER_OFFERED, WORKER_TOOLS, workerArgs, workerDecision, workerSettings } from "./reel-kit-worker-tools.js";
 export { JOBS, JOB_ENDS, startFault, usageLimited, workerPrompt } from "./reel-kit-worker-jobs.js";
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
