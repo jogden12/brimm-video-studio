@@ -185,6 +185,15 @@ describe("Studio's own names under the profile's write roots", () => {
     for (const path of [`${project}/public/.env.local`, `${project}/a/b/.ENV.production`, `${project}/public/.env`, `${project}/x/CLAUDE.md`, `${tmp}/.Env.x`]) assert.ok(denied(path), path);
     for (const path of [`${project}/public/.venv/x`, `${project}/public/env.txt`, `${project}/my.env`]) assert.ok(!denied(path), path);
   });
+
+  it("include a .studio.json.<something> at any depth, in any case, as ownName counts it, and no other name like it", () => {
+    const line = renderProfile(given).split("\n").find((l) => l.startsWith("(deny file-write* (regex"));
+    const rules = [...line.matchAll(/\(regex "((?:[^"\\]|\\.)*)"\)/g)].map(([, text]) => new RegExp(text.replace(/\\(["\\])/g, "$1")));
+    const denied = (path) => rules.some((rule) => rule.test(path));
+    for (const name of [".studio.json.123", ".STUDIO.JSON.x", ".studio.json"]) assert.ok(ownName(name), name);
+    for (const path of [`${project}/public/.studio.json.123`, `${project}/a/b/.studio.json.4.5`, `${tmp}/.STUDIO.JSON.x`, `${project}/.studio.json.1`]) assert.ok(denied(path), path);
+    for (const path of [`${project}/public/x.studio.json.1`, `${project}/public/studio.jsonx`]) assert.ok(!ownName(path.split("/").pop()) && !denied(path), path);
+  });
 });
 
 describe("the sandbox program a caller gives (sandboxProgram)", () => {

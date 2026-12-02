@@ -109,7 +109,7 @@ function above(path) {
       Kit's HyperFrames, HyperFrames' Chrome and REEL_KIT_HOME's own folders; and `readOnly`, read and never written;
     - writes of the project and `tmp` (the worker's allowWrite) and a few devices; then Studio's own names in both (the worker's
       denyWrite) denied, and again at any depth under either, in either case, by a regular expression that also names any
-      `.env.<something>`, which Studio counts as its own too (reel-kit-worker-tools.js ownName) (the worker's Edit() rules do
+      `.env.<something>` and any `.studio.json<something>`, which Studio counts as its own too (reel-kit-worker-tools.js ownName) (the worker's Edit() rules do
       that in its sandbox; the look over the project after the render, sweepProject, is for the spellings the disk folds that no
       expression names);
     - neither write root itself taken away or renamed (a rule on the folder's own path, not on what is in it): code under the profile
@@ -133,8 +133,9 @@ export function renderProfile({ checkout, project, kit, rkHome, facts, tmp, prog
   // Contents/Resources/bin), denied again after that folder is let in.
   const inside = box.denyRead.filter((path) => installed.some(({ kind, path: root }) => kind === "subpath" && (path === root || path.startsWith(`${root}/`))));
   const looks = unique([...SYSTEM_LOOKS, ...[...reads, ...writes, ...installed.map(({ path }) => path)].flatMap(above)]);
-  // Studio's own names (OWN_NAMES), and any `.env.<something>` beside `.env` (as reel-kit-worker-tools.js ownName counts it).
-  const own = `(${[...OWN_NAMES.map(anyCase), `${anyCase(".env")}\\.[^/]*`].join("|")})`;
+  // Studio's own names (OWN_NAMES), any `.env.<something>` beside `.env`, and any name that starts `.studio.json` (the name its state
+  // writes take before they are renamed), as reel-kit-worker-tools.js ownName counts them.
+  const own = `(${[...OWN_NAMES.map(anyCase), `${anyCase(".env")}\\.[^/]*`, `${anyCase(".studio.json")}[^/]*`].join("|")})`;
   const ownAnywhere = writes.map((root) => `(regex ${stringOf(`^${literally(root)}/(.*/)?${own}(/.*)?$`)})`).join(" ");
   const lines = [
     "(version 1)",
