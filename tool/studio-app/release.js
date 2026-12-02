@@ -127,6 +127,10 @@ export function checkFault(xml, { version, build, zip }, beforeXml = null) {
   for (const it of items) {
     if (it.build !== build && !earlier.has(it.build)) return `The appcast has an item for build ${it.build}, which this release did not make. Take that zip out of the releases folder first.`;
   }
+  // Every release stays in the feed: an item the appcast had before the run that is gone now would leave the Macs on it.
+  const present = new Set(items.map((it) => it.build));
+  const lost = [...earlier.keys()].filter((n) => !present.has(n)).sort((a, b) => a - b);
+  if (lost.length > 0) return `The appcast no longer has an item for build ${lost[0]}, released before. Put that build's zip back in the releases folder first.`;
   const mine = items.filter((it) => it.build === build);
   if (mine.length === 0) return `The appcast has no item for build ${build} that Studio can read.`;
   for (const it of mine) {

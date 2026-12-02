@@ -136,6 +136,20 @@ describe("release.js", () => {
     assert.equal(retagged(1), "The appcast's item for build 1, released before, is not tagged as it was.");
   });
 
+  it("no earlier item may drop out of the appcast in a run, the lowest named first", () => {
+    const one = { build: 1, version: "1.0.0", channel: "" };
+    const two = { build: 2, version: "1.0.1", channel: "" };
+    const three = { build: 3, version: "1.0.2", channel: "beta" };
+    const four = { build: 4, version: "1.0.3", channel: "beta" };
+    const release = { version: "1.0.3", build: 4, zip: zipOf("1.0.3") };
+    const lost = (n) => `The appcast no longer has an item for build ${n}, released before. Put that build's zip back in the releases folder first.`;
+    assert.equal(checkFault(appcast(two, three, four), release, appcast(two, three)), "");
+    assert.equal(checkFault(appcast(three, four), release, appcast(two, three)), lost(2));
+    assert.equal(checkFault(appcast(two, four), release, appcast(three, two, one)), lost(1));
+    // An item this release did not make is named before one that dropped out.
+    assert.equal(checkFault(appcast(three, four, { build: 7, version: "1.0.7", channel: "beta" }), release, appcast(two, three)), strayBuild(7));
+  });
+
   it("an appcast that would make a Mac ask a person, or that is signed, is refused", () => {
     const mine = appcast({ build: 2, version: BETA2.version, channel: "beta" });
     const inItem = (extra) => mine.replace("</item>", `${extra}</item>`);
@@ -159,8 +173,6 @@ describe("release.js", () => {
   });
 
   it("the new item is one behind's reader gives back", () => {
-    // The earlier appcast holds builds 1 and 3, so that an item for either is not taken for one this release did not make.
-    const before = appcast({ build: 1, version: "1.0.0-beta.1", channel: "beta" }, { build: 3, version: "1.0.0-beta.3", channel: "beta" });
     const unsigned = (n) => `The appcast's item for build ${n} has a download without a whole EdDSA signature.`;
     const notOffered = `The appcast's item for build 2 does not offer ${RELEASES_URL}${BETA2.zip}.`;
     const refusals = [
@@ -177,7 +189,10 @@ describe("release.js", () => {
       [appcast({ build: 1, version: "1.0.0-beta.1", channel: "beta", main: enc(zipOf("1.0.0-beta.1"), { sig: null }) }, { build: 2, version: BETA2.version, channel: "beta" }), unsigned(1)],
       [appcast({ build: 3, version: "1.0.0-beta.3", channel: "beta" }), "The appcast has no item for build 2 that Studio can read."],
     ];
-    for (const [i, [xml, sentence]] of refusals.entries()) assert.equal(checkFault(xml, BETA2, before), sentence, `case ${i}`);
+    // Each case is checked against an earlier appcast of the builds 1 and 3 it holds, so that an item for either is neither one this
+    // release did not make nor one that dropped out.
+    const beforeOf = (xml) => appcast(...[1, 3].filter((n) => xml.includes(`<sparkle:version>${n}</sparkle:version>`)).map((n) => ({ build: n, version: `1.0.0-beta.${n}`, channel: "beta" })));
+    for (const [i, [xml, sentence]] of refusals.entries()) assert.equal(checkFault(xml, BETA2, beforeOf(xml)), sentence, `case ${i}`);
     const long = appcast({ build: 2, version: BETA2.version, channel: "beta" }).replace("<channel>", `<channel>${" ".repeat(APPCAST_MAX_CHARS)}`);
     assert.equal(checkFault(long, BETA2), TOO_LONG);
     assert.equal(TOO_LONG, "The appcast is longer than Studio reads. Take its oldest items out first.");
