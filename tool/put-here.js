@@ -28,7 +28,7 @@ export function putHereNow(found, files, opts = {}) {
   const own = episodeFilesFolder(home, basename(folder));
   const journal = join(own, ".put.json");
   const ropts = { ...(clone ? { clone } : {}), ...(sameDisk ? { sameDisk } : {}), log };
-  // This Mac's build, read only where a line's words turn on it: an installed Mac has no Jason at hand to ask.
+  // This Mac's build, read only where a line's words turn on it: an installed Mac is told that the newer version reaches it by itself.
   const build = () => opts.build ?? buildOf(dirname(dirname(fileURLToPath(import.meta.url))));
   const newer = () => (isInstalled(build()) ? NEWER_SAY.replace(/\.$/, "") : "the episode was written by a newer BRIMM Video Studio. Ask Jason to update this Mac");
   mkdirSync(own, { recursive: true });

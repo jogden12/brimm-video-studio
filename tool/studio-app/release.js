@@ -1,5 +1,5 @@
 // What may be released, and whether the appcast generate_appcast wrote is one Studio and Sparkle read as they should (Phase 7). It
-// reads the appcast with the same reader `behind` uses (update-check.js appcastItems), so what passes here is what a Mac is told.
+// reads the appcast with the same reader upkeep's update check uses (update-check.js appcastItems), so what passes here is what a Mac's upkeep reads.
 // Imports only what it needs, so the release script can run it on any computer. Nothing here fetches, signs or publishes anything.
 // The version says nothing of the channel: every release's item is tagged beta, for the early Macs, and only promotion takes that tag
 // off, so no earlier item's tag may change in a run. Nothing in the appcast may make a Mac ask a person or wait, and it is never signed

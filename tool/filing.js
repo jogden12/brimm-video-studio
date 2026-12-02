@@ -1559,7 +1559,7 @@ export function finishLate(pending, deps) {
     try {
       noteProblem(pending, said, { ...deps, log });
     } catch (e) {
-      // An installed Mac hears a newer BRIMM Video Studio's record in the update's words: no Jason is at hand there to ask (build.js forThisMac).
+      // An installed Mac is told of a newer BRIMM Video Studio's record that the newer version reaches it by itself, and to ask Jason until then (build.js forThisMac).
       log(`${who}: the problem could not be written into its cut plan (${String(forThisMac(e, deps.build ?? buildOf(thisCheckout())).message).replace(/\.$/, "")}).`);
     }
   }

@@ -1645,7 +1645,7 @@ describe("the late check of an episode's import", () => {
     assert.ok(t.logs.some((line) => line.startsWith("the video.rough-cut.srt is not whole in ") && line.endsWith("at the late check (it is not there), so it is copied in again from its work copy.")), t.logs.join("\n"));
     t.done();
   });
-  it("says how to update, not to ask Jason, in an installed Mac's log, when the problem cannot be listed in a record a newer BRIMM Video Studio wrote (review finding 2)", async () => {
+  it("says the newer version reaches an installed Mac by itself, and to ask Jason until then, in an installed Mac's log, when the problem cannot be listed in a record a newer BRIMM Video Studio wrote (review finding 2)", async () => {
     const ASK = "Jason has a newer BRIMM Video Studio. Ask him to update this Mac";
     const SAY = NEWER_SAY.replace(/\.$/, "");
     const installed = { mode: "installed", version: "1.4.2", build: 142, commit: "0123456789abcdef0123456789abcdef01234567", short: "0123456", feed: "https://updates.example.invalid/appcast.xml", channel: "stable", support: "help@example.invalid", broken: false };
