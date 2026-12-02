@@ -100,9 +100,11 @@ function above(path) {
     - every read the worker's sandbox denies (the whole home in both spellings, the gated places, the checkout, the worker settings' folder
       and her folder) denied;
     - reads of each program in `programs` (real paths: Studio's node, the programs Reel Kit's tools/bin links to), by the folder it is
-      installed in (the folder above its own) unless that is the home, above it, or a folder straight in the home, then by itself; after the home's deny, so that a
-      program in the home (the app in ~/Applications, an nvm node) can run; then what the worker's sandbox denies that lies inside such
-      a folder (the checkout, in an app whose node sits in Contents/Resources/bin) denied again, so the program's folder never opens it;
+      installed in (the folder above its own) unless that is the home, above it, a folder straight in the home, or a folder that holds
+      a place the worker's sandbox denies, then by itself; after the home's deny, so that a program in the home (the app in
+      ~/Applications, an nvm node) can run; then every read the worker's sandbox denies but the home's own denied again, so that no
+      program and no program's folder opens a gated place, whether the place lies in that folder or holds it (the reads below open
+      Reel Kit's tools again, where its own node and ffmpeg are);
     - (after the reads below: no `.env` file anywhere, ENV_FILE)
     - the folders above each place read back in and above each program's folder looked at (their names only, never their contents),
       and the places the worker's sandbox reads back in, but for the three of Claude Code's own (places.js bashNeeds), which no render needs: the project, `tmp`, KIT, Reel
@@ -122,16 +124,18 @@ export function renderProfile({ checkout, project, kit, rkHome, facts, tmp, prog
   const reads = unique([...box.allowRead.filter((path) => !claudeOwn.has(path)), ...readOnly.map(placeOf)].flatMap(bothSpellings));
   const writes = unique(box.allowWrite.flatMap(bothSpellings));
   const homes = unique([facts.home, facts.claudeHome ?? facts.home]);
+  // Every read the worker's sandbox denies but the homes themselves: the gated places, the checkout, the worker settings' folder,
+  // her folder and the rest. No program's install folder opens one of them.
+  const homeSpellings = new Set(homes.flatMap(bothSpellings));
+  const gated = box.denyRead.filter((path) => !homeSpellings.has(path));
   const installed = programs.filter((p) => typeof p === "string" && isAbsolute(p)).map((program) => {
     const root = dirname(dirname(program));
     // The folder it is installed in is too wide to open when it is the home, above it, or a folder straight in the home
-    // (~/.local, for a program in ~/.local/bin: no one program's own). The program alone is read then.
-    const tooHigh = root === "/" || homes.some((home) => home === root || home.startsWith(`${root}/`) || dirname(root) === home);
+    // (~/.local, for a program in ~/.local/bin: no one program's own), or when it holds a place the worker's sandbox denies (a
+    // Dropbox folder that holds hers, a folder that holds the checkout). The program alone is read then.
+    const tooHigh = root === "/" || homes.some((home) => home === root || home.startsWith(`${root}/`) || dirname(root) === home) || gated.some((path) => path === root || path.startsWith(`${root}/`));
     return tooHigh ? { kind: "literal", path: program } : { kind: "subpath", path: root };
   });
-  // What the worker's sandbox denies that lies inside a program's install folder (the checkout, in an app whose node sits in
-  // Contents/Resources/bin), denied again after that folder is let in.
-  const inside = box.denyRead.filter((path) => installed.some(({ kind, path: root }) => kind === "subpath" && (path === root || path.startsWith(`${root}/`))));
   const looks = unique([...SYSTEM_LOOKS, ...[...reads, ...writes, ...installed.map(({ path }) => path)].flatMap(above)]);
   // Studio's own names (OWN_NAMES), any `.env.<something>` beside `.env`, and any name that starts `.studio.json` (the name its state
   // writes take before they are renamed), as reel-kit-worker-tools.js ownName counts them.
@@ -154,7 +158,7 @@ export function renderProfile({ checkout, project, kit, rkHome, facts, tmp, prog
     `(allow file-read* (literal "/") ${filter("subpath", SYSTEM_READS)})`,
     `(deny file-read* ${filter("subpath", box.denyRead)})`,
     ...(installed.length ? [`(allow file-read* ${installed.map(({ kind, path }) => `(${kind} ${quoted(path)})`).join(" ")})`] : []),
-    ...(inside.length ? [`(deny file-read* ${filter("subpath", inside)})`] : []),
+    ...(installed.length && gated.length ? [`(deny file-read* ${filter("subpath", gated)})`] : []),
     `(allow file-read-metadata ${filter("literal", looks)})`,
     `(allow file-read* ${filter("subpath", reads)})`,
     `(deny file-read* (regex ${stringOf(ENV_FILE)}))`,

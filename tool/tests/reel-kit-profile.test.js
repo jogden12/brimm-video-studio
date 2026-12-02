@@ -121,24 +121,79 @@ function readable(text, path) {
 }
 
 describe("a program Studio runs that is installed in the home", () => {
-  // The app in ~/Applications, for a person who is not an admin (tests/guard-cases.js HOME_APP_NODE): its node's install folder,
-  // Contents/Resources, also holds the checkout.
+  // The app in ~/Applications, for a person who is not an admin (tests/guard-cases.js HOME_APP_NODE), as build-app.sh lays it out:
+  // node in Contents/Resources/node/bin, the checkout beside it in Contents/Resources/Studio.
   const app = `${FIXED}/Applications/BRIMM Video Studio.app/Contents/Resources`;
-  const node = `${app}/bin/node`;
+  const node = `${app}/node/bin/node`;
 
-  it("is readable under the profile, and the checkout inside its folder, her keys and a .env stay out", () => {
+  it("is readable under the profile, with its own folder, and the checkout beside it, her keys and a .env stay out", () => {
     const text = renderProfile({ ...given, checkout: `${app}/Studio`, programs: [node] });
+    assert.ok(text.includes(`(subpath "${app}/node")`));
     assert.ok(readable(text, node), "node is read, by rule order, over the home's deny");
-    assert.ok(readable(text, `${app}/lib/libnode.dylib`), "and its own folder");
-    assert.ok(!readable(text, `${app}/Studio/tool/settings.js`), "the checkout inside that folder is denied again after it");
+    assert.ok(readable(text, `${app}/node/lib/node_modules/npm/package.json`), "and its own folder");
+    assert.ok(!readable(text, `${app}/Studio/tool/settings.js`), "the checkout beside it is not");
     assert.ok(!readable(text, `${FIXED}/.ssh/id_ed25519`));
     assert.ok(!readable(text, `${FIXED}/Applications/Other.app/x`));
     assert.ok(readable(text, `${project}/edit.py`), "the project is read");
     assert.ok(!readable(text, `${project}/.env`), "a .env in the project is not");
-    assert.ok(!readable(text, `${app}/bin/.env`), "nor one in the program's folder");
+    assert.ok(!readable(text, `${app}/node/bin/.env`), "nor one in the program's folder");
     // The folders above the program's are looked at by name, as for every other place read.
     const looks = text.split("\n").find((line) => line.startsWith("(allow file-read-metadata "));
     for (const place of [`${FIXED}/Applications`, `${FIXED}/Applications/BRIMM Video Studio.app`, `${FIXED}/Applications/BRIMM Video Studio.app/Contents`]) assert.ok(looks.includes(`(literal "${place}")`), place);
+  });
+
+  it("is read by itself when the folder it is installed in holds a place the worker's sandbox denies (the checkout there)", () => {
+    // A node straight in Contents/Resources/bin: its install folder, Contents/Resources, holds the checkout.
+    const inBin = `${app}/bin/node`;
+    const text = renderProfile({ ...given, checkout: `${app}/Studio`, programs: [inBin] });
+    assert.ok(text.includes(`(literal "${inBin}")`) && !text.includes(`(subpath "${app}")`));
+    assert.ok(readable(text, inBin), "the program itself is read");
+    assert.ok(!readable(text, `${app}/Studio/tool/settings.js`), "the checkout is not");
+    assert.ok(!readable(text, `${app}/other/x`), "nor anything else in that folder");
+  });
+
+  it("is read by itself when it sits deeper in the home and its folder holds a gated place, and nothing else of that folder opens", () => {
+    // ~/dev/bin/node: its install folder, ~/dev, is straight in the home, so it was always the program alone.
+    const dev = `${FIXED}/dev/bin/node`;
+    const shallow = renderProfile({ ...given, checkout: `${FIXED}/dev/Studio`, programs: [dev] });
+    assert.ok(readable(shallow, dev) && !readable(shallow, `${FIXED}/dev/Studio/tool/settings.js`) && !readable(shallow, `${FIXED}/dev/other/x`));
+    // ~/dev/tools/bin/node, with the checkout in ~/dev/tools: its install folder is ~/dev/tools, which holds the checkout.
+    const deep = `${FIXED}/dev/tools/bin/node`;
+    const text = renderProfile({ ...given, checkout: `${FIXED}/dev/tools/Studio`, programs: [deep] });
+    assert.ok(readable(text, deep), "the program itself is read");
+    assert.ok(!text.includes(`(subpath "${FIXED}/dev/tools")`));
+    assert.ok(!readable(text, `${FIXED}/dev/tools/Studio/tool/settings.js`), "the checkout is not");
+    assert.ok(!readable(text, `${FIXED}/dev/tools/other/x`), "nor anything else in that folder");
+    // A program in a Dropbox folder's own bin, her folder in that Dropbox: the Dropbox folder holds her folder, a gated place.
+    const box = `${FIXED}/Library/CloudStorage/Dropbox-X`;
+    const inBox = factsOf(FIXED, { root: `${box}/BRIMM Video`, machine: "Mac Studio" }, { tmp: "/private/tmp", uid: 501, env: {} });
+    const program = `${box}/bin/x`;
+    const boxed = renderProfile({ ...given, facts: inBox, programs: [program] });
+    assert.ok(readable(boxed, program), "the program itself is read");
+    assert.ok(!readable(boxed, `${box}/other/x`), "nothing else of the Dropbox folder");
+    assert.ok(!readable(boxed, `${box}/BRIMM Video/a.mov`), "and not her folder");
+  });
+
+  it("never opens a gated place that holds the program: every place the worker's sandbox denies is denied again after it", () => {
+    const keyed = `${FIXED}/.ssh/bin/x`;
+    const text = renderProfile({ ...given, programs: [keyed] });
+    assert.ok(!readable(text, keyed), "a program in ~/.ssh is not read");
+    assert.ok(!readable(text, `${FIXED}/.ssh/id_ed25519`), "nor her key");
+    const configured = `${FIXED}/.config/tool/bin/x`;
+    const wide = renderProfile({ ...given, programs: [configured] });
+    assert.ok(!readable(wide, configured) && !readable(wide, `${FIXED}/.config/gh/hosts.yml`), "nor one under ~/.config, which is denied");
+  });
+
+  it("still reads an nvm node by its folder, and a node or ffmpeg in Reel Kit's tools", () => {
+    const nvm = `${FIXED}/.nvm/versions/node/v22.11.0/bin/node`;
+    const ffmpeg = `${FIXED}/BRIMM Video Work/.reel-kit/tools/ffmpeg/bin/ffmpeg`;
+    const kitNode = `${FIXED}/BRIMM Video Work/.reel-kit/tools/node/bin/node`;
+    const text = renderProfile({ ...given, programs: [nvm, ffmpeg, kitNode] });
+    assert.ok(text.includes(`(subpath "${FIXED}/.nvm/versions/node/v22.11.0")`));
+    assert.ok(readable(text, nvm) && readable(text, `${FIXED}/.nvm/versions/node/v22.11.0/lib/node_modules/npm/package.json`));
+    assert.ok(!readable(text, `${FIXED}/.nvm/versions/node/v20.0.0/bin/node`) && !readable(text, `${FIXED}/.nvm/alias/default`), "nothing else of nvm's");
+    for (const path of [ffmpeg, kitNode, `${FIXED}/BRIMM Video Work/.reel-kit/tools/ffmpeg/lib/x.dylib`]) assert.ok(readable(text, path), path);
+    assert.ok(!readable(text, `${FIXED}/BRIMM Video Work/Pricing/other/x.mov`), "the rest of her work folder stays out");
   });
 
   it("is read by itself when the folder it is installed in is the home or above it", () => {
