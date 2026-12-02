@@ -8,7 +8,8 @@
 //
 //   node upkeep.js                    the run: one line, {"next":"none"|"update"|"again","updates":"early"|"proven"}; always 0
 //   node upkeep.js begin              the marker and the note of this build; 0, or 1 when either could not be written
-//   node upkeep.js handed             the note written again, its time the hand-over's; 0, or 1 when it could not be written
+//   node upkeep.js handed             the note written again with begin's build, its time the hand-over's; 0, or 1 when it could not be
+//                                     written
 //   node upkeep.js ended --code <c>   the marker and the note taken away, the import asked to look, the outcome recorded; 0
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -323,7 +324,9 @@ export function upkeepMain(argv, deps) {
     removeNote(home);
     return 1;
   }
-  if (command.word === "handed") return writeNote(home, build.build) ? 0 : 1;
+  // The hand-over keeps the build begin wrote and renews only the note's time: after an early install the bundle on disk, which this
+  // command runs from, is already the new build. A note that cannot be read is written with the bundle's build.
+  if (command.word === "handed") return writeNote(home, readNote(home, now())?.build ?? build.build) ? 0 : 1;
   removeNote(home);
   endUpdating({ home, kick });
   if (RECORDED.includes(command.code)) {

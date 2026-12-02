@@ -279,6 +279,24 @@ describe("upkeep's run", () => {
     }
   });
 
+  it("a hand-over run from a bundle already swapped keeps begin's build, so the next run is the finish", async () => {
+    // The bundle on disk is build 6; begin ran from build 5, before the swap.
+    const w = world({ setUp: 5, build: { ...INSTALLED, build: 6 } });
+    try {
+      assert.equal(upkeepMain(["begin"], { ...w.deps, build: INSTALLED }), 0);
+      assert.equal(upkeepMain(["handed"], w.deps), 0);
+      // The next run comes thirty seconds after the hand-over, from build 6, on a Mac still set up for build 5.
+      utimesSync(upkeepNoteFile(w.home), new Date(NOW - 30000), new Date(NOW - 30000));
+      const r = await run(w);
+      assert.equal(r.line.next, "none");
+      assert.equal(w.calls.finish, 1);
+      assert.equal(existsSync(upkeepNoteFile(w.home)), false);
+      assert.deepEqual(readUpkeep(w.home).outcome, { code: "ok", build: 6, at: new Date(NOW).toISOString() });
+    } finally {
+      w.cleanup();
+    }
+  });
+
   it("a time further in the future than its limit is old: the note, a held finish and the last look", async () => {
     // A note of this build written while the clock was ahead, as the window counts it: fresh up to five minutes either way.
     let w = world();

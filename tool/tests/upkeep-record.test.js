@@ -137,6 +137,29 @@ describe("upkeep's record and its note", () => {
     });
   });
 
+  it("handed keeps the build begin wrote and renews only the note's time, even once the bundle on disk is the new build", () => {
+    withHome((home) => {
+      assert.equal(run(home, ["begin"]).code, 0);
+      const old = Date.now() - 3600000;
+      utimesSync(upkeepNoteFile(home), new Date(old), new Date(old));
+      // The install landed before the hand-over: handed runs from the swapped bundle, build 6.
+      assert.equal(run(home, ["handed"], { build: { ...INSTALLED, build: 6 } }).code, 0);
+      assert.equal(readFileSync(upkeepNoteFile(home), "utf8"), '{"version":1,"build":5}\n');
+      assert.ok(statSync(upkeepNoteFile(home)).mtimeMs > old + 1000);
+    });
+    // A note that cannot be read, or none at all: handed writes the bundle's build, as it always has.
+    for (const text of ["{", null]) {
+      withHome((home) => {
+        if (text !== null) {
+          mkdirSync(dirname(upkeepNoteFile(home)), { recursive: true });
+          writeFileSync(upkeepNoteFile(home), text);
+        }
+        assert.equal(run(home, ["handed"], { build: { ...INSTALLED, build: 6 } }).code, 0, String(text));
+        assert.equal(readFileSync(upkeepNoteFile(home), "utf8"), '{"version":1,"build":6}\n', String(text));
+      });
+    }
+  });
+
   it("ended takes the marker and the note away, asks the import to look, and records the outcome", () => {
     withHome((home) => {
       const at = new Date(NOW).toISOString();
