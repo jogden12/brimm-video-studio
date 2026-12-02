@@ -1,12 +1,13 @@
 // The setup engine's last part, Studio Check (`check`), on the made-up Mac: it runs once at the end of a repair or an update, after
-// set-up.json and the last run's code are written and before Done, and nothing it does or throws makes the run fail. A run that
-// stops keeps its code for the next check. Studio Check itself is a stand-in here (the harness's, or the test's own).
+// set-up.json and the last run's code are written and before Done, and nothing it does or throws makes the run fail. A repair or an
+// update that stops once its installer has started keeps its code for the next check; one that stops before leaves the last run as
+// it was. Studio Check itself is a stand-in here (the harness's, or the test's own).
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { updateCheck } from "../health.js";
-import { readLastRun } from "../health-status.js";
+import { readLastRun, writeLastRun } from "../health-status.js";
 import { readSetUp, setUpFile } from "../set-up.js";
 import { afterFinish } from "../upkeep.js";
 import { readUpkeep, writeUpkeep } from "../upkeep-record.js";
@@ -95,16 +96,17 @@ describe("the engine's Studio Check", () => {
     });
   });
 
-  it("a copy whose build file is broken stops before any check, and a repair keeps the code damaged", async () => {
+  it("a copy whose build file is broken stops before any check, and a repair, which never reached its installer, leaves the last run as it was", async () => {
     await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
       answering(m);
+      writeLastRun(m.home, "ok");
       writeFileSync(join(m.checkout, "build.json"), "{");
       const { code, events, checks } = await drive(m, { run: "repair" });
       assert.equal(code, 1);
       assert.equal(events.at(-1).code, "damaged");
       assert.deepEqual(checkBars(events), []);
       assert.deepEqual(checks, []);
-      assert.equal(readLastRun(m.home), "damaged");
+      assert.equal(readLastRun(m.home), "ok");
     });
   });
 
@@ -118,34 +120,37 @@ describe("the engine's Studio Check", () => {
   };
   const onModel = (line) => (event) => (event.event === "progress" && event.part === "model" && event.state === "running" ? line : undefined);
 
-  it("an update cancelled while it stages keeps the code stopped, and no check runs", async () => {
+  it("an update cancelled while it stages, before its installer starts, leaves the last run as it was, and no check runs", async () => {
     await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
       answering(m);
+      writeLastRun(m.home, "ok");
       const { code, events, checks } = await drive(m, { run: "update", stages: { model: slowStage("model") }, answers: onModel({ cancel: true }) });
       assert.equal(code, 0);
       assert.equal(events.at(-1).outcome, "cancelled");
       assert.deepEqual(checks, []);
-      assert.equal(readLastRun(m.home), "stopped");
+      assert.equal(readLastRun(m.home), "ok");
     });
   });
 
-  it("an update stopped by a line it cannot take keeps the code protocol", async () => {
+  it("an update stopped by a line it cannot take, before its installer starts, leaves the last run as it was", async () => {
     await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
       answering(m);
+      writeLastRun(m.home, "ok");
       const { code, events } = await drive(m, { run: "update", stages: { model: slowStage("model") }, answers: onModel("not json") });
       assert.equal(code, 1);
       assert.equal(events.at(-1).code, "protocol");
-      assert.equal(readLastRun(m.home), "protocol");
+      assert.equal(readLastRun(m.home), "ok");
     });
   });
 
-  it("a repair stopped by a fault of the engine's own keeps the code engine", async () => {
+  it("a repair stopped by a fault of the engine's own, before its installer starts, leaves the last run as it was", async () => {
     await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
       answering(m);
+      writeLastRun(m.home, "ok");
       const { code, events } = await drive(m, { run: "repair", stages: { model: slowStage("model", { fail: true }) } });
       assert.equal(code, 1);
       assert.equal(events.at(-1).code, "engine");
-      assert.equal(readLastRun(m.home), "engine");
+      assert.equal(readLastRun(m.home), "ok");
     });
   });
 

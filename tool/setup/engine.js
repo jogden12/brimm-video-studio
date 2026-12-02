@@ -17,7 +17,7 @@ import { writeLastRun } from "../health-status.js";
 import { programHome } from "../home.js";
 import { toolchainDiffers, toolchainHolds } from "../hyperframes.js";
 import { isMain } from "../is-main.js";
-import { RUN_LOCK_BUSY, RUN_LOCK_EVERY_MS, RUN_LOCK_LIMIT_MS, RUN_LOCK_WAIT, holderAlive, releaseRunLock, takeRunLock } from "../run-lock.js";
+import { RUN_LOCK_EVERY_MS, RUN_LOCK_LIMIT_MS, RUN_LOCK_WAIT, holderAlive, releaseRunLock, takeRunLock } from "../run-lock.js";
 import { writeSetUp } from "../set-up.js";
 import { DEV_REFUSAL, defaultDropFolder, downloadsFolder, dropFolderOf, episodesFolder, exportsFolderOf, folderWords } from "../settings.js";
 import { studioFolder } from "../studio.js";
@@ -41,6 +41,10 @@ const SAY = {
   engine: "BRIMM Video Studio's setup stopped on a fault of its own.",
   stopped: "Stopped, since setup was cancelled."
 };
+
+/** What a setup, repair or update says when it waited out the one-run lock and gave up: its own words, not Uninstall's RUN_LOCK_BUSY,
+    since this run was never asked to stop anything. */
+export const RUN_LOCK_GAVE_UP = "A setup, repair or update of BRIMM Video Studio is under way on this Mac, so this one did not start. Try again once it has finished.";
 
 /** The run's last line when its own cannot be made: fixed words, which the protocol takes, written as they are, so that the shell
     always reads one last line. */
@@ -208,6 +212,10 @@ function conversation({ input, send, errors }) {
         taken are dropped. */
     installerMayRun() {
       installing = true;
+    },
+    /** Whether the installer may run: installerMayRun has been called in this run. */
+    get installing() {
+      return installing;
     },
     finish() {
       finished = true;
@@ -762,7 +770,7 @@ export async function runSetup({ argv, input, output, errors, home, checkout, pr
           await talk.abortable((signal) => wait(RUN_LOCK_EVERY_MS, signal));
           talk.checkpoint();
           if (takeRunLock({ home, alive }).taken) break;
-          if (now().getTime() - began >= RUN_LOCK_LIMIT_MS) throw new Ending("busy", RUN_LOCK_BUSY);
+          if (now().getTime() - began >= RUN_LOCK_LIMIT_MS) throw new Ending("busy", RUN_LOCK_GAVE_UP);
         }
         locked = true;
         bar(shown, "installer", "waiting");
@@ -784,9 +792,11 @@ export async function runSetup({ argv, input, output, errors, home, checkout, pr
     return 0;
   } catch (e) {
     askJobToLook();
-    // A repair or an update that was under way and ends without done keeps the code it ended with, which Studio Check's update
-    // check reads next time. A setup and a status run write it only when they finish.
-    if (underWay && (run === "repair" || run === "update")) writeLastRun(home, endCodeOf(e));
+    // A repair or an update that got as far as its installer's own start (installerMayRun) and ends without done keeps the code it
+    // ended with, which Studio Check's update check reads next time. One that ends before that (a cancel, a wait for the lock that
+    // gave up, a damaged copy or a stage that failed) leaves the last run as it was, so that a sound Mac's update check does not fail
+    // for a run that never reached its installer. A setup and a status run write it only when they finish.
+    if (talk?.installing && (run === "repair" || run === "update")) writeLastRun(home, endCodeOf(e));
     try {
       return end(e);
     } catch (again) {

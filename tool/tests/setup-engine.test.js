@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { accessFile } from "../access.js";
 import { markUpdating, updatingFile } from "../busy.js";
 import { readLastRun, writeLastRun } from "../health-status.js";
-import { RUN_LOCK_BUSY, RUN_LOCK_EVERY_MS, RUN_LOCK_LIMIT_MS, RUN_LOCK_WAIT, runLockFile } from "../run-lock.js";
+import { RUN_LOCK_EVERY_MS, RUN_LOCK_LIMIT_MS, RUN_LOCK_WAIT, runLockFile } from "../run-lock.js";
 import { readSetUp, setUpFile } from "../set-up.js";
 import { DEV_REFUSAL, defaultDropFolder, downloadsFolder, episodesFolder, folderWords, writeSettings } from "../settings.js";
 import { studioFolder } from "../studio.js";
@@ -602,7 +602,9 @@ describe("the one-run lock, and an update from upkeep", () => {
       const last = lastOf(events);
       assert.equal(last.event, "error");
       assert.equal(last.code, "busy");
-      assert.equal(last.message, RUN_LOCK_BUSY);
+      // Its own words, not Uninstall's: nothing was being stopped.
+      assert.equal(last.message, "A setup, repair or update of BRIMM Video Studio is under way on this Mac, so this one did not start. Try again once it has finished.");
+      assert.equal(last.message, (await import("../setup/engine.js")).RUN_LOCK_GAVE_UP);
       assert.deepEqual(events.filter((e) => e.event === "progress")[0], WAITING);
       assert.equal(lastStates(events).installer, "failed");
       assert.equal(stepsOf(events).includes("install"), false);
