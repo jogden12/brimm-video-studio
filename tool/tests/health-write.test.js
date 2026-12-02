@@ -73,12 +73,38 @@ describe("writeStatus", () => {
     assert.equal(existsSync(join(w.root, ".studio-status")), false);
   });
 
-  it("keeps a status that does not hold to the schema on this Mac, and sends none of it to BRIMM Video", () => {
-    for (const bad of [{ ...status, app: { ...status.app, commit: "unknown" } }, { ...status, app: { ...status.app, version: "1.4.2 (local)" } }, { ...status, checks: { ...status.checks, disk: "fail:Jane Roe" } }]) {
-      assert.deepEqual(writeStatus(bad, { home: w.home, now }), { local: true, shared: "refused" });
+  it("writes a status that does not hold to the schema nowhere, and leaves both copies as they were", () => {
+    const bads = [{ ...status, app: { ...status.app, commit: "unknown" } }, { ...status, app: { ...status.app, version: "1.4.2 (local)" } }, { ...status, checks: { ...status.checks, disk: "fail:Jane Roe" } }];
+    for (const bad of bads) {
+      assert.deepEqual(writeStatus(bad, { home: w.home, now }), { local: false, shared: "refused" });
       assert.equal(existsSync(join(w.root, ".studio-status")), false);
-      assert.equal(readFileSync(localStatusFile(w.home), "utf8"), JSON.stringify(bad, null, 2) + "\n");
+      assert.equal(existsSync(localStatusFile(w.home)), false);
     }
+    writeStatus(status, { home: w.home, now });
+    const text = JSON.stringify(status, null, 2) + "\n";
+    for (const bad of bads) {
+      assert.deepEqual(writeStatus(bad, { home: w.home, now: now + 2 * 24 * 3600000 }), { local: false, shared: "refused" });
+      assert.equal(readFileSync(localStatusFile(w.home), "utf8"), text);
+      assert.equal(readFileSync(sharedOf(w), "utf8"), text);
+    }
+    assert.equal(readFileSync(localStatusFile(w.home), "utf8").includes("Jane Roe"), false);
+  });
+
+  it("writes the shared copy again when the hour it holds is still to come", () => {
+    writeStatus(status, { home: w.home, now });
+    writeFileSync(sharedOf(w), JSON.stringify({ ...status, written: "2026-12-07T02" }, null, 2) + "\n");
+    assert.deepEqual(writeStatus(status, { home: w.home, now }), { local: true, shared: "written" });
+    assert.equal(JSON.parse(readFileSync(sharedOf(w), "utf8")).written, status.written);
+  });
+
+  it("never reads a shared copy Dropbox has not brought down: it writes the status without comparing", () => {
+    writeStatus(status, { home: w.home, now });
+    const asked = [];
+    let read = false;
+    const deps = { isWhole: (file) => (asked.push(file), false), readFile: () => { read = true; throw new Error("a read of a placeholder"); } };
+    assert.deepEqual(writeStatus(status, { home: w.home, now, deps }), { local: true, shared: "written" });
+    assert.deepEqual(asked, [sharedOf(w)]);
+    assert.equal(read, false);
   });
 
   it("says failed, and still writes locally, when the shared write throws", () => {

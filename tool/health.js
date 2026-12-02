@@ -11,7 +11,7 @@ import { readAccess } from "./access.js";
 import { buildOf, isInstalled } from "./build.js";
 import { AGENT_LABEL } from "./busy.js";
 import { appVersionOf } from "./chain.js";
-import { textWriter } from "./dropbox.js";
+import { isWhole, textWriter } from "./dropbox.js";
 import { runGuardCases } from "./health-guard.js";
 import { runPipeline } from "./health-pipeline.js";
 import { CHECKS, DOTTED, STATUS_SCHEMA, hourOf, hourStart, localStatusFile, readLastRun, statusFault } from "./health-status.js";
@@ -378,8 +378,11 @@ const atOrInside = (path, folder) => path === folder || path.startsWith(folder.e
 
 /** What became of the shared copy, in this order: "refused" for a status that does not hold to the schema (the last guard before
     Dropbox), "no-root" when BRIMM Video's folder is gone (and nothing is made), "in-drop" when its status folder would be in the drop
-    folder, "unchanged" when the copy there differs only in its hour and is less than a day old, else "written" or "failed". */
-function writeShared(status, text, { home, settings, now, writer }) {
+    folder, "unchanged" when the copy there differs only in its hour, and that hour is not still to come and is less than a day old,
+    else "written" or "failed". The copy there is read only when Dropbox has brought it down (isWhole, which never brings it down): a
+    read of a placeholder could hold the run, so one that is not whole is neither read nor compared, and the status is written. */
+function writeShared(status, text, { home, settings, now, writer, deps = {} }) {
+  const { isWhole: whole = isWhole, readFile = (path) => readFileSync(path, "utf8") } = deps;
   if (statusFault(status) !== "") return "refused";
   if (!settings || rootGone(settings.root)) return "no-root";
   const folder = studioStatusFolder(settings.root);
@@ -394,19 +397,24 @@ function writeShared(status, text, { home, settings, now, writer }) {
   }
   const file = join(folder, statusFileName(status.machine));
   try {
-    const old = JSON.parse(readFileSync(file, "utf8"));
-    if (isDeepStrictEqual({ ...old, written: "" }, { ...status, written: "" }) && now - hourStart(old.written) < DAY_MS) return "unchanged";
+    if (whole(file)) {
+      const old = JSON.parse(readFile(file));
+      const age = now - hourStart(old.written);
+      if (isDeepStrictEqual({ ...old, written: "" }, { ...status, written: "" }) && age >= 0 && age < DAY_MS) return "unchanged";
+    }
   } catch {}
   (writer ?? textWriter({ work: runsFolder(home) }))(file, text, { replace: true });
   return "written";
 }
 
 /** Writes `status` twice, the same text in both: this Mac's own copy beside its settings, and the shared copy in BRIMM Video's status
-    folder, by Dropbox's safe writer. Gives { local, shared }, `shared` as writeShared gives it, or "failed" when it threw. Never
-    throws. */
-export function writeStatus(status, { home, settings, now = Date.now(), writer } = {}) {
+    folder, by Dropbox's safe writer. Gives { local, shared }, `shared` as writeShared gives it, or "failed" when it threw. A status
+    that does not hold to the schema is written to neither copy: { local: false, shared: "refused" }, both files left as they were.
+    `deps` may stand in for isWhole and the read of the shared copy. Never throws. */
+export function writeStatus(status, { home, settings, now = Date.now(), writer, deps } = {}) {
   let text;
   try {
+    if (statusFault(status) !== "") return { local: false, shared: "refused" };
     text = JSON.stringify(status, null, 2) + "\n";
   } catch {
     return { local: false, shared: "refused" };
@@ -414,7 +422,7 @@ export function writeStatus(status, { home, settings, now = Date.now(), writer }
   const local = writeLocal(home, text);
   try {
     if (settings === undefined) settings = readSettings(home).settings;
-    return { local, shared: writeShared(status, text, { home, settings, now, writer }) };
+    return { local, shared: writeShared(status, text, { home, settings, now, writer, deps }) };
   } catch {
     return { local, shared: "failed" };
   }
