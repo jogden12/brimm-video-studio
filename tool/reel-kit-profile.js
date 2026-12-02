@@ -191,8 +191,9 @@ export function renderProfile({ checkout, project, kit, rkHome, facts, tmp, prog
       by the folder it is installed in, unless that is too high (as the render's: the home, above it, a folder straight in it, or one
       that holds a gated place); then the gated places denied again;
     - the names of the folders above each place read looked at; then reads of the project and `tmp`, Reel Kit's own HyperFrames (its
-      program and the native modules it loads), and of the cutout's home exactly the model, by itself, and onnxruntime-node's folder
-      (cutoutLayout): never the rest of that home, nor the kit, Reel Kit's Pythons, models, styles, libraries or Chrome;
+      program and the native modules it loads), the two links in tools/bin it is given ffmpeg and ffprobe by (each by itself), and of
+      the cutout's home exactly the model, by itself, and onnxruntime-node's folder (cutoutLayout): never the rest of that home or of
+      tools/, nor the kit, Reel Kit's Pythons, models, styles, libraries or Chrome;
     - no `.env` anywhere (ENV_FILE);
     - writes of the project and `tmp` alone, never Studio's own names there at any depth, neither taken away or renamed (as the render's);
     - the network denied, last. */
@@ -202,7 +203,9 @@ export function cutoutProfile({ checkout, project, kit, rkHome, facts, tmp, cuto
   const { model, runtime } = cutoutLayout(cutout);
   const writes = unique(box.allowWrite.flatMap(bothSpellings));
   const reads = unique([...box.allowWrite, placeOf(hfDir(facts.home)), placeOf(runtime)].flatMap(bothSpellings));
-  const files = unique(bothSpellings(placeOf(model)));
+  // The model by itself; and the two links HyperFrames is given ffmpeg and ffprobe by (hyperframesPins: Reel Kit's tools/bin), each the
+  // link itself, never the rest of tools/bin: it looks at each before it runs it.
+  const files = unique([placeOf(model), ...["ffmpeg", "ffprobe"].map((name) => join(placeOf(rkHome), "tools", "bin", name))].flatMap(bothSpellings));
   const homes = unique([facts.home, facts.claudeHome ?? facts.home]);
   const homeSpellings = new Set(homes.flatMap(bothSpellings));
   const gated = box.denyRead.filter((path) => !homeSpellings.has(path));

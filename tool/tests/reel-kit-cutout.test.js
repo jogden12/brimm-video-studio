@@ -190,6 +190,11 @@ describe("the cutout's profile", () => {
     assert.ok(reads.subpath.includes("/opt/homebrew/Cellar/node/26.11.1"), "Studio's node, by the folder it is installed in");
     assert.ok(reads.literal.includes(OWN_FFMPEG) && reads.literal.includes(`${rkHome}/tools/ffmpeg-9.0.2/ffprobe`), "Reel Kit's own ffmpeg and ffprobe, each by itself");
     assert.ok(!reads.subpath.includes(`${rkHome}/tools/ffmpeg-9.0.2`) && !reads.subpath.includes(`${rkHome}/tools`));
+    // HyperFrames is given ffmpeg and ffprobe by Reel Kit's links in tools/bin (hyperframesPins), and looks at each before it runs it:
+    // the two links themselves are read, and nothing else of tools/bin (a scratch run under macOS's sandbox-exec, 2 Dec, found it
+    // saying "ffmpeg and ffprobe are required" without them).
+    for (const name of ["ffmpeg", "ffprobe"]) assert.ok(reads.literal.includes(`${rkHome}/tools/bin/${name}`) && reads.literal.includes(`/System/Volumes/Data${rkHome}/tools/bin/${name}`), name);
+    for (const name of ["npx", "node", "python3"]) assert.ok(!reads.literal.includes(`${rkHome}/tools/bin/${name}`), name);
     const lines = text.split("\n");
     const programs = lines.findIndex((line) => line.startsWith("(allow file-read* ") && line.includes(NODE.split("/bin/")[0]));
     const homeDeny = lines.findIndex((line) => line.startsWith("(deny file-read* ") && line.includes(`(subpath "${FIXED}")`));
