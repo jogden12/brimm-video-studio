@@ -298,14 +298,20 @@ if (isMain(import.meta.url)) {
     const tools = join(app, "Contents", "Resources", "node", "bin");
     const node = process.execPath;
     const engine = join(checkout, "tool", "setup", "engine.js");
-    const [{ kindOf }, { studioCheck }, { checkForUpdate }, { localStatusFile }] = await Promise.all([
-      import("./setup/checks.js"),
-      import("./health.js"),
-      import("./update-check.js"),
-      import("./health-status.js")
-    ]);
+    // A module that cannot be loaded is a throw in the run, which still prints its one line: kind is asked first, and throws it.
+    let loaded = null;
+    let loadFault = null;
+    try {
+      loaded = await Promise.all([import("./setup/checks.js"), import("./health.js"), import("./update-check.js"), import("./health-status.js")]);
+    } catch (e) {
+      loadFault = e;
+    }
+    const [{ kindOf }, { studioCheck }, { checkForUpdate }, { localStatusFile }] = loaded ?? [{}, {}, {}, {}];
     Object.assign(deps, {
-      kind: () => kindOf({ home, checkout }),
+      kind: () => {
+        if (loadFault) throw loadFault;
+        return kindOf({ home, checkout });
+      },
       holder: () => runLockHolder({ home }),
       takeLock: () => takeRunLock({ home }),
       releaseLock: () => releaseRunLock({ home }),
