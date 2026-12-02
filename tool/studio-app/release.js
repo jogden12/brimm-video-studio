@@ -12,9 +12,12 @@
 //   node release.js enclosures <appcast> <build>                        for each enclosure of that build's item, the zip first: the file's
 //                                                                       name and the enclosure's url as the appcast has it, a tab between
 //   node release.js newest <appcast>                                    the newest build in the appcast (0 when it has no item Studio reads)
+//   node release.js signed <appcast> <build> <zip file> <public key>    ends with 0, or with 1 and why: whether that build's item offers
+//                                                                       the zip signed by the update key whose public half is given
 // A refusal is said on stdout. A fault in the command is said on stderr and ends with 2.
+import { createPublicKey, verify } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { VERSION, buildOf, isInstalled } from "../build.js";
 import { isMain } from "../is-main.js";
 import { APPCAST_MAX_CHARS, appcastItems } from "../update-check.js";
@@ -35,6 +38,9 @@ export const ASKS_A_PERSON =
 export const untagged = (build) => `The appcast's item for build ${build} is not tagged beta, so it would reach the proven Macs before it is promoted.`;
 export const retagged = (build) => `The appcast's item for build ${build}, released before, is not tagged as it was.`;
 export const noDownload = (build) => `The appcast's item for build ${build} has no download of its own, so Sparkle would take it as information only.`;
+
+export const NOT_SIGNED_BY_PIN =
+  "The new zip's signature does not check against the update key pinned in sparkle.pin.json, so the login keychain signed it with another key.";
 
 /** The zip build-app.sh makes for `version`. */
 export const zipName = (version) => `BRIMM-Video-Studio-${version}.zip`;
@@ -150,6 +156,31 @@ export function checkFault(xml, { version, build, zip }, beforeXml = null) {
   return "";
 }
 
+/** Whether `signature` (base64) is the EdDSA signature of `bytes` by the update key whose public half is `publicKey` (standard base64,
+    as sparkle.pin.json keeps it). Anything that cannot be read, or that throws, is not verified. */
+function verifies(bytes, signature, publicKey) {
+  try {
+    const raw = Buffer.from(String(publicKey), "base64");
+    if (raw.length !== 32) return false;
+    const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: raw.toString("base64url") }, format: "jwk" });
+    return verify(null, bytes, key, Buffer.from(String(signature), "base64"));
+  } catch {
+    return false;
+  }
+}
+
+/** Why the new zip, `zipBytes`, is not the one this build's item offers signed by the pinned update key `publicKey`, in one sentence,
+    or "". generate_appcast signs with the key in the login keychain, which this never reads: a signature that checks against the pin
+    proves the keychain's key is the pinned one. Every enclosure of this build's items that names the zip must check. */
+export function signatureFault(xml, { build, zip }, zipBytes, publicKey) {
+  const offered = appcastItems(String(xml))
+    .filter((it) => it.build === build)
+    .flatMap((it) => enclosuresOf(it.text))
+    .filter((e) => fileNameOf(e.url) === zip);
+  if (offered.length === 0) return `The appcast's item for build ${build} does not offer ${RELEASES_URL}${zip}.`;
+  return offered.every((e) => verifies(zipBytes, e.signature, publicKey)) ? "" : NOT_SIGNED_BY_PIN;
+}
+
 /** The enclosures of `build`'s items in `xml`, the zip first and then its deltas, each { name, url }: the file's name and the
     enclosure's own url, as the appcast has it. */
 export function enclosuresFor(xml, build) {
@@ -195,8 +226,8 @@ function releaseOf([version, build, zip]) {
 /** Runs the command line `args`: { text, status } to print and end with, or { fault }. */
 function command(args) {
   const [which, file, ...rest] = args;
-  const counts = { facts: 0, may: 3, check: 4, enclosures: 1, newest: 0 };
-  if (!(which in counts)) return { fault: "The first word is not facts, may, check, enclosures or newest." };
+  const counts = { facts: 0, may: 3, check: 4, enclosures: 1, newest: 0, signed: 3 };
+  if (!(which in counts)) return { fault: "The first word is not facts, may, check, enclosures, newest or signed." };
   if (typeof file !== "string" || rest.length !== counts[which]) return { fault: `${which} was not given what it takes.` };
   const said = (refusal) => ({ text: refusal ? `${refusal}\n` : "", status: refusal ? 1 : 0 });
   if (which === "facts") {
@@ -219,6 +250,18 @@ function command(args) {
   if (which === "newest") {
     if (xml === null) return said("There is no appcast in the releases folder.");
     return { text: `${newestBuild(xml)}\n`, status: 0 };
+  }
+  if (which === "signed") {
+    const [build, zipFile, publicKey] = rest;
+    if (!/^\d+$/.test(build) || !Number.isSafeInteger(Number(build)) || Number(build) <= 0) return { fault: "The build is not a whole number above 0." };
+    if (xml === null) return said("There is no appcast in the releases folder.");
+    let zipBytes;
+    try {
+      zipBytes = readFileSync(zipFile);
+    } catch {
+      return said("The new zip cannot be read, so its signature was not checked.");
+    }
+    return said(signatureFault(xml, { build: Number(build), zip: basename(zipFile) }, zipBytes, publicKey));
   }
   if (which === "may") {
     const release = releaseOf(rest);

@@ -7,13 +7,15 @@
 #                    beside it.
 #   --releases       the folder kept from one release to the next: generate_appcast makes deltas from the zips in it and keeps its
 #                    appcast there.
-#   --sparkle        Sparkle's pinned archive, which holds generate_keys and generate_appcast.
+#   --sparkle        Sparkle's pinned archive, which holds generate_appcast.
 #   --source         the GPL source zip build-vendor.sh made, to be published beside the release.
 #   --first-release  says this is the first release, so the folder has no appcast yet. Without it a folder with no appcast is refused,
 #                    so that a mistyped or lost folder is never taken for the first release; with it, a folder that has one is refused.
-#   --print          says what it would do. It makes no folder and starts neither generate_keys, generate_appcast, xcrun nor cf.
-# generate_appcast signs with the update key in the login keychain, so macOS may ask whether it may use the keychain. Of generate_keys
-# only the public half is ever read, and only a line that is one is kept. The script never publishes: it prints the commands, which
+#   --print          says what it would do. It makes no folder and starts neither generate_appcast, xcrun nor cf.
+# generate_appcast signs with the update key in the login keychain, so macOS may ask whether it may use the keychain. The script never
+# reads that key, and never runs generate_keys: the update key's public half is the one pinned in sparkle.pin.json, the app must carry
+# that one, and the script proves the keychain's key is the right one by checking the new zip's signature against the pin. It never
+# publishes: it prints the commands, which
 # are a by-hand step. It deletes nothing in the releases folder but its own files, unfinished-release.txt, appcast.xml.before and
 # appcast.xml.before.part, once a run has ended well. Every release stays in the feed and in the folder: generate_appcast is told to
 # keep every version (--maximum-versions 0), so it drops no item and moves no zip into old_updates/, and the appcast's own length cap
@@ -102,6 +104,11 @@ node $here/release.js may "$appcast" "$version" "$build" "$zip_name" || exit 1
 # 8. Sparkle's archive is the pinned one.
 node $here/sparkle.js check "$sparkle" || exit 1
 
+# 9. The app carries the update key pinned in sparkle.pin.json. The keychain is not asked.
+pinned=$(node $here/sparkle.js key 2>/dev/null) || stop "$(node $here/sparkle.js key 2>&1)"
+app_key=$(plutil -extract SUPublicEDKey raw -o - "$app/Contents/Info.plist" 2>/dev/null)
+[[ $pinned == $app_key ]] || stop "This build carries another update key than the one pinned in sparkle.pin.json, so no Mac would take the update. Nothing was written."
+
 # Every release's item is tagged beta, whatever its version, so that it reaches only the early Macs until it is promoted.
 if (( want_print )); then
   say "A release of BRIMM Video Studio $version, build $build, tagged for the early Macs, $after_words. --print makes no folder and starts nothing."
@@ -109,13 +116,12 @@ if (( want_print )); then
   say "It would:"
   say "  1. Check the app's ticket: xcrun stapler validate \"$app\""
   say "  2. Unpack Sparkle's archive into a temporary folder, once its SHA-256 is the pin's."
-  say "  3. Read the update key's public half from the login keychain with generate_keys -p, and stop unless it is the app's own."
-  say "  4. Make $releases if it is not there, keep a copy of appcast.xml as appcast.xml.before, then write unfinished-release.txt, and copy $zip_name in."
-  say "  5. Write the signed appcast, keeping every earlier release in it: generate_appcast --download-url-prefix $releases_url --maximum-versions 0 --channel beta -o \"$appcast\" \"$releases\""
-  say "  6. Check the appcast as Studio reads it, and that each file it names is in the folder."
-  say "  7. Take unfinished-release.txt and appcast.xml.before away."
-  say "  8. Say the feed's newest build before this release, to be checked against the live feed before the appcast is put."
-  say "  9. Print the commands that publish the release, which are a by-hand step."
+  say "  3. Make $releases if it is not there, keep a copy of appcast.xml as appcast.xml.before, then write unfinished-release.txt, and copy $zip_name in."
+  say "  4. Write the signed appcast, keeping every earlier release in it and tagging this one beta: generate_appcast --download-url-prefix $releases_url --maximum-versions 0 --channel beta -o \"$appcast\" \"$releases\""
+  say "  5. Check the appcast as Studio reads it, that each file it names is in the folder, and that the new zip's signature checks against the update key pinned in sparkle.pin.json."
+  say "  6. Take unfinished-release.txt and appcast.xml.before away."
+  say "  7. Say the feed's newest build before this release, to be checked against the live feed before the appcast is put."
+  say "  8. Print the commands that publish the release, which are a by-hand step."
   say ""
   say "Nothing was done."
   exit 0
@@ -128,13 +134,6 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/studio-release.XXXXXX") || stop "The temporary
 trap 'rm -rf $work' EXIT
 mkdir $work/sparkle || stop "The temporary folder could not be made."
 unpack_sparkle "$sparkle" "$work/sparkle"
-
-# Only the public half is read, and nothing generate_keys prints is shown unless it is one.
-key=$("$work/sparkle/bin/generate_keys" -p 2>/dev/null)
-[[ $key =~ '^[A-Za-z0-9+/]{43}=$' ]] || key=
-[[ -n $key ]] || stop "The login keychain did not give the update key's public half, so nothing was written."
-app_key=$(plutil -extract SUPublicEDKey raw -o - "$app/Contents/Info.plist" 2>/dev/null)
-[[ $key == $app_key ]] || stop "This build carries another update key than the one in your login keychain, so no Mac would take the update. Nothing was written."
 
 mkdir -p "$releases" || stop "$releases could not be made."
 # A folder (or anything else that is not a plain file) where the kept copy goes would take the copy inside it, and the run would go on
@@ -173,6 +172,8 @@ not_checked() {
 }
 checked=$(node $here/release.js check "$appcast" "$before" "$version" "$build" "$zip_name" 2>$work/release-js-said) || not_checked "$checked"
 listed=$(node $here/release.js enclosures "$appcast" "$build" 2>$work/release-js-said) || not_checked "$listed"
+# The keychain's key signed the new zip; that it is the pinned key is proved here, by the signature, without reading the keychain.
+signed=$(node $here/release.js signed "$appcast" "$build" "$releases/$zip_name" "$pinned" 2>$work/release-js-said) || not_checked "$signed"
 # Each line is a file's name and its url as the appcast has it, a tab between.
 listed_lines=("${(@f)listed}")
 listed_lines=(${listed_lines:#})

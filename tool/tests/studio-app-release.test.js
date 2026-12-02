@@ -1,13 +1,14 @@
 // A release of BRIMM Video Studio.app: tool/studio-app/release.js and release.sh (Phase 7, Task 11). release.js's tests need no Mac.
 // The script's tests run copies of the scripts in a temporary tool/studio-app, with what they import one level up, beside a pin that
-// names a made-up Sparkle archive and a made-up public key. The archive's generate_keys prints what $KEY_SAYS holds; its
-// generate_appcast copies $APPCAST_SAYS to its -o path and makes an empty file for each line of $DELTAS_SAYS (a line at a time, since
-// Sparkle names a delta after the app, whose name has spaces). Each writes its line into
-// a `ran` file, as the stand-ins for xcrun and cf on PATH do. Nothing is signed, published or fetched, and the keychain is never asked.
+// names a made-up Sparkle archive and a throwaway update key made here. The archive's generate_keys only writes its line, so that a test
+// sees it never ran; its generate_appcast makes an empty file for each line of $DELTAS_SAYS (a line at a time, since Sparkle names a
+// delta after the app, whose name has spaces), then writes $APPCAST_SAYS to its -o path with each made-up signature of a file in the
+// folder made a real one with the throwaway seed in $SIGN_SEED. Each writes its line into a `ran` file, as the stand-ins for xcrun and
+// cf on PATH do. Nothing is signed with a real key, published or fetched, and the keychain is never asked.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, sign } from "node:crypto";
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -15,19 +16,44 @@ import { fileURLToPath } from "node:url";
 import { APPCAST_ITEM_MAX_CHARS, APPCAST_MAX_CHARS } from "../update-check.js";
 import { FEED, buildJson, infoPlist } from "../studio-app/build-info.js";
 import { sourceName, readPins } from "../studio-app/vendor.js";
-import { ASKS_A_PERSON, BUCKET, FEED_SIGNED, RELEASES_URL, TOO_LONG, checkFault, enclosureNames, factsOf, mayFault, newestBuild, noDownload, retagged, untagged } from "../studio-app/release.js";
+import {
+  ASKS_A_PERSON,
+  BUCKET,
+  FEED_SIGNED,
+  NOT_SIGNED_BY_PIN,
+  RELEASES_URL,
+  TOO_LONG,
+  checkFault,
+  enclosureNames,
+  factsOf,
+  mayFault,
+  newestBuild,
+  noDownload,
+  retagged,
+  signatureFault,
+  untagged,
+} from "../studio-app/release.js";
 
 const TOOL = fileURLToPath(new URL("..", import.meta.url));
 const STUDIO_APP = join(TOOL, "studio-app");
 const notAMac = process.platform !== "darwin" || !existsSync("/bin/zsh") || !existsSync("/usr/bin/ditto") || !existsSync("/usr/bin/zipinfo") ? "a release is made on a Mac, which has zsh, ditto, zipinfo and plutil" : false;
 const APP = "BRIMM Video Studio.app";
-const KEY = `${"A1b2+/".repeat(7)}x=`;
+/** A throwaway Ed25519 key from a 32-byte seed: { privateKey, publicKey }, the public half in standard base64, as Sparkle writes it. */
+const keyOf = (seed) => {
+  const privateKey = createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), seed]), format: "der", type: "pkcs8" });
+  return { privateKey, publicKey: Buffer.from(createPublicKey(privateKey).export({ format: "jwk" }).x, "base64url").toString("base64") };
+};
+const SEED = Buffer.alloc(32, 7);
+const OTHER_SEED = Buffer.alloc(32, 9);
+const KEY = keyOf(SEED).publicKey;
+/** The EdDSA signature of `bytes` with the key of `seed`, in base64. */
+const signed = (bytes, seed) => sign(null, bytes, keyOf(seed).privateKey).toString("base64");
 const OTHER_KEY = `${"Z9y8+/".repeat(7)}q=`;
 const SIG = `${"QUJD".repeat(21)}QU==`;
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const FAKE_SOURCE = sourceName(readPins(join(STUDIO_APP, "vendor.pin.json")).pins);
 const UNFINISHED = "Nothing is to be published. The releases folder is as it was left: unfinished-release.txt says how to put it right.";
-const OTHER_KEY_SENTENCE = "This build carries another update key than the one in your login keychain, so no Mac would take the update. Nothing was written.";
+const KEY_DIFFERS = "This build carries another update key than the one pinned in sparkle.pin.json, so no Mac would take the update. Nothing was written.";
 const UNSTAPLED_SENTENCE = "That zip was made before the app was stapled. Make it again first.";
 const WATCHED_SENTENCE = "That folder is watched or is in Dropbox, and a build never writes there.";
 const PUBLISH_HEAD = "Publishing is a by-hand step, on Jason's yes. In this order, each only when the line before it answered:";
@@ -228,6 +254,36 @@ describe("release.js", () => {
     }
   });
 
+  it("the new zip's signature is checked against the pinned key", () => {
+    const bytes = Buffer.from("a zip");
+    const withSig = (sig) => appcast({ build: 2, version: BETA2.version, channel: "beta", main: enc(BETA2.zip, { sig }) });
+    const notOffered = `The appcast's item for build 2 does not offer ${RELEASES_URL}${BETA2.zip}.`;
+    assert.equal(signatureFault(withSig(signed(bytes, SEED)), BETA2, bytes, KEY), "");
+    assert.equal(signatureFault(withSig(signed(bytes, OTHER_SEED)), BETA2, bytes, KEY), NOT_SIGNED_BY_PIN);
+    assert.equal(signatureFault(withSig(signed(bytes, SEED)), BETA2, Buffer.from("another zip"), KEY), NOT_SIGNED_BY_PIN);
+    assert.equal(signatureFault(appcast({ build: 3, version: "1.0.0-beta.3", channel: "beta" }), BETA2, bytes, KEY), notOffered);
+    assert.equal(NOT_SIGNED_BY_PIN, "The new zip's signature does not check against the update key pinned in sparkle.pin.json, so the login keychain signed it with another key.");
+
+    const root = mkdtempSync(join(tmpdir(), "studio-release-signed-"));
+    const js = (...args) => spawnSync(process.execPath, [join(STUDIO_APP, "release.js"), ...args], { encoding: "utf8", timeout: 20000 });
+    try {
+      const file = join(root, "appcast.xml");
+      const zipFile = join(root, BETA2.zip);
+      writeFileSync(zipFile, bytes);
+      writeFileSync(file, withSig(signed(bytes, SEED)));
+      const good = js("signed", file, "2", zipFile, KEY);
+      assert.equal(good.status, 0, said(good));
+      assert.equal(good.stdout, "");
+      writeFileSync(file, withSig(signed(bytes, OTHER_SEED)));
+      const bad = js("signed", file, "2", zipFile, KEY);
+      assert.equal(bad.status, 1, said(bad));
+      assert.equal(bad.stdout, `${NOT_SIGNED_BY_PIN}\n`);
+      assert.equal(js("signed", file, "2", zipFile).status, 2);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("facts reads the app's own build.json", () => {
     const root = mkdtempSync(join(tmpdir(), "studio-release-facts-"));
     try {
@@ -265,7 +321,7 @@ function world() {
   mkdirSync(join(packed, "Sparkle.framework", "Versions", "B"), { recursive: true });
   mkdirSync(join(packed, "bin"));
   writeFileSync(join(packed, "Sparkle.framework", "Versions", "B", "Sparkle"), "a made-up Sparkle\n");
-  writeFileSync(join(packed, "bin", "generate_keys"), `#!/bin/sh\necho "generate_keys $*" >> "$RAN"\nprintf '%s\\n' "$KEY_SAYS"\n`);
+  writeFileSync(join(packed, "bin", "generate_keys"), `#!/bin/sh\necho "generate_keys $*" >> "$RAN"\n`);
   writeFileSync(
     join(packed, "bin", "generate_appcast"),
     `#!/bin/sh
@@ -277,8 +333,8 @@ while [ $# -gt 0 ]; do
     *) last=$1; shift ;;
   esac
 done
-cp "$APPCAST_SAYS" "$out"
 printf '%s\\n' "$DELTAS_SAYS" | while IFS= read -r name; do if [ -n "$name" ]; then : > "$last/$name"; fi; done
+node "$SIGNER" "$APPCAST_SAYS" "$last" "$SIGN_SEED" > "$out"
 `,
   );
   chmodSync(join(packed, "bin", "generate_keys"), 0o755);
@@ -288,6 +344,31 @@ printf '%s\\n' "$DELTAS_SAYS" | while IFS= read -r name; do if [ -n "$name" ]; t
   assert.equal(packing.status, 0, packing.stderr);
   const realPin = JSON.parse(readFileSync(join(STUDIO_APP, "sparkle.pin.json"), "utf8"));
   writeFileSync(join(copy, "sparkle.pin.json"), `${JSON.stringify({ ...realPin, sha256: sha256(readFileSync(archive)), publicKey: KEY }, null, 2)}\n`);
+
+  // The stand-in generate_appcast's signer: in the appcast it is given, each made-up signature (SIG) of an enclosure under
+  // RELEASES_URL whose file is in the folder becomes that file's real signature with the seed it is given. Everything else is left
+  // byte for byte.
+  const signer = join(root, "sign-appcast.mjs");
+  writeFileSync(
+    signer,
+    `import { createPrivateKey, sign } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+const [appcastFile, folder, seed] = process.argv.slice(2);
+const key = createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.from(seed, "base64")]), format: "der", type: "pkcs8" });
+const PREFIX = ${JSON.stringify(RELEASES_URL)};
+const MADE_UP = ${JSON.stringify(` sparkle:edSignature="${SIG}"`)};
+const isFile = (file) => { try { return statSync(file).isFile(); } catch { return false; } };
+process.stdout.write(readFileSync(appcastFile, "utf8").replace(/<enclosure\\b[^>]*>/g, (tag) => {
+  const url = /\\surl="([^"]*)"/.exec(tag)?.[1] ?? "";
+  if (!url.startsWith(PREFIX) || !tag.includes(MADE_UP)) return tag;
+  let name;
+  try { name = decodeURIComponent(url.slice(PREFIX.length)); } catch { return tag; }
+  if (name.includes("/") || !isFile(join(folder, name))) return tag;
+  return tag.replace(MADE_UP, \` sparkle:edSignature="\${sign(null, readFileSync(join(folder, name)), key).toString("base64")}"\`);
+}));
+`,
+  );
 
   const ran = join(root, "ran");
   writeFileSync(ran, "");
@@ -313,7 +394,7 @@ printf '%s\\n' "$DELTAS_SAYS" | while IFS= read -r name; do if [ -n "$name" ]; t
     const zipped = spawnSync("/usr/bin/ditto", ["-c", "-k", "--norsrc", "--noextattr", "--keepParent", app, zip(version)], { encoding: "utf8" });
     assert.equal(zipped.status, 0, zipped.stderr);
   };
-  const env = (more = {}) => ({ HOME: home, TMPDIR: tmp, RAN: ran, KEY_SAYS: KEY, APPCAST_SAYS: says, DELTAS_SAYS: "", PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin:${dirname(process.execPath)}`, ...more });
+  const env = (more = {}) => ({ HOME: home, TMPDIR: tmp, RAN: ran, SIGNER: signer, SIGN_SEED: SEED.toString("base64"), APPCAST_SAYS: says, DELTAS_SAYS: "", PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin:${dirname(process.execPath)}`, ...more });
   const release = (args, more = {}) => spawnSync("/bin/zsh", [join(copy, "release.sh"), ...args], { encoding: "utf8", env: env(more), cwd: root, timeout: 60000 });
   const standard = (more = []) => ["--app", app, "--releases", releases, "--sparkle", archive, ...more];
   return {
@@ -360,10 +441,9 @@ describe("release.sh", { skip: notAMac }, () => {
       const made = w.release(w.standard(["--first-release"]));
       assert.equal(made.status, 0, said(made));
       const lines = w.ranText().trim().split("\n");
-      assert.equal(lines.length, 3, w.ranText());
+      assert.equal(lines.length, 2, w.ranText());
       assert.equal(lines[0], `xcrun stapler validate ${w.app}`);
-      assert.equal(lines[1], "generate_keys -p");
-      assert.equal(lines[2], `generate_appcast --download-url-prefix ${RELEASES_URL} --maximum-versions 0 --channel beta -o ${join(w.releases, "appcast.xml")} ${w.releases}`);
+      assert.equal(lines[1], `generate_appcast --download-url-prefix ${RELEASES_URL} --maximum-versions 0 --channel beta -o ${join(w.releases, "appcast.xml")} ${w.releases}`);
       assert.equal(/^(cf|notarytool) /m.test(w.ranText()), false);
       assert.equal(readFileSync(join(w.releases, BETA2.zip)).equals(readFileSync(w.zip(BETA2.version))), true);
       assert.deepEqual(w.tmpLeft(), []);
@@ -376,6 +456,7 @@ describe("release.sh", { skip: notAMac }, () => {
       assert.equal(stable.status, 0, said(stable));
       assert.ok(w.ranText().includes(`generate_appcast --download-url-prefix ${RELEASES_URL} --maximum-versions 0 --channel beta -o ${join(w.releases, "appcast.xml")} ${w.releases}\n`), w.ranText());
       assert.ok(stable.stdout.includes("The feed's newest build before this release was 2.\n"), stable.stdout);
+      assert.equal(w.ranText().includes("generate_keys "), false, w.ranText());
     } finally {
       rmSync(w.root, { recursive: true, force: true });
     }
@@ -443,6 +524,7 @@ describe("release.sh", { skip: notAMac }, () => {
       assert.equal(printed.stdout.trim().split("\n").pop(), "Nothing was done.");
       assert.ok(printed.stdout.includes("the first release"), printed.stdout);
       assert.ok(printed.stdout.includes("--maximum-versions 0"), printed.stdout);
+      assert.equal(printed.stdout.includes("generate_keys"), false, printed.stdout);
       assert.equal(w.ranText(), "");
       assert.equal(existsSync(w.releases), false);
       assert.deepEqual(w.tmpLeft(), []);
@@ -456,33 +538,34 @@ describe("release.sh", { skip: notAMac }, () => {
     }
   });
 
-  it("what generate_keys prints is shown only when it is a public key", () => {
+  it("a build with another key stops before anything is written", () => {
     const w = world();
     try {
-      w.makeApp();
+      w.makeApp({ key: OTHER_KEY });
       w.says(appcast({ build: 2, version: BETA2.version, channel: "beta" }));
-      const text = "PRIVATE-LOOKING-TEXT-0123456789";
-      const made = w.release(w.standard(["--first-release"]), { KEY_SAYS: text });
-      assert.equal(made.status, 1, said(made));
-      assert.equal(said(made).includes(text), false, said(made));
-      assert.equal(existsSync(w.releases), false);
-      assert.equal(w.ranText().includes("generate_appcast"), false);
+      for (const mode of [[], ["--print"]]) {
+        const made = w.release(w.standard(["--first-release", ...mode]));
+        assert.equal(made.status, 1, said(made));
+        assert.equal(made.stdout.trim().split("\n").pop(), KEY_DIFFERS);
+        assert.equal(w.ranText(), "");
+        assert.equal(existsSync(w.releases), false);
+        assert.deepEqual(w.tmpLeft(), []);
+      }
     } finally {
       rmSync(w.root, { recursive: true, force: true });
     }
   });
 
-  it("a build with another key stops before anything is written", () => {
+  it("a zip signed with another key than the pinned one stops the run, and nothing is to be published", () => {
     const w = world();
     try {
       w.makeApp();
       w.says(appcast({ build: 2, version: BETA2.version, channel: "beta" }));
-      const made = w.release(w.standard(["--first-release"]), { KEY_SAYS: OTHER_KEY });
+      const made = w.release(w.standard(["--first-release"]), { SIGN_SEED: OTHER_SEED.toString("base64") });
       assert.equal(made.status, 1, said(made));
-      assert.equal(made.stdout.trim().split("\n").pop(), OTHER_KEY_SENTENCE);
-      assert.equal(existsSync(w.releases), false);
-      assert.equal(w.ranText().includes("generate_appcast"), false);
-      assert.deepEqual(w.tmpLeft(), []);
+      assert.deepEqual(made.stdout.trim().split("\n").slice(-2), [NOT_SIGNED_BY_PIN, UNFINISHED]);
+      assert.equal(made.stdout.includes("cf r2"), false);
+      assert.ok(existsSync(join(w.releases, "unfinished-release.txt")));
     } finally {
       rmSync(w.root, { recursive: true, force: true });
     }
@@ -536,6 +619,8 @@ describe("release.sh", { skip: notAMac }, () => {
       assert.equal(ok.status, 0, said(ok));
       assert.equal(existsSync(join(w.releases, "unfinished-release.txt")), false);
       assert.equal(existsSync(join(w.releases, "appcast.xml.before")), false);
+      // The appcast the first run wrote, its signature made real by the stand-in generate_appcast.
+      const written = readFileSync(join(w.releases, "appcast.xml"), "utf8");
 
       // The next build's appcast is one the check refuses: its item is not signed.
       w.makeApp({ version: "1.0.0-beta.3", build: 3 });
@@ -544,7 +629,7 @@ describe("release.sh", { skip: notAMac }, () => {
       assert.equal(failed.status, 1, said(failed));
       assert.equal(failed.stdout.trim().split("\n").pop(), UNFINISHED);
       assert.equal(readFileSync(join(w.releases, "unfinished-release.txt"), "utf8").trim(), "1.0.0-beta.3");
-      assert.equal(readFileSync(join(w.releases, "appcast.xml.before"), "utf8"), first);
+      assert.equal(readFileSync(join(w.releases, "appcast.xml.before"), "utf8"), written);
 
       w.clearRan();
       const next = w.release(w.standard());
