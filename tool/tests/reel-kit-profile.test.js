@@ -166,8 +166,12 @@ describe("the profile's process and Mach rules", () => {
       "com.apple.fonts", "com.apple.FontObjectsServer", "com.apple.SecurityServer", "com.apple.CARenderServer", "com.apple.MTLCompilerService",
       "com.apple.gpumemd.source", "com.apple.PowerManagement.control", "com.apple.audio.coreaudiod", "com.apple.audio.audiohald"
     ];
-    const lines = renderProfile(given).split("\n").filter((line) => /^\(allow (signal|process-info|mach-lookup|mach-register)/.test(line));
+    // Every line that allows or denies a signal, a process operation or a Mach one, whatever follows: a new `(allow mach*)` or
+    // `(allow process*)` is one of them, and fails the comparison.
+    const lines = renderProfile(given).split("\n").filter((line) => /^\((allow|deny) (signal|process|mach)/.test(line));
     assert.deepEqual(lines, [
+      "(allow process-fork)",
+      "(allow process-exec)",
       "(allow process-info* (target same-sandbox))",
       "(allow signal (target same-sandbox))",
       `(allow mach-lookup ${services.map((name) => `(global-name "${name}")`).join(" ")})`,
