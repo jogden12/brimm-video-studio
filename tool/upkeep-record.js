@@ -1,0 +1,150 @@
+// Upkeep's record and its note, in Studio's support folder beside settings.json (design 5 and 6). The record, upkeep.json, keeps what
+// upkeep's last finish and last update came to: how many times a finish of one build failed, the code an update ended with, and when
+// upkeep last asked the feed. It holds no highest build: highest-build.json does that. The note, upkeep-note.json, says which build
+// began an update that is under way. It is written when the update begins and once more at the hand-over, and its file's time is the
+// time of that write: a fresh note means the bundle is about to be swapped, so the window stays shut and upkeep waits. Both files are
+// written to a temp name beside them and renamed into place, as writeSetUp does. This file imports only node's own modules and
+// settings.js, so that health.js can import it without a cycle.
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { settingsFile } from "./settings.js";
+
+/** The record: upkeep.json, in the folder settings.json is in. */
+export const upkeepFile = (home) => join(dirname(settingsFile(home)), "upkeep.json");
+
+/** The note of an update under way: upkeep-note.json, beside the record. */
+export const upkeepNoteFile = (home) => join(dirname(settingsFile(home)), "upkeep-note.json");
+
+/** How long the note is fresh after it was written: five minutes. */
+export const UPKEEP_NOTE_FRESH_MS = 300000;
+
+/** The longest age of upkeep's own ask of the feed: three hours. */
+export const UPKEEP_LOOK_MS = 10800000;
+
+/** How many times a finish of one build may fail before it is held. */
+export const FINISH_TRIES = 3;
+
+/** How long a held finish waits before it is tried again, if the build has not changed: a day. */
+export const FINISH_HELD_MS = 86400000;
+
+/** The codes `ended --code` takes: how the Swift half's update ended. */
+export const ENDED_CODES = ["none", "needs-person", "download", "timeout", "busy", "window"];
+
+/** The codes of ENDED_CODES whose outcome is recorded; `busy` and `window` record nothing. */
+export const RECORDED = ["none", "needs-person", "download", "timeout"];
+
+/** The record when there is none, or it will not do. */
+const empty = () => ({ version: 1, finish: null, outcome: null, looked: null });
+
+/** Whether `value` is an object that is not an array. */
+const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** Whether `value` is a whole build number above 0. */
+const isBuild = (value) => Number.isSafeInteger(value) && value > 0;
+
+/** Whether `value` is a time as toISOString writes it. */
+const isTime = (value) => typeof value === "string" && !Number.isNaN(Date.parse(value)) && new Date(Date.parse(value)).toISOString() === value;
+
+/** The record's finish as it was written, or null when it will not do. */
+function finishOf(finish) {
+  if (!isObject(finish)) return null;
+  const { build, failures, unrecorded, at } = finish;
+  return isBuild(build) && Number.isSafeInteger(failures) && failures >= 0 && typeof unrecorded === "boolean" && isTime(at) ? { build, failures, unrecorded, at } : null;
+}
+
+/** The record's outcome as it was written, or null when it will not do. */
+function outcomeOf(outcome) {
+  if (!isObject(outcome)) return null;
+  const { code, build, at } = outcome;
+  return typeof code === "string" && /^[a-z][a-z-]{0,39}$/.test(code) && isBuild(build) && isTime(at) ? { code, build, at } : null;
+}
+
+/** The record's looked as it was written, or null when it will not do. */
+const lookedOf = (looked) => (isObject(looked) && isTime(looked.at) ? { at: looked.at } : null);
+
+/** The record: { version: 1, finish, outcome, looked }, the empty one (each of the three null) when there is none, it cannot be read,
+    or it is not an object of version 1. A field that will not do reads as null. Never throws. */
+export function readUpkeep(home) {
+  try {
+    const record = JSON.parse(readFileSync(upkeepFile(home), "utf8"));
+    if (!isObject(record) || record.version !== 1) return empty();
+    return { version: 1, finish: finishOf(record.finish), outcome: outcomeOf(record.outcome), looked: lookedOf(record.looked) };
+  } catch (e) {
+    return empty();
+  }
+}
+
+/** Writes `text` to `file`: to a temp file beside it, then renamed into place. The support folder is made when it is not there. False
+    when it could not be written. Never throws. */
+function writeWhole(file, text) {
+  let temp = "";
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    temp = join(dirname(file), `.${basename(file)}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`);
+    writeFileSync(temp, text);
+    renameSync(temp, file);
+    return true;
+  } catch (e) {
+    try {
+      if (temp) rmSync(temp, { force: true });
+    } catch (e2) {
+      // A temp file that cannot be taken away is left.
+    }
+    return false;
+  }
+}
+
+/** Writes the record, on one line ended by a line feed. False when it could not be written. Never throws. */
+export function writeUpkeep(home, record) {
+  try {
+    const { finish = null, outcome = null, looked = null } = record ?? {};
+    return writeWhole(upkeepFile(home), `${JSON.stringify({ version: 1, finish, outcome, looked })}\n`);
+  } catch (e) {
+    return false;
+  }
+}
+
+/** Writes the note of an update that `build` (a build number) began: its whole text is {"version":1,"build":<n>} and a line feed, and
+    its file's time is now. False when it could not be written. Never throws. */
+export function writeNote(home, build) {
+  try {
+    return writeWhole(upkeepNoteFile(home), `${JSON.stringify({ version: 1, build })}\n`);
+  } catch (e) {
+    return false;
+  }
+}
+
+/** The note: null when there is none (or it cannot be looked at), else { build, age }, `build` the number it holds or null when its
+    text will not do, and `age` how long before `now` its file was last written. Never throws. */
+export function readNote(home, now) {
+  try {
+    const file = upkeepNoteFile(home);
+    const at = statSync(file).mtimeMs;
+    let build = null;
+    try {
+      const note = JSON.parse(readFileSync(file, "utf8"));
+      if (isObject(note) && note.version === 1 && isBuild(note.build)) build = note.build;
+    } catch (e) {
+      // A note whose text will not do still has its time.
+    }
+    return { build, age: now - at };
+  } catch (e) {
+    return null;
+  }
+}
+
+/** Takes the note away. Never throws: a note that is not there is no fault. */
+export function removeNote(home) {
+  try {
+    rmSync(upkeepNoteFile(home), { force: true });
+  } catch (e) {
+    // A note that cannot be taken away grows old, and an old note keeps nothing shut.
+  }
+}
+
+/** The code the `update` check fails with for upkeep's last update of `build` (what buildOf gives): the outcome's code when the outcome
+    is of this build and is not "ok", else "". An older build's outcome is passed over. */
+export function updateFault(record, build) {
+  const outcome = record?.outcome;
+  return outcome && outcome.build === build?.build && outcome.code !== "ok" ? outcome.code : "";
+}
