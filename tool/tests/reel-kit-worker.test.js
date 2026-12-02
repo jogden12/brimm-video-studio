@@ -2916,3 +2916,15 @@ describe("what the worker printed reaches the log as plain lines (RENDER-2, RK7-
   });
 });
 
+describe("a fix to a helper agent's work (RK7-8)", () => {
+  it("goes to a new helper agent given the folder, the brief and the fix, or is made by the worker itself: a helper that has reported can't be carried on", () => {
+    // Claude Code carries a finished helper on with SendMessage, which the guard refuses (NEVER_TOOLS), as it refuses an Agent call
+    // that resumes one: WORKER.md must not send the worker that way.
+    const w = world();
+    assert.equal(answer(w, call("SendMessage", { to: "a1", message: "make the bar taller" }, w.project)), "deny");
+    const flat = readFileSync(join(CHECKOUT, "tool", "reel-kit", "WORKER.md"), "utf8").replace(/\s+/g, " ");
+    assert.doesNotMatch(flat, /send fixes back to the same agent|through their agents/);
+    assert.match(flat, /Review every still at full size\. A fix goes to a new helper agent, given the card's or effect's folder, the same brief and the fix, or you make it yourself: a helper that has reported can't be carried on\./);
+    assert.match(flat, /Apply every note \(`edit\.py`; cards and effects through new helper agents, as above, or yourself\)/);
+  });
+});
