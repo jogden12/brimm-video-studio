@@ -78,6 +78,8 @@ It stops at the first step that fails and says which:
 
 Each step has a time limit of its own, since a keychain question on the Mac Studio's screen would hold it for ever: a step that runs out says that a question may be waiting there. `--print` says the ten steps and does nothing.
 
+Claude runs `ship.sh` in the background, since its whole run can take more than an hour, and reads its output when it ends. A run that was stopped is run again with the same command: step 4 finds an unfinished release and says what to put right.
+
 A published build reaches the proven Macs by a promotion, on Jason's own word in chat:
 
 ```

@@ -16,7 +16,7 @@ node tool/studio-app/fleet.js                # how each installed Mac stands, fr
 ```
 
 - The installer is only ever run with `--print`, by a test or by hand, unless Jason has said yes in chat.
-- A release is one command, `tool/studio-app/ship.sh`, run by Claude on the Mac Studio on Jason's yes for that release; `--print` says what it would do. At the start of a session on the Mac Studio, Claude runs `fleet.js` and says one line if a Mac is unhealthy, behind or quiet, or a build is ready to promote.
+- A release is one command, `tool/studio-app/ship.sh`, run by Claude on the Mac Studio on Jason's yes for that release; `--print` says what it would do. Claude runs it in the background, since its whole run can take more than an hour, and reads its output when it ends. A run that was stopped is run again with the same command: step 4 finds an unfinished release and says what to put right. At the start of a session on the Mac Studio, Claude runs `fleet.js` and says one line if a Mac is unhealthy, behind or quiet, or a build is ready to promote.
 - No test calls the real `claude` program, the HyperFrames app or HeyGen: a stand-in says what each would print.
 - How the tool works today and how it is set up: `README.md`, "Unedited video". How the app is released, updated and checked: `docs/setup/studio-app.md`.
 
