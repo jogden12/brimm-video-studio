@@ -27,8 +27,8 @@ const good = () => ({
   cutout: {
     model: { name: "u2net_human_seg.onnx", bytes: 10, url: "https://example/u2net_human_seg.onnx", sha256: hex("7") },
     packages: [
-      { name: "onnxruntime-node", version: "1.21.1", url: "https://example/onnxruntime-node-1.21.1.tgz", sha256: hex("6") },
-      { name: "onnxruntime-common", version: "1.21.1", url: "https://example/onnxruntime-common-1.21.1.tgz", sha256: hex("5") }
+      { name: "onnxruntime-node", version: "1.21.1", bytes: 20, url: "https://example/onnxruntime-node-1.21.1.tgz", sha256: hex("6") },
+      { name: "onnxruntime-common", version: "1.21.1", bytes: 30, url: "https://example/onnxruntime-common-1.21.1.tgz", sha256: hex("5") }
     ]
   },
 });
@@ -105,7 +105,8 @@ describe("the pin", () => {
     refused(withCutout({ model: undefined }));
     const [node, common] = good().cutout.packages;
     for (const packages of [[], undefined, "onnxruntime-node", [common], [node, node], [{ ...node, version: "latest" }, common], [{ ...node, name: "@scope/onnxruntime-node" }, common],
-      [node, { ...common, name: "../x" }], [node, { ...common, sha256: undefined }], [node, { ...common, url: "http://example/c.tgz" }]]) {
+      [node, { ...common, name: "../x" }], [node, { ...common, sha256: undefined }], [node, { ...common, url: "http://example/c.tgz" }],
+      [node, { ...common, bytes: undefined }], [node, { ...common, bytes: 0 }], [{ ...node, bytes: 2.5 }, common]]) {
       refused(withCutout({ packages }), JSON.stringify(packages));
     }
   });
@@ -130,8 +131,8 @@ describe("the pin", () => {
       sha256: "01eb6a29a5c4d8edb30b56adad9bb3a2a0535338e480724a213e0acfd2d1c73c"
     });
     assert.deepEqual(PIN.cutout.packages, [
-      { name: "onnxruntime-node", version: "1.21.1", url: "https://registry.npmjs.org/onnxruntime-node/-/onnxruntime-node-1.21.1.tgz", sha256: "94c8c061f889e88894888666af226d92e7d3f84593c30b98bf881b6404d99a17" },
-      { name: "onnxruntime-common", version: "1.21.1", url: "https://registry.npmjs.org/onnxruntime-common/-/onnxruntime-common-1.21.1.tgz", sha256: "c0872a95e5058e854cfa22579bb8c8bfa3054918553514069b7fb7a978070527" }
+      { name: "onnxruntime-node", version: "1.21.1", bytes: 80031905, url: "https://registry.npmjs.org/onnxruntime-node/-/onnxruntime-node-1.21.1.tgz", sha256: "94c8c061f889e88894888666af226d92e7d3f84593c30b98bf881b6404d99a17" },
+      { name: "onnxruntime-common", version: "1.21.1", bytes: 64246, url: "https://registry.npmjs.org/onnxruntime-common/-/onnxruntime-common-1.21.1.tgz", sha256: "c0872a95e5058e854cfa22579bb8c8bfa3054918553514069b7fb7a978070527" }
     ]);
   });
 

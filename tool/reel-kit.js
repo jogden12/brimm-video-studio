@@ -52,9 +52,10 @@ const SHAPE = {
     && /^[0-9a-f]{40}$/.test(v.revision) && Array.isArray(v.files) && v.files.length > 0 && v.files.every((f) => object(f) && inside(f.path) && SHA256.test(f.sha256)),
   ffmpeg: (v) => object(v) && VERSION.test(v.version) && fetched(v.ffmpeg) && fetched(v.ffprobe),
   // HyperFrames' background removal (cutout.py's): its one model, and onnxruntime-node with what it needs at run time, each an npm
-  // tarball by name and exact version (no scope: each goes into a folder's name), onnxruntime-node among them, no name twice.
+  // tarball by name, exact version (no scope: each goes into a folder's name) and size, onnxruntime-node among them, no name twice.
   cutout: (v) => object(v) && object(v.model) && plainName(v.model.name) && Number.isInteger(v.model.bytes) && v.model.bytes > 0 && fetched(v.model)
-    && Array.isArray(v.packages) && v.packages.length > 0 && v.packages.every((p) => object(p) && /^[a-z][a-z0-9-]*$/.test(p.name) && VERSION.test(p.version) && fetched(p))
+    && Array.isArray(v.packages) && v.packages.length > 0
+    && v.packages.every((p) => object(p) && /^[a-z][a-z0-9-]*$/.test(p.name) && VERSION.test(p.version) && Number.isInteger(p.bytes) && p.bytes > 0 && fetched(p))
     && new Set(v.packages.map((p) => p.name)).size === v.packages.length && v.packages.some((p) => p.name === "onnxruntime-node"),
 };
 

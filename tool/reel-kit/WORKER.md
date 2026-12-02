@@ -117,7 +117,7 @@ silencedetect=noise=-35dB:d=0.25 -f null -`, with the whitelist first), `KEEP`, 
 then `cut.py --plan`, `cut.py` and `words.py` again. Copy `assets/aroll.mp4` to `public/clean.mp4` with `/bin/cp`. Run the
 cutout (`cutout.py`) in the foreground, with its `timeout` of 600000, when anything goes behind the head. It takes about 7 seconds
 for each second of the cut, so a long cut may not finish in ten minutes. A cutout that is refused or stopped for time is a refused
-step (below): don't run it again.
+step, as above: don't run it again.
 
 ### beats (Reel Kit's step 3)
 As Reel Kit's step 3, with these changes:
