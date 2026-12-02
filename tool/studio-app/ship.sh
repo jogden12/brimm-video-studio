@@ -13,10 +13,11 @@
 #   --releases    the releases folder kept from one release to the next (by default ~/BRIMM Video Work/App releases).
 #   --vendor      the sealed vendored programs (by default /Users/Shared/brimm-studio-vendor/vendor).
 #   --sparkle     Sparkle's pinned archive (by default ~/Library/Caches/brimm-studio-app/sparkle/Sparkle-2.10.1.tar.xz).
-#   --step-limit  gives step <step> (1 to 10) a limit of <seconds> in place of its own; it may be said more than once.
+#   --step-limit  gives step <step> (1 to 10, or 11 for a promotion) a limit of <seconds> in place of its own; it may be said more
+#                 than once.
 # A published build is promoted to the proven Macs with:
 #   zsh tool/studio-app/ship.sh --promote <build> [--now] [--without-canary] [--lock-checked] [--print] [--releases <folder>]
-#                               [--builds <folder>]
+#                               [--builds <folder>] [--step-limit 11=<seconds>]
 #   --promote         promotes that build, only on Jason's own word in chat: once its gates pass, its appcast item loses its beta tag,
 #                     the appcast is put and read back, and shipped.json records it. It runs from the copy it is started from, builds
 #                     nothing and makes no worktree; its run's folder is <builds>/promote-<build>, and each command has 300 seconds.
@@ -100,7 +101,7 @@ while (( $# )); do
         --sparkle) sparkle=$2 ;;
         --in-worktree) in_worktree=$2 ;;
         --step-limit)
-          [[ $2 =~ '^([1-9]|10)=([1-9][0-9]*)$' ]] || usage
+          [[ $2 =~ '^([1-9]|1[01])=([1-9][0-9]*)$' ]] || usage
           limit[${2%%=*}]=${2#*=}
           passed+=(--step-limit "$2") ;;
       esac
@@ -233,17 +234,21 @@ if [[ -n $promote ]]; then
     local file=$1; shift
     limited $promote_step /bin/sh -c 'exec "$@" > "$0"' "$file" "$@"
   }
-  # Says what ship.js wrote to the file $1, its refusal, and ends with 1.
+  # Says what ship.js wrote to the file $1, its refusal, and ends with 1. When it wrote nothing, or ended with $2 other than 1, which
+  # is not a refusal, the run says so in its own words: $3, or that the build was not promoted.
   refused() {
     [[ -s $1 ]] && say "$(<$1)"
+    [[ -s $1 && $2 == 1 ]] || say "${3:-ship.js could not be asked, so build $n was not promoted.}"
     exit 1
   }
 
   take_lock || stop "Another release or promotion is using $releases (process $holder), so build $n was not promoted."
   trap let_go EXIT
+  # A promoted appcast an earlier promotion left, when its put ran out of time, is taken away.
+  rm -f -- "$promoting"
 
   # The build's commit and when it was published.
-  promote_into $run/release.txt node $here/ship.js release "$shipped" $n || refused $run/release.txt
+  promote_into $run/release.txt node $here/ship.js release "$shipped" $n || refused $run/release.txt $?
   line=$(<$run/release.txt)
   c=${line%%$'\t'*} published=${line#*$'\t'}
 
@@ -251,7 +256,7 @@ if [[ -n $promote ]]; then
   # before, the verdict is given - in their place. Renames are turned off, so that a file moved or renamed out of the lock is listed
   # under its old name as well as its new one, and paths are not quoted, so that each line is the path as it is.
   limited $promote_step git -C "$repo" fetch origin main || stop "origin/main could not be fetched, so build $n was not promoted."
-  promote_into $run/last-promoted.txt node $here/ship.js last-promoted "$shipped" || refused $run/last-promoted.txt
+  promote_into $run/last-promoted.txt node $here/ship.js last-promoted "$shipped" || refused $run/last-promoted.txt $?
   base=$(<$run/last-promoted.txt)
   changed=-
   rm -f $run/changed.txt
@@ -281,7 +286,7 @@ if [[ -n $promote ]]; then
 
   # The verdict: a refusal is its sentence, and ends with 1.
   promote_into $run/verdict.txt node $here/ship.js verdict "$shipped" $n "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" $canary "$canary_said" \
-    "$changed" "${flags[@]}" || refused $run/verdict.txt
+    "$changed" "${flags[@]}" || refused $run/verdict.txt $?
 
   # A promotion edits what is live, so the releases folder's appcast must be the live feed before anything is written or put.
   rm -f $run/live-before.xml
@@ -291,7 +296,7 @@ if [[ -n $promote ]]; then
     stop "The releases folder's appcast is not the live feed, so build $n was not promoted. They must agree before a promotion: find out why first."
 
   # The one-line edit, written beside the appcast, put, and only then moved over it.
-  promote_into $run/promote.txt node $here/ship.js promote "$appcast" $n "$promoting" || { rm -f "$promoting"; refused $run/promote.txt }
+  promote_into $run/promote.txt node $here/ship.js promote "$appcast" $n "$promoting" || { code=$?; rm -f "$promoting"; refused $run/promote.txt $code }
   limited $promote_step cf r2 objects put appcast.xml --bucket-name brimm-studio-updates --file "$promoting" --content-type application/xml || {
     rm -f "$promoting"
     stop "The promoted appcast could not be put, so build $n is not promoted. The releases folder's appcast is as it was."
@@ -306,9 +311,9 @@ if [[ -n $promote ]]; then
   limited $promote_step curl -sf --max-time 120 -o "$run/live.xml" $feed || stop "$not_read"
   [[ $(sha256_of "$run/live.xml") == $(sha256_of "$appcast") ]] || stop "$came_back"
 
-  # The record.
+  # The record. The live feed is promoted by now, so ship.js that cannot be asked is said as that.
   promote_into $run/promoted.txt node $here/ship.js promoted "$shipped" $n "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "${flags[@]}" ||
-    refused $run/promoted.txt
+    refused $run/promoted.txt $? "ship.js could not be asked to record the promotion, and the live feed is promoted already, so nothing was recorded. Record the promotion by hand with node tool/studio-app/ship.js promoted $releases/shipped.json $n <the time, as date -u +%Y-%m-%dT%H:%M:%S.000Z gives it> and the flags given."
   say "Build $n is promoted: every Mac on the proven channel is offered it now."
   exit 0
 fi

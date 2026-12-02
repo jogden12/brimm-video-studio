@@ -96,6 +96,7 @@ const worktreeLeft = (run) =>
 const FEED_UNREAD = "The live feed could not be read again, so the appcast was not put. The releases folder is as it was before this run.";
 const PROMOTE_NOT_READ = (n, releases) =>
   `The live feed could not be read after the promoted appcast was put, and the releases folder's appcast is promoted already, so nothing was recorded. Look at the live feed before anything else: when it is the releases folder's appcast, record the promotion by hand with node tool/studio-app/ship.js promoted ${releases}/shipped.json ${n} <the time, as date -u +%Y-%m-%dT%H:%M:%S.000Z gives it> and the flags given.`;
+const shipJsUnasked = (n) => `ship.js could not be asked, so build ${n} was not promoted.`;
 const liveNotRead = (n) => `The live feed could not be read, so build ${n} was not promoted.`;
 const notTheLiveFeed = (n) => `The releases folder's appcast is not the live feed, so build ${n} was not promoted. They must agree before a promotion: find out why first.`;
 /** When this file's tests began, and a time that many milliseconds before it, as shipped.json keeps times. */
@@ -623,7 +624,7 @@ describe("ship.sh", { skip: notAMac }, () => {
       for (const args of [
         ["--version", VERSION, "--colour"],
         [],
-        ["--version", VERSION, "--step-limit", "11=5"],
+        ["--version", VERSION, "--step-limit", "12=5"],
         ["--version", VERSION, "--step-limit", "4=soon"],
         ["--version", VERSION, "--in-worktree", w.main],
       ]) {
@@ -1217,6 +1218,34 @@ describe("ship.sh --promote", { skip: notAMac }, () => {
       assert.equal(linesOf(r.stdout).at(-1), PROMOTE_NOT_READ(5, w.releases));
       assert.equal(appcastOf(w.releases), UNTAGGED);
       assert.equal(w.shipped().releases.find((x) => x.build === 5).promoted, null);
+    }));
+
+  it("a promotion takes away an appcast.xml.promoting an earlier run left", () =>
+    inPromoteWorld((w) => {
+      writeFileSync(join(w.releases, "appcast.xml.promoting"), "left by a promotion that ran out of time\n");
+      const r = promote(w, ["5"]);
+      assert.equal(linesOf(r.stdout).at(-1), notProved(5, "fleet.js could not be asked."), said(r));
+      assert.equal(existsSync(join(w.releases, "appcast.xml.promoting")), false);
+    }));
+
+  it("ship.js that says nothing, or ends with another code than 1, is refused in the run's own words", () => {
+    for (const code of ["1", "2"]) {
+      inPromoteWorld((w) => {
+        writeFileSync(join(w.tool, "studio-app", "ship.js"), `process.exitCode = ${code};\n`);
+        const r = promote(w, ["5", "--without-canary"]);
+        assert.equal(r.status, 1, said(r));
+        assert.equal(linesOf(r.stdout).at(-1), shipJsUnasked(5));
+        assert.deepEqual(cfLines(w), []);
+      });
+    }
+  });
+
+  it("--step-limit gives the promotion's step a limit of its own", () =>
+    inPromoteWorld((w) => {
+      const r = promote(w, ["5", "--print", "--step-limit", "11=7"]);
+      assert.equal(r.status, 0, said(r));
+      const lines = linesOf(r.stdout).slice(0, -1);
+      assert.ok(lines.every((l) => l.endsWith("at most 7 seconds a command")), said(r));
     }));
 
   it("a build promoted already, or not in shipped.json, is refused", () =>
