@@ -836,7 +836,8 @@ describe("the worker's status", () => {
   it("kills the worker's whole group, with SIGKILL after a grace, when it runs out of time", async () => {
     const w = world();
     const claude = standIn(w, "stubborn");
-    const ended = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { limit: 400, grace: 200 }));
+    // The limit leaves the stand-in time to start and reach its first step on a busy Mac too.
+    const ended = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { limit: 2000, grace: 200 }));
     assert.deepEqual([ended.state, ended.why], ["stopped", "time"]);
     const grandchild = Number(readFileSync(join(w.project, "work", "grandchild.pid"), "utf8"));
     await until(() => {
@@ -1714,9 +1715,9 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
   it("a worker stopped in the middle of a write is still stopped, not failed: what Claude Code left half done is set aside and said", async () => {
     const w = world();
     const lines = [];
-    // It hangs at its second step with a write left in its staging folder, and is stopped at its time limit.
-    const stopped = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w, "hang", { CLAUDE_WORKER_TORN: "1" }), { limit: 600, grace: 100, log: (line) => lines.push(line) }));
-    assert.deepEqual([stopped.state, stopped.why], ["stopped", "time"], lines.join(" | "));
+    // Her usage runs out at its second step, with a write left in its staging folder. (No clock in this test: the stand-in ends itself.)
+    const stopped = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w, "usage-limit", { CLAUDE_WORKER_TORN: "1" }), { log: (line) => lines.push(line) }));
+    assert.deepEqual([stopped.state, stopped.why], ["stopped", "usage"], lines.join(" | "));
     assert.equal(readState(w.project).state, "stopped");
     assert.ok(!existsSync(join(w.project, ".claude")), "it is out of the project");
     assert.equal(readFileSync(join(asides(w)[0], ".claude", ".cc-writes", "half a write"), "utf8"), "torn\n", "kept, in the set-aside folder");

@@ -299,4 +299,7 @@ Lessons from the repo's review notes, the 5 Nov team review, the Mac app reviews
 - **Lesson:** A program a test must never run (macOS's `sandbox-exec`) is never a default below the layer that knows it is a real run. Take it as a parameter with no default, and make the real one a throw under node's test runner (`reel-kit-profile.js` `sandboxProgram`).
   - **Why:** The default was fixed at one hop (runJob to work) and still there at the next (`jobDeps`), arming twenty servers in three test files with the real program.
   - **Source:** RK21 branch review, A5, 2026-12-01. **Times:** 2.
+- **Lesson:** A test that gives a stand-in a few hundred milliseconds to start fails on a busy Mac. Let the stand-in end the run itself (a scenario that stops at a step), or give the clock seconds, and run the whole suite when no other session is running tests.
+  - **Why:** With the coordinating session's own agents running tests beside it, the load average passed 80 and two tests with 400 ms and 600 ms limits failed; both pass alone.
+  - **Source:** RK21 branch review's fix wave, 2026-12-02. **Times:** 1.
 
