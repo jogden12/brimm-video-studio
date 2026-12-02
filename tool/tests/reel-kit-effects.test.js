@@ -182,7 +182,12 @@ describe("which effects' own scripts the worker runs", () => {
       [run(w, "room-doors", "gen.py", q(project), "--capture=page"), EFFECT_REFUSALS.capture],
       [run(w, "room-doors", "gen.py", q(project), "--cap"), EFFECT_REFUSALS.capture],
       [run(w, "room-doors", "gen.py", q(project), "--c"), EFFECT_REFUSALS.capture],
-      [run(w, "room-doors", "gen.py", "--captu", q(project)), EFFECT_REFUSALS.capture]
+      [run(w, "room-doors", "gen.py", "--captu", q(project)), EFFECT_REFUSALS.capture],
+      // No script of the kit's takes a bare - or --, or an empty word: each is refused with --capture (E7).
+      [run(w, "room-doors", "gen.py", q(project), "-"), EFFECT_REFUSALS.capture],
+      [run(w, "room-doors", "gen.py", q(project), "--"), EFFECT_REFUSALS.capture],
+      [run(w, "room-doors", "gen.py", q(project), '""'), EFFECT_REFUSALS.capture],
+      [run(w, "blade-slice", "gen.py", "--", q(project)), EFFECT_REFUSALS.capture]
     ];
     for (const [command, line] of out) {
       const said = bash(w, command);
@@ -379,6 +384,25 @@ describe("layer-explode's film passes are Studio's to render, and nothing wider"
       const said = ask(cwd, PASS(output));
       assert.deepEqual([said.decision, said.why], ["refuse", "output"], what);
     }
+  });
+
+  it("serves a pass's own new output however it is spelled: through a link, with // or /./, or a / at its end (E7)", () => {
+    // newFolder judges the output by its real path, and nothing may be there: each of these is the pass's own o<k>, so each is served,
+    // and HyperFrames stages it beside the path as spelled, which is the same real folder.
+    const { project, at, ask } = passes();
+    symlinkSync(at("layer-explode"), join(project, "work", "le-passes"));
+    const p0 = at("layer-explode", "p0");
+    for (const [output, what] of [
+      [join(project, "work", "le-passes", "o0"), "through a link"],
+      [`${at("layer-explode")}//o0`, "with //"],
+      [`${at("layer-explode")}/./o0`, "with /./"],
+      [`${at("layer-explode", "o0")}/`, "with a / at its end"]
+    ]) {
+      const said = ask(p0, PASS(output));
+      assert.equal(said.decision, "run", `${what}: ${said.why}`);
+    }
+    // And through a link, another pass's output is still refused.
+    assert.deepEqual([ask(p0, PASS(join(project, "work", "le-passes", "o1"))).why], ["output"]);
   });
 
   it("serves the pass shape nowhere else, and in a pass's folder nothing but it", () => {
