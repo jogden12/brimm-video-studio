@@ -459,7 +459,7 @@ The code of Phases 1 to 3 was reviewed (Phases 1 and 2 together, then Phase 3) a
 
 - **Section 1, step 3:** the GPL source zip the licences name must be on the update host.
 - **Section 1, step 4:** the releases folder's appcast must be the live feed byte for byte, not only agree on the newest build. A release takes only a version a status can carry (three numbers, with `-alpha.N`, `-beta.N` or `-rc.N` allowed).
-- **Section 1, step 9, and section 2, "Promotion":** a put of the appcast is judged by the live feed read back, never by cf's exit code. A promotion whose put landed but was not recorded is run again with the same command, and records.
+- **Section 1, step 9, and section 2, "Promotion":** a put of the appcast is judged by the live feed read back, never by cf's exit code. A promotion whose put landed but was not recorded is run again with the same command, and records, only while the promoted appcast is not yet moved over the releases folder's appcast. Once it is, a run again is refused (the item is no longer tagged), and the record command the run printed (`ship.js promoted …`) is the way.
 - **Section 1, step 10:** when the record fails after the appcast is live, `ship.sh` prints the record command ready to paste.
 - **Sections 1 and 2:** a release and a promotion share one lock in the releases folder; a run that finds it held ends with 1 and changes nothing. A promotion first checks that the releases folder's appcast is the live feed.
 - **Section 2, "Promotion":** the lock gate counts a file moved or renamed out of the lock under its old name too.

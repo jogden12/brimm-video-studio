@@ -20,7 +20,9 @@
 #                               [--builds <folder>] [--step-limit 11=<seconds>]
 #   --promote         promotes that build, only on Jason's own word in chat: once its gates pass, its appcast item loses its beta tag,
 #                     the appcast is put and read back, and shipped.json records it. A promotion whose put landed but which did not
-#                     finish is run again with the same command: it finds the live feed promoted already, puts nothing and records it.
+#                     finish is run again with the same command while the promoted appcast is not yet moved over the releases
+#                     folder's appcast: it finds the live feed promoted already, puts nothing and records it. Once it is moved, the
+#                     run prints the record command (ship.js promoted …) to paste, which is the way.
 #                     It runs from the copy it is started from, builds nothing and makes no worktree; its run's folder is
 #                     <builds>/promote-<build>, and each command has 300 seconds.
 #   --now             promotes it before the day after it was published is out, only on Jason's own word in chat.
