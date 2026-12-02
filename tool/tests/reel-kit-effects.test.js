@@ -2,8 +2,9 @@
 // effects pre-render their clip with a script in the effect's own folder (`PY <project>/fx/<id>/gen.py <project> [<id>]`, FX_BRIEF),
 // and so do about two dozen older ones (mkmask.py, make_grain.py, energy.py, ...). The worker may run those of the kit's 1.2.0 effects
 // whose scripts work offline, in the effect's own folder under PROJECT/fx/, named after the library effect it was copied from. The
-// ones that start a browser themselves or need the web stay out, and so does layer-explode, whose clip needs a HyperFrames render
-// Studio's table does not serve. The audit of every script is in the build ledger (docs/superpowers/notes, "Effects' own scripts").
+// ones that start a browser themselves or need the web stay out. layer-explode runs too (Jason, 2 December: "Serve its renders"):
+// its clip is filmed in passes, each a HyperFrames render of a png sequence that Studio's table serves in that one folder and shape.
+// The audit of every script is in the build ledger (docs/superpowers/notes, "Effects' own scripts").
 // Nothing is run: the guard reads only the made-up folders below. Each home has a space in its name, as BRIMM Video Work has.
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
@@ -11,7 +12,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { binDir, kitDir, reelKitHome, venvPython } from "../reel-kit.js";
+import { PIN, binDir, kitDir, reelKitHome, venvPython } from "../reel-kit.js";
 import { workFolder } from "../settings.js";
 import { EFFECTS_OUT, EFFECT_REFUSALS, EFFECT_SCRIPTS, REFUSED, STYLE_WORK, WORKER_TOOLS, hfDecision, workerDecision } from "../reel-kit-worker-tools.js";
 
@@ -27,14 +28,14 @@ const OFFLINE = {
   "contact-sheet-hook": ["gen.py"], "day-dial": ["gen.py"], "dolly-zoom": ["gen.py"], "double-exposure": ["gen.py"], "eyedropper-grade": ["gen.py", "make_grain.py"],
   "file-drop": ["facts.py"], "film-look": ["make_grain.py"], "finger-draw": ["gen.py"], "follow-chip": ["gen.py"], "gravity-drop": ["gen.py"],
   "grease-pencil-sheet": ["gen.py"], "head-stack": ["gen.py", "search.py"], "impact-frame": ["gen.py"], "incoming-call": ["gen.py"], intertitle: ["mkgrain.py"],
-  "kinetic-hook-front": ["mkmask.py"], "letter-dive": ["gen.py"], "live-cursor": ["gen.py"], "live-markup": ["track.py"], "magazine-cover": ["mask.py"],
+  "kinetic-hook-front": ["mkmask.py"], "layer-explode": ["layers.py", "gen.py", "calib.py", "prerender.py"], "letter-dive": ["gen.py"], "live-cursor": ["gen.py"], "live-markup": ["track.py"], "magazine-cover": ["mask.py"],
   "mood-curtain": ["make_grain.py"], "nle-timeline": ["gen.py"], "orbit-ring": ["gen.py"], "paper-tear": ["gen.py"], "post-wall": ["gen.py"],
   "predict-keys": ["gen.py"], "projected-film": ["gen.py", "make_grain.py"], "prompt-bar": ["gen.py"], "rack-focus": ["gen.py"], "receipt-printer": ["gen.py"],
   "reel-cascade": ["mkclips.py"], "room-doors": ["gen.py"], "shape-transitions": ["handles.py"], "shockwave": ["gen.py"], "sketch-words": ["gen.py"],
   "storyboard-deck": ["gen.py"], "video-backdrop": ["mkclips.py"], "video-card": ["energy.py"], "voice-note": ["gen.py"], "word-stamp": ["mkmask.py"]
 };
-/** The five that stay out, each with why, and the script of each the kit runs. */
-const OUT = { "press-front": ["browser", "gen.py"], "page-scroll": ["browser", "capture.py"], "icon-strike": ["web", "icons.py"], "search-suggest": ["web", "gen.py"], "layer-explode": ["render", "prerender.py"] };
+/** The four that stay out, each with why, and the script of each the kit runs. */
+const OUT = { "press-front": ["browser", "gen.py"], "page-scroll": ["browser", "capture.py"], "icon-strike": ["web", "icons.py"], "search-suggest": ["web", "gen.py"] };
 
 /** A Mac with Reel Kit in place and one edit's project, with a copy of each effect the tests run, its scripts made up. */
 function world() {
@@ -94,7 +95,7 @@ function listed(w, command) {
 }
 
 describe("which effects' own scripts the worker runs", () => {
-  it("names the kit's offline effects with the scripts each runs, and the five that stay out, each with why", () => {
+  it("names the kit's offline effects with the scripts each runs, and the four that stay out, each with why", () => {
     assert.deepEqual(Object.keys(EFFECT_SCRIPTS).sort(), Object.keys(OFFLINE).sort());
     for (const [id, scripts] of Object.entries(OFFLINE)) assert.deepEqual([...EFFECT_SCRIPTS[id]].sort(), [...scripts].sort(), id);
     assert.deepEqual(Object.fromEntries(Object.entries(EFFECTS_OUT)), Object.fromEntries(Object.entries(OUT).map(([id, [why]]) => [id, why])));
@@ -102,7 +103,8 @@ describe("which effects' own scripts the worker runs", () => {
     for (const id of Object.keys(EFFECTS_OUT)) assert.ok(!Object.hasOwn(EFFECT_SCRIPTS, id), id);
     const names = [...Object.keys(EFFECT_SCRIPTS), ...Object.keys(EFFECTS_OUT)];
     for (const a of names) for (const b of names) assert.ok(a === b || !b.startsWith(`${a}-`), `${a} starts ${b}`);
-    for (const why of ["browser", "web", "render", "name"]) assert.match(EFFECT_REFUSALS[why], /^Studio's Reel Kit worker /, why);
+    assert.deepEqual(Object.keys(EFFECT_REFUSALS).sort(), ["browser", "name", "web"]);
+    for (const why of ["browser", "web", "name"]) assert.match(EFFECT_REFUSALS[why], /^Studio's Reel Kit worker /, why);
     assert.ok(Object.isFrozen(EFFECT_SCRIPTS) && Object.isFrozen(EFFECTS_OUT) && Object.isFrozen(EFFECT_REFUSALS));
   });
 
@@ -123,7 +125,12 @@ describe("which effects' own scripts the worker runs", () => {
       // The ones that take a file first: hers, or the take, inside the project.
       run(w, "video-card", "energy.py", q(join(project, "from-you", "walkthrough.mov")), "--top", "4", "--region", "0,0,0.75,1", "--cut", q(join(project, "fx", "video-card")), "--tags", "23.9", "25.6"),
       run(w, "file-drop", "facts.py", q(join(project, "source", "clip.mp4")), "--at", "12.5"),
-      run(w, "double-exposure", "gen.py", "--survey", q(join(project, "from-you", "walkthrough.mov")))
+      run(w, "double-exposure", "gen.py", "--survey", q(join(project, "from-you", "walkthrough.mov"))),
+      // layer-explode, in its README's order.
+      run(w, "layer-explode", "layers.py", q(project)),
+      run(w, "layer-explode", "gen.py", q(project), "layer-explode"),
+      run(w, "layer-explode", "calib.py", q(project), "--workers", "3"),
+      run(w, "layer-explode", "prerender.py", q(project), "layer-explode", "--passes", "24", "--conc", "3")
     ];
     for (const command of passes) {
       assert.equal(answer(w, command), "pass", command);
@@ -131,7 +138,7 @@ describe("which effects' own scripts the worker runs", () => {
     }
   });
 
-  it("refuses the five that stay out, each in its own line, whatever folder they were copied into", () => {
+  it("refuses the four that stay out, each in its own line, whatever folder they were copied into", () => {
     const w = world();
     const { project } = w;
     const out = [
@@ -140,10 +147,6 @@ describe("which effects' own scripts the worker runs", () => {
       [run(w, "page-scroll", "capture.py", q(join(project, "storyboard", "index.html"))), "browser"],
       [run(w, "icon-strike", "icons.py", q(join(project, "fx", "icon-strike")), "Notion"), "web"],
       [run(w, "search-suggest", "gen.py", q(project)), "web"],
-      [run(w, "layer-explode", "prerender.py", q(project), "--passes", "24"), "render"],
-      [run(w, "layer-explode", "calib.py", q(project)), "render"],
-      [run(w, "layer-explode", "gen.py", q(project)), "render"],
-      [run(w, "layer-explode", "layers.py", q(project)), "render"],
       // room-doors runs, but never its capture of a page: argparse takes any start of --capture for it.
       [run(w, "room-doors", "gen.py", q(project), "--capture"), "browser"],
       [run(w, "room-doors", "gen.py", q(project), "--capture=page"), "browser"],
@@ -226,18 +229,15 @@ describe("which effects' own scripts the worker runs", () => {
     assert.equal(said.decision, "deny");
   });
 
-  it("gives an effect's script nothing of HyperFrames the table did not already refuse", () => {
+  it("gives an effect's script nothing else of HyperFrames the table did not already refuse", () => {
     const w = world();
     const { project } = w;
     const ask = (at, args) => hfDecision({ cwd: at, args }, w.ctx);
-    // live-cursor's wider cut (it carries on without it), room-doors' and press-front's browser, layer-explode's passes: each refused,
-    // in the line Studio already gave it.
+    // live-cursor's wider cut (it carries on without it), room-doors' and press-front's browser: each refused, in the line Studio
+    // already gave it.
     assert.equal(ask(join(project, "work", "fx", "live-cursor"), ["remove-background", "wide.mp4", "-o", "wide.webm", "--quality", "best"]).why, "cutout");
     assert.equal(ask(join(project, "fx", "room-doors"), ["browser", "path"]).why, "browser");
     assert.equal(ask(join(project, "fx", "press-front"), ["browser", "path"]).why, "browser");
-    const pass = join(project, "work", "layer-explode", "passes", "p0");
-    assert.equal(ask(pass, ["render", "--format", "png-sequence", "--quiet", "-w", "3", "-o", join(project, "work", "layer-explode", "passes", "o0")]).decision, "refuse");
-    assert.equal(ask(pass, ["render", "-q", "looks", "--quiet", "-w", "3", "-o", join(pass, "o0.mp4")]).decision, "refuse");
     // An effect's own folder is a folder of the worker's for check, lint and a snapshot, as before, and never for a render.
     assert.equal(ask(join(project, "fx", "blade-slice"), ["check"]).decision, "run");
     assert.equal(ask(join(project, "fx", "blade-slice"), ["render", "-q", "draft", "-o", join(project, "fx", "blade-slice", "x.mp4")]).decision, "refuse");
@@ -247,18 +247,22 @@ describe("which effects' own scripts the worker runs", () => {
     const worker = readFileSync(join(CHECKOUT, "tool", "reel-kit", "WORKER.md"), "utf8");
     const flat = worker.replace(/\s+/g, " ");
     assert.match(flat, /`"PY" "PROJECT\/fx\/<id>\/<script>\.py" …`/);
+    assert.match(flat, /Reel Kit's own scripts that use HyperFrames \([^)]*`prerender\.py`/);
     // Every effect by its library name, the scripts of each, and the five that stay out with why.
     const start = worker.indexOf("\n## Effects with a script of their own\n");
     const end = worker.indexOf("\n## Your status file\n");
     assert.ok(start > 0 && end > start, "the section is there, before the status file");
     const section = worker.slice(start, end).replace(/\s+/g, " ");
     for (const [id, scripts] of Object.entries(OFFLINE)) {
-      for (const script of scripts) assert.ok(section.includes(script === "gen.py" ? `\`${id}\`` : `\`${id}\` (\`${script}\`)`) || section.includes(`\`${id}\` (\`gen.py\`, \`${script}\`)`), `${id} ${script}`);
+      const named = scripts.length === 1 && scripts[0] === "gen.py" ? `\`${id}\`` : `\`${id}\` (${scripts.map((script) => `\`${script}\``).join(", ")})`;
+      assert.ok(section.includes(named), named);
     }
     for (const id of Object.keys(OUT)) assert.ok(section.includes(`\`${id}\``), id);
     assert.match(section, /`press-front`[^.]*browser/);
     assert.match(section, /`search-suggest`[^.]*web/);
-    assert.match(section, /`layer-explode`[^.]*render/);
+    // layer-explode runs: its folder's name is the id its scripts are given, in the README's order, and its passes are Studio's to render.
+    assert.match(section, /`layer-explode`[^.]*`layers\.py`, then `gen\.py`, `calib\.py` once, then `prerender\.py --passes 24`/);
+    assert.match(section, /`layer-explode`[^#]*the id they are given is its folder's name/);
     assert.match(section, /--capture/);
     assert.match(section, /the library effect's name, or that name then `-` and more/);
     assert.match(section, /REEL_KIT_DEPTH_CPU/);
@@ -272,5 +276,112 @@ describe("which effects' own scripts the worker runs", () => {
     // The worker gives each effect agent its part of the section, and picks no effect that stays out.
     assert.match(flat, /Give each effect agent the part of \*\*Effects with a script of their own\*\* above that its effects need/);
     assert.match(flat, /never pick an effect that \*\*Effects with a script of their own\*\* above keeps out/);
+  });
+});
+
+/** The words Reel Kit's prerender.py hands HyperFrames for pass `k` of layer-explode, run in passes/p<k>/, its frames into passes/o<k>. */
+const PASS = (output, workers = "5") => ["render", "--format", "png-sequence", "--quiet", "-w", workers, "-o", output];
+
+describe("layer-explode's film passes are Studio's to render, and nothing wider", () => {
+  /** A project with a layer-explode run's passes as prerender.py makes them (two folders of the effect: the kit's name, and a second use),
+      a card, an effect's sandbox, and links a worker could leave. */
+  function passes() {
+    const w = world();
+    const { project } = w;
+    const at = (id, ...more) => join(project, "work", "fx", id, "passes", ...more);
+    for (const id of ["layer-explode", "layer-explode-2", "rack-focus", "layer-exploded"]) for (const p of ["p0", "p1", "p23"]) mkdirSync(at(id, p), { recursive: true });
+    for (const folder of ["cards/c1", "work/sandbox/s1/clip", "work/sandbox/s1/clips", "work/fx/layer-explode/p0", "work/fx/layer-explode/passes/p00",
+      "work/fx/layer-explode/passes/p100", "work/fx/layer-explode/passes/p0/deeper", "work/layer-explode/passes/p0", "work/fx/layer-explode/other/p0",
+      "work/sandbox/layer-explode/passes/p0", "public/fx/layer-explode/passes/p0"]) mkdirSync(join(project, folder), { recursive: true });
+    const ask = (cwd, args) => hfDecision({ cwd, args }, w.ctx);
+    return { ...w, at, ask };
+  }
+
+  it("renders a pass's png sequence into its own new sibling folder, as prerender.py asks, and calib's two clips as before", () => {
+    const { project, at, ask } = passes();
+    for (const [id, k] of [["layer-explode", "0"], ["layer-explode", "23"], ["layer-explode-2", "1"]]) {
+      const said = ask(at(id, `p${k}`), PASS(at(id, `o${k}`)));
+      assert.equal(said.decision, "run", `${id} ${k}: ${said.why}`);
+    }
+    assert.equal(ask(at("layer-explode", "p0"), ["render", "--format", "png-sequence", "-o", at("layer-explode", "o0")]).decision, "run", "--quiet and -w may be left out");
+    assert.equal(ask(at("layer-explode", "p0"), ["render", "--format", "png-sequence", "--workers", "24", "--output", at("layer-explode", "o0")]).decision, "run");
+    // calib.py's two renders are fxclip.py's clip shape, already served.
+    const clip = join(project, "work", "sandbox", "s1", "clip");
+    assert.equal(ask(clip, ["render", "-q", "looks", "--quiet", "-w", "3", "-o", join(project, "work", "sandbox", "s1", "clips", "1.00-3.00.silent.mp4")]).decision, "run");
+  });
+
+  it("refuses any other output: another pass's, a folder or file already there, a link, one outside, one not a whole path", () => {
+    const { project, outside, at, ask } = passes();
+    const p0 = at("layer-explode", "p0");
+    mkdirSync(at("layer-explode", "o1"), { recursive: true });
+    writeFileSync(at("layer-explode", "o23"), "a file");
+    symlinkSync(outside, at("layer-explode-2", "o0"));
+    symlinkSync(join(outside, "nothing-yet"), at("layer-explode-2", "o1"));
+    const refusals = [
+      [p0, at("layer-explode", "o2"), "another pass's output"],
+      [at("layer-explode", "p1"), at("layer-explode", "o1"), "a folder already there"],
+      [at("layer-explode", "p23"), at("layer-explode", "o23"), "a file already there"],
+      [at("layer-explode-2", "p0"), at("layer-explode-2", "o0"), "a link out"],
+      [at("layer-explode-2", "p1"), at("layer-explode-2", "o1"), "a dangling link"],
+      [p0, at("layer-explode-2", "o0"), "another effect's passes"],
+      [p0, join(outside, "o0"), "outside the project"],
+      [p0, join(p0, "o0"), "inside the pass's own folder"],
+      [p0, join(project, "public", "renders", "o0"), "the video's renders"],
+      [p0, "o0", "not a whole path"],
+      [p0, "../o0", "climbing"],
+      [p0, `${at("layer-explode")}/p1/../o0`, "climbing, written whole"],
+      [p0, `${at("layer-explode", "o0")}.mp4`, "a video"]
+    ];
+    for (const [cwd, output, what] of refusals) {
+      const said = ask(cwd, PASS(output));
+      assert.deepEqual([said.decision, said.why], ["refuse", "output"], what);
+    }
+  });
+
+  it("serves the pass shape nowhere else, and in a pass's folder nothing but it", () => {
+    const { project, at, ask, ...w } = passes();
+    const p0 = at("layer-explode", "p0");
+    const o0 = at("layer-explode", "o0");
+    // Other words in a pass's folder: no format, another format, a quality, and no other command.
+    for (const [args, what] of [
+      [["render", "-q", "looks", "-o", o0], "no format, with a quality"],
+      [["render", "-o", o0], "no format, into the pass's output"],
+      [["render", "-o", join(p0, "x.mp4")], "a video"],
+      [["render", "--format", "mp4", "-o", o0], "mp4"],
+      [["render", "--format", "png-sequence", "-q", "delivery", "-o", o0], "a quality"],
+      [["render", "--format", "png-sequence", "--format", "png-sequence", "-o", o0], "the format twice"],
+      [["check"], "check"],
+      [["snapshot", "--at", "1", "--describe", "false"], "a snapshot"]
+    ]) assert.equal(ask(p0, args).decision, "refuse", what);
+    // The format anywhere else: a card, an effect's clip, the video's public/.
+    for (const [cwd, output] of [
+      [join(project, "cards", "c1"), join(project, "cards", "c1", "frames")],
+      [join(project, "cards", "c1"), join(project, "cards", "c1", "c1.mp4")],
+      [join(project, "work", "sandbox", "s1", "clip"), join(project, "work", "sandbox", "s1", "clips", "x.mp4")],
+      [join(project, "public"), join(project, "public", "frames")]
+    ]) assert.equal(ask(cwd, ["render", "--format", "png-sequence", "-o", output]).decision, "refuse", cwd);
+    // Folders that are not a layer-explode pass: another effect's name, a name that only begins like it, p00 and p100, deeper or
+    // shallower, another tree, and a pass folder that is a link to the video's public/.
+    symlinkSync(join(project, "public"), at("layer-explode", "p2"));
+    for (const cwd of [at("rack-focus", "p0"), at("layer-exploded", "p0"), at("layer-explode", "p00"), at("layer-explode", "p100"), join(p0, "deeper"),
+      join(project, "work", "fx", "layer-explode", "p0"), at("layer-explode"), join(project, "work", "layer-explode", "passes", "p0"), join(project, "work", "fx", "layer-explode", "other", "p0"),
+      join(project, "work", "sandbox", "layer-explode", "passes", "p0"), join(project, "public", "fx", "layer-explode", "passes", "p0"), at("layer-explode", "p2")]) {
+      const k = cwd.endsWith("p100") ? "100" : "0";
+      assert.equal(ask(cwd, PASS(join(dirname(cwd), `o${k}`))).decision, "refuse", cwd);
+      assert.equal(ask(cwd, PASS(at("layer-explode", `o${k}`))).decision, "refuse", `${cwd}, into the real passes`);
+      assert.equal(ask(cwd, PASS(join(project, "work", "fx", "layer-explode", "passes", `o${k}`))).decision, "refuse", `${cwd}, into the effect's passes`);
+    }
+    // The worker's own command can never name a pass's folder: only Reel Kit's prerender.py asks for one.
+    const command = `"${join(w.bin, "npx")}" --in "${p0}" -y hyperframes@${PIN.hyperframes.version} render --format png-sequence --quiet -o "${o0}"`;
+    assert.equal(answer(w, command), "deny");
+  });
+
+  it("serves no pass in a style job", () => {
+    const w = world();
+    const style = join(w.rkHome, STYLE_WORK, "change-1");
+    const p0 = join(style, "work", "fx", "layer-explode", "passes", "p0");
+    mkdirSync(p0, { recursive: true });
+    mkdirSync(join(style, "style"), { recursive: true });
+    assert.equal(hfDecision({ cwd: p0, args: PASS(join(style, "work", "fx", "layer-explode", "passes", "o0")) }, { ...w.ctx, project: style }).decision, "refuse");
   });
 });
