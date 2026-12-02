@@ -91,6 +91,8 @@ const PROMOTED = (n) => `Build ${n} is promoted: every Mac on the proven channel
 const PROMOTE_PUT_FAILED = (n) => `The promoted appcast could not be put, so build ${n} is not promoted. The releases folder's appcast is as it was.`;
 const PROMOTE_CAME_BACK = (n, releases) =>
   `The live feed came back different from the promoted appcast, and the releases folder's appcast is promoted already, so nothing was recorded. Look at the live feed before anything else: when it is the releases folder's appcast, record the promotion by hand with node tool/studio-app/ship.js promoted ${releases}/shipped.json ${n} <the time, as date -u +%Y-%m-%dT%H:%M:%S.000Z gives it> and the flags given.`;
+const worktreeLeft = (run) =>
+  `The release is published and recorded, but its worktree in ${run}/source could not be taken away. Remove it with git worktree remove --force when nothing is using it.`;
 const FEED_UNREAD = "The live feed could not be read again, so the appcast was not put. The releases folder is as it was before this run.";
 const PROMOTE_NOT_READ = (n, releases) =>
   `The live feed could not be read after the promoted appcast was put, and the releases folder's appcast is promoted already, so nothing was recorded. Look at the live feed before anything else: when it is the releases folder's appcast, record the promotion by hand with node tool/studio-app/ship.js promoted ${releases}/shipped.json ${n} <the time, as date -u +%Y-%m-%dT%H:%M:%S.000Z gives it> and the flags given.`;
@@ -285,12 +287,13 @@ echo "cf r2 objects put \\"releases/${ZIP}\\" --bucket-name brimm-studio-updates
 
   const ran = join(root, "ran");
   writeFileSync(ran, "");
-  // git's stand-in fails `worktree remove` when WORKTREE_REMOVE_FAILS is set; rm's fails for a path ending in /source when RM_KEEPS is.
+  // git's stand-in fails `worktree remove` when WORKTREE_REMOVE_FAILS is set, and sleeps when WORKTREE_REMOVE_SLEEPS is; rm's fails for a path ending in /source when RM_KEEPS is.
   standIn(
     bin,
     "git",
     `if [ "$1" = -C ] && [ "$3" = fetch ]; then echo "git $*" >> "$RAN"; exit 0; fi
 if [ -n "\${WORKTREE_REMOVE_FAILS:-}" ] && [ "$3" = worktree ] && [ "$4" = remove ]; then exit 1; fi
+if [ -n "\${WORKTREE_REMOVE_SLEEPS:-}" ] && [ "$3" = worktree ] && [ "$4" = remove ]; then echo $$ >> "$SLEEPERS"; exec sleep 300; fi
 exec /usr/bin/git "$@"
 `,
   );
@@ -841,6 +844,20 @@ describe("ship.sh", { skip: notAMac }, () => {
       const worktrees = linesOf(w.git("worktree", "list", "--porcelain")).filter((l) => l.startsWith("worktree "));
       assert.deepEqual(worktrees, [`worktree ${w.repo}`]);
     }));
+
+  it("a worktree that cannot be taken away after the release is recorded, or runs out of time, is a note, and the run ends with 0", () => {
+    for (const [args, more] of [
+      [[], { WORKTREE_REMOVE_FAILS: "1" }],
+      [["--step-limit", "10=20"], { WORKTREE_REMOVE_SLEEPS: "1" }],
+    ]) {
+      inWorld((w) => {
+        const r = w.ship(["--version", VERSION, ...args], more);
+        assert.equal(r.status, 0, said(r));
+        assert.deepEqual(lastTwo(r), [done(VERSION, 5), worktreeLeft(w.run)]);
+        assert.equal(w.shipped().releases[0].build, 5);
+      });
+    }
+  });
 
   it("a file that comes back different stops before the appcast is put, and the releases folder is put back", () => {
     for (const [more, sentence] of [

@@ -209,6 +209,8 @@ limited() {
   wait $pid; local code=$?
   kill -TERM $dog 2>/dev/null; wait $dog 2>/dev/null
   if [[ -e $run/timed-out ]]; then
+    # With soft_limit set, a limit that runs out is the command's failure, for the caller to say, and the run goes on.
+    (( ${soft_limit:-0} )) && return 124
     # A limit that runs out while the releases folder is being changed (steps 8 and 9) puts it back first, as any other failure there does.
     (( ${putting_back:-0} )) && put_back
     # Once the appcast is put, what the person must do by hand is said before the time-out, as any other failure there says it.
@@ -364,8 +366,13 @@ if [[ -z $in_worktree ]]; then
     --vendor "$vendor" --sparkle "$sparkle" "${passed[@]}"
   code=$?
   # 10, the end of the record: once the release is published and recorded, the worktree goes. The rest of the run's folder, the built
-  # app and its zip among it, is kept.
-  (( code == 0 )) && limited 10 git -C "$repo" worktree remove --force "$run/source"
+  # app and its zip among it, is kept. The release is out by then, so a removal that fails or runs out of time is a note, and the run
+  # still ends with 0.
+  if (( code == 0 )); then
+    soft_limit=1
+    limited 10 git -C "$repo" worktree remove --force "$run/source" ||
+      say "The release is published and recorded, but its worktree in $run/source could not be taken away. Remove it with git worktree remove --force when nothing is using it."
+  fi
   exit $code
 fi
 
