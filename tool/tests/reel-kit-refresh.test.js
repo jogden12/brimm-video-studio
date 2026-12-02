@@ -8,8 +8,8 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { PIN, binDir, hfCli, kitDir, npxAsks, npxShim, reelKitHome, venvPython } from "../reel-kit.js";
-import { REFRESH_WHY, installLockFile, installUnfinishedFile, refreshReelKitPrograms, workerLockOf } from "../reel-kit-install.js";
+import { PIN, binDir, cutoutHome, hfCli, kitDir, npxAsks, npxShim, reelKitHome, venvPython } from "../reel-kit.js";
+import { REFRESH_WHY, cutoutReady, reelKitReady, installLockFile, installUnfinishedFile, refreshReelKitPrograms, workerLockOf } from "../reel-kit-install.js";
 import { macLock } from "../reel-kit-worker.js";
 import { markReady } from "./reel-kit-ready.js";
 
@@ -138,6 +138,18 @@ describe("refreshReelKitPrograms, the update path's hook", () => {
     // It wrote nothing but tools/bin: the rest of REEL_KIT_HOME and Application Support are as they were, the worker lock let go.
     assert.deepEqual(rest(w), others);
     assert.ok(!existsSync(macLock(w.home)), "the worker lock is let go");
+  });
+
+  it("leaves the cutout to a whole install: a Mac with none is refreshed, and still has none, and Reel Kit reads as set up", async () => {
+    // The cutout is about 256 MB of downloads (its model and onnxruntime-node), and the update path downloads nothing: a Mac set up
+    // before the cutout stage keeps its edits running, and has the cutout once its install is run again from a chat.
+    const w = world();
+    const r = runner({ vp9: true });
+    assert.deepEqual(await refreshReelKitPrograms(w.home, { programs: w.programs, run: r.run }), { state: "done", why: "" });
+    assert.ok(!existsSync(cutoutHome(w.home)) && !existsSync(`${cutoutHome(w.home)}.new`));
+    assert.equal(cutoutReady(w.home), false);
+    assert.equal(reelKitReady(w.home), true, "an edit still runs: only the cutout is refused, in its own line");
+    assert.deepEqual(r.calls.map((c) => c.program), [w.programs.ffmpeg]);
   });
 
   it("links Reel Kit's own ffmpeg when Studio's has no libvpx-vp9 and Reel Kit's is already there, stamped", async () => {

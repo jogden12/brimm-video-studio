@@ -10,9 +10,9 @@ import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, rea
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HF_ANSWERS, HF_ASK, PIN, binDir, hfCli, hfDir, hyperframesPins, kitDir, npxShim, reelKitEnv, reelKitHome, venvPython } from "../reel-kit.js";
+import { HF_ANSWERS, HF_ASK, PIN, binDir, cutoutHome, hfCli, hfDir, hyperframesPins, kitDir, npxShim, reelKitEnv, reelKitHome, venvPython } from "../reel-kit.js";
 import { answersDirOf, askDirOf } from "../reel-kit-hf.js";
-import { CHROME_NEEDS, renderProfile } from "../reel-kit-profile.js";
+import { CHROME_NEEDS, cutoutProfile, renderProfile } from "../reel-kit-profile.js";
 import { isRunning as isRunningPid } from "../run.js";
 import { markReady } from "./reel-kit-ready.js";
 import { compositionFingerprint, readState, writeState } from "../reel-kit-project.js";
@@ -23,7 +23,7 @@ import { ENVIRONMENT, studioFolder } from "../studio.js";
 import { CLAUDE_MODEL } from "../unedited.js";
 import {
   JOBS, OWN_NAMES, WORKER_MODEL, WORKER_TOOLS, enqueue, jobNotesFile, macLock, queuedOf, readWorkerStatus, workerStatusFile as statusFileOf, macWorkerFile, noteOwnFile, ownFile, processStart, queueFile, queuedFor, runJob, settingsFileOf, statusOf, stopLeftOver, usageLimited,
-  WORKER_OFFERED, workerArgs, workerDecision, workerPrompt, workerSettings, workerStatusFile, workerTmp, hfProfileFile
+  WORKER_OFFERED, workerArgs, workerDecision, workerPrompt, workerSettings, workerStatusFile, workerTmp, hfProfileFile, hfCutoutProfileFile
 } from "../reel-kit-worker.js";
 import * as own from "../reel-kit-worker-own.js";
 import * as tools from "../reel-kit-worker-tools.js";
@@ -1727,6 +1727,46 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
     assert.ok(!("allowLocalBinding" in settings.sandbox.network) && !("allowMachLookup" in settings.sandbox.network));
     // What Studio answered is gone with the run: the next project's worker reads the same place.
     assert.ok(!existsSync(answersDirOf(w.rkHome, SLUG)));
+  });
+
+  it("refuses cutout.py's call in one plain line while this Mac's cutout isn't set up, and writes no profile for it", async () => {
+    const w = world();
+    writeFileSync(join(w.project, "assets", "aroll.mp4"), "the J-cut picture");
+    const claude = standIn(w, "hf", asks([{ cwd: ".", args: [...tools.CUTOUT_WORDS] }]));
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude));
+    assert.equal(end.state, "storyboard", JSON.stringify(end));
+    const [run] = claude.runs();
+    assert.deepEqual([run.hf[0].status, run.hf[0].stderr], [126, `${tools.hfRefusal("cutoutMissing")}\n`]);
+    assert.deepEqual(jsonLines(join(w.home, "sandbox-exec.log")), []);
+    assert.ok(!existsSync(hfCutoutProfileFile(w.home, SLUG)));
+  });
+
+  it("runs cutout.py's call under the cutout's own profile and with its home once this Mac's cutout is set up", async () => {
+    const w = world();
+    writeFileSync(join(w.project, "assets", "aroll.mp4"), "the J-cut picture");
+    const claude = standIn(w, "hf", asks([{ cwd: ".", args: [...tools.CUTOUT_WORDS] }, { cwd: "public", args: ["check"] }]));
+    const asked = [];
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { cutoutReady: (home) => (asked.push(home), true) }));
+    assert.equal(end.state, "storyboard", JSON.stringify(end));
+    assert.deepEqual(asked, [w.home]);
+    const [run] = claude.runs();
+    assert.deepEqual(run.hf.map((r) => r.status), [0, 0]);
+    const profile = hfCutoutProfileFile(w.home, SLUG);
+    assert.equal(dirname(profile), dirname(hfProfileFile(w.home, SLUG)), "beside the run's own, out of the worker's reach");
+    const ran = jsonLines(join(w.home, "sandbox-exec.log"));
+    assert.deepEqual(ran.map((r) => r.args.slice(0, 4)), [["-f", profile, process.execPath, hfCli(w.home)], ["-f", hfProfileFile(w.home, SLUG), process.execPath, hfCli(w.home)]]);
+    assert.deepEqual(ran[0].args.slice(4), [...tools.CUTOUT_WORDS]);
+    const tmp = workerTmp(w.home, SLUG);
+    const facts = factsOf(w.home, settingsOf(w.home), {});
+    const programs = [process.execPath, join(w.bin, "ffmpeg"), join(w.bin, "ffprobe")].map((p) => realpathSync(p));
+    assert.equal(readFileSync(profile, "utf8"), cutoutProfile({ checkout: CHECKOUT, ...w.ctx, facts, tmp, cutout: cutoutHome(w.home), programs }));
+    // The cutout's environment is the run's, but for its HOME: the cutout's home, where HyperFrames finds the model and onnxruntime-node.
+    const own = ["__CF_USER_TEXT_ENCODING", "PWD", "OLDPWD", "SHLVL", "_", "SANDBOX_EXEC_LOG"];
+    const envOf = (one) => Object.fromEntries(Object.entries(one.env).filter(([name]) => !own.includes(name)));
+    const [cutout, check] = hfRuns(w);
+    assert.equal(cutout.cwd, realpathSync(w.project));
+    assert.deepEqual(envOf(cutout), { ...reelKitEnv({ home: w.home, node: process.execPath, base: { HOME: cutoutHome(w.home), LANG: "en_US.UTF-8" } }), ...hyperframesPins(w.home), TMPDIR: tmp });
+    assert.equal(envOf(check).HOME, w.home);
   });
 
   it("keeps the Mac's record naming the worker's claude while it serves, with each call it runs beside it, and stops them when the worker ends", async () => {

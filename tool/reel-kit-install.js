@@ -11,15 +11,15 @@
 // Nothing here reaches the network or starts a program by itself: `programs` are given (absolute paths: Studio's node, npm, ffmpeg
 // and ffprobe from findPrograms, curl, /bin/sh, tar, and ditto as `unzip`), `run` starts them and `fetch` downloads, by default
 // `curl -fsSL --proto =https --proto-redir =https -o <dest> <url>` through setup/install.js runProgram. Tests give stand-ins for all of them.
-import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { releaseEpisodeLock, runningRun, takeEpisodeLock } from "./detached.js";
 import { PIN, kitDir, pinFrom, reelKitHome, venvPython, npxAsks } from "./reel-kit.js";
 import { isRunning } from "./run.js";
 import { runProgram } from "./setup/install.js";
 import { workFolder } from "./settings.js";
-import { INSTALL_WHY, STAGES, ownFfmpegHere, pathsOf } from "./reel-kit-stages.js";
-import { commit, recoverAll, rollBack, takeAway } from "./reel-kit-swap.js";
+import { INSTALL_WHY, STAGES, cutoutHeld, ownFfmpegHere, pathsOf } from "./reel-kit-stages.js";
+import { commit, recoverAll, rollBack, takeAway, there } from "./reel-kit-swap.js";
 
 export { INSTALL_WHY };
 /** The ids of the steps, in the order they run. */
@@ -86,6 +86,14 @@ function settledWhy(home, alive) {
     return "";
   }
 }
+
+/** Whether this Mac's cutout is set up as the pin `pin` has it (PIN by default): REEL_KIT_HOME's tools/cutout is a folder (no link) with
+    Studio's note of that pin, the model by its SHA-256 and each package at its version, where HyperFrames looks (reel-kit.js
+    cutoutLayout). Only then does Studio run cutout.py's background removal (reel-kit-worker.js); without it an edit still runs, and
+    the cutout is refused in a line that says it isn't set up. Reel Kit's readiness (reelKitReady) does not wait on it: a Mac set up
+    before the cutout stage has none until its install is run again from a chat, which the update path never does (it downloads
+    nothing: refreshReelKitPrograms). Reading only; it hashes the model, about 176 MB. */
+export const cutoutReady = (home, pin = PIN) => cutoutHeld(pathsOf(home, pin, pin.version).cutout, pin);
 
 /** What refreshReelKitPrograms says, each a fixed line: why it did nothing, or what went wrong. */
 export const REFRESH_WHY = Object.freeze({
@@ -200,6 +208,133 @@ export async function refreshReelKitPrograms(home, { programs, alive = isRunning
   } catch {
     return say("failed", putBack() ? REFRESH_WHY.putBack : REFRESH_WHY.notPutBack);
   } finally {
+    if (held) {
+      try {
+        releaseEpisodeLock(held.lock, held.text);
+      } catch {
+        // A lock that can't be let go is a dead run's to the next job, which takes it over.
+      }
+    }
+  }
+}
+
+/** How long setUpCutout gives itself: thirty minutes, its whole download (cutoutDownloadBytes, about 256 MB) at about 1.2 Mbit/s,
+    then a few seconds to unpack and check it. */
+export const CUTOUT_MS = 30 * 60 * 1000;
+/** What the cutout downloads, in bytes, for the pin `pin`: its model and each npm tarball (256,093,792 for Reel Kit 1.2.0's pin). */
+export const cutoutDownloadBytes = (pin = PIN) => pin.cutout.model.bytes + pin.cutout.packages.reduce((n, p) => n + p.bytes, 0);
+
+/** What setUpCutout says, each a fixed line: why it did nothing, or what went wrong. None names a path. */
+export const CUTOUT_WHY = Object.freeze({
+  noKit: "Reel Kit isn't set up on this Mac, so neither is its cutout.",
+  current: "Reel Kit's cutout is already set up.",
+  installing: "A Reel Kit install is running, so the cutout is left to it.",
+  unfinished: "A Reel Kit install was left half way: only a whole install, from a chat, sets that right.",
+  busy: "A Reel Kit edit holds this Mac, so the cutout is set up another time.",
+  timedOut: "Reel Kit's cutout took too long to download, so it was left as it was. It is tried again another time.",
+  stopped: "Setting up Reel Kit's cutout was stopped, and it was left as it was.",
+  failed: "Reel Kit's cutout couldn't be set up, so it was left as it was. It is tried again another time.",
+  notPutBack: "Reel Kit's cutout couldn't be set up, nor put back whole: run Reel Kit's install from a chat."
+});
+
+/** The cutout's own stage, run alone with no one there: for the update path (the distribution redesign runs the missing pinned stages
+    at the end of each app update, while the Mac is idle) and anything else that runs unattended. Resolves `{ state, why }` and never
+    throws:
+    - "fresh": the cutout is already set up as the pin has it (cutoutReady), and nothing was left half made.
+    - "skipped" (`why` one of CUTOUT_WHY's lines): no Reel Kit kit on this Mac; an install is running or was left half way; or a Reel
+      Kit job holds the Mac's worker lock (unless `lockHeld`).
+    - "done": the cutout stage's own `make` ran (reel-kit-stages.js), and the cutout is now whole where HyperFrames looks.
+    - "failed": a download wasn't the pin's or couldn't be had, tar failed, the time limit passed ("timedOut") or `signal` said stop
+      ("stopped"). The cutout is left exactly as it was (none, or the one in use), and nothing half made is left.
+    It asks nothing and shows nothing: it runs no program but `tar` (each with nothing to read from: runCaptured), fetches nothing but
+    the pin's addresses, opens no window and needs no yes. It downloads cutoutDownloadBytes (the model is copied instead when the one
+    in use is already the pin's), and gives up after `timeoutMs` (CUTOUT_MS by default), stopping the download it is in. `fetch` and
+    `run` must end when the signal they are given says stop, as curlFetch and runCaptured do.
+    It is safe to stop halfway, or to kill, and to run again: it builds in `tools/cutout.new` and swaps it in last, whole, so a part
+    made before is never taken as installed (cutoutReady reads only `tools/cutout`, and checks its model's SHA-256); the next run
+    takes away a `.new`, and finds a `.old` (a run killed in its swap) whole or not: put back when the cutout is not whole, taken
+    away when it is. It holds the Mac's worker lock while it changes anything (taken as a job takes it, let go at the end), unless
+    the caller holds it already and says so (`lockHeld`). `tar` is the program that unpacks the npm tarballs (/usr/bin/tar); `curl`
+    is the one curlFetch downloads with, when no `fetch` is given; `alive` tells a live run; `pin` is PIN (a test gives its own). */
+export async function setUpCutout(home, { pin = PIN, tar = "/usr/bin/tar", curl = "/usr/bin/curl", fetch, run = runCaptured, signal, timeoutMs = CUTOUT_MS, lockHeld = false, alive = isRunning } = {}) {
+  const say = (state, why = "") => ({ state, why });
+  let held = null;
+  let ctx = null;
+  let timer = null;
+  let timedOut = false;
+  const stop = new AbortController();
+  const onStop = () => stop.abort();
+  // Undoes what this run swapped in and takes away what it was building: true when the cutout is whole as it was.
+  const putBack = () => {
+    if (!ctx) return true;
+    let whole = rollBack(ctx);
+    try {
+      takeAway(ctx, `${ctx.paths.cutout}.new`);
+    } catch {
+      whole = false;
+    }
+    return whole;
+  };
+  const failed = (why) => say("failed", putBack() ? why : CUTOUT_WHY.notPutBack);
+  try {
+    if (typeof home !== "string" || !isAbsolute(home) || !kitHere(home)) return say("skipped", CUTOUT_WHY.noKit);
+    const paths = pathsOf(home, pin, pin.version);
+    const target = paths.cutout;
+    const leftOver = () => there(`${target}.new`) || there(`${target}.old`);
+    if (!leftOver() && cutoutHeld(target, pin)) return say("fresh", CUTOUT_WHY.current);
+    const settled = settledWhy(home, alive);
+    if (settled) return say("skipped", CUTOUT_WHY[settled]);
+    if (signal?.aborted) return say("failed", CUTOUT_WHY.stopped);
+    if (!lockHeld) {
+      const lock = workerLockOf(home);
+      mkdirSync(dirname(lock), { recursive: true });
+      const took = takeEpisodeLock(lock, "reelkit cutout", alive);
+      if (!took.taken) return say("skipped", CUTOUT_WHY.busy);
+      held = { lock, text: took.text };
+    }
+    // Each check again, now that nothing else changes the Mac's Reel Kit.
+    const inLock = settledWhy(home, alive);
+    if (inLock) return say("skipped", CUTOUT_WHY[inLock]);
+    ctx = { home, drop: null, pin, version: pin.version, programs: { tar }, run, fetch: fetch ?? curlFetch({ curl, home }), signal: stop.signal, journal: [], paths };
+    // What a run that was stopped or killed left: a `.old` is the cutout that was in use, set aside in a swap that never finished. Put
+    // back when what is in its place isn't whole, taken away when it is. A `.new` is always taken away.
+    if (there(`${target}.old`)) {
+      if (cutoutHeld(target, pin)) takeAway(ctx, `${target}.old`);
+      else {
+        takeAway(ctx, target);
+        renameSync(`${target}.old`, target);
+      }
+    }
+    takeAway(ctx, `${target}.new`);
+    if (cutoutHeld(target, pin)) return say("fresh", CUTOUT_WHY.current);
+
+    timer = setTimeout(() => {
+      timedOut = true;
+      stop.abort();
+    }, timeoutMs);
+    signal?.addEventListener("abort", onStop, { once: true });
+    const stage = STAGES.find((s) => s.id === "cutout");
+    try {
+      await stage.make(ctx);
+    } catch {
+      return failed(timedOut ? CUTOUT_WHY.timedOut : stop.signal.aborted ? CUTOUT_WHY.stopped : CUTOUT_WHY.failed);
+    }
+    if (stop.signal.aborted) return failed(timedOut ? CUTOUT_WHY.timedOut : CUTOUT_WHY.stopped);
+    if (!cutoutHeld(target, pin)) return failed(CUTOUT_WHY.failed);
+    // Whole: what was set aside goes. One that can't be taken away is left: the next run takes it away.
+    for (const { aside } of ctx.journal.splice(0)) {
+      try {
+        if (aside) takeAway(ctx, aside);
+      } catch {
+        // Left for the next run.
+      }
+    }
+    return say("done");
+  } catch {
+    return failed(timedOut ? CUTOUT_WHY.timedOut : CUTOUT_WHY.failed);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener?.("abort", onStop);
     if (held) {
       try {
         releaseEpisodeLock(held.lock, held.text);

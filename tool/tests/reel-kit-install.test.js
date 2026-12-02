@@ -4,15 +4,15 @@
 // whose SHA-256 the test's own pin holds. Only the test's node and /bin/sh run.
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PIN, binDir, folderFingerprint, hfDir, kitDir, npxShim, hfCli, reelKitHome } from "../reel-kit.js";
+import { PIN, binDir, cutoutHome, cutoutLayout, folderFingerprint, hfDir, kitDir, npxShim, hfCli, reelKitHome } from "../reel-kit.js";
 import { PIN as HF_PIN } from "../hyperframes.js";
 import { workFolder } from "../settings.js";
-import { INSTALL_WHY, STEP_IDS, curlFetch, installLockFile, installPlan, installUnfinishedFile, reelKitReady, runInstall, takeAwayScratch } from "../reel-kit-install.js";
+import { INSTALL_WHY, STEP_IDS, curlFetch, cutoutReady, installLockFile, installPlan, installUnfinishedFile, reelKitReady, runInstall, takeAwayScratch } from "../reel-kit-install.js";
 
 const TOOL = fileURLToPath(new URL("..", import.meta.url));
 const FIXTURE_KIT = fileURLToPath(new URL("./fixtures/reel-kit-1.2.0/kit", import.meta.url));
@@ -99,6 +99,9 @@ function world({ vp9 = true, gsapVersion = PIN.gsap.version, integrity = PIN.hyp
   pin.whisper.files = pin.whisper.files.map((f) => ({ path: f.path, sha256: serve(resolveUrl(f.path), `whisper ${f.path}`) }));
   pin.ffmpeg.ffmpeg.sha256 = serve(pin.ffmpeg.ffmpeg.url, "a made-up ffmpeg zip");
   pin.ffmpeg.ffprobe.sha256 = serve(pin.ffmpeg.ffprobe.url, "a made-up ffprobe zip");
+  // The cutout: a made-up model, and each npm tarball made up too, its text naming the package (the tar stand-in unpacks it by that).
+  pin.cutout.model = { ...pin.cutout.model, bytes: "a made-up cutout model".length, sha256: serve(pin.cutout.model.url, "a made-up cutout model") };
+  pin.cutout.packages = pin.cutout.packages.map((p) => ({ ...p, sha256: serve(p.url, `npm tarball ${p.name} ${p.version}`) }));
   const fetched = [];
   const fetch = async (url, dest) => {
     fetched.push(url);
@@ -124,10 +127,20 @@ writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "hyperframes", v
 writeFileSync(join(prefix, "package-lock.json"), JSON.stringify({ packages: { "node_modules/hyperframes": { integrity: ${JSON.stringify(integrity)} } } }));
 writeFileSync(join(pkg, "bin", "hyperframes.mjs"), ${JSON.stringify(HF_SOURCE)});
 `),
-    tar: standIn(bin, "tar", `import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+    tar: standIn(bin, "tar", `import { appendFileSync, chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(join(bin, "tar.log"))}, JSON.stringify(args) + "\\n");
 if (args[0] !== "-xzf") process.exit(2);
+// An npm tarball, as its text names it ("npm tarball <name> <version>"): its package/ folder, with what onnxruntime-node holds.
+const npm = /^npm tarball (\\S+) (\\S+)$/.exec(readFileSync(args[1], "utf8"));
+if (npm) {
+  const pkg = join(args[args.indexOf("-C") + 1], "package");
+  mkdirSync(join(pkg, "dist"), { recursive: true });
+  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: npm[1], version: npm[2], main: "dist/index.js" }));
+  writeFileSync(join(pkg, "dist", "index.js"), "module.exports = {};\\n");
+  process.exit(0);
+}
 const into = join(args[args.indexOf("-C") + 1], ${JSON.stringify(triple)});
 mkdirSync(into, { recursive: true });
 writeFileSync(join(into, "uv"), ${JSON.stringify(uvWrapper)});
@@ -154,6 +167,7 @@ writeFileSync(args[args.indexOf("-o") + 1], "curl got " + args.at(-1));
     uvRuns: () => lines(log).map((line) => JSON.parse(line)),
     setupRuns: () => lines(join(home, "setup-stand-in.log")),
     npmRuns: () => lines(join(bin, "npm.log")),
+    tarRuns: () => lines(join(bin, "tar.log")).map((line) => JSON.parse(line)),
     scenario: (value) => writeFileSync(join(bin, "uv-stand-in.json"), JSON.stringify(value)),
     install: (plan, more = {}) => runInstall({ home, drop, plan: plan ?? installPlan({ home, drop, pin, mode: "dev" }), programs, fetch, ...more })
   };
@@ -204,7 +218,7 @@ describe("installPlan", () => {
     const w = world();
     const first = installPlan({ home: w.home, drop: w.drop, pin: w.pin, mode: "dev" });
     assert.equal(first.refused, "");
-    assert.deepEqual(first.steps.map((s) => s.id), ["kit", "python", "venv", "mp", "hyperframes", "chrome", "gsap", "models", "whisper", "bin", "check"]);
+    assert.deepEqual(first.steps.map((s) => s.id), ["kit", "python", "venv", "mp", "hyperframes", "chrome", "gsap", "models", "whisper", "cutout", "bin", "check"]);
     assert.deepEqual(STEP_IDS, first.steps.map((s) => s.id));
     assert.ok(first.steps.every((s) => s.needed), JSON.stringify(first.steps));
     assert.ok(first.steps.every((s) => !/here already/.test(s.words) && !s.words.includes("/")), JSON.stringify(first.steps));
@@ -363,7 +377,8 @@ describe("runInstall", () => {
     assert.deepEqual(hf[1], { args: ["--version"], cli: hfCli(w.home), offline: ["HF_HUB_OFFLINE", "PIP_NO_INDEX", "UV_OFFLINE"] });
 
     // Every fetch was of the pin, and nothing was left half made.
-    const pinned = new Set([w.pin.uv.url, ...w.pin.models.flatMap((m) => m.sources.map((s) => s.url)), ...w.pin.whisper.files.map((f) => `https://huggingface.co/${w.pin.whisper.repo}/resolve/${w.pin.whisper.revision}/${f.path}`), w.pin.gsap.url]);
+    const pinned = new Set([w.pin.uv.url, ...w.pin.models.flatMap((m) => m.sources.map((s) => s.url)), ...w.pin.whisper.files.map((f) => `https://huggingface.co/${w.pin.whisper.repo}/resolve/${w.pin.whisper.revision}/${f.path}`), w.pin.gsap.url,
+      w.pin.cutout.model.url, ...w.pin.cutout.packages.map((p) => p.url)]);
     assert.ok(w.fetched.every((url) => pinned.has(url)), w.fetched.join("\n"));
     assert.deepEqual(leftovers(workFolder(w.home)), []);
   });
@@ -544,6 +559,120 @@ describe("runInstall", () => {
     }
     assert.deepEqual(readdirSync(join(repo, "snapshots")), [revision]);
     assert.deepEqual(readdirSync(join(repo, "blobs")).sort(), files.map((f) => f.sha256).sort());
+  });
+
+  it("lays the cutout out where HyperFrames looks under the cutout's home, from its pinned model and npm tarballs", async () => {
+    const w = world();
+    assert.equal(cutoutReady(w.home, w.pin), false);
+    const done = await w.install();
+    assert.equal(done.ok, true, done.lines.join("\n"));
+    assert.ok(done.lines.includes("Reel Kit's cutout model: done."), done.lines.join("\n"));
+    const dir = cutoutHome(w.home);
+    assert.equal(dir, join(reelKitHome(w.home), "tools", "cutout"));
+    const { model, modules } = cutoutLayout(dir, w.pin);
+    assert.equal(readFileSync(model, "utf8"), "a made-up cutout model");
+    for (const p of w.pin.cutout.packages) {
+      const manifest = JSON.parse(readFileSync(join(modules, p.name, "package.json"), "utf8"));
+      assert.deepEqual([manifest.name, manifest.version], [p.name, p.version]);
+      assert.ok(lstatSync(join(modules, p.name)).isDirectory() && !lstatSync(join(modules, p.name)).isSymbolicLink());
+    }
+    // Each tarball was unpacked by the pinned tar into a folder of the stage's own, and nothing it was unpacked from is left: only the
+    // two places HyperFrames reads, and Studio's note of the pin.
+    const npmTars = w.tarRuns().filter((args) => /\.tgz$/.test(args[1]));
+    assert.deepEqual(npmTars.map((args) => [args[0], basename(args[1]), args[2]]), w.pin.cutout.packages.map((p) => ["-xzf", `${p.name}-${p.version}.tgz`, "-C"]));
+    assert.deepEqual(Object.keys(snapshot(dir)).filter((rel) => !rel.startsWith(".cache/hyperframes/optional/onnxruntime-node@1.21.1/node_modules/")).sort(), [
+      ".cache", ".cache/hyperframes", ".cache/hyperframes/background-removal", ".cache/hyperframes/background-removal/models", ".cache/hyperframes/background-removal/models/u2net_human_seg.onnx",
+      ".cache/hyperframes/optional", ".cache/hyperframes/optional/onnxruntime-node@1.21.1", ".cache/hyperframes/optional/onnxruntime-node@1.21.1/node_modules", ".studio-pin.json"
+    ]);
+    assert.equal(cutoutReady(w.home, w.pin), true);
+    assert.deepEqual(leftovers(workFolder(w.home)), []);
+    // Here already the next time, and fetched no more.
+    const again = installPlan({ home: w.home, drop: w.drop, pin: w.pin, mode: "dev" });
+    assert.equal(again.steps.find((step) => step.id === "cutout").words, "Reel Kit's cutout model: here already");
+  });
+
+  it("knows the cutout is ready only when its model's SHA-256, each package and its note are the pin's", async () => {
+    const w = world();
+    assert.equal((await w.install()).ok, true);
+    const dir = cutoutHome(w.home);
+    const { model, modules } = cutoutLayout(dir, w.pin);
+    const kept = readFileSync(model);
+    writeFileSync(model, "a made-up cutout modeL");
+    assert.equal(cutoutReady(w.home, w.pin), false, "a model of the same size with other bytes");
+    writeFileSync(model, kept);
+    assert.equal(cutoutReady(w.home, w.pin), true);
+    const manifest = join(modules, "onnxruntime-common", "package.json");
+    const text = readFileSync(manifest, "utf8");
+    writeFileSync(manifest, text.replace('"1.21.1"', '"1.21.0"'));
+    assert.equal(cutoutReady(w.home, w.pin), false, "a package of another version");
+    writeFileSync(manifest, text);
+    const note = join(dir, ".studio-pin.json");
+    const pinNote = readFileSync(note, "utf8");
+    writeFileSync(note, "{}\n");
+    assert.equal(cutoutReady(w.home, w.pin), false, "a note of another pin");
+    writeFileSync(note, pinNote);
+    // A link in the cutout's place is not the cutout, however good what it leads to.
+    renameSync(dir, `${dir}-elsewhere`);
+    symlinkSync(`${dir}-elsewhere`, dir);
+    assert.equal(cutoutReady(w.home, w.pin), false, "a link");
+    rmSync(dir);
+    assert.equal(cutoutReady(w.home, w.pin), false, "none there");
+    assert.equal(cutoutReady(w.home), false, "the real pin's, on a made-up Mac");
+  });
+
+  it("takes a cutout download away whose SHA-256 is not the pin's, and leaves the cutout in use as it was", async () => {
+    const w = world();
+    assert.equal((await w.install()).ok, true);
+    const before = snapshot(cutoutHome(w.home));
+    // A new onnxruntime-node in the pin, and what comes down for it is something else.
+    const [node] = w.pin.cutout.packages;
+    const url = node.url.replace("1.21.1", "1.21.2");
+    const next = JSON.parse(JSON.stringify(w.pin));
+    next.cutout.packages[0] = { ...node, version: "1.21.2", url, sha256: sha(Buffer.from("npm tarball onnxruntime-node 1.21.2")) };
+    const fetch = async (at, dest) => (at === url ? (writeFileSync(dest, "not the tarball"), { code: 0 }) : w.fetch(at, dest));
+    const done = await runInstall({ home: w.home, drop: w.drop, plan: installPlan({ home: w.home, drop: w.drop, pin: next, mode: "dev" }), programs: w.programs, fetch });
+    assert.equal(done.ok, false);
+    assert.ok(done.lines.includes(INSTALL_WHY.notPinned("Reel Kit's cutout model")), done.lines.join("\n"));
+    assert.ok(done.lines.includes(INSTALL_WHY.leftAsWas), done.lines.join("\n"));
+    assert.deepEqual(snapshot(cutoutHome(w.home)), before);
+    assert.deepEqual(leftovers(workFolder(w.home)), []);
+  });
+
+  it("keeps the model the cutout in use holds, by its SHA-256, when only its runtime changed: never downloaded twice", async () => {
+    const w = world();
+    assert.equal((await w.install()).ok, true);
+    const [, common] = w.pin.cutout.packages;
+    const url = common.url.replace("1.21.1", "1.21.9");
+    const next = JSON.parse(JSON.stringify(w.pin));
+    const text = "npm tarball onnxruntime-common 1.21.9";
+    next.cutout.packages[1] = { ...common, version: "1.21.9", url, sha256: sha(Buffer.from(text)) };
+    const fetched = [];
+    const fetch = async (at, dest) => {
+      fetched.push(at);
+      return at === url ? (writeFileSync(dest, text), { code: 0 }) : w.fetch(at, dest);
+    };
+    const done = await runInstall({ home: w.home, drop: w.drop, plan: installPlan({ home: w.home, drop: w.drop, pin: next, mode: "dev" }), programs: w.programs, fetch });
+    assert.equal(done.ok, true, done.lines.join("\n"));
+    assert.deepEqual(fetched, [w.pin.cutout.packages[0].url, url]);
+    const { model, modules } = cutoutLayout(cutoutHome(w.home), next);
+    assert.equal(readFileSync(model, "utf8"), "a made-up cutout model");
+    assert.equal(JSON.parse(readFileSync(join(modules, "onnxruntime-common", "package.json"), "utf8")).version, "1.21.9");
+    assert.equal(cutoutReady(w.home, next), true);
+    assert.deepEqual(leftovers(workFolder(w.home)), []);
+  });
+
+  it("keeps no tarball that unpacks to another package than the pin names", async () => {
+    const w = world();
+    const [node] = w.pin.cutout.packages;
+    // Its SHA-256 is the pin's, but what it holds is another package: nothing of it is kept.
+    const text = "npm tarball onnxruntime-web 1.21.1";
+    w.pin.cutout.packages[0] = { ...node, sha256: sha(Buffer.from(text)) };
+    const fetch = async (at, dest) => (at === node.url ? (writeFileSync(dest, text), { code: 0 }) : w.fetch(at, dest));
+    const done = await runInstall({ home: w.home, drop: w.drop, plan: installPlan({ home: w.home, drop: w.drop, pin: w.pin, mode: "dev" }), programs: w.programs, fetch });
+    assert.equal(done.ok, false);
+    assert.ok(done.lines.includes(INSTALL_WHY.failed("Reel Kit's cutout model")), done.lines.join("\n"));
+    assert.ok(!existsSync(cutoutHome(w.home)));
+    assert.deepEqual(leftovers(workFolder(w.home)), []);
   });
 
   it("removes the drop's scratch folder when it ends, only inside the toolchain's incoming", async () => {

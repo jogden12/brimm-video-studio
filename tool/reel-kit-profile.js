@@ -8,7 +8,7 @@
 import { readdirSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { bashNeeds, bothSpellings, realOf as placeOf } from "./places.js";
-import { binDir } from "./reel-kit.js";
+import { binDir, cutoutLayout, hfDir } from "./reel-kit.js";
 import { OWN_NAMES, workerSandbox } from "./reel-kit-worker-tools.js";
 
 /** macOS's own sandbox program. */
@@ -175,6 +175,96 @@ export function renderProfile({ checkout, project, kit, rkHome, facts, tmp, prog
     ...(chrome === false ? [] : CHROME_NEEDS)
   ];
   return `${lines.join("\n")}\n`;
+}
+
+// --- The cutout ---
+
+/** The text of the sandbox-exec profile Studio runs cutout.py's background removal in (Jason, 2026-12-02: "Build it, after this merge";
+    reel-kit-hf.js runs it so when the table says the call is the cutout), for the project it writes, `project`, the run's temp folder
+    `tmp`, and the cutout's home `cutout` (reel-kit.js cutoutHome: given to that call as HOME). It is the render's, made narrower, and has
+    no network at all: HyperFrames' remove-background starts no browser and serves nothing, so none of CHROME_NEEDS (no loopback, no Mach
+    port of Chrome's, no priority of its own), and it never reaches a service on this Mac or anything off it. In order, the last rule
+    that matches holding:
+    - nothing (deny default); the processes, signals, system lookups and Mach services of a render (MACH_SERVICES);
+    - reads of the system (SYSTEM_READS); then every read the worker's sandbox denies (the home in both spellings, the gated places,
+      the checkout, the worker settings' folder, her folder) denied;
+    - reads of the programs in `programs` (real paths: Studio's node, and the ffmpeg and ffprobe Reel Kit's tools/bin leads to): one
+      inside REEL_KIT_HOME by itself (Reel Kit's own ffmpeg in tools/ffmpeg-<version>/, whose folder above is all of tools/), any other
+      by the folder it is installed in, unless that is too high (as the render's: the home, above it, a folder straight in it, or one
+      that holds a gated place); then the gated places denied again;
+    - the names of the folders above each place read looked at; then reads of the project and `tmp`, Reel Kit's own HyperFrames (its
+      program and the native modules it loads), the two links in tools/bin it is given ffmpeg and ffprobe by (each by itself), and of
+      the cutout's home exactly the model, by itself, and onnxruntime-node's folder (cutoutLayout): never the rest of that home or of
+      tools/, nor the kit, Reel Kit's Pythons, models, styles, libraries or Chrome;
+    - no `.env` anywhere (ENV_FILE);
+    - writes of the project and `tmp` alone, never Studio's own names there at any depth, neither taken away or renamed (as the render's);
+    - the network denied, last. */
+export function cutoutProfile({ checkout, project, kit, rkHome, facts, tmp, cutout, programs = [] }) {
+  if (typeof cutout !== "string" || !isAbsolute(cutout)) throw new Error(`cutoutProfile: ${JSON.stringify(cutout)} is not a whole path the profile can hold`);
+  const box = workerSandbox({ checkout, project, kit, rkHome, facts, tmp }).filesystem;
+  const { model, runtime } = cutoutLayout(cutout);
+  const writes = unique(box.allowWrite.flatMap(bothSpellings));
+  const reads = unique([...box.allowWrite, placeOf(hfDir(facts.home)), placeOf(runtime)].flatMap(bothSpellings));
+  // The model by itself; and the two links HyperFrames is given ffmpeg and ffprobe by (hyperframesPins: Reel Kit's tools/bin), each the
+  // link itself, never the rest of tools/bin: it looks at each before it runs it.
+  const files = unique([placeOf(model), ...["ffmpeg", "ffprobe"].map((name) => join(placeOf(rkHome), "tools", "bin", name))].flatMap(bothSpellings));
+  const homes = unique([facts.home, facts.claudeHome ?? facts.home]);
+  const homeSpellings = new Set(homes.flatMap(bothSpellings));
+  const gated = box.denyRead.filter((path) => !homeSpellings.has(path));
+  const ownHome = unique([rkHome, placeOf(rkHome)].filter((path) => typeof path === "string"));
+  const installed = programs.filter((p) => typeof p === "string" && isAbsolute(p)).map((program) => {
+    if (ownHome.some((dir) => program.startsWith(`${dir}/`))) return { kind: "literal", path: program };
+    const root = dirname(dirname(program));
+    const tooHigh = root === "/" || homes.some((home) => home === root || home.startsWith(`${root}/`) || dirname(root) === home) || gated.some((path) => path === root || path.startsWith(`${root}/`));
+    return tooHigh ? { kind: "literal", path: program } : { kind: "subpath", path: root };
+  });
+  const looks = unique([...SYSTEM_LOOKS, ...[...reads, ...files, ...writes, ...installed.map(({ path }) => path)].flatMap(above)]);
+  // Studio's own names at any depth under each write root, as the render's profile writes them.
+  const own = `(${[...OWN_NAMES.map(anyCase), `${anyCase(".env")}\\.[^/]*`, `${anyCase(".studio.json")}[^/]*`].join("|")})`;
+  const ownAnywhere = writes.map((root) => `(regex ${stringOf(`^${literally(root)}/(.*/)?${own}(/.*)?$`)})`).join(" ");
+  const lines = [
+    "(version 1)",
+    "(deny default)",
+    "(allow process-fork)",
+    "(allow process-exec)",
+    "(allow process-info* (target same-sandbox))",
+    "(allow signal (target same-sandbox))",
+    "(allow sysctl-read)",
+    "(allow user-preference-read)",
+    "(allow ipc-posix-shm*)",
+    "(allow ipc-posix-sem)",
+    "(allow iokit-open)",
+    "(allow file-ioctl)",
+    `(allow mach-lookup ${MACH_SERVICES.map((name) => `(global-name ${JSON.stringify(name)})`).join(" ")})`,
+    `(allow file-read* (literal "/") ${filter("subpath", SYSTEM_READS)})`,
+    `(deny file-read* ${filter("subpath", box.denyRead)})`,
+    ...(installed.length ? [`(allow file-read* ${installed.map(({ kind, path }) => `(${kind} ${quoted(path)})`).join(" ")})`] : []),
+    ...(installed.length && gated.length ? [`(deny file-read* ${filter("subpath", gated)})`] : []),
+    `(allow file-read-metadata ${filter("literal", looks)})`,
+    `(allow file-read* ${filter("subpath", reads)} ${filter("literal", files)})`,
+    `(deny file-read* (regex ${stringOf(ENV_FILE)}))`,
+    `(allow file-write* ${filter("subpath", writes)})`,
+    `(allow file-write-data ${filter("literal", DEVICE_WRITES)})`,
+    `(deny file-write* ${filter("subpath", box.denyWrite)})`,
+    `(deny file-write* ${ownAnywhere})`,
+    `(deny file-write-unlink ${filter("literal", writes)})`,
+    "(deny network*)"
+  ];
+  return `${lines.join("\n")}\n`;
+}
+
+/** The real paths of the programs the cutout runs: Studio's node (`node`), and the ffmpeg and ffprobe Reel Kit's tools/bin leads to
+    (HyperFrames is given both by name: hyperframesPins). A link that leads nowhere is left out. */
+export function cutoutProgramsOf(home, node) {
+  const found = [];
+  for (const path of [node, join(binDir(home), "ffmpeg"), join(binDir(home), "ffprobe")]) {
+    try {
+      found.push(realpathSync(path));
+    } catch {
+      // not there
+    }
+  }
+  return unique(found);
 }
 
 /** The real paths of the programs a render runs that live outside the places it reads: Studio's node (`node`) and what each entry of Reel
