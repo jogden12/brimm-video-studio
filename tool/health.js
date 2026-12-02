@@ -4,18 +4,26 @@
 // stand-ins. Design: docs/superpowers/specs/2026-12-02-distribution-updates-and-checks-design.md, section 3.
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { readAccess } from "./access.js";
+import { buildOf, isInstalled } from "./build.js";
 import { AGENT_LABEL } from "./busy.js";
 import { appVersionOf } from "./chain.js";
+import { textWriter } from "./dropbox.js";
 import { runGuardCases } from "./health-guard.js";
 import { runPipeline } from "./health-pipeline.js";
-import { CHECKS, DOTTED, STATUS_SCHEMA, hourOf, readLastRun } from "./health-status.js";
-import { programHome } from "./home.js";
+import { CHECKS, DOTTED, STATUS_SCHEMA, hourOf, hourStart, localStatusFile, readLastRun, statusFault } from "./health-status.js";
+import { programHome, studioHome } from "./home.js";
+import { isMain } from "./is-main.js";
 import { sources } from "./loosened.js";
+import { fold, realOf } from "./places.js";
 import { readSetUp, unfinishedBy } from "./set-up.js";
 import { claudeState, copyFault } from "./setup/checks.js";
-import { dropFolderOf, episodesFolder, readSettings, rootGone, settingsFile, updatesOf } from "./settings.js";
+import {
+  dropFolderOf, episodesFolder, readSettings, rootGone, runsFolder, settingsFile, statusFileName, studioStatusFolder, updatesOf
+} from "./settings.js";
 import { lockBroken, studioFiles, studioFolder } from "./studio.js";
 import { findPrograms } from "./unedited.js";
 import { systemVersion } from "./update-check.js";
@@ -336,4 +344,134 @@ export async function runHealth({ home, app, build, now = Date.now(), tools, cop
     claudeApp: dottedOrNull(d.claudeApp(realHome)),
     checks: Object.fromEntries(CHECKS.map((name) => [name, checks[name]]))
   };
+}
+
+/** A day, in milliseconds: the shared copy is written again once it is this old, even when nothing but the hour changed. */
+const DAY_MS = 86400000;
+
+/** Writes this Mac's own copy of the status: to a temp name beside it, then renamed over it. Gives whether it was written; never
+    throws. */
+function writeLocal(home, text) {
+  const file = localStatusFile(home);
+  const temp = `${file}.${process.pid}.tmp`;
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(temp, text);
+    renameSync(temp, file);
+    return true;
+  } catch {
+    try {
+      rmSync(temp, { force: true });
+    } catch {}
+    return false;
+  }
+}
+
+/** Whether `path` is `folder` or is inside it. */
+const atOrInside = (path, folder) => path === folder || path.startsWith(folder.endsWith(sep) ? folder : folder + sep);
+
+/** What became of the shared copy, in this order: "refused" for a status that does not hold to the schema (the last guard before
+    Dropbox), "no-root" when BRIMM Video's folder is gone (and nothing is made), "in-drop" when its status folder would be in the drop
+    folder, "unchanged" when the copy there differs only in its hour and is less than a day old, else "written" or "failed". */
+function writeShared(status, text, { home, settings, now, writer }) {
+  if (statusFault(status) !== "") return "refused";
+  if (!settings || rootGone(settings.root)) return "no-root";
+  const folder = studioStatusFolder(settings.root);
+  if (atOrInside(fold(realOf(folder)), fold(realOf(dropFolderOf(settings, home))))) return "in-drop";
+  if (!existsSync(folder)) mkdirSync(folder);
+  const file = join(folder, statusFileName(status.machine));
+  try {
+    const old = JSON.parse(readFileSync(file, "utf8"));
+    if (isDeepStrictEqual({ ...old, written: "" }, { ...status, written: "" }) && now - hourStart(old.written) < DAY_MS) return "unchanged";
+  } catch {}
+  (writer ?? textWriter({ work: runsFolder(home) }))(file, text, { replace: true });
+  return "written";
+}
+
+/** Writes `status` twice, the same text in both: this Mac's own copy beside its settings, and the shared copy in BRIMM Video's status
+    folder, by Dropbox's safe writer. Gives { local, shared }, `shared` as writeShared gives it, or "failed" when it threw. Never
+    throws. */
+export function writeStatus(status, { home, settings, now = Date.now(), writer } = {}) {
+  let text;
+  try {
+    text = JSON.stringify(status, null, 2) + "\n";
+  } catch {
+    return { local: false, shared: "refused" };
+  }
+  const local = writeLocal(home, text);
+  try {
+    if (settings === undefined) settings = readSettings(home).settings;
+    return { local, shared: writeShared(status, text, { home, settings, now, writer }) };
+  } catch {
+    return { local, shared: "failed" };
+  }
+}
+
+/** Runs every check, writes the status and keeps the highest build, giving { status, written } (writeStatus's answer), or null when
+    this copy is not installed, its build file is broken, or this Mac's settings cannot be read. */
+async function checkAndWrite({ home, app, tools, build, now = Date.now(), copyChecked = false, deps = {} }) {
+  if (!isInstalled(build) || build.broken) return null;
+  const { settings } = readSettings(home);
+  if (!settings) return null;
+  const status = await runHealth({ home, app, tools, build, now, copyChecked, deps });
+  const written = writeStatus(status, { home, settings, now });
+  noteHighestBuild(home, build.build);
+  return { status, written };
+}
+
+/** Studio Check: runs every check of this installed copy, writes the status twice and keeps the highest build, and gives the status.
+    Gives null and writes nothing when this copy is not installed, its build file is broken, or this Mac's settings cannot be read. */
+export async function studioCheck(options) {
+  return (await checkAndWrite(options))?.status ?? null;
+}
+
+export const DEV_CHECK = "Studio Check runs only in BRIMM Video Studio as installed from its app. This copy is a checkout, so nothing was checked and nothing was written.";
+
+const USAGE = "Usage: node health.js run [--print]";
+const BROKEN_CHECK = "BRIMM Video Studio's own build file cannot be read on this Mac, so Studio Check wrote nothing. Open BRIMM Video Studio and choose Repair.";
+const NO_SETTINGS_CHECK = "This Mac's BRIMM Video settings cannot be read, so Studio Check wrote nothing.";
+
+/** What `node health.js run` says of the shared copy, by writeStatus's `shared`. */
+const SHARED_LINES = {
+  written: "Shared copy: written.",
+  unchanged: "Shared copy: not changed since it was last written.",
+  refused: "Shared copy: not written, since the status does not hold to its schema.",
+  "no-root": "Shared copy: not written, since BRIMM Video's folder is not there.",
+  "in-drop": "Shared copy: not written, since its folder would be inside the drop folder.",
+  failed: "Shared copy: could not be written."
+};
+
+/** This file's own checkout: the folder that holds tool/. */
+const OWN_CHECKOUT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+/** `node health.js run [--print]`: { text, status } to print, or { fault } for words it does not know. With --print, the status and
+    nothing written; without, the status written and a line on what became of the shared copy. */
+export async function command(argv, { home = studioHome(), checkout = OWN_CHECKOUT, now = Date.now(), deps = {} } = {}) {
+  const print = argv.length === 2 && argv[0] === "run" && argv[1] === "--print";
+  if (!(print || (argv.length === 1 && argv[0] === "run"))) return { fault: USAGE };
+  const build = buildOf(checkout);
+  if (!isInstalled(build)) return { text: DEV_CHECK + "\n", status: 0 };
+  if (build.broken) return { text: BROKEN_CHECK + "\n", status: 1 };
+  if (!readSettings(home).settings) return { text: NO_SETTINGS_CHECK + "\n", status: 1 };
+  const app = resolve(checkout, "..", "..", "..");
+  if (print) return { text: JSON.stringify(await runHealth({ home, app, build, now, deps }), null, 2) + "\n", status: 0 };
+  const done = await checkAndWrite({ home, app, build, now, deps });
+  if (!done) return { text: NO_SETTINGS_CHECK + "\n", status: 1 };
+  return { text: `${JSON.stringify(done.status, null, 2)}\n${SHARED_LINES[done.written.shared]}\n`, status: 0 };
+}
+
+if (isMain(import.meta.url)) {
+  try {
+    const out = await command(process.argv.slice(2));
+    if (out.fault) {
+      process.stderr.write(out.fault + "\n");
+      process.exitCode = 2;
+    } else {
+      process.stdout.write(out.text);
+      process.exitCode = out.status;
+    }
+  } catch (e) {
+    process.stderr.write(`${e.message}\n`);
+    process.exitCode = 2;
+  }
 }
