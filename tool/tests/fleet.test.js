@@ -1,8 +1,9 @@
-// fleet.js's pure half: the list of Macs in fleet.json, whether an early Mac's status proves a build, and what promotion waits for.
+// fleet.js's pure half: the list of Macs in fleet.json, whether an early Mac's status proves a build, what promotion waits for,
+// each Mac's standing and the lines Jason reads.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { CHECKS } from "../health-status.js";
-import { fleetFault, proves, promoteOf } from "../studio-app/fleet.js";
+import { fleetFault, linesOf, proves, promoteOf, report, standing } from "../studio-app/fleet.js";
 
 const NOW = Date.UTC(2026, 11, 8, 12);
 const LIST = { version: 1, macs: [{ machine: "Jason's MacBook", updates: "early" }, { machine: "Sallie's laptop", updates: "proven" }] };
@@ -41,5 +42,61 @@ describe("promoteOf: which published build is ready, and what it waits for", () 
   it("is null when every build in the feed is promoted, and ignores a build the feed does not hold", () => {
     assert.equal(given({}, { shipped: [SHIPPED[0], { ...SHIPPED[1], promoted: "2026-12-08T10:00:00.000Z" }] }), null);
     assert.equal(given({}, { shipped: [...SHIPPED, { build: 7, commit: "c".repeat(40), published: "2026-12-08T11:00:00.000Z", promoted: null }] }).build, 6);
+  });
+});
+
+const JASON = LIST.macs[0], SALLIE = LIST.macs[1];
+const stand = (mac, entry, over = {}) => standing({ mac, entry, items: ITEMS, shipped: SHIPPED, waiting: null, now: NOW, ...over });
+const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k]]));
+const lineOf = (mac, entry, over = {}) => linesOf({ macs: [stand(mac, entry, over)], promote: null })[0];
+
+describe("standing", () => {
+  it("healthy, on its channel's newest build", () => assert.deepEqual(stand(JASON, { status: status() }), { machine: "Jason's MacBook", verdict: "healthy", was: null, build: 6, setUp: 6, updates: "early", listed: "early", reasons: [], skipped: [], since: "2026-12-08T11", newest: 6, reached: "2026-12-07T13", tell: false, week: false }));
+  it("healthy with a skipped check, which it names", () => assert.deepEqual(pick(stand(JASON, { status: status({ checks: { ...status().checks, pipeline: "skipped:busy" } }) }), ["verdict", "skipped", "tell"]), { verdict: "healthy", skipped: ["pipeline"], tell: false }));
+  it("unhealthy for a failed check, a wrong updates word, and a build that went down", () => {
+    assert.deepEqual(pick(stand(JASON, { status: status({ checks: { ...status().checks, pipeline: "fail:whisper" } }) }), ["verdict", "reasons", "tell"]), { verdict: "unhealthy", reasons: ["pipeline:whisper"], tell: true });
+    assert.deepEqual(pick(stand(JASON, { status: status({ updates: "proven" }) }), ["verdict", "reasons"]), { verdict: "unhealthy", reasons: ["updates"] });
+    assert.deepEqual(pick(stand(JASON, { status: status({ app: { version: "1.0.0", build: 5, commit: "aaaaaaa" }, setUp: 6 }) }), ["verdict", "reasons", "build", "setUp"]), { verdict: "unhealthy", reasons: ["build-down"], build: 5, setUp: 6 });
+  });
+  it("behind, more than a day after its channel's newest build reached it", () => assert.deepEqual(stand(SALLIE, { status: sallie({ app: { version: "0.9.0", build: 4, commit: "ddddddd" }, setUp: 4 }) }), { machine: "Sallie's laptop", verdict: "behind", was: null, build: 4, setUp: 4, updates: "proven", listed: "proven", reasons: [], skipped: [], since: "2026-12-08T11", newest: 5, reached: "2026-12-03T09", tell: true, week: false }));
+  it("healthy, not behind, within that day", () => assert.equal(stand(SALLIE, { status: sallie({ app: { version: "0.9.0", build: 4, commit: "ddddddd" }, setUp: 4, written: "2026-12-03T20" }) }, { now: Date.UTC(2026, 11, 3, 21) }).verdict, "healthy"));
+  it("quiet after three days, said at once only when it matters", () => {
+    assert.deepEqual(pick(stand(JASON, { status: status({ written: "2026-12-04T11" }) }), ["verdict", "was", "tell", "week"]), { verdict: "quiet", was: "healthy", tell: false, week: false });
+    assert.deepEqual(pick(stand(JASON, { status: status({ written: "2026-12-04T11", checks: { ...status().checks, pipeline: "fail:whisper" } }) }), ["verdict", "was", "tell"]), { verdict: "quiet", was: "unhealthy", tell: true });
+    assert.equal(stand(JASON, { status: status({ written: "2026-12-04T11" }) }, { waiting: 6 }).tell, true);
+    assert.equal(stand(SALLIE, { status: sallie({ written: "2026-12-04T11" }) }, { waiting: 6 }).tell, false);
+    assert.equal(stand(JASON, { status: status({ written: "2026-11-30T11" }) }).week, true);
+  });
+  it("quiet with no file, said at once when it is the early Mac a build waits for", () => {
+    assert.deepEqual(stand(JASON, null), { machine: "Jason's MacBook", verdict: "quiet", was: null, build: null, setUp: null, updates: null, listed: "early", reasons: [], skipped: [], since: null, newest: null, reached: null, tell: false, week: false });
+    assert.equal(stand(JASON, null, { waiting: 6 }).tell, true);
+  });
+  it("unhealthy when its file cannot be read", () => assert.deepEqual(stand(JASON, { unreadable: true }), { machine: "Jason's MacBook", verdict: "unhealthy", was: null, build: null, setUp: null, updates: null, listed: "early", reasons: ["unreadable"], skipped: [], since: null, newest: null, reached: null, tell: true, week: false }));
+});
+
+describe("linesOf", () => {
+  it("words each verdict as the plan gives it", () => {
+    assert.equal(lineOf(JASON, { status: status() }), "Jason's MacBook: healthy, build 6.");
+    assert.equal(lineOf(JASON, { status: status({ checks: { ...status().checks, pipeline: "skipped:busy" } }) }), "Jason's MacBook: healthy, build 6. Skipped: pipeline.");
+    assert.equal(lineOf(JASON, { status: status({ checks: { ...status().checks, pipeline: "fail:whisper" } }) }), "Jason's MacBook: unhealthy, build 6: pipeline whisper.");
+    assert.equal(lineOf(JASON, { status: status({ updates: "proven", checks: { ...status().checks, pipeline: "fail:whisper", disk: "fail:low" } }) }), "Jason's MacBook: unhealthy, build 6: pipeline whisper; disk low; updates is proven, the list says early.");
+    assert.equal(lineOf(JASON, { status: status({ app: { version: "1.0.0", build: 5, commit: "aaaaaaa" }, setUp: 6 }) }), "Jason's MacBook: unhealthy, build 5: its build went down from 6.");
+    assert.equal(lineOf(JASON, { unreadable: true }), "Jason's MacBook: unhealthy: its status file cannot be read.");
+    assert.equal(lineOf(SALLIE, { status: sallie({ app: { version: "0.9.0", build: 4, commit: "ddddddd" }, setUp: 4 }) }), "Sallie's laptop: behind, build 4; its channel has had build 5 since 2026-12-03T09.");
+    assert.equal(lineOf(JASON, { status: status({ written: "2026-12-04T11" }) }), "Jason's MacBook: quiet since 2026-12-04T11.");
+    assert.equal(lineOf(JASON, { status: status({ written: "2026-12-04T11", checks: { ...status().checks, pipeline: "fail:whisper" } }) }), "Jason's MacBook: quiet since 2026-12-04T11. It was unhealthy then.");
+    assert.equal(lineOf(JASON, null), "Jason's MacBook: quiet, no status file.");
+  });
+  it("says what promotion waits for, then that it is ready, and the feed's line first when the feed was not read", () => {
+    const statuses = { "Jason's MacBook": { status: status() }, "Sallie's laptop": { status: sallie() } };
+    const r = report({ list: LIST, statuses, items: ITEMS, shipped: SHIPPED, now: NOW });
+    assert.deepEqual(linesOf(r), ["Jason's MacBook: healthy, build 6.", "Sallie's laptop: healthy, build 5.", "Build 6 waits for: the day after it was published (from 2026-12-08T13)."]);
+    assert.equal(linesOf(report({ list: LIST, statuses, items: ITEMS, shipped: SHIPPED, now: NOW + 2 * 3600000 })).at(-1), "Build 6 is ready to promote.");
+    assert.equal(linesOf(r, { feedRead: false })[0], "The update feed could not be read, so which build is newest is not known.");
+  });
+  it("names the early Mac a build waits for when it has not reported", () => {
+    const r = report({ list: LIST, statuses: { "Sallie's laptop": { status: sallie() } }, items: ITEMS, shipped: SHIPPED, now: NOW });
+    assert.equal(r.macs[0].tell, true);
+    assert.deepEqual(linesOf(r), ["Jason's MacBook: quiet, no status file.", "Sallie's laptop: healthy, build 5.", "Build 6 waits for: an early Mac's report; the day after it was published (from 2026-12-08T13)."]);
   });
 });
