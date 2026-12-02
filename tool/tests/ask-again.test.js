@@ -12,7 +12,7 @@ import { setup, episodeFor, reread, EDITED, FOLDER } from "./episodes.js";
 const tags = (xml, name) => [...xml.matchAll(new RegExp(`<${name}((?: [\\w-]+="[^"]*")*)/?>`, "g"))].map((m) => Object.fromEntries([...m[1].matchAll(/ ([\w-]+)="([^"]*)"/g)].map((a) => [a[1], a[2]])));
 /** The made-up episode's Reels, as picked: Reel 1 picked, never pushed. */
 const PICKED = { ...EDITED, reels: EDITED.reels.map((r) => ({ ...r, pushed: [] })) };
-/** A Mac with BRIMM Video Studio installed, as buildOf gives its build.json: no Jason is at hand there. */
+/** A Mac with BRIMM Video Studio installed, as buildOf gives its build.json: a newer version reaches it by itself. */
 const INSTALLED = { mode: "installed", version: "1.4.2", build: 142, commit: "0123456789abcdef0123456789abcdef01234567", short: "0123456", feed: "https://updates.example.invalid/appcast.xml", channel: "stable", support: "help@example.invalid", broken: false };
 /** ffprobe's answer for an upright clip of 7.7 seconds at 30000/1001. */
 const facts = { duration: 7.7, frameRate: "30000/1001", width: 1080, height: 1920, hasAudio: true, audioRate: 48000, audioChannels: 2 };
@@ -101,7 +101,7 @@ describe("reels, the list of an episode's Reel candidates (phase 3)", () => {
     assert.equal(t.said(), "Its list of Reel candidates cannot be read: it was written by a newer BRIMM Video Studio. Ask Jason to update this Mac.");
     t.done();
   });
-  it("says how to update, not to ask Jason, on an installed Mac, when a newer BRIMM Video Studio wrote the list (review finding 2)", async () => {
+  it("says the newer version reaches an installed Mac by itself, and to ask Jason until then, when a newer BRIMM Video Studio wrote the list (review finding 2)", async () => {
     const { t, found } = phase3();
     t.ctx.deps.build = INSTALLED;
     writeFile(join(found.folder, "reels.json"), JSON.stringify({ ...JSON.parse(PHASE_3.files["reels.json"]), version: 3 }));
@@ -392,7 +392,7 @@ describe("ask, when the list or Claude's reply is not as it was read (PR 19's re
     assert.deepEqual(readResult(p.t.home, FOLDER, "ask").failed, ["The list of Reel candidates cannot be read: it was written by a newer BRIMM Video Studio. Ask Jason to update this Mac."]);
     p.t.done();
   });
-  it("says how to update, not to ask Jason, on an installed Mac, when a newer BRIMM Video Studio wrote the list while Claude was asked (review finding 2)", async () => {
+  it("says the newer version reaches an installed Mac by itself, and to ask Jason until then, when a newer BRIMM Video Studio wrote the list while Claude was asked (review finding 2)", async () => {
     const p = askable();
     p.t.ctx.deps.build = INSTALLED;
     const at = join(p.found.folder, "reels.json");
@@ -1385,7 +1385,7 @@ describe("ask, what it refuses (from the review)", () => {
     assert.deepEqual(r.failed, [why]);
     p.t.done();
   });
-  it("says how to update, not to ask Jason, on an installed Mac, when it refuses a list a newer BRIMM Video Studio wrote (review finding 2)", async () => {
+  it("says the newer version reaches an installed Mac by itself, and to ask Jason until then, when it refuses a list a newer BRIMM Video Studio wrote (review finding 2)", async () => {
     const p = askable();
     p.t.ctx.deps.build = INSTALLED;
     const reels = JSON.parse(readFileSync(join(p.found.folder, "reels.json"), "utf8"));

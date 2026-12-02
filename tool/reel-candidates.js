@@ -91,8 +91,9 @@ export const reelsFile = ({ video, by, made, candidates, none = "", cannotAsk = 
     are made from is looked at: each candidate's number, its stretches and their crops, and its preview's place. A stretch at
     version 2 may have no crop (a candidate a reading suggested, not made yet); at version 1 each has its own. `known` is the
     newest version this brimm-video reads: a test gives an older one, to stand in for a Mac on older code. `build` is this Mac's
-    build, as buildOf gives it, from whoever says the reason to a person: a list a newer BRIMM Video Studio wrote says how to update
-    on a Mac with BRIMM Video Studio installed, where no Jason is at hand, and to ask Jason on a checkout, or where no build is given. */
+    build, as buildOf gives it, from whoever says the reason to a person: a list a newer BRIMM Video Studio wrote says, on a Mac
+    with BRIMM Video Studio installed, that the newer version reaches it by itself and to ask Jason until then (NEWER_REACHES), and
+    to ask Jason to update the Mac on a checkout, or where no build is given. */
 export function readReels(text, { known = REELS_VERSION, build } = {}) {
   let reels;
   try {

@@ -276,7 +276,8 @@ export function asFiled(folder, record, ctx = null) {
       file it reads is not on this Mac and cannot be brought over.
     When Claude cannot be asked, nothing is written either. Otherwise what it read goes in by the rule, with the record; then the
     rough cut opens, the notice is posted and the result is written early, before the late check is waited for. */
-/** This Mac's build: as the run was given it, or as its own checkout says. A line's words turn on it: an installed Mac has no Jason at hand to ask. */
+/** This Mac's build: as the run was given it, or as its own checkout says. A line's words turn on it: an installed Mac is told that a newer
+    version reaches it by itself, and a checkout to ask Jason to update it. */
 const buildFor = (ctx, deps) => deps.build ?? ctx.build ?? buildOf(thisCheckout());
 
 export async function readEpisodeNow(ctx, found, deps) {

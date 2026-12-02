@@ -986,7 +986,7 @@ describe("read reads the record again right before every call to Claude (fix 2, 
     assert.ok(readResult(t.home, FOLDER, "read").failed.some((f) => /changed on the other Mac meanwhile/.test(f)), readResult(t.home, FOLDER, "read").failed.join(" | "));
     t.done();
   });
-  it("says how to update, not to ask Jason, on an installed Mac, when a newer BRIMM Video Studio wrote the record meanwhile (review finding 2)", async () => {
+  it("says the newer version reaches an installed Mac by itself, and to ask Jason until then, when a newer BRIMM Video Studio wrote the record meanwhile (review finding 2)", async () => {
     const newerAt = (found) => () => writeFileSync(recordFile(found.folder, 2), recordText({ ...reread(found), rev: 2, version: 99 }));
     for (const [build, update] of [[undefined, "Ask Jason to update this Mac."], [{ mode: "dev" }, "Ask Jason to update this Mac."], [INSTALLED, NEWER_REACHES]]) {
       // Before Claude is asked: the record is read again once the account is known (reading.js).

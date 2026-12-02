@@ -17,7 +17,7 @@ async function on(deps, ...argv) {
   const code = await editMain(argv, { ...deps, say: (line) => said.push(line) });
   return { code, text: said.join("\n") };
 }
-// An installed Mac's build, as build.json gives it: no Jason is at hand there.
+// An installed Mac's build, as build.json gives it: a newer version reaches it by itself.
 const INSTALLED = { mode: "installed", version: "1.4.2", build: 142, commit: "0123456789abcdef0123456789abcdef01234567", short: "0123456", feed: "https://updates.example.invalid/appcast.xml", channel: "stable", support: "help@example.invalid", broken: false };
 const RECORD_COPY = "record/0002 (Sallie's laptop's conflicted copy 2026-10-20).json";
 const TIMELINE = "edit/main.v2.mac-studio.fcpxml";
@@ -150,7 +150,7 @@ describe("resolve", () => {
     assert.deepEqual(conflictedCopies(found.folder), [TIMELINE_COPY]);
     t.done();
   });
-  it("says how to update, not to ask Jason, on an installed Mac, when the record it would write is a newer BRIMM Video Studio's (review finding 2)", async () => {
+  it("says the newer version reaches an installed Mac by itself, and to ask Jason until then, when the record it would write is a newer BRIMM Video Studio's (review finding 2)", async () => {
     // A checkout's line is as it was. An installed Mac's ends at the update: sorting the conflict out again fails the same way until then.
     const ASK = 'Jason has a newer BRIMM Video Studio. Ask him to update this Mac. Say "sort out the conflict" again to see it as it is now.';
     const SAY = NEWER_SAY;

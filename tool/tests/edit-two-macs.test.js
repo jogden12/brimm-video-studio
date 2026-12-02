@@ -32,7 +32,7 @@ const shownAgain = (w) => writeFileSync(join(w.work, "finish.shown.json"), JSON.
 const stem = (file) => file.replace(/\.[^.]+$/, "");
 const MINE2 = { by: "Mac Studio", since: "2026-10-20T14:00:00-05:00" };
 const finalOf = (found) => (existsSync(join(found.folder, "final")) ? readdirSync(join(found.folder, "final"), { recursive: true }) : []);
-/** A Mac with BRIMM Video Studio installed, as build.js buildOf gives it: no Jason is at hand there. */
+/** A Mac with BRIMM Video Studio installed, as build.js buildOf gives it: a newer version reaches it by itself. */
 const INSTALLED = { mode: "installed", version: "1.4.2", build: 142, commit: "0123456789abcdef0123456789abcdef01234567", short: "0123456", feed: "https://updates.example.invalid/appcast.xml", channel: "stable", support: "help@example.invalid", broken: false };
 
 /** What a finish says failed when a record a newer BRIMM Video Studio wrote lands while it copies into final/: Sallie's laptop taking the
@@ -195,7 +195,7 @@ describe("the two Macs, as the P1 check found them", () => {
     assert.ok(her);
     t.done();
   });
-  it("says how to update, and names no Jason, on an installed Mac, when that claim was written by a newer BRIMM Video Studio, so final/ cannot be listed (review finding 2, fix round 1)", async () => {
+  it("says the newer version reaches an installed Mac by itself, and names no installer, when that claim was written by a newer BRIMM Video Studio, so final/ cannot be listed (review finding 2, fix round 1)", async () => {
     const TOOK = "Sallie's laptop took Pricing: what to charge? over while finish was copying into final/, so the finish is not in the record. The record could not be written to list what final/ holds now: ";
     // A checkout's line is as it was: Jason is at hand there.
     assert.equal(await failedUnderNewer(undefined, true), `${TOOK}Jason has a newer BRIMM Video Studio. Ask him to update this Mac. If the episode then says it is not whole in Dropbox, that needs Jason. Finish it there.`);
