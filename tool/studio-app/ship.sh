@@ -340,6 +340,8 @@ if [[ -z $in_worktree ]]; then
     git -C "$repo" worktree remove --force "$run/source"
     rm -rf -- "$run/source"
     git -C "$repo" worktree prune
+    [[ -e $run/source ]] &&
+      stop_at 1 "The worktree in $run is not at $c and could not be taken away. Remove $run/source and run the same command again."
   fi
   if [[ ! -e $run/source ]]; then
     limited 1 git -C "$repo" worktree add --detach "$run/source" "$c" || stop_at 1 "The worktree of $c could not be made in $run."
@@ -357,7 +359,10 @@ if [[ -z $in_worktree ]]; then
   exit $code
 fi
 
-# From here on this is the worktree's own copy, and $here is in the worktree.
+# From here on this is the worktree's own copy, and $here is in the worktree. Its source must be at the commit it was given, or the
+# tests and the build would be of other code than the release names.
+[[ $(git -C "$repo" rev-parse HEAD 2>/dev/null) == "$in_worktree" ]] ||
+  stop_at 1 "The worktree in $run is not at $in_worktree, so nothing was tested or built. Remove $run/source and run the same command again."
 
 # 2. The tests, all of them, in the clean copy.
 cd "$run/source/tool" || stop_at 2 "The worktree's tool folder could not be opened."

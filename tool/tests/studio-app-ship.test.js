@@ -56,6 +56,8 @@ const runZipChanged = (run, file) =>
   `${run}/${file} was kept for another zip than the one in ${run}/out, so this run neither waits on Apple nor sends anything again. Remove ${run} and run the same command again.`;
 const checkFailed = (check) => `The zip's app did not pass ${check}.`;
 const otherCommit = (run, kept) => `${run} is a release of ${kept} that Apple has been asked about. Remove ${run} to release another commit as ${VERSION}.`;
+const worktreeStuck = (run, c) => `The worktree in ${run} is not at ${c} and could not be taken away. Remove ${run}/source and run the same command again.`;
+const worktreeNotAt = (run, c) => `The worktree in ${run} is not at ${c}, so nothing was tested or built. Remove ${run}/source and run the same command again.`;
 const goingOn = (kept) => `Going on with the release of ${kept} begun before.`;
 const APP = "BRIMM Video Studio.app";
 const ZIP = `BRIMM-Video-Studio-${VERSION}.zip`;
@@ -278,7 +280,16 @@ echo "cf r2 objects put \\"releases/${ZIP}\\" --bucket-name brimm-studio-updates
 
   const ran = join(root, "ran");
   writeFileSync(ran, "");
-  standIn(bin, "git", `if [ "$1" = -C ] && [ "$3" = fetch ]; then echo "git $*" >> "$RAN"; exit 0; fi\nexec /usr/bin/git "$@"\n`);
+  // git's stand-in fails `worktree remove` when WORKTREE_REMOVE_FAILS is set; rm's fails for a path ending in /source when RM_KEEPS is.
+  standIn(
+    bin,
+    "git",
+    `if [ "$1" = -C ] && [ "$3" = fetch ]; then echo "git $*" >> "$RAN"; exit 0; fi
+if [ -n "\${WORKTREE_REMOVE_FAILS:-}" ] && [ "$3" = worktree ] && [ "$4" = remove ]; then exit 1; fi
+exec /usr/bin/git "$@"
+`,
+  );
+  standIn(bin, "rm", `if [ -n "\${RM_KEEPS:-}" ]; then for a; do case $a in */source) exit 1 ;; esac; done; fi\nexec /bin/rm "$@"\n`);
   standIn(
     bin,
     "curl",
@@ -422,6 +433,7 @@ exit 0
     promoted4,
     writeShipped,
     addFleet,
+    env,
     shipped: () => JSON.parse(readFileSync(shippedFile, "utf8")),
     ranText: () => readFileSync(ran, "utf8"),
     clearRan: () => writeFileSync(ran, ""),
@@ -707,6 +719,36 @@ describe("ship.sh", { skip: notAMac }, () => {
       const r = w.ship(["--version", VERSION, "--commit", w.early]);
       assert.equal(r.status, 1, said(r));
       assert.deepEqual(lastTwo(r), [otherCommit(w.run, w.main), stopped(1)]);
+      assert.ok(!w.ranText().includes("ok.test.js"), w.ranText());
+    }));
+
+  it("a kept worktree at another commit that cannot be taken away stops at step 1", () =>
+    inWorld((w) => {
+      const first = w.ship(["--version", VERSION], { FAIL_GKTOOL: "1" });
+      assert.deepEqual(lastTwo(first), [checkFailed("gktool scan"), stopped(7)]);
+      const source = join(w.run, "source");
+      assert.equal(spawnSync("/usr/bin/git", ["-C", source, "checkout", "-q", "--detach", w.early]).status, 0);
+      w.clearRan();
+      const r = w.ship(["--version", VERSION], { WORKTREE_REMOVE_FAILS: "1", RM_KEEPS: "1" });
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(lastTwo(r), [worktreeStuck(w.run, w.main), stopped(1)]);
+      assert.ok(!w.ranText().includes("ok.test.js"), w.ranText());
+    }));
+
+  it("the worktree's own copy stops before step 2 when its worktree is not at the commit it was given", () =>
+    inWorld((w) => {
+      const first = w.ship(["--version", VERSION], { FAIL_GKTOOL: "1" });
+      assert.deepEqual(lastTwo(first), [checkFailed("gktool scan"), stopped(7)]);
+      const source = join(w.run, "source");
+      assert.equal(spawnSync("/usr/bin/git", ["-C", source, "checkout", "-q", "--detach", w.early]).status, 0);
+      w.clearRan();
+      const r = spawnSync(
+        "/bin/zsh",
+        [join(source, "tool", "studio-app", "ship.sh"), "--in-worktree", w.main, "--version", VERSION, "--builds", w.builds, "--releases", w.releases, "--vendor", w.vendor, "--sparkle", w.sparkle],
+        { encoding: "utf8", env: w.env(), cwd: w.root, timeout: 120000 },
+      );
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(lastTwo(r), [worktreeNotAt(w.run, w.main), stopped(1)]);
       assert.ok(!w.ranText().includes("ok.test.js"), w.ranText());
     }));
 
