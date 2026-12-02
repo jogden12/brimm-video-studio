@@ -2,11 +2,11 @@
 // The shim is run by /bin/sh from a temp bin, with a stand-in "cli" that prints its arguments: no real npx, no network.
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync, chmodSync, rmSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { reelKitEnv, npxShim, reelKitHome, PIN } from "../reel-kit.js";
+import { HF_ANSWERS, HF_ASK, reelKitEnv, npxShim, reelKitHome, PIN } from "../reel-kit.js";
 
 const HOME = "/Users/someone";
 const base = { HOME, LANG: "en_GB.UTF-8", ANTHROPIC_API_KEY: "k", ANTHROPIC_BASE_URL: "u", CLAUDE_CODE_SESSION_ID: "s", CODEX_THREAD_ID: "t", HTTPS_PROXY: "p", http_proxy: "p", ALL_PROXY: "p" };
@@ -70,5 +70,115 @@ describe("npxShim", () => {
   });
   it("quotes both paths", () => {
     assert.match(npxShim({ node: "/a b/node", cli: "/c'd/x.mjs", version: V }), /exec '\/a b\/node' '\/c'\\''d\/x\.mjs' "\$@"/);
+  });
+});
+
+// RK21, option 1 (Jason, 2026-12-01: "A: Studio runs every call"): inside Studio's Reel Kit worker the npx starts nothing itself. It leaves
+// Studio a request in the run's temp folder and waits for Studio's answer, so HyperFrames' Chrome is never started inside the worker's
+// sandbox, by the worker's own commands or by Reel Kit's Python (storyboard.py, fxclip.py), which find this same npx first on PATH.
+describe("npxShim inside Studio's Reel Kit worker", () => {
+  const dir = mkdtempSync(join(tmpdir(), "rk npx ask-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  const ran = join(dir, "the cli ran");
+  const cli = join(dir, "cli.mjs");
+  writeFileSync(cli, `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(ran)}, "ran");\n`);
+  const shim = join(dir, "npx");
+  writeFileSync(shim, npxShim({ node: process.execPath, cli, version: V }));
+  chmodSync(shim, 0o755);
+  const where = join(dir, "the project", "public");
+  mkdirSync(where, { recursive: true });
+  let n = 0;
+  /** A run's two folders: where the worker's npx leaves its requests (in its temp folder), and where Studio leaves its answers. */
+  const folders = () => {
+    const ask = join(dir, `ask ${++n}`);
+    const answers = join(dir, `answers ${n}`);
+    mkdirSync(ask);
+    mkdirSync(answers);
+    return { ask, answers, env: { PATH: "/usr/bin:/bin", [HF_ASK]: ask, [HF_ANSWERS]: answers } };
+  };
+  const asked = (ask) => readdirSync(ask).filter((name) => name.endsWith(".ask"));
+  const until = async (test) => {
+    for (let i = 0; i < 500 && !test(); i++) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(test(), "it happened in time");
+  };
+  /** Start the npx as the worker would, and say how it ended once it has. */
+  const start = (f, args) => {
+    const child = spawn("/bin/sh", [shim, "-y", `hyperframes@${V}`, ...args], { cwd: where, env: f.env });
+    const got = { out: "", err: "", code: null };
+    child.stdout.on("data", (d) => (got.out += d));
+    child.stderr.on("data", (d) => (got.err += d));
+    got.ended = new Promise((done) => child.on("close", (code) => done((got.code = code))));
+    return got;
+  };
+  const answer = (f, id, { out = "", err = "", code = "0" }) => {
+    mkdirSync(join(f.answers, id));
+    writeFileSync(join(f.answers, id, "out"), out);
+    writeFileSync(join(f.answers, id, "err"), err);
+    writeFileSync(join(f.answers, id, "code"), code);
+  };
+
+  it("starts nothing itself: it leaves Studio its folder and its words, and waits", async () => {
+    const f = folders();
+    const run = start(f, ["snapshot", "--at", "0.500,1.250", "a b", "$x", ""]);
+    await until(() => asked(f.ask).length === 1);
+    const [name] = asked(f.ask);
+    assert.match(name, /^[A-Za-z0-9]{12}\.ask$/);
+    assert.equal(readFileSync(join(f.ask, name), "utf8"), `${realpathSync(where)}\nsnapshot\n--at\n0.500,1.250\na b\n$x\n\n`);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(run.code, null, "it waits for Studio");
+    assert.ok(!existsSync(ran), "HyperFrames was not started");
+    answer(f, name.slice(0, -4), { out: "9 layout samples\n", err: "a warning\n", code: "7" });
+    assert.equal(await run.ended, 7);
+    assert.equal(run.out, "9 layout samples\n");
+    assert.equal(run.err, "a warning\n");
+    assert.ok(!existsSync(ran), "HyperFrames was never started by the npx");
+    assert.deepEqual(readdirSync(f.ask), [name], "nothing else is left in the folder");
+  });
+
+  it("ends as Studio's answer says, and 1 for a code that is not a number", async () => {
+    const f = folders();
+    const ok = start(f, ["check"]);
+    await until(() => asked(f.ask).length === 1);
+    answer(f, asked(f.ask)[0].slice(0, -4), { out: "fine\n" });
+    assert.equal(await ok.ended, 0);
+    const g = folders();
+    const odd = start(g, ["check"]);
+    await until(() => asked(g.ask).length === 1);
+    answer(g, asked(g.ask)[0].slice(0, -4), { code: "0; rm -rf x" });
+    assert.equal(await odd.ended, 1);
+  });
+
+  it("asks nothing for a word with a new line in it", async () => {
+    const f = folders();
+    const run = start(f, ["snapshot", "one\ntwo"]);
+    assert.equal(await run.ended, 1);
+    assert.deepEqual(readdirSync(f.ask), []);
+    assert.match(run.err, /new line/);
+    assert.ok(!existsSync(ran));
+  });
+
+  it("says so, and starts nothing, when Studio's folder for requests is not there", async () => {
+    const f = folders();
+    rmSync(f.ask, { recursive: true });
+    const run = start(f, ["check"]);
+    assert.equal(await run.ended, 1);
+    assert.match(run.err, /Studio/);
+    assert.ok(!existsSync(ran));
+  });
+
+  it("still refuses anything but the pinned HyperFrames, asking nothing", () => {
+    const f = folders();
+    const r = spawnSync("/bin/sh", [shim, "-y", "hyperframes@latest", "check"], { cwd: where, env: f.env, encoding: "utf8" });
+    assert.equal(r.status, 1);
+    assert.equal(r.stderr, `This npx runs only HyperFrames ${V}.\n`);
+    assert.deepEqual(readdirSync(f.ask), []);
+  });
+
+  it("runs the pinned cli itself only where Studio named no folders: Studio's own render, already in its profile", () => {
+    const f = folders();
+    const r = spawnSync("/bin/sh", [shim, "-y", `hyperframes@${V}`, "check"], { cwd: where, env: { PATH: "/usr/bin:/bin", [HF_ASK]: f.ask }, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(existsSync(ran), "with only one of the two named, it is not inside a worker");
+    assert.deepEqual(readdirSync(f.ask), []);
   });
 });
