@@ -109,28 +109,29 @@ fi
 refuse_watched "$builds" "$releases"
 mkdir -p "$run" || stop "$run could not be made."
 
-# Runs one command, held to step $1's limit, and gives its exit code. When the limit runs out it stops the command and the run, saying
-# that a question may be waiting. The watchdog writes nothing to the run's stdout and keeps no sleep holding it, so a caller never waits
-# out the limit after the command has ended.
+# Runs one external command, held to step $1's limit, and gives its exit code. When the limit runs out it stops the command and the
+# run, saying that a question may be waiting. The watchdog writes nothing to the run's stdout and keeps no sleep holding it, so a caller
+# never waits out the limit after the command has ended. The command is started in a process group of its own (perl's setpgrp, since
+# zsh has no job control without a terminal), and the limit stops the whole group: node --test's runner starts a process for each test
+# file, and a build script's codesign may be the one waiting on the keychain, and any of them left running would keep the run's stdout
+# open, so that a caller reading it through a pipe would wait as long as the question did. Should the run itself be stopped (Control-C),
+# the group is stopped with it.
 limited() {
+  setopt local_options local_traps
   local step=$1; shift
   rm -f $run/timed-out
-  "$@" &
+  /usr/bin/perl -e 'setpgrp(0, 0); exec { $ARGV[0] } @ARGV or do { print STDERR "$ARGV[0]: $!\n"; exit 127 }' -- "$@" &
   local pid=$!
   { trap 'kill $nap 2>/dev/null; exit 0' TERM
     sleep ${limit[$step]} & nap=$!; wait $nap
-    : > $run/timed-out; kill -TERM $pid 2>/dev/null } >/dev/null 2>&1 </dev/null &
+    : > $run/timed-out; kill -TERM -- -$pid 2>/dev/null || kill -TERM $pid 2>/dev/null } >/dev/null 2>&1 </dev/null &
   local dog=$!
+  trap "kill -TERM -- -$pid $dog 2>/dev/null; exit 130" INT
+  trap "kill -TERM -- -$pid $dog 2>/dev/null; exit 143" TERM
   wait $pid; local code=$?
   kill -TERM $dog 2>/dev/null; wait $dog 2>/dev/null
   if [[ -e $run/timed-out ]]; then say "$(timed_out $step)"; stop "$(stopped $step)"; fi
   return $code
-}
-
-# Runs a command with its stdout written to a file, so that limited can hold it to a limit without the run's own words going there too.
-into() {
-  local file=$1; shift
-  "$@" > "$file"
 }
 
 if [[ -z $in_worktree ]]; then
@@ -162,7 +163,8 @@ if [[ -z $in_worktree ]]; then
     stop_at 1 "That commit is not on origin/main, so it is not released. Merge it first."
   limited 1 git -C "$repo" cat-file -e "${c}:tool/studio-app/ship.sh" 2>/dev/null ||
     stop_at 1 "That commit has no ship.sh of its own, so this one does not release it."
-  limited 1 into "$run/Core.swift" git -C "$repo" show "${c}:tool/studio-app/Sources/Core.swift" ||
+  # sh writes git's output to the file, so that limited holds one external command and the run's own words do not go there too.
+  limited 1 /bin/sh -c 'exec "$@" > "$0"' "$run/Core.swift" git -C "$repo" show "${c}:tool/studio-app/Sources/Core.swift" ||
     stop_at 1 "That commit's Core.swift could not be read, so whether its app knows the launch words is not known."
   limited 1 node $here/ship.js launch-words "$run/Core.swift" || stop "$(stopped 1)"
 

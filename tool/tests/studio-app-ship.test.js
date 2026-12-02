@@ -152,6 +152,7 @@ function madeIn(root) {
     "curl",
     `echo "curl $*" >> "$RAN"
 if [ -n "\${CURL_SLEEP:-}" ]; then exec sleep 30; fi
+if [ -n "\${CURL_GRANDCHILD:-}" ]; then sleep 30 & wait; exit 0; fi
 out= url=
 while [ $# -gt 0 ]; do
   case $1 in
@@ -257,6 +258,16 @@ describe("ship.sh", { skip: notAMac }, () => {
       const started = Date.now();
       const r = w.ship(["--version", VERSION, "--step-limit", "4=2"], { CURL_SLEEP: "1" });
       assert.ok(Date.now() - started < 20000, "it ends within 20 seconds");
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(lastTwo(r), [timedOut(4), stopped(4)]);
+    }));
+
+  it("a step that runs out of time stops the command's own children too, so its caller is not held", () =>
+    inWorld((w) => {
+      // The stand-in waits on a sleep of its own, which holds the run's output open as node --test's files or codesign would.
+      const started = Date.now();
+      const r = w.ship(["--version", VERSION, "--step-limit", "4=2"], { CURL_GRANDCHILD: "1" });
+      assert.ok(Date.now() - started < 20000, "it ends within 20 seconds, not when the sleep does");
       assert.equal(r.status, 1, said(r));
       assert.deepEqual(lastTwo(r), [timedOut(4), stopped(4)]);
     }));
