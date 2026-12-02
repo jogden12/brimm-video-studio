@@ -15,8 +15,7 @@
 # generate_appcast signs with the update key in the login keychain, so macOS may ask whether it may use the keychain. The script never
 # reads that key, and never runs generate_keys: the update key's public half is the one pinned in sparkle.pin.json, the app must carry
 # that one, and the script proves the keychain's key is the right one by checking the new zip's signature against the pin. It never
-# publishes: it prints the commands, which
-# are a by-hand step. It deletes nothing in the releases folder but its own files, unfinished-release.txt, appcast.xml.before and
+# publishes: it prints the commands, which are a by-hand step. It deletes nothing in the releases folder but its own files, unfinished-release.txt, appcast.xml.before and
 # appcast.xml.before.part, once a run has ended well. Every release stays in the feed and in the folder: generate_appcast is told to
 # keep every version (--maximum-versions 0), so it drops no item and moves no zip into old_updates/, and the appcast's own length cap
 # (release.js's TOO_LONG) is what bounds the feed. Programs are named bare, but for Sparkle's two, which are run from the unpacked
