@@ -47,6 +47,7 @@ describe("the status's closed lists", () => {
     assert.deepEqual(CHECKS, ["copy", "notarized", "place", "job", "folder", "guard", "pipeline", "claude", "access", "root", "disk", "update"]);
     assert.deepEqual(Object.keys(CODES), CHECKS);
     assert.deepEqual(SKIPS, ["busy", "no-root", "no-folder", "not-due"]);
+    assert.deepEqual(CODES.pipeline, ["ffprobe", "ffmpeg", "whisper", "model", "timeout", "no-transcript", "could-not-run"]);
     assert.deepEqual(CODES.update.slice(0, 3), ["unfinished", "stopped", "older"]);
     for (const code of ENGINE_CODES) assert.ok(CODES.update.includes(code), code);
     assert.equal(new Set(CODES.update).size, CODES.update.length);

@@ -15,7 +15,7 @@ export const CODES = {
   job: ["missing", "program", "watch", "not-loaded"],
   folder: ["missing", "settings", "skill", "claude-md", "script", "hooks", "guard", "bypass", "auto", "local", "user-hooks", "managed-hooks"],
   guard: ["wrong", "could-not-run"],
-  pipeline: ["ffprobe", "ffmpeg", "whisper", "model", "timeout", "no-transcript"],
+  pipeline: ["ffprobe", "ffmpeg", "whisper", "model", "timeout", "no-transcript", "could-not-run"],
   claude: ["missing", "old", "signed-out"],
   access: ["refused", "locked", "missing", "error"],
   root: ["gone"],
