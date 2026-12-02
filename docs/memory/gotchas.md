@@ -311,4 +311,13 @@ Lessons from the repo's review notes, the 5 Nov team review, the Mac app reviews
 - **Lesson:** "Asked to stop" is not "stopped". Before work that must not run beside a process (a job beside the page that serves its folder), wait until nothing is left in its group, kill what will not go, and refuse when it is still there or can't be told from another process. And never leave running a process whose record (pid and start) could not be kept: nothing can stop it later.
   - **Why:** `go` and `revise` sent the local page one SIGTERM, never looked, and started their worker; a page whose start `ps` had not given was recorded with no start and could never be stopped at all.
   - **Source:** RK21 third list, R6, 2026-12-02. **Times:** 1.
+- **Lesson:** A test's wait is bounded by the clock (`Date.now()`), never by a count of rounds, and is shorter than anything that would make the test pass by itself (a stand-in that ends after 20 seconds). After writing a test for a guard, remove the guard once and see it fail.
+  - **Why:** The test that a page with no record is killed at once passed with the kill removed: 500 rounds of "sleep 10 ms" each also ran `ps`, which made the wait 20 to 40 seconds, longer than the stand-in page lives.
+  - **Source:** RK21 third list's own check, 2026-12-02. **Times:** 1.
+- **Lesson:** A comment about what a read holds is checked by running the swap, not by reading the code. In Node, `process.cwd()` is the real path at its first call after a `chdir` and a remembered string after that; a path taken inside a pinned folder and resolved again later follows a link put there in between. Give the reader what the folder is (device and inode) and have it refuse another.
+  - **Why:** Two reviewers read `show`'s staging and came to opposite answers about `process.cwd()`; a probe showed both orderings, and that another pack's board was staged as the change's. The reworded comment had claimed the link was refused.
+  - **Source:** RK21 third list, R9 and its check, 2026-12-02. **Times:** 1.
+- **Lesson:** A record that names the one process that may be stopped (the local page's) is never written over while the process it names may still be up. Close that one first, and refuse the new start when it can't be closed.
+  - **Why:** A second local page's record replaced the first's while the first was still up; nothing named the first again, and a job was started beside it.
+  - **Source:** RK21 third list's own check, 2026-12-02. **Times:** 1.
 
