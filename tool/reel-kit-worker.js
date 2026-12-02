@@ -327,7 +327,10 @@ export function workerEnv({ home, node, base, tmp, slug, claudeTmp }) {
     // Every command of the worker and its helpers has ten minutes, never Claude Code's two (RK7-1, E1). Claude Code 2.1.334 moves a
     // command still running then to the background, where it runs on (WORKER.md says what to do): never CLAUDE_CODE_DISABLE_BACKGROUND_TASKS,
     // which would also take run_in_background out of the Agent tool's input, so the guard would refuse every helper agent.
-    BASH_DEFAULT_TIMEOUT_MS: String(WORKER_COMMAND_MS)
+    BASH_DEFAULT_TIMEOUT_MS: String(WORKER_COMMAND_MS),
+    // Depth on the CPU (RK7-5): inside the worker's sandbox CoreML can't save its compiled model, so the room (plate_finish.py) and the
+    // depth effects died. Reel Kit's depth.py reads it when it first makes its session; helpers and the scripts they run inherit it.
+    REEL_KIT_DEPTH_CPU: "1"
   };
 }
 

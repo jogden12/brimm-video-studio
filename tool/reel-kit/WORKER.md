@@ -98,8 +98,9 @@ Some of the kit's effects make their clip, mask or grain with a script in their 
 - Run the script in that folder, `"PY" "PROJECT/fx/<id>/<script>.py" …`, with the words Reel Kit gives it (most take `"PROJECT"`
   first, then the id and their options). Every file you give it is inside `PROJECT` (her own clips are in `PROJECT/from-you/`).
   Set the constants at the top of the script as the kit says (a word, a headline, cue words); change nothing else in it.
-- Never a `NAME=value` before it: the FX brief's `REEL_KIT_DEPTH_CPU=1` is refused. When two helpers' effects both read depth, run
-  their scripts one after another. Give each a `timeout` of 600000: most of the 1.2.0 ones take a minute or more.
+- Never a `NAME=value` before it (the FX brief's `REEL_KIT_DEPTH_CPU=1` among them: it is refused). Studio sets
+  `REEL_KIT_DEPTH_CPU=1` for every command already: depth runs on the CPU here, since CoreML can't save its model inside the sandbox.
+  Give each a `timeout` of 600000: most of the 1.2.0 ones take a minute or more.
 
 The effects whose scripts run (`gen.py` unless another is named): `banknote`, `blade-slice`, `blow-away`, `clone-row`, `code-body`,
 `comment-drop`, `contact-sheet-hook`, `day-dial`, `dolly-zoom`, `double-exposure`, `eyedropper-grade` (`gen.py`, `make_grain.py`),
@@ -120,7 +121,7 @@ these limits:
   (about 3 minutes; `--passes 8` to review), the id they are given is its folder's name (`layer-explode`, or `layer-explode-2`):
   Studio renders its passes only under that name. Each pass is a png sequence of a few hundred megabytes, taken away when it ends.
 - The effects that read depth (`banknote`, `dolly-zoom`, `rack-focus`, `room-doors`, `finger-draw`'s numeral, `post-wall` with
-  `FRONT`) use the model already in place.
+  `FRONT`) use the model already in place, on the CPU: about a second a picture at most.
 
 Never pick these, whose scripts stay out (each is refused in a line that says why):
 - `press-front`: its script starts a browser of its own, every time.

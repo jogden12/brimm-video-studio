@@ -2884,3 +2884,20 @@ describe("a worker command's time limit (RK7-1, E1)", () => {
   });
 });
 
+describe("depth runs on the CPU in the worker (RK7-5)", () => {
+  it("sets REEL_KIT_DEPTH_CPU for every command of the worker and its helpers: CoreML can't save its model inside the sandbox", async () => {
+    // Under the worker's sandbox (and Studio's own profiles) CoreML cannot write its compiled model, so the room (plate_finish.py) and
+    // the six depth effects died. Reel Kit's depth.py reads the variable when it first makes its session.
+    const w = world();
+    const env = workerEnv({ home: w.home, node: process.execPath, base: { HOME: w.home }, tmp: workerTmp(w.home, SLUG), slug: SLUG, claudeTmp: join(w.home, "cc") });
+    assert.equal(env.REEL_KIT_DEPTH_CPU, "1");
+    const claude = standIn(w);
+    assert.equal((await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude))).state, "storyboard");
+    assert.equal(claude.runs()[0].env.REEL_KIT_DEPTH_CPU, "1");
+    // The worker is told it is set, so it never puts it before a command (the guard refuses a NAME=value) and needs no turns for depth.
+    const flat = readFileSync(join(CHECKOUT, "tool", "reel-kit", "WORKER.md"), "utf8").replace(/\s+/g, " ");
+    assert.match(flat, /Studio sets `REEL_KIT_DEPTH_CPU=1` for every command already: depth runs on the CPU here/);
+    assert.doesNotMatch(flat, /run their scripts one after another/);
+  });
+});
+
