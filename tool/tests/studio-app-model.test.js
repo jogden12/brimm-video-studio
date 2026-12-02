@@ -314,6 +314,21 @@ function closure(text, start) {
   return text.slice(at, end < 0 ? undefined : end);
 }
 
+/** The text of `text` from `start` to the end of the top-level function that begins there: the next line that is a brace alone. */
+function topLevel(text, start) {
+  const at = text.indexOf(start);
+  assert.ok(at >= 0, `there is no ${start}`);
+  const end = text.indexOf("\n}\n", at);
+  return text.slice(at, end < 0 ? undefined : end);
+}
+
+/** `text` without its lines that are only a comment, so that only code is asked. */
+const codeOf = (text) =>
+  text
+    .split("\n")
+    .filter((line) => !line.trim().startsWith("//"))
+    .join("\n");
+
 /** Every index at which `word` occurs in `text`. */
 function indexesOf(text, word) {
   const found = [];
@@ -540,12 +555,15 @@ describe("the app's sources", () => {
   });
 
   it("the updater is started only when a check is asked for", () => {
-    for (const name of swiftFiles().filter((name) => name !== "SparkleUpdater.swift" && name !== "AppModel.swift")) {
+    for (const name of swiftFiles().filter((name) => !["SparkleUpdater.swift", "AppModel.swift", "UpkeepMain.swift"].includes(name))) {
       assert.ok(!source(name).includes(".startUpdater()"), `${name} starts the updater`);
     }
     const text = source("AppModel.swift");
     assert.equal(indexesOf(text, ".startUpdater()").length, 1);
     assert.ok(body(text, "func checkForUpdates()").includes(".startUpdater()"), "the updater is started outside checkForUpdates");
+    const upkeep = source("UpkeepMain.swift");
+    assert.equal(indexesOf(upkeep, ".startUpdater()").length, 1);
+    assert.ok(topLevel(upkeep, "func runSilentUpdate(").includes(".startUpdater()"), "upkeep starts the updater outside runSilentUpdate");
     const sparkle = source("SparkleUpdater.swift");
     assert.match(sparkle, /private var started: Bool\?/);
     assert.match(sparkle, /if let started \{ return started \}/);
@@ -653,10 +671,49 @@ describe("the app's sources", () => {
       .join("\n");
     const appKit = code.indexOf("NSApplication");
     assert.ok(appKit >= 0, "main.swift never makes the NSApplication");
-    for (const name of ["launchOf", "runAgent"]) {
+    for (const name of ["launchOf", "runAgent", "runUpkeep", "updateUnderWay(", "showUpdatingNotice("]) {
       const at = code.indexOf(name);
       assert.ok(at >= 0 && at < appKit, `main.swift does not ask ${name} before its first NSApplication`);
     }
+  });
+
+  it("upkeep's step asks the decisions and decides nothing itself", () => {
+    const text = codeOf(source("UpkeepMain.swift"));
+    for (const name of [
+      "upkeepLine(", "otherCopies(", "gateNext(", "idleAfter(", "slept(", "idleGaveUp(", "afterUpdater(", "timeUp(", "handOverGoes(",
+      "allowedChannels(updates:", "runToEnd(", "CFUserNotificationDisplayNotice("
+    ]) {
+      assert.ok(text.includes(name), `UpkeepMain.swift never asks ${name}`);
+    }
+    for (const word of ["Process()", "NSApplication", "exit(", ".terminate("]) assert.ok(!text.includes(word), `UpkeepMain.swift holds ${word}`);
+    for (const word of ['"ended", "--code"', '"handed"', '"begin"']) assert.ok(text.includes(word), `UpkeepMain.swift never says ${word}`);
+    const returns = indexesOf(text, "return 75");
+    assert.equal(returns.length, 3, "UpkeepMain.swift does not end with 75 in exactly three places");
+    for (const at of returns) {
+      const before = text.slice(0, at);
+      const opened = Math.max(...[...before.matchAll(/\b(case|if)\b/g)].map((found) => found.index));
+      const arm = before.slice(opened);
+      assert.ok([".again", '"handed"', ".modificationDate"].some((word) => arm.includes(word)), `a return 75 follows none of its reasons: ${arm}`);
+    }
+  });
+
+  it("the long upkeep run has no limit, and only the short ones do", () => {
+    const text = codeOf(source("UpkeepMain.swift"));
+    const long = topLevel(text, "func runUpkeep(");
+    const longAt = text.indexOf(long);
+    const calls = indexesOf(text, "runToEnd(");
+    assert.ok(calls.length >= 2, "UpkeepMain.swift runs fewer than two programs");
+    let longCalls = 0;
+    for (const at of calls) {
+      const line = text.slice(at, text.indexOf("\n", at));
+      if (at >= longAt && at < longAt + long.length) {
+        longCalls += 1;
+        assert.ok(!line.includes("limit:"), `the plain upkeep.js run has a limit: ${line}`);
+      } else {
+        assert.ok(line.includes("limit: lookLimit"), `a short run has no lookLimit: ${line}`);
+      }
+    }
+    assert.equal(longCalls, 1, "runUpkeep does not run the plain upkeep.js exactly once");
   });
 
   it("the setup page says that a run stopped, and shows its top", () => {

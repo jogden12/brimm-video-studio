@@ -1,0 +1,181 @@
+// UpkeepMain: the program's run when launchd starts it with --upkeep, and the window's notice while an update is under way. It runs
+// the plain upkeep.js and, only when its line says update, the windowless update of the design's section 6: it waits for an idle Mac,
+// starts upkeep's updater, keeps the marker written, and hands the update over to be installed when the program ends. It is a plain
+// program with a run loop and no application object; AppKit is imported only to see the app's other running copies. Every decision
+// is asked of Upkeep.swift and Updates.swift, and every file is written by busy.js and upkeep.js, but for the note's time, which an
+// install under way sets so the run after the swap reads the note as fresh. Each function gives the program's status and ends nothing.
+import AppKit
+import Foundation
+
+/// Upkeep's run: the plain upkeep.js, whose line says what comes next. Its stderr is passed on to upkeep's log. Nothing gives 0,
+/// another run soon gives 75, and an update goes on to the windowless update. The plain upkeep.js has no time limit, since it may
+/// carry the engine's whole update and Studio Check; a limit would end node, and an engine whose input closes takes it as a cancel.
+func runUpkeep(app: String) -> Int32 {
+    let line = upkeepLine(app: app) { command in runToEnd(command, environment: ProcessInfo.processInfo.environment) }
+    if !line.err.isEmpty { try? FileHandle.standardError.write(contentsOf: Data(line.err.utf8)) }
+    switch line.next {
+    case .none:
+        return 0
+    case .again:
+        return 75
+    case .update(let word):
+        return runSilentUpdate(app: app, updates: word)
+    }
+}
+
+/// The windowless update, for a Mac whose updates are `updates`. It ends with 0 when there is nothing to install, with 75 once the
+/// update is handed over or is being installed, and turns the main run loop in its default mode until one of those is decided.
+/// Each program it runs here is a short one, given lookLimit; it runs them on the main thread, since there is no window to keep.
+func runSilentUpdate(app: String, updates: String) -> Int32 {
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    let environment = ProcessInfo.processInfo.environment
+    let me = getpid()
+
+    /// The clock, in seconds. It is the wall clock, which goes on while the Mac sleeps, so a sleep shows as a gap.
+    func now() -> Double { Date().timeIntervalSinceReferenceDate }
+
+    /// Runs one short program, given lookLimit. A command line that is nil cannot be started and gives 127.
+    func short(_ command: Command?) -> (status: Int32, out: String, err: String) {
+        guard let command else { return (status: 127, out: "", err: "") }
+        return runToEnd(command, environment: environment, limit: lookLimit)
+    }
+
+    /// upkeep.js with `words`: its status.
+    func upkeep(_ words: [String]) -> Int32 { short(upkeepCommand(app: app, words: words)).status }
+
+    /// Whether another copy of the app is running.
+    func copies() -> Bool {
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.thebrimm.video-studio")
+        return otherCopies(running.map { $0.processIdentifier }, me: me)
+    }
+
+    /// What busy.js idle-why's answer gives, `before` being whether the answer before it was idle.
+    func idle(before: Bool) -> GateNext {
+        let asked = short(uninstallCommands(app: app)[0])
+        return gateNext(status: asked.status, out: asked.out, idleBefore: before)
+    }
+
+    // A timer that does nothing keeps a source on the run loop, so each turn waits its half second instead of returning at once.
+    let keep = Timer(timeInterval: 0.5, repeats: true) { _ in }
+    RunLoop.main.add(keep, forMode: .default)
+    defer { keep.invalidate() }
+
+    /// One turn of the main run loop, in which the updater's calls are answered.
+    func turn() { _ = RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.5)) }
+
+    var lastMarked: Double?
+    var idleBefore = false
+    var lastAsked = -Double.infinity
+
+    /// Writes the marker the first time, whenever updateMarkEvery has passed, and at once after a sleep. A sleep starts the
+    /// two-idle count again.
+    func keepMarker() {
+        let at = now()
+        let asleep = lastMarked.map { slept(lastMarked: $0, now: at) } ?? false
+        if asleep { idleBefore = false }
+        guard asleep || lastMarked.map({ at - $0 >= updateMarkEvery }) ?? true else { return }
+        _ = short(updatingCommands(app: app)?.begin)
+        lastMarked = now()
+    }
+
+    // 1 and 2: another copy of the app ends the run before it begins, and after it, with the window's code.
+    if copies() { return 0 }
+    if upkeep(["begin"]) != 0 { return 0 }
+    if copies() {
+        _ = upkeep(["ended", "--code", "window"])
+        return 0
+    }
+
+    // 3: two idle answers in a row, asked every checkEvery seconds, or the wait is given up.
+    let waitBegan = now()
+    waiting: while true {
+        keepMarker()
+        if now() - lastAsked >= checkEvery {
+            lastAsked = now()
+            let next = idle(before: idleBefore)
+            idleBefore = idleAfter(next, before: idleBefore)
+            if next == .go { break waiting }
+            if idleGaveUp(now: now(), began: waitBegan) {
+                _ = upkeep(["ended", "--code", "busy"])
+                return 0
+            }
+        }
+        turn()
+    }
+
+    // 4: the updater looks in the background, with the channels of this Mac's updates.
+    let updater = SilentUpdater(channels: allowedChannels(updates: updates))
+    if !updater.startUpdater() {
+        _ = upkeep(["ended", "--code", "download"])
+        return 0
+    }
+
+    var result: Int32?
+    var handingOver = false
+    var unpackingSince: Double?
+
+    /// What follows `act`: nothing yet, or the program's status. A hand-over starts the two-idle count afresh.
+    func outcome(_ act: UpkeepAct) -> Int32? {
+        switch act {
+        case .keepWaiting:
+            return nil
+        case .handOver:
+            if !handingOver {
+                handingOver = true
+                idleBefore = false
+                lastAsked = -Double.infinity
+            }
+            return nil
+        case .end(let code):
+            if code == "timeout" { updater.cancelDownload() }
+            _ = upkeep(["ended", "--code", code])
+            return 0
+        case .endInstalling:
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: upkeepNoteFile(home: home))
+            return 75
+        }
+    }
+
+    // 5: each thing the updater says, and each turn's clock, decide what follows.
+    updater.onSaid = { said in
+        guard result == nil else { return }
+        if said == .unpacking && unpackingSince == nil { unpackingSince = now() }
+        result = outcome(afterUpdater(said, handingOver: handingOver))
+    }
+    updater.checkInBackground()
+    let began = now()
+    while true {
+        if let decided = result { return decided }
+        keepMarker()
+        if !handingOver, let act = timeUp(now: now(), began: began, unpackingSince: unpackingSince) {
+            result = outcome(act)
+            continue
+        }
+        // 6: the hand-over goes on two idle answers in a row with no other copy running, however long that takes.
+        if handingOver && now() - lastAsked >= checkEvery {
+            lastAsked = now()
+            let next = idle(before: idleBefore)
+            idleBefore = idleAfter(next, before: idleBefore)
+            if handOverGoes(next, otherCopy: copies()) {
+                _ = upkeep(["handed"])
+                return 75
+            }
+        }
+        turn()
+    }
+}
+
+/// Whether an update is under way, so the window shows the notice instead of opening: the ages of the note and the marker, from
+/// their modification times, asked of windowWaits.
+func updateUnderWay(home: String) -> Bool {
+    func age(_ path: String) -> Double? {
+        guard let modified = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date else { return nil }
+        return Date().timeIntervalSince(modified)
+    }
+    return windowWaits(noteAge: age(upkeepNoteFile(home: home)), markerAge: age(updatingMarkerFile(home: home)))
+}
+
+/// macOS's own notice that the app is updating itself. It needs no application object and does not wait for a click.
+func showUpdatingNotice() {
+    _ = CFUserNotificationDisplayNotice(0, kCFUserNotificationNoteAlertLevel, nil, nil, nil, appName as CFString, updatingNotice as CFString, "OK" as CFString)
+}
