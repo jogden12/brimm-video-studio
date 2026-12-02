@@ -6,7 +6,8 @@
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync, renameSync } from "node:fs";
+import fs, { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync, renameSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +18,7 @@ import { compositionFingerprint, projectDirOf, readState, writeState } from "../
 import { MACH_SERVICES, RENDER_SAY, copyProject, renderProfile, renderReelKit, renderWhy, writeMeta } from "../reel-kit-render.js";
 import { asideDir, macLock, macWorkerFile, noteOwnFile } from "../reel-kit-worker.js";
 import { workerSandbox } from "../reel-kit-worker-tools.js";
+import { pinHooks } from "../reel-kit-state.js";
 import { factsOf, workFolder } from "../settings.js";
 
 const CHECKOUT = fileURLToPath(new URL("../../", import.meta.url)).replace(/\/$/, "");
@@ -582,6 +584,135 @@ describe("fix round 1: what the render may not take for its own", () => {
   });
 });
 
+describe("V6: the pins that bring a render and its record into the project", () => {
+  // Each test swaps a folder of the project for a link to her folder at the moment after Studio's check of it, and then nothing may land
+  // where the link leads: bringBack and writeMeta go into the project only through a pin (reel-kit-state.js pinned), never by a path.
+  // The moment comes from the pin just before (pinHooks.afterRun), or, where Studio's own look comes first (writeMeta's lstat of public/),
+  // from that look itself, so that the swap comes in the same place whether the code pins or goes by its path.
+
+  /** Her folder, with the folders a render and its record would land in were a link at the project's path followed. */
+  const herFolder = (w, { publicRenders = true } = {}) => {
+    const hers = join(w.home, "her-folder");
+    mkdirSync(join(hers, "renders"), { recursive: true });
+    mkdirSync(join(hers, "public", publicRenders ? "renders" : ""), { recursive: true });
+    return hers;
+  };
+  /** Every file and folder under `root`, by its path inside it. */
+  const under = (root) => {
+    const all = [];
+    const walk = (at, rel) => {
+      for (const name of readdirSync(at)) {
+        const path = join(at, name);
+        const inside = rel ? `${rel}/${name}` : name;
+        all.push(inside);
+        if (lstatSync(path).isDirectory()) walk(path, inside);
+      }
+    };
+    walk(root, "");
+    return all.sort();
+  };
+  /** The folder at `path` moved aside and a link to `to` put in its place; what puts it back. */
+  const swap = (path, to) => {
+    renameSync(path, `${path} swapped`);
+    symlinkSync(to, path);
+    return () => {
+      rmSync(path);
+      renameSync(`${path} swapped`, path);
+    };
+  };
+  const renderInCopy = (w) => existsSync(join(cloneOf(w), "renders", `${SLUG}-v1.mp4`));
+  const renderInProject = (w) => existsSync(join(w.dir, "renders", `${SLUG}-v1.mp4`));
+  /** Run the render with the hooks `hooks` (pinHooks), `look` (called after each lstatSync with its arguments) set while it runs. */
+  const renderWith = async (w, { afterRun = null, look = null } = {}) => {
+    const lstat = fs.lstatSync;
+    pinHooks.afterRun = afterRun;
+    if (look) {
+      fs.lstatSync = (...args) => {
+        const seen = lstat(...args);
+        look(...args);
+        return seen;
+      };
+      syncBuiltinESMExports();
+    }
+    try {
+      return await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, w.deps);
+    } finally {
+      pinHooks.afterRun = null;
+      fs.lstatSync = lstat;
+      syncBuiltinESMExports();
+    }
+  };
+
+  it("bringBack: a project swapped for a link once the render has ended brings nothing into where the link leads", async () => {
+    const w = world();
+    const hers = herFolder(w);
+    let putBack = null;
+    // The last pin of the project before bringBack is the look at its state once the render has ended.
+    const r = await renderWith(w, { afterRun: (full) => {
+      if (!putBack && full === w.dir && renderInCopy(w)) putBack = swap(w.dir, hers);
+    } });
+    assert.ok(putBack, "the project was swapped for a link");
+    putBack();
+    assert.deepEqual(under(hers), ["public", "public/renders", "renders"], "nothing landed in her folder");
+    assert.equal(r.why, RENDER_SAY.oddRender);
+    assert.ok(!renderInProject(w));
+  });
+
+  it("bringBack: a renders/ swapped for a link once it was looked at brings nothing into where the link leads", async () => {
+    const w = world();
+    const hers = herFolder(w);
+    const real = realpathSync(w.dir);
+    let putBack = null;
+    // bringBack looks at the project's renders/ (ownFolder) before it goes into it to move the render in.
+    const r = await renderWith(w, { look: (path) => {
+      if (putBack || path !== "renders" || !renderInCopy(w)) return;
+      let here = "";
+      try {
+        here = realpathSync(process.cwd());
+      } catch {
+        return;
+      }
+      if (here === real) putBack = swap(join(w.dir, "renders"), join(hers, "renders"));
+    } });
+    assert.ok(putBack, "renders/ was swapped for a link");
+    putBack();
+    assert.deepEqual(under(hers), ["public", "public/renders", "renders"], "nothing landed in her folder");
+    assert.equal(r.why, RENDER_SAY.oddRender);
+    assert.ok(!renderInProject(w));
+  });
+
+  it("writeMeta: a public/ swapped for a link once it was looked at writes nothing where the link leads", async () => {
+    const w = world();
+    const hers = herFolder(w, { publicRenders: false });
+    let putBack = null;
+    const r = await renderWith(w, { look: (path) => {
+      if (!putBack && path === join(w.dir, "public") && renderInProject(w)) putBack = swap(join(w.dir, "public"), join(hers, "public"));
+    } });
+    assert.ok(putBack, "public/ was swapped for a link");
+    putBack();
+    assert.deepEqual(under(hers), ["public", "renders"], "nothing was made or written in her folder");
+    assert.equal(r.why, RENDER_SAY.unrecorded);
+    assert.deepEqual(metas(w), []);
+  });
+
+  it("writeMeta: a public/renders/ swapped for a link once it was made writes no record where the link leads", async () => {
+    const w = world();
+    const hers = herFolder(w);
+    const pub = join(w.dir, "public");
+    let putBack = null;
+    // writeMeta's first pin makes public/renders/ (in public/); its second goes into it to write the record.
+    const r = await renderWith(w, { afterRun: (full) => {
+      if (putBack || full !== w.dir || !renderInProject(w)) return;
+      if (realpathSync(process.cwd()) === realpathSync(pub)) putBack = swap(join(pub, "renders"), join(hers, "public", "renders"));
+    } });
+    assert.ok(putBack, "public/renders/ was swapped for a link");
+    putBack();
+    assert.deepEqual(under(hers), ["public", "public/renders", "renders"], "no record was written in her folder");
+    assert.equal(r.why, RENDER_SAY.unrecorded);
+    assert.deepEqual(metas(w), []);
+  });
+});
+
 describe("a render's copy swapped for a link", () => {
   it("a copy swapped for a link during the render is refused, and nothing is moved out of where the link leads", async () => {
     // Her folder, as `~/BRIMM Video Studio` holds her lock and her notes for Claude, with a file in its source/ named as a delivered copy.
@@ -695,7 +826,8 @@ describe("a render is handed its sandbox program", () => {
 
 describe("what a render starts in a session of its own goes with it", () => {
   const wait = async (test, what) => {
-    for (let i = 0; i < 800 && !test(); i++) await new Promise((r) => setTimeout(r, 10));
+    // Generous, for a loaded Mac: at least 30 seconds of looks.
+    for (let i = 0; i < 3000 && !test(); i++) await new Promise((r) => setTimeout(r, 10));
     assert.ok(test(), what);
   };
   const running = (pid) => {
