@@ -21,7 +21,7 @@ afterEach(() => {
 const after = (args, flag) => args[args.indexOf(flag) + 1];
 
 /** A stand-in for the programs. `script` has exactly these keys, each optional:
-    say: "silent" (SAY writes nothing); tone, clip, probe, wav, whisper: { code: n } (that step ends with n and writes nothing),
+    say: "silent" (SAY writes nothing), "throws" (run rejects), { code: n } or { outOfTime: true, code: 1 } (it writes nothing); tone, clip, probe, wav, whisper: { code: n } (that step ends with n and writes nothing),
     { outOfTime: true, code: 1 }, or "throws" (run rejects); srt: "empty" (WHISPER writes an empty .srt) or "none" (it writes none).
     The step is told by the call: SAY is "say"; FFMPEG with "sine=…" in its args is "tone", with "testsrc=…" "clip", else "wav";
     FFPROBE is "probe"; WHISPER is "whisper". */
@@ -48,6 +48,8 @@ const world = (script = {}) => {
     calls.push({ cmd, args, limit });
     const step = stepOf(cmd, args);
     if (step === "say") {
+      if (script.say === "throws") throw new Error("say could not be run.");
+      if (typeof script.say === "object") return { ...script.say };
       if (script.say !== "silent") writeFileSync(args[1], "speech");
       return { code: 0 };
     }
@@ -137,6 +139,21 @@ describe("the pipeline check", () => {
     assert.equal(await runPipeline(w.given), "fail:timeout");
     assert.deepEqual(readdirSync(runsFolder(w.home)), []);
     assert.deepEqual(readdirSync(w.tmp).filter((n) => n.startsWith("brimm-studio-check-")), []);
+  });
+  it("names ffprobe when it ends well but writes no probe", async () => assert.equal(await runPipeline(world({ probe: { code: 0 } }).given), "fail:ffprobe"));
+  it("uses a tone when say cannot be run or ends badly", async () => {
+    for (const say of ["throws", { code: 1 }]) {
+      const w = world({ say, srt: "empty" });
+      assert.equal(await runPipeline(w.given), "ok", JSON.stringify(say));
+      assert.ok(w.calls[1].args.includes("sine=frequency=440:sample_rate=16000:duration=3"), JSON.stringify(say));
+    }
+  });
+  it("says timeout when say runs out of time, makes no tone after it, and leaves no lock and no folder", async () => {
+    const w = world({ say: { outOfTime: true, code: 1 } });
+    assert.equal(await runPipeline(w.given), "fail:timeout");
+    assert.deepEqual(w.calls.map((c) => c.cmd), ["SAY"]);
+    assert.deepEqual(readdirSync(runsFolder(w.home)), []);
+    assert.deepEqual(readdirSync(w.tmp), []);
   });
   it("says which program is missing before it makes anything", async () => {
     for (const [tools, code] of [[{ ffmpeg: "" }, "fail:ffmpeg"], [{ ffprobe: "" }, "fail:ffprobe"], [{ whisper: "" }, "fail:whisper"], [{ model: "/no/such/model.bin" }, "fail:model"]]) {
