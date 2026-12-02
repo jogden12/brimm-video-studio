@@ -6,7 +6,7 @@
 // no test runs the real Artifact tools, Reel Kit's Python or a browser.
 import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, cpSync, utimesSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, utimesSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -25,7 +25,7 @@ const OPS_PAGE = "https://claude.ai/artifact/GCUQPLnSFWZe3VghyaKNtX";
 import { gatedIndex, gatedPlaces, realOf } from "../places.js";
 import { HELP, editMain } from "../edit.js";
 import { kitDir, venvPython } from "../reel-kit.js";
-import { markReady } from "./reel-kit-ready.js";
+import { markReady, standInSandbox } from "./reel-kit-ready.js";
 import { EDIT_SAY, notesFile, readNotes, STORYBOARD_SAY } from "../reel-kit-commands.js";
 import { entryOf, writeState } from "../reel-kit-project.js";
 import { episodeWork } from "../settings.js";
@@ -636,7 +636,10 @@ function edited({ state = "storyboard", scenario = "" } = {}) {
   // A process runs while it can be signalled: this one, and the local page's stand-in.
   t.ctx.deps.alive = (pid) => running(pid);
   const opened = [];
-  return { t, found, dir, log, opened, reelKit: { open: (url) => opened.push(url), serveWaitMs: 5000 } };
+  // The local page is started through Studio's sandbox: a stand-in for it here, which writes each run down (its words and its profile).
+  const sandboxLog = join(t.home, "sandbox-exec.log");
+  const sandboxRuns = () => (existsSync(sandboxLog) ? readFileSync(sandboxLog, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []);
+  return { t, found, dir, log, opened, sandboxRuns, reelKit: { open: (url) => opened.push(url), serveWaitMs: 5000, sandboxExec: standInSandbox(t.home) } };
 }
 async function reelkit(w, words) {
   const said = [];
@@ -717,6 +720,18 @@ describe("reelkit storyboard", () => {
     const runs = readFileSync(w.log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
     assert.deepEqual(runs.map((run) => [run.script, run.folder, run.args, run.isolated]), [["serve.py", "storyboard", [w.dir, "--port", "8765"], true]]);
     assert.equal(runs[0].env.HF_HUB_OFFLINE, "1");
+    // It runs under Studio's own sandbox, never bare: the page's Python follows links, and the page it serves is the worker's making.
+    const [ran] = w.sandboxRuns();
+    const profileFile = join(w.t.home, "Library", "Application Support", "BRIMM Video", "storyboard-local.sb");
+    assert.deepEqual(ran.args, ["-f", profileFile, venvPython(w.t.home), "-I", join(kitDir(w.t.home), "storyboard", "serve.py"), w.dir, "--port", "8765"]);
+    const sb = realpathSync(join(w.dir, "storyboard"));
+    assert.ok(ran.profile.startsWith("(version 1)\n(deny default)\n"), "nothing is allowed that the profile does not name");
+    assert.ok(ran.profile.includes(`(subpath "${sb}")`), "it reads the storyboard folder, by its real path");
+    assert.ok(ran.profile.includes(`(allow file-write* (literal "${sb}/notes.json")`), "and writes its notes file alone");
+    assert.ok(!ran.profile.includes(`(subpath "${realpathSync(w.dir)}")`), "not the project");
+    assert.deepEqual(ran.profile.split("\n").filter((line) => /network/.test(line)), [
+      "(deny network*)", '(allow network-bind (local ip "localhost:8765"))', '(allow network-inbound (local ip "localhost:8765"))'
+    ], "its own port on this Mac, and no way out");
     // Its "Looks good: render it" lands in Reel Kit's notes file as a go: no change for revise, and status says to say go.
     await waitFor(() => (readNotes(w.dir) ?? []).some((n) => n.beat === "all" && n.text === "go"));
     const revise = await reelkit(w, ["revise", FOLDER, SLUG]);
@@ -753,6 +768,31 @@ describe("reelkit storyboard", () => {
     assert.ok(!existsSync(w.log), "serve.py never ran");
     assert.deepEqual(w.opened, []);
   });
+  it("serves no local page when anything in the storyboard is a link, a file with a second name, or no file or folder at all", async () => {
+    const secret = (w) => {
+      const file = join(w.t.dir, "outside", "a key");
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, "hers, outside the project\n");
+      return file;
+    };
+    const plants = [
+      ["a link to a file outside", (w, sb) => symlinkSync(secret(w), join(sb, "k"))],
+      ["a link to a folder outside", (w, sb) => symlinkSync(dirname(secret(w)), join(sb, "h"))],
+      ["a link in a folder of the page's own", (w, sb) => symlinkSync(secret(w), join(sb, "frames", "k.jpg"))],
+      ["a file that is another name of a file outside", (w, sb) => linkSync(secret(w), join(sb, "k.txt"))],
+      ["a pipe", (w, sb) => assert.equal(spawnSync("/usr/bin/mkfifo", [join(sb, "pipe")]).status, 0)]
+    ];
+    for (const [what, plant] of plants) {
+      const w = edited();
+      plant(w, join(w.dir, "storyboard"));
+      const r = await reelkit(w, ["storyboard", FOLDER, SLUG, "local"]);
+      assert.deepEqual([r.code, r.said], [1, [STORYBOARD_SAY.localFailed]], what);
+      assert.ok(!existsSync(w.log), `${what}: serve.py never ran`);
+      assert.deepEqual(w.sandboxRuns(), [], `${what}: nothing was started`);
+      assert.deepEqual(w.opened, [], what);
+    }
+  });
+
   it("stops the edit's local page at go and at revise", async () => {
     for (const ask of ["go", "revise"]) {
       const w = edited();

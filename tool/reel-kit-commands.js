@@ -62,31 +62,31 @@
 // of renderReelKit) or renderReelKit's own `sandboxExec` and `trash`.
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { KEPT, NOT_SET_UP as APP_NOT_SET_UP, byReelKit, openOnly } from "./app.js";
 import { picked } from "./app-reel.js";
 import { appVersionLine, noteAppVersion, readAppVersion } from "./app-version.js";
 import { localStamp } from "./episode.js";
 import { PIN as HF_PIN, cliPath } from "./hyperframes.js";
-import { kitDir, npxAsks, reelKitEnv, venvPython } from "./reel-kit.js";
+import { kitDir, npxAsks, reelKitEnv, reelKitHome, venvPython } from "./reel-kit.js";
 import { studioFolder } from "./studio.js";
 import { pageOf, publishInput, stagePage } from "./storyboard-opening.js";
 import { styleCommand, styleNow } from "./reel-kit-style-chat.js";
 import { MODES, appWhy, changedInApp, entryOf, modeLeans, modeOf as modeNamed, projectFolderOf, readCapped, readState, reelKitNotes, scaffold, slugOf, startWhy, writeState } from "./reel-kit-project.js";
-import { SANDBOX_EXEC } from "./reel-kit-profile.js";
+import { SANDBOX_EXEC, pageProfile, sandboxProgram } from "./reel-kit-profile.js";
 import { pinned, unpinned } from "./reel-kit-state.js";
 import { JOBS, dequeue, enqueue, macLock, markOpened, noteOwnFile, processStart, queuedOf, runJob, statusOf, stoppedLine, sweepProject, wasOpened } from "./reel-kit-worker.js";
 import { RENDER_SAY, renderReelKit, renderWhy, renderedChanged, renderingBy } from "./reel-kit-render.js";
 import { ownFacts, writeWhole as writeFileWhole } from "./reel-kit-worker-own.js";
-import { appOf, episodeWork, exportsWords } from "./settings.js";
+import { appOf, episodeWork, exportsWords, factsOf } from "./settings.js";
 import { PIN, pinFrom } from "./reel-kit.js";
 import { readDrop } from "./reel-kit-drop.js";
 import { installLockFile, installPlan, reelKitReady, runInstall, takeAwayScratch } from "./reel-kit-install.js";
 import { isInstalled } from "./build.js";
 import { workFolder } from "./settings.js";
 import { releaseEpisodeLock, runningRun, startDetached, takeEpisodeLock } from "./detached.js";
-import { caffeinate } from "./filing.js";
+import { caffeinate, thisCheckout } from "./filing.js";
 import { findPrograms } from "./unedited.js";
 
 /** A version as it is said after "Reel Kit": with its space, or nothing when it isn't known. */
@@ -907,10 +907,36 @@ const LOCAL_PORT = 8765;
 const LOCAL_URL = `http://127.0.0.1:${LOCAL_PORT}/`;
 const localFile = (home) => join(home, "Library", "Application Support", "BRIMM Video", "storyboard-local.json");
 const localLog = (home) => join(home, "Library", "Application Support", "BRIMM Video", "storyboard-local.log");
+/** The sandbox-exec profile the local page runs in (reel-kit-profile.js pageProfile), written whole before each start, in Studio's own
+    place, out of any worker's reach. */
+const localProfile = (home) => join(home, "Library", "Application Support", "BRIMM Video", "storyboard-local.sb");
+
+/** Whether everything under the folder `dir` is a plain file of its own or a real folder: no link, no file that is another name of a
+    file elsewhere (a hard link, which is a plain file to any check of its path), no pipe, socket or device. At most 20,000 entries. */
+function plainTree(dir) {
+  let seen = 0;
+  const walk = (folder) => {
+    for (const name of readdirSync(folder)) {
+      if (++seen > 20000) return false;
+      const at = lstatSync(join(folder, name));
+      if (at.isDirectory() ? !walk(join(folder, name)) : !at.isFile() || at.nlink !== 1) return false;
+    }
+    return true;
+  };
+  try {
+    return walk(dir);
+  } catch {
+    return false;
+  }
+}
 
 /** Start Reel Kit's own local page (KIT/storyboard/serve.py) for the edit, detached, in Reel Kit's environment, on 127.0.0.1:8765 alone
     (serve.py serves no other address), the one running before it stopped first; open it in her browser once it says it is up. Her notes on
-    it land in Reel Kit's notes file, as `reelkit note` writes them. Used wherever a publish isn't possible. */
+    it land in Reel Kit's notes file, as `reelkit note` writes them. Used wherever a publish isn't possible.
+    It runs under Studio's own sandbox (reel-kit-profile.js pageProfile), never bare: what it serves is the worker's making, Python's
+    http.server follows links, and her browser has the network. The profile reads the storyboard folder by its real path and writes
+    its notes file alone, so a link out of the folder is refused whenever it is made; and before the start the folder is looked over,
+    and refused when anything in it is a link, a file with a second name, or no file or folder at all (plainTree). */
 async function localPage(ctx, edit) {
   const kit = kitOf(ctx);
   const python = venvPython(ctx.home);
@@ -925,6 +951,15 @@ async function localPage(ctx, edit) {
   // serve.py serves <project>/storyboard/ and writes its notes.json whole: only a real folder there, reached by no link, and a notes file
   // that is a plain file or none yet, so its writes land in the project and nowhere a link leads.
   if (!plainStoryboard(edit.dir)) return refuse(ctx, STORYBOARD_SAY.localFailed);
+  let storyboard;
+  try {
+    storyboard = realpathSync.native(join(edit.dir, "storyboard"));
+  } catch {
+    return refuse(ctx, STORYBOARD_SAY.localFailed);
+  }
+  if (!plainTree(storyboard)) return refuse(ctx, STORYBOARD_SAY.localFailed);
+  // The sandbox program is macOS's own on a Mac, a test's stand-in in a test (sandboxProgram: a test never gets macOS's own).
+  const sandboxExec = sandboxProgram(kit.sandboxExec ?? SANDBOX_EXEC, "reelkit storyboard");
   const startOf = kit.startOf ?? processStart;
   stopLocal(ctx, startOf);
   let pid;
@@ -933,7 +968,17 @@ async function localPage(ctx, edit) {
     mkdirSync(dirname(localLog(ctx.home)), { recursive: true });
     out = openSync(localLog(ctx.home), "w", 0o600);
     const env = reelKitEnv({ home: ctx.home, node: process.execPath, base: { HOME: ctx.home, LANG: process.env.LANG } });
-    const child = spawn(python, ["-I", serve, edit.dir, "--port", String(LOCAL_PORT)], { detached: true, stdio: ["ignore", out, out], env, cwd: "/" });
+    let program = python;
+    try {
+      program = realpathSync(python);
+    } catch {
+      // The profile then names it as it is: a Python that is not there does not start.
+    }
+    writeFileWhole(localProfile(ctx.home), pageProfile({
+      checkout: ctx.checkout ?? thisCheckout(), kit: kitDir(ctx.home), rkHome: reelKitHome(ctx.home), facts: kit.facts ?? factsOf(ctx.home, ctx.settings, {}),
+      storyboard, programs: [python, program], port: LOCAL_PORT
+    }));
+    const child = spawn(sandboxExec, ["-f", localProfile(ctx.home), python, "-I", serve, edit.dir, "--port", String(LOCAL_PORT)], { detached: true, stdio: ["ignore", out, out], env, cwd: "/" });
     child.on("error", () => {});
     child.unref();
     pid = child.pid;
@@ -996,10 +1041,15 @@ function stopLocal(ctx, startOf, dir) {
   if (!left || !Number.isInteger(left.pid) || typeof left.start !== "string") return;
   if (dir !== undefined && left.dir !== dir) return;
   if (!ctx.alive(left.pid) || startOf(left.pid) !== left.start) return;
+  // It was started in a group of its own: the group is stopped, so that nothing the page's program started is left.
   try {
-    process.kill(left.pid, "SIGTERM");
+    process.kill(-left.pid, "SIGTERM");
   } catch {
-    // Gone already.
+    try {
+      process.kill(left.pid, "SIGTERM");
+    } catch {
+      // Gone already.
+    }
   }
 }
 

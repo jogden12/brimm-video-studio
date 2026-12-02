@@ -187,3 +187,59 @@ export function programsOf(home, node) {
   }
   return unique(found);
 }
+
+// --- The local storyboard page ---
+
+/** The system services the local page's Python asks by name: the log, notifications, user lookups and preferences. None of a render's
+    (no GPU, fonts or sound), none that reaches the network, and none that starts a program outside the sandbox. */
+const PAGE_MACH = Object.freeze([
+  "com.apple.system.logger", "com.apple.logd", "com.apple.system.notification_center", "com.apple.system.opendirectoryd.libinfo",
+  "com.apple.system.opendirectoryd.membership", "com.apple.cfprefsd.daemon", "com.apple.cfprefsd.agent"
+]);
+
+/** The text of the sandbox-exec profile Reel Kit's local storyboard page runs in (`reelkit storyboard … local`: KIT's
+    storyboard/serve.py, Python's own http.server on `<project>/storyboard`, opened in her browser). The page is the worker's making and
+    the server follows links, so a link the worker left in that folder (to a file, or to her whole home) would be served to a page it
+    wrote, in a browser that has the network. Under this profile the server reads only:
+    - the system, as a render does (SYSTEM_READS), and the programs in `programs` by themselves (Reel Kit's Python, by its real path);
+    - `storyboard` itself, the folder's real path (the sandbox judges the path a link leads to, so a link out of it is refused
+      whenever it is made), KIT's `storyboard/` (serve.py), and Reel Kit's Python and its venv in REEL_KIT_HOME;
+    - never a `.env`, and nothing else of the home (every read the worker's sandbox denies is denied first);
+    it writes only that folder's `notes.json` (her notes on the page, by that one name) and a few devices; and its network is its own
+    port on this Mac, to bind and to be asked on, and nothing else: it can reach no other service here and nothing off this Mac.
+    `port` is a whole number from 1024 to 65535. A hard link is a plain file to the sandbox: the look before the start refuses one
+    (reel-kit-commands.js plainTree). Not yet run under macOS's own sandbox-exec: a by-hand check does (the page loads, a note is
+    saved, a link out is refused). */
+export function pageProfile({ checkout, kit, rkHome, facts, storyboard, programs = [], port }) {
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error(`pageProfile: ${JSON.stringify(port)} is not a port the page may listen on`);
+  quoted(storyboard);
+  const box = workerSandbox({ checkout, project: dirname(storyboard), kit, rkHome, facts, tmp: join(rkHome, "tmp", "storyboard-page") }).filesystem;
+  const places = unique(bothSpellings(placeOf(storyboard)));
+  const reads = unique([...places, ...[join(kit, "storyboard"), join(rkHome, ".venv"), join(rkHome, "tools", "python")].map(placeOf).flatMap(bothSpellings)]);
+  const run = unique(programs.filter((p) => typeof p === "string" && isAbsolute(p)));
+  const looks = unique([...SYSTEM_LOOKS, ...[...reads, ...run].flatMap(above)]);
+  const lines = [
+    "(version 1)",
+    "(deny default)",
+    "(allow process-fork)",
+    "(allow process-exec)",
+    "(allow process-info* (target same-sandbox))",
+    "(allow signal (target same-sandbox))",
+    "(allow sysctl-read)",
+    "(allow file-ioctl)",
+    `(allow mach-lookup ${PAGE_MACH.map((name) => `(global-name ${JSON.stringify(name)})`).join(" ")})`,
+    `(allow file-read* (literal "/") ${filter("subpath", SYSTEM_READS)})`,
+    `(deny file-read* ${filter("subpath", box.denyRead)})`,
+    ...(run.length ? [`(allow file-read* ${filter("literal", run)})`] : []),
+    `(allow file-read-metadata ${filter("literal", looks)})`,
+    `(allow file-read* ${filter("subpath", reads)})`,
+    `(deny file-read* (regex ${stringOf(ENV_FILE)}))`,
+    `(allow file-write* ${filter("literal", places.map((dir) => join(dir, "notes.json")))})`,
+    `(allow file-write-data ${filter("literal", DEVICE_WRITES)})`,
+    "(deny network*)",
+    `(allow network-bind (local ip "localhost:${port}"))`,
+    `(allow network-inbound (local ip "localhost:${port}"))`
+  ];
+  return `${lines.join("\n")}\n`;
+}
+
