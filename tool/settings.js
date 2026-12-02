@@ -372,8 +372,8 @@ const HELP = `This Mac's settings for episodes, kept in ~/Library/Application Su
                                makes the new folder, marks it and points the import at it, after it has checked the old one.
                                A change of it is refused, and nothing is changed: it says the installer's line that shows
                                what the switch would do. --mode dev marks this Mac as Jason's development Mac, which the app
-                               never takes over; --mode off takes the mark away. --updates early makes this Mac take a new version as soon as it
-                               is published, and proven once it is promoted.
+                               never takes over; --mode off takes the mark away. --updates early makes this Mac take a new
+                               version as soon as it is published, and proven once it is promoted.
   node settings.js sessions --teachings on --cli-account <email> --app-account <email>
                                record that Jason has checked that the setting letting Anthropic train on chats is off on
                                both accounts that touch a session, the one the claude command is signed in to and the one
