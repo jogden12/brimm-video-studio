@@ -20,7 +20,6 @@ import {
   updateFault,
   upkeepFile,
   upkeepNoteFile,
-  writeNote,
   writeUpkeep
 } from "../upkeep-record.js";
 import { upkeepMain } from "../upkeep.js";
@@ -93,13 +92,22 @@ describe("upkeep's record and its note", () => {
     });
   });
 
+  it("a note that is not a file is no note", () => {
+    withHome((home) => {
+      // A folder at the note's name cannot be taken away by removeNote, so it would read as an old note on every run.
+      mkdirSync(upkeepNoteFile(home), { recursive: true });
+      utimesSync(upkeepNoteFile(home), new Date(NOW), new Date(NOW));
+      assert.equal(readNote(home, NOW + 1000), null);
+    });
+  });
+
   it("begin writes the marker and the note of this build", () => {
     withHome((home) => {
       const out = run(home, ["begin"]);
       assert.equal(out.code, 0);
       assert.equal(updatingWhy({ home, now: NOW }), UPDATING);
       assert.equal(readFileSync(upkeepNoteFile(home), "utf8"), '{"version":1,"build":5}\n');
-      assert.equal(writeNote(home, 5), true);
+      // The note begin wrote, its time set to NOW.
       utimesSync(upkeepNoteFile(home), new Date(NOW), new Date(NOW));
       assert.deepEqual(readNote(home, NOW + 1000), { build: 5, age: 1000 });
       assert.deepEqual(out.errors, []);

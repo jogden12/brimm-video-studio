@@ -114,12 +114,15 @@ export function writeNote(home, build) {
   }
 }
 
-/** The note: null when there is none (or it cannot be looked at), else { build, age }, `build` the number it holds or null when its
-    text will not do, and `age` how long before `now` its file was last written. Never throws. */
+/** The note: null when there is none (or it cannot be looked at, or is not a file), else { build, age }, `build` the number it holds
+    or null when its text will not do, and `age` how long before `now` its file was last written. A folder at the note's name, which
+    only damage leaves and removeNote cannot take away, is no note. Never throws. */
 export function readNote(home, now) {
   try {
     const file = upkeepNoteFile(home);
-    const at = statSync(file).mtimeMs;
+    const stat = statSync(file);
+    if (!stat.isFile()) return null;
+    const at = stat.mtimeMs;
     let build = null;
     try {
       const note = JSON.parse(readFileSync(file, "utf8"));
