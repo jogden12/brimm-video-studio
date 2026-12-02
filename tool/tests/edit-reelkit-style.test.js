@@ -19,6 +19,7 @@ import { markReady, standInSandbox } from "./reel-kit-ready.js";
 import { FOR_CLAUDE } from "../reel-kit-commands.js";
 import { readState } from "../reel-kit-project.js";
 import { SHIPPED_PACK, ensureHerPack, herPack, shippedMoved, syncPack } from "../reel-kit-style.js";
+import { pinHooks } from "../reel-kit-state.js";
 import { STYLE_SAY, changeDir, dropPack } from "../reel-kit-style-chat.js";
 import { macLock } from "../reel-kit-worker.js";
 import { WORKER_TOOLS, workerDecision, workerPrompt } from "../reel-kit-worker.js";
@@ -840,5 +841,44 @@ describe("a change's working copy is read only as a folder of the change's own (
     assert.ok(!existsSync(join(dir, "style")));
     assert.deepEqual(filesOf(other), was);
     assert.deepEqual((await style(w, ["back"])).said, [STYLE_SAY.noBackups], "no copy of her pack kept for it");
+  });
+
+  it("copies nothing into her pack when the change's style is swapped for a link just after her yes looked at it", async () => {
+    const w = world();
+    const before = filesOf(w.her);
+    assert.equal((await style(w, ["change", "Make the captions a little bigger."])).code, 0);
+    const ran = await runChange(w, { captions: { hifi: { size: 60 } } });
+    assert.equal(ran.code, 0, ran.said.join("\n"));
+    const dir = changeDir(w.t.home, ran.stamp);
+    assert.deepEqual(herLines((await style(w, ["show"])).said), [STYLE_SAY.ready]);
+    const other = otherPack(w, dir);
+    const was = filesOf(other);
+    // Her yes looks at the working copy first (it is a folder of the change's own), then keeps a copy of her pack, then reads the
+    // working copy into her pack. Right after that first look, a process the style job left puts a link to another valid pack there.
+    let looking = false;
+    let swapped = false;
+    pinHooks.beforeStep = (name) => {
+      if (name === "style") looking = true;
+    };
+    pinHooks.afterRun = () => {
+      if (!looking || swapped) return;
+      swapped = true;
+      renameSync(join(dir, "style"), join(dir, "style away"));
+      symlinkSync(other, join(dir, "style"));
+    };
+    let yes;
+    try {
+      yes = await style(w, ["yes"]);
+    } finally {
+      pinHooks.beforeStep = null;
+      pinHooks.afterRun = null;
+    }
+    assert.ok(swapped, "the swap was made after the look");
+    assert.equal(yes.code, 1, yes.said.join("\n"));
+    assert.doesNotMatch(readFileSync(join(w.her, "STYLE.md"), "utf8"), /NOT HERS/, "nothing of the pack the link leads to is in hers");
+    // Her pack's own files are as they were (the copy kept of it before the change is beside them, as for any yes that got that far).
+    const own = (files) => Object.fromEntries(Object.entries(files).filter(([name]) => !/^before /.test(name)));
+    assert.deepEqual(own(filesOf(w.her)), own(before));
+    assert.deepEqual(filesOf(other), was);
   });
 });

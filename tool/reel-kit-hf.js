@@ -248,7 +248,12 @@ export async function stopCall(pid, { grace, gone, wait, run = spawnSync, start,
       // the group is gone
     }
   };
-  const first = groupsIn(processesNow(run), pid);
+  // When its start is known (`start`), the first look checks the number too: another process at it now is not the call, and
+  // nothing of it, or under it, is touched; none at it leaves the call's own group, with nothing looked for under it.
+  const listed = processesNow(run);
+  const at = typeof start === "string" ? listed?.find((row) => row.pid === pid) : undefined;
+  if (at !== undefined && at.start !== start) return;
+  const first = typeof start === "string" && listed !== null && at === undefined ? [{ group: pid, start }] : groupsIn(listed, pid);
   const own = typeof start === "string" ? start : first[0].start;
   for (const { group } of first) send(group, "SIGTERM");
   for (let waited = 0; waited < grace && !gone(); waited += 25) await wait(25);
@@ -271,7 +276,8 @@ export async function stopCall(pid, { grace, gone, wait, run = spawnSync, start,
     SIGTERM goes to all of them; then one `grace` is waited for the lot (not one each: a dead runner's calls are no one's children any
     more, and each can ignore being asked), until none of the entries is alive (`alive`); then, by one more listing, SIGKILL to every
     group that is still the one noted (stillThat) and to what an entry that is still that process started since. With no second
-    listing, an entry still alive is killed by its own group alone. */
+    listing, an entry still alive is killed by its own group alone. An entry whose number is another process's by the first
+    listing is left out of all of it. */
 export async function stopLeft(entries, { grace, alive, wait, run = spawnSync, kill = (target, signal) => process.kill(target, signal) }) {
   if (!entries.length) return;
   const send = (group, signal) => {
@@ -281,17 +287,30 @@ export async function stopLeft(entries, { grace, alive, wait, run = spawnSync, k
       // the group is gone
     }
   };
+  // The caller looked at each entry a while ago (one `ps` each, for hundreds perhaps), and a number is used again: by this one
+  // listing, an entry whose number now has another start is another process, and nothing of it, or under it, is touched. One with
+  // no process at its number keeps its own group (a gone leader's group can only be its own), and nothing is looked for under it.
   const first = processesNow(run);
   const noted = new Map();
-  for (const { pid, start } of entries) for (const one of groupsIn(first, pid)) if (!noted.has(one.group)) noted.set(one.group, one.group === pid ? start : one.start);
+  const left = [];
+  for (const entry of entries) {
+    const row = first?.find((one) => one.pid === entry.pid);
+    if (row !== undefined && row.start !== entry.start) continue;
+    left.push(entry);
+    if (first !== null && row === undefined) {
+      if (!noted.has(entry.pid)) noted.set(entry.pid, entry.start);
+      continue;
+    }
+    for (const one of groupsIn(first, entry.pid)) if (!noted.has(one.group)) noted.set(one.group, one.group === entry.pid ? entry.start : one.start);
+  }
   for (const group of noted.keys()) send(group, "SIGTERM");
-  for (let waited = 0; waited < grace && entries.some(({ pid }) => alive(pid)); waited += 25) await wait(25);
+  for (let waited = 0; waited < grace && left.some(({ pid }) => alive(pid)); waited += 25) await wait(25);
   const rows = processesNow(run);
   if (rows === null) {
-    for (const { pid } of entries) if (alive(pid)) send(pid, "SIGKILL");
+    for (const { pid } of left) if (alive(pid)) send(pid, "SIGKILL");
     return;
   }
-  for (const { pid, start } of entries) {
+  for (const { pid, start } of left) {
     if (rows.find((row) => row.pid === pid)?.start !== start) continue;
     for (const one of groupsIn(rows, pid)) if (!noted.has(one.group)) noted.set(one.group, one.start);
   }

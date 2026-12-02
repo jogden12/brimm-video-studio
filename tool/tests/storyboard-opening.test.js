@@ -720,13 +720,14 @@ describe("reelkit storyboard", () => {
     for (const line of r.said) assert.doesNotMatch(line, PLAIN, line);
     assert.deepEqual(w.opened, ["http://127.0.0.1:8765/"]);
     const runs = readFileSync(w.log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    assert.deepEqual(runs.map((run) => [run.script, run.folder, run.args, run.isolated]), [["serve.py", "storyboard", [w.dir, "--port", "8765"], true]]);
+    // It is handed the storyboard folder's own real path, never the project.
+    const sb = realpathSync(join(w.dir, "storyboard"));
+    assert.deepEqual(runs.map((run) => [run.script, run.folder, run.args, run.isolated]), [["serve.py", "storyboard", [sb, "--port", "8765"], true]]);
     assert.equal(runs[0].env.HF_HUB_OFFLINE, "1");
     // It runs under Studio's own sandbox, never bare: the page's Python follows links, and the page it serves is the worker's making.
     const [ran] = w.sandboxRuns();
     const profileFile = join(w.t.home, "Library", "Application Support", "BRIMM Video", "storyboard-local.sb");
-    assert.deepEqual(ran.args, ["-f", profileFile, venvPython(w.t.home), "-I", join(kitDir(w.t.home), "storyboard", "serve.py"), w.dir, "--port", "8765"]);
-    const sb = realpathSync(join(w.dir, "storyboard"));
+    assert.deepEqual(ran.args, ["-f", profileFile, venvPython(w.t.home), "-I", join(kitDir(w.t.home), "storyboard", "serve.py"), sb, "--port", "8765"]);
     assert.ok(ran.profile.startsWith("(version 1)\n(deny default)\n"), "nothing is allowed that the profile does not name");
     assert.ok(ran.profile.includes(`(subpath "${sb}")`), "it reads the storyboard folder, by its real path");
     assert.ok(ran.profile.includes(`(allow file-write* (literal "${sb}/notes.json")`), "and writes its notes file alone");

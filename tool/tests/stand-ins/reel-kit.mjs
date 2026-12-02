@@ -114,6 +114,7 @@ const SCRIPTS = {
       const browser = spawn("/bin/sleep", ["120"], { stdio: "ignore", detached: true });
       browser.unref();
       writeFileSync(join(process.env.HOME, "browser.pid"), String(browser.pid));
+      writeFileSync(join(process.env.HOME, "render.pid"), String(process.pid));
       const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
       if (scenes.has("hang")) for (;;) pause(1000);
       pause(700);
@@ -123,6 +124,30 @@ const SCRIPTS = {
     // render's own group (`holder`), or in a session of its own (`holder-session`), its pid in $HOME/holder.pid. The render ends 0 with
     // nothing rendered. In a session of its own, the render first waits for $HOME/holder.go (the test writes it once Studio's record
     // names the holder), so that the holder is noted while the render lives, whatever the Mac's load.
+    // `late-child`: seventy processes stay in the render's own group, and so does one more that starts a child in a session of its own
+    // ($HOME/late.pid) and holds the render's output. The render's program ends once that child is there. Their pids: $HOME/members.pids.
+    if (scenes.has("late-child")) {
+      const pids = [];
+      for (let i = 0; i < 70; i++) {
+        const member = spawn("/bin/sleep", ["120"], { stdio: "ignore" });
+        member.unref();
+        pids.push(member.pid);
+      }
+      const late = join(process.env.HOME, "late.pid");
+      const helper = spawn(process.execPath, ["-e", `
+        const { spawn } = require("node:child_process");
+        const child = spawn("/bin/sleep", ["120"], { stdio: "ignore", detached: true });
+        child.unref();
+        require("node:fs").writeFileSync(process.argv[1], String(child.pid));
+        setInterval(() => {}, 1000);
+      `, late], { stdio: ["ignore", "inherit", "inherit"] });
+      helper.unref();
+      pids.push(helper.pid);
+      writeFileSync(join(process.env.HOME, "members.pids"), pids.join("\n"));
+      const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+      for (let waited = 0; waited < 30000 && !existsSync(late); waited += 20) pause(20);
+      process.exit(0);
+    }
     if (scenes.has("holder") || scenes.has("holder-session")) {
       const holder = spawn("/bin/sleep", ["120"], { stdio: ["ignore", "inherit", "inherit"], detached: scenes.has("holder-session") });
       holder.unref();
@@ -214,13 +239,15 @@ const SCRIPTS = {
   }
 };
 
-// KIT/storyboard/serve.py <project> --port <n> (plan Task 12): as Reel Kit's own, it says the address it serves, on 127.0.0.1 alone, and
+// KIT/storyboard/serve.py <project or folder> --port <n> (plan Task 12): as Reel Kit's own, it says the address it serves, on 127.0.0.1 alone, and
 // keeps running until it is stopped (here at most 20 seconds). It listens on nothing: no test takes a port. With the scenario `go`, it
 // writes what the page's "Looks good: render it" would: { beat: "all", text: "go", at } added to <project>/storyboard/notes.json.
 SCRIPTS["serve.py"] = (argv) => {
   const { value: port, rest } = flagged(argv, ["--port"]);
   const [project] = rest;
-  const sb = join(resolve(String(project ?? "")), "storyboard");
+  // As Reel Kit's own: the folder's storyboard/ when it has one, else the folder itself.
+  const root = resolve(String(project ?? ""));
+  const sb = existsSync(join(root, "storyboard")) && statSync(join(root, "storyboard")).isDirectory() ? join(root, "storyboard") : root;
   if (!existsSync(join(sb, "index.html"))) stop(`nothing to review yet: ${sb}/index.html doesn't exist (build the storyboard or the style board first)`);
   const notes = join(sb, "notes.json");
   process.stdout.write(`Storyboard: http://127.0.0.1:${port ?? 8765}/   (notes -> ${notes})\n`);

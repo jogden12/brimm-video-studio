@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { realOf as realOfPlace } from "../places.js";
 import { HF_ANSWERS, HF_ASK, PIN, binDir, kitDir, reelKitEnv, reelKitHome, venvPython } from "../reel-kit.js";
-import { answersDirOf, askDirOf, clearAnswers, groupsIn, groupsUnder, killLeft, processesNow, readAsk, serveHyperframes, stopCall } from "../reel-kit-hf.js";
+import { answersDirOf, askDirOf, clearAnswers, groupsIn, groupsUnder, killLeft, processesNow, readAsk, serveHyperframes, stopCall, stopLeft } from "../reel-kit-hf.js";
 import { processStart } from "../reel-kit-worker.js";
 import { isRunning } from "../run.js";
 import { factsOf, workFolder } from "../settings.js";
@@ -1255,7 +1255,7 @@ describe("what runs under a call, and what is stopped with it", () => {
     // A start handed in (a record's) is what its number is checked against.
     const record = signals();
     await stopCall(4000, { grace: 50, gone: () => true, wait: async () => {}, run: psOf([[4000, 1, 4000]], [[4000, 1, 4000], [4009, 4000, 4009]]), start: LATER, kill: record.kill });
-    assert.deepEqual(record.sent, [[-4000, "SIGTERM"]], "the process there never was the one recorded");
+    assert.deepEqual(record.sent, [], "the process there never was the one recorded: nothing is sent to it, not even a first ask");
   });
 
   it("kills only the call's own group, and only while it has not ended, when ps can't be asked again", async () => {
@@ -1273,6 +1273,25 @@ describe("what runs under a call, and what is stopped with it", () => {
     const went = signals();
     await stopCall(4000, { grace: 50, gone: () => true, wait: async () => {}, run: psOf([[4000, 1, 4000]], null), start: WHEN, child: false, kill: went.kill });
     assert.deepEqual(went.sent, [[-4000, "SIGTERM"]]);
+  });
+
+  it("signals nothing of a number that is another process's by the first look: neither it nor what runs under it", async () => {
+    // The record named 4000, started at WHEN. By the time the listing is taken (after a look at every entry, one ps each), 4000 is
+    // another process, started later, with a child in a group of its own: none of that is the dead runner's.
+    const reused = [[4000, 1, 4000, LATER], [4009, 4000, 4009, LATER]];
+    const left = signals();
+    await stopLeft([{ pid: 4000, start: WHEN }], { grace: 50, alive: () => true, wait: async () => {}, run: psOf(reused, reused), kill: left.kill });
+    assert.deepEqual(left.sent, [], "nothing is asked to stop, and nothing killed");
+    const call = signals();
+    await stopCall(4000, { grace: 50, gone: () => false, wait: async () => {}, run: psOf(reused, reused), start: WHEN, child: false, kill: call.kill });
+    assert.deepEqual(call.sent, []);
+    // One whose leader has gone keeps its own group (a gone leader's group can only be its own), and nothing is looked for under it.
+    const gone = signals();
+    await stopLeft([{ pid: 4000, start: WHEN }, { pid: 5000, start: WHEN }], {
+      grace: 50, alive: () => false, wait: async () => {}, kill: gone.kill,
+      run: psOf([[4001, 1, 4000], [5000, 1, 5000], [5001, 5000, 5001]], [[4001, 1, 4000]])
+    });
+    assert.deepEqual(gone.sent, [[-4000, "SIGTERM"], [-5000, "SIGTERM"], [-5001, "SIGTERM"], [-4000, "SIGKILL"], [-5000, "SIGKILL"], [-5001, "SIGKILL"]]);
   });
 
   it("kills what a call that has just ended left in its own group even with no listing, and no group noted under it", () => {

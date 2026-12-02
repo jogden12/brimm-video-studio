@@ -257,7 +257,6 @@ async function runRender({ home, dir, name, profile, env, sandboxExec, limit, gr
   const at = new Date().toISOString();
   const under = new Map();
   const record = () => writeWhole(macWorkerFile(home), `${JSON.stringify({ pid: child.pid, start, dir, at, render: true, hf: [...under].map(([pid, began]) => ({ pid, start: began })) })}\n`);
-  if (child.pid) record();
   // HyperFrames starts its browser in a session of its own: while the render runs, the groups under it are noted (every `track` ms,
   // one listing a look), so that a browser left by a HyperFrames that died with no clean-up goes with the render all the same.
   const tracker = setInterval(() => {
@@ -284,6 +283,9 @@ async function runRender({ home, dir, name, profile, env, sandboxExec, limit, gr
     void stopCall(child.pid, { grace, gone: () => exited, wait, run, start });
   });
   try {
+    // Written here, where a write that fails still runs the end below: the render it has started is stopped, its clock and its
+    // look taken away, and nothing is left running that no record names.
+    if (child.pid) record();
     const { code, signal } = await closed;
     return { code, signal, out, timedOut };
   } finally {
@@ -299,7 +301,8 @@ async function runRender({ home, dir, name, profile, env, sandboxExec, limit, gr
         for (const row of rows) {
           if (row.group !== child.pid) continue;
           for (const one of groupsIn(rows, row.pid)) {
-            if (one.group !== child.pid && typeof one.start === "string" && !under.has(one.group) && under.size < UNDER_MOST) under.set(one.group, one.start);
+            // Not the member itself (groupsIn gives the process asked about first, as if it led a group: it is in the render's own).
+            if (one.group !== child.pid && one.group !== row.pid && typeof one.start === "string" && !under.has(one.group) && under.size < UNDER_MOST) under.set(one.group, one.start);
           }
         }
       }

@@ -923,6 +923,47 @@ describe("what a render starts in a session of its own goes with it", () => {
     }
   });
 
+  it("at its end, finds what a process still in its own group started in a session of its own, however many are in that group", async () => {
+    // Seventy-one processes are left in the render's group, more than Studio notes groups for; one of them started a child in a
+    // session of its own, which nothing noted while the render ran (no look was made). Only the look at the render's end can find it.
+    const w = world({ scenario: "late-child" });
+    const pidsOf = (name) => (existsSync(join(w.home, name)) ? readFileSync(join(w.home, name), "utf8").split("\n").map(Number).filter((pid) => pid > 1) : []);
+    try {
+      const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, settle: 300, track: 1 << 30 });
+      assert.equal(r.ok, false);
+      const [late] = pidsOf("late.pid");
+      assert.ok(late > 1, "the child in a session of its own was started");
+      await wait(() => !running(late), "what a process in the render's group started in a session of its own went with the render");
+      await wait(() => pidsOf("members.pids").every((pid) => !running(pid)), "and so did everything in its own group");
+    } finally {
+      for (const pid of [...pidsOf("late.pid"), ...pidsOf("members.pids")]) end(pid);
+    }
+  });
+
+  it("stops the render it has started when the Mac's record of it can't be written, and lets the Mac go", async () => {
+    const w = world({ scenario: "browser hang" });
+    // The record's place is taken by a folder that holds something: writing it fails, just after the render's program was started.
+    w.hold(() => {
+      mkdirSync(join(macWorkerFile(w.home), "in the way"), { recursive: true });
+      return [];
+    });
+    // Every listing of processes the render asks for (its look at what it leaves, at its end) is counted.
+    let listings = 0;
+    const run = (program, args, options) => {
+      if (program === "/bin/ps" && args.includes("-A")) listings++;
+      return w.deps.run(program, args, options);
+    };
+    const lines = [];
+    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, run, limit: 60000, track: 1 << 30, log: (line) => lines.push(line) });
+    assert.deepEqual(r, { ok: false, file: null, why: RENDER_SAY.failed });
+    assert.ok(lines.some((line) => /could not be done/.test(line)), lines.join(" | "));
+    assert.ok(listings >= 1, "its end was run: what it had started was looked for and stopped, not left running with no clock");
+    // Nothing of it is left: no process whose command names this made-up Mac's render.
+    const left = spawnSync("/bin/ps", ["-Ao", "pid=,command="], { encoding: "utf8" }).stdout.split("\n").filter((line) => line.includes(w.home) && /render\.py/.test(line));
+    assert.deepEqual(left, []);
+    assert.ok(!existsSync(macLock(w.home)), "and the Mac's lock is let go");
+  });
+
   it("a render whose program ends while a process in a session of its own holds its output ends, and leaves nothing running", async () => {
     const w = world({ scenario: "holder-session" });
     let holder = 0;

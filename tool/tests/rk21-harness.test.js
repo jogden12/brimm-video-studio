@@ -561,7 +561,8 @@ setInterval(() => {}, 1000);
       // The very command a real edit gets: the sandbox program, the profile, Reel Kit's Python, its page program, the project.
       const profileFile = join(dirname(settingsFileOf(w.home, "rk21")), "rk21.page.sb");
       const [ran] = w.sandboxRuns();
-      assert.deepEqual(ran.args, ["-f", profileFile, venvPython(w.home), "-I", w.serve, w.project, "--port", "8765"]);
+      const board = realpathSync.native(join(w.project, "storyboard"));
+      assert.deepEqual(ran.args, ["-f", profileFile, venvPython(w.home), "-I", w.serve, board, "--port", "8765"]);
       // And the very profile: the one pageProfile gives for the same inputs, as reelkit storyboard … local writes it.
       const settings = JSON.parse(readFileSync(join(w.home, "Library", "Application Support", "BRIMM Video", "settings.json"), "utf8"));
       const expected = pageProfile({
@@ -571,7 +572,7 @@ setInterval(() => {}, 1000);
       assert.equal(ran.profile, expected);
       assert.equal(readFileSync(profileFile, "utf8"), expected);
       const [page] = w.pageRuns();
-      assert.deepEqual(page.args, ["-I", w.serve, w.project, "--port", "8765"]);
+      assert.deepEqual(page.args, ["-I", w.serve, board, "--port", "8765"]);
       assert.equal(page.env.HF_HUB_OFFLINE, "1", "Reel Kit's quiet environment");
       assert.equal(page.env.HOME, w.home);
     } finally {

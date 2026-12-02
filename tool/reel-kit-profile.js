@@ -209,7 +209,8 @@ const PAGE_MACH = Object.freeze([
     the server follows links, so a link the worker left in that folder (to a file, or to her whole home) would be served to a page it
     wrote, in a browser that has the network. Under this profile the server reads only:
     - the system, as a render does (SYSTEM_READS), and the programs in `programs` by themselves (Reel Kit's Python, by its real path);
-    - `storyboard` itself, the folder's real path (the sandbox judges the path a link leads to, so a link out of it is refused
+    - `storyboard` itself, by the folder's own real path as it is given (never resolved again here: a throw when what is at that path
+      is no longer it; the sandbox judges the path a link leads to, so a link out of it, or one put at its path later, is refused
       whenever it is made), KIT's `storyboard/` (serve.py), and Reel Kit's Python and its venv in REEL_KIT_HOME;
     - never a `.env`, and nothing else of the home (every read the worker's sandbox denies is denied first);
     it writes only that folder's `notes.json` (her notes on the page, by that one name) and a few devices; and its network is its own
@@ -220,8 +221,12 @@ const PAGE_MACH = Object.freeze([
 export function pageProfile({ checkout, kit, rkHome, facts, storyboard, programs = [], port }) {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error(`pageProfile: ${JSON.stringify(port)} is not a port the page may listen on`);
   quoted(storyboard);
+  // The folder is named as it is given, and never resolved here: it is the real path its caller took inside the pinned folder
+  // (reel-kit-page.js pageStart), and a link put at that path since would otherwise be followed, and the folder it leads to (her
+  // whole home, say) written into the profile as the page's to read. A path that is not its own real path is refused.
+  if (placeOf(storyboard) !== storyboard) throw new Error("pageProfile: the storyboard folder is given by its own real path, and what is at that path now is not it");
   const box = workerSandbox({ checkout, project: dirname(storyboard), kit, rkHome, facts, tmp: join(rkHome, "tmp", "storyboard-page") }).filesystem;
-  const places = unique(bothSpellings(placeOf(storyboard)));
+  const places = unique(bothSpellings(storyboard));
   const reads = unique([...places, ...[join(kit, "storyboard"), join(rkHome, ".venv"), join(rkHome, "tools", "python")].map(placeOf).flatMap(bothSpellings)]);
   const run = unique(programs.filter((p) => typeof p === "string" && isAbsolute(p)));
   const looks = unique([...SYSTEM_LOOKS, ...[...reads, ...run].flatMap(above)]);

@@ -40,14 +40,16 @@ export function plainTree(dir) {
     written whole, in Studio's own place) and `base` (the environment's base: HOME and LANG). In this order:
     - KIT's storyboard/serve.py must be there: `{ why: "kit" }` when it is not;
     - the storyboard folder is found by going into it from the project itself (reel-kit-state.js pinned): only a real folder there,
-      reached by no link, with a notes file that is a plain file or none yet. Its real path is taken there, in the folder, never by
-      resolving its path, which sandboxed code could have pointed at any other folder just after it was looked at (that folder would
-      then be the page's to read, and its notes file to write). Then the folder is looked over (plainTree). `{ why: "folder" }`
-      otherwise;
-    - the profile (reel-kit-profile.js pageProfile: that folder by its real path, its notes.json to write, its own port and no other
-      network) is written to `profileFile`: `{ why: "profile" }` when it can't be.
+      reached by no link, with a notes file that is a plain file or none yet, and looked over there by its own names (plainTree).
+      Its real path is taken there, in the folder, never by resolving its path, which sandboxed code could have pointed at any other
+      folder just after it was looked at (that folder would then be the page's to read, and its notes file to write). `{ why:
+      "folder" }` otherwise;
+    - the profile (reel-kit-profile.js pageProfile: that folder by the real path just taken, used as it is and refused when what is
+      at that path is no longer it; its notes.json to write; its own port and no other network) is written to `profileFile`:
+      `{ why: "profile" }` when it can't be.
     Gives `{ program, args, env, storyboard }`: `program` and `args` are `sandbox-exec -f <profile> <Reel Kit's Python> -I <serve.py>
-    <dir> --port 8765`, `env` Reel Kit's quiet environment, `storyboard` the folder's real path. Nothing is started here. */
+    <storyboard> --port 8765` (the folder's real path, never the project: serve.py serves the folder it is given when it holds no
+    `storyboard` of its own), `env` Reel Kit's quiet environment, `storyboard` the folder's real path. Nothing is started here. */
 export function pageStart({ home, dir, checkout, facts, sandboxExec, profileFile, base }) {
   const python = venvPython(home);
   const serve = join(kitDir(home), "storyboard", "serve.py");
@@ -66,12 +68,13 @@ export function pageStart({ home, dir, checkout, facts, sandboxExec, profileFile
         if (e.code !== "ENOENT") throw e;
       }
       if (notes !== null && !notes.isFile()) throw new Error("its notes file is not a plain file");
+      // Looked over from inside it, by its own names.
+      if (!plainTree(".")) throw new Error("it holds what is no plain file or folder of its own");
       return realpathSync.native(".");
     }, { into: ["storyboard"] });
   } catch {
     return { why: "folder" };
   }
-  if (!plainTree(storyboard)) return { why: "folder" };
   const program = sandboxProgram(sandboxExec, "the local storyboard page");
   let real = python;
   try {
@@ -84,5 +87,7 @@ export function pageStart({ home, dir, checkout, facts, sandboxExec, profileFile
   } catch {
     return { why: "profile" };
   }
-  return { program, args: ["-f", profileFile, python, "-I", serve, dir, "--port", String(PAGE_PORT)], env: reelKitEnv({ home, node: process.execPath, base }), storyboard };
+  // The page program is handed the folder's own real path, never the project: given the project it would resolve the path again at
+  // every request, and serve the project's own root once its storyboard was gone.
+  return { program, args: ["-f", profileFile, python, "-I", serve, storyboard, "--port", String(PAGE_PORT)], env: reelKitEnv({ home, node: process.execPath, base }), storyboard };
 }

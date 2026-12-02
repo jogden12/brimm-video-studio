@@ -2052,6 +2052,42 @@ describe("a project swapped for a link while the worker ran is never looked over
     assert.equal(realpathSync(claude.runs()[0].cwd), realpathSync(w.project), "the worker ran in the project");
   });
 
+  it("starts no worker, stops serving and ends unsafe when its project is no longer its folder at the moment of the start", async () => {
+    const w = world();
+    const her = herFolder(w);
+    // The last thing written before the worker is started is the mark that it is working. Right after that mark, the project is
+    // moved away and a link to her folder put at its path: the start, made from inside the project, is refused.
+    let swapped = false;
+    pinHooks.afterRun = (dir) => {
+      if (swapped || dir !== w.project) return;
+      let state = null;
+      try {
+        state = JSON.parse(readFileSync("studio.json", "utf8"));
+      } catch {
+        state = null;
+      }
+      if (state?.state !== "working") return;
+      swapped = true;
+      renameSync(w.project, `${w.project} away`);
+      symlinkSync(her.hers, w.project);
+    };
+    const claude = standIn(w);
+    const lines = [];
+    let end;
+    try {
+      end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
+    } finally {
+      pinHooks.afterRun = null;
+    }
+    assert.ok(swapped, "the swap was made between the mark and the start");
+    assert.deepEqual([end.state, end.why], ["failed", "unsafe"]);
+    assert.deepEqual(claude.runs(), [], "no claude was started, in her folder or anywhere");
+    assert.deepEqual(readdirSync(her.hers).sort(), [".claude", "CLAUDE.md"]);
+    // And Studio is no longer serving HyperFrames requests for a worker that never ran: its answers' folder is taken away.
+    assert.ok(!existsSync(answersDirOf(w.rkHome, SLUG)), "serving was stopped");
+    assert.ok(lines.some((line) => /no longer the folder Studio made/.test(line)), lines.join(" | "));
+  });
+
   it("never marks a job queued through a link put at the project's path just before the mark", async () => {
     const w = world();
     const her = herFolder(w);

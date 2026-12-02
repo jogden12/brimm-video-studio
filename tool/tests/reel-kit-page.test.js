@@ -1,10 +1,15 @@
 // The sandbox-exec profile Reel Kit's local storyboard page runs in (reel-kit-profile.js pageProfile; the RK21 fix wave's W3). The page
 // is Python's own http.server on <project>/storyboard, which follows links, and what it serves was made by the worker and is opened in
 // her browser. No test runs the real sandbox-exec: the profile is text, read here rule by rule, the last match holding.
-import { describe, it } from "node:test";
+import { describe, it, after, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { kitDir, reelKitHome } from "../reel-kit.js";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { kitDir, reelKitHome, venvPython } from "../reel-kit.js";
+import { pageStart } from "../reel-kit-page.js";
 import { pageProfile } from "../reel-kit-profile.js";
+import { pinHooks } from "../reel-kit-state.js";
 import { factsOf } from "../settings.js";
 
 const FIXED = "/Users/sallie";
@@ -73,5 +78,103 @@ describe("the profile of the local storyboard page", () => {
   it("refuses a storyboard that is no whole path, and a path the profile can't hold", () => {
     assert.throws(() => pageProfile({ ...given, storyboard: "storyboard" }));
     assert.throws(() => pageProfile({ ...given, storyboard: `${project}/story"board\n` }));
+  });
+});
+
+describe("the start of the local storyboard page", () => {
+  const homes = [];
+  after(() => {
+    for (const home of homes) rmSync(home, { recursive: true, force: true });
+  });
+  afterEach(() => {
+    pinHooks.afterRun = null;
+    pinHooks.beforeStep = null;
+  });
+  /** A made-up Mac with Reel Kit's page program in place and one project with a storyboard; and what pageStart is given. */
+  function world() {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "rk page-")));
+    homes.push(home);
+    mkdirSync(join(kitDir(home), "storyboard"), { recursive: true });
+    writeFileSync(join(kitDir(home), "storyboard", "serve.py"), "# made up\n");
+    mkdirSync(dirname(venvPython(home)), { recursive: true });
+    writeFileSync(venvPython(home), "#!/bin/sh\n");
+    const project = join(home, "BRIMM Video Work", "Pricing", "Pricing, Reel 2 Reel Kit v1");
+    mkdirSync(join(project, "storyboard", "frames"), { recursive: true });
+    writeFileSync(join(project, "storyboard", "index.html"), "<!doctype html><title>the storyboard</title>");
+    writeFileSync(join(project, "storyboard", "frames", "f001.jpg"), "a frame");
+    const profileFile = join(home, "Library", "Application Support", "BRIMM Video", "storyboard-local.sb");
+    const given = {
+      home, dir: project, checkout: join(home, "Studio"), facts: factsOf(home, { root: join(home, "Dropbox", "BRIMM Video"), machine: "Mac Studio" }, { tmp: "/private/tmp", uid: 501, env: {} }),
+      sandboxExec: join(home, "sandbox-exec"), profileFile, base: { HOME: home }
+    };
+    return { home, project, storyboard: join(project, "storyboard"), profileFile, given };
+  }
+  /** Run `swap` once, right after pageStart has left the storyboard folder it went into (the pin that steps into `storyboard`). */
+  const afterThePin = (swap) => {
+    let inside = false;
+    let done = false;
+    pinHooks.beforeStep = (name) => {
+      if (name === "storyboard") inside = true;
+    };
+    pinHooks.afterRun = () => {
+      if (!inside || done) return;
+      done = true;
+      swap();
+    };
+  };
+
+  it("hands the page program the storyboard folder's own real path, and writes a profile that names that folder alone", () => {
+    const w = world();
+    const start = pageStart(w.given);
+    assert.equal(start.why, undefined);
+    assert.equal(start.storyboard, w.storyboard);
+    assert.deepEqual(start.args, ["-f", w.profileFile, venvPython(w.home), "-I", join(kitDir(w.home), "storyboard", "serve.py"), w.storyboard, "--port", "8765"]);
+    assert.ok(!start.args.includes(w.project), "never the project, which the page program would resolve again, and fall back to when its storyboard is gone");
+    const profile = readFileSync(w.profileFile, "utf8");
+    assert.ok(profile.includes(`(subpath "${w.storyboard}")`));
+    assert.ok(profile.includes(`(allow file-write* (literal "${w.storyboard}/notes.json")`));
+  });
+
+  it("writes no profile for another folder when a link is put at the storyboard's real path just after it was gone into", () => {
+    // Two swaps a worker's left-over process would time: to another folder of hers that holds a page, and to her whole home.
+    for (const target of ["another folder", "the home"]) {
+      const w = world();
+      const other = join(w.home, "Her other folder");
+      mkdirSync(other);
+      writeFileSync(join(other, "index.html"), "<!doctype html><title>hers</title>");
+      writeFileSync(join(other, "private.txt"), "hers\n");
+      const to = target === "the home" ? w.home : other;
+      afterThePin(() => {
+        renameSync(w.storyboard, `${w.storyboard} away`);
+        symlinkSync(to, w.storyboard);
+      });
+      const start = pageStart(w.given);
+      assert.equal(start.why, "profile", `${target}: nothing is started`);
+      assert.ok(!existsSync(w.profileFile), `${target}: no profile was written`);
+    }
+  });
+
+  it("looks the folder over from inside it: a link, or a file with a second name, starts nothing", () => {
+    const w = world();
+    symlinkSync(w.home, join(w.storyboard, "frames", "h"));
+    assert.equal(pageStart(w.given).why, "folder");
+    assert.ok(!existsSync(w.profileFile));
+  });
+});
+
+describe("the page's profile is given its folder by the folder's own real path", () => {
+  it("throws for a path that is not its own real path: a link is never resolved into the profile", () => {
+    const top = realpathSync(mkdtempSync(join(tmpdir(), "rk page link-")));
+    try {
+      mkdirSync(join(top, "home", "real"), { recursive: true });
+      symlinkSync(join(top, "home", "real"), join(top, "home", "storyboard"));
+      const facts2 = factsOf(join(top, "home"), { root: join(top, "home", "Dropbox", "BRIMM Video"), machine: "Mac Studio" }, { tmp: "/private/tmp", uid: 501, env: {} });
+      const more = { checkout: join(top, "Studio"), kit: join(top, "kit"), rkHome: join(top, "rk"), facts: facts2, programs: [], port: 8765 };
+      assert.throws(() => pageProfile({ ...more, storyboard: join(top, "home", "storyboard") }), /real path/);
+      const text = pageProfile({ ...more, storyboard: join(top, "home", "real") });
+      assert.ok(text.includes(`(subpath "${join(top, "home", "real")}")`));
+    } finally {
+      rmSync(top, { recursive: true, force: true });
+    }
   });
 });
