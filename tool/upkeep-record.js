@@ -1,10 +1,11 @@
 // Upkeep's record and its note, in Studio's support folder beside settings.json (design 5 and 6). The record, upkeep.json, keeps what
 // upkeep's last finish and last update came to: how many times a finish of one build failed, the code an update ended with, and when
-// upkeep last asked the feed. It holds no highest build: highest-build.json does that. The note, upkeep-note.json, says which build
-// began an update that is under way. It is written when the update begins and once more at the hand-over, and its file's time is the
-// time of that write: a fresh note means the bundle is about to be swapped, so the window stays shut and upkeep waits. Both files are
-// written to a temp name beside them and renamed into place, as writeSetUp does. This file imports only node's own modules and
-// settings.js, so that health.js can import it without a cycle.
+// upkeep's updater last ended with nothing installed (looked). It holds no highest build: highest-build.json does that. The note,
+// upkeep-note.json, says which build began an update that is under way. It is written when the update begins and once more at the
+// hand-over, and its file's time is the time of that write; the Swift half also sets that time, with nothing written, when the
+// updater says it is installing now. A fresh note means the bundle is about to be swapped, so the window stays shut and upkeep
+// waits. Both files are written to a temp name beside them and renamed into place, as writeSetUp does. This file imports only node's
+// own modules and settings.js, so that health.js can import it without a cycle.
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { settingsFile } from "./settings.js";

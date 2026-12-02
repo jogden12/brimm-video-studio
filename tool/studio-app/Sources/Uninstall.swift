@@ -1,7 +1,8 @@
 // Uninstall: the app asks busy.js whether this Mac is at work, and only when it is not runs install.sh --remove, which stops both
-// launch agents and deletes their files and leaves the folders, the settings and the model. It runs install.sh through run-lock.js,
-// so it first waits for a setup, a repair or an update under way to finish, and says so when one outlasts the wait. It imports only
-// Foundation, so studio-check is compiled from it.
+// launch agents and deletes their files and leaves the folders, the settings and the model. Its first ask, busy.js idle-why, ends at
+// once while a setup, a repair, an update or Studio Check holds the one-run lock, so nothing is stopped then. It runs install.sh
+// through run-lock.js, which waits only for a run that took the lock after that ask, and says so when one outlasts the wait. It
+// imports only Foundation, so studio-check is compiled from it.
 import Foundation
 
 /// What Uninstall gave: the background job was removed, or a sentence to show.
