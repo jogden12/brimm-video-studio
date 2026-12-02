@@ -106,7 +106,7 @@ Whichever is chosen, the render profile needs the three additions (a code change
 
 **Jason chose 1 (2026-11-24):** Studio runs HyperFrames itself, outside Claude Code's sandbox, under its own `sandbox-exec` profile with the three additions; Python and ffmpeg stay in Claude Code's sandbox. To build, test first: the render profile's three additions; one Studio-owned HyperFrames wrapper named in the worker's `sandbox.excludedCommands`, under that profile, as the only way the worker reaches `check`, `lint`, `snapshot` and a card's `render`; the guard and WORKER.md naming it; and first of all, by hand, that `excludedCommands` applies with `allowUnsandboxedCommands: false`. Then the rest of RK21. No real Reel Kit edit or render runs before then.
 
-## RK21, option 1 built (2026-12-01, on Jason's MacBook: tests only)
+## RK21, option 1 built (2026-12-01, on the Mac Studio, in a worktree: tests and stand-ins only)
 
 **A gap in the plan above, found before building.** One wrapper in `sandbox.excludedCommands` reaches only the worker's own commands. Reel Kit 1.2.0 also starts HyperFrames from inside its own Python, through the `npx` first on PATH (`pipeline/common.py`): `storyboard.py` (a snapshot, in every edit's storyboard step), `fxsandbox.py` (through it), `fxclip.py` (a showcase effect's clip render), `cutout.py` (`remove-background`), and `onboarding/board.py` in a style job. Those are children of a sandboxed Python, so they would stay in Claude Code's sandbox, where Chrome can't start: no storyboard could be made.
 
