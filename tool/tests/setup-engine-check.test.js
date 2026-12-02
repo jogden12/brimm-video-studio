@@ -3,10 +3,14 @@
 // stops keeps its code for the next check. Studio Check itself is a stand-in here (the harness's, or the test's own).
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { updateCheck } from "../health.js";
 import { readLastRun } from "../health-status.js";
-import { readSetUp } from "../set-up.js";
+import { readSetUp, setUpFile } from "../set-up.js";
+import { afterFinish } from "../upkeep.js";
+import { readUpkeep, writeUpkeep } from "../upkeep-record.js";
+import { WHOLE } from "./app-copy.js";
 import { drive, mac } from "./setup-harness.js";
 
 const EVERY_APP = ["claude-app", "dropbox", "hyperframes"];
@@ -160,6 +164,70 @@ describe("the engine's Studio Check", () => {
       assert.equal(code, 0);
       assert.deepEqual(checkBars(events), []);
       assert.deepEqual(checks, []);
+    });
+  });
+});
+
+describe("a finish of this build that upkeep saw fail, once a run ends well", () => {
+  /** The app copy's build, as buildOf gives it. */
+  const BUILD = { mode: "installed", ...WHOLE, broken: false };
+  const T = Date.parse("2026-12-02T10:00:00.000Z");
+  /** A Studio Check that answers only the update check, the real one, as the run's own check sees it. */
+  const updateChecks = () => {
+    const seen = [];
+    return { seen, studioCheck: async ({ home, build }) => (seen.push(updateCheck({ home, build })), {}) };
+  };
+  /** Upkeep's record after `n` finishes of build 142 that ended with `code`, as upkeep writes it. */
+  const failedFinishes = (home, n, code = "root") => {
+    for (let i = 0; i < n; i++) writeUpkeep(home, afterFinish(readUpkeep(home), BUILD, { code }, true, T + i * 900000));
+    return readUpkeep(home);
+  };
+
+  it("an update that ends well, upkeep's retry or the window's after three, reports update ok from its own check", async () => {
+    for (const failures of [1, 3]) {
+      await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
+        answering(m);
+        const before = failedFinishes(m.home, failures);
+        assert.equal(before.outcome.code, "root");
+        assert.equal(updateCheck({ home: m.home, build: BUILD }), "fail:unfinished");
+        const { seen, studioCheck } = updateChecks();
+        const { code } = await drive(m, { run: "update", studioCheck });
+        assert.equal(code, 0);
+        assert.deepEqual(seen, ["ok"], `${failures} failures`);
+        // The engine writes nothing of upkeep's: its record is upkeep's own.
+        assert.deepEqual(readUpkeep(m.home), before);
+      });
+    }
+  });
+
+  it("an outcome of this build that no failed finish wrote is still said: a repair does not hide an update's fault", async () => {
+    await withMac({ settings: "installed", record: "this", apps: EVERY_APP }, async (m) => {
+      answering(m);
+      // The updater's step ended needing a person: upkeep's `ended` writes no finish.
+      writeUpkeep(m.home, { version: 1, finish: null, outcome: { code: "needs-person", build: 142, at: new Date(T).toISOString() }, looked: { at: new Date(T).toISOString() } });
+      const { seen, studioCheck } = updateChecks();
+      assert.equal((await drive(m, { run: "repair", studioCheck })).code, 0);
+      assert.deepEqual(seen, ["fail:needs-person"]);
+    });
+    await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
+      answering(m);
+      // A finish of this build failed, and an outcome of another kind was written after it.
+      const record = failedFinishes(m.home, 1);
+      writeUpkeep(m.home, { ...record, outcome: { code: "timeout", build: 142, at: new Date(T + 3600000).toISOString() } });
+      const { seen, studioCheck } = updateChecks();
+      assert.equal((await drive(m, { run: "update", studioCheck })).code, 0);
+      assert.deepEqual(seen, ["fail:timeout"]);
+    });
+  });
+
+  it("a run whose set-up.json cannot be written still reports the update unfinished", async () => {
+    await withMac({ settings: "installed", record: "none", apps: EVERY_APP }, async (m) => {
+      answering(m);
+      mkdirSync(join(setUpFile(m.home), "held"), { recursive: true });
+      failedFinishes(m.home, 1);
+      const { seen, studioCheck } = updateChecks();
+      assert.equal((await drive(m, { run: "update", studioCheck })).code, 0);
+      assert.deepEqual(seen, ["fail:unfinished"]);
     });
   });
 });
