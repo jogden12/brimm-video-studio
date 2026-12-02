@@ -766,3 +766,79 @@ describe("a change's working copy is taken away in the change's own folder", () 
     }
   });
 });
+
+describe("a change's working copy is read only as a folder of the change's own (V33)", () => {
+  /** A valid pack outside the change, of the kind a link left by the style job could lead to (another project's `style/`, a copy kept in
+      her pack): a copy of the change's working copy, with a line of its own in STYLE.md and a board frame of its own. */
+  const otherPack = (w, dir) => {
+    const other = join(w.t.dir, "another project", "style");
+    mkdirSync(dirname(other), { recursive: true });
+    cpSync(join(dir, "style"), other, { recursive: true });
+    writeFileSync(join(other, "STYLE.md"), `${readFileSync(join(other, "STYLE.md"), "utf8")}\nNOT HERS: from another pack.\n`);
+    writeFileSync(join(other, "board", "img", "hifi.jpg"), "another pack's frame");
+    return other;
+  };
+
+  it("refuses a change whose style is a link the style job left, and copies nothing of where it leads", async () => {
+    const w = world();
+    const before = filesOf(w.her);
+    assert.equal((await style(w, ["change", "Make the captions a little bigger."])).code, 0);
+    // The worker's claude, which at its end leaves a link to another valid pack where the working copy was.
+    const away = join(w.t.dir, "another project from the job", "style");
+    const inner = claudeOf(w, { captions: { hifi: { size: 60 } } });
+    const program = join(w.t.dir, "claude-then-link");
+    writeFileSync(program, `#!/bin/sh\n'${inner}' "$@"\ncode=$?\nmkdir -p '${dirname(away)}'\ncp -R style '${away}'\nprintf '\\nNOT HERS: from another pack.\\n' >> '${away}/STYLE.md'\nrm -rf style\nln -s '${away}' style\nexit $code\n`);
+    chmodSync(program, 0o755);
+    const [, args] = w.t.started.at(-1);
+    const words = args.slice(2);
+    w.live.clear();
+    const said = [];
+    const code = await editMain(["reelkit", ...words], {
+      ...w.t.ctx.deps, env: {}, say: (line) => said.push(line),
+      reelKit: { ...w.t.ctx.deps.reelKit, shipped: w.shipped, claude: program, run, every: 20, grace: 200 }
+    });
+    const dir = changeDir(w.t.home, words[3]);
+    assert.equal(code, 1, said.join("\n"));
+    assert.equal(readState(dir).state, "refused");
+    assert.equal(readState(dir).why, STYLE_SAY.noBoard);
+    // The link is taken away, and what it led to is as the job left it.
+    assert.ok(!existsSync(join(dir, "style")));
+    assert.match(readFileSync(join(away, "STYLE.md"), "utf8"), /NOT HERS/);
+    // Nothing of it is shown, or kept on her yes.
+    const shown = await style(w, ["show"]);
+    assert.equal(herLines(shown.said)[0], STYLE_SAY.notKept(STYLE_SAY.noBoard));
+    assert.equal(pageOf(w.t.home, `style-${words[3]}`), null);
+    assert.deepEqual((await style(w, ["yes"])).said, [STYLE_SAY.noWaiting]);
+    assert.deepEqual(filesOf(w.her), before);
+  });
+
+  it("never stages or adopts the pack a link at the change's style leads to", async () => {
+    const w = world();
+    const before = filesOf(w.her);
+    assert.equal((await style(w, ["change", "Make the captions a little bigger."])).code, 0);
+    const ran = await runChange(w, { captions: { hifi: { size: 60 } } });
+    assert.equal(ran.code, 0, ran.said.join("\n"));
+    const dir = changeDir(w.t.home, ran.stamp);
+    // Seen once, as it was made: her yes is then taken.
+    assert.deepEqual(herLines((await style(w, ["show"])).said), [STYLE_SAY.ready]);
+    const page = pageOf(w.t.home, `style-${ran.stamp}`);
+    // Then a link to another valid pack where the working copy was.
+    const other = otherPack(w, dir);
+    const was = filesOf(other);
+    rmSync(join(dir, "style"), { recursive: true, force: true });
+    symlinkSync(other, join(dir, "style"));
+    // `show` stages nothing of it.
+    const shown = await style(w, ["show"]);
+    assert.deepEqual([shown.code, herLines(shown.said)], [1, [STYLE_SAY.notStaged]]);
+    assert.equal(pageOf(w.t.home, `style-${ran.stamp}`).version, page.version, "no new version of the page");
+    // Her yes keeps nothing of it: the change is refused, the link taken away, and the pack it led to left as it was.
+    const yes = await style(w, ["yes"]);
+    assert.deepEqual([yes.code, yes.said], [1, [STYLE_SAY.noBoard]]);
+    assert.deepEqual(filesOf(w.her), before);
+    assert.doesNotMatch(readFileSync(join(w.her, "STYLE.md"), "utf8"), /NOT HERS/);
+    assert.equal(readState(dir).state, "refused");
+    assert.ok(!existsSync(join(dir, "style")));
+    assert.deepEqual(filesOf(other), was);
+    assert.deepEqual((await style(w, ["back"])).said, [STYLE_SAY.noBackups], "no copy of her pack kept for it");
+  });
+});
