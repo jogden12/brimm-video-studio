@@ -178,6 +178,13 @@ describe("fleet.js's report", () => {
     const j = JSON.parse((await command(["--json", "--releases", rel, "--root", root, "--appcast", join(rel, "missing.xml")], deps)).text);
     assert.equal(j.feedRead, false);
   });
+  it("counts an --appcast file that does not hold <rss as a feed not read", async () => {
+    for (const text of ["", "not xml at all", "<html><body>Not found</body></html>"]) {
+      writeFileSync(join(rel, "appcast.xml"), text);
+      const r = await command(["--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")], deps);
+      assert.equal(r.text.split("\n")[0], "The update feed could not be read, so which build is newest is not known.");
+    }
+  });
   it("says the feed could not be read, and still reports", async () => {
     const r = await command(["--releases", rel, "--root", root], deps);
     assert.equal(r.status, 0);

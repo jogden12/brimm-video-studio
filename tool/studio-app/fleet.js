@@ -241,12 +241,17 @@ function readList(releases, deps) {
   return why ? { fault: `fleet.json in the releases folder cannot be used: ${why}` } : { list };
 }
 
+/** Whether `text` can be an appcast: a string no longer than APPCAST_MAX_CHARS that holds "<rss". */
+const feedText = (text) => typeof text === "string" && text.length <= APPCAST_MAX_CHARS && /<rss\b/.test(text);
+
 /** The appcast's items, from `file` when one is given, else from the live feed: { items, feedRead }, with no items and feedRead
-    false when it cannot be read. */
+    false when it cannot be read or is not an appcast (feedText). */
 async function itemsOf(file, deps) {
   if (file !== undefined) {
     try {
-      return { items: appcastItems(deps.readFile(file)), feedRead: true };
+      const text = deps.readFile(file);
+      if (!feedText(text)) return { items: [], feedRead: false };
+      return { items: appcastItems(text), feedRead: true };
     } catch {
       return { items: [], feedRead: false };
     }
@@ -258,7 +263,7 @@ async function itemsOf(file, deps) {
     const response = await deps.fetch(FEED, { headers: { "user-agent": USER_AGENT }, redirect: "error", signal: controller.signal });
     if (!response.ok) return { items: [], feedRead: false };
     const text = await response.text();
-    if (typeof text !== "string" || text.length > APPCAST_MAX_CHARS || !/<rss\b/.test(text)) return { items: [], feedRead: false };
+    if (!feedText(text)) return { items: [], feedRead: false };
     return { items: appcastItems(text), feedRead: true };
   } catch {
     return { items: [], feedRead: false };
