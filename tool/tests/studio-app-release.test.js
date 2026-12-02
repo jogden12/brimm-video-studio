@@ -279,6 +279,9 @@ describe("release.js", () => {
       assert.equal(bad.status, 1, said(bad));
       assert.equal(bad.stdout, `${NOT_SIGNED_BY_PIN}\n`);
       assert.equal(js("signed", file, "2", zipFile).status, 2);
+      const unread = js("signed", file, "2", join(root, "none", BETA2.zip), KEY);
+      assert.equal(unread.status, 1, said(unread));
+      assert.equal(unread.stdout, "The new zip cannot be read, so its signature was not checked.\n");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -447,6 +450,7 @@ describe("release.sh", { skip: notAMac }, () => {
       assert.equal(/^(cf|notarytool) /m.test(w.ranText()), false);
       assert.equal(readFileSync(join(w.releases, BETA2.zip)).equals(readFileSync(w.zip(BETA2.version))), true);
       assert.deepEqual(w.tmpLeft(), []);
+      assert.ok(made.stdout.startsWith(`Made ${join(w.releases, "appcast.xml")} for BRIMM Video Studio ${BETA2.version}, build 2, tagged for the early Macs.\n`), made.stdout);
 
       // Every release is tagged beta, whatever its version.
       w.clearRan();
@@ -523,6 +527,7 @@ describe("release.sh", { skip: notAMac }, () => {
       assert.equal(printed.status, 0, said(printed));
       assert.equal(printed.stdout.trim().split("\n").pop(), "Nothing was done.");
       assert.ok(printed.stdout.includes("the first release"), printed.stdout);
+      assert.ok(printed.stdout.startsWith(`A release of BRIMM Video Studio ${BETA2.version}, build 2, tagged for the early Macs, the first release.`), printed.stdout);
       assert.ok(printed.stdout.includes("--maximum-versions 0"), printed.stdout);
       assert.equal(printed.stdout.includes("generate_keys"), false, printed.stdout);
       assert.equal(w.ranText(), "");
