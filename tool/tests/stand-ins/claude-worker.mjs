@@ -92,6 +92,12 @@ function styleStep(step) {
   }
 }
 
+// As the real Claude Code does at each start, in the folder it is started in: its own staging folder for file writes, empty.
+try {
+  mkdirSync(join(cwd, ".claude", ".cc-writes"), { recursive: true, mode: 0o700 });
+} catch {
+  // The folder is not one it can make it in (a test's project that is a link, say).
+}
 emit({ type: "system", subtype: "init", cwd, model: after("--model"), permissionMode: scenario === "unsafe-init" ? "bypassPermissions" : after("--permission-mode"),
   tools: ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "Agent"], mcp_servers: [], claude_code_version: process.env.CLAUDE_WORKER_VERSION || "2.1.318" });
 if (scenario === "hook") for (const call of JSON.parse(process.env.CLAUDE_WORKER_CALLS ?? "[]")) hook.push({ call: call.tool_name, decision: askHook(call) });
@@ -121,6 +127,17 @@ for (const [i, step] of steps.entries()) {
     symlinkSync(join(process.env.HOME, "her-folder"), cwd);
     cwd = join(process.env.TMPDIR, "moved project");
     process.chdir(cwd);
+  }
+  if (scenario === "swap-folder" && i === 0) {
+    // The other thing the worker could do to its own write root: the project moved into its temp folder, and a new folder of its own
+    // making at its path, holding one of Studio's own names. Then it stays until it is stopped.
+    const moved = join(process.env.TMPDIR, "moved project");
+    renameSync(cwd, moved);
+    mkdirSync(cwd);
+    writeFileSync(join(cwd, "CLAUDE.md"), "the worker's own\n");
+    cwd = moved;
+    process.chdir(cwd);
+    for (;;) await pause(1000);
   }
   if (scenario === "plant" && i === 0) {
     // What a worker could leave by making the names in its temp folder and moving the folder in: the moves stood in by writes.

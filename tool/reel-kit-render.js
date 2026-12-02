@@ -525,7 +525,13 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
     }
     const name = `${slug}-v${nextRender(dir, slug, state)}`;
     const began = new Date(ctx.now ? ctx.now() : Date.now());
-    freshTmp(tmp);
+    try {
+      freshTmp(tmp);
+    } catch (e) {
+      log(`The temp folder of Reel Kit's render of ${slug} could not be made fresh (${e.code || e.message}), so nothing was rendered: Jason takes away what an earlier render left there.`);
+      mark({ rendering: undefined });
+      return refuse(RENDER_SAY.failed);
+    }
     tmpRoot = rootOf(tmp);
     // The copy is made from the project's folder itself (pinned), by its own names: what a link at its path leads to is never
     // copied to where the render's code can read it.

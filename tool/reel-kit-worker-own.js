@@ -31,7 +31,7 @@
 // out of the project). Every other look, and any look of a project not marked, sets them aside as before.
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { readCapped } from "./reel-kit-project.js";
 import { pinned, unpinned } from "./reel-kit-state.js";
@@ -196,6 +196,35 @@ function asideFor(aside) {
   }
 }
 
+/** What Claude Code itself leaves in the folder it is started in: a folder `.claude`, spelled so, holding its staging folder for file
+    writes, `.cc-writes` (its program writes a new file there and renames it over the one it replaces; lock-k0 findings, item 8: made
+    at each start, empty, mode 0700). The real worker's `claude` leaves one in every project it runs in. */
+const CLAUDES = ".claude";
+const CLAUDES_WRITES = ".cc-writes";
+
+/** Take away the entry `rel` of the project at `real` (the folder `at`, by lstat) when it is exactly what Claude Code leaves: a folder
+    named `.claude` that holds one thing, an empty folder `.cc-writes`. Both are taken away with rmdir, which takes no folder that
+    holds anything and no link, each in its own folder, gone into from the project itself (reel-kit-state.js pinned). Whether it was
+    taken away: anything else under the name (a file beside it, a `.cc-writes` that holds something, a link, another spelling) is
+    left as it is, for the look to set aside as planted. Nothing is ever deleted that holds a byte. */
+function takeClaudes(real, at, rel) {
+  const parts = rel.split("/");
+  if (parts.pop() !== CLAUDES) return false;
+  try {
+    const emptied = pinned(real, () => {
+      const names = readdirSync(".");
+      if (names.length !== 1 || names[0] !== CLAUDES_WRITES || !lstatSync(CLAUDES_WRITES).isDirectory()) return false;
+      rmdirSync(CLAUDES_WRITES);
+      return true;
+    }, { root: idOf(at), into: [...parts, CLAUDES] });
+    if (!emptied) return false;
+    pinned(real, () => rmdirSync(CLAUDES), { root: idOf(at), into: parts });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Why an entry could not be set aside, in a few words. */
 const whyLeft = (e) => (e.code === "EXDEV" ? "Studio's set-aside folder is on another disk, and nothing is ever copied there" : e.code === "ESTALE" ? e.message : e.code || e.message);
 
@@ -207,8 +236,11 @@ const whyLeft = (e) => (e.code === "EXDEV" ? "Studio's set-aside folder is on an
     (reel-kit-state.js pinned: the project the folder looked over, every folder on the way a folder of its own and no link), where
     the entry must be the one the walk saw (device and inode); if not, or the rename fails (EXDEV, when `aside` is on another
     disk: never a copy and a delete), it is left where it is and said to be still in the project. What landed is looked at again, and
-    said loudly when it is not what was found. Gives { planted, left }: the paths found, and those of them not moved. A project that
-    can't be looked over gives UNSEEN in both, with a line of its own. Never throws, never copies, deletes or writes over anything.
+    said loudly when it is not what was found. Before that, what Claude Code itself leaves where it was started (an empty
+    `.claude/.cc-writes`, takeClaudes) is taken away, with no line: it is there after every run of the real worker, and is no one's
+    planting. Gives { planted, left, took }: the paths found, those of them not moved, and the `.claude` folders taken away. A
+    project that can't be looked over gives UNSEEN in the first two, with a line of its own. Never throws, never copies or writes
+    over anything, and deletes nothing but those empty folders.
     `leave(rel, { kind })` says an entry found is let be, as `appsOwn` lets the app's own .claude folder be in a project Studio opened in
     the app: none by default. `entries` and `rename` are ownEntries and renameSync (a test's, to change the tree between the steps;
     `rename` is given the entry's own name, the process being in its folder, and the whole path it goes to).
@@ -222,14 +254,17 @@ export function sweepOwn({ file, dir, aside, said, log = () => {}, entries = own
     const at = lstatSync(dir);
     if (!at.isDirectory() || (root !== undefined && idOf(at) !== root)) {
       log(`${said}, its folder is no longer the folder Studio made (it was replaced, by a link or another folder), so it was not looked over.`);
-      return { planted: [UNSEEN], left: [UNSEEN] };
+      return { planted: [UNSEEN], left: [UNSEEN], took: [] };
     }
     const real = realpathSync.native(dir);
     const found = entries(real);
     if (found === null) {
       log(`${said}, the project could not be looked over.`);
-      return { planted: [UNSEEN], left: [UNSEEN] };
+      return { planted: [UNSEEN], left: [UNSEEN], took: [] };
     }
+    // What Claude Code itself leaves where it was started is taken away first (but what `leave` lets be: the app's own).
+    const took = [...found].filter(([rel, saw]) => saw.kind === "folder" && !leave(rel, saw) && takeClaudes(real, at, rel)).map(([rel]) => rel).sort();
+    for (const rel of took) found.delete(rel);
     const noted = new Map(readOwn(file).map((entry) => [entry.path, entry]));
     const studios = (rel) => {
       const entry = noted.get(rel);
@@ -284,10 +319,10 @@ export function sweepOwn({ file, dir, aside, said, log = () => {}, entries = own
         log(`${what}: it could not be set aside (${whyLeft(e)}), and is still in the project.`);
       }
     }
-    return { planted, left };
+    return { planted, left, took };
   } catch (e) {
     log(`${said}, the project could not be looked over (${e.code || e.message}).`);
-    return { planted: [UNSEEN], left: [UNSEEN] };
+    return { planted: [UNSEEN], left: [UNSEEN], took: [] };
   }
 }
 

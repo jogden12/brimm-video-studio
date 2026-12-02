@@ -290,14 +290,17 @@ export function workerEnv({ home, node, base, tmp, slug }) {
   };
 }
 
-/** Make the run's temporary folder fresh: what an earlier run left there taken away (a link in its place taken away as a link). */
+/** Make the run's temporary folder fresh: what an earlier run left there taken away (a link in its place taken away as a link). Throws
+    when what is there can't be taken away, or the folder can't be made: a run is never started in a temp folder that holds an earlier
+    run's files (the caller fails its job by name). */
 export function freshTmp(tmp) {
+  let there = null;
   try {
-    const there = lstatSync(tmp);
-    rmSync(tmp, { recursive: there.isDirectory(), force: true });
-  } catch {
-    // none there
+    there = lstatSync(tmp);
+  } catch (e) {
+    if (e.code !== "ENOENT") throw e;
   }
+  if (there !== null) rmSync(tmp, { recursive: there.isDirectory(), force: true });
   mkdirSync(tmp, { recursive: true });
 }
 
@@ -474,7 +477,12 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
   const given = resume ? (job === "revise" || job === "style" ? keptNotes(home, slug) : []) : notesOf(notes);
   if (!resume) writeWhole(jobNotesFile(home, slug), `${JSON.stringify(given, null, 2)}\n`);
   const tmp = workerTmp(home, slug);
-  freshTmp(tmp);
+  try {
+    freshTmp(tmp);
+  } catch (e) {
+    log(`The temp folder of Reel Kit's worker for ${slug} could not be made fresh (${e.code || e.message}), so no worker was started: Jason takes away what an earlier run left there.`);
+    return fail("tmp");
+  }
   // A style job runs Reel Kit's style.py through Studio's offline wrapper: put there whole from this checkout, where the worker can read
   // it and never write it (styleWrapperOf).
   if (job === "style") {
