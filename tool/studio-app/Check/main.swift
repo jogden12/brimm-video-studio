@@ -687,6 +687,12 @@ func checkSlept(_ args: [String]) -> Never {
     emit(slept(lastMarked: secondsOf(words[0]), now: secondsOf(words[1])))
 }
 
+/// upkeep-marker-due <last marked|none> <now> <slept yes|no>: whether upkeep writes the marker, both times awake ones.
+func checkUpkeepMarkerDue(_ args: [String]) -> Never {
+    let words = exactly(3, args, "upkeep-marker-due")
+    emit(upkeepMarkerDue(lastMarked: ageOf(words[0]), now: secondsOf(words[1]), slept: yesNo(words[2])))
+}
+
 /// idle-gave-up <now> <began>.
 func checkIdleGaveUp(_ args: [String]) -> Never {
     let words = exactly(2, args, "idle-gave-up")
@@ -819,6 +825,7 @@ case "no-line": checkNoLine(rest)
 case "upkeep-files": checkUpkeepFiles(rest)
 case "window-waits": checkWindowWaits(rest)
 case "slept": checkSlept(rest)
+case "upkeep-marker-due": checkUpkeepMarkerDue(rest)
 case "idle-gave-up": checkIdleGaveUp(rest)
 case "other-copies": checkOtherCopies(rest)
 case "after-updater": checkAfterUpdater(rest)

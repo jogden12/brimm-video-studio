@@ -10,7 +10,8 @@ let updatingNotice = "BRIMM Video Studio is updating itself. Open it again in a 
 
 /// Upkeep's times, in seconds: the longest the wait for an idle Mac lasts, the longest the updater's cycle lasts before it unpacks,
 /// the longest an unpacking lasts before the update is handed over, how long the note stays fresh, how long the marker stays live,
-/// and the gap between two writes of the marker that means the Mac slept.
+/// and the gap between two writes of the marker that means the Mac slept. The three limits count time the Mac is awake; the gap is
+/// the wall clock's, which goes on while the Mac sleeps.
 let upkeepIdleLimit = 600.0
 let upkeepUpdateLimit = 1800.0
 let upkeepUnpackLimit = 600.0
@@ -89,8 +90,16 @@ func windowWaits(noteAge: Double?, markerAge: Double?) -> Bool {
     return -upkeepMarkerLive <= markerAge && markerAge < upkeepMarkerLive
 }
 
-/// Whether the Mac slept between the marker's write at `lastMarked` and `now`.
+/// Whether the Mac slept between the marker's write at `lastMarked` and `now`, both on the wall clock.
 func slept(lastMarked: Double, now: Double) -> Bool { now - lastMarked > upkeepSleptAfter }
+
+/// Whether upkeep writes the marker at `now`: the first time (`lastMarked` nil), at once when the Mac `slept`, and whenever
+/// updateMarkEvery seconds have passed since the last write at `lastMarked`. Both times count time the Mac is awake, which never
+/// steps back, so a wall clock set back never stops the marker.
+func upkeepMarkerDue(lastMarked: Double?, now: Double, slept: Bool) -> Bool {
+    guard let lastMarked else { return true }
+    return slept || now - lastMarked >= updateMarkEvery
+}
 
 /// Whether the wait for an idle Mac that began at `began` has lasted long enough by `now` to be given up.
 func idleGaveUp(now: Double, began: Double) -> Bool { now - began >= upkeepIdleLimit }

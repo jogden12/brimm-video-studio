@@ -44,8 +44,13 @@ func runSilentUpdate(app: String, updates: String) -> Int32 {
     let environment = ProcessInfo.processInfo.environment
     let me = getpid()
 
-    /// The clock, in seconds. It is the wall clock, which goes on while the Mac sleeps, so a sleep shows as a gap.
-    func now() -> Double { Date().timeIntervalSinceReferenceDate }
+    /// The time the Mac has been awake, in seconds: ProcessInfo's systemUptime, which stops while the Mac sleeps and never steps
+    /// back. Every limit here counts it, so a lid shut during a download adds nothing to the thirty minutes.
+    func awake() -> Double { ProcessInfo.processInfo.systemUptime }
+
+    /// The wall clock, in seconds, which goes on while the Mac sleeps. It is read only to see that the Mac slept between two writes
+    /// of the marker, where it is what tells.
+    func wall() -> Double { Date().timeIntervalSinceReferenceDate }
 
     /// Runs one short program, given lookLimit. A command line that is nil cannot be started and gives 127.
     func short(_ command: Command?) -> (status: Int32, out: String, err: String) {
@@ -76,19 +81,19 @@ func runSilentUpdate(app: String, updates: String) -> Int32 {
     /// One turn of the main run loop, in which the updater's calls are answered.
     func turn() { _ = RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.5)) }
 
-    var lastMarked: Double?
+    /// When the marker was last written, on both clocks.
+    var lastMarked: (awake: Double, wall: Double)?
     var idleBefore = false
     var lastAsked = -Double.infinity
 
-    /// Writes the marker the first time, whenever updateMarkEvery has passed, and at once after a sleep. A sleep starts the
-    /// two-idle count again.
+    /// Writes the marker the first time, whenever updateMarkEvery seconds awake have passed, and at once after a sleep, which only
+    /// the wall clock tells. A sleep starts the two-idle count again.
     func keepMarker() {
-        let at = now()
-        let asleep = lastMarked.map { slept(lastMarked: $0, now: at) } ?? false
+        let asleep = lastMarked.map { slept(lastMarked: $0.wall, now: wall()) } ?? false
         if asleep { idleBefore = false }
-        guard asleep || lastMarked.map({ at - $0 >= updateMarkEvery }) ?? true else { return }
+        guard upkeepMarkerDue(lastMarked: lastMarked?.awake, now: awake(), slept: asleep) else { return }
         _ = short(marker.begin)
-        lastMarked = now()
+        lastMarked = (awake: awake(), wall: wall())
     }
 
     // 1 and 2: another copy of the app ends the run before it begins, and after it, with the window's code.
@@ -100,15 +105,15 @@ func runSilentUpdate(app: String, updates: String) -> Int32 {
     }
 
     // 3: two idle answers in a row, asked every checkEvery seconds, or the wait is given up.
-    let waitBegan = now()
+    let waitBegan = awake()
     waiting: while true {
         keepMarker()
-        if now() - lastAsked >= checkEvery {
-            lastAsked = now()
+        if awake() - lastAsked >= checkEvery {
+            lastAsked = awake()
             let next = idle(before: idleBefore)
             idleBefore = idleAfter(next, before: idleBefore)
             if next == .go { break waiting }
-            if idleGaveUp(now: now(), began: waitBegan) {
+            if idleGaveUp(now: awake(), began: waitBegan) {
                 _ = upkeep(["ended", "--code", "busy"])
                 return 0
             }
@@ -154,21 +159,21 @@ func runSilentUpdate(app: String, updates: String) -> Int32 {
     // that ends with nothing wrong after it is handed over, whichever of the updater's two last calls comes first.
     updater.onSaid = { said in
         guard result == nil else { return }
-        if said == .unpacking && unpackingSince == nil { unpackingSince = now() }
+        if said == .unpacking && unpackingSince == nil { unpackingSince = awake() }
         result = outcome(afterUpdater(said, handingOver: handingOver, unpackingBegan: unpackingSince != nil))
     }
     updater.checkInBackground()
-    let began = now()
+    let began = awake()
     while true {
         if let decided = result { return decided }
         keepMarker()
-        if !handingOver, let act = timeUp(now: now(), began: began, unpackingSince: unpackingSince) {
+        if !handingOver, let act = timeUp(now: awake(), began: began, unpackingSince: unpackingSince) {
             result = outcome(act)
             continue
         }
         // 6: the hand-over goes on two idle answers in a row with no other copy running, however long that takes.
-        if handingOver && now() - lastAsked >= checkEvery {
-            lastAsked = now()
+        if handingOver && awake() - lastAsked >= checkEvery {
+            lastAsked = awake()
             let next = idle(before: idleBefore)
             idleBefore = idleAfter(next, before: idleBefore)
             if handOverGoes(next, otherCopy: copies()) {

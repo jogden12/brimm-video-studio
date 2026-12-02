@@ -158,6 +158,25 @@ describe("when the window waits, and when upkeep gives up", { skip: noChecker },
     assert.equal(ask("idle-gave-up", ["599", "0"]), false);
     assert.equal(ask("idle-gave-up", ["600", "0"]), true);
   });
+
+  // Upkeep's limits count time the Mac is awake (ProcessInfo's systemUptime, which stops while the Mac sleeps and never steps back),
+  // and the wall clock only tells that it slept. So the marker is written every thirty seconds the Mac is awake, whatever the wall
+  // clock does, and a sleep, however long, adds nothing to the idle wait, the thirty minutes or the ten.
+  it("the marker is written the first time, every thirty awake seconds, and at once after a sleep", () => {
+    const due = (last, now, slept) => ask("upkeep-marker-due", [last, now, slept]);
+    assert.equal(due("none", "5", "no"), true);
+    assert.equal(due("100", "129", "no"), false);
+    assert.equal(due("100", "130", "no"), true);
+    assert.equal(due("100", "101", "yes"), true);
+    // A wall clock stepped back ten minutes is no sleep, and thirty awake seconds after the last write the marker is written all the same.
+    assert.equal(ask("slept", ["1000", "400"]), false);
+    assert.equal(due("100", "130", "no"), true);
+    // Fourteen hours asleep: the wall clock tells the sleep, and the awake clock has moved five minutes, so no limit has passed.
+    assert.equal(ask("slept", ["1000", "51400"]), true);
+    assert.equal(ask("idle-gave-up", ["300", "0"]), false);
+    assert.equal(ask("time-up", ["300", "0", "none"]), null);
+    assert.equal(ask("time-up", ["400", "0", "100"]), null);
+  });
 });
 
 describe("the updater's cycle", { skip: noChecker }, () => {

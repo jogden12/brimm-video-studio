@@ -726,10 +726,41 @@ describe("the app's sources", () => {
     assert.equal(indexesOf(text, "noLineNext(").length, 1, "UpkeepMain.swift asks noLineNext outside upkeepLine's unread");
   });
 
+  // Upkeep's limits (the idle wait, the thirty minutes, the ten, how often the marker is written) count time the Mac is awake:
+  // ProcessInfo's systemUptime stops while the Mac sleeps and never steps back. The wall clock is read only to see that the Mac slept
+  // between two writes of the marker, where it is what tells.
+  it("upkeep's limits count awake time, and the wall clock only tells a sleep", () => {
+    const text = codeOf(source("UpkeepMain.swift"));
+    const update = topLevel(text, "func runSilentUpdate(");
+    assert.ok(update.includes("ProcessInfo.processInfo.systemUptime"), "upkeep never reads the awake clock");
+    assert.ok(!update.includes("func now()"), "upkeep still has a clock that does not say which it is");
+    assert.equal(indexesOf(update, "Date().timeIntervalSinceReferenceDate").length, 1, "upkeep reads the wall clock in more than one place");
+    for (const asked of [
+      "let waitBegan = awake()",
+      "idleGaveUp(now: awake(), began: waitBegan)",
+      "let began = awake()",
+      "timeUp(now: awake(), began: began, unpackingSince: unpackingSince)",
+      "slept(lastMarked: $0.wall, now: wall())",
+      "upkeepMarkerDue(lastMarked: lastMarked?.awake, now: awake(), slept: asleep)",
+      "lastMarked = (awake: awake(), wall: wall())"
+    ]) {
+      assert.ok(update.includes(asked), `runSilentUpdate never says ${asked}`);
+    }
+    for (const at of indexesOf(update, "lastAsked >= checkEvery")) {
+      assert.ok(update.slice(at - "awake() - ".length, at) === "awake() - ", "an idle ask is timed on a clock that is not the awake one");
+    }
+    const marker = body(update, "func keepMarker()");
+    const markerAt = update.indexOf(marker);
+    for (const at of indexesOf(update, "wall()")) {
+      if (update.slice(at - "func ".length, at) === "func ") continue;
+      assert.ok(at > markerAt && at < markerAt + marker.length, "the wall clock is read outside keepMarker");
+    }
+  });
+
   it("the updater's word that its cycle ended is read knowing whether unpacking began", () => {
     const text = codeOf(source("UpkeepMain.swift"));
     const said = text.slice(text.indexOf("updater.onSaid = {"), text.indexOf("updater.checkInBackground()"));
-    const began = said.indexOf("unpackingSince = now()");
+    const began = said.indexOf("unpackingSince = awake()");
     const asked = said.indexOf("afterUpdater(said, handingOver: handingOver, unpackingBegan: unpackingSince != nil)");
     assert.ok(began >= 0 && asked > began, "onSaid does not note the unpacking before it asks afterUpdater with it");
   });
