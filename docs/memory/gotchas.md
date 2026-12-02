@@ -320,4 +320,10 @@ Lessons from the repo's review notes, the 5 Nov team review, the Mac app reviews
 - **Lesson:** A record that names the one process that may be stopped (the local page's) is never written over while the process it names may still be up. Close that one first, and refuse the new start when it can't be closed.
   - **Why:** A second local page's record replaced the first's while the first was still up; nothing named the first again, and a job was started beside it.
   - **Source:** RK21 third list's own check, 2026-12-02. **Times:** 1.
+- **Lesson:** Before trusting a stand-in for a program's side effects, read where the real program makes them, in its own code. Claude Code makes `.claude/.cc-writes` not only where it is started but in every folder its shell is in as a command starts, and denies sandboxed code any write to it.
+  - **Why:** The stand-in made the folder at its start only, so no test met one in `public/`, where Reel Kit's `fxsandbox.py` links every entry into an effect's sandbox. The first real run found it.
+  - **Source:** RK21's second run, 2026-12-02. **Times:** 2 (the first: lock-k0's item 8, the folder itself).
+- **Lesson:** Something another program makes again before every command can't be kept away by sweeping on a clock. Find the one moment it must be gone (here: as a script that lists the folder is let through) and the condition under which it is not made again (the shell is elsewhere), and hold both.
+  - **Why:** A sweep in the status copy's rhythm was the first idea for Claude Code's folder in `public/`; a script run from `public/`, or within the interval, would still have found it.
+  - **Source:** RK21's second run, 2026-12-02. **Times:** 1.
 
