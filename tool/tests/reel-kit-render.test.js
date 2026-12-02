@@ -153,6 +153,7 @@ describe("the headless render", () => {
     assert.ok(!("STUDIO_HF_ASK" in render[0].env) && !("STUDIO_HF_ANSWERS" in render[0].env));
     // It is run through sandbox-exec, with the profile Studio wrote outside the project.
     const [box] = w.sandboxRuns();
+    assert.equal(w.sandboxRuns().length, 1, "one sandbox for the whole render: its own npx runs HyperFrames itself, and nothing nests another");
     assert.equal(box.args[0], "-f");
     const profile = box.args[1];
     assert.ok(!profile.startsWith(`${w.dir}/`), "the profile is out of the project's reach");
