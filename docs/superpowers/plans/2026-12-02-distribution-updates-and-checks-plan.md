@@ -89,6 +89,7 @@ A task's worker sees only its own plan. These are the names and shapes one phase
 
 - Phases 2 and 3 reach the Macs in one release: a status file whose checks are another build's is unreadable to `fleet.js`.
 - Phase 3's Task 12, Step 6 (the notice seen by eye) is not a worker's step. It is one line of the by-hand page for the bridge, when Jason is at his MacBook.
+- Release 1's by-hand page (an artifact, written with release 1 and not by a worker) has, before `ship.sh --version`, the step where Jason tells Sallie not to say "update Studio", nor to install an update in BRIMM Video Studio's own window, and to let the "A newer BRIMM Video Studio is ready" line go by, until he says so. Her 1.0.0-beta.4 offers her every release at the start of each chat (`docs/setup/studio-app.md`, "Until her laptop moves, Sallie waits for Jason's word"). [2 December, whole-branch review.]
 - `fleet.js` does not yet say that the Claude app's own Claude Code changed since the last by-hand pass (the design's section 10): `shipped.json` holds no such record. It is left for a later change.
 
 ## Phase 4: the documents and rules
