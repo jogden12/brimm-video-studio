@@ -1,0 +1,163 @@
+// Upkeep's decisions, from tool/studio-app/Sources/Upkeep.swift, asked through studio-check (Phase 3 of the distribution work,
+// Task 9): its one sentence and its times, how it reads upkeep.js's line, its paths, when the window waits for it, and what follows
+// each thing the updater says. Each test that needs an app makes one in a folder of its own, whose node is a stand-in script.
+import { after, before, describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { updatingFile } from "../busy.js";
+import { settingsFile } from "../settings.js";
+import { check, checkerPath, noChecker } from "./studio-app-check.js";
+
+const APP = "/Applications/BRIMM Video Studio.app";
+const TOOLS = `${APP}/Contents/Resources/node/bin`;
+const STUDIO = `${APP}/Contents/Resources/Studio`;
+
+/** studio-check's answer to `command` with `args`, which must have ended with 0. */
+function ask(command, args = [], options) {
+  const ran = check(command, args, options);
+  assert.equal(ran.status, 0, `studio-check ${command} ${args.join(" ")} ended with ${ran.status}: ${ran.stderr}`);
+  return ran.json;
+}
+
+/** upkeep-next's answer to `text` on stdin. */
+const next = (text) => ask("upkeep-next", [], { input: text });
+
+/** The folders this file has made, each removed when the file ends. */
+const folders = [];
+after(() => {
+  for (const dir of folders) rmSync(dir, { recursive: true, force: true });
+});
+
+/** A BRIMM Video Studio.app in a new folder whose node is a shell script with `body`, and the environment to run studio-check with. */
+function makeApp(body) {
+  const here = mkdtempSync(join(tmpdir(), "brimm-studio-upkeep-"));
+  folders.push(here);
+  const app = join(here, "BRIMM Video Studio.app");
+  const bin = join(app, "Contents", "Resources", "node", "bin");
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(join(app, "Contents", "Resources", "Studio", "tool"), { recursive: true });
+  writeFileSync(join(bin, "node"), ["#!/bin/sh", body, ""].join("\n"));
+  chmodSync(join(bin, "node"), 0o755);
+  mkdirSync(join(here, "home"));
+  return { app, env: { HOME: join(here, "home"), PATH: "/usr/bin:/bin" } };
+}
+
+// The first test may wait for the compile, which has its own 180-second limit.
+before(() => {
+  if (!noChecker) checkerPath();
+}, { timeout: 200000 });
+
+describe("upkeep's line and its paths", { skip: noChecker }, () => {
+  it("the sentence and the times are the design's", () => {
+    assert.deepEqual(ask("upkeep-sentences"), {
+      notice: "BRIMM Video Studio is updating itself. Open it again in a minute.",
+      limits: [600, 1800, 600, 300, 120, 60]
+    });
+  });
+
+  it("reads upkeep.js's line, and nothing else", () => {
+    assert.deepEqual(next('{"next":"update","updates":"early"}\n'), { update: "early" });
+    assert.deepEqual(next('{"next":"update","updates":"proven"}\n'), { update: "proven" });
+    assert.equal(next('{"next":"again","updates":"proven"}'), "again");
+    assert.equal(next('{"next":"none","updates":"early"}\n'), "none");
+    assert.equal(next('a log line\n{"next":"again","updates":"early"}\n\n'), "again");
+    for (const text of ["", "{", '{"next":"later","updates":"early"}', '{"next":"none","updates":"beta"}', '{"next":"none","updates":"early","more":1}',
+      '{"next":"none"}', '["none","early"]', '{"next":"again","updates":"early"}\na log line\n']) {
+      assert.equal(next(text), null, JSON.stringify(text));
+    }
+  });
+
+  it("its paths are node's", () => {
+    const home = "/Users/someone";
+    assert.deepEqual(ask("upkeep-files", [home]), {
+      support: dirname(settingsFile(home)),
+      note: join(dirname(settingsFile(home)), "upkeep-note.json"),
+      marker: updatingFile(home)
+    });
+    assert.deepEqual(ask("upkeep-command", [APP, "ended", "--code", "none"]), {
+      program: `${TOOLS}/node`,
+      arguments: [`${STUDIO}/tool/upkeep.js`, "ended", "--code", "none"]
+    });
+    assert.deepEqual(ask("upkeep-command", [APP]), { program: `${TOOLS}/node`, arguments: [`${STUDIO}/tool/upkeep.js`] });
+    assert.equal(ask("upkeep-command", ["Applications/BRIMM Video Studio.app", "begin"]), null);
+    assert.equal(ask("upkeep-command", ["/Volumes/a:b/BRIMM Video Studio.app"]), null);
+  });
+
+  it("runs upkeep.js and reads its line, as the agent runs unedited.js", () => {
+    const again = makeApp(`printf '%s\\n' '{"next":"again","updates":"proven"}'\nprintf '%s\\n' 'a log line' >&2`);
+    assert.deepEqual(ask("upkeep-line", [again.app], { env: again.env }), { next: "again", updates: null, err: "a log line\n" });
+    const update = makeApp(`printf '%s\\n' '{"next":"update","updates":"early"}'`);
+    assert.deepEqual(ask("upkeep-line", [update.app], { env: update.env }), { next: "update", updates: "early", err: "" });
+    const silent = makeApp("exit 0");
+    assert.deepEqual(ask("upkeep-line", [silent.app], { env: silent.env }), { next: "none", updates: null, err: "" });
+    // The stand-in is given upkeep.js and no other word.
+    const words = makeApp(`printf '{"next":"none","updates":"early"}\\n'\nprintf '%s|' "$@" >&2`);
+    assert.deepEqual(ask("upkeep-line", [words.app], { env: words.env }), {
+      next: "none",
+      updates: null,
+      err: `${words.app}/Contents/Resources/Studio/tool/upkeep.js|`
+    });
+    assert.deepEqual(ask("upkeep-line", ["relative/BRIMM Video Studio.app"]), { next: "none", updates: null, err: "" });
+  });
+});
+
+describe("when the window waits, and when upkeep gives up", { skip: noChecker }, () => {
+  it("a stale note never keeps the window shut", () => {
+    const waits = (note, marker) => ask("window-waits", [note, marker]);
+    assert.equal(waits("none", "none"), false);
+    assert.equal(waits("10", "none"), true);
+    assert.equal(waits("299", "none"), true);
+    assert.equal(waits("300", "none"), false);
+    assert.equal(waits("3600", "100"), true);
+    assert.equal(waits("3600", "120"), false);
+    assert.equal(waits("none", "10"), false);
+  });
+
+  it("a sleep restarts the count, and the idle wait gives up after ten minutes", () => {
+    assert.equal(ask("slept", ["0", "60"]), false);
+    assert.equal(ask("slept", ["0", "61"]), true);
+    assert.equal(ask("idle-gave-up", ["599", "0"]), false);
+    assert.equal(ask("idle-gave-up", ["600", "0"]), true);
+  });
+});
+
+describe("the updater's cycle", { skip: noChecker }, () => {
+  it("what follows each thing the updater says", () => {
+    const after = (said, handingOver) => ask("after-updater", [said, handingOver]);
+    assert.deepEqual(after("on-quit", "no"), { act: "handOver", code: null });
+    assert.deepEqual(after("installing-now", "no"), { act: "endInstalling", code: null });
+    assert.deepEqual(after("installing-now", "yes"), { act: "endInstalling", code: null });
+    assert.deepEqual(after("unpacking", "no"), { act: "keepWaiting", code: null });
+    assert.deepEqual(after("ended:yes:no:no", "no"), { act: "end", code: "none" });
+    assert.deepEqual(after("ended:no:no:no", "no"), { act: "end", code: "none" });
+    assert.deepEqual(after("ended:no:yes:no", "no"), { act: "end", code: "download" });
+    assert.deepEqual(after("ended:no:yes:yes", "no"), { act: "end", code: "needs-person" });
+    assert.deepEqual(after("ended:no:yes:no", "yes"), { act: "keepWaiting", code: null });
+  });
+
+  it("thirty minutes end the cycle before unpacking; after unpacking begins, ten more hand it over", () => {
+    const up = (now, began, since) => ask("time-up", [now, began, since]);
+    assert.equal(up("1799", "0", "none"), null);
+    assert.deepEqual(up("1800", "0", "none"), { act: "end", code: "timeout" });
+    assert.equal(up("2000", "0", "1500"), null);
+    assert.deepEqual(up("2100", "0", "1500"), { act: "handOver", code: null });
+  });
+
+  it("the hand-over goes only on the second idle answer with no other copy", () => {
+    assert.equal(ask("hand-over", ["go", "no"]), true);
+    assert.equal(ask("hand-over", ["go", "yes"]), false);
+    assert.equal(ask("hand-over", ["again", "no"]), false);
+    assert.equal(ask("hand-over", ["wait", "no"]), false);
+    assert.equal(ask("hand-over", ["cannotTell", "no"]), false);
+    assert.equal(ask("other-copies", ["7", "7"]), false);
+    assert.equal(ask("other-copies", ["7", "7", "9"]), true);
+    assert.equal(ask("other-copies", ["7"]), false);
+  });
+
+  it("the window app never looks in the background", () => {
+    assert.equal(ask("window-may-check", ["yes"]), false);
+    assert.equal(ask("window-may-check", ["no"]), true);
+  });
+});

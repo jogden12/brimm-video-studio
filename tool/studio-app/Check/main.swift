@@ -616,6 +616,144 @@ func checkUpdatingCommands(_ args: [String]) -> Never {
     emit(["begin": commandValue(commands.begin), "end": commandValue(commands.end)])
 }
 
+// MARK: Upkeep.swift
+
+/// An UpkeepNext as the tests read it: "none", "again" or { update: <word> }.
+func upkeepNextValue(_ next: UpkeepNext) -> Any {
+    switch next {
+    case .none: return "none"
+    case .again: return "again"
+    case .update(let word): return ["update": word]
+    }
+}
+
+/// An age in seconds, or nil for "none".
+func ageOf(_ word: String) -> Double? { word == "none" ? nil : secondsOf(word) }
+
+/// upkeep-next: stdin is upkeep.js's stdout. Prints its UpkeepNext, or null.
+func checkUpkeepNext(_ args: [String]) -> Never {
+    _ = exactly(0, args, "upkeep-next")
+    guard let next = upkeepNext(String(decoding: readInput(), as: UTF8.self)) else { emit(nil) }
+    emit(upkeepNextValue(next))
+}
+
+/// upkeep-command <app> [<word>…].
+func checkUpkeepCommand(_ args: [String]) -> Never {
+    let words = atLeast(1, args, "upkeep-command")
+    emit(commandValue(upkeepCommand(app: words[0], words: Array(words.dropFirst()))))
+}
+
+/// upkeep-line <app>: runs the app's upkeep.js with the checker's own environment and prints { next, updates, err }, `updates` being
+/// the word of an update only.
+func checkUpkeepLine(_ args: [String]) -> Never {
+    let words = exactly(1, args, "upkeep-line")
+    let line = upkeepLine(app: words[0], run: { runToEnd($0, environment: ProcessInfo.processInfo.environment) })
+    let (next, updates): (String, Any)
+    switch line.next {
+    case .none: (next, updates) = ("none", NSNull())
+    case .again: (next, updates) = ("again", NSNull())
+    case .update(let word): (next, updates) = ("update", word)
+    }
+    emit(["next": next, "updates": updates, "err": line.err])
+}
+
+/// upkeep-files <home>: { support, note, marker }.
+func checkUpkeepFiles(_ args: [String]) -> Never {
+    let home = exactly(1, args, "upkeep-files")[0]
+    emit(["support": supportFolder(home: home), "note": upkeepNoteFile(home: home), "marker": updatingMarkerFile(home: home)])
+}
+
+/// window-waits <noteAge|none> <markerAge|none>.
+func checkWindowWaits(_ args: [String]) -> Never {
+    let words = exactly(2, args, "window-waits")
+    emit(windowWaits(noteAge: ageOf(words[0]), markerAge: ageOf(words[1])))
+}
+
+/// slept <last marked> <now>.
+func checkSlept(_ args: [String]) -> Never {
+    let words = exactly(2, args, "slept")
+    emit(slept(lastMarked: secondsOf(words[0]), now: secondsOf(words[1])))
+}
+
+/// idle-gave-up <now> <began>.
+func checkIdleGaveUp(_ args: [String]) -> Never {
+    let words = exactly(2, args, "idle-gave-up")
+    emit(idleGaveUp(now: secondsOf(words[0]), began: secondsOf(words[1])))
+}
+
+/// The process number that `word` says.
+func pidOf(_ word: String) -> Int32 {
+    guard let pid = Int32(word) else { fail("\"\(word)\" is not a process number.") }
+    return pid
+}
+
+/// other-copies <me> [<pid>…].
+func checkOtherCopies(_ args: [String]) -> Never {
+    let words = atLeast(1, args, "other-copies")
+    emit(otherCopies(words.dropFirst().map(pidOf), me: pidOf(words[0])))
+}
+
+/// An UpkeepAct as JSON's { act, code }, `code` null but for an end.
+func upkeepActValue(_ act: UpkeepAct) -> [String: Any] {
+    switch act {
+    case .keepWaiting: return ["act": "keepWaiting", "code": NSNull()]
+    case .handOver: return ["act": "handOver", "code": NSNull()]
+    case .endInstalling: return ["act": "endInstalling", "code": NSNull()]
+    case .end(let code): return ["act": "end", "code": code]
+    }
+}
+
+/// The UpdaterSaid that `word` names: unpacking, on-quit, installing-now or ended:<noUpdate>:<failed>:<needsPerson>, each yes or no.
+func updaterSaidOf(_ word: String) -> UpdaterSaid {
+    switch word {
+    case "unpacking": return .unpacking
+    case "on-quit": return .onQuit
+    case "installing-now": return .installingNow
+    default:
+        let parts = word.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 4, parts[0] == "ended" else { fail("\"\(word)\" is not something the updater says.") }
+        return .ended(noUpdate: yesNo(parts[1]), failed: yesNo(parts[2]), needsPerson: yesNo(parts[3]))
+    }
+}
+
+/// after-updater <said> <handingOver yes|no>: { act, code }.
+func checkAfterUpdater(_ args: [String]) -> Never {
+    let words = exactly(2, args, "after-updater")
+    emit(upkeepActValue(afterUpdater(updaterSaidOf(words[0]), handingOver: yesNo(words[1]))))
+}
+
+/// time-up <now> <began> <unpackingSince|none>: null or { act, code }.
+func checkTimeUp(_ args: [String]) -> Never {
+    let words = exactly(3, args, "time-up")
+    guard let act = timeUp(now: secondsOf(words[0]), began: secondsOf(words[1]), unpackingSince: ageOf(words[2])) else { emit(nil) }
+    emit(upkeepActValue(act))
+}
+
+/// hand-over <again|go|wait|cannotTell> <other copy yes|no>.
+func checkHandOver(_ args: [String]) -> Never {
+    let words = exactly(2, args, "hand-over")
+    let gate: GateNext
+    switch words[0] {
+    case "again": gate = .again
+    case "go": gate = .go
+    case "wait": gate = .wait("Something is at work on this Mac.")
+    case "cannotTell": gate = .cannotTell
+    default: fail("\"\(words[0])\" is not again, go, wait or cannotTell.")
+    }
+    emit(handOverGoes(gate, otherCopy: yesNo(words[1])))
+}
+
+/// window-may-check <in the background yes|no>.
+func checkWindowMayCheck(_ args: [String]) -> Never {
+    emit(windowMayCheck(inBackground: yesNo(exactly(1, args, "window-may-check")[0])))
+}
+
+/// upkeep-sentences: { notice, limits: [idle, update, unpack, fresh, live, slept] }.
+func checkUpkeepSentences(_ args: [String]) -> Never {
+    _ = exactly(0, args, "upkeep-sentences")
+    emit(["notice": updatingNotice, "limits": [upkeepIdleLimit, upkeepUpdateLimit, upkeepUnpackLimit, upkeepNoteFresh, upkeepMarkerLive, upkeepSleptAfter]])
+}
+
 // MARK: The commands
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -660,5 +798,18 @@ case "waited-too-long": checkWaitedTooLong(rest)
 case "channels": checkChannels(rest)
 case "channels-after": checkChannelsAfter(rest)
 case "updating-commands": checkUpdatingCommands(rest)
+case "upkeep-next": checkUpkeepNext(rest)
+case "upkeep-command": checkUpkeepCommand(rest)
+case "upkeep-line": checkUpkeepLine(rest)
+case "upkeep-files": checkUpkeepFiles(rest)
+case "window-waits": checkWindowWaits(rest)
+case "slept": checkSlept(rest)
+case "idle-gave-up": checkIdleGaveUp(rest)
+case "other-copies": checkOtherCopies(rest)
+case "after-updater": checkAfterUpdater(rest)
+case "time-up": checkTimeUp(rest)
+case "hand-over": checkHandOver(rest)
+case "window-may-check": checkWindowMayCheck(rest)
+case "upkeep-sentences": checkUpkeepSentences(rest)
 default: fail("studio-check does not know the command \"\(command)\".")
 }

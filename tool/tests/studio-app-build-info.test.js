@@ -160,7 +160,7 @@ describe("build-info.js", () => {
       };
       const expected = [
         ["CFBundleShortVersionString", "1.0.0-beta.2"], ["CFBundleVersion", "4"], ["SUFeedURL", FEED], ["SUPublicEDKey", KEY],
-        ["SUEnableAutomaticChecks", "false"], ["SUAutomaticallyUpdate", "false"], ["SUAllowsAutomaticUpdates", "false"],
+        ["SUEnableAutomaticChecks", "false"], ["SUAutomaticallyUpdate", "true"], ["SUAllowsAutomaticUpdates", "true"],
         ["SUEnableSystemProfiling", "false"], ["SUVerifyUpdateBeforeExtraction", "true"],
       ];
       for (const [key, value] of expected) assert.equal(raw(key), value, key);
@@ -172,6 +172,13 @@ describe("build-info.js", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it("the updater may download and unpack by itself, and never looks by itself", () => {
+    const text = infoPlist({ version: "1.0.0", build: 4, publicKey: KEY });
+    assert.ok(text.includes("\t<key>SUAutomaticallyUpdate</key>\n\t<true/>\n"));
+    assert.ok(text.includes("\t<key>SUAllowsAutomaticUpdates</key>\n\t<true/>\n"));
+    assert.ok(text.includes("\t<key>SUEnableAutomaticChecks</key>\n\t<false/>\n"));
   });
 
   it("a plist is never made without a public key, and the fault never repeats what was typed", () => {

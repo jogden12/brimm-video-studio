@@ -40,8 +40,9 @@ const str = (key, value) => `\t<key>${key}</key>\n\t<string>${escaped(value)}</s
 const bool = (key, value) => `\t<key>${key}</key>\n\t<${value ? "true" : "false"}/>\n`;
 
 /** Info.plist's whole text, or { fault } naming the first of the version, the build and the update key's public half that will not
-    do (never its value). CFBundleShortVersionString is the whole version and CFBundleVersion the build. Sparkle's switches leave it
-    nothing to do by itself: it looks for an update only when it is asked, and checks an update's signature before it unpacks it. */
+    do (never its value). CFBundleShortVersionString is the whole version and CFBundleVersion the build. Sparkle's switches never let
+    it look for an update by itself: it looks only when it is asked, and checks an update's signature before it unpacks it. It
+    downloads and unpacks an update by itself only when it is asked to look in the background, which only upkeep does. */
 export function infoPlist({ version, build, icon, publicKey }) {
   const fault = versionBuildFault(version, build);
   if (fault) return { fault };
@@ -69,8 +70,8 @@ export function infoPlist({ version, build, icon, publicKey }) {
     str("SUFeedURL", FEED),
     str("SUPublicEDKey", publicKey),
     bool("SUEnableAutomaticChecks", false),
-    bool("SUAutomaticallyUpdate", false),
-    bool("SUAllowsAutomaticUpdates", false),
+    bool("SUAutomaticallyUpdate", true),
+    bool("SUAllowsAutomaticUpdates", true),
     bool("SUEnableSystemProfiling", false),
     bool("SUVerifyUpdateBeforeExtraction", true),
     `</dict>\n</plist>\n`,
