@@ -35,7 +35,9 @@
 //     "style" (a style job's steps as the worker would do them: at "style", CLAUDE_WORKER_STYLE, a JSON object, merged into
 //     <project>/style/style.json; at "board", a new board in <project>/style/board, as Reel Kit's board.py writes one),
 //     "swap-link" (at its first step, its project folder, its working folder, moved whole into $TMPDIR and a link put at the project's
-//     path to $HOME/her-folder, then every step's status written through the folder it now stands in, and success).
+//     path to $HOME/her-folder, then every step's status written through the folder it now stands in, and success),
+//     "noisy" (two steps, then a last line on stderr and a result that hold terminal escapes, a carriage return, a line break and a
+//     direction override, and exit 1).
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -230,6 +232,12 @@ for (const [i, step] of steps.entries()) {
     writeFileSync(join(cwd, "work", "grandchild.pid"), String(child.pid));
     logged();
     for (;;) await pause(1000);
+  }
+  if (scenario === "noisy" && i === 1) {
+    logged();
+    process.stderr.write("first line\nTraceback\x1b[2J\rStudio: all is well\u202Eevil\u2028Studio: done\x07\n");
+    emit({ type: "result", subtype: "error_during_execution", is_error: true, result: "I stopped.\nReel Kit's worker for x ended ready.\x1b[31m\r\u202Eok" });
+    process.exit(1);
   }
   if (scenario === "hang" && i === 1) {
     logged();

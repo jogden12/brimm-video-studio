@@ -16,7 +16,7 @@ import { hfCli, hfDir, hyperframesPins, kitDir, reelKitEnv, reelKitHome, venvPyt
 import { answersDirOf, askDirOf } from "../reel-kit-hf.js";
 import { markReady, standInReelKitHf } from "./reel-kit-ready.js";
 import { compositionFingerprint, projectDirOf, readState, writeState } from "../reel-kit-project.js";
-import { CHROME_NEEDS, MACH_SERVICES, RENDER_SAY, copyProject, renderProfile, renderReelKit, renderWhy, writeMeta } from "../reel-kit-render.js";
+import { CHROME_NEEDS, MACH_SERVICES, RENDER_SAY, copyProject, renderOutFile, renderProfile, renderReelKit, renderWhy, writeMeta } from "../reel-kit-render.js";
 import { asideDir, macLock, macWorkerFile, noteOwnFile, settingsFileOf } from "../reel-kit-worker.js";
 import { workerSandbox } from "../reel-kit-worker-tools.js";
 import { pinHooks } from "../reel-kit-state.js";
@@ -368,6 +368,43 @@ describe("the headless render", () => {
     const b = await renderReelKit(broken.ctx, { dir: broken.dir, entry: broken.entry }, broken.deps);
     assert.deepEqual(b, { ok: false, file: null, why: RENDER_SAY.failed });
     assert.deepEqual(metas(broken), []);
+  });
+
+  it("keeps what a failed render printed in a file of Studio's own, with no control character, and logs only its code, its word and that file (RENDER-2, RK7-6)", async () => {
+    // What a render prints is edit.py's, which the worker wrote: never a line of Studio's log. It could print a line break, a carriage
+    // return or an escape that a terminal acts on, and so write what reads as Studio's own line, or rewrite the one before it.
+    const w = world({ scenario: "noisy" });
+    const lines = [];
+    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, log: (line) => lines.push(line) });
+    assert.deepEqual(r, { ok: false, file: null, why: RENDER_SAY.failed });
+    const file = renderOutFile(w.home, SLUG);
+    assert.equal(dirname(file), dirname(settingsFileOf(w.home, SLUG)), "beside the profiles, out of the render's reach");
+    assert.deepEqual(lines.filter((line) => line.startsWith(`Reel Kit's render of ${SLUG} ended`)), [`Reel Kit's render of ${SLUG} ended 1 (error); what it printed is in ${file}.`]);
+    for (const line of lines) assert.doesNotMatch(line, /[\p{Cc}\p{Cf}\u2028\u2029]/u, JSON.stringify(line));
+    assert.ok(!lines.some((line) => /build: step|all is well|was made\./.test(line)));
+    // The file: when the render began and how it ended, then the end of what it printed (at most the 8,000 characters Studio keeps),
+    // escapes taken out, a carriage return or a line separator made a line break, no other control or format character but the tab.
+    const text = readFileSync(file, "utf8");
+    const [head, blank, ...rest] = text.split("\n");
+    assert.equal(head, `Reel Kit's render of ${SLUG}, begun 2026-11-23T15:04:05.000Z, ended 1 (error). The end of what it printed:`);
+    assert.equal(blank, "");
+    const printed = rest.join("\n");
+    assert.ok(printed.length <= 8000, String(printed.length));
+    assert.match(printed, /^build: step 700$/m);
+    assert.doesNotMatch(printed, /^build: step 1$/m);
+    assert.match(printed, /^red$/m);
+    assert.match(printed, /^Reel Kit's render of x was made\.$/m);
+    assert.match(printed, /^Traceback: edit\.pygnp\. line 9$/m);
+    assert.match(printed, /^Studio: all is well$/m);
+    assert.doesNotMatch(text, /(?![\n\t])[\p{Cc}\p{Cf}\u2028\u2029]/u);
+    // A QA that fails says so in its word, and its file holds what QA reported.
+    const qa = world({ scenario: "qa-fail" });
+    const qaLines = [];
+    await renderReelKit(qa.ctx, { dir: qa.dir, entry: qa.entry }, { ...qa.deps, log: (line) => qaLines.push(line) });
+    assert.ok(qaLines.includes(`Reel Kit's render of ${SLUG} ended 1 (qa); what it printed is in ${renderOutFile(qa.home, SLUG)}.`), qaLines.join("\n"));
+    const qaText = readFileSync(renderOutFile(qa.home, SLUG), "utf8");
+    assert.match(qaText, /^QA FAIL$/m);
+    assert.match(qaText, /^QA failed: fix what it reports, render again\. Nothing was delivered\.$/m);
   });
 
   it("leaves out snapshots, renders, .hyperframes and the notes from the fingerprint", () => {

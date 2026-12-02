@@ -41,7 +41,7 @@ import { reelKitReady } from "./reel-kit-install.js";
 import { changedInApp, compositionFingerprint, readCapped, readState, writeStateHere } from "./reel-kit-project.js";
 import { pinned, readStateHere, unpinned } from "./reel-kit-state.js";
 import { UNDER_MOST, answersDirOf, askDirOf, clearAnswers, groupsIn, killLeft, noteGroups, processesNow, serveHyperframes, stillThat, stopCall } from "./reel-kit-hf.js";
-import { MAC_WAIT_MS, macLock, macWorkerFile, processStart, settingsFileOf, stopLeftOver, sweepProject, waitForMac, workerTmp } from "./reel-kit-worker.js";
+import { MAC_WAIT_MS, macLock, macWorkerFile, plainOutput, processStart, settingsFileOf, stopLeftOver, sweepProject, waitForMac, workerTmp } from "./reel-kit-worker.js";
 import { holdersOf, rootOf, stopHolders, writeWhole } from "./reel-kit-worker-own.js";
 import { CHROME_NEEDS, MACH_SERVICES, SANDBOX_EXEC, programsOf, renderProfile, sandboxProgram } from "./reel-kit-profile.js";
 import { ownName } from "./reel-kit-worker-tools.js";
@@ -134,6 +134,9 @@ export const renderProfileFile = (home, slug) => join(dirname(settingsFileOf(hom
 /** Where the profile of the HyperFrames calls Studio runs for a render is written (the render's own, with what HyperFrames' Chrome
     needs): beside it. */
 export const renderHfProfileFile = (home, slug) => join(dirname(settingsFileOf(home, slug)), `${slug}.render-hf.sb`);
+/** Where what a render that ended badly printed is kept for Jason (RENDER-2, RK7-6): beside its profiles, out of the render's reach.
+    What it printed is edit.py's, which the worker wrote, so it is never a line of Studio's log: the log names this file. */
+export const renderOutFile = (home, slug) => join(dirname(settingsFileOf(home, slug)), `${slug}.render-out.txt`);
 
 /** The two profiles of a render, from the same inputs (renderProfile): `python`, Reel Kit's render.py's, with no network at all
     (`chrome: false`), and `hf`, the one Studio runs its HyperFrames calls in, with what HyperFrames' Chrome needs. `copy` is the render's
@@ -709,7 +712,14 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
     if (ran.code !== 0 || !plainFile(join(clone, "renders", `${name}.mp4`))) {
       const qa = /QA failed/.test(ran.out);
       const failed = qa ? "qa" : ran.timedOut ? "time" : "error";
-      log(`Reel Kit's render of ${slug} ended ${ran.code ?? ran.signal} (${failed}): ${ran.out.trim().split("\n").slice(-3).join(" | ")}`);
+      const ended = `ended ${ran.code ?? ran.signal} (${failed})`;
+      const file = renderOutFile(home, slug);
+      try {
+        writeWhole(file, `Reel Kit's render of ${slug}, begun ${last.at}, ${ended}. The end of what it printed:\n\n${plainOutput(ran.out)}`);
+        log(`Reel Kit's render of ${slug} ${ended}; what it printed is in ${file}.`);
+      } catch (e) {
+        log(`Reel Kit's render of ${slug} ${ended}; what it printed could not be kept: ${e.code || "unwritten"}.`);
+      }
       return leave({ lastRender: { ...last, qa: qa ? "failed" : "", why: failed } }, qa ? RENDER_SAY.qaFailed : RENDER_SAY.failed);
     }
     // A job that took the edit while it rendered (its state no longer ready) is left its own: this render is of an edit no longer there.

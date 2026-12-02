@@ -2901,3 +2901,18 @@ describe("depth runs on the CPU in the worker (RK7-5)", () => {
   });
 });
 
+describe("what the worker printed reaches the log as plain lines (RENDER-2, RK7-6)", () => {
+  it("takes terminal escapes out of its last line on stderr and its result, and makes every run of control, format and space characters one space", async () => {
+    // What Claude Code printed last, and the worker's own last words, are the worker's, never a line of Studio's: a line break, a
+    // carriage return or an escape in them could write what reads as Studio's own line, or rewrite the one before it.
+    const w = world();
+    const claude = standIn(w, "noisy");
+    const lines = [];
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
+    assert.equal(end.state, "failed");
+    for (const line of lines) assert.doesNotMatch(line, /[\p{Cc}\p{Cf}\u2028\u2029]/u, JSON.stringify(line));
+    assert.ok(lines.includes(`Reel Kit's worker for ${SLUG} ended 1: Traceback Studio: all is well evil Studio: done`), lines.join("\n"));
+    assert.ok(lines.some((line) => line.startsWith(`Reel Kit's worker for ${SLUG} stopped at `) && line.endsWith(" (error): I stopped. Reel Kit's worker for x ended ready. ok")), lines.join("\n"));
+  });
+});
+

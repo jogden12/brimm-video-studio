@@ -338,6 +338,17 @@ export function workerEnv({ home, node, base, tmp, slug, claudeTmp }) {
     Claude Code gives a command (BASH_MAX_TIMEOUT_MS, which Studio leaves as it is). */
 export const WORKER_COMMAND_MS = 600000;
 
+/** A terminal's escape sequences: a CSI one (colours, a cursor's moves, a clear screen) and an OSC one (a window's title, a link). */
+const ESCAPES = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g;
+/** `text`, which a run printed, for one line of Studio's log (RENDER-2, RK7-6): its escape sequences taken out, and every run of control
+    characters (a line break, a carriage return, an escape), invisible format characters (a direction override among them) and spaces
+    made one space, so that nothing in it can start a line of its own, rewrite the one before it, or change how one reads. */
+export const logLine = (text) => String(text ?? "").replace(ESCAPES, "").replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim();
+/** What a run printed, for a file of Studio's own (RENDER-2, RK7-6): its escape sequences taken out, a carriage return or a line or
+    paragraph separator made a line break, and every other control or invisible format character but the tab taken out, so that the file
+    shows what was printed, line by line, and nothing in it acts on the terminal it is read in. */
+export const plainOutput = (text) => String(text ?? "").replace(ESCAPES, "").replace(/\r\n?|[\u2028\u2029]/g, "\n").replace(/(?![\n\t])[\p{Cc}\p{Cf}]/gu, "");
+
 /** The most bytes Claude Code (2.1.334) lets its own temp folder have, `<CLAUDE_CODE_TMPDIR>/claude-<uid>`: with a longer one it gives
     every command, as its TMPDIR and as a place the command may write whole, /tmp/claude-<uid>, the folder every Claude Code process of
     this Mac user shares (RK7-7). */
@@ -905,9 +916,10 @@ async function workIn(ctx, { dir, job, notes, from, resume }, deps, made) {
       end = { state: "failed", why: "unsafe" };
     }
   }
-  if (end.state === "failed" && !unsafe && end.why !== "fingerprint") log(`Reel Kit's worker for ${slug} ended ${code ?? signal}: ${stderr.trim().split("\n").at(-1) ?? ""}`);
+  // What Claude Code printed last and what the worker said last are theirs, never a line of Studio's: each is made one plain line.
+  if (end.state === "failed" && !unsafe && end.why !== "fingerprint") log(`Reel Kit's worker for ${slug} ended ${code ?? signal}: ${logLine(stderr.trim().split("\n").at(-1))}`);
   // What it said last, when it ended short of its last step (WORKER.md: a refused command it needed is said there), for Jason.
-  if (end.state !== JOB_ENDS[job] && typeof result?.result === "string") log(`Reel Kit's worker for ${slug} stopped at ${at.step ?? from} (${end.why}): ${result.result.slice(0, 300)}`);
+  if (end.state !== JOB_ENDS[job] && typeof result?.result === "string") log(`Reel Kit's worker for ${slug} stopped at ${logLine(at.step ?? from)} (${end.why}): ${logLine(result.result).slice(0, 300)}`);
   // The job ended as it ended whether or not its studio.json can say so: a write that fails here is said, and the end is given.
   try {
     mark({ ...end, ...recorded, worker: undefined, workerStart: undefined, minutesLeft: undefined });
