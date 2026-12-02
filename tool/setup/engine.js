@@ -14,12 +14,14 @@ import { REPAIR, buildOf, isInstalled } from "../build.js";
 import { AGENT_LABEL, KICK_TIMEOUT_MS, endUpdating, idleWhy } from "../busy.js";
 import { studioCheck as checkThisMac } from "../health.js";
 import { writeLastRun } from "../health-status.js";
+import { programHome } from "../home.js";
 import { toolchainDiffers, toolchainHolds } from "../hyperframes.js";
 import { isMain } from "../is-main.js";
 import { RUN_LOCK_BUSY, RUN_LOCK_EVERY_MS, RUN_LOCK_LIMIT_MS, RUN_LOCK_WAIT, holderAlive, releaseRunLock, takeRunLock } from "../run-lock.js";
 import { writeSetUp } from "../set-up.js";
 import { DEV_REFUSAL, defaultDropFolder, downloadsFolder, dropFolderOf, episodesFolder, exportsFolderOf, folderWords } from "../settings.js";
 import { studioFolder } from "../studio.js";
+import { findPrograms } from "../unedited.js";
 import { APPS, DAMAGED, NO_BRIMM_VIDEO, ROOT_ADVICE, ROOT_GONE, appsHere, brimmVideoFolders, claudeState, copyFault, kindOf, nameClash, nameSuggestion, peekAt, rootGone } from "./checks.js";
 import { guideData, writeGuide } from "./guide.js";
 import { LABELS, checkLogMark, checkLogSays, claudePin, installClaudeCode, installWhenIdle, installerArgs, installerOutcome, modelPath, modelPin, runInstaller, runProgram, signIn, stageChrome, stageCli, stageModel } from "./install.js";
@@ -327,14 +329,44 @@ async function checkPart(ctx) {
   }
 }
 
-/** Done: the record of this build and the last run's code, Studio Check, then the step, the Getting Started guide, the setup summary
-    and the `done` event. `settings` are what the run set up (Decided 32). The installer ended with 0, so the record of this build as
-    the one that set the Mac up is written here, when the build is an installed one whose build file can be read; a record that cannot
-    be written is a note, and the run still ends well. The last run's code is "ok", written before Studio Check so that it reads it. */
+/** The states Reel Kit's update hook resolves with. */
+const REFRESH_STATES = ["fresh", "skipped", "done", "failed"];
+
+/** Reel Kit's update hook (reel-kit-install.js refreshReelKitPrograms) at the end of a repair or an update: it sets Reel Kit's programs
+    up again on a Mac whose Reel Kit was installed before its npx changed. It is given this Mac's home and the programs the app's own
+    tools folder gives, found as Studio Check's pipeline finds them. It sends no bar and adds no part (the protocol's parts are fixed at
+    version 1). Its state alone is written for a developer, never its why and never a path: a state that is not one of the hook's
+    four, or a hook that rejects or throws though it never should, is written as failed. It never makes the run fail. */
+async function refreshPart(ctx) {
+  let state = "failed";
+  try {
+    const { home, tools } = ctx;
+    const found = findPrograms({ bin: tools, env: { HOME: programHome(home), PATH: "" } });
+    const got = await ctx.refreshReelKitPrograms(home, { programs: { node: join(tools, "node"), ffmpeg: found.ffmpeg, ffprobe: found.ffprobe } });
+    if (REFRESH_STATES.includes(got?.state)) state = got.state;
+  } catch (e) {
+    // Written as failed below, with nothing of what it threw.
+  }
+  ctx.errors.write(`Reel Kit's programs: ${state}\n`);
+}
+
+/** Reel Kit's update hook as it is on a Mac: reel-kit-install.js's, loaded only when a run reaches it, so that the engine's own load
+    does not grow. */
+async function refreshReelKitHere(home, options) {
+  const { refreshReelKitPrograms } = await import("../reel-kit-install.js");
+  return refreshReelKitPrograms(home, options);
+}
+
+/** Done: the record of this build and the last run's code, Reel Kit's programs for a repair or an update, Studio Check, then the step,
+    the Getting Started guide, the setup summary and the `done` event. `settings` are what the run set up (Decided 32). The installer
+    ended with 0, so the record of this build as the one that set the Mac up is written here, when the build is an installed one whose
+    build file can be read; a record that cannot be written is a note, and the run still ends well. The last run's code is "ok",
+    written before Studio Check so that it reads it. */
 async function finish(ctx, { outcome, settings, claude, here, check, placeNotes = [] }) {
   const { home, build, found } = ctx;
   const unrecorded = isInstalled(build) && !build.broken && !writeSetUp(home, build);
   writeLastRun(home, "ok");
+  if (ctx.run === "update" || ctx.run === "repair") await refreshPart(ctx);
   await checkPart(ctx);
   step(ctx, "done", [DONE_BODY[outcome]]);
   const missing = missingOf(here, claude);
@@ -639,10 +671,12 @@ const endCodeOf = (e) => (e instanceof Stop ? (e.reason.kind === "cancel" ? "sto
     for a start the engine does not know). `programs` are the system programs it runs, each an absolute path, and the installer as a
     list (its program and first arguments). `why` says what is at work on this Mac, `wait` waits, `now` gives the time, `look` looks in
     a folder as the import does but writes no note of it, `stages` stage the model, the HyperFrames tools and Chrome,
-    `studioCheck` is Studio Check (health.js's), run as the part `check` at the end of a run that went well, and `alive` says whether
-    the process that holds the one-run lock is still running (run-lock.js's holderAlive: a live process of this user's). A setup,
-    repair or update holds that lock from before it is under way to its very end; a status run takes none. */
-export async function runSetup({ argv, input, output, errors, home, checkout, programs, why, wait, now, look = peekAt, applications = "/Applications", pty = true, stages = { model: stageModel, cli: stageCli, chrome: stageChrome }, studioCheck = checkThisMac, alive = holderAlive }) {
+    `studioCheck` is Studio Check (health.js's), run as the part `check` at the end of a run that went well,
+    `refreshReelKitPrograms` is Reel Kit's update hook (reel-kit-install.js's), run just before it at the end of a repair or an update
+    that went well, and `alive` says whether the process that holds the one-run lock is still running (run-lock.js's holderAlive: a
+    live process of this user's). A setup, repair or update holds that lock from before it is under way to its very end; a status run
+    takes none. */
+export async function runSetup({ argv, input, output, errors, home, checkout, programs, why, wait, now, look = peekAt, applications = "/Applications", pty = true, stages = { model: stageModel, cli: stageCli, chrome: stageChrome }, studioCheck = checkThisMac, refreshReelKitPrograms = refreshReelKitHere, alive = holderAlive }) {
   const send = emitter(output);
   const build = buildOf(checkout);
   const contact = build.support ? { contact: build.support } : {};
@@ -744,7 +778,7 @@ export async function runSetup({ argv, input, output, errors, home, checkout, pr
     const damaged = copyFault({ app, tools, checkout, programs, deep: false });
     if (damaged) throw new Ending("damaged", DAMAGED, { details: damaged });
     const runProgramHere = (program, list, options) => runProgram(program, list, { ...options, errors });
-    const ctx = { run, app, tools, home, checkout, programs, build, found, talk, send, errors, why, wait, now, look, applications, pty, stages, studioCheck, had, bars, progress, runProgram: runProgramHere, installed, fromUpkeep: args.fromUpkeep === true, order: ["install", "done"], warned: new Set() };
+    const ctx = { run, app, tools, home, checkout, programs, build, found, talk, send, errors, why, wait, now, look, applications, pty, stages, studioCheck, refreshReelKitPrograms, had, bars, progress, runProgram: runProgramHere, installed, fromUpkeep: args.fromUpkeep === true, order: ["install", "done"], warned: new Set() };
     if (run === "setup") await setup(ctx);
     else await renew(ctx);
     return 0;

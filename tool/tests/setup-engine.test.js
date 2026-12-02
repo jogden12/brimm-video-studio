@@ -239,7 +239,8 @@ describe("a repair and an update", () => {
         assert.equal(done.guide.pdf, join(m.home, "BRIMM Video Work", `${GUIDE_NAME}.pdf`));
         assert.equal(existsSync(done.guide.html), true);
         assert.deepEqual(done.notes, run === "update" ? ["Start a new chat in Claude so it reads this version."] : []);
-        assert.deepEqual(errors, []);
+        // The one line for a developer is Reel Kit's update hook's state (the harness's stand-in gives fresh).
+        assert.deepEqual(errors, ["Reel Kit's programs: fresh"]);
       });
     });
   }
