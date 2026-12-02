@@ -207,7 +207,7 @@ A check that could not be made says `skipped`, with one of `busy`, `no-root`, `n
 
 **A status file proves nothing.** Anything that can write the BRIMM Video folder can forge one or delete one: every linked device and app, and any chat outside her folder. And what `fleet.js` prints is read by Claude, in sessions that can sign and publish. So:
 
-- `fleet.js` knows the Macs by a list kept on the Mac Studio, `fleet.json` in the releases folder: each Mac's name and whether it is early or proven. It reads a file only when its name is on that list and its `machine` is that name.
+- `fleet.js` knows the Macs by a list kept on the Mac Studio, `fleet.json` in the releases folder: each Mac's name and whether it is early or proven. It reads a file only when its name is on that list and its `machine` makes that name's file name.
 - It holds every value to the schema: versions as digits and dots, the time as an hour, each check from its closed list. Any other file, key or value is counted as `unreadable` and never printed. It prints no text taken from a file but the listed names and the checked values.
 - A forged status can do one thing: bring forward the promotion of a build Jason's yes already covers, and never by less than the day's wait.
 
