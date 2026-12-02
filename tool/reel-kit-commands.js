@@ -648,22 +648,27 @@ async function startCommand(ctx, words, h) {
   return 0;
 }
 
-/** Open an edit's from-you/ folder in Finder, made first when it is not there: whether it opened. Only a folder of the project's own, never
-    through a link. */
-function openFromYou(ctx, dir) {
-  const folder = join(dir, "from-you");
+/** Open an edit's from-you/ folder in Finder for Reel Kit's NEEDS, made first when it is not there, and give her line for it. While the
+    edit's worker may be at work (`status` queued or working, by statusOf, which counts its runner and its claude), nothing is made or
+    opened: the worker can write the project and its from-you/, so a folder made or opened by the project's path could be one it put a
+    link at, and where the folder is, is said instead. Otherwise it is made in the project gone into from the folder itself
+    (reel-kit-state.js pinned), only a folder of the project's own, never through a link at the project's path or at from-you, and Finder
+    is opened on it by the folder the process is in. */
+function openFromYou(ctx, dir, status) {
+  if (isBusy(status)) return `It is being made right now, so the folder for it wasn't opened. Its folder is ${join(dir, "from-you")}: once it waits for you, say "how are the Reel Kit edits going?" again and that folder opens.`;
   try {
-    if (!lstatSync(dir).isDirectory()) return false;
-    try {
-      if (!lstatSync(folder).isDirectory()) return false;
-    } catch (e) {
-      if (e.code !== "ENOENT") return false;
-      mkdirSync(folder);
-    }
-    ctx.openApp("Finder", folder);
-    return true;
+    pinned(dir, () => {
+      try {
+        mkdirSync("from-you");
+      } catch (e) {
+        if (e.code !== "EEXIST") throw e;
+      }
+      if (!lstatSync("from-you").isDirectory()) throw new Error("from-you is not a folder of the project's own");
+      ctx.openApp("Finder", join(process.cwd(), "from-you"));
+    });
+    return EDIT_SAY.dropIt;
   } catch {
-    return false;
+    return EDIT_SAY.noFolder;
   }
 }
 
@@ -719,7 +724,7 @@ async function editStatus(ctx, words, h) {
     const needs = (status?.needs ?? []).filter((n) => n && typeof n.text === "string" && typeof n.beat === "string");
     if (!needs.length) continue;
     for (const need of needs) ctx.say(`  ${need.beat}: ${need.text}`);
-    ctx.say(openFromYou(ctx, edit.dir) ? EDIT_SAY.dropIt : EDIT_SAY.noFolder);
+    ctx.say(openFromYou(ctx, edit.dir, status));
   }
   return 0;
 }

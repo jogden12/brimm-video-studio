@@ -7,7 +7,7 @@
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HELP, editMain } from "../edit.js";
@@ -21,6 +21,7 @@ import { EDIT_SAY, FOR_CLAUDE, NOTE_MOST, notesFile, readNotes } from "../reel-k
 import { compositionFingerprint, entryOf, readState, writeState } from "../reel-kit-project.js";
 import { RENDER_SAY } from "../reel-kit-render.js";
 import { macLock, queueFile, queuedOf } from "../reel-kit-worker.js";
+import { pinHooks } from "../reel-kit-state.js";
 import { releaseEpisodeLock, takeEpisodeLock } from "../detached.js";
 import { recordFile, recordText } from "../episode.js";
 import { episodeWork } from "../settings.js";
@@ -284,28 +285,64 @@ describe("following an edit", () => {
     for (const line of all.filter((l) => !l.startsWith(FOR_CLAUDE))) assert.ok(!line.includes(slugOf(1)) && !line.includes(slugOf(2)), line);
   });
 
-  it("prints NEEDS in Reel Kit's words and opens the folder for them", async () => {
+  it("prints NEEDS in Reel Kit's words and opens the folder for them once the edit waits for her", async () => {
     const needs = [{ beat: "p06", text: "NEEDS: a screen recording of the pricing page, 5 seconds, no cursor." }, { beat: "p09", text: "NEEDS: five seconds of the empty room." }];
-    const w = world({ edits: [{ n: 2, mode: "hifi", state: { state: "working", job: "edit", step: "beats", pid: process.pid, needs, minutesLeft: 7 } }, { n: 1, mode: "lofi", state: { state: "storyboard", step: "storyboard" } }] });
+    const w = world({ edits: [{ n: 2, mode: "hifi", state: { state: "working", job: "edit", step: "beats", pid: process.pid, needs, minutesLeft: 7 } }, { n: 1, mode: "lofi", state: { state: "storyboard", step: "storyboard", needs: [needs[1]] } }] });
     const r = await reelkit(w, ["status", FOLDER]);
     assert.equal(r.code, 0);
+    // While its worker may be at work (V4), its from-you/ is neither made nor opened, as the worker can write the project: where it is, is
+    // said instead.
+    const place = join(w.dirOf(2), "from-you");
     assert.deepEqual(r.said, [
       "Reel 2 (hi-fi, version 1): being made, at beats: about 7 minutes left, by Reel Kit's own guess.",
       `  p06: ${needs[0].text}`,
       `  p09: ${needs[1].text}`,
-      "Drop it in the folder that just opened.",
-      "Reel 1 (lo-fi, version 1): its storyboard is made: say \"show me the storyboard\" to see it."
+      `It is being made right now, so the folder for it wasn't opened. Its folder is ${place}: once it waits for you, say "how are the Reel Kit edits going?" again and that folder opens.`,
+      "Reel 1 (lo-fi, version 1): its storyboard is made: say \"show me the storyboard\" to see it.",
+      `  p09: ${needs[1].text}`,
+      "Drop it in the folder that just opened."
     ]);
-    for (const line of r.said.filter((l) => !l.startsWith("  "))) assert.doesNotMatch(line, PLAIN, line);
-    // The edit's own from-you/ folder, made and opened in Finder: never the drop folder.
-    assert.deepEqual(w.t.opened, [["Finder", join(w.dirOf(2), "from-you")]]);
-    assert.ok(lstatSync(join(w.dirOf(2), "from-you")).isDirectory());
+    for (const line of r.said.filter((l) => !l.startsWith("  ") && !l.includes(place))) assert.doesNotMatch(line, PLAIN, line);
+    assert.ok(!existsSync(place), "nothing made in a project its worker can write");
+    // The waiting edit's own from-you/ folder, made and opened in Finder: never the drop folder.
+    assert.deepEqual(w.t.opened, [["Finder", join(realpathSync(w.dirOf(1)), "from-you")]]);
+    assert.ok(lstatSync(join(w.dirOf(1), "from-you")).isDirectory());
     // A from-you that is a link is not opened: nothing is put through it.
+    rmSync(join(w.dirOf(1), "from-you"), { recursive: true });
     symlinkSync(w.t.dir, join(w.dirOf(1), "from-you"));
-    writeState(w.dirOf(1), { ...readState(w.dirOf(1)), needs: [needs[0]] });
     const again = await reelkit(w, ["status", FOLDER]);
     assert.equal(again.said.at(-1), "The folder for it couldn't be opened: ask Jason.");
-    assert.equal(w.t.opened.length, 2);
+    assert.equal(w.t.opened.length, 1);
+    // Nor is one that is a link to nothing (mkdir would not follow it, and it is no folder of the project's own).
+    rmSync(join(w.dirOf(1), "from-you"));
+    symlinkSync(join(w.t.dir, "none such"), join(w.dirOf(1), "from-you"));
+    assert.equal((await reelkit(w, ["status", FOLDER])).said.at(-1), "The folder for it couldn't be opened: ask Jason.");
+    assert.ok(!existsSync(join(w.t.dir, "none such")));
+    assert.equal(w.t.opened.length, 1);
+  });
+
+  it("makes from-you in the project itself, never through a link put at the project's path (V4)", async () => {
+    const needs = [{ beat: "p09", text: "NEEDS: five seconds of the empty room." }];
+    const w = world({ edits: [{ n: 1, mode: "lofi", state: { state: "storyboard", step: "storyboard", needs } }] });
+    const dir = w.dirOf(1);
+    const hers = join(w.t.dir, "her folder");
+    mkdirSync(hers);
+    // Between the pin's check and what it does, the project moved away and a link to her folder put at its path.
+    pinHooks.afterCheck = (full) => {
+      if (full !== dir || !new Error().stack.includes("openFromYou")) return;
+      renameSync(dir, `${dir} away`);
+      symlinkSync(hers, dir);
+    };
+    let r;
+    try {
+      r = await reelkit(w, ["status", FOLDER]);
+    } finally {
+      pinHooks.afterCheck = null;
+    }
+    assert.equal(r.said.at(-1), "Drop it in the folder that just opened.");
+    assert.deepEqual(readdirSync(hers), [], "nothing made in her folder");
+    assert.ok(lstatSync(join(`${dir} away`, "from-you")).isDirectory(), "the project's own from-you is made");
+    assert.deepEqual(w.t.opened, [["Finder", join(realpathSync(`${dir} away`), "from-you")]], "and Finder opened on it, not through the link");
   });
 
   it("says each state in her words, a stopped one with the phrase that carries it on", async () => {
