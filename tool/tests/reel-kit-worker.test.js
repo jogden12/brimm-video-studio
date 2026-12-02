@@ -2800,3 +2800,54 @@ describe("waiting for the Mac's Reel Kit lock (seam-1)", () => {
     assert.deepEqual(queuedOf(w.home, "e-1"), []);
   });
 });
+
+describe("what she puts in from-you/ gets names the worker's commands can carry (RK7-4)", () => {
+  it("gives each name there, and in the folders there, a plain one before the worker starts, never over another, and renames nothing through a link", async () => {
+    // macOS names a screenshot "Screenshot <day> at <time> PM.png" with a narrow no-break space before PM, which Claude Code 2.1.334
+    // refuses in any command; the guard refuses ! $ ` " \ and control characters inside a quoted path.
+    const w = world();
+    const from = join(w.project, "from-you");
+    mkdirSync(join(from, "shots"), { recursive: true });
+    writeFileSync(join(from, "Screenshot 2026-12-02 at 3.09.45\u202FPM.png"), "shot");
+    writeFileSync(join(from, "a-b.png"), "first");
+    writeFileSync(join(from, "a!b.png"), "second");
+    writeFileSync(join(from, "plain [draft] (1).mov"), "plain");
+    writeFileSync(join(from, "shots", "Price $10\u00A0off\u200B.png"), "deep");
+    const outside = mkdtempSync(join(tmpdir(), "rk outside-"));
+    homes.push(outside);
+    writeFileSync(join(outside, "keep!.png"), "hers");
+    symlinkSync(outside, join(from, "elsewhere`"));
+    const lines = [];
+    const claude = standIn(w);
+    const ended = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
+    assert.equal(ended.state, "storyboard");
+    const plain = ["Screenshot 2026-12-02 at 3.09.45 PM.png", "a-b-2.png", "a-b.png", "elsewhere-", "plain [draft] (1).mov", "shots"];
+    // The worker found them so: Studio named them before it started.
+    assert.deepEqual(claude.runs()[0].fromYou, plain);
+    assert.deepEqual(readdirSync(from).sort(), plain);
+    assert.equal(readFileSync(join(from, "a-b.png"), "utf8"), "first");
+    assert.equal(readFileSync(join(from, "a-b-2.png"), "utf8"), "second");
+    assert.equal(readFileSync(join(from, "Screenshot 2026-12-02 at 3.09.45 PM.png"), "utf8"), "shot");
+    assert.deepEqual(readdirSync(join(from, "shots")), ["Price -10 off .png"]);
+    // A link is renamed as itself, and nothing is renamed through it.
+    assert.ok(lstatSync(join(from, "elsewhere-")).isSymbolicLink());
+    assert.deepEqual(readdirSync(outside), ["keep!.png"]);
+    // The log says how many, never her names.
+    assert.ok(lines.some((line) => /4 names in from-you\/ .*made plain/.test(line)), lines.join("\n"));
+    assert.ok(!lines.some((line) => line.includes("Screenshot")), lines.join("\n"));
+  });
+
+  it("starts the worker as before when there is no from-you/, or it is a link", async () => {
+    const w = world();
+    const outside = mkdtempSync(join(tmpdir(), "rk outside-"));
+    homes.push(outside);
+    writeFileSync(join(outside, "keep!.png"), "hers");
+    const claude = standIn(w);
+    assert.equal((await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude))).state, "storyboard");
+    assert.equal(claude.runs()[0].fromYou, null);
+    symlinkSync(outside, join(w.project, "from-you"));
+    const again = standIn(w);
+    assert.equal((await runJob(ctxOf(w), { dir: w.project, job: "revise" }, depsOf(w, again))).state, "storyboard");
+    assert.deepEqual(readdirSync(outside), ["keep!.png"]);
+  });
+});

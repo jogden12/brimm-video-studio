@@ -224,10 +224,11 @@ describe("starting an edit", () => {
   });
 
   it("passes startWhy whether the video is held as a session and the main video's title", async () => {
-    // The main video of an upright recording, titled with a double quote: Reel Kit's new.py can't take it, so nothing is queued.
+    // The main video of an upright recording, titled with a double quote: Reel Kit's new.py can't take it, so nothing is queued. Its title
+    // is the video's name, so her line asks for the name again.
     const w = world({ record: { answer: { ...ANSWERED, seen: "upright, 0:40" }, name: { text: 'Pricing: "what" to charge', placeholder: false } } });
     const r = await reelkit(w, ["start", FOLDER, "main", "--mode", "showcase"]);
-    assert.deepEqual([r.code, r.said], [1, ["The Reel's title can't hold a double quote, a backslash or a new line for Reel Kit: say it again without them."]]);
+    assert.deepEqual([r.code, r.said], [1, ['This video\'s name can\'t hold a double quote, a backslash or a new line for Reel Kit. Say "call it", then the name without them, and ask for the edit again.']]);
     assert.deepEqual(w.t.started, []);
     // Held as a session (one of its other versions is a session not cleared): the gate refuses it, in HELD's words, before startWhy.
     assert.equal(heldGateFor("reelkit", ["start", FOLDER, "main", "--mode", "showcase"]), HELD);

@@ -18,7 +18,7 @@
 // Task 17's `reelkit app` owes it is said there). Either fails the run, `why: "own"`.
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { reelKitWorkerLockOf as macLock, processStart, releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
@@ -32,7 +32,7 @@ import { appsOwn, killGroup, noteOwn, rootOf, stopHolders, sweepOwn, writeWhole 
 
 /** How a process group is stopped (reel-kit-worker-own.js), named here for the render. */
 export { killGroup };
-import { WORKER_TOOLS, styleWrapperOf, workerArgs, workerSettings } from "./reel-kit-worker-tools.js";
+import { WORKER_TOOLS, plainFromYouName, styleWrapperOf, workerArgs, workerSettings } from "./reel-kit-worker-tools.js";
 import { answersDirOf, askDirOf, clearAnswers, serveHyperframes, stopLeft } from "./reel-kit-hf.js";
 import { cutoutProfile, cutoutProgramsOf, programsOf, renderProfile, sandboxProgram } from "./reel-kit-profile.js";
 import { cutoutReady } from "./reel-kit-install.js";
@@ -418,6 +418,61 @@ export async function stopLeftOver(home, { alive, startOf, grace, wait, log, run
   rmSync(file, { force: true });
 }
 
+/** Whether something is at `name` in the folder the process is in, a link or a dangling one among them. */
+const takenHere = (name) => {
+  try {
+    lstatSync(name);
+    return true;
+  } catch {
+    return false;
+  }
+};
+/** `name`, or when something is there already the first free `<stem>-<n><ext>` from 2: a rename never lands on another file. */
+function freeHere(name) {
+  if (!takenHere(name)) return name;
+  const dot = name.lastIndexOf(".");
+  const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+  for (let n = 2; ; n++) if (!takenHere(`${stem}-${n}${ext}`)) return `${stem}-${n}${ext}`;
+}
+
+/** Give each file and folder in the project's from-you/, and in the folders there, a name the worker's commands can carry
+    (reel-kit-worker-tools.js plainFromYouName, RK7-4) before the worker starts: macOS puts a narrow no-break space in every
+    screenshot's own name, which Claude Code refuses in any command, and the guard refuses ! $ ` " \ in a quoted path. Never over a name
+    that is there (freeHere). Each folder is gone into from the project itself (pinned, `root` the id Studio recorded; each step a
+    folder of its own, never a link), so nothing is renamed through a link, and nothing outside the project is touched. How many were
+    renamed: her names are never logged. */
+function plainFromYou(dir, root) {
+  let renamed = 0;
+  const walk = (into) => {
+    const folders = [];
+    try {
+      pinned(dir, () => {
+        for (const entry of readdirSync(".", { withFileTypes: true })) {
+          let name = entry.name;
+          const plain = plainFromYouName(name);
+          if (plain !== name) {
+            try {
+              const free = freeHere(plain);
+              renameSync(name, free);
+              name = free;
+              renamed++;
+            } catch {
+              // left as it is: the worker can still copy its folder whole
+            }
+          }
+          if (entry.isDirectory()) folders.push(name);
+        }
+      }, { root, into });
+    } catch (e) {
+      if (unpinned(e)) return;
+      throw e;
+    }
+    for (const name of folders) walk([...into, name]);
+  };
+  walk(["from-you"]);
+  return renamed;
+}
+
 /** Take the worker's status file away before a run, so that a step from an earlier job is never read as this one's: in the project's
     own `work` folder, gone into from the project itself (pinned; `root`, the id Studio recorded for the project). false when that
     `work` is a link or no folder of the project's own, and nothing was taken away (nothing is read through it either:
@@ -574,6 +629,9 @@ async function workIn(ctx, { dir, job, notes, from, resume }, deps, made) {
   // look itself, and the job goes on: it is no one's planting. Anything else found, or anything that could not be set aside, starts nothing.
   const found = await look(`Before the Reel Kit worker for ${slug} started`);
   if (found.planted.length && !(found.left.length === 0 && found.planted.every((rel) => found.torn.includes(rel)))) return fail("own");
+  // What she put in from-you/ gets names the worker's commands can carry (RK7-4).
+  const plained = replaced || root === null ? 0 : plainFromYou(dir, root);
+  if (plained) log(`${plained} ${plained === 1 ? "name" : "names"} in from-you/ of ${slug} ${plained === 1 ? "was" : "were"} made plain, so that the worker's commands can name them.`);
 
   // Her notes (a style job's: her ask) go with the job, so that a resume sends them again.
   const given = resume ? (job === "revise" || job === "style" ? keptNotes(home, slug) : []) : notesOf(notes);

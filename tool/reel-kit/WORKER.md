@@ -151,7 +151,8 @@ Read Reel Kit's mode file (`KIT/modes/HIFI.md`, `LOFI.md` or `SHOWCASE.md`, by `
 - Studio has made the project already (`new.py` ran): `edit.py`, `style/`, and the clip, `source/clip.mp4`. The mode and the
   title come from Studio: never ask for them and never change them.
 - There is no source fetched from the web. What she gives you for this video is in `PROJECT/from-you/` (when that folder is there):
-  use only that.
+  use only that. Studio gives every name there a plain one before you start (no unusual space, `!`, `$` or backtick), so name a
+  file of hers by its whole path as you find it; a folder of hers can also be copied whole with `/bin/cp -R`.
 - Look at a few frames of the footage to set `FRAMES` (face centre, eyes, chin): take them with `"BIN/ffmpeg"` into
   `PROJECT/work/`, then read the pictures.
 

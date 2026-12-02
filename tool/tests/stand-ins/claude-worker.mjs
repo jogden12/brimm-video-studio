@@ -7,7 +7,7 @@
 // The test bakes what it wants into the small script that runs this, since the worker runs in Reel Kit's own environment, which carries no
 // variable of a test's:
 //   - CLAUDE_WORKER_LOG: a file it appends one JSON line to as it ends: its arguments, folder, prompt, the names and Reel Kit values of its
-//     environment, the steps it ran and the hook's answers;
+//     environment, the steps it ran, the hook's answers and the names in the project's from-you/ as it started (`fromYou`, null when none);
 //   - CLAUDE_WORKER_STANDIN, the scenario: "" (every step, then success), "usage-limit" (two steps, then Claude Code's usage-limit result,
 //     exit 1), "wait" (every step, but the last only once <project>/work/go-on is there), "hang" (two steps, then nothing until it is
 //     killed), "needs" (CLAUDE_WORKER_NEEDS, a JSON list of {beat, text}, written with the "beats" step and after), "bad-status" (its first
@@ -52,6 +52,14 @@ const steps = (/^Your steps, in order: (.+)\.$/m.exec(prompt)?.[1] ?? "").split(
 const needs = scenario === "needs" ? JSON.parse(process.env.CLAUDE_WORKER_NEEDS ?? "[]") : [];
 const ran = [];
 const hook = [];
+/** The names in the project's from-you/ as the worker found them when it started, sorted: what Studio left them. */
+const fromYou = (() => {
+  try {
+    return readdirSync(join(cwd, "from-you")).sort();
+  } catch {
+    return null;
+  }
+})();
 
 const emit = (event) => process.stdout.write(`${JSON.stringify({ session_id: session, ...event })}\n`);
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -66,7 +74,7 @@ const seen = ["REEL_KIT_HOME", "HF_HUB_OFFLINE", "PIP_NO_INDEX", "UV_OFFLINE", "
 const hfAnswers = [];
 function logged(extra = {}) {
   const env = Object.fromEntries(Object.keys(process.env).filter((k) => !k.startsWith("CLAUDE_WORKER_") && k !== "__CF_USER_TEXT_ENCODING").map((k) => [k, seen.includes(k) ? process.env[k] : "set"]));
-  if (process.env.CLAUDE_WORKER_LOG) appendFileSync(process.env.CLAUDE_WORKER_LOG, `${JSON.stringify({ args, cwd, prompt, env, stepsRun: ran, hook, hf: hfAnswers, ...extra })}\n`);
+  if (process.env.CLAUDE_WORKER_LOG) appendFileSync(process.env.CLAUDE_WORKER_LOG, `${JSON.stringify({ args, cwd, prompt, env, stepsRun: ran, hook, hf: hfAnswers, fromYou, ...extra })}\n`);
 }
 
 /** Hand a tool call to the hook the settings file names, as Claude Code does, and say what it answered: "deny", "pass" or "blocked". */

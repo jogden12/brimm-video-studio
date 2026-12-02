@@ -156,6 +156,27 @@ describe("what Reel Kit refuses", () => {
     assert.equal(ask({ record: RAW, key: "main", mode: "hifi", home: "/nowhere", folder: FOLDER }), WIDE);
   });
 
+  it("refuses an episode whose own folder, named from its dropped file, holds a character no command of the worker's can spell (RK7-4)", () => {
+    const upright = { ...RAW, reels: REELS, answer: { ...ANSWERED, seen: "upright, 0:40" } };
+    const SAY = 'This video\'s file had a "!", a "$", a backtick, a square bracket or an unusual space in its name when it was dropped, and Reel Kit can\'t work in the folder made from it: ask Jason.';
+    for (const folder of ["2026-12-02 Stop doing this! (Mac Studio)", "2026-12-02 How I made $10k (Mac Studio)", "2026-12-02 Use `ls` (Mac Studio)", "2026-12-02 Pricing [take 2] (Mac Studio)", "2026-12-02 Pricing\u200Btalk (Mac Studio)"]) {
+      assert.equal(ask({ record: upright, key: "reel 2", mode: "lofi", folder }), SAY, folder);
+      assert.equal(ask({ record: upright, key: "main", mode: "lofi", folder }), SAY, folder);
+    }
+    for (const folder of [FOLDER, "2026-12-02 Sallie's take (1) (Mac Studio)", "2026-12-02 Pricing & costs, 50% off; #2 (Mac Studio)", "2026-12-02 Café crème (Mac Studio)"]) {
+      assert.equal(ask({ record: upright, key: "reel 2", mode: "lofi", folder }), "", folder);
+    }
+  });
+
+  it("asks the main video's name again, not a Reel's title, when the name holds a double quote, a backslash or a new line", () => {
+    const upright = { ...RAW, reels: REELS, answer: { ...ANSWERED, seen: "upright, 0:40" } };
+    const NAME = 'This video\'s name can\'t hold a double quote, a backslash or a new line for Reel Kit. Say "call it", then the name without them, and ask for the edit again.';
+    for (const title of ['Tom said "no"', "Back\\slash", "Two\nlines"]) assert.equal(ask({ record: upright, key: "main", mode: "lofi", title }), NAME, title);
+    // A Reel's own title is still its own sentence.
+    const quoted = { ...upright, reels: REELS.map((r) => (r.n === 2 ? { ...r, title: 'Know your "costs"' } : r)) };
+    assert.equal(ask({ record: quoted, key: "reel 2", mode: "lofi" }), "The Reel's title can't hold a double quote, a backslash or a new line for Reel Kit: say it again without them.");
+  });
+
   it("refuses a part that has a HyperFrames project", () => {
     const w = world();
     const project = { key: "reel 2", name: "Pricing- what to charge- reel 2 3fa9c1", madeAt: "2026-10-20T15:00:00-05:00", on: "Mac Studio", opened: [], handover: false, fromSuggestion: 2, state: "made" };
@@ -371,7 +392,7 @@ describe("the Reel Kit project", () => {
     const BAD = "The Reel's title can't hold a double quote, a backslash or a new line for Reel Kit: say it again without them.";
     assert.deepEqual([titleWhy(title), titleWhy('Say "no"'), titleWhy("")], ["", BAD, "The Reel needs a title for Reel Kit."]);
     const upright = { ...RAW, reels: REELS, answer: { ...ANSWERED, seen: "upright, 0:40" } };
-    assert.equal(ask({ record: upright, key: "main", mode: "lofi", title: 'Say "no"' }), BAD);
+    assert.equal(ask({ record: upright, key: "main", mode: "lofi", title: 'Say "no"' }), 'This video\'s name can\'t hold a double quote, a backslash or a new line for Reel Kit. Say "call it", then the name without them, and ask for the edit again.');
     assert.equal(ask({ record: upright, key: "main", mode: "lofi", title }), "");
     const quoted = { ...upright, reels: REELS.map((r) => (r.n === 2 ? { ...r, title: 'Know your "costs"' } : r)) };
     assert.equal(ask({ record: quoted, key: "reel 2", mode: "lofi" }), BAD);
@@ -388,6 +409,26 @@ describe("the Reel Kit project", () => {
     const again = await w.make({ key: "reel 2", mode: "lofi", title, version: 1 }, { log: (line) => lines.push(line) });
     assert.equal(again.why, "Reel Kit could not start this edit: ask Jason.");
     assert.ok(lines.some((line) => line.includes("edit.py already exists")), lines.join("\n"));
+  });
+
+  it("names the project's folder with a dash for each character no command of the worker's can spell in its path, and gives new.py the title word for word (RK7-4)", async () => {
+    // The worker's guard refuses ! $ ` (with " \ and control characters) inside a quoted path, Claude Code's sandbox takes [ ] for a glob,
+    // and Claude Code refuses any command holding an unusual space: a project whose path held one could run none of Reel Kit's scripts.
+    const w = world();
+    const odd = "Stop doing this! How I made $10k with `grep` [part 1]\u200B";
+    const record = { ...w.found.record, name: { ...w.found.record.name, text: odd } };
+    const made = await w.make({ record, key: "main", mode: "lofi", title: "Stop doing this! How I made $10k with `grep` [part 1]" });
+    assert.equal(made.why, undefined, made.why);
+    const name = "Stop doing this- How I made -10k with -grep- -part 1- main 3fa9c1 Reel Kit v1";
+    assert.deepEqual([made.name, made.dir], [name, projectFolderOf(w.t.home, FOLDER, name)]);
+    assert.ok(existsSync(made.dir));
+    // Her hook keeps every character: new.py and studio.json have the title as she gave it.
+    const [ran] = w.runs();
+    assert.equal(ran.args[2], "Stop doing this! How I made $10k with `grep` [part 1]");
+    assert.equal(readState(made.dir).title, "Stop doing this! How I made $10k with `grep` [part 1]");
+    // The next version is counted from the folder so named.
+    const again = await w.make({ record, key: "main", mode: "lofi", title: "Again" });
+    assert.equal(again.name, "Stop doing this- How I made -10k with -grep- -part 1- main 3fa9c1 Reel Kit v2");
   });
 
   it("copies her pack in before new.py runs", async () => {
