@@ -32,6 +32,9 @@ export const STATUS_MAX_BYTES = 16384;
 export const FEED_TIMEOUT_MS = 10000;
 
 const isObject = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
+/** What was read of `machine`'s status file, or null: only the statuses' own entries count, so that a Mac named "constructor" or
+    "__proto__" reads as any other name. */
+const entryOf = (statuses, machine) => (Object.hasOwn(statuses, machine) ? statuses[machine] : null);
 const MAC_KEYS = ["machine", "updates"];
 const macWhole = (mac) =>
   isObject(mac) &&
@@ -70,7 +73,7 @@ export function promoteOf({ list, statuses, items, shipped, now }) {
   if (open.length === 0) return null;
   const release = open.reduce((high, each) => (each.build > high.build ? each : high));
   const published = Date.parse(release.published);
-  const proved = list.macs.some((mac) => mac.updates === "early" && statuses[mac.machine]?.status && proves(statuses[mac.machine].status, release) === "");
+  const proved = list.macs.some((mac) => mac.updates === "early" && entryOf(statuses, mac.machine)?.status && proves(entryOf(statuses, mac.machine).status, release) === "");
   const waits = [];
   if (!proved) waits.push("canary");
   if (now - published < PROMOTE_WAIT_MS) waits.push("day");
@@ -122,7 +125,7 @@ export function standing({ mac, entry, items, shipped, waiting, now }) {
 export function report({ list, statuses, items, shipped, now }) {
   const promote = promoteOf({ list, statuses, items, shipped, now });
   const waiting = promote && promote.waits.includes("canary") ? promote.build : null;
-  const macs = list.macs.map((mac) => standing({ mac, entry: statuses[mac.machine] ?? null, items, shipped, waiting, now }));
+  const macs = list.macs.map((mac) => standing({ mac, entry: entryOf(statuses, mac.machine) ?? null, items, shipped, waiting, now }));
   return { macs, promote };
 }
 
@@ -145,13 +148,15 @@ function lineOf(mac) {
 const WAIT_WORDS = { canary: () => "an early Mac's report", day: (from) => `the day after it was published (from ${from})` };
 
 /** The lines Jason reads: the feed's line first when it could not be read, then one line per Mac in the list's order, then the
-    promotion's line when there is one. */
-export function linesOf(report, { feedRead = true } = {}) {
+    promotion's line when there is one. When shipped.json could not be used (`shippedFault`), its line takes promotion's place,
+    since which builds are unpromoted is then not known. */
+export function linesOf(report, { feedRead = true, shippedFault = null } = {}) {
   const lines = [];
   if (!feedRead) lines.push("The update feed could not be read, so which build is newest is not known.");
   for (const mac of report.macs) lines.push(lineOf(mac));
   const promote = report.promote;
-  if (promote !== null) lines.push(promote.ready ? `Build ${promote.build} is ready to promote.` : `Build ${promote.build} waits for: ${promote.waits.map((wait) => WAIT_WORDS[wait](promote.from)).join("; ")}.`);
+  if (shippedFault) lines.push(`shipped.json in the releases folder cannot be used: ${shippedFault}`);
+  else if (promote !== null) lines.push(promote.ready ? `Build ${promote.build} is ready to promote.` : `Build ${promote.build} waits for: ${promote.waits.map((wait) => WAIT_WORDS[wait](promote.from)).join("; ")}.`);
   return lines;
 }
 
@@ -161,7 +166,7 @@ export function linesOf(report, { feedRead = true } = {}) {
     brought down or read, is longer than STATUS_MAX_BYTES, is not JSON, does not hold to the schema or names another Mac, and
     { status } when it will do. Only each listed Mac's own file is read; the folder is never listed. */
 export async function readStatuses({ list, root, deps }) {
-  const statuses = {};
+  const statuses = Object.create(null);
   for (const mac of list.macs) {
     const file = join(studioStatusFolder(root), statusFileName(mac.machine));
     statuses[mac.machine] = await readStatus(file, mac.machine, deps);
@@ -256,10 +261,10 @@ function canaryAnswer(list, statuses, release) {
   const n = release.build;
   const early = list.macs.filter((mac) => mac.updates === "early");
   if (early.length === 0) return { text: NO_EARLY, status: 1 };
-  const proving = early.find((mac) => statuses[mac.machine]?.status && proves(statuses[mac.machine].status, release) === "");
+  const proving = early.find((mac) => entryOf(statuses, mac.machine)?.status && proves(entryOf(statuses, mac.machine).status, release) === "");
   if (proving) return { text: `${proving.machine} reports build ${n}, finished, with every check passed.\n`, status: 0 };
   const { machine } = early[0];
-  const status = statuses[machine]?.status;
+  const status = entryOf(statuses, machine)?.status;
   const why = status ? proves(status, release) : "build";
   if (why === "commit") return { text: `${machine} reports build ${n} from another commit.\n`, status: 1 };
   if (why === "check") {
@@ -307,10 +312,12 @@ export async function command(argv, deps = {}) {
   if (fault) return { fault };
   const statuses = await readStatuses({ list, root, deps: read });
   if (canary) return canaryAnswer(list, statuses, release);
-  const shipped = readShipped(join(releases, "shipped.json")).shipped?.releases ?? [];
+  const ledger = readShipped(join(releases, "shipped.json"));
+  const shipped = ledger.shipped?.releases ?? [];
+  const shippedFault = ledger.fault ?? null;
   const { items, feedRead } = await itemsOf(values["--appcast"], read);
   const made = report({ list, statuses, items, shipped, now: read.now });
-  const text = json ? `${JSON.stringify({ feedRead, ...made })}\n` : `${linesOf(made, { feedRead }).join("\n")}\n`;
+  const text = json ? `${JSON.stringify({ feedRead, shippedFault, ...made })}\n` : `${linesOf(made, { feedRead, shippedFault }).join("\n")}\n`;
   return { text, status: 0 };
 }
 

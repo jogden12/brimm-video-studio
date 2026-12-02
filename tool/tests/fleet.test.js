@@ -22,6 +22,9 @@ describe("fleetFault", () => {
     assert.equal(fleetFault({ version: 1, macs: [{ machine: "a\nb", updates: "early" }] }), "A Mac in fleet.json is not a name and early or proven.");
     assert.equal(fleetFault({ version: 1, macs: [{ machine: "Mac A", updates: "early" }, { machine: "mac-a", updates: "proven" }] }), "Two Macs in fleet.json have one name, or names that make one file name.");
   });
+  it("refuses a list that is not an object, and macs that is not a list", () => {
+    for (const list of [null, [], { version: 1, macs: {} }]) assert.equal(fleetFault(list), "fleet.json is not version 1 with a list of Macs.");
+  });
 });
 describe("proves: an early Mac's status as the proof of a build", () => {
   it("passes on the same build and commit, every check ok, in the hour it was published", () => assert.equal(proves(status({ written: "2026-12-07T13" }), SHIPPED[1]), ""));
@@ -42,6 +45,10 @@ describe("promoteOf: which published build is ready, and what it waits for", () 
   it("is null when every build in the feed is promoted, and ignores a build the feed does not hold", () => {
     assert.equal(given({}, { shipped: [SHIPPED[0], { ...SHIPPED[1], promoted: "2026-12-08T10:00:00.000Z" }] }), null);
     assert.equal(given({}, { shipped: [...SHIPPED, { build: 7, commit: "c".repeat(40), published: "2026-12-08T11:00:00.000Z", promoted: null }] }).build, 6);
+  });
+  it("takes the highest of two unpromoted builds the feed holds", () => {
+    const seven = { build: 7, commit: "c".repeat(40), published: "2026-12-08T11:00:00.000Z", promoted: null };
+    assert.equal(given({}, { shipped: [...SHIPPED, seven], items: [...ITEMS, { build: 7, version: "1.0.2", channel: "beta", minimumSystemVersion: "" }] }).build, 7);
   });
 });
 
@@ -93,6 +100,18 @@ describe("linesOf", () => {
     assert.deepEqual(linesOf(r), ["Jason's MacBook: healthy, build 6.", "Sallie's laptop: healthy, build 5.", "Build 6 waits for: the day after it was published (from 2026-12-08T13)."]);
     assert.equal(linesOf(report({ list: LIST, statuses, items: ITEMS, shipped: SHIPPED, now: NOW + 2 * 3600000 })).at(-1), "Build 6 is ready to promote.");
     assert.equal(linesOf(r, { feedRead: false })[0], "The update feed could not be read, so which build is newest is not known.");
+  });
+  it("says shipped.json cannot be used in place of promotion's line", () => {
+    const r = report({ list: LIST, statuses: {}, items: ITEMS, shipped: [], now: NOW });
+    assert.deepEqual(linesOf(r, { shippedFault: "shipped.json cannot be read." }), ["Jason's MacBook: quiet, no status file.", "Sallie's laptop: quiet, no status file.", "shipped.json in the releases folder cannot be used: shipped.json cannot be read."]);
+    assert.equal(linesOf(r, { shippedFault: null }).length, 2);
+  });
+  it("reads a Mac named constructor or __proto__ as any other name", () => {
+    const list = { version: 1, macs: [{ machine: "constructor", updates: "early" }, { machine: "__proto__", updates: "proven" }, { machine: "toString", updates: "proven" }] };
+    const r = report({ list, statuses: {}, items: ITEMS, shipped: SHIPPED, now: NOW });
+    assert.deepEqual(r.macs.map((mac) => mac.verdict), ["quiet", "quiet", "quiet"]);
+    assert.deepEqual(linesOf(r).slice(0, 3), ["constructor: quiet, no status file.", "__proto__: quiet, no status file.", "toString: quiet, no status file."]);
+    assert.deepEqual(r.promote.waits, ["canary", "day"]);
   });
   it("names the early Mac a build waits for when it has not reported", () => {
     const r = report({ list: LIST, statuses: { "Sallie's laptop": { status: sallie() } }, items: ITEMS, shipped: SHIPPED, now: NOW });

@@ -7,8 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHECKS } from "../health-status.js";
-import { writeSettings } from "../settings.js";
+import { settingsFile, writeSettings } from "../settings.js";
 import { command } from "../studio-app/fleet.js";
+import { shippedFault } from "../studio-app/ship.js";
 
 const NOW = Date.UTC(2026, 11, 8, 12);
 const LIST = { version: 1, macs: [{ machine: "Jason's MacBook", updates: "early" }, { machine: "Sallie's laptop", updates: "proven" }] };
@@ -93,6 +94,61 @@ describe("fleet.js's report", () => {
     const r = await command(["--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")], { ...deps, isWhole: () => false, readThrough: async () => { throw new Error("offline"); } });
     assert.deepEqual(r.text.split("\n").slice(0, 2), ["Jason's MacBook: unhealthy: its status file cannot be read.", "Sallie's laptop: unhealthy: its status file cannot be read."]);
   });
+  it("says shipped.json cannot be used when it is not JSON, in place of promotion's line, and --json carries the fault", async () => {
+    writeFileSync(join(rel, "shipped.json"), "{ not json");
+    const args = ["--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")];
+    const r = await command(args, deps);
+    assert.equal(r.status, 0);
+    assert.equal(r.text, ["Jason's MacBook: healthy, build 6.", "Sallie's laptop: healthy, build 5.", "shipped.json in the releases folder cannot be used: shipped.json cannot be read."].join("\n") + "\n");
+    const j = JSON.parse((await command(["--json", ...args], deps)).text);
+    assert.equal(j.shippedFault, "shipped.json cannot be read.");
+    assert.equal(j.promote, null);
+  });
+  it("says shipped.json cannot be used when it fails shippedFault", async () => {
+    const wrong = { version: 2, releases: SHIPPED };
+    writeFileSync(join(rel, "shipped.json"), JSON.stringify(wrong));
+    const r = await command(["--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")], deps);
+    assert.equal(r.status, 0);
+    assert.equal(r.text.split("\n").at(-2), `shipped.json in the releases folder cannot be used: ${shippedFault(wrong)}`);
+  });
+  it("counts no shipped.json as nothing released yet, not as a fault", async () => {
+    rmSync(join(rel, "shipped.json"));
+    const args = ["--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")];
+    const r = await command(args, deps);
+    assert.equal(r.text, ["Jason's MacBook: healthy, build 6.", "Sallie's laptop: healthy, build 5."].join("\n") + "\n");
+    assert.equal(JSON.parse((await command(["--json", ...args], deps)).text).shippedFault, null);
+  });
+  it("--json carries shippedFault null when shipped.json will do", async () => {
+    const j = JSON.parse((await command(["--json", "--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")], deps)).text);
+    assert.equal(j.shippedFault, null);
+  });
+  it("reads a Mac named __proto__ or constructor as any other name", async () => {
+    writeFileSync(join(rel, "fleet.json"), JSON.stringify({ version: 1, macs: [{ machine: "__proto__", updates: "early" }, { machine: "constructor", updates: "proven" }] }));
+    writeFileSync(join(root, ".studio-status", "proto.json"), JSON.stringify(status({ machine: "__proto__" })));
+    const r = await command(["--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")], deps);
+    assert.deepEqual(r.text.split("\n").slice(0, 2), ["__proto__: healthy, build 6.", "constructor: quiet, no status file."]);
+    const args = ["canary", "--build", "6", "--commit", "b".repeat(40), "--published", "2026-12-07T13:30:00.000Z", "--releases", rel, "--root", root];
+    assert.deepEqual(await command(args, deps), { text: "__proto__ reports build 6, finished, with every check passed.\n", status: 0 });
+  });
+  it("reads the live feed with its header, no redirect and a time limit", async () => {
+    const asked = [];
+    const fetch = async (url, options) => {
+      asked.push({ url, options });
+      return { ok: true, text: async () => APPCAST };
+    };
+    const j = JSON.parse((await command(["--json", "--releases", rel, "--root", root], { ...deps, fetch })).text);
+    assert.equal(j.feedRead, true);
+    assert.equal(asked.length, 1);
+    assert.deepEqual(asked[0].options.headers, { "user-agent": "BRIMM Video Studio" });
+    assert.equal(asked[0].options.redirect, "error");
+    assert.ok(asked[0].options.signal instanceof AbortSignal);
+    const notOk = async () => ({ ok: false, text: async () => APPCAST });
+    assert.equal(JSON.parse((await command(["--json", "--releases", rel, "--root", root], { ...deps, fetch: notOk })).text).feedRead, false);
+  });
+  it("counts an --appcast file it cannot read as a feed not read", async () => {
+    const j = JSON.parse((await command(["--json", "--releases", rel, "--root", root, "--appcast", join(rel, "missing.xml")], deps)).text);
+    assert.equal(j.feedRead, false);
+  });
   it("says the feed could not be read, and still reports", async () => {
     const r = await command(["--releases", rel, "--root", root], deps);
     assert.equal(r.status, 0);
@@ -101,6 +157,13 @@ describe("fleet.js's report", () => {
 });
 
 describe("fleet.js canary", () => {
+  it("refuses, with no stack, when this Mac's settings cannot be read and no --root is given", async () => {
+    const home = join(dir, "home with unreadable settings");
+    mkdirSync(settingsFile(home), { recursive: true });
+    const args = ["canary", "--build", "6", "--commit", "b".repeat(40), "--published", "2026-12-07T13:30:00.000Z", "--releases", rel];
+    assert.deepEqual(await command(args, { ...deps, home }), { fault: "This Mac's settings name no BRIMM Video folder: give --root." });
+    assert.deepEqual(await command(["--releases", rel], { ...deps, home }), { fault: "This Mac's settings name no BRIMM Video folder: give --root." });
+  });
   it("canary: 0 when an early Mac has proved the build, 1 with the reason when not", async () => {
     const args = ["canary", "--build", "6", "--commit", "b".repeat(40), "--published", "2026-12-07T13:30:00.000Z", "--releases", rel, "--root", root];
     assert.deepEqual(await command(args, deps), { text: "Jason's MacBook reports build 6, finished, with every check passed.\n", status: 0 });
@@ -129,6 +192,10 @@ describe("fleet.js canary", () => {
   it("refuses without its list, and says where to give the root", async () => {
     assert.deepEqual(await command(["--releases", join(dir, "empty"), "--root", root], deps), { fault: "There is no fleet.json in the releases folder." });
     assert.deepEqual(await command(["--releases", rel], deps), { fault: "This Mac's settings name no BRIMM Video folder: give --root." });
+    const usage = { fault: "Usage: node fleet.js [--json] [--releases <folder>] [--root <folder>] [--appcast <file>], or node fleet.js canary --build <n> --commit <40 hex> --published <time>" };
+    assert.deepEqual(await command(["--root", root, "--root", root, "--releases", rel], deps), usage);
+    assert.deepEqual(await command(["--releases"], deps), usage);
+    assert.deepEqual(await command(["canary", "--json", "--build", "6", "--commit", "b".repeat(40), "--published", "2026-12-07T13:30:00.000Z", "--releases", rel, "--root", root], deps), usage);
     assert.deepEqual(await command(["promote"], deps), { fault: "Usage: node fleet.js [--json] [--releases <folder>] [--root <folder>] [--appcast <file>], or node fleet.js canary --build <n> --commit <40 hex> --published <time>" });
   });
 });
