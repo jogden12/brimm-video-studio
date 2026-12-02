@@ -247,4 +247,14 @@ describe("the setup protocol", () => {
     assert.equal(argsOf(["--run"]).code, "arguments");
     assert.equal(argsOf([]).code, "arguments");
   });
+
+  it("takes --from-upkeep once, and only with --run update", () => {
+    const good = ["--run", "setup", "--app", "/Applications/B.app", "--tools", "/Applications/B.app/bin", "--protocol", "1"];
+    const update = ["--run", "update", ...good.slice(2)];
+    assert.deepEqual(argsOf([...update, "--from-upkeep"]), { run: "update", app: "/Applications/B.app", tools: "/Applications/B.app/bin", protocol: 1, fromUpkeep: true });
+    assert.deepEqual(argsOf(["--from-upkeep", ...update]).fromUpkeep, true);
+    for (const run of ["setup", "repair", "status"]) assert.deepEqual(argsOf(["--run", run, ...good.slice(2), "--from-upkeep"]), { fault: "--from-upkeep goes only with --run update.", code: "arguments" });
+    assert.deepEqual(argsOf([...update, "--from-upkeep", "--from-upkeep"]), { fault: "--from-upkeep was given more than once.", code: "arguments" });
+    assert.equal(Object.hasOwn(argsOf(update), "fromUpkeep"), false);
+  });
 });

@@ -189,8 +189,9 @@ const standInStage = (part) => async ({ progress }) => {
     with every event; a line it gives back, as text or as an object, is sent to the engine, and `input` is the engine's stdin,
     which a test may end or break. engine.js is imported when this is first called, so that this file loads before the engine
     exists. The engine is given no real launchd to wait on, no sleeping, an Applications folder of the made-up Mac that holds
-    nothing, and stand-ins for its three stages (Decided 37), of which `stages` replaces any it names. */
-export async function drive(m, { run, answers = () => undefined, why = () => "", argv, look, stages = {}, studioCheck } = {}) {
+    nothing, and stand-ins for its three stages (Decided 37), of which `stages` replaces any it names. `wait` and `now` replace the
+    engine's wait, which waits for nothing, and its clock, the real one. */
+export async function drive(m, { run, answers = () => undefined, why = () => "", wait = async () => {}, now = () => new Date(), argv, look, stages = {}, studioCheck } = {}) {
   const { runSetup } = await import("../setup/engine.js");
   const input = new PassThrough();
   const events = [];
@@ -225,7 +226,7 @@ export async function drive(m, { run, answers = () => undefined, why = () => "",
   const code = await runSetup({
     argv: argv ?? ["--run", run, "--app", m.app, "--tools", m.tools, "--protocol", "1"],
     input, output, errors: stderr, home: m.home, checkout: m.checkout,
-    why, wait: async () => {}, now: () => new Date(), ...given
+    why, wait, now, ...given
   });
   input.end();
   return { code, events, errors, checks };

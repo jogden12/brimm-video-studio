@@ -238,14 +238,21 @@ export function answerFault(question, line) {
 
 const OPTIONS = ["--run", "--app", "--tools", "--protocol"];
 
-/** The command line's four options, or { fault, code }. A fault names an option and never its value. */
+/** The one bare flag: an update that upkeep started, with no window. It may stand anywhere in the line, once, and only with --run update. */
+const FROM_UPKEEP = "--from-upkeep";
+
+/** The command line's four options, and fromUpkeep: true when --from-upkeep was given, or { fault, code }. A fault names an option
+    and never its value. */
 export function argsOf(argv) {
+  const flags = argv.filter((word) => word === FROM_UPKEEP).length;
+  if (flags > 1) return { fault: `${FROM_UPKEEP} was given more than once.`, code: "arguments" };
+  const pairs = argv.filter((word) => word !== FROM_UPKEEP);
   const given = new Map();
-  for (let i = 0; i < argv.length; i += 2) {
-    const name = argv[i];
+  for (let i = 0; i < pairs.length; i += 2) {
+    const name = pairs[i];
     if (!OPTIONS.includes(name)) return { fault: "An option the engine does not know was given.", code: "arguments" };
     if (given.has(name)) return { fault: `${name} was given more than once.`, code: "arguments" };
-    const value = argv[i + 1];
+    const value = pairs[i + 1];
     if (value === undefined || value.startsWith("--")) return { fault: `${name} has no value.`, code: "arguments" };
     given.set(name, value);
   }
@@ -255,5 +262,6 @@ export function argsOf(argv) {
   if (!isAbsolute(given.get("--app"))) return { fault: "--app is not an absolute path.", code: "arguments" };
   if (!isAbsolute(given.get("--tools"))) return { fault: "--tools is not an absolute path.", code: "arguments" };
   if (given.get("--tools").includes(":")) return { fault: "--tools holds a colon.", code: "arguments" };
-  return { run: given.get("--run"), app: given.get("--app"), tools: given.get("--tools"), protocol: PROTOCOL };
+  if (flags === 1 && given.get("--run") !== "update") return { fault: `${FROM_UPKEEP} goes only with --run update.`, code: "arguments" };
+  return { run: given.get("--run"), app: given.get("--app"), tools: given.get("--tools"), protocol: PROTOCOL, ...(flags === 1 ? { fromUpkeep: true } : {}) };
 }

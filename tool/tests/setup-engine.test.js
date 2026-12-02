@@ -2,18 +2,20 @@
 // `error`. Every program it reaches is a stand-in, its three stages are stand-ins that download nothing (Decided 37), and the installer
 // is the stand-in that writes down what it was given. One test asks the real install.sh what it would do, through printOnly's guard;
 // none downloads, or calls npm or the real claude.
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { accessFile } from "../access.js";
 import { markUpdating, updatingFile } from "../busy.js";
+import { RUN_LOCK_BUSY, RUN_LOCK_WAIT, runLockFile } from "../run-lock.js";
 import { readSetUp, setUpFile } from "../set-up.js";
-import { DEV_REFUSAL, defaultDropFolder, downloadsFolder, episodesFolder, folderWords } from "../settings.js";
+import { DEV_REFUSAL, defaultDropFolder, downloadsFolder, episodesFolder, folderWords, writeSettings } from "../settings.js";
 import { studioFolder } from "../studio.js";
 import { DAMAGED, NO_BRIMM_VIDEO, ROOT_ADVICE, ROOT_GONE, nameClash } from "../setup/checks.js";
 import { GUIDE_NAME } from "../setup/guide.js";
@@ -529,6 +531,154 @@ describe("the record of the build that set this Mac up, and the marker of an upd
         assert.equal(existsSync(setUpFile(m.home)), false, build);
       });
     }
+  });
+});
+
+describe("the one-run lock, and an update from upkeep", () => {
+  const WAITING = { event: "progress", part: "installer", label: LABELS.installer, done: 0, total: null, state: "waiting", detail: RUN_LOCK_WAIT };
+  /** A live stand-in for another run: a process that sleeps, killed when the file's tests end. */
+  const holders = [];
+  after(() => {
+    for (const child of holders) child.kill();
+  });
+  const liveHolder = () => {
+    const child = spawn("/bin/sleep", ["30"], { stdio: "ignore" });
+    holders.push(child);
+    return child;
+  };
+  /** Writes the lock as another run holds it: its process number and a line feed. */
+  const lockFor = (m, pid) => {
+    mkdirSync(dirname(runLockFile(m.home)), { recursive: true });
+    writeFileSync(runLockFile(m.home), `${pid}\n`);
+  };
+  const waitedFor = (events) => events.some((e) => e.event === "progress" && e.state === "waiting" && e.detail === RUN_LOCK_WAIT);
+
+  it("a second run waits for the lock, then looks at this Mac again", async () => {
+    await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
+      answering(m);
+      const child = liveHolder();
+      lockFor(m, child.pid);
+      // The same wait is handed to installWhenIdle, so a second call must not wait for an exit that already came.
+      const wait = async () => {
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill();
+          await once(child, "exit");
+        }
+      };
+      const { code, events } = await go(m, { run: "update", wait });
+      assert.equal(code, 0, JSON.stringify(lastOf(events)));
+      const progress = events.filter((e) => e.event === "progress");
+      assert.deepEqual(progress[0], WAITING);
+      assert.ok(events.indexOf(progress[0]) < events.findIndex((e) => e.event === "step"));
+      assert.equal(events.filter((e) => e.detail === RUN_LOCK_WAIT).length, 1);
+      const installer = progress.filter((e) => e.part === "installer");
+      assert.deepEqual(installer[1], { event: "progress", part: "installer", label: LABELS.installer, done: 0, total: null, state: "waiting" });
+      assert.equal(lastOf(events).outcome, "updated");
+      assert.equal(existsSync(runLockFile(m.home)), false);
+    });
+  });
+
+  it("a lock that is never let go ends the run with busy", async () => {
+    await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
+      answering(m);
+      const child = liveHolder();
+      lockFor(m, child.pid);
+      let t = Date.parse("2026-12-02T10:00:00.000Z");
+      const { code, events } = await go(m, { run: "update", now: () => new Date(t), wait: async (ms) => { t += ms; } });
+      assert.equal(code, 1);
+      const last = lastOf(events);
+      assert.equal(last.event, "error");
+      assert.equal(last.code, "busy");
+      assert.equal(last.message, RUN_LOCK_BUSY);
+      assert.deepEqual(events.filter((e) => e.event === "progress")[0], WAITING);
+      assert.equal(lastStates(events).installer, "failed");
+      assert.equal(stepsOf(events).includes("install"), false);
+      assert.deepEqual(installCalls(m.ran()), []);
+      assert.equal(readFileSync(runLockFile(m.home), "utf8"), `${child.pid}\n`);
+    });
+    // The Mac's settings say dev by the time the lock is let go: the run looks again, and ends with error dev.
+    await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
+      answering(m);
+      const child = liveHolder();
+      lockFor(m, child.pid);
+      let t = Date.parse("2026-12-02T10:00:00.000Z");
+      const wait = async (ms) => {
+        t += ms;
+        writeSettings(m.home, { mode: "dev" });
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill();
+          await once(child, "exit");
+        }
+      };
+      const { code, events } = await go(m, { run: "update", now: () => new Date(t), wait });
+      assert.equal(code, 1);
+      assert.equal(lastOf(events).event, "error");
+      assert.equal(lastOf(events).code, "dev");
+      assert.deepEqual(installCalls(m.ran()), []);
+      assert.equal(existsSync(runLockFile(m.home)), false);
+    });
+  });
+
+  it("a lock whose holder is gone is taken at once", async () => {
+    await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
+      answering(m);
+      const child = spawn("/bin/sleep", ["0"], { stdio: "ignore" });
+      await once(child, "exit");
+      lockFor(m, child.pid);
+      let waits = 0;
+      const { code, events } = await go(m, { run: "update", wait: async () => { waits++; } });
+      assert.equal(code, 0, JSON.stringify(lastOf(events)));
+      assert.equal(waitedFor(events), false);
+      assert.equal(waits, 0);
+      assert.equal(existsSync(runLockFile(m.home)), false);
+    });
+  });
+
+  it("the lock is held while the installer runs, and let go however the run ends", async () => {
+    /** An installer that first writes into `ran()` whether the lock is there, then is the harness's. */
+    const lockLooking = (m) => {
+      const file = join(m.dir, "bin", "installer-lock");
+      writeFileSync(file, `#!/bin/sh\nif [ -f "${runLockFile(m.home)}" ]; then echo "lock held" >> "${join(m.dir, "ran")}"; else echo "lock free" >> "${join(m.dir, "ran")}"; fi\nexec "${m.programs.installer[0]}" "$@"\n`);
+      chmodSync(file, 0o755);
+      m.programs.installer = [file];
+    };
+    for (const fails of [false, true]) {
+      await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
+        answering(m);
+        lockLooking(m);
+        if (fails) writeFileSync(join(m.dir, "exits", "installer"), "1");
+        const { code, events } = await go(m, { run: "update" });
+        assert.equal(code, fails ? 1 : 0, JSON.stringify(lastOf(events)));
+        if (fails) assert.equal(lastOf(events).code, "install");
+        const lines = m.ran().split("\n");
+        assert.ok(lines.includes("lock held"), m.ran());
+        assert.equal(lines.includes("lock free"), false, m.ran());
+        assert.equal(existsSync(runLockFile(m.home)), false);
+      });
+    }
+  });
+
+  it("a status run takes no lock", async () => {
+    await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
+      const child = liveHolder();
+      lockFor(m, child.pid);
+      const { code, events } = await go(m, { run: "status" });
+      assert.equal(code, 0);
+      assert.equal(lastOf(events).outcome, "status");
+      assert.equal(waitedFor(events), false);
+      assert.equal(readFileSync(runLockFile(m.home), "utf8"), `${child.pid}\n`);
+    });
+  });
+
+  it("--from-upkeep reaches the installer", async () => {
+    await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
+      answering(m);
+      const { code, events } = await go(m, { argv: ["--run", "update", "--app", m.app, "--tools", m.tools, "--protocol", "1", "--from-upkeep"] });
+      assert.equal(code, 0, JSON.stringify(lastOf(events)));
+      const call = installCalls(m.ran())[0];
+      assert.equal(call[call.indexOf(m.app) + 1], "--from-upkeep");
+      assert.deepEqual(call, ["--yes", "--machine", "Studio Test", "--tools", m.tools, "--app", m.app, "--from-upkeep", m.root]);
+    });
   });
 });
 
