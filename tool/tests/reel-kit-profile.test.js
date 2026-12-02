@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HF_ANSWERS, HF_ASK, binDir, hyperframesPins, kitDir, reelKitEnv, reelKitHome } from "../reel-kit.js";
-import { CHROME_NEEDS, SANDBOX_EXEC, renderProfile, sandboxProgram } from "../reel-kit-profile.js";
+import { CHROME_NEEDS, MACH_SERVICES, SANDBOX_EXEC, renderProfile, sandboxProgram } from "../reel-kit-profile.js";
 import { copyProject } from "../reel-kit-render.js";
 import { OWN_NAMES, ownName, workerDecision, workerSandbox } from "../reel-kit-worker-tools.js";
 import { factsOf } from "../settings.js";
@@ -249,6 +249,17 @@ describe("the profile of the final render's own Python (chrome: false)", () => {
     // Written out here, not taken from CHROME_NEEDS, so that a network line added anywhere fails this test.
     assert.deepEqual(python.filter((line) => /network|system-sched|MachPortRendezvous|mach-register/.test(line)), ["(deny network*)"]);
     assert.ok(!python.some((line) => /localhost|\(remote |\(local /.test(line)), "no address of any kind is let through");
+  });
+
+  it("reads no preference domain of hers: only HyperFrames' Chrome is given them (RENDER-3)", () => {
+    // Through cfprefsd, `(allow user-preference-read)` let the code under the profile read any of her preference domains whose name it
+    // knew, in process or with /usr/bin/defaults: Finder's recent folders among them, though that plist is a gated place (the 2
+    // December review: 96,830 bytes). The render's Python needs none: Python, the kit's libraries and an ffmpeg encode ran without it.
+    const line = "(allow user-preference-read)";
+    assert.ok(!renderProfile({ ...given, chrome: false }).split("\n").includes(line), "the final render's Python reads none");
+    assert.ok(renderProfile(given).split("\n").includes(line), "HyperFrames' Chrome keeps it until a real check and render run without it");
+    // cfprefsd's two services stay named (the process and Mach rules above): with the line gone they answer nothing.
+    assert.ok(MACH_SERVICES.includes("com.apple.cfprefsd.daemon") && MACH_SERVICES.includes("com.apple.cfprefsd.agent"));
   });
 });
 

@@ -175,6 +175,13 @@ describe("the cutout's profile", () => {
     assert.equal(lines[1], "(deny default)");
   });
 
+  it("reads no preference domain of hers (RENDER-3)", () => {
+    // `(allow user-preference-read)` let it read any of her preference domains through cfprefsd (the 2 December review: the same 96,830
+    // bytes of Finder's as under the render's profiles, with the cutout's home as HOME). HyperFrames' background removal is node,
+    // onnxruntime and ffmpeg: none of them needs one. cfprefsd's two services stay named, and answer nothing without the line.
+    assert.ok(!cutoutProfile(given).split("\n").includes("(allow user-preference-read)"));
+  });
+
   it("reads exactly the model and onnxruntime-node of the cutout's home, and none of the rest of it", () => {
     const text = cutoutProfile(given);
     const reads = placesOf(text, "(allow file-read* ");

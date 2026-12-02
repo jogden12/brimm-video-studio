@@ -33,8 +33,9 @@ const SYSTEM_READS = Object.freeze(["/System", "/usr", "/bin", "/sbin", "/Librar
 const SYSTEM_LOOKS = Object.freeze(["/", "/etc", "/tmp", "/var", "/private", "/private/var", "/private/var/db"]);
 /** The system's devices a render may write to. */
 const DEVICE_WRITES = Object.freeze(["/dev/null", "/dev/zero", "/dev/tty", "/dev/dtracehelper"]);
-/** The system services a render may ask by name: the log, notifications, user and preference lookups, fonts, the GPU and Core Animation
-    that a headless Chrome and VideoToolbox ask for. None that reaches the network (no nsurlsessiond, mDNSResponder, trustd or networkd),
+/** The system services a render may ask by name: the log, notifications, user and preference lookups (a preference is read only where
+    CHROME_NEEDS gives the profile `user-preference-read`: RENDER-3), fonts, the GPU and Core Animation that a headless Chrome and
+    VideoToolbox ask for. None that reaches the network (no nsurlsessiond, mDNSResponder, trustd or networkd),
     and none that starts a program outside the sandbox: Launch Services (launchservicesd, lsd.mapdb and coreservicesd) would let the
     model-written edit.py `open` an app or a link, which runs outside it, and the window server is left out with them. RK21 settles the
     list: it runs `open -g https://example.com` and `open -a TextEdit` inside the profile and expects both refused. */
@@ -50,14 +51,19 @@ export const MACH_SERVICES = Object.freeze([
     `server.listen(0, "127.0.0.1")`, a port no rule can name, so the whole loopback: a known cost, as Jason chose, since it reaches every
     service listening there), after the network is denied; Chrome's own Mach port rendezvous, registered and looked up by its prefix; and
     `system-sched`, as HyperFrames' lint worker lowers its own priority (`process-info-setcontrol` and `process-info*` of `target self` were
-    each not enough). The internet stays out: RK21 found `curl` to a name or an address, Python's `urllib`, and `open` all refused. */
+    each not enough). The internet stays out: RK21 found `curl` to a name or an address, Python's `urllib`, and `open` all refused. And,
+    kept for HyperFrames alone until a real check and render have run without it, the reading of her preference domains through cfprefsd
+    (RENDER-3, the 2 December review): with it, the code under the profile reads any domain whose name it knows, Finder's recent folders
+    among them though that plist is a gated place; the final render's Python and the cutout need none, and are given none (cfprefsd's two
+    services stay in MACH_SERVICES, and answer nothing without it). */
 export const CHROME_NEEDS = Object.freeze([
   '(allow network-bind (local ip "localhost:*"))',
   '(allow network-inbound (local ip "localhost:*"))',
   '(allow network-outbound (remote ip "localhost:*"))',
   '(allow mach-register (global-name-prefix "org.chromium.Chromium.MachPortRendezvousServer."))',
   '(allow mach-lookup (global-name-prefix "org.chromium.Chromium.MachPortRendezvousServer."))',
-  "(allow system-sched)"
+  "(allow system-sched)",
+  "(allow user-preference-read)"
 ]);
 
 /** Any `.env` or `.env.<something>` file, in any case, wherever it is, as a regular expression of the profile's: never read under the
@@ -119,7 +125,8 @@ function above(path) {
     - neither write root itself taken away or renamed (a rule on the folder's own path, not on what is in it): code under the profile
       could otherwise put a link at a root's path, and what Studio does there afterwards, with no sandbox, would go wherever it led
       (Studio checks each root again all the same: reel-kit-worker-own.js rootOf);
-    - the network denied; then, last, what HyperFrames' Chrome needs (CHROME_NEEDS: loopback, its Mach port, its own priority), unless
+    - the network denied; then, last, what HyperFrames' Chrome needs (CHROME_NEEDS: loopback, its Mach port, its own priority, and the
+      reading of preference domains), unless
       `chrome` is false: the final render's own Python (Reel Kit's render.py, which imports the edit.py the worker wrote) runs with no
       network at all, as the worker's own sandbox does, and asks Studio for its HyperFrames calls (reel-kit-render.js). */
 export function renderProfile({ checkout, project, kit, rkHome, facts, tmp, programs = [], readOnly = [], chrome = true }) {
@@ -153,7 +160,6 @@ export function renderProfile({ checkout, project, kit, rkHome, facts, tmp, prog
     "(allow process-info* (target same-sandbox))",
     "(allow signal (target same-sandbox))",
     "(allow sysctl-read)",
-    "(allow user-preference-read)",
     "(allow ipc-posix-shm*)",
     "(allow ipc-posix-sem)",
     "(allow iokit-open)",
@@ -185,7 +191,8 @@ export function renderProfile({ checkout, project, kit, rkHome, facts, tmp, prog
     no network at all: HyperFrames' remove-background starts no browser and serves nothing, so none of CHROME_NEEDS (no loopback, no Mach
     port of Chrome's, no priority of its own), and it never reaches a service on this Mac or anything off it. In order, the last rule
     that matches holding:
-    - nothing (deny default); the processes, signals, system lookups and Mach services of a render (MACH_SERVICES);
+    - nothing (deny default); the processes, signals, system lookups and Mach services of a render (MACH_SERVICES), but no preference
+      domain read (none of CHROME_NEEDS: RENDER-3);
     - reads of the system (SYSTEM_READS); then every read the worker's sandbox denies (the home in both spellings, the gated places,
       the checkout, the worker settings' folder, her folder) denied;
     - reads of the programs in `programs` (real paths: Studio's node, and the ffmpeg and ffprobe Reel Kit's tools/bin leads to): one
@@ -230,7 +237,6 @@ export function cutoutProfile({ checkout, project, kit, rkHome, facts, tmp, cuto
     "(allow process-info* (target same-sandbox))",
     "(allow signal (target same-sandbox))",
     "(allow sysctl-read)",
-    "(allow user-preference-read)",
     "(allow ipc-posix-shm*)",
     "(allow ipc-posix-sem)",
     "(allow iokit-open)",
