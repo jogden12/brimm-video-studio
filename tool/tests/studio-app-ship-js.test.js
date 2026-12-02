@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { appcastItems } from "../update-check.js";
 import { FEED_SIGNED, RELEASES_URL } from "../studio-app/release.js";
@@ -98,12 +98,63 @@ function inFolder(prefix, run) {
 }
 const ship = (...args) => spawnSync(process.execPath, [SHIP_JS, ...args], { encoding: "utf8", timeout: 20000 });
 
+const ROOT = join(TOOL, "..");
+/** The lock's own programs, from which the chain of what the lock runs is walked: the guard, and studio.js. */
+const LOCK_STARTS = ["tool/studio/guard.mjs", "tool/studio.js"];
+/** A line that imports or exports from a relative path: `import … from "./x.js"`, `export … from "../x.js"`, the `} from "./x.js"` that
+    ends an import of several lines, and `import "./x.js"`. A dynamic import() is not followed: settings.js's one, of switch.js, is made
+    only when a Mac's drop folder changes, which the lock never does. */
+const RELATIVE_IMPORT = /^\s*(?:(?:import|export)\b[^"'`]*\bfrom|[\w$,\s]*\}\s*from|import)\s*["'](\.{1,2}\/[^"']+)["']/;
+
+/** Every module the lock runs, as a path from the repository's root, sorted: LOCK_STARTS, each file they import from a relative path,
+    and what those import, through the whole chain. Node's own modules are left out, as they have no relative path. */
+function lockChain() {
+  const seen = new Set();
+  const todo = [...LOCK_STARTS];
+  while (todo.length > 0) {
+    const file = todo.shift();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    for (const line of readFileSync(join(ROOT, file), "utf8").split("\n")) {
+      const found = RELATIVE_IMPORT.exec(line);
+      if (found) todo.push(posix.normalize(posix.join(posix.dirname(file), found[1])));
+    }
+  }
+  return [...seen].sort();
+}
+
 describe("ship.js", () => {
   it("names what the phase fixes", () => {
     assert.equal(SHIPPED_FILE, "shipped.json");
     assert.deepEqual(LAUNCH_WORDS, ["--agent", "--upkeep"]);
     assert.equal(LOCK_FOLDER, "tool/studio/");
-    assert.deepEqual(LOCK_FILES, ["tool/studio.js", "tool/open-lock.js", "tool/held.js", "tool/loosened.js", "tool/settings.js"]);
+    assert.deepEqual(LOCK_FILES, [
+      "tool/build.js",
+      "tool/chain.js",
+      "tool/cuts.js",
+      "tool/dropbox.js",
+      "tool/episode.js",
+      "tool/fetchable.js",
+      "tool/gate.js",
+      "tool/held.js",
+      "tool/helpers.js",
+      "tool/home.js",
+      "tool/is-main.js",
+      "tool/lib.js",
+      "tool/loosened.js",
+      "tool/names.js",
+      "tool/never.js",
+      "tool/open-lock.js",
+      "tool/places.js",
+      "tool/run.js",
+      "tool/scan.js",
+      "tool/settings.js",
+      "tool/shared/text.js",
+      "tool/shared/transcript.js",
+      "tool/storyboard-opening.js",
+      "tool/studio.js",
+      "tool/where.js",
+    ]);
     assert.equal(PROMOTE_WAIT_MS, 86400000);
     assert.deepEqual(FLAGS, ["now", "without-canary", "lock-checked"]);
   });
@@ -190,6 +241,17 @@ describe("ship.js", () => {
       "tool/studio.js",
       "tool/settings.js",
     ]);
+    // A module the lock imports is one of the lock's files too: never.js holds the never list, storyboard-opening.js answers every Artifact call.
+    assert.deepEqual(lockPathsIn(["tool/never.js", "tool/edit.js", "tool/storyboard-opening.js"]), ["tool/never.js", "tool/storyboard-opening.js"]);
+  });
+
+  it("LOCK_FILES names every module the lock runs that is not under LOCK_FOLDER, and is kept sorted", () => {
+    const chain = lockChain();
+    // The reader is walking: the guard reaches open-lock.js, and open-lock.js the never list.
+    for (const file of ["tool/studio/guard.mjs", "tool/open-lock.js", "tool/never.js"]) assert.ok(chain.includes(file), `the chain holds ${file}`);
+    const missing = chain.filter((file) => lockPathsIn([file]).length === 0);
+    assert.deepEqual(missing, [], `The lock runs modules that are neither under ${LOCK_FOLDER} nor in LOCK_FILES: ${missing.join(", ")}. Add each to LOCK_FILES in tool/studio-app/ship.js.`);
+    assert.deepEqual(LOCK_FILES, [...LOCK_FILES].sort(), "LOCK_FILES is kept sorted");
   });
 
   it("launchWordsMissing reads launchOf in Core.swift", () => {

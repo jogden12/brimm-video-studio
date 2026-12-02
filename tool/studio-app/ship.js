@@ -32,9 +32,41 @@ import { FEED_SIGNED, mayFault, newestBuild, zipName } from "./release.js";
 export const SHIPPED_FILE = "shipped.json";
 /** The words the laptops' launch agents start the app with, which the released commit's app must know. */
 export const LAUNCH_WORDS = ["--agent", "--upkeep"];
-/** The lock's files: everything under LOCK_FOLDER, and LOCK_FILES. */
+/**
+ * The lock's files: everything under LOCK_FOLDER, and LOCK_FILES. LOCK_FILES names every module the lock runs that is not under
+ * LOCK_FOLDER: tool/studio.js, and each file tool/studio/guard.mjs and tool/studio.js import from a relative path, and what those import,
+ * through the whole chain (node's own modules left out). It is kept sorted, and kept in step with the code by a test
+ * (tests/studio-app-ship-js.test.js) that walks that chain in the repository and fails, naming the file, when a module of it is neither
+ * under LOCK_FOLDER nor here: a module the lock comes to run is added here in the same change.
+ */
 export const LOCK_FOLDER = "tool/studio/";
-export const LOCK_FILES = ["tool/studio.js", "tool/open-lock.js", "tool/held.js", "tool/loosened.js", "tool/settings.js"];
+export const LOCK_FILES = [
+  "tool/build.js",
+  "tool/chain.js",
+  "tool/cuts.js",
+  "tool/dropbox.js",
+  "tool/episode.js",
+  "tool/fetchable.js",
+  "tool/gate.js",
+  "tool/held.js",
+  "tool/helpers.js",
+  "tool/home.js",
+  "tool/is-main.js",
+  "tool/lib.js",
+  "tool/loosened.js",
+  "tool/names.js",
+  "tool/never.js",
+  "tool/open-lock.js",
+  "tool/places.js",
+  "tool/run.js",
+  "tool/scan.js",
+  "tool/settings.js",
+  "tool/shared/text.js",
+  "tool/shared/transcript.js",
+  "tool/storyboard-opening.js",
+  "tool/studio.js",
+  "tool/where.js",
+];
 /** How long after it was published a build waits before it may be promoted: a day. */
 export const PROMOTE_WAIT_MS = 86400000;
 /** The promotion's flags, in the order shipped.json records them. */
