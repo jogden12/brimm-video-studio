@@ -3,7 +3,7 @@
 // the npx in its tools/bin, which asks Studio for HyperFrames inside a worker (a worker is not started without it: reel-kit.js npxAsks).
 // A test that makes its own kit and Python calls this after.
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PIN, binDir, hfCli, kitDir, npxShim, reelKitHome } from "../reel-kit.js";
 
@@ -37,4 +37,33 @@ export function standInSandbox(home) {
     chmodSync(program, 0o755);
   }
   return program;
+}
+
+/** A stand-in for Reel Kit's own HyperFrames program, where an install puts it (reel-kit.js hfCli), for the final render's tests: no
+    test runs the real one. It is run as Studio's broker runs it, `<node> <it> <words…>` under the stand-in sandbox, and writes each run
+    to `<home>/hyperframes.log` (its words, the folder it was run in, its whole environment). `check` prints a line and ends 0; `render
+    … -o <file>` writes "A MADE-UP RENDER" to that file, from the folder it was run in, and ends 0; anything else ends 2. With
+    `<home>/hf-wait` there, a render writes its pid to `<home>/hf.pid` and stays until it is killed (SIGTERM ignored). */
+export function standInReelKitHf(home) {
+  const cli = hfCli(home);
+  mkdirSync(dirname(cli), { recursive: true });
+  writeFileSync(cli, `import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+const home = ${JSON.stringify(home)};
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(join(home, "hyperframes.log"))}, JSON.stringify({ args, cwd: process.cwd(), env: process.env }) + "\\n");
+if (args[0] === "check") {
+  process.stdout.write("9 layout samples\\n");
+} else if (args[0] === "render" && args.includes("-o")) {
+  if (existsSync(${JSON.stringify(join(home, "hf-wait"))})) {
+    writeFileSync(${JSON.stringify(join(home, "hf.pid"))}, String(process.pid));
+    process.on("SIGTERM", () => {});
+    setInterval(() => {}, 1000);
+  } else writeFileSync(resolve(args[args.indexOf("-o") + 1]), "A MADE-UP RENDER");
+} else {
+  process.stderr.write("the stand-in HyperFrames does not do that\\n");
+  process.exit(2);
+}
+`);
+  return cli;
 }

@@ -62,9 +62,7 @@ function world({ record = {}, edits = [] } = {}) {
   writeFileSync(venvPython(t.home), "#!/bin/sh\n");
   markReady(t.home);
   // The stand-in for sandbox-exec, which every call on this Mac is given (reelkit lays a test's own stand-ins over it).
-  // The final render is switched off in this branch (reel-kit-render.js FINAL_RENDER_OFF): these tests give it on, but the one that
-  // tests the switch.
-  t.ctx.deps.reelKit = { sandboxExec: standInSandbox(t.home), renderOff: false };
+  t.ctx.deps.reelKit = { sandboxExec: standInSandbox(t.home) };
   const live = new Set();
   let next = 50000;
   t.ctx.deps.start = (cmd, args) => {
@@ -693,24 +691,29 @@ describe("her render (plan Task 14)", () => {
   }
   const SAID = "Reel 2 (lo-fi, version 1)";
 
-  it("refuses her render in one plain line while the final render is switched off: no run is started, nothing is marked, and status says so", async () => {
+  it("has no switch left: status says a built edit is ready to render, her render starts, and no key turns it off", async () => {
+    // The final render was switched off (2 December) until its Python ran with no network; it runs so now, and the switch is gone.
     const w = world({ edits: [{ n: 2 }] });
     const dir = finalized(w);
-    const { renderOff, ...mac } = w.t.ctx.deps.reelKit;
-    w.t.ctx.deps.reelKit = mac;
-    const r = await reelkit(w, ["render", FOLDER, slugOf(2)]);
-    assert.deepEqual([r.code, r.said], [1, [RENDER_SAY.off]]);
-    assert.deepEqual(startedWords(w), [], "no run is started");
-    assert.equal(readState(dir).rendering, undefined, "nothing is marked");
-    // Its status says why it isn't rendered, not "ready to render", and nothing reads it as failed.
-    const said = (await reelkit(w, ["status", FOLDER])).said.join("\n");
-    assert.ok(said.includes(EDIT_SAY.readyOff), said);
-    assert.ok(!said.includes(EDIT_SAY.ready), said);
-    // A run started before the switch (the detached half) says the same line, and keeps no failure.
-    const half = await reelkit(w, ["--now", FOLDER, "render", slugOf(2)]);
-    assert.ok(half.said.some((line) => line.includes(RENDER_SAY.off)), half.said.join("\n"));
-    assert.ok(!half.said.some((line) => /made nothing to keep/.test(line)), half.said.join("\n"));
-    assert.equal(readState(dir).lastRender, undefined);
+    assert.ok(!Object.hasOwn(EDIT_SAY, "readyOff"));
+    assert.ok(!Object.hasOwn(RENDER_SAY, "off"));
+    // The old test-only key, given all the same, changes nothing.
+    const off = { reelKit: { renderOff: true } };
+    assert.deepEqual((await reelkit(w, ["status", FOLDER], off)).said, [`${SAID}: ${EDIT_SAY.ready}`]);
+    const r = await reelkit(w, ["render", FOLDER, slugOf(2)], off);
+    assert.deepEqual([r.code, r.said], [0, [EDIT_SAY.rendering(SAID)]]);
+    assert.deepEqual(startedWords(w), [["--now", FOLDER, "render", slugOf(2)]]);
+    // Its detached half runs the render, and hands it no such key.
+    const seen = [];
+    const render = async (ctx, given, deps) => {
+      seen.push(deps);
+      return { ok: true, file: join(given.dir, "renders", `${slugOf(2)}-v1.mp4`), why: "" };
+    };
+    const half = await reelkit(w, ["--now", FOLDER, "render", slugOf(2)], { reelKit: { render, renderOff: true } });
+    assert.equal(half.code, 0, half.said.join("\n"));
+    assert.equal(seen.length, 1);
+    assert.ok(!("renderOff" in seen[0]));
+    assert.equal(readState(dir).state, "ready");
   });
 
   it("starts the render of a finalized edit detached, and says so in her words", async () => {

@@ -586,8 +586,11 @@ function newFolder(output, folder) {
     - "cutout" for `remove-background` (cutout.py's, and board.py's: the model it needs is not set up on any Mac, and whether Studio
       serves it is Jason's to decide) and "browser" for `browser` (an effect's own script asking where the browser is, to start it
       itself): each refused in its own plain line;
-    - "command" for every other command (publish, cloud, lambda, cloudrun, auth, preview, open, …). */
+    - "command" for every other command (publish, cloud, lambda, cloudrun, auth, preview, open, …).
+    For Studio's final render alone (`roots.final`, the render's own name, which only hfDecision takes, from the context Studio's render
+    gives its broker: never the hook, whose context is its own command line), the table is finalWhy's, and nothing above applies. */
 function hfWhy(words, cwd, roots) {
+  if (roots.final !== undefined) return finalWhy(words, cwd, roots);
   const [command, ...rest] = words;
   if (command === undefined || command.quoted) return "command";
   if (command.text === "remove-background") return "cutout";
@@ -603,6 +606,44 @@ function hfWhy(words, cwd, roots) {
   const into = card ?? (sandboxOf(roots, cwd, "clip") === null ? null : join(sandboxOf(roots, cwd, "clip"), "clips"));
   if (into === null) return "folder";
   return outputInto(given.output, cwd, into, roots) ? "" : "output";
+}
+
+/** The final render's own name, as Studio's render gives it (reel-kit-render.js: `<slug>-v<n>`): letters, digits, `-` and `_`. */
+const FINAL_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
+
+/** Whether the final render's output `output`, as render.py wrote it, run in the copy's public/ (`cwd`, real), is exactly
+    `../renders/<the render's name>.mp4`, letter for letter, and is, by its real path, a new or plain file directly in the copy's own
+    renders/: never through a link (renders/ or the file), never over a folder. */
+function finalOutput(output, cwd, roots) {
+  const name = `${roots.final}.mp4`;
+  if (output !== `../renders/${name}`) return false;
+  const path = join(dirname(cwd), "renders", name);
+  const real = realOf(path);
+  if (real === null || real !== join(roots.project, "renders", name)) return false;
+  try {
+    return lstatSync(path).isFile();
+  } catch (e) {
+    return e.code === "ENOENT";
+  }
+}
+
+/** The table of Studio's final render (reel-kit-render.js: Reel Kit's render.py, run with no network, asks Studio for its HyperFrames
+    calls as the worker does), why it may NOT be run, or "": exactly the two calls render.py makes, in the render's copy's own public/
+    (`roots.public`, the copy's), and nothing wider:
+    - `check`, with no other word;
+    - `render -q delivery --quiet -o ../renders/<the render's name>.mp4` (in any order, the long spellings too), its output a new or
+      plain file directly in the copy's own renders/ (finalOutput): no `-w`, no other quality, no other output.
+    "command" for any other command (lint, snapshot, the cutout among them), "words" for other words, "folder" for any other folder (a
+    card's in the copy among them), "output" for any other output. */
+function finalWhy(words, cwd, roots) {
+  const [command, ...rest] = words;
+  if (command === undefined || command.quoted || (command.text !== "check" && command.text !== "render")) return "command";
+  const given = hfOptions(command.text, rest);
+  if (given === null) return "words";
+  if (cwd !== roots.public) return "folder";
+  if (command.text === "check") return "";
+  if (Object.keys(given).sort().join(" ") !== "output quality quiet" || given.quality !== "delivery") return "words";
+  return finalOutput(given.output, cwd, roots) ? "" : "output";
 }
 
 /** The hook's answer to Reel Kit's Python running `script`, a whole path under the project's fx/ as Studio spells the project, with the
@@ -781,14 +822,18 @@ const HF_WORDS_MOST = 200;
     nothing in them is believed: the folder is judged by its real path and must be there, inside the project, and every word by the
     table. `{ decision: "run", cwd, why: "", reason: "" }`, `cwd` the real folder to run it in, or `{ decision: "refuse", cwd: null,
     why, reason }`, `why` the table's fixed word ("request" for one that is no request at all) and `reason` the one line it is told
-    (hfRefusal). `ctx` is `{ project, kit, rkHome, bin }`, as WORKER_TOOLS takes it. Anything it cannot judge is refused. */
+    (hfRefusal). `ctx` is `{ project, kit, rkHome, bin }`, as WORKER_TOOLS takes it, and, for Studio's final render alone, `final`: the
+    render's own name, `project` its copy, and the table finalWhy's (a `final` that is no such name refuses everything). Anything it
+    cannot judge is refused. */
 export function hfDecision(request, ctx) {
   const refuse = (why) => ({ decision: "refuse", cwd: null, why, reason: hfRefusal(why) });
   try {
     if (!isObject(request) || typeof request.cwd !== "string" || !Array.isArray(request.args)) return refuse("request");
     const { args } = request;
     if (args.length === 0 || args.length > HF_WORDS_MOST || args.some((word) => typeof word !== "string" || /\p{Cc}/u.test(word))) return refuse("request");
-    const roots = rootsOf(ctx);
+    const final = ctx?.final;
+    if (final !== undefined && (typeof final !== "string" || !FINAL_NAME.test(final))) return refuse("request");
+    const roots = { ...rootsOf(ctx), final };
     if (roots.project === null || roots.kit === null) return refuse("request");
     const cwd = realOf(request.cwd);
     if (!within(roots.project, cwd) || !isFolder(cwd)) return refuse("folder");

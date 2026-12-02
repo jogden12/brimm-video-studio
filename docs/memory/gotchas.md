@@ -344,3 +344,6 @@ Lessons from the repo's review notes, the 5 Nov team review, the Mac app reviews
 - **Lesson:** A check that no mutant can fail is held by another check: find which, and take the weaker one out rather than keep two.
   - **Why:** The effect guard's path depth and spelling checks, and its longest-name sort, each survived their mutant; the name, script-list and real-path checks already held every case. They were taken out, and a test now pins the property the lookup rests on (no name is another's start before a dash).
   - **Source:** effects' own scripts, 2026-12-02. **Times:** 1.
+- **Lesson:** Studio's HyperFrames broker asks the Mac itself whether a call's asker still runs (`isRunning`), never a caller's `alive`. A fake or stale `alive` reads every asker as gone: the broker stops each call, answers none, and the npx that asked waits until the run is over.
+  - **Why:** Giving `serveHyperframes` the render's `alive` (a test's fake, for the lock's holder) hung the final render's lock test: the npx never got an answer, and only the render's three-hour limit would have ended it.
+  - **Source:** the final render's no-network follow-up, 2026-12-02. **Times:** 1.
