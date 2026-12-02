@@ -2,15 +2,13 @@
 # Builds BRIMM Video Studio.app and its zip from one commit and a sealed vendor folder (Phase 6). Run on a Mac with the Xcode command
 # line tools:
 #   zsh tool/studio-app/build-app.sh --out <folder> --version <semver> --build <n> --vendor <folder> --sparkle <archive>
-#                                    [--channel stable|beta] [--sign] [--any-commit] [--print] [--fake-engine]
+#                                    [--sign] [--any-commit] [--print] [--fake-engine]
 # It makes <folder>/BRIMM Video Studio.app and <folder>/BRIMM-Video-Studio-<version>.zip, replacing only those two from an earlier
 # build. Everything is put together in a temporary folder, which it takes away, and the two are moved into <folder> only when every
 # step has passed. Without --sign every program is sealed ad hoc (codesign --sign -), which is local and sends nothing.
 #   --vendor       the folder build-vendor.sh made: node, ffmpeg, ffprobe and whisper-cli, sealed under this commit's pins.
 #   --sparkle      Sparkle's archive, as fetch-sparkle.sh fetched it. It is used only when its SHA-256 is sparkle.pin.json's, and that
 #                  file must hold the update key's public half, which goes into Info.plist.
-#   --channel      stable (when not given) or beta, written into build.json. A version with a pre-release part, as 1.0.0-beta.2 has,
-#                  goes on beta, and only such a version does: build-info.js refuses any other pairing before anything is written.
 #   --sign         signs inside-out with the one "Developer ID Application" identity in the keychain, found by name (nothing secret is
 #                  in any file) and given to codesign by its SHA-1, with the hardened runtime and a secure timestamp. codesign --timestamp asks Apple's timestamp server
 #                  for the time, which notarizing needs; that is all it sends.
@@ -29,12 +27,12 @@ here=${0:A:h}
 repo=${here:h:h}
 source $here/common.zsh
 
-out= version= build= vendor= sparkle= channel=stable
+out= version= build= vendor= sparkle=
 sign=0 any_commit=0 print_only=0 fake=0
 
 while (( $# )); do
   case $1 in
-    --out|--version|--build|--vendor|--sparkle|--channel)
+    --out|--version|--build|--vendor|--sparkle)
       (( $# >= 2 )) || { say "$1 needs a value."; exit 2 }
       case $1 in
         --out) out=$2 ;;
@@ -42,7 +40,6 @@ while (( $# )); do
         --build) build=$2 ;;
         --vendor) vendor=$2 ;;
         --sparkle) sparkle=$2 ;;
-        --channel) channel=$2 ;;
       esac
       shift 2 ;;
     --sign) sign=1; shift ;;
@@ -63,8 +60,8 @@ fi
 
 commit=$(git -C $repo rev-parse HEAD 2>/dev/null) || stop "This is not a git checkout."
 
-# build-info.js says the first fault in the version, the build or the channel; it is asked here, before anything is written.
-fault=$(node $here/build-info.js json --version $version --build $build --commit $commit --channel $channel 2>&1 >/dev/null) || { say $fault; exit 2 }
+# build-info.js says the first fault in the version or the build; it is asked here, before anything is written.
+fault=$(node $here/build-info.js json --version $version --build $build --commit $commit 2>&1 >/dev/null) || { say $fault; exit 2 }
 [[ -n $sparkle ]] || { say "Say where Sparkle is: --sparkle and the archive fetch-sparkle.sh fetched."; exit 2 }
 
 refuse_watched $out
@@ -98,7 +95,7 @@ if (( print_only )); then
   say "  $zip"
   say "The steps, in a temporary folder:"
   say "  1. Studio's tool from the commit (git archive), without tests, studio-app or any .env file."
-  say "  2. build.json, on the $channel channel."
+  say "  2. build.json."
   say "  3. node, ffmpeg, ffprobe and whisper-cli from the vendored programs, with their licences and the line naming $source_name."
   say "  4. Sparkle.framework from the pinned archive, checked again and unpacked, into Contents/Frameworks with its links, and its licence."
   say "  5. Studio's five helpers, compiled with swiftc into node's bin."
@@ -135,7 +132,7 @@ find $tool \( -name .env -o -name '.env.*' \) -prune -exec rm -rf {} + || stop "
 from=$work/studio-app
 
 # 2. build.json.
-node $here/build-info.js json --version $version --build $build --commit $commit --channel $channel > $studio/build.json || stop "build.json could not be written."
+node $here/build-info.js json --version $version --build $build --commit $commit > $studio/build.json || stop "build.json could not be written."
 
 # 3. The vendored programs and their licences.
 ditto $vendor/node $res/node || stop "The vendored programs could not be copied."
@@ -236,7 +233,7 @@ rm -rf $old_app $old_zip || stop "The new app and zip are in $out, but the earli
 say "Made $app"
 say "Made $zip"
 say "At commit $commit"
-say "Version $version, build $build, on the $channel channel."
+say "Version $version, build $build."
 if (( sign )); then
   say "Signed as $identity."
   say ""

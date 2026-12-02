@@ -164,8 +164,8 @@ function world({ identities = [IDENTITY], behind = false } = {}) {
   return {
     dir, repo, tool, tmp, home, head, first, bin, env, git, vendor, sparkle, pinFile, ran,
     /** The options every build needs, into `out`. */
-    // VERSION has a pre-release part, so it goes on the beta channel. --sparkle stays last: some tests drop the last two words.
-    needed: (out) => ["--out", out, "--version", VERSION, "--build", "7", "--channel", "beta", "--vendor", vendor, "--sparkle", sparkle],
+    // --sparkle stays last: some tests drop the last two words.
+    needed: (out) => ["--out", out, "--version", VERSION, "--build", "7", "--vendor", vendor, "--sparkle", sparkle],
     build: (...args) => {
       rmSync(join(dir, "ran"), { force: true });
       return run("/bin/zsh", [script, ...args], { env, cwd: dir });
@@ -282,7 +282,8 @@ describe("build-app.sh: one build, read by many tests", { skip: notAMac }, () =>
     assert.equal(build.version, VERSION);
     assert.equal(build.build, 7);
     assert.equal(build.commit, w.head);
-    assert.equal(build.channel, "beta");
+    assert.equal(build.channel, "stable");
+    assert.equal(JSON.parse(readFileSync(join(plain.app, "Contents", "Resources", "Studio", "build.json"), "utf8")).channel, undefined);
   });
 
   it("the Info.plist names the bundle, the program and the scheme, as install.sh needs them", () => {
@@ -611,6 +612,7 @@ describe("build-app.sh: --print, the refusals and the options", { skip: notAMac 
         const r = w.build(...args);
         assert.equal(r.status, 2, `${args.join(" ")}: ${r.stdout}${r.stderr}`);
         assert.equal(r.stdout.trim().split("\n").length, 1, r.stdout);
+        if (args.includes("--channel")) assert.equal(r.stdout.trim(), "Not an option this builder knows: --channel");
       }
       assert.match(w.build("--out", out, "--version", "1.0", "--build", "7", "--vendor", w.vendor, "--sparkle", w.sparkle).stdout, /^The version is not one like 1\.0\.0 or 1\.0\.0-beta\.1\.$/m);
       const fake = w.build(...all, "--fake-engine", "--sign");
@@ -683,31 +685,15 @@ describe("build-app.sh: --print, the refusals and the options", { skip: notAMac 
     }
   });
 
-  it("a version with a pre-release part off the beta channel, or one without on it, is refused before anything is written", () => {
+  it("--channel is not an option, and a stable version builds as a beta one does", () => {
     const w = world();
     try {
       const out = join(w.dir, "out");
-      const SENTENCE = "A version with a pre-release part goes on the beta channel, and only such a version does (--channel).";
       const rest = ["--build", "7", "--vendor", w.vendor, "--sparkle", w.sparkle];
-      const cases = [
-        ["--out", out, "--version", VERSION, ...rest],
-        ["--out", out, "--version", VERSION, "--channel", "stable", ...rest],
-        ["--out", out, "--version", "1.0.0", "--channel", "beta", ...rest],
-      ];
-      for (const args of cases) {
-        for (const extra of [[], ["--print"], ["--sign"]]) {
-          const r = w.build(...args, ...extra);
-          assert.equal(r.status, 2, `${args.join(" ")} ${extra}: ${r.stdout}${r.stderr}`);
-          assert.equal(r.stdout.trim(), SENTENCE);
-          assert.equal(existsSync(out), false);
-          assert.deepEqual(readdirSync(w.tmp), []);
-          assert.equal(w.ran(), "");
-        }
-      }
-      // A version without a pre-release part, with no --channel, is on the stable channel.
       const stable = w.build("--out", out, "--version", "1.0.0", ...rest, "--print");
       assert.equal(stable.status, 0, stable.stdout + stable.stderr);
-      assert.match(stable.stdout, /build\.json, on the stable channel\./);
+      assert.ok(stable.stdout.includes("  2. build.json."), stable.stdout);
+      assert.doesNotMatch(stable.stdout, /channel/);
     } finally {
       w.cleanup();
     }

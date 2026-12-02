@@ -1,6 +1,6 @@
 // The names of BRIMM Video Studio.app, and the text of the two files the build writes from them: build.json and Info.plist (Phase 6).
 // Imports only what it needs to say whether it is the script node was started with, so the build's scripts can run it on any computer.
-//   node build-info.js json --version <v> --build <n> --commit <40 hex> --channel <stable|beta>
+//   node build-info.js json --version <v> --build <n> --commit <40 hex>
 //   node build-info.js plist --version <v> --build <n> --public-key <key> [--icon]
 // Each prints the file's text and ends with 0, or says the fault on stderr and ends with 2.
 import { VERSION } from "../build.js";
@@ -25,18 +25,12 @@ function versionBuildFault(version, build) {
   return "";
 }
 
-/** Why a version and a channel do not go together. It names the option and never a value. */
-const CHANNEL_FAULT = "A version with a pre-release part goes on the beta channel, and only such a version does (--channel).";
-
 /** build.json's whole text for the build, or { fault } naming the first option that will not do (never its value). */
-export function buildJson({ version, build, commit, channel }) {
+export function buildJson({ version, build, commit }) {
   const fault = versionBuildFault(version, build);
   if (fault) return { fault };
   if (typeof commit !== "string" || !/^[0-9a-f]{40}$/.test(commit)) return { fault: "The commit is not 40 hexadecimal characters." };
-  if (channel !== "stable" && channel !== "beta") return { fault: "The channel is not stable or beta." };
-  // The same rule release.js keeps, asked here too so that build-app.sh refuses before anything is built, signed or notarized.
-  if (version.includes("-") !== (channel === "beta")) return { fault: CHANNEL_FAULT };
-  return { text: `${JSON.stringify({ version, build, commit, short: commit.slice(0, 7), feed: FEED, channel, support: SUPPORT }, null, 2)}\n` };
+  return { text: `${JSON.stringify({ version, build, commit, short: commit.slice(0, 7), feed: FEED, support: SUPPORT }, null, 2)}\n` };
 }
 
 /** `text` as the content of a plist string. */
@@ -90,7 +84,7 @@ function optionsOf(args) {
   for (let i = 0; i < args.length; i++) {
     const name = args[i];
     if (name === "--icon") given.icon = true;
-    else if (["--version", "--build", "--commit", "--channel", "--public-key"].includes(name) && i + 1 < args.length) given[name === "--public-key" ? "publicKey" : name.slice(2)] = args[++i];
+    else if (["--version", "--build", "--commit", "--public-key"].includes(name) && i + 1 < args.length) given[name === "--public-key" ? "publicKey" : name.slice(2)] = args[++i];
     else return { fault: "An option this command does not know was given, or an option has no value." };
   }
   return given;
@@ -104,7 +98,7 @@ function command(args) {
   if (given.fault) return given;
   // A build number is a whole number written in digits; anything else becomes NaN and is refused by name below.
   const build = typeof given.build === "string" && /^\d+$/.test(given.build) ? Number(given.build) : NaN;
-  if (which === "json") return buildJson({ version: given.version, build, commit: given.commit, channel: given.channel });
+  if (which === "json") return buildJson({ version: given.version, build, commit: given.commit });
   const made = infoPlist({ version: given.version, build, icon: given.icon === true, publicKey: given.publicKey });
   return typeof made === "string" ? { text: made } : made;
 }

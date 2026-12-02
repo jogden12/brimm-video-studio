@@ -233,7 +233,7 @@ describe("release.js", () => {
     try {
       const studio = join(root, APP, "Contents", "Resources", "Studio");
       mkdirSync(studio, { recursive: true });
-      writeFileSync(join(studio, "build.json"), buildJson({ version: BETA2.version, build: 2, commit: COMMIT, channel: "beta" }).text);
+      writeFileSync(join(studio, "build.json"), buildJson({ version: BETA2.version, build: 2, commit: COMMIT }).text);
       assert.deepEqual(factsOf(join(root, APP)), { version: BETA2.version, build: 2, zip: BETA2.zip });
       const ran = spawnSync(process.execPath, [join(STUDIO_APP, "release.js"), "facts", join(root, APP)], { encoding: "utf8", timeout: 20000 });
       assert.equal(ran.status, 0, ran.stderr);
@@ -300,13 +300,13 @@ printf '%s\\n' "$DELTAS_SAYS" | while IFS= read -r name; do if [ -n "$name" ]; t
   const app = join(out, APP);
   const zip = (version) => join(out, zipOf(version));
 
-  /** The made-up app and its zip, made with ditto, for `version`, `build` and `channel`. A stapled one has Contents/CodeResources. */
-  const makeApp = ({ version = BETA2.version, build = 2, channel = "beta", stapled = true, key = KEY } = {}) => {
+  /** The made-up app and its zip, made with ditto, for `version` and `build`. A stapled one has Contents/CodeResources. */
+  const makeApp = ({ version = BETA2.version, build = 2, stapled = true, key = KEY } = {}) => {
     rmSync(app, { recursive: true, force: true });
     mkdirSync(join(app, "Contents", "Resources", "Studio"), { recursive: true });
     mkdirSync(join(app, "Contents", "_CodeSignature"));
     writeFileSync(join(app, "Contents", "Info.plist"), infoPlist({ version, build, icon: false, publicKey: key }));
-    writeFileSync(join(app, "Contents", "Resources", "Studio", "build.json"), buildJson({ version, build, commit: COMMIT, channel }).text);
+    writeFileSync(join(app, "Contents", "Resources", "Studio", "build.json"), buildJson({ version, build, commit: COMMIT }).text);
     writeFileSync(join(app, "Contents", "_CodeSignature", "CodeResources"), "a made-up seal\n");
     if (stapled) writeFileSync(join(app, "Contents", "CodeResources"), "a made-up ticket\n");
     rmSync(zip(version), { force: true });
@@ -370,7 +370,7 @@ describe("release.sh", { skip: notAMac }, () => {
 
       // Every release is tagged beta, whatever its version.
       w.clearRan();
-      w.makeApp({ version: "1.0.0", build: 5, channel: "stable" });
+      w.makeApp({ version: "1.0.0", build: 5 });
       w.says(appcast({ build: 2, version: BETA2.version, channel: "beta" }, { build: 5, version: "1.0.0", channel: "beta" }));
       const stable = w.release(w.standard());
       assert.equal(stable.status, 0, said(stable));
