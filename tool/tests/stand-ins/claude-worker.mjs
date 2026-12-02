@@ -21,14 +21,20 @@
 //     "hf" (at its first step, each call of CLAUDE_WORKER_HF, a JSON list of { cwd, args }, `cwd` inside the project, made through the npx
 //     first on PATH as `npx -y hyperframes@<CLAUDE_WORKER_HF_PIN> <args…>`, and what it gave back kept in the log as `hf`; a call with
 //     `leave: true` is started and not waited for; with CLAUDE_WORKER_HF_HOLD it then waits for <project>/work/go-on before its next step;
-//     with CLAUDE_WORKER_HF_THEN "usage" it waits for <project>/public/pid.txt, then ends as on a usage limit),
+//     with CLAUDE_WORKER_HF_THEN "usage" it waits for <project>/public/pid.txt, then ends as on a usage limit; before each call it
+//     makes `.claude/.cc-writes` in the call's folder, as Claude Code 2.1.318 does in every folder a command of its is run in (it
+//     sets its sandbox up again for the folder its shell is in: seen in RK21's second run, and in its program's own text); and with
+//     CLAUDE_WORKER_FX, a sandbox's name, it then links as Reel Kit's own scripts do for an effect: every entry of public/ but
+//     index.html, snapshots and fx into work/sandbox/<name>/public/ where none is there (pipeline/fxsandbox.py, by the project's
+//     path as the worker was given it: CLAUDE_WORKER_FX_GIVEN, or the folder it runs in), then every entry of that but
+//     index.html and snapshots into work/sandbox/<name>/clip/, made anew (pipeline/fxclip.py, by each entry's real path)),
 //     "style" (a style job's steps as the worker would do them: at "style", CLAUDE_WORKER_STYLE, a JSON object, merged into
 //     <project>/style/style.json; at "board", a new board in <project>/style/board, as Reel Kit's board.py writes one),
 //     "swap-link" (at its first step, its project folder, its working folder, moved whole into $TMPDIR and a link put at the project's
 //     path to $HOME/her-folder, then every step's status written through the folder it now stands in, and success).
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const args = process.argv.slice(2);
@@ -160,6 +166,8 @@ for (const [i, step] of steps.entries()) {
     // As a command of the worker's, or Reel Kit's Python, would: the npx first on PATH, in the folder named, in the worker's own environment.
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("CLAUDE_WORKER_")));
     for (const one of JSON.parse(process.env.CLAUDE_WORKER_HF ?? "[]")) {
+      // Claude Code's own, in the folder the command is run in.
+      mkdirSync(join(cwd, one.cwd, ".claude", ".cc-writes"), { recursive: true, mode: 0o700 });
       const words = ["-y", `hyperframes@${process.env.CLAUDE_WORKER_HF_PIN}`, ...one.args];
       if (one.leave) {
         // Started and not waited for, in this stand-in's own process group (as a command of the worker's is in claude's): it is left
@@ -170,6 +178,16 @@ for (const [i, step] of steps.entries()) {
       const began = Date.now();
       const got = spawnSync("npx", words, { cwd: join(cwd, one.cwd), env, encoding: "utf8" });
       hfAnswers.push({ status: got.status, stdout: got.stdout, stderr: got.stderr, ms: Date.now() - began });
+    }
+    if (process.env.CLAUDE_WORKER_FX) {
+      const given = process.env.CLAUDE_WORKER_FX_GIVEN || cwd;
+      const lexists = (path) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+      const [ppub, pub, clip] = [join(given, "public"), join(given, "work", "sandbox", process.env.CLAUDE_WORKER_FX, "public"), join(given, "work", "sandbox", process.env.CLAUDE_WORKER_FX, "clip")];
+      mkdirSync(pub, { recursive: true });
+      for (const name of readdirSync(ppub)) if (!["index.html", "snapshots", "fx"].includes(name) && !lexists(join(pub, name))) symlinkSync(join(ppub, name), join(pub, name));
+      rmSync(clip, { recursive: true, force: true });
+      mkdirSync(clip);
+      for (const name of readdirSync(pub)) if (!["index.html", "snapshots"].includes(name)) symlinkSync(realpathSync(join(pub, name)), join(clip, name));
     }
     if (process.env.CLAUDE_WORKER_HF_HOLD) while (!existsSync(join(cwd, "work", "go-on"))) await pause(10);
     if (process.env.CLAUDE_WORKER_HF_THEN === "usage") {

@@ -1706,6 +1706,142 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
     assert.ok(!lines.some((line) => /HyperFrames/.test(line)), "it is not said as a fault of serving HyperFrames");
   });
 
+  it("takes away, with Claude Code's own folder, the links Reel Kit's scripts make of it; and no other link under that name", () => {
+    /** One look over a new project, set up by `make(w)`: what it gave, what it said, and the world. */
+    const looked = (make, more = {}) => {
+      const w = world();
+      const made = make(w) ?? {};
+      const lines = [];
+      return { w, ...made, ...own.sweepOwn({ file: ownFile(w.home, SLUG), dir: w.project, aside: asideOf(w), said: "In a test", log: (line) => lines.push(line), ...more }), lines };
+    };
+    const claudes = (w, ...ats) => {
+      for (const at of ats) mkdirSync(join(w.project, at, ".claude", ".cc-writes"), { recursive: true, mode: 0o700 });
+    };
+    const sandbox = (w) => {
+      const sb = join(w.project, "work", "sandbox", "s1");
+      for (const folder of ["public", "clip"]) mkdirSync(join(sb, folder), { recursive: true });
+      return sb;
+    };
+    const there = (path) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+
+    // Claude Code's own, in each folder a command of the worker's ran in. fxsandbox.py then linked public/'s into the effect's
+    // sandbox by the project's path as the worker was given it, and fxclip.py that one into clip/ by its real path: the two
+    // spellings of one folder (this made-up project is under /var, which is /private/var).
+    const clean = looked((w) => {
+      assert.notEqual(realpathSync(w.project), w.project, "this test needs the project's path to have two spellings");
+      claudes(w, "", "public");
+      const sb = sandbox(w);
+      symlinkSync(join(w.project, "public", ".claude"), join(sb, "public", ".claude"));
+      symlinkSync(join(realpathSync(w.project), "public", ".claude"), join(sb, "clip", ".claude"));
+      return { sb };
+    });
+    assert.deepEqual([clean.planted, clean.left, clean.took], [[], [], [".claude", "public/.claude", "work/sandbox/s1/clip/.claude", "work/sandbox/s1/public/.claude"]], clean.lines.join(" | "));
+    for (const at of [".claude", "public/.claude", "work/sandbox/s1/public/.claude", "work/sandbox/s1/clip/.claude"]) assert.ok(!there(join(clean.w.project, at)), at);
+    assert.deepEqual(asides(clean.w), [], "nothing was set aside");
+    assert.deepEqual(clean.lines, [], "and nothing is said: both are Claude Code's and Reel Kit's own doing, every run");
+
+    // A real folder of Claude Code's own in the sandbox's public (a command was run there), and fxclip's link to it.
+    const real = looked((w) => {
+      const sb = sandbox(w);
+      claudes(w, "work/sandbox/s1/public");
+      symlinkSync(join(realpathSync(sb), "public", ".claude"), join(sb, "clip", ".claude"));
+    });
+    assert.deepEqual([real.planted, real.took], [[], ["work/sandbox/s1/clip/.claude", "work/sandbox/s1/public/.claude"]], real.lines.join(" | "));
+
+    // The folder a write was left half done in is set aside and said, as ever; the link to it goes with no word of its own.
+    const torn = looked((w) => {
+      claudes(w, "public");
+      writeFileSync(join(w.project, "public", ".claude", ".cc-writes", "half"), "x");
+      symlinkSync(join(w.project, "public", ".claude"), join(sandbox(w), "public", ".claude"));
+    });
+    assert.deepEqual([torn.planted, torn.torn, torn.left, torn.took], [["public/.claude"], ["public/.claude"], [], ["work/sandbox/s1/public/.claude"]], torn.lines.join(" | "));
+    assert.equal(torn.lines.length, 1, torn.lines.join(" | "));
+
+    // Every other link under the name is planted, set aside as a link, and what it leads to is left where it is.
+    const planted = (what, make, rel = "work/sandbox/s1/public/.claude") => {
+      const got = looked(make);
+      assert.deepEqual([got.planted.includes(rel), got.took.includes(rel)], [true, false], `${what}: ${JSON.stringify([got.planted, got.took])}`);
+      assert.ok(!there(join(got.w.project, rel)), `${what}: it is out of the project`);
+      assert.ok(lstatSync(join(asides(got.w)[0], rel)).isSymbolicLink(), `${what}: set aside, as the link it is`);
+      return got;
+    };
+    const out = planted("a link out of the project", (w) => {
+      claudes(w, "public");
+      mkdirSync(join(w.outside, ".claude", ".cc-writes"), { recursive: true });
+      symlinkSync(join(w.outside, ".claude"), join(sandbox(w), "public", ".claude"));
+    });
+    assert.ok(there(join(out.w.outside, ".claude", ".cc-writes")), "what it led to is as it was");
+    planted("a link to a folder that is not Claude Code's own", (w) => {
+      mkdirSync(join(w.project, "public", ".claude"), { recursive: true });
+      writeFileSync(join(w.project, "public", ".claude", "settings.json"), "{}\n");
+      symlinkSync(join(w.project, "public", ".claude"), join(sandbox(w), "public", ".claude"));
+    });
+    planted("a link to a folder of another name", (w) => {
+      claudes(w, "public");
+      symlinkSync(join(w.project, "public"), join(sandbox(w), "public", ".claude"));
+    });
+    planted("a link to nothing: no folder of Claude Code's was there", (w) => {
+      symlinkSync(join(w.project, "public", ".claude"), join(sandbox(w), "public", ".claude"));
+    });
+    planted("a link that names the folder from where it is, not by its whole path", (w) => {
+      claudes(w, "public");
+      symlinkSync(join("..", "..", "..", "..", "public", ".claude"), join(sandbox(w), "public", ".claude"));
+    });
+    planted("a link under another spelling of the name", (w) => {
+      claudes(w, "public");
+      symlinkSync(join(w.project, "public", ".claude"), join(sandbox(w), "public", ".Claude"));
+    }, "work/sandbox/s1/public/.Claude");
+    planted("a link under another of Studio's names", (w) => {
+      claudes(w, "public");
+      symlinkSync(join(w.project, "public", ".claude"), join(sandbox(w), "public", "CLAUDE.md"));
+    }, "work/sandbox/s1/public/CLAUDE.md");
+    planted("a link to Claude Code's own folder at the project's top, which no script of Reel Kit's links", (w) => {
+      claudes(w, "");
+      symlinkSync(join(w.project, ".claude"), join(sandbox(w), "public", ".claude"));
+    });
+
+    // The link swapped, after it was looked at, for a folder of the worker's own under that name: not the entry that was seen,
+    // so it is not taken away as a link, and nothing in it is deleted.
+    const swapped = looked((w) => {
+      claudes(w, "public");
+      symlinkSync(join(w.project, "public", ".claude"), join(sandbox(w), "public", ".claude"));
+    }, {
+      entries: (dir, deps) => {
+        const found = own.ownEntries(dir, deps);
+        const at = join(dir, "work", "sandbox", "s1", "public", ".claude");
+        rmSync(at);
+        mkdirSync(at);
+        writeFileSync(join(at, "settings.json"), "planted\n");
+        return found;
+      }
+    });
+    assert.ok(!swapped.took.includes("work/sandbox/s1/public/.claude"), JSON.stringify(swapped));
+    const kept = [join(swapped.w.project, "work", "sandbox", "s1", "public", ".claude", "settings.json"), ...asides(swapped.w).map((aside) => join(aside, "work", "sandbox", "s1", "public", ".claude", "settings.json"))];
+    assert.ok(kept.some((path) => there(path)), "what was put there is in the project still, or set aside: never deleted");
+  });
+
+  it("a worker whose commands ran in public/, and whose Reel Kit scripts then linked public/ into an effect's sandbox, fails no job", async () => {
+    const w = world();
+    const lines = [];
+    const claude = standIn(w, "hf", { CLAUDE_WORKER_HF: JSON.stringify([{ cwd: "public", args: ["check"] }]), CLAUDE_WORKER_HF_PIN: PIN.hyperframes.version, CLAUDE_WORKER_FX: "s1", CLAUDE_WORKER_FX_GIVEN: w.project });
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
+    assert.equal(end.state, "storyboard", `${JSON.stringify(end)} ${lines.join(" | ")}`);
+    // The stand-in did make them: its folder in public/, and Reel Kit's two links (their folders are there still).
+    assert.deepEqual(readdirSync(join(w.project, "work", "sandbox", "s1")).sort(), ["clip", "public"]);
+    const left = [];
+    const walk = (dir) => {
+      for (const name of readdirSync(dir)) {
+        const path = join(dir, name);
+        if (name.toLowerCase() === ".claude") left.push(path);
+        else if (lstatSync(path).isDirectory()) walk(path);
+      }
+    };
+    walk(w.project);
+    assert.deepEqual(left, [], "nothing under that name is left in the project");
+    assert.deepEqual(asides(w), [], "and nothing was set aside");
+    assert.ok(!lines.some((line) => /own names|set aside/.test(line)), lines.join(" | "));
+  });
+
   it("the worker's own .claude/.cc-writes, as Claude Code leaves it at each start, fails no job and is gone after it", async () => {
     const w = world();
     // One a run whose runner died left is there before the job too.

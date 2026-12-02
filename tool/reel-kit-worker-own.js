@@ -31,8 +31,8 @@
 // out of the project). Every other look, and any look of a project not marked, sets them aside as before.
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, normalize } from "node:path";
 import { readCapped } from "./reel-kit-project.js";
 import { pinned, unpinned } from "./reel-kit-state.js";
 import { foldName, idOf, ownIds, ownName } from "./reel-kit-worker-tools.js";
@@ -202,9 +202,12 @@ function asideFor(aside) {
   }
 }
 
-/** What Claude Code itself leaves in the folder it is started in: a folder `.claude`, spelled so, holding its staging folder for file
-    writes, `.cc-writes` (its program writes a new file there and renames it over the one it replaces; lock-k0 findings, item 8: made
-    at each start, empty, mode 0700). The real worker's `claude` leaves one in every project it runs in. */
+/** What Claude Code itself leaves in the folder it is started in, and in every folder a command of its is run in: a folder `.claude`,
+    spelled so, holding its staging folder for file writes, `.cc-writes` (its program writes a new file there and renames it over
+    the one it replaces; lock-k0 findings, item 8: empty, mode 0700). It makes one for the folder its shell is in each time it sets
+    its sandbox up for a command (2.1.318's own program text, and RK21's second run: one worker run left one in the project and
+    one in public/, where it had gone for a HyperFrames call). So the real worker's `claude` leaves one in the project and in each
+    folder WORKER.md sends it into: public/, a card's, an effect's, an effect's sandbox. */
 const CLAUDES = ".claude";
 const CLAUDES_WRITES = ".cc-writes";
 
@@ -238,6 +241,50 @@ function takeClaudes(real, at, rel, saw) {
     saw) that holds one thing, a folder `.cc-writes`, which holds only plain files, one at least. That is what a `claude` stopped in
     the middle of a write leaves. It is set aside like any other find (never deleted); the runner does not count it against a run it
     stopped itself. */
+/** The folders of the project at `real` that held one of Claude Code's own `.claude` folders (`rels`, their paths in the project),
+    below the project's top: each by what it is (device and inode). */
+function claudesHolders(real, rels) {
+  const holders = new Set();
+  for (const rel of rels) {
+    if (!rel.includes("/")) continue;
+    try {
+      holders.add(idOf(statSync(join(real, dirname(rel)))));
+    } catch {
+      // gone: nothing leads to it
+    }
+  }
+  return holders;
+}
+
+/** Take away the entry `rel` of the project at `real` when it is the link Reel Kit's own scripts make of one of Claude Code's
+    folders. Those scripts link every entry of a folder into another (pipeline/fxsandbox.py: public/'s into an effect's sandbox, by
+    the project's path as the worker was given it; pipeline/fxclip.py and an effect's prerender.py: the sandbox's into clip/ or a
+    pass's folder, by each entry's real path), so with Claude Code's `.claude` in public/ each makes a link named `.claude` to it,
+    in every honest run that builds an effect. It is that, and taken away, only when all of this holds: the entry is a link, the
+    one the walk saw, named exactly `.claude`; it names its target by a whole path whose last name is exactly `.claude`; and the
+    folder that target is in is one of `holders` (claudesHolders: a folder of this project, below its top, whose own `.claude`
+    this look has just taken away as Claude Code's, or found with a write left half done), judged by what that folder is, so that
+    either spelling of the project's path will do. The link is removed as a link, by its own name in its own folder, gone into
+    from the project itself (reel-kit-state.js pinned); nothing it names is followed, read or removed. Whether it was taken away:
+    every other link under one of Studio's names is left for the look to set aside as planted. */
+function takeClaudesLink(real, at, rel, saw, holders) {
+  const parts = rel.split("/");
+  if (parts.pop() !== CLAUDES || holders.size === 0) return false;
+  try {
+    return pinned(real, () => {
+      const now = lstatSync(CLAUDES);
+      if (!now.isSymbolicLink() || now.dev !== saw.dev || now.ino !== saw.ino) return false;
+      const to = readlinkSync(CLAUDES);
+      if (!isAbsolute(to) || normalize(to) !== to || basename(to) !== CLAUDES) return false;
+      if (!holders.has(idOf(statSync(dirname(to))))) return false;
+      unlinkSync(CLAUDES);
+      return true;
+    }, { root: idOf(at), into: parts });
+  } catch {
+    return false;
+  }
+}
+
 function tornClaudes(real, at, rel, saw) {
   const parts = rel.split("/");
   if (parts.pop() !== CLAUDES) return false;
@@ -268,9 +315,10 @@ const whyLeft = (e) => (e.code === "EXDEV" ? "Studio's set-aside folder is on an
     (reel-kit-state.js pinned: the project the folder looked over, every folder on the way a folder of its own and no link), where
     the entry must be the one the walk saw (device and inode); if not, or the rename fails (EXDEV, when `aside` is on another
     disk: never a copy and a delete), it is left where it is and said to be still in the project. What landed is looked at again, and
-    said loudly when it is not what was found. Before that, what Claude Code itself leaves where it was started (an empty
-    `.claude/.cc-writes`, takeClaudes) is taken away, with no line: it is there after every run of the real worker, and is no one's
-    planting. Gives { planted, left, took, torn }: the paths found, those of them not moved, the `.claude` folders taken away, and
+    said loudly when it is not what was found. Before that, what Claude Code itself leaves where it was started and in each folder a
+    command of its ran in (an empty `.claude/.cc-writes`, takeClaudes) is taken away, with no line, and with it the links Reel
+    Kit's own scripts make of those folders (takeClaudesLink): they are there after every run of the real worker, and are no one's
+    planting. Gives { planted, left, took, torn }: the paths found, those of them not moved, the `.claude` folders and links taken away, and
     those of the found that were Claude Code's own folder with a write left half done (tornClaudes; set aside like the rest, and
     said as that). A project that can't be looked over gives UNSEEN in the first two, with a line of its own. Never throws, never copies or writes
     over anything, and deletes nothing but those empty folders.
@@ -296,8 +344,16 @@ export function sweepOwn({ file, dir, aside, said, log = () => {}, entries = own
       return { planted: [UNSEEN], left: [UNSEEN], took: [], torn: [] };
     }
     // What Claude Code itself leaves where it was started is taken away first (but what `leave` lets be: the app's own).
-    const took = [...found].filter(([rel, saw]) => saw.kind === "folder" && !leave(rel, saw) && takeClaudes(real, at, rel, saw)).map(([rel]) => rel).sort();
+    const took = [...found].filter(([rel, saw]) => saw.kind === "folder" && !leave(rel, saw) && takeClaudes(real, at, rel, saw)).map(([rel]) => rel);
     for (const rel of took) found.delete(rel);
+    // And with them the links Reel Kit's own scripts made of those folders (takeClaudesLink), and of one that holds a write left
+    // half done (which is set aside below, and said there).
+    const halves = [...found].filter(([rel, saw]) => saw.kind === "folder" && !leave(rel, saw) && tornClaudes(real, at, rel, saw)).map(([rel]) => rel);
+    const holders = claudesHolders(real, [...took, ...halves]);
+    const unlinked = [...found].filter(([rel, saw]) => saw.kind === "link" && !leave(rel, saw) && takeClaudesLink(real, at, rel, saw, holders)).map(([rel]) => rel);
+    for (const rel of unlinked) found.delete(rel);
+    took.push(...unlinked);
+    took.sort();
     const noted = new Map(readOwn(file).map((entry) => [entry.path, entry]));
     const studios = (rel) => {
       const entry = noted.get(rel);
