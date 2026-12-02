@@ -732,8 +732,9 @@ export async function main() {
   const checkout = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
   const home = process.env.HOME;
   const programs = { launchctl: "/bin/launchctl", scutil: "/usr/sbin/scutil", curl: "/usr/bin/curl", codesign: "/usr/bin/codesign", script: "/usr/bin/script", installer: ["/bin/zsh", join(checkout, "tool", "install.sh")] };
-  // A shell that has gone away leaves stdout broken: the run still goes to its end, as a cancel after the installer's start does.
+  // A shell that has gone away leaves stdout and stderr broken: the run still goes to its end, as a cancel after the installer's start does.
   process.stdout.on("error", () => {});
+  process.stderr.on("error", () => {});
   const code = await runSetup({
     argv: process.argv.slice(2),
     input: process.stdin,

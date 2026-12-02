@@ -180,6 +180,13 @@ describe("the start: the arguments, the kind of Mac and the copy", () => {
       rmSync(home, { recursive: true, force: true });
     }
   });
+
+  it("the engine as a program passes over a broken stderr as well as a broken stdout, so a write after the app has quit cannot end the run before its status and done", () => {
+    const source = readFileSync(ENGINE, "utf8");
+    const body = source.slice(source.indexOf("export async function main()"), source.indexOf("const code = await runSetup("));
+    assert.match(body, /process\.stdout\.on\("error", \(\) => \{\}\);/);
+    assert.match(body, /process\.stderr\.on\("error", \(\) => \{\}\);/);
+  });
 });
 
 const EVERY_APP = ["claude-app", "dropbox", "hyperframes"];
