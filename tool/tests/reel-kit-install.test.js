@@ -4,7 +4,7 @@
 // whose SHA-256 the test's own pin holds. Only the test's node and /bin/sh run.
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -35,12 +35,17 @@ function standIn(dir, name, source) {
 }
 
 /** Reel Kit's setup.sh as a stand-in: it writes how it was run to the log in HOME, answers only --check, runs its "render test"
-    through the npx it finds on PATH (Studio's, in tools/bin), and ends READY unless HOME holds setup-not-ready. */
+    through the npx it finds on PATH (Studio's, in tools/bin), and ends READY unless HOME holds setup-not-ready. When HOME holds
+    setup-leaves-pycache it leaves pipeline/__pycache__ in its kit, as the real check's Python does when it imports the pipeline. */
 const setupSh = (hfVersion) => `#!/bin/sh
 echo "$*" >> "$HOME/setup-stand-in.log"
 [ "$1" = "--check" ] || { echo "setup stand-in: run without --check"; exit 3; }
 v=$(npx -y hyperframes@${hfVersion} --version) || { echo "NOT READY: npx did not run HyperFrames"; exit 1; }
 echo "STATUS hyperfrm  OK      hyperframes $v"
+if [ -f "$HOME/setup-leaves-pycache" ]; then
+  cache="$(dirname "$0")/../pipeline/__pycache__"
+  mkdir -p "$cache" && echo "bytecode the check's Python wrote" > "$cache/common.cpython-312.pyc"
+fi
 if [ -f "$HOME/setup-not-ready" ]; then echo "STATUS venv      MISSING"; echo "NOT READY: apply the fixes above, then run setup again"; exit 1; fi
 echo "${CREDIT}"
 echo "READY"
@@ -224,6 +229,61 @@ describe("installPlan", () => {
     assert.equal(w.uvRuns().length, uvBefore);
     assert.equal(w.npmRuns().length, 1);
     assert.ok(second.lines.includes("Reel Kit 1.2.0's files: here already."), second.lines.join("\n"));
+  });
+
+  // C11: Reel Kit's own check imports its pipeline, and Python leaves pipeline/__pycache__ in the kit.
+  const pycache = (kit) => {
+    mkdirSync(join(kit, "pipeline", "__pycache__"));
+    writeFileSync(join(kit, "pipeline", "__pycache__", "common.cpython-312.pyc"), "bytecode Python wrote\n");
+  };
+  const kitStep = (w) => installPlan({ home: w.home, drop: w.drop, pin: w.pin, mode: "dev" }).steps.find((s) => s.id === "kit");
+
+  it("says the kit's files are here already when Python has left its __pycache__ in the kit", async () => {
+    const w = world();
+    assert.equal((await w.install()).ok, true);
+    const kit = kitDir(w.home, "1.2.0");
+    pycache(kit);
+    const step = kitStep(w);
+    assert.equal(step.needed, false, step.words);
+    assert.equal(step.words, "Reel Kit 1.2.0's files: here already");
+    // Only the plan's look leaves it out: the kit's fingerprint, which checks a download against its pin, still counts it.
+    assert.notEqual(folderFingerprint(kit), w.drop.fingerprint);
+  });
+
+  it("plans no kit step after the install's own Python check has left pipeline/__pycache__, and a second run copies nothing", async () => {
+    const w = world();
+    writeFileSync(join(w.home, "setup-leaves-pycache"), "");
+    assert.equal((await w.install()).ok, true);
+    const cached = join(kitDir(w.home, "1.2.0"), "pipeline", "__pycache__", "common.cpython-312.pyc");
+    assert.equal(lstatSync(cached).isFile(), true, "the check left its __pycache__");
+    const again = installPlan({ home: w.home, drop: w.drop, pin: w.pin, mode: "dev" });
+    assert.deepEqual(again.steps.filter((s) => s.needed).map((s) => s.id), ["chrome", "check"]);
+    const kitFolder = statSync(kitDir(w.home, "1.2.0")).ino;
+    const second = await w.install(again);
+    assert.equal(second.ok, true, second.lines.join("\n"));
+    assert.ok(second.lines.includes("Reel Kit 1.2.0's files: here already."), second.lines.join("\n"));
+    // A copy is swapped in as a new folder: the same folder means the kit was not copied again.
+    assert.equal(statSync(kitDir(w.home, "1.2.0")).ino, kitFolder);
+  });
+
+  it("says the kit's files are not here when a pinned file differs, with or without a __pycache__", async () => {
+    const w = world();
+    assert.equal((await w.install()).ok, true);
+    const kit = kitDir(w.home, "1.2.0");
+    writeFileSync(join(kit, "pipeline", "common.py"), "# changed after the install\n");
+    assert.equal(kitStep(w).needed, true);
+    pycache(kit);
+    assert.equal(kitStep(w).needed, true);
+  });
+
+  it("still refuses a link named __pycache__ in the kit", async () => {
+    const w = world();
+    assert.equal((await w.install()).ok, true);
+    const kit = kitDir(w.home, "1.2.0");
+    const elsewhere = join(w.root, "elsewhere");
+    mkdirSync(elsewhere);
+    symlinkSync(elsewhere, join(kit, "pipeline", "__pycache__"));
+    assert.equal(kitStep(w).needed, true);
   });
 
   it("refuses an untested Reel Kit on an installed Mac", () => {
