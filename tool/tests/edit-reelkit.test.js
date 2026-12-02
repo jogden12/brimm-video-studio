@@ -15,7 +15,7 @@ import { byReelKit, isMain, projectOnAnotherMac } from "../app.js";
 import { madeInApp } from "../app-reel.js";
 import { HELD, NOT_FOR_SESSION, gateFor, heldGateFor, namesNoEpisode } from "../gate.js";
 import { kitDir, reelKitHome, venvPython } from "../reel-kit.js";
-import { markReady, standInSandbox } from "./reel-kit-ready.js";
+import { markReady, standInClaudeTmp, standInSandbox } from "./reel-kit-ready.js";
 import { installLockFile, installUnfinishedFile } from "../reel-kit-install.js";
 import { EDIT_SAY, FOR_CLAUDE, NOTE_MOST, notesFile, readNotes } from "../reel-kit-commands.js";
 import { compositionFingerprint, entryOf, readState, writeState } from "../reel-kit-project.js";
@@ -62,7 +62,7 @@ function world({ record = {}, edits = [] } = {}) {
   writeFileSync(venvPython(t.home), "#!/bin/sh\n");
   markReady(t.home);
   // The stand-in for sandbox-exec, which every call on this Mac is given (reelkit lays a test's own stand-ins over it).
-  t.ctx.deps.reelKit = { sandboxExec: standInSandbox(t.home) };
+  t.ctx.deps.reelKit = { sandboxExec: standInSandbox(t.home), claudeTmp: standInClaudeTmp(t.home) };
   const live = new Set();
   let next = 50000;
   t.ctx.deps.start = (cmd, args) => {

@@ -15,7 +15,7 @@ import { editMain } from "../edit.js";
 import { gateFor, heldGateFor, namesNoEpisode } from "../gate.js";
 import { HELD_NARROWED } from "../held.js";
 import { folderFingerprint, kitDir, reelKitHome, venvPython } from "../reel-kit.js";
-import { markReady, standInSandbox } from "./reel-kit-ready.js";
+import { markReady, standInClaudeTmp, standInSandbox } from "./reel-kit-ready.js";
 import { FOR_CLAUDE } from "../reel-kit-commands.js";
 import { readState } from "../reel-kit-project.js";
 import { SHIPPED_PACK, ensureHerPack, herPack, shippedMoved, syncPack } from "../reel-kit-style.js";
@@ -53,7 +53,7 @@ function world() {
   writeFileSync(venvPython(t.home), "#!/bin/sh\n");
   markReady(t.home);
   // The stand-in for sandbox-exec, which every call on this Mac is given (style and runChange lay a test's own stand-ins over it).
-  t.ctx.deps.reelKit = { sandboxExec: standInSandbox(t.home) };
+  t.ctx.deps.reelKit = { sandboxExec: standInSandbox(t.home), claudeTmp: standInClaudeTmp(t.home) };
   mkdirSync(join(reelKitHome(t.home), "tools", "bin"), { recursive: true });
   mkdirSync(studioFolder(t.home), { recursive: true });
   const shipped = join(t.dir, "shipped");

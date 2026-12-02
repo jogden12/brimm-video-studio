@@ -1366,7 +1366,7 @@ async function appCommand(ctx, words, h) {
 /** What runJob is given, from a test's stand-ins (ctx.deps.reelKit) where it gives them, and the run's log. */
 function jobDeps(ctx, more = {}) {
   const kit = kitOf(ctx);
-  const given = Object.fromEntries(["claude", "startOf", "wait", "every", "limit", "grace", "facts", "run", "scaffoldDeps"].filter((k) => kit[k] !== undefined).map((k) => [k, kit[k]]));
+  const given = Object.fromEntries(["claude", "startOf", "wait", "every", "limit", "grace", "facts", "run", "scaffoldDeps", "claudeTmp"].filter((k) => kit[k] !== undefined).map((k) => [k, kit[k]]));
   // The sandbox program is always handed on: macOS's own on a Mac, a test's stand-in in a test (runJob takes none by default).
   return { alive: ctx.alive, log: (line) => ctx.say(line), sandboxExec: kit.sandboxExec ?? SANDBOX_EXEC, ...given, ...more };
 }

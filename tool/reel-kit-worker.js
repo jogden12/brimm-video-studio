@@ -18,7 +18,7 @@
 // Task 17's `reelkit app` owes it is said there). Either fails the run, `why: "own"`.
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { reelKitWorkerLockOf as macLock, releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
@@ -130,7 +130,8 @@ export const hfCutoutProfileFile = (home, slug) => join(appSupport(home), "reel-
     own (reel-kit-hf.js), so that a worker and its calls left running by a runner that died are found and stopped before the next one
     starts. */
 export const macWorkerFile = (home) => join(appSupport(home), "reel-kit-worker.json");
-/** The run's own temporary folder (TMPDIR and CLAUDE_CODE_TMPDIR), made fresh each run, one of the two places its sandbox lets it write. */
+/** The run's own temporary folder (TMPDIR), made fresh each run, one of the places its sandbox lets it write. Claude Code's own temp
+    files are not kept here: no folder under it is short enough (freshClaudeTmp). */
 export const workerTmp = (home, slug) => {
   if (typeof slug !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(slug)) throw new Error(`workerTmp: ${JSON.stringify(slug)} is not a slug`);
   return join(reelKitHome(home), "tmp", slug);
@@ -286,14 +287,46 @@ export function queuedFor(home, episode, key, alive = isRunning) {
 // --- The job ---
 
 /** The environment the worker runs in: Reel Kit's own (reel-kit.js reelKitEnv: offline, REEL_KIT_HOME, its tools/bin first), with the
-    user's name and temporary folder from `base` and zsh for its commands, and the two folders its npx asks Studio for HyperFrames
-    through (reel-kit.js HF_ASK, HF_ANSWERS; reel-kit-hf.js). Nothing of the chat it was started from. */
-export function workerEnv({ home, node, base, tmp, slug }) {
+    user's name from `base`, the run's temporary folder (`tmp`), Claude Code's own temp folder (`claudeTmp`: the run's short one,
+    freshClaudeTmp; without one, RK21's harness, which was written before it, the run's temp folder as before) and zsh for its commands,
+    and the two folders its npx asks Studio for HyperFrames through (reel-kit.js HF_ASK, HF_ANSWERS; reel-kit-hf.js). Nothing of the
+    chat it was started from. */
+export function workerEnv({ home, node, base, tmp, slug, claudeTmp }) {
   const named = Object.fromEntries(["USER", "LOGNAME"].filter((k) => typeof base[k] === "string" && base[k] !== "").map((k) => [k, base[k]]));
   return {
-    ...reelKitEnv({ home, node, base }), ...named, SHELL: "/bin/zsh", TMPDIR: tmp, CLAUDE_CODE_TMPDIR: tmp,
+    ...reelKitEnv({ home, node, base }), ...named, SHELL: "/bin/zsh", TMPDIR: tmp, CLAUDE_CODE_TMPDIR: claudeTmp ?? tmp,
     [HF_ASK]: askDirOf(tmp), [HF_ANSWERS]: answersDirOf(reelKitHome(home), slug)
   };
+}
+
+/** The most bytes Claude Code (2.1.334) lets its own temp folder have, `<CLAUDE_CODE_TMPDIR>/claude-<uid>`: with a longer one it gives
+    every command, as its TMPDIR and as a place the command may write whole, /tmp/claude-<uid>, the folder every Claude Code process of
+    this Mac user shares (RK7-7). */
+export const CLAUDE_TMP_MOST = 44;
+
+/** Claude Code's own temp folder for the worker's commands, as Claude Code names it in the short folder freshClaudeTmp makes for
+    `tmp` and `uid` (the six characters mkdtemp adds written as X): what CLAUDE_TMP_MOST holds. */
+export const claudeTmpOf = ({ tmp, uid }) => join(tmp, `claude-${uid}`, "rXXXXXX", `claude-${uid}`);
+
+/** Make the run's own folder for Claude Code's temp files (the worker's CLAUDE_CODE_TMPDIR), fresh, unguessable and this user's alone
+    (mkdtemp: 0700), and give its path: in Claude Code's shared temp folder for this user, `<tmp>/claude-<uid>` (this Mac's facts,
+    settings.js factsOf; made 0700 when it is not there, as Claude Code makes it), which her chat's commands are already kept from
+    reading (places.js gatedPlaces), and short enough (`most` bytes, claudeTmpOf) that Claude Code keeps its own temp folder for the
+    worker's commands in it. Throws, making nothing, when that would be longer, or when the shared folder is not a folder of this user's
+    that only this user may write (a link put there, say): the caller fails its job by name. The worker's sandbox may write the folder
+    made (reel-kit-worker-tools.js workerSandbox) and never the shared one around it. */
+export function freshClaudeTmp({ tmp, uid }, most = CLAUDE_TMP_MOST) {
+  const theirs = claudeTmpOf({ tmp, uid });
+  if (Buffer.byteLength(theirs) > most) throw new Error(`${theirs} would be longer than the ${most} bytes Claude Code keeps its temp folder at`);
+  const shared = join(tmp, `claude-${uid}`);
+  try {
+    mkdirSync(shared, { mode: 0o700 });
+  } catch (e) {
+    if (e.code !== "EEXIST") throw e;
+  }
+  const there = lstatSync(shared);
+  if (!there.isDirectory() || there.uid !== process.getuid() || (there.mode & 0o022) !== 0) throw new Error(`${shared} is not a folder of this user's alone`);
+  return mkdtempSync(join(shared, "r"));
 }
 
 /** Make the run's temporary folder fresh: what an earlier run left there taken away (a link in its place taken away as a link). Throws
@@ -415,7 +448,32 @@ const hasSlug = (state) => isObject(state) && typeof state.slug === "string" && 
     What it does not hold: a folder the worker made itself and put at the path before the root was recorded (a worker a dead runner
     left) is taken for the project, which gives sandboxed code nothing it did not already write; and the walk of the look reads by
     path (it gives the look up when a folder under it is not where it was). */
-async function work(ctx, { dir, job, notes, from, resume }, deps) {
+async function work(ctx, spec, deps) {
+  // The run's own folder for Claude Code's temp files (workIn makes it) goes when the run ends, however it ends.
+  const made = { claudeTmp: null, root: null };
+  try {
+    return await workIn(ctx, spec, deps, made);
+  } finally {
+    if (made.claudeTmp !== null) dropClaudeTmp(made, deps.log);
+  }
+}
+
+/** Take away the run's folder for Claude Code's temp files (`claudeTmp`), whole, while it is the folder Studio made (`root`, rootOf): a
+    link or another folder put at its path is left as it is, and said. */
+function dropClaudeTmp({ claudeTmp, root }, log) {
+  if (root === null || rootOf(claudeTmp) !== root) {
+    log(`Claude Code's temp folder of a Reel Kit worker, ${claudeTmp}, is no longer the folder Studio made for it, so it was left as it is.`);
+    return;
+  }
+  try {
+    rmSync(claudeTmp, { recursive: true, force: true });
+  } catch (e) {
+    log(`Claude Code's temp folder of a Reel Kit worker, ${claudeTmp}, could not be taken away (${e.code || e.message}).`);
+  }
+}
+
+/** work's own steps. `made` is where it notes the folder it makes for Claude Code's temp files, for work to take away. */
+async function workIn(ctx, { dir, job, notes, from, resume }, deps, made) {
   const { claude, log, every, limit, grace, wait } = deps;
   const home = ctx.home;
   const steps = JOBS[job];
@@ -481,7 +539,7 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
   // and after it. What is found before it (left by a run whose runner died, say) refuses this run: nothing is started.
   // Before each look, whatever still holds the project or the temp folder open is named in the log, and left running: it may be hers.
   const look = async (said) => {
-    await stopHolders({ dirs: [dir, workerTmp(home, slug)], said, run: deps.run, startOf: (pid) => deps.startOf(pid, deps.run), log });
+    await stopHolders({ dirs: [dir, workerTmp(home, slug), ...(made.claudeTmp !== null ? [made.claudeTmp] : [])], said, run: deps.run, startOf: (pid) => deps.startOf(pid, deps.run), log });
     return sweepProject(home, slug, dir, { said, log, root });
   };
   // A write Claude Code left half done (a worker that died with its runner, in the middle of a write) is set aside and said by the
@@ -499,6 +557,18 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
     log(`The temp folder of Reel Kit's worker for ${slug} could not be made fresh (${e.code || e.message}), so no worker was started: Jason takes away what an earlier run left there.`);
     return fail("tmp");
   }
+  const facts = deps.facts ?? factsOf(home, ctx.settings, {});
+  // Claude Code's own temp files go in a short folder of the run's own (freshClaudeTmp, RK7-7), never in the folder every Claude Code
+  // process of this user shares, which Claude Code would otherwise give each of the worker's commands as a place it may write whole.
+  let claudeTmp;
+  try {
+    claudeTmp = (deps.claudeTmp ?? freshClaudeTmp)(facts);
+    made.claudeTmp = claudeTmp;
+    made.root = rootOf(claudeTmp);
+  } catch (e) {
+    log(`Claude Code's temp folder for Reel Kit's worker for ${slug} could not be made (${e.message}), so no worker was started.`);
+    return fail("tmp");
+  }
   // A style job runs Reel Kit's style.py through Studio's offline wrapper: put there whole from this checkout, where the worker can read
   // it and never write it (styleWrapperOf).
   if (job === "style") {
@@ -506,15 +576,14 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
     mkdirSync(dirname(wrapper), { recursive: true });
     writeWhole(wrapper, readFileSync(join(ctx.checkout ?? thisCheckout(), "tool", "reel-kit", "style-offline.py"), "utf8"));
   }
-  const facts = deps.facts ?? factsOf(home, ctx.settings, {});
   const settingsFile = settingsFileOf(home, slug);
-  writeWhole(settingsFile, `${JSON.stringify(workerSettings({ checkout: ctx.checkout ?? thisCheckout(), node: ctx.node ?? process.execPath, ...tools, facts, tmp }), null, 2)}\n`);
+  writeWhole(settingsFile, `${JSON.stringify(workerSettings({ checkout: ctx.checkout ?? thisCheckout(), node: ctx.node ?? process.execPath, ...tools, facts, tmp, claudeTmp }), null, 2)}\n`);
   // Every HyperFrames call of this run is Studio's to run, outside the worker's sandbox and inside Studio's own profile (reel-kit-hf.js):
   // the render's profile, for this project and this temp folder, written out of the worker's reach.
   const node = ctx.node ?? process.execPath;
   const hfProfile = hfProfileFile(home, slug);
   writeWhole(hfProfile, renderProfile({ checkout: ctx.checkout ?? thisCheckout(), ...tools, facts, tmp, programs: programsOf(home, node) }));
-  const lists = WORKER_TOOLS({ ...tools, tmp });
+  const lists = WORKER_TOOLS({ ...tools, tmp, claudeTmp });
   const carryOn = resume && typeof before.session === "string" ? before.session : null;
   let session = carryOn ?? randomUUID();
   const args = workerArgs({ settingsFile, ...lists, ...(carryOn ? { resume: carryOn } : { session }) });
@@ -525,7 +594,7 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
   // Studio serves the worker's HyperFrames requests from before it starts until it has ended (stopped in the `finally` below). When that
   // can't be set up (its answers' folder can't be made), no worker is started: without it every HyperFrames call would wait unanswered.
   const base = ctx.base ?? { HOME: home };
-  const env = workerEnv({ home, node, base, tmp, slug });
+  const env = workerEnv({ home, node, base, tmp, slug, claudeTmp });
   // The cutout (cutout.py's background removal) runs only on a Mac whose cutout is set up as the pin has it, under a profile of its own
   // written beside the run's, and with the cutout's home as HOME, where HyperFrames finds its model and onnxruntime-node. Otherwise
   // Studio refuses that one call in a line that says so.
@@ -778,7 +847,7 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
     `deps`: `claude` (the program; findPrograms' by default), `scaffold` and `scaffoldDeps`, `inLock` (a made project's last look, inside
     the lock: "" or why the job is not run), `alive`, `startOf` (processStart), `wait` (ms
     to a promise), `every` (how often, in ms, the lock and the status file are looked at), `limit`, `grace`, `facts` (settings.js factsOf of
-    ctx.settings by default), `log`, `run` (spawnSync: `lsof` and `ps`, for what holds the project open), `started`, called with the `claude` pid once it runs (a test's, to throw there), and `cutoutReady` (reel-kit-install.js cutoutReady by default: whether this Mac's cutout is set up; a test's). `sandboxExec`, the program Studio runs the worker's HyperFrames calls through: always given (her chat's detached half gives macOS's own, reel-kit-commands.js jobDeps), and a job with none is a throw before anything is marked (reel-kit-profile.js sandboxProgram). `ctx`: `home`, `settings` (this Mac's: BRIMM Video's place for the sandbox), `checkout`, `node`, `base`. */
+    ctx.settings by default), `log`, `run` (spawnSync: `lsof` and `ps`, for what holds the project open), `started`, called with the `claude` pid once it runs (a test's, to throw there), `cutoutReady` (reel-kit-install.js cutoutReady by default: whether this Mac's cutout is set up; a test's), and `claudeTmp` (freshClaudeTmp by default: makes the run's folder for Claude Code's temp files, given this Mac's facts; a test's, in its made-up home). `sandboxExec`, the program Studio runs the worker's HyperFrames calls through: always given (her chat's detached half gives macOS's own, reel-kit-commands.js jobDeps), and a job with none is a throw before anything is marked (reel-kit-profile.js sandboxProgram). `ctx`: `home`, `settings` (this Mac's: BRIMM Video's place for the sandbox), `checkout`, `node`, `base`. */
 export async function runJob(ctx, spec, deps = {}) {
   const {
     claude = findPrograms().claude, scaffold: make = scaffold, scaffoldDeps = {}, inLock, alive = isRunning, startOf = processStart,
@@ -877,7 +946,7 @@ export async function runJob(ctx, spec, deps = {}) {
       if (!isObject(made) || typeof made.dir !== "string") return { state: "failed", why: made?.why ?? "not made", step: "", dir: null };
       dir = made.dir;
     }
-    const ended = await work(ctx, { dir, job, notes: spec.notes ?? [], from, resume: spec.resume }, { claude, log, every, limit, grace, wait, alive, startOf, facts, run, started: deps.started, sandboxExec: deps.sandboxExec, cutoutReady: deps.cutoutReady });
+    const ended = await work(ctx, { dir, job, notes: spec.notes ?? [], from, resume: spec.resume }, { claude, log, every, limit, grace, wait, alive, startOf, facts, run, started: deps.started, sandboxExec: deps.sandboxExec, cutoutReady: deps.cutoutReady, claudeTmp: deps.claudeTmp });
     return { ...ended, dir, ...(made ? { made } : {}) };
   } finally {
     releaseEpisodeLock(lock, took.text);

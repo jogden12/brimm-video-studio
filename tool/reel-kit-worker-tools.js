@@ -180,12 +180,12 @@ function programsOf({ kit, rkHome, bin }) {
   };
 }
 
-/** The worker's tools for the project `project`, the kit `kit`, REEL_KIT_HOME `rkHome`, its tools/bin `bin` and the run's temp folder `tmp`
-    (when given: its Edit() deny rules), `allowed` and `disallowed`,
+/** The worker's tools for the project `project`, the kit `kit`, REEL_KIT_HOME `rkHome`, its tools/bin `bin`, the run's temp folder `tmp`
+    and its folder for Claude Code's temp files `claudeTmp` (each, when given: its Edit() deny rules), `allowed` and `disallowed`,
     Claude Code's permission rules as the settings file's allow and deny lists hold them (only the deny list also goes on the command line,
     as --disallowedTools), and `programs`, the exact spellings the hook's table checks a command against. One table for both: the hook (workerDecision) is
     built on this, never beside it. Glob and Grep are under the Read rules, as Claude Code judges them. */
-export function WORKER_TOOLS({ project, kit, rkHome, bin, tmp }) {
+export function WORKER_TOOLS({ project, kit, rkHome, bin, tmp, claudeTmp }) {
   for (const [name, path] of Object.entries({ project, kit, rkHome, bin })) {
     if (typeof path !== "string" || !isAbsolute(path)) throw new Error(`WORKER_TOOLS: ${name} must be a whole path`);
   }
@@ -208,7 +208,7 @@ export function WORKER_TOOLS({ project, kit, rkHome, bin, tmp }) {
     `Bash(${q(p.npx)} ${HF_IN} ${q(`${project}/cards/*`)} ${HF_WORDS.join(" ")} render *)`, `Bash(${CP} *)`,
     "Agent(general-purpose)"
   ];
-  return { allowed, disallowed: [...NEVER_TOOLS, ...ownEditRules(project, tmp)], programs: p };
+  return { allowed, disallowed: [...NEVER_TOOLS, ...ownEditRules(project, tmp, claudeTmp)], programs: p };
 }
 
 // --- Paths ---
@@ -887,38 +887,46 @@ const HOME_READS = Object.freeze([".venv", ".venv-mp", "tools", "models", "vendo
 
 /** Claude Code's OS sandbox around every command the worker or its helpers run: on, or the run does not start (failIfUnavailable), with no
     command let out of it (allowUnsandboxedCommands false, so `dangerouslyDisableSandbox` does nothing; the hook refuses it too); no
-    network at all (every domain denied, and no proxy port, so nothing is let through one); writes only in the project and the run's own
-    temp folder (`tmp`), and never Studio's own names (OWN_NAMES) at the project's top, in its public/ or at the temp folder's top, in both
-    spellings (the Edit() deny rules hold them at any depth below both writable places; seatbelt matches a name in any case on the
-    Mac's disk). Reads are an allowlist inside the home: the whole home is denied (both spellings, and
+    network at all (every domain denied, and no proxy port, so nothing is let through one); writes only in the project, the run's own
+    temp folder (`tmp`) and, given, the run's folder for Claude Code's temp files (`claudeTmp`, reel-kit-worker.js freshClaudeTmp: short
+    enough that Claude Code keeps its own temp folder for each command in it, and never gives the command the folder every Claude Code
+    process of this user shares as a place it may write, RK7-7), and never Studio's own names (OWN_NAMES) at the project's top, in its
+    public/ or at the top of either temp folder, in both spellings (the Edit() deny rules hold them at any depth below every writable
+    place; seatbelt matches a name in any case on the Mac's disk). The shared folder can't be denied a write here as well: `claudeTmp`
+    lies in it, where her chat's commands are kept from reading it (places.js gatedPlaces). Reads are an allowlist inside the home: the whole home is denied (both spellings, and
     Claude Code's own home when BRIMM_VIDEO_HOME gives Studio another), with the gated places (places.js gatedPlaces, for this Mac's
     `facts`: settings.js factsOf), the checkout, the worker settings' folder and her folder, as her folder's open lock has them (studio.js
     openSettingsOf); and only these are let back in, as the open lock's allowRead carves out of its denyRead: the project, the run's temp
-    folder, the kit, Reel Kit's own HyperFrames, HyperFrames' Chrome (~/.cache/hyperframes/chrome alone: its history/ holds every
-    HyperFrames project on the Mac; fonts/ and background-removal/ were not needed in RK21's first run), REEL_KIT_HOME's HOME_READS and the three places
-    Bash itself needs (places.js bashNeeds). The app's credentials (environment.json's deny list) are taken from every command, as the
+    folder (and `claudeTmp`), the kit, Reel Kit's own HyperFrames, HyperFrames' Chrome (~/.cache/hyperframes/chrome alone: its history/ holds every
+    HyperFrames project on the Mac; fonts/ and background-removal/ were not needed in RK21's first run), REEL_KIT_HOME's HOME_READS and the places
+    Bash itself needs (places.js bashNeeds), but for the shared temp folder's subfolder for the project when `claudeTmp` is given: Claude
+    Code's temp files are not there then. The app's credentials (environment.json's deny list) are taken from every command, as the
     open lock takes them. HyperFrames' headless Chrome can't run inside it (RK21's first run), and it is not widened for it: no
     `excludedCommands`, no `allowLocalBinding`, no `allowMachLookup`. Studio runs HyperFrames itself (reel-kit-hf.js), and the profile it
     runs it in reads these same lists (reel-kit-profile.js), which is why HyperFrames' places stay readable here. */
-export function workerSandbox({ checkout, project, kit, rkHome, facts, tmp }) {
+export function workerSandbox({ checkout, project, kit, rkHome, facts, tmp, claudeTmp }) {
   if (!facts || typeof facts.home !== "string" || typeof facts.root !== "string") throw new Error("workerSandbox: this Mac's facts (settings.js factsOf) are needed");
   if (typeof tmp !== "string" || !isAbsolute(tmp)) throw new Error("workerSandbox: tmp must be a whole path");
+  if (claudeTmp !== undefined && (typeof claudeTmp !== "string" || !isAbsolute(claudeTmp))) throw new Error("workerSandbox: claudeTmp must be a whole path");
   const both = (path) => bothSpellings(placeOf(path));
   const homes = [...new Set([facts.home, facts.claudeHome ?? facts.home])];
   const own = [checkout, join(facts.home, "Library", "Application Support", "BRIMM Video", "reel-kit-worker"), studioFolder(facts.home)];
-  const ownWrites = [...both(project).flatMap((root) => [root, join(root, "public")]), ...both(tmp)].flatMap((dir) => OWN_NAMES.flatMap((name) => cases(name).map((spelt) => join(dir, spelt))));
+  const temps = claudeTmp === undefined ? [tmp] : [tmp, claudeTmp];
+  const ownWrites = [...both(project).flatMap((root) => [root, join(root, "public")]), ...temps.flatMap(both)].flatMap((dir) => OWN_NAMES.flatMap((name) => cases(name).map((spelt) => join(dir, spelt))));
+  const shared = placeOf(join(facts.tmp ?? "/private/tmp", `claude-${facts.uid}`));
+  const needs = bashNeeds({ ...facts, folder: project }).filter((path) => claudeTmp === undefined || !(path === shared || path.startsWith(`${shared}/`)));
   return {
     enabled: true,
     failIfUnavailable: true,
     allowUnsandboxedCommands: false,
     network: { deniedDomains: ["*"] },
     filesystem: {
-      allowWrite: [placeOf(project), placeOf(tmp)],
+      allowWrite: [placeOf(project), ...temps.map(placeOf)],
       denyWrite: ownWrites,
       denyRead: [...homes.flatMap(both), ...gatedPlaces(facts).flatMap((place) => bothSpellings(place.path)), ...own.flatMap(both)],
       allowRead: [
-        placeOf(project), placeOf(tmp), placeOf(kit), placeOf(hfDir(facts.home)), placeOf(join(facts.home, ".cache", "hyperframes", "chrome")),
-        ...HOME_READS.map((name) => placeOf(join(rkHome, name))), ...bashNeeds({ ...facts, folder: project })
+        placeOf(project), ...temps.map(placeOf), placeOf(kit), placeOf(hfDir(facts.home)), placeOf(join(facts.home, ".cache", "hyperframes", "chrome")),
+        ...HOME_READS.map((name) => placeOf(join(rkHome, name))), ...needs
       ]
     },
     credentials: { envVars: ENVIRONMENT.deny.map((name) => ({ name, mode: "deny" })) }
@@ -931,10 +939,10 @@ export function workerSandbox({ checkout, project, kit, rkHome, facts, tmp }) {
     the bypass and auto modes off; Claude Code's /feedback and its transcript-share survey off; the helper agents on the worker's model;
     memory, dreams and skills' shell off; hooks said to be on; and every command in Claude Code's sandbox (workerSandbox). Only keys Claude Code knows: in `-p` a settings file that fails its check is
     passed over without a word; the allow rules are only here (workerArgs gives only the deny list), so nothing is allowed then. */
-export function workerSettings({ checkout, node, project, kit, rkHome, bin, facts, tmp }) {
-  const { allowed, disallowed } = WORKER_TOOLS({ project, kit, rkHome, bin, tmp });
+export function workerSettings({ checkout, node, project, kit, rkHome, bin, facts, tmp, claudeTmp }) {
+  const { allowed, disallowed } = WORKER_TOOLS({ project, kit, rkHome, bin, tmp, claudeTmp });
   return {
-    sandbox: workerSandbox({ checkout, project, kit, rkHome, facts, tmp }),
+    sandbox: workerSandbox({ checkout, project, kit, rkHome, facts, tmp, claudeTmp }),
     permissions: { defaultMode: "dontAsk", allow: allowed, deny: disallowed, disableBypassPermissionsMode: "disable", disableAutoMode: "disable" },
     env: { DISABLE_FEEDBACK_COMMAND: "1", CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: "1", CLAUDE_CODE_SUBAGENT_MODEL: WORKER_MODEL },
     autoMemoryEnabled: false,

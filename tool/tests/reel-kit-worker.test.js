@@ -16,7 +16,7 @@ import { HF_ANSWERS, HF_ASK, PIN, binDir, cutoutHome, hfCli, hfDir, hyperframesP
 import { answersDirOf, askDirOf } from "../reel-kit-hf.js";
 import { CHROME_NEEDS, cutoutProfile, renderProfile } from "../reel-kit-profile.js";
 import { isRunning as isRunningPid } from "../run.js";
-import { markReady } from "./reel-kit-ready.js";
+import { markReady, standInClaudeTmp } from "./reel-kit-ready.js";
 import { compositionFingerprint, readState, writeState } from "../reel-kit-project.js";
 import { pinHooks } from "../reel-kit-state.js";
 import { factsOf, workFolder } from "../settings.js";
@@ -24,7 +24,7 @@ import { bashNeeds, bothSpellings, gatedPlaces, realOf as placeReal } from "../p
 import { ENVIRONMENT, studioFolder } from "../studio.js";
 import { CLAUDE_MODEL } from "../unedited.js";
 import {
-  JOBS, OWN_NAMES, WORKER_MODEL, WORKER_TOOLS, enqueue, freshTmp, jobNotesFile, macLock, queuedOf, readWorkerStatus, workerStatusFile as statusFileOf, macWorkerFile, noteOwnFile, ownFile, processStart, queueFile, queuedFor, runJob, settingsFileOf, statusOf, stopLeftOver, usageLimited,
+  CLAUDE_TMP_MOST, JOBS, OWN_NAMES, WORKER_MODEL, WORKER_TOOLS, claudeTmpOf, enqueue, freshClaudeTmp, freshTmp, jobNotesFile, macLock, queuedOf, readWorkerStatus, workerStatusFile as statusFileOf, macWorkerFile, noteOwnFile, ownFile, processStart, queueFile, queuedFor, runJob, settingsFileOf, statusOf, stopLeftOver, usageLimited,
   WORKER_OFFERED, workerArgs, workerDecision, workerPrompt, workerSettings, workerStatusFile, workerTmp, hfProfileFile, hfCutoutProfileFile
 } from "../reel-kit-worker.js";
 import * as own from "../reel-kit-worker-own.js";
@@ -126,7 +126,9 @@ const runOf = (held = () => []) => (program, args, options) => {
   const pids = held(args);
   return { status: pids.length ? 0 : 1, stdout: pids.map((pid) => `${pid}\n`).join(""), stderr: "" };
 };
-const depsOf = (w, claude, more = {}) => ({ claude: claude.program, sandboxExec: join(w.home, "sandbox-exec"), every: 20, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))), log: () => {}, run: runOf(), ...more });
+/** What runJob is given on this made-up Mac: Claude Code's temp folder for the worker is made in the home, never in the Mac's own
+    (standInClaudeTmp). */
+const depsOf = (w, claude, more = {}) => ({ claude: claude.program, sandboxExec: join(w.home, "sandbox-exec"), claudeTmp: standInClaudeTmp(w.home), every: 20, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))), log: () => {}, run: runOf(), ...more });
 
 /** Wait until `test()` holds, or fail after a few seconds. */
 async function until(test, what) {
@@ -689,19 +691,22 @@ describe("the worker's tools", () => {
     const file = settingsFileOf(w.home, "abc123-reel-2-v1");
     assert.ok(!file.startsWith(`${w.project}${sep}`));
     assert.ok(file.includes(join("Library", "Application Support", "BRIMM Video", "reel-kit-worker")));
-    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), settings);
     const [run] = claude.runs();
+    // The run's own folder for Claude Code's temp files (RK7-7) is in its sandbox and its deny rules, and nothing else is changed.
+    const claudeTmp = run.env.CLAUDE_CODE_TMPDIR;
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), workerSettings({ checkout: CHECKOUT, node: process.execPath, ...w.ctx, facts, tmp: runTmp, claudeTmp }));
     assert.equal(run.cwd, realpathSync(w.project));
     assert.deepEqual(run.args.slice(0, 11), ["-p", "--model", "claude-opus-5-5", "--permission-mode", "dontAsk", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "", "--settings", file]);
     assert.ok(!run.args.includes("--allowedTools"));
-    assert.deepEqual(run.args.slice(run.args.indexOf("--disallowedTools") + 1), lists.disallowed);
+    assert.deepEqual(run.args.slice(run.args.indexOf("--disallowedTools") + 1), WORKER_TOOLS({ ...w.ctx, tmp: runTmp, claudeTmp }).disallowed);
     // Its environment is Reel Kit's own, offline, with nothing of a test's or of Claude Code's chat in it.
     assert.equal(run.env.REEL_KIT_HOME, w.rkHome);
     assert.equal(run.env.HF_HUB_OFFLINE, "1");
     assert.ok(!("CLAUDECODE" in run.env) && !("CLAUDE_CODE_SESSION_ID" in run.env));
-    // Its temporary files are in a folder of the run's own, made fresh.
+    // Its temporary files are in a folder of the run's own, made fresh; Claude Code's own in another of the run's, short (RK7-7), gone after.
     assert.equal(run.env.TMPDIR, workerTmp(w.home, "abc123-reel-2-v1"));
-    assert.equal(run.env.CLAUDE_CODE_TMPDIR, workerTmp(w.home, "abc123-reel-2-v1"));
+    assert.notEqual(claudeTmp, runTmp);
+    assert.ok(!existsSync(claudeTmp));
     writeFileSync(join(workerTmp(w.home, "abc123-reel-2-v1"), "left over"), "x");
     await runJob(ctxOf(w), { dir: w.project, job: "revise" }, depsOf(w, standIn(w)));
     assert.ok(!existsSync(join(workerTmp(w.home, "abc123-reel-2-v1"), "left over")));
@@ -1723,7 +1728,7 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
     assert.ok(text.includes(`(allow file-write* (subpath ${JSON.stringify(placeReal(w.project))})`));
     // Nothing is let out of the worker's own sandbox, which is what it was.
     const settings = JSON.parse(readFileSync(settingsFileOf(w.home, SLUG), "utf8"));
-    assert.deepEqual(settings.sandbox, JSON.parse(JSON.stringify(tools.workerSandbox({ checkout: CHECKOUT, ...w.ctx, facts, tmp }))));
+    assert.deepEqual(settings.sandbox, JSON.parse(JSON.stringify(tools.workerSandbox({ checkout: CHECKOUT, ...w.ctx, facts, tmp, claudeTmp: run.env.CLAUDE_CODE_TMPDIR }))));
     assert.equal(settings.sandbox.allowUnsandboxedCommands, false);
     assert.ok(!("excludedCommands" in settings.sandbox));
     assert.ok(!("allowLocalBinding" in settings.sandbox.network) && !("allowMachLookup" in settings.sandbox.network));
@@ -2493,5 +2498,125 @@ describe("the run's temp folder is never made through a link (RENDER-1)", () => 
     writeFileSync(join(tmp, "left over"), "x");
     freshTmp(tmp);
     assert.deepEqual(readdirSync(tmp), []);
+  });
+});
+
+describe("Claude Code's own temp folder for the worker is a short one of the run's own (RK7-7)", () => {
+  const uid = process.getuid();
+  const tmpOf = () => {
+    const tmp = mkdtempSync(join(tmpdir(), "rk cc-"));
+    homes.push(tmp);
+    return tmp;
+  };
+
+  it("is short enough that Claude Code keeps its temp folder for the worker's commands in it, never the one every session shares", () => {
+    // Claude Code 2.1.334 keeps `<CLAUDE_CODE_TMPDIR>/claude-<uid>` only at 44 bytes or less; past that every command is given
+    // /tmp/claude-<uid>, the folder every Claude Code process of this user shares, as a place it may write whole.
+    assert.equal(CLAUDE_TMP_MOST, 44);
+    assert.equal(claudeTmpOf({ tmp: "/private/tmp", uid: 501 }), "/private/tmp/claude-501/rXXXXXX/claude-501");
+    // The Mac's own temp folder, by its real path, for every user id macOS gives its people (501 up) with three or four digits.
+    for (const id of [501, 502, 999, 1000, 9999]) assert.ok(Buffer.byteLength(claudeTmpOf({ tmp: "/private/tmp", uid: id })) <= CLAUDE_TMP_MOST, String(id));
+    // Longer, and nothing is made: no run is started where Claude Code would give its commands the shared folder.
+    const tmp = tmpOf();
+    assert.throws(() => freshClaudeTmp({ tmp, uid }), /44 bytes/);
+    assert.deepEqual(readdirSync(tmp), []);
+  });
+
+  it("is made fresh for each run, in Claude Code's shared temp folder, unguessable and this user's alone", () => {
+    const tmp = tmpOf();
+    const shared = join(tmp, `claude-${uid}`);
+    const a = freshClaudeTmp({ tmp, uid }, Infinity);
+    const b = freshClaudeTmp({ tmp, uid }, Infinity);
+    assert.notEqual(a, b);
+    for (const made of [a, b]) {
+      assert.equal(dirname(made), shared);
+      assert.match(basename(made), /^r[A-Za-z0-9]{6}$/);
+      assert.equal(lstatSync(made).mode & 0o777, 0o700);
+      assert.deepEqual(readdirSync(made), []);
+    }
+    // The shared folder is made as Claude Code makes it, when it is not there yet.
+    assert.equal(lstatSync(shared).mode & 0o777, 0o700);
+  });
+
+  it("is never made through a link, in a file, or in a shared folder others may write", () => {
+    const tmp = tmpOf();
+    const shared = join(tmp, `claude-${uid}`);
+    const elsewhere = join(tmp, "elsewhere");
+    mkdirSync(elsewhere);
+    symlinkSync(elsewhere, shared);
+    assert.throws(() => freshClaudeTmp({ tmp, uid }, Infinity), /not a folder of this user's alone/);
+    assert.deepEqual(readdirSync(elsewhere), []);
+    rmSync(shared);
+    writeFileSync(shared, "x");
+    assert.throws(() => freshClaudeTmp({ tmp, uid }, Infinity), /not a folder of this user's alone/);
+    rmSync(shared);
+    mkdirSync(shared);
+    chmodSync(shared, 0o777);
+    assert.throws(() => freshClaudeTmp({ tmp, uid }, Infinity), /not a folder of this user's alone/);
+    assert.deepEqual(readdirSync(shared), []);
+  });
+
+  it("is the worker's CLAUDE_CODE_TMPDIR and a place its sandbox lets it write, made for this Mac, and goes when the run ends", async () => {
+    const w = world();
+    const given = [];
+    const made = [];
+    const maker = standInClaudeTmp(w.home);
+    const claude = standIn(w);
+    const ended = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, {
+      claudeTmp: (facts) => {
+        given.push(facts);
+        made.push(maker(facts));
+        return made.at(-1);
+      }
+    }));
+    assert.equal(ended.state, "storyboard");
+    assert.equal(made.length, 1);
+    const cc = placeReal(made[0]);
+    // Made for this Mac, by the facts its sandbox is written for (settings.js factsOf: Claude Code's temp folder, the user's id).
+    assert.equal(given[0].home, w.home);
+    assert.equal(given[0].uid, uid);
+    const [run] = claude.runs();
+    assert.equal(run.env.CLAUDE_CODE_TMPDIR, made[0]);
+    // The run's own temp folder is still every other program's TMPDIR, and HyperFrames' ask folder is in it.
+    assert.equal(run.env.TMPDIR, workerTmp(w.home, SLUG));
+    const settings = JSON.parse(readFileSync(settingsFileOf(w.home, SLUG), "utf8"));
+    const box = settings.sandbox.filesystem;
+    assert.ok(box.allowWrite.includes(cc) && box.allowRead.includes(cc), JSON.stringify(box.allowWrite));
+    // Studio's own names are kept out of it as out of the other two (a folder made there could otherwise be moved into the project whole).
+    assert.ok(box.denyWrite.includes(join(cc, "CLAUDE.md")) && box.denyWrite.includes(join(cc, ".claude")));
+    assert.ok(settings.permissions.deny.includes(`Edit(/${cc}/**/CLAUDE.md)`));
+    // Nothing of the folder every Claude Code session shares is read back in any more: its subfolder for this project is not the worker's.
+    const shared = placeReal(join(given[0].tmp, `claude-${uid}`));
+    assert.ok(!box.allowRead.some((path) => path === shared || path.startsWith(`${shared}/`)), JSON.stringify(box.allowRead));
+    assert.ok(!existsSync(made[0]), "taken away when the run ended");
+  });
+
+  it("is let in to write and read inside the shared folder, which stays out of the worker's reach", () => {
+    const w = world();
+    const facts = factsOf(w.home, settingsOf(w.home), { tmp: "/private/tmp", uid: 501 });
+    const tmp = workerTmp(w.home, SLUG);
+    const claudeTmp = "/private/tmp/claude-501/rABCDEF";
+    const box = tools.workerSandbox({ checkout: CHECKOUT, ...w.ctx, facts, tmp, claudeTmp }).filesystem;
+    assert.deepEqual(box.allowWrite, [placeReal(w.project), placeReal(tmp), claudeTmp]);
+    assert.ok(box.allowRead.includes(claudeTmp));
+    for (const spelt of bothSpellings("/private/tmp/claude-501")) assert.ok(box.denyRead.includes(spelt) && !box.allowWrite.includes(spelt), spelt);
+    // The shared folder's own subfolder for this project (places.js bashNeeds) is read back in no more; Bash's other two places are.
+    const needs = bashNeeds({ ...facts, folder: w.project });
+    const sub = needs.filter((path) => path.startsWith("/private/tmp/claude-501/"));
+    assert.equal(sub.length, 1);
+    for (const place of needs) assert.equal(box.allowRead.includes(place), !sub.includes(place), place);
+    assert.throws(() => tools.workerSandbox({ checkout: CHECKOUT, ...w.ctx, facts, tmp, claudeTmp: "cc" }), /claudeTmp must be a whole path/);
+  });
+
+  it("starts no worker when its folder would be longer than Claude Code keeps, and says why", async () => {
+    const w = world();
+    const said = [];
+    const claude = standIn(w);
+    const facts = factsOf(w.home, settingsOf(w.home), { tmp: w.home, uid });
+    const ended = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { facts, claudeTmp: undefined, log: (line) => said.push(line) }));
+    assert.deepEqual([ended.state, ended.why], ["failed", "tmp"]);
+    assert.deepEqual(claude.runs(), []);
+    assert.ok(said.some((line) => line.includes("Claude Code's temp folder") && line.includes("44 bytes")), said.join("\n"));
+    assert.ok(!existsSync(join(w.home, `claude-${uid}`)));
   });
 });
