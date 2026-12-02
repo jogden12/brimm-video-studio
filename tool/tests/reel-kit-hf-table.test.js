@@ -185,6 +185,21 @@ describe("the final render's own shape, for Studio's render alone", () => {
     }
   });
 
+  it("takes none of layer-explode's pass shape: no --format on the final render, and no pass folder in the copy", () => {
+    const f = finalWorld();
+    const pub = join(f.copy, "public");
+    // The table takes --format since layer-explode's passes are served: the final render's own shape still refuses it.
+    for (const args of [[...FINAL(f.name), "--format", "png-sequence"], ["render", "--format", "png-sequence", "--quiet", "-o", `../renders/${f.name}.mp4`]]) {
+      assert.equal(hfDecision({ cwd: pub, args }, f.finalCtx).why, "words", args.join(" "));
+    }
+    // A pass folder in the render's copy, asked as prerender.py asks: the worker's table serves it, the final render's never.
+    const pass = join(f.copy, "work", "fx", "layer-explode", "passes", "p0");
+    mkdirSync(pass, { recursive: true });
+    const args = ["render", "--format", "png-sequence", "--quiet", "-o", join(f.copy, "work", "fx", "layer-explode", "passes", "o0")];
+    assert.equal(hfDecision({ cwd: pass, args }, { ...f.finalCtx, final: undefined }).decision, "run", "without the render's name it is a pass like any other");
+    assert.equal(hfDecision({ cwd: pass, args }, f.finalCtx).why, "folder");
+  });
+
   it("writes only a new plain file in the copy's own renders/: never through a link, and never over a folder", () => {
     const f = finalWorld();
     const pub = join(f.copy, "public");
