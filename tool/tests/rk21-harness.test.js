@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PIN, binDir, hfCli, kitDir, npxShim, reelKitHome } from "../reel-kit.js";
 import { answersDirOf } from "../reel-kit-hf.js";
-import { hfProfileFile, settingsFileOf, workerTmp } from "../reel-kit-worker.js";
+import { hfProfileFile, macLock, settingsFileOf, workerTmp } from "../reel-kit-worker.js";
 import { workFolder } from "../settings.js";
 import { studioFolder } from "../studio.js";
 
@@ -357,6 +357,28 @@ describe("RK21's harness: serve and ask, with stand-ins", () => {
     assert.ok(out.includes("Serving."), `${out}\n${err}`);
     return { child, closed, out: () => out, err: () => err };
   };
+
+  it("holds the Mac's worker lock while it serves, and refuses in one line while a job holds it", async () => {
+    const w = world();
+    assert.equal(run(["prepare", w.project], w.env).status, 0);
+    const lock = macLock(w.home);
+    const s = await serving(w);
+    try {
+      const held = JSON.parse(readFileSync(lock, "utf8"));
+      assert.deepEqual([held.pid, held.command], [s.child.pid, "rk21 serve"], "a job started now waits for it");
+      // A second serve is refused while the first holds the Mac.
+      const second = run(["serve", w.project], w.env);
+      assert.equal(second.status, 1);
+      assert.match(second.stderr, /holds this Mac/);
+      assert.equal(second.stderr.trim().split("\n").length, 1, second.stderr);
+      assert.doesNotMatch(second.stdout, /Serving\./);
+      assert.ok(existsSync(answersDirOf(reelKitHome(w.home), "rk21")), "and the first's answers are as they were");
+    } finally {
+      s.child.kill("SIGINT");
+      await s.closed;
+    }
+    assert.ok(!existsSync(lock), "the lock is let go at a clean stop");
+  });
 
   it("answers an ask through the stand-in sandbox and ends cleanly on SIGINT: the answers' folder gone, exit 0", async () => {
     const w = world();

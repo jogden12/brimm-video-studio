@@ -7,7 +7,8 @@
 //   node rk21.mjs prepare "<project>"                 writes the worker's settings and Studio's profile for the test project (slug rk21),
 //                                                     makes its temp folder fresh, and prints where they are and every place a run
 //                                                     leaves something (the list below)
-//   node rk21.mjs serve "<project>"                   makes the temp folder fresh, then serves the project's HyperFrames requests, as
+//   node rk21.mjs serve "<project>"                   takes the Mac's worker lock (a Reel Kit job started meanwhile waits; while one
+//                                                     holds the Mac it refuses), makes the temp folder fresh, then serves the project's HyperFrames requests, as
 //                                                     Studio's job runner does, until it is stopped (Control-C, or the Terminal tab
 //                                                     closed); prints each line of its log. Once it is stopping, a second Control-C
 //                                                     does nothing: it ends only when what it ran has been stopped and the answers'
@@ -70,7 +71,9 @@ const from = (name) => import(join(TOOL, name));
 const { HF_ANSWERS, HF_ASK, PIN, binDir, hfCli, hyperframesPins, kitDir, npxAsks, reelKitEnv, reelKitHome } = await from("reel-kit.js");
 const { answersDirOf, askDirOf, serveHyperframes } = await from("reel-kit-hf.js");
 const { SANDBOX_EXEC, programsOf, renderProfile } = await from("reel-kit-profile.js");
-const { asideDir, freshTmp, hfProfileFile, processStart, settingsFileOf, sweepProject, workerEnv, workerTmp } = await from("reel-kit-worker.js");
+const { asideDir, freshTmp, hfProfileFile, macLock, processStart, settingsFileOf, sweepProject, workerEnv, workerTmp } = await from("reel-kit-worker.js");
+const { releaseEpisodeLock, takeEpisodeLock } = await from("detached.js");
+const { isRunning } = await from("run.js");
 const { writeWhole } = await from("reel-kit-worker-own.js");
 const { WORKER_TOOLS, workerArgs, workerSettings } = await from("reel-kit-worker-tools.js");
 const { dropFolderOf, factsOf, readSettings, runsFolder, workFolder } = await from("settings.js");
@@ -206,6 +209,14 @@ if (command === "prepare") {
 }
 
 if (command === "serve") {
+  // It holds the Mac's worker lock for as long as it serves, as a job does: a Reel Kit job started meanwhile waits for it, and while
+  // a job (or another serve) holds the Mac nothing is served. So neither ever takes the other's answers away.
+  const lock = macLock(home);
+  mkdirSync(dirname(lock), { recursive: true });
+  const held = takeEpisodeLock(lock, "rk21 serve", isRunning);
+  if (!held.taken) refuse("A Reel Kit job, or another rk21 serve, holds this Mac just now: wait for it to end, then start serve again.", 1);
+  // The lock is let go however this ends (a refusal below, a clean stop, a throw).
+  process.on("exit", () => releaseEpisodeLock(lock, held.text));
   // As the runner does before each job: the temp folder made fresh, so that serving can be started again after it was stopped.
   freshOrRefuse();
   const server = serveHyperframes({

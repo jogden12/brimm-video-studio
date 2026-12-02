@@ -78,6 +78,20 @@ export const answersDirOf = (rkHome, slug) => {
   return join(rkHome, "tools", "studio", ANSWERS_PLACE, slug);
 };
 
+/** Take away every project's answers in Studio's place for them under `rkHome`: what runners that died left there (an answer is what
+    HyperFrames printed for one project, and every worker may read the place). Only for the one that holds the Mac's worker lock
+    (reel-kit-worker.js runJob, once it has it): no server is then at work for another project. Nothing is done through a link or
+    anything else that is no folder there. */
+export function clearAnswers(rkHome) {
+  const place = join(rkHome, "tools", "studio", ANSWERS_PLACE);
+  try {
+    if (!lstatSync(place).isDirectory()) return;
+  } catch {
+    return;
+  }
+  for (const name of readdirSync(place)) rmSync(join(place, name), { recursive: true, force: true });
+}
+
 /** The request in the file `path`, read once and the safe way: opened with no link followed and no pipe waited on, and looked at once it
     is open, so the facts and the bytes are one file's. `{ cwd, pid, args }` (the folder the npx was run in, the npx's own pid, its
     words), or null for anything that is not a request: not a plain file (a folder, a link, a pipe, a device), a file with a second name
@@ -254,8 +268,8 @@ export async function stopCall(pid, { grace, gone, wait, run = spawnSync, start,
 
 /** Serve the HyperFrames requests of one run of the Reel Kit worker, from now until `stop()`. Given:
     - `ask` (askDirOf of the run's temp folder, made here: the temp folder is fresh) and `answers` (answersDirOf, made fresh here: what
-      an earlier run left is taken away, for every project, as one worker holds the Mac and an answer is what HyperFrames printed
-      for one project);
+      an earlier run of this project left is taken away, and no other project's: a second server may be at work in the same place.
+      It throws when Studio's place for answers is a link or no folder);
     - `profile`, the file of Studio's sandbox-exec profile for this run's project (written by the runner, out of the worker's reach),
       `node` and `cli` (Studio's node and the pinned HyperFrames program), `env` (the whole environment of every run: Studio's own,
       never the two folders, nothing from a request), and `tools` (`{ project, kit, rkHome, bin }`, what the table judges by);
@@ -289,17 +303,20 @@ export function serveHyperframes({
 }) {
   const of = name ? ` of Reel Kit's worker for ${name}` : "";
   sandboxProgram(sandboxExec, "serveHyperframes");
-  // One worker holds the Mac, so every answer in Studio's place for them is an earlier run's, whatever project it was for (a runner
-  // that died before it could take its own away): the whole place is taken away, and this run's folder made fresh in it.
-  // Only a folder there is taken away: anything else in its place is not Studio's making, and the run is not served.
+  // Studio's place for answers is a folder of Studio's own making, or not there yet: a link in its place (or anything else) is never
+  // gone through, to take away or to write, and nothing is served. This run's own folder in it is made fresh; another project's is
+  // another server's (the runner clears what dead runners left, once it holds the Mac: clearAnswers).
   const place = dirname(answers);
-  let whole = false;
-  try {
-    whole = basename(place) === ANSWERS_PLACE && lstatSync(place).isDirectory();
-  } catch {
-    // none there yet
+  if (basename(place) === ANSWERS_PLACE) {
+    let at = null;
+    try {
+      at = lstatSync(place);
+    } catch {
+      // none there yet
+    }
+    if (at !== null && !at.isDirectory()) throw Object.assign(new Error("Studio's place for HyperFrames answers is not a folder of Studio's own"), { code: "ENOTDIR" });
   }
-  rmSync(whole ? place : answers, { recursive: true, force: true });
+  rmSync(answers, { recursive: true, force: true });
   mkdirSync(answers, { recursive: true });
   mkdirSync(ask);
   const made = lstatSync(ask);

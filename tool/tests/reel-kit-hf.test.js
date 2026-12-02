@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { realOf as realOfPlace } from "../places.js";
 import { HF_ANSWERS, HF_ASK, PIN, binDir, kitDir, reelKitEnv, reelKitHome, venvPython } from "../reel-kit.js";
-import { answersDirOf, askDirOf, groupsIn, groupsUnder, killLeft, processesNow, readAsk, serveHyperframes, stopCall } from "../reel-kit-hf.js";
+import { answersDirOf, askDirOf, clearAnswers, groupsIn, groupsUnder, killLeft, processesNow, readAsk, serveHyperframes, stopCall } from "../reel-kit-hf.js";
 import { processStart } from "../reel-kit-worker.js";
 import { isRunning } from "../run.js";
 import { factsOf, workFolder } from "../settings.js";
@@ -988,21 +988,70 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
     assert.ok(!existsSync(s.answers), "and the answers are gone");
   });
 
-  it("takes away, as it starts, the answers an earlier run left for any project", async () => {
+  it("takes away only its own project's answers as it starts: another server's, in the same place, are left to it", async () => {
     let other = "";
     const s = serving({
       before: (w) => {
         other = join(dirname(answersDirOf(w.rkHome, SLUG)), "another-project-v1", "Old000000001");
         mkdirSync(other, { recursive: true });
         writeFileSync(join(other, "out"), "what HyperFrames printed for another project");
+        // And one of its own, left by a run that died.
+        mkdirSync(join(answersDirOf(w.rkHome, SLUG), "Old000000002"), { recursive: true });
       }
     });
+    // A second server for another project in the same home (the RK21 harness beside a job, say): starting it leaves the first's alone.
+    const tmp2 = join(s.rkHome, "tmp", "second");
+    mkdirSync(tmp2, { recursive: true });
+    const second = serveHyperframes({
+      ask: askDirOf(tmp2), answers: answersDirOf(s.rkHome, "second-v1"), profile: s.profile, node: process.execPath, cli: s.cli, env: s.env, tools: s.ctx,
+      sandboxExec: s.sandboxExec, every: 10, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20)))
+    });
     try {
-      assert.ok(!existsSync(dirname(other)), "another project's answers are not this run's worker's to read");
-      assert.ok(existsSync(s.answers));
+      assert.ok(existsSync(join(other, "out")), "another project's answers are not this server's to take away");
+      assert.ok(!existsSync(join(s.answers, "Old000000002")), "its own are made fresh");
+      const id = s.request(join(s.project, "public"), ["check"]);
+      await until(() => s.answered(id));
+      assert.equal(s.answer(id).code, "0", "the first server still answers after the second started");
     } finally {
+      await second.stop();
       await s.server.stop();
     }
+    assert.ok(existsSync(join(other, "out")), "and a stop takes away only its own");
+  });
+
+  it("serves nothing when Studio's place for answers is a link: nothing is taken away or written through it", () => {
+    const w = world();
+    const elsewhere = join(w.home, "elsewhere");
+    mkdirSync(join(elsewhere, SLUG, "Kept00000001"), { recursive: true });
+    const place = dirname(answersDirOf(w.rkHome, SLUG));
+    mkdirSync(dirname(place), { recursive: true });
+    symlinkSync(elsewhere, place);
+    const tmp = join(w.rkHome, "tmp", SLUG);
+    mkdirSync(tmp, { recursive: true });
+    assert.throws(() => serveHyperframes({
+      ask: askDirOf(tmp), answers: answersDirOf(w.rkHome, SLUG), profile: join(w.home, "p.sb"), node: process.execPath, cli: join(w.home, "cli.mjs"), env: {}, tools: w.ctx,
+      sandboxExec: join(w.home, "sandbox-exec")
+    }), /not a folder of Studio's own/);
+    assert.ok(existsSync(join(elsewhere, SLUG, "Kept00000001")), "what the link leads to is as it was");
+    assert.ok(!existsSync(askDirOf(tmp)), "and nothing was set up to serve");
+  });
+
+  it("clears every project's leftover answers when asked to, and never through a link", () => {
+    const w = world();
+    const place = dirname(answersDirOf(w.rkHome, SLUG));
+    for (const slug of [SLUG, "another-project-v1"]) mkdirSync(join(place, slug, "Old000000001"), { recursive: true });
+    clearAnswers(w.rkHome);
+    assert.deepEqual(readdirSync(place), []);
+    // A link in its place: nothing is taken away where it leads.
+    const elsewhere = join(w.home, "elsewhere");
+    mkdirSync(join(elsewhere, "kept"), { recursive: true });
+    rmSync(place, { recursive: true });
+    symlinkSync(elsewhere, place);
+    clearAnswers(w.rkHome);
+    assert.ok(existsSync(join(elsewhere, "kept")));
+    // None there: nothing to do.
+    rmSync(place);
+    clearAnswers(w.rkHome);
   });
 
   it("says in one fixed line that a snapshot or a render ended badly, and never for a check or a lint", async () => {

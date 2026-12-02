@@ -1740,6 +1740,31 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
     assert.ok(!existsSync(macLock(w.home)) && !existsSync(queueFile(w.home)));
   });
 
+  it("clears the answers a dead runner left for any project once it holds the Mac, and never before", async () => {
+    const w = world();
+    const place = dirname(answersDirOf(w.rkHome, SLUG));
+    const left = join(place, "another-project-v1", "Old000000001");
+    mkdirSync(left, { recursive: true });
+    writeFileSync(join(left, "out"), "what HyperFrames printed for another project");
+    // While another run holds the Mac, this job waits, and what is in the place is that run's: left alone.
+    const lock = macLock(w.home);
+    mkdirSync(dirname(lock), { recursive: true });
+    const holder = spawn("/bin/sleep", ["60"], { stdio: "ignore" });
+    try {
+      writeFileSync(lock, JSON.stringify({ pid: holder.pid, command: "reelkit edit", nonce: "held-by-a-test" }));
+      const running = runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w)));
+      await until(() => readState(w.project).state === "queued", "the job to wait for the Mac");
+      await new Promise((r) => setTimeout(r, 100));
+      assert.ok(existsSync(join(left, "out")), "nothing is cleared by a job that does not hold the Mac");
+      holder.kill("SIGKILL");
+      const end = await running;
+      assert.equal(end.state, "storyboard");
+      assert.ok(!existsSync(join(place, "another-project-v1")), "once it holds the Mac, an earlier run's answers are gone");
+    } finally {
+      holder.kill("SIGKILL");
+    }
+  });
+
   it("starts no worker when Studio can't serve its HyperFrames requests, and says so", async () => {
     const w = world();
     // Where Studio's answers go can't be made: a file is in the way.

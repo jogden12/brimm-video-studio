@@ -33,7 +33,7 @@ import { appsOwn, killGroup, noteOwn, rootOf, stopHolders, sweepOwn, writeWhole 
 /** How a process group is stopped (reel-kit-worker-own.js), named here for the render. */
 export { killGroup };
 import { WORKER_TOOLS, styleWrapperOf, workerArgs, workerSettings } from "./reel-kit-worker-tools.js";
-import { answersDirOf, askDirOf, serveHyperframes, stopCall } from "./reel-kit-hf.js";
+import { answersDirOf, askDirOf, clearAnswers, serveHyperframes, stopCall } from "./reel-kit-hf.js";
 import { programsOf, renderProfile, sandboxProgram } from "./reel-kit-profile.js";
 import { isRunning } from "./run.js";
 import { findPrograms } from "./unedited.js";
@@ -811,6 +811,13 @@ export async function runJob(ctx, spec, deps = {}) {
   }
   try {
     await stopLeftOver(home, { alive, startOf, grace, wait, log });
+    // This run holds the Mac now, so no server is at work for another project: what dead runners left in Studio's place for
+    // HyperFrames answers is taken away here, and nowhere else (a server takes away only its own project's).
+    try {
+      clearAnswers(reelKitHome(home));
+    } catch (e) {
+      log(`The answers an earlier Reel Kit worker left could not be taken away: ${e.code || e.message}.`);
+    }
     // A made project's job is judged again here, after however long it waited (`inLock`: "" to go on, or why not): nothing is run then,
     // and the edit reads as stopped at the step it would have started from, so that "carry on" runs it once it may.
     if (dir !== null && typeof inLock === "function") {
