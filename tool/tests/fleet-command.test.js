@@ -92,6 +92,17 @@ describe("fleet.js's report", () => {
     const args = ["canary", "--build", "6", "--commit", "b".repeat(40), "--published", "2026-12-07T13:30:00.000Z", "--releases", rel, "--root", root];
     assert.deepEqual(await command(args, deps), { text: "Jason's MacBook reports build 6, finished, with every check passed.\n", status: 0 });
   });
+  it("counts a status written in an hour that starts more than an hour from now as unreadable, so it neither looks fresh nor proves a build", async () => {
+    const args = ["--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")];
+    const canary = ["canary", "--build", "6", "--commit", "b".repeat(40), "--published", "2026-12-07T13:30:00.000Z", "--releases", rel, "--root", root];
+    for (const written of ["2026-12-08T14", "9999-12-31T23"]) {
+      writeFileSync(join(root, ".studio-status", "jason-s-macbook.json"), JSON.stringify(status({ written })));
+      assert.equal((await command(args, deps)).text.split("\n")[0], "Jason's MacBook: unhealthy: its status file cannot be read.");
+      assert.deepEqual(await command(canary, deps), { text: "Jason's MacBook's status file cannot be read.\n", status: 1 });
+    }
+    writeFileSync(join(root, ".studio-status", "jason-s-macbook.json"), JSON.stringify(status({ written: "2026-12-08T13" })));
+    assert.equal((await command(args, deps)).text.split("\n")[0], "Jason's MacBook: healthy, build 6.");
+  });
   it("brings a placeholder down before it reads it", async () => {
     const brought = [];
     await command(["--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")], { ...deps, isWhole: () => false, readThrough: async (p) => { brought.push(p); } });

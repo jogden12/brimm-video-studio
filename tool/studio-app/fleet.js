@@ -32,6 +32,7 @@ export const STATUS_MAX_BYTES = 16384;
 /** How long the live feed is waited for, the response and its body together. */
 export const FEED_TIMEOUT_MS = 10000;
 
+const HOUR_MS = 3600000;
 const isObject = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
 /** What was read of `machine`'s status file, or null: only the statuses' own entries count, so that a Mac named "constructor" or
     "__proto__" reads as any other name. */
@@ -164,7 +165,8 @@ export function linesOf(report, { feedRead = true, shippedFault = null } = {}) {
 // MARK: reading the files, and the command
 
 /** What was read of each listed Mac's status file, by its name: null when there is none, { unreadable: true } when it cannot be
-    brought down or read, is longer than STATUS_MAX_BYTES, is not JSON, does not hold to the schema or names another Mac, and
+    brought down or read, is longer than STATUS_MAX_BYTES, is not JSON, does not hold to the schema, names another Mac or was written in
+    an hour that starts more than an hour after now (a status proves nothing about the future), and
     { status } when it will do. The file's name is the Mac's identity: a status names the listed Mac when its machine makes the
     same file name (macOS's curly apostrophe and the list's straight one alike), and fleetFault lets no two listed Macs share one.
     Only each listed Mac's own file is read; the folder is never listed. */
@@ -185,6 +187,7 @@ async function readStatus(file, machine, deps) {
     if (deps.size(file) > STATUS_MAX_BYTES) return unreadable;
     const status = JSON.parse(deps.readFile(file));
     if (statusFault(status) !== "" || statusFileName(status.machine) !== statusFileName(machine)) return unreadable;
+    if (!(hourStart(status.written) - deps.now <= HOUR_MS)) return unreadable;
     return { status };
   } catch {
     return unreadable;
