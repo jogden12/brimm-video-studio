@@ -550,7 +550,7 @@ export const CUTOUT_WORDS = Object.freeze(["remove-background", "assets/aroll.mp
 
 /** Whether a path (no link followed) is a plain file with no second name (a hard link is a plain file to a sandbox, and its bytes may
     be another file's), or nothing at all when `absent` allows it. */
-function plainFile(path, absent = false) {
+function soleFile(path, absent = false) {
   try {
     const at = lstatSync(path);
     return at.isFile() && at.nlink === 1;
@@ -572,7 +572,7 @@ function cutoutWhy(words, cwd, roots) {
   } catch {
     return "cutout";
   }
-  return plainFile(join(assets, "aroll.mp4")) && plainFile(join(assets, "subject.webm"), true) ? "" : "cutout";
+  return soleFile(join(assets, "aroll.mp4")) && soleFile(join(assets, "subject.webm"), true) ? "" : "cutout";
 }
 
 /** The one table for HyperFrames, the hook's (the worker's own command) and Studio's (what the worker's npx asks, for the worker and for
