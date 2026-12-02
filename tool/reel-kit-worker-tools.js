@@ -197,7 +197,10 @@ export function WORKER_TOOLS({ project, kit, rkHome, bin, tmp, claudeTmp }) {
   const scripts = styleProject(project, rkHome)
     ? [`Bash(${q(p.python)} ${q(p.style)} ${q(join(project, "style", "style.json"))})`, `Bash(${q(p.python)} ${q(p.board)} --pack ${q(join(project, "style"))})`]
     : [...WORKER_SCRIPTS.flatMap((name) => both(`${q(p.python)} ${q(p.script(name))} ${q(project)}`)),
-      // An effect's own script, in any folder under fx/: the hook judges which effect, which script and its words (effectAnswer).
+      // An effect's own script, in any folder under fx/: the hook judges which effect, which script and its words (effectAnswer). The
+      // rule's `*` is not one folder's name: Claude Code matches it to any run of characters, spaces and slashes among them, so the rule
+      // alone admits any Python whose words later hold `/gen.py"` (Python's -c among them). Only the hook tells an effect's script from
+      // any Python (E6).
       ...EFFECT_FILES.flatMap((file) => both(`${q(p.python)} ${q(`${project}/fx/*/${file}`)}`))];
   const allowed = [
     `Read(/${project}/**)`, `Read(/${kit}/**)`, ...LIBRARY_HOME.map((name) => `Read(/${join(rkHome, name)}/**)`), `Edit(/${project}/**)`, `Write(/${project}/**)`,
@@ -907,7 +910,8 @@ export function hfDecision(request, ctx) {
 const HOME_READS = Object.freeze([".venv", ".venv-mp", "tools", "models", "vendor", "style", "fx", "cards", "hf"]);
 
 /** Claude Code's OS sandbox around every command the worker or its helpers run: on, or the run does not start (failIfUnavailable), with no
-    command let out of it (allowUnsandboxedCommands false, so `dangerouslyDisableSandbox` does nothing; the hook refuses it too); no
+    command let out of it (allowUnsandboxedCommands false, so `dangerouslyDisableSandbox` does nothing; the hook refuses it too) and none
+    let through for being in it (autoAllowBashIfSandboxed false: the permission lists judge every command, E6); no
     network at all (every domain denied, and no proxy port, so nothing is let through one); writes only in the project, the run's own
     temp folder (`tmp`) and, given, the run's folder for Claude Code's temp files (`claudeTmp`, reel-kit-worker.js freshClaudeTmp: short
     enough that Claude Code keeps its own temp folder for each command in it, and never gives the command the folder every Claude Code
@@ -940,6 +944,10 @@ export function workerSandbox({ checkout, project, kit, rkHome, facts, tmp, clau
     enabled: true,
     failIfUnavailable: true,
     allowUnsandboxedCommands: false,
+    // Every sandboxed command still goes through the permission lists, whatever Claude Code's default becomes (E6): left unset, 2.1.334
+    // takes it from a flag of its own server's, and with it on a command in the sandbox runs without the allow list (the hook still
+    // judges it).
+    autoAllowBashIfSandboxed: false,
     network: { deniedDomains: ["*"] },
     filesystem: {
       allowWrite: [placeOf(project), ...temps.map(placeOf)],

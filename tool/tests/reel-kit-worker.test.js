@@ -756,6 +756,9 @@ describe("the worker's tools", () => {
       enabled: true,
       failIfUnavailable: true,
       allowUnsandboxedCommands: false,
+      // Every sandboxed command still goes through the permission lists (E6): left unset, Claude Code 2.1.334 takes it from a flag of
+      // its own, and with it on a sandboxed command runs without the allow list.
+      autoAllowBashIfSandboxed: false,
       network: { deniedDomains: ["*"] },
       filesystem: {
         allowWrite: [real(w.project), real(tmp)],
@@ -1760,6 +1763,7 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
     const settings = JSON.parse(readFileSync(settingsFileOf(w.home, SLUG), "utf8"));
     assert.deepEqual(settings.sandbox, JSON.parse(JSON.stringify(tools.workerSandbox({ checkout: CHECKOUT, ...w.ctx, facts, tmp, claudeTmp: run.env.CLAUDE_CODE_TMPDIR }))));
     assert.equal(settings.sandbox.allowUnsandboxedCommands, false);
+    assert.equal(settings.sandbox.autoAllowBashIfSandboxed, false, "the allow list is consulted for every sandboxed command (E6)");
     assert.ok(!("excludedCommands" in settings.sandbox));
     assert.ok(!("allowLocalBinding" in settings.sandbox.network) && !("allowMachLookup" in settings.sandbox.network));
     // What Studio answered is gone with the run: the next project's worker reads the same place.
