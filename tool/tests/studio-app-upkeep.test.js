@@ -215,6 +215,21 @@ describe("the updater's cycle", { skip: noChecker }, () => {
     assert.deepEqual(follows("on-quit", "yes", "yes"), { act: "handOver", code: null });
   });
 
+  // An update whose install needs a person, such as a password for a folder Sallie cannot write: the updater says it is unpacking,
+  // the installer cannot start without asking, and the driver is asked to show the update, which it dismisses, so the cycle ends with
+  // no error. No installer is waiting for the quit, so the run is recorded needs-person and ended, never handed over. Only a cycle
+  // that ends with no failure, an update, nobody needed and unpacking begun is handed over.
+  it("a cycle that needs a person is recorded needs-person and ended, never handed over, even after unpacking began", () => {
+    const follows = (said, unpacked) => ask("after-updater", [said, "no", unpacked]);
+    for (const unpacked of ["no", "yes"]) {
+      for (const said of ["ended:no:no:yes", "ended:no:yes:yes", "ended:yes:no:yes", "ended:yes:yes:yes"]) {
+        assert.deepEqual(follows(said, unpacked), { act: "end", code: "needs-person" }, `${said} with unpacking begun ${unpacked}`);
+      }
+    }
+    assert.deepEqual(follows("ended:no:no:no", "yes"), { act: "handOver", code: null });
+    for (const said of ["ended:yes:no:no", "ended:no:yes:no", "ended:yes:yes:no"]) assert.notEqual(follows(said, "yes").act, "handOver", said);
+  });
+
   it("thirty minutes end the cycle before unpacking; after unpacking begins, ten more hand it over", () => {
     const up = (now, began, since) => ask("time-up", [now, began, since]);
     assert.equal(up("1799", "0", "none"), null);

@@ -132,6 +132,8 @@ func endedCode(noUpdate: Bool, failed: Bool, needsPerson: Bool) -> String {
 /// cycle that ends with no error, an update found and nobody needed, once unpacking began (`unpackingBegan`), left an update that
 /// waits for the quit, so it is handed over too: the hand-over then never depends on whether the updater says it will install at the
 /// quit before or after it says its cycle ended, and ending with 0 there would take the marker away with an install about to land.
+/// A cycle in which the driver was asked to show the update, as when its install needs a password, is recorded needs-person and
+/// ended, never handed over, unpacking begun or not: its installer never started, so nothing waits for the quit.
 func afterUpdater(_ said: UpdaterSaid, handingOver: Bool, unpackingBegan: Bool) -> UpkeepAct {
     switch said {
     case .unpacking: return .keepWaiting
