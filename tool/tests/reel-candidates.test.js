@@ -101,9 +101,9 @@ describe("reels.json", () => {
     assert.deepEqual(readReels(JSON.stringify({ format: "brimm-video reels", version: 1, video: "a.mov", candidates: [{ n: 1, ranges: [{ start: 1 }] }] })), { why: "candidate 1 in it cannot be read" });
     assert.deepEqual(readReels(JSON.stringify({ format: "brimm-video reels", version: 1, video: "a.mov", highest: "three", candidates: [] })), { why: "it is not a list of Reel candidates this tool wrote" });
   });
-  it("says how to update, not to ask Jason, when a newer BRIMM Video Studio wrote it and this Mac has BRIMM Video Studio installed (review finding 2)", () => {
+  it("says the newer version reaches this Mac by itself, and to ask Jason until then, when a newer BRIMM Video Studio wrote it and this Mac has BRIMM Video Studio installed (review finding 2)", () => {
     const newer = JSON.stringify({ format: "brimm-video reels", version: 3, video: "a.mov", candidates: [] });
-    assert.deepEqual(readReels(newer, { build: { mode: "installed" } }), { why: 'it was written by a newer BRIMM Video Studio. Say "update Studio" to update this Mac.' });
+    assert.deepEqual(readReels(newer, { build: { mode: "installed" } }), { why: "it was written by a newer BRIMM Video Studio. The newer version reaches this Mac by itself within a day or two. Until then, ask Jason." });
     // A checkout, and a caller that knows no build, hear today's words.
     for (const build of [undefined, null, { mode: "dev" }]) assert.deepEqual(readReels(newer, { build }), { why: "it was written by a newer BRIMM Video Studio. Ask Jason to update this Mac." });
     // The build changes no other answer.

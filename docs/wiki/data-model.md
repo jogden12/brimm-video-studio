@@ -32,9 +32,23 @@ Keys in this order, and no others: the check refuses any key the contract does n
 `~/Library/Application Support/BRIMM Video/settings.json` (`settings.js`; written `.writing` then renamed, unknown fields kept; `install.sh --machine` calls `settings.js write`).
 
 - Required: `version: 1`, `machine` (the Mac's name, at most 40 characters, file-safe), `root` (Dropbox's `BRIMM Video`), `checkout` (where `tool/` is).
-- Optional: `import` (`light`), `readings`, `handoffVersion` (1 or 2), `drop` (`Drop` or `Unedited Video`), `dropPath` (the Mac's own drop folder: the Mac is "local"), `exportsPath` (else `~/Downloads`), `sessionTeachings` (on for 90 days), `lock` (`strict` or `open`), `web` (`held` or `open`), `zoomFolder`, `proxyPort`, `studioNode`, `studioAllow`, `userDeny`, `app` (`hyperframes` or `off`), `appHandover`.
+- Optional: `import` (`light`), `readings`, `handoffVersion` (1 or 2), `drop` (`Drop` or `Unedited Video`), `dropPath` (the Mac's own drop folder: the Mac is "local"), `exportsPath` (else `~/Downloads`), `sessionTeachings` (on for 90 days), `lock` (`strict` or `open`), `web` (`held` or `open`), `zoomFolder`, `proxyPort`, `studioNode`, `studioAllow`, `userDeny`, `app` (`hyperframes` or `off`), `appHandover`, `updates` (`early`, or `proven`: how the Mac takes new versions; written by `settings.js set --updates early|proven`, never by an `edit.js` command; read through `updatesOf`, so a file with none, or any other value, is proven).
 
-Beside it, each written `.writing` then renamed: `written.json` (the last record each episode was written at, to see Dropbox undo a write), `seen.json`, `pending/` (late checks owed: the import's own, `record/`, `final/`, `original/`), `importing/` (status files, local Macs), `access.json`, `guide.json` (her guide's done steps, by hand-off), `update-check.json`, `lock-cache.json` (the guard's cached lock check, 30 s), `progress/`, `receipts/`, `held/`. A session's words for one chat: `~/Library/Application Support/BRIMM Video Words/<chatId>/`, cleared after a day. Logs: `~/Library/Logs/brimm-video.log`, `brimm-video-claude-check.log`.
+Beside it, each written `.writing` then renamed: `written.json` (the last record each episode was written at, to see Dropbox undo a write), `seen.json`, `pending/` (late checks owed: the import's own, `record/`, `final/`, `original/`), `importing/` (status files, local Macs), `access.json`, `guide.json` (her guide's done steps, by hand-off), `update-check.json`, `lock-cache.json` (the guard's cached lock check, 30 s), `progress/`, `receipts/`, `held/`. A session's words for one chat: `~/Library/Application Support/BRIMM Video Words/<chatId>/`, cleared after a day. Logs: `~/Library/Logs/brimm-video.log`, `brimm-video-claude-check.log`, and on a Mac the app set up `brimm-video-upkeep.log`.
+
+Also beside it, on a Mac the app set up (each written to a temp name beside it and renamed, unless said otherwise):
+
+- `set-up.json` (`set-up.js`): `{version: 1, build, app}`, the build that last set this Mac up; a newer app than it is an update not yet finished.
+- `updating.json` (`busy.js`): the marker of an update under way, live for two minutes after its file's time; while it is live no import starts and every `edit.js` command but `behind` and `update` refuses.
+- `chat-used.json` (`busy.js` `noteChat`, written by `edit.js` at the start of each command a chat runs): one time and nothing else. `quietWhy` reads it; one that cannot be read is not quiet, none is quiet.
+- `run.lock` (`run-lock.js`): the one-run lock, whose whole text is the holder's process number and a line feed, made new so that two runs never both take it. A setup, repair, update, Studio Check or Uninstall holds it; a lock whose holder is gone is taken over.
+- `status.json` (`health-status.js` `localStatusFile`): this Mac's own copy of its status (below, "Releases and status files").
+- `last-run.json`: `{version: 1, code}`, the code the last setup, repair or update that reached its installer ended with (`ok` or one of the `update` check's list). A repair or update that ends before its installer may run (`installerMayRun`, `tool/setup/engine.js`) leaves it as it was, and a setup writes it only when it finishes.
+- `highest-build.json` (`health.js`): `{version: 1, build}`, the highest build this Mac has run, which never goes down; a lower app is `update` `fail:older`.
+- `upkeep.json` (`upkeep-record.js`): `{version: 1, finish, outcome, looked}`: the last finish (`{build, failures, unrecorded, at}`, held for a day after three failures of one build), the last update's outcome (`{code, build, at}`) and `looked` (`{at}`), when upkeep's updater last ended with nothing installed (an outcome recorded by `ended`, or `not-installed`), after which upkeep chooses no update for three hours. A look at the feed itself is kept in `update-check.json`.
+- `upkeep-note.json` (`upkeep-record.js`): `{version: 1, build}`, the build that began an update under way. Written when it begins and once more at the hand-over; its file's time is also set, with nothing written, by the Swift half when the updater says it is installing now, just before that half ends with 75. It is fresh for five minutes either side of now, while which the window stays shut and upkeep waits for the swap.
+
+The upkeep agent's own file is `~/Library/LaunchAgents/com.thebrimm.upkeep.plist` (`install.sh` `upkeep_agent`). The app keeps one key of its own in its defaults, `updatesWord`: the last `updates` word a status gave it.
 
 `~/Library/Application Support/BRIMM Video/app-version.json` (`app-version.js`; written whole, temp then rename): `{ version, build, at }`, the HyperFrames app's version last seen (`CFBundleShortVersionString`, `CFBundleVersion` of the first copy, `/Applications` before `~/Applications`). The first one seen is not a change. `reelkit app` notes it once per open, but says its line from the project's own `studio.json` `app.version` (the version that project was last opened with), never from this record.
 
@@ -46,6 +60,7 @@ Environment: `BRIMM_VIDEO_HOME` (Studio's home instead of `HOME`, absolute only;
 
 - `Episodes/<YYYY-MM-DD> <video name> (<Mac>)/` (`names.js episodeFolderName`, `-2` on a clash): `record/NNNN.json`, `final/` (the finished files and the hand-off), `history/`, `Original files/` (the recordings, after the hand-off), `previews/reel-<n>.mp4`, a plan's `video guide.md`, `shot list.md` and `teleprompter.txt`. An episode from a Dropbox drop also keeps its video and transcript files here.
 - `Episodes/.importing/`: import status files for a Mac with a Dropbox drop.
+- `.studio-status/<Mac>.json` (`settings.js` `studioStatusFolder`, `statusFileName`): each installed Mac's status, below. Its name starts with a dot, so Finder does not show it and BRIMM Ops' scan skips it; no launch agent watches it.
 - `Drop/<Mac>/` or `Unedited Video/<Mac>/`: a Dropbox drop folder, marked `.brimm-watched-by`.
 - `References/` (pictures she adds; Studio only reads them), `Assets/Logos/`.
 - The HyperFrames app's own projects folder (`HyperFrames`) is beside these; no code reads it.
@@ -129,8 +144,22 @@ What the app writes and Studio reads back:
 - In an episode's work folder: `episode.lock` (`{pid, command, nonce}`: one detached run per episode) with `<command>.result.json`; `when-ready.lock`, `late-check.lock`, `workcopy.lock`, `answer.lock`; markers `opens-after-spellings.json`, `finish.asked.json`, `finish.checking.json`, `finish.problem.json`, `resolve.shown.json`, `shown/`.
 - `receipts/receipt-<ms>-<6 hex>.json` (`{at, label, form, answers, offered?}`), written after each card by `studio/receipt.sh`; good for an hour.
 - `held/` (`held.js`, `scan.js`): marks that hold a session's chat, and the scan's state.
-- `busy.js` reads the locks and the launch agent; it writes nothing.
+- `busy.js` reads the locks, the launch agent and Reel Kit's worker lock; it writes only the update marker (`updating.json`) and the chat's note (`chat-used.json`), beside the settings.
 - Atomic writes go through `<file>.writing` then a rename.
+
+## Releases and status files (from 2026-12-02)
+
+**The status file** (`health-status.js`; written by `health.js` `writeStatus`), on each Mac the app set up, never on the Mac Studio. Its keys, exactly: `schema` (1), `machine` (the Mac's name), `written` (the UTC hour, `2026-12-05T14`), `macos`, `app` (`{version, build, commit}`), `setUp` (the build in `set-up.json`, or null), `updates` (`early` or `proven`), `claudeCode` (the command-line Claude Code's version), `claudeApp` (the Claude app's own Claude Code's, digits and dots only) and `checks`: each of `CHECKS` (`copy`, `notarized`, `place`, `job`, `upkeep`, `folder`, `guard`, `pipeline`, `claude`, `access`, `root`, `disk`, `update`) is `ok`, `fail:<code>` from that check's closed list in `CODES`, or `skipped:<busy|no-root|no-folder|not-due>`. It holds no path, no file's or episode's name, no person's name, no email and no line of a log. `statusFault` refuses anything else, naming a key and never a value, and a status it refuses is written nowhere.
+
+- Two copies: `status.json` beside the settings, always; and `<root>/.studio-status/<statusFileName(machine)>` in Dropbox, only when BRIMM Video is there and not inside a drop folder, with `dropbox.js`'s writer, and only when something but the hour changed or a day has passed. The Dropbox copy is read back only when Dropbox has it whole, and one dated in the future is written over.
+- `statusFileName`: the name in lower case, each run of characters outside `a-z0-9` one `-`, trimmed of `-`, then `.json` (`jason-s-macbook.json`); `mac-<12 hex of the name's SHA-256>.json` when nothing is left.
+
+**On the Mac Studio** (made and read there only, never on a laptop):
+
+- The releases folder, `~/BRIMM Video Work/App releases` (`ship.sh --releases`): `appcast.xml` (the one source of the feed, never made again from nothing), every release's zip and its deltas, `shipped.json`, `fleet.json`, and while a run holds it `.ship-lock` (a link whose target is the holder's process number; a release and a promotion share it) and, during a promotion, `appcast.xml.promoting`. `release.sh`'s own `unfinished-release.txt`, `appcast.xml.before` and `appcast.xml.before.part` are there only after a run that stopped.
+- `shipped.json` (`ship.js` `readShipped`, `writeShipped`, written whole): `{version: 1, releases: [{build, app, commit, zip, sha256, published, promoted, flags}]}`: the build number, its version, the 40-letter commit, the zip's name and SHA-256, when it was published (ISO), when it was promoted (or null), and the flags Jason's word set aside (`now`, `without-canary`, `lock-checked`). A build missing from it cannot be promoted: `ship.sh` prints the command that records it by hand.
+- `fleet.json` (typed by hand; `fleet.js` `fleetFault`): `{version: 1, macs: [{machine, updates}]}`, each installed Mac's name and `early` or `proven`. No two names may make one status file name. `fleet.js` reads a status file only for a Mac on it.
+- The builds folder, `~/BRIMM Video Work/App builds` (`ship.sh --builds`): each release's run folder, `release-<version>/` (its worktree in `source/` while the run lasts, the built app and its zip in `out/`, and `notary.json`, Apple's answer, with the submission's id kept for a run whose wait ran out), and each promotion's, `promote-<build>/`.
 
 ## Pins
 

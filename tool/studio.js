@@ -25,7 +25,8 @@
 // this Mac's settings say open and OPEN_LOCK_CLAUDE is set
 // (settings.js effectiveLock), so while that is null every Mac keeps the strict lock. What it rests on that the by-hand round
 // records is data here (studio/allow.json, environment.json, app-flags.json), and starts so that the open lock fails closed.
-import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -240,8 +241,8 @@ export function studioFiles({ checkout, node, folder, lock = "strict", facts }) 
   };
 }
 
-/** Write her folder in `home`: its files, written over the ones there, and Pictures/ and Scripts/. Nothing else in it is touched.
-    It is on this Mac's own disk, so the files are written in place. The hook is given the folder as the disk spells it,
+/** Write her folder in `home`: its files, each written to a name beside it and renamed into place, so a chat that starts meanwhile
+    never reads half a file, and Pictures/ and Scripts/. Nothing else in it is touched. The hook is given the folder as the disk spells it,
     which is the folder Claude Code runs in, even when it was made by hand in another case. With the open lock it also makes
     the workshop, readable by her alone. A node or a checkout that cannot go inside double quotes (quotable) makes it throw before
     it makes anything. Gives back the folder. */
@@ -255,8 +256,18 @@ export function writeStudio(home, { checkout, node, lock = "strict", facts }) {
   mkdirSync(studioFolder(home), { recursive: true });
   const folder = realpathSync.native(studioFolder(home));
   for (const [name, text] of Object.entries(studioFiles({ checkout, node, folder, lock, facts }))) {
-    mkdirSync(dirname(join(folder, name)), { recursive: true });
-    writeFileSync(join(folder, name), text);
+    const target = join(folder, name);
+    mkdirSync(dirname(target), { recursive: true });
+    const temp = join(dirname(target), `.${basename(target)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
+    // The rename replaces the name itself: a link put at one of these names becomes a plain file, and what it led to is not
+    // written, and a file whose mode was changed by hand takes a new file's mode. Studio never puts either in her folder.
+    try {
+      writeFileSync(temp, text);
+      renameSync(temp, target);
+    } catch (error) {
+      rmSync(temp, { force: true });
+      throw error;
+    }
   }
   mkdirSync(join(folder, "Pictures"), { recursive: true });
   // The scripts she puts in her folder to have a plan made of: a Read inside her folder passes the guard, so Scripts/ needs no change to it.

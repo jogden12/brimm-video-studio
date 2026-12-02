@@ -15,7 +15,7 @@ function sink() {
 const step = { event: "step", id: "welcome", n: 1, of: 9, title: "Welcome", body: ["One line."] };
 const question = { event: "question", id: "name", kind: "text", prompt: "What is this Mac called?", suggested: "Mac Studio" };
 const progress = { event: "progress", part: "model", label: "Reading model", done: 1, total: 4, state: "running" };
-const summary = { event: "summary", id: "status", ok: true, lines: [{ label: "Claude", value: "signed in" }], needs: "nothing" };
+const summary = { event: "summary", id: "status", ok: true, lines: [{ label: "Claude", value: "signed in" }], needs: "nothing", updates: "proven" };
 const done = { event: "done", outcome: "installed", summary: "All set.\nSecond line.", studio: "/Users/a/BRIMM Video Studio", guide: null, notes: ["A note."] };
 const error = { event: "error", code: "busy", message: "Something is at work." };
 
@@ -24,7 +24,7 @@ describe("the setup protocol", () => {
     assert.equal(PROTOCOL, 1);
     assert.deepEqual(EVENTS, ["step", "question", "progress", "summary", "done", "error"]);
     assert.deepEqual(STEPS, ["welcome", "name", "apps", "dropbox", "folders", "permissions", "review", "install", "done"]);
-    assert.deepEqual(PARTS, ["programs", "model", "hyperframes", "chrome", "installer", "claude"]);
+    assert.deepEqual(PARTS, ["programs", "model", "hyperframes", "chrome", "installer", "claude", "check"]);
     assert.deepEqual(CODES, ["arguments", "protocol", "damaged", "dev", "no-settings", "settings", "root", "busy", "install", "download", "engine"]);
     assert.deepEqual(RUNS, ["setup", "repair", "update", "status"]);
   });
@@ -57,8 +57,9 @@ describe("the setup protocol", () => {
     assert.notEqual(eventFault({ ...base, kind: "weird" }), "");
   });
 
-  it("a progress event's part is one of the six, and its done never passes its total", () => {
+  it("a progress event's part is one of the seven, and its done never passes its total", () => {
     assert.notEqual(eventFault({ ...progress, part: "node" }), "");
+    assert.equal(eventFault({ ...progress, part: "check" }), "");
     assert.notEqual(eventFault({ ...progress, done: 5, total: 4 }), "");
     assert.equal(eventFault({ ...progress, done: 5, total: null }), "");
     assert.notEqual(eventFault({ ...progress, state: "stuck" }), "");
@@ -81,9 +82,15 @@ describe("the setup protocol", () => {
     assert.equal(PROTOCOL, 1);
   });
 
+  it("a status says updates, early or proven, and no other summary does", () => {
+    assert.equal(eventFault({ ...summary, updates: "early" }), "");
+    for (const updates of ["Early", "", "beta", undefined, null]) assert.notEqual(eventFault({ ...summary, updates }), "", String(updates));
+    assert.notEqual(eventFault({ ...summary, id: "setup", needs: undefined, updates: "early" }), "");
+  });
+
   it("a string with a line break is a fault outside details, summary and body", () => {
     assert.notEqual(eventFault({ ...step, title: "a\nb" }), "");
-    assert.equal(eventFault({ ...summary, id: "review", needs: undefined, details: "a\nb" }), "");
+    assert.equal(eventFault({ ...summary, id: "review", needs: undefined, updates: undefined, details: "a\nb" }), "");
     assert.equal(eventFault({ ...step, body: ["a\nb"] }), "");
     assert.notEqual(eventFault({ ...error, advice: "a\nb" }), "");
   });
@@ -239,5 +246,15 @@ describe("the setup protocol", () => {
     assert.equal(argsOf([...good, "stray"]).code, "arguments");
     assert.equal(argsOf(["--run"]).code, "arguments");
     assert.equal(argsOf([]).code, "arguments");
+  });
+
+  it("takes --from-upkeep once, and only with --run update", () => {
+    const good = ["--run", "setup", "--app", "/Applications/B.app", "--tools", "/Applications/B.app/bin", "--protocol", "1"];
+    const update = ["--run", "update", ...good.slice(2)];
+    assert.deepEqual(argsOf([...update, "--from-upkeep"]), { run: "update", app: "/Applications/B.app", tools: "/Applications/B.app/bin", protocol: 1, fromUpkeep: true });
+    assert.deepEqual(argsOf(["--from-upkeep", ...update]).fromUpkeep, true);
+    for (const run of ["setup", "repair", "status"]) assert.deepEqual(argsOf(["--run", run, ...good.slice(2), "--from-upkeep"]), { fault: "--from-upkeep goes only with --run update.", code: "arguments" });
+    assert.deepEqual(argsOf([...update, "--from-upkeep", "--from-upkeep"]), { fault: "--from-upkeep was given more than once.", code: "arguments" });
+    assert.equal(Object.hasOwn(argsOf(update), "fromUpkeep"), false);
   });
 });

@@ -334,7 +334,7 @@ const workOf = (ctx) => join(runsFolder(ctx.home), `plan-${process.pid}-${ctx.no
 export const notWritten = (e, build) => {
   if (e.code === "CHANGED") return "this plan changed on the other Mac: say it again";
   if (e.code === "CONFLICTED") return "Dropbox has kept a conflicted copy of it: say \"sort out the conflict\"";
-  if (e.code === "NEWER" && isInstalled(build)) return 'a newer BRIMM Video Studio wrote it: say "update Studio" to update this Mac';
+  if (e.code === "NEWER" && isInstalled(build)) return "a newer BRIMM Video Studio wrote it: the newer version reaches this Mac by itself within a day or two, and until then, ask Jason";
   if (e.code === "NEWER") return "Jason has a newer BRIMM Video Studio. Ask him to update this Mac";
   return `it could not be written (${e.code || "an error"})`;
 };

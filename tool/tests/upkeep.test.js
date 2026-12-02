@@ -1,0 +1,955 @@
+// Upkeep's run (Phase 3 Task 7): `node upkeep.js` with no words decides, in one line, what the Swift half does next. The note's rule
+// after a swap, the finish of an update the app has yet to finish, the day's Studio Check and the choice to update. Each test has a
+// home of its own, and every dep that would reach this Mac (the lock's holder, idle and quiet, the engine, Studio Check, the feed) is
+// a recorder with a default. Runs on Linux.
+import { describe, it, mock } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { CHAT_RECENT, UPDATING, markUpdating, updatingFile, updatingWhy } from "../busy.js";
+import { updateCheck } from "../health.js";
+import { writeLastRun } from "../health-status.js";
+import { kindOf } from "../setup/checks.js";
+import { writeSetUp } from "../set-up.js";
+import { writeSettings } from "../settings.js";
+import { runLockFile, takeRunLock } from "../run-lock.js";
+import { readUpkeep, upkeepNoteFile, writeUpkeep } from "../upkeep-record.js";
+import { FINISH_STALL_MS, engineEnv, engineFinish, finishWith, runDeps, upkeepMain } from "../upkeep.js";
+
+const TOOL = join(dirname(fileURLToPath(import.meta.url)), "..");
+const NOW = Date.parse("2026-12-05T14:00:00.000Z");
+const INSTALLED = { mode: "installed", version: "1.0.0", build: 5, commit: "0123456789abcdef0123456789abcdef01234567", short: "0123456", feed: "https://updates.example.invalid/appcast.xml", channel: "stable", support: "", broken: false };
+const BUSY = "An import is at work: it holds its lock (process 4242).";
+const HOUR = 3600000;
+
+/** A made-up installed Mac. `over` may give `settings` (fields put over the defaults), `setUp` (the build set-up.json is written
+    for, or null for none; 5 when not given) and any of the deps. Gives { home, dir, deps, calls, log, said, errors, kicks, cleanup }. */
+function world(over = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "brimm-upkeep-"));
+  const home = join(dir, "home");
+  const root = join(dir, "BRIMM Video");
+  const checkout = join(dir, "Applications", "BRIMM Video Studio.app", "Contents", "Resources", "Studio");
+  mkdirSync(root, { recursive: true });
+  mkdirSync(checkout, { recursive: true });
+  writeSettings(home, { machine: "Studio Test", root, checkout, ...(over.settings ?? {}) });
+  const setUp = over.setUp === undefined ? 5 : over.setUp;
+  if (setUp !== null) writeSetUp(home, { ...INSTALLED, build: setUp });
+  const log = [];
+  const calls = { kind: 0, holder: 0, idle: 0, quiet: 0, finish: 0, check: 0, status: 0, look: [], takeLock: 0, releaseLock: 0 };
+  const out = { said: [], errors: [], kicks: 0 };
+  const recorded = (name, answer) => (...args) => {
+    log.push(name);
+    if (name === "look") calls.look.push(args[0]);
+    else calls[name]++;
+    return answer(...args);
+  };
+  const build = over.build ?? INSTALLED;
+  const deps = {
+    home,
+    checkout,
+    build,
+    now: () => NOW,
+    env: {},
+    kick: () => out.kicks++,
+    say: (line) => out.said.push(line),
+    sayError: (line) => out.errors.push(line),
+    kind: recorded("kind", over.kind ?? (() => kindOf({ home, checkout }))),
+    holder: recorded("holder", over.holder ?? (() => 0)),
+    takeLock: recorded("takeLock", over.takeLock ?? (() => ({ taken: true }))),
+    releaseLock: recorded("releaseLock", over.releaseLock ?? (() => {})),
+    idle: recorded("idle", over.idle ?? (() => "")),
+    quiet: recorded("quiet", over.quiet ?? (() => "")),
+    finish: recorded("finish", over.finish ?? (async () => {
+      writeSetUp(home, build);
+      return { outcome: "updated" };
+    })),
+    check: recorded("check", over.check ?? (async () => {})),
+    status: recorded("status", over.status ?? (() => null)),
+    look: recorded("look", over.look ?? (async () => ({ state: "newest", have: "1.0.0" })))
+  };
+  return { home, dir, deps, calls, log, ...out, out, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+/** Runs upkeepMain([], deps) and gives { code, line, said, errors }: `line` the one line it said, parsed. */
+async function run(w, over = {}) {
+  const before = w.out.said.length;
+  const deps = { ...w.deps, ...over };
+  const code = await upkeepMain([], deps);
+  const said = w.out.said.slice(before);
+  assert.equal(said.length, 1, `said exactly one line: ${JSON.stringify(said)}`);
+  return { code, line: JSON.parse(said[0]), said };
+}
+
+/** Writes upkeep's note holding `text`, its file's time `age` ms before NOW. */
+function noteAt(home, text, age) {
+  const file = upkeepNoteFile(home);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text);
+  utimesSync(file, new Date(NOW - age), new Date(NOW - age));
+}
+
+const NOTE_4 = '{"version":1,"build":4}\n';
+const NOTE_5 = '{"version":1,"build":5}\n';
+const finishCalls = (w) => w.calls.finish;
+
+/** A spawn for finishWith that keeps the child and what its stdout gave, so that a test can wait for a line finishWith has read. */
+function keeper() {
+  const kept = { child: null, out: "", closed: false };
+  let waiters = [];
+  const wake = () => {
+    const now = waiters;
+    waiters = [];
+    for (const one of now) one();
+  };
+  kept.spawn = (...args) => {
+    const child = spawn(...args);
+    kept.child = child;
+    child.stdout.on("data", (chunk) => {
+      kept.out += chunk;
+      wake();
+    });
+    child.on("close", () => {
+      kept.closed = true;
+      wake();
+    });
+    return child;
+  };
+  /** Waits until stdout has given `text`. This reader comes before finishWith's on each chunk, so one more turn lets that one read it. */
+  kept.saw = async (text) => {
+    while (!kept.out.includes(text)) {
+      if (kept.closed) throw new Error(`the stand-in ended without saying ${text}: ${kept.out}`);
+      await new Promise((one) => waiters.push(one));
+    }
+    await new Promise((next) => setImmediate(next));
+  };
+  /** Ends a stand-in that a failed test left running. */
+  kept.stop = () => {
+    if (kept.child && kept.child.exitCode === null && kept.child.signalCode === null) kept.child.kill("SIGKILL");
+  };
+  return kept;
+}
+
+describe("upkeep's run", () => {
+  it("prints exactly one line, and ends at once on a development Mac, a checkout or a lock that is held", async () => {
+    let w = world();
+    try {
+      const r = await run(w, { build: { mode: "dev" } });
+      assert.equal(r.code, 0);
+      assert.deepEqual(r.line, { next: "none", updates: "proven" });
+      assert.equal(r.said[0], JSON.stringify({ next: "none", updates: "proven" }));
+      assert.deepEqual(w.log.filter((name) => name !== "kind"), []);
+      assert.equal(w.out.kicks, 0);
+    } finally {
+      w.cleanup();
+    }
+
+    w = world({ settings: { mode: "dev" } });
+    try {
+      assert.deepEqual((await run(w)).line, { next: "none", updates: "proven" });
+      assert.deepEqual(w.log, ["kind"]);
+    } finally {
+      w.cleanup();
+    }
+
+    // A checkout: the settings name another checkout than this one, which is not an app's copy.
+    w = world({ settings: { checkout: "/elsewhere/brimm-video-studio" } });
+    try {
+      assert.equal((await run(w)).line.next, "none");
+      assert.deepEqual(w.log, ["kind"]);
+    } finally {
+      w.cleanup();
+    }
+
+    w = world({ holder: () => 4242, setUp: 4 });
+    try {
+      const r = await run(w);
+      assert.deepEqual(r.line, { next: "none", updates: "proven" });
+      assert.equal(w.calls.finish, 0);
+      assert.equal(w.calls.check, 0);
+      assert.equal(w.calls.look.length, 0);
+      assert.equal(r.said.length, 1);
+    } finally {
+      w.cleanup();
+    }
+
+    w = world({ settings: { updates: "early" } });
+    try {
+      const r = await run(w);
+      assert.equal(r.line.updates, "early");
+      assert.deepEqual(w.errors, []);
+    } finally {
+      w.cleanup();
+    }
+
+    // A run that ends at once still says the settings' updates: a checkout's build, or a build file that is broken.
+    for (const build of [{ mode: "dev" }, { ...INSTALLED, broken: true }]) {
+      w = world({ settings: { updates: "early" } });
+      try {
+        assert.deepEqual((await run(w, { build })).line, { next: "none", updates: "early" }, JSON.stringify(build));
+        assert.deepEqual(w.log, ["kind"], JSON.stringify(build));
+      } finally {
+        w.cleanup();
+      }
+    }
+  });
+
+  it("the note decides the run after the swap", async () => {
+    // The same build, and a note under five minutes old: the marker is written, and the run says again.
+    let w = world();
+    try {
+      noteAt(w.home, NOTE_5, 299999);
+      const r = await run(w);
+      assert.deepEqual(r.line, { next: "again", updates: "proven" });
+      assert.equal(updatingWhy({ home: w.home, now: NOW }), UPDATING);
+      assert.deepEqual(w.log, ["kind", "holder"]);
+      assert.equal(existsSync(upkeepNoteFile(w.home)), true);
+    } finally {
+      w.cleanup();
+    }
+
+    // The same build and an older note, or a note whose text will not do: the update did not land.
+    for (const [text, age] of [[NOTE_5, 300000], ["{", 400000], ['{"version":1,"build":6}\n', 1000]]) {
+      w = world();
+      try {
+        noteAt(w.home, text, age);
+        const r = await run(w);
+        assert.deepEqual(r.line, { next: "none", updates: "proven" }, text);
+        assert.equal(existsSync(upkeepNoteFile(w.home)), false, text);
+        assert.equal(existsSync(updatingFile(w.home)), false, text);
+        assert.equal(w.out.kicks, 1, text);
+        const at = new Date(NOW).toISOString();
+        assert.deepEqual(readUpkeep(w.home).outcome, { code: "not-installed", build: 5, at }, text);
+        assert.deepEqual(readUpkeep(w.home).looked, { at }, text);
+        assert.equal(w.calls.finish + w.calls.check + w.calls.look.length, 0, text);
+      } finally {
+        w.cleanup();
+      }
+    }
+
+    // A note of an older build, and the Mac unfinished: this run is the finish, and the note goes once the engine has started.
+    w = world({ setUp: 4 });
+    try {
+      noteAt(w.home, NOTE_4, 30000);
+      const r = await run(w);
+      assert.equal(r.line.next, "none");
+      assert.equal(finishCalls(w), 1);
+      assert.equal(existsSync(upkeepNoteFile(w.home)), false);
+    } finally {
+      w.cleanup();
+    }
+
+    // The same, and the Mac busy: nothing is started, and the note stays for the next run.
+    w = world({ setUp: 4, idle: () => BUSY });
+    try {
+      noteAt(w.home, NOTE_4, 30000);
+      const r = await run(w);
+      assert.equal(r.line.next, "none");
+      assert.equal(finishCalls(w), 0);
+      assert.equal(existsSync(upkeepNoteFile(w.home)), true);
+    } finally {
+      w.cleanup();
+    }
+
+    // A note of an older build, and the Mac already finished: the note goes, the import is asked to look, and the run goes on.
+    w = world({ setUp: 5 });
+    try {
+      noteAt(w.home, NOTE_4, 30000);
+      const r = await run(w);
+      assert.equal(r.line.next, "none");
+      assert.equal(existsSync(upkeepNoteFile(w.home)), false);
+      assert.equal(existsSync(updatingFile(w.home)), false);
+      assert.equal(w.out.kicks, 1);
+      assert.equal(finishCalls(w), 0);
+      assert.equal(w.calls.check, 1);
+      await run(w);
+      assert.equal(w.out.kicks, 1);
+      assert.equal(existsSync(upkeepNoteFile(w.home)), false);
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("a live marker without upkeep's own note is an update the window or another copy is taking: no finish, no Studio Check", async () => {
+    // A finished Mac whose check is due, and the marker of the window's update written ten seconds ago: the run ends at once.
+    let w = world({ look: async () => ({ state: "newer", version: "1.0.1", have: "1.0.0" }) });
+    try {
+      markUpdating({ home: w.home, now: NOW - 10000 });
+      const r = await run(w);
+      assert.deepEqual(r.line, { next: "none", updates: "proven" });
+      assert.deepEqual(w.log, ["kind", "holder"]);
+      assert.equal(updatingWhy({ home: w.home, now: NOW }), UPDATING);
+      assert.equal(w.out.kicks, 0);
+    } finally {
+      w.cleanup();
+    }
+
+    // An unfinished Mac: the finish is not started either, and nothing is recorded.
+    w = world({ setUp: 4 });
+    try {
+      markUpdating({ home: w.home, now: NOW - 10000 });
+      assert.deepEqual((await run(w)).line, { next: "none", updates: "proven" });
+      assert.deepEqual(w.log, ["kind", "holder"]);
+      assert.deepEqual(readUpkeep(w.home), { version: 1, finish: null, outcome: null, looked: null });
+    } finally {
+      w.cleanup();
+    }
+
+    // Upkeep's own update: its note of an older build, and the marker the runs that said again kept live. This run is the finish.
+    w = world({ setUp: 4 });
+    try {
+      noteAt(w.home, NOTE_4, 30000);
+      markUpdating({ home: w.home, now: NOW - 30000 });
+      await run(w);
+      assert.equal(w.calls.finish, 1);
+      assert.equal(existsSync(upkeepNoteFile(w.home)), false);
+    } finally {
+      w.cleanup();
+    }
+
+    // A marker that has lapsed holds nothing back.
+    w = world();
+    try {
+      markUpdating({ home: w.home, now: NOW - 120000 });
+      await run(w);
+      assert.equal(w.calls.check, 1);
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("a hand-over run from a bundle already swapped keeps begin's build, so the next run is the finish", async () => {
+    // The bundle on disk is build 6; begin ran from build 5, before the swap.
+    const w = world({ setUp: 5, build: { ...INSTALLED, build: 6 } });
+    try {
+      assert.equal(upkeepMain(["begin"], { ...w.deps, build: INSTALLED }), 0);
+      assert.equal(upkeepMain(["handed"], w.deps), 0);
+      // The next run comes thirty seconds after the hand-over, from build 6, on a Mac still set up for build 5.
+      utimesSync(upkeepNoteFile(w.home), new Date(NOW - 30000), new Date(NOW - 30000));
+      const r = await run(w);
+      assert.equal(r.line.next, "none");
+      assert.equal(w.calls.finish, 1);
+      assert.equal(existsSync(upkeepNoteFile(w.home)), false);
+      assert.deepEqual(readUpkeep(w.home).outcome, { code: "ok", build: 6, at: new Date(NOW).toISOString() });
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("a time further in the future than its limit is old: the note, a held finish and the last look", async () => {
+    // A note of this build written while the clock was ahead, as the window counts it: fresh up to five minutes either way.
+    let w = world();
+    try {
+      noteAt(w.home, NOTE_5, -299999);
+      assert.deepEqual((await run(w)).line, { next: "again", updates: "proven" });
+    } finally {
+      w.cleanup();
+    }
+    for (const [text, age] of [[NOTE_5, -300000], [NOTE_5, -86400000], ["{", -400000]]) {
+      w = world();
+      try {
+        noteAt(w.home, text, age);
+        const r = await run(w);
+        assert.deepEqual(r.line, { next: "none", updates: "proven" }, `${text} ${age}`);
+        assert.equal(existsSync(upkeepNoteFile(w.home)), false, `${text} ${age}`);
+        assert.equal(existsSync(updatingFile(w.home)), false, `${text} ${age}`);
+        assert.equal(w.out.kicks, 1, `${text} ${age}`);
+        assert.equal(readUpkeep(w.home).outcome.code, "not-installed", `${text} ${age}`);
+      } finally {
+        w.cleanup();
+      }
+    }
+
+    // A finish held at a time the clock has since gone back from: held while that time is less than a day ahead, tried once it is more.
+    w = world({ setUp: 4, finish: async () => ({ code: "install" }) });
+    try {
+      for (let i = 0; i < 3; i++) await run(w);
+      await run(w, { now: () => NOW - HOUR });
+      assert.equal(w.calls.finish, 3);
+      await run(w, { now: () => NOW - 86400001 });
+      assert.equal(w.calls.finish, 4);
+    } finally {
+      w.cleanup();
+    }
+
+    // A look whose time is more than three hours ahead is old; one less than three hours ahead is recent.
+    w = world({ look: async () => ({ state: "newer", version: "1.0.1", have: "1.0.0" }) });
+    try {
+      writeUpkeep(w.home, { version: 1, finish: null, outcome: null, looked: { at: new Date(NOW + HOUR).toISOString() } });
+      assert.equal((await run(w)).line.next, "none");
+      assert.equal(w.calls.look.length, 0);
+      writeUpkeep(w.home, { version: 1, finish: null, outcome: null, looked: { at: new Date(NOW + 3 * HOUR + 1).toISOString() } });
+      assert.equal((await run(w)).line.next, "update");
+      assert.equal(w.calls.look.length, 1);
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("a finish runs only when the Mac is unfinished and idle, and ends the run", async () => {
+    let w = world({ setUp: 4 });
+    try {
+      const r = await run(w);
+      assert.deepEqual(r.line, { next: "none", updates: "proven" });
+      assert.equal(w.calls.finish, 1);
+      assert.equal(w.calls.check, 0);
+      assert.equal(w.calls.look.length, 0);
+      assert.equal(readUpkeep(w.home).outcome.code, "ok");
+      assert.equal(readUpkeep(w.home).finish, null);
+    } finally {
+      w.cleanup();
+    }
+
+    w = world({ setUp: 4, idle: () => BUSY });
+    try {
+      assert.equal((await run(w)).line.next, "none");
+      assert.equal(w.calls.finish, 0);
+    } finally {
+      w.cleanup();
+    }
+
+    w = world({ setUp: 5 });
+    try {
+      await run(w);
+      assert.equal(w.calls.finish, 0);
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("a finish that fails is tried three times for one build, then held for a day", async () => {
+    let w = world({ setUp: 4, finish: async () => ({ code: "install" }) });
+    try {
+      for (let i = 0; i < 3; i++) await run(w);
+      assert.equal(w.calls.finish, 3);
+      assert.deepEqual(readUpkeep(w.home).finish, { build: 5, failures: 3, unrecorded: false, at: new Date(NOW).toISOString() });
+      assert.equal(readUpkeep(w.home).outcome.code, "install");
+      await run(w, { now: () => NOW + HOUR });
+      assert.equal(w.calls.finish, 3);
+      await run(w, { now: () => NOW + 86400001 });
+      assert.equal(w.calls.finish, 4);
+    } finally {
+      w.cleanup();
+    }
+
+    // Failures count per build: a newer build is tried at once.
+    w = world({ setUp: 4, finish: async () => ({ code: "install" }) });
+    try {
+      for (let i = 0; i < 3; i++) await run(w);
+      assert.equal(w.calls.finish, 3);
+      await run(w, { build: { ...INSTALLED, build: 6 } });
+      assert.equal(w.calls.finish, 4);
+      assert.equal(readUpkeep(w.home).finish.failures, 1);
+      assert.equal(readUpkeep(w.home).finish.build, 6);
+    } finally {
+      w.cleanup();
+    }
+
+    // An engine that ended busy is not counted.
+    w = world({ setUp: 4, finish: async () => ({ code: "busy" }) });
+    try {
+      for (let i = 0; i < 5; i++) await run(w);
+      assert.equal(w.calls.finish, 5);
+      assert.equal(readUpkeep(w.home).finish, null);
+    } finally {
+      w.cleanup();
+    }
+
+    // A finish that ends without set-up.json written is held after one try.
+    w = world({ setUp: 4, finish: async () => ({ outcome: "updated" }) });
+    try {
+      await run(w);
+      assert.equal(w.calls.finish, 1);
+      assert.equal(readUpkeep(w.home).outcome.code, "unfinished");
+      assert.deepEqual(readUpkeep(w.home).finish, { build: 5, failures: 1, unrecorded: true, at: new Date(NOW).toISOString() });
+      await run(w);
+      assert.equal(w.calls.finish, 1);
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("a finish's failure is not reported once the build is finished, by upkeep's next try or by the window", async () => {
+    // The first try fails; the second does what the engine's finish does: set-up.json, the last run ok, then Studio Check, all
+    // before the engine ends and upkeep writes its record.
+    let tries = 0;
+    let seen = null;
+    let w = world({
+      setUp: 4,
+      finish: async () => {
+        tries++;
+        if (tries === 1) return { code: "download" };
+        writeSetUp(w.home, INSTALLED);
+        writeLastRun(w.home, "ok");
+        seen = updateCheck({ home: w.home, build: INSTALLED });
+        return { outcome: "updated" };
+      }
+    });
+    try {
+      await run(w);
+      assert.equal(readUpkeep(w.home).outcome.code, "download");
+      await run(w, { now: () => NOW + 900000 });
+      assert.equal(tries, 2);
+      assert.equal(seen, "ok");
+      assert.equal(updateCheck({ home: w.home, build: INSTALLED }), "ok");
+      assert.equal(readUpkeep(w.home).outcome.code, "ok");
+    } finally {
+      w.cleanup();
+    }
+
+    // Three tries fail and the finish is held; then the window's own update finishes the build.
+    w = world({ setUp: 4, finish: async () => ({ code: "download" }) });
+    try {
+      for (let i = 0; i < 3; i++) await run(w);
+      assert.equal(w.calls.finish, 3);
+      writeSetUp(w.home, INSTALLED);
+      writeLastRun(w.home, "ok");
+      assert.equal(updateCheck({ home: w.home, build: INSTALLED }), "ok");
+      await run(w, { now: () => NOW + 2 * 86400000 });
+      assert.equal(w.calls.finish, 3);
+      assert.equal(updateCheck({ home: w.home, build: INSTALLED }), "ok");
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("Studio Check runs when none was written today, the build changed, a check was skipped as busy, or its updates are not the settings', under the lock", async () => {
+    // The world's settings have no updates, so they read as proven.
+    const today = { written: "2026-12-05T09", app: { version: "1.0.0", build: 5, commit: "0123456" }, updates: "proven", checks: { copy: "ok", pipeline: "ok", update: "ok" } };
+    const early = { updates: "early" };
+    const cases = [
+      { status: null, due: true },
+      { status: today, due: false },
+      { status: { ...today, written: "2026-12-04T23" }, due: true },
+      { status: { ...today, app: { ...today.app, build: 4 } }, due: true },
+      { status: { ...today, checks: { ...today.checks, pipeline: "skipped:busy" } }, due: true },
+      { status: { ...today, checks: { ...today.checks, pipeline: "skipped:no-root" } }, due: false },
+      { status: { ...today, checks: { ...today.checks, pipeline: "skipped:no-folder" } }, due: false },
+      { status: { app: today.app, checks: today.checks }, due: true },
+      { status: { written: today.written, checks: today.checks }, due: true },
+      // A change of this Mac's updates since the day's status: the next run writes one with the new word.
+      { settings: early, status: today, due: true },
+      { settings: early, status: { ...today, ...early }, due: false },
+      { status: { ...today, ...early }, due: true },
+      { status: { ...today, updates: undefined }, due: true }
+    ];
+    for (const { settings, status, due } of cases) {
+      const w = world({ status: () => status, ...(settings ? { settings } : {}) });
+      try {
+        assert.equal((await run(w)).line.next, "none");
+        const label = JSON.stringify({ settings, status });
+        assert.equal(w.calls.check, due ? 1 : 0, label);
+        if (due) {
+          const at = w.log.indexOf("check");
+          assert.equal(w.log.lastIndexOf("takeLock", at), at - 1, label);
+          assert.equal(w.log[at + 1], "releaseLock", label);
+        } else {
+          assert.equal(w.calls.takeLock, 0, label);
+        }
+      } finally {
+        w.cleanup();
+      }
+    }
+
+    let w = world({ takeLock: () => ({ taken: false, holder: 4242 }) });
+    try {
+      await run(w);
+      assert.equal(w.calls.takeLock, 1);
+      assert.equal(w.calls.check, 0);
+      assert.equal(w.calls.releaseLock, 0);
+    } finally {
+      w.cleanup();
+    }
+
+    // A check that throws still lets the lock go.
+    w = world({ check: async () => { throw Object.assign(new Error("a message that names /Users/someone"), { code: "EIO" }); } });
+    try {
+      assert.equal((await run(w)).line.next, "none");
+      assert.equal(w.calls.releaseLock, 1);
+      assert.deepEqual(w.out.errors, ["EIO"]);
+    } finally {
+      w.cleanup();
+    }
+
+    w = world({ idle: () => BUSY });
+    try {
+      await run(w);
+      assert.equal(w.calls.check, 0);
+      assert.equal(w.calls.takeLock, 0);
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("it chooses an update only when the Mac is quiet and the feed has a newer build on its channel", async () => {
+    let w = world({ look: async () => ({ state: "newer", version: "1.0.1", have: "1.0.0" }) });
+    try {
+      assert.deepEqual((await run(w)).line, { next: "update", updates: "proven" });
+      assert.deepEqual(w.calls.look, [{ updates: "proven" }]);
+    } finally {
+      w.cleanup();
+    }
+
+    w = world({ settings: { updates: "early" }, look: async () => ({ state: "newer", version: "1.0.1-beta.1", have: "1.0.0" }) });
+    try {
+      assert.deepEqual((await run(w)).line, { next: "update", updates: "early" });
+      assert.deepEqual(w.calls.look, [{ updates: "early" }]);
+    } finally {
+      w.cleanup();
+    }
+
+    w = world({ quiet: () => CHAT_RECENT, look: async () => ({ state: "newer", version: "1.0.1", have: "1.0.0" }) });
+    try {
+      assert.equal((await run(w)).line.next, "none");
+      assert.equal(w.calls.look.length, 0);
+    } finally {
+      w.cleanup();
+    }
+
+    for (const answer of [{ state: "newest", have: "1.0.0" }, { state: "unknown" }]) {
+      w = world({ look: async () => answer });
+      try {
+        assert.equal((await run(w)).line.next, "none", answer.state);
+        assert.equal(w.calls.look.length, 1, answer.state);
+      } finally {
+        w.cleanup();
+      }
+    }
+
+    w = world({ look: async () => ({ state: "newer", version: "1.0.1", have: "1.0.0" }) });
+    try {
+      writeUpkeep(w.home, { version: 1, finish: null, outcome: null, looked: { at: new Date(NOW - 3 * HOUR + 1).toISOString() } });
+      assert.equal((await run(w)).line.next, "none");
+      assert.equal(w.calls.look.length, 0);
+      writeUpkeep(w.home, { version: 1, finish: null, outcome: null, looked: { at: new Date(NOW - 3 * HOUR).toISOString() } });
+      assert.equal((await run(w)).line.next, "update");
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("finishWith keeps the engine's input open, writes nothing to it, and gives the last done or error", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "brimm-upkeep-engine-"));
+    try {
+      const engine = join(dir, "engine.mjs");
+      const argvFile = join(dir, "argv.json");
+      writeFileSync(engine, [
+        'import { writeFileSync } from "node:fs";',
+        `writeFileSync(${JSON.stringify(argvFile)}, JSON.stringify(process.argv.slice(2)));`,
+        "let ended = false;",
+        "let got = '';",
+        "process.stdin.on('data', (d) => { got += d; });",
+        "process.stdin.on('end', () => { ended = true; });",
+        "process.stdin.resume();",
+        'process.stdout.write(JSON.stringify({ event: "progress", part: "installer", state: "running" }) + "\\n");',
+        "setTimeout(() => {",
+        '  const last = ended || got ? { event: "error", code: "engine", message: "x" } : { event: "done", outcome: "updated", summary: "" };',
+        '  process.stdout.write(JSON.stringify(last) + "\\n", () => process.exit(0));',
+        "}, 200);",
+        ""
+      ].join("\n"));
+      const env = { PATH: process.env.PATH ?? "/usr/bin:/bin" };
+      const answer = await finishWith({ node: process.execPath, engine, app: "/A/BRIMM Video Studio.app", tools: "/A/tools", env });
+      assert.deepEqual(answer, { outcome: "updated" });
+      const argv = JSON.parse(readFileSync(argvFile, "utf8"));
+      assert.deepEqual(argv, ["--run", "update", "--app", "/A/BRIMM Video Studio.app", "--tools", "/A/tools", "--protocol", "1", "--from-upkeep"]);
+
+      const failing = join(dir, "failing.mjs");
+      writeFileSync(failing, [
+        'process.stdout.write(JSON.stringify({ event: "done", outcome: "updated" }) + "\\n");',
+        'process.stdout.write(JSON.stringify({ event: "error", code: "download", message: "x" }) + "\\n");',
+        ""
+      ].join("\n"));
+      assert.deepEqual(await finishWith({ node: process.execPath, engine: failing, app: "/A", tools: "/T", env }), { code: "download" });
+
+      const silent = join(dir, "silent.mjs");
+      writeFileSync(silent, "process.stdout.write('not json\\n');\n");
+      assert.deepEqual(await finishWith({ node: process.execPath, engine: silent, app: "/A", tools: "/T", env }), { code: "engine" });
+
+      assert.deepEqual(await finishWith({ node: join(dir, "no node here"), engine: silent, app: "/A", tools: "/T", env }), { code: "engine" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a finish that changes nothing for FINISH_STALL_MS before its installer runs is ended as a cancel and records timeout; once the installer runs it is waited for", async () => {
+    assert.equal(FINISH_STALL_MS, 1800000);
+    const dir = mkdtempSync(join(tmpdir(), "brimm-upkeep-stall-"));
+    const kept = [];
+    const keep = () => {
+      const k = keeper();
+      kept.push(k);
+      return k;
+    };
+    const file = (name) => join(dir, name);
+    const line = (event) => `process.stdout.write(${JSON.stringify(`${JSON.stringify(event)}\n`)}`;
+    // Stalls before its install step: one event, a second once "more" is there, and on its input's end it writes "ended" and says
+    // what the engine says to a cancel.
+    writeFileSync(file("before.mjs"), [
+      'import { existsSync, writeFileSync } from "node:fs";',
+      `process.stdin.on("end", () => { writeFileSync(${JSON.stringify(file("ended-before"))}, ""); ${line({ event: "done", outcome: "cancelled", summary: "" })}, () => process.exit(0)); });`,
+      "process.stdin.resume();",
+      `${line({ event: "progress", part: "installer", label: "x", done: 0, total: null, state: "waiting" })});`,
+      "let told = false;",
+      `setInterval(() => { if (!told && existsSync(${JSON.stringify(file("more"))})) { told = true; ${line({ event: "progress", part: "model", label: "x", done: 0, total: null, state: "running" })}); } }, 20);`,
+      ""
+    ].join("\n"));
+    // Says nothing at all.
+    writeFileSync(file("silent.mjs"), [
+      'import { writeFileSync } from "node:fs";',
+      `process.stdin.on("end", () => { writeFileSync(${JSON.stringify(file("ended-silent"))}, ""); process.exit(0); });`,
+      "process.stdin.resume();",
+      "setInterval(() => {}, 1000);",
+      ""
+    ].join("\n"));
+    // Stalls once its installer runs, until "go" is there; it writes "ended" if its input ends before then.
+    writeFileSync(file("after.mjs"), [
+      'import { existsSync, writeFileSync } from "node:fs";',
+      `process.stdin.on("end", () => writeFileSync(${JSON.stringify(file("ended-after"))}, ""));`,
+      "process.stdin.resume();",
+      `${line({ event: "step", id: "install", n: 1, of: 2, title: "Install", body: [] })});`,
+      `${line({ event: "progress", part: "installer", label: "x", done: 0, total: null, state: "running" })});`,
+      `const timer = setInterval(() => { if (existsSync(${JSON.stringify(file("go"))})) { clearInterval(timer); ${line({ event: "done", outcome: "updated", summary: "" })}, () => process.exit(0)); } }, 20);`,
+      ""
+    ].join("\n"));
+    // Begins its install step and a stage's bar, then once "again" is there sends that bar three more times at the same size, as a
+    // stalled download does, and a line that is not JSON to say it has; then nothing. On its input's end it writes "ended" and says
+    // what the engine says to a cancel.
+    const model = line({ event: "progress", part: "model", label: "x", done: 123, total: 1000, state: "running" });
+    writeFileSync(file("repeat.mjs"), [
+      'import { existsSync, writeFileSync } from "node:fs";',
+      `process.stdin.on("end", () => { writeFileSync(${JSON.stringify(file("ended-repeat"))}, ""); ${line({ event: "done", outcome: "cancelled", summary: "" })}, () => process.exit(0)); });`,
+      "process.stdin.resume();",
+      `${line({ event: "step", id: "install", n: 1, of: 2, title: "Install", body: [] })});`,
+      `${model});`,
+      "let told = false;",
+      `setInterval(() => { if (!told && existsSync(${JSON.stringify(file("again"))})) { told = true; ${model}); ${model}); ${model}); process.stdout.write("sent\\n"); } }, 20);`,
+      ""
+    ].join("\n"));
+    // Says nothing, and when its input ends goes on, as the engine does once its installer may run, and ends updated.
+    writeFileSync(file("late.mjs"), [
+      `process.stdin.on("end", () => { ${line({ event: "done", outcome: "updated", summary: "" })}, () => process.exit(0)); });`,
+      "process.stdin.resume();",
+      "setInterval(() => {}, 1000);",
+      ""
+    ].join("\n"));
+    const paths = { node: process.execPath, app: "/A/BRIMM Video Studio.app", tools: "/A/tools", env: { PATH: process.env.PATH ?? "/usr/bin:/bin" } };
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      // Before the installer runs each event that changes something starts the limit again; a whole FINISH_STALL_MS with none ends the
+      // engine's input.
+      let k = keep();
+      let pending = finishWith({ ...paths, engine: file("before.mjs"), spawn: k.spawn });
+      await k.saw('"installer"');
+      mock.timers.tick(FINISH_STALL_MS - 1000);
+      writeFileSync(file("more"), "");
+      await k.saw('"model"');
+      mock.timers.tick(FINISH_STALL_MS - 1000);
+      assert.equal(k.child.stdin.writableEnded, false);
+      mock.timers.tick(1000);
+      assert.equal(k.child.stdin.writableEnded, true);
+      assert.deepEqual(await pending, { code: "timeout" });
+      assert.equal(existsSync(file("ended-before")), true);
+
+      // An engine that says nothing at all is ended the same way, FINISH_STALL_MS after it was started.
+      k = keep();
+      pending = finishWith({ ...paths, engine: file("silent.mjs"), spawn: k.spawn });
+      mock.timers.tick(FINISH_STALL_MS - 1);
+      assert.equal(k.child.stdin.writableEnded, false);
+      mock.timers.tick(1);
+      assert.deepEqual(await pending, { code: "timeout" });
+      assert.equal(existsSync(file("ended-silent")), true);
+
+      // The install step and its stages are under the limit, and a bar sent again at the same size, as a stalled download's is, does
+      // not start it again.
+      k = keep();
+      pending = finishWith({ ...paths, engine: file("repeat.mjs"), spawn: k.spawn });
+      await k.saw('"model"');
+      mock.timers.tick(FINISH_STALL_MS - 1000);
+      writeFileSync(file("again"), "");
+      await k.saw("sent");
+      assert.equal(k.child.stdin.writableEnded, false);
+      mock.timers.tick(1000);
+      assert.equal(k.child.stdin.writableEnded, true);
+      assert.deepEqual(await pending, { code: "timeout" });
+      assert.equal(existsSync(file("ended-repeat")), true);
+
+      // Once the installer runs there is no limit: the installer is never stopped halfway.
+      k = keep();
+      pending = finishWith({ ...paths, engine: file("after.mjs"), spawn: k.spawn });
+      await k.saw('"running"');
+      mock.timers.tick(FINISH_STALL_MS * 4);
+      assert.equal(k.child.stdin.writableEnded, false);
+      writeFileSync(file("go"), "");
+      assert.deepEqual(await pending, { outcome: "updated" });
+      assert.equal(existsSync(file("ended-after")), false);
+
+      // An engine whose installer may already run when its input is ended goes on: its own outcome is given, not timeout.
+      k = keep();
+      pending = finishWith({ ...paths, engine: file("late.mjs"), spawn: k.spawn });
+      mock.timers.tick(FINISH_STALL_MS);
+      assert.equal(k.child.stdin.writableEnded, true);
+      assert.deepEqual(await pending, { outcome: "updated" });
+
+      // The run records the stall as a failed finish of this build, with the code timeout.
+      rmSync(file("ended-before"));
+      rmSync(file("more"));
+      const w = world({ setUp: 4 });
+      try {
+        k = keep();
+        const going = run(w, { finish: () => finishWith({ ...paths, engine: file("before.mjs"), spawn: k.spawn }) });
+        await k.saw('"installer"');
+        mock.timers.tick(FINISH_STALL_MS);
+        assert.equal((await going).line.next, "none");
+        const at = new Date(NOW).toISOString();
+        assert.deepEqual(readUpkeep(w.home).finish, { build: 5, failures: 1, unrecorded: false, at });
+        assert.deepEqual(readUpkeep(w.home).outcome, { code: "timeout", build: 5, at });
+        assert.equal(existsSync(file("ended-before")), true);
+      } finally {
+        w.cleanup();
+      }
+    } finally {
+      mock.timers.reset();
+      for (const k of kept) k.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a run with a home of its own never starts the engine, which works only on the real HOME", async () => {
+    const started = [];
+    const spawn = (...args) => {
+      started.push(args);
+      throw new Error("not started in a test");
+    };
+    const paths = { node: "/A/node", engine: "/A/engine.js", app: "/A/BRIMM Video Studio.app", tools: "/A/tools", spawn };
+    assert.deepEqual(await engineFinish({ BRIMM_VIDEO_HOME: "/h", HOME: "/Users/her" }, paths), { code: "busy" });
+    assert.equal(started.length, 0);
+    // Without one, the engine is started once, with the real HOME and no BRIMM_VIDEO_HOME.
+    assert.deepEqual(await engineFinish({ HOME: "/Users/her", PATH: "/opt/homebrew/bin" }, paths), { code: "engine" });
+    assert.equal(started.length, 1);
+    assert.equal(started[0][0], "/A/node");
+    assert.equal(started[0][2].env.HOME, "/Users/her");
+    assert.equal("BRIMM_VIDEO_HOME" in started[0][2].env, false);
+
+    // The run's own deps, on a made-up installed Mac that is unfinished: nothing is started, the record stays as it was, and the run
+    // says none.
+    const w = world({ setUp: null });
+    try {
+      started.length = 0;
+      const made = await runDeps({ home: w.home, checkout: w.deps.checkout, build: INSTALLED, now: () => NOW, env: { BRIMM_VIDEO_HOME: w.home, HOME: join(w.dir, "real") }, spawn });
+      const r = await run(w, { kind: made.kind, holder: made.holder, finish: made.finish });
+      assert.deepEqual(r.line, { next: "none", updates: "proven" });
+      assert.equal(started.length, 0);
+      assert.deepEqual(readUpkeep(w.home), { version: 1, finish: null, outcome: null, looked: null });
+      assert.deepEqual(w.out.errors, []);
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("a run whose modules cannot be loaded still prints its one line, and says only the error's code", async () => {
+    const w = world();
+    try {
+      const load = async () => {
+        throw Object.assign(new Error("Cannot find module /Users/someone/x.js"), { code: "ERR_MODULE_NOT_FOUND" });
+      };
+      const made = await runDeps({ home: w.home, checkout: w.deps.checkout, build: INSTALLED, now: () => NOW, env: {}, load });
+      const r = await run(w, made);
+      assert.equal(r.code, 0);
+      assert.equal(r.said[0], '{"next":"none","updates":"proven"}');
+      assert.deepEqual(w.out.errors, ["ERR_MODULE_NOT_FOUND"]);
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("engineEnv is built from scratch", () => {
+    const base = { HOME: "/Users/her", USER: "her", LOGNAME: "her", TMPDIR: "/var/folders/x/", NODE_OPTIONS: "--require /x.js", BRIMM_VIDEO_HOME: "/h", PATH: "/opt/homebrew/bin" };
+    assert.deepEqual(engineEnv(base, "/A/tools"), { HOME: "/Users/her", LANG: "en_US.UTF-8", PATH: "/A/tools:/usr/bin:/bin:/usr/sbin:/sbin", USER: "her", LOGNAME: "her", TMPDIR: "/var/folders/x/" });
+    assert.deepEqual(engineEnv({ HOME: "/Users/her" }, "/T"), { HOME: "/Users/her", LANG: "en_US.UTF-8", PATH: "/T:/usr/bin:/bin:/usr/sbin:/sbin" });
+  });
+
+  it("ended by SIGTERM or SIGHUP, the program lets go the one-run lock it holds and ends with 143 or 129, saying nothing", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "brimm-upkeep-signal-"));
+    const children = [];
+    try {
+      // The program's own start, in a made-up home: the handlers as upkeep.js's start installs them, then, with "hold", the lock
+      // taken as the run takes it around Studio Check. It writes "ready" once it is waiting.
+      const script = join(dir, "start.mjs");
+      writeFileSync(script, [
+        'import { writeFileSync } from "node:fs";',
+        `import { takeRunLock } from ${JSON.stringify(pathToFileURL(join(TOOL, "run-lock.js")).href)};`,
+        `import { letGoOnSignals } from ${JSON.stringify(pathToFileURL(join(TOOL, "upkeep.js")).href)};`,
+        "const home = process.env.BRIMM_VIDEO_HOME;",
+        "letGoOnSignals({ home });",
+        'const took = process.argv[2] === "hold" ? takeRunLock({ home }) : null;',
+        "writeFileSync(process.argv[3], JSON.stringify({ took }));",
+        "setInterval(() => {}, 1000);",
+        ""
+      ].join("\n"));
+      /** Starts it in `home`, and waits until it is ready: { child, out, ended }, `ended` a promise of [code, signal]. */
+      const start = async (home, word) => {
+        const ready = join(home, "ready.json");
+        mkdirSync(home, { recursive: true });
+        const child = spawn(process.execPath, [script, word, ready], { env: { BRIMM_VIDEO_HOME: home, HOME: home, PATH: "/usr/bin:/bin" }, stdio: ["ignore", "pipe", "pipe"] });
+        children.push(child);
+        const seen = { out: "", err: "" };
+        child.stdout.on("data", (chunk) => (seen.out += chunk));
+        child.stderr.on("data", (chunk) => (seen.err += chunk));
+        const ended = once(child, "close");
+        const until = Date.now() + 10000;
+        while (!existsSync(ready)) {
+          assert.equal(child.exitCode, null, `the start ended before it was ready: ${seen.err}`);
+          assert.ok(Date.now() < until, "the start was not ready in ten seconds");
+          await new Promise((next) => setTimeout(next, 20));
+        }
+        return { child, seen, ended, took: JSON.parse(readFileSync(ready, "utf8")).took };
+      };
+
+      for (const [signal, code] of [["SIGTERM", 143], ["SIGHUP", 129]]) {
+        const home = join(dir, signal);
+        const s = await start(home, "hold");
+        assert.deepEqual(s.took, { taken: true }, signal);
+        assert.equal(readFileSync(runLockFile(home), "utf8"), `${s.child.pid}\n`, signal);
+        s.child.kill(signal);
+        assert.deepEqual(await s.ended, [code, null], signal);
+        assert.equal(existsSync(runLockFile(home)), false, signal);
+        assert.equal(s.seen.out, "", signal);
+        assert.equal(s.seen.err, "", signal);
+      }
+
+      // A lock another run holds (the engine's, during a finish) is left as it was.
+      const home = join(dir, "other");
+      const other = spawn("/bin/sleep", ["30"], { stdio: "ignore" });
+      children.push(other);
+      assert.deepEqual(takeRunLock({ home, pid: other.pid }), { taken: true });
+      const s = await start(home, "free");
+      s.child.kill("SIGTERM");
+      assert.deepEqual(await s.ended, [143, null]);
+      assert.equal(readFileSync(runLockFile(home), "utf8"), `${other.pid}\n`);
+    } finally {
+      for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("only the program's own start installs the handlers: a test that calls upkeepMain installs none", async () => {
+    const before = { SIGTERM: process.listenerCount("SIGTERM"), SIGHUP: process.listenerCount("SIGHUP") };
+    const w = world();
+    try {
+      await run(w);
+      upkeepMain(["begin"], w.deps);
+      upkeepMain(["ended", "--code", "none"], w.deps);
+    } finally {
+      w.cleanup();
+    }
+    assert.deepEqual({ SIGTERM: process.listenerCount("SIGTERM"), SIGHUP: process.listenerCount("SIGHUP") }, before);
+    // The start installs them for the run, the one command that takes the lock, before its deps are loaded.
+    const source = readFileSync(join(TOOL, "upkeep.js"), "utf8");
+    const startBlock = source.slice(source.indexOf("if (isMain(import.meta.url)) {"));
+    assert.match(startBlock, /if \(argv\.length === 0\) \{\n\s+letGoOnSignals\(\{ home \}\);\n\s+Object\.assign\(deps, await runDeps\(/);
+  });
+});

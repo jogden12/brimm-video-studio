@@ -78,7 +78,7 @@ describe("the window's state, event by event", { skip: noChecker }, () => {
     const state = stateOf([], ["--idle"]);
     assert.deepEqual(state, {
       rows: [], step: null, question: null, bars: [], review: null, result: null, status: null, done: null, failure: null,
-      running: false, installing: false, awaitingCheck: false, quit: "now", shouldCheck: false, undecoded: 0
+      running: false, installing: false, checking: false, awaitingCheck: false, quit: "now", shouldCheck: false, undecoded: 0
     });
     assert.equal(stateOf([]).running, true);
   });
@@ -121,6 +121,12 @@ describe("the window's state, event by event", { skip: noChecker }, () => {
     assert.equal(state.result.id, "setup");
     assert.equal(state.status.needs, "repair");
     assert.equal(state.status.details, "More.");
+  });
+
+  it("a status keeps its updates word", () => {
+    const status = (more = {}) => stateOf([{ event: "summary", id: "status", ok: true, lines: [], needs: "nothing", ...more }]).status;
+    assert.equal(status({ updates: "early" }).updates, "early");
+    assert.equal(status().updates, null);
   });
 
   it("a bar replaces the one of its part, and a new part is added after the others", () => {
@@ -316,6 +322,29 @@ describe("what each answer sends, and what follows", { skip: noChecker }, () => 
     assert.equal(stateOf([]).quit, "cancel");
     assert.equal(stateOf([], ["--idle"]).quit, "now");
     assert.equal(stateOf([step("install", 8), done]).quit, "now");
+  });
+
+  it("once Studio Check's bar starts, the installer has ended, so quitting cancels and no longer waits", () => {
+    // The engine sends the check bar only after the installer has ended with 0, ignores the cancel, and finishes the check on its own.
+    const checkBar = { event: "progress", part: "check", label: "Studio Check", done: 0, total: null, state: "running" };
+    const checking = stateOf([step("install", 8), checkBar]);
+    // installing stays true until done or a failure, so the setup page's buttons are as they were; checking lets the quit go ahead.
+    assert.equal(checking.installing, true);
+    assert.equal(checking.checking, true);
+    assert.equal(checking.running, true);
+    assert.equal(checking.quit, "cancel");
+    const installer = stateOf([step("install", 8), { event: "progress", part: "installer", label: "Installer", done: 0, total: null, state: "running" }]);
+    assert.equal(installer.checking, false);
+    assert.equal(installer.quit, "wait");
+    // checking is cleared wherever installing is.
+    for (const end of [done, { event: "error", code: "x", message: "m" }]) {
+      const after = stateOf([step("install", 8), checkBar, end]);
+      assert.equal(after.installing, false);
+      assert.equal(after.checking, false);
+    }
+    const ended = stateOf([step("install", 8), checkBar], ["--ended"]);
+    assert.equal(ended.installing, false);
+    assert.equal(ended.checking, false);
   });
 
   it("a Mac that is set up is offered updates, Repair, the guide and Uninstall", () => {

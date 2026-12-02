@@ -4,7 +4,8 @@
 //   node vendor.js source-name         the name of the GPL source zip
 //   node vendor.js seal <folder>       writes <folder>/manifest.json
 //   node vendor.js check <folder>      ends with 0 and nothing, or with 1 and the why on stdout
-// A fault in the pin file or in the command is said on stderr and ends with 2.
+//   node vendor.js built <folder>      the same, for the four programs as built against vendor-built.pin.json
+// A fault in a pin file or in the command is said on stderr and ends with 2.
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -15,8 +16,11 @@ export const PIN_NAMES = ["node", "ffmpeg", "x264", "pkgconf", "whisper", "cmake
 /** What the bundle cannot do without, as paths under the vendored folder. whisper-cli is the transcriber's only name. */
 export const NEEDED = ["node/bin/node", "node/bin/npm", "node/bin/ffmpeg", "node/bin/ffprobe", "node/bin/whisper-cli"];
 export const SEAL = "manifest.json";
+/** The programs whose SHA-256 as built is pinned in vendor-built.pin.json, in that file's order. */
+export const BUILT = ["node/bin/node", "node/bin/ffmpeg", "node/bin/ffprobe", "node/bin/whisper-cli"];
 
 const PIN_FILE = join(dirname(fileURLToPath(import.meta.url)), "vendor.pin.json");
+const BUILT_PIN_FILE = join(dirname(fileURLToPath(import.meta.url)), "vendor-built.pin.json");
 const KEYS = ["version", "url", "sha256"];
 
 /** The first fault in one pin, as a sentence, or "". */
@@ -119,14 +123,58 @@ export function sealFault(folder, pinFile) {
   return "";
 }
 
+/** { programs } from the built pin file `file`, or { fault } naming the first thing wrong. The file is
+    { "version": 1, "programs": { "<path>": "<SHA-256>", … } }, with exactly the paths of BUILT, in that order. */
+export function readBuiltPin(file) {
+  let pin;
+  try {
+    pin = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return { fault: "The built pin file cannot be read as JSON." };
+  }
+  if (pin === null || typeof pin !== "object" || Array.isArray(pin)) return { fault: "The built pin file is not an object." };
+  for (const key of Object.keys(pin)) if (key !== "version" && key !== "programs") return { fault: `The built pin file has a key it should not: ${key}.` };
+  if (pin.version !== 1) return { fault: "The built pin file is not version 1." };
+  const { programs } = pin;
+  if (programs === null || typeof programs !== "object" || Array.isArray(programs)) return { fault: "The built pin file's programs is not an object." };
+  if (JSON.stringify(Object.keys(programs)) !== JSON.stringify(BUILT)) return { fault: `The built pin file's programs are not ${BUILT.join(", ")}, in that order.` };
+  for (const path of BUILT) {
+    if (typeof programs[path] !== "string" || !/^[0-9a-f]{64}$/.test(programs[path])) return { fault: `The built pin of ${path} is not 64 lowercase hexadecimal characters.` };
+  }
+  return { programs };
+}
+
+/** "" when each of the four programs in `folder` is the one the built pin file `file` names, or the sentence that says why not. A pin
+    file that will not do throws, its fault the error's message, so that it is never taken for a program that differs. */
+export function builtFault(folder, file) {
+  const read = readBuiltPin(file);
+  if (read.fault) throw new Error(read.fault);
+  for (const path of BUILT) {
+    let bytes;
+    try {
+      bytes = readFileSync(join(folder, path));
+    } catch {
+      return `${path} is missing from the vendored programs.`;
+    }
+    if (sha256(bytes) !== read.programs[path]) return `${path} is not the program vendor-built.pin.json names, so no app is built from it.`;
+  }
+  return "";
+}
+
 /** Runs the command line `args`: { text, status } to print and end with. */
 function command(args) {
   const [which, folder] = args;
-  if (which === "seal" || which === "check") {
+  if (which === "seal" || which === "check" || which === "built") {
     if (args.length !== 2) return { fault: `${which} takes one folder.` };
   } else if (which === "pins" || which === "source-name") {
     if (args.length !== 1) return { fault: `${which} takes nothing more.` };
-  } else return { fault: "The first word is not pins, source-name, seal or check." };
+  } else return { fault: "The first word is not pins, source-name, seal, check or built." };
+  if (which === "built") {
+    const pin = readBuiltPin(BUILT_PIN_FILE);
+    if (pin.fault) return { fault: pin.fault };
+    const why = builtFault(folder, BUILT_PIN_FILE);
+    return { text: why ? `${why}\n` : "", status: why ? 1 : 0 };
+  }
   const read = readPins(PIN_FILE);
   if (read.fault) return { fault: read.fault };
   if (which === "pins") {

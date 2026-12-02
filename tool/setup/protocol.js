@@ -6,7 +6,7 @@ import { isAbsolute } from "node:path";
 export const PROTOCOL = 1;
 export const EVENTS = ["step", "question", "progress", "summary", "done", "error"];
 export const STEPS = ["welcome", "name", "apps", "dropbox", "folders", "permissions", "review", "install", "done"];
-export const PARTS = ["programs", "model", "hyperframes", "chrome", "installer", "claude"];
+export const PARTS = ["programs", "model", "hyperframes", "chrome", "installer", "claude", "check"];
 export const CODES = ["arguments", "protocol", "damaged", "dev", "no-settings", "settings", "root", "busy", "install", "download", "engine"];
 export const RUNS = ["setup", "repair", "update", "status"];
 
@@ -14,6 +14,7 @@ const KINDS = ["confirm", "text", "choice", "folder", "apps", "sign-in"];
 const STATES = ["waiting", "running", "done", "skipped", "failed"];
 const SUMMARIES = ["review", "setup", "status"];
 const NEEDS = ["nothing", "setup", "repair", "update"];
+const UPDATES = ["early", "proven"];
 const OUTCOMES = ["installed", "repaired", "updated", "status", "cancelled"];
 const APP_IDS = ["claude-app", "claude-code", "dropbox", "hyperframes"];
 const APP_ACTIONS = ["install-claude-code", "sign-in"];
@@ -82,7 +83,7 @@ const FIELDS = {
   },
   question: questionFault,
   progress: (e) => {
-    if (!PARTS.includes(e.part)) return "progress: part is not one of the six";
+    if (!PARTS.includes(e.part)) return "progress: part is not one of the seven";
     if (!isString(e.label)) return "progress: label is not a text";
     if (!STATES.includes(e.state)) return "progress: state is not a known state";
     if (!isWhole(e.done)) return "progress: done is not a whole number";
@@ -95,8 +96,13 @@ const FIELDS = {
     if (!listOf(e.lines, (l) => isObject(l) && isString(l.label) && isString(l.value))) return "summary: lines is not a list of label and value";
     if (!optional(e, "details", isString)) return "summary: details is not a text";
     if (!optional(e, "exit", Number.isInteger)) return "summary: exit is not a whole number";
-    if (e.id === "status") return NEEDS.includes(e.needs) ? "" : "summary: needs is not nothing, setup, repair or update";
-    return e.needs === undefined ? "" : "summary: needs belongs to status only";
+    if (e.id === "status") {
+      if (!NEEDS.includes(e.needs)) return "summary: needs is not nothing, setup, repair or update";
+      if (!UPDATES.includes(e.updates)) return "summary: updates is not early or proven";
+      return "";
+    }
+    if (e.needs !== undefined) return "summary: needs belongs to status only";
+    return e.updates === undefined ? "" : "summary: updates belongs to status only";
   },
   done: (e) => {
     if (!OUTCOMES.includes(e.outcome)) return "done: outcome is not one of the five";
@@ -232,14 +238,21 @@ export function answerFault(question, line) {
 
 const OPTIONS = ["--run", "--app", "--tools", "--protocol"];
 
-/** The command line's four options, or { fault, code }. A fault names an option and never its value. */
+/** The one bare flag: an update that upkeep started, with no window. It may stand anywhere in the line, once, and only with --run update. */
+const FROM_UPKEEP = "--from-upkeep";
+
+/** The command line's four options, and fromUpkeep: true when --from-upkeep was given, or { fault, code }. A fault names an option
+    and never its value. */
 export function argsOf(argv) {
+  const flags = argv.filter((word) => word === FROM_UPKEEP).length;
+  if (flags > 1) return { fault: `${FROM_UPKEEP} was given more than once.`, code: "arguments" };
+  const pairs = argv.filter((word) => word !== FROM_UPKEEP);
   const given = new Map();
-  for (let i = 0; i < argv.length; i += 2) {
-    const name = argv[i];
+  for (let i = 0; i < pairs.length; i += 2) {
+    const name = pairs[i];
     if (!OPTIONS.includes(name)) return { fault: "An option the engine does not know was given.", code: "arguments" };
     if (given.has(name)) return { fault: `${name} was given more than once.`, code: "arguments" };
-    const value = argv[i + 1];
+    const value = pairs[i + 1];
     if (value === undefined || value.startsWith("--")) return { fault: `${name} has no value.`, code: "arguments" };
     given.set(name, value);
   }
@@ -249,5 +262,6 @@ export function argsOf(argv) {
   if (!isAbsolute(given.get("--app"))) return { fault: "--app is not an absolute path.", code: "arguments" };
   if (!isAbsolute(given.get("--tools"))) return { fault: "--tools is not an absolute path.", code: "arguments" };
   if (given.get("--tools").includes(":")) return { fault: "--tools holds a colon.", code: "arguments" };
-  return { run: given.get("--run"), app: given.get("--app"), tools: given.get("--tools"), protocol: PROTOCOL };
+  if (flags === 1 && given.get("--run") !== "update") return { fault: `${FROM_UPKEEP} goes only with --run update.`, code: "arguments" };
+  return { run: given.get("--run"), app: given.get("--app"), tools: given.get("--tools"), protocol: PROTOCOL, ...(flags === 1 ? { fromUpkeep: true } : {}) };
 }

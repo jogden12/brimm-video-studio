@@ -1,14 +1,15 @@
 // The record of the build of BRIMM Video Studio that last set this Mac up: set-up.json in Studio's support folder, beside
 // settings.json. The setup engine writes it at the end of a setup, a repair or an update whose installer ended well. When the app's
 // own build is another, the Mac has a newer copy that has yet to finish its update: the status says it needs an update, and `behind`
-// says to open the app once. Sparkle tells the new copy nothing, and does not always open it, so this record is how it is known.
+// says it is finishing by itself. BRIMM Video Studio keeps itself up to date: upkeep finishes the update with no window, and only if
+// that has not happened in ten minutes is she told to open the app once. Sparkle tells the new copy nothing, so this record is how it is known.
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isInstalled } from "./build.js";
 import { settingsFile } from "./settings.js";
 
 /** What `behind` says while the app's own build has not finished an update on this Mac. */
-export const UNFINISHED = "BRIMM Video Studio was updated on this Mac. Open it once so it finishes the update, then start a new chat.";
+export const UNFINISHED = "BRIMM Video Studio was updated on this Mac and is finishing by itself. If this still shows in ten minutes, open BRIMM Video Studio once, then start a new chat.";
 
 /** The record: set-up.json, in the folder settings.json is in. */
 export const setUpFile = (home) => join(dirname(settingsFile(home)), "set-up.json");

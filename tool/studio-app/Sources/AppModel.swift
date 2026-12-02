@@ -110,8 +110,10 @@ final class AppModel: ObservableObject {
     init() {
         fake = FileManager.default.fileExists(atPath: (app as NSString).appendingPathComponent("Contents/Resources/FAKE-ENGINE.txt"))
         moveFolder = moveTarget(home: home, systemWritable: FileManager.default.isWritableFile(atPath: "/Applications"))
-        let build = FileManager.default.contents(atPath: (studioFolder(app: app) as NSString).appendingPathComponent("build.json")) ?? Data()
-        updater = SparkleUpdater(channels: allowedChannels(build: build))
+        updater = SparkleUpdater()
+        // Once, from the word kept: a check before any status has ended asks for what this Mac last said, and a Mac that has never
+        // had a status gets none.
+        updater.channels = channelsAfterStatus(word: nil, remembered: UserDefaults.standard.string(forKey: "updatesWord")).channels
         let made = Timer(timeInterval: checkEvery, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(made, forMode: .common)
         timer = made
@@ -186,6 +188,11 @@ final class AppModel: ObservableObject {
         screen = .checking
         start(.status) { [weak self] ended in
             guard let self, !self.quitting else { return }
+            // The channels this Mac may take, from the status's word. A run that ended with no status asks for the word this Mac
+            // last said, kept in the app's own defaults: the shell keeps only what the engine told it, never the settings file.
+            let after = channelsAfterStatus(word: ended.status?.updates, remembered: UserDefaults.standard.string(forKey: "updatesWord"))
+            if let word = after.remember { UserDefaults.standard.set(word, forKey: "updatesWord") }
+            self.updater.channels = after.channels
             let found = otherCopy(of: self.app, home: self.home) { FileManager.default.fileExists(atPath: $0) }
             switch nextFromStatus(ended, translocated: isTranslocated(self.app), chosen: chosen, other: found != nil) {
             case .move: self.screen = .move

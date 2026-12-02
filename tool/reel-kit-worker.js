@@ -21,7 +21,7 @@ import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
-import { releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
+import { reelKitWorkerLockOf as macLock, releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
 import { thisCheckout } from "./filing.js";
 import { HF_ANSWERS, HF_ASK, binDir, cutoutHome, hfCli, hyperframesPins, kitDir, npxAsks, reelKitEnv, reelKitHome } from "./reel-kit.js";
 import { compositionFingerprint, readCapped, readState, scaffold, writeStateHere } from "./reel-kit-project.js";
@@ -56,8 +56,10 @@ const NEED_LONGEST = 1000;
 // --- Places ---
 
 const appSupport = (home) => join(home, "Library", "Application Support", "BRIMM Video");
-/** The Mac-wide lock one worker holds while it works: { pid, command, nonce }, taken as an episode's lock is (detached.js). */
-export const macLock = (home) => join(appSupport(home), "reel-kit-worker.lock");
+/** The Mac-wide lock one worker holds while it works: { pid, command, nonce }, taken as an episode's lock is. It is detached.js's
+    reelKitWorkerLockOf, the name busy.js reads it by too, passed on as it is (an export of the import, so that no cycle of
+    imports can find it not yet made). */
+export { macLock };
 /** The queue record: { jobs: [{ id, episode, key, version, mode, job, at, pid }] }, the jobs waiting whose project is not made yet. */
 export const queueFile = (home) => join(appSupport(home), "reel-kit-queue.json");
 /** The worker's settings file for the project `slug`, written by Studio outside the project, out of the worker's Write reach. */

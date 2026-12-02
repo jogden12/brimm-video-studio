@@ -11,6 +11,7 @@ import { readResult } from "../detached.js";
 import { claimed, filesProblems, recordFile, recordText } from "../episode.js";
 import { reread, otherMac, FOLDER } from "./episodes.js";
 import { AT, MAIN_WORDS, exportOf, fw } from "./exports-world.js";
+import { NEWER_SAY } from "../build.js";
 
 /** Run a command of edit.js on a Mac, by its deps: { code, text }, with what it said. */
 async function on(deps, ...argv) {
@@ -31,7 +32,7 @@ const shownAgain = (w) => writeFileSync(join(w.work, "finish.shown.json"), JSON.
 const stem = (file) => file.replace(/\.[^.]+$/, "");
 const MINE2 = { by: "Mac Studio", since: "2026-10-20T14:00:00-05:00" };
 const finalOf = (found) => (existsSync(join(found.folder, "final")) ? readdirSync(join(found.folder, "final"), { recursive: true }) : []);
-/** A Mac with BRIMM Video Studio installed, as build.js buildOf gives it: no Jason is at hand there. */
+/** A Mac with BRIMM Video Studio installed, as build.js buildOf gives it: a newer version reaches it by itself. */
 const INSTALLED = { mode: "installed", version: "1.4.2", build: 142, commit: "0123456789abcdef0123456789abcdef01234567", short: "0123456", feed: "https://updates.example.invalid/appcast.xml", channel: "stable", support: "help@example.invalid", broken: false };
 
 /** What a finish says failed when a record a newer BRIMM Video Studio wrote lands while it copies into final/: Sallie's laptop taking the
@@ -194,20 +195,20 @@ describe("the two Macs, as the P1 check found them", () => {
     assert.ok(her);
     t.done();
   });
-  it("says how to update, and names no Jason, on an installed Mac, when that claim was written by a newer BRIMM Video Studio, so final/ cannot be listed (review finding 2, fix round 1)", async () => {
+  it("says the newer version reaches an installed Mac by itself, and names no installer, when that claim was written by a newer BRIMM Video Studio, so final/ cannot be listed (review finding 2, fix round 1)", async () => {
     const TOOK = "Sallie's laptop took Pricing: what to charge? over while finish was copying into final/, so the finish is not in the record. The record could not be written to list what final/ holds now: ";
     // A checkout's line is as it was: Jason is at hand there.
     assert.equal(await failedUnderNewer(undefined, true), `${TOOK}Jason has a newer BRIMM Video Studio. Ask him to update this Mac. If the episode then says it is not whole in Dropbox, that needs Jason. Finish it there.`);
     const installed = await failedUnderNewer(INSTALLED, true);
-    assert.equal(installed, `${TOOK}the episode was written by a newer BRIMM Video Studio. Say "update Studio" to update this Mac. Finish it there.`);
-    assert.doesNotMatch(installed, /Jason|install\.sh/);
+    assert.equal(installed, `${TOOK}${NEWER_SAY} Finish it there.`);
+    assert.doesNotMatch(installed, /Jason has a newer|install\.sh/);
   });
   it("says the same where the newer BRIMM Video Studio's record is no take-over: finish's own record is refused, then the list of what final/ holds (review finding 2, fix round 1)", async () => {
     const REFUSED = "The files are in final/, but the record was not written: this episode changed on the other Mac: open it again. The record could not be written to list what final/ holds now: ";
     assert.equal(await failedUnderNewer(undefined, false), `${REFUSED}Jason has a newer BRIMM Video Studio. Ask him to update this Mac. If the episode then says it is not whole in Dropbox, that needs Jason. Say "hand it off" again.`);
     const installed = await failedUnderNewer(INSTALLED, false);
-    assert.equal(installed, `${REFUSED}the episode was written by a newer BRIMM Video Studio. Say "update Studio" to update this Mac. Say "hand it off" again.`);
-    assert.doesNotMatch(installed, /Jason|install\.sh/);
+    assert.equal(installed, `${REFUSED}${NEWER_SAY} Say "hand it off" again.`);
+    assert.doesNotMatch(installed, /Jason has a newer|install\.sh/);
   });
   it("writes no claim when this Mac already has the episode it finishes (T19)", async () => {
     const { t, found } = exported({ over: { editing: MINE2 } });

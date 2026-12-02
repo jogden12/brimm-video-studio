@@ -30,7 +30,7 @@ Today a Mac is set up with "Move to Studio.app", which opens Terminal on a 1,900
 ### 1. One app: **BRIMM Video Studio.app**
 - **What's in it.** It is signed with Developer ID, notarized and versioned (semver), for Apple silicon on macOS 13 or later. The bundle carries:
   - Studio's code at one commit, from `git archive` of `tool/` without tests or move-app, and without `tool/studio-app/`, the build's own sources (Phase 6);
-  - `build.json`: version, build number, full and short commit, update feed URL, channel, support contact. The version lives in two places: `build.json` holds the whole semver (`1.0.0-beta.1`), and `Info.plist`'s `CFBundleShortVersionString` holds only the numbers before the hyphen, with `CFBundleVersion` the build number (Phase 6). (Phase 7: `CFBundleShortVersionString` holds the whole version too, since the appcast, `behind` and the update's own window all show it; the build number is still what is compared. A version with a pre-release part is always on the beta channel.);
+  - `build.json`: version, build number, full and short commit, update feed URL, channel, support contact. The version lives in two places: `build.json` holds the whole semver (`1.0.0-beta.1`), and `Info.plist`'s `CFBundleShortVersionString` holds only the numbers before the hyphen, with `CFBundleVersion` the build number (Phase 6). (Phase 7: `CFBundleShortVersionString` holds the whole version too, since the appcast, `behind` and the update's own window all show it; the build number is still what is compared. A version with a pre-release part is always on the beta channel.) (2 December: no longer. The channel is each Mac's and each release's, `build.json` carries none, and every release is published early.);
   - node and npm;
   - static ffmpeg and ffprobe, with VideoToolbox, `scale_vt` and libx264;
   - a static whisper-cli built with Metal;
@@ -98,14 +98,14 @@ A SwiftUI window shows its steps down the side, each with a live status. Every q
 ### 5. Updates, offered in the app and in Claude
 - **Sparkle 2** reads an EdDSA-signed appcast from **Cloudflare R2 on Jason's own domain**, published with the `cf` CLI (per Jason's global rule).
   - It sends no system profile.
-  - Automatic installs are off; the person decides.
+  - Automatic installs are off; the person decides. (2 December: automatic installs are on. A Mac the app set up takes each new build by itself, with no window, once nothing is at work and no chat has used Studio for ten minutes, and nobody clicks. Each Mac takes a release early or once it is promoted, by its own setting, not by its build. Jason's yes to a release is his yes to that version installing itself on each laptop. `docs/superpowers/specs/2026-12-02-distribution-updates-and-checks-design.md`.)
   - Sparkle also checks that each update is signed by the same team.
   - Delta updates keep the downloads small.
-  - (Phase 7: each download is signed and is checked before it is unpacked; the feed itself is not signed. Sparkle looks only when the person asks: the daily look is `behind`'s. Deltas are made by Sparkle's `generate_appcast` from the earlier zips in a kept releases folder, so the first release has none.)
+  - (Phase 7: each download is signed and is checked before it is unpacked; the feed itself is not signed. Sparkle looks only when the person asks: the daily look is `behind`'s. Deltas are made by Sparkle's `generate_appcast` from the earlier zips in a kept releases folder, so the first release has none.) (2 December: the upkeep agent looks, at most every three hours, and the window's Check for Updates… stays for a person who asks.)
 - **The notice in Claude needs no new hook.** Studio's skill already runs `behind` at the start of every session (`tool/studio/SKILL.md:14`), right after the lock check.
   - In installed mode, `behind` reads a new `tool/update-check.js`. It looks at the same appcast at most once a day, with a 3-second timeout. It caches its answer in Application Support, still works offline, and sends nothing about the Mac.
-  - `behind` then says "A newer BRIMM Video Studio is ready: 1.5.0 (this Mac has 1.4.2)." Claude passes that on in one line and says the person can say "update Studio" whenever it suits.
-- **A new `edit.js update` command** opens the app with `brimm-video-studio://check-for-updates`, and Sparkle's window takes over. Two reasons for this route:
+  - `behind` then says "A newer BRIMM Video Studio is ready: 1.5.0 (this Mac has 1.4.2)." Claude passes that on in one line and says the person can say "update Studio" whenever it suits. (2 December: retired. On an installed Mac `behind` says nothing of versions and asks the feed nothing, and her Claude no longer offers an update; whether a Mac is behind is said to Jason, on the Mac Studio, from its status file.)
+- **A new `edit.js update` command** opens the app with `brimm-video-studio://check-for-updates`, and Sparkle's window takes over. (2 December: kept, as a way through if the silent path is stuck, and as the one last step by hand that brings a Mac on 1.0.0-beta.4 over.) Two reasons for this route:
   - It is just another `edit.js` command, so the guard needs no new rule.
   - It is a URL scheme because `open --args` is ignored when the app is already running.
 - **A SessionStart hook was rejected.** Whether its message shows in the Code tab is unconfirmed, it would speak before the lock check, and the lock checkers count it as "other-hooks".
@@ -119,7 +119,7 @@ A SwiftUI window shows its steps down the side, each with a live status. Every q
   - The app waits until nothing is at work before Sparkle is asked at all, and once more before the install. Sparkle installs an update it has unpacked whenever the app ends, so from the moment Sparkle has the check a quit, a log-out or a restart is held until nothing is at work.
   - The background job is not unloaded. Unloaded, it would stay so if the update were abandoned at the wrong moment.
   - Check for Updates… also works while setup is at a question, and after an update or a repair that stopped.
-- **After relaunching,** it repairs the plist, the Claude folder (`settings.js studio`) and the HyperFrames pin, starts the agent again, and says "start a new chat". (Phase 7: Sparkle tells the new copy nothing and does not always relaunch it. The engine records the build that set the Mac up, in `set-up.json`; the status says `needs: "update"` when the app's build is another, the app runs the update when it is next opened, and until then `behind` says so at the start of each session.)
+- **After relaunching,** it repairs the plist, the Claude folder (`settings.js studio`) and the HyperFrames pin, starts the agent again, and says "start a new chat". (Phase 7: Sparkle tells the new copy nothing and does not always relaunch it. The engine records the build that set the Mac up, in `set-up.json`; the status says `needs: "update"` when the app's build is another, the app runs the update when it is next opened, and until then `behind` says so at the start of each session.) (2 December: the upkeep agent finishes it by itself, with no window, usually within a minute, and runs Studio Check, whose status file says whether it ended well.)
 - **Compatibility.** Commands stay backward-compatible for one release, for a chat that spans an update.
 
 ### 6. What changes in Studio outside the installer
@@ -142,6 +142,6 @@ A SwiftUI window shows its steps down the side, each with a live status. Every q
 - **The BRIMM Ops contract is unchanged.** `madeBy` stays `brimm-video <short commit>` and still passes `handoff-v2.js:207`. `tool/shared/`, `lib.js`, `run.js`, the fixtures and their hashes are untouched.
 - **CLAUDE.md:**
   - Only the Mac Studio uses git and a key.
-  - The person's own click in the app is their yes; Claude only runs `--print`, the tests, or `release.sh --print`. (Phase 7: `--print` signs nothing. The real `release.sh` signs the appcast with the key in Jason's keychain, so it is a by-hand step on his yes, as a signed build is; publishing is his.)
+  - The person's own click in the app is their yes; Claude only runs `--print`, the tests, or `release.sh --print`. (Phase 7: `--print` signs nothing. The real `release.sh` signs the appcast with the key in Jason's keychain, so it is a by-hand step on his yes, as a signed build is; publishing is his.) (2 December: a release is one command, `tool/studio-app/ship.sh`, which Claude runs on the Mac Studio on Jason's yes for that release: it builds, signs, notarizes, publishes and records it. Jason's yes to a release is his yes to that version installing itself on each laptop, and publishing a release to the update host is not posting.)
   - Updates come only from signed builds on the feed.
   - Correct the stale line that says Sallie's laptop still runs brimm-video.

@@ -1,0 +1,208 @@
+// A release with one command: tool/studio-app/ship.sh (Phase 1, Task 10): its options, --print, the lock, and the first four steps
+// (a clean source, the tests, the vendored programs and the number), each refusal said in the script's own words.
+// The tests of ship.sh are split into six files so that node --test runs them side by side: this one, studio-app-ship-build.test.js,
+// studio-app-ship-publish.test.js, studio-app-ship-appcast.test.js, studio-app-ship-limits.test.js and studio-app-ship-promote.test.js.
+// The made-up world they share, its stand-ins and the helper that runs ship.sh are in studio-app-ship-world.js, whose head comment says
+// what the world holds. The tests need a Mac (zsh); anywhere else they skip themselves and say why.
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { feedsDiffer, launchWordsSentence } from "../studio-app/ship.js";
+import {
+  notAMac,
+  VERSION,
+  STEPS,
+  stopped,
+  NOT_ON_MAIN,
+  NO_SHIP_THERE,
+  TESTS_FAILED,
+  unfinishedThere,
+  lockNotTaken,
+  noReleasesFolder,
+  SOURCE_NAME,
+  sourceMissing,
+  NOT_SAME_FEED,
+  done,
+  appcastTo,
+  linesOf,
+  lastTwo,
+  said,
+  inWorld,
+} from "./studio-app-ship-world.js";
+
+describe("ship.sh", { skip: notAMac }, () => {
+  it("--print says the ten steps and runs nothing", () =>
+    inWorld((w) => {
+      const r = w.ship(["--version", VERSION, "--print"]);
+      assert.equal(r.status, 0, said(r));
+      const lines = linesOf(r.stdout);
+      assert.equal(lines.at(-1), "Nothing was done.");
+      assert.equal(lines.length, 11, "the ten steps, then that nothing was done");
+      let at = -1;
+      for (const name of STEPS) {
+        const found = lines.findIndex((line, i) => i > at && line.includes(name));
+        assert.ok(found > at, `${name} is said, after the step before it`);
+        at = found;
+      }
+      assert.equal(w.ranText(), "");
+      assert.equal(existsSync(w.builds), false);
+    }));
+
+  it("the first four steps, from a worktree of its own, within minutes though each limit is half an hour", () =>
+    inWorld((w) => {
+      // Each step's limit is 1800 seconds, so a limit that held the run would hold it far beyond the bound of 240 seconds, which a busy
+      // Mac's run keeps well within.
+      const limits = Array.from({ length: 10 }, (_, i) => ["--step-limit", `${i + 1}=1800`]).flat();
+      const started = Date.now();
+      const r = w.ship(["--version", VERSION, ...limits], {}, 900000);
+      assert.ok(Date.now() - started < 240000, "it ends within 240 seconds");
+      const ran = linesOf(w.ranText());
+      assert.equal(ran[0], `git -C ${w.repo} fetch origin main`);
+      assert.ok(ran.indexOf("ok.test.js main") > 0, said(r) + w.ranText());
+      assert.equal(readFileSync(join(w.run, "commit.txt"), "utf8").trim(), w.main);
+      assert.equal(readFileSync(join(w.run, "build.txt"), "utf8").trim(), "5");
+      // Run again, Apple not yet asked: the earlier run's worktree and files are taken away and it starts afresh.
+      w.clearRan();
+      const again = w.ship(["--version", VERSION]);
+      assert.ok(linesOf(w.ranText()).includes("ok.test.js main"), said(again) + w.ranText());
+      assert.equal(readFileSync(join(w.run, "build.txt"), "utf8").trim(), "5");
+    }));
+
+  it("a builds folder whose name holds a pattern's characters is taken as it is", () =>
+    inWorld((w) => {
+      const r = w.ship(["--version", VERSION, "--builds", join(w.root, "builds [1]")]);
+      assert.equal(r.status, 0, said(r));
+      assert.equal(linesOf(r.stdout).at(-1), done(VERSION, 5));
+    }));
+
+  it("a releases folder that disagrees with the live feed stops at step 4", () =>
+    inWorld((w) => {
+      writeFileSync(join(w.bucket, "appcast.xml"), appcastTo(3));
+      const r = w.ship(["--version", VERSION]);
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(lastTwo(r), [feedsDiffer(4, 3), stopped(4)]);
+      assert.equal(existsSync(join(w.run, "build.txt")), false);
+    }));
+
+  it("a releases folder whose appcast agrees with the live feed on the newest build but is not the same bytes stops at step 4", () =>
+    inWorld((w) => {
+      // A promotion whose put landed and was not recorded leaves the live feed with a tag fewer than the releases folder's appcast.
+      writeFileSync(join(w.bucket, "appcast.xml"), appcastTo(4, { betaFrom: 2 }));
+      const r = w.ship(["--version", VERSION]);
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(lastTwo(r), [NOT_SAME_FEED, stopped(4)]);
+      assert.equal(existsSync(join(w.run, "build.txt")), false);
+      assert.ok(!w.ranText().includes("build-app.sh"), w.ranText());
+    }));
+
+  it("a source zip that is not on the update host stops at step 3", () =>
+    inWorld((w) => {
+      rmSync(join(w.bucket, "source", SOURCE_NAME));
+      const r = w.ship(["--version", VERSION]);
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(lastTwo(r), [sourceMissing(SOURCE_NAME), stopped(3)]);
+      assert.ok(linesOf(w.ranText()).includes(`curl -sfI --max-time 60 -o /dev/null https://updates.thebrimminsights.com/source/${SOURCE_NAME}`), w.ranText());
+      assert.ok(!w.ranText().includes("build-app.sh"), w.ranText());
+    }));
+
+  it("a releases folder that is not a folder stops at step 4, before the lock", () =>
+    inWorld((w) => {
+      rmSync(w.releases, { recursive: true });
+      const r = w.ship(["--version", VERSION]);
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(lastTwo(r), [noReleasesFolder(w.releases), stopped(4)]);
+      writeFileSync(w.releases, "a file\n");
+      const file = w.ship(["--version", VERSION]);
+      assert.equal(file.status, 1, said(file));
+      assert.deepEqual(lastTwo(file), [noReleasesFolder(w.releases), stopped(4)]);
+    }));
+
+  it("a lock that cannot be taken, though no run holds it, is said plainly", () =>
+    inWorld((w) => {
+      chmodSync(w.releases, 0o555);
+      try {
+        const r = w.ship(["--version", VERSION]);
+        assert.equal(r.status, 1, said(r));
+        assert.deepEqual(lastTwo(r), [lockNotTaken(w.releases, "nothing was built"), stopped(4)]);
+        assert.ok(!r.stdout.includes("process )"), said(r));
+      } finally {
+        chmodSync(w.releases, 0o755);
+      }
+    }));
+
+  it("an unfinished release in the releases folder stops at step 4 with release.sh's own sentence", () =>
+    inWorld((w) => {
+      writeFileSync(join(w.releases, "unfinished-release.txt"), "1.0.5\n");
+      const r = w.ship(["--version", VERSION]);
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(lastTwo(r), [unfinishedThere("1.0.5"), stopped(4)]);
+      assert.equal(existsSync(join(w.run, "build.txt")), false);
+    }));
+
+  it("--commit refuses a commit not on origin/main, one with no ship.sh, and one whose app does not know the launch words", () =>
+    inWorld((w) => {
+      const after = w.commit("after", () => writeFileSync(join(w.repo, "after.txt"), "after\n"));
+      for (const [c, sentence] of [
+        [after, NOT_ON_MAIN],
+        [w.noShip, NO_SHIP_THERE],
+        [w.badWords, launchWordsSentence(["--agent"])],
+      ]) {
+        w.clearRan();
+        const r = w.ship(["--version", VERSION, "--commit", c]);
+        assert.equal(r.status, 1, said(r));
+        assert.deepEqual(lastTwo(r), [sentence, stopped(1)]);
+        assert.equal(existsSync(join(w.run, "source")), false);
+        assert.ok(!w.ranText().includes("ok.test.js"), w.ranText());
+      }
+      w.clearRan();
+      const r = w.ship(["--version", VERSION, "--commit", w.early]);
+      const ran = linesOf(w.ranText());
+      assert.ok(ran.includes("ok.test.js early"), said(r) + w.ranText());
+      assert.ok(!ran.includes("ok.test.js main"));
+      assert.equal(readFileSync(join(w.run, "commit.txt"), "utf8").trim(), w.early);
+    }));
+
+  it("a commit whose tests fail stops at step 2", () =>
+    inWorld((w) => {
+      const bad = w.commit("bad", () => writeFileSync(join(w.tool, "tests", "bad.test.js"), 'import { test } from "node:test";\ntest("bad", () => {\n  throw new Error("bad");\n});\n'));
+      w.setMain(bad);
+      const r = w.ship(["--version", VERSION]);
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(lastTwo(r), [TESTS_FAILED, stopped(2)]);
+    }));
+
+  it("a vendored program not pinned as built stops at step 3", () =>
+    inWorld((w) => {
+      const ffprobe = join(w.vendor, "node", "bin", "ffprobe");
+      const bytes = readFileSync(ffprobe);
+      bytes[bytes.length - 1] ^= 1;
+      writeFileSync(ffprobe, bytes);
+      w.reseal();
+      const r = w.ship(["--version", VERSION]);
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(lastTwo(r), ["node/bin/ffprobe is not the program vendor-built.pin.json names, so no app is built from it.", stopped(3)]);
+    }));
+
+  it("an unknown option, no --version, a step limit it does not take, or --in-worktree from outside a run's folder ends with 2", () =>
+    inWorld((w) => {
+      for (const args of [
+        ["--version", VERSION, "--colour"],
+        [],
+        ["--version", VERSION, "--step-limit", "12=5"],
+        ["--version", VERSION, "--step-limit", "4=soon"],
+        ["--version", VERSION, "--in-worktree", w.main],
+        // A version a Mac's status cannot carry (health-status.js APP_VERSION).
+        ["--version", "1.1.0-beta"],
+        ["--version", "1.0.1-rc1"],
+        ["--version", "1.0.0-RC.1"],
+      ]) {
+        const r = w.ship(args);
+        assert.equal(r.status, 2, `${args.join(" ")}: ${said(r)}`);
+        assert.equal(w.ranText(), "", args.join(" "));
+      }
+      // A pre-release a Mac's status can carry is still taken (1.0.5 is taken by every other test here).
+      const beta = w.ship(["--version", "1.0.0-beta.4", "--print"]);
+      assert.equal(beta.status, 0, said(beta));
+    }));
+});

@@ -6,10 +6,15 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, wr
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CANNOT_TELL, RUNS_LOCK_STALE_MS, idleWhy, launchdPid, markUpdating, pidFromPrint } from "../busy.js";
+import { CANNOT_TELL, RUNS_LOCK_STALE_MS, RUN_LOCK_HELD, idleWhy, launchdPid, markUpdating, pidFromPrint, runLockWhy } from "../busy.js";
+import * as detached from "../detached.js";
 import { lockOf, whenReadyLockOf } from "../detached.js";
+import { installLockFile, workerLockOf } from "../reel-kit-install.js";
+import { macLock } from "../reel-kit-worker.js";
+import { runLockFile } from "../run-lock.js";
 import { lockFile } from "../run.js";
 import { runsFolder, workFolder } from "../settings.js";
+import { workCopyLockOf } from "../workcopy.js";
 
 const TOOL = join(dirname(fileURLToPath(import.meta.url)), "..");
 const BUSY = join(TOOL, "busy.js");
@@ -51,6 +56,13 @@ const oldImportLock = (home, text = "4321") => {
   const file = lockFile("/Volumes/Work/An old folder", tempOf(home));
   mkdirSync(tempOf(home), { recursive: true });
   writeFileSync(file, text);
+  return file;
+};
+/** The one-run lock (run-lock.js), naming `pid` as its holder and written now. */
+const runLock = (home, pid) => {
+  const file = runLockFile(home);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${pid}\n`);
   return file;
 };
 
@@ -202,6 +214,71 @@ describe("idleWhy", () => {
     });
   });
 
+  // A working copy's run and a Reel Kit job hold only locks of their own, so idleWhy reads those too: an update that nobody watches
+  // must never land under one (design 6, "nothing can be at work whenever the install lands"; Phase 3 review, finding 1). The locks
+  // are written where their own modules say, so the paths busy.js reads are pinned to the ones the runs take.
+  it("says a video is being copied for HyperFrames while its working copy's lock is held, never by the episode's folder", () => {
+    withHome((home) => {
+      const folder = "2026-11-09 Jane Client session Mac Studio";
+      holding(workCopyLockOf(home, folder), { pid: 4321, command: "workcopy", nonce: "n" });
+      const line = whyOn(home, { agentPid: null, alive });
+      assert.equal(line, "A video is being copied for HyperFrames (process 4321).");
+      assert.doesNotMatch(line, /Jane|Client/);
+      // A lock left by a run that died holds nothing.
+      assert.equal(whyOn(home, { agentPid: null, alive: () => false }), "");
+    });
+  });
+
+  it("says Reel Kit is at work while a job holds the Mac's worker lock, and is being set up while its install holds its lock", () => {
+    withHome((home) => {
+      assert.equal(macLock(home), workerLockOf(home));
+      holding(macLock(home), { pid: 4321, command: "reelkit start", nonce: "n" });
+      assert.equal(whyOn(home, { agentPid: null, alive }), "A Reel Kit edit is at work (process 4321).");
+      assert.equal(whyOn(home, { agentPid: null, alive: () => false }), "");
+      rmSync(macLock(home));
+      holding(installLockFile(home), { pid: 4321, command: "reelkit install", nonce: "n" });
+      assert.equal(whyOn(home, { agentPid: null, alive }), "Reel Kit is being set up (process 4321).");
+      assert.equal(whyOn(home, { agentPid: null, alive: () => false }), "");
+      // An install holds the worker lock as well once it has begun: it is said as the setting up.
+      holding(macLock(home), { pid: 4321, command: "reelkit install", nonce: "n" });
+      assert.equal(whyOn(home, { agentPid: null, alive }), "Reel Kit is being set up (process 4321).");
+    });
+  });
+
+  it("says these after what it said before: a video being made ready, then one being copied, then Reel Kit", () => {
+    withHome((home) => {
+      const folder = "2026-11-09 a video Mac Studio";
+      holding(whenReadyLockOf(home, folder), { pid: 4321, command: "app" });
+      holding(workCopyLockOf(home, folder), { pid: 4321, command: "workcopy", nonce: "n" });
+      holding(macLock(home), { pid: 4321, command: "reelkit start", nonce: "n" });
+      assert.equal(whyOn(home, { agentPid: null, alive }), "A video is being made ready for HyperFrames (process 4321).");
+      rmSync(whenReadyLockOf(home, folder));
+      assert.equal(whyOn(home, { agentPid: null, alive }), "A video is being copied for HyperFrames (process 4321).");
+      rmSync(workCopyLockOf(home, folder));
+      assert.equal(whyOn(home, { agentPid: null, alive }), "A Reel Kit edit is at work (process 4321).");
+    });
+  });
+
+  it("reads those locks without loading the working copy's or Reel Kit's modules, which install.sh and the app would then need whole", () => {
+    const imports = readFileSync(BUSY, "utf8").split("\n").filter((line) => line.startsWith("import "));
+    assert.deepEqual(imports.filter((line) => /workcopy|reel-kit|setup\//.test(line)), []);
+  });
+
+  it("names those locks by detached.js's names for them, which the working copy and Reel Kit take them by too", () => {
+    // One source for each path: the run that takes a lock and idleWhy, which reads it, can never part.
+    assert.equal(typeof detached.workCopyLockOf, "function");
+    assert.equal(workCopyLockOf, detached.workCopyLockOf);
+    assert.equal(typeof detached.reelKitWorkerLockOf, "function");
+    assert.equal(macLock, detached.reelKitWorkerLockOf);
+    assert.equal(workerLockOf, detached.reelKitWorkerLockOf);
+    assert.equal(typeof detached.reelKitInstallLockOf, "function");
+    assert.equal(installLockFile, detached.reelKitInstallLockOf);
+    const source = readFileSync(BUSY, "utf8");
+    const fromDetached = source.split("\n").find((line) => line.startsWith("import ") && line.endsWith('from "./detached.js";')) ?? "";
+    for (const name of ["workCopyLockOf", "reelKitWorkerLockOf", "reelKitInstallLockOf"]) assert.match(fromDetached, new RegExp(`\\b${name}\\b`), name);
+    assert.doesNotMatch(source, /"workcopy\.lock"|"reel-kit-worker\.lock"|"reel-kit-install\.lock"/, "busy.js spells no lock's name itself");
+  });
+
   it("idle-why says the same with a live marker", () => {
     withHome((home) => {
       const now = Date.now();
@@ -217,6 +294,15 @@ describe("idleWhy", () => {
       assert.equal(held, LOCK);
       assert.equal(markUpdating({ home, now }), true);
       assert.equal(whyOn(home, { agentPid: null, alive, now }), held);
+    });
+  });
+
+  it("never counts the one-run lock: the engine and the pipeline check ask idleWhy from inside a run that holds it", () => {
+    withHome((home) => {
+      runLock(home, 4321);
+      assert.equal(whyOn(home, { agentPid: null, alive }), "");
+      runLock(home, process.pid);
+      assert.equal(whyOn(home, { agentPid: null, alive }), "");
     });
   });
 
@@ -258,6 +344,31 @@ describe("idleWhy", () => {
   it("keeps run.js's half day", () => {
     assert.equal(RUNS_LOCK_STALE_MS, 43200000);
     assert.ok(readFileSync(join(TOOL, "run.js"), "utf8").includes("const STALE_LOCK_MS = 12 * 3600 * 1000;"));
+  });
+});
+
+// The gates in the app (the window's update, upkeep's updater, Uninstall and the move to Applications) ask `node busy.js idle-why`
+// with no other word, and that form counts the one-run lock too, so that none of them lands in the middle of a setup, repair, update
+// or Studio Check (Phase 3 review, Mover.swift:65, the coordinator's ruling). idleWhy and `idle-why --launchd -` never count it.
+describe("runLockWhy", () => {
+  it("says a setup, repair, update or Studio Check is at work while a live process holds the one-run lock", () => {
+    assert.equal(RUN_LOCK_HELD, "A setup, repair, update or Studio Check of BRIMM Video Studio is at work on this Mac.");
+    withHome((home) => {
+      assert.equal(runLockWhy({ home, alive }), "");
+      runLock(home, 4321);
+      assert.equal(runLockWhy({ home, alive }), RUN_LOCK_HELD);
+    });
+  });
+
+  it("a lock whose holder has ended counts as none", () => {
+    withHome((home) => {
+      runLock(home, 4321);
+      assert.equal(runLockWhy({ home, alive: () => false }), "");
+      // A process that has ended, by run-lock.js's own judge of a live holder.
+      const ended = spawnSync(process.execPath, ["-e", ""]).pid;
+      runLock(home, ended);
+      assert.equal(runLockWhy({ home }), "");
+    });
   });
 });
 
@@ -309,6 +420,27 @@ describe("node busy.js idle-why", () => {
       oldImportLock(home, String(process.pid));
       const held = ask(home, words, "");
       assert.deepEqual([held.status, held.stdout], [1, `An import is at work: it holds its lock (process ${process.pid}).\n`]);
+    });
+  });
+
+  it("with no other word, says a setup, repair, update or Studio Check is at work and ends 1 while a live process holds the one-run lock", () => {
+    // The lock is asked before launchd, so this run never reaches this Mac's real launchctl.
+    const source = readFileSync(BUSY, "utf8");
+    const asked = source.indexOf("const held = runLockWhy();");
+    assert.ok(asked > 0 && asked < source.indexOf("agentPid = launchdPid();"), "the one-run lock is asked before launchd");
+    withHome((home) => {
+      // The holder is this test's own process: live, and not the command's.
+      runLock(home, process.pid);
+      const held = ask(home, ["idle-why"]);
+      assert.deepEqual([held.status, held.stdout, held.stderr], [1, `${RUN_LOCK_HELD}\n`, ""]);
+    });
+  });
+
+  it("with --launchd -, which install.sh asks while the engine itself holds the one-run lock, never counts that lock", () => {
+    withHome((home) => {
+      runLock(home, process.pid);
+      const asked = ask(home, ["idle-why", "--launchd", "-"], "");
+      assert.deepEqual([asked.status, asked.stdout], [0, ""]);
     });
   });
 

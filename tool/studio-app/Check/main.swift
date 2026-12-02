@@ -97,6 +97,8 @@ func checkEnvironment(_ args: [String]) -> Never {
 func checkLaunch(_ args: [String]) -> Never {
     switch launchOf(args) {
     case .agent(let rest): emit(["agent": rest])
+    case .upkeep: emit(["upkeep": true])
+    case .end: emit(["end": true])
     case .window: emit(["window": true])
     }
 }
@@ -190,7 +192,7 @@ func barValue(_ b: Bar) -> [String: Any] {
 }
 
 func summaryValue(_ s: Summary) -> [String: Any] {
-    ["id": s.id, "ok": s.ok, "lines": s.lines.map { ["label": $0.label, "value": $0.value] }, "details": orNull(s.details), "needs": orNull(s.needs)]
+    ["id": s.id, "ok": s.ok, "lines": s.lines.map { ["label": $0.label, "value": $0.value] }, "details": orNull(s.details), "needs": orNull(s.needs), "updates": orNull(s.updates)]
 }
 
 func doneValue(_ d: Done) -> [String: Any] {
@@ -209,7 +211,7 @@ func stateValue(_ s: SetupState, undecoded: Int) -> [String: Any] {
         "step": orNull(s.step.map(stepValue)), "question": orNull(s.question.map(questionValue)), "bars": s.bars.map(barValue),
         "review": orNull(s.review.map(summaryValue)), "result": orNull(s.result.map(summaryValue)), "status": orNull(s.status.map(summaryValue)),
         "done": orNull(s.done.map(doneValue)), "failure": orNull(s.failure.map(failureValue)),
-        "running": s.running, "installing": s.installing, "awaitingCheck": s.awaitingCheck, "undecoded": undecoded,
+        "running": s.running, "installing": s.installing, "checking": s.checking, "awaitingCheck": s.awaitingCheck, "undecoded": undecoded,
         "quit": quitRule(s).rawValue, "shouldCheck": shouldCheck(s),
     ]
 }
@@ -597,16 +599,202 @@ func checkWaitedTooLong(_ args: [String]) -> Never {
     emit(waitedTooLong(now: secondsOf(words[0]), began: secondsOf(words[1])))
 }
 
-/// channels: stdin is the build.json.
+/// channels <word>: the channels a Mac whose status says <word> may take.
 func checkChannels(_ args: [String]) -> Never {
-    _ = exactly(0, args, "channels")
-    emit(allowedChannels(build: readInput()))
+    emit(allowedChannels(updates: exactly(1, args, "channels")[0]))
+}
+
+/// channels-after <word> <remembered>: { channels, remember } for a status run that ended with <word>, with <remembered> kept. A "-"
+/// stands for nil: a run that ended with no status, or nothing kept. A remember of null leaves what is kept as it is.
+func checkChannelsAfter(_ args: [String]) -> Never {
+    let words = exactly(2, args, "channels-after")
+    let after = channelsAfterStatus(word: words[0] == "-" ? nil : words[0], remembered: words[1] == "-" ? nil : words[1])
+    emit(["channels": after.channels, "remember": after.remember ?? NSNull()] as [String: Any])
 }
 
 /// updating-commands <app>: { begin, end }, or null.
 func checkUpdatingCommands(_ args: [String]) -> Never {
     guard let commands = updatingCommands(app: exactly(1, args, "updating-commands")[0]) else { emit(nil) }
     emit(["begin": commandValue(commands.begin), "end": commandValue(commands.end)])
+}
+
+// MARK: Upkeep.swift
+
+/// An UpkeepNext as the tests read it: "none", "again" or { update: <word> }.
+func upkeepNextValue(_ next: UpkeepNext) -> Any {
+    switch next {
+    case .none: return "none"
+    case .again: return "again"
+    case .update(let word): return ["update": word]
+    }
+}
+
+/// An age in seconds, or nil for "none".
+func ageOf(_ word: String) -> Double? { word == "none" ? nil : secondsOf(word) }
+
+/// upkeep-next: stdin is upkeep.js's stdout. Prints its UpkeepNext, or null.
+func checkUpkeepNext(_ args: [String]) -> Never {
+    _ = exactly(0, args, "upkeep-next")
+    guard let next = upkeepNext(String(decoding: readInput(), as: UTF8.self)) else { emit(nil) }
+    emit(upkeepNextValue(next))
+}
+
+/// upkeep-command <app> [<word>…].
+func checkUpkeepCommand(_ args: [String]) -> Never {
+    let words = atLeast(1, args, "upkeep-command")
+    emit(commandValue(upkeepCommand(app: words[0], words: Array(words.dropFirst()))))
+}
+
+/// upkeep-line <app> [<noteAge|none>]: runs the app's upkeep.js with the checker's own environment and prints { next, updates, err },
+/// `updates` being the word of an update only. Given the note's age, a line that will not do is answered by noLineNext, as upkeep's run
+/// answers it; without it, by nothing.
+func checkUpkeepLine(_ args: [String]) -> Never {
+    let words = atLeast(1, args, "upkeep-line")
+    if words.count > 2 { fail("upkeep-line takes at most 2 words, and was given \(words.count).") }
+    let noteAge = words.count == 2 ? ageOf(words[1]) : nil
+    let line = upkeepLine(
+        app: words[0], run: { runToEnd($0, environment: ProcessInfo.processInfo.environment) },
+        unread: { words.count == 2 ? noLineNext(noteAge: noteAge) : UpkeepNext.none })
+    let (next, updates): (String, Any)
+    switch line.next {
+    case .none: (next, updates) = ("none", NSNull())
+    case .again: (next, updates) = ("again", NSNull())
+    case .update(let word): (next, updates) = ("update", word)
+    }
+    emit(["next": next, "updates": updates, "err": line.err])
+}
+
+/// no-line <noteAge|none>: what comes next when upkeep.js's line cannot be read, as upkeep-next prints it.
+func checkNoLine(_ args: [String]) -> Never {
+    emit(upkeepNextValue(noLineNext(noteAge: ageOf(exactly(1, args, "no-line")[0]))))
+}
+
+/// upkeep-files <home>: { support, note, marker }.
+func checkUpkeepFiles(_ args: [String]) -> Never {
+    let home = exactly(1, args, "upkeep-files")[0]
+    emit(["support": supportFolder(home: home), "note": upkeepNoteFile(home: home), "marker": updatingMarkerFile(home: home)])
+}
+
+/// window-waits <noteAge|none> <markerAge|none>.
+func checkWindowWaits(_ args: [String]) -> Never {
+    let words = exactly(2, args, "window-waits")
+    emit(windowWaits(noteAge: ageOf(words[0]), markerAge: ageOf(words[1])))
+}
+
+/// slept <last marked> <now>.
+func checkSlept(_ args: [String]) -> Never {
+    let words = exactly(2, args, "slept")
+    emit(slept(lastMarked: secondsOf(words[0]), now: secondsOf(words[1])))
+}
+
+/// upkeep-marker-due <last marked|none> <now> <slept yes|no>: whether upkeep writes the marker, both times awake ones.
+func checkUpkeepMarkerDue(_ args: [String]) -> Never {
+    let words = exactly(3, args, "upkeep-marker-due")
+    emit(upkeepMarkerDue(lastMarked: ageOf(words[0]), now: secondsOf(words[1]), slept: yesNo(words[2])))
+}
+
+/// idle-gave-up <now> <began>.
+func checkIdleGaveUp(_ args: [String]) -> Never {
+    let words = exactly(2, args, "idle-gave-up")
+    emit(idleGaveUp(now: secondsOf(words[0]), began: secondsOf(words[1])))
+}
+
+/// The process number that `word` says.
+func pidOf(_ word: String) -> Int32 {
+    guard let pid = Int32(word) else { fail("\"\(word)\" is not a process number.") }
+    return pid
+}
+
+/// other-copies <me> [<pid>…].
+func checkOtherCopies(_ args: [String]) -> Never {
+    let words = atLeast(1, args, "other-copies")
+    emit(otherCopies(words.dropFirst().map(pidOf), me: pidOf(words[0])))
+}
+
+/// An UpkeepAct as JSON's { act, code }, `code` null but for an end.
+func upkeepActValue(_ act: UpkeepAct) -> [String: Any] {
+    switch act {
+    case .keepWaiting: return ["act": "keepWaiting", "code": NSNull()]
+    case .handOver: return ["act": "handOver", "code": NSNull()]
+    case .endInstalling: return ["act": "endInstalling", "code": NSNull()]
+    case .end(let code): return ["act": "end", "code": code]
+    }
+}
+
+/// The UpdaterSaid that `word` names: unpacking, on-quit, installing-now or ended:<noUpdate>:<failed>:<needsPerson>, each yes or no.
+func updaterSaidOf(_ word: String) -> UpdaterSaid {
+    switch word {
+    case "unpacking": return .unpacking
+    case "on-quit": return .onQuit
+    case "installing-now": return .installingNow
+    default:
+        let parts = word.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 4, parts[0] == "ended" else { fail("\"\(word)\" is not something the updater says.") }
+        return .ended(noUpdate: yesNo(parts[1]), failed: yesNo(parts[2]), needsPerson: yesNo(parts[3]))
+    }
+}
+
+/// after-updater <said> <handingOver yes|no> [<unpackingBegan yes|no>]: { act, code }. Unpacking has not begun unless it is said.
+func checkAfterUpdater(_ args: [String]) -> Never {
+    let words = atLeast(2, args, "after-updater")
+    if words.count > 3 { fail("after-updater takes at most 3 words, and was given \(words.count).") }
+    let unpackingBegan = words.count == 3 ? yesNo(words[2]) : false
+    emit(upkeepActValue(afterUpdater(updaterSaidOf(words[0]), handingOver: yesNo(words[1]), unpackingBegan: unpackingBegan)))
+}
+
+/// unpacking-after <said> <since|none> <now>: when the unpacking the limit counts from began, or null.
+func checkUnpackingAfter(_ args: [String]) -> Never {
+    let words = exactly(3, args, "unpacking-after")
+    emit(unpackingAfter(updaterSaidOf(words[0]), since: ageOf(words[1]), now: secondsOf(words[2])))
+}
+
+/// time-up <now> <began> <unpackingSince|none>: null or { act, code }.
+func checkTimeUp(_ args: [String]) -> Never {
+    let words = exactly(3, args, "time-up")
+    guard let act = timeUp(now: secondsOf(words[0]), began: secondsOf(words[1]), unpackingSince: ageOf(words[2])) else { emit(nil) }
+    emit(upkeepActValue(act))
+}
+
+/// decide <act>…: whether each act in turn is taken by one UpkeepDecision. An act is keepWaiting, handOver, endInstalling,
+/// end:<code>, or handed for the hand-over's own end.
+func checkDecide(_ args: [String]) -> Never {
+    var decision = UpkeepDecision()
+    emit(atLeast(1, args, "decide").map { word -> Bool in
+        switch word {
+        case "keepWaiting": return decision.take(.keepWaiting)
+        case "handOver": return decision.take(.handOver)
+        case "endInstalling": return decision.take(.endInstalling)
+        case "handed": return decision.takeEnd()
+        default:
+            guard word.hasPrefix("end:") else { fail("\"\(word)\" is not keepWaiting, handOver, endInstalling, end:<code> or handed.") }
+            return decision.take(.end(String(word.dropFirst("end:".count))))
+        }
+    })
+}
+
+/// hand-over <again|go|wait|cannotTell> <other copy yes|no>.
+func checkHandOver(_ args: [String]) -> Never {
+    let words = exactly(2, args, "hand-over")
+    let gate: GateNext
+    switch words[0] {
+    case "again": gate = .again
+    case "go": gate = .go
+    case "wait": gate = .wait("Something is at work on this Mac.")
+    case "cannotTell": gate = .cannotTell
+    default: fail("\"\(words[0])\" is not again, go, wait or cannotTell.")
+    }
+    emit(handOverGoes(gate, otherCopy: yesNo(words[1])))
+}
+
+/// window-may-check <in the background yes|no>.
+func checkWindowMayCheck(_ args: [String]) -> Never {
+    emit(windowMayCheck(inBackground: yesNo(exactly(1, args, "window-may-check")[0])))
+}
+
+/// upkeep-sentences: { notice, limits: [idle, update, unpack, fresh, live, slept] }.
+func checkUpkeepSentences(_ args: [String]) -> Never {
+    _ = exactly(0, args, "upkeep-sentences")
+    emit(["notice": updatingNotice, "limits": [upkeepIdleLimit, upkeepUpdateLimit, upkeepUnpackLimit, upkeepNoteFresh, upkeepMarkerLive, upkeepSleptAfter]])
 }
 
 // MARK: The commands
@@ -651,6 +839,24 @@ case "keeps-ask": checkKeepsAsk(rest)
 case "mark-due": checkMarkDue(rest)
 case "waited-too-long": checkWaitedTooLong(rest)
 case "channels": checkChannels(rest)
+case "channels-after": checkChannelsAfter(rest)
 case "updating-commands": checkUpdatingCommands(rest)
+case "upkeep-next": checkUpkeepNext(rest)
+case "upkeep-command": checkUpkeepCommand(rest)
+case "upkeep-line": checkUpkeepLine(rest)
+case "no-line": checkNoLine(rest)
+case "upkeep-files": checkUpkeepFiles(rest)
+case "window-waits": checkWindowWaits(rest)
+case "slept": checkSlept(rest)
+case "upkeep-marker-due": checkUpkeepMarkerDue(rest)
+case "idle-gave-up": checkIdleGaveUp(rest)
+case "other-copies": checkOtherCopies(rest)
+case "after-updater": checkAfterUpdater(rest)
+case "unpacking-after": checkUnpackingAfter(rest)
+case "time-up": checkTimeUp(rest)
+case "decide": checkDecide(rest)
+case "hand-over": checkHandOver(rest)
+case "window-may-check": checkWindowMayCheck(rest)
+case "upkeep-sentences": checkUpkeepSentences(rest)
 default: fail("studio-check does not know the command \"\(command)\".")
 }

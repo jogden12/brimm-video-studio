@@ -6,6 +6,7 @@ import Foundation
 
 let appName = "BRIMM Video Studio"
 let agentLabel = "com.thebrimm.unedited"
+let upkeepLabel = "com.thebrimm.upkeep"
 let guideName = "BRIMM Video Studio Getting Started"
 let workFolderName = "BRIMM Video Work"
 
@@ -97,16 +98,22 @@ func childEnvironment(from: [String: String], home: String, app: String) -> [Str
     return made
 }
 
-/// How the app was started: as the background job, when its first argument is `--agent`, or as the window.
+/// How the app was started: as the background job, when its first argument is `--agent`; as upkeep, when it is `--upkeep`; to end
+/// at once, when it is any other word that starts with two dashes; or as the window.
 enum Launch: Equatable {
     case agent([String])
+    case upkeep
+    case end
     case window
 }
 
-/// What the app's arguments, its own program's name left out, ask for.
+/// What the app's arguments, its own program's name left out, ask for. macOS's own words, such as `-psn_…` and `-NS…`, start with
+/// one dash, so they open the window.
 func launchOf(_ arguments: [String]) -> Launch {
-    guard arguments.first == "--agent" else { return .window }
-    return .agent(Array(arguments.dropFirst()))
+    if arguments.first == "--agent" { return .agent(Array(arguments.dropFirst())) }
+    if arguments.first == "--upkeep" { return .upkeep }
+    guard let first = arguments.first, first.hasPrefix("--") else { return .window }
+    return .end
 }
 
 /// The background job's command line: the app's node with the app's unedited.js and then `rest`.

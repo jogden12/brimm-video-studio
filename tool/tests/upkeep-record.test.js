@@ -1,0 +1,244 @@
+// Upkeep's record (upkeep.json) and its note (upkeep-note.json), and the commands the Swift half calls to keep them: begin, handed and
+// ended (Phase 3 Task 6). Each test has a home of its own; nothing here reaches launchd: `kick` is a stand-in that counts its calls.
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { settingsFile } from "../settings.js";
+import { UPDATING, updatingFile, updatingWhy } from "../busy.js";
+import {
+  ENDED_CODES,
+  FINISH_HELD_MS,
+  FINISH_TRIES,
+  RECORDED,
+  UPKEEP_LOOK_MS,
+  UPKEEP_NOTE_FRESH_MS,
+  readNote,
+  readUpkeep,
+  removeNote,
+  updateFault,
+  upkeepFile,
+  upkeepNoteFile,
+  writeUpkeep
+} from "../upkeep-record.js";
+import { upkeepMain } from "../upkeep.js";
+
+const NOW = Date.parse("2026-12-05T14:00:00.000Z");
+const INSTALLED = { mode: "installed", version: "1.0.0", build: 5, commit: "0123456789abcdef0123456789abcdef01234567", short: "0123456", feed: "https://updates.example.invalid/appcast.xml", channel: "stable", support: "", broken: false };
+const EMPTY = { version: 1, finish: null, outcome: null, looked: null };
+const USAGE = "Say: node upkeep.js, or node upkeep.js begin, or node upkeep.js handed, or node upkeep.js ended --code <code>";
+
+/** Runs `fn` with a new home folder, and takes the folder away after. */
+function withHome(fn) {
+  const home = mkdtempSync(join(tmpdir(), "brimm-upkeep-record-"));
+  try {
+    return fn(home);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+/** upkeepMain with this file's stand-ins: { code, kicks, said, errors }. */
+function run(home, argv, { build = INSTALLED, now = NOW } = {}) {
+  const out = { kicks: 0, said: [], errors: [] };
+  out.code = upkeepMain(argv, { home, build, now: () => now, env: {}, kick: () => out.kicks++, say: (line) => out.said.push(line), sayError: (line) => out.errors.push(line) });
+  return out;
+}
+
+describe("upkeep's record and its note", () => {
+  it("names its files and times", () => {
+    const support = dirname(settingsFile("/h"));
+    assert.equal(upkeepFile("/h"), join(support, "upkeep.json"));
+    assert.equal(upkeepNoteFile("/h"), join(support, "upkeep-note.json"));
+    assert.equal(UPKEEP_NOTE_FRESH_MS, 300000);
+    assert.equal(UPKEEP_LOOK_MS, 10800000);
+    assert.equal(FINISH_TRIES, 3);
+    assert.equal(FINISH_HELD_MS, 86400000);
+    assert.deepEqual(ENDED_CODES, ["none", "needs-person", "download", "timeout", "busy", "window"]);
+    assert.deepEqual(RECORDED, ["none", "needs-person", "download", "timeout"]);
+  });
+
+  it("an empty or broken record reads as the empty one", () => {
+    withHome((home) => {
+      assert.deepEqual(readUpkeep(home), EMPTY);
+      mkdirSync(dirname(upkeepFile(home)), { recursive: true });
+      for (const text of ["{", '{"version":2}', "[]", "null"]) {
+        writeFileSync(upkeepFile(home), text);
+        assert.deepEqual(readUpkeep(home), EMPTY, text);
+      }
+    });
+  });
+
+  it("a record that was written reads back as it was", () => {
+    withHome((home) => {
+      const record = { version: 1, finish: { build: 5, failures: 2, unrecorded: false, at: "2026-12-05T13:00:00.000Z" }, outcome: { code: "timeout", build: 5, at: "2026-12-05T12:00:00.000Z" }, looked: { at: "2026-12-05T12:00:00.000Z" } };
+      assert.equal(writeUpkeep(home, record), true);
+      assert.deepEqual(readUpkeep(home), record);
+      assert.equal(readFileSync(upkeepFile(home), "utf8").endsWith("\n"), true);
+    });
+  });
+
+  it("a note that cannot be read has no build, and no note is null", () => {
+    withHome((home) => {
+      assert.equal(readNote(home, NOW), null);
+      mkdirSync(dirname(upkeepNoteFile(home)), { recursive: true });
+      writeFileSync(upkeepNoteFile(home), '{"version":1,"build":"5"}\n');
+      utimesSync(upkeepNoteFile(home), new Date(NOW), new Date(NOW));
+      assert.deepEqual(readNote(home, NOW + 2000), { build: null, age: 2000 });
+      removeNote(home);
+      assert.equal(existsSync(upkeepNoteFile(home)), false);
+      removeNote(home);
+    });
+  });
+
+  it("a note that is not a file is no note", () => {
+    withHome((home) => {
+      // A folder at the note's name cannot be taken away by removeNote, so it would read as an old note on every run.
+      mkdirSync(upkeepNoteFile(home), { recursive: true });
+      utimesSync(upkeepNoteFile(home), new Date(NOW), new Date(NOW));
+      assert.equal(readNote(home, NOW + 1000), null);
+    });
+  });
+
+  it("begin writes the marker and the note of this build", () => {
+    withHome((home) => {
+      const out = run(home, ["begin"]);
+      assert.equal(out.code, 0);
+      assert.equal(updatingWhy({ home, now: NOW }), UPDATING);
+      assert.equal(readFileSync(upkeepNoteFile(home), "utf8"), '{"version":1,"build":5}\n');
+      // The note begin wrote, its time set to NOW.
+      utimesSync(upkeepNoteFile(home), new Date(NOW), new Date(NOW));
+      assert.deepEqual(readNote(home, NOW + 1000), { build: 5, age: 1000 });
+      assert.deepEqual(out.errors, []);
+      assert.equal(out.kicks, 0);
+    });
+  });
+
+  it("begin that cannot write takes away what it wrote and ends with 1", () => {
+    withHome((home) => {
+      // The note's name is a folder, so the note cannot be renamed into place; the marker is taken away again.
+      mkdirSync(join(upkeepNoteFile(home), "x"), { recursive: true });
+      const out = run(home, ["begin"]);
+      assert.equal(out.code, 1);
+      assert.equal(existsSync(updatingFile(home)), false);
+    });
+  });
+
+  it("handed writes the note again, and its time is the hand-over's", () => {
+    withHome((home) => {
+      assert.equal(run(home, ["begin"]).code, 0);
+      // The note's time is the file system's, so it is set an hour before the real time, not NOW.
+      const old = Date.now() - 3600000;
+      utimesSync(upkeepNoteFile(home), new Date(old), new Date(old));
+      assert.equal(run(home, ["handed"]).code, 0);
+      assert.ok(statSync(upkeepNoteFile(home)).mtimeMs > old + 1000);
+      assert.equal(readFileSync(upkeepNoteFile(home), "utf8"), '{"version":1,"build":5}\n');
+    });
+  });
+
+  it("handed keeps the build begin wrote and renews only the note's time, even once the bundle on disk is the new build", () => {
+    withHome((home) => {
+      assert.equal(run(home, ["begin"]).code, 0);
+      const old = Date.now() - 3600000;
+      utimesSync(upkeepNoteFile(home), new Date(old), new Date(old));
+      // The install landed before the hand-over: handed runs from the swapped bundle, build 6.
+      assert.equal(run(home, ["handed"], { build: { ...INSTALLED, build: 6 } }).code, 0);
+      assert.equal(readFileSync(upkeepNoteFile(home), "utf8"), '{"version":1,"build":5}\n');
+      assert.ok(statSync(upkeepNoteFile(home)).mtimeMs > old + 1000);
+    });
+    // A note that cannot be read, or none at all: handed writes the bundle's build, as it always has.
+    for (const text of ["{", null]) {
+      withHome((home) => {
+        if (text !== null) {
+          mkdirSync(dirname(upkeepNoteFile(home)), { recursive: true });
+          writeFileSync(upkeepNoteFile(home), text);
+        }
+        assert.equal(run(home, ["handed"], { build: { ...INSTALLED, build: 6 } }).code, 0, String(text));
+        assert.equal(readFileSync(upkeepNoteFile(home), "utf8"), '{"version":1,"build":6}\n', String(text));
+      });
+    }
+  });
+
+  it("ended takes the marker and the note away, asks the import to look, and records the outcome", () => {
+    withHome((home) => {
+      const at = new Date(NOW).toISOString();
+      assert.equal(run(home, ["begin"]).code, 0);
+      let out = run(home, ["ended", "--code", "needs-person"]);
+      assert.equal(out.code, 0);
+      assert.equal(existsSync(upkeepNoteFile(home)), false);
+      assert.equal(existsSync(updatingFile(home)), false);
+      assert.equal(out.kicks, 1);
+      assert.deepEqual(readUpkeep(home).outcome, { code: "needs-person", build: 5, at });
+      assert.deepEqual(readUpkeep(home).looked, { at });
+
+      assert.equal(run(home, ["begin"]).code, 0);
+      out = run(home, ["ended", "--code", "none"], { now: NOW + 1000 });
+      assert.equal(out.code, 0);
+      const later = new Date(NOW + 1000).toISOString();
+      assert.deepEqual(readUpkeep(home).outcome, { code: "ok", build: 5, at: later });
+      assert.deepEqual(readUpkeep(home).looked, { at: later });
+
+      for (const code of ["window", "busy"]) {
+        assert.equal(run(home, ["begin"]).code, 0);
+        out = run(home, ["ended", "--code", code], { now: NOW + 5000 });
+        assert.equal(out.code, 0, code);
+        assert.equal(existsSync(upkeepNoteFile(home)), false, code);
+        assert.equal(existsSync(updatingFile(home)), false, code);
+        assert.equal(out.kicks, 1, code);
+        assert.deepEqual(readUpkeep(home).outcome, { code: "ok", build: 5, at: later }, code);
+        assert.deepEqual(readUpkeep(home).looked, { at: later }, code);
+      }
+    });
+  });
+
+  it("ended keeps what the record says of a finish", () => {
+    withHome((home) => {
+      const finish = { build: 5, failures: 1, unrecorded: false, at: "2026-12-05T13:00:00.000Z" };
+      assert.equal(writeUpkeep(home, { version: 1, finish, outcome: null, looked: null }), true);
+      assert.equal(run(home, ["ended", "--code", "download"]).code, 0);
+      assert.deepEqual(readUpkeep(home).finish, finish);
+      assert.equal(readUpkeep(home).outcome.code, "download");
+    });
+  });
+
+  it("updateFault says this build's outcome, and passes over an older build's", () => {
+    const at = new Date(NOW).toISOString();
+    assert.equal(updateFault({ ...EMPTY, outcome: { code: "timeout", build: 5, at } }, INSTALLED), "timeout");
+    assert.equal(updateFault({ ...EMPTY, outcome: { code: "ok", build: 5, at } }, INSTALLED), "");
+    assert.equal(updateFault(EMPTY, INSTALLED), "");
+    assert.equal(updateFault({ ...EMPTY, outcome: { code: "needs-person", build: 4, at } }, INSTALLED), "");
+  });
+
+  it("updateFault passes over the outcome a finish wrote, and says one written after it", () => {
+    const at = new Date(NOW).toISOString();
+    const later = new Date(NOW + 1000).toISOString();
+    const finish = { build: 5, failures: 1, unrecorded: false, at };
+    assert.equal(updateFault({ ...EMPTY, finish, outcome: { code: "install", build: 5, at } }, INSTALLED), "");
+    assert.equal(updateFault({ ...EMPTY, finish: { ...finish, unrecorded: true }, outcome: { code: "unfinished", build: 5, at } }, INSTALLED), "");
+    assert.equal(updateFault({ ...EMPTY, finish, outcome: { code: "needs-person", build: 5, at: later } }, INSTALLED), "needs-person");
+    assert.equal(updateFault({ ...EMPTY, finish, outcome: { code: "not-installed", build: 5, at: later } }, INSTALLED), "not-installed");
+    assert.equal(updateFault({ ...EMPTY, finish: { ...finish, build: 4 }, outcome: { code: "timeout", build: 5, at } }, INSTALLED), "timeout");
+  });
+
+  it("any other words, or a build that is not installed, say how it is called and end with 2", () => {
+    const cases = [
+      { argv: ["begin", "x"] },
+      { argv: ["ended"] },
+      { argv: ["ended", "--code", "later"] },
+      { argv: ["start"] },
+      { argv: ["begin"], build: { mode: "dev" } },
+      { argv: ["handed"], build: { ...INSTALLED, broken: true } }
+    ];
+    for (const { argv, build } of cases) {
+      withHome((home) => {
+        const out = run(home, argv, { build });
+        assert.equal(out.code, 2, argv.join(" "));
+        assert.deepEqual(out.errors, [USAGE], argv.join(" "));
+        assert.deepEqual(out.said, []);
+        assert.equal(out.kicks, 0);
+        assert.equal(existsSync(dirname(settingsFile(home))), false, argv.join(" "));
+      });
+    }
+  });
+});

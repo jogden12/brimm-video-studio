@@ -7,7 +7,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BUILD_FILE, NEWER_SAY, REPAIR, VERSION, UPDATE_SAY, brokenLine, buildOf, forThisMac, isInstalled, repairLine } from "../build.js";
+import { BUILD_FILE, NEWER_REACHES, NEWER_SAY, REPAIR, VERSION, UPDATE_SAY, brokenLine, buildOf, forThisMac, isInstalled, repairLine } from "../build.js";
 import { commitOf, thisCheckout } from "../filing.js";
 import { handoffFaultV2 } from "../handoff-v2.js";
 
@@ -107,7 +107,8 @@ describe("whether a Mac has BRIMM Video Studio installed", () => {
     assert.equal(repairLine(buildOf(checkout(WHOLE))), "Open BRIMM Video Studio and choose Repair. If that does not help, ask help@example.invalid.");
     assert.equal(repairLine(buildOf(checkout({ ...WHOLE, support: "" }))), REPAIR);
     assert.equal(brokenLine(buildOf(checkout("{"))), "This Mac's BRIMM Video Studio cannot read its own build file. Open BRIMM Video Studio and choose Repair.");
-    assert.equal(UPDATE_SAY, 'Say "update Studio" to update this Mac.');
+    assert.equal(UPDATE_SAY, "BRIMM Video Studio keeps itself up to date.");
+    assert.equal(NEWER_REACHES, "The newer version reaches this Mac by itself within a day or two. Until then, ask Jason.");
     assert.equal(isInstalled(buildOf(checkout(WHOLE))), true);
     for (const b of [{ mode: "dev" }, undefined, null]) assert.equal(isInstalled(b), false);
   });
@@ -116,11 +117,11 @@ describe("whether a Mac has BRIMM Video Studio installed", () => {
     const newer = Object.assign(new Error("Jason has a newer BRIMM Video Studio. Ask him to update this Mac."), { code: "NEWER" });
     const installed = buildOf(checkout(WHOLE));
     const told = forThisMac(newer, installed);
-    assert.equal(NEWER_SAY, 'the episode was written by a newer BRIMM Video Studio. Say "update Studio" to update this Mac.');
+    assert.equal(NEWER_SAY, "the episode was written by a newer BRIMM Video Studio, which reaches this Mac by itself within a day or two. Until then, ask Jason.");
     assert.equal(told.message, NEWER_SAY);
     assert.equal(told.code, "NEWER");
     assert.equal(told instanceof Error, true);
-    assert.doesNotMatch(told.message, /Jason|install\.sh|Terminal|node/);
+    assert.doesNotMatch(told.message, /Jason has a newer|install\.sh|Terminal|node/);
     // A checkout keeps episode.js's own words: Jason is at hand there.
     for (const b of [buildOf(checkout()), { mode: "dev" }, undefined, null]) assert.equal(forThisMac(newer, b), newer);
     // Nothing else is touched, installed or not.

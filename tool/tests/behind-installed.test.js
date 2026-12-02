@@ -1,5 +1,6 @@
-// `behind` on an installed Mac (Phase 3, Task 3): the update feed is read in place of git, and her folder and the toolchain are
-// told in the app's words ("choose Repair"). The feed is a stand-in, git is never reached, and every program `behind` runs is written down.
+// `behind` on an installed Mac: Studio keeps itself up to date, so the update feed is never asked and no line of versions is said (the
+// distribution redesign, Phase 3), and her folder and the toolchain are told in the app's words ("choose Repair"). The feed is a stand-in
+// that keeps its calls, git is never reached, and every program `behind` runs is written down.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -11,7 +12,6 @@ import { dropWords } from "../guide.js";
 import { UNFINISHED, setUpFile, writeSetUp } from "../set-up.js";
 import { dropFolderOf, readSettings, writeSettings } from "../settings.js";
 import { writeStudio } from "../studio.js";
-import { UPDATE_EVERY_MS, updateCheckFile } from "../update-check.js";
 import { setup } from "./episodes.js";
 
 const INSTALLED = { mode: "installed", version: "1.4.2", build: 142, commit: "0123456789abcdef0123456789abcdef01234567", short: "0123456", feed: "https://updates.example.invalid/appcast.xml", channel: "stable", support: "help@example.invalid", broken: false };
@@ -21,7 +21,7 @@ const OFFLINE = "Could not check for a newer BRIMM Video Studio. Is this Mac off
 const NODE = "/opt/homebrew/bin/node";
 const NOW = Date.parse("2026-11-09T10:00:00-06:00");
 
-const item = ({ build, version }) => `<item><title>Version ${version}</title><sparkle:version>${build}</sparkle:version><sparkle:shortVersionString>${version}</sparkle:shortVersionString><enclosure url="https://updates.example.invalid/s.zip" length="1" type="application/octet-stream" sparkle:edSignature="x"/></item>`;
+const item = ({ build, version, channel = "" }) => `<item><title>Version ${version}</title><sparkle:version>${build}</sparkle:version><sparkle:shortVersionString>${version}</sparkle:shortVersionString>${channel && `<sparkle:channel>${channel}</sparkle:channel>`}<enclosure url="https://updates.example.invalid/s.zip" length="1" type="application/octet-stream" sparkle:edSignature="x"/></item>`;
 const appcast = (...items) => `<?xml version="1.0" encoding="utf-8"?><rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><title>BRIMM Video Studio</title>${items.map(item).join("")}</channel></rss>`;
 /** A fetch stand-in: answers text as a 200 or an Error by rejecting; keeps its calls. */
 const feed = (answer) => {
@@ -48,37 +48,20 @@ const behindBy = (n) => {
 };
 
 describe("behind: on an installed Mac", () => {
-  it("says a newer one is ready, and runs no git", async () => {
-    const t = setup();
-    const f = NEWER_FEED();
-    const r = await on(t, f.fetch);
-    assert.deepEqual([r.code, r.said], [0, [NEWER]]);
-    assert.deepEqual(r.runs, []);
-    assert.equal(f.calls[0].url, INSTALLED.feed);
-    t.done();
-  });
-  it("says this Mac has the newest one", async () => {
-    const t = setup();
-    const r = await on(t, NEWEST_FEED().fetch);
-    assert.deepEqual([r.code, r.said], [0, [NEWEST]]);
-    t.done();
-  });
-  it("says it could not check when the feed cannot be reached", async () => {
-    const t = setup();
-    const r = await on(t, feed(new Error("offline")).fetch);
-    assert.deepEqual([r.code, r.said, r.runs], [0, [OFFLINE], []]);
-    t.done();
-  });
-  it("asks the feed at most once a day, as the clock goes", async () => {
-    const t = setup();
-    const f = NEWEST_FEED();
-    await on(t, f.fetch);
-    await on(t, f.fetch);
-    assert.equal(f.calls.length, 1);
-    await on(t, f.fetch, { now: () => NOW + UPDATE_EVERY_MS });
-    assert.equal(f.calls.length, 2);
-    assert.equal(JSON.parse(readFileSync(updateCheckFile(t.home), "utf8")).feed, INSTALLED.feed);
-    t.done();
+  it("says nothing of versions, and asks the feed nothing", async () => {
+    const BETA_FEED = () => feed(appcast({ build: 150, version: "1.5.0", channel: "beta" }));
+    for (const [name, make, settings] of [["newer", NEWER_FEED, {}], ["newest", NEWEST_FEED, {}], ["offline", () => feed(new Error("offline")), {}], ["beta, early", BETA_FEED, { updates: "early" }]]) {
+      const t = setup();
+      if (settings.updates) writeSettings(t.home, settings);
+      const f = make();
+      const r = await on(t, f.fetch);
+      assert.equal(r.code, 0, name);
+      for (const line of [NEWER, NEWEST, OFFLINE]) assert.ok(!r.said.includes(line), `${name}: ${line}`);
+      assert.deepEqual(r.said, [], name);
+      assert.deepEqual(f.calls, [], name);
+      assert.deepEqual(r.runs, [], name);
+      t.done();
+    }
   });
   it("says its build file cannot be read, and checks nothing, when it is broken", async () => {
     const t = setup();
@@ -94,7 +77,7 @@ describe("behind: on an installed Mac", () => {
     const skill = join(folder, ".claude", "skills", "brimm-edit", "SKILL.md");
     writeFileSync(skill, readFileSync(skill, "utf8").replace(/\| "Show me the Reels".*\n/, ""));
     const r = await on(t, NEWEST_FEED().fetch);
-    assert.deepEqual(r.said, [NEWEST, "The folder for Claude on this Mac is out of date: an older BRIMM Video Studio wrote it. Open BRIMM Video Studio and choose Repair when it suits, then start a new chat."]);
+    assert.deepEqual(r.said, ["The folder for Claude on this Mac is out of date: an older BRIMM Video Studio wrote it. Open BRIMM Video Studio and choose Repair when it suits, then start a new chat."]);
     assert.ok(!r.said.some((x) => /settings\.js|install\.sh|Jason/.test(x)));
     t.done();
   });
@@ -102,19 +85,19 @@ describe("behind: on an installed Mac", () => {
     const t = setup();
     writeSettings(t.home, { app: "hyperframes" });
     const r = await on(t, NEWEST_FEED().fetch);
-    assert.deepEqual(r.said, [NEWEST, `HyperFrames' command line on this Mac is not the one Studio needs. Open BRIMM Video Studio and choose Repair when it suits. (Studio is pinned to version ${PIN.version}, and this Mac has none.)`]);
+    assert.deepEqual(r.said, [`HyperFrames' command line on this Mac is not the one Studio needs. Open BRIMM Video Studio and choose Repair when it suits. (Studio is pinned to version ${PIN.version}, and this Mac has none.)`]);
     t.done();
   });
   it("behind says an update is not finished", async () => {
     for (const record of [{ ...INSTALLED, build: 141, version: "1.4.1" }, null]) {
       const t = setup();
       const r = await on(t, NEWEST_FEED().fetch, {}, { record });
-      assert.deepEqual([r.code, r.said], [0, [UNFINISHED, NEWEST]], JSON.stringify(record));
+      assert.deepEqual([r.code, r.said], [0, [UNFINISHED]], JSON.stringify(record));
       t.done();
     }
     const t = setup();
     const r = await on(t, NEWEST_FEED().fetch);
-    assert.deepEqual([r.code, r.said], [0, [NEWEST]]);
+    assert.deepEqual([r.code, r.said], [0, []]);
     t.done();
   });
   it("still refuses first when the lock is loosened, and asks the feed nothing", async () => {
@@ -152,7 +135,7 @@ describe("behind: on an installed Mac, a new node", () => {
     let asked = 0;
     const kicks = [];
     const r = await on(t, NEWEST_FEED().fetch, { agentPid: () => null, agentNode: () => { asked++; return "/opt/homebrew/Cellar/node/25.1.0/bin/node"; }, kickstart: () => kicks.push("kick") });
-    assert.deepEqual(r.said, [NEWEST]);
+    assert.deepEqual(r.said, []);
     assert.equal(asked, 0);
     assert.deepEqual(kicks, []);
     t.done();
@@ -169,7 +152,7 @@ describe("behind: on an installed Mac, what macOS answered the import", () => {
     const t = setup();
     writeAccess(t.home, { version: 1, places: {}, looking: { place: "drop", pid: 4242, at: NOW - ASKING_MS - 1000 }, told: {} });
     const r = await on(t, NEWEST_FEED().fetch, { agentPid: () => 4242 });
-    assert.deepEqual(r.said, [NEWEST, `The import has waited more than a minute to look in ${wordsOf(t)}. If a box on this Mac's screen asks whether "BRIMM Video Studio" may look in it, choose Allow, and the import goes on.`]);
+    assert.deepEqual(r.said, [`The import has waited more than a minute to look in ${wordsOf(t)}. If a box on this Mac's screen asks whether "BRIMM Video Studio" may look in it, choose Allow, and the import goes on.`]);
     t.done();
   });
 
@@ -177,7 +160,7 @@ describe("behind: on an installed Mac, what macOS answered the import", () => {
     const t = setup();
     writeAccess(t.home, { version: 1, places: { drop: { state: "refused", code: "EPERM", at: NOW, since: NOW, folder: dropOf(t), node: NODE } }, looking: null, told: {} });
     const r = await on(t, NEWEST_FEED().fetch);
-    assert.deepEqual(r.said, [NEWEST, `This Mac does not let the import look in ${wordsOf(t)}, so the videos you drop wait. In System Settings, under Privacy & Security, Files and Folders, turn on its switches under "BRIMM Video Studio". Then say "look again".`]);
+    assert.deepEqual(r.said, [`This Mac does not let the import look in ${wordsOf(t)}, so the videos you drop wait. In System Settings, under Privacy & Security, Files and Folders, turn on its switches under "BRIMM Video Studio". Then say "look again".`]);
     assert.equal(r.said.at(-1), accessLine({ kind: "refused", place: "drop", code: "EPERM" }, { placeWords: wordsOf(t), switchName: "its switches", name: APP }));
     t.done();
   });

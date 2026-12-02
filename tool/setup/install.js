@@ -17,7 +17,8 @@ export const LABELS = {
   hyperframes: "HyperFrames tools",
   chrome: "Chrome for HyperFrames",
   installer: "Setting up this Mac",
-  claude: "Asking Claude from the background job"
+  claude: "Asking Claude from the background job",
+  check: "Checking this Mac"
 };
 
 /** The bar's guess of the model's size. Nothing is checked against it. */
@@ -418,9 +419,11 @@ export async function signIn({ home, tools, claude, programs, ask, timeoutMs = 3
 }
 
 /** The arguments the installer is given. A fresh Mac names its folders; a held, taken-over or installed Mac gives only its machine and
-    the root of its settings, and the installer keeps the folders those hold. With `print`, --print stands where --yes stood. */
-export function installerArgs(answers, { app, tools, print = false }) {
-  const head = [print ? "--print" : "--yes", "--machine", answers.machine, "--tools", tools, "--app", app];
+    the root of its settings, and the installer keeps the folders those hold. With `print`, --print stands where --yes stood. With
+    `fromUpkeep`, --from-upkeep follows the app: upkeep started this update, so the installer writes upkeep's launch agent and
+    leaves it loaded as it is. */
+export function installerArgs(answers, { app, tools, print = false, fromUpkeep = false }) {
+  const head = [print ? "--print" : "--yes", "--machine", answers.machine, "--tools", tools, "--app", app, ...(fromUpkeep ? ["--from-upkeep"] : [])];
   return answers.kind === "fresh" ? [...head, "--drop-folder", answers.drop, "--exports-folder", answers.exports, answers.root] : [...head, answers.root];
 }
 

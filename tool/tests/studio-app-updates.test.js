@@ -201,17 +201,31 @@ describe("the marker's times", { skip: noChecker }, () => {
 });
 
 describe("the channels and the commands", { skip: noChecker }, () => {
-  it("a beta build allows the beta channel, and any other allows none", () => {
-    const channels = (text) => ask("channels", [], { input: text });
-    assert.deepEqual(channels('{"channel":"beta","version":"1.0.0-beta.2"}'), ["beta"]);
-    assert.deepEqual(channels('{"channel":"stable"}'), []);
-    assert.deepEqual(channels('{"channel":"Beta"}'), []);
-    assert.deepEqual(channels('{"channel":" beta"}'), []);
-    assert.deepEqual(channels('{"channel":["beta"]}'), []);
-    assert.deepEqual(channels("{}"), []);
-    assert.deepEqual(channels('["beta"]'), []);
-    assert.deepEqual(channels("not JSON"), []);
+  it("an early Mac allows the beta channel, and any other word allows none", () => {
+    const channels = (word) => ask("channels", [word]);
+    assert.deepEqual(channels("early"), ["beta"]);
+    assert.deepEqual(channels("proven"), []);
+    assert.deepEqual(channels("Early"), []);
+    assert.deepEqual(channels(" early"), []);
+    assert.deepEqual(channels("beta"), []);
     assert.deepEqual(channels(""), []);
+  });
+
+  it("a status's word is kept, and a run that ends with no status asks for what this Mac last said", () => {
+    // "-" stands for nil: no word (the run ended with no status), or nothing kept.
+    const after = (word, remembered) => ask("channels-after", [word, remembered]);
+    // A run that ends in failure "engine" with no status, after an earlier "early": still the beta channel, and "early" stays kept.
+    assert.deepEqual(after("-", "early"), { channels: ["beta"], remember: null });
+    // A status that says "proven" gives none and keeps "proven", over an earlier "early".
+    assert.deepEqual(after("proven", "early"), { channels: [], remember: "proven" });
+    assert.deepEqual(after("proven", "-"), { channels: [], remember: "proven" });
+    // A Mac that has never had a status gets none.
+    assert.deepEqual(after("-", "-"), { channels: [], remember: null });
+    // A status that says "early" gives the beta channel and keeps "early"; any other word is kept as "proven".
+    assert.deepEqual(after("early", "-"), { channels: ["beta"], remember: "early" });
+    assert.deepEqual(after("Early", "early"), { channels: [], remember: "proven" });
+    assert.deepEqual(after("", "early"), { channels: [], remember: "proven" });
+    assert.deepEqual(after("-", "proven"), { channels: [], remember: null });
   });
 
   it("the two commands are busy.js's, from the bundle's own node", () => {

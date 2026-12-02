@@ -1,0 +1,451 @@
+// Upkeep: the second background job (design 5 and 6). The launch agent com.thebrimm.upkeep starts the app's own program with --upkeep
+// every fifteen minutes while the Mac is awake. That program is in two halves. This file is the first, and makes every decision: it
+// finishes an update the app has yet to finish on this Mac, runs the day's Studio Check, and says when a newer build should be taken
+// while the Mac is quiet. The Swift half does only the updater's step, and only when this file's line says so. While an update is under
+// way the Swift half calls this file to keep the update marker (busy.js's), upkeep's note of the build that began it, and the update's
+// outcome in upkeep's record (upkeep-record.js): `begin` when the update begins, `handed` at the hand-over, just before the bundle is
+// swapped, and `ended --code <code>` when the updater's cycle ended with nothing installed. The Swift half writes no file itself.
+//
+//   node upkeep.js                    the run: one line, {"next":"none"|"update"|"again","updates":"early"|"proven"}; always 0
+//   node upkeep.js begin              the marker and the note of this build; 0, or 1 when either could not be written
+//   node upkeep.js handed             the note written again with begin's build, its time the hand-over's; 0, or 1 when it could not be
+//                                     written
+//   node upkeep.js ended --code <c>   the marker and the note taken away, the import asked to look, the outcome recorded; 0
+import { spawn, spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { buildOf, isInstalled } from "./build.js";
+import { AGENT_LABEL, KICK_TIMEOUT_MS, endUpdating, idleWhy, markUpdating, quietWhy, updatingWhy } from "./busy.js";
+import { homeRefusal, studioHome } from "./home.js";
+import { isMain } from "./is-main.js";
+import { releaseRunLock, runLockHolder, takeRunLock } from "./run-lock.js";
+import { unfinished } from "./set-up.js";
+import { updatesOf } from "./settings.js";
+import {
+  ENDED_CODES,
+  FINISH_HELD_MS,
+  FINISH_TRIES,
+  RECORDED,
+  UPKEEP_LOOK_MS,
+  UPKEEP_NOTE_FRESH_MS,
+  readNote,
+  readUpkeep,
+  removeNote,
+  writeNote,
+  writeUpkeep
+} from "./upkeep-record.js";
+
+/** The command's usage line. */
+const USAGE = "Say: node upkeep.js, or node upkeep.js begin, or node upkeep.js handed, or node upkeep.js ended --code <code>";
+
+/** This file's own checkout: the folder that holds tool/. */
+const OWN_CHECKOUT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+/** The record command `argv` asks for, as { word, code }, or null when it is no such command. */
+function commandOf(argv) {
+  if (argv.length === 1 && (argv[0] === "begin" || argv[0] === "handed")) return { word: argv[0] };
+  if (argv.length === 3 && argv[0] === "ended" && argv[1] === "--code" && ENDED_CODES.includes(argv[2])) return { word: "ended", code: argv[2] };
+  return null;
+}
+
+/** The environment the engine is started with, made from scratch as the app's own childEnvironment (Core.swift) makes it: HOME,
+    LANG, and a PATH of the app's tools and the system's folders, with USER, LOGNAME and TMPDIR from `base` when it has them. Nothing
+    else of `base` (NODE_OPTIONS among it) reaches the engine. */
+export function engineEnv(base, tools) {
+  const made = { HOME: base.HOME, LANG: "en_US.UTF-8", PATH: `${tools}:/usr/bin:/bin:/usr/sbin:/sbin` };
+  for (const name of ["USER", "LOGNAME", "TMPDIR"]) {
+    if (base[name] !== undefined) made[name] = base[name];
+  }
+  return made;
+}
+
+/** How long a finish may send no event that changes something before the engine's installer runs: thirty minutes. Its input is then
+    ended, as a cancel. */
+export const FINISH_STALL_MS = 1800000;
+
+/**
+ * Runs the engine's update with no window: `node engine --run update --app <app> --tools <tools> --protocol 1 --from-upkeep`. Its
+ * stdin is a pipe that nothing is written to, since the engine reads stdin closing as a cancel. It is ended once the engine has
+ * exited, or sooner in one case: until the engine's installer itself is about to run (its progress event { part: "installer", state:
+ * "running" }, which the engine sends once its installer may run), a finish that has sent no event that changes something (a new
+ * step, a part's state, or a bar's done) for FINISH_STALL_MS has its input ended, which the engine takes as a cancel, and it gives
+ * { code: "timeout" }. So the stages' downloads before the installer are under the limit, and a stage that sends its bar again at the
+ * same size, as a stalled download does, does not keep it alive. Once the installer runs there is no limit: the installer is never
+ * stopped halfway, as the window's own rule is. Its stdout's lines (split at a line feed only) are read as the protocol's events, and
+ * its stderr goes where upkeep's does. Gives { outcome } of the last `done` event or { code } of the last `error` event, whichever
+ * came last, and { code: "engine" } when neither came or the engine could not be started; after the limit ran out, { code: "timeout" }
+ * unless the engine went on regardless (its installer could already run) and ended with an error or an outcome other than cancelled.
+ * Never rejects.
+ */
+export function finishWith({ node, engine, app, tools, env, spawn: start = spawn }) {
+  return new Promise((done) => {
+    let answer = null;
+    let rest = "";
+    let settled = false;
+    let child;
+    // The stall's limit: it starts again with each event that changes something, until the engine's installer runs or the engine has
+    // exited. `stalled` says that it ran out and the engine's input was ended. `step` is the last step's id, and `bars` each part's
+    // last state and done, as text.
+    let limited = true;
+    let stalled = false;
+    let timer = null;
+    let step = null;
+    const bars = new Map();
+    /** Whether `event` changes something: a new step, or a part's state or its bar's done. */
+    const changes = (event) => {
+      if (event.event === "step") {
+        const fresh = event.id !== step;
+        step = event.id;
+        return fresh;
+      }
+      if (event.event !== "progress") return false;
+      const shown = JSON.stringify([event.state, event.done]);
+      const fresh = bars.get(event.part) !== shown;
+      bars.set(event.part, shown);
+      return fresh;
+    };
+    const endInput = () => {
+      try {
+        child.stdin.end();
+      } catch (e) {
+        // An input that is already gone needs no end.
+      }
+    };
+    const unwatch = () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+    };
+    const watch = () => {
+      unwatch();
+      if (!limited || stalled) return;
+      timer = setTimeout(() => {
+        timer = null;
+        stalled = true;
+        endInput();
+      }, FINISH_STALL_MS);
+    };
+    const settle = () => {
+      if (settled) return;
+      settled = true;
+      unwatch();
+      // An engine whose installer could already run when its input was ended goes on, and its own outcome is the finish's.
+      const cancelled = answer === null || answer.outcome === "cancelled";
+      done(stalled && cancelled ? { code: "timeout" } : (answer ?? { code: "engine" }));
+    };
+    const take = (line) => {
+      let event;
+      try {
+        event = JSON.parse(line);
+      } catch (e) {
+        // A line that is not JSON is no event.
+        return;
+      }
+      if (event === null || typeof event !== "object" || typeof event.event !== "string") return;
+      if (event.event === "progress" && event.part === "installer" && event.state === "running") limited = false;
+      if (event.event === "done" && typeof event.outcome === "string") answer = { outcome: event.outcome };
+      else if (event.event === "error" && typeof event.code === "string") answer = { code: event.code };
+      if (changes(event) || !limited) watch();
+    };
+    try {
+      child = start(node, [engine, "--run", "update", "--app", app, "--tools", tools, "--protocol", "1", "--from-upkeep"], { env, stdio: ["pipe", "pipe", "inherit"] });
+    } catch (e) {
+      settle();
+      return;
+    }
+    child.on("error", settle);
+    child.stdin.on("error", () => {});
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      rest += chunk;
+      const lines = rest.split("\n");
+      rest = lines.pop();
+      for (const line of lines) take(line);
+    });
+    child.on("exit", () => {
+      limited = false;
+      unwatch();
+      endInput();
+    });
+    child.on("close", () => {
+      if (rest) take(rest);
+      settle();
+    });
+    watch();
+  });
+}
+
+/** The engine's finish for a run in `env`: finishWith, in engineEnv(env, tools). A run that names a home of its own (BRIMM_VIDEO_HOME,
+    which only a test or a by-hand run sets) starts nothing and gives { code: "busy" }, so that the record stays as it was and the run
+    ends with "none", as the kick is held back for it: the engine works only on the real HOME, so its update would be of this Mac and
+    not of the home the run decided on. Nor is the engine ever handed BRIMM_VIDEO_HOME, since its installer would then write launch
+    agents from a made-up home. */
+export function engineFinish(env, { node, engine, app, tools, spawn: start }) {
+  if (env.BRIMM_VIDEO_HOME !== undefined) return Promise.resolve({ code: "busy" });
+  return finishWith({ node, engine, app, tools, env: engineEnv(env, tools), spawn: start });
+}
+
+/** The modules only the run loads, so that begin, handed and ended stay quick: setup's checks, Studio Check, the feed's check and the
+    status's names. */
+const loadRun = () => Promise.all([import("./setup/checks.js"), import("./health.js"), import("./update-check.js"), import("./health-status.js")]);
+
+/**
+ * The run's deps beyond the command line's, as upkeepMain takes them, for the copy whose checkout is `checkout`: its app is three
+ * folders up, its tools in the app's node folder, and its engine in its own tool/setup. `load` gives the run's modules (loadRun's);
+ * one that cannot be loaded is a throw in the run, which still prints its one line, since kind is asked first and throws it. `spawn`
+ * starts the engine (node's own when it is not given).
+ */
+export async function runDeps({ home, checkout, build, now, env, load = loadRun, spawn: start }) {
+  const app = resolve(checkout, "..", "..", "..");
+  const tools = join(app, "Contents", "Resources", "node", "bin");
+  const node = process.execPath;
+  const engine = join(checkout, "tool", "setup", "engine.js");
+  let loaded = null;
+  let loadFault = null;
+  try {
+    loaded = await load();
+  } catch (e) {
+    loadFault = e;
+  }
+  const [{ kindOf }, { studioCheck }, { checkForUpdate }, { localStatusFile }] = loaded ?? [{}, {}, {}, {}];
+  return {
+    kind: () => {
+      if (loadFault) throw loadFault;
+      return kindOf({ home, checkout });
+    },
+    holder: () => runLockHolder({ home }),
+    takeLock: () => takeRunLock({ home }),
+    releaseLock: () => releaseRunLock({ home }),
+    idle: () => idleWhy({ home }),
+    quiet: () => quietWhy({ home, now: now() }),
+    finish: () => engineFinish(env, { node, engine, app, tools, spawn: start }),
+    check: () => studioCheck({ home, app, tools, build, now: now() }),
+    status: () => {
+      try {
+        const status = JSON.parse(readFileSync(localStatusFile(home), "utf8"));
+        return status !== null && typeof status === "object" && !Array.isArray(status) ? status : null;
+      } catch (e) {
+        return null;
+      }
+    },
+    look: ({ updates }) => checkForUpdate({ build, home, now: now(), updates, maxAgeMs: UPKEEP_LOOK_MS })
+  };
+}
+
+/** The time `at` (an ISO time) gives, as ms. */
+const msOf = (at) => Date.parse(at);
+
+/** Whether `at` (an ISO time) is less than `limit` before `now`, and not more than `limit` after it, as busy.js's updatingWhy counts
+    the marker's time: a time the clock has since gone back from by more than the limit is old, not recent until it catches up. */
+const within = (at, limit, now) => now - msOf(at) < limit && msOf(at) - now <= limit;
+
+/** The record after a finish of `build` ended with `result` ({ outcome } or { code }); `stillUnfinished` is whether this Mac's
+    set-up.json is still not of this build. An engine that ended busy changes nothing. Pure. */
+export function afterFinish(record, build, result, stillUnfinished, now) {
+  if (result?.code === "busy") return record;
+  const at = new Date(now).toISOString();
+  const prev = record?.finish && record.finish.build === build.build ? record.finish.failures : 0;
+  if (result?.outcome === "updated" && !stillUnfinished) return { ...record, finish: null, outcome: { code: "ok", build: build.build, at } };
+  if (result?.outcome === "updated") return { ...record, finish: { build: build.build, failures: prev + 1, unrecorded: true, at }, outcome: { code: "unfinished", build: build.build, at } };
+  const code = typeof result?.code === "string" ? result.code : "engine";
+  return { ...record, finish: { build: build.build, failures: prev + 1, unrecorded: false, at }, outcome: { code, build: build.build, at } };
+}
+
+/** Whether a finish of `build` is held: it failed FINISH_TRIES times for this build, or ended without set-up.json written, less than
+    FINISH_HELD_MS ago (within). Pure. */
+export function heldBack(record, build, now) {
+  const finish = record?.finish;
+  return Boolean(finish) && finish.build === build.build && (finish.failures >= FINISH_TRIES || finish.unrecorded) && within(finish.at, FINISH_HELD_MS, now);
+}
+
+/** Whether Studio Check is due, given the local status (or null) and this Mac's settings: none was written today (UTC), it was of
+    another build, its updates are not what the settings say (updatesOf), so that a change of them is in the status by the next run,
+    or one of its checks was skipped because the Mac was busy. Any other skip waits for the next day or the next build. A status whose
+    fields will not do counts as none, so that the check writes a whole one. Pure. */
+export function checkDue(status, build, now, settings) {
+  if (!status || typeof status.written !== "string") return true;
+  if (status.written.slice(0, 10) !== new Date(now).toISOString().slice(0, 10)) return true;
+  if (status.app?.build !== build.build) return true;
+  if (status.updates !== updatesOf(settings)) return true;
+  const checks = status.checks !== null && typeof status.checks === "object" ? status.checks : {};
+  return Object.values(checks).some((value) => value === "skipped:busy");
+}
+
+/** The run, without its line: the `next` it ends with, by design sections 5 and 6. `found` keeps what the run learned of the
+    settings, for the line. */
+async function decide(deps, found) {
+  const { home, build, now, kick } = deps;
+  // The settings are asked first, so that the line says their updates even on a run that ends at once.
+  const kind = deps.kind();
+  found.settings = kind?.settings;
+  if (!isInstalled(build) || build.broken) return "none";
+  if (kind?.kind !== "installed") return "none";
+  if (deps.holder() !== 0) return "none";
+
+  // The note: an update upkeep began, whose bundle may have been swapped since. It is fresh while its time is less than
+  // UPKEEP_NOTE_FRESH_MS from now either way, as the window counts it (Upkeep.swift's windowWaits): one written while the clock was
+  // further ahead than that is old, or it would keep the Mac marked as updating until the clock caught up.
+  let fromNote = false;
+  const note = readNote(home, now());
+  if (note) {
+    const same = note.build === null || note.build === build.build;
+    if (same && -UPKEEP_NOTE_FRESH_MS < note.age && note.age < UPKEEP_NOTE_FRESH_MS) {
+      markUpdating({ home, now: now() });
+      return "again";
+    }
+    if (same || note.build > build.build) {
+      removeNote(home);
+      endUpdating({ home, kick });
+      const at = new Date(now()).toISOString();
+      writeUpkeep(home, { ...readUpkeep(home), outcome: { code: "not-installed", build: build.build, at }, looked: { at } });
+      return "none";
+    }
+    if (unfinished(home, build)) {
+      fromNote = true;
+    } else {
+      removeNote(home);
+      endUpdating({ home, kick });
+    }
+  }
+
+  // A live marker without upkeep's own note: the window, or another copy, is taking an update, and its install could land in the
+  // middle of the finish or of Studio Check. Neither starts, and the run ends. The marker is read by busy.js's own reader.
+  if (!fromNote && updatingWhy({ home, now: now() }) !== "") return "none";
+
+  // The finish of an update the app has yet to finish on this Mac.
+  if (unfinished(home, build)) {
+    const record = readUpkeep(home);
+    if (heldBack(record, build, now())) {
+      // A held finish is passed over: the run goes on to the check.
+      if (fromNote) removeNote(home);
+    } else {
+      if (deps.idle() !== "") return "none";
+      const started = deps.finish();
+      if (fromNote) removeNote(home);
+      const result = await started;
+      writeUpkeep(home, afterFinish(readUpkeep(home), build, result, unfinished(home, build), now()));
+      return "none";
+    }
+  }
+
+  // The day's Studio Check, under the one-run lock.
+  if (deps.idle() === "" && checkDue(deps.status(), build, now(), found.settings)) {
+    if (deps.takeLock()?.taken) {
+      try {
+        await deps.check();
+      } finally {
+        deps.releaseLock();
+      }
+    }
+  }
+
+  // The choice to update.
+  const looked = readUpkeep(home).looked;
+  if (looked && within(looked.at, UPKEEP_LOOK_MS, now())) return "none";
+  if (deps.quiet() !== "") return "none";
+  const answer = await deps.look({ updates: updatesOf(found.settings) });
+  return answer?.state === "newer" ? "update" : "none";
+}
+
+/** The signals that end upkeep's run from outside (launchd's at a log-out, a restart or a boot-out, and a hang-up), each with the
+    code the program then ends with: 128 and the signal's number. */
+const ENDING_SIGNALS = [["SIGTERM", 143], ["SIGHUP", 129]];
+
+/** For the program's own start only, never for a test that calls upkeepMain: when SIGTERM or SIGHUP ends it, the one-run lock is let
+    go if this process holds it (around Studio Check; releaseRunLock takes away only a lock that names this process, so the engine's
+    own lock during a finish is left), and it ends with 143 or 129. It prints nothing: the run never says a second line. */
+export function letGoOnSignals({ home }) {
+  for (const [signal, code] of ENDING_SIGNALS) {
+    process.on(signal, () => {
+      releaseRunLock({ home });
+      process.exit(code);
+    });
+  }
+}
+
+/** The run: prints one line, {"next":…,"updates":…}, and ends with 0. Any throw ends it with "none", and only its error's code is
+    written to stderr, never its message. */
+async function upkeepRun(deps) {
+  const found = { settings: undefined };
+  let next = "none";
+  try {
+    next = await decide(deps, found);
+  } catch (e) {
+    next = "none";
+    const say = deps.sayError ?? ((line) => process.stderr.write(`${line}\n`));
+    say(typeof e?.code === "string" && e.code ? e.code : "error");
+  }
+  deps.say(JSON.stringify({ next, updates: updatesOf(found.settings) }));
+  return 0;
+}
+
+/**
+ * Upkeep's command line: the exit code, or, for the run (no words), a promise of it. `deps` are `home`, Studio's home; `build`, what
+ * buildOf gives for the app; `now`, a function that gives the time in ms; `env`, the environment; `kick`, which asks the import's
+ * background job to look; and `say` and `sayError`, which print a line to standard output and standard error. The run also takes
+ * `checkout`, and `kind`, `holder`, `takeLock`, `releaseLock`, `idle`, `quiet`, `finish`, `check`, `status` and `look`: what this Mac's
+ * settings make it, the one-run lock's holder, the lock taken and let go, idleWhy's and quietWhy's lines, the engine's finish, Studio
+ * Check, the local status (or null), and checkForUpdate's answer.
+ */
+export function upkeepMain(argv, deps) {
+  if (argv.length === 0) return upkeepRun(deps);
+  const { home, build, now, kick, sayError } = deps;
+  const command = commandOf(argv);
+  if (!command || !isInstalled(build) || build.broken) {
+    sayError(USAGE);
+    return 2;
+  }
+  if (command.word === "begin") {
+    if (markUpdating({ home, now: now() }) && writeNote(home, build.build)) return 0;
+    endUpdating({ home });
+    removeNote(home);
+    return 1;
+  }
+  // The hand-over keeps the build begin wrote and renews only the note's time: after an early install the bundle on disk, which this
+  // command runs from, is already the new build. A note that cannot be read is written with the bundle's build.
+  if (command.word === "handed") return writeNote(home, readNote(home, now())?.build ?? build.build) ? 0 : 1;
+  removeNote(home);
+  endUpdating({ home, kick });
+  if (RECORDED.includes(command.code)) {
+    const at = new Date(now()).toISOString();
+    const record = readUpkeep(home);
+    // A record that cannot be written leaves the last outcome as it was: the status says what it said before.
+    writeUpkeep(home, { ...record, outcome: { code: command.code === "none" ? "ok" : command.code, build: build.build, at }, looked: { at } });
+  }
+  return 0;
+}
+
+if (isMain(import.meta.url)) {
+  const refusal = homeRefusal();
+  if (refusal) {
+    process.stderr.write(`${refusal}\n`);
+    process.exit(2);
+  }
+  // The import's background job is asked to look only by a run that names no other home: the app never sets BRIMM_VIDEO_HOME, and
+  // every test and by-hand run with a home of its own does, so none of them asks this Mac's own job to look (nor starts the engine's
+  // finish: engineFinish). It may hold this command KICK_TIMEOUT_MS at most, and how it ends is not minded. The kick is busy.js's own
+  // (its isMain block), which busy.js does not export: the two are kept the same by hand.
+  const kick = process.env.BRIMM_VIDEO_HOME ? undefined : () => spawnSync("/bin/launchctl", ["kickstart", `gui/${process.getuid()}/${AGENT_LABEL}`], { stdio: "ignore", timeout: KICK_TIMEOUT_MS });
+  const argv = process.argv.slice(2);
+  const home = studioHome();
+  const checkout = OWN_CHECKOUT;
+  const build = buildOf(checkout);
+  const now = Date.now;
+  const deps = {
+    home,
+    checkout,
+    build,
+    now,
+    env: process.env,
+    kick,
+    say: (line) => process.stdout.write(`${line}\n`),
+    sayError: (line) => process.stderr.write(`${line}\n`)
+  };
+  // Only the run loads Studio Check, the feed's check and setup's checks: begin, handed and ended stay quick. Only the run takes the
+  // one-run lock, so only the run lets it go when SIGTERM or SIGHUP ends it.
+  if (argv.length === 0) {
+    letGoOnSignals({ home });
+    Object.assign(deps, await runDeps({ home, checkout, build, now, env: process.env }));
+  }
+  process.exitCode = await upkeepMain(argv, deps);
+}

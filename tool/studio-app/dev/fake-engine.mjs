@@ -123,13 +123,14 @@ const LABELS = {
   hyperframes: "HyperFrames tools",
   chrome: "Chrome for HyperFrames",
   installer: "Setting up this Mac",
-  claude: "Asking Claude from the background job"
+  claude: "Asking Claude from the background job",
+  check: "Checking this Mac"
 };
 const MODEL_BYTES = 1624555275;
 const VERSION = "Version 1.0.0-beta.1 (1)";
 
 const SCENARIOS = [
-  ["whole", "A whole setup", "Every step, one question of each kind, and the six bars."],
+  ["whole", "A whole setup", "Every step, one question of each kind, and the seven bars."],
   ["damaged", "A damaged copy", "Two steps, then the error damaged."],
   ["dev", "The development Mac", "Two steps, then the error dev."],
   ["busy", "A Mac at work", "Two steps, then the error busy."],
@@ -272,7 +273,7 @@ function listen(input) {
   return talk;
 }
 
-/** The six bars, moving on a timer: about nine seconds in all, the model's download most of it. */
+/** The seven bars, moving on a timer: about nine seconds in all, the model's download most of it. */
 async function bars() {
   const plain = async (part, ms) => {
     send(bar(part, "running"));
@@ -287,6 +288,7 @@ async function bars() {
   }
   send(bar("model", "done", MODEL_BYTES, MODEL_BYTES));
   for (const [part, ms] of [["hyperframes", 1400], ["chrome", 1200], ["installer", 900], ["claude", 500]]) await plain(part, ms);
+  await plain("check", 400);
 }
 
 /** The setup summary, and the done event of a run that set this Mac up, with its guide. */
@@ -608,7 +610,8 @@ function status() {
       { label: "Drop folder", value: wordsOf(SAMPLE.drop) },
       { label: "Exports folder", value: wordsOf(SAMPLE.exports) }
     ],
-    needs: word
+    needs: word,
+    updates: "proven"
   };
   send(summary);
   send({ event: "done", outcome: "status", summary: summary.lines.map((l) => `${l.label}: ${l.value}`).join("\n"), studio: FOLDER, guide: null, notes: [] });

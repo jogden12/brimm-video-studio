@@ -1,10 +1,10 @@
 # tool/studio-app: BRIMM Video Studio.app and its build
 
-This folder is the Mac app's own: the Swift shell, the stand-in engine for looking at its windows, and the scripts that build and release it: `build-vendor.sh`, `fetch-sparkle.sh`, `build-app.sh` and `release.sh`. It is never put in the app. What the app carries of Studio is the rest of `tool/`, taken from one commit.
+This folder is the Mac app's own: the Swift shell, the stand-in engine for looking at its windows, and the scripts that build and release it: `build-vendor.sh`, `fetch-sparkle.sh`, `build-app.sh`, `release.sh` and `ship.sh`, which runs the whole release. It is never put in the app. What the app carries of Studio is the rest of `tool/`, taken from one commit.
 
-- `Sources/` is the app (SwiftUI in one AppKit window). The files that import only Foundation hold every decision that can be wrong quietly; `Check/main.swift` builds them into `studio-check`, which the tests ask.
+- `Sources/` is the app (SwiftUI in one AppKit window). The files that import only Foundation hold every decision that can be wrong quietly; `Check/main.swift` builds them into `studio-check`, which the tests ask. `UpkeepMain.swift` and `Upkeep.swift` are the app's `--upkeep` mode, the upkeep agent's Swift half, which only ever runs the updater's step; `SparkleUpdater.swift`, the one file that names Sparkle, holds the window's updater and upkeep's windowless one.
 - `dev/fake-engine.mjs` is a stand-in engine that speaks the protocol and does nothing else. `sample-guide.js` fills the real Getting Started guide with sample details, for the stand-in to hand over as its guide.
-- `build-info.js` writes `build.json` and `Info.plist`. `vendor.pin.json` and `vendor.js` say what is vendored, and seal and check the vendor folder. `sparkle.pin.json` and `sparkle.js` say which Sparkle archive the app carries, by its SHA-256, and hold the update key's public half. `release.js` says whether a build may be released and checks the appcast a release writes. `common.zsh` holds what the scripts share. `node.entitlements` is node's alone: the app itself has none.
+- `build-info.js` writes `build.json` and `Info.plist`. `vendor.pin.json` and `vendor.js` say what is vendored, and seal and check the vendor folder; `vendor-built.pin.json` holds the SHA-256 of each of the four programs as built, and a build stops when one differs. `sparkle.pin.json` and `sparkle.js` say which Sparkle archive the app carries, by its SHA-256, and hold the update key's public half. `release.js` says whether a build may be released and checks the appcast a release writes. `ship.js` holds the release's decisions: the next build number, `shipped.json`, promotion's edit of the appcast and its gates. `fleet.js` is what the Mac Studio reads of the installed Macs: their status files, the live feed and `shipped.json`. `common.zsh` holds what the scripts share. `node.entitlements` is node's alone: the app itself has none.
 
 ## The scripts
 
@@ -28,35 +28,77 @@ Without `--out` it uses `~/Library/Caches/brimm-studio-app/sparkle`, and leaves 
 
 ```
 zsh tool/studio-app/build-app.sh --out <folder> --version <semver> --build <n> --vendor <folder> --sparkle <archive>
-                                 [--channel stable|beta] [--sign] [--any-commit] [--print] [--fake-engine]
+                                 [--sign] [--any-commit] [--print] [--fake-engine]
 ```
 
 - `--sparkle` is the archive `fetch-sparkle.sh` fetched. The build refuses one whose SHA-256 is not `sparkle.pin.json`'s, and checks it again before it unpacks it. It also refuses while the pin has no update key's public half, which goes into `Info.plist`. The bundle gets `Contents/Frameworks/Sparkle.framework`, with its links, and `Contents/Resources/Licenses/Sparkle-LICENSE`. Sparkle's parts are signed after node's programs and before the app, in the order Sparkle's own documentation gives.
-- `--channel` is `stable` when not given. A version with a pre-release part, as `1.0.0-beta.2` has, goes on `beta`, and only such a version does: the build refuses any other pairing before anything is written, so a beta is never signed and notarized for the stable channel.
+- A build carries no channel. Since 2 December the channel is each Mac's and each release's, not the version's: every release is published early (its appcast item tagged `beta`), a promotion takes the tag off, and each Mac's own `updates` setting (`settings.js set --updates early|proven`) says which it takes. `build.json` holds no channel, and `buildOf` gives "stable" for one with none.
 - `--sign` signs inside-out with the one Developer ID Application identity in the keychain, found by name and given to codesign by its SHA-1, so that an expired certificate of the same name is never taken for it. Without it every program is sealed ad hoc, for this Mac's tests only.
 - `--any-commit` builds a commit that is not on `origin/main`. Changes in `tool/` that are not committed are always refused.
 - `--print` says what it would do and does none of it.
 - `--fake-engine` puts the stand-in engine in place of Studio's tool, for looking at the windows, with the real guide's page beside it, made by `sample-guide.js` from the commit's own `setup/guide.js`. Such a build holds no installer, sets up nothing and is never signed with the Developer ID.
 
-No script writes into a folder the background job watches, the drop folder or Dropbox. Notarizing sends the app to Apple, so `build-app.sh` never does it: with `--sign` it prints the commands, and after them the release's command line.
+No script writes into a folder the background job watches, the drop folder or Dropbox. Notarizing sends the app to Apple, so `build-app.sh` alone never does it: with `--sign` it prints the commands, and after them the release's command line. In a release, `ship.sh` runs those commands itself.
 
 ## Who runs them
 
-Claude runs the scripts only with `--print`, or inside a test (`tool/tests/studio-app-build.test.js`, `studio-app-vendor.test.js`, `studio-app-sparkle.test.js` and `studio-app-release.test.js`, with stand-ins for swiftc, codesign, security, xcrun, curl, cf, generate_keys and generate_appcast). A real build, a vendor build, a fetch of Sparkle, signing, notarizing, a real release, publishing and opening the app are by-hand steps, each on Jason's yes.
+Claude runs `ship.sh` for real on the Mac Studio, on Jason's yes for that release, and runs every script with `--print`, or inside a test (`tool/tests/studio-app-build.test.js`, `studio-app-vendor.test.js`, `studio-app-sparkle.test.js`, `studio-app-release.test.js` and the six `studio-app-ship*.test.js` files, with stand-ins for swiftc, codesign, security, xcrun, spctl, syspolicy_check, gktool, git fetch, curl, cf and generate_appcast). A vendor build, a fetch of Sparkle and opening the app are by-hand steps, each on Jason's yes. No script runs `generate_keys`.
 
 The tests that typecheck the app's Swift against Sparkle need Sparkle's framework: `BRIMM_SPARKLE` set to a folder that holds `Sparkle.framework`, or else the copy `fetch-sparkle.sh` unpacked into `~/Library/Caches/brimm-studio-app/sparkle/Sparkle-<version>/`. With neither they skip themselves and say so, and such a run does not count as a run with Sparkle.
 
-## A real build, in order
+## Before the first release, once
 
-1. The vendor folder, once: `build-vendor.sh --out /Users/Shared/brimm-studio-vendor`. About fifteen minutes and 170 MB of downloads. It ends by naming the sealed folder and the source zip. A pin that moves makes the folder unusable, and it is built again.
+1. The vendor folder: `build-vendor.sh --out /Users/Shared/brimm-studio-vendor`. About fifteen minutes and 170 MB of downloads. It ends by naming the sealed folder and the source zip. A pin that moves makes the folder unusable, and it is built again, and `vendor-built.pin.json` then takes the new programs' SHA-256 in a commit of its own.
 2. Sparkle's archive, once for each pin: `fetch-sparkle.sh`.
-3. The app, from a commit on `origin/main`: `build-app.sh --out <folder> --version 1.0.0-beta.2 --channel beta --build <n> --vendor /Users/Shared/brimm-studio-vendor/vendor --sparkle ~/Library/Caches/brimm-studio-app/sparkle/Sparkle-<version>.tar.xz`, with `--sign` for a copy that leaves the Mac Studio. A stable version, with no pre-release part, leaves out `--channel beta`. The build number goes up by one with every such build.
-4. With `--sign`, the notarizing commands it prints, then the zip again, after stapling.
-5. Then the release, as the last two lines `build-app.sh --sign` prints say, with `--first-release` for the first one. Its own lines go in the next part.
+3. On the Mac Studio, if macOS asks whether `codesign`, `notarytool` or `generate_appcast` may use the keychain, Jason chooses Always Allow, for those three only.
 
-## A release
+A build that is not released (to look at the windows, say) is still made with `build-app.sh` alone: `build-app.sh --out <folder> --version <semver> --build <n> --vendor /Users/Shared/brimm-studio-vendor/vendor --sparkle ~/Library/Caches/brimm-studio-app/sparkle/Sparkle-<version>.tar.xz`.
 
-`release.sh` copies the stapled zip into the releases folder, has Sparkle's `generate_appcast` write the signed appcast there, checks it with the same reader `behind` uses (`release.js`), and prints what to publish. It never publishes:
+## A release: `ship.sh`
+
+`ship.sh` is the whole release, run on the Mac Studio on Jason's yes for that release:
+
+```
+zsh tool/studio-app/ship.sh --version <v> [--commit <40 hex>] [--print] [--builds <folder>] [--releases <folder>]
+                            [--vendor <folder>] [--sparkle <archive>] [--step-limit <step>=<seconds>]…
+```
+
+It stops at the first step that fails and says which:
+
+1. **A clean source.** It fetches `origin/main` and makes a worktree of its own at that commit under the builds folder, then runs that worktree's own `ship.sh`, `build-app.sh` and `release.sh`, never the copy it was started from. The Mac Studio's live checkout is not touched. `--commit` releases an earlier commit of `origin/main` instead, which is how a bad release is undone (as the next build: the updater never installs an older one); the commit must have a `ship.sh` of its own, and its app must know every word the laptops' launch agents start it with (`--agent`, `--upkeep`).
+2. **The tests**, in that worktree. All must pass.
+3. **The vendored programs**, against `vendor-built.pin.json`, and the GPL source zip the licences name must be on the update host.
+4. **The number**: the feed's newest build plus one. The releases folder's appcast must be the live feed, byte for byte. A version must be one a Mac's status can carry: three numbers, with `-alpha.N`, `-beta.N` or `-rc.N` allowed.
+5. **Build and sign**, with `build-app.sh --sign`.
+6. **Notarize, staple, zip again.** The submission's id is kept in the run's folder, so a run whose wait ran out waits on that id next time and does not submit again. A rejection prints Apple's log.
+7. **The zip's checks.** A copy unzipped and marked as a download must pass `codesign --verify --deep --strict`, `stapler validate`, `spctl` (Notarized Developer ID), `syspolicy_check distribution` and `gktool scan`, and hold as many files and links as the app that was built.
+8. **The appcast**, with `release.sh`. Every release is tagged for the early Macs.
+9. **Publish.** Each file goes up with `cf r2 objects put` and is downloaded again and compared, the zip and its deltas first and the appcast last. cf's exit code is never the truth about the appcast's put: the live feed read back is.
+10. **The record**: the release goes into `shipped.json` in the releases folder (build, version, commit, the zip's SHA-256, when it was published). When this fails after the appcast is live, the record command is printed ready to paste.
+
+Each step has a time limit of its own, since a keychain question on the Mac Studio's screen would hold it for ever: a step that runs out says that a question may be waiting there. `--print` says the ten steps and does nothing.
+
+Claude runs `ship.sh` in the background, since its whole run can take more than an hour, and reads its output when it ends. A run that was stopped is run again with the same command: step 4 finds an unfinished release and says what to put right.
+
+A published build reaches the proven Macs by a promotion, on Jason's own word in chat:
+
+```
+zsh tool/studio-app/ship.sh --promote <build> [--now] [--without-canary] [--lock-checked] [--print]
+```
+
+It promotes only when `shipped.json` holds the build and it is not promoted yet; an early Mac's status file is of that build and commit, written since it was published, with every check passed (`fleet.js canary`); the build was published at least a day ago; and, when the build changes any of the lock's files since the last promoted build (everything in `tool/studio/`, and every module the lock runs: `studio.js` and each file that `tool/studio/guard.mjs` and `studio.js` import, through the whole chain, which `ship.js`'s `LOCK_FILES` names and a test keeps in step with the code), Jason has done the by-hand pass on the MacBook. The first promotion always needs `--lock-checked`, since nothing was promoted before it. `--now`, `--without-canary` and `--lock-checked` each set one condition aside, only on Jason's own word, and `shipped.json` records them. A promotion takes the `beta` tag off that item, puts the appcast and reads the live feed back. One whose put landed but was not recorded is run again with the same command, and records, only while the promoted appcast is not yet moved over the releases folder's appcast. Once it is, the run prints the record command to paste, which is the way. A release and a promotion share one lock in the releases folder, `.ship-lock`: a run that finds it held ends with 1 and changes nothing.
+
+`fleet.js` reads what the installed Macs report:
+
+```
+node tool/studio-app/fleet.js [--json]
+```
+
+It knows the Macs by `fleet.json` in the releases folder (`{ "version": 1, "macs": [ { "machine": "Jason's MacBook", "updates": "early" } ] }`), reads each one's status file in BRIMM Video's `.studio-status`, and says for each whether it is healthy, unhealthy, behind or quiet, and whether a build is ready to promote.
+
+## `release.sh` alone
+
+`release.sh` copies the stapled zip into the releases folder, has Sparkle's `generate_appcast` write the signed appcast there, checks it with the reader Studio's own update check uses (`release.js`, with `update-check.js`'s), and prints what to publish. `ship.sh` runs it at step 8 and publishes; run alone, it never publishes:
 
 ```
 zsh tool/studio-app/release.sh --app <the stapled app> --releases <folder> --sparkle <archive> [--source <the GPL source zip>]
@@ -65,22 +107,14 @@ zsh tool/studio-app/release.sh --app <the stapled app> --releases <folder> --spa
 
 - `--app` is the notarized, stapled app, with its zip made again after stapling beside it.
 - `--releases` is kept from one release to the next, never in the home's Dropbox or a watched folder: `generate_appcast` makes deltas from the earlier zips in it and keeps its own appcast there. Every release stays in the feed and in the folder: `generate_appcast` is run with `--maximum-versions 0`, so it drops no item and moves no zip into `old_updates/`, and the appcast's length cap is what bounds the feed. The script deletes nothing in the folder but its own files, `unfinished-release.txt`, `appcast.xml.before` and `appcast.xml.before.part`, once a run has ended well. It keeps the appcast as `appcast.xml.before` before it writes `unfinished-release.txt`. A run that stopped leaves them, and the next run stops until the folder is put right as `unfinished-release.txt`'s sentence says.
-- `--sparkle` is Sparkle's pinned archive, as `fetch-sparkle.sh` fetched it: it holds `generate_keys` and `generate_appcast`.
+- `--sparkle` is Sparkle's pinned archive, as `fetch-sparkle.sh` fetched it: it holds `generate_appcast`.
 - `--source` is the GPL source zip `build-vendor.sh` made, published beside the release.
 - `--first-release` says the folder has no appcast yet. Without it, a folder with no `appcast.xml` is refused, so that a mistyped or lost folder is never taken for the first release; with it, a folder that has one is refused.
-- After its run it checks the appcast as Studio reads it: this build's item, each download signed and under `releases/`, and no item for a build this release did not make and the earlier appcast did not have (a stray zip in the folder). It prints the feed's newest build before this release, to be checked against the live feed (`curl -s`) before the appcast is put.
-- Before anything it refuses a beta version off the beta channel (or a stable one on it), a build number not above every item's in the feed, a version or zip the feed already has, a zip made before stapling, and an archive that is not Sparkle's pinned one.
-- It reads only the update key's public half (`generate_keys -p`), and stops before writing anything when that is not the app's `SUPublicEDKey`. `generate_appcast` signs with the key in the login keychain, so macOS may ask whether it may use the keychain.
-- `--print` says what it would do, makes no folder and starts neither `generate_keys`, `generate_appcast`, `xcrun` nor `cf`.
-
-The order of a release:
-
-1. The build: `build-app.sh --sign`, as above.
-2. Notarizing and stapling, with the commands `build-app.sh --sign` prints, then the zip again.
-3. `release.sh --print`, to see what it would do (with `--first-release` the first time only).
-4. The real `release.sh`, on Jason's yes, with the same options.
-5. Publishing: the `cf` and `curl` lines it prints, by hand and in their order, on Jason's yes: the zip and its deltas (and the source zip with `--source`) first, each only when the line before it answered; then the live feed checked against the newest build it names; and the appcast last, only when each answered 200.
+- After its run it checks the appcast as Studio reads it: this build's item, tagged `beta`, each download signed and under `releases/`, no item for a build this release did not make and the earlier appcast did not have (a stray zip in the folder), no earlier item lost, and no earlier item's tag changed. It prints the feed's newest build before this release, to be checked against the live feed before the appcast is put.
+- Before anything it refuses a build number not above every item's in the feed, a version or zip the feed already has, a zip made before stapling, and an archive that is not Sparkle's pinned one. It refuses an appcast that carries a signature of its own (a promotion takes a tag off one item, which such a signature would no longer match), and one that marks an item critical, informational or major, or rolls it out in phases, since a Mac would then ask a person or wait.
+- It never reads the update key and never runs `generate_keys`: it compares the app's `SUPublicEDKey` with the public half pinned in `sparkle.pin.json`, and then checks the new zip's signature against that pin, which proves the keychain's key is the right one. `generate_appcast` signs with the key in the login keychain, so macOS may ask whether it may use the keychain.
+- `--print` says what it would do, makes no folder and starts neither `generate_appcast`, `xcrun` nor `cf`.
 
 ## The by-hand checks
 
-They are on the Mac App By-Hand Checks page (https://claude.ai/artifact/VQVsatRKKwwYpzKW3GZPdA), each with its commands and a place for its result: the build's in the Phase 6 group, and Sparkle's, the update's and the release's in the Phase 7 group on the same page.
+What a Mac can say about itself now comes from its status file, not from a by-hand check. The checks of Phases 6 to 8 are on the Mac App By-Hand Checks page (https://claude.ai/artifact/VQVsatRKKwwYpzKW3GZPdA), each with its commands and a place for its result: the build's in the Phase 6 group, and Sparkle's, the update's and the release's in the Phase 7 group on the same page. How a Mac is released to, updated and checked since 2 December: `docs/setup/studio-app.md`.

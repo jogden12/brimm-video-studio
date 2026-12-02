@@ -961,7 +961,7 @@ export async function intoEpisode(file, madeAt, work, deps, { change = (record) 
   const wait = deps.wait || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const unchanged = "Nothing was changed in the episode";
   const rel = (to) => relative(folder, to).split(sep).join("/");
-  // This Mac's build, read only where a line's words turn on it: an installed Mac has no Jason at hand to ask.
+  // This Mac's build, read only where a line's words turn on it: an installed Mac is told that the newer version reaches it by itself.
   const build = () => deps.build ?? buildOf(thisCheckout());
   // Why the episode cannot be gone on with as it is now, or "".
   const notAsWas = (found, rev) => {
@@ -1453,7 +1453,7 @@ export function askBlocked({ folder, record, root, statusFolders, home, machine,
 export async function askAgain({ folder, record }, deps) {
   const { log = () => {} } = deps;
   const as = "The Reel candidates are as they were.";
-  // This Mac's build, for the words of what cannot be done: an installed Mac has no Jason at hand to ask.
+  // This Mac's build, for the words of what cannot be done: an installed Mac is told that the newer version reaches it by itself.
   const build = deps.build ?? buildOf(thisCheckout());
   const blocked = askBlocked({ folder, record, build, root: deps.settings.root, statusFolders: statusFoldersOf(deps.settings, deps.home || studioHome()), home: deps.home || studioHome(), machine: deps.settings.machine, now: deps.now ? deps.now() : Date.now(), whole: deps.isWhole || isWhole });
   if (blocked.why) return { ok: false, made: [], failed: [blocked.why], next: as };

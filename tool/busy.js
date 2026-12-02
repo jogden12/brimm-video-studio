@@ -1,17 +1,24 @@
-// What is at work on this Mac, in a line: the import's background job, an import's lock, an episode's command, or a video being
-// made ready for HyperFrames. The installer asks it (`node busy.js idle-why`) before a real run touches the Mac, so that a repair
-// or an update never lands in the middle of a run (design 5, "Updating safely"). It also keeps the marker of an update under way,
+// What is at work on this Mac, in a line: the import's background job, an import's lock, an episode's command, a video being
+// made ready or copied for HyperFrames, or a Reel Kit job or its setting up. The installer asks it (`node busy.js idle-why --launchd -`) before a real run touches the Mac, so that a repair
+// or an update never lands in the middle of a run (design 5, "Updating safely"). The gates in the app ask `node busy.js idle-why`
+// with no other word, and that form also counts a run that holds the one-run lock (runLockWhy). It also keeps the marker of an update under way,
 // `updating.json` in Studio's support folder, beside settings.json. The app writes it again every thirty seconds while it updates
 // Studio, and it is live for two minutes after it was last written, by the file's own time and never by its text: while it is live
 // no new work starts. idleWhy never looks at it: the marker stops work from starting, and idleWhy says whether work is still going.
+// It keeps the note of a chat's last command too, `chat-used.json` beside the marker, which edit.js writes at the start of every
+// command a chat runs. quietWhy says whether the Mac is quiet, which upkeep asks before it takes an update: nothing is at work
+// (idleWhy), and no chat has used Studio in the last ten minutes. A note that cannot be read is not quiet.
 // A line names a command at most, and never an episode's folder: its name can carry a client's name.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { runningRun, lockOf, whenReadyLockOf } from "./detached.js";
+import { runningRun, lockOf, reelKitInstallLockOf, reelKitWorkerLockOf, whenReadyLockOf, workCopyLockOf } from "./detached.js";
 import { homeRefusal, studioHome } from "./home.js";
 import { isMain } from "./is-main.js";
+// run-lock.js imports busy.js too. Each module uses the other's names only inside its functions, never as it loads, so either may
+// be loaded first.
+import { runLockHolder } from "./run-lock.js";
 import { isRunning } from "./run.js";
 import { runsFolder, settingsFile, workFolder } from "./settings.js";
 
@@ -134,6 +141,83 @@ export function endUpdating(options = {}) {
   }
 }
 
+/** How long a chat's last command keeps the Mac from being quiet: ten minutes. */
+export const CHAT_QUIET_MS = 600000;
+
+/** What is said while a chat has used Studio within CHAT_QUIET_MS. */
+export const CHAT_RECENT = "A chat used BRIMM Video Studio in the last ten minutes.";
+
+/** What is said when the note of a chat's last command could not be read: that it could not be told counts as not quiet. */
+export const CHAT_UNTOLD = "Whether a chat is using BRIMM Video Studio could not be told.";
+
+/** The note of a chat's last command: chat-used.json, in the folder settings.json is in. Its whole text is one time. */
+export const chatNoteFile = (home) => join(dirname(settingsFile(home)), "chat-used.json");
+
+/** Writes the note of a chat's last command with the time `now` (a number of ms): to a temp file beside it, then renamed into place.
+    The support folder is made when it is not there. False when the note could not be written. Never throws. */
+export function noteChat(options = {}) {
+  let temp = "";
+  try {
+    const { home = studioHome(), now = Date.now() } = options;
+    const file = chatNoteFile(home);
+    mkdirSync(dirname(file), { recursive: true });
+    temp = join(dirname(file), `.chat-used.json.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`);
+    writeFileSync(temp, `${JSON.stringify({ at: new Date(now).toISOString() })}\n`);
+    renameSync(temp, file);
+    return true;
+  } catch (e) {
+    try {
+      if (temp) rmSync(temp, { force: true });
+    } catch (e2) {
+      // A temp file that cannot be taken away is left.
+    }
+    return false;
+  }
+}
+
+/** Why the Mac is not quiet, in one line, or "" when it is: idleWhy's line when something is at work; else CHAT_RECENT when a chat's
+    note is less than CHAT_QUIET_MS before `now` and not more than CHAT_QUIET_MS after it; CHAT_UNTOLD when the note is there and
+    cannot be read, is not JSON, or holds no time that parses. No note is quiet. `options` are idleWhy's, and `now`. Never throws. */
+export function quietWhy(options = {}) {
+  try {
+    const idle = idleWhy(options);
+    if (idle) return idle;
+    const { home = studioHome(), now = Date.now() } = options;
+    let text;
+    try {
+      text = readFileSync(chatNoteFile(home), "utf8");
+    } catch (e) {
+      if (notThere(e)) return "";
+      return CHAT_UNTOLD;
+    }
+    let held;
+    try {
+      held = JSON.parse(text)?.at;
+    } catch (e) {
+      return CHAT_UNTOLD;
+    }
+    const at = typeof held === "string" ? Date.parse(held) : NaN;
+    if (Number.isNaN(at)) return CHAT_UNTOLD;
+    return now - at < CHAT_QUIET_MS && at - now <= CHAT_QUIET_MS ? CHAT_RECENT : "";
+  } catch (e) {
+    // idleWhy never throws (a work check that fails says CANNOT_TELL), so what fails here is the note's part: the home, or the note
+    // itself. Anything that fails counts as not quiet, and is said as the note that could not be read.
+    return CHAT_UNTOLD;
+  }
+}
+
+/** What the command idle-why says, with no other word, while a live process holds the one-run lock (run-lock.js). */
+export const RUN_LOCK_HELD = "A setup, repair, update or Studio Check of BRIMM Video Studio is at work on this Mac.";
+
+/** RUN_LOCK_HELD while a live process other than this one holds the one-run lock (run-lock.js's runLockHolder), else "": a lock
+    whose holder has ended, or that cannot be read, holds nothing. `options` are runLockHolder's (home, pid, alive). Never throws.
+    Only the command idle-why with no other word asks it, for the gates in the app (the window's update, upkeep's updater, Uninstall
+    and the move to Applications). idleWhy never asks it, nor does idle-why --launchd -: the engine and the pipeline check call
+    idleWhy, and install.sh asks idle-why --launchd -, from inside a run that holds the lock itself. */
+export function runLockWhy(options = {}) {
+  return runLockHolder(options) !== 0 ? RUN_LOCK_HELD : "";
+}
+
 /** How old an import's lock may be and still count: run.js's STALE_LOCK_MS (half a day), which run.js does not export. */
 export const RUNS_LOCK_STALE_MS = 43200000;
 
@@ -202,7 +286,8 @@ function importLockPid(home, temp, alive, now) {
 }
 
 /** Why the Mac is not idle, in one line, or "" when nothing is at work; CANNOT_TELL when it fails. Never throws. `temp` is the
-    temp folder an import of a folder that is not for episodes keeps its lock in: node's own, unless a test gives another. */
+    temp folder an import of a folder that is not for episodes keeps its lock in: node's own, unless a test gives another. A lock
+    counts only while its run lives, as runningRun says (detached.js). */
 export function idleWhy(options = {}) {
   try {
     const { agentPid = launchdPid(), alive = isRunning, now = Date.now() } = options;
@@ -222,6 +307,17 @@ export function idleWhy(options = {}) {
       const run = runningRun(home, name, alive, whenReadyLockOf(home, name));
       if (run) return `A video is being made ready for HyperFrames (process ${run.pid}).`;
     }
+    // The runs that hold no episode's lock: a working copy being made, and Reel Kit. Their locks are named by detached.js, as their
+    // own modules take them, so busy.js, which install.sh and the app run, loads neither the work copy's world nor Reel Kit's.
+    for (const name of folders) {
+      const run = runningRun(home, name, alive, workCopyLockOf(home, name));
+      if (run) return `A video is being copied for HyperFrames (process ${run.pid}).`;
+    }
+    // An install holds the worker lock too, once it has begun, so its own lock is asked first. Neither line names the lock's command.
+    const installing = runningRun(home, "", alive, reelKitInstallLockOf(home));
+    if (installing) return `Reel Kit is being set up (process ${installing.pid}).`;
+    const job = runningRun(home, "", alive, reelKitWorkerLockOf(home));
+    if (job) return `A Reel Kit edit is at work (process ${job.pid}).`;
     return "";
   } catch (e) {
     return CANNOT_TELL;
@@ -268,6 +364,13 @@ if (isMain(import.meta.url)) {
     }
     agentPid = pidFromPrint(printed);
   } else {
+    // With no other word, as the gates in the app ask it, a run that holds the one-run lock is at work too. It is asked first: it is
+    // the truer line while a Studio Check's pipeline also holds an import's lock.
+    const held = runLockWhy();
+    if (held) {
+      process.stdout.write(`${held}\n`);
+      process.exit(1);
+    }
     agentPid = launchdPid();
   }
   const why = idleWhy({ agentPid });

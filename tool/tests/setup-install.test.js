@@ -726,6 +726,11 @@ describe("the installer's arguments", () => {
     assert.deepEqual(installerArgs(FRESH, WHERE), ["--yes", "--machine", "Studio Test", "--tools", "/a/tools", "--app", "/a/BRIMM Video Studio.app", "--drop-folder", "/d/Drop", "--exports-folder", "/e/Exports", "/r/BRIMM Video"]);
   });
 
+  it("passes --from-upkeep on after the app", () => {
+    assert.deepEqual(installerArgs({ kind: "held", machine: "Studio Test", root: "/r/BRIMM Video" }, { ...WHERE, fromUpkeep: true }),
+      ["--yes", "--machine", "Studio Test", "--tools", "/a/tools", "--app", "/a/BRIMM Video Studio.app", "--from-upkeep", "/r/BRIMM Video"]);
+  });
+
   it("a takeover's arguments name no drop folder and no exports folder", () => {
     const args = installerArgs({ kind: "held", machine: "Studio Test", root: "/r/BRIMM Video", drop: "/x", exports: "/y" }, WHERE);
     assert.deepEqual(args, ["--yes", "--machine", "Studio Test", "--tools", "/a/tools", "--app", "/a/BRIMM Video Studio.app", "/r/BRIMM Video"]);

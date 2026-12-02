@@ -12,11 +12,16 @@ import { isDeepStrictEqual } from "node:util";
 import { fileURLToPath } from "node:url";
 import { REPAIR, buildOf, isInstalled } from "../build.js";
 import { AGENT_LABEL, KICK_TIMEOUT_MS, endUpdating, idleWhy } from "../busy.js";
+import { studioCheck as checkThisMac } from "../health.js";
+import { writeLastRun } from "../health-status.js";
+import { programHome } from "../home.js";
 import { toolchainDiffers, toolchainHolds } from "../hyperframes.js";
 import { isMain } from "../is-main.js";
+import { RUN_LOCK_EVERY_MS, RUN_LOCK_LIMIT_MS, RUN_LOCK_WAIT, holderAlive, releaseRunLock, takeRunLock } from "../run-lock.js";
 import { writeSetUp } from "../set-up.js";
 import { DEV_REFUSAL, defaultDropFolder, downloadsFolder, dropFolderOf, episodesFolder, exportsFolderOf, folderWords } from "../settings.js";
 import { studioFolder } from "../studio.js";
+import { findPrograms } from "../unedited.js";
 import { APPS, DAMAGED, NO_BRIMM_VIDEO, ROOT_ADVICE, ROOT_GONE, appsHere, brimmVideoFolders, claudeState, copyFault, kindOf, nameClash, nameSuggestion, peekAt, rootGone } from "./checks.js";
 import { guideData, writeGuide } from "./guide.js";
 import { LABELS, checkLogMark, checkLogSays, claudePin, installClaudeCode, installWhenIdle, installerArgs, installerOutcome, modelPath, modelPin, runInstaller, runProgram, signIn, stageChrome, stageCli, stageModel } from "./install.js";
@@ -36,6 +41,10 @@ const SAY = {
   engine: "BRIMM Video Studio's setup stopped on a fault of its own.",
   stopped: "Stopped, since setup was cancelled."
 };
+
+/** What a setup, repair or update says when it waited out the one-run lock and gave up: its own words, not Uninstall's RUN_LOCK_BUSY,
+    since this run was never asked to stop anything. */
+export const RUN_LOCK_GAVE_UP = "A setup, repair or update of BRIMM Video Studio is under way on this Mac, so this one did not start. Try again once it has finished.";
 
 /** The run's last line when its own cannot be made: fixed words, which the protocol takes, written as they are, so that the shell
     always reads one last line. */
@@ -204,6 +213,10 @@ function conversation({ input, send, errors }) {
     installerMayRun() {
       installing = true;
     },
+    /** Whether the installer may run: installerMayRun has been called in this run. */
+    get installing() {
+      return installing;
+    },
     finish() {
       finished = true;
     }
@@ -282,7 +295,7 @@ async function install(ctx, answers) {
   endUpdating({ home });
   let result;
   try {
-    result = await installWhenIdle({ args: installerArgs(answers, { app, tools }), home, programs, why, wait: ctx.wait, progress: ctx.progress });
+    result = await installWhenIdle({ args: installerArgs(answers, { app, tools, fromUpkeep: ctx.fromUpkeep }), home, programs, why, wait: ctx.wait, progress: ctx.progress });
   } catch (e) {
     bar(ctx, "installer", "failed");
     if (e?.code === "busy") throw new Ending("busy", e.message);
@@ -304,11 +317,65 @@ async function install(ctx, answers) {
 /** The names of the apps still to install: each app with a folder that is not here, and Claude Code when it is not here. */
 const missingOf = (here, claude) => APPS.filter((app) => (app.folder ? !here[app.id] : !claude?.here)).map((app) => app.name);
 
-/** Done: the step, the Getting Started guide, the setup summary and the `done` event. `settings` are what the run set up (Decided 32).
-    The installer ended with 0, so the record of this build as the one that set the Mac up is written here, when the build is an
-    installed one whose build file can be read; a record that cannot be written is a note, and the run still ends well. */
-function finish(ctx, { outcome, settings, claude, here, check, placeNotes = [] }) {
+/** Studio Check, as the part `check`: skipped for a copy that is not installed or whose build file is broken, else run once. Its copy
+    check is the install's own deep one, which passed in the programs bar moments ago. A status gives `done`, whatever its checks say,
+    and null gives `skipped`; a throw is written for a developer with its stack and gives `failed`. Nothing of it reaches a note, the
+    summary or an error event, and it never makes the run fail. */
+async function checkPart(ctx) {
+  const { home, app, tools, build } = ctx;
+  if (!isInstalled(build) || build.broken) {
+    bar(ctx, "check", "skipped");
+    return;
+  }
+  bar(ctx, "check", "running");
+  try {
+    const status = await ctx.studioCheck({ home, app, tools, build, now: ctx.now().getTime(), copyChecked: true });
+    bar(ctx, "check", status === null || status === undefined ? "skipped" : "done");
+  } catch (e) {
+    ctx.errors.write(`${e?.stack ?? String(e)}\n`);
+    bar(ctx, "check", "failed");
+  }
+}
+
+/** The states Reel Kit's update hook resolves with. */
+const REFRESH_STATES = ["fresh", "skipped", "done", "failed"];
+
+/** Reel Kit's update hook (reel-kit-install.js refreshReelKitPrograms) at the end of a repair or an update: it sets Reel Kit's programs
+    up again on a Mac whose Reel Kit was installed before its npx changed. It is given this Mac's home and the programs the app's own
+    tools folder gives, found as Studio Check's pipeline finds them. It sends no bar and adds no part (the protocol's parts are fixed at
+    version 1). Its state alone is written for a developer, never its why and never a path: a state that is not one of the hook's
+    four, or a hook that rejects or throws though it never should, is written as failed. It never makes the run fail. */
+async function refreshPart(ctx) {
+  let state = "failed";
+  try {
+    const { home, tools } = ctx;
+    const found = findPrograms({ bin: tools, env: { HOME: programHome(home), PATH: "" } });
+    const got = await ctx.refreshReelKitPrograms(home, { programs: { node: join(tools, "node"), ffmpeg: found.ffmpeg, ffprobe: found.ffprobe } });
+    if (REFRESH_STATES.includes(got?.state)) state = got.state;
+  } catch (e) {
+    // Written as failed below, with nothing of what it threw.
+  }
+  ctx.errors.write(`Reel Kit's programs: ${state}\n`);
+}
+
+/** Reel Kit's update hook as it is on a Mac: reel-kit-install.js's, loaded only when a run reaches it, so that the engine's own load
+    does not grow. */
+async function refreshReelKitHere(home, options) {
+  const { refreshReelKitPrograms } = await import("../reel-kit-install.js");
+  return refreshReelKitPrograms(home, options);
+}
+
+/** Done: the record of this build and the last run's code, Reel Kit's programs for a repair or an update, Studio Check, then the step,
+    the Getting Started guide, the setup summary and the `done` event. `settings` are what the run set up (Decided 32). The installer
+    ended with 0, so the record of this build as the one that set the Mac up is written here, when the build is an installed one whose
+    build file can be read; a record that cannot be written is a note, and the run still ends well. The last run's code is "ok",
+    written before Studio Check so that it reads it. */
+async function finish(ctx, { outcome, settings, claude, here, check, placeNotes = [] }) {
   const { home, build, found } = ctx;
+  const unrecorded = isInstalled(build) && !build.broken && !writeSetUp(home, build);
+  writeLastRun(home, "ok");
+  if (ctx.run === "update" || ctx.run === "repair") await refreshPart(ctx);
+  await checkPart(ctx);
   step(ctx, "done", [DONE_BODY[outcome]]);
   const missing = missingOf(here, claude);
   const notes = [...placeNotes];
@@ -317,7 +384,7 @@ function finish(ctx, { outcome, settings, claude, here, check, placeNotes = [] }
   if (!check.answered) notes.push(NOTE.claude);
   // A takeover's last note says to start a new chat, so a takeover is not told so by the note of an update as well.
   if (ctx.run === "update" && found.kind !== "takeover") notes.push(NOTE.update);
-  if (isInstalled(build) && !build.broken && !writeSetUp(home, build)) notes.push(NOTE.unrecorded);
+  if (unrecorded) notes.push(NOTE.unrecorded);
   // A chat in Claude that was open before a takeover keeps the older copy's skill and guard, so a takeover ends by saying to close it.
   if (found.kind === "takeover") notes.push(NOTE.oldChats);
   const guide = writeGuide({ home, data: guideData({ home, settings, build, missing, notes, now: ctx.now() }) });
@@ -588,7 +655,7 @@ async function setup(ctx) {
     }
   }
   const check = await install(ctx, answersOf(state));
-  finish(ctx, { outcome: "installed", settings: state.plan.settings, claude: state.claude, here: state.here, check, placeNotes: state.placeNotes });
+  await finish(ctx, { outcome: "installed", settings: state.plan.settings, claude: state.claude, here: state.here, check, placeNotes: state.placeNotes });
 }
 
 /** A repair or an update: it asks nothing, and takes this Mac's name, BRIMM Video and folders from its settings. */
@@ -601,14 +668,23 @@ async function renew(ctx) {
   const claude = claudeState({ home, tools });
   const here = appsHere({ home, system: applications });
   const check = await install(ctx, answers);
-  finish(ctx, { outcome: ctx.run === "update" ? "updated" : "repaired", settings: found.settings, claude, here, check });
+  await finish(ctx, { outcome: ctx.run === "update" ? "updated" : "repaired", settings: found.settings, claude, here, check });
 }
+
+/** The code a run that `e` ended keeps as its last run's: "stopped" for a cancel, "protocol" for any other stop, an ending's own code,
+    and "engine" for anything else. */
+const endCodeOf = (e) => (e instanceof Stop ? (e.reason.kind === "cancel" ? "stopped" : "protocol") : e instanceof Ending ? e.code : "engine");
 
 /** The whole run, from the shell's arguments to its last event: it gives the engine's exit code (0 after `done`, 1 after `error`, 2
     for a start the engine does not know). `programs` are the system programs it runs, each an absolute path, and the installer as a
     list (its program and first arguments). `why` says what is at work on this Mac, `wait` waits, `now` gives the time, `look` looks in
-    a folder as the import does but writes no note of it, and `stages` stage the model, the HyperFrames tools and Chrome. */
-export async function runSetup({ argv, input, output, errors, home, checkout, programs, why, wait, now, look = peekAt, applications = "/Applications", pty = true, stages = { model: stageModel, cli: stageCli, chrome: stageChrome } }) {
+    a folder as the import does but writes no note of it, `stages` stage the model, the HyperFrames tools and Chrome,
+    `studioCheck` is Studio Check (health.js's), run as the part `check` at the end of a run that went well,
+    `refreshReelKitPrograms` is Reel Kit's update hook (reel-kit-install.js's), run just before it at the end of a repair or an update
+    that went well, and `alive` says whether the process that holds the one-run lock is still running (run-lock.js's holderAlive: a
+    live process of this user's). A setup, repair or update holds that lock from before it is under way to its very end; a status run
+    takes none. */
+export async function runSetup({ argv, input, output, errors, home, checkout, programs, why, wait, now, look = peekAt, applications = "/Applications", pty = true, stages = { model: stageModel, cli: stageCli, chrome: stageChrome }, studioCheck = checkThisMac, refreshReelKitPrograms = refreshReelKitHere, alive = holderAlive }) {
   const send = emitter(output);
   const build = buildOf(checkout);
   const contact = build.support ? { contact: build.support } : {};
@@ -633,10 +709,14 @@ export async function runSetup({ argv, input, output, errors, home, checkout, pr
     return 1;
   };
   let talk = null;
+  // The run asked for, kept out here so that a repair or an update that stops can keep its code for Studio Check's next look.
+  let run;
   // A run of setup, repair or update is under way from its copy's first check. One that ends without its installer at 0 (a damaged
   // copy, a stage that fails, a cancel or an error before the installer, an installer that ended otherwise, or a Mac never idle)
   // takes the marker of an update away and asks the job to look, once, so that the videos that waited are taken in all the same.
   let underWay = false;
+  // Whether this run holds the one-run lock, which it lets go at its very end.
+  let locked = false;
   const installed = { done: false };
   let looked = false;
   const askJobToLook = () => {
@@ -651,33 +731,72 @@ export async function runSetup({ argv, input, output, errors, home, checkout, pr
       else error("arguments", SAY.arguments, { details: args.fault });
       return 2;
     }
-    const { run, app, tools } = args;
-    const found = kindOf({ home, checkout });
-    if (found.kind === "unusable") throw new Ending("settings", SAY.settings, { details: found.why });
-    if (found.kind === "dev") throw new Ending("dev", DEV_REFUSAL);
+    run = args.run;
+    const { app, tools } = args;
+    let found = kindOf({ home, checkout });
+    // The settings that cannot be read and a dev Mac end every run, a status run too.
+    const unfit = () => {
+      if (found.kind === "unusable") throw new Ending("settings", SAY.settings, { details: found.why });
+      if (found.kind === "dev") throw new Ending("dev", DEV_REFUSAL);
+    };
+    unfit();
     if (run === "status") {
       const status = statusSummary({ found, home, build });
       send(status);
       send({ event: "done", outcome: "status", summary: summaryText(status), studio: studioFolder(home), guide: null, notes: [] });
       return 0;
     }
-    if (found.kind === "fresh" && run !== "setup") throw new Ending("no-settings", SAY.noSettings);
-    underWay = true;
-    const damaged = copyFault({ app, tools, checkout, programs, deep: false });
-    if (damaged) throw new Ending("damaged", DAMAGED, { details: damaged });
+    const unset = () => {
+      if (found.kind === "fresh" && run !== "setup") throw new Ending("no-settings", SAY.noSettings);
+    };
+    unset();
     talk = conversation({ input, send, errors });
     const bars = {};
     const progress = (p) => {
       bars[p.part] = p.state;
       send({ event: "progress", part: p.part, label: p.label, done: p.done, total: p.total, state: p.state, ...(p.detail !== undefined ? { detail: one(p.detail) } : {}) });
     };
+    // The one-run lock, taken before the run is under way: a cancel while it waits must not take away the marker of an update that
+    // another run keeps. While another run holds it, the installer's bar waits with its sentence; a run that took it after a wait
+    // looks at this Mac again, since the other run may have changed it, and a wait that reaches the limit ends with busy.
+    locked = takeRunLock({ home, alive }).taken;
+    if (!locked) {
+      const shown = { bars, progress };
+      try {
+        bar(shown, "installer", "waiting", RUN_LOCK_WAIT);
+        const began = now().getTime();
+        for (;;) {
+          // A cancel ends the wait at once: the wait is given the signal, and the check after it stops the run.
+          await talk.abortable((signal) => wait(RUN_LOCK_EVERY_MS, signal));
+          talk.checkpoint();
+          if (takeRunLock({ home, alive }).taken) break;
+          if (now().getTime() - began >= RUN_LOCK_LIMIT_MS) throw new Ending("busy", RUN_LOCK_GAVE_UP);
+        }
+        locked = true;
+        bar(shown, "installer", "waiting");
+        found = kindOf({ home, checkout });
+        unfit();
+        unset();
+      } catch (e) {
+        close(shown, "installer", talk.stopping ? SAY.stopped : undefined);
+        throw e;
+      }
+    }
+    underWay = true;
+    const damaged = copyFault({ app, tools, checkout, programs, deep: false });
+    if (damaged) throw new Ending("damaged", DAMAGED, { details: damaged });
     const runProgramHere = (program, list, options) => runProgram(program, list, { ...options, errors });
-    const ctx = { run, app, tools, home, checkout, programs, build, found, talk, send, errors, why, wait, now, look, applications, pty, stages, had, bars, progress, runProgram: runProgramHere, installed, order: ["install", "done"], warned: new Set() };
+    const ctx = { run, app, tools, home, checkout, programs, build, found, talk, send, errors, why, wait, now, look, applications, pty, stages, studioCheck, refreshReelKitPrograms, had, bars, progress, runProgram: runProgramHere, installed, fromUpkeep: args.fromUpkeep === true, order: ["install", "done"], warned: new Set() };
     if (run === "setup") await setup(ctx);
     else await renew(ctx);
     return 0;
   } catch (e) {
     askJobToLook();
+    // A repair or an update that got as far as its installer's own start (installerMayRun) and ends without done keeps the code it
+    // ended with, which Studio Check's update check reads next time. One that ends before that (a cancel, a wait for the lock that
+    // gave up, a damaged copy or a stage that failed) leaves the last run as it was, so that a sound Mac's update check does not fail
+    // for a run that never reached its installer. A setup and a status run write it only when they finish.
+    if (talk?.installing && (run === "repair" || run === "update")) writeLastRun(home, endCodeOf(e));
     try {
       return end(e);
     } catch (again) {
@@ -687,7 +806,20 @@ export async function runSetup({ argv, input, output, errors, home, checkout, pr
     }
   } finally {
     talk?.finish();
+    if (locked) releaseRunLock({ home });
   }
+}
+
+/** The engine's own wait: it ends after `ms`, or as soon as `signal`, when one is given, is aborted. */
+export function waitFor(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => {
+      clearTimeout(timer);
+      resolve();
+    }, { once: true });
+  });
 }
 
 /** The engine as a program, as the shell starts it: its arguments, this Mac's home, and the checkout that holds this file's `tool`. */
@@ -695,8 +827,17 @@ export async function main() {
   const checkout = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
   const home = process.env.HOME;
   const programs = { launchctl: "/bin/launchctl", scutil: "/usr/sbin/scutil", curl: "/usr/bin/curl", codesign: "/usr/bin/codesign", script: "/usr/bin/script", installer: ["/bin/zsh", join(checkout, "tool", "install.sh")] };
-  // A shell that has gone away leaves stdout broken: the run still goes to its end, as a cancel after the installer's start does.
+  // A shell that has gone away leaves stdout and stderr broken: the run still goes to its end, as a cancel after the installer's start does.
   process.stdout.on("error", () => {});
+  process.stderr.on("error", () => {});
+  // A log-out, a restart or launchd ends the engine with SIGTERM or SIGHUP, and a run ended so never reaches its own end, which lets
+  // the one-run lock go: it is let go here (only when it names this process), and the engine ends with the status the signal gives.
+  for (const [signal, status] of [["SIGTERM", 143], ["SIGHUP", 129]]) {
+    process.on(signal, () => {
+      releaseRunLock({ home });
+      process.exit(status);
+    });
+  }
   const code = await runSetup({
     argv: process.argv.slice(2),
     input: process.stdin,
@@ -706,7 +847,7 @@ export async function main() {
     checkout,
     programs,
     why: () => idleWhy({ home }),
-    wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    wait: waitFor,
     now: () => new Date()
   });
   process.exitCode = code;

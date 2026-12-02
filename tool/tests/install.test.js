@@ -230,6 +230,8 @@ describe("the installer, asked what it would do", { skip: notAMac }, () => {
     assert.match(r.out, /\n {2}Swift, to find the speaker's face: {2}(here already|not here, so a Reel is cropped at the centre of the picture\. To get it: xcode-select --install)\n/);
     // Of the transcript tool it gives nothing and says nothing: that tool's installer is in brimm-operations.
     assert.doesNotMatch(said(r), /com\.thebrimm\.transcribe|BRIMM Transcripts|brimm-transcribe\.log|transcribe\.js|for transcripts/);
+    // Without --app there is no upkeep agent to show.
+    assert.ok(!r.out.includes("for its upkeep"), r.out);
     changedNothing(r);
   });
   it("refuses a line that names no folder, and says how to name one", () => {
@@ -366,7 +368,7 @@ describe("the installer, asked what it would do to stop the watching", { skip: n
       const r = ask(...args);
       assert.equal(r.status, 0, r.err);
       assert.deepEqual(r.agents, []);
-      assert.equal(r.out, `This is what would be stopped:\n  com.thebrimm.unedited, and its file ${r.home}/Library/LaunchAgents/com.thebrimm.unedited.plist\n  com.thebrimm.claude-check, if a setup left it behind\n\nNothing was changed.\n`, args.join(" "));
+      assert.equal(r.out, `This is what would be stopped:\n  com.thebrimm.unedited, and its file ${r.home}/Library/LaunchAgents/com.thebrimm.unedited.plist\n  com.thebrimm.upkeep, and its file ${r.home}/Library/LaunchAgents/com.thebrimm.upkeep.plist\n  com.thebrimm.claude-check, if a setup left it behind\n\nNothing was changed.\n`, args.join(" "));
       changedNothing(r);
     }
   });
@@ -420,8 +422,18 @@ describe("the installer's own text", () => {
     // Nowhere else is a launch agent's file written or an agent loaded, and the writer is the one place the agent is made.
     const count = (what) => text.split(what).length - 1;
     assert.deepEqual([count('> "$AGENT_FILE"'), count('launchctl bootstrap "gui/$(id -u)" "$AGENT_FILE"'), count('\n  agent "'), count('\nagent "')], [1, 1, 1, 1]);
-    // The one other agent is the one-shot check of Claude, loaded once and taken away (below).
-    assert.equal(count("launchctl bootstrap"), 2);
+    // The two other agents are the one-shot check of Claude, loaded once and taken away (below), and, with --app, the upkeep agent.
+    assert.equal(count("launchctl bootstrap"), 3);
+    // The upkeep agent's file is written in one place and loaded in one place: right after the import's agent, and only with --app.
+    // Without it any upkeep agent is taken away; with --from-upkeep (upkeep's own update) its file is written and the job is left loaded.
+    assert.deepEqual([count('> "$UPKEEP_FILE"'), count('launchctl bootstrap "gui/$(id -u)" "$UPKEEP_FILE"')], [1, 1]);
+    const importLoaded = 'launchctl bootstrap "gui/$(id -u)" "$AGENT_FILE"\n';
+    const upkeep = text.slice(text.indexOf(importLoaded) + importLoaded.length - 1);
+    assert.match(upkeep, /^\nif \[\[ -n "\$app_exe" \]\]; then\n {2}upkeep_agent > "\$UPKEEP_FILE"\n {2}plutil -lint "\$UPKEEP_FILE" >\/dev\/null\n {2}if \[\[ -z "\$from_upkeep" \]\]; then\n {4}launchctl bootout "gui\/\$\(id -u\)\/\$UPKEEP_LABEL" 2>\/dev\/null \|\| true\n {4}launchctl bootstrap "gui\/\$\(id -u\)" "\$UPKEEP_FILE"\n {2}fi\nelse\n {2}drop_upkeep\nfi\n/);
+    assert.ok(text.indexOf("\n  upkeep_agent > ") < text.indexOf("# The check of Claude"), "the upkeep agent comes before the check of Claude");
+    assert.match(text, /\nUPKEEP_LABEL="com\.thebrimm\.upkeep"\n/);
+    assert.match(text, /\nUPKEEP_FILE="\$HOME\/Library\/LaunchAgents\/\$UPKEEP_LABEL\.plist"\n/);
+    assert.match(text, /\nUPKEEP_LOG="\$HOME\/Library\/Logs\/brimm-video-upkeep\.log"\n/);
     assert.match(text, /\nLABEL="com\.thebrimm\.unedited"\n/);
     assert.match(text, /\nAGENT_FILE="\$HOME\/Library\/LaunchAgents\/\$LABEL\.plist"\n/);
     assert.match(text, /\nLOG="\$HOME\/Library\/Logs\/brimm-video\.log"\n/);
@@ -535,23 +547,23 @@ describe("the installer's own text", () => {
   });
   it("--remove takes away the setup's check of Claude too, before it ends", () => {
     const stop = text.slice(text.indexOf('if [[ "$mode" == "remove" ]]'), text.indexOf("\nbrew="));
-    assert.match(stop, /\n {4}exit 0\n {2}fi\n {2}launchctl bootout "gui\/\$\(id -u\)\/\$LABEL" 2>\/dev\/null \|\| true\n {2}rm -f "\$AGENT_FILE"\n(?: {2}#[^\n]*\n)* {2}drop_check\n {2}say "Stopped watching for unedited video\.[^"\n]*"\n {2}exit 0\nfi\n/);
+    assert.match(stop, /\n {4}exit 0\n {2}fi\n {2}launchctl bootout "gui\/\$\(id -u\)\/\$LABEL" 2>\/dev\/null \|\| true\n {2}rm -f "\$AGENT_FILE"\n {2}drop_upkeep\n(?: {2}#[^\n]*\n)* {2}drop_check\n {2}say "Stopped watching for unedited video\.[^"\n]*"\n {2}exit 0\nfi\n/);
   });
   // The lines --remove runs without --print are run here, alone: never the installer, which is only ever run with --print.
-  it("--remove, its own lines run alone, stops both of its launch agents and deletes their files, and leaves the transcript tool's", { skip: noZsh }, () => {
+  it("--remove, its own lines run alone, stops its three launch agents and deletes their files, and leaves the transcript tool's", { skip: noZsh }, () => {
     const s = standIn();
     try {
       const agents = join(s.dir, "home", "Library", "LaunchAgents");
       mkdirSync(agents, { recursive: true });
-      for (const label of ["com.thebrimm.unedited", "com.thebrimm.claude-check", "com.thebrimm.transcribe"]) writeFileSync(join(agents, `${label}.plist`), "made for the test");
+      for (const label of ["com.thebrimm.unedited", "com.thebrimm.upkeep", "com.thebrimm.claude-check", "com.thebrimm.transcribe"]) writeFileSync(join(agents, `${label}.plist`), "made for the test");
       const at = text.indexOf('\nif [[ "$mode" == "remove" ]]; then\n');
       assert.ok(at >= 0, "the remove mode, in install.sh");
       const block = text.slice(at + 1, text.indexOf("\nfi\n", at) + 4);
-      const names = ["LABEL", "AGENT_FILE", "CHECK_LABEL", "CHECK_FILE"].map(valueOf).join("\n");
-      const r = s.run(`set -euo pipefail\n${names}\n${functionOf("say")}${functionOf("drop_check")}mode="remove"\nprint="no"\n${block}print -r -- "went on"\n`);
+      const names = ["LABEL", "AGENT_FILE", "UPKEEP_LABEL", "UPKEEP_FILE", "CHECK_LABEL", "CHECK_FILE"].map(valueOf).join("\n");
+      const r = s.run(`set -euo pipefail\n${names}\n${functionOf("say")}${functionOf("drop_upkeep")}${functionOf("drop_check")}mode="remove"\nprint="no"\n${block}print -r -- "went on"\n`);
       assert.deepEqual([r.status, r.stdout, r.stderr], [0, "Stopped watching for unedited video. The folders, the model, the programs and the transcript tool's own launch agent are still here.\n", ""]);
       assert.deepEqual(readdirSync(agents), ["com.thebrimm.transcribe.plist"]);
-      assert.deepEqual(s.calls(), ["com.thebrimm.unedited", "com.thebrimm.claude-check"].map((label) => `launchctl bootout gui/${process.getuid()}/${label}`));
+      assert.deepEqual(s.calls(), ["com.thebrimm.unedited", "com.thebrimm.upkeep", "com.thebrimm.claude-check"].map((label) => `launchctl bootout gui/${process.getuid()}/${label}`));
     } finally {
       s.done();
     }
@@ -867,7 +879,7 @@ describe("the installer's own text", () => {
   it("gives the launch agent the one PATH, and looks for Claude Code along that same PATH", () => {
     // It is this PATH unless another is named in BRIMM_AGENT_PATH, as a test names one.
     assert.match(text, /\nAGENT_PATH="\$\{BRIMM_AGENT_PATH:-\/opt\/homebrew\/bin:\/usr\/local\/bin:\/usr\/bin:\/bin\}"\n/);
-    assert.equal(text.split('<dict><key>PATH</key><string>$(xml "$AGENT_PATH")</string></dict>').length - 1, 2);
+    assert.equal(text.split('<dict><key>PATH</key><string>$(xml "$AGENT_PATH")</string></dict>').length - 1, 3);
     assert.match(text, /\n {2}for dir in \$\{\(s\.:\.\)AGENT_PATH\} "\$HOME\/\.local\/bin"; do\n/);
   });
   it("stops its own launch agents when it is asked to stop the watching, and never writes, loads or stops the transcript tool's", () => {
@@ -2955,6 +2967,59 @@ describe("BRIMM Video Studio's background job through the app (--app; Studio app
       d.done();
     }
   });
+  it("gives the Mac its upkeep agent: the app's program with --upkeep every fifteen minutes, again after a 75, in the log-in session", () => {
+    const d = dropbox();
+    try {
+      const r = askApp(copy, d.root);
+      assert.equal(r.status, 0, r.err + r.out);
+      const log = join(r.home, "Library/Logs/brimm-video-upkeep.log");
+      assert.equal(r.agents.length, 2, r.out);
+      assert.deepEqual(held(r.agents[1]), {
+        Label: "com.thebrimm.upkeep",
+        ProgramArguments: [`${copy.app}/Contents/MacOS/BRIMM Video Studio`, "--upkeep"],
+        AssociatedBundleIdentifiers: ["com.thebrimm.video-studio"],
+        StartInterval: 900,
+        KeepAlive: { SuccessfulExit: false },
+        ThrottleInterval: 30,
+        LimitLoadToSessionType: "Aqua",
+        EnvironmentVariables: { PATH: `${copy.tools}:/usr/bin:/bin` },
+        StandardOutPath: log,
+        StandardErrorPath: log
+      });
+      assert.ok(r.out.includes(`\nThis is what the Mac would be given for its upkeep, at ${r.home}/Library/LaunchAgents/com.thebrimm.upkeep.plist:\n`), r.out);
+      changedNothing(r);
+      assert.equal(copy.ran(), "");
+    } finally {
+      d.done();
+    }
+  });
+  it("takes --from-upkeep with --app, and refuses it without", () => {
+    const d = dropbox();
+    try {
+      const r = askApp(copy, "--from-upkeep", d.root);
+      assert.equal(r.status, 0, r.err + r.out);
+      assert.equal(r.agents.length, 2, r.out);
+      changedNothing(r);
+      const refused = "--from-upkeep is for BRIMM Video Studio's own update, which gives --app too.\n";
+      for (const without of [
+        ask("--print", "--from-upkeep", "/Volumes/Work/Main"),
+        askWith({ bare: true, install: copy.install }, "--print", "--machine", "Mac Studio", "--from-upkeep", d.root),
+        askWith({ bare: true, install: copy.install }, "--print", "--machine", "Mac Studio", "--tools", copy.tools, "--from-upkeep", d.root)
+      ]) {
+        assert.deepEqual([without.status, without.out], [2, refused]);
+        assert.deepEqual([without.left, without.ran], [[], ""]);
+      }
+      assert.equal(copy.ran(), "");
+    } finally {
+      d.done();
+    }
+  });
+  it("a run without --app takes any upkeep agent away (its lines, read)", () => {
+    const at = text.indexOf('\nif [[ -n "$app_exe" ]]; then\n  upkeep_agent > "$UPKEEP_FILE"\n');
+    assert.ok(at >= 0, "the upkeep agent's lines, in install.sh");
+    const block = text.slice(at + 1, text.indexOf("\nfi\n", at) + 4);
+    assert.ok(block.endsWith("\nelse\n  drop_upkeep\nfi\n"), block);
+  });
   it("passes --rules-only on after --agent", () => {
     const d = dropbox();
     try {
@@ -3095,7 +3160,8 @@ describe("BRIMM Video Studio's background job through the app (--app; Studio app
           assert.ok(!r.out.includes("@example.invalid"), r.out);
           assert.ok(r.out.includes(l.fields.dropPath), r.out);
           assert.ok(!r.out.includes("Homebrew") && !r.out.includes("brew"), r.out);
-          assert.equal(r.agents.length, 1, r.out);
+          assert.equal(r.agents.length, 2, r.out);
+          assert.equal(r.agents[1].Label, "com.thebrimm.upkeep", r.out);
           assert.ok(r.agents[0].ProgramArguments[0].startsWith(`${copy.app}/Contents/MacOS/`), r.agents[0].text);
           assert.equal(r.agents[0].ProgramArguments[1], "--agent");
           assert.deepEqual(r.agents[0].WatchPaths, [l.fields.dropPath]);

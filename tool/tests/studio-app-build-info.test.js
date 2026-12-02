@@ -12,7 +12,7 @@ import { APP_NAME, BUNDLE_ID, FEED, MIN_MACOS, SUPPORT, URL_SCHEME, buildJson, i
 
 const FILE = fileURLToPath(new URL("../studio-app/build-info.js", import.meta.url));
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
-const GOOD = { version: "1.0.0-beta.1", build: 3, commit: COMMIT, channel: "beta" };
+const GOOD = { version: "1.0.0-beta.1", build: 3, commit: COMMIT };
 const KEY = "A".repeat(43) + "=";
 const USAGE = "BRIMM Video Studio looks in this folder for new videos and for the videos HyperFrames exports.";
 
@@ -24,24 +24,23 @@ describe("build-info.js", () => {
     const made = buildJson(GOOD);
     assert.equal(typeof made.text, "string");
     assert.ok(made.text.endsWith("\n"));
-    assert.deepEqual(Object.keys(JSON.parse(made.text)), ["version", "build", "commit", "short", "feed", "channel", "support"]);
+    assert.deepEqual(Object.keys(JSON.parse(made.text)), ["version", "build", "commit", "short", "feed", "support"]);
     const root = mkdtempSync(join(tmpdir(), "build-info-"));
     try {
       mkdirSync(join(root, "tool"));
       writeFileSync(join(root, "build.json"), made.text);
-      assert.deepEqual(buildOf(root), { mode: "installed", version: "1.0.0-beta.1", build: 3, commit: COMMIT, short: "0123456", feed: FEED, channel: "beta", support: SUPPORT, broken: false });
+      assert.deepEqual(buildOf(root), { mode: "installed", version: "1.0.0-beta.1", build: 3, commit: COMMIT, short: "0123456", feed: FEED, channel: "stable", support: SUPPORT, broken: false });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  it("a version, build, commit or channel it cannot take is a fault that names the option", () => {
+  it("a version, build or commit it cannot take is a fault that names the option", () => {
     const cases = [
       [{ version: "1.0" }, "version", "1.0"],
       [{ build: 0 }, "build", "0"],
       [{ build: 1.5 }, "build", "1.5"],
       [{ commit: COMMIT.slice(1) }, "commit", COMMIT.slice(1)],
-      [{ channel: "nightly" }, "channel", "nightly"],
     ];
     for (const [change, option, value] of cases) {
       const made = buildJson({ ...GOOD, ...change });
@@ -53,17 +52,17 @@ describe("build-info.js", () => {
     }
   });
 
-  it("a version with a pre-release part goes on the beta channel, and only such a version does", () => {
-    const SENTENCE = "A version with a pre-release part goes on the beta channel, and only such a version does (--channel).";
-    assert.equal(buildJson({ ...GOOD, version: "1.0.0-beta.2", channel: "stable" }).fault, SENTENCE);
-    assert.equal(buildJson({ ...GOOD, version: "1.0.0", channel: "beta" }).fault, SENTENCE);
-    assert.equal(typeof buildJson({ ...GOOD, version: "1.0.0-beta.2", channel: "beta" }).text, "string");
-    assert.equal(typeof buildJson({ ...GOOD, version: "1.0.0", channel: "stable" }).text, "string");
+  it("build.json carries no channel, and any version may be built", () => {
+    for (const version of ["1.0.0", "1.0.0-beta.2"]) {
+      const made = buildJson({ ...GOOD, version });
+      assert.equal(typeof made.text, "string", version);
+      assert.equal("channel" in JSON.parse(made.text), false, version);
+    }
     const run = (...args) => spawnSync(process.execPath, [FILE, ...args], { encoding: "utf8" });
-    const refused = run("json", "--version", "1.0.0-beta.2", "--build", "3", "--commit", COMMIT, "--channel", "stable");
+    const refused = run("json", "--version", "1.0.0", "--build", "3", "--commit", COMMIT, "--channel", "beta");
     assert.equal(refused.status, 2);
     assert.equal(refused.stdout, "");
-    assert.equal(refused.stderr, `${SENTENCE}\n`);
+    assert.equal(refused.stderr, "An option this command does not know was given, or an option has no value.\n");
   });
 
   it("the Info.plist names the app, its scheme and macOS 13", () => {
@@ -100,13 +99,13 @@ describe("build-info.js", () => {
 
   it("the command line prints the text, or the fault with 2", () => {
     const run = (...args) => spawnSync(process.execPath, [FILE, ...args], { encoding: "utf8" });
-    const json = run("json", "--version", "1.0.0-beta.1", "--build", "3", "--commit", COMMIT, "--channel", "beta");
+    const json = run("json", "--version", "1.0.0-beta.1", "--build", "3", "--commit", COMMIT);
     assert.equal(json.status, 0);
     assert.equal(json.stdout, buildJson(GOOD).text);
     const plist = run("plist", "--version", "1.0.0-beta.1", "--build", "3", "--public-key", KEY, "--icon");
     assert.equal(plist.status, 0);
     assert.equal(plist.stdout, infoPlist({ version: "1.0.0-beta.1", build: 3, icon: true, publicKey: KEY }));
-    const bad = run("json", "--version", "1.0", "--build", "3", "--commit", COMMIT, "--channel", "beta");
+    const bad = run("json", "--version", "1.0", "--build", "3", "--commit", COMMIT);
     assert.equal(bad.status, 2);
     assert.equal(bad.stdout, "");
     assert.match(bad.stderr, /version/);
@@ -134,7 +133,7 @@ describe("build-info.js", () => {
 
   it("json and plist refuse a version and a build in the same words", () => {
     const run = (...args) => spawnSync(process.execPath, [FILE, ...args], { encoding: "utf8" });
-    const json = (version, build) => run("json", "--version", version, "--build", build, "--commit", COMMIT, "--channel", "beta");
+    const json = (version, build) => run("json", "--version", version, "--build", build, "--commit", COMMIT);
     const plist = (version, build) => run("plist", "--version", version, "--build", build, "--public-key", KEY);
     for (const [version, build] of [["1.0", "3"], ["1.0.0", "0"], ["1.0.0", "1.5"], ["1.0.0", "x"]]) {
       const a = json(version, build);
@@ -161,7 +160,7 @@ describe("build-info.js", () => {
       };
       const expected = [
         ["CFBundleShortVersionString", "1.0.0-beta.2"], ["CFBundleVersion", "4"], ["SUFeedURL", FEED], ["SUPublicEDKey", KEY],
-        ["SUEnableAutomaticChecks", "false"], ["SUAutomaticallyUpdate", "false"], ["SUAllowsAutomaticUpdates", "false"],
+        ["SUEnableAutomaticChecks", "false"], ["SUAutomaticallyUpdate", "true"], ["SUAllowsAutomaticUpdates", "true"],
         ["SUEnableSystemProfiling", "false"], ["SUVerifyUpdateBeforeExtraction", "true"],
       ];
       for (const [key, value] of expected) assert.equal(raw(key), value, key);
@@ -173,6 +172,13 @@ describe("build-info.js", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it("the updater may download and unpack by itself, and never looks by itself", () => {
+    const text = infoPlist({ version: "1.0.0", build: 4, publicKey: KEY });
+    assert.ok(text.includes("\t<key>SUAutomaticallyUpdate</key>\n\t<true/>\n"));
+    assert.ok(text.includes("\t<key>SUAllowsAutomaticUpdates</key>\n\t<true/>\n"));
+    assert.ok(text.includes("\t<key>SUEnableAutomaticChecks</key>\n\t<false/>\n"));
   });
 
   it("a plist is never made without a public key, and the fault never repeats what was typed", () => {

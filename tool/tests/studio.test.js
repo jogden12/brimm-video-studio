@@ -4,7 +4,7 @@
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,7 +14,7 @@ import { COMMAND_NAMES, HELP, LOCK_CHANGED, editMain, wordsLine } from "../edit.
 import { HELD_NARROWED, HELD_REFUSED } from "../held.js";
 import { UNTRUSTED } from "../loosened.js";
 import { REPAIR } from "../build.js";
-import { updateLine } from "../update-check.js";
+import { UNFINISHED } from "../set-up.js";
 import { NO_RECEIPT, cardOf } from "../receipts.js";
 import { EDITS } from "../sessions.js";
 import { MODE_ASK } from "../reel-kit-project.js";
@@ -536,20 +536,21 @@ describe("her skill, and the card she answers what a video is on (spec 2026-10-2
     assert.match(start.slice(start.indexOf("`episodes`")), /card/);
     assert.match(skill, /^\| "What's waiting\?" \| `episodes`, then the card/m);
   });
-  it("passes the update line on in one line, offers \"update Studio\", and keeps a git checkout's line (Studio app, phase 3)", () => {
+  it("keeps Jason's line, passes the unfinished update on, and offers no update (Studio app, phase 3)", () => {
     for (const name of ["SKILL.md", "SKILL-open.md"]) {
       const text = readFileSync(new URL(`../studio/${name}`, import.meta.url), "utf8");
       const start = sectionOf(text, "## At the start of each session");
       for (const words of [
         'If it says "Jason has a newer BRIMM Video Studio", tell her: "Jason has a newer BRIMM Video Studio; ask him to update this Mac when it suits."',
-        'If it says "A newer BRIMM Video Studio is ready", tell her that line as it is said, in one line, and that she can say "update Studio" whenever it suits.',
+        'If it says "BRIMM Video Studio was updated on this Mac", tell her that line as it is said, in one line.',
         'If it says "Her folder for Claude is out of date", tell her: "Your Claude folder needs an update from Jason; ask him when it suits."',
         "If a line says to open BRIMM Video Studio and choose Repair, tell her that line as it is said."
       ]) assert.ok(start.includes(words), `${name}: ${words}`);
+      for (const words of ["A newer BRIMM Video Studio is ready", '"update Studio" whenever it suits.']) assert.ok(!start.includes(words), `${name}: ${words}`);
       // The skill listens for the first words of what edit.js prints, which are said word for word.
-      assert.ok(updateLine({ state: "newer", version: "1.5.0", have: "1.4.2" }).startsWith("A newer BRIMM Video Studio is ready"), name);
       assert.ok(REPAIR.includes("Open BRIMM Video Studio and choose Repair"), name);
-      assert.equal(lineOf(text, '| "Update Studio" |'), '| "Update Studio" | `update`: tell her what it says, in plain words. |', name);
+      assert.ok(UNFINISHED.startsWith("BRIMM Video Studio was updated on this Mac"), name);
+      assert.equal(lineOf(text, '| "Update Studio" |'), '| "Update Studio" | `update`: tell her what it says, in plain words. BRIMM Video Studio keeps itself up to date, so this is only for when she asks. |', name);
     }
   });
   it("stops when behind says the folder's lock is changed: tells her to ask Jason, and runs nothing else (spec 2026-10-22, section 7)", () => {
@@ -1224,6 +1225,67 @@ describe("writing her folder", () => {
     writeStudio(home, { checkout: CHECKOUT, node: NODE });
     assert.equal(readFileSync(join(folder, "Pictures", "chart.png"), "utf8"), "x");
     rmSync(home, { recursive: true, force: true });
+  });
+  it("writes each file of her folder whole, by a rename, and its text is studioFiles' to the byte (design section 5)", () => {
+    // Writes her folder again with `options` and checks that each file is a new one (another inode) holding studioFiles' text,
+    // that a reader holding the old settings.json still reads it whole, and that no temp is left.
+    const rewritten = (home, options) => {
+      const folder = realpathSync(studioFolder(home));
+      const names = Object.keys(studioFiles({ ...options, folder }));
+      const inodes = Object.fromEntries(names.map((name) => [name, statSync(join(folder, name)).ino]));
+      const fd = openSync(join(folder, ".claude/settings.json"), "r");
+      try {
+        const before = readFileSync(fd, "utf8");
+        assert.equal(writeStudio(home, options), folder);
+        for (const [name, text] of Object.entries(studioFiles({ ...options, folder }))) {
+          assert.equal(readFileSync(join(folder, name), "utf8"), text, name);
+          assert.notEqual(statSync(join(folder, name)).ino, inodes[name], `${name} was written over, not replaced`);
+        }
+        // Read from position 0 with room for one byte more, so that a file grown or shrunk in place shows.
+        const old = Buffer.alloc(Buffer.byteLength(before) + 1);
+        const read = readSync(fd, old, 0, old.length, 0);
+        assert.equal(old.subarray(0, read).toString("utf8"), before, "the old settings.json was replaced, not written over");
+      } finally {
+        closeSync(fd);
+      }
+      assert.deepEqual(readdirSync(folder, { recursive: true }).filter((name) => String(name).endsWith(".tmp")), []);
+    };
+    const home = mkdtempSync(join(tmpdir(), "brimm-studio-whole-"));
+    try {
+      writeStudio(home, { checkout: CHECKOUT, node: NODE });
+      rewritten(home, { checkout: CHECKOUT, node: NODE });
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+    // The same, once, with the open lock, on the open lock's made-up Mac (its folder is written open already).
+    const w = openWorld();
+    try {
+      rewritten(w.home, { checkout: w.checkout, node: w.node, lock: "open", facts: w.facts });
+    } finally {
+      w.done();
+    }
+  });
+  it("replaces a link put at one of her folder's names with a plain file and leaves what it led to as it was, and a mode changed by hand goes back to a new file's", () => {
+    const home = mkdtempSync(join(tmpdir(), "brimm-studio-link-"));
+    const elsewhere = mkdtempSync(join(tmpdir(), "brimm-studio-elsewhere-"));
+    try {
+      const folder = writeStudio(home, { checkout: CHECKOUT, node: NODE });
+      const settings = join(folder, ".claude/settings.json");
+      const led = join(elsewhere, "settings.json");
+      writeFileSync(led, "not hers");
+      rmSync(settings);
+      symlinkSync(led, settings);
+      chmodSync(join(folder, "CLAUDE.md"), 0o640);
+      writeStudio(home, { checkout: CHECKOUT, node: NODE });
+      assert.ok(lstatSync(settings).isFile(), "the link at settings.json was replaced by a plain file");
+      assert.equal(readFileSync(settings, "utf8"), studioFiles({ checkout: CHECKOUT, node: NODE, folder })[".claude/settings.json"]);
+      assert.equal(readFileSync(led, "utf8"), "not hers", "the file the link led to was written through");
+      // script.md was written fresh by the same run, so its mode is a new file's.
+      assert.equal(statSync(join(folder, "CLAUDE.md")).mode & 0o777, statSync(join(folder, ".claude/skills/brimm-edit/script.md")).mode & 0o777, "CLAUDE.md kept the mode changed by hand");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
   });
   it("tells Claude in its CLAUDE.md to use the skill, run nothing else, and speak plainly", () => {
     const text = studioFiles({ checkout: CHECKOUT, node: NODE })["CLAUDE.md"];

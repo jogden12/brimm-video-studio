@@ -9,7 +9,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { COMMAND_NAMES, HELP, editMain } from "../edit.js";
 import { NEWEST_VERSION, episodeFault, isPart, isPlannedRecord, localStamp, readEpisode, recordFile, recordText, writeEpisode } from "../episode.js";
 import { footageAsked, mayGoIn, partsOf } from "../footage.js";
@@ -17,6 +17,7 @@ import { CLIENT_Q, NO_RECEIPT, PLANNED_Q, SHOT_Q, cardOf, expectedAnswers, foota
 import { fileSafe } from "../names.js";
 import { episodeWork, runsFolder } from "../settings.js";
 import { guardDecision } from "../studio.js";
+import { chatNoteFile } from "../busy.js";
 import { localDay } from "../shared/text.js";
 import { CHECKOUT, EDIT, NODE } from "./guard-cases.js";
 import { setup, episodeAs, reread, listAll } from "./episodes.js";
@@ -92,8 +93,9 @@ const SESSION_RECORD = {
 /** A video that was answered, a version of the session: the gate holds it as a session (heldGateFor). */
 const HELD_RECORD = { version: 3, kind: "finished", versionOf: "e-20261020-5e5510", name: { text: "A later talk", placeholder: false }, answer: { state: "answered", guess: null, seen: "", came: "camera", by: "Sallie Ogden", on: "Mac Studio", at: "2026-10-20T15:00:00-05:00", private: "no" } };
 
-/** Every file of the test's folders, whole, by its path: the records, the episodes, the home, the root. */
-const snapshot = (t) => Object.fromEntries(listAll(t.dir).map((rel) => [rel, readFileSync(join(t.dir, rel), "utf8")]));
+/** Every file of the test's folders, whole, by its path: the records, the episodes, the home, the root. The support folder's
+ * chat-used.json is left out: that note belongs to the chat, which every chat command marks, not to the command that refused. */
+const snapshot = (t) => Object.fromEntries(listAll(t.dir).filter((rel) => rel !== relative(t.dir, chatNoteFile(t.home))).map((rel) => [rel, readFileSync(join(t.dir, rel), "utf8")]));
 /** Nothing was written, claimed, started or logged: every file as it was, and no lock left. */
 function unchanged(t, before, why = "") {
   assert.deepEqual(snapshot(t), before, why);

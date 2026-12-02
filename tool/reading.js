@@ -33,7 +33,7 @@ import { stretchesOf, fitReel } from "./reframe.js";
 import { reelsFile, reelEntries, REELS_FILE } from "./reel-candidates.js";
 import { readEpisode, writeEpisode, localStamp, kindOf, shownName, heldElsewhere, undone, recordNumbers } from "./episode.js";
 import { commitOf, thisCheckout, statusReadFolders } from "./filing.js";
-import { UPDATE_SAY, buildOf, forThisMac, isInstalled } from "./build.js";
+import { NEWER_REACHES, buildOf, forThisMac, isInstalled } from "./build.js";
 import { keepCheckInStep, ownCheckOnly } from "./late-wait.js";
 import { gated } from "./gate.js";
 import { highestNumberOf } from "./finish.js";
@@ -276,7 +276,8 @@ export function asFiled(folder, record, ctx = null) {
       file it reads is not on this Mac and cannot be brought over.
     When Claude cannot be asked, nothing is written either. Otherwise what it read goes in by the rule, with the record; then the
     rough cut opens, the notice is posted and the result is written early, before the late check is waited for. */
-/** This Mac's build: as the run was given it, or as its own checkout says. A line's words turn on it: an installed Mac has no Jason at hand to ask. */
+/** This Mac's build: as the run was given it, or as its own checkout says. A line's words turn on it: an installed Mac is told that a newer
+    version reaches it by itself, and a checkout to ask Jason to update it. */
 const buildFor = (ctx, deps) => deps.build ?? ctx.build ?? buildOf(thisCheckout());
 
 export async function readEpisodeNow(ctx, found, deps) {
@@ -302,7 +303,7 @@ export async function readEpisodeNow(ctx, found, deps) {
   const again = () => {
     const read = readEpisode(found.folder);
     if (!read.record) return { why: `The record of ${name} cannot be read now (${String(read.why).replace(/\.$/, "")}), so Claude did not read it.` };
-    if (read.newer) return { why: `${name} was written by a newer BRIMM Video Studio meanwhile, so Claude did not read it. ${isInstalled(buildFor(ctx, deps)) ? UPDATE_SAY : "Ask Jason to update this Mac."}` };
+    if (read.newer) return { why: `${name} was written by a newer BRIMM Video Studio meanwhile, so Claude did not read it. ${isInstalled(buildFor(ctx, deps)) ? NEWER_REACHES : "Ask Jason to update this Mac."}` };
     // A record file above the one read, which Dropbox is still bringing over, may be another Mac's answer, or its session mark.
     if ((recordNumbers(found.folder)[0] || 0) > read.record.rev) return { why: `Dropbox is still bringing a newer record of ${name} over, so Claude did not read it.` };
     const why = notAsAnswered(read.record, asWas);

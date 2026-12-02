@@ -136,6 +136,10 @@ function world({ identities = [IDENTITY], behind = false } = {}) {
   const pinFile = join(tool, "studio-app", "sparkle.pin.json");
   const pin = JSON.parse(readFileSync(pinFile, "utf8"));
   writeFileSync(pinFile, `${JSON.stringify({ ...pin, sha256: createHash("sha256").update(readFileSync(sparkle)).digest("hex"), publicKey: KEY }, null, 2)}\n`);
+  // The four programs as built are pinned to /usr/bin/true, which is what vendorFolder copies for each.
+  const truth = createHash("sha256").update(readFileSync("/usr/bin/true")).digest("hex");
+  const programs = Object.fromEntries(["node/bin/node", "node/bin/ffmpeg", "node/bin/ffprobe", "node/bin/whisper-cli"].map((path) => [path, truth]));
+  writeFileSync(join(tool, "studio-app", "vendor-built.pin.json"), `${JSON.stringify({ version: 1, programs }, null, 2)}\n`);
   const git = (...args) => {
     const r = run("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-C", repo, ...args], { env: { PATH: "/usr/bin:/bin", HOME: dir } });
     assert.equal(r.status, 0, r.stderr);
@@ -164,8 +168,8 @@ function world({ identities = [IDENTITY], behind = false } = {}) {
   return {
     dir, repo, tool, tmp, home, head, first, bin, env, git, vendor, sparkle, pinFile, ran,
     /** The options every build needs, into `out`. */
-    // VERSION has a pre-release part, so it goes on the beta channel. --sparkle stays last: some tests drop the last two words.
-    needed: (out) => ["--out", out, "--version", VERSION, "--build", "7", "--channel", "beta", "--vendor", vendor, "--sparkle", sparkle],
+    // --sparkle stays last: some tests drop the last two words.
+    needed: (out) => ["--out", out, "--version", VERSION, "--build", "7", "--vendor", vendor, "--sparkle", sparkle],
     build: (...args) => {
       rmSync(join(dir, "ran"), { force: true });
       return run("/bin/zsh", [script, ...args], { env, cwd: dir });
@@ -282,7 +286,8 @@ describe("build-app.sh: one build, read by many tests", { skip: notAMac }, () =>
     assert.equal(build.version, VERSION);
     assert.equal(build.build, 7);
     assert.equal(build.commit, w.head);
-    assert.equal(build.channel, "beta");
+    assert.equal(build.channel, "stable");
+    assert.equal(JSON.parse(readFileSync(join(plain.app, "Contents", "Resources", "Studio", "build.json"), "utf8")).channel, undefined);
   });
 
   it("the Info.plist names the bundle, the program and the scheme, as install.sh needs them", () => {
@@ -554,6 +559,26 @@ describe("build-app.sh: --print, the refusals and the options", { skip: notAMac 
     }
   });
 
+  it("a vendored program that is not the one pinned as built stops the build before anything is written", () => {
+    const w = world();
+    try {
+      const out = join(w.dir, "out");
+      writeFileSync(join(w.vendor, "node", "bin", "ffmpeg"), "other");
+      // Sealed again, so the seal passes and only the built pin can stop it.
+      assert.equal(run(process.execPath, [VENDOR_JS, "seal", w.vendor]).status, 0);
+      for (const extra of [[], ["--print"]]) {
+        const r = w.build(...w.needed(out), ...extra);
+        assert.equal(r.status, 1, r.stdout + r.stderr);
+        assert.match(r.stdout, /^node\/bin\/ffmpeg is not the program vendor-built\.pin\.json names, so no app is built from it\.$/m);
+        assert.equal(existsSync(out), false);
+        assert.deepEqual(readdirSync(w.tmp), []);
+        assert.equal(w.ran(), "");
+      }
+    } finally {
+      w.cleanup();
+    }
+  });
+
   it("it refuses a commit that is not on origin/main unless --any-commit, and uncommitted changes in tool/", () => {
     const behind = world({ behind: true });
     try {
@@ -611,6 +636,7 @@ describe("build-app.sh: --print, the refusals and the options", { skip: notAMac 
         const r = w.build(...args);
         assert.equal(r.status, 2, `${args.join(" ")}: ${r.stdout}${r.stderr}`);
         assert.equal(r.stdout.trim().split("\n").length, 1, r.stdout);
+        if (args.includes("--channel")) assert.equal(r.stdout.trim(), "Not an option this builder knows: --channel");
       }
       assert.match(w.build("--out", out, "--version", "1.0", "--build", "7", "--vendor", w.vendor, "--sparkle", w.sparkle).stdout, /^The version is not one like 1\.0\.0 or 1\.0\.0-beta\.1\.$/m);
       const fake = w.build(...all, "--fake-engine", "--sign");
@@ -683,31 +709,15 @@ describe("build-app.sh: --print, the refusals and the options", { skip: notAMac 
     }
   });
 
-  it("a version with a pre-release part off the beta channel, or one without on it, is refused before anything is written", () => {
+  it("--channel is not an option, and a stable version builds as a beta one does", () => {
     const w = world();
     try {
       const out = join(w.dir, "out");
-      const SENTENCE = "A version with a pre-release part goes on the beta channel, and only such a version does (--channel).";
       const rest = ["--build", "7", "--vendor", w.vendor, "--sparkle", w.sparkle];
-      const cases = [
-        ["--out", out, "--version", VERSION, ...rest],
-        ["--out", out, "--version", VERSION, "--channel", "stable", ...rest],
-        ["--out", out, "--version", "1.0.0", "--channel", "beta", ...rest],
-      ];
-      for (const args of cases) {
-        for (const extra of [[], ["--print"], ["--sign"]]) {
-          const r = w.build(...args, ...extra);
-          assert.equal(r.status, 2, `${args.join(" ")} ${extra}: ${r.stdout}${r.stderr}`);
-          assert.equal(r.stdout.trim(), SENTENCE);
-          assert.equal(existsSync(out), false);
-          assert.deepEqual(readdirSync(w.tmp), []);
-          assert.equal(w.ran(), "");
-        }
-      }
-      // A version without a pre-release part, with no --channel, is on the stable channel.
       const stable = w.build("--out", out, "--version", "1.0.0", ...rest, "--print");
       assert.equal(stable.status, 0, stable.stdout + stable.stderr);
-      assert.match(stable.stdout, /build\.json, on the stable channel\./);
+      assert.ok(stable.stdout.includes("  2. build.json."), stable.stdout);
+      assert.doesNotMatch(stable.stdout, /channel/);
     } finally {
       w.cleanup();
     }

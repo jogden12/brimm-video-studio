@@ -10,22 +10,31 @@ Both Macs edit in the HyperFrames app. A0 installed it on the Mac Studio first; 
 - **A video's own files stay on the Mac that took it in until its hand-off**, and its recordings then move into `Original files` in the episode's folder in Dropbox. Edits are not handed between Macs. Episodes from before the switch keep the old way.
 - **Final Cut is retired from Studio** (6 November 2026, Jason: "Retire it now"). Final Cut can still open HyperFrames' MOV export by hand.
 
+## Updates, Studio Check and status files (from the release of 2 December)
+
+How it works: `docs/setup/studio-app.md`; the code: `architecture.md`, "Releases, silent updates and Studio Check".
+
+- **Each laptop the app set up looks after itself.** Its second launch agent, `com.thebrimm.upkeep`, finishes an update, runs Studio Check once a day and takes a new build while the Mac is quiet. Studio Check writes the Mac's status twice: `status.json` in its own `~/Library/Application Support/BRIMM Video/`, and a file named for the Mac in `.studio-status` in BRIMM Video in Dropbox (`jason-s-macbook.json`, say), which the Mac Studio reads.
+- **Each Mac's `updates` setting** says how it takes new versions: early (as soon as a release is published) or proven (once it is promoted; also a Mac with no setting). Jason's MacBook is to be early, Sallie's laptop proven.
+- **The Mac Studio makes the releases and reads the laptops.** Its keychain holds the signing identity, the notary sign-in and the update key; `ship.sh` runs there. Its releases folder, `~/BRIMM Video Work/App releases`, holds the appcast, every release's zip and deltas, `shipped.json` (each release and its promotion) and `fleet.json` (the Macs `fleet.js` reads, each early or proven); keep it and back it up. Each release's run folder is in `~/BRIMM Video Work/App builds`. At the start of each session there, Claude runs `fleet.js`.
+
 ## The Mac Studio
 
 - **Since 2026-11-03 its launch agent, `com.thebrimm.unedited`, runs from Studio's main checkout, `~/Claude Code/brimm-video-studio`** (check 40, Jason's "Yes, switch it"). Studio's installer kept that label and replaced brimm-video's agent in place, on Jason's yes. Its settings name that checkout, `"app": "hyperframes"` and the light import.
 - **Its drop folder is `~/BRIMM Video Work/Drop`** and its exports go to `~/Downloads` (since check 93, 2026-11-07); the old Dropbox `Drop/Mac Studio` is no longer watched.
 - **The HyperFrames app's own projects folder** is `HyperFrames`, in `BRIMM Video`, in The BRIMM DB in Dropbox (Jason, 2026-11-05; set in `~/Library/Application Support/HyperFrames/projects-folder.json`, which has the full path). It is not a watched folder. Projects started in the app live there. When Studio opens one of its projects in the app, the app puts a link to it in that folder, and the project's files stay in `~/BRIMM Video Work`. The app's old folder, `~/.hyperframes-studio`, keeps the links it held before the change.
-- **The Mac app keeps it a git checkout** (`"mode": "dev"`); every other Mac will run the app's own copy.
+- **The Mac app keeps it a git checkout** (`"mode": "dev"`); every other Mac runs the app's own copy. It has no upkeep agent, runs no Studio Check and writes no status file.
 
 ## Sallie's laptop
 
 - **Moved from brimm-video to Studio on 2026-11-08** with the Move to Studio app (checks 74 and 41 to 45, Jason driving it, Claude reading his pastes): drop folder `~/BRIMM Video Work/Drop`, exports to Downloads, the strict lock, HyperFrames on. Its old Dropbox drop folder, `Drop/Sallie's laptop`, is deleted. Left: checks 46 to 48 and the open boxes of 41 and 43 (`docs/memory/progress.md`).
 - **Before the move** her laptop was set up on 2026-10-15 and ran brimm-video's light import from 2026-10-26, with its drop folder at `Drop/Sallie's laptop`, and its read-only deploy key was brimm-video's. Studio now has its own read-only deploy key for her laptop; deleting brimm-video's key on GitHub is check 48, on Jason's yes.
-- **Her setup doc** is `docs/setup/sallies-laptop.md`, which still describes brimm-video until a later step updates it. The move itself is `docs/setup/move-to-studio-app.md`.
+- **Her setup doc** is `docs/setup/sallies-laptop.md`, which still describes brimm-video and is kept as the record of how her laptop was set up. The move itself is `docs/setup/move-to-studio-app.md`.
+- **Since 1 December it runs BRIMM Video Studio.app 1.0.0-beta.4**, taken over that evening (the evening the distribution design's "Why" describes). beta.4 never updates by itself and counts every build on the feed, so until it moves her Claude says at the start of every chat that a newer version is ready and that she can say "update Studio". Taking it would install a build not yet promoted, past the MacBook's short pass of the lock and with only her there for macOS's questions, so before release 1 is published Jason tells her to wait for his word (`docs/setup/studio-app.md`). Jason does not have her laptop now: its remaining checks are skipped, and it takes the new build later, by the pasted line of the second release of the distribution design. It is to be proven.
 
 ## Jason's MacBook
 
-Moved to Studio on 2026-11-08 (check 80), set up fresh as "Jason's MacBook" by the Move to Studio app.
+Moved to Studio on 2026-11-08 (check 80), set up fresh as "Jason's MacBook" by the Move to Studio app. Taken over by BRIMM Video Studio.app, and on 1.0.0-beta.4 since 2026-11-24, with a dev clone beside it for tests only. It takes the release of 2 December by "update Studio" in a chat, Install Update, then Install and Relaunch, the last update by hand it needs; it is then set to early, and is the Mac whose status file proves each release before it is promoted.
 
 ## Pages outside the repo
 

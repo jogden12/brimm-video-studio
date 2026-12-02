@@ -4,28 +4,31 @@ Video for The BRIMM, run through Claude Code or Claude chat, apart from BRIMM Op
 
 ## Stack
 
-Plain JavaScript in `tool/` (Node 22 or later, no npm packages), a few Swift helpers and zsh scripts. It runs ffmpeg, whisper-cli, the `claude` program and the pinned HyperFrames command line, and is started on each Mac by the launch agent `com.thebrimm.unedited`. A Mac app, BRIMM Video Studio.app, is being built to install it.
+Plain JavaScript in `tool/` (Node 22 or later, no npm packages), a few Swift helpers and zsh scripts. It runs ffmpeg, whisper-cli, the `claude` program and the pinned HyperFrames command line, and is started on each Mac by the launch agent `com.thebrimm.unedited`. A Mac app, BRIMM Video Studio.app, installs it on every Mac but the Mac Studio, and gives each such Mac a second launch agent, `com.thebrimm.upkeep`, which finishes updates, runs Studio Check and takes a new build while the Mac is quiet.
 
 ## Run and test
 
 ```
 cd tool && node --test                       # every test. Needs Node 22 or later, no packages
 cd tool && ./install.sh --print "<folder>"   # what the installer would do. It changes nothing
+zsh tool/studio-app/ship.sh --version <v> --print   # what a release would do. It changes nothing
+node tool/studio-app/fleet.js                # how each installed Mac stands, from its status file
 ```
 
 - The installer is only ever run with `--print`, by a test or by hand, unless Jason has said yes in chat.
+- A release is one command, `tool/studio-app/ship.sh`, run by Claude on the Mac Studio on Jason's yes for that release; `--print` says what it would do. Claude runs it in the background, since its whole run can take more than an hour, and reads its output when it ends. A run that was stopped is run again with the same command: step 4 finds an unfinished release and says what to put right. At the start of a session on the Mac Studio, Claude runs `fleet.js` and says one line if a Mac is unhealthy, behind or quiet, or a build is ready to promote.
 - No test calls the real `claude` program, the HyperFrames app or HeyGen: a stand-in says what each would print.
-- How the tool works today and how it is set up: `README.md`, "Unedited video".
+- How the tool works today and how it is set up: `README.md`, "Unedited video". How the app is released, updated and checked: `docs/setup/studio-app.md`.
 
 ## Rules that are never broken
 
-- The tools draft, and post only what Sallie has approved. Studio itself never posts, sends or publishes anything. BRIMM Ops may hand an episode's approved set to her scheduler, through a connector in her own Claude, each piece at its planned time. Nothing goes out that she hasn't approved, and a post drawn from a session carries only approved principles, with no client names. HyperFrames still never publishes or renders in the cloud.
+- The tools draft, and post only what Sallie has approved. Studio itself never posts, sends or publishes anything. BRIMM Ops may hand an episode's approved set to her scheduler, through a connector in her own Claude, each piece at its planned time. Nothing goes out that she hasn't approved, and a post drawn from a session carries only approved principles, with no client names. HyperFrames still never publishes or renders in the cloud. Publishing a release of the app to its update host, on Jason's yes, and a notification to Jason that names a Mac and a code at most, are not posting: neither carries anything of a video, a session or a client.
 - Never read a `.env` file. The project's one secret is a read-only deploy key on Sallie's laptop, kept only in her `~/.ssh` (never in the repo or Dropbox); Jason revokes it in the repo's GitHub settings when it is no longer needed.
-- Nothing is installed on a Mac, and no launch agent is added or changed, without Jason's yes in chat first.
+- Nothing is installed on a Mac, and no launch agent is added or changed, without Jason's yes in chat first. Jason's yes to a release is his yes to that version installing itself on each laptop. A release that adds or changes a launch agent says so when it asks.
 - Write a failing test first, then the code.
 - The Mac Studio's launch agent runs from Studio's main checkout, `~/Claude Code/brimm-video-studio`. That checkout stays on `main`: work in git worktrees.
 - Experiments never write into a Mac's drop folder: a new file there starts the tool (and `~/Movies` on the Mac Studio is a link into Dropbox).
-- Every by-hand step for Jason goes into an artifact: what to do on a Mac, the commands to run, and a place for his results, which the session reads back. A pull request or a chat message links to it and never holds the steps alone.
+- Every by-hand step for Jason goes into an artifact: what to do on a Mac, the commands to run, and a place for his results, which the session reads back. A pull request or a chat message links to it and never holds the steps alone. A by-hand step is written only for what needs a person's eyes or click. What a Mac can say about itself comes from its status file.
 
 ## The contract with BRIMM Ops (never broken)
 

@@ -15,7 +15,6 @@ import {
   newestFor,
   systemVersion,
   checkForUpdate,
-  updateLine,
 } from "../update-check.js";
 
 const BUILD = { mode: "installed", version: "1.4.2", build: 142, commit: "0123456789abcdef0123456789abcdef01234567", short: "0123456", feed: "https://updates.example.invalid/appcast.xml", channel: "stable", support: "", broken: false };
@@ -42,14 +41,15 @@ const writeCache = (home, cache) => {
 const known = (build, extra = {}) => ({ version: 1, feed: BUILD.feed, checkedAt: NOW - 2 * UPDATE_EVERY_MS, items: [{ build, version: "1.5.0", channel: "", minimumSystemVersion: "" }], ...extra });
 const run = (home, fetch, extra = {}) => checkForUpdate({ build: BUILD, home, now: NOW, fetch, system: "27.2", ...extra });
 
-test("pins its numbers and its lines", () => {
+test("pins its numbers", () => {
   assert.equal(UPDATE_TIMEOUT_MS, 3000);
   assert.equal(UPDATE_EVERY_MS, 86400000);
   assert.equal(USER_AGENT, "BRIMM Video Studio");
   assert.equal(updateCheckFile("/h"), "/h/Library/Application Support/BRIMM Video/update-check.json");
-  assert.equal(updateLine({ state: "newer", version: "1.5.0", have: "1.4.2" }), "A newer BRIMM Video Studio is ready: 1.5.0 (this Mac has 1.4.2).");
-  assert.equal(updateLine({ state: "newest", have: "1.4.2" }), "This Mac has the newest BRIMM Video Studio.");
-  assert.equal(updateLine({ state: "unknown" }), "Could not check for a newer BRIMM Video Studio. Is this Mac offline?");
+});
+
+test("has no line to tell: Studio keeps itself up to date, and checkForUpdate is upkeep's", async () => {
+  assert.equal("updateLine" in (await import("../update-check.js")), false);
 });
 
 test("reads each item's build, version, channel and minimum", () => {
@@ -169,6 +169,31 @@ test("keeps its answer for a day", async () => {
   const later = feed(appcast());
   await run(home, later.fetch, { now: NOW + UPDATE_EVERY_MS });
   assert.equal(later.calls.length, 1);
+});
+
+test("an early Mac counts an item tagged beta, and a proven Mac does not, whatever the build says", async () => {
+  const NEWER = { state: "newer", version: "1.5.0", have: "1.4.2" };
+  const NEWEST = { state: "newest", have: "1.4.2" };
+  for (const build of [BUILD, { ...BUILD, channel: "beta" }]) {
+    const answer = (extra) => run(homeDir(), feed(appcast({ build: 150, version: "1.5.0", channel: "beta" })).fetch, { build, ...extra });
+    assert.deepEqual(await answer({ updates: "early" }), NEWER, build.channel);
+    assert.deepEqual(await answer({ updates: "proven" }), NEWEST, build.channel);
+    assert.deepEqual(await answer({}), NEWEST, build.channel);
+  }
+});
+
+test("a longest age of its own reads the feed again sooner", async () => {
+  const AGE = 3 * 3600000;
+  const home = homeDir();
+  await run(home, feed(appcast()).fetch);
+  const sooner = feed(appcast());
+  await run(home, sooner.fetch, { now: NOW + AGE, maxAgeMs: AGE });
+  assert.equal(sooner.calls.length, 1);
+  const other = homeDir();
+  await run(other, feed(appcast()).fetch);
+  const notYet = feed(appcast());
+  await run(other, notYet.fetch, { now: NOW + AGE, maxAgeMs: AGE + 1 });
+  assert.equal(notYet.calls.length, 0);
 });
 
 test("a cache from the future is checked again", async () => {

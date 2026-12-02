@@ -13,6 +13,7 @@ import { handoffFaultV2 } from "../handoff-v2.js";
 import { suggestionsFor } from "../suggestions-in-main.js";
 import { EDITED, PROJECT, reread } from "./episodes.js";
 import { CANDIDATES, FOUR, MAIN_WORDS, ONE, THREE, TWO, exportOf, fw, suggestion as candidate } from "./exports-world.js";
+import { NEWER_REACHES } from "../build.js";
 
 const HANDOFF = "Pricing- what to charge-.brimm-ops.json";
 const RAW_FIXTURE = JSON.parse(readFileSync(new URL("./fixtures/handoff-v2-raw.json", import.meta.url), "utf8"));
@@ -38,7 +39,7 @@ async function finished(w, answers = {}) {
   return { found, result };
 }
 const numbers = (handoff) => (handoff.suggestions || []).map((s) => s.n);
-/** A Mac with BRIMM Video Studio installed, as buildOf gives its build.json: no Jason is at hand there. */
+/** A Mac with BRIMM Video Studio installed, as buildOf gives its build.json: a newer version reaches it by itself. */
 const INSTALLED = { mode: "installed", version: "1.4.2", build: 142, commit: "0123456789abcdef0123456789abcdef01234567", short: "0123456", feed: "https://updates.example.invalid/appcast.xml", channel: "stable", support: "help@example.invalid", broken: false };
 
 describe("F1. the suggestions in the hand-off", () => {
@@ -146,8 +147,8 @@ describe("F3. what is said in the result", () => {
     assert.ok(result.next.includes("Suggestion 3 is left out of the hand-off: it has no point."), result.next);
     w.t.done();
   });
-  it("says how to update, not to ask Jason, on an installed Mac, when a newer BRIMM Video Studio wrote the list (review finding 2)", async () => {
-    for (const [build, update] of [[undefined, "Ask Jason to update this Mac."], [INSTALLED, 'Say "update Studio" to update this Mac.']]) {
+  it("says the newer version reaches an installed Mac by itself, and to ask Jason until then, when a newer BRIMM Video Studio wrote the list (review finding 2)", async () => {
+    for (const [build, update] of [[undefined, "Ask Jason to update this Mac."], [INSTALLED, NEWER_REACHES]]) {
       const w = ready();
       if (build) w.t.ctx.build = build;
       const found = await asked(w);

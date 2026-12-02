@@ -25,6 +25,7 @@ import { fingerprintOf } from "../versions.js";
 import { zoomTimeOf } from "../kinds.js";
 import { accessLog, placeWordsOf } from "../access.js";
 import { UPDATING, UPDATING_HOLD_MS, markUpdating, updatingWaitedFile } from "../busy.js";
+import { NEWER_SAY } from "../build.js";
 
 const FACTS = { duration: 23.423, width: 1280, height: 720, fps: "30000/1001", sound: true, soundStart: 0, device: { make: "", model: "" } };
 /** Where ffmpeg heard silence in the made-up recording. */
@@ -1644,9 +1645,9 @@ describe("the late check of an episode's import", () => {
     assert.ok(t.logs.some((line) => line.startsWith("the video.rough-cut.srt is not whole in ") && line.endsWith("at the late check (it is not there), so it is copied in again from its work copy.")), t.logs.join("\n"));
     t.done();
   });
-  it("says how to update, not to ask Jason, in an installed Mac's log, when the problem cannot be listed in a record a newer BRIMM Video Studio wrote (review finding 2)", async () => {
+  it("says the newer version reaches an installed Mac by itself, and to ask Jason until then, in an installed Mac's log, when the problem cannot be listed in a record a newer BRIMM Video Studio wrote (review finding 2)", async () => {
     const ASK = "Jason has a newer BRIMM Video Studio. Ask him to update this Mac";
-    const SAY = 'the episode was written by a newer BRIMM Video Studio. Say "update Studio" to update this Mac';
+    const SAY = NEWER_SAY.replace(/\.$/, "");
     const installed = { mode: "installed", version: "1.4.2", build: 142, commit: "0123456789abcdef0123456789abcdef01234567", short: "0123456", feed: "https://updates.example.invalid/appcast.xml", channel: "stable", support: "help@example.invalid", broken: false };
     for (const [build, why] of [[undefined, ASK], [installed, SAY]]) {
       const t = timed();
@@ -1671,7 +1672,7 @@ describe("the late check of an episode's import", () => {
       await uneditedFolder(t.drop, t.deps);
       const line = t.logs.find((said) => said.includes("the problem could not be written into its cut plan"));
       assert.equal(line, `Video of 13 Oct, 10:00 (Mac Studio): the problem could not be written into its cut plan (${why}).`, t.logs.join("\n"));
-      if (build) assert.doesNotMatch(line, /Jason|install\.sh/);
+      if (build) assert.doesNotMatch(line, /Jason has a newer|install\.sh/);
       t.done();
     }
   });

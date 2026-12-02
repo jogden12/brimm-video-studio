@@ -6,7 +6,8 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { PassThrough, Writable } from "node:stream";
 import { dirname, join } from "node:path";
 import { WHOLE, appCopy } from "./app-copy.js";
-import { writeSetUp } from "../set-up.js";
+import { readLastRun } from "../health-status.js";
+import { readSetUp, writeSetUp } from "../set-up.js";
 import { settingsFile, writeSettings } from "../settings.js";
 import { LABELS } from "../setup/install.js";
 
@@ -181,17 +182,33 @@ const standInStage = (part) => async ({ progress }) => {
   return "done";
 };
 
-/** Runs the engine once, in this process, as the app's shell would start it, and gives { code, events, errors }: its exit code,
-    each event it sent (the JSON lines of its output) and each line it wrote for a developer. `answers(event, input)` is called
+/** Runs the engine once, in this process, as the app's shell would start it, and gives { code, events, errors, checks, refreshes }:
+    its exit code, each event it sent (the JSON lines of its output), each line it wrote for a developer, each call of Studio Check
+    and each call of Reel Kit's update hook. Studio Check is a stand-in that notes what it was given, with the record of the build and
+    the last run's code as they were when it was called, and gives {}; `studioCheck` replaces it, and is then not noted. Reel Kit's
+    update hook (reel-kit-install.js refreshReelKitPrograms) is a stand-in too, so that the real one never runs: it notes the home
+    and options it was given, the record of the build and the last run's code as they were, and how many calls of Studio Check came
+    before it, and gives { state: "fresh", why: "" }; `refreshReelKitPrograms` replaces it, and is then not noted. `answers(event, input)` is called
     with every event; a line it gives back, as text or as an object, is sent to the engine, and `input` is the engine's stdin,
     which a test may end or break. engine.js is imported when this is first called, so that this file loads before the engine
     exists. The engine is given no real launchd to wait on, no sleeping, an Applications folder of the made-up Mac that holds
-    nothing, and stand-ins for its three stages (Decided 37), of which `stages` replaces any it names. */
-export async function drive(m, { run, answers = () => undefined, why = () => "", argv, look, stages = {} } = {}) {
+    nothing, and stand-ins for its three stages (Decided 37), of which `stages` replaces any it names. `wait` and `now` replace the
+    engine's wait, which waits for nothing, and its clock, the real one. */
+export async function drive(m, { run, answers = () => undefined, why = () => "", wait = async () => {}, now = () => new Date(), argv, look, stages = {}, studioCheck, refreshReelKitPrograms } = {}) {
   const { runSetup } = await import("../setup/engine.js");
   const input = new PassThrough();
   const events = [];
   const errors = [];
+  const checks = [];
+  const refreshes = [];
+  studioCheck ??= async (given) => {
+    checks.push({ ...given, setUp: readSetUp(given.home), lastRun: readLastRun(given.home) });
+    return {};
+  };
+  refreshReelKitPrograms ??= async (home, options) => {
+    refreshes.push({ home, options, setUp: readSetUp(home), lastRun: readLastRun(home), checksBefore: checks.length });
+    return { state: "fresh", why: "" };
+  };
   const lines = (into) => {
     let held = "";
     return new Writable({
@@ -213,12 +230,12 @@ export async function drive(m, { run, answers = () => undefined, why = () => "",
   });
   const stderr = lines((line) => errors.push(line));
   const own = { model: standInStage("model"), cli: standInStage("hyperframes"), chrome: standInStage("chrome"), ...stages };
-  const given = { programs: m.programs, applications: join(m.dir, "Applications"), stages: own, ...(look ? { look } : {}) };
+  const given = { programs: m.programs, applications: join(m.dir, "Applications"), stages: own, studioCheck, refreshReelKitPrograms, ...(look ? { look } : {}) };
   const code = await runSetup({
     argv: argv ?? ["--run", run, "--app", m.app, "--tools", m.tools, "--protocol", "1"],
     input, output, errors: stderr, home: m.home, checkout: m.checkout,
-    why, wait: async () => {}, now: () => new Date(), ...given
+    why, wait, now, ...given
   });
   input.end();
-  return { code, events, errors };
+  return { code, events, errors, checks, refreshes };
 }

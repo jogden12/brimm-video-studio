@@ -69,6 +69,7 @@ struct Summary {
     let lines: [Line]
     let details: String?
     let needs: String?
+    let updates: String?
 }
 
 struct Guide {
@@ -197,7 +198,7 @@ private func readSummary(_ f: Fields) -> Summary? {
         return Line(label: label, value: value)
     }
     guard let id = f.string("id"), let ok = f.bool("ok"), let lines = f.list("lines", line) else { return nil }
-    return Summary(id: id, ok: ok, lines: lines, details: f.string("details"), needs: f.string("needs"))
+    return Summary(id: id, ok: ok, lines: lines, details: f.string("details"), needs: f.string("needs"), updates: f.string("updates"))
 }
 
 /// A done. Its guide is null when the run wrote none.
@@ -281,6 +282,8 @@ struct SetupState {
     private(set) var failure: Failure? = nil
     private(set) var running = false
     private(set) var installing = false
+    /// True from Studio Check's bar until done or a failure: the installer has ended with 0, so a quit need not wait for the run.
+    private(set) var checking = false
     private(set) var awaitingCheck = false
 
     /// Whether the rows were made at the first step, and whether they are a list the shell knows.
@@ -302,6 +305,7 @@ struct SetupState {
         }
         running = false
         installing = false
+        checking = false
     }
 
     mutating func take(_ event: Event) {
@@ -317,6 +321,10 @@ struct SetupState {
             } else {
                 bars.append(given)
             }
+            // The engine sends Studio Check's bar only after the installer has ended with 0, so a quit no longer waits for it: the
+            // engine ignores the cancel and finishes the check, the status file and the guide on its own. installing stays true, so
+            // the setup page's buttons are as they were.
+            if given.part == "check" { checking = true }
         case .summary(let given):
             switch given.id {
             case "review": review = given
@@ -329,6 +337,7 @@ struct SetupState {
             question = nil
             running = false
             installing = false
+            checking = false
             if given.outcome != "cancelled" {
                 for i in rows.indices { rows[i].mark = .done }
             }
@@ -337,6 +346,7 @@ struct SetupState {
             question = nil
             running = false
             installing = false
+            checking = false
         }
     }
 

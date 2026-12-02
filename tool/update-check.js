@@ -1,5 +1,8 @@
-// The update check of an installed BRIMM Video Studio: it reads the Sparkle appcast at build.feed at most once a day, keeps what it read in
-// Application Support, and gives the line to tell. It sends a plain User-Agent and nothing else about the Mac. It never throws, and git is never run.
+// The update check of an installed BRIMM Video Studio: whether a newer build is ready for this Mac (checkForUpdate, which upkeep asks).
+// It reads the Sparkle appcast at build.feed at most once in its longest age, a day unless told, and keeps what it read in Application
+// Support. It gives no line to tell: `behind` says nothing of versions on an installed Mac, and asks the feed nothing. Its appcast reader
+// (appcastItems) is the release scripts' and fleet.js's too. It sends a plain User-Agent and nothing else about the Mac. It never throws,
+// and git is never run.
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { VERSION, isInstalled } from "./build.js";
@@ -97,9 +100,10 @@ function atLeast(have, need) {
   return true;
 }
 
-/** The item with the highest build among those that count: an item with no channel counts for every build; one with a channel counts only
-    when it is this build's `channel` and that is not "stable", since Sparkle offers a tagged item only to an app that allows its channel and
-    a stable app allows none. Its minimum system version must be met too. */
+/** The item with the highest build among those that count: an item with no channel counts for every Mac; one with a channel counts only
+    when it is `channel`, the channel this Mac's updates setting allows ("beta" for an early Mac, "stable" for any other), and that is not
+    "stable", since Sparkle offers a tagged item only to an app that allows its channel and a proven Mac allows none. Its minimum system
+    version must be met too. */
 export function newestFor(items, { channel, system }) {
   let best = null;
   for (const it of items) {
@@ -176,36 +180,31 @@ async function readFeed(feed, fetch, timeoutMs) {
   }
 }
 
-/** Whether the items hold a newer build than this Mac's: { state: "newer", version, have } or { state: "newest", have }. */
-function answerFrom(items, build, system) {
+/** Whether the items hold a newer build than this Mac's: { state: "newer", version, have } or { state: "newest", have }. This Mac's
+    `updates` (settings.js's updatesOf) chooses the channel: an early Mac counts items tagged "beta", any other counts only untagged ones. */
+function answerFrom(items, build, system, updates) {
   const usable = items.filter((it) => it && Number.isSafeInteger(it.build) && it.build > 0 && typeof it.version === "string" && VERSION.test(it.version) && typeof it.channel === "string" && typeof it.minimumSystemVersion === "string");
-  const best = newestFor(usable, { channel: build.channel, system });
+  const best = newestFor(usable, { channel: updates === "early" ? "beta" : "stable", system });
   return best && best.build > build.build ? { state: "newer", version: best.version, have: build.version } : { state: "newest", have: build.version };
 }
 
-/** Checks the feed at most once a day: { state: "newer", version, have }, { state: "newest", have } or { state: "unknown" }. Nothing is fetched
-    for a git checkout or a build file that cannot be read. Offline, it still says "newer" if a kept answer, of any age, shows one. Never throws. */
-export async function checkForUpdate({ build, home, now, fetch = globalThis.fetch, timeoutMs = UPDATE_TIMEOUT_MS, system = systemVersion() }) {
+/** Checks the feed at most once in its longest age, a day unless told: { state: "newer", version, have }, { state: "newest", have } or
+    { state: "unknown" }. Nothing is fetched for a git checkout or a build file that cannot be read. Offline, it still says "newer" if a kept
+    answer, of any age, shows one. Never throws. */
+export async function checkForUpdate({ build, home, now, updates = "proven", maxAgeMs = UPDATE_EVERY_MS, fetch = globalThis.fetch, timeoutMs = UPDATE_TIMEOUT_MS, system = systemVersion() }) {
   try {
     if (!isInstalled(build) || build.broken) return { state: "unknown" };
     const file = updateCheckFile(home);
     const cache = readCache(file, build.feed);
-    if (cache && now - cache.checkedAt >= 0 && now - cache.checkedAt < UPDATE_EVERY_MS) return answerFrom(cache.items, build, system);
+    if (cache && now - cache.checkedAt >= 0 && now - cache.checkedAt < maxAgeMs) return answerFrom(cache.items, build, system, updates);
     const items = await readFeed(build.feed, fetch, timeoutMs);
     if (items) {
       writeCache(file, { version: 1, feed: build.feed, checkedAt: now, items });
-      return answerFrom(items, build, system);
+      return answerFrom(items, build, system, updates);
     }
-    const known = cache ? answerFrom(cache.items, build, system) : null;
+    const known = cache ? answerFrom(cache.items, build, system, updates) : null;
     return known && known.state === "newer" ? known : { state: "unknown" };
   } catch (e) {
     return { state: "unknown" };
   }
-}
-
-/** The line to tell for an answer of checkForUpdate. */
-export function updateLine(answer) {
-  if (answer.state === "newer") return `A newer BRIMM Video Studio is ready: ${answer.version} (this Mac has ${answer.have}).`;
-  if (answer.state === "newest") return "This Mac has the newest BRIMM Video Studio.";
-  return "Could not check for a newer BRIMM Video Studio. Is this Mac offline?";
 }

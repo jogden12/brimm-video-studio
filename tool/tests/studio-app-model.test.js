@@ -15,6 +15,7 @@ const APP_NAME = "BRIMM Video Studio.app";
 const NOT_MOVED = "BRIMM Video Studio could not be moved to your Applications folder. Drag it there in Finder, then open it again.";
 const CANNOT_TELL = "BRIMM Video Studio could not tell whether it is at work, so nothing was stopped.";
 const NOT_STOPPED = "BRIMM Video Studio could not stop its background job. Open it again and choose Repair.";
+const RUN_LOCK_BUSY = "A setup, repair or update of BRIMM Video Studio is under way on this Mac, so nothing was stopped. Try again once it has finished.";
 
 /** studio-check's answer to `command` with `args`, which must have ended with 0. */
 function ask(command, args = [], options) {
@@ -149,7 +150,9 @@ describe("the move to Applications", { skip: noChecker }, () => {
 
 /**
  * A new temp app whose node and install.sh are stand-in scripts. Each writes its arguments as one line into `ran` and then runs
- * its body: `node` and `install` are the bodies, such as "exit 0". The checker's home is the folder's own `home`.
+ * its body: `node` and `install` are the bodies, such as "exit 0". Uninstall calls the stand-in node for busy.js and for
+ * run-lock.js, so a body tells them apart with `case "$1" in *run-lock.js) ... ;; esac`. The checker's home is the folder's own
+ * `home`.
  */
 function makeApp({ node = "exit 0", install = "exit 0" } = {}) {
   const here = folder();
@@ -171,6 +174,9 @@ function makeApp({ node = "exit 0", install = "exit 0" } = {}) {
 /** The lines of the `ran` file, or none when it is not there. */
 const ranLines = (path) => (existsSync(path) ? readFileSync(path, "utf8").replace(/\n$/, "").split("\n") : []);
 
+/** The line the stand-in node writes when Uninstall asks run-lock.js to run install.sh --remove. */
+const removeLine = (made) => `${made.studio}/tool/run-lock.js run /bin/zsh ${made.studio}/tool/install.sh --remove`;
+
 /** studio-check uninstall for `made`, with `fake` yes or no. */
 const uninstall = (made, fake = "no") => ask("uninstall", [made.app, fake], { env: made.env });
 
@@ -178,33 +184,50 @@ describe("Uninstall", { skip: noChecker }, () => {
   it("Uninstall asks whether this Mac is at work, then stops the job, and starts nothing else", () => {
     const made = makeApp();
     assert.equal(uninstall(made), "removed");
-    assert.deepEqual(ranLines(made.ran), [`${made.studio}/tool/busy.js idle-why`, "--remove"]);
+    assert.deepEqual(ranLines(made.ran), [`${made.studio}/tool/busy.js idle-why`, removeLine(made)]);
   });
 
   it("a Mac at work is told so, and nothing is stopped", () => {
     const line = "An import is at work: it holds its lock (process 5).";
     const made = makeApp({ node: `printf '%s\\n' '${line}'\nexit 1` });
     assert.deepEqual(uninstall(made), { notice: line });
-    assert.ok(!ranLines(made.ran).includes("--remove"));
+    assert.ok(!ranLines(made.ran).some((said) => said.includes("run-lock.js")));
   });
 
   it("a refusal on stderr is the notice when stdout is empty", () => {
     const line = "busy.js could not read the lock.";
     const made = makeApp({ node: `printf '%s\\nmore\\n' '${line}' >&2\nexit 2` });
     assert.deepEqual(uninstall(made), { notice: line });
-    assert.ok(!ranLines(made.ran).includes("--remove"));
+    assert.ok(!ranLines(made.ran).some((said) => said.includes("run-lock.js")));
   });
 
   it("with neither, the fallback sentence", () => {
     const made = makeApp({ node: "exit 2" });
     assert.deepEqual(uninstall(made), { notice: CANNOT_TELL });
-    assert.ok(!ranLines(made.ran).includes("--remove"));
+    assert.ok(!ranLines(made.ran).some((said) => said.includes("run-lock.js")));
   });
 
   it("a job that cannot be stopped says to choose Repair", () => {
-    const made = makeApp({ install: "exit 1" });
+    const made = makeApp({ node: 'case "$1" in *run-lock.js) exit 1 ;; esac\nexit 0' });
     assert.deepEqual(uninstall(made), { notice: NOT_STOPPED });
-    assert.deepEqual(ranLines(made.ran).slice(1), ["--remove"]);
+    assert.deepEqual(ranLines(made.ran).slice(1), [removeLine(made)]);
+  });
+
+  it("a setup, repair or update under way is waited for, and one that outlasts the wait is said", () => {
+    const made = makeApp({ node: `case "$1" in *run-lock.js) printf '%s\\n' '${RUN_LOCK_BUSY}'; exit 75 ;; esac\nexit 0` });
+    assert.deepEqual(uninstall(made), { notice: RUN_LOCK_BUSY });
+    assert.deepEqual(ranLines(made.ran).slice(1), [removeLine(made)]);
+  });
+
+  it("whatever run-lock.js says when it ran nothing is the notice, and a 75 with no line says to choose Repair", () => {
+    // run-lock.js may end with 75 and a line of its own, such as a Mac found at work once the wait is over.
+    const line = "An import is at work: it holds its lock (process 5).";
+    const atWork = makeApp({ node: `case "$1" in *run-lock.js) printf '%s\\n' '${line}'; exit 75 ;; esac\nexit 0` });
+    assert.deepEqual(uninstall(atWork), { notice: line });
+    const silent = makeApp({ node: 'case "$1" in *run-lock.js) exit 75 ;; esac\nexit 0' });
+    assert.deepEqual(uninstall(silent), { notice: NOT_STOPPED });
+    // run-lock.js is the app's own child, never started through a shell, so a wait whose app has quit sees its parent gone.
+    assert.match(source("Uninstall.swift"), /Command\(program: node, arguments: \[\(tool as NSString\)\.appendingPathComponent\("run-lock\.js"\), "run"/);
   });
 
   it("a stand-in build's Uninstall starts no program", () => {
@@ -302,6 +325,21 @@ function closure(text, start) {
   return text.slice(at, end < 0 ? undefined : end);
 }
 
+/** The text of `text` from `start` to the end of the top-level function that begins there: the next line that is a brace alone. */
+function topLevel(text, start) {
+  const at = text.indexOf(start);
+  assert.ok(at >= 0, `there is no ${start}`);
+  const end = text.indexOf("\n}\n", at);
+  return text.slice(at, end < 0 ? undefined : end);
+}
+
+/** `text` without its lines that are only a comment, so that only code is asked. */
+const codeOf = (text) =>
+  text
+    .split("\n")
+    .filter((line) => !line.trim().startsWith("//"))
+    .join("\n");
+
 /** Every index at which `word` occurs in `text`. */
 function indexesOf(text, word) {
   const found = [];
@@ -397,6 +435,40 @@ describe("the app's sources", () => {
     assert.ok(installing >= 0 && go.indexOf("began = ", installing) > installing, "installing never takes a new began");
     const tick = body(text, "private func updateTick(");
     assert.match(tick, /let limited = [^\n]*update == \.installing/, "installing's marker is not limited");
+  });
+
+  it("the channel comes from the status, and the feed only from the Info.plist", () => {
+    const updates = source("Updates.swift");
+    assert.ok(updates.includes("func allowedChannels(updates: String) -> [String]"), "Updates.swift has no allowedChannels(updates:)");
+    assert.ok(!updates.includes("build.json"), "Updates.swift still reads the channel from build.json");
+    for (const name of swiftFiles()) assert.ok(!source(name).includes("allowedChannels(build:"), `${name} still asks allowedChannels(build:)`);
+    assert.ok(!source("../Check/main.swift").includes("allowedChannels(build:"), "Check/main.swift still asks allowedChannels(build:)");
+
+    const model = source("AppModel.swift");
+    assert.ok(model.includes("updater = SparkleUpdater()"), "the model does not make its updater with no channels");
+    assert.ok(updates.includes("func channelsAfterStatus(word: String?, remembered: String?) -> (channels: [String], remember: String?)"), "Updates.swift has no channelsAfterStatus(word:remembered:)");
+    const begin = body(model, "func begin(chosen:");
+    assert.ok(!begin.includes("updater.channels = allowedChannels(updates:"), "begin still drops a Mac to proven when its status run ends with no status");
+    assert.ok(begin.includes("channelsAfterStatus(word: ended.status?.updates, remembered: "), "begin never asks channelsAfterStatus with the status's word");
+    assert.ok(begin.includes("updater.channels = after.channels"), "begin never gives the updater the channels channelsAfterStatus gives");
+    const kept = begin.indexOf("if let word = after.remember");
+    assert.ok(kept >= 0 && begin.indexOf('forKey: "updatesWord")', kept) > kept, "begin never keeps the word under updatesWord, only when there is one");
+    // At the start, the channels come once from the word kept, so a check before any status has ended asks for what this Mac last said.
+    const made = body(model, "init()");
+    assert.match(made, /updater\.channels = channelsAfterStatus\(word: nil, remembered: [^\n]*forKey: "updatesWord"\)\)\.channels/, "the model never starts the updater's channels from the kept word");
+    // The shell keeps only what the engine told it: it never reads the settings file.
+    assert.ok(!model.includes("settings.json"), "the model reads the settings file");
+
+    const sparkle = source("SparkleUpdater.swift");
+    assert.equal(indexesOf(sparkle, "var channels: [String] = []").length, 2, "both halves of SparkleUpdater.swift do not keep a settable channels");
+    assert.match(sparkle, /func allowedChannels\(for updater: SPUUpdater\) -> Set<String> \{ Set\(channels\) \}/);
+    // Both updaters take the feed from one function, so the two can never read different feeds.
+    assert.equal(indexesOf(sparkle, "func feedURLString(for updater: SPUUpdater) -> String? { infoPlistFeed() }").length, 2, "both updaters do not take the feed from infoPlistFeed()");
+    assert.match(sparkle, /private func infoPlistFeed\(\) -> String\? \{ Bundle\.main\.object\(forInfoDictionaryKey: "SUFeedURL"\) as\? String \}/);
+    assert.equal(indexesOf(sparkle, 'forInfoDictionaryKey: "SUFeedURL"').length, 1, "the feed is read from the Info.plist in more than one place");
+    const start = body(sparkle, "func startUpdater()");
+    const cleared = start.indexOf("clearFeedURLFromUserDefaults()");
+    assert.ok(cleared >= 0 && cleared < start.indexOf(".start()"), "startUpdater does not clear a kept feed before it starts the updater");
   });
 
   it("no check is chosen while the move or Uninstall works, and none runs under a waiting check", () => {
@@ -497,12 +569,15 @@ describe("the app's sources", () => {
   });
 
   it("the updater is started only when a check is asked for", () => {
-    for (const name of swiftFiles().filter((name) => name !== "SparkleUpdater.swift" && name !== "AppModel.swift")) {
+    for (const name of swiftFiles().filter((name) => !["SparkleUpdater.swift", "AppModel.swift", "UpkeepMain.swift"].includes(name))) {
       assert.ok(!source(name).includes(".startUpdater()"), `${name} starts the updater`);
     }
     const text = source("AppModel.swift");
     assert.equal(indexesOf(text, ".startUpdater()").length, 1);
     assert.ok(body(text, "func checkForUpdates()").includes(".startUpdater()"), "the updater is started outside checkForUpdates");
+    const upkeep = source("UpkeepMain.swift");
+    assert.equal(indexesOf(upkeep, ".startUpdater()").length, 1);
+    assert.ok(topLevel(upkeep, "func runSilentUpdate(").includes(".startUpdater()"), "upkeep starts the updater outside runSilentUpdate");
     const sparkle = source("SparkleUpdater.swift");
     assert.match(sparkle, /private var started: Bool\?/);
     assert.match(sparkle, /if let started \{ return started \}/);
@@ -515,6 +590,36 @@ describe("the app's sources", () => {
     assert.ok(closure(text, "onSkipped = {").includes("endCheck("), "onSkipped never ends the check");
     assert.match(body(text, "private func endCheck("), /\{\s*update = \.none\n/);
     assert.match(source("SparkleUpdater.swift"), /choice == \.skip/);
+  });
+
+  it("upkeep's updater is in both halves, with the same members", () => {
+    const text = source("SparkleUpdater.swift");
+    const [sparkle, plain] = text.split("\n#else\n");
+    for (const half of [sparkle, plain]) for (const member of ["final class SilentUpdater: NSObject", "var onSaid: ((UpdaterSaid) -> Void)?", "init(channels: [String])", "func startUpdater() -> Bool", "func checkInBackground()", "func cancelDownload()"]) assert.ok(half.includes(member), member);
+  });
+
+  it("upkeep's driver shows nothing, and never answers Skip or Install", () => {
+    const sparkle = source("SparkleUpdater.swift").split("\n#else\n")[0];
+    assert.doesNotMatch(sparkle, /reply\(\.skip\)|reply\(\.install\)/);
+    assert.match(sparkle, /showReady\(toInstallAndRelaunch reply: @escaping \(SPUUserUpdateChoice\) -> Void\) \{[^}]*reply\(\.dismiss\)/);
+    assert.match(sparkle, /SUUpdatePermissionResponse\(automaticUpdateChecks: false, sendSystemProfile: false\)/);
+    assert.ok(!/immediateInstallHandler\(|immediateInstallationBlock\(\)/.test(sparkle), "the block that installs at once is called");
+    assert.match(body(sparkle, "func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit"), /return true/);
+    for (const key of ["SUSkippedVersion", "SUSkippedMajorVersion", "SUSkippedMajorSubreleaseVersion"]) assert.ok(sparkle.includes(`"${key}"`), key);
+    assert.ok(sparkle.includes("automaticallyDownloadsUpdates = true"));
+  });
+
+  it("upkeep reads no update only from the updater's own error", () => {
+    const sparkle = source("SparkleUpdater.swift").split("\n#else\n")[0];
+    const silent = sparkle.slice(sparkle.indexOf("final class SilentUpdater"));
+    const ended = body(silent, "func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor");
+    assert.match(ended, /noUpdate: failure\?\.domain == SUSparkleErrorDomain && failure\?\.code == 1001/, "no update is read from an error of any domain");
+  });
+
+  it("the window app refuses a check in the background", () => {
+    const sparkle = source("SparkleUpdater.swift").split("\n#else\n")[0];
+    assert.ok(sparkle.includes("mayPerform updateCheck: SPUUpdateCheck) throws"));
+    assert.ok(sparkle.includes("windowMayCheck(inBackground: updateCheck == .updatesInBackground)"));
   });
 
   it("the page shows the plan's sentences and buttons", () => {
@@ -587,10 +692,132 @@ describe("the app's sources", () => {
       .join("\n");
     const appKit = code.indexOf("NSApplication");
     assert.ok(appKit >= 0, "main.swift never makes the NSApplication");
-    for (const name of ["launchOf", "runAgent"]) {
+    for (const name of ["launchOf", "runAgent", "runUpkeep", "updateUnderWay(", "showUpdatingNotice("]) {
       const at = code.indexOf(name);
       assert.ok(at >= 0 && at < appKit, `main.swift does not ask ${name} before its first NSApplication`);
     }
+  });
+
+  it("upkeep's step asks the decisions and decides nothing itself", () => {
+    const text = codeOf(source("UpkeepMain.swift"));
+    for (const name of [
+      "upkeepLine(", "noLineNext(", "otherCopies(", "gateNext(", "idleAfter(", "slept(", "idleGaveUp(", "afterUpdater(", "timeUp(", "handOverGoes(",
+      "allowedChannels(updates:", "runToEnd(", "CFUserNotificationDisplayNotice("
+    ]) {
+      assert.ok(text.includes(name), `UpkeepMain.swift never asks ${name}`);
+    }
+    for (const word of ["Process()", "NSApplication", "exit(", ".terminate("]) assert.ok(!text.includes(word), `UpkeepMain.swift holds ${word}`);
+    for (const word of ['"ended", "--code"', '"handed"', '"begin"']) assert.ok(text.includes(word), `UpkeepMain.swift never says ${word}`);
+    const returns = indexesOf(text, "return 75");
+    assert.equal(returns.length, 3, "UpkeepMain.swift does not end with 75 in exactly three places");
+    for (const at of returns) {
+      const before = text.slice(0, at);
+      const opens = [...before.matchAll(/\b(case|if)\b/g)].map((found) => found.index);
+      assert.ok(opens.length > 0, "a return 75 comes before every case and if");
+      const arm = before.slice(Math.max(...opens));
+      assert.ok([".again", '"handed"', ".modificationDate"].some((word) => arm.includes(word)), `a return 75 follows none of its reasons: ${arm}`);
+    }
+  });
+
+  it("a line that cannot be read asks the note's age, and only then", () => {
+    const text = codeOf(source("UpkeepMain.swift"));
+    const run = topLevel(text, "func runUpkeep(");
+    assert.match(run, /upkeepLine\(\s*app: app,[\s\S]*unread: \{ noLineNext\(noteAge: modifiedAge\(upkeepNoteFile\(home: [^\n]*\)\)\) \}/, "runUpkeep never gives upkeepLine the note's rule");
+    assert.equal(indexesOf(text, "noLineNext(").length, 1, "UpkeepMain.swift asks noLineNext outside upkeepLine's unread");
+  });
+
+  // Upkeep's limits (the idle wait, the thirty minutes, the ten, how often the marker is written) count time the Mac is awake:
+  // ProcessInfo's systemUptime stops while the Mac sleeps and never steps back. The wall clock is read only to see that the Mac slept
+  // between two writes of the marker, where it is what tells.
+  it("upkeep's limits count awake time, and the wall clock only tells a sleep", () => {
+    const text = codeOf(source("UpkeepMain.swift"));
+    const update = topLevel(text, "func runSilentUpdate(");
+    assert.ok(update.includes("ProcessInfo.processInfo.systemUptime"), "upkeep never reads the awake clock");
+    assert.ok(!update.includes("func now()"), "upkeep still has a clock that does not say which it is");
+    assert.equal(indexesOf(update, "Date().timeIntervalSinceReferenceDate").length, 1, "upkeep reads the wall clock in more than one place");
+    for (const asked of [
+      "let waitBegan = awake()",
+      "idleGaveUp(now: awake(), began: waitBegan)",
+      "let began = awake()",
+      "timeUp(now: awake(), began: began, unpackingSince: unpackingSince)",
+      "slept(lastMarked: $0.wall, now: wall())",
+      "upkeepMarkerDue(lastMarked: lastMarked?.awake, now: awake(), slept: asleep)",
+      "lastMarked = (awake: awake(), wall: wall())"
+    ]) {
+      assert.ok(update.includes(asked), `runSilentUpdate never says ${asked}`);
+    }
+    for (const at of indexesOf(update, "lastAsked >= checkEvery")) {
+      assert.ok(update.slice(at - "awake() - ".length, at) === "awake() - ", "an idle ask is timed on a clock that is not the awake one");
+    }
+    const marker = body(update, "func keepMarker()");
+    const markerAt = update.indexOf(marker);
+    for (const at of indexesOf(update, "wall()")) {
+      if (update.slice(at - "func ".length, at) === "func ") continue;
+      assert.ok(at > markerAt && at < markerAt + marker.length, "the wall clock is read outside keepMarker");
+    }
+  });
+
+  it("the updater's word that its cycle ended is read knowing whether unpacking began", () => {
+    const text = codeOf(source("UpkeepMain.swift"));
+    const said = text.slice(text.indexOf("updater.onSaid = {"), text.indexOf("updater.checkInBackground()"));
+    const began = said.indexOf("unpackingSince = unpackingAfter(said, since: unpackingSince, now: awake())");
+    const asked = said.indexOf("afterUpdater(said, handingOver: handingOver, unpackingBegan: unpackingSince != nil)");
+    assert.ok(began >= 0 && asked > began, "onSaid does not note the unpacking before it asks afterUpdater with it");
+    // The unpack limit counts from the last time the updater said it was unpacking: nothing keeps the first.
+    assert.ok(!text.includes("unpackingSince == nil"), "the unpack limit still counts from the first unpacking");
+  });
+
+  // waitUntilExit turns the main run loop, so the updater's calls can arrive inside any program upkeep runs, the first outcome's
+  // "ended" among them. The end is marked decided before anything of it runs, no decided result is ever written over, and nothing
+  // more is started from the bundle once the end is decided.
+  it("upkeep takes one outcome, decided before anything of it runs, and never sends ended twice", () => {
+    const text = codeOf(source("UpkeepMain.swift"));
+    const update = topLevel(text, "func runSilentUpdate(");
+    assert.ok(update.includes("var decision = UpkeepDecision()"), "upkeep keeps no decision");
+    const outcome = body(update, "func outcome(_ act: UpkeepAct) -> Int32? {");
+    const taken = outcome.indexOf("guard decision.take(act) else { return nil }");
+    assert.ok(taken >= 0 && taken < outcome.indexOf("switch act"), "outcome acts before it marks the decision taken");
+    for (const at of indexesOf(update, "outcome(")) {
+      if (update.slice(at - "func ".length, at) === "func ") continue;
+      assert.equal(update.slice(at - "if let status = ".length, at), "if let status = ", "an outcome is written over the result without asking whether one was decided");
+    }
+    assert.ok(!/\bresult = outcome\(/.test(update), "a result is written over by a later outcome");
+    const loop = update.slice(update.indexOf("updater.checkInBackground()"));
+    const marked = loop.indexOf("keepMarker()");
+    assert.ok(marked >= 0 && loop.slice(marked, loop.indexOf("\n", loop.indexOf("\n", marked) + 1)).includes("if result != nil { continue }"), "a result decided while the marker was written does not end the loop at once");
+    const handed = loop.indexOf('_ = upkeep(["handed"])');
+    const goes = loop.lastIndexOf("if handOverGoes(", handed);
+    assert.ok(goes >= 0 && loop.slice(goes, handed).includes("decision.takeEnd()"), "the hand-over's end is not decided before handed runs");
+  });
+
+  it("upkeep starts no updater it cannot keep the marker for, and the hand-over asks twice more", () => {
+    const text = codeOf(source("UpkeepMain.swift"));
+    const update = topLevel(text, "func runSilentUpdate(");
+    const marker = update.indexOf("guard let marker = updatingCommands(app: app) else { return 0 }");
+    assert.ok(marker >= 0 && marker < update.indexOf('"begin"') && marker < update.indexOf(".startUpdater()"), "runSilentUpdate goes on with no marker to write");
+    assert.ok(update.includes("short(marker.begin)"), "the marker is not written with the command it checked");
+    // Design section 6, step 6: the hand-over asks twice more, so the idle answers of step 3 are not counted again.
+    const handOver = update.slice(update.indexOf("case .handOver:"), update.indexOf("case .end("));
+    assert.match(handOver, /idleBefore = false/);
+  });
+
+  it("the long upkeep run has no limit, and only the short ones do", () => {
+    const text = codeOf(source("UpkeepMain.swift"));
+    const long = topLevel(text, "func runUpkeep(");
+    const longAt = text.indexOf(long);
+    const calls = indexesOf(text, "runToEnd(");
+    assert.ok(calls.length >= 2, "UpkeepMain.swift runs fewer than two programs");
+    let longCalls = 0;
+    for (const at of calls) {
+      const line = text.slice(at, text.indexOf("\n", at));
+      if (at >= longAt && at < longAt + long.length) {
+        longCalls += 1;
+        assert.ok(!line.includes("limit:"), `the plain upkeep.js run has a limit: ${line}`);
+      } else {
+        assert.ok(line.includes("limit: lookLimit"), `a short run has no lookLimit: ${line}`);
+      }
+    }
+    assert.equal(longCalls, 1, "runUpkeep does not run the plain upkeep.js exactly once");
   });
 
   it("the setup page says that a run stopped, and shows its top", () => {

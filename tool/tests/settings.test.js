@@ -12,7 +12,7 @@ import { studioFolder, studioFiles, openSettingsOf, workshopFolder, ALLOW_DEFAUL
 import { claudeDirName, realOf } from "../places.js";
 import { chatHeld } from "../held.js";
 import { heldFolder } from "../scan.js";
-import { settingsFile, dropFolder, episodesFolder, importingFolder, workFolder, runsFolder, episodeWork, writtenFile, pendingFolder, machineFault, settingsFault, readSettings, writeSettings, settingsMain, lightImport, teachingsOn, teachingsLapsed, SETTABLE, WRITTEN, lockOf, webOf, appOf, appHandoverOn, devMarked, DEV_REFUSAL, zoomFolderOf, studioAllowOf, proxyPortOf, studioNodeOf, effectiveLock, factsOf, isLocal, defaultDropFolder, dropFolderOf, episodeFilesFolder, importingFolderOf, statusFoldersOf, exportsFolderOf, exportsWords, cloudFolder, folderWords, dropFolderFault, exportsFolderFault, needsFilesAccess, transcriptFolders } from "../settings.js";
+import { settingsFile, dropFolder, episodesFolder, importingFolder, workFolder, runsFolder, episodeWork, writtenFile, pendingFolder, machineFault, settingsFault, readSettings, writeSettings, settingsMain, lightImport, teachingsOn, teachingsLapsed, SETTABLE, WRITTEN, lockOf, webOf, appOf, appHandoverOn, devMarked, updatesOf, DEV_REFUSAL, zoomFolderOf, studioAllowOf, proxyPortOf, studioNodeOf, effectiveLock, factsOf, isLocal, defaultDropFolder, dropFolderOf, episodeFilesFolder, importingFolderOf, statusFoldersOf, exportsFolderOf, exportsWords, cloudFolder, folderWords, dropFolderFault, exportsFolderFault, needsFilesAccess, transcriptFolders } from "../settings.js";
 import { isMedia } from "../lib.js";
 import { watched } from "./watched-fs.js";
 import { UNQUOTABLE_NODES, UNQUOTABLE_CHECKOUTS, NODE_FAULT, CHECKOUT_FAULT } from "./guard-cases.js";
@@ -2330,6 +2330,15 @@ describe("node settings.js write and plan, with the settings of the switch", () 
       t.done();
     });
   });
+  it("write and plan take --updates", async () => {
+    const t = mac();
+    assert.equal(await t.run("plan", ...t.told, "--updates", "early"), 0);
+    assert.equal(JSON.parse(t.said[0]).updates, "early");
+    t.said.length = 0;
+    assert.equal(await t.run("write", ...t.told, "--updates", "early"), 0);
+    assert.equal(readSettings(t.home).settings.updates, "early");
+    t.done();
+  });
 });
 
 describe("what set, sessions, show and studio say when this Mac's settings cannot be used", () => {
@@ -3731,6 +3740,64 @@ describe("a Mac marked as Jason's development Mac (Studio app phase 5)", () => {
     assert.equal(await t.run("plan", ...t.told(t.app("{"))), 1);
     assert.deepEqual(t.said, [DEV_REFUSAL]);
     assert.equal(t.held(), before);
+    t.done();
+  });
+});
+
+describe("each Mac's updates (distribution, Phase 1)", () => {
+  const AT = new Date("2026-12-02T10:00:00-05:00");
+  /** A Mac with settings, and the command line told what time it is. */
+  function mac() {
+    const t = setup();
+    writeSettings(t.home, t.given);
+    return { ...t, run: (...argv) => settingsMain(argv, { home: t.home, say: (line) => t.said.push(line), now: AT }) };
+  }
+
+  it("updates is early or proven, and anything else is a fault", () => {
+    const t = setup();
+    const given = { version: 1, ...t.given };
+    assert.equal(settingsFault({ ...given, updates: "early" }), "");
+    assert.equal(settingsFault({ ...given, updates: "proven" }), "");
+    for (const updates of ["Early", " early", "beta", "", true, null]) {
+      assert.equal(settingsFault({ ...given, updates }), 'updates must be "early" or "proven"', JSON.stringify(updates));
+    }
+    t.done();
+  });
+  it("updatesOf is early only for early", () => {
+    assert.equal(updatesOf({ updates: "early" }), "early");
+    for (const s of [{ updates: "proven" }, {}, null, undefined, { updates: "Early" }]) assert.equal(updatesOf(s), "proven", JSON.stringify(s));
+  });
+  it("set --updates early and proven, and refuses any other value", () => {
+    const t = mac();
+    assert.equal(t.run("set", "--updates", "early"), 0);
+    assert.deepEqual(t.said, ["This Mac's updates are now early (they were proven).", `Written: ${settingsFile(t.home)}`]);
+    assert.equal(readSettings(t.home).settings.updates, "early");
+    t.said.length = 0;
+    assert.equal(t.run("set", "--updates", "early"), 0);
+    assert.deepEqual(t.said, ["This Mac's updates are early already."]);
+    t.said.length = 0;
+    assert.equal(t.run("set", "--updates", "beta"), 1);
+    assert.deepEqual(t.said, ["Not changed: --updates takes early or proven."]);
+    assert.equal(readSettings(t.home).settings.updates, "early");
+    t.done();
+  });
+  it("show says updates only when the file has it", () => {
+    const t = mac();
+    assert.equal(t.run("show"), 0);
+    const before = [...t.said];
+    assert.ok(!before.some((line) => line.startsWith("  Updates:")), before.join("\n"));
+    t.said.length = 0;
+    // A Mac whose file has no updates is proven already, so set writes nothing for proven: early first puts the field in the file.
+    assert.equal(t.run("set", "--updates", "proven"), 0);
+    assert.deepEqual(t.said, ["This Mac's updates are proven already."]);
+    assert.equal(readSettings(t.home).settings.updates, undefined);
+    assert.equal(t.run("set", "--updates", "early"), 0);
+    assert.equal(t.run("set", "--updates", "proven"), 0);
+    assert.equal(readSettings(t.home).settings.updates, "proven");
+    t.said.length = 0;
+    assert.equal(t.run("show"), 0);
+    assert.deepEqual(t.said.slice(0, -1), before);
+    assert.equal(t.said.at(-1), "  Updates:  proven");
     t.done();
   });
 });
