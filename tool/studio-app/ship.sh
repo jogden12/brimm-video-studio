@@ -17,7 +17,8 @@
 # Each step has a time limit, since a question on the Mac Studio's screen, such as macOS asking whether a program may use the keychain,
 # would hold it for ever with nobody there. Claude runs it only on Jason's yes for that release; --print changes nothing.
 # Step 1 is run by the copy that was started. It makes the worktree at the commit, then starts the worktree's own ship.sh with
-# --in-worktree <commit>, which runs steps 2 to 10 from there, and ends with what that copy ends with. --in-worktree is passed only by
+# --in-worktree <commit>, which runs steps 2 to 10 from there, removes the worktree once that copy has ended with 0, and ends with
+# what that copy ends with. --in-worktree is passed only by
 # ship.sh itself. The script ends with 0 when the release is published or --print said it, 1 when a step stops it, and 2 for a call it
 # does not take. Programs are named bare, so a test can put a stand-in first on PATH.
 set -u
@@ -130,7 +131,12 @@ limited() {
   trap "kill -TERM -- -$pid $dog 2>/dev/null; exit 143" TERM
   wait $pid; local code=$?
   kill -TERM $dog 2>/dev/null; wait $dog 2>/dev/null
-  if [[ -e $run/timed-out ]]; then say "$(timed_out $step)"; stop "$(stopped $step)"; fi
+  if [[ -e $run/timed-out ]]; then
+    # A limit that runs out while the releases folder is being changed (steps 8 and 9) puts it back first, as any other failure there does.
+    (( ${putting_back:-0} )) && put_back
+    say "$(timed_out $step)"
+    stop "$(stopped $step)"
+  fi
   return $code
 }
 
@@ -183,7 +189,11 @@ if [[ -z $in_worktree ]]; then
   # worktree away once the release is recorded.
   /bin/zsh "$run/source/tool/studio-app/ship.sh" --in-worktree "$c" --version "$version" --builds "$builds" --releases "$releases" \
     --vendor "$vendor" --sparkle "$sparkle" "${passed[@]}"
-  exit $?
+  code=$?
+  # 10, the end of the record: once the release is published and recorded, the worktree goes. The rest of the run's folder, the built
+  # app and its zip among it, is kept.
+  (( code == 0 )) && limited 10 git -C "$repo" worktree remove --force "$run/source"
+  exit $code
 fi
 
 # From here on this is the worktree's own copy, and $here is in the worktree.
@@ -312,5 +322,76 @@ count_of "$copy" l; copy_links=$found
 count_of "$app" l
 (( copy_links == found )) || check_failed "the count of its links"
 
-say "Steps 5 to 10 are not written yet."
-exit 1
+kept_appcast=$run/appcast.kept.xml
+before_names=$run/releases-before.txt
+# Puts the releases folder back as it was before step 8: the kept appcast over appcast.xml, and every name the folder did not hold then
+# taken away, release.sh's unfinished-release.txt and appcast.xml.before among them, so that the next run's step 4 finds the folder and
+# the live feed agreeing. It ends with 1 when it could not.
+put_back() {
+  local -a kept_names
+  local entry
+  putting_back=0
+  kept_names=("${(@f)$(<$before_names)}")
+  cp "$kept_appcast" "$releases/appcast.xml" || return 1
+  for entry in $releases/*(DN); do
+    (( ${kept_names[(Ie)${entry:t}]} )) || rm -rf -- "$entry" || return 1
+  done
+}
+# Puts the releases folder back, then says why ($2) and that the release stopped at step $1. Should the folder not go back, it says so
+# in place of $2, which says that it did.
+undo_at() {
+  put_back || stop_at $1 "The releases folder could not be put back as it was before this run. Look at it, and at the live feed, before anything else."
+  stop_at $1 "$2"
+}
+
+# 8. The appcast: release.sh copies the zip into the releases folder and writes the appcast there. What it says after its Made line is
+# how to publish by hand, which step 9 does, so that is not shown.
+cp "$releases/appcast.xml" "$kept_appcast" || stop_at 8 "appcast.xml could not be kept in $run, so release.sh was not run."
+print -rl -- $releases/*(DN:t) > $before_names || stop_at 8 "The releases folder's names could not be kept in $run, so release.sh was not run."
+putting_back=1
+if limited_into 8 $run/release-said.txt zsh $here/release.sh --app "$app" --releases "$releases" --sparkle "$sparkle"; then
+  for line in "${(@f)$(<$run/release-said.txt)}"; do
+    say "$line"
+    [[ $line == "Made "* ]] && break
+  done
+else
+  [[ -s $run/release-said.txt ]] && say "$(<$run/release-said.txt)"
+  undo_at 8 "release.sh did not make the appcast, so nothing was put. The releases folder is as it was before this run."
+fi
+
+# 9. Publish: each of the build's files is put and read back, and only when each came back the same, and the live feed is still what
+# step 4 read, is the appcast put, last.
+bucket=brimm-studio-updates
+down=$run/down
+rm -rf "$down" && mkdir -p "$down" || undo_at 9 "$down could not be emptied, so nothing was put. The releases folder is as it was before this run."
+limited_into 9 $run/enclosures.txt node $here/release.js enclosures "$releases/appcast.xml" "$next" ||
+  undo_at 9 "The appcast's files for build $next could not be listed, so nothing was put. The releases folder is as it was before this run."
+for line in "${(@f)$(<$run/enclosures.txt)}"; do
+  [[ -n $line ]] || continue
+  file=${line%%$'\t'*} url=${line#*$'\t'}
+  type=application/octet-stream
+  [[ $file == ${zip:t} ]] && type=application/zip
+  not_put="$file could not be put on the update host. The appcast was not put, and the releases folder is as it was before this run."
+  limited 9 cf r2 objects put "releases/$file" --bucket-name $bucket --file "$releases/$file" --content-type $type || undo_at 9 "$not_put"
+  limited 9 curl -sf --max-time 600 -o "$down/$file" "$url" || undo_at 9 "$not_put"
+  [[ $(sha256_of "$down/$file") == $(sha256_of "$releases/$file") ]] ||
+    undo_at 9 "$file came back from the update host different from the one put. The appcast was not put, and the releases folder is as it was before this run."
+done
+moved="The live feed changed while this release was made, so the appcast was not put. The releases folder is as it was before this run."
+rm -f "$run/live-again.xml"
+limited 9 curl -sf --max-time 120 -o "$run/live-again.xml" $feed || undo_at 9 "$moved"
+was=$(node $here/release.js newest "$run/live.xml") && now_newest=$(node $here/release.js newest "$run/live-again.xml") &&
+  [[ $was == $now_newest ]] || undo_at 9 "$moved"
+# From here the appcast is put, so the releases folder keeps this release's appcast whatever happens.
+putting_back=0
+appcast_failed="appcast.xml could not be put, or came back different. Look at the live feed before anything else: the releases folder keeps this release's appcast."
+limited 9 cf r2 objects put appcast.xml --bucket-name $bucket --file "$releases/appcast.xml" --content-type application/xml ||
+  stop_at 9 "$appcast_failed"
+limited 9 curl -sf --max-time 600 -o "$down/appcast.xml" $feed || stop_at 9 "$appcast_failed"
+[[ $(sha256_of "$down/appcast.xml") == $(sha256_of "$releases/appcast.xml") ]] || stop_at 9 "$appcast_failed"
+
+# 10. The record. The copy that started this one takes the worktree away once this ends with 0.
+limited 10 node $here/ship.js record "$releases/shipped.json" "$next" "$version" "$in_worktree" "${zip:t}" "$(sha256_of $zip)" \
+  "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" || stop "$(stopped 10)"
+say "Published BRIMM Video Studio $version, build $next, to the early Macs. To promote it: zsh tool/studio-app/ship.sh --promote $next"
+exit 0

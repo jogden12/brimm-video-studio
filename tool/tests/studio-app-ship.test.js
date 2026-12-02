@@ -1,10 +1,12 @@
-// A release with one command: tool/studio-app/ship.sh (Phase 1, Tasks 10 and 11), its options, the limit on each step, the first four
-// steps, and steps 5 to 7: the build, notarizing with a kept submission, and the zip's seven checks.
+// A release with one command: tool/studio-app/ship.sh (Phase 1, Tasks 10 to 12), its options, the limit on each step, the first four
+// steps, steps 5 to 7: the build, notarizing with a kept submission, and the zip's seven checks, and steps 8 to 10: the appcast, each
+// file put and read back with the appcast last, the releases folder put back when publishing stops before it, and the record.
 // Each test runs the script in a made-up world: a temporary git repository holding copies of the files ship.sh needs, committed, with
 // refs/remotes/origin/main set by hand, a sealed vendor folder of copies of /usr/bin/true, and a releases folder whose appcast, like the
 // made-up bucket's, holds builds 1 to 4. Stand-ins come first on PATH: git does nothing for a fetch but write its line into the `ran`
 // file, and hands everything else to the real git, inside the world's own repository; curl copies a file out of the made-up bucket.
-// The repository's build-app.sh is a stand-in that makes a small app and its zip; xcrun's notarytool and stapler, codesign, spctl,
+// The repository's build-app.sh is a stand-in that makes a small app and its zip, and its release.sh one that writes the appcast of
+// builds 1 to 5; cf copies a file into the made-up bucket; xcrun's notarytool and stapler, codesign, spctl,
 // syspolicy_check and gktool are stand-ins on PATH that write their lines into `ran` and say what the real ones would.
 // The repository's one test, tool/tests/ok.test.js, writes its line into `ran` too, naming the commit it was run from. Nothing is
 // fetched, built, signed, sent to Apple or published. The environment is built from nothing, so that this test runner's own
@@ -13,7 +15,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -45,6 +47,14 @@ const ZIP = `BRIMM-Video-Studio-${VERSION}.zip`;
 const sha256Of = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 const unfinishedThere = (said) =>
   `An earlier release here did not finish (${said}). Put the folder right first: take that release's zip and deltas out, put appcast.xml.before back as appcast.xml, or remove appcast.xml when there is no appcast.xml.before, then remove unfinished-release.txt.`;
+const putFailed = (name) => `${name} could not be put on the update host. The appcast was not put, and the releases folder is as it was before this run.`;
+const cameBack = (name) => `${name} came back from the update host different from the one put. The appcast was not put, and the releases folder is as it was before this run.`;
+const FEED_MOVED = "The live feed changed while this release was made, so the appcast was not put. The releases folder is as it was before this run.";
+const RELEASE_FAILED = "release.sh did not make the appcast, so nothing was put. The releases folder is as it was before this run.";
+const APPCAST_FAILED = "appcast.xml could not be put, or came back different. Look at the live feed before anything else: the releases folder keeps this release's appcast.";
+const done = (v, n) => `Published BRIMM Video Studio ${v}, build ${n}, to the early Macs. To promote it: zsh tool/studio-app/ship.sh --promote ${n}`;
+const MADE = (releases) => `Made ${releases}/appcast.xml for BRIMM Video Studio ${VERSION}, build 5, tagged for the early Macs.`;
+const BY_HAND = "Publishing is a by-hand step, on Jason's yes. In this order, each only when the line before it answered:";
 
 /** The files of this checkout's tool/ that the world's repository holds, as paths from tool/. */
 const COPIED = [
@@ -132,6 +142,33 @@ echo "a made-up program" > "$app/Contents/MacOS/BRIMM Video Studio"
 echo "x" > "$app/Contents/Resources/x.txt"
 ln -s x.txt "$app/Contents/Resources/link"
 ditto -c -k --norsrc --noextattr --keepParent "$app" "$zip"
+`,
+  );
+  // release.sh's stand-in, committed in place of the real one: it writes its line into $RAN, keeps the appcast as appcast.xml.before,
+  // copies $APPCAST_SAYS over appcast.xml and the zip beside --app into --releases, and says what release.sh says. With RELEASE_FAIL
+  // set it leaves unfinished-release.txt too, as a release.sh stopped part way does, and ends with 1.
+  writeFileSync(
+    join(tool, "studio-app", "release.sh"),
+    `#!/bin/sh
+echo "release.sh $*" >> "$RAN"
+app= releases=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --app) app=$2; shift 2 ;;
+    --releases) releases=$2; shift 2 ;;
+    *) shift ;;
+  esac
+done
+cp "$releases/appcast.xml" "$releases/appcast.xml.before" || exit 1
+if [ -n "\${RELEASE_FAIL:-}" ]; then echo "${VERSION}" > "$releases/unfinished-release.txt"; fi
+cp "$APPCAST_SAYS" "$releases/appcast.xml" || exit 1
+cp "$(dirname "$app")/${ZIP}" "$releases/${ZIP}" || exit 1
+if [ -n "\${RELEASE_FAIL:-}" ]; then echo "release.sh failed here"; exit 1; fi
+rm -f "$releases/appcast.xml.before"
+echo "Made $releases/appcast.xml for BRIMM Video Studio ${VERSION}, build 5, tagged for the early Macs."
+echo ""
+echo "Publishing is a by-hand step, on Jason's yes. In this order, each only when the line before it answered:"
+echo "cf r2 objects put \\"releases/${ZIP}\\" --bucket-name brimm-studio-updates"
 `,
   );
 
@@ -230,12 +267,48 @@ exit 1
     standIn(bin, name, `echo "${name} $*" >> "$RAN"\n[ -z "\${${fail}:-}" ]\n`);
   }
   standIn(bin, "spctl", `echo "spctl $*" >> "$RAN"\necho "$4: accepted" >&2\necho "\${SPCTL_SAYS:-source=Notarized Developer ID}" >&2\n`);
+  // cf r2 objects put <key> … --file <file> … copies the file to $BUCKET/<key>. It writes other bytes there in its place when the key
+  // ends with $CF_CORRUPT, and ends with 1 when it ends with $CF_FAIL. With CF_MOVE_FEED set, putting the zip also copies that file over
+  // the bucket's appcast.xml, as a release put by hand during the run would.
+  standIn(
+    bin,
+    "cf",
+    `echo "cf $*" >> "$RAN"
+key=$4 file=
+shift 4
+while [ $# -gt 0 ]; do
+  case $1 in
+    --file) file=$2; shift 2 ;;
+    *) shift ;;
+  esac
+done
+if [ -n "\${CF_FAIL:-}" ]; then case $key in *"$CF_FAIL") exit 1 ;; esac; fi
+mkdir -p "$(dirname "$BUCKET/$key")" || exit 1
+corrupt=
+if [ -n "\${CF_CORRUPT:-}" ]; then case $key in *"$CF_CORRUPT") corrupt=1 ;; esac; fi
+if [ -n "$corrupt" ]; then printf 'other bytes' > "$BUCKET/$key"; else cp "$file" "$BUCKET/$key" || exit 1; fi
+if [ -n "\${CF_MOVE_FEED:-}" ] && [ "$key" = "releases/${ZIP}" ]; then cp "$CF_MOVE_FEED" "$BUCKET/appcast.xml"; fi
+exit 0
+`,
+  );
   writeFileSync(join(releases, "appcast.xml"), appcastTo(4));
   writeFileSync(join(bucket, "appcast.xml"), appcastTo(4));
+  const appcastSays = join(root, "appcast-5.xml");
+  writeFileSync(appcastSays, appcastTo(5));
+  const movedFeed = join(root, "appcast-6.xml");
+  writeFileSync(movedFeed, appcastTo(6));
   const sparkle = join(root, "Sparkle-made-up.tar.xz");
   writeFileSync(sparkle, "a made-up archive\n");
 
-  const env = (more = {}) => ({ HOME: home, TMPDIR: tmp, RAN: ran, BUCKET: bucket, PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin:${dirname(process.execPath)}`, ...more });
+  const env = (more = {}) => ({
+    HOME: home,
+    TMPDIR: tmp,
+    RAN: ran,
+    BUCKET: bucket,
+    APPCAST_SAYS: appcastSays,
+    PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin:${dirname(process.execPath)}`,
+    ...more,
+  });
   const ship = (args, more = {}) =>
     spawnSync("/bin/zsh", [shipSh, "--builds", builds, "--releases", releases, "--vendor", vendor, "--sparkle", sparkle, ...args], {
       encoding: "utf8",
@@ -253,6 +326,8 @@ exit 1
     vendor,
     sparkle,
     run: join(builds, `release-${VERSION}`),
+    movedFeed,
+    git,
     early,
     noShip,
     badWords,
@@ -273,6 +348,8 @@ const lastTwo = (r) => linesOf(r.stdout).slice(-2);
 const said = (r) => `${r.stdout}${r.stderr}`;
 /** Whether a run went on past step 7: nothing stopped it at steps 1 to 7. */
 const pastStep7 = (r) => [1, 2, 3, 4, 5, 6, 7].every((n) => !r.stdout.includes(stopped(n)) && !r.stdout.includes(timedOut(n)));
+/** What the releases folder `dir` holds: its names, sorted, and its appcast's bytes. */
+const folderOf = (dir) => ({ names: readdirSync(dir).sort(), appcast: readFileSync(join(dir, "appcast.xml"), "utf8") });
 /** Changes one byte of a file. */
 function changeAByte(file) {
   const bytes = readFileSync(file);
@@ -561,4 +638,102 @@ describe("ship.sh", { skip: notAMac }, () => {
       });
     }
   });
+
+  it("a release, in order, from a worktree of its own", () =>
+    inWorld((w) => {
+      const r = w.ship(["--version", VERSION]);
+      assert.equal(r.status, 0, said(r));
+      assert.equal(linesOf(r.stdout).at(-1), done(VERSION, 5));
+      const out = join(w.run, "out");
+      const zipPut = `cf r2 objects put releases/${ZIP} --bucket-name brimm-studio-updates --file ${w.releases}/${ZIP} --content-type application/zip`;
+      const appcastPut = `cf r2 objects put appcast.xml --bucket-name brimm-studio-updates --file ${w.releases}/appcast.xml --content-type application/xml`;
+      const ran = linesOf(w.ranText());
+      let at = ran.findIndex((l) => l.startsWith("gktool scan"));
+      assert.ok(at > 0, said(r) + w.ranText());
+      for (const line of [`release.sh --app ${out}/${APP} --releases ${w.releases} --sparkle ${w.sparkle}`, zipPut, appcastPut]) {
+        const found = ran.findIndex((l, i) => i > at && l === line);
+        assert.ok(found > at, `${line} is run, after the line before it\n${said(r)}${w.ranText()}`);
+        at = found;
+      }
+      assert.equal(ran.filter((l) => l.startsWith("cf ")).at(-1), appcastPut, w.ranText());
+      assert.ok(!ran.some((l) => l.includes("--any-commit") || l.includes("--first-release")), w.ranText());
+      assert.ok(linesOf(r.stdout).includes(MADE(w.releases)), said(r));
+      assert.ok(!r.stdout.includes(BY_HAND), said(r));
+      const shipped = JSON.parse(readFileSync(join(w.releases, "shipped.json"), "utf8"));
+      assert.equal(shipped.releases.length, 1);
+      const [release] = shipped.releases;
+      assert.match(release.published, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z$/);
+      assert.deepEqual(release, {
+        build: 5,
+        app: VERSION,
+        commit: w.main,
+        zip: ZIP,
+        sha256: sha256Of(join(out, ZIP)),
+        published: release.published,
+        promoted: null,
+        flags: [],
+      });
+      assert.deepEqual(readFileSync(join(w.bucket, "appcast.xml")), readFileSync(join(w.releases, "appcast.xml")));
+      assert.deepEqual(readFileSync(join(w.bucket, "releases", ZIP)), readFileSync(join(out, ZIP)));
+      assert.equal(existsSync(join(w.run, "source")), false);
+      const worktrees = linesOf(w.git("worktree", "list", "--porcelain")).filter((l) => l.startsWith("worktree "));
+      assert.deepEqual(worktrees, [`worktree ${w.repo}`]);
+    }));
+
+  it("a file that comes back different stops before the appcast is put, and the releases folder is put back", () => {
+    for (const [more, sentence] of [
+      [{ CF_CORRUPT: ".zip" }, cameBack(ZIP)],
+      [{ CF_FAIL: ".zip" }, putFailed(ZIP)],
+    ]) {
+      inWorld((w) => {
+        const before = folderOf(w.releases);
+        const live = readFileSync(join(w.bucket, "appcast.xml"));
+        const r = w.ship(["--version", VERSION], more);
+        assert.equal(r.status, 1, said(r));
+        assert.deepEqual(lastTwo(r), [sentence, stopped(9)]);
+        assert.ok(!linesOf(w.ranText()).some((l) => l.startsWith("cf ") && l.includes("appcast.xml")), w.ranText());
+        assert.deepEqual(readFileSync(join(w.bucket, "appcast.xml")), live);
+        assert.deepEqual(folderOf(w.releases), before);
+        assert.equal(existsSync(join(w.releases, "shipped.json")), false);
+      });
+    }
+  });
+
+  it("a live feed that moved during the run stops before the appcast is put", () =>
+    inWorld((w) => {
+      const before = folderOf(w.releases);
+      const r = w.ship(["--version", VERSION], { CF_MOVE_FEED: w.movedFeed });
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(lastTwo(r), [FEED_MOVED, stopped(9)]);
+      assert.ok(!linesOf(w.ranText()).some((l) => l.startsWith("cf ") && l.includes("appcast.xml")), w.ranText());
+      assert.deepEqual(folderOf(w.releases), before);
+      assert.equal(existsSync(join(w.releases, "shipped.json")), false);
+    }));
+
+  it("release.sh that fails leaves the releases folder as it was", () =>
+    inWorld((w) => {
+      const before = folderOf(w.releases);
+      const r = w.ship(["--version", VERSION], { RELEASE_FAIL: "1" });
+      assert.equal(r.status, 1, said(r));
+      const lines = linesOf(r.stdout);
+      const failed = lines.indexOf("release.sh failed here");
+      assert.ok(failed >= 0, said(r));
+      assert.deepEqual(lines.slice(failed + 1), [RELEASE_FAILED, stopped(8)]);
+      assert.equal(existsSync(join(w.releases, "unfinished-release.txt")), false);
+      assert.deepEqual(folderOf(w.releases), before);
+      assert.ok(!w.ranText().includes("cf "), w.ranText());
+      const again = w.ship(["--version", VERSION]);
+      assert.ok(!again.stdout.includes(feedsDiffer(5, 4)) && !again.stdout.includes(stopped(4)), said(again));
+      assert.equal(again.status, 0, said(again));
+      assert.equal(linesOf(again.stdout).at(-1), done(VERSION, 5));
+    }));
+
+  it("an appcast that cannot be put says to look at the live feed", () =>
+    inWorld((w) => {
+      const r = w.ship(["--version", VERSION], { CF_FAIL: "appcast.xml" });
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(lastTwo(r), [APPCAST_FAILED, stopped(9)]);
+      assert.equal(readFileSync(join(w.releases, "appcast.xml"), "utf8"), appcastTo(5));
+      assert.equal(existsSync(join(w.releases, "shipped.json")), false);
+    }));
 });
