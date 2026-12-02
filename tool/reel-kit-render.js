@@ -10,8 +10,8 @@
 // REEL_KIT_HOME's .venv, .venv-mp, tools, models, vendor, style, fx, cards and hf. The render never writes the project, so an edit she
 // saves in the app while it renders is never built over, and the fingerprint finalize recorded stays what a render is judged by. Only the
 // render and its phone copy come back into the project's renders/. Whether HyperFrames' headless Chrome renders
-// inside it (its Mach services, its GPU, a loopback port) is RK21's, a by-hand spike before any real render: the profile is written as if
-// it does, and MACH_SERVICES and the network line are the places RK21 may change.
+// inside it was RK21's: its first run (2026-11-24) found it needs loopback, its own Mach port and `system-sched`, the three additions in
+// CHROME_NEEDS, and nothing more.
 //
 // What is here:
 //   - renderWhy: why an edit may not be rendered, in her words, or "": only a `ready` one whose composition is still what finalize
@@ -139,6 +139,21 @@ export const MACH_SERVICES = Object.freeze([
   "com.apple.gpumemd.source", "com.apple.PowerManagement.control", "com.apple.audio.coreaudiod", "com.apple.audio.audiohald"
 ]);
 
+/** What HyperFrames' headless Chrome needs beyond the rest, as RK21's first run found (2026-11-24, the Mac Studio, the build ledger's
+    "RK21, first run"), and nothing wider: the network on this Mac's loopback alone (HyperFrames serves the composition to its Chrome from
+    `server.listen(0, "127.0.0.1")`, a port no rule can name, so the whole loopback: a known cost, as Jason chose, since it reaches every
+    service listening there), after the network is denied; Chrome's own Mach port rendezvous, registered and looked up by its prefix; and
+    `system-sched`, as HyperFrames' lint worker lowers its own priority (`process-info-setcontrol` and `process-info*` of `target self` were
+    each not enough). The internet stays out: RK21 found `curl` to a name or an address, Python's `urllib`, and `open` all refused. */
+export const CHROME_NEEDS = Object.freeze([
+  '(allow network-bind (local ip "localhost:*"))',
+  '(allow network-inbound (local ip "localhost:*"))',
+  '(allow network-outbound (remote ip "localhost:*"))',
+  '(allow mach-register (global-name-prefix "org.chromium.Chromium.MachPortRendezvousServer."))',
+  '(allow mach-lookup (global-name-prefix "org.chromium.Chromium.MachPortRendezvousServer."))',
+  "(allow system-sched)"
+]);
+
 /** A name in a regular expression that matches it in either case, letter by letter: `[cC][lL]…`, anything else escaped. */
 const anyCase = (name) => [...name].map((ch) => (ch.toLowerCase() !== ch.toUpperCase() ? `[${ch.toLowerCase()}${ch.toUpperCase()}]` : ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).join("");
 /** A path as the start of a regular expression, each character that means something in one escaped. */
@@ -182,7 +197,7 @@ function above(path) {
       denyWrite) denied, and again at any depth under either, in either case, by a regular expression (the worker's Edit() rules do
       that in its sandbox; the look over the project after the render, sweepProject, is for the spellings the disk folds that no
       expression names);
-    - the network denied, last. */
+    - the network denied; then, last, what HyperFrames' Chrome needs (CHROME_NEEDS: loopback, its Mach port, its own priority). */
 export function renderProfile({ checkout, project, kit, rkHome, facts, tmp, programs = [], readOnly = [] }) {
   const box = workerSandbox({ checkout, project, kit, rkHome, facts, tmp }).filesystem;
   const claudeOwn = new Set(bashNeeds({ ...facts, folder: project }));
@@ -220,7 +235,8 @@ export function renderProfile({ checkout, project, kit, rkHome, facts, tmp, prog
     `(allow file-write-data ${filter("literal", DEVICE_WRITES)})`,
     `(deny file-write* ${filter("subpath", box.denyWrite)})`,
     `(deny file-write* ${ownAnywhere})`,
-    "(deny network*)"
+    "(deny network*)",
+    ...CHROME_NEEDS
   ];
   return `${lines.join("\n")}\n`;
 }

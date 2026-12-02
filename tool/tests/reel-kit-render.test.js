@@ -26,6 +26,8 @@ const q = (p) => `'${String(p).replace(/'/g, "'\\''")}'`;
 const SLUG = "abc123-reel-2-v1";
 const NAME = "Pricing, Reel 2 Reel Kit v1";
 const TITLE = "Pricing, plainly";
+/** RK21's loopback lines, word for word: HyperFrames' server on a random loopback port, and its Chrome reaching it. */
+const LOOPBACK = ['(allow network-bind (local ip "localhost:*"))', '(allow network-inbound (local ip "localhost:*"))', '(allow network-outbound (remote ip "localhost:*"))'];
 
 const homes = [];
 after(() => {
@@ -294,7 +296,10 @@ describe("where the render runs", () => {
     const sb = (p) => JSON.stringify(p);
     assert.match(text, /^\(version 1\)\n\(deny default\)\n/);
     assert.match(text, /\(deny network\*\)/);
-    assert.doesNotMatch(text, /\(allow network/);
+    // The network only on this Mac's loopback (RK21: HyperFrames serves the composition to its Chrome from a random loopback port).
+    const nets = text.split("\n").filter((line) => /^\(allow network/.test(line));
+    assert.deepEqual(nets, LOOPBACK);
+    assert.ok(text.indexOf(LOOPBACK[0]) > text.indexOf("(deny network*)"), "loopback is let back in after the network is denied");
     assert.match(text, new RegExp(`\\(allow file-write\\*[^)]*\\(subpath ${sb(project).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\)`));
     assert.ok(text.includes(`(subpath ${sb(tmp)})`));
     // Studio's own names in the project are never written, and they come after the writes they hold back.
@@ -322,6 +327,19 @@ describe("where the render runs", () => {
     const homeReads = [...text.slice(denied).matchAll(/\(allow file-read\* ((?:\(subpath "[^"]*"\) ?)+)\)/g)].flatMap((m) => [...m[1].matchAll(/"([^"]*)"/g)].map((x) => x[1])).filter((p) => p.startsWith(`${FIXED}/`));
     assert.ok(homeReads.length >= 14);
     for (const place of homeReads) assert.ok(box.filesystem.allowRead.includes(place) || box.filesystem.allowWrite.includes(place), place);
+  });
+
+  it("RK21: lets HyperFrames' Chrome run, and nothing more: loopback, its own Mach port, and its own priority", () => {
+    const { text } = fixed();
+    const lines = text.split("\n");
+    // Exactly the three additions the first run of RK21 found, and nothing wider.
+    assert.deepEqual(lines.filter((line) => /^\(allow network/.test(line)), LOOPBACK);
+    assert.ok(!/\(remote ip "\*/.test(text) && !/\(remote tcp/.test(text) && !/\(remote unix/.test(text), "no network but loopback");
+    assert.deepEqual(lines.filter((line) => /^\(allow mach-register/.test(line)), [`(allow mach-register (global-name-prefix "org.chromium.Chromium.MachPortRendezvousServer."))`]);
+    assert.ok(lines.includes(`(allow mach-lookup (global-name-prefix "org.chromium.Chromium.MachPortRendezvousServer."))`));
+    assert.ok(lines.includes("(allow system-sched)"));
+    // Nothing else of a process's controls: not another's priority, not a register of any other name.
+    assert.ok(!lines.some((line) => /process-info-setcontrol|\(allow mach-register \(global-name "/.test(line)));
   });
 
   it("names no network daemon among the services it may reach", async () => {
