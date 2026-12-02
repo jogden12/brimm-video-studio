@@ -6,6 +6,8 @@
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
@@ -22,7 +24,7 @@ import { bashNeeds, bothSpellings, gatedPlaces, realOf as placeReal } from "../p
 import { ENVIRONMENT, studioFolder } from "../studio.js";
 import { CLAUDE_MODEL } from "../unedited.js";
 import {
-  JOBS, OWN_NAMES, WORKER_MODEL, WORKER_TOOLS, enqueue, jobNotesFile, macLock, queuedOf, readWorkerStatus, workerStatusFile as statusFileOf, macWorkerFile, noteOwnFile, ownFile, processStart, queueFile, queuedFor, runJob, settingsFileOf, statusOf, stopLeftOver, usageLimited,
+  JOBS, OWN_NAMES, WORKER_MODEL, WORKER_TOOLS, enqueue, freshTmp, jobNotesFile, macLock, queuedOf, readWorkerStatus, workerStatusFile as statusFileOf, macWorkerFile, noteOwnFile, ownFile, processStart, queueFile, queuedFor, runJob, settingsFileOf, statusOf, stopLeftOver, usageLimited,
   WORKER_OFFERED, workerArgs, workerDecision, workerPrompt, workerSettings, workerStatusFile, workerTmp, hfProfileFile, hfCutoutProfileFile
 } from "../reel-kit-worker.js";
 import * as own from "../reel-kit-worker-own.js";
@@ -2449,5 +2451,47 @@ describe("a project swapped for a link while the worker ran is never looked over
     assert.deepEqual(right.planted, ["CLAUDE.md"]);
     assert.deepEqual(right.left, []);
     assert.ok(!existsSync(join(w.project, "CLAUDE.md")));
+  });
+});
+
+describe("the run's temp folder is never made through a link (RENDER-1)", () => {
+  /** Run `fn` while every rmSync of `path` is followed, at once, by `plant()`: a process an earlier run left, still allowed to write
+      that path, winning the race between Studio's delete and its make. */
+  const racing = (path, plant, fn) => {
+    const realRm = fs.rmSync;
+    fs.rmSync = (target, options) => {
+      realRm(target, options);
+      if (target === path) plant();
+    };
+    syncBuiltinESMExports();
+    try {
+      return fn();
+    } finally {
+      fs.rmSync = realRm;
+      syncBuiltinESMExports();
+    }
+  };
+
+  it("refuses a link put at the temp folder's path once what was there is taken away, and never makes anything where it leads", () => {
+    const w = world();
+    const tmp = workerTmp(w.home, SLUG);
+    mkdirSync(tmp, { recursive: true });
+    writeFileSync(join(tmp, "left over"), "x");
+    const elsewhere = join(w.home, "Library", "LaunchAgents");
+    mkdirSync(elsewhere, { recursive: true });
+    racing(tmp, () => symlinkSync(elsewhere, tmp), () => assert.throws(() => freshTmp(tmp), (e) => e.code === "EEXIST"));
+    assert.ok(lstatSync(tmp).isSymbolicLink(), "the link is left where it is, never gone into");
+    assert.deepEqual(readdirSync(elsewhere), []);
+  });
+
+  it("makes the temp folder, and the folder above it, when nothing is there; and makes it empty when an earlier run's is", () => {
+    const w = world();
+    const tmp = workerTmp(w.home, SLUG);
+    rmSync(dirname(tmp), { recursive: true, force: true });
+    freshTmp(tmp);
+    assert.ok(lstatSync(tmp).isDirectory());
+    writeFileSync(join(tmp, "left over"), "x");
+    freshTmp(tmp);
+    assert.deepEqual(readdirSync(tmp), []);
   });
 });

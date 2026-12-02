@@ -298,7 +298,10 @@ export function workerEnv({ home, node, base, tmp, slug }) {
 
 /** Make the run's temporary folder fresh: what an earlier run left there taken away (a link in its place taken away as a link). Throws
     when what is there can't be taken away, or the folder can't be made: a run is never started in a temp folder that holds an earlier
-    run's files (the caller fails its job by name). */
+    run's files (the caller fails its job by name). The folder itself is made only where nothing is (RENDER-1): a process an earlier
+    run left, still allowed by that run's sandbox to write this path, could put a link here between the delete and the make, and a
+    make that took what is there would then give the new run's write root, and its TMPDIR, at wherever the link leads. Such a link
+    makes this throw EEXIST, and is left where it is. */
 export function freshTmp(tmp) {
   let there = null;
   try {
@@ -307,7 +310,8 @@ export function freshTmp(tmp) {
     if (e.code !== "ENOENT") throw e;
   }
   if (there !== null) rmSync(tmp, { recursive: there.isDirectory(), force: true });
-  mkdirSync(tmp, { recursive: true });
+  mkdirSync(dirname(tmp), { recursive: true });
+  mkdirSync(tmp);
 }
 
 /** The most of the Mac's worker record read: the worker's claude and what Studio ran for it, a few hundred entries at the very most
