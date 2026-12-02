@@ -1,5 +1,5 @@
 // TakeOverMain: the program's run when get-studio.sh starts this copy with --take-over, so that it takes the place of the Mac's older
-// copies. macOS lets an app replace another app signed by the same team, as the app's own updater has replaced it on these Macs, where
+// copies. macOS lets an app replace another app signed by the same team, as the app's own updater has replaced it on these Macs, while
 // Terminal would need a person's leave (App Management). So the new copy does the replacing: this program is that copy, which
 // get-studio.sh starts as a launchd job of its own, so that macOS takes it for a process of its own and not for Terminal's child.
 // take-over.js, run with this copy's own node, makes every decision and does all the file work, in three phases: may, begin and swap.
@@ -16,10 +16,10 @@
 import AppKit
 import Foundation
 
-/// Asks the app's other running copies to quit, each once: of the copies running now, read afresh, each that toAsk names, this
-/// program and the copies in `asked` left out, is asked as a person's Quit asks and added to `asked`. It gives the process numbers it
-/// read. A copy is only ever asked: a window at a setup question cancels its run and quits within five seconds (quitRule,
-/// cancelWaitLimit), and a copy whose installer runs quits once it has finished, which an end by force would cut halfway.
+/// Asks the app's other running copies to quit, each once. It reads the running copies afresh, asks each that toAsk names, which
+/// leaves out this program and the copies in `asked`, as a person's Quit asks, and adds it to `asked`. It gives the process numbers
+/// it read. A copy is only ever asked: a window at a setup question cancels its run and quits within five seconds (quitRule,
+/// cancelWaitLimit), and a copy whose installer runs quits once its installer has finished, which an end by force would cut halfway.
 func askOthers(asked: inout Set<Int32>) -> [Int32] {
     let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.thebrimm.video-studio")
     let pids = running.map { $0.processIdentifier }
