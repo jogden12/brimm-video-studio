@@ -619,6 +619,52 @@ describe("the one-run lock, and an update from upkeep", () => {
     });
   });
 
+  it("a cancel while the run waits for the lock ends the wait at once, and the run is cancelled", async () => {
+    await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
+      answering(m);
+      const child = liveHolder();
+      lockFor(m, child.pid);
+      // The wait ends when its signal is aborted, or else after three seconds, and says which.
+      let how = "";
+      const wait = (ms, signal) =>
+        new Promise((resolve) => {
+          const timer = setTimeout(() => {
+            how ||= "time";
+            resolve();
+          }, 3000);
+          signal?.addEventListener("abort", () => {
+            clearTimeout(timer);
+            how ||= "signal";
+            resolve();
+          }, { once: true });
+        });
+      const answers = (event) => (event.event === "progress" && event.detail === RUN_LOCK_WAIT ? { cancel: true } : undefined);
+      const { code, events } = await go(m, { run: "update", wait, answers });
+      assert.equal(code, 0, JSON.stringify(lastOf(events)));
+      assert.equal(lastOf(events).outcome, "cancelled");
+      assert.equal(how, "signal");
+      assert.equal(lastStates(events).installer, "failed");
+      assert.deepEqual(installCalls(m.ran()), []);
+      assert.equal(readFileSync(runLockFile(m.home), "utf8"), `${child.pid}\n`);
+    });
+  });
+
+  it("the engine's own wait ends early when its signal is aborted", async () => {
+    const { waitFor } = await import("../setup/engine.js");
+    const quick = async (start) => {
+      const began = Date.now();
+      await start();
+      return Date.now() - began;
+    };
+    assert.ok((await quick(() => waitFor(20))) >= 15);
+    const aborted = new AbortController();
+    aborted.abort();
+    assert.ok((await quick(() => waitFor(60000, aborted.signal))) < 1000);
+    const later = new AbortController();
+    setTimeout(() => later.abort(), 20);
+    assert.ok((await quick(() => waitFor(60000, later.signal))) < 1000);
+  });
+
   it("a lock whose holder is gone is taken at once", async () => {
     await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
       answering(m);

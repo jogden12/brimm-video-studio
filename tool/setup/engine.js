@@ -724,7 +724,8 @@ export async function runSetup({ argv, input, output, errors, home, checkout, pr
         bar(shown, "installer", "waiting", RUN_LOCK_WAIT);
         const began = now().getTime();
         for (;;) {
-          await talk.abortable(() => wait(RUN_LOCK_EVERY_MS));
+          // A cancel ends the wait at once: the wait is given the signal, and the check after it stops the run.
+          await talk.abortable((signal) => wait(RUN_LOCK_EVERY_MS, signal));
           talk.checkpoint();
           if (takeRunLock({ home, alive }).taken) break;
           if (now().getTime() - began >= RUN_LOCK_LIMIT_MS) throw new Ending("busy", RUN_LOCK_BUSY);
@@ -765,6 +766,18 @@ export async function runSetup({ argv, input, output, errors, home, checkout, pr
   }
 }
 
+/** The engine's own wait: it ends after `ms`, or as soon as `signal`, when one is given, is aborted. */
+export function waitFor(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => {
+      clearTimeout(timer);
+      resolve();
+    }, { once: true });
+  });
+}
+
 /** The engine as a program, as the shell starts it: its arguments, this Mac's home, and the checkout that holds this file's `tool`. */
 export async function main() {
   const checkout = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -782,7 +795,7 @@ export async function main() {
     checkout,
     programs,
     why: () => idleWhy({ home }),
-    wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    wait: waitFor,
     now: () => new Date()
   });
   process.exitCode = code;
