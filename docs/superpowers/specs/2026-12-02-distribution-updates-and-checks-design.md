@@ -414,6 +414,21 @@ Each is its own run of commits, with the whole suite passing at its end. Nothing
 - How the window's notice during an update is shown, so long as the copy that shows it never becomes a running application that stays.
 - Whether the Getting Started guide's PDF is made again after a finish with no window. It need not be.
 
+## Settled while the plans were written (2 December)
+
+The three phase plans were each drafted, reviewed against the code and revised. Where they found that a sentence above could not be built as written, the plan's choice stands, and is listed at each plan's end. The ones that change what a person would expect:
+
+- **The updater's step is a plain program** (Trial 2 was run): Sparkle's updater started, read a feed and ended its cycle in a program that is no application and is not among the running applications. So the two extra rules for an application in section 6 are not needed, and the installer will usually find no copy to wait for and install the moment the update is unpacked.
+- **The window stays shut only for a fresh note or a live marker** (section 6). A note left behind by a crash would otherwise keep Sallie out of the app for good. The note counts for five minutes; upkeep keeps the marker live for as long as it runs.
+- **Once unpacking has begun, the thirty-minute limit no longer ends the update** (section 6, step 5). Ending then would install with the marker taken away. Upkeep allows ten more minutes and then goes to the hand-over.
+- **After the updater ends with nothing installed, upkeep waits three hours** before it chooses an update again, so that a kept answer read offline cannot start the updater every quarter of an hour.
+- **The first promotion needs `--lock-checked`** (section 2): nothing was promoted before it, so there is nothing to compare the lock's files with. The bridge's release has the by-hand pass in any case.
+- **`--commit` releases only a commit that has `ship.sh`** (section 1): the release runs that commit's own scripts.
+- **A Mac within a day of a newer build reaching its channel is healthy, and a skipped check does not make a Mac unhealthy** (section 4), though a skipped check still proves no build. A status file that cannot be read makes its Mac unhealthy.
+- **A Mac's status file is named for it, or `mac-` and twelve characters of a hash** where its name has no plain letter or digit (section 3). A version in a status may end in `-alpha.N`, `-beta.N` or `-rc.N`.
+- **In the engine's run, `copy` is taken from the install's own deep check** made moments earlier, and the pipeline check waits up to a minute for the import the installer has just started (section 3).
+- **`fleet.js` does not yet say that the Claude app's Claude Code changed since the last by-hand pass** (section 10). Nothing records the version at that pass yet.
+
 ## Decided for Jason, and his to overturn
 
 He asked for it to be figured out, so these were. Each is one line to change.

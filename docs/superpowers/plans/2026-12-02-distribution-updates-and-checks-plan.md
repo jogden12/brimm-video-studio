@@ -48,6 +48,7 @@ Every task of every phase includes these.
 - The repo is public: no account label, no private path, no client's name and no team ID in a committed file. The update key's public half is public and is committed.
 - **Another worker may be at work in this same checkout on other files.** Touch only the files your task names. Stage files by name, never `git add -A` or `git add .`. Never stash, reset, restore, check out or clean. If `git commit` says the index is locked, wait five seconds and try again. Commit messages end with the line `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Use paths relative to this checkout's root. Never name or `cd` to another checkout of the repository.
+- **How git is run here.** This checkout is a worktree whose session checks every shell command that names git. Run each git command as one plain command of its own, from the checkout's root: no `cd … &&` before it, no `&&`, `;` or pipe after it, no `$(…)` and no heredoc in it. A commit message is given with `-m` flags on one line, the second being the Co-Authored-By line. A command the session refuses is split, never worked around. (Tests may run git themselves, inside their own temporary repositories: that is not checked.)
 - Line numbers in the plans are as of commit 86a1422. Find each by the grep given.
 
 ## The names the phases share
@@ -63,13 +64,14 @@ A task's worker sees only its own plan. These are the names and shapes one phase
   ```json
   { "version": 1, "releases": [ { "build": 5, "app": "1.0.0", "commit": "<40 hex>", "zip": "BRIMM-Video-Studio-1.0.0.zip", "sha256": "<64 hex>", "published": "2026-12-05T14:03:22.000Z", "promoted": null, "flags": [] } ] }
   ```
-- `ship.sh --promote <build>` asks `node tool/studio-app/fleet.js canary --build <n> --commit <40 hex> --published <ISO time>` (its options for the folders are passed through). Exit 0 means an early Mac has proved the build; exit 1 means not, with the reason on stdout. Until Phase 2 adds `fleet.js`, `--promote` refuses without `--without-canary`.
+- `tool/studio-app/ship.js` holds the release's decisions, among them `LAUNCH_WORDS` (`["--agent"]`; Phase 3 adds `"--upkeep"`), `readShipped(file)` and `releaseOf(shipped, build)`.
+- `ship.sh --promote <build>` asks `node tool/studio-app/fleet.js canary --build <n> --commit <40 hex> --published <ISO time> --releases <folder>`. Exit 0 means an early Mac has proved the build; exit 1 means not, with the reason on stdout. Until Phase 2 adds `fleet.js`, `--promote` refuses without `--without-canary` (`noFleet`). From Phase 2 on every checkout has `fleet.js`, `noFleet` is removed, and a `fleet.js` that is missing counts as not proved: `fleet.js could not be asked.`
 
 **Phase 2 makes**
 
-- `tool/settings.js`: `studioStatusFolder(root)`, which is `join(root, ".studio-status")`, and `statusFileName(machine)`, the Mac's name in lower case with each run of characters outside `a-z0-9` turned into one `-`, trimmed of `-`, plus `.json`.
-- `tool/health-status.js`: `STATUS_SCHEMA = 1`, `CHECKS` (the checks' names in order), `CODES` (each check's closed list of failure codes), `SKIPS`, `statusFault(status)` (the reason a status will not do, or `""`), `localStatusFile(home)`.
-- `tool/health.js`: `runHealth({ home, app, build, now, deps })` gives a status object; `writeStatus(status, { home })` gives `{ local, shared }`; `node health.js run [--print]`.
+- `tool/settings.js`: `studioStatusFolder(root)`, which is `join(root, ".studio-status")`, and `statusFileName(machine)`, the Mac's name in lower case with each run of characters outside `a-z0-9` turned into one `-`, trimmed of `-`, plus `.json`, and `mac-<first 12 hex of the SHA-256 of the name>.json` when nothing is left.
+- `tool/health-status.js`: `STATUS_SCHEMA = 1`, `CHECKS` (the checks' names in order), `CODES` (each check's closed list of failure codes; `update`'s holds `older` from this phase on), `SKIPS`, `statusFault(status)` (the reason a status will not do, or `""`), `localStatusFile(home)`.
+- `tool/health.js`: `runHealth({ home, app, tools, build, now, deps })` gives a status object; `writeStatus(status, { home })` gives `{ local, shared }`, `shared` one of `written`, `unchanged`, `refused`, `no-root`, `in-drop`, `failed`; `studioCheck({ home, app, tools, build, now })` runs the check and writes the status; `node health.js run [--print]`.
 - `tool/health-guard.js` (the canned guard cases and their runner) and `tool/health-pipeline.js` (the pipeline check).
 - The engine's `finish` runs Studio Check as the progress part `check`.
 - `tool/studio-app/fleet.js`: `node fleet.js [--json]`, `node fleet.js canary …` as above. Its list is `fleet.json` in the releases folder: `{ "version": 1, "macs": [ { "machine": "Jason's MacBook", "updates": "early" } ] }`.
@@ -80,8 +82,14 @@ A task's worker sees only its own plan. These are the names and shapes one phase
 - `tool/run-lock.js`: the one-run lock.
 - `tool/upkeep.js`: `node upkeep.js` prints exactly one JSON line, `{"next":"none"|"update"|"again","updates":"early"|"proven"}`, and ends with 0. `node upkeep.js begin`, `handed` and `ended --code <code>` keep the marker, the note and the update's outcome for the Swift half, which writes no file itself.
 - `tool/install.sh`: `UPKEEP_LABEL="com.thebrimm.upkeep"`, `upkeep_agent`, `--from-upkeep`. `tool/setup/engine.js`: `--from-upkeep`, only with `--run update`.
-- The check `upkeep`, after `job` in `CHECKS`, and the `update` check's codes `not-installed`, `needs-person`, `timeout` and `older`.
-- Swift: `Launch.upkeep`; `launchOf` ends the program for an unknown word that starts with `--`; `Upkeep.swift` (Foundation only, in studio-check's `SOURCE_NAMES`); the windowless updater in `SparkleUpdater.swift`.
+- The check `upkeep`, after `job` in `CHECKS`, and the `update` check's codes `not-installed`, `needs-person` and `timeout`.
+- Swift: `Launch.upkeep`; `launchOf` ends the program for an unknown word that starts with `--`; `Upkeep.swift` (Foundation only, in studio-check's `SOURCE_NAMES`); the windowless updater in `SparkleUpdater.swift`, run by `UpkeepMain.swift` as a plain program with a run loop and no application object.
+
+## For the coordinator
+
+- Phases 2 and 3 reach the Macs in one release: a status file whose checks are another build's is unreadable to `fleet.js`.
+- Phase 3's Task 12, Step 6 (the notice seen by eye) is not a worker's step. It is one line of the by-hand page for the bridge, when Jason is at his MacBook.
+- `fleet.js` does not yet say that the Claude app's own Claude Code changed since the last by-hand pass (the design's section 10): `shipped.json` holds no such record. It is left for a later change.
 
 ## Phase 4: the documents and rules
 
