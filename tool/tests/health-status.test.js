@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { CHECKS, CODES, SKIPS, hourOf, hourStart, lastRunFile, localStatusFile, readLastRun, statusFault, writeLastRun } from "../health-status.js";
+import { APP_VERSION, CHECKS, CODES, SKIPS, hourOf, hourStart, lastRunFile, localStatusFile, readLastRun, statusFault, writeLastRun } from "../health-status.js";
 import { dropFolder, importingFolder, statusFileName, studioStatusFolder } from "../settings.js";
 import { CODES as ENGINE_CODES } from "../setup/protocol.js";
 
@@ -73,6 +73,8 @@ describe("statusFault", () => {
       [{ ...good(), machine: `a\n${bad}` }, "machine is not a Mac's name."],
       [{ ...good(), written: "2026-12-05T14:03" }, "written is not an hour."],
       [{ ...good(), written: "2026-13-40T99" }, "written is not an hour."],
+      [{ ...good(), written: "2026-12-05T24" }, "written is not an hour."],
+      [{ ...good(), written: "2026-02-30T10" }, "written is not an hour."],
       [{ ...good(), macos: bad }, "macos is not a version or null."],
       [{ ...good(), app: { ...good().app, version: `1.0.0-${bad}` } }, "app is not version, build and commit."],
       [{ ...good(), app: { ...good().app, path: "/Applications" } }, "app is not version, build and commit."],
@@ -92,7 +94,28 @@ describe("statusFault", () => {
   });
 });
 
+describe("the app's version a status carries", () => {
+  // A release's version must be one of these, or no Mac running it can write its shared status.
+  it("is numbers and dots, with only -alpha.N, -beta.N or -rc.N after them", () => {
+    for (const version of ["1.0.5", "1.0.0-beta.4", "1.0.0-alpha.1", "1.2.0-rc.2"]) {
+      assert.equal(APP_VERSION.test(version), true, version);
+      assert.equal(statusFault({ ...good(), app: { ...good().app, version } }), "", version);
+    }
+    for (const version of ["1.0.0-beta", "1.0.5-hotfix.1", "1.0.0-beta.1.1", "1.0.0-RC.1", "1.0.1-rc1", "1.0"]) {
+      assert.equal(APP_VERSION.test(version), false, version);
+      assert.equal(statusFault({ ...good(), app: { ...good().app, version } }), "app is not version, build and commit.", version);
+    }
+  });
+});
+
 describe("the last run's code", () => {
+  it("says a code outside the list is not kept, and keeps what was there", () => {
+    const home = newHome();
+    assert.equal(writeLastRun(home, "stopped"), true);
+    assert.equal(writeLastRun(home, "Ask Jason"), false);
+    assert.equal(writeLastRun(home, undefined), false);
+    assert.equal(readLastRun(home), "stopped");
+  });
   it("keeps ok or a code of the update check's list, and nothing else", () => {
     const home = newHome();
     assert.equal(readLastRun(home), null);
@@ -100,6 +123,8 @@ describe("the last run's code", () => {
     assert.equal(readLastRun(home), "install");
     assert.equal(readFileSync(lastRunFile(home), "utf8"), '{"version":1,"code":"install"}\n');
     writeFileSync(lastRunFile(home), '{"version":1,"code":"Ask Jason"}\n');
+    assert.equal(readLastRun(home), null);
+    writeFileSync(lastRunFile(home), '{"version":2,"code":"install"}\n');
     assert.equal(readLastRun(home), null);
     assert.equal(localStatusFile(home), join(home, "Library", "Application Support", "BRIMM Video", "status.json"));
   });

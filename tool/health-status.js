@@ -60,7 +60,9 @@ export function statusFault(status) {
   if (!sameKeys(status, KEYS)) return "The status's keys are not the schema's.";
   if (status.schema !== STATUS_SCHEMA) return "schema is not 1.";
   if (typeof status.machine !== "string" || machineFault(status.machine) !== "") return "machine is not a Mac's name.";
-  if (!matches(status.written, HOUR) || !Number.isFinite(hourStart(status.written))) return "written is not an hour.";
+  // The hour must read back as itself: Date.parse also takes hour 24 and a day past the month's end, rolling them over.
+  if (!matches(status.written, HOUR) || !Number.isFinite(hourStart(status.written)) || hourOf(hourStart(status.written)) !== status.written)
+    return "written is not an hour.";
   if (!versionOrNull(status.macos)) return "macos is not a version or null.";
   if (!appWhole(status.app)) return "app is not version, build and commit.";
   if (!(status.setUp === null || buildNumber(status.setUp))) return "setUp is not a build number or null.";
@@ -77,8 +79,13 @@ export const localStatusFile = (home) => join(dirname(settingsFile(home)), "stat
 /** Where this Mac keeps the code its last setup, repair or update ended with, beside its settings. */
 export const lastRunFile = (home) => join(dirname(settingsFile(home)), "last-run.json");
 
-/** Keeps the last run's code: written to a temp name beside the file and renamed over it. Gives whether it was kept; never throws. */
+/** Whether `code` is one the last run may end with: "ok" or one of the update check's list. */
+const lastRunCode = (code) => code === "ok" || CODES.update.includes(code);
+
+/** Keeps the last run's code: written to a temp name beside the file and renamed over it. Gives whether it was kept, and keeps
+    nothing for a code that is not "ok" or one of the update check's list; never throws. */
 export function writeLastRun(home, code) {
+  if (!lastRunCode(code)) return false;
   const file = lastRunFile(home);
   const temp = `${file}.${process.pid}.tmp`;
   try {
@@ -94,11 +101,11 @@ export function writeLastRun(home, code) {
   }
 }
 
-/** The last run's code when it is "ok" or one of the update check's list, else null; never throws. */
+/** The last run's code when the file is version 1 and its code is "ok" or one of the update check's list, else null; never throws. */
 export function readLastRun(home) {
   try {
-    const code = JSON.parse(readFileSync(lastRunFile(home), "utf8"))?.code;
-    return code === "ok" || CODES.update.includes(code) ? code : null;
+    const kept = JSON.parse(readFileSync(lastRunFile(home), "utf8"));
+    return kept?.version === 1 && lastRunCode(kept.code) ? kept.code : null;
   } catch {
     return null;
   }
