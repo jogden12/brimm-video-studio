@@ -75,8 +75,7 @@ function world({ record = {}, state = {}, open = "opened", app = "writes", plist
   writeFileSync(venvPython(t.home), "#!/bin/sh\n");
   markReady(t.home);
   // The stand-in for sandbox-exec, which every call on this Mac is given (reelkit lays a test's own stand-ins over it).
-  // The final render is switched off in this branch (reel-kit-render.js FINAL_RENDER_OFF): these tests give it on.
-  t.ctx.deps.reelKit = { sandboxExec: standInSandbox(t.home), renderOff: false };
+  t.ctx.deps.reelKit = { sandboxExec: standInSandbox(t.home) };
   const live = new Set();
   let next = 50000;
   t.ctx.deps.start = (cmd, args) => {

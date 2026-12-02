@@ -24,7 +24,8 @@
 //     effect's sandbox's public/, and its render only for a card, in the card's folder and into it (Studio renders the video
 //     itself); `/bin/cp` (or `-R`) of one source from the kit, the project or REEL_KIT_HOME's vendor, style, fx or cards, into the
 //     project, as Reel Kit's card brief starts a card; and Reel Kit's Python with an effect's own script, for the kit's offline
-//     effects alone (EFFECT_SCRIPTS: their folder under the project's fx/ named after the library effect; EFFECTS_OUT stay out). Never
+//     effects alone (EFFECT_SCRIPTS: their folder under the project's fx/ named after the library effect; EFFECTS_OUT stay out), whose
+//     layer-explode asks Studio for the png-sequence renders of its film's passes, in that one folder and shape (hfWhy). Never
 //     `cd`: the worker's shell stays in the project's folder (NAME_THE_FOLDER says why). Each word that names a file must be inside
 //     the project (ffprobe may read the kit too).
 //   - In a style job alone (its project a working copy of her pack, under REEL_KIT_HOME's style-work/: styleJob), Reel Kit's own
@@ -50,8 +51,10 @@ export const WORKER_SCRIPTS = Object.freeze(["words", "cut", "storyboard", "buil
     library folder's name, each with the scripts in it Reel Kit runs: a layered effect's `PY <project>/fx/<id>/gen.py <project> [<id>]`
     (FX_BRIEF) and the older effects' helpers its LIBRARY.md names. Every script in Reel Kit 1.2.0's fx/ was read for this on 2 December
     (the build ledger, "Effects' own scripts"): these start no program but Reel Kit's Python, Studio's ffmpeg and ffprobe, and read and
-    write only the project, the kit and what the worker's sandbox already lets a command read. One asks HyperFrames for something:
-    live-cursor's wider drag asks for the background removal, which Studio refuses for now (the cutout), and it carries on without it.
+    write only the project, the kit and what the worker's sandbox already lets a command read. Two ask HyperFrames for something more
+    than Reel Kit's own pipeline does: live-cursor's wider drag asks for the background removal, which Studio refuses for now (the
+    cutout), and it carries on without it; layer-explode's prerender.py renders its film's passes as png sequences, which Studio's
+    table serves in that one folder and shape (passOutput; Jason, 2 December: "Serve its renders").
     The modules an effect imports (inkscreen.py, handmatte.py, sim.py, mk_buzz.py, mk_rip.py, rig_js.py) are not run on their own.
     Known by the library's name, not by the kit's bytes: the kit puts each video's words in constants at the top of its gen.py, which
     the builder edits, and the worker already runs any Python it writes (edit.py, which every pipeline script runs) in the same sandbox,
@@ -61,23 +64,20 @@ export const EFFECT_SCRIPTS = Object.freeze(Object.fromEntries(Object.entries({
   "contact-sheet-hook": ["gen.py"], "day-dial": ["gen.py"], "dolly-zoom": ["gen.py"], "double-exposure": ["gen.py"], "eyedropper-grade": ["gen.py", "make_grain.py"],
   "file-drop": ["facts.py"], "film-look": ["make_grain.py"], "finger-draw": ["gen.py"], "follow-chip": ["gen.py"], "gravity-drop": ["gen.py"],
   "grease-pencil-sheet": ["gen.py"], "head-stack": ["gen.py", "search.py"], "impact-frame": ["gen.py"], "incoming-call": ["gen.py"], intertitle: ["mkgrain.py"],
-  "kinetic-hook-front": ["mkmask.py"], "letter-dive": ["gen.py"], "live-cursor": ["gen.py"], "live-markup": ["track.py"], "magazine-cover": ["mask.py"],
+  "kinetic-hook-front": ["mkmask.py"], "layer-explode": ["layers.py", "gen.py", "calib.py", "prerender.py"], "letter-dive": ["gen.py"], "live-cursor": ["gen.py"], "live-markup": ["track.py"], "magazine-cover": ["mask.py"],
   "mood-curtain": ["make_grain.py"], "nle-timeline": ["gen.py"], "orbit-ring": ["gen.py"], "paper-tear": ["gen.py"], "post-wall": ["gen.py"],
   "predict-keys": ["gen.py"], "projected-film": ["gen.py", "make_grain.py"], "prompt-bar": ["gen.py"], "rack-focus": ["gen.py"], "receipt-printer": ["gen.py"],
   "reel-cascade": ["mkclips.py"], "room-doors": ["gen.py"], "shape-transitions": ["handles.py"], "shockwave": ["gen.py"], "sketch-words": ["gen.py"],
   "storyboard-deck": ["gen.py"], "video-backdrop": ["mkclips.py"], "video-card": ["energy.py"], "voice-note": ["gen.py"], "word-stamp": ["mkmask.py"]
 }).map(([name, scripts]) => [name, Object.freeze(scripts)])));
 /** The kit's effects whose own scripts stay out, each with why: press-front's and page-scroll's start a browser themselves, and so does
-    room-doors' `--capture` (refused by its word: argument words, below); icon-strike's and search-suggest's need the web; and
-    layer-explode's clip is 24 HyperFrames renders of a png sequence into a staging folder of its own, which Studio's table does not
-    serve (and is not widened for it). Jason's decision named the first five; layer-explode was found by the read of its scripts. */
-export const EFFECTS_OUT = Object.freeze({ "press-front": "browser", "page-scroll": "browser", "icon-strike": "web", "search-suggest": "web", "layer-explode": "render" });
+    room-doors' `--capture` (refused by its word: argument words, below); icon-strike's and search-suggest's need the web. */
+export const EFFECTS_OUT = Object.freeze({ "press-front": "browser", "page-scroll": "browser", "icon-strike": "web", "search-suggest": "web" });
 /** What a run of an effect's own script is told when it is refused: by why it stays out, or `name` for a script that is not one of an
     effect's own, where and as the worker must spell it. */
 export const EFFECT_REFUSALS = Object.freeze({
   browser: "Studio's Reel Kit worker does not run that effect's script: it starts a browser of its own. Pick another effect: WORKER.md lists those whose scripts run.",
   web: "Studio's Reel Kit worker does not run that effect's script: it needs the web. Pick another effect: WORKER.md lists those whose scripts run.",
-  render: "Studio's Reel Kit worker does not run that effect's scripts: its clip needs HyperFrames renders Studio does not run. Pick another effect: WORKER.md lists those whose scripts run.",
   name: "Studio's Reel Kit worker runs an effect's own script only as \"PY\" \"PROJECT/fx/<id>/<script>.py\" …: the script one WORKER.md lists for that effect, its path whole and spelled as itself, <id> the library effect's name, or that name then - and more."
 });
 /** The library effect a folder under the project's fx/ was copied from: the name EFFECT_SCRIPTS or EFFECTS_OUT knows that is the
@@ -498,6 +498,7 @@ const HF_OPTIONS = Object.freeze({
     "-q": { key: "quality", value: ["draft", "looks", "delivery"] }, "--quality": { key: "quality", value: ["draft", "looks", "delivery"] },
     "--quiet": { key: "quiet", value: null },
     "-w": { key: "workers", value: WORKERS }, "--workers": { key: "workers", value: WORKERS },
+    "--format": { key: "format", value: ["png-sequence"] },
     "-o": { key: "output", value: "path" }, "--output": { key: "output", value: "path" }
   }
 });
@@ -575,6 +576,29 @@ function cutoutWhy(words, cwd, roots) {
   return soleFile(join(assets, "aroll.mp4")) && soleFile(join(assets, "subject.webm"), true) ? "" : "cutout";
 }
 
+/** The one output a pass of layer-explode's film may name when HyperFrames runs in the folder at the real path `real`: Reel Kit's
+    prerender.py runs each pass in `<project>/work/fx/<id>/passes/p<k>/` and writes its frames into `passes/o<k>/`, <id> a folder named
+    after layer-explode, k 0 to 99. null for any other folder, and in a style job. */
+function passOutput(roots, real) {
+  if (roots.project === null || real === null || roots.style) return null;
+  const parts = relative(roots.project, real).split(sep);
+  if (parts.length !== 5 || parts[0] !== "work" || parts[1] !== "fx" || effectOf(parts[2]) !== "layer-explode" || parts[3] !== "passes") return null;
+  const k = /^p(0|[1-9]\d?)$/.exec(parts[4])?.[1];
+  return k === undefined ? null : join(roots.project, "work", "fx", parts[2], "passes", `o${k}`);
+}
+
+/** Whether `output`, as it was written, is the whole path of `folder` (real), and nothing is there: HyperFrames writes a png sequence
+    into a folder that is there already, and through any link in it, so only a new one is served. */
+function newFolder(output, folder) {
+  if (realOf(output) !== folder) return false;
+  try {
+    lstatSync(output);
+    return false;
+  } catch (e) {
+    return e.code === "ENOENT";
+  }
+}
+
 /** The one table for HyperFrames, the hook's (the worker's own command) and Studio's (what the worker's npx asks, for the worker and for
     Reel Kit's Python alike: hfDecision): why it may NOT be run with `words` (what follows `npx -y hyperframes@<pin>`: its command first)
     in the folder `cwd` (real), as a fixed word, or "" when it may. Exactly the shapes Reel Kit makes:
@@ -583,16 +607,22 @@ function cutoutWhy(words, cwd, roots) {
     - `render [-q draft|looks|delivery] [--quiet] [-w <1-24>] -o <file>.mp4`, for a card (run under its folder in cards/, the output
       directly in that card's own folder) or an effect's clip (run in its sandbox's clip/, the output directly in that sandbox's
       clips/): "folder" for any other folder, the video's own public/ and a link to it among them (Studio renders the video, Task 14),
-      "output" for any other output. The table judges folders, never what they hold: a card's folder that holds a copy of the
-      video's composition renders the video. That the worker never renders the video itself is held by its prompt (WORKER.md) and
-      by Studio's review of the cards, not by this table;
+      "output" for any other output;
+    - `render --format png-sequence [--quiet] [-w <1-24>] -o <folder>`, for a pass of layer-explode's film alone (passOutput: run in
+      its passes/p<k>/, its frames into a new passes/o<k>/, whole path): the format nowhere else, and nothing else there ("words" for
+      other words, "output" for any other output). The table judges folders, never what they hold: a card's or a pass's folder that
+      holds a copy of the video's composition renders the video. That the worker never renders the video itself is held by its prompt
+      (WORKER.md) and by Studio's review of the cards, not by this table;
     - "words" for anything else after a command it knows: no folder or file named on its own (HyperFrames takes one as the project to
       work on, so the video could be rendered from a card's folder), no other option;
     - `remove-background` only as cutout.py asks for it (CUTOUT_WORDS, cutoutWhy), and "cutout" for any other (board.py's frame, an
       effect's own script's), and "browser" for `browser` (an effect's own script asking where the browser is, to start it itself):
       each refused in its own plain line;
-    - "command" for every other command (publish, cloud, lambda, cloudrun, auth, preview, open, …). */
+    - "command" for every other command (publish, cloud, lambda, cloudrun, auth, preview, open, …).
+    For Studio's final render alone (`roots.final`, the render's own name, which only hfDecision takes, from the context Studio's render
+    gives its broker: never the hook, whose context is its own command line), the table is finalWhy's, and nothing above applies. */
 function hfWhy(words, cwd, roots) {
+  if (roots.final !== undefined) return finalWhy(words, cwd, roots);
   const [command, ...rest] = words;
   if (command === undefined || command.quoted) return "command";
   if (command.text === "remove-background") return cutoutWhy(words, cwd, roots);
@@ -601,10 +631,51 @@ function hfWhy(words, cwd, roots) {
   const given = hfOptions(command.text, rest);
   if (given === null) return "words";
   if (command.text !== "render") return checkFolder(roots, cwd) ? "" : "folder";
+  const pass = passOutput(roots, cwd);
+  if (pass !== null) return given.format === undefined || given.quality !== undefined ? "words" : newFolder(given.output, pass) ? "" : "output";
+  if (given.format !== undefined) return "words";
   const card = below(roots.cards, cwd) ? join(roots.cards, relative(roots.cards, cwd).split(sep)[0]) : null;
   const into = card ?? (sandboxOf(roots, cwd, "clip") === null ? null : join(sandboxOf(roots, cwd, "clip"), "clips"));
   if (into === null) return "folder";
   return outputInto(given.output, cwd, into, roots) ? "" : "output";
+}
+
+/** The final render's own name, as Studio's render gives it (reel-kit-render.js: `<slug>-v<n>`): letters, digits, `-` and `_`. */
+const FINAL_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
+
+/** Whether the final render's output `output`, as render.py wrote it, run in the copy's public/ (`cwd`, real), is exactly
+    `../renders/<the render's name>.mp4`, letter for letter, and is, by its real path, a new or plain file directly in the copy's own
+    renders/: never through a link (renders/ or the file), never over a folder. */
+function finalOutput(output, cwd, roots) {
+  const name = `${roots.final}.mp4`;
+  if (output !== `../renders/${name}`) return false;
+  const path = join(dirname(cwd), "renders", name);
+  const real = realOf(path);
+  if (real === null || real !== join(roots.project, "renders", name)) return false;
+  try {
+    return lstatSync(path).isFile();
+  } catch (e) {
+    return e.code === "ENOENT";
+  }
+}
+
+/** The table of Studio's final render (reel-kit-render.js: Reel Kit's render.py, run with no network, asks Studio for its HyperFrames
+    calls as the worker does), why it may NOT be run, or "": exactly the two calls render.py makes, in the render's copy's own public/
+    (`roots.public`, the copy's), and nothing wider:
+    - `check`, with no other word;
+    - `render -q delivery --quiet -o ../renders/<the render's name>.mp4` (in any order, the long spellings too), its output a new or
+      plain file directly in the copy's own renders/ (finalOutput): no `-w`, no other quality, no other output.
+    "command" for any other command (lint, snapshot, the cutout among them), "words" for other words, "folder" for any other folder (a
+    card's in the copy among them), "output" for any other output. */
+function finalWhy(words, cwd, roots) {
+  const [command, ...rest] = words;
+  if (command === undefined || command.quoted || (command.text !== "check" && command.text !== "render")) return "command";
+  const given = hfOptions(command.text, rest);
+  if (given === null) return "words";
+  if (cwd !== roots.public) return "folder";
+  if (command.text === "check") return "";
+  if (Object.keys(given).sort().join(" ") !== "output quality quiet" || given.quality !== "delivery") return "words";
+  return finalOutput(given.output, cwd, roots) ? "" : "output";
 }
 
 /** The hook's answer to Reel Kit's Python running `script`, a whole path under the project's fx/ as Studio spells the project, with the
@@ -786,14 +857,18 @@ const HF_WORDS_MOST = 200;
     table. `{ decision: "run", cwd, cutout, why: "", reason: "" }`, `cwd` the real folder to run it in and `cutout` true for cutout.py's
     background removal (run under the cutout's own profile and home), or `{ decision: "refuse", cwd: null, cutout: false, why, reason }`,
     `why` the table's fixed word ("request" for one that is no request at all) and `reason` the one line it is told (hfRefusal). `ctx` is
-    `{ project, kit, rkHome, bin }`, as WORKER_TOOLS takes it. Anything it cannot judge is refused. */
+    `{ project, kit, rkHome, bin }`, as WORKER_TOOLS takes it, and, for Studio's final render alone, `final`: the render's own name,
+    `project` its copy, and the table finalWhy's (a `final` that is no such name refuses everything). Anything it cannot judge is
+    refused. */
 export function hfDecision(request, ctx) {
   const refuse = (why) => ({ decision: "refuse", cwd: null, cutout: false, why, reason: hfRefusal(why) });
   try {
     if (!isObject(request) || typeof request.cwd !== "string" || !Array.isArray(request.args)) return refuse("request");
     const { args } = request;
     if (args.length === 0 || args.length > HF_WORDS_MOST || args.some((word) => typeof word !== "string" || /\p{Cc}/u.test(word))) return refuse("request");
-    const roots = rootsOf(ctx);
+    const final = ctx?.final;
+    if (final !== undefined && (typeof final !== "string" || !FINAL_NAME.test(final))) return refuse("request");
+    const roots = { ...rootsOf(ctx), final };
     if (roots.project === null || roots.kit === null) return refuse("request");
     const cwd = realOf(request.cwd);
     if (!within(roots.project, cwd) || !isFolder(cwd)) return refuse("folder");

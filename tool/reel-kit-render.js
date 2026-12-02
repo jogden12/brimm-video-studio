@@ -4,14 +4,18 @@
 // pipeline/render.py, which runs its build.py (importing the project's edit.py, which the worker wrote), then HyperFrames' check and
 // render, ffmpeg and qa.py. So render.py runs model-written code, and Studio runs it under an OS limit as the worker is held:
 // `/usr/bin/sandbox-exec -f <profile>`, with a profile Studio writes from the very rules of the worker's sandbox (reel-kit-worker-tools.js
-// workerSandbox): no network; writes only in a copy of the project (an APFS clone, in a fresh temp folder of its own) and that temp folder,
+// workerSandbox): no network at all, as the worker's own sandbox has none (Python is held by no browser's CORS, and a local server on
+// this Mac with no login for local requests could be told to post: Jason, 2 December, "Close it before any real render"); writes only
+// in a copy of the project (an APFS clone, in a fresh temp folder of its own) and that temp folder,
 // never Studio's own names there; reads only the system and, in the home, the copy, the temp folder, the project itself (never written: its
 // source clip is what edit.py names), KIT, Reel Kit's HyperFrames, HyperFrames' Chrome (~/.cache/hyperframes/chrome alone) and
 // REEL_KIT_HOME's .venv, .venv-mp, tools, models, vendor, style, fx, cards and hf. The render never writes the project, so an edit she
 // saves in the app while it renders is never built over, and the fingerprint finalize recorded stays what a render is judged by. Only the
-// render and its phone copy come back into the project's renders/. Whether HyperFrames' headless Chrome renders
-// inside it was RK21's: its first run (2026-11-24) found it needs loopback, its own Mach port and `system-sched`, the three additions in
-// CHROME_NEEDS, and nothing more.
+// render and its phone copy come back into the project's renders/. HyperFrames' headless Chrome needs loopback, its own Mach port and
+// `system-sched` (RK21's first run, 2026-11-24: CHROME_NEEDS), which render.py's Python is never given: its two HyperFrames calls (its
+// `check` and its `render -q delivery` in the copy's public/) go through Studio's broker, as the worker's do (reel-kit-hf.js
+// serveHyperframes: its npx asks, Studio judges the request by the table's entry for the final render alone, reel-kit-worker-tools.js
+// finalWhy, and runs HyperFrames under the same profile with CHROME_NEEDS, outside the Python's sandbox).
 //
 // What is here:
 //   - renderWhy: why an edit may not be rendered, in her words, or "": only a `ready` one whose composition is still what finalize
@@ -32,11 +36,11 @@ import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { plainName } from "./app.js";
 import { releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
 import { thisCheckout } from "./filing.js";
-import { hyperframesPins, kitDir, reelKitEnv, reelKitHome, venvPython } from "./reel-kit.js";
+import { HF_ANSWERS, HF_ASK, binDir, hfCli, hyperframesPins, kitDir, reelKitEnv, reelKitHome, venvPython } from "./reel-kit.js";
 import { reelKitReady } from "./reel-kit-install.js";
 import { changedInApp, compositionFingerprint, readCapped, readState, writeStateHere } from "./reel-kit-project.js";
 import { pinned, readStateHere, unpinned } from "./reel-kit-state.js";
-import { UNDER_MOST, groupsIn, killLeft, noteGroups, processesNow, stillThat, stopCall } from "./reel-kit-hf.js";
+import { UNDER_MOST, answersDirOf, askDirOf, clearAnswers, groupsIn, killLeft, noteGroups, processesNow, serveHyperframes, stillThat, stopCall } from "./reel-kit-hf.js";
 import { freshTmp, macLock, macWorkerFile, processStart, settingsFileOf, stopLeftOver, sweepProject, workerTmp } from "./reel-kit-worker.js";
 import { holdersOf, rootOf, stopHolders, writeWhole } from "./reel-kit-worker-own.js";
 import { CHROME_NEEDS, MACH_SERVICES, SANDBOX_EXEC, programsOf, renderProfile, sandboxProgram } from "./reel-kit-profile.js";
@@ -57,18 +61,11 @@ const RENDER_MS = 3 * 3600 * 1000;
 const OUT_MOST = 8000;
 const SLUG = /^[0-9a-z]{6}-(?:main|reel-[1-9]\d*)-v[1-9]\d*$/;
 
-/** What a render says, in her words. */
-/** The final render is switched off (Jason, 2 December: "Close it before any real render"). Reel Kit's render.py imports the edit.py the
-    worker writes and runs under the render profile, which lets it reach this Mac's loopback; Python is not held by a browser's CORS, and
-    a local server there with no login for local requests (the BRIMM Social Media Tools backend on 127.0.0.1:8000) can turn its approval
-    gate off and schedule posts. So a worker-written edit could post what Sallie never approved. Until the render's Python runs with no
-    network at all, its HyperFrames calls going through Studio's broker (its own pull request, right after RK21's merge), every real
-    render is refused before anything starts. The follow-up takes this switch away, here, and nothing else turns it: no setting, no
-    file, nothing she or a worker can change. (A test gives renderReelKit `renderOff: false` to test the render itself.) */
-export const FINAL_RENDER_OFF = true;
+/** The most HyperFrames calls and groups under them the Mac's record of a render keeps, as the worker's record keeps (reel-kit-worker.js). */
+const RECORD_HF_MOST = 1000;
 
+/** What a render says, in her words. */
 export const RENDER_SAY = Object.freeze({
-  off: "Reel Kit's final render is switched off on this Mac until Jason's next update: ask Jason.",
   changed: (name) => `${name} was changed in HyperFrames, so Reel Kit won't render it: export it from HyperFrames on This Mac.`,
   notBuilt: `It isn't built to render yet: say "go" when its storyboard is right.`,
   rendered: "It is rendered already.",
@@ -130,8 +127,22 @@ export function renderedChanged(dir, state) {
 
 // --- Where it runs (the profile itself is reel-kit-profile.js's) ---
 
-/** Where a render's profile is written for the project `slug`: beside the worker's settings, out of the render's reach. */
+/** Where a render's profile is written for the project `slug`, its Python's (no network): beside the worker's settings, out of the
+    render's reach. */
 export const renderProfileFile = (home, slug) => join(dirname(settingsFileOf(home, slug)), `${slug}.render.sb`);
+/** Where the profile of the HyperFrames calls Studio runs for a render is written (the render's own, with what HyperFrames' Chrome
+    needs): beside it. */
+export const renderHfProfileFile = (home, slug) => join(dirname(settingsFileOf(home, slug)), `${slug}.render-hf.sb`);
+
+/** The two profiles of a render, from the same inputs (renderProfile): `python`, Reel Kit's render.py's, with no network at all
+    (`chrome: false`), and `hf`, the one Studio runs its HyperFrames calls in, with what HyperFrames' Chrome needs. `copy` is the render's
+    copy of the project (written), `dir` the edit's own project (only read: its source clip), `tmp` the render's temp folder (written),
+    `facts` this Mac's (settings.js factsOf), `node` Studio's. The network probe on the Reel Kit By-Hand Checks page writes the very same
+    (spikes/2026-12-02-render-no-network/netprobe.mjs). */
+export function renderProfiles({ checkout, home, copy, dir, tmp, facts, node }) {
+  const inputs = { checkout, project: copy, readOnly: [dir], kit: kitDir(home), rkHome: reelKitHome(home), facts, tmp, programs: programsOf(home, node) };
+  return { python: renderProfile({ ...inputs, chrome: false }), hf: renderProfile(inputs) };
+}
 
 /** `text` as a regular expression matches it, letter for letter. */
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -235,9 +246,12 @@ const startClock = (ms, fn) => {
     behind (killLeft). Once it has ended, its output is waited for `settle` ms at most, as the broker waits for a HyperFrames call's
     (reel-kit-hf.js serveHyperframes): something it started may hold the pipe open long after, and the render must still end, so that
     what was left is killed, the record taken away and the Mac's lock let go. Its time limit runs on `timer` ((ms, fn), giving what
-    cancels it; startClock by default). When it started is read by `startOf` (processStart by default). { code, signal, out, timedOut },
-    `out` the end of what it printed. */
-async function runRender({ home, dir, name, profile, env, sandboxExec, limit, grace, wait, track, run, settle, timer, startOf = processStart, log = () => {} }) {
+    cancels it; startClock by default). When it started is read by `startOf` (processStart by default). `hf` is the broker serving the
+    render's HyperFrames calls (reel-kit-hf.js serveHyperframes), and `served` what it reports running ({ list, rewrite }): those calls
+    are kept in the Mac's record beside the render and the groups under it (they are the runner's children, never the render's, and
+    the next job stops what a dead runner left by that record), and the broker is stopped, and waited for, before the record goes.
+    { code, signal, out, timedOut }, `out` the end of what it printed. */
+async function runRender({ home, dir, name, profile, env, sandboxExec, limit, grace, wait, track, run, settle, timer, hf, served, startOf = processStart, log = () => {} }) {
   const args = ["-f", profile, venvPython(home), join(kitDir(home), "pipeline", "render.py"), dir, name, "--no-deliver"];
   const child = spawn(sandboxExec, args, { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
   let out = "";
@@ -267,7 +281,16 @@ async function runRender({ home, dir, name, profile, env, sandboxExec, limit, gr
   const start = child.pid ? startOf(child.pid) : null;
   const at = new Date().toISOString();
   const under = new Map();
-  const record = () => writeWhole(macWorkerFile(home), `${JSON.stringify({ pid: child.pid, start, dir, at, render: true, hf: [...under].map(([pid, began]) => ({ pid, start: began })) })}\n`);
+  const record = () => writeWhole(macWorkerFile(home), `${JSON.stringify({ pid: child.pid, start, dir, at, render: true, hf: [...[...under].map(([pid, began]) => ({ pid, start: began })), ...served.list].slice(0, RECORD_HF_MOST) })}\n`);
+  // Each change in what the broker runs is written there too, while the render runs.
+  served.rewrite = () => {
+    if (!child.pid) return;
+    try {
+      record();
+    } catch {
+      // The record could not be written: the calls are stopped with the render all the same.
+    }
+  };
   // HyperFrames starts its browser in a session of its own: while the render runs, the groups under it are noted (every `track` ms,
   // one listing a look), so that a browser left by a HyperFrames that died with no clean-up goes with the render all the same.
   const tracker = setInterval(() => {
@@ -314,6 +337,10 @@ async function runRender({ home, dir, name, profile, env, sandboxExec, limit, gr
         // the group is gone
       }
     }
+    // Every HyperFrames call Studio ran for it is stopped and waited for, and its answers taken away, before the record that names
+    // those calls goes: a call outlives no render.
+    await hf.stop();
+    served.rewrite = () => {};
     if (child.pid) {
       // What it left in its own group and in the groups noted under it, each only while it is surely still that (killLeft). First,
       // one more look: what is still alive in the render's own group may have started something in a group of its own since the
@@ -414,17 +441,22 @@ function othersHolding(dir, run) {
       (renderingBy, by its pid and start);
     - the project is marked `rendering` ({ pid, start, at }) by this run, which takes a mark her chat made with its pid for its own;
     - it waits for the Mac-wide worker lock (macLock), so that a render and a worker never run at once; inside it, a worker or render an
-      earlier runner left running is stopped (the worker's stopLeftOver), and renderWhy is asked again, as what she did meanwhile counts;
+      earlier runner left running is stopped (the worker's stopLeftOver), what dead runners left of HyperFrames answers is taken away
+      (clearAnswers), and renderWhy is asked again, as what she did meanwhile counts;
     - as a courtesy, not a guard, a project that something else holds open (lsof: the HyperFrames app, a Terminal, QuickTime) is not
       rendered, RENDER_SAY.open, each holder named in the log and left running (stopHolders): the app may read files into memory and hold
       none, so the copy is the guard;
     - the project is copied into the render's fresh temp folder (the worker's workerTmp of `<slug>.render`, as `project/`; copyProject:
       APFS clones, without Studio's own names), the copy looked over for Studio's own names (sweepProject: a find refuses it,
       RENDER_SAY.planted, `lastRender.why` "planted"), and the copy's own fingerprint compared with `state.fingerprint`: a copy that is not
-      the edit she approved (an app save between the look above and the copy) renders nothing, RENDER_SAY.changed; its profile
-      (renderProfile: the copy and the temp folder written, the project only read, for edit.py's source clip) written beside the worker's
-      settings, and Reel Kit's render.py run on the copy through sandbox-exec in Reel Kit's own environment (reel-kit.js reelKitEnv, TMPDIR
-      the temp folder) as `<slug>-v<n>`, n the next render's number, always with --no-deliver;
+      the edit she approved (an app save between the look above and the copy) renders nothing, RENDER_SAY.changed; two profiles
+      written beside the worker's settings from the same inputs (renderProfile: the copy and the temp folder written, the project only
+      read, for edit.py's source clip): the Python's, with no network at all (`chrome: false`), and HyperFrames' (with CHROME_NEEDS);
+      Studio's broker started for the render's own HyperFrames calls (reel-kit-hf.js serveHyperframes, judged by the table's entry for
+      this render alone: reel-kit-worker-tools.js finalWhy, `final` its name; a render it can't be set up for renders nothing); and Reel
+      Kit's render.py run on the copy through sandbox-exec under the Python's profile, in Reel Kit's own environment (reel-kit.js
+      reelKitEnv, TMPDIR the temp folder, and the two folders its npx asks Studio through) as `<slug>-v<n>`, n the next render's number,
+      always with --no-deliver; the broker stopped, its calls with it, when it ends;
     - after it, whatever it ended with: first, the copy must still be the folder made for it (rootOf, recorded right after the copy:
       not a link, the same device and inode), or nothing under its path is looked at, swept or brought back, and the render fails as a
       find does (`state: "failed"`, `why: "own"`, RENDER_SAY.own); then the copy looked over again for Studio's own names (any found set aside, and the render failed,
@@ -447,7 +479,7 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
   const {
     sandboxExec, run = spawnSync, alive = isRunning, startOf = processStart, wait = (ms) => new Promise((r) => setTimeout(r, ms)),
     every = 2000, limit = RENDER_MS, grace = 5000, track = 2000, settle = 2000, timer = startClock, facts, node = ctx.node ?? process.execPath,
-    log = () => {}, copy = copyProject, renderOff = FINAL_RENDER_OFF
+    log = () => {}, copy = copyProject
   } = deps;
   const home = ctx.home;
   sandboxProgram(sandboxExec, "renderReelKit");
@@ -473,12 +505,6 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
       // the mark dies with this run
     }
   };
-  // Switched off (FINAL_RENDER_OFF): refused before anything is run, looked at or locked, and not recorded as a render that failed.
-  if (renderOff !== false) {
-    unmark();
-    log("Reel Kit's final render was refused before it started: it is switched off (reel-kit-render.js FINAL_RENDER_OFF) until the render's Python runs with no network.");
-    return refuse(RENDER_SAY.off);
-  }
   const why = renderWhy(dir, first);
   if (why) {
     unmark();
@@ -508,6 +534,13 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
   let tmpRoot;
   try {
     await stopLeftOver(home, { alive, startOf, grace, wait, log });
+    // As a worker's run does once it holds the Mac: what dead runners left in Studio's place for HyperFrames answers is taken away, as
+    // the render's Python reads that place too.
+    try {
+      clearAnswers(reelKitHome(home));
+    } catch (e) {
+      log(`The answers an earlier Reel Kit worker left could not be taken away: ${e.code || e.message}.`);
+    }
     const state = readState(dir);
     const again = renderWhy(dir, state);
     if (again) {
@@ -574,15 +607,49 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
       mark({ rendering: undefined });
       return refuse(RENDER_SAY.changed(typeof state.name === "string" && state.name.trim() !== "" ? state.name : "This edit"));
     }
+    // Two profiles from the same inputs: the Python's, with no network at all, and the one Studio runs its HyperFrames calls in, with
+    // what HyperFrames' Chrome needs (CHROME_NEEDS). Both beside the worker's settings, out of the render's reach.
+    const profiles = renderProfiles({ checkout: ctx.checkout ?? thisCheckout(), home, copy: clone, dir, tmp, facts: facts ?? factsOf(home, ctx.settings, {}), node });
     const profile = renderProfileFile(home, slug);
-    writeWhole(profile, renderProfile({
-      checkout: ctx.checkout ?? thisCheckout(), project: clone, readOnly: [dir], kit: kitDir(home), rkHome: reelKitHome(home),
-      facts: facts ?? factsOf(home, ctx.settings, {}), tmp, programs: programsOf(home, node)
-    }));
-    // Reel Kit's own environment, and the variables no file of the copy may set for the HyperFrames render.py starts (reel-kit.js
-    // hyperframesPins: its `.env` loader adds only what is not there already).
-    const env = { ...reelKitEnv({ home, node, base: ctx.base ?? { HOME: home } }), ...hyperframesPins(home), TMPDIR: tmp };
-    const ran = await runRender({ home, dir: clone, name, profile, env, sandboxExec, limit, grace, wait, track, run, settle, timer, startOf, log });
+    writeWhole(profile, profiles.python);
+    const hfProfile = renderHfProfileFile(home, slug);
+    writeWhole(hfProfile, profiles.hf);
+    // Reel Kit's own environment, and the variables no file of the copy may set for HyperFrames (reel-kit.js hyperframesPins: its `.env`
+    // loader adds only what is not there already): HyperFrames' own, Studio's alone. The Python's adds the two folders its npx asks
+    // Studio through, as the worker's does: so the npx starts nothing itself.
+    const studioEnv = { ...reelKitEnv({ home, node, base: ctx.base ?? { HOME: home } }), ...hyperframesPins(home), TMPDIR: tmp };
+    const answers = answersDirOf(reelKitHome(home), `${slug}.render`);
+    const env = { ...studioEnv, [HF_ASK]: askDirOf(tmp), [HF_ANSWERS]: answers };
+    // Studio serves the Python's HyperFrames calls while it runs, judged by the table's entry for this render alone (`final`, its own
+    // name: render.py's `check`, and its `render -q delivery` into the copy's own renders/, in the copy's public/), each run under
+    // hfProfile. Its own limit is left at the broker's (longer than a render's), so that the render's own limit is the one that
+    // stops a render, and its calls with it. A render it can't be set up for renders nothing.
+    const served = { list: [], rewrite: () => {} };
+    let hf;
+    try {
+      hf = serveHyperframes({
+        ask: askDirOf(tmp), answers, profile: hfProfile, node, cli: hfCli(home), env: studioEnv, name: slug, sandboxExec,
+        tools: { project: clone, kit: kitDir(home), rkHome: reelKitHome(home), bin: binDir(home), final: name },
+        // Whether a call's asker (the npx render.py started) still runs is asked of the Mac itself: the asker is a real process
+        // here, whatever `alive` a caller gives for the lock's holder and a mark's run.
+        grace, wait, settle, run, startOf: (pid) => startOf(pid), alive: isRunning, log,
+        running: (list) => {
+          served.list = list;
+          served.rewrite();
+        }
+      });
+    } catch (e) {
+      log(`Studio could not be set up to run HyperFrames for Reel Kit's render of ${slug}, so nothing was rendered: ${e.code || e.message}.`);
+      mark({ rendering: undefined, lastRender: { at: began.toISOString(), name, qa: "", why: "error" } });
+      return refuse(RENDER_SAY.failed);
+    }
+    let ran;
+    try {
+      ran = await runRender({ home, dir: clone, name, profile, env, sandboxExec, limit, grace, wait, track, run, settle, timer, startOf, log, hf, served });
+    } finally {
+      // runRender stops it before its record goes; here too, in case it threw before its own end ran.
+      await hf.stop();
+    }
     const last = { at: began.toISOString(), name };
     const leave = (fields, said) => {
       mark({ rendering: undefined, ...fields });

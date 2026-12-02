@@ -26,8 +26,8 @@ and your temporary folder (`TMPDIR`), never Studio's own files there, and nothin
 her own library, Reel Kit's own tools and HyperFrames. HyperFrames' headless browser can't run inside this sandbox, so Studio runs HyperFrames for you:
 `"BIN/npx"` starts nothing itself, it hands the call to Studio and waits for what HyperFrames printed and how it ended. Studio checks
 each call against this same list and runs it in a sandbox of its own (no internet, writes only in `PROJECT` and `TMPDIR`). Reel Kit's
-own scripts that use HyperFrames (`storyboard.py`, `fxsandbox.py`, `fxclip.py`, and `board.py` in a style job) go the same way, with
-nothing for you to do. A HyperFrames call that ends 126 with a line starting "Studio's Reel Kit worker" was refused: it is not tried
+own scripts that use HyperFrames (`storyboard.py`, `fxsandbox.py`, `fxclip.py`, layer-explode's `calib.py` and `prerender.py`, and
+`board.py` in a style job) go the same way, with nothing for you to do. A HyperFrames call that ends 126 with a line starting "Studio's Reel Kit worker" was refused: it is not tried
 another way. HyperFrames' background removal runs only as `cutout.py` asks for it (Studio runs it in a sandbox of its own, with no
 network at all); when the cutout isn't set up on this Mac yet, Studio refuses it in a line that says so. A browser for
 an effect's own script is refused, in a line of its own. A call is stopped when the command that asked for it ends, so give a
@@ -103,7 +103,7 @@ The effects whose scripts run (`gen.py` unless another is named): `banknote`, `b
 `comment-drop`, `contact-sheet-hook`, `day-dial`, `dolly-zoom`, `double-exposure`, `eyedropper-grade` (`gen.py`, `make_grain.py`),
 `file-drop` (`facts.py`), `film-look` (`make_grain.py`), `finger-draw`, `follow-chip`, `gravity-drop`, `grease-pencil-sheet`,
 `head-stack` (`gen.py`, `search.py`), `impact-frame`, `incoming-call`, `intertitle` (`mkgrain.py`), `kinetic-hook-front`
-(`mkmask.py`), `letter-dive`, `live-cursor`, `live-markup` (`track.py`), `magazine-cover` (`mask.py`), `mood-curtain`
+(`mkmask.py`), `layer-explode` (`layers.py`, `gen.py`, `calib.py`, `prerender.py`), `letter-dive`, `live-cursor`, `live-markup` (`track.py`), `magazine-cover` (`mask.py`), `mood-curtain`
 (`make_grain.py`), `nle-timeline`, `orbit-ring`, `paper-tear`, `post-wall`, `predict-keys`, `projected-film` (`gen.py`,
 `make_grain.py`), `prompt-bar`, `rack-focus`, `receipt-printer`, `reel-cascade` (`mkclips.py`), `room-doors`, `shape-transitions`
 (`handles.py`), `shockwave`, `sketch-words`, `storyboard-deck`, `video-backdrop` (`mkclips.py`), `video-card` (`energy.py`),
@@ -114,6 +114,9 @@ these limits:
 - `live-cursor`'s wider drag asks HyperFrames for its background removal, which Studio refuses for now: it says so and carries on
   without it.
 - `paper-tear` tears the shot, a clip or a still, never a `press-front` page (none can be made here).
+- `layer-explode` runs as its README says, in order: `layers.py`, then `gen.py`, `calib.py` once, then `prerender.py --passes 24`
+  (about 3 minutes; `--passes 8` to review), the id they are given is its folder's name (`layer-explode`, or `layer-explode-2`):
+  Studio renders its passes only under that name. Each pass is a png sequence of a few hundred megabytes, taken away when it ends.
 - The effects that read depth (`banknote`, `dolly-zoom`, `rack-focus`, `room-doors`, `finger-draw`'s numeral, `post-wall` with
   `FRONT`) use the model already in place.
 
@@ -123,7 +126,6 @@ Never pick these, whose scripts stay out (each is refused in a line that says wh
   from a tall image she gave.
 - `icon-strike`'s `icons.py`: it needs the web. The effect runs without it, on its placeholder tiles or icons she gave.
 - `search-suggest`: it needs the web for its autocomplete rows; never write them yourself.
-- `layer-explode`: its clip is 24 HyperFrames renders Studio does not run.
 
 ## Your status file
 

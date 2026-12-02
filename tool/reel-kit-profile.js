@@ -119,8 +119,10 @@ function above(path) {
     - neither write root itself taken away or renamed (a rule on the folder's own path, not on what is in it): code under the profile
       could otherwise put a link at a root's path, and what Studio does there afterwards, with no sandbox, would go wherever it led
       (Studio checks each root again all the same: reel-kit-worker-own.js rootOf);
-    - the network denied; then, last, what HyperFrames' Chrome needs (CHROME_NEEDS: loopback, its Mach port, its own priority). */
-export function renderProfile({ checkout, project, kit, rkHome, facts, tmp, programs = [], readOnly = [] }) {
+    - the network denied; then, last, what HyperFrames' Chrome needs (CHROME_NEEDS: loopback, its Mach port, its own priority), unless
+      `chrome` is false: the final render's own Python (Reel Kit's render.py, which imports the edit.py the worker wrote) runs with no
+      network at all, as the worker's own sandbox does, and asks Studio for its HyperFrames calls (reel-kit-render.js). */
+export function renderProfile({ checkout, project, kit, rkHome, facts, tmp, programs = [], readOnly = [], chrome = true }) {
   const box = workerSandbox({ checkout, project, kit, rkHome, facts, tmp }).filesystem;
   const claudeOwn = new Set(bashNeeds({ ...facts, folder: project }));
   const reads = unique([...box.allowRead.filter((path) => !claudeOwn.has(path)), ...readOnly.map(placeOf)].flatMap(bothSpellings));
@@ -170,7 +172,7 @@ export function renderProfile({ checkout, project, kit, rkHome, facts, tmp, prog
     `(deny file-write* ${ownAnywhere})`,
     `(deny file-write-unlink ${filter("literal", writes)})`,
     "(deny network*)",
-    ...CHROME_NEEDS
+    ...(chrome === false ? [] : CHROME_NEEDS)
   ];
   return `${lines.join("\n")}\n`;
 }
