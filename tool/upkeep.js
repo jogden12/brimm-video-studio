@@ -60,19 +60,23 @@ export function engineEnv(base, tools) {
   return made;
 }
 
-/** How long a finish may send no event before the engine's install step has begun: thirty minutes. Its input is then ended, as a
-    cancel. */
+/** How long a finish may send no event that changes something before the engine's installer runs: thirty minutes. Its input is then
+    ended, as a cancel. */
 export const FINISH_STALL_MS = 1800000;
 
 /**
  * Runs the engine's update with no window: `node engine --run update --app <app> --tools <tools> --protocol 1 --from-upkeep`. Its
  * stdin is a pipe that nothing is written to, since the engine reads stdin closing as a cancel. It is ended once the engine has
- * exited, or sooner in one case: before the engine's `install` step has begun, a finish that has sent no event for FINISH_STALL_MS
- * has its input ended, which the engine takes as a cancel before its installer starts, and it gives { code: "timeout" }. Once the
- * `install` step has begun there is no limit: the installer is never stopped halfway, as the window's own rule is. Its stdout's lines
- * (split at a line feed only) are read as the protocol's events, and its stderr goes where upkeep's does. Gives { outcome } of the
- * last `done` event or { code } of the last `error` event, whichever came last, and { code: "engine" } when neither came or the
- * engine could not be started. Never rejects.
+ * exited, or sooner in one case: until the engine's installer itself is about to run (its progress event { part: "installer", state:
+ * "running" }, which the engine sends once its installer may run), a finish that has sent no event that changes something (a new
+ * step, a part's state, or a bar's done) for FINISH_STALL_MS has its input ended, which the engine takes as a cancel, and it gives
+ * { code: "timeout" }. So the stages' downloads before the installer are under the limit, and a stage that sends its bar again at the
+ * same size, as a stalled download does, does not keep it alive. Once the installer runs there is no limit: the installer is never
+ * stopped halfway, as the window's own rule is. Its stdout's lines (split at a line feed only) are read as the protocol's events, and
+ * its stderr goes where upkeep's does. Gives { outcome } of the last `done` event or { code } of the last `error` event, whichever
+ * came last, and { code: "engine" } when neither came or the engine could not be started; after the limit ran out, { code: "timeout" }
+ * unless the engine went on regardless (its installer could already run) and ended with an error or an outcome other than cancelled.
+ * Never rejects.
  */
 export function finishWith({ node, engine, app, tools, env, spawn: start = spawn }) {
   return new Promise((done) => {
@@ -80,11 +84,27 @@ export function finishWith({ node, engine, app, tools, env, spawn: start = spawn
     let rest = "";
     let settled = false;
     let child;
-    // The stall's limit: it starts again with each event, until the engine's install step has begun or the engine has exited.
-    // `stalled` says that it ran out and the engine's input was ended.
+    // The stall's limit: it starts again with each event that changes something, until the engine's installer runs or the engine has
+    // exited. `stalled` says that it ran out and the engine's input was ended. `step` is the last step's id, and `bars` each part's
+    // last state and done, as text.
     let limited = true;
     let stalled = false;
     let timer = null;
+    let step = null;
+    const bars = new Map();
+    /** Whether `event` changes something: a new step, or a part's state or its bar's done. */
+    const changes = (event) => {
+      if (event.event === "step") {
+        const fresh = event.id !== step;
+        step = event.id;
+        return fresh;
+      }
+      if (event.event !== "progress") return false;
+      const shown = JSON.stringify([event.state, event.done]);
+      const fresh = bars.get(event.part) !== shown;
+      bars.set(event.part, shown);
+      return fresh;
+    };
     const endInput = () => {
       try {
         child.stdin.end();
@@ -109,7 +129,9 @@ export function finishWith({ node, engine, app, tools, env, spawn: start = spawn
       if (settled) return;
       settled = true;
       unwatch();
-      done(stalled ? { code: "timeout" } : (answer ?? { code: "engine" }));
+      // An engine whose installer could already run when its input was ended goes on, and its own outcome is the finish's.
+      const cancelled = answer === null || answer.outcome === "cancelled";
+      done(stalled && cancelled ? { code: "timeout" } : (answer ?? { code: "engine" }));
     };
     const take = (line) => {
       let event;
@@ -120,10 +142,10 @@ export function finishWith({ node, engine, app, tools, env, spawn: start = spawn
         return;
       }
       if (event === null || typeof event !== "object" || typeof event.event !== "string") return;
-      if (event.event === "step" && event.id === "install") limited = false;
+      if (event.event === "progress" && event.part === "installer" && event.state === "running") limited = false;
       if (event.event === "done" && typeof event.outcome === "string") answer = { outcome: event.outcome };
       else if (event.event === "error" && typeof event.code === "string") answer = { code: event.code };
-      watch();
+      if (changes(event) || !limited) watch();
     };
     try {
       child = start(node, [engine, "--run", "update", "--app", app, "--tools", tools, "--protocol", "1", "--from-upkeep"], { env, stdio: ["pipe", "pipe", "inherit"] });

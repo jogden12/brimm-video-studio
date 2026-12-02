@@ -675,7 +675,7 @@ describe("upkeep's run", () => {
     }
   });
 
-  it("a finish that sends no event for FINISH_STALL_MS before the engine's install step is ended as a cancel and records timeout; after that step it is waited for", async () => {
+  it("a finish that changes nothing for FINISH_STALL_MS before its installer runs is ended as a cancel and records timeout; once the installer runs it is waited for", async () => {
     assert.equal(FINISH_STALL_MS, 1800000);
     const dir = mkdtempSync(join(tmpdir(), "brimm-upkeep-stall-"));
     const kept = [];
@@ -705,19 +705,42 @@ describe("upkeep's run", () => {
       "setInterval(() => {}, 1000);",
       ""
     ].join("\n"));
-    // Stalls after its install step has begun, until "go" is there; it writes "ended" if its input ends before then.
+    // Stalls once its installer runs, until "go" is there; it writes "ended" if its input ends before then.
     writeFileSync(file("after.mjs"), [
       'import { existsSync, writeFileSync } from "node:fs";',
       `process.stdin.on("end", () => writeFileSync(${JSON.stringify(file("ended-after"))}, ""));`,
       "process.stdin.resume();",
       `${line({ event: "step", id: "install", n: 1, of: 2, title: "Install", body: [] })});`,
+      `${line({ event: "progress", part: "installer", label: "x", done: 0, total: null, state: "running" })});`,
       `const timer = setInterval(() => { if (existsSync(${JSON.stringify(file("go"))})) { clearInterval(timer); ${line({ event: "done", outcome: "updated", summary: "" })}, () => process.exit(0)); } }, 20);`,
+      ""
+    ].join("\n"));
+    // Begins its install step and a stage's bar, then once "again" is there sends that bar three more times at the same size, as a
+    // stalled download does, and a line that is not JSON to say it has; then nothing. On its input's end it writes "ended" and says
+    // what the engine says to a cancel.
+    const model = line({ event: "progress", part: "model", label: "x", done: 123, total: 1000, state: "running" });
+    writeFileSync(file("repeat.mjs"), [
+      'import { existsSync, writeFileSync } from "node:fs";',
+      `process.stdin.on("end", () => { writeFileSync(${JSON.stringify(file("ended-repeat"))}, ""); ${line({ event: "done", outcome: "cancelled", summary: "" })}, () => process.exit(0)); });`,
+      "process.stdin.resume();",
+      `${line({ event: "step", id: "install", n: 1, of: 2, title: "Install", body: [] })});`,
+      `${model});`,
+      "let told = false;",
+      `setInterval(() => { if (!told && existsSync(${JSON.stringify(file("again"))})) { told = true; ${model}); ${model}); ${model}); process.stdout.write("sent\\n"); } }, 20);`,
+      ""
+    ].join("\n"));
+    // Says nothing, and when its input ends goes on, as the engine does once its installer may run, and ends updated.
+    writeFileSync(file("late.mjs"), [
+      `process.stdin.on("end", () => { ${line({ event: "done", outcome: "updated", summary: "" })}, () => process.exit(0)); });`,
+      "process.stdin.resume();",
+      "setInterval(() => {}, 1000);",
       ""
     ].join("\n"));
     const paths = { node: process.execPath, app: "/A/BRIMM Video Studio.app", tools: "/A/tools", env: { PATH: process.env.PATH ?? "/usr/bin:/bin" } };
     mock.timers.enable({ apis: ["setTimeout"] });
     try {
-      // Before the install step each event starts the limit again; a whole FINISH_STALL_MS with none ends the engine's input.
+      // Before the installer runs each event that changes something starts the limit again; a whole FINISH_STALL_MS with none ends the
+      // engine's input.
       let k = keep();
       let pending = finishWith({ ...paths, engine: file("before.mjs"), spawn: k.spawn });
       await k.saw('"installer"');
@@ -740,15 +763,36 @@ describe("upkeep's run", () => {
       assert.deepEqual(await pending, { code: "timeout" });
       assert.equal(existsSync(file("ended-silent")), true);
 
-      // Once the install step has begun there is no limit: the installer is never stopped halfway.
+      // The install step and its stages are under the limit, and a bar sent again at the same size, as a stalled download's is, does
+      // not start it again.
+      k = keep();
+      pending = finishWith({ ...paths, engine: file("repeat.mjs"), spawn: k.spawn });
+      await k.saw('"model"');
+      mock.timers.tick(FINISH_STALL_MS - 1000);
+      writeFileSync(file("again"), "");
+      await k.saw("sent");
+      assert.equal(k.child.stdin.writableEnded, false);
+      mock.timers.tick(1000);
+      assert.equal(k.child.stdin.writableEnded, true);
+      assert.deepEqual(await pending, { code: "timeout" });
+      assert.equal(existsSync(file("ended-repeat")), true);
+
+      // Once the installer runs there is no limit: the installer is never stopped halfway.
       k = keep();
       pending = finishWith({ ...paths, engine: file("after.mjs"), spawn: k.spawn });
-      await k.saw('"install"');
+      await k.saw('"running"');
       mock.timers.tick(FINISH_STALL_MS * 4);
       assert.equal(k.child.stdin.writableEnded, false);
       writeFileSync(file("go"), "");
       assert.deepEqual(await pending, { outcome: "updated" });
       assert.equal(existsSync(file("ended-after")), false);
+
+      // An engine whose installer may already run when its input is ended goes on: its own outcome is given, not timeout.
+      k = keep();
+      pending = finishWith({ ...paths, engine: file("late.mjs"), spawn: k.spawn });
+      mock.timers.tick(FINISH_STALL_MS);
+      assert.equal(k.child.stdin.writableEnded, true);
+      assert.deepEqual(await pending, { outcome: "updated" });
 
       // The run records the stall as a failed finish of this build, with the code timeout.
       rmSync(file("ended-before"));
