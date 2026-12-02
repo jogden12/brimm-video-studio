@@ -6,7 +6,8 @@
 //
 //   node rk21.mjs prepare "<project>"                 writes the worker's settings and Studio's profile for the test project (slug rk21),
 //                                                     makes its temp folder fresh, and prints where they are and every place a run
-//                                                     leaves something (the list below)
+//                                                     leaves something (the list below). While a serve (or a Reel Kit job) holds the
+//                                                     Mac it refuses: that temp folder holds a live serve's requests
 //   node rk21.mjs serve "<project>"                   takes the Mac's worker lock (a Reel Kit job started meanwhile waits; while one
 //                                                     holds the Mac it refuses), makes the temp folder fresh, then serves the project's HyperFrames requests, as
 //                                                     Studio's job runner does, until it is stopped (Control-C, or the Terminal tab
@@ -42,13 +43,16 @@
 // Every command says first whether it is a real run or a dry run, the program it uses for the sandbox (serve) or claude (worker,
 // probe), and the home it works in. The project must be a folder in ~/BRIMM Video Work (RK21's first run left "RK21 spike" there), with
 // public/index.html, and never in BRIMM Video's folder, the drop folder, her folder (~/BRIMM Video Studio), or the work folder's own
-// places (.reel-kit, .toolchain and .runs). Places are compared as the disk spells them (realpathSync.native), so that the same folder
-// typed in another case, or reached through a link, is the same folder.
+// places (.reel-kit, .toolchain and .runs). A place is judged by the folder itself (its device and inode), each folder on the way up
+// from the project looked at, so that the same folder typed in another case, reached through a link, or spelt through the Data volume
+// (/System/Volumes/Data/Users/…, which realpath leaves as typed) is the same folder.
 //
 // A dry run, away from a real Mac's state: RK21_HOME (a made-up home, never the real one), with RK21_SANDBOX_EXEC and RK21_CLAUDE
 // (stand-ins). Either stand-in without a made-up RK21_HOME is refused, so that one left over from a dry run never makes `serve` run the
 // real HyperFrames with a stand-in for the sandbox; and a dry run of `worker` or `probe` without RK21_CLAUDE is refused, so that the
-// real claude never runs against a made-up home.
+// real claude never runs against a made-up home. A made-up home keeps nothing of the real one: it is refused when it is the real home
+// by any spelling, and when its work folder or its BRIMM Video folder (the settings, the Mac's lock) is the real home's, reached
+// through a link, or lies in it.
 //
 // Every place a run leaves something (for the tidy-up; ~ is the home it works in):
 //   - the worker's settings and Studio's profile beside them, and the probe's settings:
@@ -71,7 +75,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
-import { dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const TOOL = fileURLToPath(new URL("../../tool/", import.meta.url));
@@ -85,7 +89,7 @@ const { PAGE_URL, pageStart } = await from("reel-kit-page.js");
 const { isRunning } = await from("run.js");
 const { writeWhole } = await from("reel-kit-worker-own.js");
 const { WORKER_TOOLS, workerArgs, workerSettings } = await from("reel-kit-worker-tools.js");
-const { dropFolderOf, factsOf, readSettings, runsFolder, workFolder } = await from("settings.js");
+const { dropFolderOf, factsOf, readSettings, runsFolder, settingsFile, workFolder } = await from("settings.js");
 const { studioFolder } = await from("studio.js");
 const { findPrograms } = await from("unedited.js");
 
@@ -102,21 +106,56 @@ const refuse = (line, code = 2) => {
 };
 
 // --- Real run or dry run: decided before anything is read or written ---
-// A path as the disk spells it: realpathSync.native gives the disk's own case (the JavaScript realpathSync keeps the case as typed), so
-// that the real home, or a folder Studio keeps, typed in another case is the same folder.
+// A path as the disk spells it: realpathSync.native gives the disk's own case (the JavaScript realpathSync keeps the case as typed)
+// and follows every link. Where the path is not there, the part of it that is there is spelt so, and the rest kept as typed.
 const realOf = (path) => {
-  try {
-    return realpathSync.native(path);
-  } catch {
-    return resolve(path);
+  const full = resolve(path);
+  const rest = [];
+  for (let at = full; ; at = dirname(at)) {
+    try {
+      return join(realpathSync.native(at), ...rest);
+    } catch {
+      if (dirname(at) === at) return full;
+      rest.unshift(basename(at));
+    }
   }
 };
-const realHomes = [homedir(), userInfo().homedir].map(realOf);
+// A folder itself: its device and inode, null when nothing is there. The disk's spelling alone does not tell two folders apart, nor
+// show one folder as one: the real home through the Data volume (/System/Volumes/Data/Users/…) is the real home, and realpath
+// leaves that spelling as it was typed.
+const idOf = (path) => {
+  try {
+    const at = statSync(path);
+    return `${at.dev}:${at.ino}`;
+  } catch {
+    return null;
+  }
+};
+/** Whether `inner` is the folder `outer` or lies in it: each folder on the way up from `inner` is looked at, by what it is. */
+const within = (outer, inner) => {
+  const want = idOf(outer);
+  if (want === null) return false;
+  for (let at = realOf(inner); ; at = dirname(at)) {
+    if (idOf(at) === want) return true;
+    if (dirname(at) === at) return false;
+  }
+};
+const trueHomes = [...new Set([homedir(), userInfo().homedir])];
+const realHomes = trueHomes.map(realOf);
 const givenHome = process.env.RK21_HOME;
-const dry = Boolean(givenHome) && !realHomes.includes(realOf(givenHome));
+const dry = Boolean(givenHome) && !realHomes.includes(realOf(givenHome)) && !trueHomes.some((one) => idOf(one) !== null && idOf(one) === idOf(givenHome));
 const standIns = ["RK21_SANDBOX_EXEC", "RK21_CLAUDE"].filter((name) => process.env[name]);
 if (standIns.length && !givenHome) refuse(`${standIns.join(" and ")} is a stand-in for a dry run, and RK21_HOME is not set: unset it for a real run, or set RK21_HOME to a made-up home.`);
 if (standIns.length && !dry) refuse(`${standIns.join(" and ")} is a stand-in for a dry run, and RK21_HOME is the real home: a dry run needs a made-up home.`);
+// A made-up home keeps nothing of the real one. Its work folder (with Reel Kit's tools, the toolchain and the runs' records in it)
+// and its BRIMM Video folder (the settings, the Mac's lock and record, the worker's settings) are its own: never the real home's
+// reached through a link, and never a folder in the real home's.
+if (dry) {
+  const realPlaces = trueHomes.flatMap((one) => [workFolder(one), dirname(settingsFile(one))]);
+  const own = [workFolder(givenHome), reelKitHome(givenHome), dirname(kitDir(givenHome)), runsFolder(givenHome), dirname(settingsFile(givenHome))];
+  const kept = own.find((place) => realPlaces.some((real) => within(real, place)));
+  if (kept !== undefined) refuse(`RK21_HOME's ${kept} is the real home's own, or lies in it: a dry run needs a made-up home that keeps nothing of the real home.`);
+}
 if (dry && ["worker", "probe"].includes(command) && !process.env.RK21_CLAUDE) refuse("A dry run of the worker or the probe needs RK21_CLAUDE: the real claude is never run against a made-up home.");
 
 const home = dry ? realOf(givenHome) : homedir();
@@ -143,20 +182,19 @@ try {
 } catch {
   refuse(`The project ${typed} is not there.`);
 }
-const within = (outer, inner) => inner === outer || inner.startsWith(outer.endsWith(sep) ? outer : outer + sep);
 const work = realOf(workFolder(home));
 for (const [place, named] of [[read.settings.root, "BRIMM Video's folder"], [dropFolderOf(read.settings, home), "the drop folder"], [studioFolder(home), "her folder"]]) {
-  if (typeof place === "string" && place !== "" && within(realOf(place), realProject)) refuse(`The project ${typed} is in ${named} (${place}): RK21 runs only in a folder of the work folder.`);
+  if (typeof place === "string" && place !== "" && within(place, realProject)) refuse(`The project ${typed} is in ${named} (${place}): RK21 runs only in a folder of the work folder.`);
 }
-if (realProject === work || !within(work, realProject)) refuse(`The project ${typed} is not in the work folder (${workFolder(home)}): RK21 runs only there.`);
+if (idOf(realProject) === idOf(work) || !within(work, realProject)) refuse(`The project ${typed} is not in the work folder (${workFolder(home)}): RK21 runs only there.`);
 // The work folder's own places: Reel Kit's (the npx, the answers' place, the temp folders), the toolchain and the runs' records.
 for (const place of [reelKitHome(home), dirname(kitDir(home)), runsFolder(home)]) {
-  if (within(realOf(place), realProject)) refuse(`The project ${typed} is in ${place}, one of the work folder's own places: RK21 runs only in a folder of the work folder.`);
+  if (within(place, realProject)) refuse(`The project ${typed} is in ${place}, one of the work folder's own places: RK21 runs only in a folder of the work folder.`);
 }
 // The probe, the look and the page act on the project as no other command does (the probe with the guard off; the look moves what it
 // finds, judged against rk21's own list, which knows none of a real edit's files; the page serves a folder of it to a browser): each
 // is held to the test project.
-if (["probe", "look", "page"].includes(command) && dirname(realProject) !== join(work, "RK21 spike")) {
+if (["probe", "look", "page"].includes(command) && (idOf(dirname(realProject)) === null || idOf(dirname(realProject)) !== idOf(join(work, "RK21 spike")))) {
   refuse(`The ${command} runs only on the test project, a folder in ${join(workFolder(home), "RK21 spike")}; ${typed} is not one.`);
 }
 // A composition's folder, as the header says: a folder with public/index.html.
@@ -215,7 +253,20 @@ const places = () => [
   `The page's profile:     ${join(dirname(settingsFileOf(home, SLUG)), `${SLUG}.page.sb`)}   (page; and the notes left on the page, in the project's storyboard/notes.json)`
 ];
 
+/** The Mac's worker lock taken for this run and let go however it ends (a refusal later, a clean stop, a throw); or `line` said,
+    and an end with 1, when a Reel Kit job or a serve holds it. */
+const holdMac = (as, line) => {
+  const lock = macLock(home);
+  mkdirSync(dirname(lock), { recursive: true });
+  const held = takeEpisodeLock(lock, as, isRunning);
+  if (!held.taken) refuse(line, 1);
+  process.on("exit", () => releaseEpisodeLock(lock, held.text));
+};
+
 if (command === "prepare") {
+  // The temp folder holds a live serve's requests' folder, and a serve knows its own by what it is: made fresh under it, the serve
+  // answers nothing more. So it is made fresh only while this run holds the Mac.
+  holdMac("rk21 prepare", "A Reel Kit job, or an rk21 serve, holds this Mac just now, and prepare would take its temp folder away: stop the serve (or wait for the job to end), then run prepare again.");
   freshOrRefuse();
   const settingsFile = settingsFileOf(home, SLUG);
   writeWhole(settingsFile, `${JSON.stringify(workerSettings({ checkout, node, ...tools, facts: facts(), tmp }), null, 2)}\n`);
@@ -232,12 +283,7 @@ if (command === "prepare") {
 if (command === "serve") {
   // It holds the Mac's worker lock for as long as it serves, as a job does: a Reel Kit job started meanwhile waits for it, and while
   // a job (or another serve) holds the Mac nothing is served. So neither ever takes the other's answers away.
-  const lock = macLock(home);
-  mkdirSync(dirname(lock), { recursive: true });
-  const held = takeEpisodeLock(lock, "rk21 serve", isRunning);
-  if (!held.taken) refuse("A Reel Kit job, or another rk21 serve, holds this Mac just now: wait for it to end, then start serve again.", 1);
-  // The lock is let go however this ends (a refusal below, a clean stop, a throw).
-  process.on("exit", () => releaseEpisodeLock(lock, held.text));
+  holdMac("rk21 serve", "A Reel Kit job, or another rk21 serve, holds this Mac just now: wait for it to end, then start serve again.");
   // As a job does once it holds the Mac: what an earlier runner (or an earlier serve that was killed) left running is stopped first.
   const stamp = (line) => console.log(`${new Date().toISOString()} ${line}`);
   await stopLeftOver(home, { alive: isRunning, startOf: processStart, grace: 5000, wait: (ms) => new Promise((r) => setTimeout(r, ms)), log: stamp });

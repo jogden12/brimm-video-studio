@@ -5,7 +5,7 @@
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -248,6 +248,77 @@ describe("RK21's harness: the same folder in another case is the same folder (V1
   });
 });
 
+/** The same folder through the Data volume, where this Mac spells it so too (APFS's firmlinks: /System/Volumes/Data/private/var is
+    /private/var, and realpath keeps whichever was typed); null where it does not. */
+const throughData = (path) => {
+  const other = `/System/Volumes/Data${path}`;
+  try {
+    const [a, b] = [statSync(other), statSync(path)];
+    return a.dev === b.dev && a.ino === b.ino && realpathSync.native(other) !== realpathSync.native(path) ? other : null;
+  } catch {
+    return null;
+  }
+};
+
+describe("RK21's harness: the real home is the real home however it is reached (the third list's R5)", () => {
+  // In each test homedir() follows HOME: the made-up home `w.home` stands for the real one.
+  it("refuses RK21_HOME as the real home spelt through the Data volume, and its project spelt so with it", (t) => {
+    const w = world();
+    const data = throughData(w.home);
+    if (data === null) return t.skip("no Data volume spells this folder another way here");
+    for (const [command, project] of [["serve", "/nowhere/at all"], ["prepare", `/System/Volumes/Data${w.project}`]]) {
+      const ran = run([command, project], { HOME: w.home, RK21_HOME: data, RK21_SANDBOX_EXEC: w.sandboxExec });
+      assert.equal(ran.status, 2, `${command}: ${ran.stdout}${ran.stderr}`);
+      assert.equal(ran.stdout, "", command);
+      assert.match(ran.stderr, /real home/, command);
+      assert.equal(ran.stderr.trim().split("\n").length, 1, ran.stderr);
+    }
+    assert.equal(existsSync(settingsFileOf(w.home, "rk21")), false, "nothing is written in the home that stands for the real one");
+    assert.equal(existsSync(workerTmp(w.home, "rk21")), false);
+  });
+
+  it("refuses a made-up home that keeps the real home's work folder, or BRIMM Video's own folder there, through a link; and one inside the real work folder", () => {
+    const w = world();
+    const kept = join("Library", "Application Support", "BRIMM Video");
+    /** A second made-up home, with settings of its own unless `settings` is false. */
+    const another = (home, settings = true) => {
+      mkdirSync(join(home, "Library", "Application Support"), { recursive: true });
+      if (settings) {
+        mkdirSync(join(home, kept));
+        copyFileSync(join(w.home, kept, "settings.json"), join(home, kept, "settings.json"));
+      }
+      return home;
+    };
+    const temp = () => {
+      const home = realpathSync(mkdtempSync(join(tmpdir(), "rk21 other-")));
+      homes.push(home);
+      return home;
+    };
+    // Its work folder is a link to the real one: the test project in it is the real home's.
+    const linkedWork = another(temp());
+    symlinkSync(workFolder(w.home), workFolder(linkedWork));
+    // Its BRIMM Video folder (the settings, the Mac's lock and record, the worker's settings) is a link to the real one.
+    const linkedKept = another(temp(), false);
+    symlinkSync(join(w.home, kept), join(linkedKept, kept));
+    // It lies in the real work folder.
+    const inside = another(join(workFolder(w.home), "RK21 spike", "a home"));
+    for (const [home, command, project] of [[linkedWork, "prepare", join(workFolder(linkedWork), "RK21 spike", "blank")], [linkedKept, "serve", "/nowhere/at all"], [inside, "serve", "/nowhere/at all"]]) {
+      const ran = run([command, project], { HOME: w.home, RK21_HOME: home, RK21_SANDBOX_EXEC: w.sandboxExec });
+      assert.equal(ran.status, 2, `${home}: ${ran.stdout}${ran.stderr}`);
+      assert.equal(ran.stdout, "", home);
+      assert.match(ran.stderr, /real home/, home);
+      assert.equal(ran.stderr.trim().split("\n").length, 1, ran.stderr);
+    }
+    assert.equal(existsSync(workerTmp(w.home, "rk21")), false, "the real home's temp folder was never made fresh");
+    assert.equal(existsSync(settingsFileOf(w.home, "rk21")), false);
+    assert.equal(existsSync(settingsFileOf(linkedWork, "rk21")), false);
+    // A made-up home that keeps nothing of the real one runs as before, whatever the real home is.
+    const fine = run(["prepare", w.project], { ...w.env, HOME: another(temp()) });
+    assert.equal(fine.status, 0, fine.stderr);
+    assert.match(firstLine(fine.stdout), /dry run/);
+  });
+});
+
 describe("RK21's harness: prepare says every place a run leaves something (D3)", () => {
   it("prints each place", () => {
     const w = world();
@@ -379,6 +450,32 @@ describe("RK21's harness: serve and ask, with stand-ins", () => {
       await s.closed;
     }
     assert.ok(!existsSync(lock), "the lock is let go at a clean stop");
+  });
+
+  it("refuses prepare in one line while a serve holds the Mac, and the serve goes on answering (the third list's R7)", async () => {
+    const w = world();
+    assert.equal(run(["prepare", w.project], w.env).status, 0);
+    assert.ok(!existsSync(macLock(w.home)), "prepare leaves no lock behind");
+    const s = await serving(w);
+    try {
+      const again = run(["prepare", w.project], w.env);
+      assert.equal(again.status, 1, again.stdout + again.stderr);
+      assert.match(again.stderr, /holds this Mac/);
+      assert.equal(again.stderr.trim().split("\n").length, 1, again.stderr);
+      assert.doesNotMatch(again.stdout, /The worker's settings/);
+      // The serve's requests' folder is the one it made: an ask is answered as before.
+      const ask = run(["ask", w.project, "public", "check"], w.env);
+      assert.match(ask.stdout, /9 layout samples/);
+      assert.equal(ask.status, 0, ask.stderr);
+      assert.doesNotMatch(s.out(), /no longer/);
+      assert.equal(JSON.parse(readFileSync(macLock(w.home), "utf8")).pid, s.child.pid, "the lock is still the serve's");
+    } finally {
+      s.child.kill("SIGINT");
+      await s.closed;
+    }
+    // Once nothing holds the Mac it runs again.
+    assert.equal(run(["prepare", w.project], w.env).status, 0);
+    assert.ok(!existsSync(macLock(w.home)));
   });
 
   it("stops what an earlier serve that died left running, and keeps a record of what it runs for the next to stop", async () => {

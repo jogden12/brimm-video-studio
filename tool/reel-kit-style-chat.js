@@ -139,7 +139,10 @@ export function dropPack(dir) {
 /** What inOwnPack gives when the change's working copy could not be gone into. */
 const NOT_OWN = Symbol("not the change's own working copy");
 /** Run `fn` with the process inside a change's working copy (the `style/` in its folder `dir`), gone into from the change's folder itself
-    (reel-kit-state.js pinned, one step into `style`), and give what it gives: `fn` reads the copy by relative names, "." being the copy.
+    (reel-kit-state.js pinned, one step into `style`), and give what it gives. What this holds is the going in: `style` is looked at
+    once, then, and is the change's own folder, never a link. What `fn` then reads by relative names ("." being the copy) is read in
+    that very folder, whatever is put at its path afterwards: the look over a change and her yes read so. What `fn` reads by a path
+    is not: show's staging does, and says there what holds for it.
     `style/` is in the style job's write root, so the job could leave a link there to another pack (another project's, a copy kept in
     her pack), and a read through it would show, or copy into her pack, what is not this change. A `style` that is a link or no folder,
     or a change whose path is a link or not there, gives NOT_OWN, having run nothing. */
@@ -303,7 +306,11 @@ async function show(ctx, more, h) {
     if (state === "queued") return tell(ctx, STYLE_SAY.waiting);
     if (state === "working") return tell(ctx, STYLE_SAY.working(step));
     if (state === "stopped") return tell(ctx, STYLE_SAY.stopped(step, why === "usage"));
-    // Staged from the change's own working copy (inOwnPack): its board by the folder the process is in, never through a link at style/.
+    // Staged from the change's working copy. inOwnPack looks at style/ once, as it goes in: a link there, or no folder, stages
+    // nothing. The board is then read by its path (process.cwd() is the path as it was gone into, not the folder the process is
+    // in), through stagePage, whose own looks refuse a link on the way and a file that changed under the read. So what a style job
+    // still alive puts at style/ after that one look is followed only when it is a real folder: one of the job's own making, which
+    // holds nothing the job could not have written into style/ itself.
     const staged = inOwnPack(pending.dir, () => stageBoard(ctx, h, { from: join(process.cwd(), "board"), slug: pending.state.slug, title: "Your Reel Kit style, changed" }));
     if (staged !== true) return refuse(ctx, STYLE_SAY.notStaged);
     ctx.say(STYLE_SAY.ready);

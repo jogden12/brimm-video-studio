@@ -241,7 +241,8 @@ const SCRIPTS = {
 
 // KIT/storyboard/serve.py <project or folder> --port <n> (plan Task 12): as Reel Kit's own, it says the address it serves, on 127.0.0.1 alone, and
 // keeps running until it is stopped (here at most 20 seconds). It listens on nothing: no test takes a port. With the scenario `go`, it
-// writes what the page's "Looks good: render it" would: { beat: "all", text: "go", at } added to <project>/storyboard/notes.json.
+// writes what the page's "Looks good: render it" would: { beat: "all", text: "go", at } added to <project>/storyboard/notes.json. With
+// the scenario `stubborn` it does not stop when it is asked to (SIGTERM does nothing): only a kill ends it before its 20 seconds.
 SCRIPTS["serve.py"] = (argv) => {
   const { value: port, rest } = flagged(argv, ["--port"]);
   const [project] = rest;
@@ -256,7 +257,9 @@ SCRIPTS["serve.py"] = (argv) => {
     writeFileSync(notes, JSON.stringify([...kept, { beat: "all", text: "go", at: new Date().toISOString().slice(0, 19) }], null, 1));
   }
   setTimeout(() => process.exit(0), 20000);
-  process.on("SIGTERM", () => process.exit(0));
+  process.on("SIGTERM", () => {
+    if (!scenes.has("stubborn")) process.exit(0);
+  });
 };
 
 if (!Object.hasOwn(SCRIPTS, name)) stop(`reel-kit stand-in: no stand-in for ${name || "a script"}`, 2);

@@ -77,6 +77,7 @@ import { styleCommand, styleNow } from "./reel-kit-style-chat.js";
 import { MODES, appWhy, changedInApp, entryOf, modeLeans, modeOf as modeNamed, projectFolderOf, readCapped, readState, reelKitNotes, scaffold, slugOf, startWhy, writeState } from "./reel-kit-project.js";
 import { SANDBOX_EXEC } from "./reel-kit-profile.js";
 import { PAGE_URL, pageStart } from "./reel-kit-page.js";
+import { processesNow, stopCall } from "./reel-kit-hf.js";
 import { pinned, unpinned } from "./reel-kit-state.js";
 import { JOBS, dequeue, enqueue, macLock, markOpened, noteOwnFile, processStart, queuedOf, runJob, statusOf, stoppedLine, sweepProject, wasOpened } from "./reel-kit-worker.js";
 import { RENDER_SAY, renderReelKit, renderWhy, renderedChanged, renderingBy } from "./reel-kit-render.js";
@@ -386,6 +387,7 @@ export const EDIT_SAY = Object.freeze({
   didNotStart: (why) => `its Reel Kit edit didn't start. ${why}`,
   dropIt: "Drop it in the folder that just opened.",
   busyFolder: "It is being made right now, so the folder for it wasn't opened: once it waits for you, say \"how are the Reel Kit edits going?\" again and that folder opens.",
+  pageStillUp: "Your storyboard is still open on this Mac and couldn't be closed, so nothing was started: ask Jason.",
   noFolder: "The folder for it couldn't be opened: ask Jason.",
   noSuchEdit: "This video has no such Reel Kit edit.",
   beat: "A note goes on one beat of the storyboard, or on all of it.",
@@ -784,6 +786,9 @@ async function goCommand(ctx, words, h) {
   if (got.code !== undefined) return got.code;
   const { found, edit, status } = got;
   if (status?.state !== "storyboard") return refuse(ctx, notWaiting(status));
+  // The local page, if it serves this edit, has done its work, and no job is started beside it: the worker writes the very folder
+  // the page serves. It is closed before anything of her go is written, so that a page still up leaves the edit as it was.
+  if (!(await closeLocal(ctx, kitOf(ctx).startOf ?? processStart, edit.dir))) return refuse(ctx, EDIT_SAY.pageStillUp);
   const at = new Date(ctx.now()).toISOString();
   const why = addNote(edit.dir, { beat: "all", text: "go", at });
   if (why) return refuse(ctx, why);
@@ -792,8 +797,6 @@ async function goCommand(ctx, words, h) {
   } catch {
     return refuse(ctx, EDIT_SAY.notesUnread);
   }
-  // Her go is given: the local page, if it serves this edit, has done its work.
-  stopLocal(ctx, kitOf(ctx).startOf ?? processStart, edit.dir);
   const pid = startJob(ctx, found, ["finalize", edit.slug]);
   if (!Number.isInteger(pid)) return refuse(ctx, EDIT_SAY.jobNoRun);
   markQueued(ctx, edit.dir, "finalize", pid, JOBS.finalize[0]);
@@ -822,8 +825,9 @@ async function reviseCommand(ctx, words, h) {
   const used = readState(edit.dir)?.notesUsed;
   const since = notes.slice(Number.isInteger(used) && used >= 0 ? used : 0).filter(isChange);
   if (!since.length) return refuse(ctx, EDIT_SAY.noNotes);
-  // The storyboard is being made again: a local page of this one would show the old.
-  stopLocal(ctx, kitOf(ctx).startOf ?? processStart, edit.dir);
+  // The storyboard is being made again: a local page of this one would show the old, and no job is started beside it (the worker
+  // writes the very folder the page serves).
+  if (!(await closeLocal(ctx, kitOf(ctx).startOf ?? processStart, edit.dir))) return refuse(ctx, EDIT_SAY.pageStillUp);
   const pid = startJob(ctx, found, ["revise", edit.slug]);
   if (!Number.isInteger(pid)) return refuse(ctx, EDIT_SAY.jobNoRun);
   markQueued(ctx, edit.dir, "revise", pid, JOBS.revise[0]);
@@ -937,7 +941,9 @@ async function localPage(ctx, edit) {
   });
   if (start.why) return refuse(ctx, start.why === "kit" ? EDIT_SAY.notSetUp : STORYBOARD_SAY.localFailed);
   const startOf = kit.startOf ?? processStart;
-  stopLocal(ctx, startOf);
+  // One local page at a time: the one before it is closed first. One that can't be told, or won't go, is left: the new page then
+  // finds the port taken, and says it couldn't be opened.
+  await closeLocal(ctx, startOf);
   let pid;
   let out;
   try {
@@ -953,10 +959,28 @@ async function localPage(ctx, edit) {
     if (out !== undefined) closeSync(out);
   }
   if (!Number.isInteger(pid)) return refuse(ctx, STORYBOARD_SAY.localFailed);
-  try {
-    writeWhole(localFile(ctx.home), `${JSON.stringify({ pid, start: startOf(pid), dir: edit.dir, at: new Date(ctx.now()).toISOString() })}\n`);
-  } catch {
-    // The page runs; a second start can't stop it, and says so no differently.
+  // The page's record: its pid and when it started, by which alone it is known again and stopped (at her go, at a revise, at the
+  // next page). A page with no such record could never be stopped, and a job would be started beside it: so when its start can't
+  // be read, or the record can't be written, it is ended here and now, while its number is surely still its own (this run started
+  // it a moment ago and has not yet seen it end), and nothing is opened.
+  const began = startOf(pid);
+  let kept = typeof began === "string";
+  if (kept) {
+    try {
+      writeWhole(localFile(ctx.home), `${JSON.stringify({ pid, start: began, dir: edit.dir, at: new Date(ctx.now()).toISOString() })}\n`);
+    } catch {
+      kept = false;
+    }
+  }
+  if (!kept) {
+    for (const target of [-pid, pid]) {
+      try {
+        process.kill(target, "SIGKILL");
+      } catch {
+        // Gone already.
+      }
+    }
+    return refuse(ctx, STORYBOARD_SAY.localFailed);
   }
   const up = `Storyboard: ${LOCAL_URL}`;
   const until = Date.now() + (kit.serveWaitMs ?? 5000);
@@ -976,31 +1000,60 @@ async function localPage(ctx, edit) {
     if (!ctx.alive(pid)) break;
     await new Promise((r) => setTimeout(r, 50));
   }
-  stopLocal(ctx, startOf);
+  await closeLocal(ctx, startOf);
   return refuse(ctx, STORYBOARD_SAY.localFailed);
 }
 
-/** Stop the local page this Mac started last, when it is surely that process still (its pid and its start): nothing else is ever stopped.
-    With `dir`, only when it serves that edit. */
-function stopLocal(ctx, startOf, dir) {
+/** What this Mac's record says of its local page, against the processes now. With `dir`, of the page that serves that edit.
+    - { state: "none" }: no page is up. There is no record, or it names another edit's page, or its process has gone, or that number
+      is surely another process now (another start).
+    - { state: "it", pid, start }: the page is up, and surely that process still (its pid and its start).
+    - { state: "unknown" }: a page may be up, and it can't be told: the record is there and can't be read, or it holds no start, or
+      the start of its process can't be read now. */
+function localNow(ctx, startOf, dir) {
+  try {
+    lstatSync(localFile(ctx.home));
+  } catch (e) {
+    return { state: e.code === "ENOENT" ? "none" : "unknown" };
+  }
   let left;
   try {
     left = JSON.parse(readCapped(localFile(ctx.home), 64 * 1024) ?? "null");
   } catch {
     left = null;
   }
-  if (!left || !Number.isInteger(left.pid) || typeof left.start !== "string") return;
-  if (dir !== undefined && left.dir !== dir) return;
-  if (!ctx.alive(left.pid) || startOf(left.pid) !== left.start) return;
-  // It was started in a group of its own: the group is stopped, so that nothing the page's program started is left.
-  try {
-    process.kill(-left.pid, "SIGTERM");
-  } catch {
-    try {
-      process.kill(left.pid, "SIGTERM");
-    } catch {
-      // Gone already.
+  if (!left || typeof left !== "object" || !Number.isInteger(left.pid) || left.pid <= 1) return { state: "unknown" };
+  if (dir !== undefined && left.dir !== dir) return { state: "none" };
+  if (!ctx.alive(left.pid)) return { state: "none" };
+  if (typeof left.start !== "string") return { state: "unknown" };
+  const now = startOf(left.pid);
+  if (typeof now !== "string") return { state: "unknown" };
+  return now === left.start ? { state: "it", pid: left.pid, start: left.start } : { state: "none" };
+}
+
+/** Close the local page this Mac started last, when it is surely that process still (localNow): nothing else is ever signalled. With
+    `dir`, only when it serves that edit. It was started in a group of its own, and the group is stopped with it, so that nothing
+    the page's program started is left: asked first (SIGTERM), then, when it has not gone in `pageGraceMs`, killed, only while it is
+    surely still the page's (reel-kit-hf.js stopCall, as a HyperFrames call another runner left is stopped). Then it waits until
+    nothing is left in that group. Resolves whether no such page is up any more: false when something of it is still there after
+    all that, and when it can't be told whether one is up (localNow's unknown). */
+async function closeLocal(ctx, startOf, dir) {
+  const now = localNow(ctx, startOf, dir);
+  if (now.state !== "it") return now.state === "none";
+  const kit = kitOf(ctx);
+  const wait = kit.wait ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const kill = kit.pageKill ?? ((target, signal) => process.kill(target, signal));
+  await stopCall(now.pid, { grace: kit.pageGraceMs ?? 3000, gone: () => !ctx.alive(now.pid), wait, start: now.start, child: false, kill });
+  for (let waited = 0; ; waited += 50) {
+    const rows = processesNow();
+    if (rows !== null) {
+      // Its number is another process's now: the page went, and the number was given again.
+      const leader = rows.find((row) => row.pid === now.pid);
+      if (leader !== undefined && leader.start !== now.start) return true;
+      if (!rows.some((row) => row.group === now.pid)) return true;
     }
+    if (waited >= (kit.pageGoneMs ?? 2000)) return false;
+    await wait(50);
   }
 }
 
