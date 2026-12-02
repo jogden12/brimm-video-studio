@@ -8,8 +8,11 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CANNOT_TELL, RUNS_LOCK_STALE_MS, idleWhy, launchdPid, markUpdating, pidFromPrint } from "../busy.js";
 import { lockOf, whenReadyLockOf } from "../detached.js";
+import { installLockFile, workerLockOf } from "../reel-kit-install.js";
+import { macLock } from "../reel-kit-worker.js";
 import { lockFile } from "../run.js";
 import { runsFolder, workFolder } from "../settings.js";
+import { workCopyLockOf } from "../workcopy.js";
 
 const TOOL = join(dirname(fileURLToPath(import.meta.url)), "..");
 const BUSY = join(TOOL, "busy.js");
@@ -200,6 +203,56 @@ describe("idleWhy", () => {
       rmSync(lockOf(home, folder));
       assert.equal(whyOn(home, { agentPid: null, alive }), "A video is being made ready for HyperFrames (process 4321).");
     });
+  });
+
+  // A working copy's run and a Reel Kit job hold only locks of their own, so idleWhy reads those too: an update that nobody watches
+  // must never land under one (design 6, "nothing can be at work whenever the install lands"; Phase 3 review, finding 1). The locks
+  // are written where their own modules say, so the paths busy.js reads are pinned to the ones the runs take.
+  it("says a video is being copied for HyperFrames while its working copy's lock is held, never by the episode's folder", () => {
+    withHome((home) => {
+      const folder = "2026-11-09 Jane Client session Mac Studio";
+      holding(workCopyLockOf(home, folder), { pid: 4321, command: "workcopy", nonce: "n" });
+      const line = whyOn(home, { agentPid: null, alive });
+      assert.equal(line, "A video is being copied for HyperFrames (process 4321).");
+      assert.doesNotMatch(line, /Jane|Client/);
+      // A lock left by a run that died holds nothing.
+      assert.equal(whyOn(home, { agentPid: null, alive: () => false }), "");
+    });
+  });
+
+  it("says Reel Kit is at work while a job holds the Mac's worker lock, and is being set up while its install holds its lock", () => {
+    withHome((home) => {
+      assert.equal(macLock(home), workerLockOf(home));
+      holding(macLock(home), { pid: 4321, command: "reelkit start", nonce: "n" });
+      assert.equal(whyOn(home, { agentPid: null, alive }), "A Reel Kit edit is at work (process 4321).");
+      assert.equal(whyOn(home, { agentPid: null, alive: () => false }), "");
+      rmSync(macLock(home));
+      holding(installLockFile(home), { pid: 4321, command: "reelkit install", nonce: "n" });
+      assert.equal(whyOn(home, { agentPid: null, alive }), "Reel Kit is being set up (process 4321).");
+      assert.equal(whyOn(home, { agentPid: null, alive: () => false }), "");
+      // An install holds the worker lock as well once it has begun: it is said as the setting up.
+      holding(macLock(home), { pid: 4321, command: "reelkit install", nonce: "n" });
+      assert.equal(whyOn(home, { agentPid: null, alive }), "Reel Kit is being set up (process 4321).");
+    });
+  });
+
+  it("says these after what it said before: a video being made ready, then one being copied, then Reel Kit", () => {
+    withHome((home) => {
+      const folder = "2026-11-09 a video Mac Studio";
+      holding(whenReadyLockOf(home, folder), { pid: 4321, command: "app" });
+      holding(workCopyLockOf(home, folder), { pid: 4321, command: "workcopy", nonce: "n" });
+      holding(macLock(home), { pid: 4321, command: "reelkit start", nonce: "n" });
+      assert.equal(whyOn(home, { agentPid: null, alive }), "A video is being made ready for HyperFrames (process 4321).");
+      rmSync(whenReadyLockOf(home, folder));
+      assert.equal(whyOn(home, { agentPid: null, alive }), "A video is being copied for HyperFrames (process 4321).");
+      rmSync(workCopyLockOf(home, folder));
+      assert.equal(whyOn(home, { agentPid: null, alive }), "A Reel Kit edit is at work (process 4321).");
+    });
+  });
+
+  it("reads those locks without loading the working copy's or Reel Kit's modules, which install.sh and the app would then need whole", () => {
+    const imports = readFileSync(BUSY, "utf8").split("\n").filter((line) => line.startsWith("import "));
+    assert.deepEqual(imports.filter((line) => /workcopy|reel-kit|setup\//.test(line)), []);
   });
 
   it("idle-why says the same with a live marker", () => {

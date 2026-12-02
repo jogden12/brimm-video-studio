@@ -7,8 +7,10 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { CHAT_QUIET_MS, CHAT_RECENT, CHAT_UNTOLD, chatNoteFile, noteChat, quietWhy } from "../busy.js";
+import { macLock } from "../reel-kit-worker.js";
 import { lockFile } from "../run.js";
 import { runsFolder, settingsFile } from "../settings.js";
+import { workCopyLockOf } from "../workcopy.js";
 
 const NOW = Date.parse("2026-12-05T14:03:22.000Z");
 
@@ -73,6 +75,26 @@ describe("quiet", () => {
       utimesSync(file, new Date(NOW), new Date(NOW));
       assert.equal(noteChat({ home, now: NOW }), true);
       assert.equal(quietOn(home, { alive: () => true }), "An import is at work: it holds its lock (process 4321).");
+    });
+  });
+
+  it("a working copy being made, or a Reel Kit job, is not quiet long after the chat's last command (Phase 3 review, finding 1)", () => {
+    // The chat that started them has been gone for more than ten minutes, and each holds only a lock of its own.
+    const held = (file) => {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, JSON.stringify({ pid: 4242, command: "workcopy", nonce: "n" }));
+    };
+    withHome((home) => {
+      assert.equal(noteChat({ home, now: NOW - CHAT_QUIET_MS - 1 }), true);
+      held(workCopyLockOf(home, "2026-11-09 a video Mac Studio"));
+      assert.equal(quietOn(home, { alive: (pid) => pid === 4242 }), "A video is being copied for HyperFrames (process 4242).");
+      assert.equal(quietOn(home), "");
+    });
+    withHome((home) => {
+      assert.equal(noteChat({ home, now: NOW - CHAT_QUIET_MS - 1 }), true);
+      held(macLock(home));
+      assert.equal(quietOn(home, { alive: (pid) => pid === 4242 }), "A Reel Kit edit is at work (process 4242).");
+      assert.equal(quietOn(home), "");
     });
   });
 

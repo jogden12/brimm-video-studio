@@ -1,5 +1,5 @@
-// What is at work on this Mac, in a line: the import's background job, an import's lock, an episode's command, or a video being
-// made ready for HyperFrames. The installer asks it (`node busy.js idle-why`) before a real run touches the Mac, so that a repair
+// What is at work on this Mac, in a line: the import's background job, an import's lock, an episode's command, a video being
+// made ready or copied for HyperFrames, or a Reel Kit job or its setting up. The installer asks it (`node busy.js idle-why`) before a real run touches the Mac, so that a repair
 // or an update never lands in the middle of a run (design 5, "Updating safely"). It also keeps the marker of an update under way,
 // `updating.json` in Studio's support folder, beside settings.json. The app writes it again every thirty seconds while it updates
 // Studio, and it is live for two minutes after it was last written, by the file's own time and never by its text: while it is live
@@ -16,7 +16,7 @@ import { runningRun, lockOf, whenReadyLockOf } from "./detached.js";
 import { homeRefusal, studioHome } from "./home.js";
 import { isMain } from "./is-main.js";
 import { isRunning } from "./run.js";
-import { runsFolder, settingsFile, workFolder } from "./settings.js";
+import { episodeWork, runsFolder, settingsFile, workFolder } from "./settings.js";
 
 /** The import's launch agent. */
 export const AGENT_LABEL = "com.thebrimm.unedited";
@@ -267,8 +267,23 @@ function importLockPid(home, temp, alive, now) {
   return 0;
 }
 
+// The locks of the runs that hold no episode's lock, spelled here as their own modules spell them (workcopy.js workCopyLockOf,
+// reel-kit-install.js installLockFile, reel-kit-worker.js macLock): busy.js is what install.sh and the app run, and it loads none of
+// those modules, which would bring the work copy's and Reel Kit's whole worlds with them. busy.test.js writes each lock by its own
+// module's name for it, so the two spellings cannot part.
+
+/** The working copy's own lock of an episode, which its run holds beside the episode's. */
+const workCopyLock = (home, folder) => join(episodeWork(home, folder), "workcopy.lock");
+
+/** The lock Reel Kit's install holds while it sets Reel Kit up: one for the whole Mac, beside settings.json. */
+const reelKitInstallLock = (home) => join(dirname(settingsFile(home)), "reel-kit-install.lock");
+
+/** The Mac-wide lock one Reel Kit job, render or install at a time holds, beside settings.json. */
+const reelKitWorkerLock = (home) => join(dirname(settingsFile(home)), "reel-kit-worker.lock");
+
 /** Why the Mac is not idle, in one line, or "" when nothing is at work; CANNOT_TELL when it fails. Never throws. `temp` is the
-    temp folder an import of a folder that is not for episodes keeps its lock in: node's own, unless a test gives another. */
+    temp folder an import of a folder that is not for episodes keeps its lock in: node's own, unless a test gives another. A lock
+    counts only while its run lives, as runningRun says (detached.js). */
 export function idleWhy(options = {}) {
   try {
     const { agentPid = launchdPid(), alive = isRunning, now = Date.now() } = options;
@@ -288,6 +303,15 @@ export function idleWhy(options = {}) {
       const run = runningRun(home, name, alive, whenReadyLockOf(home, name));
       if (run) return `A video is being made ready for HyperFrames (process ${run.pid}).`;
     }
+    for (const name of folders) {
+      const run = runningRun(home, name, alive, workCopyLock(home, name));
+      if (run) return `A video is being copied for HyperFrames (process ${run.pid}).`;
+    }
+    // An install holds the worker lock too, once it has begun, so its own lock is asked first. Neither line names the lock's command.
+    const installing = runningRun(home, "", alive, reelKitInstallLock(home));
+    if (installing) return `Reel Kit is being set up (process ${installing.pid}).`;
+    const job = runningRun(home, "", alive, reelKitWorkerLock(home));
+    if (job) return `A Reel Kit edit is at work (process ${job.pid}).`;
     return "";
   } catch (e) {
     return CANNOT_TELL;
