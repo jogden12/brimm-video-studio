@@ -99,3 +99,82 @@ describe("no .env reaches HyperFrames", () => {
     assert.equal(env.HYPERFRAMES_NO_TELEMETRY, "1");
   });
 });
+
+/** Whether the profile `text` lets `path` be read, as sandbox-exec reads it: every `allow file-read*` and `deny file-read*` line in order,
+    the last whose filters match being the one that holds, and nothing read when none does (deny default). Knows `(subpath "…")`,
+    `(literal "…")` and `(regex "…")`, each string as the profile's language reads it. */
+function readable(text, path) {
+  let verdict = false;
+  for (const line of text.split("\n")) {
+    const rule = /^\((allow|deny) file-read\* (.*)\)$/.exec(line);
+    if (!rule) continue;
+    const matches = [...rule[2].matchAll(/\((subpath|literal|regex) "((?:[^"\\]|\\.)*)"\)/g)].some(([, kind, quotedText]) => {
+      const value = quotedText.replace(/\\(["\\])/g, "$1");
+      if (kind === "subpath") return path === value || path.startsWith(`${value}/`);
+      if (kind === "literal") return path === value;
+      return new RegExp(value).test(path);
+    });
+    if (matches) verdict = rule[1] === "allow";
+  }
+  return verdict;
+}
+
+describe("a program Studio runs that is installed in the home", () => {
+  // The app in ~/Applications, for a person who is not an admin (tests/guard-cases.js HOME_APP_NODE): its node's install folder,
+  // Contents/Resources, also holds the checkout.
+  const app = `${FIXED}/Applications/BRIMM Video Studio.app/Contents/Resources`;
+  const node = `${app}/bin/node`;
+
+  it("is readable under the profile, and the checkout inside its folder, her keys and a .env stay out", () => {
+    const text = renderProfile({ ...given, checkout: `${app}/Studio`, programs: [node] });
+    assert.ok(readable(text, node), "node is read, by rule order, over the home's deny");
+    assert.ok(readable(text, `${app}/lib/libnode.dylib`), "and its own folder");
+    assert.ok(!readable(text, `${app}/Studio/tool/settings.js`), "the checkout inside that folder is denied again after it");
+    assert.ok(!readable(text, `${FIXED}/.ssh/id_ed25519`));
+    assert.ok(!readable(text, `${FIXED}/Applications/Other.app/x`));
+    assert.ok(readable(text, `${project}/edit.py`), "the project is read");
+    assert.ok(!readable(text, `${project}/.env`), "a .env in the project is not");
+    assert.ok(!readable(text, `${app}/bin/.env`), "nor one in the program's folder");
+    // The folders above the program's are looked at by name, as for every other place read.
+    const looks = text.split("\n").find((line) => line.startsWith("(allow file-read-metadata "));
+    for (const place of [`${FIXED}/Applications`, `${FIXED}/Applications/BRIMM Video Studio.app`, `${FIXED}/Applications/BRIMM Video Studio.app/Contents`]) assert.ok(looks.includes(`(literal "${place}")`), place);
+  });
+
+  it("is read by itself when the folder it is installed in is the home or above it", () => {
+    const direct = `${FIXED}/bin/node`;
+    const text = renderProfile({ ...given, programs: [direct] });
+    assert.ok(text.includes(`(literal "${direct}")`) && !text.includes(`(subpath "${FIXED}/bin")`));
+    assert.ok(readable(text, direct), "the program itself is read");
+    assert.ok(!readable(text, `${FIXED}/bin/other`) && !readable(text, `${FIXED}/Documents/x`), "nothing else beside it");
+  });
+});
+
+describe("the profile's process and Mach rules", () => {
+  it("are exactly these, and none is wider: its own processes alone, and only the named services and Chrome's rendezvous", () => {
+    // Written out here, not taken from MACH_SERVICES, so that a name added there fails this test.
+    const services = [
+      "com.apple.system.logger", "com.apple.logd", "com.apple.diagnosticd", "com.apple.system.notification_center", "com.apple.distributed_notifications@Uv3",
+      "com.apple.system.opendirectoryd.libinfo", "com.apple.system.opendirectoryd.membership", "com.apple.cfprefsd.daemon", "com.apple.cfprefsd.agent",
+      "com.apple.fonts", "com.apple.FontObjectsServer", "com.apple.SecurityServer", "com.apple.CARenderServer", "com.apple.MTLCompilerService",
+      "com.apple.gpumemd.source", "com.apple.PowerManagement.control", "com.apple.audio.coreaudiod", "com.apple.audio.audiohald"
+    ];
+    const lines = renderProfile(given).split("\n").filter((line) => /^\(allow (signal|process-info|mach-lookup|mach-register)/.test(line));
+    assert.deepEqual(lines, [
+      "(allow process-info* (target same-sandbox))",
+      "(allow signal (target same-sandbox))",
+      `(allow mach-lookup ${services.map((name) => `(global-name "${name}")`).join(" ")})`,
+      '(allow mach-register (global-name-prefix "org.chromium.Chromium.MachPortRendezvousServer."))',
+      '(allow mach-lookup (global-name-prefix "org.chromium.Chromium.MachPortRendezvousServer."))'
+    ]);
+  });
+});
+
+describe("Studio's own names under the profile's write roots", () => {
+  it("include a .env.<something> at any depth, in any case, and no other name like it", () => {
+    const line = renderProfile(given).split("\n").find((l) => l.startsWith("(deny file-write* (regex"));
+    const rules = [...line.matchAll(/\(regex "((?:[^"\\]|\\.)*)"\)/g)].map(([, text]) => new RegExp(text.replace(/\\(["\\])/g, "$1")));
+    const denied = (path) => rules.some((rule) => rule.test(path));
+    for (const path of [`${project}/public/.env.local`, `${project}/a/b/.ENV.production`, `${project}/public/.env`, `${project}/x/CLAUDE.md`, `${tmp}/.Env.x`]) assert.ok(denied(path), path);
+    for (const path of [`${project}/public/.venv/x`, `${project}/public/env.txt`, `${project}/my.env`]) assert.ok(!denied(path), path);
+  });
+});

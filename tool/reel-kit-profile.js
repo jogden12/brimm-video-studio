@@ -86,16 +86,20 @@ function above(path) {
     from the inputs of the worker's sandbox (workerSandbox: `checkout`, `kit`, `rkHome`, this Mac's `facts`, settings.js factsOf) and its
     very lists, in this order, the last rule that matches being the one that holds:
     - nothing at all (deny default); then the processes, signals and system lookups a program needs, and the Mach services of MACH_SERVICES;
-    - reads of the system (SYSTEM_READS) and of each program in `programs` (real paths: Studio's node, the programs Reel Kit's tools/bin
-      links to), by the folder it is installed in unless that is the home or above it, then by itself;
+    - reads of the system (SYSTEM_READS);
     - every read the worker's sandbox denies (the whole home in both spellings, the gated places, the checkout, the worker settings' folder
       and her folder) denied;
+    - reads of each program in `programs` (real paths: Studio's node, the programs Reel Kit's tools/bin links to), by the folder it is
+      installed in (the folder above its own) unless that is the home or above it, then by itself; after the home's deny, so that a
+      program in the home (the app in ~/Applications, an nvm node) can run; then what the worker's sandbox denies that lies inside such
+      a folder (the checkout, in an app whose node sits in Contents/Resources/bin) denied again, so the program's folder never opens it;
     - (after the reads below: no `.env` file anywhere, ENV_FILE)
-    - the folders above each place read back in looked at (their names only, never their contents), and the places the worker's sandbox
-      reads back in, but for the three of Claude Code's own (places.js bashNeeds), which no render needs: the project, `tmp`, KIT, Reel
+    - the folders above each place read back in and above each program's folder looked at (their names only, never their contents),
+      and the places the worker's sandbox reads back in, but for the three of Claude Code's own (places.js bashNeeds), which no render needs: the project, `tmp`, KIT, Reel
       Kit's HyperFrames, HyperFrames' Chrome and REEL_KIT_HOME's own folders; and `readOnly`, read and never written;
     - writes of the project and `tmp` (the worker's allowWrite) and a few devices; then Studio's own names in both (the worker's
-      denyWrite) denied, and again at any depth under either, in either case, by a regular expression (the worker's Edit() rules do
+      denyWrite) denied, and again at any depth under either, in either case, by a regular expression that also names any
+      `.env.<something>`, which Studio counts as its own too (reel-kit-worker-tools.js ownName) (the worker's Edit() rules do
       that in its sandbox; the look over the project after the render, sweepProject, is for the spellings the disk folds that no
       expression names);
     - neither write root itself taken away or renamed (a rule on the folder's own path, not on what is in it): code under the profile
@@ -113,8 +117,12 @@ export function renderProfile({ checkout, project, kit, rkHome, facts, tmp, prog
     const tooHigh = root === "/" || homes.some((home) => home === root || home.startsWith(`${root}/`));
     return tooHigh ? { kind: "literal", path: program } : { kind: "subpath", path: root };
   });
-  const looks = unique([...SYSTEM_LOOKS, ...[...reads, ...writes].flatMap(above)]);
-  const own = `(${OWN_NAMES.map(anyCase).join("|")})`;
+  // What the worker's sandbox denies that lies inside a program's install folder (the checkout, in an app whose node sits in
+  // Contents/Resources/bin), denied again after that folder is let in.
+  const inside = box.denyRead.filter((path) => installed.some(({ kind, path: root }) => kind === "subpath" && (path === root || path.startsWith(`${root}/`))));
+  const looks = unique([...SYSTEM_LOOKS, ...[...reads, ...writes, ...installed.map(({ path }) => path)].flatMap(above)]);
+  // Studio's own names (OWN_NAMES), and any `.env.<something>` beside `.env` (as reel-kit-worker-tools.js ownName counts it).
+  const own = `(${[...OWN_NAMES.map(anyCase), `${anyCase(".env")}\\.[^/]*`].join("|")})`;
   const ownAnywhere = writes.map((root) => `(regex ${stringOf(`^${literally(root)}/(.*/)?${own}(/.*)?$`)})`).join(" ");
   const lines = [
     "(version 1)",
@@ -131,8 +139,9 @@ export function renderProfile({ checkout, project, kit, rkHome, facts, tmp, prog
     "(allow file-ioctl)",
     `(allow mach-lookup ${MACH_SERVICES.map((name) => `(global-name ${JSON.stringify(name)})`).join(" ")})`,
     `(allow file-read* (literal "/") ${filter("subpath", SYSTEM_READS)})`,
-    ...(installed.length ? [`(allow file-read* ${installed.map(({ kind, path }) => `(${kind} ${quoted(path)})`).join(" ")})`] : []),
     `(deny file-read* ${filter("subpath", box.denyRead)})`,
+    ...(installed.length ? [`(allow file-read* ${installed.map(({ kind, path }) => `(${kind} ${quoted(path)})`).join(" ")})`] : []),
+    ...(inside.length ? [`(deny file-read* ${filter("subpath", inside)})`] : []),
     `(allow file-read-metadata ${filter("literal", looks)})`,
     `(allow file-read* ${filter("subpath", reads)})`,
     `(deny file-read* (regex ${stringOf(ENV_FILE)}))`,
