@@ -1,9 +1,14 @@
-// The app's program. With --agent it is the background job, and nothing of AppKit is touched; otherwise it is the window.
+// The app's program. With --agent it is the background job and with --upkeep it is upkeep, and nothing of AppKit is touched; any
+// other first word that starts with two dashes ends it at once; otherwise it is the window.
 import AppKit
 
 switch launchOf(Array(CommandLine.arguments.dropFirst())) {
 case .agent(let rest):
     exit(runAgent(rest: rest, app: Bundle.main.bundlePath))
+case .upkeep:
+    exit(0)
+case .end:
+    exit(0)
 case .window:
     let application = NSApplication.shared
     let delegate = AppDelegate()

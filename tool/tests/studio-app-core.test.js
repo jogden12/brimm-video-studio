@@ -84,7 +84,11 @@ describe("the engine's command line and environment", { skip: noChecker }, () =>
   it("--agent first makes the app the background job, and the rest goes to unedited.js", () => {
     assert.deepEqual(ask("launch", ["--agent", "--watch", "/a", "--rules-only"]), { agent: ["--watch", "/a", "--rules-only"] });
     assert.deepEqual(ask("launch"), { window: true });
-    assert.deepEqual(ask("launch", ["--watch", "/a", "--agent"]), { window: true });
+    assert.deepEqual(ask("launch", ["--watch", "/a", "--agent"]), { end: true });
+    assert.deepEqual(ask("launch", ["--upkeep"]), { upkeep: true });
+    assert.deepEqual(ask("launch", ["--upkeep", "x"]), { upkeep: true });
+    for (const first of ["--maintain", "--", "--Agent"]) assert.deepEqual(ask("launch", [first]), { end: true }, first);
+    for (const first of ["-psn_0_12345", "-NSDocumentRevisionsDebugMode", "x"]) assert.deepEqual(ask("launch", [first, "YES"]), { window: true }, first);
     assert.deepEqual(ask("agent-command", [APP, "--check-claude", "--until", "5"]), {
       program: `${TOOLS}/node`,
       arguments: [`${STUDIO}/tool/unedited.js`, "--check-claude", "--until", "5"]

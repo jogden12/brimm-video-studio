@@ -101,7 +101,7 @@ const ship = (...args) => spawnSync(process.execPath, [SHIP_JS, ...args], { enco
 describe("ship.js", () => {
   it("names what the phase fixes", () => {
     assert.equal(SHIPPED_FILE, "shipped.json");
-    assert.deepEqual(LAUNCH_WORDS, ["--agent"]);
+    assert.deepEqual(LAUNCH_WORDS, ["--agent", "--upkeep"]);
     assert.equal(LOCK_FOLDER, "tool/studio/");
     assert.deepEqual(LOCK_FILES, ["tool/studio.js", "tool/open-lock.js", "tool/held.js", "tool/loosened.js", "tool/settings.js"]);
     assert.equal(PROMOTE_WAIT_MS, 86400000);
@@ -194,16 +194,20 @@ describe("ship.js", () => {
 
   it("launchWordsMissing reads launchOf in Core.swift", () => {
     const real = readFileSync(CORE_SWIFT, "utf8");
+    assert.deepEqual(LAUNCH_WORDS, ["--agent", "--upkeep"]);
     assert.deepEqual(launchWordsMissing(real), []);
     const start = real.indexOf("func launchOf(");
     const end = real.indexOf("\n}\n", start);
     const renamed = real.slice(0, start) + real.slice(start, end).replaceAll('"--agent"', '"--agents"') + real.slice(end);
     assert.notEqual(renamed, real);
     assert.deepEqual(launchWordsMissing(renamed), ["--agent"]);
+    const unkept = real.slice(0, start) + real.slice(start, end).replaceAll('"--upkeep"', '"--upkeeps"') + real.slice(end);
+    assert.notEqual(unkept, real);
+    assert.deepEqual(launchWordsMissing(unkept), ["--upkeep"]);
     const commented = '// The job starts with "--agent".\nfunc launchOf(_ arguments: [String]) -> Launch {\n    return .window\n}\n\nlet word = 1\n';
-    assert.deepEqual(launchWordsMissing(commented), ["--agent"]);
-    assert.deepEqual(launchWordsMissing("let nothing = 1\n"), ["--agent"]);
-    assert.deepEqual(launchWordsMissing(real, ["--agent", "--upkeep"]), ["--upkeep"]);
+    assert.deepEqual(launchWordsMissing(commented), ["--agent", "--upkeep"]);
+    assert.deepEqual(launchWordsMissing("let nothing = 1\n"), ["--agent", "--upkeep"]);
+    assert.deepEqual(launchWordsMissing(real, ["--agent", "--later"]), ["--later"]);
     assert.equal(
       launchWordsSentence(["--agent"]),
       "That commit's app does not know --agent, which the laptops' launch agents start it with, so it would open its window instead. Release a newer commit.",
@@ -365,7 +369,7 @@ describe("ship.js", () => {
       writeFileSync(oldCore, "func launchOf(_ arguments: [String]) -> Launch {\n    return .window\n}\n");
       const old = ship("launch-words", oldCore);
       assert.equal(old.status, 1);
-      assert.equal(old.stdout, `${launchWordsSentence(["--agent"])}\n`);
+      assert.equal(old.stdout, `${launchWordsSentence(["--agent", "--upkeep"])}\n`);
       const unread = ship("launch-words", join(root, "no-Core.swift"));
       assert.equal(unread.status, 1);
       assert.equal(unread.stdout, "That commit's Core.swift could not be read, so whether its app knows the launch words is not known.\n");

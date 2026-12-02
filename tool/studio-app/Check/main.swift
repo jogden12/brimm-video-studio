@@ -97,6 +97,8 @@ func checkEnvironment(_ args: [String]) -> Never {
 func checkLaunch(_ args: [String]) -> Never {
     switch launchOf(args) {
     case .agent(let rest): emit(["agent": rest])
+    case .upkeep: emit(["upkeep": true])
+    case .end: emit(["end": true])
     case .window: emit(["window": true])
     }
 }

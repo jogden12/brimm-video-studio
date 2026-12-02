@@ -31,7 +31,7 @@ import { FEED_SIGNED, mayFault, newestBuild, zipName } from "./release.js";
 /** The file in the releases folder that records each release and its promotion. */
 export const SHIPPED_FILE = "shipped.json";
 /** The words the laptops' launch agents start the app with, which the released commit's app must know. */
-export const LAUNCH_WORDS = ["--agent"];
+export const LAUNCH_WORDS = ["--agent", "--upkeep"];
 /** The lock's files: everything under LOCK_FOLDER, and LOCK_FILES. */
 export const LOCK_FOLDER = "tool/studio/";
 export const LOCK_FILES = ["tool/studio.js", "tool/open-lock.js", "tool/held.js", "tool/loosened.js", "tool/settings.js"];
