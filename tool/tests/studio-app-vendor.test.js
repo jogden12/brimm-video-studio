@@ -199,6 +199,8 @@ describe("vendor.js", () => {
         assert.ok(read.fault.length > 0 && !read.fault.includes("\n"));
       }
       assert.equal(typeof readBuiltPin(join(root, "missing.json")).fault, "string");
+      // A pin file that will not do is never given back as a program that differs: builtFault has only its three answers.
+      assert.throws(() => builtFault(folder, pinFileOf(root, { version: 2, programs }, "fault-version.json")), /The built pin file is not version 1\./);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -225,6 +227,44 @@ describe("vendor.js", () => {
       assert.equal(run("seal", root).status, 0);
       assert.equal(run("check", root).status, 1);
       assert.equal(run("nonsense").status, 2);
+
+      // built: a folder whose programs are not the pinned ones ends with 1 and one sentence; a wrong count of words is a fault.
+      const differs = run("built", root);
+      assert.equal(differs.status, 1, differs.stderr);
+      assert.equal(differs.stdout, "node/bin/node is missing from the vendored programs.\n");
+      assert.equal(differs.stderr, "");
+      for (const args of [["built"], ["built", root, "more"]]) {
+        const wrong = run(...args);
+        assert.equal(wrong.status, 2, args.join(" "));
+        assert.equal(wrong.stdout, "");
+        assert.equal(wrong.stderr, "built takes one folder.\n");
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("built ends with 0 and nothing for the pinned programs, and a built pin file that will not do is a fault on stderr", () => {
+    const { root, folder } = sealable();
+    try {
+      // A copy of vendor.js, with what it imports one level up, beside a built pin made from this folder's own four programs.
+      const copy = join(root, "tool", "studio-app");
+      mkdirSync(copy, { recursive: true });
+      copyFileSync(FILE, join(copy, "vendor.js"));
+      copyFileSync(IS_MAIN, join(root, "tool", "is-main.js"));
+      const sha = (path) => createHash("sha256").update(readFileSync(join(folder, path))).digest("hex");
+      writeFileSync(join(copy, "vendor-built.pin.json"), `${JSON.stringify({ version: 1, programs: Object.fromEntries(BUILT.map((path) => [path, sha(path)])) })}\n`);
+      const run = (...args) => spawnSync(process.execPath, [join(copy, "vendor.js"), ...args], { encoding: "utf8", timeout: 20000 });
+      const same = run("built", folder);
+      assert.equal(same.status, 0, `${same.stdout}${same.stderr}`);
+      assert.equal(same.stdout, "");
+      assert.equal(same.stderr, "");
+
+      writeFileSync(join(copy, "vendor-built.pin.json"), `${JSON.stringify({ version: 2, programs: {} })}\n`);
+      const broken = run("built", folder);
+      assert.equal(broken.status, 2);
+      assert.equal(broken.stdout, "");
+      assert.equal(broken.stderr, "The built pin file is not version 1.\n");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

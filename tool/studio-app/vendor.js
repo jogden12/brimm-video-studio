@@ -144,10 +144,11 @@ export function readBuiltPin(file) {
   return { programs };
 }
 
-/** "" when each of the four programs in `folder` is the one the built pin file `file` names, or the sentence that says why not. */
+/** "" when each of the four programs in `folder` is the one the built pin file `file` names, or the sentence that says why not. A pin
+    file that will not do throws, its fault the error's message, so that it is never taken for a program that differs. */
 export function builtFault(folder, file) {
   const read = readBuiltPin(file);
-  if (read.fault) return read.fault;
+  if (read.fault) throw new Error(read.fault);
   for (const path of BUILT) {
     let bytes;
     try {
