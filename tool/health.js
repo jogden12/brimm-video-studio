@@ -266,7 +266,7 @@ export function noteHighestBuild(home, build) {
 
 /** Whether this copy's update is finished and ended well, and the Mac has not gone back to an older build than one it has run: in
     this order, "fail:older", "fail:unfinished", "fail:<the last run's code>", "fail:<the code upkeep's last update of this build
-    ended with>" (updateFault), else "ok". */
+    ended with>" (updateFault, which passes over a finish's own failure, since by then the finish has been made good), else "ok". */
 export function updateCheck({ home, build }) {
   const highest = readHighestBuild(home);
   if (highest !== null && highest > build.build) return "fail:older";

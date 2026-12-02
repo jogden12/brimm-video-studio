@@ -179,6 +179,17 @@ describe("upkeep's record and its note", () => {
     assert.equal(updateFault({ ...EMPTY, outcome: { code: "needs-person", build: 4, at } }, INSTALLED), "");
   });
 
+  it("updateFault passes over the outcome a finish wrote, and says one written after it", () => {
+    const at = new Date(NOW).toISOString();
+    const later = new Date(NOW + 1000).toISOString();
+    const finish = { build: 5, failures: 1, unrecorded: false, at };
+    assert.equal(updateFault({ ...EMPTY, finish, outcome: { code: "install", build: 5, at } }, INSTALLED), "");
+    assert.equal(updateFault({ ...EMPTY, finish: { ...finish, unrecorded: true }, outcome: { code: "unfinished", build: 5, at } }, INSTALLED), "");
+    assert.equal(updateFault({ ...EMPTY, finish, outcome: { code: "needs-person", build: 5, at: later } }, INSTALLED), "needs-person");
+    assert.equal(updateFault({ ...EMPTY, finish, outcome: { code: "not-installed", build: 5, at: later } }, INSTALLED), "not-installed");
+    assert.equal(updateFault({ ...EMPTY, finish: { ...finish, build: 4 }, outcome: { code: "timeout", build: 5, at } }, INSTALLED), "timeout");
+  });
+
   it("any other words, or a build that is not installed, say how it is called and end with 2", () => {
     const cases = [
       { argv: ["begin", "x"] },

@@ -8,6 +8,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { CHAT_RECENT, UPDATING, updatingFile, updatingWhy } from "../busy.js";
+import { updateCheck } from "../health.js";
+import { writeLastRun } from "../health-status.js";
 import { kindOf } from "../setup/checks.js";
 import { writeSetUp } from "../set-up.js";
 import { writeSettings } from "../settings.js";
@@ -296,6 +298,50 @@ describe("upkeep's run", () => {
       assert.deepEqual(readUpkeep(w.home).finish, { build: 5, failures: 1, unrecorded: true, at: new Date(NOW).toISOString() });
       await run(w);
       assert.equal(w.calls.finish, 1);
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("a finish's failure is not reported once the build is finished, by upkeep's next try or by the window", async () => {
+    // The first try fails; the second does what the engine's finish does: set-up.json, the last run ok, then Studio Check, all
+    // before the engine ends and upkeep writes its record.
+    let tries = 0;
+    let seen = null;
+    let w = world({
+      setUp: 4,
+      finish: async () => {
+        tries++;
+        if (tries === 1) return { code: "download" };
+        writeSetUp(w.home, INSTALLED);
+        writeLastRun(w.home, "ok");
+        seen = updateCheck({ home: w.home, build: INSTALLED });
+        return { outcome: "updated" };
+      }
+    });
+    try {
+      await run(w);
+      assert.equal(readUpkeep(w.home).outcome.code, "download");
+      await run(w, { now: () => NOW + 900000 });
+      assert.equal(tries, 2);
+      assert.equal(seen, "ok");
+      assert.equal(updateCheck({ home: w.home, build: INSTALLED }), "ok");
+      assert.equal(readUpkeep(w.home).outcome.code, "ok");
+    } finally {
+      w.cleanup();
+    }
+
+    // Three tries fail and the finish is held; then the window's own update finishes the build.
+    w = world({ setUp: 4, finish: async () => ({ code: "download" }) });
+    try {
+      for (let i = 0; i < 3; i++) await run(w);
+      assert.equal(w.calls.finish, 3);
+      writeSetUp(w.home, INSTALLED);
+      writeLastRun(w.home, "ok");
+      assert.equal(updateCheck({ home: w.home, build: INSTALLED }), "ok");
+      await run(w, { now: () => NOW + 2 * 86400000 });
+      assert.equal(w.calls.finish, 3);
+      assert.equal(updateCheck({ home: w.home, build: INSTALLED }), "ok");
     } finally {
       w.cleanup();
     }

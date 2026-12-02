@@ -143,8 +143,15 @@ export function removeNote(home) {
 }
 
 /** The code the `update` check fails with for upkeep's last update of `build` (what buildOf gives): the outcome's code when the outcome
-    is of this build and is not "ok", else "". An older build's outcome is passed over. */
+    is of this build and is not "ok", else "". An older build's outcome is passed over, and so is one a finish wrote: the record's
+    finish is of the same build and has the same time, since afterFinish writes both from one time. The update check reaches this only
+    once the Mac is finished and its last run ended well, so a finish's own failure has by then been made good, by upkeep's next try,
+    the window or a Repair; while the finish is still to be done, the check says unfinished first. What the updater recorded after it
+    (`ended`, or not-installed) has a time of its own, and is said. */
 export function updateFault(record, build) {
   const outcome = record?.outcome;
-  return outcome && outcome.build === build?.build && outcome.code !== "ok" ? outcome.code : "";
+  if (!outcome || outcome.build !== build?.build || outcome.code === "ok") return "";
+  const finish = record.finish;
+  if (finish && finish.build === outcome.build && finish.at === outcome.at) return "";
+  return outcome.code;
 }

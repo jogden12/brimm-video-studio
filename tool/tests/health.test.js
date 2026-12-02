@@ -15,6 +15,7 @@ import {
 import { CHECKS, statusFault, writeLastRun } from "../health-status.js";
 import { upkeepAgentFile } from "../health-upkeep.js";
 import { writeUpkeep } from "../upkeep-record.js";
+import { afterFinish } from "../upkeep.js";
 import { writeSetUp } from "../set-up.js";
 import { factsFor } from "../loosened.js";
 import { episodesFolder, readSettings, writeSettings } from "../settings.js";
@@ -358,6 +359,33 @@ describe("update: finished, ended well, never gone back", () => {
     assert.equal(updateCheck({ home: w.home, build: buildOf(w.checkout) }), "fail:unfinished");
     noteHighestBuild(w.home, 150);
     assert.equal(updateCheck({ home: w.home, build: buildOf(w.checkout) }), "fail:older");
+  }));
+
+  it("a finish's own failure stops counting once the build is finished, by upkeep's next try, the window or a Repair", () => withWorld((w) => {
+    const build = buildOf(w.checkout);
+    const t = Date.UTC(2026, 11, 5, 15, 0);
+    const empty = { version: 1, finish: null, outcome: null, looked: null };
+    // Upkeep's finish failed three times, and the finish was held; then the window's own update finished the build.
+    let record = empty;
+    for (let i = 0; i < 3; i++) record = afterFinish(record, build, { code: "download" }, true, t + i * 900000);
+    assert.equal(record.outcome.code, "download");
+    writeUpkeep(w.home, record);
+    writeSetUp(w.home, WHOLE);
+    writeLastRun(w.home, "ok");
+    assert.equal(updateCheck({ home: w.home, build }), "ok");
+    // One failure, and the same.
+    writeUpkeep(w.home, afterFinish(empty, build, { code: "install" }, true, t));
+    assert.equal(updateCheck({ home: w.home, build }), "ok");
+    // A finish that said updated but left set-up.json unwritten, and the same.
+    writeUpkeep(w.home, afterFinish(empty, build, { outcome: "updated" }, true, t));
+    assert.equal(updateCheck({ home: w.home, build }), "ok");
+    // What the updater recorded for this build after the finish's failure is still reported.
+    writeUpkeep(w.home, { ...record, outcome: { code: "needs-person", build: build.build, at: new Date(t + 3600000).toISOString() } });
+    assert.equal(updateCheck({ home: w.home, build }), "fail:needs-person");
+    // And while the finish is still to be done, the Mac is unfinished.
+    writeUpkeep(w.home, record);
+    writeSetUp(w.home, { ...WHOLE, build: 141, version: "1.4.1" });
+    assert.equal(updateCheck({ home: w.home, build }), "fail:unfinished");
   }));
 
   it("keeps the highest build this Mac has run, and never lowers it", () => withWorld((w) => {
