@@ -69,7 +69,8 @@ const status = (value) => {
   writeFileSync(`${file}.tmp`, typeof value === "string" ? value : JSON.stringify(value));
   renameSync(`${file}.tmp`, file);
 };
-const seen = ["REEL_KIT_HOME", "HF_HUB_OFFLINE", "PIP_NO_INDEX", "UV_OFFLINE", "HOME", "PATH", "TMPDIR", "CLAUDE_CODE_TMPDIR", "STUDIO_HF_ASK", "STUDIO_HF_ANSWERS"];
+const seen = ["REEL_KIT_HOME", "HF_HUB_OFFLINE", "PIP_NO_INDEX", "UV_OFFLINE", "HOME", "PATH", "TMPDIR", "CLAUDE_CODE_TMPDIR", "STUDIO_HF_ASK", "STUDIO_HF_ANSWERS",
+  "BASH_DEFAULT_TIMEOUT_MS", "BASH_MAX_TIMEOUT_MS", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "REEL_KIT_DEPTH_CPU"];
 /** What the worker's npx gave back for each call of the "hf" scenario. */
 const hfAnswers = [];
 function logged(extra = {}) {

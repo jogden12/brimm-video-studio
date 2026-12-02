@@ -30,9 +30,11 @@ own scripts that use HyperFrames (`storyboard.py`, `fxsandbox.py`, `fxclip.py`, 
 `board.py` in a style job) go the same way, with nothing for you to do. A HyperFrames call that ends 126 with a line starting "Studio's Reel Kit worker" was refused: it is not tried
 another way. HyperFrames' background removal runs only as `cutout.py` asks for it (Studio runs it in a sandbox of its own, with no
 network at all); when the cutout isn't set up on this Mac yet, Studio refuses it in a line that says so. A browser for
-an effect's own script is refused, in a line of its own. A call is stopped when the command that asked for it ends, so give a
-long command its time: pass a `timeout` of 600000 with `storyboard.py`, `fxsandbox.py`, `fxclip.py`, `cutout.py` and a card's
-`render`. Studio looks over the project
+an effect's own script is refused, in a line of its own. A call is stopped when the command that asked for it ends.
+Every command has ten minutes. One still running then is not stopped: Claude Code answers that it "was moved to the background", and
+it runs on until it ends or your job does. Never run it again (a second copy would run beside it), and never try to stop it or to read
+the output file that answer names: both are refused. It is done when what it makes is in `PROJECT`. Go on only with work that does
+not need it. Studio looks over the project
 before and after every run, once your process group has stopped (a process still holding the project open is noted, not stopped): one of Studio's
 own names anywhere in it, in any case or any letters the Mac's disk takes for the same name, that Studio did not write itself (it
 keeps its own list, where you can't reach it) is moved out of the project, to a place of Studio's you can't reach, and fails the run.
@@ -160,9 +162,11 @@ Read Reel Kit's mode file (`KIT/modes/HIFI.md`, `LOFI.md` or `SHOWCASE.md`, by `
 As Reel Kit's step 2: the first transcript (`words.py`), the pauses (`"BIN/ffmpeg" -protocol_whitelist file,pipe -i "PROJECT/source/clip.mp4" -af
 silencedetect=noise=-35dB:d=0.25 -f null -`, with the whitelist first), `KEEP`, `FRAMES`, `SHOTS`, `HOLD`, `PROMPT` and `FIXES`,
 then `cut.py --plan`, `cut.py` and `words.py` again. Copy `assets/aroll.mp4` to `public/clean.mp4` with `/bin/cp`. Run the
-cutout (`cutout.py`) in the foreground, with its `timeout` of 600000, when anything goes behind the head. It takes about 7 seconds
-for each second of the cut, so a long cut may not finish in ten minutes. A cutout that is refused or stopped for time is a refused
-step, as above: don't run it again.
+cutout (`cutout.py`) once, in the foreground, when anything goes behind the head. Here it runs on the CPU, 7 to 13 seconds for each
+second of the cut, and prints only "cutout: loading the model" until it ends; what HyperFrames or Studio said is in
+`PROJECT/work/cutout.log` once it has ended (the log is empty while it runs). If it is moved to the background, go on to beats, and
+before build look for `PROJECT/public/subject.webm`, which `cutout.py` writes last. A cutout that is refused, that fails, or whose
+`subject.webm` is still not there when the rest of build is done, is a refused step, as above: don't run it again.
 
 ### beats (Reel Kit's step 3)
 As Reel Kit's step 3, with these changes:
@@ -199,7 +203,9 @@ As Reel Kit's step 3, with these changes:
   (`REEL_KIT_DEPTH_CPU=1` among them). Name every file a command reads or writes by its whole path: a card's files (`still.jpg` among
   them) in `PROJECT/cards/<id>/`, an effect's frames in its own folder under `PROJECT/work/`. Read, Glob and Grep are your tools for
   finding and reading files (`path` is the folder's whole path and the pattern is relative to it): Bash has no `find`, `grep` or
-  `ls`. No web, no generators, no other agents, never render the video."
+  `ls`. Pass a `timeout` of 600000 with every `"PY"` command and every render. A command "moved to the background" is ended when you
+  report: never run it again, and say in your report which one did not finish. No web, no generators, no other agents,
+  never render the video."
   Give the places spelled as the job below spells them, with no `PATH=` prefix.
 - Review every still at full size; send fixes back to the same agent. With no helper agents, build each yourself from the same brief.
 - Layered effects (the room, tracks, depth) as Reel Kit's step 4, with the room only from the take (`EMPTY`), a clip of it she gave

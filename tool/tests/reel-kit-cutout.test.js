@@ -235,14 +235,17 @@ describe("the cutout's profile", () => {
 describe("what the worker is told of the cutout", () => {
   const text = readFileSync(new URL("../reel-kit/WORKER.md", import.meta.url), "utf8").replace(/\s+/g, " ");
 
-  it("no longer says the cutout is refused, and gives cutout.py the whole ten minutes a command may have", () => {
+  it("no longer says the cutout is refused, and runs cutout.py once, in the foreground, with the ten minutes every command has", () => {
     assert.doesNotMatch(text, /can't make the cutout yet|For now Studio refuses the background removal/);
-    assert.match(text, /pass a `timeout` of 600000 with (`[^`]+`, )+`cutout\.py`/);
+    assert.match(text, /Every command has ten minutes/);
+    assert.match(text, /Run the cutout \(`cutout\.py`\) once, in the foreground, when anything goes behind the head/);
   });
 
-  it("says what a refusal of the cutout means, and what to do when it is stopped for time", () => {
+  it("says what a refusal of the cutout means, how long it takes here, and what to do when it is moved to the background (RK7-1)", () => {
     assert.match(text, /cutout isn't set up on this Mac/);
-    assert.match(text, /about 7 seconds for each second/);
-    assert.match(text, /refused or stopped for time is a refused step/);
+    assert.match(text, /Here it runs on the CPU, 7 to 13 seconds for each second of the cut/);
+    assert.match(text, /what HyperFrames or Studio said is in `PROJECT\/work\/cutout\.log` once it has ended/);
+    assert.match(text, /If it is moved to the background, go on to beats, and before build look for `PROJECT\/public\/subject\.webm`, which `cutout\.py` writes last/);
+    assert.match(text, /A cutout that is refused, that fails, or whose `subject\.webm` is still not there when the rest of build is done, is a refused step/);
   });
 });

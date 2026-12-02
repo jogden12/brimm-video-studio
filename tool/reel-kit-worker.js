@@ -323,9 +323,17 @@ export function workerEnv({ home, node, base, tmp, slug, claudeTmp }) {
   const named = Object.fromEntries(["USER", "LOGNAME"].filter((k) => typeof base[k] === "string" && base[k] !== "").map((k) => [k, base[k]]));
   return {
     ...reelKitEnv({ home, node, base }), ...named, SHELL: "/bin/zsh", TMPDIR: tmp, CLAUDE_CODE_TMPDIR: claudeTmp ?? tmp,
-    [HF_ASK]: askDirOf(tmp), [HF_ANSWERS]: answersDirOf(reelKitHome(home), slug)
+    [HF_ASK]: askDirOf(tmp), [HF_ANSWERS]: answersDirOf(reelKitHome(home), slug),
+    // Every command of the worker and its helpers has ten minutes, never Claude Code's two (RK7-1, E1). Claude Code 2.1.334 moves a
+    // command still running then to the background, where it runs on (WORKER.md says what to do): never CLAUDE_CODE_DISABLE_BACKGROUND_TASKS,
+    // which would also take run_in_background out of the Agent tool's input, so the guard would refuse every helper agent.
+    BASH_DEFAULT_TIMEOUT_MS: String(WORKER_COMMAND_MS)
   };
 }
+
+/** How long each command of the worker's and its helpers' may run before Claude Code moves it to the background: ten minutes, the most
+    Claude Code gives a command (BASH_MAX_TIMEOUT_MS, which Studio leaves as it is). */
+export const WORKER_COMMAND_MS = 600000;
 
 /** The most bytes Claude Code (2.1.334) lets its own temp folder have, `<CLAUDE_CODE_TMPDIR>/claude-<uid>`: with a longer one it gives
     every command, as its TMPDIR and as a place the command may write whole, /tmp/claude-<uid>, the folder every Claude Code process of

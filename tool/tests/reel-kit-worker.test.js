@@ -27,7 +27,7 @@ import { ENVIRONMENT, studioFolder } from "../studio.js";
 import { CLAUDE_MODEL } from "../unedited.js";
 import {
   CLAUDE_TMP_MOST, JOBS, MAC_WAIT_MS, OWN_NAMES, WORKER_MODEL, WORKER_TOOLS, claudeTmpOf, enqueue, freshClaudeTmp, freshTmp, jobNotesFile, macLock, queuedOf, readWorkerStatus, workerStatusFile as statusFileOf, macWorkerFile, noteOwnFile, ownFile, processStart, queueFile, queuedFor, runJob, settingsFileOf, statusOf, stopLeftOver, stoppedLine, usageLimited, waitForMac,
-  WORKER_OFFERED, workerArgs, workerDecision, workerPrompt, workerSettings, workerStatusFile, workerTmp, hfProfileFile, hfCutoutProfileFile
+  WORKER_OFFERED, workerArgs, workerDecision, workerEnv, workerPrompt, workerSettings, workerStatusFile, workerTmp, hfProfileFile, hfCutoutProfileFile
 } from "../reel-kit-worker.js";
 import { takeEpisodeLock } from "../detached.js";
 import * as own from "../reel-kit-worker-own.js";
@@ -2851,3 +2851,36 @@ describe("what she puts in from-you/ gets names the worker's commands can carry 
     assert.deepEqual(readdirSync(outside), ["keep!.png"]);
   });
 });
+
+describe("a worker command's time limit (RK7-1, E1)", () => {
+  it("gives every command of the worker and its helpers ten minutes, never two, and never switches background tasks off", async () => {
+    // Claude Code 2.1.334 gives a command two minutes unless it asks for more, and moves one that reaches its limit to the background,
+    // where it runs on. CLAUDE_CODE_DISABLE_BACKGROUND_TASKS would stop it there, but would also take run_in_background out of the Agent
+    // tool's input, so the guard would refuse every helper agent; BASH_MAX_TIMEOUT_MS would lift the ten minutes for every command.
+    const w = world();
+    const env = workerEnv({ home: w.home, node: process.execPath, base: { HOME: w.home }, tmp: workerTmp(w.home, SLUG), slug: SLUG, claudeTmp: join(w.home, "cc") });
+    assert.equal(env.BASH_DEFAULT_TIMEOUT_MS, "600000");
+    assert.ok(!("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS" in env));
+    assert.ok(!("BASH_MAX_TIMEOUT_MS" in env));
+    // A job's claude is started with it; its helpers and their commands inherit it.
+    const claude = standIn(w);
+    assert.equal((await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude))).state, "storyboard");
+    const [run] = claude.runs();
+    assert.equal(run.env.BASH_DEFAULT_TIMEOUT_MS, "600000");
+    assert.ok(!("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS" in run.env) && !("BASH_MAX_TIMEOUT_MS" in run.env));
+  });
+
+  it("tells the worker and its helpers what Claude Code does with a command at its limit", () => {
+    const text = readFileSync(join(CHECKOUT, "tool", "reel-kit", "WORKER.md"), "utf8");
+    const flat = text.replace(/\s+/g, " ");
+    assert.match(flat, /Every command has ten minutes\. One still running then is not stopped: Claude Code answers that it "was moved to the background", and it runs on until it ends or your job does\./);
+    assert.match(flat, /Never run it again \(a second copy would run beside it\), and never try to stop it or to read the output file that answer names: both are refused\. It is done when what it makes is in `PROJECT`\. Go on only with work that does not need it\./);
+    // No list of commands that get the ten minutes: every command has them.
+    assert.doesNotMatch(flat, /give a long command its time/);
+    // A helper agent can't read WORKER.md: its limits, word for word in its prompt, say the same.
+    const from = text.indexOf('"Work only inside PROJECT.');
+    const limits = text.slice(from, text.indexOf('never render the video."', from) + 'never render the video."'.length).replace(/\s+/g, " ");
+    assert.match(limits, /A command "moved to the background" is ended when you report: never run it again, and say in your report which one did not finish\./);
+  });
+});
+

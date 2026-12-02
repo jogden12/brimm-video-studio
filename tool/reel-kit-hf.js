@@ -31,8 +31,9 @@
 //     its output read through a pipe and kept only from its end, and a fault in handling one request refuses that one alone.
 //   - Nothing a call starts outlives it: it leads a process group of its own, and what it started in groups of their own (puppeteer
 //     starts Chrome so) is found under it and stopped with it, SIGTERM first, so that HyperFrames closes its browser, then SIGKILL. A
-//     call is stopped when the command that asked for it has gone (the worker's own time limit ended it, say), when it has run as
-//     long as the job may, and when the server stops, which the runner awaits before it looks the project over.
+//     call is stopped when the command that asked for it has gone (its job ended, or the helper agent that ran it reported: Claude
+//     Code 2.1.334 moves a command past its ten minutes to the background, where it runs on, rather than ending it), when it has run
+//     as long as the job may, and when the server stops, which the runner awaits before it looks the project over.
 //
 // The final render's Python (reel-kit-render.js: Reel Kit's render.py, run with no network at all) asks the same way, and is served the
 // same way around its run, by the table's entry for that render alone (reel-kit-worker-tools.js finalWhy: its `check` and its `render -q
@@ -54,8 +55,9 @@ import { isRunning } from "./run.js";
     A call whose asking command has gone is stopped long before. */
 export const HF_MS = 4 * 3600 * 1000;
 /** How many HyperFrames calls run at once (each starts a Chrome). Reel Kit launches its card and effect builders together and each asks
-    on its own, as they would run side by side without Studio in between; the worker's own commands time out in minutes, so a call is
-    not kept waiting behind a small number. Past this many the rest wait their turn: a stop against a run that asks without end. */
+    on its own, as they would run side by side without Studio in between, so a call is not kept waiting behind a small number; a command
+    past its ten minutes runs on in the background (Claude Code 2.1.334), holding its place as long as it runs. Past this many the rest
+    wait their turn: a stop against a run that asks without end. */
 export const HF_AT_ONCE = 8;
 /** How many requests one run may make before Studio serves no more of them: far more than an edit asks for (a storyboard's frames, each
     card's and effect's checks, stills and renders), and a stop against code that asks without end. */
