@@ -119,14 +119,19 @@ func endedCode(noUpdate: Bool, failed: Bool, needsPerson: Bool) -> String {
 }
 
 /// What follows `said`. An update to install at a quit is handed over; one being installed now ends the run, whether or not it is
-/// being handed over, since the bundle is being swapped; a cycle that ends while the update is being handed over is waited past.
-func afterUpdater(_ said: UpdaterSaid, handingOver: Bool) -> UpkeepAct {
+/// being handed over, since the bundle is being swapped; a cycle that ends while the update is being handed over is waited past. A
+/// cycle that ends with no error, an update found and nobody needed, once unpacking began (`unpackingBegan`), left an update that
+/// waits for the quit, so it is handed over too: the hand-over then never depends on whether the updater says it will install at the
+/// quit before or after it says its cycle ended, and ending with 0 there would take the marker away with an install about to land.
+func afterUpdater(_ said: UpdaterSaid, handingOver: Bool, unpackingBegan: Bool) -> UpkeepAct {
     switch said {
     case .unpacking: return .keepWaiting
     case .onQuit: return .handOver
     case .installingNow: return .endInstalling
     case .ended(let noUpdate, let failed, let needsPerson):
-        return handingOver ? .keepWaiting : .end(endedCode(noUpdate: noUpdate, failed: failed, needsPerson: needsPerson))
+        if handingOver { return .keepWaiting }
+        if unpackingBegan && !noUpdate && !failed && !needsPerson { return .handOver }
+        return .end(endedCode(noUpdate: noUpdate, failed: failed, needsPerson: needsPerson))
     }
 }
 

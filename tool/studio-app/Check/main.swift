@@ -728,10 +728,12 @@ func updaterSaidOf(_ word: String) -> UpdaterSaid {
     }
 }
 
-/// after-updater <said> <handingOver yes|no>: { act, code }.
+/// after-updater <said> <handingOver yes|no> [<unpackingBegan yes|no>]: { act, code }. Unpacking has not begun unless it is said.
 func checkAfterUpdater(_ args: [String]) -> Never {
-    let words = exactly(2, args, "after-updater")
-    emit(upkeepActValue(afterUpdater(updaterSaidOf(words[0]), handingOver: yesNo(words[1]))))
+    let words = atLeast(2, args, "after-updater")
+    if words.count > 3 { fail("after-updater takes at most 3 words, and was given \(words.count).") }
+    let unpackingBegan = words.count == 3 ? yesNo(words[2]) : false
+    emit(upkeepActValue(afterUpdater(updaterSaidOf(words[0]), handingOver: yesNo(words[1]), unpackingBegan: unpackingBegan)))
 }
 
 /// time-up <now> <began> <unpackingSince|none>: null or { act, code }.

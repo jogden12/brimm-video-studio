@@ -147,11 +147,12 @@ func runSilentUpdate(app: String, updates: String) -> Int32 {
         }
     }
 
-    // 5: each thing the updater says, and each turn's clock, decide what follows.
+    // 5: each thing the updater says, and each turn's clock, decide what follows. Whether unpacking began is noted first, so a cycle
+    // that ends with nothing wrong after it is handed over, whichever of the updater's two last calls comes first.
     updater.onSaid = { said in
         guard result == nil else { return }
         if said == .unpacking && unpackingSince == nil { unpackingSince = now() }
-        result = outcome(afterUpdater(said, handingOver: handingOver))
+        result = outcome(afterUpdater(said, handingOver: handingOver, unpackingBegan: unpackingSince != nil))
     }
     updater.checkInBackground()
     let began = now()

@@ -714,6 +714,14 @@ describe("the app's sources", () => {
     assert.equal(indexesOf(text, "noLineNext(").length, 1, "UpkeepMain.swift asks noLineNext outside upkeepLine's unread");
   });
 
+  it("the updater's word that its cycle ended is read knowing whether unpacking began", () => {
+    const text = codeOf(source("UpkeepMain.swift"));
+    const said = text.slice(text.indexOf("updater.onSaid = {"), text.indexOf("updater.checkInBackground()"));
+    const began = said.indexOf("unpackingSince = now()");
+    const asked = said.indexOf("afterUpdater(said, handingOver: handingOver, unpackingBegan: unpackingSince != nil)");
+    assert.ok(began >= 0 && asked > began, "onSaid does not note the unpacking before it asks afterUpdater with it");
+  });
+
   it("the long upkeep run has no limit, and only the short ones do", () => {
     const text = codeOf(source("UpkeepMain.swift"));
     const long = topLevel(text, "func runUpkeep(");

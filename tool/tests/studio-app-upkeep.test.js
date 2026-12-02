@@ -168,6 +168,28 @@ describe("the updater's cycle", { skip: noChecker }, () => {
     assert.deepEqual(follows("ended:no:yes:no", "yes"), { act: "keepWaiting", code: null });
   });
 
+  // A cycle that ends with no error, with an update found, once unpacking has begun, leaves an update that waits for the quit: ending
+  // with 0 there would take the marker away with an install about to land.
+  it("a cycle that ends with nothing wrong after unpacking began is handed over, whichever of the two calls comes first", () => {
+    const follows = (said, handingOver, unpacked) => ask("after-updater", [said, handingOver, unpacked]);
+    assert.deepEqual(follows("ended:no:no:no", "no", "yes"), { act: "handOver", code: null });
+    assert.deepEqual(follows("ended:no:no:no", "no", "no"), { act: "end", code: "none" });
+    assert.deepEqual(follows("ended:yes:no:no", "no", "yes"), { act: "end", code: "none" });
+    assert.deepEqual(follows("ended:yes:yes:no", "no", "yes"), { act: "end", code: "none" });
+    assert.deepEqual(follows("ended:no:yes:no", "no", "yes"), { act: "end", code: "download" });
+    assert.deepEqual(follows("ended:no:yes:yes", "no", "yes"), { act: "end", code: "needs-person" });
+    assert.deepEqual(follows("ended:no:no:yes", "no", "yes"), { act: "end", code: "needs-person" });
+    assert.deepEqual(follows("ended:no:no:no", "yes", "yes"), { act: "keepWaiting", code: null });
+    assert.deepEqual(follows("unpacking", "no", "yes"), { act: "keepWaiting", code: null });
+    assert.deepEqual(follows("installing-now", "yes", "yes"), { act: "endInstalling", code: null });
+
+    // The two calls in each order, once unpacking has begun: the first hands over, and the second keeps the hand-over going.
+    assert.deepEqual(follows("on-quit", "no", "yes"), { act: "handOver", code: null });
+    assert.deepEqual(follows("ended:no:no:no", "yes", "yes"), { act: "keepWaiting", code: null });
+    assert.deepEqual(follows("ended:no:no:no", "no", "yes"), { act: "handOver", code: null });
+    assert.deepEqual(follows("on-quit", "yes", "yes"), { act: "handOver", code: null });
+  });
+
   it("thirty minutes end the cycle before unpacking; after unpacking begins, ten more hand it over", () => {
     const up = (now, began, since) => ask("time-up", [now, began, since]);
     assert.equal(up("1799", "0", "none"), null);
