@@ -113,7 +113,7 @@ import { ITEM_LISTS, CHECK_NAMES, SESSION_LABEL, SESSION_NAME_MOST, accountWhy, 
 import { isMedia } from "./lib.js";
 import { quotable, shellWord, studioFiles, studioFolder } from "./studio.js";
 import { UPDATE_SAY, brokenLine, buildOf, forThisMac, isInstalled, repairLine } from "./build.js";
-import { AGENT_LABEL, KICK_TIMEOUT_MS, launchdPid, updatingWaitedFile, updatingWhy } from "./busy.js";
+import { AGENT_LABEL, KICK_TIMEOUT_MS, launchdPid, noteChat, updatingWaitedFile, updatingWhy } from "./busy.js";
 import { UNFINISHED, unfinished } from "./set-up.js";
 import { checkForUpdate, updateLine } from "./update-check.js";
 import { LOCK_CHANGED, factsFor, lockFor, lockLoosened, trustWhy } from "./loosened.js";
@@ -7366,7 +7366,10 @@ export async function editMain(argv, deps = {}) {
   // Studio started itself (`--now`, `app --when-ready`), outside Claude Code, which holds a lock that the update waits for. A detached
   // run is started without CLAUDECODE (detached.js spawnDetached), and a chat can type `--now`.
   const env = ctx.deps.env || process.env;
-  const secondHalf = env.CLAUDECODE !== "1" && (rest[0] === "--now" || (command === "app" && rest[0] === "--when-ready"));
+  // A command a chat runs is noted first, before the marker's refusal: a refused command is still a chat using Studio, and an update
+  // waits until no chat has used it for ten minutes (busy.js quietWhy).
+  if (env.CLAUDECODE === "1") noteChat({ home: ctx.home, now: ctx.now() });
+  const secondHalf =env.CLAUDECODE !== "1" && (rest[0] === "--now" || (command === "app" && rest[0] === "--when-ready"));
   if (command !== "behind" && command !== "update" && !secondHalf) {
     const updatingLine = updatingWhy({ home: ctx.home, now: ctx.now() });
     if (updatingLine) {

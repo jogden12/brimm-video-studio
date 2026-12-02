@@ -1,0 +1,87 @@
+// busy.js says when the Mac is quiet: nothing is at work, and no chat has used BRIMM Video Studio in the last ten minutes. A chat's
+// last command is noted in chat-used.json, beside settings.json. Nothing of this machine is asked: every quietWhy call names no
+// background job, no live process and a temp folder of the made-up home's own.
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { CHAT_QUIET_MS, CHAT_RECENT, CHAT_UNTOLD, chatNoteFile, noteChat, quietWhy } from "../busy.js";
+import { lockFile } from "../run.js";
+import { runsFolder, settingsFile } from "../settings.js";
+
+const NOW = Date.parse("2026-12-05T14:03:22.000Z");
+
+/** Run `body` with a home of its own, removed after. */
+function withHome(body) {
+  const home = mkdtempSync(join(tmpdir(), "busy-quiet-"));
+  try {
+    return body(home);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+/** A temp folder of the made-up Mac's own, inside its home. */
+const tempOf = (home) => join(home, "its temp folder");
+
+/** quietWhy on the made-up Mac whose home is `home`, at NOW, asking nothing of this machine. */
+const quietOn = (home, options = {}) => quietWhy({ home, agentPid: null, alive: () => false, temp: tempOf(home), now: NOW, ...options });
+
+describe("quiet", () => {
+  it("names its note and its ten minutes", () => {
+    assert.equal(CHAT_QUIET_MS, 600000);
+    withHome((home) => assert.equal(chatNoteFile(home), join(dirname(settingsFile(home)), "chat-used.json")));
+    assert.equal(CHAT_RECENT, "A chat used BRIMM Video Studio in the last ten minutes.");
+    assert.equal(CHAT_UNTOLD, "Whether a chat is using BRIMM Video Studio could not be told.");
+  });
+
+  it("a chat's note holds one time and nothing else", () => {
+    withHome((home) => {
+      assert.equal(noteChat({ home, now: NOW }), true);
+      assert.equal(readFileSync(chatNoteFile(home), "utf8"), '{"at":"2026-12-05T14:03:22.000Z"}\n');
+      // Its temp file was renamed into place: nothing else is left in the support folder.
+      assert.deepEqual(readdirSync(dirname(chatNoteFile(home))), ["chat-used.json"]);
+    });
+  });
+
+  it("quiet is idle and no chat for ten minutes, and a note that cannot be read is not quiet", () => {
+    withHome((home) => {
+      assert.equal(quietOn(home), "");
+      assert.equal(noteChat({ home, now: NOW - 599999 }), true);
+      assert.equal(quietOn(home), CHAT_RECENT);
+      assert.equal(noteChat({ home, now: NOW - 600000 }), true);
+      assert.equal(quietOn(home), "");
+      // A clock put back: a note from more than ten minutes ahead is not a chat at work.
+      assert.equal(noteChat({ home, now: NOW + 600001 }), true);
+      assert.equal(quietOn(home), "");
+      writeFileSync(chatNoteFile(home), "{");
+      assert.equal(quietOn(home), CHAT_UNTOLD);
+      writeFileSync(chatNoteFile(home), '{"at":"soon"}\n');
+      assert.equal(quietOn(home), CHAT_UNTOLD);
+      rmSync(chatNoteFile(home));
+      mkdirSync(chatNoteFile(home));
+      assert.equal(quietOn(home), CHAT_UNTOLD);
+    });
+  });
+
+  it("what is at work comes first", () => {
+    withHome((home) => {
+      const file = lockFile("/Volumes/Work/Drop", runsFolder(home));
+      mkdirSync(runsFolder(home), { recursive: true });
+      writeFileSync(file, "4321");
+      utimesSync(file, new Date(NOW), new Date(NOW));
+      assert.equal(noteChat({ home, now: NOW }), true);
+      assert.equal(quietOn(home, { alive: () => true }), "An import is at work: it holds its lock (process 4321).");
+    });
+  });
+
+  it("a note that cannot be written gives false and throws nothing", () => {
+    withHome((home) => {
+      const support = dirname(settingsFile(home));
+      mkdirSync(dirname(support), { recursive: true });
+      writeFileSync(support, "a file where the support folder would be");
+      assert.equal(noteChat({ home, now: NOW }), false);
+    });
+  });
+});

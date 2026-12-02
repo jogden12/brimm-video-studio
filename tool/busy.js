@@ -4,6 +4,9 @@
 // `updating.json` in Studio's support folder, beside settings.json. The app writes it again every thirty seconds while it updates
 // Studio, and it is live for two minutes after it was last written, by the file's own time and never by its text: while it is live
 // no new work starts. idleWhy never looks at it: the marker stops work from starting, and idleWhy says whether work is still going.
+// It keeps the note of a chat's last command too, `chat-used.json` beside the marker, which edit.js writes at the start of every
+// command a chat runs. quietWhy says whether the Mac is quiet, which upkeep asks before it takes an update: nothing is at work
+// (idleWhy), and no chat has used Studio in the last ten minutes. A note that cannot be read is not quiet.
 // A line names a command at most, and never an episode's folder: its name can carry a client's name.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
@@ -131,6 +134,69 @@ export function endUpdating(options = {}) {
     if (kick) kick();
   } catch (e) {
     // The job looks again of its own accord.
+  }
+}
+
+/** How long a chat's last command keeps the Mac from being quiet: ten minutes. */
+export const CHAT_QUIET_MS = 600000;
+
+/** What is said while a chat has used Studio within CHAT_QUIET_MS. */
+export const CHAT_RECENT = "A chat used BRIMM Video Studio in the last ten minutes.";
+
+/** What is said when the note of a chat's last command could not be read: that it could not be told counts as not quiet. */
+export const CHAT_UNTOLD = "Whether a chat is using BRIMM Video Studio could not be told.";
+
+/** The note of a chat's last command: chat-used.json, in the folder settings.json is in. Its whole text is one time. */
+export const chatNoteFile = (home) => join(dirname(settingsFile(home)), "chat-used.json");
+
+/** Writes the note of a chat's last command with the time `now` (a number of ms): to a temp file beside it, then renamed into place.
+    The support folder is made when it is not there. False when the note could not be written. Never throws. */
+export function noteChat(options = {}) {
+  let temp = "";
+  try {
+    const { home = studioHome(), now = Date.now() } = options;
+    const file = chatNoteFile(home);
+    mkdirSync(dirname(file), { recursive: true });
+    temp = join(dirname(file), `.chat-used.json.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`);
+    writeFileSync(temp, `${JSON.stringify({ at: new Date(now).toISOString() })}\n`);
+    renameSync(temp, file);
+    return true;
+  } catch (e) {
+    try {
+      if (temp) rmSync(temp, { force: true });
+    } catch (e2) {
+      // A temp file that cannot be taken away is left.
+    }
+    return false;
+  }
+}
+
+/** Why the Mac is not quiet, in one line, or "" when it is: idleWhy's line when something is at work; else CHAT_RECENT when a chat's
+    note is less than CHAT_QUIET_MS before `now` and not more than CHAT_QUIET_MS after it; CHAT_UNTOLD when the note is there and
+    cannot be read, is not JSON, or holds no time that parses. No note is quiet. `options` are idleWhy's, and `now`. Never throws. */
+export function quietWhy(options = {}) {
+  try {
+    const idle = idleWhy(options);
+    if (idle) return idle;
+    const { home = studioHome(), now = Date.now() } = options;
+    let text;
+    try {
+      text = readFileSync(chatNoteFile(home), "utf8");
+    } catch (e) {
+      if (notThere(e)) return "";
+      return CHAT_UNTOLD;
+    }
+    let held;
+    try {
+      held = JSON.parse(text)?.at;
+    } catch (e) {
+      return CHAT_UNTOLD;
+    }
+    const at = typeof held === "string" ? Date.parse(held) : NaN;
+    if (Number.isNaN(at)) return CHAT_UNTOLD;
+    return now - at < CHAT_QUIET_MS && at - now <= CHAT_QUIET_MS ? CHAT_RECENT : "";
+  } catch (e) {
+    return CHAT_UNTOLD;
   }
 }
 
