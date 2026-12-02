@@ -3,19 +3,20 @@
 // run.lock in Studio's support folder, beside settings.json, and its text is the holder's process number and a line feed. It is made
 // only when it is not there (an exclusive create, its text in one write), so two runs never both take it. A run that has just made
 // it may not yet have written its number, so a lock whose text is not a process number counts as held, by nobody known, for
-// RUN_LOCK_FRESH_MS; older, it was left by a run that died, as is a lock whose holder is gone, and either is taken over at once. No
-// wait for it is endless: `waitForRun` gives up after RUN_LOCK_LIMIT_MS. `node run-lock.js run <program> …` waits for the lock, and
-// for an update under way (busy.js's marker), then runs the program holding it: Uninstall runs install.sh --remove through it, so
-// that it never stops a setup, a repair or an update in the middle, which would leave the Mac half-installed.
+// RUN_LOCK_FRESH_MS; older, it was left by a run that died. So was a lock whose holder is no live process of this user's, and one
+// written before this Mac's last boot, whose number may since have gone to a process started at log-in: a restart or a power cut
+// ends a holder without its letting go. Each is taken over at once. No wait for the lock is endless: `waitForRun` gives up after
+// RUN_LOCK_LIMIT_MS. `node run-lock.js run <program> …` waits for the lock, and for an update under way (busy.js's marker), then runs
+// the program holding it: Uninstall runs install.sh --remove through it, so that it never stops a setup, a repair or an update in
+// the middle, which would leave the Mac half-installed.
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { constants } from "node:os";
+import { constants, uptime } from "node:os";
 import { dirname, join } from "node:path";
 import { updatingWhy } from "./busy.js";
 import { homeRefusal, studioHome } from "./home.js";
 import { isMain } from "./is-main.js";
-import { isRunning } from "./run.js";
 import { settingsFile } from "./settings.js";
 
 /** How often a wait for the lock looks again: five seconds. */
@@ -86,13 +87,37 @@ function lockAt(file) {
   }
 }
 
+/** How far before this Mac's last boot a lock's time must be to show that it was left by a run the restart, shutdown or power cut
+    ended: a minute, on the safe side, since macOS moves the boot's time when the clock is stepped. */
+const BOOT_MARGIN_MS = 60000;
+
+/** This Mac's last boot, in ms: the clock less the time it has been up. */
+const bootedAt = () => Date.now() - uptime() * 1000;
+
+/**
+ * Whether `pid` can hold the lock: a live process of this user's. Every run that takes the lock (the window's setup, repair or
+ * update, upkeep, and Uninstall's run-lock.js) runs as this Mac's user, in that user's home, so a process of another user (kill
+ * says EPERM), root's among them, never holds it: a number the lock names that has gone to one of them was left by a run that died.
+ * run.js's isRunning, which counts EPERM as alive, stays as it is for the import's own lock.
+ */
+export function holderAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
 /**
  * What `lock` (lockAt's) says for a run of `pid`: { mine: true } when it names `pid`; { holder } when a live run holds it, `holder`
  * its process number, or 0 for a lock whose text is not a process number yet (a run that has just made it), younger than
- * RUN_LOCK_FRESH_MS; and { stale: true } when it was left by a run that died: its holder is gone, or its text is not a process
- * number and it is older. A time ahead of the clock counts as young only as far as RUN_LOCK_FRESH_MS.
+ * RUN_LOCK_FRESH_MS; and { stale: true } when it was left by a run that died: its time is before this Mac's last boot, whatever
+ * process has its number now and whatever `alive` says; its holder is gone; or its text is not a process number and it is older. A
+ * time ahead of the clock counts as young only as far as RUN_LOCK_FRESH_MS.
  */
 function judge(lock, pid, alive) {
+  if (lock.at < bootedAt() - BOOT_MARGIN_MS) return { stale: true };
   const holder = pidOf(lock.text);
   if (!holder) return Math.abs(Date.now() - lock.at) < RUN_LOCK_FRESH_MS ? { holder: 0 } : { stale: true };
   if (holder === pid) return { mine: true };
@@ -103,7 +128,7 @@ function judge(lock, pid, alive) {
     Never throws: a lock that cannot be read holds nothing. */
 export function runLockHolder(options = {}) {
   try {
-    const { home = studioHome(), pid = process.pid, alive = isRunning } = options;
+    const { home = studioHome(), pid = process.pid, alive = holderAlive } = options;
     const lock = lockAt(runLockFile(home));
     return lock ? (judge(lock, pid, alive).holder ?? 0) : 0;
   } catch (e) {
@@ -118,7 +143,7 @@ export function runLockHolder(options = {}) {
  * being there.
  */
 export function takeRunLock(options = {}) {
-  const { home = studioHome(), pid = process.pid, alive = isRunning } = options;
+  const { home = studioHome(), pid = process.pid, alive = holderAlive } = options;
   const file = runLockFile(home);
   const dir = dirname(file);
   mkdirSync(dir, { recursive: true });
@@ -182,7 +207,7 @@ export function waitForRun(options = {}) {
   const {
     home = studioHome(),
     pid = process.pid,
-    alive = isRunning,
+    alive = holderAlive,
     now = Date.now,
     sleep,
     limitMs = RUN_LOCK_LIMIT_MS,

@@ -2,9 +2,9 @@
 // folder, names the process that holds it. It runs on Linux.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, uptime } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { RUN_LOCK_BUSY, RUN_LOCK_EVERY_MS, RUN_LOCK_FRESH_MS, RUN_LOCK_LIMIT_MS, RUN_LOCK_WAIT, releaseRunLock, runLockFile, runLockHolder, takeRunLock, waitForRun } from "../run-lock.js";
@@ -34,9 +34,29 @@ function writeLock(home, text) {
 
 /** Sets the lock's file time `ms` before now. */
 function setTimeBack(home, ms) {
-  const at = new Date(Date.now() - ms);
-  utimesSync(runLockFile(home), at, at);
+  setTimeTo(home, Date.now() - ms);
 }
+
+/** Sets the lock's file time to `ms`, a time in ms. */
+function setTimeTo(home, ms) {
+  utimesSync(runLockFile(home), new Date(ms), new Date(ms));
+}
+
+/** This Mac's last boot, in ms. */
+const bootedAt = () => Date.now() - uptime() * 1000;
+
+/** A live process of this user's that sleeps: the caller kills it. */
+const sleeper = () => spawn("/bin/sleep", ["30"], { stdio: "ignore" });
+
+/** Whether process 1 is another user's, as launchd (or init) is to any user but root. */
+const OTHER_USER = (() => {
+  try {
+    process.kill(1, 0);
+    return false;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+})();
 
 /** Runs `node run-lock.js` with `words`, with a home and a temp folder of its own. */
 function runCli(home, words) {
@@ -119,6 +139,48 @@ describe("the one-run lock", () => {
         assert.deepEqual(readdirSync(dirname(runLockFile(home))), ["run.lock"]);
       });
     }
+  });
+
+  it("a lock naming a live process of this user holds; one naming another user's process, root's among them, does not", { skip: OTHER_USER ? false : "process 1 is this user's own here" }, () => {
+    withHome((home) => {
+      const child = sleeper();
+      try {
+        writeLock(home, `${child.pid}\n`);
+        assert.equal(runLockHolder({ home, pid: 4343 }), child.pid);
+        assert.deepEqual(takeRunLock({ home, pid: 4343 }), { taken: false, holder: child.pid });
+        assert.equal(readFileSync(runLockFile(home), "utf8"), `${child.pid}\n`);
+      } finally {
+        child.kill();
+      }
+      // Process 1 is launchd's (or init's): no run of this user's can hold it, so its number in the lock was left by a run that died.
+      writeLock(home, "1\n");
+      assert.equal(runLockHolder({ home, pid: 4343 }), 0);
+      assert.deepEqual(takeRunLock({ home, pid: 4343 }), { taken: true });
+      assert.equal(readFileSync(runLockFile(home), "utf8"), "4343\n");
+    });
+  });
+
+  it("a lock written before this Mac's last boot was left by a run that died, whoever has its number now", () => {
+    withHome((home) => {
+      const child = sleeper();
+      try {
+        // An hour before the boot: taken, though its number is a live process of this user's, and whatever `alive` says.
+        writeLock(home, `${child.pid}\n`);
+        setTimeTo(home, bootedAt() - 3600000);
+        assert.equal(runLockHolder({ home, pid: 4343 }), 0);
+        assert.equal(runLockHolder({ home, pid: 4343, alive: () => true }), 0);
+        assert.deepEqual(takeRunLock({ home, pid: 4343, alive: () => true }), { taken: true });
+        assert.equal(readFileSync(runLockFile(home), "utf8"), "4343\n");
+        assert.deepEqual(readdirSync(dirname(runLockFile(home))), ["run.lock"]);
+        // Half a minute before the boot is within the clock's margin: it still holds while its holder lives.
+        writeLock(home, `${child.pid}\n`);
+        setTimeTo(home, bootedAt() - 30000);
+        assert.equal(runLockHolder({ home, pid: 4343 }), child.pid);
+        assert.deepEqual(takeRunLock({ home, pid: 4343 }), { taken: false, holder: child.pid });
+      } finally {
+        child.kill();
+      }
+    });
   });
 
   it("a lock another run took while this one judged the old one stale is put back, and not taken", () => {

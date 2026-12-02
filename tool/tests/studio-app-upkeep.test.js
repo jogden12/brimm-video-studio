@@ -101,6 +101,37 @@ describe("upkeep's line and its paths", { skip: noChecker }, () => {
     });
     assert.deepEqual(ask("upkeep-line", ["relative/BRIMM Video Studio.app"]), { next: "none", updates: null, err: "" });
   });
+
+  // launchd starts upkeep again the moment it hands an update over, and that start can fall between the installer's two renames,
+  // when the bundle's node is not there: with the note fresh, another run comes soon instead of in a quarter of an hour.
+  it("a line that cannot be read while the note is fresh asks for another run soon", () => {
+    const noLine = (age) => ask("no-line", [age]);
+    assert.equal(noLine("10"), "again");
+    assert.equal(noLine("299"), "again");
+    assert.equal(noLine("-299"), "again");
+    assert.equal(noLine("300"), "none");
+    assert.equal(noLine("400"), "none");
+    assert.equal(noLine("-300"), "none");
+    assert.equal(noLine("none"), "none");
+
+    // upkeep-line given the note's age asks no-line only when the line will not do, or there is no program to run.
+    const silent = makeApp("exit 0");
+    assert.deepEqual(ask("upkeep-line", [silent.app, "10"], { env: silent.env }), { next: "again", updates: null, err: "" });
+    assert.deepEqual(ask("upkeep-line", [silent.app, "400"], { env: silent.env }), { next: "none", updates: null, err: "" });
+    assert.deepEqual(ask("upkeep-line", [silent.app, "none"], { env: silent.env }), { next: "none", updates: null, err: "" });
+    const garbled = makeApp(`printf '%s\\n' '{"next":"later","updates":"early"}'\nexit 1`);
+    assert.deepEqual(ask("upkeep-line", [garbled.app, "10"], { env: garbled.env }), { next: "again", updates: null, err: "" });
+    const none = makeApp(`printf '%s\\n' '{"next":"none","updates":"proven"}'`);
+    assert.deepEqual(ask("upkeep-line", [none.app, "10"], { env: none.env }), { next: "none", updates: null, err: "" });
+    const update = makeApp(`printf '%s\\n' '{"next":"update","updates":"early"}'`);
+    assert.deepEqual(ask("upkeep-line", [update.app, "10"], { env: update.env }), { next: "update", updates: "early", err: "" });
+    // A node that is not there, as between the installer's two renames.
+    const gone = makeApp("exit 0");
+    rmSync(join(gone.app, "Contents", "Resources", "node"), { recursive: true });
+    assert.deepEqual(ask("upkeep-line", [gone.app, "10"], { env: gone.env }), { next: "again", updates: null, err: "" });
+    assert.deepEqual(ask("upkeep-line", [gone.app, "none"], { env: gone.env }), { next: "none", updates: null, err: "" });
+    assert.deepEqual(ask("upkeep-line", ["relative/BRIMM Video Studio.app", "10"]), { next: "again", updates: null, err: "" });
+  });
 });
 
 describe("when the window waits, and when upkeep gives up", { skip: noChecker }, () => {

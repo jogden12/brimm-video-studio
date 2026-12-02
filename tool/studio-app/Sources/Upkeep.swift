@@ -1,7 +1,8 @@
 // Upkeep: the decisions of the windowless run that launchd starts with --upkeep. It reads upkeep.js's one line, which says whether to
-// start the updater, and decides what follows each thing the updater says, when its cycle is given up, when the update is handed over
-// to be installed, and when the window waits for an update under way. node makes every other decision and writes every file; this
-// file writes none. It imports only Foundation and names no type of the updater's own framework, so studio-check is compiled from it.
+// start the updater, and what follows when that line cannot be read; it decides what follows each thing the updater says, when its
+// cycle is given up, when the update is handed over to be installed, and when the window waits for an update under way. node makes
+// every other decision and writes every file; this file writes none. It imports only Foundation and names no type of the updater's
+// own framework, so studio-check is compiled from it.
 import Foundation
 
 /// What the window says when it is opened while upkeep is updating the app.
@@ -50,12 +51,22 @@ func upkeepCommand(app: String, words: [String]) -> Command? {
     return Command(program: node, arguments: [upkeep] + words)
 }
 
-/// Runs the plain upkeep.js through `run` and reads its line: what comes next, and what it said on stderr. Nothing comes next where
-/// there is no command line or its line will not do.
-func upkeepLine(app: String, run: (Command) -> (status: Int32, out: String, err: String)) -> (next: UpkeepNext, err: String) {
-    guard let command = upkeepCommand(app: app, words: []) else { return (next: UpkeepNext.none, err: "") }
+/// Runs the plain upkeep.js through `run` and reads its line: what comes next, and what it said on stderr. Where there is no command
+/// line or its line will not do, `unread` says what comes next, asked only then: nothing, unless upkeep gives it the note's rule.
+func upkeepLine(
+    app: String, run: (Command) -> (status: Int32, out: String, err: String), unread: () -> UpkeepNext = { UpkeepNext.none }
+) -> (next: UpkeepNext, err: String) {
+    guard let command = upkeepCommand(app: app, words: []) else { return (next: unread(), err: "") }
     let ran = run(command)
-    return (next: upkeepNext(ran.out) ?? UpkeepNext.none, err: ran.err)
+    return (next: upkeepNext(ran.out) ?? unread(), err: ran.err)
+}
+
+/// What comes next when upkeep.js could not be run or its line will not do, given the note's age in seconds (nil where there is no
+/// note). While the note is fresh, another run soon: launchd starts upkeep again the moment it hands an update over, and that start
+/// can fall between the installer's two renames, when the bundle's node is not there. Otherwise nothing, as before.
+func noLineNext(noteAge: Double?) -> UpkeepNext {
+    guard let noteAge, -upkeepNoteFresh < noteAge && noteAge < upkeepNoteFresh else { return UpkeepNext.none }
+    return .again
 }
 
 /// Studio's support folder in `home`, which holds the settings, and the note and the marker beside them.

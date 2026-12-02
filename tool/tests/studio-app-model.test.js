@@ -690,7 +690,7 @@ describe("the app's sources", () => {
   it("upkeep's step asks the decisions and decides nothing itself", () => {
     const text = codeOf(source("UpkeepMain.swift"));
     for (const name of [
-      "upkeepLine(", "otherCopies(", "gateNext(", "idleAfter(", "slept(", "idleGaveUp(", "afterUpdater(", "timeUp(", "handOverGoes(",
+      "upkeepLine(", "noLineNext(", "otherCopies(", "gateNext(", "idleAfter(", "slept(", "idleGaveUp(", "afterUpdater(", "timeUp(", "handOverGoes(",
       "allowedChannels(updates:", "runToEnd(", "CFUserNotificationDisplayNotice("
     ]) {
       assert.ok(text.includes(name), `UpkeepMain.swift never asks ${name}`);
@@ -705,6 +705,13 @@ describe("the app's sources", () => {
       const arm = before.slice(opened);
       assert.ok([".again", '"handed"', ".modificationDate"].some((word) => arm.includes(word)), `a return 75 follows none of its reasons: ${arm}`);
     }
+  });
+
+  it("a line that cannot be read asks the note's age, and only then", () => {
+    const text = codeOf(source("UpkeepMain.swift"));
+    const run = topLevel(text, "func runUpkeep(");
+    assert.match(run, /upkeepLine\(\s*app: app,[\s\S]*unread: \{ noLineNext\(noteAge: modifiedAge\(upkeepNoteFile\(home: [^\n]*\)\)\) \}/, "runUpkeep never gives upkeepLine the note's rule");
+    assert.equal(indexesOf(text, "noLineNext(").length, 1, "UpkeepMain.swift asks noLineNext outside upkeepLine's unread");
   });
 
   it("the long upkeep run has no limit, and only the short ones do", () => {

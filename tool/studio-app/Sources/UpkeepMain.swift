@@ -7,11 +7,22 @@
 import AppKit
 import Foundation
 
+/// The age in seconds of the file at `path`, from its modification time, or nil when there is no such file.
+private func modifiedAge(_ path: String) -> Double? {
+    guard let modified = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date else { return nil }
+    return Date().timeIntervalSince(modified)
+}
+
 /// Upkeep's run: the plain upkeep.js, whose line says what comes next. Its stderr is passed on to upkeep's log. Nothing gives 0,
-/// another run soon gives 75, and an update goes on to the windowless update. The plain upkeep.js has no time limit, since it may
-/// carry the engine's whole update and Studio Check; a limit would end node, and an engine whose input closes takes it as a cancel.
+/// another run soon gives 75, and an update goes on to the windowless update. Where upkeep.js could not be run or its line will not
+/// do, noLineNext decides from the note's age, read then. The plain upkeep.js has no time limit, since it may carry the engine's whole
+/// update and Studio Check; a limit would end node, and an engine whose input closes takes it as a cancel.
 func runUpkeep(app: String) -> Int32 {
-    let line = upkeepLine(app: app) { command in runToEnd(command, environment: ProcessInfo.processInfo.environment) }
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    let line = upkeepLine(
+        app: app,
+        run: { command in runToEnd(command, environment: ProcessInfo.processInfo.environment) },
+        unread: { noLineNext(noteAge: modifiedAge(upkeepNoteFile(home: home))) })
     if !line.err.isEmpty { try? FileHandle.standardError.write(contentsOf: Data(line.err.utf8)) }
     switch line.next {
     case .none:
@@ -168,11 +179,7 @@ func runSilentUpdate(app: String, updates: String) -> Int32 {
 /// Whether an update is under way, so the window shows the notice instead of opening: the ages of the note and the marker, from
 /// their modification times, asked of windowWaits.
 func updateUnderWay(home: String) -> Bool {
-    func age(_ path: String) -> Double? {
-        guard let modified = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date else { return nil }
-        return Date().timeIntervalSince(modified)
-    }
-    return windowWaits(noteAge: age(upkeepNoteFile(home: home)), markerAge: age(updatingMarkerFile(home: home)))
+    windowWaits(noteAge: modifiedAge(upkeepNoteFile(home: home)), markerAge: modifiedAge(updatingMarkerFile(home: home)))
 }
 
 /// macOS's own notice that the app is updating itself. It needs no application object and does not wait for a click.

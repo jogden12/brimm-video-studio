@@ -16,8 +16,7 @@ import { studioCheck as checkThisMac } from "../health.js";
 import { writeLastRun } from "../health-status.js";
 import { toolchainDiffers, toolchainHolds } from "../hyperframes.js";
 import { isMain } from "../is-main.js";
-import { RUN_LOCK_BUSY, RUN_LOCK_EVERY_MS, RUN_LOCK_LIMIT_MS, RUN_LOCK_WAIT, releaseRunLock, takeRunLock } from "../run-lock.js";
-import { isRunning } from "../run.js";
+import { RUN_LOCK_BUSY, RUN_LOCK_EVERY_MS, RUN_LOCK_LIMIT_MS, RUN_LOCK_WAIT, holderAlive, releaseRunLock, takeRunLock } from "../run-lock.js";
 import { writeSetUp } from "../set-up.js";
 import { DEV_REFUSAL, defaultDropFolder, downloadsFolder, dropFolderOf, episodesFolder, exportsFolderOf, folderWords } from "../settings.js";
 import { studioFolder } from "../studio.js";
@@ -641,9 +640,9 @@ const endCodeOf = (e) => (e instanceof Stop ? (e.reason.kind === "cancel" ? "sto
     list (its program and first arguments). `why` says what is at work on this Mac, `wait` waits, `now` gives the time, `look` looks in
     a folder as the import does but writes no note of it, `stages` stage the model, the HyperFrames tools and Chrome,
     `studioCheck` is Studio Check (health.js's), run as the part `check` at the end of a run that went well, and `alive` says whether
-    the process that holds the one-run lock is still running. A setup, repair or update holds that lock from before it is under way
-    to its very end; a status run takes none. */
-export async function runSetup({ argv, input, output, errors, home, checkout, programs, why, wait, now, look = peekAt, applications = "/Applications", pty = true, stages = { model: stageModel, cli: stageCli, chrome: stageChrome }, studioCheck = checkThisMac, alive = isRunning }) {
+    the process that holds the one-run lock is still running (run-lock.js's holderAlive: a live process of this user's). A setup,
+    repair or update holds that lock from before it is under way to its very end; a status run takes none. */
+export async function runSetup({ argv, input, output, errors, home, checkout, programs, why, wait, now, look = peekAt, applications = "/Applications", pty = true, stages = { model: stageModel, cli: stageCli, chrome: stageChrome }, studioCheck = checkThisMac, alive = holderAlive }) {
   const send = emitter(output);
   const build = buildOf(checkout);
   const contact = build.support ? { contact: build.support } : {};

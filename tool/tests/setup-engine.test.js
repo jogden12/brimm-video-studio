@@ -7,8 +7,8 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir, uptime } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { accessFile } from "../access.js";
@@ -632,6 +632,36 @@ describe("the one-run lock, and an update from upkeep", () => {
       assert.equal(waits, 0);
       assert.equal(existsSync(runLockFile(m.home)), false);
     });
+  });
+
+  it("a lock left before this Mac's last boot, or naming another user's process, is taken at once", async () => {
+    const otherUser = (() => {
+      try {
+        process.kill(1, 0);
+        return false;
+      } catch (e) {
+        return e.code === "EPERM";
+      }
+    })();
+    for (const left of ["before the boot", "another user's"]) {
+      if (left === "another user's" && !otherUser) continue;
+      await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
+        answering(m);
+        // A restart or a power cut ended the run that held it, and its number went to a live process, this user's or root's.
+        const child = liveHolder();
+        lockFor(m, left === "before the boot" ? child.pid : 1);
+        if (left === "before the boot") {
+          const at = new Date(Date.now() - uptime() * 1000 - 3600000);
+          utimesSync(runLockFile(m.home), at, at);
+        }
+        let t = Date.parse("2026-12-02T10:00:00.000Z");
+        const { code, events } = await go(m, { run: "update", now: () => new Date(t), wait: async (ms) => { t += ms; } });
+        assert.equal(code, 0, `${left}: ${JSON.stringify(lastOf(events))}`);
+        assert.equal(waitedFor(events), false, left);
+        assert.equal(lastOf(events).outcome, "updated", left);
+        assert.equal(existsSync(runLockFile(m.home)), false, left);
+      });
+    }
   });
 
   it("the lock is held while the installer runs, and let go however the run ends", async () => {

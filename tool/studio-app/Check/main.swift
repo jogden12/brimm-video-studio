@@ -645,11 +645,16 @@ func checkUpkeepCommand(_ args: [String]) -> Never {
     emit(commandValue(upkeepCommand(app: words[0], words: Array(words.dropFirst()))))
 }
 
-/// upkeep-line <app>: runs the app's upkeep.js with the checker's own environment and prints { next, updates, err }, `updates` being
-/// the word of an update only.
+/// upkeep-line <app> [<noteAge|none>]: runs the app's upkeep.js with the checker's own environment and prints { next, updates, err },
+/// `updates` being the word of an update only. Given the note's age, a line that will not do is answered by noLineNext, as upkeep's run
+/// answers it; without it, by nothing.
 func checkUpkeepLine(_ args: [String]) -> Never {
-    let words = exactly(1, args, "upkeep-line")
-    let line = upkeepLine(app: words[0], run: { runToEnd($0, environment: ProcessInfo.processInfo.environment) })
+    let words = atLeast(1, args, "upkeep-line")
+    if words.count > 2 { fail("upkeep-line takes at most 2 words, and was given \(words.count).") }
+    let noteAge = words.count == 2 ? ageOf(words[1]) : nil
+    let line = upkeepLine(
+        app: words[0], run: { runToEnd($0, environment: ProcessInfo.processInfo.environment) },
+        unread: { words.count == 2 ? noLineNext(noteAge: noteAge) : UpkeepNext.none })
     let (next, updates): (String, Any)
     switch line.next {
     case .none: (next, updates) = ("none", NSNull())
@@ -657,6 +662,11 @@ func checkUpkeepLine(_ args: [String]) -> Never {
     case .update(let word): (next, updates) = ("update", word)
     }
     emit(["next": next, "updates": updates, "err": line.err])
+}
+
+/// no-line <noteAge|none>: what comes next when upkeep.js's line cannot be read, as upkeep-next prints it.
+func checkNoLine(_ args: [String]) -> Never {
+    emit(upkeepNextValue(noLineNext(noteAge: ageOf(exactly(1, args, "no-line")[0]))))
 }
 
 /// upkeep-files <home>: { support, note, marker }.
@@ -803,6 +813,7 @@ case "updating-commands": checkUpdatingCommands(rest)
 case "upkeep-next": checkUpkeepNext(rest)
 case "upkeep-command": checkUpkeepCommand(rest)
 case "upkeep-line": checkUpkeepLine(rest)
+case "no-line": checkNoLine(rest)
 case "upkeep-files": checkUpkeepFiles(rest)
 case "window-waits": checkWindowWaits(rest)
 case "slept": checkSlept(rest)
