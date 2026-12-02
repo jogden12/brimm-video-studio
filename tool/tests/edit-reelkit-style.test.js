@@ -843,6 +843,55 @@ describe("a change's working copy is read only as a folder of the change's own (
     assert.deepEqual((await style(w, ["back"])).said, [STYLE_SAY.noBackups], "no copy of her pack kept for it");
   });
 
+  it("stages nothing of another pack when the change's style is swapped for a link between the going in and the staging", async () => {
+    const w = world();
+    assert.equal((await style(w, ["change", "Make the captions a little bigger."])).code, 0);
+    const ran = await runChange(w, { captions: { hifi: { size: 60 } } });
+    assert.equal(ran.code, 0, ran.said.join("\n"));
+    const dir = changeDir(w.t.home, ran.stamp);
+    assert.deepEqual(herLines((await style(w, ["show"])).said), [STYLE_SAY.ready]);
+    const page = pageOf(w.t.home, `style-${ran.stamp}`);
+    const other = otherPack(w, dir);
+    // `show` goes into the working copy (a folder of the change's own, looked at as it goes in) and takes where it is; staging
+    // then reads the board by that path. Right after the path is taken, a process the style job left moves the working copy
+    // away and puts a link to another valid pack at its path.
+    const styleAt = realpathSync.native(join(dir, "style"));
+    let swapped = false;
+    const swapOnce = (at) => {
+      if (swapped || at !== styleAt) return;
+      swapped = true;
+      renameSync(join(dir, "style"), join(dir, "style away"));
+      symlinkSync(other, join(dir, "style"));
+    };
+    const [cwd, native] = [process.cwd, realpathSync.native];
+    process.cwd = () => {
+      const at = cwd.call(process);
+      swapOnce(at);
+      return at;
+    };
+    realpathSync.native = (path, ...rest) => {
+      const at = native(path, ...rest);
+      if (path === ".") swapOnce(at);
+      return at;
+    };
+    let shown;
+    try {
+      shown = await style(w, ["show"]);
+    } finally {
+      process.cwd = cwd;
+      realpathSync.native = native;
+    }
+    assert.ok(swapped, "the swap was made inside the pin, after the path was taken");
+    assert.deepEqual([shown.code, herLines(shown.said)], [1, [STYLE_SAY.notStaged]]);
+    const now = pageOf(w.t.home, `style-${ran.stamp}`);
+    assert.equal(now.version, page.version, "no new version of the page");
+    assert.notEqual(readFileSync(join(now.stage, "img", "hifi.jpg"), "utf8"), "another pack's frame", "and nothing of the other pack on it");
+    // The working copy itself, wherever it was moved, staged as itself: put back, it is shown as before.
+    rmSync(join(dir, "style"));
+    renameSync(join(dir, "style away"), join(dir, "style"));
+    assert.deepEqual(herLines((await style(w, ["show"])).said), [STYLE_SAY.ready]);
+  });
+
   it("copies nothing into her pack when the change's style is swapped for a link just after her yes looked at it", async () => {
     const w = world();
     const before = filesOf(w.her);

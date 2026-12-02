@@ -45,14 +45,16 @@
 // public/index.html, and never in BRIMM Video's folder, the drop folder, her folder (~/BRIMM Video Studio), or the work folder's own
 // places (.reel-kit, .toolchain and .runs). A place is judged by the folder itself (its device and inode), each folder on the way up
 // from the project looked at, so that the same folder typed in another case, reached through a link, or spelt through the Data volume
-// (/System/Volumes/Data/Users/…, which realpath leaves as typed) is the same folder.
+// (/System/Volumes/Data/Users/…, which realpath leaves as typed) is the same folder. The project is also held to the work folder's
+// own spelling: the worker's settings and Studio's profile name it by its path, and the sandbox goes by the disk's own.
 //
 // A dry run, away from a real Mac's state: RK21_HOME (a made-up home, never the real one), with RK21_SANDBOX_EXEC and RK21_CLAUDE
 // (stand-ins). Either stand-in without a made-up RK21_HOME is refused, so that one left over from a dry run never makes `serve` run the
 // real HyperFrames with a stand-in for the sandbox; and a dry run of `worker` or `probe` without RK21_CLAUDE is refused, so that the
-// real claude never runs against a made-up home. A made-up home keeps nothing of the real one: it is refused when it is the real home
-// by any spelling, and when its work folder or its BRIMM Video folder (the settings, the Mac's lock) is the real home's, reached
-// through a link, or lies in it.
+// real claude never runs against a made-up home. A made-up home is refused when it is the real home by any spelling; when any place
+// a run reads, writes or runs in it (the list is at the check) is reached through a link, however deep; and when such a place lies
+// in the real home's work folder or BRIMM Video folder, or holds one of them. What is not looked at: links inside the folders a
+// run only reads (KIT's own files, the toolchain's packages).
 //
 // Every place a run leaves something (for the tidy-up; ~ is the home it works in):
 //   - the worker's settings and Studio's profile beside them, and the probe's settings:
@@ -75,12 +77,12 @@
 import { spawn, spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const TOOL = fileURLToPath(new URL("../../tool/", import.meta.url));
 const from = (name) => import(join(TOOL, name));
-const { HF_ANSWERS, HF_ASK, PIN, binDir, hfCli, hyperframesPins, kitDir, npxAsks, reelKitEnv, reelKitHome } = await from("reel-kit.js");
+const { HF_ANSWERS, HF_ASK, PIN, binDir, hfCli, hyperframesPins, kitDir, npxAsks, reelKitEnv, reelKitHome, venvPython } = await from("reel-kit.js");
 const { answersDirOf, askDirOf, serveHyperframes } = await from("reel-kit-hf.js");
 const { SANDBOX_EXEC, programsOf, renderProfile } = await from("reel-kit-profile.js");
 const { asideDir, freshTmp, hfProfileFile, macLock, macWorkerFile, processStart, settingsFileOf, stopLeftOver, sweepProject, workerEnv, workerTmp } = await from("reel-kit-worker.js");
@@ -147,14 +149,41 @@ const dry = Boolean(givenHome) && !realHomes.includes(realOf(givenHome)) && !tru
 const standIns = ["RK21_SANDBOX_EXEC", "RK21_CLAUDE"].filter((name) => process.env[name]);
 if (standIns.length && !givenHome) refuse(`${standIns.join(" and ")} is a stand-in for a dry run, and RK21_HOME is not set: unset it for a real run, or set RK21_HOME to a made-up home.`);
 if (standIns.length && !dry) refuse(`${standIns.join(" and ")} is a stand-in for a dry run, and RK21_HOME is the real home: a dry run needs a made-up home.`);
-// A made-up home keeps nothing of the real one. Its work folder (with Reel Kit's tools, the toolchain and the runs' records in it)
-// and its BRIMM Video folder (the settings, the Mac's lock and record, the worker's settings) are its own: never the real home's
-// reached through a link, and never a folder in the real home's.
+/** The first link on the way from the folder `top` down to `path`, a path in it, or null: each part that is there is looked at
+    itself (what is not there yet has nothing below it). */
+const linkOnTheWay = (top, path) => {
+  const way = relative(top, path);
+  if (way === "" || way.startsWith("..")) return null;
+  let at = top;
+  for (const part of way.split(sep)) {
+    at = join(at, part);
+    let seen;
+    try {
+      seen = lstatSync(at);
+    } catch {
+      return null;
+    }
+    if (seen.isSymbolicLink()) return at;
+  }
+  return null;
+};
+// A made-up home keeps nothing of the real one. Every place a run reads, writes or runs in it is its own: its work folder (Reel
+// Kit's tools, npx and Python, the toolchain and HyperFrames in it, the temp folder, the answers' place, the runs' records) and
+// its BRIMM Video folder (the settings, the Mac's lock and record, the worker's settings, Studio's profile, what a look sets
+// aside). None is reached through a link, at any depth; none lies in the real home's work folder or BRIMM Video folder; and none
+// holds one of those.
 if (dry) {
+  const made = realOf(givenHome);
   const realPlaces = trueHomes.flatMap((one) => [workFolder(one), dirname(settingsFile(one))]);
-  const own = [workFolder(givenHome), reelKitHome(givenHome), dirname(kitDir(givenHome)), runsFolder(givenHome), dirname(settingsFile(givenHome))];
-  const kept = own.find((place) => realPlaces.some((real) => within(real, place)));
-  if (kept !== undefined) refuse(`RK21_HOME's ${kept} is the real home's own, or lies in it: a dry run needs a made-up home that keeps nothing of the real home.`);
+  const own = [
+    workFolder(made), reelKitHome(made), dirname(kitDir(made)), runsFolder(made), dirname(settingsFile(made)), settingsFile(made),
+    settingsFileOf(made, SLUG), hfProfileFile(made, SLUG), macLock(made), macWorkerFile(made), asideDir(made, SLUG),
+    workerTmp(made, SLUG), askDirOf(workerTmp(made, SLUG)), answersDirOf(reelKitHome(made), SLUG), join(binDir(made), "npx"), kitDir(made), hfCli(made), venvPython(made)
+  ];
+  const link = own.map((place) => linkOnTheWay(made, place)).find((at) => at !== null);
+  if (link !== undefined) refuse(`RK21_HOME's ${link} is a link: a dry run needs a made-up home that keeps nothing of the real home, each of its places its own.`);
+  const kept = own.find((place) => realPlaces.some((real) => within(real, place) || within(place, real)));
+  if (kept !== undefined) refuse(`RK21_HOME's ${kept} is the real home's own, lies in it, or holds it: a dry run needs a made-up home that keeps nothing of the real home.`);
 }
 if (dry && ["worker", "probe"].includes(command) && !process.env.RK21_CLAUDE) refuse("A dry run of the worker or the probe needs RK21_CLAUDE: the real claude is never run against a made-up home.");
 
@@ -187,6 +216,10 @@ for (const [place, named] of [[read.settings.root, "BRIMM Video's folder"], [dro
   if (typeof place === "string" && place !== "" && within(place, realProject)) refuse(`The project ${typed} is in ${named} (${place}): RK21 runs only in a folder of the work folder.`);
 }
 if (idOf(realProject) === idOf(work) || !within(work, realProject)) refuse(`The project ${typed} is not in the work folder (${workFolder(home)}): RK21 runs only there.`);
+// In the work folder, and by the work folder's own spelling: the same folder through another spelling of its path (the Data
+// volume's) is refused too. The worker's settings and Studio's profile name the project by its path, and the sandbox goes by
+// the disk's own spelling.
+if (realProject !== work && !realProject.startsWith(work.endsWith(sep) ? work : work + sep)) refuse(`The project ${typed} is in the work folder by another spelling of its path than the work folder's own (${work}): give it by that spelling.`);
 // The work folder's own places: Reel Kit's (the npx, the answers' place, the temp folders), the toolchain and the runs' records.
 for (const place of [reelKitHome(home), dirname(kitDir(home)), runsFolder(home)]) {
   if (within(place, realProject)) refuse(`The project ${typed} is in ${place}, one of the work folder's own places: RK21 runs only in a folder of the work folder.`);

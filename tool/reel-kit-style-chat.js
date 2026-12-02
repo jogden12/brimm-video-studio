@@ -32,7 +32,7 @@
 // arguments (style.py's style.json, board.py's --pack), so REEL_KIT_HOME stays the real one, where they find GSAP, HyperFrames and the tools.
 //
 // Everything she reads is in her words: never a path or a command for her to type.
-import { lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { chatOf } from "./app.js";
 import { releaseEpisodeLock, startDetached, takeEpisodeLock } from "./detached.js";
@@ -142,7 +142,7 @@ const NOT_OWN = Symbol("not the change's own working copy");
     (reel-kit-state.js pinned, one step into `style`), and give what it gives. What this holds is the going in: `style` is looked at
     once, then, and is the change's own folder, never a link. What `fn` then reads by relative names ("." being the copy) is read in
     that very folder, whatever is put at its path afterwards: the look over a change and her yes read so. What `fn` reads by a path
-    is not: show's staging does, and says there what holds for it.
+    is not held by the going in alone: show's staging reads so, and says there what it adds.
     `style/` is in the style job's write root, so the job could leave a link there to another pack (another project's, a copy kept in
     her pack), and a read through it would show, or copy into her pack, what is not this change. A `style` that is a link or no folder,
     or a change whose path is a link or not there, gives NOT_OWN, having run nothing. */
@@ -278,9 +278,9 @@ function chatHolds(ctx) {
 
 /** Stage a style board in her folder (storyboard-opening.js stagePage, kind "style-board") and say the publish for her chat: true, or false
     having said nothing. */
-function stageBoard(ctx, h, { from, slug, title }) {
+function stageBoard(ctx, h, { from, holder, slug, title }) {
   try {
-    stagePage(ctx.home, studioFolder(ctx.home), { from, slug, kind: "style-board", title });
+    stagePage(ctx.home, studioFolder(ctx.home), { from, holder, slug, kind: "style-board", title });
   } catch {
     return false;
   }
@@ -307,11 +307,16 @@ async function show(ctx, more, h) {
     if (state === "working") return tell(ctx, STYLE_SAY.working(step));
     if (state === "stopped") return tell(ctx, STYLE_SAY.stopped(step, why === "usage"));
     // Staged from the change's working copy. inOwnPack looks at style/ once, as it goes in: a link there, or no folder, stages
-    // nothing. The board is then read by its path (process.cwd() is the path as it was gone into, not the folder the process is
-    // in), through stagePage, whose own looks refuse a link on the way and a file that changed under the read. So what a style job
-    // still alive puts at style/ after that one look is followed only when it is a real folder: one of the job's own making, which
-    // holds nothing the job could not have written into style/ itself.
-    const staged = inOwnPack(pending.dir, () => stageBoard(ctx, h, { from: join(process.cwd(), "board"), slug: pending.state.slug, title: "Your Reel Kit style, changed" }));
+    // nothing. Inside, the folder the process is in is taken twice: what it is (its device and inode) and where it is now (its real
+    // path, wherever it was moved since). stagePage reads the board by that path, and first looks at what the path leads to: when
+    // that is no longer this very folder (a link a style job still alive put there, or another folder), nothing is staged. Past
+    // that look it reads part by part, refusing a link on the way and a file that changed under the read, so the one thing still
+    // followed is a real folder put at that path afterwards: one of the job's own making, which holds nothing the job could not
+    // have written into style/ itself.
+    const staged = inOwnPack(pending.dir, () => {
+      const here = statSync(".");
+      return stageBoard(ctx, h, { from: join(realpathSync.native("."), "board"), holder: `${here.dev}:${here.ino}`, slug: pending.state.slug, title: "Your Reel Kit style, changed" });
+    });
     if (staged !== true) return refuse(ctx, STYLE_SAY.notStaged);
     ctx.say(STYLE_SAY.ready);
     return 0;

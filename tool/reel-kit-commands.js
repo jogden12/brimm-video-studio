@@ -941,9 +941,10 @@ async function localPage(ctx, edit) {
   });
   if (start.why) return refuse(ctx, start.why === "kit" ? EDIT_SAY.notSetUp : STORYBOARD_SAY.localFailed);
   const startOf = kit.startOf ?? processStart;
-  // One local page at a time: the one before it is closed first. One that can't be told, or won't go, is left: the new page then
-  // finds the port taken, and says it couldn't be opened.
-  await closeLocal(ctx, startOf);
+  // One local page at a time: the one before it is closed first. While that one can't be told, or won't go, no new page is
+  // started: a new page's record would take the place of the old one's, and the page still up would be one no record names, never
+  // stopped again, with her go's job started beside it. Its record stays as it is.
+  if (!(await closeLocal(ctx, startOf))) return refuse(ctx, STORYBOARD_SAY.localFailed);
   let pid;
   let out;
   try {
@@ -1043,9 +1044,14 @@ async function closeLocal(ctx, startOf, dir) {
   const kit = kitOf(ctx);
   const wait = kit.wait ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   const kill = kit.pageKill ?? ((target, signal) => process.kill(target, signal));
-  await stopCall(now.pid, { grace: kit.pageGraceMs ?? 3000, gone: () => !ctx.alive(now.pid), wait, start: now.start, child: false, kill });
+  // `ps` as stopping asks it (a test's stand-in: `pagePs`, a name of its own, so that a stand-in for another command's runs is
+  // never taken for it).
+  const ps = kit.pagePs ?? spawnSync;
+  // The record's start goes with it: a number that is another process's by stopCall's own first look is not the page, and nothing
+  // of it is signalled.
+  await stopCall(now.pid, { grace: kit.pageGraceMs ?? 3000, gone: () => !ctx.alive(now.pid), wait, run: ps, start: now.start, child: false, kill });
   for (let waited = 0; ; waited += 50) {
-    const rows = processesNow();
+    const rows = processesNow(ps);
     if (rows !== null) {
       // Its number is another process's now: the page went, and the number was given again.
       const leader = rows.find((row) => row.pid === now.pid);

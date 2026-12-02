@@ -30,6 +30,7 @@ import { kitDir, venvPython } from "../reel-kit.js";
 import { markReady, standInSandbox } from "./reel-kit-ready.js";
 import { EDIT_SAY, notesFile, readNotes, STORYBOARD_SAY } from "../reel-kit-commands.js";
 import { entryOf, readState, writeState } from "../reel-kit-project.js";
+import { processStart } from "../reel-kit-worker.js";
 import { episodeWork } from "../settings.js";
 import { FOLDER, ID } from "./episodes.js";
 import { episode } from "./phase4.js";
@@ -920,12 +921,110 @@ describe("reelkit storyboard", () => {
     for (const how of ["its start unread", "its record unwritten"]) {
       const w = edited();
       if (how === "its start unread") w.reelKit.startOf = () => null;
-      // A folder that is not empty at the record's own path: the record can't be put there.
-      else mkdirSync(join(recordOf(w), "in the way"), { recursive: true });
+      // A folder under the very name the record is written under before it is put in place (this test runs Studio in its own
+      // process): the write fails, and nothing is in the way of the look before the start.
+      else mkdirSync(`${recordOf(w)}.${process.pid}.writing`, { recursive: true });
       const r = await reelkit(w, ["storyboard", FOLDER, SLUG, "local"]);
       assert.deepEqual([r.code, r.said], [1, [STORYBOARD_SAY.localFailed]], how);
       assert.deepEqual(w.opened, [], how);
-      await waitFor(() => pagesOf(w).length === 0);
+      assert.equal(w.sandboxRuns().length <= 1, true, how);
+      // Ended by Studio, at once: the stand-in page left alone lives 20 seconds.
+      await waitFor(() => pagesOf(w).length === 0, 3000);
+      assert.ok(!existsSync(recordOf(w)), `${how}: no record of a page that is not left running`);
+    }
+  });
+
+  it("starts no second local page while the one before it can't be closed, and keeps its record: her go still sees that page", async () => {
+    for (const how of ["its start unread now", "signals that end nothing"]) {
+      const w = edited();
+      const r = await reelkit(w, ["storyboard", FOLDER, SLUG, "local"]);
+      assert.equal(r.code, 0, r.said.join("\n"));
+      const kept = readFileSync(recordOf(w), "utf8");
+      const first = JSON.parse(kept).pid;
+      try {
+        // The start of the page that is up can't be read (of that page alone: a new page's could be), or it can't be made to go.
+        if (how === "its start unread now") w.reelKit.startOf = (pid) => (pid === first ? null : processStart(pid));
+        else Object.assign(w.reelKit, { pageKill: () => {}, pageGraceMs: 100, pageGoneMs: 200 });
+        const again = await reelkit(w, ["storyboard", FOLDER, SLUG, "local"]);
+        assert.deepEqual([again.code, again.said], [1, [STORYBOARD_SAY.localFailed]], how);
+        assert.equal(readFileSync(recordOf(w), "utf8"), kept, `${how}: the record still names the page that is up`);
+        assert.equal(w.sandboxRuns().length, 1, `${how}: no second page was started`);
+        assert.deepEqual(w.opened, ["http://127.0.0.1:8765/"], `${how}: nothing more was opened`);
+        assert.ok(running(first), how);
+        const refused = await reelkit(w, ["go", FOLDER, SLUG]);
+        assert.deepEqual([refused.code, refused.said], [1, [EDIT_SAY.pageStillUp]], how);
+        assert.deepEqual(w.t.started, [], how);
+        // Once it can be told and stopped again, her go closes it, and only then starts its job.
+        delete w.reelKit.startOf;
+        delete w.reelKit.pageKill;
+        const atStart = [];
+        w.t.ctx.deps.start = () => {
+          atStart.push(pagesOf(w));
+          return 4242;
+        };
+        const go = await reelkit(w, ["go", FOLDER, SLUG]);
+        assert.equal(go.code, 0, go.said.join("\n"));
+        assert.deepEqual(atStart, [[]], how);
+      } finally {
+        endGroup(first);
+      }
+    }
+  });
+
+  /** A record of a local page for the edit, by hand, naming a process of this test's own (a sleep, which no signal of these tests
+      reaches: `pageKill` only writes down what would be sent), and a stand-in `ps` that answers from `listings`, the last one for
+      every look after. */
+  const recorded = (w, listings) => {
+    const sleeper = spawn("/bin/sleep", ["30"], { stdio: "ignore" });
+    const start = processStart(sleeper.pid);
+    assert.equal(typeof start, "string");
+    mkdirSync(dirname(recordOf(w)), { recursive: true });
+    writeFileSync(recordOf(w), `${JSON.stringify({ pid: sleeper.pid, start, dir: w.dir, at: "2026-11-23T10:00:00.000Z" })}\n`);
+    const sent = [];
+    let looks = 0;
+    const rows = listings(sleeper.pid, start);
+    Object.assign(w.reelKit, {
+      pageKill: (target, signal) => sent.push([target, signal]), pageGraceMs: 50,
+      pagePs: () => ({ status: 0, stdout: rows[Math.min(looks++, rows.length - 1)].map((row) => row.join(" ")).join("\n") })
+    });
+    return { pid: sleeper.pid, sent, looks: () => looks, end: () => sleeper.kill("SIGKILL") };
+  };
+  const OTHER_START = "Mon Jan  1 00:00:00 2001";
+
+  it("signals nothing when the page's number is another process's by the time it is stopped, and goes on", async () => {
+    const w = edited();
+    // The record's process is alive and started when the record says; by the listing stopping goes by, that number is another's.
+    const page = recorded(w, (pid) => [[[pid, 1, pid, OTHER_START]]]);
+    try {
+      const go = await reelkit(w, ["go", FOLDER, SLUG]);
+      assert.equal(go.code, 0, go.said.join("\n"));
+      assert.deepEqual(page.sent, [], "nothing of that other process, or under it, is signalled");
+      assert.equal(w.t.started.length, 1, "the page went, so the job is started");
+    } finally {
+      page.end();
+    }
+  });
+
+  it("waits until nothing is left in the page's group before the job is started", async () => {
+    const w = edited();
+    // Two looks while it is stopped (it is there, with a child in its group), then three in which the child alone is left, then none.
+    const page = recorded(w, (pid, start) => {
+      const there = [[pid, 1, pid, start], [pid + 1, pid, pid, start]];
+      const child = [[pid + 1, 1, pid, start]];
+      return [there, there, child, child, child, [[1, 0, 1, start]]];
+    });
+    try {
+      const atStart = [];
+      w.t.ctx.deps.start = () => {
+        atStart.push(page.looks());
+        return 4242;
+      };
+      const go = await reelkit(w, ["go", FOLDER, SLUG]);
+      assert.equal(go.code, 0, go.said.join("\n"));
+      assert.deepEqual(page.sent, [[-page.pid, "SIGTERM"], [-page.pid, "SIGKILL"]], "asked, then killed: its group, and nothing else");
+      assert.deepEqual(atStart, [6], "the job is started at the first look that shows nothing of the page's group");
+    } finally {
+      page.end();
     }
   });
 
@@ -945,10 +1044,13 @@ function running(pid) {
     return false;
   }
 }
-async function waitFor(test) {
-  for (let i = 0; i < 500; i++) {
+/** Wait until `test()` holds, `ms` at most: by the clock, not by rounds (a round that asks `ps` takes far longer than its sleep). The
+    stand-in page ends by itself after 20 seconds, so a wait that must see Studio end it is given far less. */
+async function waitFor(test, ms = 10000) {
+  for (const until = Date.now() + ms; Date.now() < until; ) {
     if (test()) return;
     await new Promise((r) => setTimeout(r, 10));
   }
+  if (test()) return;
   assert.fail("waited too long");
 }

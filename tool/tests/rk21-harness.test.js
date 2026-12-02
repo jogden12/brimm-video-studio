@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PIN, binDir, hfCli, kitDir, npxShim, reelKitHome, venvPython } from "../reel-kit.js";
 import { answersDirOf } from "../reel-kit-hf.js";
@@ -316,6 +316,101 @@ describe("RK21's harness: the real home is the real home however it is reached (
     const fine = run(["prepare", w.project], { ...w.env, HOME: another(temp()) });
     assert.equal(fine.status, 0, fine.stderr);
     assert.match(firstLine(fine.stdout), /dry run/);
+  });
+
+  it("refuses the real home spelt through the Data volume by the home itself, also when it holds no work folder and no settings yet", (t) => {
+    const bare = realpathSync(mkdtempSync(join(tmpdir(), "rk21 bare-")));
+    homes.push(bare);
+    const data = throughData(bare);
+    if (data === null) return t.skip("no Data volume spells this folder another way here");
+    const ran = run(["serve", "/nowhere/at all"], { HOME: bare, RK21_HOME: data, RK21_SANDBOX_EXEC: "/nowhere/stand-in" });
+    assert.equal(ran.status, 2, ran.stdout + ran.stderr);
+    assert.equal(ran.stdout, "");
+    assert.match(ran.stderr, /RK21_HOME is the real home/);
+    assert.equal(ran.stderr.trim().split("\n").length, 1, ran.stderr);
+  });
+
+  it("refuses a made-up home that reaches any place of its own through a link, however deep, and one whose work folder holds the real home", () => {
+    const w = world();
+    const kept = join("Library", "Application Support", "BRIMM Video");
+    // What a real serve would have in the real home: its requests' folder, with a request in it.
+    const marker = join(workerTmp(w.home, "rk21"), "hf-ask", "a request");
+    mkdirSync(dirname(marker), { recursive: true });
+    writeFileSync(marker, "a live serve's\n");
+    mkdirSync(dirname(settingsFileOf(w.home, "rk21")), { recursive: true });
+    const temp = () => {
+      const home = realpathSync(mkdtempSync(join(tmpdir(), "rk21 other-")));
+      homes.push(home);
+      mkdirSync(join(home, kept), { recursive: true });
+      copyFileSync(join(w.home, kept, "settings.json"), join(home, kept, "settings.json"));
+      return home;
+    };
+    /** In a new made-up home, the place `of(home)` made a link to the same place of the home that stands for the real one. */
+    const linked = (of) => {
+      const home = temp();
+      mkdirSync(dirname(of(home)), { recursive: true });
+      symlinkSync(of(w.home), of(home));
+      return home;
+    };
+    // The folder of the toolchain that holds HyperFrames (.toolchain/<its name>), one level below the toolchain's own.
+    const hfFolder = (home) => {
+      const toolchain = dirname(kitDir(home));
+      return join(toolchain, relative(toolchain, hfCli(home)).split(sep)[0]);
+    };
+    const cases = [
+      ["the worker's settings folder", linked((home) => dirname(settingsFileOf(home, "rk21"))), w.home],
+      ["Reel Kit's temp folders", linked((home) => dirname(workerTmp(home, "rk21"))), w.home],
+      ["HyperFrames' folder in the toolchain", linked(hfFolder), w.home],
+      ["Reel Kit's npx", linked((home) => join(binDir(home), "npx")), w.home]
+    ];
+    // Its work folder is a link to the real home itself: the real work folder lies in it.
+    const overHome = temp();
+    symlinkSync(w.home, workFolder(overHome));
+    cases.push(["a work folder that is the real home", overHome, w.home]);
+    // No link at all: the home that stands for the real one lies in the made-up home's work folder.
+    const outer = temp();
+    const inner = join(workFolder(outer), "RK21 spike", "the real home");
+    mkdirSync(workFolder(inner), { recursive: true });
+    cases.push(["a work folder that holds the real home", outer, inner]);
+    for (const [what, home, real] of cases) {
+      for (const [command, project] of [["prepare", join(workFolder(home), "RK21 spike", "blank")], ["serve", "/nowhere/at all"]]) {
+        const ran = run([command, project], { HOME: real, RK21_HOME: home, RK21_SANDBOX_EXEC: w.sandboxExec });
+        assert.equal(ran.status, 2, `${what}, ${command}: ${ran.stdout}${ran.stderr}`);
+        assert.equal(ran.stdout, "", `${what}, ${command}`);
+        assert.match(ran.stderr, /real home/, `${what}, ${command}`);
+        assert.equal(ran.stderr.trim().split("\n").length, 1, ran.stderr);
+      }
+    }
+    assert.equal(readFileSync(marker, "utf8"), "a live serve's\n", "the real home's temp folder is as it was");
+    assert.equal(existsSync(settingsFileOf(w.home, "rk21")), false, "and nothing was written beside its settings");
+  });
+
+  it("holds a project to the disk's own spelling of the work folder, and judges where it lies by the folders themselves", (t) => {
+    const w = world();
+    const data = throughData(w.home);
+    if (data === null) return t.skip("no Data volume spells this folder another way here");
+    // The test project through the Data volume, the home not: the same folder, and still refused. The worker's settings and
+    // Studio's profile would name it by a spelling the sandbox does not go by.
+    const spelt = run(["prepare", `/System/Volumes/Data${w.project}`], w.env);
+    assert.equal(spelt.status, 2, spelt.stdout + spelt.stderr);
+    assert.match(spelt.stderr, /spelling/);
+    assert.equal(spelt.stderr.trim().split("\n").length, 1, spelt.stderr);
+    assert.equal(existsSync(settingsFileOf(w.home, "rk21")), false);
+    // Both through the Data volume, and the project in the drop folder, which the settings spell the plain way: the drop
+    // folder all the same, by what the folders are.
+    const settings = join(w.home, "Library", "Application Support", "BRIMM Video", "settings.json");
+    const drop = join(workFolder(w.home), "Drop");
+    mkdirSync(join(drop, "x", "public"), { recursive: true });
+    writeFileSync(join(drop, "x", "public", "index.html"), "<!doctype html>\n");
+    writeFileSync(settings, `${JSON.stringify({ ...JSON.parse(readFileSync(settings, "utf8")), dropPath: drop })}\n`);
+    const dropped = run(["prepare", `/System/Volumes/Data${join(drop, "x")}`], { ...w.env, RK21_HOME: data });
+    assert.notEqual(dropped.status, 0, dropped.stdout);
+    assert.match(dropped.stderr, /drop folder/);
+    assert.equal(dropped.stderr.trim().split("\n").length, 1, dropped.stderr);
+    assert.equal(existsSync(settingsFileOf(w.home, "rk21")), false);
+    // And a made-up home spelt through the Data volume, with its project spelt so too, is a dry run like any other.
+    const fine = run(["prepare", `/System/Volumes/Data${w.project}`], { ...w.env, RK21_HOME: data });
+    assert.equal(fine.status, 0, fine.stderr);
   });
 });
 
