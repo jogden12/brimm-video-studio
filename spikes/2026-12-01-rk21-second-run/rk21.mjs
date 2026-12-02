@@ -28,7 +28,9 @@
 //                                                     was started in) is taken away, and anything else under one of Studio's own
 //                                                     names is moved to the set-aside folder, never deleted. Ends 1 when it found
 //                                                     any of those: a job's look that finds them ends the job failed, why own. It
-//                                                     needs no Reel Kit set up again, so it can be made before the install
+//                                                     needs no Reel Kit set up again, so it can be made before the install. Only
+//                                                     for the test project, <work folder>/RK21 spike/<one name>: a real edit's own
+//                                                     notes are on a list rk21 does not have, and would be set aside
 //
 // Every command says first whether it is a real run or a dry run, the program it uses for the sandbox (serve) or claude (worker,
 // probe), and the home it works in. The project must be a folder in ~/BRIMM Video Work (RK21's first run left "RK21 spike" there), with
@@ -128,8 +130,10 @@ for (const [place, named] of [[read.settings.root, "BRIMM Video's folder"], [dro
   if (typeof place === "string" && place !== "" && within(realOf(place), realProject)) refuse(`The project ${project} is in ${named} (${place}): RK21 runs only in a folder of the work folder.`);
 }
 if (realProject === work || !within(work, realProject)) refuse(`The project ${project} is not in the work folder (${workFolder(home)}): RK21 runs only there.`);
-if (command === "probe" && dirname(realProject) !== join(work, "RK21 spike")) {
-  refuse(`The probe runs only on the test project, a folder in ${join(workFolder(home), "RK21 spike")}; ${project} is not one.`);
+// The probe and the look act on the project as no other command does (the probe with the guard off; the look moves what it finds,
+// judged against rk21's own list, which knows none of a real edit's files): both are held to the test project.
+if (["probe", "look"].includes(command) && dirname(realProject) !== join(work, "RK21 spike")) {
+  refuse(`The ${command} runs only on the test project, a folder in ${join(workFolder(home), "RK21 spike")}; ${project} is not one.`);
 }
 
 const tools = { project, kit: kitDir(home), rkHome: reelKitHome(home), bin: binDir(home) };

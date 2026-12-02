@@ -196,9 +196,10 @@ export function noteGroups(rows, pid, under, most = UNDER_MOST) {
 /** SIGKILL what a call that has ended may have left running: its own group, and the groups noted under it while it ran (its
     browser, when the call died with no clean-up of its own). The call itself ended a moment ago, perhaps longer, and a number is
     used again: by the listing `rows`, its own group is signalled only while no other process has its number (stillThat), and a
-    noted group only while its leader is still the process it was. With no listing (null), nothing is signalled. */
+    noted group only while its leader is still the process it was. With no listing (null), its own group is signalled all the same
+    (the call ended a moment ago: what it left in its group is not left running because `ps` could not be asked), and no noted
+    group, which can't be checked. */
 export function killLeft(rows, pid, start, under, kill = (target, signal) => process.kill(target, signal)) {
-  if (rows === null) return;
   const send = (group) => {
     try {
       kill(-group, "SIGKILL");
@@ -206,6 +207,10 @@ export function killLeft(rows, pid, start, under, kill = (target, signal) => pro
       // nothing left of it
     }
   };
+  if (rows === null) {
+    if (pid) send(pid);
+    return;
+  }
   if (pid && stillThat(rows, pid, start)) send(pid);
   for (const [group, was] of under) if (rows.find((row) => row.pid === group)?.start === was) send(group);
 }
@@ -218,7 +223,8 @@ export function killLeft(rows, pid, start, under, kill = (target, signal) => pro
       or its start, `start` or the first look's, still the same (all there is to go by for a process another runner left:
       `child: false`);
     - a group of the first look only while its leader is still the process it was, or no process has its number (stillThat).
-    When `ps` can't be asked the second time, only the group of the runner's own child is signalled, and only while it has not gone.
+    When `ps` can't be asked the second time, only the call's own group is signalled, and only while it has not gone (the runner's
+    own child, or a process whose start was known when this began).
     `kill` is process.kill (a test's, to see what would be signalled). */
 export async function stopCall(pid, { grace, gone, wait, run = spawnSync, start, child = true, kill = (target, signal) => process.kill(target, signal) }) {
   const send = (group, signal) => {
@@ -234,7 +240,10 @@ export async function stopCall(pid, { grace, gone, wait, run = spawnSync, start,
   for (let waited = 0; waited < grace && !gone(); waited += 25) await wait(25);
   const rows = processesNow(run);
   if (rows === null) {
-    if (child && !gone()) send(pid, "SIGKILL");
+    // No listing to check by. What has not gone is killed all the same when it is the runner's own child, or was surely the process
+    // its record names when this began (`start` given and, a moment ago, matched): leaving a worker that ignores SIGTERM running
+    // beside the next one is the worse of the two.
+    if ((child || typeof own === "string") && !gone()) send(pid, "SIGKILL");
     return;
   }
   const ours = (child && !gone()) || (typeof own === "string" && rows.find((row) => row.pid === pid)?.start === own);

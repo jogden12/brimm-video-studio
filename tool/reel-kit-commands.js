@@ -78,7 +78,7 @@ import { SANDBOX_EXEC } from "./reel-kit-profile.js";
 import { pinned, unpinned } from "./reel-kit-state.js";
 import { JOBS, dequeue, enqueue, macLock, markOpened, noteOwnFile, processStart, queuedOf, runJob, statusOf, stoppedLine, sweepProject, wasOpened } from "./reel-kit-worker.js";
 import { RENDER_SAY, renderReelKit, renderWhy, renderedChanged, renderingBy } from "./reel-kit-render.js";
-import { writeWhole as writeFileWhole } from "./reel-kit-worker-own.js";
+import { ownFacts, writeWhole as writeFileWhole } from "./reel-kit-worker-own.js";
 import { appOf, episodeWork, exportsWords } from "./settings.js";
 import { PIN, pinFrom } from "./reel-kit.js";
 import { readDrop } from "./reel-kit-drop.js";
@@ -1149,8 +1149,12 @@ async function appCommand(ctx, words, h) {
       // Written in the project's own folder for it, gone into from the project itself (pinned): never where a link leads.
       const folders = rel.split("/");
       const name = folders.pop();
-      pinned(edit.dir, () => writeFileWhole(name, notes), { into: folders });
-      noteOwnFile(ctx.home, edit.slug, edit.dir, rel);
+      // What the file is, for Studio's note of it, is taken there too, by its own name: the note is of the file just written.
+      const facts = pinned(edit.dir, () => {
+        writeFileWhole(name, notes);
+        return ownFacts(name);
+      }, { into: folders });
+      noteOwnFile(ctx.home, edit.slug, edit.dir, rel, facts);
     }
   } catch {
     return refuse(ctx, EDIT_SAY.appNotes);

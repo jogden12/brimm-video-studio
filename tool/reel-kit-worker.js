@@ -79,7 +79,7 @@ export const ownFile = (home, slug) => join(appSupport(home), "reel-kit-worker",
 /** Note that Studio wrote `rel` (a path inside the project `projectDir`, parted by `/`: `public/CLAUDE.md`, say) under one of its own
     names, as it is now, so that the look over the project leaves it alone while it stays that file: after every write of it, and never
     while a worker runs. It gives the entry noted, and throws for anything but a plain file (reel-kit-worker-own.js noteOwn). */
-export const noteOwnFile = (home, slug, projectDir, rel) => noteOwn(ownFile(home, slug), projectDir, rel);
+export const noteOwnFile = (home, slug, projectDir, rel, facts) => noteOwn(ownFile(home, slug), projectDir, rel, facts);
 /** Where what the look finds is set aside for the project `slug`, `<slug> set aside/<when>/<its path in the project>`: Studio's own place,
     beside the worker's settings, which its sandbox lets it neither read nor write. A move there is a rename; were it on another disk
     than the project, nothing would be moved (never a copy and a delete). */
@@ -469,9 +469,9 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
   // Before each look, whatever still holds the project or the temp folder open is named in the log, and left running: it may be hers.
   const look = async (said) => {
     await stopHolders({ dirs: [dir, workerTmp(home, slug)], said, run: deps.run, startOf: (pid) => deps.startOf(pid, deps.run), log });
-    return sweepProject(home, slug, dir, { said, log, root }).planted;
+    return sweepProject(home, slug, dir, { said, log, root });
   };
-  if ((await look(`Before the Reel Kit worker for ${slug} started`)).length) return fail("own");
+  if ((await look(`Before the Reel Kit worker for ${slug} started`)).planted.length) return fail("own");
 
   // Her notes (a style job's: her ask) go with the job, so that a resume sends them again.
   const given = resume ? (job === "revise" || job === "style" ? keptNotes(home, slug) : []) : notesOf(notes);
@@ -564,6 +564,7 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
   let code;
   let signal;
   let planted = [];
+  let halfDone = false;
   let through = false;
   // From here on, whatever throws, its process group is stopped, and the project looked over, before the Mac's lock is let go.
   try {
@@ -664,8 +665,12 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
     await hf.stop();
     // Studio's own names left anywhere in the project (a folder moved in, a link): each is set aside and named in the log, and the run
     // fails, also when something threw (the throw goes on its way after).
-    planted = await look(`After the Reel Kit worker for ${slug} ended`);
-    if (planted.length && !through) {
+    const looked = await look(`After the Reel Kit worker for ${slug} ended`);
+    planted = looked.planted;
+    // A worker stopped in the middle of a write leaves it in Claude Code's own staging folder: set aside and said, and not counted
+    // against a run that was stopped (her usage, its time limit, a signal). After a run that ended by itself it is a find like any other.
+    halfDone = planted.length > 0 && looked.left.length === 0 && planted.every((rel) => looked.torn.includes(rel));
+    if (planted.length && !through && !halfDone) {
       try {
         mark({ state: "failed", why: "own", worker: undefined, workerStart: undefined });
       } catch (e) {
@@ -679,7 +684,7 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
   const finished = result !== null && result.is_error === false && code === 0;
   let end;
   if (unsafe || !ours()) end = { state: "failed", why: "unsafe" };
-  else if (planted.length) end = { state: "failed", why: "own" };
+  else if (planted.length && !(halfDone && (timedOut || usage || signal))) end = { state: "failed", why: "own" };
   else if (usage && !(finished && reached)) end = { state: "stopped", why: "usage" };
   else if (timedOut) end = { state: "stopped", why: "time" };
   else if (finished) end = reached ? { state: JOB_ENDS[job], why: "" } : { state: "stopped", why: "unfinished" };

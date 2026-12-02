@@ -344,5 +344,13 @@ describe("RK21's harness: look, the look a job makes over its project (A6)", () 
     // It needs no Reel Kit set up again: it runs before the install too.
     rmSync(join(binDir(w.home), "npx"));
     assert.equal(run(["look", w.project], w.env).status, 0);
+    // Only the test project: a real edit's folder in the work folder is refused, and nothing in it is moved.
+    const real = join(workFolder(w.home), "Pricing", "Pricing, Reel 2 Reel Kit v1");
+    mkdirSync(join(real, "public"), { recursive: true });
+    writeFileSync(join(real, "public", "CLAUDE.md"), "Studio's own notes for the app\n");
+    const refused = run(["look", real], w.env);
+    assert.equal(refused.status, 2);
+    assert.match(refused.stderr, /The look runs only on the test project/);
+    assert.equal(readFileSync(join(real, "public", "CLAUDE.md"), "utf8"), "Studio's own notes for the app\n");
   });
 });

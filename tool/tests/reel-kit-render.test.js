@@ -697,6 +697,20 @@ describe("a render's copy swapped for a link", () => {
   });
 });
 
+describe("a render is handed its sandbox program", () => {
+  it("throws for a render that is handed none, before anything is marked or locked", async () => {
+    const w = world();
+    const before = readFileSync(join(w.dir, "studio.json"), "utf8");
+    const { sandboxExec, ...without } = w.deps;
+    assert.ok(sandboxExec);
+    await assert.rejects(renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, without), /renderReelKit: the sandbox program is given by the caller/);
+    await assert.rejects(renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...without, sandboxExec: "/usr/bin/sandbox-exec" }), /a test gives a stand-in/);
+    assert.equal(readFileSync(join(w.dir, "studio.json"), "utf8"), before, "no rendering mark was made");
+    assert.ok(!existsSync(macLock(w.home)));
+    assert.deepEqual(w.reelKitRuns(), []);
+  });
+});
+
 describe("what a render starts in a session of its own goes with it", () => {
   const wait = async (test, what) => {
     for (let i = 0; i < 800 && !test(); i++) await new Promise((r) => setTimeout(r, 10));

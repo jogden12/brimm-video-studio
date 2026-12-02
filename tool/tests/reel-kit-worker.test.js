@@ -1113,7 +1113,7 @@ describe("the worker's status", () => {
     };
     const swept = own.sweepOwn({ file: ownFile(w.home, SLUG), dir: w.project, aside: asideOf(w), said: "In a test", log: (line) => lines.push(line), rename });
     assert.equal(readFileSync(join(w.outside, "CLAUDE.md"), "utf8"), "hers, outside the project\n", "what the link leads to is where it was");
-    assert.deepEqual(swept, { planted: ["sub/CLAUDE.md"], left: [], took: [] }, lines.join(" | "));
+    assert.deepEqual(swept, { planted: ["sub/CLAUDE.md"], left: [], took: [], torn: [] }, lines.join(" | "));
     assert.equal(readFileSync(join(asides(w)[0], "sub", "CLAUDE.md"), "utf8"), "planted\n", "the planted file is what was set aside");
     assert.ok(!existsSync(join(w.project, "sub was", "CLAUDE.md")));
 
@@ -1128,7 +1128,7 @@ describe("the worker's status", () => {
     };
     const top = own.sweepOwn({ file: ownFile(v.home, SLUG), dir: v.project, aside: asideOf(v), said: "In a test", log: () => {}, rename: swapTop });
     assert.equal(readFileSync(join(v.outside, "AGENTS.md"), "utf8"), "hers\n");
-    assert.deepEqual(top, { planted: ["AGENTS.md"], left: [], took: [] });
+    assert.deepEqual(top, { planted: ["AGENTS.md"], left: [], took: [], torn: [] });
     assert.equal(readFileSync(join(asides(v)[0], "AGENTS.md"), "utf8"), "planted at the top\n");
   });
 
@@ -1178,6 +1178,33 @@ describe("the worker's status", () => {
     assert.deepEqual([inner.planted, inner.took], [[".claude"], []]);
     assert.ok(existsSync(join(w.outside, ".cc-writes")));
     rmSync(join(w.project, ".claude"), { recursive: true, force: true });
+    // A .cc-writes that holds only plain files is said to be torn (a write left half done), and one that holds a link or a folder is not.
+    const torn = plant((dir) => {
+      mkdirSync(join(dir, ".cc-writes"), { recursive: true });
+      writeFileSync(join(dir, ".cc-writes", "half"), "x");
+    });
+    assert.deepEqual([torn.planted, torn.torn, torn.left], [[".claude"], [".claude"], []]);
+    assert.ok(torn.lines.some((line) => /a write Claude Code left half done/.test(line)), torn.lines.join(" | "));
+    const odd = plant((dir) => {
+      mkdirSync(join(dir, ".cc-writes", "deeper"), { recursive: true });
+    });
+    assert.deepEqual([odd.planted, odd.torn], [[".claude"], []]);
+    // The .claude the walk saw swapped for another of the same shape before it is taken away: not the one looked at, so it stays a find.
+    const swapped = (() => {
+      rmSync(join(w.project, ".claude"), { recursive: true, force: true });
+      for (const place of asides(w)) rmSync(place, { recursive: true, force: true });
+      mkdirSync(join(w.project, ".claude", ".cc-writes"), { recursive: true });
+      const entries = (dir, deps) => {
+        const found = own.ownEntries(dir, deps);
+        renameSync(join(w.project, ".claude"), join(w.outside, "was .claude"));
+        mkdirSync(join(w.project, ".claude", ".cc-writes"), { recursive: true });
+        return found;
+      };
+      return look({ entries });
+    })();
+    assert.deepEqual(swapped.took, [], "what is there now is not the folder that was looked at");
+    rmSync(join(w.project, ".claude"), { recursive: true, force: true });
+    for (const place of asides(w)) rmSync(place, { recursive: true, force: true });
     // Another spelling is not the folder Claude Code makes.
     mkdirSync(join(w.project, ".Claude", ".cc-writes"), { recursive: true });
     const spelled = look();
@@ -1187,6 +1214,24 @@ describe("the worker's status", () => {
     const opened = look({ leave: own.appsOwn });
     assert.deepEqual([opened.planted, opened.took], [[], []]);
     assert.ok(existsSync(join(w.project, "public", ".claude", ".cc-writes")));
+  });
+
+  it("notes a file of Studio's by the facts it is handed, taken where it was written, never by reading its path again", () => {
+    const w = world();
+    const rel = "public/CLAUDE.md";
+    writeFileSync(join(w.project, rel), "Studio's notes\n");
+    const facts = own.ownFacts(join(w.project, rel));
+    // The file at that path is another by the time it is noted (its folder swapped, say): the note is of the file Studio wrote.
+    rmSync(join(w.project, rel));
+    writeFileSync(join(w.project, rel), "planted notes\n");
+    const entry = own.noteOwn(ownFile(w.home, SLUG), w.project, rel, facts);
+    assert.equal(entry.sha256, facts.sha256);
+    assert.notEqual(entry.sha256, own.ownFacts(join(w.project, rel)).sha256);
+    // So the planted one is not excused by the note: the look sets it aside.
+    const lines = [];
+    const swept = own.sweepOwn({ file: ownFile(w.home, SLUG), dir: w.project, aside: asideOf(w), said: "In a test", log: (line) => lines.push(line) });
+    assert.deepEqual(swept.planted, [rel]);
+    assert.throws(() => own.noteOwn(ownFile(w.home, SLUG), w.project, rel, null), /not a plain file/);
   });
 
   it("gives up the look, in a line of its own, when a folder is swapped for a link while it is read", () => {
@@ -1206,7 +1251,7 @@ describe("the worker's status", () => {
     assert.deepEqual([...own.ownEntries(w.project).keys()], []);
     const lines = [];
     const swept = own.sweepOwn({ file: ownFile(w.home, SLUG), dir: join(w.project, "none such"), aside: asideOf(w), said: "In a test", log: (line) => lines.push(line) });
-    assert.deepEqual(swept, { planted: [own.UNSEEN], left: [own.UNSEEN], took: [] });
+    assert.deepEqual(swept, { planted: [own.UNSEEN], left: [own.UNSEEN], took: [], torn: [] });
     assert.equal(lines.length, 1);
     assert.match(lines[0], /the project could not be looked over/);
     assert.doesNotMatch(lines[0], /is not the file Studio noted/);
@@ -1222,7 +1267,7 @@ describe("the worker's status", () => {
       throw Object.assign(new Error("EXDEV: cross-device link not permitted"), { code: "EXDEV" });
     };
     const swept = own.sweepOwn({ file: ownFile(w.home, SLUG), dir: w.project, aside: asideOf(w), said: "In a test", log: (line) => lines.push(line), rename });
-    assert.deepEqual(swept, { planted: ["sub/CLAUDE.md"], left: ["sub/CLAUDE.md"], took: [] });
+    assert.deepEqual(swept, { planted: ["sub/CLAUDE.md"], left: ["sub/CLAUDE.md"], took: [], torn: [] });
     assert.equal(readFileSync(join(w.project, "sub", "CLAUDE.md"), "utf8"), "planted\n");
     assert.ok(lines.some((line) => /another disk/.test(line) && /still in the project/.test(line)), lines.join(" | "));
     for (const place of asides(w)) assert.ok(!existsSync(join(place, "sub", "CLAUDE.md")), "nothing was copied");
@@ -1664,6 +1709,34 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
     assert.equal(claude.runs().length, 1, "the stand-in ran, and made its own as the real one does");
     assert.ok(!existsSync(join(w.project, ".claude")) && !existsSync(join(w.project, "public", ".claude")));
     assert.deepEqual(asides(w), [], "nothing was set aside");
+  });
+
+  it("a worker stopped in the middle of a write is still stopped, not failed: what Claude Code left half done is set aside and said", async () => {
+    const w = world();
+    const lines = [];
+    // It hangs at its second step with a write left in its staging folder, and is stopped at its time limit.
+    const stopped = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w, "hang", { CLAUDE_WORKER_TORN: "1" }), { limit: 600, grace: 100, log: (line) => lines.push(line) }));
+    assert.deepEqual([stopped.state, stopped.why], ["stopped", "time"], lines.join(" | "));
+    assert.equal(readState(w.project).state, "stopped");
+    assert.ok(!existsSync(join(w.project, ".claude")), "it is out of the project");
+    assert.equal(readFileSync(join(asides(w)[0], ".claude", ".cc-writes", "half a write"), "utf8"), "torn\n", "kept, in the set-aside folder");
+    assert.ok(lines.some((line) => /a write Claude Code left half done/.test(line) && /set aside/.test(line)), lines.join(" | "));
+    // One that ends well and leaves the same is not Claude Code's doing: it fails as a planted name does.
+    const v = world();
+    const ended = await runJob(ctxOf(v), { dir: v.project, job: "edit" }, depsOf(v, standIn(v, "", { CLAUDE_WORKER_TORN: "1" })));
+    assert.deepEqual([ended.state, ended.why], ["failed", "own"]);
+  });
+
+  it("throws for a job that is handed no sandbox program, before anything is marked, queued or locked", async () => {
+    const w = world();
+    const before = readFileSync(join(w.project, "studio.json"), "utf8");
+    const { sandboxExec, ...without } = depsOf(w, standIn(w));
+    assert.ok(sandboxExec);
+    await assert.rejects(runJob(ctxOf(w), { dir: w.project, job: "edit" }, without), /runJob: the sandbox program is given by the caller/);
+    // Under the test runner, macOS's own is a throw too: a test never runs it.
+    await assert.rejects(runJob(ctxOf(w), { dir: w.project, job: "edit" }, { ...without, sandboxExec: "/usr/bin/sandbox-exec" }), /a test gives a stand-in/);
+    assert.equal(readFileSync(join(w.project, "studio.json"), "utf8"), before, "the project says what it said");
+    assert.ok(!existsSync(macLock(w.home)) && !existsSync(queueFile(w.home)));
   });
 
   it("starts no worker when Studio can't serve its HyperFrames requests, and says so", async () => {

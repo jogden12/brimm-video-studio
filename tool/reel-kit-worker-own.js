@@ -31,7 +31,7 @@
 // out of the project). Every other look, and any look of a project not marked, sets them aside as before.
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { readCapped } from "./reel-kit-project.js";
 import { pinned, unpinned } from "./reel-kit-state.js";
@@ -106,11 +106,15 @@ export function readOwn(file) {
   }
 }
 
+/** What a file of Studio's own is, for its note (noteOwn): { dev, ino, size, ctimeMs, sha256 } of the plain file at `path`, read the
+    safe way, or null. A writer takes it by the file's own name while the process is still in the folder it wrote it in. */
+export const ownFacts = (path) => factsOf(path);
+
 /** Note in the record `file` that Studio wrote `rel` (a path inside the project `dir`, parted by `/`) and that it is Studio's as it is
     now: the entry, { path, dev, ino, size, ctimeMs, sha256 }, takes the place of an earlier one for the same path, and the record is
     written whole. Call it after every write of the file. Throws for anything but a plain file under one of Studio's own names, reached
     through real folders none of which is one of those names (a folder under one of them is never Studio's, and is set aside whole). */
-export function noteOwn(file, dir, rel) {
+export function noteOwn(file, dir, rel, given) {
   const parts = typeof rel === "string" ? rel.split("/") : [];
   if (!parts.length || parts.some((part) => part === "" || part === "." || part === ".." || part.includes("\0"))) throw new Error(`noteOwn: ${JSON.stringify(rel)} is not a path inside the project`);
   if (!ownName(parts.at(-1)) || parts.slice(0, -1).some(ownName)) throw new Error(`noteOwn: ${JSON.stringify(rel)} is not one of Studio's own names in a folder of the project`);
@@ -119,8 +123,10 @@ export function noteOwn(file, dir, rel) {
     at = join(at, part);
     if (!lstatSync(at).isDirectory()) throw new Error(`noteOwn: ${JSON.stringify(rel)} is not reached through folders`);
   }
-  const facts = factsOf(join(dir, ...parts));
-  if (facts === null) throw new Error(`noteOwn: ${JSON.stringify(rel)} is not a plain file that can be read`);
+  // The facts are the ones handed in, when they are (taken by the writer where it wrote the file, the process still in that folder:
+  // ownFacts of its own name there), so that the file noted is the one Studio wrote, whatever is at its path by now.
+  const facts = given === undefined ? factsOf(join(dir, ...parts)) : given;
+  if (facts === null || typeof facts !== "object" || !FACTS.every((key) => key in facts)) throw new Error(`noteOwn: ${JSON.stringify(rel)} is not a plain file that can be read`);
   const entry = { path: rel, ...facts };
   const files = readOwn(file);
   const at0 = files.findIndex((e) => e.path === rel);
@@ -207,11 +213,14 @@ const CLAUDES_WRITES = ".cc-writes";
     holds anything and no link, each in its own folder, gone into from the project itself (reel-kit-state.js pinned). Whether it was
     taken away: anything else under the name (a file beside it, a `.cc-writes` that holds something, a link, another spelling) is
     left as it is, for the look to set aside as planted. Nothing is ever deleted that holds a byte. */
-function takeClaudes(real, at, rel) {
+function takeClaudes(real, at, rel, saw) {
   const parts = rel.split("/");
   if (parts.pop() !== CLAUDES) return false;
   try {
     const emptied = pinned(real, () => {
+      // The folder gone into is the one the walk looked at: another put in its place since is left for the look.
+      const here = statSync(".");
+      if (here.dev !== saw.dev || here.ino !== saw.ino) return false;
       const names = readdirSync(".");
       if (names.length !== 1 || names[0] !== CLAUDES_WRITES || !lstatSync(CLAUDES_WRITES).isDirectory()) return false;
       rmdirSync(CLAUDES_WRITES);
@@ -220,6 +229,29 @@ function takeClaudes(real, at, rel) {
     if (!emptied) return false;
     pinned(real, () => rmdirSync(CLAUDES), { root: idOf(at), into: parts });
     return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the entry `rel` is Claude Code's own folder with a write left half done in it: a folder named `.claude` (the one the walk
+    saw) that holds one thing, a folder `.cc-writes`, which holds only plain files, one at least. That is what a `claude` stopped in
+    the middle of a write leaves. It is set aside like any other find (never deleted); the runner does not count it against a run it
+    stopped itself. */
+function tornClaudes(real, at, rel, saw) {
+  const parts = rel.split("/");
+  if (parts.pop() !== CLAUDES) return false;
+  try {
+    const shaped = pinned(real, () => {
+      const here = statSync(".");
+      const names = readdirSync(".");
+      return here.dev === saw.dev && here.ino === saw.ino && names.length === 1 && names[0] === CLAUDES_WRITES;
+    }, { root: idOf(at), into: [...parts, CLAUDES] });
+    if (!shaped) return false;
+    return pinned(real, () => {
+      const names = readdirSync(".");
+      return names.length > 0 && names.every((name) => lstatSync(name).isFile());
+    }, { root: idOf(at), into: [...parts, CLAUDES, CLAUDES_WRITES] });
   } catch {
     return false;
   }
@@ -238,8 +270,9 @@ const whyLeft = (e) => (e.code === "EXDEV" ? "Studio's set-aside folder is on an
     disk: never a copy and a delete), it is left where it is and said to be still in the project. What landed is looked at again, and
     said loudly when it is not what was found. Before that, what Claude Code itself leaves where it was started (an empty
     `.claude/.cc-writes`, takeClaudes) is taken away, with no line: it is there after every run of the real worker, and is no one's
-    planting. Gives { planted, left, took }: the paths found, those of them not moved, and the `.claude` folders taken away. A
-    project that can't be looked over gives UNSEEN in the first two, with a line of its own. Never throws, never copies or writes
+    planting. Gives { planted, left, took, torn }: the paths found, those of them not moved, the `.claude` folders taken away, and
+    those of the found that were Claude Code's own folder with a write left half done (tornClaudes; set aside like the rest, and
+    said as that). A project that can't be looked over gives UNSEEN in the first two, with a line of its own. Never throws, never copies or writes
     over anything, and deletes nothing but those empty folders.
     `leave(rel, { kind })` says an entry found is let be, as `appsOwn` lets the app's own .claude folder be in a project Studio opened in
     the app: none by default. `entries` and `rename` are ownEntries and renameSync (a test's, to change the tree between the steps;
@@ -254,16 +287,16 @@ export function sweepOwn({ file, dir, aside, said, log = () => {}, entries = own
     const at = lstatSync(dir);
     if (!at.isDirectory() || (root !== undefined && idOf(at) !== root)) {
       log(`${said}, its folder is no longer the folder Studio made (it was replaced, by a link or another folder), so it was not looked over.`);
-      return { planted: [UNSEEN], left: [UNSEEN], took: [] };
+      return { planted: [UNSEEN], left: [UNSEEN], took: [], torn: [] };
     }
     const real = realpathSync.native(dir);
     const found = entries(real);
     if (found === null) {
       log(`${said}, the project could not be looked over.`);
-      return { planted: [UNSEEN], left: [UNSEEN], took: [] };
+      return { planted: [UNSEEN], left: [UNSEEN], took: [], torn: [] };
     }
     // What Claude Code itself leaves where it was started is taken away first (but what `leave` lets be: the app's own).
-    const took = [...found].filter(([rel, saw]) => saw.kind === "folder" && !leave(rel, saw) && takeClaudes(real, at, rel)).map(([rel]) => rel).sort();
+    const took = [...found].filter(([rel, saw]) => saw.kind === "folder" && !leave(rel, saw) && takeClaudes(real, at, rel, saw)).map(([rel]) => rel).sort();
     for (const rel of took) found.delete(rel);
     const noted = new Map(readOwn(file).map((entry) => [entry.path, entry]));
     const studios = (rel) => {
@@ -277,11 +310,16 @@ export function sweepOwn({ file, dir, aside, said, log = () => {}, entries = own
     // What is under a folder that is itself moved goes with it.
     const tops = planted.filter((rel) => !planted.some((other) => rel.startsWith(`${other}/`)));
     const left = [];
+    const torn = [];
     let place = null;
     for (const rel of tops) {
-      const what = `${said}, ${rel} in the project is under one of Studio's own names and is not the file Studio noted`;
+      const saw = found.get(rel);
+      // Claude Code's own folder with a write left half done in it is said as that, and set aside like the rest.
+      const half = saw.kind === "folder" && tornClaudes(real, at, rel, saw);
+      const what = half
+        ? `${said}, ${rel} in the project is Claude Code's own folder with a write Claude Code left half done in it`
+        : `${said}, ${rel} in the project is under one of Studio's own names and is not the file Studio noted`;
       try {
-        const saw = found.get(rel);
         const from = join(real, rel);
         place ??= asideFor(aside);
         const to = join(place, rel);
@@ -314,15 +352,16 @@ export function sweepOwn({ file, dir, aside, said, log = () => {}, entries = own
           continue;
         }
         log(`${what}: it was set aside in "${basename(aside)}/${basename(place)}", in Studio's place for the worker.`);
+        if (half) torn.push(rel);
       } catch (e) {
         left.push(rel);
         log(`${what}: it could not be set aside (${whyLeft(e)}), and is still in the project.`);
       }
     }
-    return { planted, left, took };
+    return { planted, left, took, torn };
   } catch (e) {
     log(`${said}, the project could not be looked over (${e.code || e.message}).`);
-    return { planted: [UNSEEN], left: [UNSEEN], took: [] };
+    return { planted: [UNSEEN], left: [UNSEEN], took: [], torn: [] };
   }
 }
 

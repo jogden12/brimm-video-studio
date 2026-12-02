@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { realOf as realOfPlace } from "../places.js";
 import { HF_ANSWERS, HF_ASK, PIN, binDir, kitDir, reelKitEnv, reelKitHome, venvPython } from "../reel-kit.js";
-import { answersDirOf, askDirOf, groupsIn, groupsUnder, processesNow, readAsk, serveHyperframes, stopCall } from "../reel-kit-hf.js";
+import { answersDirOf, askDirOf, groupsIn, groupsUnder, killLeft, processesNow, readAsk, serveHyperframes, stopCall } from "../reel-kit-hf.js";
 import { processStart } from "../reel-kit-worker.js";
 import { isRunning } from "../run.js";
 import { factsOf, workFolder } from "../settings.js";
@@ -1166,5 +1166,25 @@ describe("what runs under a call, and what is stopped with it", () => {
     const ended = signals();
     await stopCall(4000, { grace: 50, gone: () => true, wait: async () => {}, run: psOf([[4000, process.pid, 4000]], null), kill: ended.kill });
     assert.deepEqual(ended.sent, [[-4000, "SIGTERM"]]);
+    // A process another runner left (no child of this one), surely the one its record names a moment ago, and still there after the
+    // grace: it is killed all the same, as it was before any listing was asked for. Gone by then, it is not.
+    const left = signals();
+    await stopCall(4000, { grace: 50, gone: () => false, wait: async () => {}, run: psOf([[4000, 1, 4000]], null), start: WHEN, child: false, kill: left.kill });
+    assert.deepEqual(left.sent, [[-4000, "SIGTERM"], [-4000, "SIGKILL"]]);
+    const went = signals();
+    await stopCall(4000, { grace: 50, gone: () => true, wait: async () => {}, run: psOf([[4000, 1, 4000]], null), start: WHEN, child: false, kill: went.kill });
+    assert.deepEqual(went.sent, [[-4000, "SIGTERM"]]);
+  });
+
+  it("kills what a call that has just ended left in its own group even with no listing, and no group noted under it", () => {
+    const none = signals();
+    killLeft(null, 4000, WHEN, new Map([[5001, WHEN]]), none.kill);
+    assert.deepEqual(none.sent, [[-4000, "SIGKILL"]], "its own group, as its end always did; a noted group can't be checked, so it is left");
+    const listed = signals();
+    killLeft(processesNow(psOf([[5001, 1, 5001], [5002, 1, 5002, LATER]])), 4000, WHEN, new Map([[5001, WHEN], [5002, WHEN]]), listed.kill);
+    assert.deepEqual(listed.sent, [[-4000, "SIGKILL"], [-5001, "SIGKILL"]], "by a listing: its own group (no process has its number) and the noted group that is still that process");
+    const reused = signals();
+    killLeft(processesNow(psOf([[4000, 1, 4000, LATER]])), 4000, WHEN, new Map(), reused.kill);
+    assert.deepEqual(reused.sent, [], "its number is another process's: nothing is signalled");
   });
 });
