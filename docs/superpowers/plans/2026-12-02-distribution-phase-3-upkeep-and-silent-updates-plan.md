@@ -364,7 +364,7 @@ Every constraint in the index plan's "Global Constraints" holds for every task h
 - Produces, in `tool/upkeep.js`:
   - `upkeepMain(argv, deps)` → the exit code. `deps`: `{ home, build, now, env, kick, say, sayError }` for this task (Task 7 adds more).
   - `begin`: `markUpdating({ home, now })` and `writeNote(home, build.build)`; 0 when both were written; otherwise `endUpdating({ home })`, `removeNote(home)` and 1.
-  - `handed`: `writeNote(home, build.build)` again (its time is the hand-over's) → 0, or 1 when it could not be written.
+  - `handed`: `writeNote(home, readNote(home, now)?.build ?? build.build)`: the build begin wrote is kept and only the note's time renewed; a note that cannot be read, or none, is written with the bundle's build → 0, or 1 when it could not be written.
   - `ended --code <code>`, `<code>` one of `ENDED_CODES`: `removeNote(home)`; `endUpdating({ home, kick })`; for a code of `RECORDED` it writes `outcome: { code: code === "none" ? "ok" : code, build: build.build, at }` and `looked: { at }`; `busy` and `window` record nothing. 0.
   - Anything else, or `begin`/`handed`/`ended` on a build that is not installed or is broken: `Say: node upkeep.js, or node upkeep.js begin, or node upkeep.js handed, or node upkeep.js ended --code <code>` through `sayError`, 2.
   - The real `kick` (under `isMain`) is busy.js's: `launchctl kickstart gui/<uid>/com.thebrimm.unedited`, with `KICK_TIMEOUT_MS`, and only when `env.BRIMM_VIDEO_HOME` is not set.
@@ -410,13 +410,14 @@ Every constraint in the index plan's "Global Constraints" holds for every task h
 - Test: `tool/tests/upkeep.test.js` (new)
 
 **Interfaces:**
-- Consumes: Task 6's record and note; `unfinished(home, build)`, `readSetUp` (`tool/set-up.js`); `kindOf({ home, checkout })` (`tool/setup/checks.js`); `updatesOf(settings)`; `idleWhy`, `quietWhy`, `markUpdating`, `endUpdating`; `runLockHolder`, `takeRunLock`, `releaseRunLock`; `checkForUpdate({ build, home, now, updates, maxAgeMs })`; `studioCheck({ home, app, tools, build, now })` (Phase 2, `tool/health.js`); `localStatusFile(home)`.
+- Consumes: Task 6's record and note; `unfinished(home, build)`, `readSetUp` (`tool/set-up.js`); `kindOf({ home, checkout })` (`tool/setup/checks.js`); `updatesOf(settings)`; `idleWhy`, `quietWhy`, `updatingWhy`, `markUpdating`, `endUpdating`; `runLockHolder`, `takeRunLock`, `releaseRunLock`; `checkForUpdate({ build, home, now, updates, maxAgeMs })`; `studioCheck({ home, app, tools, build, now })` (Phase 2, `tool/health.js`); `localStatusFile(home)`.
 - Produces:
   - `upkeepMain([], deps)` prints exactly one line, `JSON.stringify({ next, updates })` and a line feed, `next` one of `"none" | "update" | "again"` and `updates` `"early" | "proven"` (`updatesOf(kind.settings)`, so `"proven"` when there are no settings), and ends with 0.
   - `deps` for the run: `{ home, checkout, build, now, env, kick, say, kind, holder, takeLock, releaseLock, idle, quiet, finish, check, status, look }`, each a function: `kind()` → `kindOf`'s answer; `holder()` → `runLockHolder`; `idle()` / `quiet()` → a line or ""; `finish()` → `Promise<{ outcome } | { code }>`; `check()` → `Promise<void>`; `status()` → the local status object or null; `look({ updates })` → `checkForUpdate`'s answer.
-  - `finishWith({ node, engine, app, tools, env, spawn })` → `Promise<{ outcome } | { code }>`: spawns `node engine --run update --app <app> --tools <tools> --protocol 1 --from-upkeep` with `stdio: ["pipe", "pipe", "inherit"]`, writes nothing to its stdin and ends stdin only after the child has exited, reads stdout's lines (split at "\n" only), and gives the `outcome` of the last `done` event or the `code` of the last `error` event; `{ code: "engine" }` when neither came.
+  - `finishWith({ node, engine, app, tools, env, spawn })` → `Promise<{ outcome } | { code }>`: spawns `node engine --run update --app <app> --tools <tools> --protocol 1 --from-upkeep` with `stdio: ["pipe", "pipe", "inherit"]`, writes nothing to its stdin and ends stdin once the child has exited, or, before the engine's `install` step event, when it has sent no event for `FINISH_STALL_MS` (1800000, exported), giving `{ code: "timeout" }`; from the `install` step on there is no limit; it reads stdout's lines (split at "\n" only), and gives the `outcome` of the last `done` event or the `code` of the last `error` event; `{ code: "engine" }` when neither came.
   - `engineEnv(base, tools)` → `{ HOME, LANG: "en_US.UTF-8", PATH: `${tools}:/usr/bin:/bin:/usr/sbin:/sbin` }` plus `USER`, `LOGNAME`, `TMPDIR` from `base` when there: Core.swift's `childEnvironment`, in node.
   - `afterFinish(record, build, result, stillUnfinished, now)` → the new record; `heldBack(record, build, now)` → bool; `checkDue(status, build, now)` → bool. Pure.
+  - `letGoOnSignals({ home })`: SIGTERM and SIGHUP call `releaseRunLock({ home })` and end the program with 143 or 129, printing nothing; called only by the `isMain` start, for the run, before `runDeps`.
   - Under `isMain`: `app = resolve(checkout, "..", "..", "..")`, `tools = join(app, "Contents", "Resources", "node", "bin")`, `node = process.execPath`, `engine = join(checkout, "tool", "setup", "engine.js")`.
 
   The run, in this order (design section 5 and section 6 step 7), each "→" ending the run with that `next`:
@@ -427,6 +428,8 @@ Every constraint in the index plan's "Global Constraints" holds for every task h
      - the same, older, or a build above this one → `removeNote`, `endUpdating({ home, kick })`, `outcome: { code: "not-installed", build: build.build, at }`, `looked: { at }` → `none`.
      - a build below this one, and `unfinished(home, build)`: this run is the finish after a swap. Go on; the note goes once step 4 has started the engine or found it held back, and stays when step 4 found the Mac busy.
      - a build below this one, and the Mac not unfinished (the window, or an earlier run, already finished this build): `removeNote(home)`, `endUpdating({ home, kick })`, and go on to step 5.
+
+     A live marker (`updatingWhy({ home, now })` not "") when the note was not the finish after a swap (no note of upkeep's own) → `none`: the window or another copy is taking an update.
   4. Finish, when `unfinished(home, build)`:
      - `heldBack(record, build, now)` → skip to step 5.
      - `idle()` not "" → `none`.
