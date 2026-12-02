@@ -79,6 +79,7 @@ import { SANDBOX_EXEC } from "./reel-kit-profile.js";
 import { PAGE_URL, pageStart } from "./reel-kit-page.js";
 import { clearAnswers, processesNow, stopCall } from "./reel-kit-hf.js";
 import { pinned, unpinned } from "./reel-kit-state.js";
+import { localPageFile, localPageNow, macStarted } from "./busy.js";
 import { CUTOUT_LEFT_OUT } from "./reel-kit-worker-tools.js";
 import { JOBS, dequeue, enqueue, macLock, markOpened, noteOwnFile, processStart, queuedOf, runJob, statusOf, stopLeftOver, stoppedLine, sweepProject, wasOpened } from "./reel-kit-worker.js";
 import { RENDER_SAY, renderReelKit, renderWhy, renderedChanged, renderingBy } from "./reel-kit-render.js";
@@ -957,7 +958,8 @@ async function storyboardCommand(ctx, words, h) {
 
 /** The local page's port, address and record: one at a time on this Mac. */
 const LOCAL_URL = PAGE_URL;
-const localFile = (home) => join(home, "Library", "Application Support", "BRIMM Video", "storyboard-local.json");
+// The record is busy.js's to name and read: the quiet check reads it too (seam-7).
+const localFile = localPageFile;
 const localLog = (home) => join(home, "Library", "Application Support", "BRIMM Video", "storyboard-local.log");
 /** The sandbox-exec profile the local page runs in (reel-kit-profile.js pageProfile), written whole before each start, in Studio's own
     place, out of any worker's reach. */
@@ -1088,63 +1090,14 @@ async function underLocalLock(ctx, fn) {
   }
 }
 
-/** When this Mac last started, in milliseconds, from what `sysctl -n kern.boottime` prints (`{ sec = 1764650000, usec = 0 } Tue Dec
-    2 …`); null for anything else. */
-export function bootTimeOf(text) {
-  const found = /^\{ sec = (\d+), usec = (\d+) \}/.exec(typeof text === "string" ? text : "");
-  return found ? Number(found[1]) * 1000 + Math.floor(Number(found[2]) / 1000) : null;
-}
+/** When this Mac last started, from what `sysctl -n kern.boottime` prints: busy.js's, which reads the page's record too. */
+export { bootTimeOf } from "./busy.js";
 
-/** When this Mac last started (bootTimeOf), or null when it can't be read. */
-function macStarted() {
-  try {
-    const ran = spawnSync("/usr/sbin/sysctl", ["-n", "kern.boottime"], { encoding: "utf8", timeout: 5000, env: { LC_ALL: "C" } });
-    return ran.status === 0 ? bootTimeOf(ran.stdout) : null;
-  } catch {
-    return null;
-  }
-}
-
-/** What this Mac's record says of its local page, against the processes now. With `dir`, of the page that serves that edit.
-    - { state: "none" }: no page is up. There is no record, or it names another edit's page, or its process has gone, or that number
-      is surely another process now (another start). Or the record can't be read, or holds no start, and was written before this
-      Mac last started (`bootedAt`, a test's, or the system's own: macStarted): no page started before then can be up now. That is
-      the record a Mac that lost its power just after writing it may be left with, and without this it would hold up her go, every
-      revise and every new page until someone took it away by hand. Only the record's own time is trusted for this, and only for a
-      record that can be told no other way: a record that can be read is judged by its process, as below.
-    - { state: "it", pid, start }: the page is up, and surely that process still (its pid and its start).
-    - { state: "unknown" }: a page may be up, and it can't be told: the record is there and can't be read, or it holds no start,
-      and was written since this Mac last started, or when that was can't be read; or the start of its process can't be read now. */
+/** What this Mac's record says of its local page, against the processes now: busy.js localPageNow, by which the quiet check reads it
+    too (seam-7), with this run's `alive`, `startOf` and the kit's `bootedAt` (a test's) or the system's own. With `dir`, of the page
+    that serves that edit. { state: "none" }, { state: "it", pid, start } or { state: "unknown" }, as localPageNow says. */
 function localNow(ctx, startOf, dir) {
-  let at;
-  try {
-    at = lstatSync(localFile(ctx.home));
-  } catch (e) {
-    return { state: e.code === "ENOENT" ? "none" : "unknown" };
-  }
-  // Whether the record was written before this Mac last started (false when that can't be read): then it names nothing that is up.
-  const beforeStart = () => {
-    let started = null;
-    try {
-      started = (kitOf(ctx).bootedAt ?? macStarted)();
-    } catch {
-      started = null;
-    }
-    return Number.isFinite(started) && at.mtimeMs < started;
-  };
-  let left;
-  try {
-    left = JSON.parse(readCapped(localFile(ctx.home), 64 * 1024) ?? "null");
-  } catch {
-    left = null;
-  }
-  if (!left || typeof left !== "object" || !Number.isInteger(left.pid) || left.pid <= 1) return { state: beforeStart() ? "none" : "unknown" };
-  if (dir !== undefined && left.dir !== dir) return { state: "none" };
-  if (!ctx.alive(left.pid)) return { state: "none" };
-  if (typeof left.start !== "string") return { state: beforeStart() ? "none" : "unknown" };
-  const now = startOf(left.pid);
-  if (typeof now !== "string") return { state: "unknown" };
-  return now === left.start ? { state: "it", pid: left.pid, start: left.start } : { state: "none" };
+  return localPageNow({ home: ctx.home, alive: ctx.alive, startOf, bootedAt: kitOf(ctx).bootedAt ?? macStarted, dir });
 }
 
 /** Close the local page this Mac started last, when it is surely that process still (localNow): nothing else is ever signalled. With

@@ -98,6 +98,42 @@ describe("quiet", () => {
     });
   });
 
+  it("a Reel Kit storyboard page that is up is not quiet, by its own record, read as the page's close reads it (seam-7)", async () => {
+    // Jason's call: an open storyboard page means the Mac is not quiet, so no update begins while she reads one. Her local page runs
+    // until her go, a revise or the next page closes it, however long after the chat's last command.
+    const { PAGE_OPEN, PAGE_UNTOLD, localPageFile } = await import("../busy.js");
+    assert.equal(PAGE_OPEN, "A Reel Kit storyboard page is open on this Mac.");
+    assert.equal(PAGE_UNTOLD, "Whether a Reel Kit storyboard page is open on this Mac could not be told.");
+    withHome((home) => {
+      assert.equal(localPageFile(home), join(home, "Library", "Application Support", "BRIMM Video", "storyboard-local.json"));
+      const PID = 4242;
+      const START = "Sat Dec  5 13:50:00 2026";
+      // The record's process, alive and started when the record says; the Mac last started a day before the record was written.
+      const page = { alive: (pid) => pid === PID, startOf: (pid) => (pid === PID ? START : null), bootedAt: () => Date.now() - 86400000 };
+      assert.equal(quietOn(home, page), "", "no record: no page");
+      mkdirSync(dirname(localPageFile(home)), { recursive: true });
+      const record = (text) => writeFileSync(localPageFile(home), text);
+      record(`${JSON.stringify({ pid: PID, start: START, dir: "/its edit", at: new Date(NOW).toISOString() })}\n`);
+      assert.equal(quietOn(home, page), PAGE_OPEN);
+      // What is at work still comes first; a chat's note comes after.
+      assert.equal(noteChat({ home, now: NOW }), true);
+      assert.equal(quietOn(home, page), PAGE_OPEN);
+      rmSync(chatNoteFile(home));
+      // Its process gone, or its number another process's now: no page.
+      assert.equal(quietOn(home, { ...page, alive: () => false }), "");
+      assert.equal(quietOn(home, { ...page, startOf: () => "Sat Dec  5 14:00:00 2026" }), "");
+      // Its start can't be read now: whether it is up can't be told, which is not quiet.
+      assert.equal(quietOn(home, { ...page, startOf: () => null }), PAGE_UNTOLD);
+      // A record that can't be read, or holds no start: not quiet when written since the Mac last started, and none when written
+      // before (a power cut's leftover: no page started then can be up now).
+      for (const text of ["{", `${JSON.stringify({ pid: PID, dir: "/its edit" })}\n`]) {
+        record(text);
+        assert.equal(quietOn(home, page), PAGE_UNTOLD, text);
+        assert.equal(quietOn(home, { ...page, bootedAt: () => Date.now() + 60000 }), "", text);
+      }
+    });
+  });
+
   it("a note that cannot be written gives false and throws nothing", () => {
     withHome((home) => {
       const support = dirname(settingsFile(home));

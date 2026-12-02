@@ -1279,6 +1279,29 @@ describe("reelkit storyboard", () => {
     assert.deepEqual(w.opened, []);
   });
 
+  it("keeps the Mac from being quiet while its local page is up, so that no update begins under her (seam-7)", async () => {
+    const { CHAT_RECENT, PAGE_OPEN, quietWhy } = await import("../busy.js");
+    const w = edited();
+    // This Mac's own processes, as upkeep asks: only its background job is left out.
+    const quiet = () => quietWhy({ home: w.t.home, agentPid: null, temp: join(w.t.dir, "its temp"), now: Date.now() });
+    assert.ok(["", CHAT_RECENT].includes(quiet()));
+    const r = await reelkit(w, ["storyboard", FOLDER, SLUG, "local"]);
+    assert.equal(r.code, 0, r.said.join("\n"));
+    const page = JSON.parse(readFileSync(join(w.t.home, "Library", "Application Support", "BRIMM Video", "storyboard-local.json"), "utf8")).pid;
+    try {
+      assert.equal(quiet(), PAGE_OPEN);
+      process.kill(-page, "SIGKILL");
+      await waitFor(() => !running(page));
+      assert.ok(["", CHAT_RECENT].includes(quiet()));
+    } finally {
+      try {
+        process.kill(-page, "SIGKILL");
+      } catch {
+        // gone already
+      }
+    }
+  });
+
   it("says when the local page couldn't be opened, and opens no browser", async () => {
     const w = edited({ scenario: "fail" });
     const r = await reelkit(w, ["storyboard", FOLDER, SLUG, "local"]);
