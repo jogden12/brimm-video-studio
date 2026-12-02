@@ -215,5 +215,97 @@ else
   print -r -- "$next" > $run/build.txt || stop_at 4 "build.txt could not be written in $run."
 fi
 
+out=$run/out
+zip=$out/BRIMM-Video-Studio-$version.zip
+app="$out/BRIMM Video Studio.app"
+notary_id=$run/notary-id.txt
+notarized=$run/notarized.txt
+profile="BRIMM notary"
+# Runs a command held to step $1's limit with its stdout, and its stderr too, written to the file $2, so that the run's own words never
+# go there.
+limited_into() {
+  local step=$1 file=$2; shift 2
+  limited $step /bin/sh -c 'exec "$@" > "$0" 2>&1' "$file" "$@"
+}
+# Stops at step 6 when a file kept from an earlier run ($1, holding an id and a SHA-256, a tab between) was kept for another zip than
+# the one in the run's folder, or there is no zip, and otherwise sets kept_id to the id it holds.
+kept_for_this_zip() {
+  local file=$1 words
+  words=$(<$file)
+  kept_id=${words%%$'\t'*}
+  [[ -f $zip && ${words#*$'\t'} == $(sha256_of "$zip") ]] ||
+    stop_at 6 "$file was kept for another zip than the one in $out, so this run neither waits on Apple nor sends anything again. Remove $run and run the same command again."
+}
+
+# 5. Build and sign, unless Apple has already been asked about this run's zip.
+if [[ ! -e $notary_id && ! -e $notarized ]]; then
+  limited 5 zsh $here/build-app.sh --out "$out" --version "$version" --build "$next" --vendor "$vendor" --sparkle "$sparkle" --sign ||
+    stop "$(stopped 5)"
+fi
+
+# 6. Notarize: send the zip to Apple once, and on a later run wait on that same submission rather than send it again.
+if [[ -e $notarized ]]; then
+  kept_for_this_zip $notarized
+else
+  if [[ -e $notary_id ]]; then
+    kept_for_this_zip $notary_id
+    limited_into 6 $run/notary.json xcrun notarytool wait "$kept_id" --keychain-profile "$profile" --timeout 30m --output-format json
+  else
+    limited_into 6 $run/notary.json xcrun notarytool submit "$zip" --keychain-profile "$profile" --wait --timeout 30m --output-format json
+  fi
+  # notarytool's own exit code is not asked: its answer says how the submission stands, and one that cannot be read stops here.
+  answer=$(node $here/ship.js notary $run/notary.json) || stop "$(stopped 6)"
+  id=${answer%%$'\t'*} notary_status=${answer#*$'\t'}
+  case $notary_status in
+    "In Progress")
+      print -r -- "$id"$'\t'"$(sha256_of "$zip")" > $notary_id || stop_at 6 "notary-id.txt could not be written in $run."
+      stop_at 6 "Apple has not finished with build $next yet. Run the same command again later: it waits on the same submission and sends nothing again." ;;
+    Accepted) ;;
+    *)
+      limited 6 xcrun notarytool log "$id" --keychain-profile "$profile"
+      rm -f $notary_id
+      stop_at 6 "Apple did not accept build $next. What it said is above." ;;
+  esac
+  limited 6 xcrun stapler staple "$app" || stop "$(stopped 6)"
+  rm -f "$zip"
+  limited 6 ditto -c -k --norsrc --noextattr --keepParent "$app" "$zip" || stop "$(stopped 6)"
+  limited 6 xcrun stapler validate "$app" || stop "$(stopped 6)"
+  print -r -- "$id"$'\t'"$(sha256_of "$zip")" > $notarized || stop_at 6 "notarized.txt could not be written in $run."
+  rm -f $notary_id
+fi
+
+# 7. The zip's checks, on a copy unpacked from it and quarantined as a download from Safari is, as a laptop will first meet it.
+check=$run/check
+copy="$check/BRIMM Video Studio.app"
+rm -rf "$check" && mkdir -p "$check" || stop_at 7 "$check could not be emptied."
+limited 7 ditto -x -k "$zip" "$check" || stop "$(stopped 7)"
+limited 7 xattr -w com.apple.quarantine "0081;00000000;Safari;" "$copy" || stop "$(stopped 7)"
+check_failed() { stop_at 7 "The zip's app did not pass $1." }
+limited 7 codesign --verify --deep --strict "$copy" || check_failed "codesign --verify --deep --strict"
+limited 7 xcrun stapler validate "$copy" || check_failed "stapler validate"
+limited_into 7 $run/spctl.txt spctl -a -t exec -vv "$copy"
+spctl_code=$?
+spctl_said=$(<$run/spctl.txt)
+if (( spctl_code != 0 )) || [[ $spctl_said != *"source=Notarized Developer ID"* ]]; then
+  say "$spctl_said"
+  check_failed "spctl, which must say Notarized Developer ID"
+fi
+limited 7 syspolicy_check distribution "$copy" || check_failed "syspolicy_check distribution"
+limited 7 gktool scan "$copy" || check_failed "gktool scan"
+# Sets found to how many things of find's -type $2 there are under $1.
+count_of() {
+  local -a lines
+  limited_into 7 $run/found.txt find "$1" -type "$2" || stop "$(stopped 7)"
+  lines=("${(@f)$(<$run/found.txt)}")
+  lines=(${lines:#})
+  found=${#lines}
+}
+count_of "$copy" f; copy_files=$found
+count_of "$app" f
+(( copy_files == found )) || check_failed "the count of its files"
+count_of "$copy" l; copy_links=$found
+count_of "$app" l
+(( copy_links == found )) || check_failed "the count of its links"
+
 say "Steps 5 to 10 are not written yet."
 exit 1
