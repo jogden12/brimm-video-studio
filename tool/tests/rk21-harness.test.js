@@ -5,7 +5,7 @@
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -363,6 +363,16 @@ describe("RK21's harness: the real home is the real home however it is reached (
       ["HyperFrames' folder in the toolchain", linked(hfFolder), w.home],
       ["Reel Kit's npx", linked((home) => join(binDir(home), "npx")), w.home]
     ];
+    // A link that leads to a folder of the real home outside its work folder and its BRIMM Video folder: no other rule sees it.
+    const precious = join(w.home, "Documents", "rk21", "precious");
+    mkdirSync(dirname(precious), { recursive: true });
+    writeFileSync(precious, "keep\n");
+    const outside = temp();
+    mkdirSync(join(workFolder(outside), "RK21 spike", "blank", "public"), { recursive: true });
+    writeFileSync(join(workFolder(outside), "RK21 spike", "blank", "public", "index.html"), "<!doctype html>\n");
+    mkdirSync(reelKitHome(outside), { recursive: true });
+    symlinkSync(join(w.home, "Documents"), join(reelKitHome(outside), "tmp"));
+    cases.push(["Reel Kit's temp folders, led to a folder of the real home that is in neither of its places", outside, w.home]);
     // Its work folder is a link to the real home itself: the real work folder lies in it.
     const overHome = temp();
     symlinkSync(w.home, workFolder(overHome));
@@ -383,6 +393,43 @@ describe("RK21's harness: the real home is the real home however it is reached (
     }
     assert.equal(readFileSync(marker, "utf8"), "a live serve's\n", "the real home's temp folder is as it was");
     assert.equal(existsSync(settingsFileOf(w.home, "rk21")), false, "and nothing was written beside its settings");
+    assert.equal(readFileSync(precious, "utf8"), "keep\n", "nor anything taken away where a link led");
+    const said = run(["prepare", join(workFolder(outside), "RK21 spike", "blank")], { HOME: w.home, RK21_HOME: outside, RK21_SANDBOX_EXEC: w.sandboxExec });
+    assert.match(said.stderr, /is a link/);
+  });
+
+  it("takes Reel Kit's Python as the link an install makes of it, into the made-up home's own Reel Kit folder and nowhere else", () => {
+    const w = world();
+    const python = venvPython(w.home);
+    // As Reel Kit's install leaves it: the venv's python a link to the Python kept beside it.
+    const kept = join(reelKitHome(w.home), "tools", "python", "cpython", "bin", "python3.12");
+    mkdirSync(dirname(kept), { recursive: true });
+    writeFileSync(kept, "#!/bin/sh\n");
+    mkdirSync(dirname(python), { recursive: true });
+    symlinkSync(kept, python);
+    for (const command of ["prepare", "look"]) {
+      const ran = run([command, w.project], w.env);
+      assert.equal(ran.status, 0, `${command}: ${ran.stdout}${ran.stderr}`);
+      assert.match(firstLine(ran.stdout), /dry run/);
+    }
+    // Led anywhere else, it is not this home's own.
+    const elsewhere = join(w.home, "elsewhere", "python3");
+    mkdirSync(dirname(elsewhere), { recursive: true });
+    writeFileSync(elsewhere, "#!/bin/sh\n");
+    rmSync(python);
+    symlinkSync(elsewhere, python);
+    const out = run(["prepare", w.project], w.env);
+    assert.equal(out.status, 2, out.stdout + out.stderr);
+    assert.equal(out.stdout, "");
+    assert.match(out.stderr, /real home/);
+    assert.equal(out.stderr.trim().split("\n").length, 1, out.stderr);
+    // And the venv's own folders are never links.
+    rmSync(python);
+    rmSync(dirname(python), { recursive: true });
+    symlinkSync(dirname(kept), dirname(python));
+    const folder = run(["prepare", w.project], w.env);
+    assert.equal(folder.status, 2, folder.stdout + folder.stderr);
+    assert.match(folder.stderr, /is a link/);
   });
 
   it("holds a project to the disk's own spelling of the work folder, and judges where it lies by the folders themselves", (t) => {
@@ -582,7 +629,7 @@ describe("RK21's harness: serve and ask, with stand-ins", () => {
     const record = macWorkerFile(w.home);
     try {
       mkdirSync(dirname(record), { recursive: true });
-      writeFileSync(record, JSON.stringify({ pid: 999999, start: "Mon Jan  1 00:00:00 2001", hf: [{ pid: left.pid, start: processStart(left.pid) }] }));
+      writeFileSync(record, JSON.stringify({ pid: 999999, start: "Mon Jan  1 00:00:00 2001", dir: w.project, hf: [{ pid: left.pid, start: processStart(left.pid) }] }));
       const s = await serving(w);
       try {
         await until(() => !alive(left.pid), "the call an earlier serve left is stopped before this one serves");
@@ -609,6 +656,31 @@ describe("RK21's harness: serve and ask, with stand-ins", () => {
       assert.ok(!existsSync(record), "a clean stop takes its record away");
     } finally {
       kill(left.pid);
+    }
+  });
+
+  it("stops nothing a record names that no dry serve of this made-up home left: a record copied or linked in from the real home", () => {
+    // The home that stands for the real one, with a worker of its own at work: its record names it and its project.
+    const real = world();
+    const worker = spawn("/bin/sleep", ["120"], { stdio: "ignore", detached: true });
+    worker.unref();
+    try {
+      mkdirSync(dirname(macWorkerFile(real.home)), { recursive: true });
+      writeFileSync(macWorkerFile(real.home), JSON.stringify({ pid: worker.pid, start: processStart(worker.pid), dir: real.project, at: "2026-12-02T10:00:00.000Z" }));
+      for (const [how, bring] of [["copied", copyFileSync], ["linked", linkSync], ["with no project in it", (from, to) => writeFileSync(to, JSON.stringify({ pid: worker.pid, start: processStart(worker.pid) }))]]) {
+        const made = world();
+        assert.equal(run(["prepare", made.project], { ...made.env, HOME: real.home }).status, 0, how);
+        bring(macWorkerFile(real.home), macWorkerFile(made.home));
+        const ran = run(["serve", made.project], { ...made.env, HOME: real.home });
+        assert.equal(ran.status, 2, `${how}: ${ran.stdout}${ran.stderr}`);
+        assert.equal(ran.stderr.trim().split("\n").length, 1, ran.stderr);
+        assert.doesNotMatch(ran.stdout, /Serving\.|was stopped/, how);
+        assert.ok(alive(worker.pid), `${how}: the real home's worker is left alone`);
+        assert.ok(existsSync(macWorkerFile(made.home)), `${how}: the record is left for a person to look at`);
+        assert.ok(!existsSync(macLock(made.home)), `${how}: and the lock is let go`);
+      }
+    } finally {
+      kill(worker.pid);
     }
   });
 

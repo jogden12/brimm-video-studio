@@ -51,10 +51,15 @@
 // A dry run, away from a real Mac's state: RK21_HOME (a made-up home, never the real one), with RK21_SANDBOX_EXEC and RK21_CLAUDE
 // (stand-ins). Either stand-in without a made-up RK21_HOME is refused, so that one left over from a dry run never makes `serve` run the
 // real HyperFrames with a stand-in for the sandbox; and a dry run of `worker` or `probe` without RK21_CLAUDE is refused, so that the
-// real claude never runs against a made-up home. A made-up home is refused when it is the real home by any spelling; when any place
-// a run reads, writes or runs in it (the list is at the check) is reached through a link, however deep; and when such a place lies
-// in the real home's work folder or BRIMM Video folder, or holds one of them. What is not looked at: links inside the folders a
-// run only reads (KIT's own files, the toolchain's packages).
+// real claude never runs against a made-up home. A made-up home is refused when it is the real home by any spelling; when one of
+// the places a run uses in it (the list is at the check) is reached through a link, however deep; and when such a place lies in
+// the real home's work folder or BRIMM Video folder, or holds one of them. Reel Kit's Python alone may be a link, as an install
+// makes it, into the made-up home's own Reel Kit folder. And a dry `serve` stops only what a record of this made-up home's own
+// names: a record of a worker whose project is not in its work folder (one copied or linked in from the real home) is refused.
+// What is not looked at: links inside the folders whose own path is on that list but whose contents a run reads or runs (KIT's
+// files, its storyboard/serve.py among them; the toolchain's packages; tools/bin beyond the npx: its ffmpeg, ffprobe and the
+// rest), and inside the project, which the project's own checks cover. The files written beside the worker's settings are
+// written whole by rename, so a link there is replaced, never followed.
 //
 // Every place a run leaves something (for the tidy-up; ~ is the home it works in):
 //   - the worker's settings and Studio's profile beside them, and the probe's settings:
@@ -175,13 +180,18 @@ const linkOnTheWay = (top, path) => {
 if (dry) {
   const made = realOf(givenHome);
   const realPlaces = trueHomes.flatMap((one) => [workFolder(one), dirname(settingsFile(one))]);
+  // Reel Kit's Python is a link as an install makes it (the venv's python leads to the Python kept beside it): the folders on
+  // the way to it are looked at as every other place is, and where it leads is held to this home's own Reel Kit folder.
+  const python = venvPython(made);
   const own = [
     workFolder(made), reelKitHome(made), dirname(kitDir(made)), runsFolder(made), dirname(settingsFile(made)), settingsFile(made),
     settingsFileOf(made, SLUG), hfProfileFile(made, SLUG), macLock(made), macWorkerFile(made), asideDir(made, SLUG),
-    workerTmp(made, SLUG), askDirOf(workerTmp(made, SLUG)), answersDirOf(reelKitHome(made), SLUG), join(binDir(made), "npx"), kitDir(made), hfCli(made), venvPython(made)
+    workerTmp(made, SLUG), askDirOf(workerTmp(made, SLUG)), answersDirOf(reelKitHome(made), SLUG), join(binDir(made), "npx"), kitDir(made), hfCli(made), dirname(python)
   ];
   const link = own.map((place) => linkOnTheWay(made, place)).find((at) => at !== null);
   if (link !== undefined) refuse(`RK21_HOME's ${link} is a link: a dry run needs a made-up home that keeps nothing of the real home, each of its places its own.`);
+  if (idOf(python) !== null && !within(reelKitHome(made), python)) refuse(`RK21_HOME's ${python} leads out of its own Reel Kit folder: a dry run needs a made-up home that keeps nothing of the real home.`);
+  own.push(python);
   const kept = own.find((place) => realPlaces.some((real) => within(real, place) || within(place, real)));
   if (kept !== undefined) refuse(`RK21_HOME's ${kept} is the real home's own, lies in it, or holds it: a dry run needs a made-up home that keeps nothing of the real home.`);
 }
@@ -319,6 +329,20 @@ if (command === "serve") {
   holdMac("rk21 serve", "A Reel Kit job, or another rk21 serve, holds this Mac just now: wait for it to end, then start serve again.");
   // As a job does once it holds the Mac: what an earlier runner (or an earlier serve that was killed) left running is stopped first.
   const stamp = (line) => console.log(`${new Date().toISOString()} ${line}`);
+  // In a dry run, only what a record of this made-up home's own names: stopping goes by what a record says (a process and when it
+  // started), so a record copied or linked in from the real home would stop the real home's worker. A record a serve or a job of
+  // this home left names a project in this home's work folder; any other is refused, and nothing it names is touched.
+  if (dry) {
+    let left;
+    try {
+      lstatSync(macWorkerFile(home));
+      left = JSON.parse(readFileSync(macWorkerFile(home), "utf8"));
+    } catch (e) {
+      left = e.code === "ENOENT" ? undefined : null;
+    }
+    const own = left === undefined || (left !== null && typeof left === "object" && typeof left.dir === "string" && within(workFolder(home), left.dir));
+    if (!own) refuse(`The record of a Reel Kit worker in this made-up home (${macWorkerFile(home)}) is not one a dry run here left: nothing it names is stopped. Look at it, and take it away, before serve is started again.`);
+  }
   await stopLeftOver(home, { alive: isRunning, startOf: processStart, grace: 5000, wait: (ms) => new Promise((r) => setTimeout(r, ms)), log: stamp });
   // And what this serve runs is kept in the Mac's worker record while it runs, so that the next to hold the Mac can stop it if
   // this serve is killed outright. A clean stop takes the record away.

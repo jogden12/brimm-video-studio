@@ -310,9 +310,10 @@ async function show(ctx, more, h) {
     // nothing. Inside, the folder the process is in is taken twice: what it is (its device and inode) and where it is now (its real
     // path, wherever it was moved since). stagePage reads the board by that path, and first looks at what the path leads to: when
     // that is no longer this very folder (a link a style job still alive put there, or another folder), nothing is staged. Past
-    // that look it reads part by part, refusing a link on the way and a file that changed under the read, so the one thing still
-    // followed is a real folder put at that path afterwards: one of the job's own making, which holds nothing the job could not
-    // have written into style/ itself.
+    // that look each file of the board is read part by part, refusing a link on the way and a file that changed under the read
+    // (the list that names them, files.json, is opened by its path: it only names files, and each is then read so). So the one
+    // thing still followed is a real folder put at that path afterwards: one of the job's own making, which holds nothing the
+    // job could not have written into style/ itself.
     const staged = inOwnPack(pending.dir, () => {
       const here = statSync(".");
       return stageBoard(ctx, h, { from: join(realpathSync.native("."), "board"), holder: `${here.dev}:${here.ino}`, slug: pending.state.slug, title: "Your Reel Kit style, changed" });

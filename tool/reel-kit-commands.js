@@ -388,6 +388,7 @@ export const EDIT_SAY = Object.freeze({
   dropIt: "Drop it in the folder that just opened.",
   busyFolder: "It is being made right now, so the folder for it wasn't opened: once it waits for you, say \"how are the Reel Kit edits going?\" again and that folder opens.",
   pageStillUp: "Your storyboard is still open on this Mac and couldn't be closed, so nothing was started: ask Jason.",
+  pageBusy: "Your storyboard is being opened or closed on this Mac just now: say that again in a moment.",
   noFolder: "The folder for it couldn't be opened: ask Jason.",
   noSuchEdit: "This video has no such Reel Kit edit.",
   beat: "A note goes on one beat of the storyboard, or on all of it.",
@@ -784,24 +785,29 @@ async function goCommand(ctx, words, h) {
   }
   const got = editFor(ctx, words, h);
   if (got.code !== undefined) return got.code;
-  const { found, edit, status } = got;
-  if (status?.state !== "storyboard") return refuse(ctx, notWaiting(status));
-  // The local page, if it serves this edit, has done its work, and no job is started beside it: the worker writes the very folder
-  // the page serves. It is closed before anything of her go is written, so that a page still up leaves the edit as it was.
-  if (!(await closeLocal(ctx, kitOf(ctx).startOf ?? processStart, edit.dir))) return refuse(ctx, EDIT_SAY.pageStillUp);
-  const at = new Date(ctx.now()).toISOString();
-  const why = addNote(edit.dir, { beat: "all", text: "go", at });
-  if (why) return refuse(ctx, why);
-  try {
-    writeState(edit.dir, { ...(readState(edit.dir) ?? {}), approved: { at } });
-  } catch {
-    return refuse(ctx, EDIT_SAY.notesUnread);
-  }
-  const pid = startJob(ctx, found, ["finalize", edit.slug]);
-  if (!Number.isInteger(pid)) return refuse(ctx, EDIT_SAY.jobNoRun);
-  markQueued(ctx, edit.dir, "finalize", pid, JOBS.finalize[0]);
-  ctx.say(EDIT_SAY.approved(editSaid(edit.key, edit.mode, edit.version)));
-  return 0;
+  const { found, edit } = got;
+  // One at a time with the local page (underLocalLock), and the edit read as it is once this run holds that: a go or a page's
+  // start given at the same moment has done its part by then, or does nothing.
+  return underLocalLock(ctx, async () => {
+    const status = statusFor(ctx, edit.dir);
+    if (status?.state !== "storyboard") return refuse(ctx, notWaiting(status));
+    // The local page, if it serves this edit, has done its work, and no job is started beside it: the worker writes the very
+    // folder the page serves. It is closed before anything of her go is written, so that a page still up leaves the edit as it was.
+    if (!(await closeLocal(ctx, kitOf(ctx).startOf ?? processStart, edit.dir))) return refuse(ctx, EDIT_SAY.pageStillUp);
+    const at = new Date(ctx.now()).toISOString();
+    const why = addNote(edit.dir, { beat: "all", text: "go", at });
+    if (why) return refuse(ctx, why);
+    try {
+      writeState(edit.dir, { ...(readState(edit.dir) ?? {}), approved: { at } });
+    } catch {
+      return refuse(ctx, EDIT_SAY.notesUnread);
+    }
+    const pid = startJob(ctx, found, ["finalize", edit.slug]);
+    if (!Number.isInteger(pid)) return refuse(ctx, EDIT_SAY.jobNoRun);
+    markQueued(ctx, edit.dir, "finalize", pid, JOBS.finalize[0]);
+    ctx.say(EDIT_SAY.approved(editSaid(edit.key, edit.mode, edit.version)));
+    return 0;
+  });
 }
 
 /** `reelkit revise "<episode>" <slug>`: `revise` started with her notes since the last version. */
@@ -812,27 +818,31 @@ async function reviseCommand(ctx, words, h) {
   }
   const got = editFor(ctx, words, h);
   if (got.code !== undefined) return got.code;
-  const { found, edit, status } = got;
-  // Its render is building from this very edit: a revise now would be taken for the render's, or the render's for it.
-  if (renderingNow(ctx, readState(edit.dir))) return refuse(ctx, EDIT_SAY.renderBusy);
-  // A rendered edit is never changed by Reel Kit: further changes are a new edit of the same part (a new version, `start`).
-  if (status?.state === "rendered") return refuse(ctx, EDIT_SAY.renderedNew(edit.key));
-  if (status?.state !== "storyboard" && status?.state !== "ready") return refuse(ctx, notWaiting(status));
-  const kept = keptInApp(ctx, edit);
-  if (kept) return refuse(ctx, kept);
-  const notes = readNotes(edit.dir);
-  if (notes === null) return refuse(ctx, EDIT_SAY.notesUnread);
-  const used = readState(edit.dir)?.notesUsed;
-  const since = notes.slice(Number.isInteger(used) && used >= 0 ? used : 0).filter(isChange);
-  if (!since.length) return refuse(ctx, EDIT_SAY.noNotes);
-  // The storyboard is being made again: a local page of this one would show the old, and no job is started beside it (the worker
-  // writes the very folder the page serves).
-  if (!(await closeLocal(ctx, kitOf(ctx).startOf ?? processStart, edit.dir))) return refuse(ctx, EDIT_SAY.pageStillUp);
-  const pid = startJob(ctx, found, ["revise", edit.slug]);
-  if (!Number.isInteger(pid)) return refuse(ctx, EDIT_SAY.jobNoRun);
-  markQueued(ctx, edit.dir, "revise", pid, JOBS.revise[0]);
-  ctx.say(EDIT_SAY.revising(editSaid(edit.key, edit.mode, edit.version), since.length));
-  return 0;
+  const { found, edit } = got;
+  // One at a time with the local page and her go (underLocalLock), the edit read as it is once this run holds that.
+  return underLocalLock(ctx, async () => {
+    const status = statusFor(ctx, edit.dir);
+    // Its render is building from this very edit: a revise now would be taken for the render's, or the render's for it.
+    if (renderingNow(ctx, readState(edit.dir))) return refuse(ctx, EDIT_SAY.renderBusy);
+    // A rendered edit is never changed by Reel Kit: further changes are a new edit of the same part (a new version, `start`).
+    if (status?.state === "rendered") return refuse(ctx, EDIT_SAY.renderedNew(edit.key));
+    if (status?.state !== "storyboard" && status?.state !== "ready") return refuse(ctx, notWaiting(status));
+    const kept = keptInApp(ctx, edit);
+    if (kept) return refuse(ctx, kept);
+    const notes = readNotes(edit.dir);
+    if (notes === null) return refuse(ctx, EDIT_SAY.notesUnread);
+    const used = readState(edit.dir)?.notesUsed;
+    const since = notes.slice(Number.isInteger(used) && used >= 0 ? used : 0).filter(isChange);
+    if (!since.length) return refuse(ctx, EDIT_SAY.noNotes);
+    // The storyboard is being made again: a local page of this one would show the old, and no job is started beside it (the
+    // worker writes the very folder the page serves).
+    if (!(await closeLocal(ctx, kitOf(ctx).startOf ?? processStart, edit.dir))) return refuse(ctx, EDIT_SAY.pageStillUp);
+    const pid = startJob(ctx, found, ["revise", edit.slug]);
+    if (!Number.isInteger(pid)) return refuse(ctx, EDIT_SAY.jobNoRun);
+    markQueued(ctx, edit.dir, "revise", pid, JOBS.revise[0]);
+    ctx.say(EDIT_SAY.revising(editSaid(edit.key, edit.mode, edit.version), since.length));
+    return 0;
+  });
 }
 
 /** Why Reel Kit may no longer change the edit (plan Task 17), in her words, or "": changed since finalize (in the app, or by anything else),
@@ -900,8 +910,9 @@ async function storyboardCommand(ctx, words, h) {
   const got = editFor(ctx, words, h);
   if (got.code !== undefined) return got.code;
   const { record, edit, status } = got;
-  if (status?.state !== "storyboard" && status?.state !== "ready") return refuse(ctx, notWaiting(status));
+  // The local page reads the edit's state itself, once it holds the Mac's lock for the page.
   if (local) return localPage(ctx, edit);
+  if (status?.state !== "storyboard" && status?.state !== "ready") return refuse(ctx, notWaiting(status));
   try {
     stagePage(ctx.home, studioFolder(ctx.home), { from: join(edit.dir, "storyboard"), slug: edit.slug, kind: "storyboard", episode: record.id, title: pageTitle(readState(edit.dir)) });
   } catch {
@@ -931,78 +942,111 @@ const localProfile = (home) => join(home, "Library", "Application Support", "BRI
     and before the start the folder is looked over, and refused when anything in it is a link, a file with a second name, or no file
     or folder at all. */
 async function localPage(ctx, edit) {
-  const kit = kitOf(ctx);
-  const unready = notReady(ctx);
-  if (unready) return refuse(ctx, unready);
-  // The sandbox program is macOS's own on a Mac, a test's stand-in in a test (a test never gets macOS's own).
-  const start = pageStart({
-    home: ctx.home, dir: edit.dir, checkout: ctx.checkout ?? thisCheckout(), facts: kit.facts ?? factsOf(ctx.home, ctx.settings, {}),
-    sandboxExec: kit.sandboxExec ?? SANDBOX_EXEC, profileFile: localProfile(ctx.home), base: { HOME: ctx.home, LANG: process.env.LANG }
-  });
-  if (start.why) return refuse(ctx, start.why === "kit" ? EDIT_SAY.notSetUp : STORYBOARD_SAY.localFailed);
-  const startOf = kit.startOf ?? processStart;
-  // One local page at a time: the one before it is closed first. While that one can't be told, or won't go, no new page is
-  // started: a new page's record would take the place of the old one's, and the page still up would be one no record names, never
-  // stopped again, with her go's job started beside it. Its record stays as it is.
-  if (!(await closeLocal(ctx, startOf))) return refuse(ctx, STORYBOARD_SAY.localFailed);
-  let pid;
-  let out;
-  try {
-    mkdirSync(dirname(localLog(ctx.home)), { recursive: true });
-    out = openSync(localLog(ctx.home), "w", 0o600);
-    const child = spawn(start.program, start.args, { detached: true, stdio: ["ignore", out, out], env: start.env, cwd: "/" });
-    child.on("error", () => {});
-    child.unref();
-    pid = child.pid;
-  } catch {
-    pid = undefined;
-  } finally {
-    if (out !== undefined) closeSync(out);
-  }
-  if (!Number.isInteger(pid)) return refuse(ctx, STORYBOARD_SAY.localFailed);
-  // The page's record: its pid and when it started, by which alone it is known again and stopped (at her go, at a revise, at the
-  // next page). A page with no such record could never be stopped, and a job would be started beside it: so when its start can't
-  // be read, or the record can't be written, it is ended here and now, while its number is surely still its own (this run started
-  // it a moment ago and has not yet seen it end), and nothing is opened.
-  const began = startOf(pid);
-  let kept = typeof began === "string";
-  if (kept) {
+  // One at a time on this Mac (underLocalLock): a page is closed, started and recorded, and her go or a revise closes its edit's
+  // page and starts its job, with no other of those in between. The edit is read as it is once this run holds that: after a go
+  // given at the same moment its job is queued, and no page is started beside a job.
+  return underLocalLock(ctx, async () => {
+    const status = statusFor(ctx, edit.dir);
+    if (status?.state !== "storyboard" && status?.state !== "ready") return refuse(ctx, notWaiting(status));
+    const kit = kitOf(ctx);
+    const unready = notReady(ctx);
+    if (unready) return refuse(ctx, unready);
+    // The sandbox program is macOS's own on a Mac, a test's stand-in in a test (a test never gets macOS's own).
+    const start = pageStart({
+      home: ctx.home, dir: edit.dir, checkout: ctx.checkout ?? thisCheckout(), facts: kit.facts ?? factsOf(ctx.home, ctx.settings, {}),
+      sandboxExec: kit.sandboxExec ?? SANDBOX_EXEC, profileFile: localProfile(ctx.home), base: { HOME: ctx.home, LANG: process.env.LANG }
+    });
+    if (start.why) return refuse(ctx, start.why === "kit" ? EDIT_SAY.notSetUp : STORYBOARD_SAY.localFailed);
+    const startOf = kit.startOf ?? processStart;
+    // One local page at a time: the one before it is closed first. While that one can't be told, or won't go, no new page is
+    // started: a new page's record would take the place of the old one's, and the page still up would be one no record names, never
+    // stopped again, with her go's job started beside it. Its record stays as it is.
+    if (!(await closeLocal(ctx, startOf))) return refuse(ctx, STORYBOARD_SAY.localFailed);
+    let pid;
+    let out;
     try {
-      writeWhole(localFile(ctx.home), `${JSON.stringify({ pid, start: began, dir: edit.dir, at: new Date(ctx.now()).toISOString() })}\n`);
+      mkdirSync(dirname(localLog(ctx.home)), { recursive: true });
+      out = openSync(localLog(ctx.home), "w", 0o600);
+      const child = spawn(start.program, start.args, { detached: true, stdio: ["ignore", out, out], env: start.env, cwd: "/" });
+      child.on("error", () => {});
+      child.unref();
+      pid = child.pid;
     } catch {
-      kept = false;
+      pid = undefined;
+    } finally {
+      if (out !== undefined) closeSync(out);
     }
-  }
-  if (!kept) {
-    for (const target of [-pid, pid]) {
+    if (!Number.isInteger(pid)) return refuse(ctx, STORYBOARD_SAY.localFailed);
+    // The page's record: its pid and when it started, by which alone it is known again and stopped (at her go, at a revise, at the
+    // next page). A page with no such record could never be stopped, and a job would be started beside it: so when its start can't
+    // be read, or the record can't be written, it is ended here and now, while its number is surely still its own (this run started
+    // it a moment ago and has not yet seen it end), and nothing is opened.
+    const began = startOf(pid);
+    let kept = typeof began === "string";
+    if (kept) {
       try {
-        process.kill(target, "SIGKILL");
+        writeWhole(localFile(ctx.home), `${JSON.stringify({ pid, start: began, dir: edit.dir, at: new Date(ctx.now()).toISOString() })}\n`);
       } catch {
-        // Gone already.
+        kept = false;
       }
     }
+    if (!kept) {
+      for (const target of [-pid, pid]) {
+        try {
+          process.kill(target, "SIGKILL");
+        } catch {
+          // Gone already.
+        }
+      }
+      return refuse(ctx, STORYBOARD_SAY.localFailed);
+    }
+    const up = `Storyboard: ${LOCAL_URL}`;
+    const until = Date.now() + (kit.serveWaitMs ?? 5000);
+    while (Date.now() < until) {
+      let text = "";
+      try {
+        text = readCapped(localLog(ctx.home), 1 << 20) ?? "";
+      } catch {
+        text = "";
+      }
+      if (text.split("\n").some((line) => line.startsWith(up))) {
+        (kit.open ?? ((url) => spawnSync("/usr/bin/open", [url], { encoding: "utf8", timeout: 10000 })))(LOCAL_URL);
+        ctx.say(STORYBOARD_SAY.local);
+        ctx.say(STORYBOARD_SAY.localHow);
+        return 0;
+      }
+      if (!ctx.alive(pid)) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    await closeLocal(ctx, startOf);
     return refuse(ctx, STORYBOARD_SAY.localFailed);
+  });
+}
+
+/** The Mac's one lock for its local page, beside the page's record. */
+const localLock = (home) => join(home, "Library", "Application Support", "BRIMM Video", "storyboard-local.lock");
+
+/** Run `fn` while this run holds the Mac's lock for the local page, and give what it gives; or, while another run holds it, say so
+    in her words (EDIT_SAY.pageBusy) and give 1, having run nothing. Three things take it, so that no two of them are ever under
+    way at once: a local page's start (the page before it closed, the new one started and recorded), her go, and a revise (each
+    closes its edit's page, then starts its job and marks it queued). Without it, two starts at one moment left a page that no
+    record names, and a go beside a start left a page serving the folder its job writes. A lock a run that died left is taken
+    over (detached.js takeEpisodeLock). */
+async function underLocalLock(ctx, fn) {
+  const lock = localLock(ctx.home);
+  let held = null;
+  try {
+    mkdirSync(dirname(lock), { recursive: true });
+    held = takeEpisodeLock(lock, "reelkit storyboard local", ctx.alive);
+  } catch {
+    held = null;
   }
-  const up = `Storyboard: ${LOCAL_URL}`;
-  const until = Date.now() + (kit.serveWaitMs ?? 5000);
-  while (Date.now() < until) {
-    let text = "";
-    try {
-      text = readCapped(localLog(ctx.home), 1 << 20) ?? "";
-    } catch {
-      text = "";
-    }
-    if (text.split("\n").some((line) => line.startsWith(up))) {
-      (kit.open ?? ((url) => spawnSync("/usr/bin/open", [url], { encoding: "utf8", timeout: 10000 })))(LOCAL_URL);
-      ctx.say(STORYBOARD_SAY.local);
-      ctx.say(STORYBOARD_SAY.localHow);
-      return 0;
-    }
-    if (!ctx.alive(pid)) break;
-    await new Promise((r) => setTimeout(r, 50));
+  if (!held?.taken) return refuse(ctx, EDIT_SAY.pageBusy);
+  try {
+    return await fn();
+  } finally {
+    releaseEpisodeLock(lock, held.text);
   }
-  await closeLocal(ctx, startOf);
-  return refuse(ctx, STORYBOARD_SAY.localFailed);
 }
 
 /** What this Mac's record says of its local page, against the processes now. With `dir`, of the page that serves that edit.
