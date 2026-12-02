@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { updatingFile } from "../busy.js";
 import { settingsFile } from "../settings.js";
+import { upkeepNoteFile } from "../upkeep-record.js";
 import { check, checkerPath, noChecker } from "./studio-app-check.js";
 
 const APP = "/Applications/BRIMM Video Studio.app";
@@ -73,7 +74,7 @@ describe("upkeep's line and its paths", { skip: noChecker }, () => {
     const home = "/Users/someone";
     assert.deepEqual(ask("upkeep-files", [home]), {
       support: dirname(settingsFile(home)),
-      note: join(dirname(settingsFile(home)), "upkeep-note.json"),
+      note: upkeepNoteFile(home),
       marker: updatingFile(home)
     });
     assert.deepEqual(ask("upkeep-command", [APP, "ended", "--code", "none"]), {
@@ -144,6 +145,11 @@ describe("when the window waits, and when upkeep gives up", { skip: noChecker },
     assert.equal(waits("3600", "100"), true);
     assert.equal(waits("3600", "120"), false);
     assert.equal(waits("none", "10"), false);
+    // A clock set back gives an age below zero: a little is still fresh or live, more is not.
+    assert.equal(waits("-299", "none"), true);
+    assert.equal(waits("-300", "none"), false);
+    assert.equal(waits("3600", "-120"), true);
+    assert.equal(waits("3600", "-121"), false);
   });
 
   it("a sleep restarts the count, and the idle wait gives up after ten minutes", () => {
