@@ -135,6 +135,7 @@ if (( want_print )) && [[ -n $promote ]]; then
     "ship.js last-promoted, and git diff --no-renames --name-only from that build's commit to build $promote's" \
     "the canary: fleet.js canary, unless --without-canary is given" \
     "ship.js verdict, with the flags given" \
+    "curl the live feed, which must be the same as appcast.xml before anything is written" \
     "ship.js promote: the appcast with build $promote's beta tag taken off, written to appcast.xml.promoting" \
     "cf r2 objects put appcast.xml from appcast.xml.promoting, then appcast.xml.promoting moved over appcast.xml" \
     "curl the live feed, which must come back the same as appcast.xml" \
@@ -279,6 +280,13 @@ if [[ -n $promote ]]; then
   # The verdict: a refusal is its sentence, and ends with 1.
   promote_into $run/verdict.txt node $here/ship.js verdict "$shipped" $n "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" $canary "$canary_said" \
     "$changed" "${flags[@]}" || refused $run/verdict.txt
+
+  # A promotion edits what is live, so the releases folder's appcast must be the live feed before anything is written or put.
+  rm -f $run/live-before.xml
+  limited $promote_step curl -sf --max-time 120 -o "$run/live-before.xml" $feed ||
+    stop "The live feed could not be read, so build $n was not promoted."
+  [[ $(sha256_of "$run/live-before.xml") == $(sha256_of "$appcast") ]] ||
+    stop "The releases folder's appcast is not the live feed, so build $n was not promoted. They must agree before a promotion: find out why first."
 
   # The one-line edit, written beside the appcast, put, and only then moved over it.
   promote_into $run/promote.txt node $here/ship.js promote "$appcast" $n "$promoting" || { rm -f "$promoting"; refused $run/promote.txt }

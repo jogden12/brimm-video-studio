@@ -91,6 +91,8 @@ const PROMOTED = (n) => `Build ${n} is promoted: every Mac on the proven channel
 const PROMOTE_PUT_FAILED = (n) => `The promoted appcast could not be put, so build ${n} is not promoted. The releases folder's appcast is as it was.`;
 const PROMOTE_CAME_BACK = (n, releases) =>
   `The live feed came back different from the promoted appcast, and the releases folder's appcast is promoted already, so nothing was recorded. Look at the live feed before anything else: when it is the releases folder's appcast, record the promotion by hand with node tool/studio-app/ship.js promoted ${releases}/shipped.json ${n} <the time, as date -u +%Y-%m-%dT%H:%M:%S.000Z gives it> and the flags given.`;
+const liveNotRead = (n) => `The live feed could not be read, so build ${n} was not promoted.`;
+const notTheLiveFeed = (n) => `The releases folder's appcast is not the live feed, so build ${n} was not promoted. They must agree before a promotion: find out why first.`;
 /** When this file's tests began, and a time that many milliseconds before it, as shipped.json keeps times. */
 const START = Date.now();
 const HOUR = 3600000;
@@ -1008,6 +1010,10 @@ describe("ship.sh --promote", { skip: notAMac }, () => {
         const lines = linesOf(r.stdout);
         assert.equal(lines.at(-1), "Nothing was done.");
         assert.ok(lines.length > 1, said(r));
+        // The live feed is compared with the releases folder's appcast after the verdict and before the edit is written.
+        const compared = lines.findIndex((l) => l.includes("before anything is written"));
+        assert.ok(compared > lines.findIndex((l) => l.includes("ship.js verdict")), said(r));
+        assert.ok(compared < lines.findIndex((l) => l.includes("ship.js promote:")), said(r));
         assert.equal(w.ranText(), "", build);
         assert.deepEqual(readFileSync(w.shippedFile), shipped);
         assert.equal(appcastOf(w.releases), TAGGED);
@@ -1143,6 +1149,25 @@ describe("ship.sh --promote", { skip: notAMac }, () => {
       assert.equal(linesOf(again.stdout).at(-1), PROMOTED(5));
       assert.throws(() => lstatSync(lock));
     }));
+
+  it("a promotion needs the releases folder's appcast to be the live feed, and writes and puts nothing otherwise", () => {
+    for (const [more, setUp, sentence] of [
+      [{}, (w) => writeFileSync(join(w.bucket, "appcast.xml"), appcastTo(5)), notTheLiveFeed(5)],
+      [{ CURL_FEED_FAILS: "1" }, () => {}, liveNotRead(5)],
+    ]) {
+      inPromoteWorld((w) => {
+        setUp(w);
+        const shipped = readFileSync(w.shippedFile);
+        const r = promote(w, ["5", "--without-canary"], more);
+        assert.equal(r.status, 1, said(r));
+        assert.equal(linesOf(r.stdout).at(-1), sentence);
+        assert.deepEqual(cfLines(w), []);
+        assert.equal(appcastOf(w.releases), TAGGED);
+        assert.equal(existsSync(join(w.releases, "appcast.xml.promoting")), false);
+        assert.deepEqual(readFileSync(w.shippedFile), shipped);
+      });
+    }
+  });
 
   it("a build promoted already, or not in shipped.json, is refused", () =>
     inPromoteWorld((w) => {
