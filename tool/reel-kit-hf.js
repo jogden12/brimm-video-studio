@@ -157,22 +157,23 @@ export async function stopCall(pid, { grace, gone, wait, run = spawnSync }) {
       leading a process group of its own, whenever it changes (the runner keeps it in the Mac's worker record, where the next job finds
       it, to stop what a dead runner left); `startOf` (the worker's processStart); `alive` (whether a pid still runs);
     - `sandboxExec` (macOS's own), `every` (ms between looks at the folder), `limit` (HF_MS), `atOnce` (HF_AT_ONCE), `most`
-      (ASKS_MOST), `grace` and `wait` (how a call is stopped), `settle` (ms a call's output is waited for once it has ended), `run`
-      (spawnSync, for `ps`), `decide` (hfDecision; a test's).
+      (ASKS_MOST), `grace` and `wait` (how a call is stopped), `settle` (ms a call's output is waited for once it has ended), `track`
+      (ms between looks at what runs under each call), `run` (spawnSync, for `ps`), `decide` (hfDecision; a test's).
     Each look: a call whose asking command has gone (`alive` of the request's pid) is stopped, and one still waiting its turn is
     dropped, neither answered: no one waits. The folder must still be the one made here (a folder, not a link, the same device and
     inode), and hold no more files than a run's requests could be, or nothing more is served, said once in the log. Then each
     `<id>.ask` not seen before is read (readAsk) and judged (`decide`): refused (answered 126 with the table's one fixed line, and named
     in the log by hfSaid, which holds none of its bytes) or put in line; once a run has asked `most` times no more are served, said
     once. A call that runs past `limit` is stopped and answered 124; one whose sandbox program can't be started is answered 126, and
-    HyperFrames is never run without it. A call is answered when it has ended, its output waited for `settle` ms at most (something it
+    HyperFrames is never run without it. While a call runs, the groups under it are noted (every `track` ms), so that what it started
+    in a session of its own goes with it even when it dies with no clean-up. A call is answered when it has ended, its output waited for `settle` ms at most (something it
     started may hold the pipe open). A request is judged once more when its turn comes, and refused if it is no longer allowed in the
     folder first judged. `stop()` starts nothing more, stops every call still running (stopCall) and waits for them (a call it cut short
     gets no answer), then takes the answers' folder away. Nothing a request holds can throw out of a look: a fault refuses that one
     request. */
 export function serveHyperframes({
   ask, answers, profile, node, cli, env, tools, name = "", sandboxExec = SANDBOX_EXEC, every = 200, limit = HF_MS, atOnce = HF_AT_ONCE, most = ASKS_MOST,
-  grace = 5000, settle = 2000, wait = (ms) => new Promise((r) => setTimeout(r, ms)), startOf = () => null, alive = isRunning, run = spawnSync,
+  grace = 5000, settle = 2000, track = 2000, wait = (ms) => new Promise((r) => setTimeout(r, ms)), startOf = () => null, alive = isRunning, run = spawnSync,
   decide = hfDecision, running = () => {}, log = () => {}
 }) {
   const of = name ? ` of Reel Kit's worker for ${name}` : "";
@@ -188,7 +189,9 @@ export function serveHyperframes({
 
   const tell = () => {
     try {
-      running([...active.values()].filter((call) => call.pid).map(({ pid, start }) => ({ pid, start })));
+      // Each call's own group, and every group seen under it that is surely known (its start read).
+      running([...active.values()].filter((call) => call.pid).flatMap((call) => [{ pid: call.pid, start: call.start },
+        ...[...call.under].filter(([, start]) => typeof start === "string").map(([pid, start]) => ({ pid, start }))]));
     } catch (e) {
       log(`The HyperFrames calls now running${of} could not be noted: ${e.code || e.message}.`);
     }
@@ -207,7 +210,7 @@ export function serveHyperframes({
   };
   const refuse = (id, text = HF_REFUSED) => answer(id, { err: `${text}\n`, code: CODE_REFUSED });
   const start = ({ id, cwd, args, asker }) => {
-    const call = { id, asker, pid: null, start: null, exited: false, timedOut: false, cancelled: false, closed: Promise.resolve() };
+    const call = { id, asker, pid: null, start: null, under: new Map(), exited: false, timedOut: false, cancelled: false, closed: Promise.resolve() };
     // Judged again now that its turn has come: the worker's code may have changed the folder since (a card's folder swapped for a link
     // to the video's). Only a request that is still allowed, in the very folder first judged, is run. A small window stays between
     // this look and the start itself; the profile, not the table, is what holds whatever runs.
@@ -251,12 +254,20 @@ export function serveHyperframes({
         clearTimeout(clock);
         clearTimeout(drain);
         active.delete(id);
-        // Anything it left running in its own group goes with it.
+        // Anything it left running in its own group goes with it; and what was seen under it in a group of its own while it ran (the
+        // browser, when the call died with no clean-up of its own), each only while it is surely still that process (its start).
         if (call.pid) {
           try {
             process.kill(-call.pid, "SIGKILL");
           } catch {
             // nothing left of it
+          }
+        }
+        for (const [group, start] of call.under) {
+          try {
+            if (typeof start === "string" && startOf(group) === start) process.kill(-group, "SIGKILL");
+          } catch {
+            // gone already
           }
         }
         if (!stopped && !call.cancelled) {
@@ -306,9 +317,28 @@ export function serveHyperframes({
       if (call.pid) void stopCall(call.pid, { grace, gone: () => call.exited, wait, run });
     }
   };
+  /** Note, every `track` ms, the groups now under each running call (groupsUnder), each with when its leader started: what a call
+      starts in a session of its own is found only while the call lives, so it is noted then, for the end of a call that dies with no
+      clean-up, and for the record a later job reads. */
+  let tracked = 0;
+  const noteUnder = () => {
+    if (active.size === 0 || Date.now() - tracked < track) return;
+    tracked = Date.now();
+    let grew = false;
+    for (const call of active.values()) {
+      if (!call.pid || call.exited) continue;
+      for (const group of groupsUnder(call.pid, run)) {
+        if (group === call.pid || call.under.has(group)) continue;
+        call.under.set(group, startOf(group));
+        grew = true;
+      }
+    }
+    if (grew) tell();
+  };
   const look = () => {
     if (stopped) return;
     cancelGone();
+    noteUnder();
     if (lost) return;
     let names = [];
     try {

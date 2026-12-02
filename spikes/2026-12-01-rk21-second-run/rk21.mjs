@@ -6,8 +6,8 @@
 //
 //   node rk21.mjs prepare "<project>"                 writes the worker's settings and Studio's profile for the test project (slug rk21),
 //                                                     makes its temp folder fresh, and prints where they are
-//   node rk21.mjs serve "<project>"                   serves the project's HyperFrames requests, as Studio's job runner does, until it is
-//                                                     stopped (Control-C); prints each line of its log
+//   node rk21.mjs serve "<project>"                   makes the temp folder fresh, then serves the project's HyperFrames requests, as
+//                                                     Studio's job runner does, until it is stopped (Control-C); prints each line of its log
 //   node rk21.mjs ask "<project>" "<folder>" <words…> asks as the worker's npx does, with NO sandbox around it (Studio's side alone):
 //                                                     `npx -y hyperframes@<pin> <words…>` run in <project>/<folder>
 //   node rk21.mjs worker "<project>"                  runs the real `claude -p` with the worker's own arguments, settings and environment,
@@ -71,6 +71,8 @@ if (command === "prepare") {
 }
 
 if (command === "serve") {
+  // As the runner does before each job: the temp folder made fresh, so that serving can be started again after it was stopped.
+  freshTmp(tmp);
   const server = serveHyperframes({
     ask: askDirOf(tmp), answers: answersDirOf(tools.rkHome, SLUG), profile: hfProfileFile(home, SLUG), node, cli: hfCli(home), tools, name: SLUG,
     env: { ...reelKitEnv({ home, node, base }), ...hyperframesPins(home), TMPDIR: tmp }, startOf: processStart,

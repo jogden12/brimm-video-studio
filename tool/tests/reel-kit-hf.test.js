@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { realOf as realOfPlace } from "../places.js";
 import { HF_ANSWERS, HF_ASK, PIN, binDir, kitDir, reelKitEnv, reelKitHome, venvPython } from "../reel-kit.js";
 import { answersDirOf, askDirOf, serveHyperframes } from "../reel-kit-hf.js";
+import { processStart } from "../reel-kit-worker.js";
 import { isRunning } from "../run.js";
 import { factsOf, workFolder } from "../settings.js";
 import { HF_REFUSED, STYLE_WORK, WORKER_TOOLS, hfDecision, hfRefusal, hfSaid, workerDecision, workerSandbox } from "../reel-kit-worker-tools.js";
@@ -312,8 +313,9 @@ const kill = (pid) => {
     folder and its whole environment; `check` prints a line, `lint` fails with 3, `snapshot` writes a frame in its folder). A file in the
     folder it is run in steers it, never a word, as the table admits only Reel Kit's own shapes: `stand-in-wait` makes it write its pid
     (pid.txt) and stay until it is stopped, SIGTERM ignored; `stand-in-orphan` makes it first start a "browser" in a session of its own,
-    as puppeteer starts Chrome, its pid in orphan.txt; `stand-in-holder` makes it start one that keeps its output open (holder.txt), then
-    end at once. It is started through the stand-in sandbox-exec. */
+    as puppeteer starts Chrome, its pid in orphan.txt; `stand-in-die` makes it end as a crash does, a while after it started;
+    `stand-in-holder` makes it start one that keeps its output open (holder.txt), then end at once. It is started through the stand-in
+    sandbox-exec. */
 function serving(more = {}) {
   const w = world();
   const hfLog = join(w.home, "hyperframes.log");
@@ -329,7 +331,12 @@ if (here("stand-in-orphan")) {
   browser.unref();
   writeFileSync("orphan.txt", String(browser.pid));
 }
-if (here("stand-in-holder")) {
+if (here("stand-in-die")) {
+  // Ends as a crash does (no exit handler runs), a while after it started its "browser".
+  writeFileSync("pid.txt", String(process.pid));
+  setTimeout(() => process.kill(process.pid, "SIGKILL"), 600);
+  setInterval(() => {}, 1000);
+} else if (here("stand-in-holder")) {
   const holder = spawn("/bin/sleep", ["120"], { stdio: ["ignore", "inherit", "inherit"], detached: true });
   holder.unref();
   writeFileSync("holder.txt", String(holder.pid));
@@ -562,6 +569,22 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
     } finally {
       await s.server.stop();
     }
+    // Nor a new folder of the worker's own making at that path: it is a folder, and no link, but not the one Studio made.
+    const t = serving();
+    try {
+      const pub = join(t.project, "public");
+      const first = t.request(pub, ["check"]);
+      await until(() => t.answered(first));
+      renameSync(t.ask, `${t.ask}.old`);
+      mkdirSync(t.ask);
+      const late = t.request(pub, ["check"]);
+      await until(() => t.said.some((line) => /no longer/.test(line)));
+      await new Promise((r) => setTimeout(r, 100));
+      assert.ok(!t.answered(late));
+      assert.equal(t.hfRuns().length, 1);
+    } finally {
+      await t.server.stop();
+    }
   });
 
   it("writes its answers where the worker can't write, and makes that folder fresh", async () => {
@@ -585,6 +608,10 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
       await s.server.stop();
     }
     rmSync(s.ask, { recursive: true });
+    // As a runner that died before it stopped serving would leave it: an answer of the earlier run's still there.
+    mkdirSync(join(s.answers, "Old000000001"), { recursive: true });
+    writeFileSync(join(s.answers, "Old000000001", "out"), "what HyperFrames printed for another project");
+    writeFileSync(join(s.answers, "Old000000001", "code"), "0");
     const again = serveHyperframes({ ask: s.ask, answers: s.answers, profile: s.profile, node: process.execPath, cli: s.cli, env: {}, tools: s.ctx, every: 10 });
     try {
       assert.deepEqual(readdirSync(s.answers), []);
@@ -673,6 +700,53 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
       assert.ok(!existsSync(s.answers), "what HyperFrames printed for this run is not left for the next project's worker to read");
     } finally {
       await first.end();
+      await s.server.stop();
+    }
+  });
+
+  it("refuses a call whose folder became another card's while it waited its turn", async () => {
+    const s = serving({ deps: { atOnce: 1 } });
+    const first = asker();
+    try {
+      const pub = join(s.project, "public");
+      const card = join(s.project, "cards", "c1");
+      writeFileSync(join(pub, "stand-in-wait"), "");
+      s.request(pub, ["check"], { pid: first.pid });
+      await until(() => existsSync(join(pub, "pid.txt")));
+      const waiting = s.request(card, ["render", "-q", "delivery", "--quiet", "-o", "c1.mp4"]);
+      await new Promise((r) => setTimeout(r, 100));
+      // The table would allow the same words in the other card's folder too: only the folder first judged is run in.
+      renameSync(card, `${card}.moved`);
+      symlinkSync(join(s.project, "cards", "c2"), card);
+      await first.end();
+      await until(() => s.answered(waiting));
+      assert.equal(s.answer(waiting).code, "126");
+      assert.equal(s.hfRuns().length, 1);
+      assert.ok(!existsSync(join(s.project, "cards", "c2", "c1.mp4")));
+    } finally {
+      await first.end();
+      await s.server.stop();
+    }
+  });
+
+  it("stops what a call started in a session of its own even when the call itself dies with no clean-up", async () => {
+    const s = serving({ deps: { track: 30, startOf: processStart } });
+    const pub = join(s.project, "public");
+    let browser = 0;
+    try {
+      writeFileSync(join(pub, "stand-in-orphan"), "");
+      writeFileSync(join(pub, "stand-in-die"), "");
+      const id = s.request(pub, ["check"]);
+      await until(() => existsSync(join(pub, "orphan.txt")));
+      browser = Number(readFileSync(join(pub, "orphan.txt"), "utf8"));
+      assert.ok(isRunning(browser));
+      // While it runs, the record names the browser's own group beside the call's, each with when it started.
+      await until(() => s.kept.some((list) => list.some((one) => one.pid === browser && one.start === processStart(browser))), "the browser's group is noted");
+      await until(() => s.answered(id));
+      assert.notEqual(s.answer(id).code, "0", "HyperFrames died as a crash does");
+      await until(() => !isRunning(browser), "the browser it left is gone with it");
+    } finally {
+      kill(browser);
       await s.server.stop();
     }
   });

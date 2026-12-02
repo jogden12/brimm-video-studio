@@ -102,7 +102,8 @@ Read Reel Kit's mode file (`KIT/modes/HIFI.md`, `LOFI.md` or `SHOWCASE.md`, by `
 As Reel Kit's step 2: the first transcript (`words.py`), the pauses (`"BIN/ffmpeg" -protocol_whitelist file,pipe -i "PROJECT/source/clip.mp4" -af
 silencedetect=noise=-35dB:d=0.25 -f null -`, with the whitelist first), `KEEP`, `FRAMES`, `SHOTS`, `HOLD`, `PROMPT` and `FIXES`,
 then `cut.py --plan`, `cut.py` and `words.py` again. Copy `assets/aroll.mp4` to `public/clean.mp4` with `/bin/cp`. Run the
-cutout (`cutout.py`) in the foreground when anything goes behind the head.
+cutout (`cutout.py`) in the foreground when anything goes behind the head. (For now Studio refuses the background removal it
+needs, as said above: an edit that needs the cutout meets a refused step.)
 
 ### beats (Reel Kit's step 3)
 As Reel Kit's step 3, with these changes:
