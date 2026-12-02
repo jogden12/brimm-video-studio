@@ -2,9 +2,9 @@
 // gives the updater the Info.plist's feed and clears any feed kept in the app's preferences, so nothing outside the bundle can move
 // it, takes the channels the model sets from the status, hands a check over to the updater's window, and tells the model, through
 // four closures, when an update is unpacked, when a check has ended, when an update was skipped and when its install asks to
-// relaunch, which it always postpones. It decides nothing: the model asks Updates.swift. Without the framework, as in a typecheck with no -F, the class has the same members and never starts; a
-// real build links the framework, so it can never ship that class. The updater's types are main-actor, and every call here is made
-// on the main thread.
+// relaunch, which it always postpones. It decides nothing: the model asks Updates.swift. Without the framework, as in a typecheck
+// with no -F, the class has the same members and never starts; a real build links the framework, so it can never ship that class.
+// The updater's types are main-actor, and every call here is made on the main thread.
 #if canImport(Sparkle)
 import Foundation
 import Sparkle
@@ -19,7 +19,7 @@ final class SparkleUpdater: NSObject, SPUUpdaterDelegate {
     /// Called when an update's install asks to relaunch the app, which is postponed until install() is called.
     var onInstallAsked: (() -> Void)?
 
-    /// The channels this Mac may take besides the default one, which the model sets from the status: none until a status says otherwise.
+    /// The channels this Mac may take besides the default one, set by the model from the status: none until a status says otherwise.
     var channels: [String] = []
     private var controller: SPUStandardUpdaterController?
     /// Whether the updater started, once it has been asked to start: nil until then.
