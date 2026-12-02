@@ -26,7 +26,8 @@
 #   --lock-checked    promotes it although it changes the lock's files, once Jason has done the by-hand pass on the MacBook, only on
 #                     Jason's own word in chat.
 #   --print           says the promotion's steps and does nothing.
-# A refusal is the reason the build may not be promoted, and ends with 1.
+# A refusal is the reason the build may not be promoted, and ends with 1. A release and a promotion share one lock in the releases
+# folder, so that they never change it at once: a run that finds another holding it ends with 1 and changes nothing.
 # Each step has a time limit, since a question on the Mac Studio's screen, such as macOS asking whether a program may use the keychain,
 # would hold it for ever with nobody there. Claude runs it only on Jason's yes for that release; --print changes nothing.
 # Step 1 is run by the copy that was started. It makes the worktree at the commit, then starts the worktree's own ship.sh with
