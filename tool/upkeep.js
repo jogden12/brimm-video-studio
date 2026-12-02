@@ -175,6 +175,10 @@ export async function runDeps({ home, checkout, build, now, env, load = loadRun,
 /** The time `at` (an ISO time) gives, as ms. */
 const msOf = (at) => Date.parse(at);
 
+/** Whether `at` (an ISO time) is less than `limit` before `now`, and not more than `limit` after it, as busy.js's updatingWhy counts
+    the marker's time: a time the clock has since gone back from by more than the limit is old, not recent until it catches up. */
+const within = (at, limit, now) => now - msOf(at) < limit && msOf(at) - now <= limit;
+
 /** The record after a finish of `build` ended with `result` ({ outcome } or { code }); `stillUnfinished` is whether this Mac's
     set-up.json is still not of this build. An engine that ended busy changes nothing. Pure. */
 export function afterFinish(record, build, result, stillUnfinished, now) {
@@ -188,10 +192,10 @@ export function afterFinish(record, build, result, stillUnfinished, now) {
 }
 
 /** Whether a finish of `build` is held: it failed FINISH_TRIES times for this build, or ended without set-up.json written, less than
-    FINISH_HELD_MS ago. Pure. */
+    FINISH_HELD_MS ago (within). Pure. */
 export function heldBack(record, build, now) {
   const finish = record?.finish;
-  return Boolean(finish) && finish.build === build.build && (finish.failures >= FINISH_TRIES || finish.unrecorded) && now - msOf(finish.at) < FINISH_HELD_MS;
+  return Boolean(finish) && finish.build === build.build && (finish.failures >= FINISH_TRIES || finish.unrecorded) && within(finish.at, FINISH_HELD_MS, now);
 }
 
 /** Whether Studio Check is due, given the local status (or null): none was written today (UTC), it was of another build, or one of its
@@ -215,12 +219,14 @@ async function decide(deps, found) {
   if (kind?.kind !== "installed") return "none";
   if (deps.holder() !== 0) return "none";
 
-  // The note: an update upkeep began, whose bundle may have been swapped since.
+  // The note: an update upkeep began, whose bundle may have been swapped since. It is fresh while its time is less than
+  // UPKEEP_NOTE_FRESH_MS from now either way, as the window counts it (Upkeep.swift's windowWaits): one written while the clock was
+  // further ahead than that is old, or it would keep the Mac marked as updating until the clock caught up.
   let fromNote = false;
   const note = readNote(home, now());
   if (note) {
     const same = note.build === null || note.build === build.build;
-    if (same && note.age < UPKEEP_NOTE_FRESH_MS) {
+    if (same && -UPKEEP_NOTE_FRESH_MS < note.age && note.age < UPKEEP_NOTE_FRESH_MS) {
       markUpdating({ home, now: now() });
       return "again";
     }
@@ -268,7 +274,7 @@ async function decide(deps, found) {
 
   // The choice to update.
   const looked = readUpkeep(home).looked;
-  if (looked && now() - msOf(looked.at) < UPKEEP_LOOK_MS) return "none";
+  if (looked && within(looked.at, UPKEEP_LOOK_MS, now())) return "none";
   if (deps.quiet() !== "") return "none";
   const answer = await deps.look({ updates: updatesOf(found.settings) });
   return answer?.state === "newer" ? "update" : "none";

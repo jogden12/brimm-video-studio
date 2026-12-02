@@ -220,6 +220,56 @@ describe("upkeep's run", () => {
     }
   });
 
+  it("a time further in the future than its limit is old: the note, a held finish and the last look", async () => {
+    // A note of this build written while the clock was ahead, as the window counts it: fresh up to five minutes either way.
+    let w = world();
+    try {
+      noteAt(w.home, NOTE_5, -299999);
+      assert.deepEqual((await run(w)).line, { next: "again", updates: "proven" });
+    } finally {
+      w.cleanup();
+    }
+    for (const [text, age] of [[NOTE_5, -300000], [NOTE_5, -86400000], ["{", -400000]]) {
+      w = world();
+      try {
+        noteAt(w.home, text, age);
+        const r = await run(w);
+        assert.deepEqual(r.line, { next: "none", updates: "proven" }, `${text} ${age}`);
+        assert.equal(existsSync(upkeepNoteFile(w.home)), false, `${text} ${age}`);
+        assert.equal(existsSync(updatingFile(w.home)), false, `${text} ${age}`);
+        assert.equal(w.out.kicks, 1, `${text} ${age}`);
+        assert.equal(readUpkeep(w.home).outcome.code, "not-installed", `${text} ${age}`);
+      } finally {
+        w.cleanup();
+      }
+    }
+
+    // A finish held at a time the clock has since gone back from: held while that time is less than a day ahead, tried once it is more.
+    w = world({ setUp: 4, finish: async () => ({ code: "install" }) });
+    try {
+      for (let i = 0; i < 3; i++) await run(w);
+      await run(w, { now: () => NOW - HOUR });
+      assert.equal(w.calls.finish, 3);
+      await run(w, { now: () => NOW - 86400001 });
+      assert.equal(w.calls.finish, 4);
+    } finally {
+      w.cleanup();
+    }
+
+    // A look whose time is more than three hours ahead is old; one less than three hours ahead is recent.
+    w = world({ look: async () => ({ state: "newer", version: "1.0.1", have: "1.0.0" }) });
+    try {
+      writeUpkeep(w.home, { version: 1, finish: null, outcome: null, looked: { at: new Date(NOW + HOUR).toISOString() } });
+      assert.equal((await run(w)).line.next, "none");
+      assert.equal(w.calls.look.length, 0);
+      writeUpkeep(w.home, { version: 1, finish: null, outcome: null, looked: { at: new Date(NOW + 3 * HOUR + 1).toISOString() } });
+      assert.equal((await run(w)).line.next, "update");
+      assert.equal(w.calls.look.length, 1);
+    } finally {
+      w.cleanup();
+    }
+  });
+
   it("a finish runs only when the Mac is unfinished and idle, and ends the run", async () => {
     let w = world({ setUp: 4 });
     try {
