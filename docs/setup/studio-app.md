@@ -16,7 +16,7 @@ The Mac Studio is the development Mac. It runs Studio from its git checkout, and
 - the import's access to its folders, BRIMM Video and its Episodes folder in Dropbox, and at least 10 GB free;
 - the last update: finished, ended well, and no step back to an older build.
 
-**The status file.** Studio Check writes what it found in two places: on the Mac, as `status.json` in `~/Library/Application Support/BRIMM Video/`, and in Dropbox, as `.studio-status/<this Mac>.json` in the BRIMM Video folder, where Finder does not show it. The Dropbox copy is written only when that folder is there, at most once a day and when something has changed, and its time is to the hour. It holds codes only: each check is `ok`, `fail:` and a short code, or `skipped:` and why. It never holds a path, a file's or an episode's name, a person's name, an email or a line of a log. The Mac's own name is the one name in it.
+**The status file.** Studio Check writes what it found in two places: on the Mac, as `status.json` in `~/Library/Application Support/BRIMM Video/`, and in Dropbox, as `.studio-status/<this Mac>.json` in the BRIMM Video folder, where Finder does not show it. The Dropbox copy is written only when that folder is there: each time something in it but the hour has changed, and once a day when nothing has. Its time is to the hour. It holds codes only: each check is `ok`, `fail:` and a short code, or `skipped:` and why. It never holds a path, a file's or an episode's name, a person's name, an email or a line of a log. The Mac's own name is the one name in it.
 
 **How Jason hears.** At the start of every session on the Mac Studio, Claude reads the status files with `fleet.js` and says one line when a Mac is unhealthy, behind or quiet, or a build is ready to promote:
 
@@ -49,7 +49,7 @@ It builds from a clean copy of `origin/main`, runs every test, builds and signs 
 By itself. A second background job, upkeep (`com.thebrimm.upkeep`), runs every fifteen minutes while the Mac is awake. It finishes an update that has landed, runs the day's Studio Check, and takes a newer build once the Mac is quiet: nothing being taken in or made ready, no Reel Kit job at work, and no chat that has used Studio in the last ten minutes. A chat that keeps using Studio puts an update off; it can never force one.
 
 - **Nothing shows.** The app does not open. While an update lands, Studio's commands in a chat say: "BRIMM Video Studio is being updated on this Mac. Try again once it has finished." If someone opens the app in those minutes, it shows "BRIMM Video Studio is updating itself. Open it again in a minute." and closes.
-- **Early or proven.** Each Mac says how it takes new versions, in its own settings. An early Mac takes a release as soon as it is published; a proven Mac takes it once it is promoted. A Mac with no setting is proven. Jason's MacBook is early and Sallie's laptop is proven. Claude sets it with one command on that Mac (settings.js's `set --updates early`, or `proven`); a chat in her folder cannot change it.
+- **Early or proven.** Each Mac says how it takes new versions, in its own settings. An early Mac takes a release as soon as it is published; a proven Mac takes it once it is promoted. A Mac with no setting is proven. Jason's MacBook is early and Sallie's laptop is proven. Claude sets it with one command on that Mac (the app's own `settings.js`, `set --updates early` or `proven`, as in step 4 below); a chat in her folder cannot change it.
 - **Her Claude says nothing of versions** (from release 1 on; on 1.0.0-beta.4 it still offers each release, below). Whether a Mac is behind is said to Jason, on the Mac Studio.
 - **When a finish fails**, the status file says so (its `update` check fails), and upkeep tries again.
 
@@ -60,7 +60,11 @@ By itself. A second background job, upkeep (`com.thebrimm.upkeep`), runs every f
 1. In a chat in that Mac's BRIMM Video Studio folder, say "update Studio".
 2. In the window that opens, choose Install Update, then Install and Relaunch.
 3. The app opens again on the new build and finishes the update itself: it adds the upkeep job, writes her folder again, and runs Studio Check, which writes the Mac's first status file. macOS may show its own notice, once, that BRIMM Video Studio added an item that runs in the background. If macOS asks anything during that first check, it asks now, with someone there.
-4. Claude on the Mac Studio reads the new status file. On Jason's MacBook only, Claude then sets it to early.
+4. Claude on the Mac Studio reads the new status file. On Jason's MacBook only, Claude then sets it to early, on the MacBook, with the app's own node and the app's own `settings.js`, since that Mac runs Studio from the app and not from a git checkout (a checkout from before this release does not know `--updates`):
+
+   ```
+   "/Applications/BRIMM Video Studio.app/Contents/Resources/node/bin/node" "/Applications/BRIMM Video Studio.app/Contents/Resources/Studio/tool/settings.js" set --updates early
+   ```
 
 Jason's MacBook goes first, on 2 December. Because that release changes the lock's files, the short pass on the MacBook follows, and the notice the app shows during an update is seen once by eye. Sallie's laptop waits: Jason does not have it, and it takes the new build later, by the pasted line below.
 
@@ -70,7 +74,7 @@ From then on that Mac takes every update by itself. It is never asked to update 
 
 ## A new Mac, or an older copy
 
-The next release brings one line, pasted and run on any Mac, that installs the newest build: on a Mac with no copy, or over 1.0.0-beta.4 or any older copy, wherever it is. Nobody unzips, drags or answers anything, but on a Mac never set up, where the setup window asks what a new Mac must. Jason's MacBook tries it before that release reaches it by itself. Until it comes, a new Mac is set up from the app's zip, as before.
+The next release, release 2, brings one line, pasted and run on any Mac, that installs the newest build: on a Mac with no copy, or over 1.0.0-beta.4 or any older copy, wherever it is. Nobody unzips, drags or answers anything, but on a Mac never set up, where the setup window asks what a new Mac must. Jason's MacBook tries it before release 2 reaches it by itself, and that races upkeep, which may take release 2 first: upkeep looks at the feed at most every three hours, and takes a newer build once the Mac is quiet. So the line is pasted soon after release 2 is published. If upkeep took it first, the line still runs, and replaces the copy with the same build, which tries the take-over all the same. Until it comes, a new Mac is set up from the app's zip, as before.
 
 ## What stays by hand
 
