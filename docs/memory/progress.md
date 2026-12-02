@@ -1,6 +1,10 @@
 # Progress
 
-Where Studio stands. Last brought up to date on 2026-12-02 (the RK21 section only); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
+Where Studio stands. Last brought up to date on 2026-12-02 (the C11 and RK21 sections only); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
+
+## 2026-12-02: C11 fixed in a small PR (not merged)
+
+- **`reelkit install`'s plan says the kit's files are "here already" again after Reel Kit's Python has run** (branch `claude/interesting-rosalind-5a4236`, test first, on Jason's "Fix it in a small PR later"). The kit stage's look leaves out real `__pycache__` folders; the kit's fingerprint, the check of a download against its pin and `reelKitEnv` are unchanged. Only the plan's "here already" look changed, not how install or update runs. No install on any Mac. The ledger's C11 entry has the detail. Waits on Jason's yes to merge.
 
 ## 2026-12-01: RK21's option 1 is built, not merged
 
