@@ -210,7 +210,7 @@ describe("the stand-in engine", () => {
     }
   });
 
-  it("the whole scenario asks one question of each kind and shows the six bars", async () => {
+  it("the whole scenario asks one question of each kind and shows the seven bars", async () => {
     const { code, events } = await setupOf("whole");
     assert.equal(code, 0);
     const questions = events.filter((e) => e.event === "question" && e.id !== "scenario");
@@ -434,7 +434,7 @@ describe("the stand-in engine", () => {
     assert.equal(events[events.length - 1].outcome, "status");
   });
 
-  it("a repair shows the two steps and the six bars, and leaves nothing to do", async () => {
+  it("a repair shows the two steps and the seven bars, and leaves nothing to do", async () => {
     const temp = newTemp();
     const { code, events } = await drive({ run: "repair", temp });
     assert.equal(code, 0);

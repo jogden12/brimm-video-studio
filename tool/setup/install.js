@@ -17,7 +17,8 @@ export const LABELS = {
   hyperframes: "HyperFrames tools",
   chrome: "Chrome for HyperFrames",
   installer: "Setting up this Mac",
-  claude: "Asking Claude from the background job"
+  claude: "Asking Claude from the background job",
+  check: "Checking this Mac"
 };
 
 /** The bar's guess of the model's size. Nothing is checked against it. */

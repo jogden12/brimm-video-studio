@@ -1,0 +1,90 @@
+// The setup engine's last part, Studio Check (`check`), on the made-up Mac: it runs once at the end of a repair or an update, after
+// set-up.json and the last run's code are written and before Done, and nothing it does or throws makes the run fail. A run that
+// stops keeps its code for the next check. Studio Check itself is a stand-in here (the harness's, or the test's own).
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { readLastRun } from "../health-status.js";
+import { readSetUp } from "../set-up.js";
+import { drive, mac } from "./setup-harness.js";
+
+const EVERY_APP = ["claude-app", "dropbox", "hyperframes"];
+
+/** Has the installer's own check of Claude find an answer, as setup-engine.test.js has it. */
+const answering = (m) => writeFileSync(join(m.dir, "says", "check-log"), "Claude answered from here.\n");
+
+/** The states the check bar went through, in order. */
+const checkBars = (events) => events.filter((e) => e.event === "progress" && e.part === "check").map((e) => e.state);
+
+/** Runs `check` on a made-up Mac, and takes the Mac away. */
+async function withMac(options, check) {
+  const m = mac(options);
+  try {
+    return await check(m);
+  } finally {
+    m.done();
+  }
+}
+
+describe("the engine's Studio Check", () => {
+  it("an update runs Studio Check once, after set-up.json and the last run are written, before Done", async () => {
+    await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
+      answering(m);
+      const { code, events, checks } = await drive(m, { run: "update" });
+      assert.equal(code, 0);
+      assert.deepEqual(checks.map((c) => [c.home, c.app, c.tools, c.build.build, c.setUp, c.lastRun, typeof c.now, c.copyChecked]), [[m.home, m.app, m.tools, 142, 142, "ok", "number", true]]);
+      assert.deepEqual(checkBars(events), ["running", "done"]);
+      const at = (pred) => events.findIndex(pred);
+      assert.ok(at((e) => e.part === "check") > events.findLastIndex((e) => e.part === "claude"));
+      assert.ok(at((e) => e.part === "check" && e.state === "done") < at((e) => e.event === "step" && e.id === "done"));
+      assert.deepEqual(events.slice(-2).map((e) => e.event), ["summary", "done"]);
+      assert.equal(events.at(-1).outcome, "updated");
+    });
+  });
+
+  it("a Studio Check that throws never fails the run", async () => {
+    await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
+      answering(m);
+      const { code, events, errors } = await drive(m, { run: "update", studioCheck: async () => { throw new Error("boom"); } });
+      assert.equal(code, 0);
+      assert.deepEqual(checkBars(events), ["running", "failed"]);
+      assert.equal(events.some((e) => e.event === "error"), false);
+      assert.equal(events.at(-1).outcome, "updated");
+      assert.equal(readSetUp(m.home), 142);
+      // The throw is kept for a developer, with its stack, and reaches no note or summary.
+      assert.ok(errors.some((line) => line.includes("boom")));
+      assert.equal(JSON.stringify(events).includes("boom"), false);
+    });
+  });
+
+  it("a Studio Check that gives nothing is skipped", async () => {
+    await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
+      answering(m);
+      const { code, events } = await drive(m, { run: "repair", studioCheck: async () => null });
+      assert.equal(code, 0);
+      assert.deepEqual(checkBars(events), ["running", "skipped"]);
+      assert.equal(events.at(-1).outcome, "repaired");
+    });
+  });
+
+  it("a repair whose installer fails keeps its code for the next check, and no check runs", async () => {
+    await withMac({ settings: "installed", record: "older", apps: EVERY_APP }, async (m) => {
+      answering(m);
+      writeFileSync(join(m.dir, "exits", "installer"), "1");
+      const { code, checks } = await drive(m, { run: "repair" });
+      assert.equal(code, 1);
+      assert.deepEqual(checks, []);
+      assert.equal(readLastRun(m.home), "install");
+    });
+  });
+
+  it("a status run sends no check bar", async () => {
+    await withMac({ settings: "installed", apps: EVERY_APP }, async (m) => {
+      const { code, events, checks } = await drive(m, { run: "status" });
+      assert.equal(code, 0);
+      assert.deepEqual(checkBars(events), []);
+      assert.deepEqual(checks, []);
+    });
+  });
+});

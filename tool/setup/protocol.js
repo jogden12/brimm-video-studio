@@ -6,7 +6,7 @@ import { isAbsolute } from "node:path";
 export const PROTOCOL = 1;
 export const EVENTS = ["step", "question", "progress", "summary", "done", "error"];
 export const STEPS = ["welcome", "name", "apps", "dropbox", "folders", "permissions", "review", "install", "done"];
-export const PARTS = ["programs", "model", "hyperframes", "chrome", "installer", "claude"];
+export const PARTS = ["programs", "model", "hyperframes", "chrome", "installer", "claude", "check"];
 export const CODES = ["arguments", "protocol", "damaged", "dev", "no-settings", "settings", "root", "busy", "install", "download", "engine"];
 export const RUNS = ["setup", "repair", "update", "status"];
 
@@ -83,7 +83,7 @@ const FIELDS = {
   },
   question: questionFault,
   progress: (e) => {
-    if (!PARTS.includes(e.part)) return "progress: part is not one of the six";
+    if (!PARTS.includes(e.part)) return "progress: part is not one of the seven";
     if (!isString(e.label)) return "progress: label is not a text";
     if (!STATES.includes(e.state)) return "progress: state is not a known state";
     if (!isWhole(e.done)) return "progress: done is not a whole number";

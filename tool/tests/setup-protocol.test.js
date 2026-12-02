@@ -24,7 +24,7 @@ describe("the setup protocol", () => {
     assert.equal(PROTOCOL, 1);
     assert.deepEqual(EVENTS, ["step", "question", "progress", "summary", "done", "error"]);
     assert.deepEqual(STEPS, ["welcome", "name", "apps", "dropbox", "folders", "permissions", "review", "install", "done"]);
-    assert.deepEqual(PARTS, ["programs", "model", "hyperframes", "chrome", "installer", "claude"]);
+    assert.deepEqual(PARTS, ["programs", "model", "hyperframes", "chrome", "installer", "claude", "check"]);
     assert.deepEqual(CODES, ["arguments", "protocol", "damaged", "dev", "no-settings", "settings", "root", "busy", "install", "download", "engine"]);
     assert.deepEqual(RUNS, ["setup", "repair", "update", "status"]);
   });
@@ -57,8 +57,9 @@ describe("the setup protocol", () => {
     assert.notEqual(eventFault({ ...base, kind: "weird" }), "");
   });
 
-  it("a progress event's part is one of the six, and its done never passes its total", () => {
+  it("a progress event's part is one of the seven, and its done never passes its total", () => {
     assert.notEqual(eventFault({ ...progress, part: "node" }), "");
+    assert.equal(eventFault({ ...progress, part: "check" }), "");
     assert.notEqual(eventFault({ ...progress, done: 5, total: 4 }), "");
     assert.equal(eventFault({ ...progress, done: 5, total: null }), "");
     assert.notEqual(eventFault({ ...progress, state: "stuck" }), "");
