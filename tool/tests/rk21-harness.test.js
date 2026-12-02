@@ -1,0 +1,324 @@
+// RK21's by-hand harness (spikes/2026-12-01-rk21-second-run/rk21.mjs), run as a child process in a dry run: a made-up home (RK21_HOME),
+// a stand-in sandbox-exec (RK21_SANDBOX_EXEC: tests/stand-ins/sandbox-exec.mjs through a small sh wrapper) and a stand-in claude
+// (RK21_CLAUDE: a script this test writes, which logs its arguments, its settings file and its prompt). No test runs the real claude,
+// the real HyperFrames or /usr/bin/sandbox-exec, and none uses the real home: the refusals below are made before anything is touched.
+import { describe, it, after } from "node:test";
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { PIN, binDir, hfCli, kitDir, npxShim, reelKitHome } from "../reel-kit.js";
+import { answersDirOf } from "../reel-kit-hf.js";
+import { hfProfileFile, settingsFileOf, workerTmp } from "../reel-kit-worker.js";
+import { workFolder } from "../settings.js";
+import { studioFolder } from "../studio.js";
+
+const HARNESS = fileURLToPath(new URL("../../spikes/2026-12-01-rk21-second-run/rk21.mjs", import.meta.url));
+const SANDBOX = fileURLToPath(new URL("./stand-ins/sandbox-exec.mjs", import.meta.url));
+const CHECKOUT = fileURLToPath(new URL("../../", import.meta.url)).replace(/\/$/, "");
+
+const homes = [];
+after(() => {
+  for (const home of homes) rmSync(home, { recursive: true, force: true });
+});
+
+/** End one process of the test's own. Never pid 1 or below: 0 and below would be this run's whole process group. */
+const kill = (pid, signal = "SIGKILL") => {
+  if (!Number.isInteger(pid) || pid <= 1) return;
+  try {
+    process.kill(pid, signal);
+  } catch {
+    // gone already
+  }
+};
+const alive = (pid) => {
+  if (!Number.isInteger(pid) || pid <= 1) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const until = async (test, what = "it happened in time", rounds = 1500) => {
+  for (let i = 0; i < rounds && !test(); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(test(), what);
+};
+
+/** A made-up Mac for a dry run: its settings, Reel Kit's npx (npxShim), a stand-in HyperFrames at hfCli, the kit's folder, the test
+    project `<work>/RK21 spike/blank` with public/, a stand-in sandbox-exec and a stand-in claude. */
+function world() {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "rk21 harness-")));
+  homes.push(home);
+  assert.notEqual(home, realpathSync(homedir()));
+  const settings = join(home, "Library", "Application Support", "BRIMM Video", "settings.json");
+  mkdirSync(dirname(settings), { recursive: true });
+  const root = join(home, "Dropbox", "BRIMM Video");
+  writeFileSync(settings, `${JSON.stringify({ version: 1, machine: "Dry", root, checkout: CHECKOUT, import: "light", readings: true, handoffVersion: 2, drop: "Drop", app: "hyperframes" })}\n`);
+  mkdirSync(join(root, "Drop", "Dry", "inside"), { recursive: true });
+  mkdirSync(join(root, "inside"), { recursive: true });
+  mkdirSync(join(studioFolder(home), "inside"), { recursive: true });
+  mkdirSync(join(kitDir(home), "pipeline"), { recursive: true });
+  const cli = hfCli(home);
+  mkdirSync(dirname(cli), { recursive: true });
+  // The stand-in HyperFrames: a file `stand-in-wait` in its folder makes it write its pid and stay, SIGTERM ignored.
+  writeFileSync(cli, `import { existsSync, writeFileSync } from "node:fs";
+if (existsSync("stand-in-wait")) {
+  writeFileSync("pid.txt", String(process.pid));
+  process.on("SIGTERM", () => {});
+  setInterval(() => {}, 1000);
+} else process.stdout.write("9 layout samples\\n");
+`);
+  mkdirSync(binDir(home), { recursive: true });
+  writeFileSync(join(binDir(home), "npx"), npxShim({ node: process.execPath, cli, version: PIN.hyperframes.version }));
+  chmodSync(join(binDir(home), "npx"), 0o755);
+  const project = join(workFolder(home), "RK21 spike", "blank");
+  mkdirSync(join(project, "public"), { recursive: true });
+  writeFileSync(join(project, "public", "index.html"), "<!doctype html><title>blank</title>\n");
+  const sandboxLog = join(home, "sandbox-exec.log");
+  const sandboxExec = join(home, "sandbox-exec");
+  writeFileSync(sandboxExec, `#!/bin/sh\nSANDBOX_EXEC_LOG='${sandboxLog}' exec '${process.execPath}' '${SANDBOX}' "$@"\n`);
+  chmodSync(sandboxExec, 0o755);
+  const claudeLog = join(home, "claude.log");
+  const claudeScript = join(home, "claude-stand-in.mjs");
+  writeFileSync(claudeScript, `import { appendFileSync, readFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const at = args.indexOf("--settings");
+let settings = null;
+try { settings = JSON.parse(readFileSync(args[at + 1], "utf8")); } catch {}
+const prompt = readFileSync(0, "utf8");
+appendFileSync(${JSON.stringify(claudeLog)}, JSON.stringify({ args, settings, prompt, cwd: process.cwd() }) + "\\n");
+process.stdout.write("stand-in claude ran\\n");
+`);
+  const claude = join(home, "claude");
+  writeFileSync(claude, `#!/bin/sh\nexec '${process.execPath}' '${claudeScript}' "$@"\n`);
+  chmodSync(claude, 0o755);
+  const env = { RK21_HOME: home, RK21_SANDBOX_EXEC: sandboxExec, RK21_CLAUDE: claude };
+  const claudeRuns = () => (existsSync(claudeLog) ? readFileSync(claudeLog, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+  return { home, root, project, cli, sandboxExec, claude, env, claudeRuns };
+}
+
+/** The environment a run of the harness gets: a plain one, no RK21_* of the test's own, then `more`. */
+const envOf = (more = {}) => {
+  const base = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("RK21_")));
+  return { ...base, ...more };
+};
+const run = (args, more = {}, input = "") => spawnSync(process.execPath, [HARNESS, ...args], { env: envOf(more), input, encoding: "utf8", timeout: 60000 });
+const firstLine = (text) => String(text).split("\n")[0];
+
+describe("RK21's harness: stand-ins only with a made-up home (D1)", () => {
+  for (const [name, command] of [["RK21_SANDBOX_EXEC", "serve"], ["RK21_CLAUDE", "worker"], ["RK21_CLAUDE", "probe"]]) {
+    it(`refuses ${name} without RK21_HOME, before anything (${command})`, () => {
+      const ran = run([command, "/nowhere/at all", "/bin/echo", "hi"], { [name]: "/nowhere/stand-in" });
+      assert.equal(ran.status, 2, ran.stderr);
+      assert.equal(ran.stdout, "");
+      assert.match(ran.stderr, /RK21_HOME/);
+    });
+    it(`refuses ${name} with RK21_HOME set to the real home (${command})`, () => {
+      const ran = run([command, "/nowhere/at all", "/bin/echo", "hi"], { [name]: "/nowhere/stand-in", RK21_HOME: homedir() });
+      assert.equal(ran.status, 2, ran.stderr);
+      assert.equal(ran.stdout, "");
+      assert.match(ran.stderr, /real home/);
+    });
+  }
+  it("refuses a dry run of worker or probe without RK21_CLAUDE: the real claude is never started against a made-up home", () => {
+    const w = world();
+    for (const command of ["worker", "probe"]) {
+      const ran = run([command, w.project, "/bin/echo", "hi"], { RK21_HOME: w.home, RK21_SANDBOX_EXEC: w.sandboxExec }, "hello\n");
+      assert.equal(ran.status, 2, ran.stderr);
+      assert.match(ran.stderr, /RK21_CLAUDE/);
+    }
+    assert.deepEqual(w.claudeRuns(), []);
+  });
+  it("says first, for each command, the mode, the program it uses and the home", () => {
+    const w = world();
+    const prepare = run(["prepare", w.project], w.env);
+    assert.equal(prepare.status, 0, prepare.stderr);
+    assert.match(firstLine(prepare.stdout), /dry run/);
+    assert.ok(firstLine(prepare.stdout).includes(w.home));
+    const worker = run(["worker", w.project], w.env, "hello\n");
+    assert.equal(worker.status, 0, worker.stderr);
+    assert.match(firstLine(worker.stdout), /dry run/);
+    assert.ok(firstLine(worker.stdout).includes(w.claude) && firstLine(worker.stdout).includes(w.home));
+    const probe = run(["probe", w.project, "/bin/echo", "hi"], w.env);
+    assert.equal(probe.status, 0, probe.stderr);
+    assert.ok(firstLine(probe.stdout).includes(w.claude) && firstLine(probe.stdout).includes(w.home));
+    const ask = run(["ask", w.project, "public", "check"], w.env);
+    assert.match(firstLine(ask.stdout), /dry run/);
+    assert.ok(firstLine(ask.stdout).includes(w.home));
+  });
+});
+
+describe("RK21's harness: only a project in the work folder (D2)", () => {
+  it("refuses a project outside the work folder, in BRIMM Video's folder, in the drop folder, in her folder, or reached through a link", () => {
+    const w = world();
+    const link = join(workFolder(w.home), "RK21 spike", "link");
+    symlinkSync(join(w.root, "inside"), link);
+    const outside = join(w.home, "Elsewhere");
+    mkdirSync(outside);
+    for (const [project, said] of [[outside, /work folder/], [join(w.root, "inside"), /BRIMM Video's folder|work folder/], [join(w.root, "Drop", "Dry", "inside"), /drop folder|BRIMM Video's folder|work folder/],
+      [join(studioFolder(w.home), "inside"), /her folder|work folder/], [link, /BRIMM Video's folder/], [join(workFolder(w.home), "not there"), /not there/]]) {
+      const ran = run(["prepare", project], w.env);
+      assert.notEqual(ran.status, 0, `${project}: ${ran.stdout}`);
+      assert.match(ran.stderr, said, project);
+      assert.equal(ran.stderr.trim().split("\n").length, 1, ran.stderr);
+    }
+    assert.equal(existsSync(settingsFileOf(w.home, "rk21")), false);
+  });
+  it("refuses BRIMM Video's folder when it lies inside the work folder too", () => {
+    const w = world();
+    const settings = join(w.home, "Library", "Application Support", "BRIMM Video", "settings.json");
+    const s = JSON.parse(readFileSync(settings, "utf8"));
+    const root = join(workFolder(w.home), "Shared");
+    mkdirSync(join(root, "p"), { recursive: true });
+    writeFileSync(settings, `${JSON.stringify({ ...s, root })}\n`);
+    const ran = run(["prepare", join(root, "p")], w.env);
+    assert.notEqual(ran.status, 0);
+    assert.match(ran.stderr, /BRIMM Video's folder/);
+  });
+});
+
+describe("RK21's harness: prepare says every place a run leaves something (D3)", () => {
+  it("prints each place", () => {
+    const w = world();
+    const ran = run(["prepare", w.project], w.env);
+    assert.equal(ran.status, 0, ran.stderr);
+    const rk = reelKitHome(w.home);
+    for (const place of [settingsFileOf(w.home, "rk21"), hfProfileFile(w.home, "rk21"), join(dirname(settingsFileOf(w.home, "rk21")), "rk21.probe.json"),
+      workerTmp(w.home, "rk21"), join(workerTmp(w.home, "rk21"), "hf-ask"), answersDirOf(rk, "rk21"), join(w.project, "snapshots"), join(w.project, ".transcode-cache"),
+      join(w.home, ".claude", "projects", w.project.replace(/[/ ]/g, "-"))]) {
+      assert.ok(ran.stdout.includes(place), `${place} in:\n${ran.stdout}`);
+    }
+  });
+});
+
+describe("RK21's harness: probe, the worker's sandbox without its guard (D4)", () => {
+  it("writes its own settings (the worker's sandbox as it is, no hooks, Bash alone) and asks claude to run the one command", () => {
+    const w = world();
+    assert.equal(run(["prepare", w.project], w.env).status, 0);
+    const workerFile = settingsFileOf(w.home, "rk21");
+    const before = readFileSync(workerFile, "utf8");
+    const ran = run(["probe", w.project, "/bin/echo", "hello world"], w.env);
+    assert.equal(ran.status, 0, ran.stderr);
+    assert.match(firstLine(ran.stdout), /probe/i);
+    assert.match(firstLine(ran.stdout), /guard is off/i);
+    assert.equal(readFileSync(workerFile, "utf8"), before, "the worker's own settings are never written over");
+    const probeFile = join(dirname(workerFile), "rk21.probe.json");
+    const probe = JSON.parse(readFileSync(probeFile, "utf8"));
+    const worker = JSON.parse(before);
+    assert.deepEqual(probe.sandbox, worker.sandbox);
+    assert.equal("hooks" in probe, false);
+    assert.equal(probe.permissions.defaultMode, "dontAsk");
+    assert.deepEqual(probe.permissions.allow, ["Bash"]);
+    assert.equal(probe.permissions.disableBypassPermissionsMode, "disable");
+    assert.equal(probe.permissions.disableAutoMode, "disable");
+    assert.ok(!probe.permissions.deny.includes("Bash"));
+    for (const tool of ["Read", "Edit", "Write", "Glob", "Grep", "Agent", "WebFetch", "mcp__*"]) assert.ok(probe.permissions.deny.includes(tool), tool);
+    const [call] = w.claudeRuns();
+    assert.equal(call.cwd, w.project);
+    assert.deepEqual(call.settings, probe);
+    assert.equal(call.args[call.args.indexOf("--settings") + 1], probeFile);
+    assert.ok(call.args.includes("-p"));
+    const denied = call.args.slice(call.args.indexOf("--disallowedTools") + 1);
+    assert.ok(!denied.includes("Bash"));
+    for (const tool of ["Read", "Edit", "Write", "Glob", "Grep", "Agent", "WebFetch"]) assert.ok(denied.includes(tool), tool);
+    const lines = call.prompt.trim().split("\n");
+    assert.equal(lines.length, 2);
+    assert.match(lines[0], /Bash/);
+    assert.equal(lines[1], "/bin/echo 'hello world'");
+  });
+  it("refuses any project but <work folder>/RK21 spike/<one name>, and starts nothing", () => {
+    const w = world();
+    const other = join(workFolder(w.home), "Pricing", "blank");
+    mkdirSync(join(other, "public"), { recursive: true });
+    for (const project of [other, join(workFolder(w.home), "RK21 spike"), join(w.project, "public")]) {
+      const ran = run(["probe", project, "/bin/echo", "hi"], w.env);
+      assert.notEqual(ran.status, 0, project);
+      assert.match(ran.stderr, /RK21 spike/);
+      assert.equal(ran.stderr.trim().split("\n").length, 1, ran.stderr);
+    }
+    assert.deepEqual(w.claudeRuns(), []);
+    assert.equal(existsSync(join(dirname(settingsFileOf(w.home, "rk21")), "rk21.probe.json")), false);
+  });
+});
+
+describe("RK21's harness: serve and ask, with stand-ins", () => {
+  /** Start `serve` and wait for its "Serving." line. */
+  const serving = async (w) => {
+    const child = spawn(process.execPath, [HARNESS, "serve", w.project], { env: envOf(w.env), stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (err += d));
+    const closed = new Promise((done) => child.on("close", (code, signal) => done({ code, signal })));
+    await until(() => out.includes("Serving.") || child.exitCode !== null, "serve started");
+    assert.ok(out.includes("Serving."), `${out}\n${err}`);
+    return { child, closed, out: () => out, err: () => err };
+  };
+
+  it("answers an ask through the stand-in sandbox and ends cleanly on SIGINT: the answers' folder gone, exit 0", async () => {
+    const w = world();
+    assert.equal(run(["prepare", w.project], w.env).status, 0);
+    const s = await serving(w);
+    try {
+      assert.match(firstLine(s.out()), /dry run/);
+      assert.ok(firstLine(s.out()).includes(w.sandboxExec));
+      const answers = answersDirOf(reelKitHome(w.home), "rk21");
+      assert.ok(existsSync(answers));
+      const ask = run(["ask", w.project, "public", "check"], w.env);
+      assert.match(ask.stdout, /9 layout samples/);
+      assert.match(ask.stdout, /Ended 0\./);
+      assert.equal(ask.status, 0, ask.stderr);
+      kill(s.child.pid, "SIGINT");
+      const end = await s.closed;
+      assert.deepEqual(end, { code: 0, signal: null }, s.err());
+      assert.equal(existsSync(answers), false);
+    } finally {
+      kill(s.child.pid);
+    }
+  });
+
+  it("a second Control-C (or a SIGHUP) while it stops waits for the stop: the call ended and the answers' folder gone", { timeout: 60000 }, async () => {
+    const w = world();
+    assert.equal(run(["prepare", w.project], w.env).status, 0);
+    writeFileSync(join(w.project, "public", "stand-in-wait"), "");
+    const s = await serving(w);
+    const ask = spawn(process.execPath, [HARNESS, "ask", w.project, "public", "check"], { env: envOf(w.env), stdio: "ignore" });
+    const askClosed = new Promise((done) => ask.on("close", done));
+    const pidFile = join(w.project, "public", "pid.txt");
+    let call = null;
+    try {
+      await until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8") !== "", "the call started");
+      call = Number(readFileSync(pidFile, "utf8"));
+      // Back to back, so that the second is there while the first stop has only begun.
+      kill(s.child.pid, "SIGINT");
+      kill(s.child.pid, "SIGINT");
+      kill(s.child.pid, "SIGHUP");
+      const end = await s.closed;
+      assert.deepEqual(end, { code: 0, signal: null }, s.err());
+      assert.equal(existsSync(answersDirOf(reelKitHome(w.home), "rk21")), false);
+      assert.equal(alive(call), false);
+      await askClosed;
+    } finally {
+      kill(s.child.pid);
+      kill(ask.pid);
+      kill(call);
+    }
+  });
+
+  it("stops cleanly on SIGHUP alone (the Terminal tab closed)", async () => {
+    const w = world();
+    assert.equal(run(["prepare", w.project], w.env).status, 0);
+    const s = await serving(w);
+    try {
+      kill(s.child.pid, "SIGHUP");
+      const end = await s.closed;
+      assert.deepEqual(end, { code: 0, signal: null }, s.err());
+      assert.equal(existsSync(answersDirOf(reelKitHome(w.home), "rk21")), false);
+    } finally {
+      kill(s.child.pid);
+    }
+  });
+});

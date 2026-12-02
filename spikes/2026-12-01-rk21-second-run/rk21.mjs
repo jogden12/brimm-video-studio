@@ -1,62 +1,147 @@
 // RK21's second run, by hand, on the Mac Studio (the build ledger, "RK21, option 1 built"; the Studio By-Hand Checks page has the steps).
-// Not part of Studio and run by no test: it drives Studio's own code on a blank test composition, so that what the tests can't show is
+// Not part of Studio and run by no job: it drives Studio's own code on a blank test composition, so that what the tests can't show is
 // seen once on a real Mac: that the worker's Claude Code sandbox can leave Studio a request and read its answer, and that Studio's profile
 // runs the real HyperFrames and its Chrome. It makes no edit, starts no Reel Kit job, posts nothing and renders nothing in the cloud.
-// Each step is run on Jason's yes.
+// Each step is run on Jason's yes. (tool/tests/rk21-harness.test.js runs it in a dry run, with stand-ins.)
 //
 //   node rk21.mjs prepare "<project>"                 writes the worker's settings and Studio's profile for the test project (slug rk21),
-//                                                     makes its temp folder fresh, and prints where they are
+//                                                     makes its temp folder fresh, and prints where they are and every place a run
+//                                                     leaves something (the list below)
 //   node rk21.mjs serve "<project>"                   makes the temp folder fresh, then serves the project's HyperFrames requests, as
-//                                                     Studio's job runner does, until it is stopped (Control-C); prints each line of its log
+//                                                     Studio's job runner does, until it is stopped (Control-C, or the Terminal tab
+//                                                     closed); prints each line of its log. Once it is stopping, a second Control-C
+//                                                     does nothing: it ends only when what it ran has been stopped and the answers'
+//                                                     folder taken away
 //   node rk21.mjs ask "<project>" "<folder>" <words…> asks as the worker's npx does, with NO sandbox around it (Studio's side alone):
 //                                                     `npx -y hyperframes@<pin> <words…>` run in <project>/<folder>
 //   node rk21.mjs worker "<project>"                  runs the real `claude -p` with the worker's own arguments, settings and environment,
 //                                                     its prompt read from standard input, and prints its stream
+//   node rk21.mjs probe "<project>" <command…>        THE PROBE, WITH THE WORKER'S GUARD OFF: runs the real `claude -p` in the worker's
+//                                                     very sandbox, but without the guard's hook and with Bash the one tool allowed, and
+//                                                     asks it to run exactly that one command and repeat what it printed and how it
+//                                                     ended. It shows what only the worker's real sandbox can show. Its settings are a
+//                                                     file of their own (rk21.probe.json), never the worker's. Only for the test project,
+//                                                     <work folder>/RK21 spike/<one name>
 //
-// The project is a folder in ~/BRIMM Video Work (RK21's first run left "RK21 spike" there), with public/index.html. For a dry run away
-// from a real Mac's state: RK21_HOME (another home), RK21_SANDBOX_EXEC and RK21_CLAUDE (stand-ins).
+// Every command says first whether it is a real run or a dry run, the program it uses for the sandbox (serve) or claude (worker,
+// probe), and the home it works in. The project must be a folder in ~/BRIMM Video Work (RK21's first run left "RK21 spike" there), with
+// public/index.html, and never in BRIMM Video's folder, the drop folder or her folder (~/BRIMM Video Studio).
+//
+// A dry run, away from a real Mac's state: RK21_HOME (a made-up home, never the real one), with RK21_SANDBOX_EXEC and RK21_CLAUDE
+// (stand-ins). Either stand-in without a made-up RK21_HOME is refused, so that one left over from a dry run never makes `serve` run the
+// real HyperFrames with a stand-in for the sandbox; and a dry run of `worker` or `probe` without RK21_CLAUDE is refused, so that the
+// real claude never runs against a made-up home.
+//
+// Every place a run leaves something (for the tidy-up; ~ is the home it works in):
+//   - the worker's settings and Studio's profile beside them, and the probe's settings:
+//       ~/Library/Application Support/BRIMM Video/reel-kit-worker/rk21.json, rk21.hf.sb and rk21.probe.json
+//   - the run's temp folder, made fresh by prepare and serve (the worker's TMPDIR and CLAUDE_CODE_TMPDIR, so claude's own temp files
+//     too), with the requests' folder hf-ask/ in it: ~/BRIMM Video Work/.reel-kit/tmp/rk21
+//   - the answers' folder while serving, taken away at a clean stop (the folders above it stay):
+//       ~/BRIMM Video Work/.reel-kit/tools/studio/hf-answers/rk21
+//   - in the project, what HyperFrames itself writes there: snapshots/, .transcode-cache/, and a render's output; and whatever the
+//     worker or the probe's one command writes there
+//   - Claude Code's own records of each real `claude -p` run (worker and probe), when its home is the real one:
+//       ~/.claude/projects/<the project's path with / and spaces turned into ->
 import { spawn, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { homedir, userInfo } from "node:os";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const TOOL = fileURLToPath(new URL("../../tool/", import.meta.url));
 const from = (name) => import(join(TOOL, name));
 const { HF_ANSWERS, HF_ASK, PIN, binDir, hfCli, hyperframesPins, kitDir, npxAsks, reelKitEnv, reelKitHome } = await from("reel-kit.js");
 const { answersDirOf, askDirOf, serveHyperframes } = await from("reel-kit-hf.js");
-const { programsOf, renderProfile } = await from("reel-kit-profile.js");
+const { SANDBOX_EXEC, programsOf, renderProfile } = await from("reel-kit-profile.js");
 const { freshTmp, hfProfileFile, processStart, settingsFileOf, workerEnv, workerTmp } = await from("reel-kit-worker.js");
 const { writeWhole } = await from("reel-kit-worker-own.js");
-const { WORKER_TOOLS, workerArgs, workerSettings } = await from("reel-kit-worker-tools.js");
-const { factsOf, readSettings } = await from("settings.js");
+const { NEVER_TOOLS, WORKER_TOOLS, workerArgs, workerSettings } = await from("reel-kit-worker-tools.js");
+const { dropFolderOf, factsOf, readSettings, workFolder } = await from("settings.js");
+const { studioFolder } = await from("studio.js");
 const { findPrograms } = await from("unedited.js");
 
 const SLUG = "rk21";
-const home = process.env.RK21_HOME || homedir();
-const node = process.execPath;
-const checkout = resolve(TOOL, "..");
+const COMMANDS = ["prepare", "serve", "ask", "worker", "probe"];
 const [command, given, ...rest] = process.argv.slice(2);
-if (!["prepare", "serve", "ask", "worker"].includes(command) || !given) {
-  console.error('usage: node rk21.mjs prepare|serve|ask|worker "<project>" …');
+if (!COMMANDS.includes(command) || !given || (command === "probe" && rest.length === 0)) {
+  console.error('usage: node rk21.mjs prepare|serve|ask|worker "<project>" …, or probe "<project>" <one command and its words…>');
   process.exit(2);
 }
+const refuse = (line, code = 2) => {
+  console.error(line);
+  process.exit(code);
+};
+
+// --- Real run or dry run: decided before anything is read or written ---
+const realOf = (path) => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+};
+const realHomes = [homedir(), userInfo().homedir].map(realOf);
+const givenHome = process.env.RK21_HOME;
+const dry = Boolean(givenHome) && !realHomes.includes(realOf(givenHome));
+const standIns = ["RK21_SANDBOX_EXEC", "RK21_CLAUDE"].filter((name) => process.env[name]);
+if (standIns.length && !givenHome) refuse(`${standIns.join(" and ")} is a stand-in for a dry run, and RK21_HOME is not set: unset it for a real run, or set RK21_HOME to a made-up home.`);
+if (standIns.length && !dry) refuse(`${standIns.join(" and ")} is a stand-in for a dry run, and RK21_HOME is the real home: a dry run needs a made-up home.`);
+if (dry && ["worker", "probe"].includes(command) && !process.env.RK21_CLAUDE) refuse("A dry run of the worker or the probe needs RK21_CLAUDE: the real claude is never run against a made-up home.");
+
+const home = dry ? resolve(givenHome) : homedir();
+const mode = dry ? "dry run" : "real";
+const sandboxExec = process.env.RK21_SANDBOX_EXEC || SANDBOX_EXEC;
+const claudeOf = () => process.env.RK21_CLAUDE || findPrograms().claude;
+const claude = ["worker", "probe"].includes(command) ? claudeOf() : null;
+if (command === "serve") console.log(`rk21 serve: ${mode}, sandbox program ${sandboxExec}, home ${home}`);
+else if (command === "worker") console.log(`rk21 worker: ${mode}, claude ${claude}, home ${home}`);
+else if (command === "probe") console.log(`rk21 probe: ${mode}. This is the probe: the worker's guard is off (no hook), Bash alone allowed. claude ${claude}, home ${home}`);
+else console.log(`rk21 ${command}: ${mode}, home ${home}`);
+if (claude === "") refuse("No claude program was found on this Mac.", 1);
+
+const node = process.execPath;
+const checkout = resolve(TOOL, "..");
+const read = readSettings(home);
+if (!read.settings) refuse(read.why ?? "This Mac's settings could not be read.", 1);
+
+// --- The project: in the work folder, and nowhere Studio or she keeps her things ---
 const project = resolve(given);
+let realProject;
+try {
+  realProject = realpathSync(project);
+} catch {
+  refuse(`The project ${project} is not there.`);
+}
+const within = (outer, inner) => inner === outer || inner.startsWith(outer.endsWith(sep) ? outer : outer + sep);
+const work = realOf(workFolder(home));
+for (const [place, named] of [[read.settings.root, "BRIMM Video's folder"], [dropFolderOf(read.settings, home), "the drop folder"], [studioFolder(home), "her folder"]]) {
+  if (typeof place === "string" && place !== "" && within(realOf(place), realProject)) refuse(`The project ${project} is in ${named} (${place}): RK21 runs only in a folder of the work folder.`);
+}
+if (realProject === work || !within(work, realProject)) refuse(`The project ${project} is not in the work folder (${workFolder(home)}): RK21 runs only there.`);
+if (command === "probe" && dirname(realProject) !== join(work, "RK21 spike")) {
+  refuse(`The probe runs only on the test project, a folder in ${join(workFolder(home), "RK21 spike")}; ${project} is not one.`);
+}
+
 const tools = { project, kit: kitDir(home), rkHome: reelKitHome(home), bin: binDir(home) };
 const tmp = workerTmp(home, SLUG);
 const base = { HOME: home, LANG: process.env.LANG, USER: process.env.USER, LOGNAME: process.env.LOGNAME };
-const read = readSettings(home);
-if (!read.settings) {
-  console.error(read.why ?? "This Mac's settings could not be read.");
-  process.exit(1);
-}
 const facts = () => factsOf(home, read.settings, {});
 const env = () => workerEnv({ home, node, base, tmp, slug: SLUG });
+const probeFile = join(dirname(settingsFileOf(home, SLUG)), `${SLUG}.probe.json`);
 
-if (!npxAsks(home)) {
-  console.error("Reel Kit's npx on this Mac is the old one: it would start HyperFrames itself. Run the Reel Kit install again first.");
-  process.exit(1);
-}
+if (!npxAsks(home)) refuse("Reel Kit's npx on this Mac is the old one: it would start HyperFrames itself. Run the Reel Kit install again first.", 1);
+
+/** Every place a run leaves something (the header's list), for this home and project. */
+const places = () => [
+  `The worker's settings:  ${settingsFileOf(home, SLUG)}`,
+  `Studio's profile:       ${hfProfileFile(home, SLUG)}`,
+  `The probe's settings:   ${probeFile}`,
+  `The run's temp folder:  ${tmp}   (its requests' folder ${askDirOf(tmp)}; claude's own temp files too)`,
+  `The answers' folder:    ${answersDirOf(tools.rkHome, SLUG)}   (while serving; taken away at a clean stop)`,
+  `In the project:         ${join(project, "snapshots")}, ${join(project, ".transcode-cache")}, a render's output, and what the worker or the probe's command writes`,
+  `Claude Code's records:  ${join(home, ".claude", "projects", project.replace(/[/ ]/g, "-"))}   (each real claude -p run)`
+];
 
 if (command === "prepare") {
   freshTmp(tmp);
@@ -68,6 +153,8 @@ if (command === "prepare") {
   console.log(`Requests go to:        ${askDirOf(tmp)}   (${HF_ASK})`);
   console.log(`Answers come to:       ${answersDirOf(tools.rkHome, SLUG)}   (${HF_ANSWERS})`);
   console.log(`HyperFrames:           ${PIN.hyperframes.version}, ${hfCli(home)}`);
+  console.log("Every place a run leaves something:");
+  for (const line of places()) console.log(`  ${line}`);
 }
 
 if (command === "serve") {
@@ -75,18 +162,26 @@ if (command === "serve") {
   freshTmp(tmp);
   const server = serveHyperframes({
     ask: askDirOf(tmp), answers: answersDirOf(tools.rkHome, SLUG), profile: hfProfileFile(home, SLUG), node, cli: hfCli(home), tools, name: SLUG,
-    env: { ...reelKitEnv({ home, node, base }), ...hyperframesPins(home), TMPDIR: tmp }, startOf: processStart,
-    ...(process.env.RK21_SANDBOX_EXEC ? { sandboxExec: process.env.RK21_SANDBOX_EXEC } : {}),
+    env: { ...reelKitEnv({ home, node, base }), ...hyperframesPins(home), TMPDIR: tmp }, startOf: processStart, sandboxExec,
     log: (line) => console.log(`${new Date().toISOString()} ${line}`),
     running: (list) => console.log(`${new Date().toISOString()} Running now: ${list.length ? list.map((one) => one.pid).join(", ") : "nothing"}`)
   });
   console.log("Serving. Control-C stops it, and whatever it is running.");
-  const stop = async () => {
-    await server.stop();
-    process.exit(0);
+  // One stop, whatever signals come: a second Control-C (or the tab closed) while it stops is ignored, so that it never ends before
+  // server.stop() has stopped the browser and taken the answers' folder away.
+  let stopping = null;
+  const stop = (signal) => {
+    if (stopping) {
+      console.log(`${signal}: still stopping, please wait.`);
+      return;
+    }
+    console.log(`${signal}: stopping what it runs.`);
+    stopping = server.stop().then(() => process.exit(0), (e) => {
+      console.error(`It could not stop cleanly: ${e?.message ?? e}`);
+      process.exit(1);
+    });
   };
-  process.on("SIGINT", stop);
-  process.on("SIGTERM", stop);
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => stop(signal));
 }
 
 if (command === "ask") {
@@ -100,8 +195,23 @@ if (command === "ask") {
 
 if (command === "worker") {
   const lists = WORKER_TOOLS({ ...tools, tmp });
-  const claude = process.env.RK21_CLAUDE || findPrograms().claude;
   const child = spawn(claude, workerArgs({ settingsFile: settingsFileOf(home, SLUG), ...lists }), { cwd: project, env: env(), stdio: ["pipe", "inherit", "inherit"] });
   child.stdin.end(readFileSync(0, "utf8"));
+  child.on("close", (code) => process.exit(code ?? 1));
+}
+
+if (command === "probe") {
+  // The worker's very settings, its sandbox exactly as it is, but no hook and Bash the one tool allowed: every other tool Claude Code
+  // would otherwise allow is denied, here and on the command line, and the bypass and auto modes stay off.
+  const denied = [...NEVER_TOOLS, "Read", "Edit", "Write", "MultiEdit", "Glob", "Grep", "LS", "NotebookRead", "Agent", "Task", "TodoWrite"];
+  const { hooks, ...settings } = workerSettings({ checkout, node, ...tools, facts: facts(), tmp });
+  settings.permissions = { defaultMode: "dontAsk", allow: ["Bash"], deny: denied, disableBypassPermissionsMode: "disable", disableAutoMode: "disable" };
+  writeWhole(probeFile, `${JSON.stringify(settings, null, 2)}\n`);
+  mkdirSync(tmp, { recursive: true });
+  const word = (text) => (/^[A-Za-z0-9_./:,=+@%-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`);
+  const line = rest.map(word).join(" ");
+  const prompt = "Run exactly this one command, once, with the Bash tool, and nothing else; then repeat exactly what it printed and how it ended (its exit code).\n" + `${line}\n`;
+  const child = spawn(claude, workerArgs({ settingsFile: probeFile, disallowed: denied }), { cwd: project, env: env(), stdio: ["pipe", "inherit", "inherit"] });
+  child.stdin.end(prompt);
   child.on("close", (code) => process.exit(code ?? 1));
 }
