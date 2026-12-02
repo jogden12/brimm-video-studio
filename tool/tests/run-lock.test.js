@@ -1,0 +1,188 @@
+// run-lock.js keeps one setup, repair, update, Studio Check or Uninstall at work on a Mac at a time: run.lock, in Studio's support
+// folder, names the process that holds it. It runs on Linux.
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { RUN_LOCK_BUSY, RUN_LOCK_EVERY_MS, RUN_LOCK_LIMIT_MS, RUN_LOCK_WAIT, releaseRunLock, runLockFile, runLockHolder, takeRunLock, waitForRun } from "../run-lock.js";
+import { UPDATING } from "../busy.js";
+import { settingsFile } from "../settings.js";
+
+const TOOL = join(dirname(fileURLToPath(import.meta.url)), "..");
+const RUN_LOCK = join(TOOL, "run-lock.js");
+const USAGE = "Say: node run-lock.js run <program> [<argument>...]\n";
+const NOW = Date.parse("2026-12-02T10:00:00.000Z");
+
+/** Run `body` with a home of its own, removed after. */
+function withHome(body) {
+  const home = mkdtempSync(join(tmpdir(), "run-lock-"));
+  try {
+    return body(home);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+/** Writes `text` as the lock, the support folder made first. */
+function writeLock(home, text) {
+  mkdirSync(dirname(runLockFile(home)), { recursive: true });
+  writeFileSync(runLockFile(home), text);
+}
+
+/** Runs `node run-lock.js` with `words`, with a home and a temp folder of its own. */
+function runCli(home, words) {
+  const temp = join(home, "its temp folder");
+  mkdirSync(temp, { recursive: true });
+  return spawnSync(process.execPath, [RUN_LOCK, ...words], { env: { BRIMM_VIDEO_HOME: home, HOME: home, PATH: "/usr/bin:/bin", TMPDIR: temp }, encoding: "utf8" });
+}
+
+/** A fake clock and a sleep that moves it on, noting each sleep. */
+function fakeClock() {
+  const clock = { t: NOW, slept: [] };
+  clock.now = () => clock.t;
+  clock.sleep = (ms) => {
+    clock.t += ms;
+    clock.slept.push(ms);
+  };
+  return clock;
+}
+
+describe("the one-run lock", () => {
+  it("names run.lock in Studio's support folder, and says its two sentences", () => {
+    withHome((home) => assert.equal(runLockFile(home), join(dirname(settingsFile(home)), "run.lock")));
+    assert.equal(RUN_LOCK_EVERY_MS, 5000);
+    assert.equal(RUN_LOCK_LIMIT_MS, 1800000);
+    assert.equal(RUN_LOCK_WAIT, "Another setup, repair or update of BRIMM Video Studio is under way on this Mac. This one goes on once it has finished.");
+    assert.equal(RUN_LOCK_BUSY, "A setup, repair or update of BRIMM Video Studio is under way on this Mac, so nothing was stopped. Try again once it has finished.");
+  });
+
+  it("a lock is taken, holds its holder's process number, and only its holder lets it go", () => {
+    withHome((home) => {
+      assert.deepEqual(takeRunLock({ home, pid: 4242, alive: () => true }), { taken: true });
+      assert.equal(readFileSync(runLockFile(home), "utf8"), "4242\n");
+      assert.deepEqual(takeRunLock({ home, pid: 4343, alive: () => true }), { taken: false, holder: 4242 });
+      assert.equal(readFileSync(runLockFile(home), "utf8"), "4242\n");
+      assert.equal(runLockHolder({ home, pid: 4343, alive: () => true }), 4242);
+      // Its own lock is no other holder, and taking it again is taken.
+      assert.equal(runLockHolder({ home, pid: 4242, alive: () => true }), 0);
+      assert.deepEqual(takeRunLock({ home, pid: 4242, alive: () => true }), { taken: true });
+      releaseRunLock({ home, pid: 4343 });
+      assert.equal(readFileSync(runLockFile(home), "utf8"), "4242\n");
+      releaseRunLock({ home, pid: 4242 });
+      assert.equal(existsSync(runLockFile(home)), false);
+      // No lock: none holds it, and letting it go is no fault.
+      assert.equal(runLockHolder({ home, pid: 4343, alive: () => true }), 0);
+      releaseRunLock({ home, pid: 4242 });
+      assert.deepEqual(readdirSync(dirname(runLockFile(home))), []);
+    });
+  });
+
+  it("a lock whose holder is gone is taken at once", () => {
+    withHome((home) => {
+      writeLock(home, "4242\n");
+      assert.equal(runLockHolder({ home, pid: 4343, alive: (p) => p !== 4242 }), 0);
+      assert.deepEqual(takeRunLock({ home, pid: 4343, alive: (p) => p !== 4242 }), { taken: true });
+      assert.equal(readFileSync(runLockFile(home), "utf8"), "4343\n");
+      // A lock that cannot be read holds nothing.
+      writeLock(home, "half");
+      assert.equal(runLockHolder({ home, pid: 4343, alive: () => true }), 0);
+      assert.deepEqual(takeRunLock({ home, pid: 4343, alive: () => true }), { taken: true });
+      assert.equal(readFileSync(runLockFile(home), "utf8"), "4343\n");
+      // No temp or stale file is left beside it.
+      assert.deepEqual(readdirSync(dirname(runLockFile(home))), ["run.lock"]);
+    });
+  });
+
+  it("the support folder is made when it is not there", () => {
+    withHome((home) => {
+      assert.equal(existsSync(dirname(runLockFile(home))), false);
+      assert.deepEqual(takeRunLock({ home, pid: 4242, alive: () => true }), { taken: true });
+      assert.deepEqual(readdirSync(dirname(runLockFile(home))), ["run.lock"]);
+    });
+  });
+
+  it("run waits for no lock, runs the program, ends with its status and lets the lock go", () => {
+    withHome((home) => {
+      const ran = runCli(home, ["run", "/bin/sh", "-c", "exit 3"]);
+      assert.equal(ran.status, 3, ran.stderr);
+      assert.equal(ran.stderr, "");
+      assert.equal(existsSync(runLockFile(home)), false);
+    });
+    withHome((home) => {
+      // The program sees a lock that names the run-lock process, not itself.
+      const ran = runCli(home, ["run", "/bin/sh", "-c", `cat '${runLockFile(home)}'; echo $$`]);
+      assert.equal(ran.status, 0, ran.stderr);
+      const [lock, own] = ran.stdout.trim().split("\n");
+      assert.match(lock, /^\d+$/);
+      assert.equal(Number(lock), ran.pid);
+      assert.notEqual(lock, own);
+      assert.equal(existsSync(runLockFile(home)), false);
+    });
+  });
+
+  it("run waits for a live marker too, and gives up after the limit", () => {
+    withHome((home) => {
+      // A live holder that never lets go: it gives up after the limit, and the holder's lock is left.
+      writeLock(home, "4242\n");
+      const clock = fakeClock();
+      assert.equal(waitForRun({ home, pid: 5151, alive: () => true, now: clock.now, sleep: clock.sleep, limitMs: 12000, updating: () => "" }), false);
+      assert.deepEqual(clock.slept, [5000, 5000, 5000]);
+      assert.equal(readFileSync(runLockFile(home), "utf8"), "4242\n");
+    });
+    withHome((home) => {
+      // No lock, and a marker live for ten seconds: it goes on after two sleeps, holding the lock.
+      const clock = fakeClock();
+      const updating = (at) => (at < NOW + 10000 ? UPDATING : "");
+      assert.equal(waitForRun({ home, pid: 5151, alive: () => true, now: clock.now, sleep: clock.sleep, updating }), true);
+      assert.deepEqual(clock.slept, [5000, 5000]);
+      assert.equal(readFileSync(runLockFile(home), "utf8"), "5151\n");
+    });
+    withHome((home) => {
+      // A marker that stays live: it gives up, and leaves no lock, since it lets it go before each sleep.
+      const clock = fakeClock();
+      const held = [];
+      const sleep = (ms) => {
+        held.push(existsSync(runLockFile(home)));
+        clock.sleep(ms);
+      };
+      assert.equal(waitForRun({ home, pid: 5151, alive: () => true, now: clock.now, sleep, limitMs: 12000, updating: () => UPDATING }), false);
+      assert.deepEqual(clock.slept, [5000, 5000, 5000]);
+      assert.deepEqual(held, [false, false, false]);
+      assert.equal(existsSync(runLockFile(home)), false);
+    });
+    withHome((home) => {
+      // The holder lets go during the second sleep.
+      writeLock(home, "4242\n");
+      const clock = fakeClock();
+      let gone = false;
+      const sleep = (ms) => {
+        clock.sleep(ms);
+        if (clock.slept.length === 2) gone = true;
+      };
+      assert.equal(waitForRun({ home, pid: 5151, alive: (p) => !(p === 4242 && gone), now: clock.now, sleep, updating: () => "" }), true);
+      assert.deepEqual(clock.slept, [5000, 5000]);
+      assert.equal(readFileSync(runLockFile(home), "utf8"), "5151\n");
+    });
+  });
+
+  it("run with no program, or another word, says how it is called and ends with 2", () => {
+    for (const words of [["run"], ["wait"], []]) {
+      withHome((home) => {
+        const ran = runCli(home, words);
+        assert.equal(ran.status, 2, words.join(" "));
+        assert.equal(ran.stderr, USAGE);
+        assert.equal(ran.stdout, "");
+        assert.deepEqual(readdirSync(home), ["its temp folder"]);
+      });
+    }
+  });
+
+  it("run with a home that is not a whole path is refused, and ends with 2", () => {
+    const ran = spawnSync(process.execPath, [RUN_LOCK, "run", "/bin/sh", "-c", "exit 0"], { env: { BRIMM_VIDEO_HOME: "not/whole", PATH: "/usr/bin:/bin" }, encoding: "utf8" });
+    assert.equal(ran.status, 2);
+    assert.equal(ran.stderr, "BRIMM_VIDEO_HOME must be a whole path: not/whole.\n");
+  });
+});

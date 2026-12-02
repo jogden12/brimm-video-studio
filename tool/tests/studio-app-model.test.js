@@ -15,6 +15,7 @@ const APP_NAME = "BRIMM Video Studio.app";
 const NOT_MOVED = "BRIMM Video Studio could not be moved to your Applications folder. Drag it there in Finder, then open it again.";
 const CANNOT_TELL = "BRIMM Video Studio could not tell whether it is at work, so nothing was stopped.";
 const NOT_STOPPED = "BRIMM Video Studio could not stop its background job. Open it again and choose Repair.";
+const RUN_LOCK_BUSY = "A setup, repair or update of BRIMM Video Studio is under way on this Mac, so nothing was stopped. Try again once it has finished.";
 
 /** studio-check's answer to `command` with `args`, which must have ended with 0. */
 function ask(command, args = [], options) {
@@ -149,7 +150,9 @@ describe("the move to Applications", { skip: noChecker }, () => {
 
 /**
  * A new temp app whose node and install.sh are stand-in scripts. Each writes its arguments as one line into `ran` and then runs
- * its body: `node` and `install` are the bodies, such as "exit 0". The checker's home is the folder's own `home`.
+ * its body: `node` and `install` are the bodies, such as "exit 0". Uninstall calls the stand-in node for busy.js and for
+ * run-lock.js, so a body tells them apart with `case "$1" in *run-lock.js) ... ;; esac`. The checker's home is the folder's own
+ * `home`.
  */
 function makeApp({ node = "exit 0", install = "exit 0" } = {}) {
   const here = folder();
@@ -171,6 +174,9 @@ function makeApp({ node = "exit 0", install = "exit 0" } = {}) {
 /** The lines of the `ran` file, or none when it is not there. */
 const ranLines = (path) => (existsSync(path) ? readFileSync(path, "utf8").replace(/\n$/, "").split("\n") : []);
 
+/** The line the stand-in node writes when Uninstall asks run-lock.js to run install.sh --remove. */
+const removeLine = (made) => `${made.studio}/tool/run-lock.js run /bin/zsh ${made.studio}/tool/install.sh --remove`;
+
 /** studio-check uninstall for `made`, with `fake` yes or no. */
 const uninstall = (made, fake = "no") => ask("uninstall", [made.app, fake], { env: made.env });
 
@@ -178,33 +184,39 @@ describe("Uninstall", { skip: noChecker }, () => {
   it("Uninstall asks whether this Mac is at work, then stops the job, and starts nothing else", () => {
     const made = makeApp();
     assert.equal(uninstall(made), "removed");
-    assert.deepEqual(ranLines(made.ran), [`${made.studio}/tool/busy.js idle-why`, "--remove"]);
+    assert.deepEqual(ranLines(made.ran), [`${made.studio}/tool/busy.js idle-why`, removeLine(made)]);
   });
 
   it("a Mac at work is told so, and nothing is stopped", () => {
     const line = "An import is at work: it holds its lock (process 5).";
     const made = makeApp({ node: `printf '%s\\n' '${line}'\nexit 1` });
     assert.deepEqual(uninstall(made), { notice: line });
-    assert.ok(!ranLines(made.ran).includes("--remove"));
+    assert.ok(!ranLines(made.ran).some((said) => said.includes("run-lock.js")));
   });
 
   it("a refusal on stderr is the notice when stdout is empty", () => {
     const line = "busy.js could not read the lock.";
     const made = makeApp({ node: `printf '%s\\nmore\\n' '${line}' >&2\nexit 2` });
     assert.deepEqual(uninstall(made), { notice: line });
-    assert.ok(!ranLines(made.ran).includes("--remove"));
+    assert.ok(!ranLines(made.ran).some((said) => said.includes("run-lock.js")));
   });
 
   it("with neither, the fallback sentence", () => {
     const made = makeApp({ node: "exit 2" });
     assert.deepEqual(uninstall(made), { notice: CANNOT_TELL });
-    assert.ok(!ranLines(made.ran).includes("--remove"));
+    assert.ok(!ranLines(made.ran).some((said) => said.includes("run-lock.js")));
   });
 
   it("a job that cannot be stopped says to choose Repair", () => {
-    const made = makeApp({ install: "exit 1" });
+    const made = makeApp({ node: 'case "$1" in *run-lock.js) exit 1 ;; esac\nexit 0' });
     assert.deepEqual(uninstall(made), { notice: NOT_STOPPED });
-    assert.deepEqual(ranLines(made.ran).slice(1), ["--remove"]);
+    assert.deepEqual(ranLines(made.ran).slice(1), [removeLine(made)]);
+  });
+
+  it("a setup, repair or update under way is waited for, and one that outlasts the wait is said", () => {
+    const made = makeApp({ node: `case "$1" in *run-lock.js) printf '%s\\n' '${RUN_LOCK_BUSY}'; exit 75 ;; esac\nexit 0` });
+    assert.deepEqual(uninstall(made), { notice: RUN_LOCK_BUSY });
+    assert.deepEqual(ranLines(made.ran).slice(1), [removeLine(made)]);
   });
 
   it("a stand-in build's Uninstall starts no program", () => {

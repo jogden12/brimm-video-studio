@@ -1,6 +1,7 @@
 // Uninstall: the app asks busy.js whether this Mac is at work, and only when it is not runs install.sh --remove, which stops both
-// launch agents and deletes their files and leaves the folders, the settings and the model. It imports only Foundation, so
-// studio-check is compiled from it.
+// launch agents and deletes their files and leaves the folders, the settings and the model. It runs install.sh through run-lock.js,
+// so it first waits for a setup, a repair or an update under way to finish, and says so when one outlasts the wait. It imports only
+// Foundation, so studio-check is compiled from it.
 import Foundation
 
 /// What Uninstall gave: the background job was removed, or a sentence to show.
@@ -60,12 +61,13 @@ func runToEnd(_ command: Command, environment: [String: String], limit: Double? 
 }
 
 /// Uninstall's two command lines, both from inside the app: busy.js idle-why, then install.sh --remove, which takes neither
-/// --tools nor --app.
+/// --tools nor --app, run by run-lock.js once no setup, repair or update is under way.
 func uninstallCommands(app: String) -> [Command] {
     let tool = (studioFolder(app: app) as NSString).appendingPathComponent("tool")
+    let node = (toolsFolder(app: app) as NSString).appendingPathComponent("node")
     return [
-        Command(program: (toolsFolder(app: app) as NSString).appendingPathComponent("node"), arguments: [(tool as NSString).appendingPathComponent("busy.js"), "idle-why"]),
-        Command(program: "/bin/zsh", arguments: [(tool as NSString).appendingPathComponent("install.sh"), "--remove"]),
+        Command(program: node, arguments: [(tool as NSString).appendingPathComponent("busy.js"), "idle-why"]),
+        Command(program: node, arguments: [(tool as NSString).appendingPathComponent("run-lock.js"), "run", "/bin/zsh", (tool as NSString).appendingPathComponent("install.sh"), "--remove"]),
     ]
 }
 
@@ -78,7 +80,8 @@ func firstLine(_ text: String) -> String? {
 
 /// Uninstall for the app at `app`. A stand-in build (`fake`) runs nothing and gives .removed. Otherwise `run` starts busy.js
 /// idle-why: any status but 0 gives its first line of stdout, else of stderr, else `cannotTell`, and nothing is stopped. Then it
-/// starts install.sh --remove: 0 gives .removed, anything else `notStopped`.
+/// starts install.sh --remove through run-lock.js: 0 gives .removed; 75, a setup, repair or update that outlasted the wait, gives
+/// run-lock.js's first line of stdout, else `notStopped`; anything else `notStopped`.
 func uninstall(app: String, fake: Bool, run: (Command) -> (status: Int32, out: String, err: String)) -> Uninstalled {
     if fake { return .removed }
     let commands = uninstallCommands(app: app)
@@ -86,5 +89,10 @@ func uninstall(app: String, fake: Bool, run: (Command) -> (status: Int32, out: S
     if asked.status != 0 {
         return .notice(firstLine(asked.out) ?? firstLine(asked.err) ?? cannotTell)
     }
-    return run(commands[1]).status == 0 ? .removed : .notice(notStopped)
+    let removed = run(commands[1])
+    switch removed.status {
+    case 0: return .removed
+    case 75: return .notice(firstLine(removed.out) ?? notStopped)
+    default: return .notice(notStopped)
+    }
 }
