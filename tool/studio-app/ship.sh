@@ -209,6 +209,8 @@ limited() {
   if [[ -e $run/timed-out ]]; then
     # A limit that runs out while the releases folder is being changed (steps 8 and 9) puts it back first, as any other failure there does.
     (( ${putting_back:-0} )) && put_back
+    # Once the appcast is put, what the person must do by hand is said before the time-out, as any other failure there says it.
+    [[ -n ${timeout_note:-} ]] && say "$timeout_note"
     say "$(timed_out $step)"
     stop "$(stopped $step)"
   fi
@@ -557,11 +559,30 @@ putting_back=0
 appcast_failed="appcast.xml could not be put, or came back different. Look at the live feed before anything else: the releases folder keeps this release's appcast."
 limited 9 cf r2 objects put appcast.xml --bucket-name $bucket --file "$releases/appcast.xml" --content-type application/xml ||
   stop_at 9 "$appcast_failed"
-limited 9 curl -sf --max-time 600 -o "$down/appcast.xml" $feed || stop_at 9 "$appcast_failed"
-[[ $(sha256_of "$down/appcast.xml") == $(sha256_of "$releases/appcast.xml") ]] || stop_at 9 "$appcast_failed"
+# From here the build may be live to the early Macs, so a failure says how to record it by hand: the whole command step 10 would run,
+# ready to paste, with the time the appcast was put.
+shipped_file=$releases/shipped.json
+zip_sha=$(sha256_of "$zip")
+published=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
+record_line="node tool/studio-app/ship.js record ${(qqq)shipped_file} $next $version $in_worktree ${zip:t} $zip_sha $published"
+not_recorded="appcast.xml was put, so build $next may be live to the early Macs, but shipped.json does not record it. Once the live feed is the releases folder's appcast, record it by hand:"
+# Says $1 and the record command, then that the release stopped at step $2, after $3 when there is one, and ends with 1.
+record_by_hand() {
+  say "$1"
+  say "$record_line"
+  [[ -n ${3:-} ]] && say "$3"
+  stop "$(stopped $2)"
+}
+timeout_note="$not_recorded"$'\n'"$record_line"
+limited 9 curl -sf --max-time 600 -o "$down/appcast.xml" $feed || record_by_hand "$not_recorded" 9 "$appcast_failed"
+[[ $(sha256_of "$down/appcast.xml") == $(sha256_of "$releases/appcast.xml") ]] || record_by_hand "$not_recorded" 9 "$appcast_failed"
 
-# 10. The record. The copy that started this one takes the worktree away once this ends with 0.
-limited 10 node $here/ship.js record "$releases/shipped.json" "$next" "$version" "$in_worktree" "${zip:t}" "$(sha256_of $zip)" \
-  "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" || stop "$(stopped 10)"
+# 10. The record. The copy that started this one takes the worktree away once this ends with 0. A record that fails leaves a build
+# that is live but cannot be promoted, and that the next run counts on from, so the run says how to record it by hand.
+record_failed="Build $next is published, but shipped.json does not record it, so it cannot be promoted yet. Record it by hand, then check the live feed:"
+timeout_note="$record_failed"$'\n'"$record_line"
+limited 10 node $here/ship.js record "$shipped_file" "$next" "$version" "$in_worktree" "${zip:t}" "$zip_sha" "$published" ||
+  record_by_hand "$record_failed" 10
+timeout_note=
 say "Published BRIMM Video Studio $version, build $next, to the early Macs. To promote it: zsh tool/studio-app/ship.sh --promote $next"
 exit 0

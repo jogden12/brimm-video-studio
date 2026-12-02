@@ -67,6 +67,17 @@ const cameBack = (name) => `${name} came back from the update host different fro
 const FEED_MOVED = "The live feed changed while this release was made, so the appcast was not put. The releases folder is as it was before this run.";
 const RELEASE_FAILED = "release.sh did not make the appcast, so nothing was put. The releases folder is as it was before this run.";
 const APPCAST_FAILED = "appcast.xml could not be put, or came back different. Look at the live feed before anything else: the releases folder keeps this release's appcast.";
+const putNotRecorded = (n) =>
+  `appcast.xml was put, so build ${n} may be live to the early Macs, but shipped.json does not record it. Once the live feed is the releases folder's appcast, record it by hand:`;
+const recordFailed = (n) => `Build ${n} is published, but shipped.json does not record it, so it cannot be promoted yet. Record it by hand, then check the live feed:`;
+const literally = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** The ship.js record command a run gives to record build 5 by hand, ready to paste, for the world `w`. */
+const recordCommand = (w) =>
+  new RegExp(
+    `^node tool/studio-app/ship\\.js record "${literally(w.releases)}/shipped\\.json" 5 ${literally(VERSION)} ${w.main} ${literally(ZIP)} ${sha256Of(join(w.run, "out", ZIP))} \\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.000Z$`,
+  );
+/** Runs a command line a run gave, from the world's repository, as a person pasting it would. */
+const pasted = (w, line) => spawnSync("/bin/sh", ["-c", line], { cwd: w.repo, encoding: "utf8", env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` } });
 const noItemHere = (n) => `The appcast holds no item for build ${n}, so nothing was put. The releases folder is as it was before this run.`;
 const lockHeld = (releases, pid, what) => `Another release or promotion is using ${releases} (process ${pid}), so ${what}.`;
 const lockTaken = (releases, pid) => `An earlier run left its lock in ${releases}, and its process ${pid} has ended, so this run takes the lock over.`;
@@ -867,6 +878,56 @@ describe("ship.sh", { skip: notAMac }, () => {
       assert.deepEqual(lastTwo(r), [APPCAST_FAILED, stopped(9)]);
       assert.equal(readFileSync(join(w.releases, "appcast.xml"), "utf8"), appcastTo(5));
       assert.equal(existsSync(join(w.releases, "shipped.json")), false);
+      assert.ok(!r.stdout.includes("ship.js record"), "a put that failed put nothing live, so there is nothing to record");
+    }));
+
+  it("an appcast put that comes back different, or cannot be read back, says how to record the build by hand", () => {
+    for (const more of [{ CF_CORRUPT: "appcast.xml" }, { CURL_FEED_FAILS: "3" }]) {
+      inWorld((w) => {
+        const r = w.ship(["--version", VERSION], more);
+        assert.equal(r.status, 1, said(r));
+        const lines = linesOf(r.stdout);
+        assert.deepEqual(lines.slice(-2), [APPCAST_FAILED, stopped(9)], said(r));
+        assert.equal(lines.at(-4), putNotRecorded(5), said(r));
+        assert.match(lines.at(-3), recordCommand(w));
+        assert.equal(existsSync(w.shippedFile), false);
+        // Once the live feed is the releases folder's appcast, the line given records the build, and it can be promoted.
+        copyFileSync(join(w.releases, "appcast.xml"), join(w.bucket, "appcast.xml"));
+        const recorded = pasted(w, lines.at(-3));
+        assert.equal(recorded.status, 0, said(recorded));
+        assert.equal(w.shipped().releases[0].build, 5);
+        const promoting = w.ship(["--promote", "5", "--without-canary"]);
+        assert.equal(linesOf(promoting.stdout).at(-1), tooSoon(5, 0), said(promoting));
+      });
+    }
+  });
+
+  it("an appcast read back that runs out of time says how to record the build by hand", () =>
+    inWorld((w) => {
+      const r = w.ship(["--version", VERSION, "--step-limit", "9=8"], { CURL_FEED_SLEEPS: "3" });
+      assert.equal(r.status, 1, said(r));
+      const lines = linesOf(r.stdout);
+      assert.deepEqual(lines.slice(-2), [timedOut(9), stopped(9)], said(r));
+      assert.equal(lines.at(-4), putNotRecorded(5), said(r));
+      assert.match(lines.at(-3), recordCommand(w));
+      assert.equal(existsSync(w.shippedFile), false);
+    }));
+
+  it("a release published but not recorded says what ship.js said and the command that records it", () =>
+    inWorld((w) => {
+      writeFileSync(w.shippedFile, "not shipped.json\n");
+      const r = w.ship(["--version", VERSION]);
+      assert.equal(r.status, 1, said(r));
+      const lines = linesOf(r.stdout);
+      assert.deepEqual(lines.slice(-4, -1), ["shipped.json cannot be read.", recordFailed(5), lines.at(-2)], said(r));
+      assert.match(lines.at(-2), recordCommand(w));
+      assert.equal(lines.at(-1), stopped(10));
+      assert.deepEqual(readFileSync(join(w.bucket, "appcast.xml")), readFileSync(join(w.releases, "appcast.xml")));
+      rmSync(w.shippedFile);
+      const recorded = pasted(w, lines.at(-2));
+      assert.equal(recorded.status, 0, said(recorded));
+      assert.equal(w.shipped().releases[0].build, 5);
+      assert.equal(w.shipped().releases[0].sha256, sha256Of(join(w.run, "out", ZIP)));
     }));
 });
 
