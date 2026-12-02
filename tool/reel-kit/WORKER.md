@@ -48,11 +48,13 @@ keeps its own list, where you can't reach it) is moved out of the project, to a 
 - **Commands:** one program and its words per command, in the foreground (never `run_in_background`), with every path in double quotes when it has a space in it. Never `cd`:
   your shell stays in `PROJECT` for the whole job, and every command is run from there (the guard refuses a `cd`, and says so). So
   name every file a command reads or writes by its whole path: a bare name lands in `PROJECT` itself. No `;`, `&&`,
-  `||`, `|`, redirects (`>`, `<`), `&` at the end, `$`, backticks, `~`, globs (`*`, `?`), single quotes or new lines. The
+  `||`, `|`, redirects (`>`, `<`), `&` at the end, `$`, backticks, `~`, globs (`*`, `?`), single quotes or new lines. There is
+  no `mkdir`: a folder is made by `/bin/cp -R` of a library card or effect, or by the first Write of a file into it. The
   programs, spelled exactly:
   - `"PY" "KIT/pipeline/<script>.py" "PROJECT" …`, where `<script>` is one of `words`, `cut`, `storyboard`, `build`, `mix`,
-    `cutout`, `matte`, `plate`, `plate_finish`, `track`, `depth`, `fxclip`, `fxsandbox`, `fxlib`. Never `new` (Studio made the
-    project), `trials`, `effect` or `render`.
+    `cutout`, `plate`, `plate_finish`, `track`, `depth`, `fxclip`, `fxsandbox`, `fxlib`. Never `new` (Studio made the project),
+    `matte` (it needs PyTorch, which isn't here: use `cutout.py`, even where Reel Kit's mode files prefer `matte.py`), `trials`,
+    `effect` or `render`.
   - `"PY" "PROJECT/fx/<id>/<script>.py" …`: an effect's own script, in the effect's own folder, only for the effects and scripts
     **Effects with a script of their own** below lists, with every file it is given inside `PROJECT`.
   - In a style job only, and instead of those: `"PY" "STYLE" "PROJECT/style/style.json"` (Reel Kit's `pipeline/style.py`, run
@@ -208,7 +210,8 @@ As Reel Kit's step 3, with these changes:
   (`REEL_KIT_DEPTH_CPU=1` among them). Name every file a command reads or writes by its whole path: a card's files (`still.jpg` among
   them) in `PROJECT/cards/<id>/`, an effect's frames in its own folder under `PROJECT/work/`. Read, Glob and Grep are your tools for
   finding and reading files (`path` is the folder's whole path and the pattern is relative to it): Bash has no `find`, `grep` or
-  `ls`. Pass a `timeout` of 600000 with every `"PY"` command and every render. A command "moved to the background" is ended when you
+  `ls`. There is no `mkdir`: your folder is made by `/bin/cp -R` of the library card or effect, or by your first Write into it.
+  Pass a `timeout` of 600000 with every `"PY"` command and every render. A command "moved to the background" is ended when you
   report: never run it again, and say in your report which one did not finish. No web, no generators, no other agents,
   never render the video."
   Give the places spelled as the job below spells them, with no `PATH=` prefix.

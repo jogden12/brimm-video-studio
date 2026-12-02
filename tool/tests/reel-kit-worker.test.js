@@ -37,7 +37,7 @@ const CHECKOUT = fileURLToPath(new URL("../../", import.meta.url)).replace(/\/$/
 const STAND_IN = fileURLToPath(new URL("./stand-ins/claude-worker.mjs", import.meta.url));
 const SANDBOX = fileURLToPath(new URL("./stand-ins/sandbox-exec.mjs", import.meta.url));
 const GUARD_SH = join(CHECKOUT, "tool", "reel-kit", "worker-guard.sh");
-const SCRIPTS = ["words", "cut", "storyboard", "build", "mix", "cutout", "matte", "plate", "plate_finish", "track", "depth", "fxclip", "fxsandbox", "fxlib"];
+const SCRIPTS = ["words", "cut", "storyboard", "build", "mix", "cutout", "plate", "plate_finish", "track", "depth", "fxclip", "fxsandbox", "fxlib"];
 const q = (p) => `"${p}"`;
 /** What every ffmpeg and ffprobe call starts with, and every ffmpeg input is given: files and pipes only, never the network. */
 const WL = "-protocol_whitelist file,pipe";
@@ -55,7 +55,7 @@ function world() {
   homes.push(home);
   const kit = kitDir(home);
   mkdirSync(join(kit, "pipeline"), { recursive: true });
-  for (const name of [...SCRIPTS, "new", "trials", "effect", "render", "qa", "common"]) writeFileSync(join(kit, "pipeline", `${name}.py`), "# made up\n");
+  for (const name of [...SCRIPTS, "matte", "new", "trials", "effect", "render", "qa", "common"]) writeFileSync(join(kit, "pipeline", `${name}.py`), "# made up\n");
   writeFileSync(join(kit, "SKILL.md"), "made up\n");
   const rkHome = reelKitHome(home);
   mkdirSync(dirname(venvPython(home)), { recursive: true });
@@ -2926,5 +2926,31 @@ describe("a fix to a helper agent's work (RK7-8)", () => {
     assert.doesNotMatch(flat, /send fixes back to the same agent|through their agents/);
     assert.match(flat, /Review every still at full size\. A fix goes to a new helper agent, given the card's or effect's folder, the same brief and the fix, or you make it yourself: a helper that has reported can't be carried on\./);
     assert.match(flat, /Apply every note \(`edit\.py`; cards and effects through new helper agents, as above, or yourself\)/);
+  });
+});
+
+describe("what Reel Kit's own files lead the worker to that can't run here (RK7-10)", () => {
+  it("never offers matte.py, which needs PyTorch, and says to use cutout.py", () => {
+    // The worker's Python has no PyTorch, so matte.py ends at once and says to run setup, which is refused; LOFI.md and SHOWCASE.md
+    // both prefer it to cutout.py.
+    assert.ok(!tools.WORKER_SCRIPTS.includes("matte"));
+    const w = world();
+    assert.equal(answer(w, bash(`${q(w.py)} ${q(`${w.kit}/pipeline/matte.py`)} ${q(w.project)}`, w.project)), "deny");
+    const flat = readFileSync(join(CHECKOUT, "tool", "reel-kit", "WORKER.md"), "utf8").replace(/\s+/g, " ");
+    assert.match(flat, /where `<script>` is one of `words`, `cut`, `storyboard`, `build`, `mix`, `cutout`, `plate`, `plate_finish`, `track`, `depth`, `fxclip`, `fxsandbox`, `fxlib`\./);
+    assert.match(flat, /Never `new` \(Studio made the project\), `matte` \(it needs PyTorch, which isn't here: use `cutout\.py`, even where Reel Kit's mode files prefer `matte\.py`\), `trials`, `effect` or `render`\./);
+  });
+
+  it("says there is no mkdir, to the worker and in each helper's limits", () => {
+    // CARD_BRIEF's first step is to make the card's folder: a mkdir is refused, and a card with no library card to copy has no folder
+    // until a Write makes one.
+    const w = world();
+    assert.equal(answer(w, bash(`mkdir -p ${q(`${w.project}/cards/c03`)}`, w.project)), "deny");
+    assert.equal(answer(w, bash(`/bin/mkdir -p ${q(`${w.project}/cards/c03`)}`, w.project)), "deny");
+    const text = readFileSync(join(CHECKOUT, "tool", "reel-kit", "WORKER.md"), "utf8");
+    assert.match(text.replace(/\s+/g, " "), /There is no `mkdir`: a folder is made by `\/bin\/cp -R` of a library card or effect, or by the first Write of a file into it\./);
+    const from = text.indexOf('"Work only inside PROJECT.');
+    const limits = text.slice(from, text.indexOf('never render the video."', from) + 'never render the video."'.length).replace(/\s+/g, " ");
+    assert.match(limits, /There is no `mkdir`: your folder is made by `\/bin\/cp -R` of the library card or effect, or by your first Write into it\./);
   });
 });

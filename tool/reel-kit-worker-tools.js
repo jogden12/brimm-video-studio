@@ -44,9 +44,10 @@ import { CLAUDE_MODEL } from "./unedited.js";
 /** The model of the worker and of its card and FX helpers: Studio's pinned model. */
 export const WORKER_MODEL = CLAUDE_MODEL;
 
-/** The pipeline scripts the worker may run, by name. Never trials (posting), effect (another video's effect, from a link) or render (Studio
-    renders, after her go: Task 14). */
-export const WORKER_SCRIPTS = Object.freeze(["words", "cut", "storyboard", "build", "mix", "cutout", "matte", "plate", "plate_finish", "track", "depth", "fxclip", "fxsandbox", "fxlib"]);
+/** The pipeline scripts the worker may run, by name. Never trials (posting), effect (another video's effect, from a link), render (Studio
+    renders, after her go: Task 14) or matte (RK7-10: it needs PyTorch, which Studio's install of Reel Kit leaves out, so it ends at once
+    and says to run setup, which is refused; cutout.py makes the same cutout). */
+export const WORKER_SCRIPTS = Object.freeze(["words", "cut", "storyboard", "build", "mix", "cutout", "plate", "plate_finish", "track", "depth", "fxclip", "fxsandbox", "fxlib"]);
 /** The kit's effects whose own scripts the worker may run (Jason, 2 December 2026: "Allow the offline ones, after merge"), by the
     library folder's name, each with the scripts in it Reel Kit runs: a layered effect's `PY <project>/fx/<id>/gen.py <project> [<id>]`
     (FX_BRIEF) and the older effects' helpers its LIBRARY.md names. Every script in Reel Kit 1.2.0's fx/ was read for this on 2 December
