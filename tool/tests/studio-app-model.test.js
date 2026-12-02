@@ -404,6 +404,7 @@ describe("the app's sources", () => {
     assert.ok(updates.includes("func allowedChannels(updates: String) -> [String]"), "Updates.swift has no allowedChannels(updates:)");
     assert.ok(!updates.includes("build.json"), "Updates.swift still reads the channel from build.json");
     for (const name of swiftFiles()) assert.ok(!source(name).includes("allowedChannels(build:"), `${name} still asks allowedChannels(build:)`);
+    assert.ok(!source("../Check/main.swift").includes("allowedChannels(build:"), "Check/main.swift still asks allowedChannels(build:)");
 
     const model = source("AppModel.swift");
     assert.ok(model.includes("updater = SparkleUpdater()"), "the model does not make its updater with no channels");
