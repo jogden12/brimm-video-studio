@@ -532,6 +532,13 @@ describe("ship.sh", { skip: notAMac }, () => {
       assert.deepEqual(lastTwo(r), [timedOut(4), stopped(4)]);
     }));
 
+  it("a builds folder whose name holds a pattern's characters is taken as it is", () =>
+    inWorld((w) => {
+      const r = w.ship(["--version", VERSION, "--builds", join(w.root, "builds [1]")]);
+      assert.equal(r.status, 0, said(r));
+      assert.equal(linesOf(r.stdout).at(-1), done(VERSION, 5));
+    }));
+
   it("a releases folder that disagrees with the live feed stops at step 4", () =>
     inWorld((w) => {
       writeFileSync(join(w.bucket, "appcast.xml"), appcastTo(3));

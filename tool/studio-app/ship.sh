@@ -158,7 +158,8 @@ else
 fi
 # Only ship.sh passes --in-worktree, and only to the copy in its run's worktree, whose commit commit.txt names.
 if [[ -n $in_worktree ]]; then
-  [[ $repo == $run/source && -f $run/commit.txt && $(<$run/commit.txt) == $in_worktree ]] || usage
+  # The right-hand sides are quoted, so that neither is ever read as a pattern, whatever options are set.
+  [[ $repo == "$run/source" && -f $run/commit.txt && $(<$run/commit.txt) == "$in_worktree" ]] || usage
 fi
 
 refuse_watched "$builds" "$releases"
