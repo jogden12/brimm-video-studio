@@ -134,6 +134,11 @@ describe("node health.js run", () => {
     }
   });
 
+  it("says why a home it is given cannot be its home, and ends with 2", () => {
+    const r = spawnSync(process.execPath, [join(TOOL, "health.js"), "run"], { encoding: "utf8", env: { ...process.env, BRIMM_VIDEO_HOME: "not/whole" } });
+    assert.deepEqual([r.status, r.stdout, r.stderr], [2, "", "BRIMM_VIDEO_HOME must be a whole path: not/whole.\n"]);
+  });
+
   it("--print gives the status and writes nothing; run writes and says what became of the shared copy", async () => {
     const printed = await command(["run", "--print"], { home: w.home, checkout: w.checkout, now, deps: w.deps });
     assert.equal(printed.status, 0);

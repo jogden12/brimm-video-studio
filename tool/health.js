@@ -15,7 +15,7 @@ import { textWriter } from "./dropbox.js";
 import { runGuardCases } from "./health-guard.js";
 import { runPipeline } from "./health-pipeline.js";
 import { CHECKS, DOTTED, STATUS_SCHEMA, hourOf, hourStart, localStatusFile, readLastRun, statusFault } from "./health-status.js";
-import { programHome, studioHome } from "./home.js";
+import { homeRefusal, programHome, studioHome } from "./home.js";
 import { isMain } from "./is-main.js";
 import { sources } from "./loosened.js";
 import { fold, realOf } from "./places.js";
@@ -384,7 +384,14 @@ function writeShared(status, text, { home, settings, now, writer }) {
   if (!settings || rootGone(settings.root)) return "no-root";
   const folder = studioStatusFolder(settings.root);
   if (atOrInside(fold(realOf(folder)), fold(realOf(dropFolderOf(settings, home))))) return "in-drop";
-  if (!existsSync(folder)) mkdirSync(folder);
+  if (!existsSync(folder)) {
+    // Another Mac's Dropbox may bring the folder in between the look and the make.
+    try {
+      mkdirSync(folder);
+    } catch (e) {
+      if (e?.code !== "EEXIST") throw e;
+    }
+  }
   const file = join(folder, statusFileName(status.machine));
   try {
     const old = JSON.parse(readFileSync(file, "utf8"));
@@ -431,11 +438,15 @@ export async function studioCheck(options) {
   return (await checkAndWrite(options))?.status ?? null;
 }
 
+/** What `node health.js run` says on a checkout, which is not an installed copy. */
 export const DEV_CHECK = "Studio Check runs only in BRIMM Video Studio as installed from its app. This copy is a checkout, so nothing was checked and nothing was written.";
 
+/** What `node health.js` says to words it does not know. */
 const USAGE = "Usage: node health.js run [--print]";
-const BROKEN_CHECK = "BRIMM Video Studio's own build file cannot be read on this Mac, so Studio Check wrote nothing. Open BRIMM Video Studio and choose Repair.";
-const NO_SETTINGS_CHECK = "This Mac's BRIMM Video settings cannot be read, so Studio Check wrote nothing.";
+/** What `node health.js run` says when this copy's own build file cannot be read. */
+const BROKEN_CHECK ="BRIMM Video Studio's own build file cannot be read on this Mac, so Studio Check wrote nothing. Open BRIMM Video Studio and choose Repair.";
+/** What `node health.js run` says when this Mac's settings cannot be read. */
+const NO_SETTINGS_CHECK ="This Mac's BRIMM Video settings cannot be read, so Studio Check wrote nothing.";
 
 /** What `node health.js run` says of the shared copy, by writeStatus's `shared`. */
 const SHARED_LINES = {
@@ -446,6 +457,9 @@ const SHARED_LINES = {
   "in-drop": "Shared copy: not written, since its folder would be inside the drop folder.",
   failed: "Shared copy: could not be written."
 };
+
+/** What `node health.js` says when it stops on an error: a sentence of its own, since an error's message may name a folder. */
+const STOPPED = "Studio Check stopped on an error of its own.";
 
 /** This file's own checkout: the folder that holds tool/. */
 const OWN_CHECKOUT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -476,8 +490,10 @@ if (isMain(import.meta.url)) {
       process.stdout.write(out.text);
       process.exitCode = out.status;
     }
-  } catch (e) {
-    process.stderr.write(`${e.message}\n`);
+  } catch {
+    // A home that cannot be its home is said in homeRefusal's words, with the home as it was given; anything else in a sentence of
+    // its own.
+    process.stderr.write(`${homeRefusal(process.env) || STOPPED}\n`);
     process.exitCode = 2;
   }
 }
