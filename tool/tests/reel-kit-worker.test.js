@@ -16,6 +16,7 @@ import { CHROME_NEEDS, renderProfile } from "../reel-kit-profile.js";
 import { isRunning as isRunningPid } from "../run.js";
 import { markReady } from "./reel-kit-ready.js";
 import { compositionFingerprint, readState, writeState } from "../reel-kit-project.js";
+import { pinHooks } from "../reel-kit-state.js";
 import { factsOf, workFolder } from "../settings.js";
 import { bashNeeds, bothSpellings, gatedPlaces, realOf as placeReal } from "../places.js";
 import { ENVIRONMENT, studioFolder } from "../studio.js";
@@ -1590,6 +1591,108 @@ describe("a project swapped for a link while the worker ran is never looked over
     assert.equal(lstatSync(join(her.hers, "CLAUDE.md")).ino, her.notes);
     assert.deepEqual(asides(w).flatMap((place) => readdirSync(place)), []);
     assert.ok(lines.some((line) => /no longer the folder Studio made|not the folder Studio made/.test(line)), lines.join(" | "));
+  });
+
+  it("writes in the project itself when its path leads to her folder at the very moment of each write, and still records the job's step", async () => {
+    const w = world();
+    const her = herFolder(w);
+    const away = `${w.project} away`;
+    let swaps = 0;
+    // The worst a worker could time: every time Studio has just checked the project's folder, its path is a link to her folder, until
+    // what Studio does there is done.
+    const on = () => {
+      pinHooks.afterCheck = (dir) => {
+        if (dir !== w.project) return;
+        swaps++;
+        renameSync(w.project, away);
+        symlinkSync(her.hers, w.project);
+      };
+      pinHooks.afterRun = (dir) => {
+        if (dir !== w.project) return;
+        rmSync(w.project);
+        renameSync(away, w.project);
+      };
+    };
+    const off = () => {
+      pinHooks.afterCheck = null;
+      pinHooks.afterRun = null;
+    };
+    const steps = JOBS.edit;
+    const lines = [];
+    let end;
+    try {
+      // The stand-in waits before its last step, and writes nothing meanwhile (it writes by path, as a real worker would be refused
+      // to through a link): the swaps are made only while it waits and once it has written its last status.
+      const running = runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w, "wait"), { log: (line) => lines.push(line) }));
+      await until(() => readState(w.project)?.step === steps.at(-2), "the worker to reach its last step but one");
+      on();
+      writeFileSync(`${statusFileOf(w.project)}.new`, JSON.stringify({ step: steps.at(-2), needs: [], minutesLeft: 7 }));
+      renameSync(`${statusFileOf(w.project)}.new`, statusFileOf(w.project));
+      await until(() => readState(w.project)?.minutesLeft === 7, "the worker's status to be copied");
+      off();
+      assert.ok(swaps > 0, "the status was copied while the path led to her folder");
+      writeFileSync(join(w.project, "work", "go-on"), "");
+      await until(() => readState(w.project)?.step === steps.at(-1), "the worker's last step");
+      on();
+      end = await running;
+    } finally {
+      off();
+    }
+    assert.deepEqual(studioFiles(her.hers), [], "her folder holds no studio.json and no writing file of one");
+    assert.equal(lstatSync(join(her.hers, ".claude", "settings.json")).ino, her.settings);
+    assert.equal(lstatSync(join(her.hers, "CLAUDE.md")).ino, her.notes);
+    assert.equal(end.state, "storyboard", lines.join(" | "));
+    assert.equal(end.step, steps.at(-1));
+    assert.equal(readState(w.project).state, "storyboard");
+    assert.equal(readState(w.project).step, steps.at(-1));
+    assert.ok(!lines.some((line) => /no longer the folder Studio made/.test(line)), lines.join(" | "));
+  });
+
+  it("never writes a refusal inside the lock through a link put at the project's path while the job waited", async () => {
+    const w = world();
+    const her = herFolder(w);
+    const claude = standIn(w);
+    const lines = [];
+    // What a process a dead runner left could do in the grace it is given to stop: the project moved away, a link in its place.
+    const inLock = () => {
+      renameSync(w.project, `${w.project} away`);
+      symlinkSync(her.hers, w.project);
+      return "her go is no longer there";
+    };
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { inLock, log: (line) => lines.push(line) }));
+    assert.deepEqual(claude.runs(), [], "claude was never started");
+    assert.equal(end.state, "failed");
+    assert.equal(end.why, "unsafe");
+    assert.deepEqual(studioFiles(her.hers), [], "nothing was written into her folder");
+    assert.equal(readState(`${w.project} away`).state, "queued", "the project itself still says what it said before the lock");
+    assert.ok(lines.some((line) => /no longer the folder Studio made/.test(line)), lines.join(" | "));
+  });
+
+  it("neither takes away nor reads a status file through a work folder that is a link", async () => {
+    const w = world();
+    const other = join(w.home, "another project", "work");
+    mkdirSync(other, { recursive: true });
+    const old = JSON.stringify({ step: "storyboard", needs: [{ beat: "p1", text: "another video's question" }] });
+    writeFileSync(join(other, "worker-status.json"), old);
+    rmSync(join(w.project, "work"), { recursive: true });
+    symlinkSync(other, join(w.project, "work"));
+    const lines = [];
+    let atStart = null;
+    // The stand-in writes its own status through the link (a real worker is refused that by its sandbox): its NEEDS are never Studio's.
+    const claude = standIn(w, "needs", { CLAUDE_WORKER_NEEDS: JSON.stringify([{ beat: "p2", text: "read through a link" }]) });
+    const started = () => (atStart = readFileSync(join(other, "worker-status.json"), "utf8"));
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { started, log: (line) => lines.push(line) }));
+    assert.equal(atStart, old, "the other folder's status file was not taken away before the run");
+    assert.deepEqual(readState(w.project).needs, [], "and nothing in that folder was copied into the project's studio.json");
+    assert.equal(readState(w.project).step, JOBS.edit[0], "no step was read through the link");
+    assert.equal(end.state, "stopped");
+    assert.equal(end.why, "unfinished");
+    assert.ok(lines.some((line) => /work folder/.test(line) && /not taken away/.test(line)), lines.join(" | "));
+    assert.ok(lines.some((line) => /worker-status\.json/.test(line) && /was ignored/.test(line) && /work folder is a link/.test(line)), lines.join(" | "));
+    // readWorkerStatus itself: a fault for a link, none for a project with no work folder.
+    assert.match(readWorkerStatus(w.project, "edit").fault, /work folder is a link/);
+    rmSync(join(w.project, "work"));
+    assert.equal(readWorkerStatus(w.project, "edit"), null);
   });
 
   it("sweepOwn looks over only the folder Studio recorded: never a link, never another folder", () => {

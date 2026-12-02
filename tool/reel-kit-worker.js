@@ -24,7 +24,8 @@ import { createInterface } from "node:readline";
 import { releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
 import { thisCheckout } from "./filing.js";
 import { HF_ANSWERS, HF_ASK, binDir, hfCli, hyperframesPins, kitDir, npxAsks, reelKitEnv, reelKitHome } from "./reel-kit.js";
-import { compositionFingerprint, readCapped, readState, scaffold, writeState } from "./reel-kit-project.js";
+import { compositionFingerprint, readCapped, readState, scaffold, writeStateHere } from "./reel-kit-project.js";
+import { UNPINNED, pinned, readStateHere, unpinned } from "./reel-kit-state.js";
 import { factsOf } from "./settings.js";
 import { JOBS, JOB_ENDS, notesOf, startFault, usageLimited, workerPrompt } from "./reel-kit-worker-jobs.js";
 import { appsOwn, killGroup, noteOwn, rootOf, stopHolders, sweepOwn, writeWhole } from "./reel-kit-worker-own.js";
@@ -64,8 +65,10 @@ const settingsSlug = (slug) => {
   return slug;
 };
 export const settingsFileOf = (home, slug) => join(appSupport(home), "reel-kit-worker", `${settingsSlug(slug)}.json`);
+/** The name of the worker's status file, in the project's `work` folder. */
+const STATUS_NAME = "worker-status.json";
 /** The worker's own status file in its project: { step, needs: [{ beat, text }] }. */
-export const workerStatusFile = (dir) => join(dir, "work", "worker-status.json");
+export const workerStatusFile = (dir) => join(dir, "work", STATUS_NAME);
 /** Her notes for a revise, kept with the job so that a resume sends them again: [{ beat, text, at }]. Beside the worker's settings, out of
     its reach (its sandbox writes only in the project and its temp folder), so that what a resume says are her notes are hers. */
 export const jobNotesFile = (home, slug) => join(appSupport(home), "reel-kit-worker", `${settingsSlug(slug)}.notes.json`);
@@ -151,15 +154,27 @@ const surely = (pid, start, alive, startOf) => typeof start === "string" && stil
 const LEFT_MOST = 600;
 
 /** The worker's status file for `job`, read the safe way: { step, needs, minutesLeft? } or { fault }, the fault said in a few words; null when there is
-    none. A step that is not the job's, NEEDS not of their shape, or a file not plain or larger than 64 KB is a fault. */
-export function readWorkerStatus(dir, job) {
-  const file = workerStatusFile(dir);
+    none. A step that is not the job's, NEEDS not of their shape, or a file not plain or larger than 64 KB is a fault. It is read in the
+    project's own `work` folder, gone into from the project itself (reel-kit-state.js pinned; `root`, when given, the id Studio recorded
+    for the project): a `work` that is a link, or no folder of the project's own, is a fault and is never read through, whatever
+    file of that name it leads to. */
+export function readWorkerStatus(dir, job, { root } = {}) {
+  let text;
   try {
-    lstatSync(file);
-  } catch {
-    return null;
+    text = pinned(dir, () => {
+      try {
+        lstatSync(STATUS_NAME);
+      } catch {
+        return undefined;
+      }
+      return readCapped(STATUS_NAME, STATUS_MOST);
+    }, { into: ["work"], ...(root !== undefined ? { root } : {}) });
+  } catch (e) {
+    if (e?.code === "ENOENT") return null;
+    if (e?.code === UNPINNED) return { fault: "its work folder is a link, or not a folder of the project's own" };
+    throw e;
   }
-  const text = readCapped(file, STATUS_MOST);
+  if (text === undefined) return null;
   if (text === null) return { fault: "it is not a plain file of at most 64 KB" };
   let status;
   try {
@@ -310,13 +325,24 @@ export async function stopLeftOver(home, { alive, startOf, grace, wait, log }) {
   rmSync(macWorkerFile(home), { force: true });
 }
 
-/** Take the worker's status file away before a run, so that a step from an earlier job is never read as this one's. */
-function clearStatus(dir) {
-  const file = workerStatusFile(dir);
+/** Take the worker's status file away before a run, so that a step from an earlier job is never read as this one's: in the project's
+    own `work` folder, gone into from the project itself (pinned; `root`, the id Studio recorded for the project). false when that
+    `work` is a link or no folder of the project's own, and nothing was taken away (nothing is read through it either:
+    readWorkerStatus). */
+function clearStatus(dir, root) {
   try {
-    if (!lstatSync(file).isDirectory()) rmSync(file, { force: true });
-  } catch {
-    // none there
+    pinned(dir, () => {
+      try {
+        if (!lstatSync(STATUS_NAME).isDirectory()) rmSync(STATUS_NAME, { force: true });
+      } catch {
+        // none there
+      }
+    }, { root, into: ["work"] });
+    return true;
+  } catch (e) {
+    if (e?.code === "ENOENT") return true;
+    if (e?.code === UNPINNED) return false;
+    throw e;
   }
 }
 
@@ -329,16 +355,34 @@ function keptNotes(home, slug) {
   }
 }
 
+/** Whether anything at all is at `path`, a link that leads nowhere too. */
+const isThere = (path) => {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 /** Whether a project's studio.json names its slug, which names its settings, notes and temp folder: no two projects share them. */
 const hasSlug = (state) => isObject(state) && typeof state.slug === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(state.slug);
 
 /** Run the worker for `job` in the project `dir`, once it holds the Mac, and resolve how it ended.
-    The project is a write root of the worker's sandbox, so the worker could move it away and put a link (or another folder) at its path.
-    What it is (rootOf: device and inode) is recorded first, before the first look, and Studio goes into `dir` only while it is still that
-    folder (`ours`): every look (sweepProject's `root`), every write of its studio.json (`mark`, `fail`), the status file taken away
-    before the run, the status copied while it runs, and the fingerprint. Once it is not (or it never was a folder: a link from the
-    start), nothing more is looked at or written through it, a line of the log says so once, and the job ends `failed`, `why: "unsafe"`;
-    while the worker runs, the status copy notices and stops it. */
+    The project is a write root of the worker's sandbox, so the worker could move it away and put a link (or another folder) at its path,
+    and could do so between any look at the path and what follows the look. What it is (rootOf: device and inode) is recorded first,
+    before the first look. Two things then hold, and they are not the same:
+    - `ours` is a look, and only that: it says whether the folder at the path is still the one recorded, so that the job can stop
+      early (`failed`, `why: "unsafe"`, one line of the log; while the worker runs, the status copy notices and stops it). It makes
+      nothing that follows it safe, as the path can change right after it.
+    - What Studio writes, takes away or reads and trusts in the project goes through the folder itself, pinned (reel-kit-state.js
+      pinned, with the recorded `root`: `inProject`): every write of its studio.json (`mark`, `fail`), each read of it, the status
+      file taken away before the run and copied while it runs (in the project's own `work`, stepped into), the fingerprint, and each
+      move of the look over it (sweepOwn). Nothing of those lands in, or comes from, another folder, whatever is done to the path
+      meanwhile; a pin that can't be taken ends the job as `ours` does.
+    What it does not hold: a folder the worker made itself and put at the path before the root was recorded (a worker a dead runner
+    left) is taken for the project, which gives sandboxed code nothing it did not already write; and the walk of the look reads by
+    path (it gives the look up when a folder under it is not where it was). */
 async function work(ctx, { dir, job, notes, from, resume }, deps) {
   const { claude, log, every, limit, grace, wait } = deps;
   const home = ctx.home;
@@ -352,10 +396,37 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
     return false;
   };
   const unsafeEnd = () => ({ state: "failed", why: "unsafe", step: from });
-  const before = readState(dir) ?? {};
-  const mark = (fields) => {
-    if (ours()) writeState(dir, { ...(readState(dir) ?? {}), ...fields });
+  /** Run `fn` in the project itself (pinned: the folder recorded, whatever its path now leads to) and give what it gives; `otherwise`
+      when the folder at the path is no longer that one, which is said once, as `ours` says it, and nothing is run. What `fn` throws
+      is thrown on. */
+  const inProject = (fn, otherwise) => {
+    if (replaced || root === null) {
+      ours();
+      return otherwise;
+    }
+    let threw = null;
+    let gave;
+    try {
+      gave = pinned(dir, () => {
+        try {
+          return fn();
+        } catch (e) {
+          threw = { e };
+          return undefined;
+        }
+      }, { root });
+    } catch (e) {
+      if (!unpinned(e)) throw e;
+      if (!replaced) log(`Reel Kit's project at ${dir} is no longer the folder Studio made (it was replaced, by a link or another folder), so nothing more was looked at or written through it.`);
+      replaced = true;
+      return otherwise;
+    }
+    if (threw) throw threw.e;
+    return gave;
   };
+  const stateNow = () => inProject(readStateHere, null);
+  const before = stateNow() ?? {};
+  const mark = (fields) => void inProject(() => writeStateHere({ ...(readStateHere() ?? {}), ...fields }));
   const tools = { project: dir, kit: kitDir(home), rkHome: reelKitHome(home), bin: binDir(home) };
   if (!ours()) return unsafeEnd();
   if (!hasSlug(before)) return { state: "failed", why: "no slug", step: from };
@@ -435,7 +506,7 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
     await hf.stop();
     return unsafeEnd();
   }
-  clearStatus(dir);
+  if (!clearStatus(dir, root)) log(`Reel Kit's work folder in ${slug} is a link, or not a folder of the project's own, so the status file in it was not taken away, and none is read through it.`);
   try {
     mark({ state: "working", job, step: from, pid: process.pid, why: "", session, needs: resume && Array.isArray(before.needs) ? before.needs : [] });
   } catch (e) {
@@ -490,7 +561,7 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
       // A project swapped for a link while it runs: the worker is stopped, and nothing is read or written through it.
       if (!ours()) return void stop("its project folder was replaced while it ran");
       try {
-        const status = readWorkerStatus(dir, job);
+        const status = readWorkerStatus(dir, job, { root });
         if (status === null) return;
         if (status.fault) {
           if (status.fault !== fault) log(`Reel Kit's worker-status.json in ${slug} was ignored: ${status.fault}.`);
@@ -498,7 +569,7 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
           return;
         }
         fault = "";
-        const now = readState(dir) ?? {};
+        const now = stateNow() ?? {};
         if (now.step !== status.step || JSON.stringify(now.needs ?? []) !== JSON.stringify(status.needs) || now.minutesLeft !== status.minutesLeft) mark({ step: status.step, needs: status.needs, minutesLeft: status.minutesLeft });
       } catch (e) {
         log(`Reel Kit's worker status for ${slug} could not be copied: ${e.code || e.message}.`);
@@ -526,7 +597,7 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
           if (why) return void stop(`it did not start as it was told (${why})`);
           // The Claude Code it ran on, kept, and a line when it is not the one the last run said: its flags and events were checked on one.
           const version = typeof event.claude_code_version === "string" && /^[0-9A-Za-z.+-]{1,40}$/.test(event.claude_code_version) ? event.claude_code_version : null;
-          const last = readState(dir)?.claudeCode;
+          const last = stateNow()?.claudeCode;
           if (version !== null && version !== last) {
             if (typeof last === "string") log(`Reel Kit's worker for ${slug} ran on Claude Code ${version}; the last run was on ${last}.`);
             mark({ claudeCode: version });
@@ -579,7 +650,7 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
     }
   }
 
-  const at = readState(dir) ?? {};
+  const at = stateNow() ?? {};
   const reached = at.step === steps.at(-1);
   const finished = result !== null && result.is_error === false && code === 0;
   let end;
@@ -596,10 +667,15 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
   let recorded = {};
   if (end.state === "ready") {
     try {
-      recorded = { fingerprint: compositionFingerprint(dir), lastRender: undefined };
+      // Read in the project itself, by its own names: never what a link at its path leads to.
+      recorded = { fingerprint: inProject(() => compositionFingerprint(".")), lastRender: undefined };
     } catch (e) {
       log(`Reel Kit's ${slug} could not be fingerprinted, so it is not ready to render: ${e.code || e.message}.`);
       end = { state: "failed", why: "fingerprint" };
+    }
+    if (replaced) {
+      recorded = {};
+      end = { state: "failed", why: "unsafe" };
     }
   }
   if (end.state === "failed" && !unsafe && end.why !== "fingerprint") log(`Reel Kit's worker for ${slug} ended ${code ?? signal}: ${stderr.trim().split("\n").at(-1) ?? ""}`);
@@ -659,7 +735,24 @@ export async function runJob(ctx, spec, deps = {}) {
 
   let from = spec.from ?? JOBS[job][0];
   let entry = null;
+  /** A project whose path is a link, or not a folder (a worker before may have swapped it), is never read or written through: said, and
+      nothing is run. */
+  const unsafe = (step) => {
+    log(`Reel Kit's project at ${dir} is no longer the folder Studio made (it is a link, or not a folder), so its ${job} was not run and nothing was written through it.`);
+    return { state: "failed", why: "unsafe", step, dir };
+  };
+  /** Mark the project in its own folder (pinned: read and written by its own names, in one go): false when it can't be gone into. */
+  const markHere = (fields) => {
+    try {
+      pinned(dir, () => writeStateHere({ ...(readStateHere() ?? {}), ...fields }));
+      return true;
+    } catch (e) {
+      if (!unpinned(e)) throw e;
+      return false;
+    }
+  };
   if (dir !== null) {
+    if (rootOf(dir) === null && isThere(dir)) return unsafe("");
     const status = statusOf(dir, alive, startOf);
     if (status === null) return { state: "failed", why: "no project", step: "", dir };
     if (!hasSlug(before)) return { state: "failed", why: "no slug", step: status.step, dir };
@@ -671,12 +764,7 @@ export async function runJob(ctx, spec, deps = {}) {
     if ((status.state === "working" || status.state === "queued") && runs) return { state: status.state, why: "running", step: status.step, dir };
     if (spec.resume) from = JOBS[job].includes(status.step) ? status.step : JOBS[job][0];
     if (!JOBS[job].includes(from)) throw new Error(`runJob: ${JSON.stringify(from)} is not a step of ${job}`);
-    // A project whose path is a link, or not a folder (a worker before may have swapped it), is never written through: nothing is run.
-    if (rootOf(dir) === null) {
-      log(`Reel Kit's project at ${dir} is no longer the folder Studio made (it is a link, or not a folder), so its ${job} was not run and nothing was written through it.`);
-      return { state: "failed", why: "unsafe", step: status.step, dir };
-    }
-    writeState(dir, { ...readState(dir), state: "queued", job, step: from, pid: process.pid, why: "", queuedAt: at });
+    if (!markHere({ state: "queued", job, step: from, pid: process.pid, why: "", queuedAt: at })) return unsafe(status.step);
   } else {
     // The entry her chat's first half wrote for this run (`queued`, its id) is taken for its own: one entry per job.
     entry = { id: typeof spec.queued === "string" && spec.queued !== "" ? spec.queued : randomUUID(), episode: spec.episode, key: spec.key, version: spec.version ?? null, mode: spec.mode, job, at, pid: process.pid };
@@ -699,7 +787,9 @@ export async function runJob(ctx, spec, deps = {}) {
       const why = await inLock();
       if (why) {
         log(`Reel Kit's ${job} of ${before.slug} was not run: ${why}`);
-        writeState(dir, { ...(readState(dir) ?? {}), state: "stopped", job, step: from, pid: process.pid, why: "refused", queuedAt: undefined });
+        // In the lock, a worker an earlier runner left has been stopped, but what got away from its group may still run: the mark is
+        // made in the folder itself.
+        if (!markHere({ state: "stopped", job, step: from, pid: process.pid, why: "refused", queuedAt: undefined })) return unsafe(from);
         return { state: "stopped", why: "refused", step: from, dir };
       }
     }
