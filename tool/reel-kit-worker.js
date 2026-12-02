@@ -34,7 +34,7 @@ import { appsOwn, killGroup, noteOwn, rootOf, stopHolders, sweepOwn, writeWhole 
 export { killGroup };
 import { WORKER_TOOLS, styleWrapperOf, workerArgs, workerSettings } from "./reel-kit-worker-tools.js";
 import { answersDirOf, askDirOf, serveHyperframes, stopCall } from "./reel-kit-hf.js";
-import { programsOf, renderProfile } from "./reel-kit-profile.js";
+import { programsOf, renderProfile, sandboxProgram } from "./reel-kit-profile.js";
 import { isRunning } from "./run.js";
 import { findPrograms } from "./unedited.js";
 
@@ -490,7 +490,7 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
   try {
     hf = serveHyperframes({
       ask: askDirOf(tmp), answers: answersDirOf(reelKitHome(home), slug), profile: hfProfile, node, cli: hfCli(home), tools, name: slug,
-      env: { ...reelKitEnv({ home, node, base }), ...hyperframesPins(home), TMPDIR: tmp }, ...(deps.sandboxExec ? { sandboxExec: deps.sandboxExec } : {}),
+      env: { ...reelKitEnv({ home, node, base }), ...hyperframesPins(home), TMPDIR: tmp }, sandboxExec: deps.sandboxExec,
       every: Math.min(every, 200), limit, grace, wait, startOf: (pid) => deps.startOf(pid, deps.run), alive: deps.alive, log,
       // Each call it runs is kept beside the worker's claude in the Mac's one record, never in its place.
       running: (list) => {
@@ -712,13 +712,14 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
     `deps`: `claude` (the program; findPrograms' by default), `scaffold` and `scaffoldDeps`, `inLock` (a made project's last look, inside
     the lock: "" or why the job is not run), `alive`, `startOf` (processStart), `wait` (ms
     to a promise), `every` (how often, in ms, the lock and the status file are looked at), `limit`, `grace`, `facts` (settings.js factsOf of
-    ctx.settings by default), `log`, `run` (spawnSync: `lsof` and `ps`, for what holds the project open), and `started`, called with the `claude` pid once it runs (a test's, to throw there). `sandboxExec`, the program Studio runs the worker's HyperFrames calls through (macOS's own by default; reel-kit-hf.js). `ctx`: `home`, `settings` (this Mac's: BRIMM Video's place for the sandbox), `checkout`, `node`, `base`. */
+    ctx.settings by default), `log`, `run` (spawnSync: `lsof` and `ps`, for what holds the project open), and `started`, called with the `claude` pid once it runs (a test's, to throw there). `sandboxExec`, the program Studio runs the worker's HyperFrames calls through: always given (her chat's detached half gives macOS's own, reel-kit-commands.js jobDeps), and a job with none is a throw before anything is marked (reel-kit-profile.js sandboxProgram). `ctx`: `home`, `settings` (this Mac's: BRIMM Video's place for the sandbox), `checkout`, `node`, `base`. */
 export async function runJob(ctx, spec, deps = {}) {
   const {
     claude = findPrograms().claude, scaffold: make = scaffold, scaffoldDeps = {}, inLock, alive = isRunning, startOf = processStart,
     wait = (ms) => new Promise((r) => setTimeout(r, ms)), every = 2000, limit = WORKER_MS, grace = 5000, facts, log = () => {}, run = spawnSync
   } = deps;
   const home = ctx.home;
+  sandboxProgram(deps.sandboxExec, "runJob");
   let dir = spec.dir ?? null;
   if (dir === null && !isObject(spec.make)) throw new Error("runJob: a job is given its project, or what makes it");
   const before = dir !== null ? readState(dir) : null;

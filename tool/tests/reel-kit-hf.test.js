@@ -387,7 +387,7 @@ if (here("stand-in-wait") || here("stand-in-orphan")) {
   const answer = (id) => ({ out: readFileSync(join(answers, id, "out"), "utf8"), err: readFileSync(join(answers, id, "err"), "utf8"), code: readFileSync(join(answers, id, "code"), "utf8") });
   /** Everything Studio wrote for the worker to read, as one text. */
   const allAnswers = () => tree(answers).map((at) => (lstatSync(join(answers, at)).isFile() ? readFileSync(join(answers, at), "utf8") : "")).join("\n");
-  return { ...w, server, ask, answers, profile, tmp, cli, env, said, kept, request, answered, answer, allAnswers, hfRuns: () => lines(hfLog), sandboxRuns: () => lines(sandboxLog) };
+  return { ...w, server, ask, answers, profile, tmp, cli, env, sandboxExec, said, kept, request, answered, answer, allAnswers, hfRuns: () => lines(hfLog), sandboxRuns: () => lines(sandboxLog) };
 }
 
 describe("Studio serves the worker's HyperFrames requests, outside the worker's sandbox and inside its own profile", () => {
@@ -612,7 +612,7 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
     mkdirSync(join(s.answers, "Old000000001"), { recursive: true });
     writeFileSync(join(s.answers, "Old000000001", "out"), "what HyperFrames printed for another project");
     writeFileSync(join(s.answers, "Old000000001", "code"), "0");
-    const again = serveHyperframes({ ask: s.ask, answers: s.answers, profile: s.profile, node: process.execPath, cli: s.cli, env: {}, tools: s.ctx, every: 10 });
+    const again = serveHyperframes({ ask: s.ask, answers: s.answers, profile: s.profile, node: process.execPath, cli: s.cli, env: {}, tools: s.ctx, sandboxExec: s.sandboxExec, every: 10 });
     try {
       assert.deepEqual(readdirSync(s.answers), []);
     } finally {

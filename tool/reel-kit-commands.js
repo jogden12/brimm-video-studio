@@ -74,6 +74,7 @@ import { studioFolder } from "./studio.js";
 import { pageOf, publishInput, stagePage } from "./storyboard-opening.js";
 import { styleCommand, styleNow } from "./reel-kit-style-chat.js";
 import { MODES, appWhy, changedInApp, entryOf, modeLeans, modeOf as modeNamed, projectFolderOf, readCapped, readState, reelKitNotes, scaffold, slugOf, startWhy, writeState } from "./reel-kit-project.js";
+import { SANDBOX_EXEC } from "./reel-kit-profile.js";
 import { pinned, unpinned } from "./reel-kit-state.js";
 import { JOBS, dequeue, enqueue, macLock, markOpened, noteOwnFile, processStart, queuedOf, runJob, statusOf, stoppedLine, sweepProject, wasOpened } from "./reel-kit-worker.js";
 import { RENDER_SAY, renderReelKit, renderWhy, renderedChanged, renderingBy } from "./reel-kit-render.js";
@@ -1036,8 +1037,9 @@ async function renderNow(ctx, { found, record }, [slug, ...more], h) {
   }
   const kit = kitOf(ctx);
   const render = kit.render ?? renderReelKit;
-  const given = Object.fromEntries(["sandboxExec", "trash", "run", "startOf", "wait", "every", "limit", "grace", "facts"].filter((k) => kit[k] !== undefined).map((k) => [k, kit[k]]));
-  const ended = await render(ctx, { dir: edit.dir, entry: edit.entry }, { alive: ctx.alive, log: (line) => ctx.say(line), ...given });
+  const given = Object.fromEntries(["trash", "run", "startOf", "wait", "every", "limit", "grace", "facts"].filter((k) => kit[k] !== undefined).map((k) => [k, kit[k]]));
+  // The sandbox program is always handed on: macOS's own on a Mac, a test's stand-in in a test (renderReelKit takes none by default).
+  const ended = await render(ctx, { dir: edit.dir, entry: edit.entry }, { alive: ctx.alive, log: (line) => ctx.say(line), sandboxExec: kit.sandboxExec ?? SANDBOX_EXEC, ...given });
   ctx.say(`Reel Kit's render of ${slug} ${ended.ok ? "is done" : "made nothing to keep"}.${ended.why ? ` ${ended.why}` : ""}`);
   return ended.ok ? 0 : 1;
 }
@@ -1183,7 +1185,8 @@ async function appCommand(ctx, words, h) {
 function jobDeps(ctx, more = {}) {
   const kit = kitOf(ctx);
   const given = Object.fromEntries(["claude", "startOf", "wait", "every", "limit", "grace", "facts", "run", "scaffoldDeps"].filter((k) => kit[k] !== undefined).map((k) => [k, kit[k]]));
-  return { alive: ctx.alive, log: (line) => ctx.say(line), ...given, ...more };
+  // The sandbox program is always handed on: macOS's own on a Mac, a test's stand-in in a test (runJob takes none by default).
+  return { alive: ctx.alive, log: (line) => ctx.say(line), sandboxExec: kit.sandboxExec ?? SANDBOX_EXEC, ...given, ...more };
 }
 
 /** The line her `status` says for a start that never made its project: the run's own words when it said a sentence, else to ask Jason. */

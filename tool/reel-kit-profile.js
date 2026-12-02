@@ -14,6 +14,16 @@ import { OWN_NAMES, workerSandbox } from "./reel-kit-worker-tools.js";
 /** macOS's own sandbox program. */
 export const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 
+/** The sandbox program a run was given (`given`), or a throw: it is always given, by the one that runs the job (her chat's detached
+    half passes macOS's own, SANDBOX_EXEC), never taken by default further down, so that a caller that drops it on the way stops
+    here and never runs macOS's own where a stand-in was meant. And no test runs macOS's own sandbox-exec: under node's test runner
+    (its NODE_TEST_CONTEXT) the stand-in is what is given, and macOS's own is a throw, never a run. `what` names the caller. */
+export function sandboxProgram(given, what) {
+  if (typeof given !== "string" || given === "") throw new Error(`${what}: the sandbox program is given by the caller (macOS's own is ${SANDBOX_EXEC})`);
+  if (process.env.NODE_TEST_CONTEXT && given === SANDBOX_EXEC) throw new Error(`${what}: a test gives a stand-in for sandbox-exec, never macOS's own`);
+  return given;
+}
+
 /** The system places a render reads: its programs, libraries, frameworks and fonts, Homebrew's programs (Studio's node and ffmpeg on the
     Mac Studio), the system's settings, time zones and shared caches, and its devices. */
 const SYSTEM_READS = Object.freeze(["/System", "/usr", "/bin", "/sbin", "/Library", "/opt/homebrew", "/private/etc", "/private/var/db/timezone", "/private/var/db/dyld", "/private/var/select", "/dev"]);

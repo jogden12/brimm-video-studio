@@ -37,7 +37,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { SANDBOX_EXEC } from "./reel-kit-profile.js";
+import { sandboxProgram } from "./reel-kit-profile.js";
 import { writeWhole } from "./reel-kit-worker-own.js";
 import { HF_REFUSED, hfDecision, hfRefusal, hfSaid } from "./reel-kit-worker-tools.js";
 import { isRunning } from "./run.js";
@@ -156,7 +156,8 @@ export async function stopCall(pid, { grace, gone, wait, run = spawnSync }) {
     - `name`, what the log calls the run; `log`; `running`, called with the list `[{ pid, start }]` of the calls now running, each
       leading a process group of its own, whenever it changes (the runner keeps it in the Mac's worker record, where the next job finds
       it, to stop what a dead runner left); `startOf` (the worker's processStart); `alive` (whether a pid still runs);
-    - `sandboxExec` (macOS's own), `every` (ms between looks at the folder), `limit` (HF_MS), `atOnce` (HF_AT_ONCE), `most`
+    - `sandboxExec`, the sandbox program, always given (reel-kit-profile.js sandboxProgram: a throw when it is not, and when a test
+      gives macOS's own); `every` (ms between looks at the folder), `limit` (HF_MS), `atOnce` (HF_AT_ONCE), `most`
       (ASKS_MOST), `grace` and `wait` (how a call is stopped), `settle` (ms a call's output is waited for once it has ended), `track`
       (ms between looks at what runs under each call), `run` (spawnSync, for `ps`), `decide` (hfDecision; a test's).
     Each look: a call whose asking command has gone (`alive` of the request's pid) is stopped, and one still waiting its turn is
@@ -172,11 +173,12 @@ export async function stopCall(pid, { grace, gone, wait, run = spawnSync }) {
     gets no answer), then takes the answers' folder away. Nothing a request holds can throw out of a look: a fault refuses that one
     request. */
 export function serveHyperframes({
-  ask, answers, profile, node, cli, env, tools, name = "", sandboxExec = SANDBOX_EXEC, every = 200, limit = HF_MS, atOnce = HF_AT_ONCE, most = ASKS_MOST,
+  ask, answers, profile, node, cli, env, tools, name = "", sandboxExec, every = 200, limit = HF_MS, atOnce = HF_AT_ONCE, most = ASKS_MOST,
   grace = 5000, settle = 2000, track = 2000, wait = (ms) => new Promise((r) => setTimeout(r, ms)), startOf = () => null, alive = isRunning, run = spawnSync,
   decide = hfDecision, running = () => {}, log = () => {}
 }) {
   const of = name ? ` of Reel Kit's worker for ${name}` : "";
+  sandboxProgram(sandboxExec, "serveHyperframes");
   rmSync(answers, { recursive: true, force: true });
   mkdirSync(answers, { recursive: true });
   mkdirSync(ask);

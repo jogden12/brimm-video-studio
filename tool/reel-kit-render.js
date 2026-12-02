@@ -39,7 +39,7 @@ import { changedInApp, compositionFingerprint, readCapped, readState, writeState
 import { pinned, readStateHere, unpinned } from "./reel-kit-state.js";
 import { freshTmp, killGroup, macLock, macWorkerFile, processStart, settingsFileOf, stopLeftOver, sweepProject, workerTmp } from "./reel-kit-worker.js";
 import { holdersOf, rootOf, stopHolders, writeWhole } from "./reel-kit-worker-own.js";
-import { CHROME_NEEDS, MACH_SERVICES, SANDBOX_EXEC, programsOf, renderProfile } from "./reel-kit-profile.js";
+import { CHROME_NEEDS, MACH_SERVICES, SANDBOX_EXEC, programsOf, renderProfile, sandboxProgram } from "./reel-kit-profile.js";
 import { foldName, ownName } from "./reel-kit-worker-tools.js";
 import { isRunning } from "./run.js";
 import { factsOf } from "./settings.js";
@@ -423,16 +423,17 @@ function othersHolding(dir, run) {
       takes it only while the edit is still that one; any other: nothing kept as an export, `lastRender` says why (`qa` when Reel Kit's QA failed,
       `error`, `time`, `odd`, `record`, `own`, `planted`), the state left as it is, and she reads its line. The mark comes off, the copy is taken
       away and the lock is let go, whatever happened.
-    `deps`: `sandboxExec` (SANDBOX_EXEC), `trash` (sweepCopies'), `run` (spawnSync: lsof and ps), `alive`, `startOf`, `wait`, `every` (ms
+    `deps`: `sandboxExec` (always given: reel-kit-profile.js sandboxProgram), `trash` (sweepCopies'), `run` (spawnSync: lsof and ps), `alive`, `startOf`, `wait`, `every` (ms
     between looks at the lock), `limit`, `grace`, `facts` (settings.js factsOf of ctx.settings by default), `node` (Studio's), `log`,
     `copy` (copyProject; a test's, to change the copy between the steps).
     `ctx`: `home`, `settings`, `checkout`, `node`, `base`, `now`. */
 export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
   const {
-    sandboxExec = SANDBOX_EXEC, trash, run = spawnSync, alive = isRunning, startOf = processStart, wait = (ms) => new Promise((r) => setTimeout(r, ms)),
+    sandboxExec, trash, run = spawnSync, alive = isRunning, startOf = processStart, wait = (ms) => new Promise((r) => setTimeout(r, ms)),
     every = 2000, limit = RENDER_MS, grace = 5000, facts, node = ctx.node ?? process.execPath, log = () => {}, copy = copyProject
   } = deps;
   const home = ctx.home;
+  sandboxProgram(sandboxExec, "renderReelKit");
   const refuse = (why) => ({ ok: false, file: null, why });
   const first = readState(dir);
   /** Mark the project, read and written in its own folder in one go (reel-kit-state.js pinned). A project whose path is a link, or
