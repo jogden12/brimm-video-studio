@@ -318,6 +318,9 @@ struct SetupState {
             } else {
                 bars.append(given)
             }
+            // The engine sends Studio Check's bar only after the installer has ended with 0, so a quit no longer waits for it: the
+            // engine ignores the cancel and finishes the check, the status file and the guide on its own.
+            if given.part == "check" { installing = false }
         case .summary(let given):
             switch given.id {
             case "review": review = given

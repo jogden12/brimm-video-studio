@@ -324,6 +324,16 @@ describe("what each answer sends, and what follows", { skip: noChecker }, () => 
     assert.equal(stateOf([step("install", 8), done]).quit, "now");
   });
 
+  it("once Studio Check's bar starts, the installer has ended, so quitting cancels and no longer waits", () => {
+    // The engine sends the check bar only after the installer has ended with 0, ignores the cancel, and finishes the check on its own.
+    const checking = stateOf([step("install", 8), { event: "progress", part: "check", label: "Studio Check", done: 0, total: null, state: "running" }]);
+    assert.equal(checking.installing, false);
+    assert.equal(checking.running, true);
+    assert.equal(checking.quit, "cancel");
+    const installer = stateOf([step("install", 8), { event: "progress", part: "installer", label: "Installer", done: 0, total: null, state: "running" }]);
+    assert.equal(installer.quit, "wait");
+  });
+
   it("a Mac that is set up is offered updates, Repair, the guide and Uninstall", () => {
     assert.deepEqual(ask("offers", ["status", "yes", "yes"]), ["updates", "repair", "guide", "uninstall"]);
     assert.deepEqual(ask("offers", ["status", "no", "no"]), ["updates", "repair"]);
