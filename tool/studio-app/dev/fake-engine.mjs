@@ -608,7 +608,8 @@ function status() {
       { label: "Drop folder", value: wordsOf(SAMPLE.drop) },
       { label: "Exports folder", value: wordsOf(SAMPLE.exports) }
     ],
-    needs: word
+    needs: word,
+    updates: "proven"
   };
   send(summary);
   send({ event: "done", outcome: "status", summary: summary.lines.map((l) => `${l.label}: ${l.value}`).join("\n"), studio: FOLDER, guide: null, notes: [] });

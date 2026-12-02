@@ -4,7 +4,7 @@
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { unfinishedBy } from "../set-up.js";
-import { dropFolderOf, exportsFolderOf, folderWords } from "../settings.js";
+import { dropFolderOf, exportsFolderOf, folderWords, updatesOf } from "../settings.js";
 import { ROOT_ADVICE, ROOT_GONE } from "./checks.js";
 import { installerEnv, quiet } from "./install.js";
 
@@ -114,7 +114,8 @@ const SETUP = {
   updated: "BRIMM Video Studio was updated on this Mac. It finishes the update when it is opened."
 };
 
-/** The status: a whole `summary` event, id `status`, with what this Mac needs, and its folders when it has settings. It starts no
+/** The status: a whole `summary` event, id `status`, with what this Mac needs, which updates it takes (`updatesOf` its settings, so
+    "proven" on a Mac with none), and its folders when it has settings. It starts no
     program and reads no file: the settings, and the record of the build that set the Mac up, are the ones kindOf already read. An
     installed Mac that was not moved needs an update when set-up.js's `unfinishedBy` holds for kindOf's record: the app's build is an
     installed one that can be read, and the record is of another build, or there is none. */
@@ -126,7 +127,7 @@ export function statusSummary({ found, home, build }) {
   if (found.settings?.machine) lines.push(line("This Mac", found.settings.machine));
   lines.push(line("BRIMM Video Studio", versionLine(build)), line("Setup", SETUP[state]));
   if (found.settings) lines.push(...folderLines(found.settings, home));
-  return { event: "summary", id: "status", ok: needs === "nothing", lines, needs };
+  return { event: "summary", id: "status", ok: needs === "nothing", lines, needs, updates: updatesOf(found.settings) };
 }
 
 /** The text for "Copy setup summary": label: value, one to a line, in the summary's order, without its details. */

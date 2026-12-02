@@ -15,7 +15,7 @@ function sink() {
 const step = { event: "step", id: "welcome", n: 1, of: 9, title: "Welcome", body: ["One line."] };
 const question = { event: "question", id: "name", kind: "text", prompt: "What is this Mac called?", suggested: "Mac Studio" };
 const progress = { event: "progress", part: "model", label: "Reading model", done: 1, total: 4, state: "running" };
-const summary = { event: "summary", id: "status", ok: true, lines: [{ label: "Claude", value: "signed in" }], needs: "nothing" };
+const summary = { event: "summary", id: "status", ok: true, lines: [{ label: "Claude", value: "signed in" }], needs: "nothing", updates: "proven" };
 const done = { event: "done", outcome: "installed", summary: "All set.\nSecond line.", studio: "/Users/a/BRIMM Video Studio", guide: null, notes: ["A note."] };
 const error = { event: "error", code: "busy", message: "Something is at work." };
 
@@ -81,9 +81,15 @@ describe("the setup protocol", () => {
     assert.equal(PROTOCOL, 1);
   });
 
+  it("a status says updates, early or proven, and no other summary does", () => {
+    assert.equal(eventFault({ ...summary, updates: "early" }), "");
+    for (const updates of ["Early", "", "beta", undefined, null]) assert.notEqual(eventFault({ ...summary, updates }), "", String(updates));
+    assert.notEqual(eventFault({ ...summary, id: "setup", needs: undefined, updates: "early" }), "");
+  });
+
   it("a string with a line break is a fault outside details, summary and body", () => {
     assert.notEqual(eventFault({ ...step, title: "a\nb" }), "");
-    assert.equal(eventFault({ ...summary, id: "review", needs: undefined, details: "a\nb" }), "");
+    assert.equal(eventFault({ ...summary, id: "review", needs: undefined, updates: undefined, details: "a\nb" }), "");
     assert.equal(eventFault({ ...step, body: ["a\nb"] }), "");
     assert.notEqual(eventFault({ ...error, advice: "a\nb" }), "");
   });

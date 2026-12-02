@@ -129,6 +129,7 @@ describe("the start: the arguments, the kind of Mac and the copy", () => {
         const [summary, done] = events;
         assert.equal(summary.id, "status");
         assert.equal(summary.needs, needs, settings);
+        assert.equal(summary.updates, "proven", settings);
         assert.deepEqual(done, { event: "done", outcome: "status", summary: summary.lines.map((l) => `${l.label}: ${l.value}`).join("\n"), studio: studioFolder(m.home), guide: null, notes: [] });
         assert.equal(m.ran(), "", settings);
         assert.equal(settingsOf(m.home), before, settings);

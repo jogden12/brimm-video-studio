@@ -14,6 +14,7 @@ const KINDS = ["confirm", "text", "choice", "folder", "apps", "sign-in"];
 const STATES = ["waiting", "running", "done", "skipped", "failed"];
 const SUMMARIES = ["review", "setup", "status"];
 const NEEDS = ["nothing", "setup", "repair", "update"];
+const UPDATES = ["early", "proven"];
 const OUTCOMES = ["installed", "repaired", "updated", "status", "cancelled"];
 const APP_IDS = ["claude-app", "claude-code", "dropbox", "hyperframes"];
 const APP_ACTIONS = ["install-claude-code", "sign-in"];
@@ -95,8 +96,13 @@ const FIELDS = {
     if (!listOf(e.lines, (l) => isObject(l) && isString(l.label) && isString(l.value))) return "summary: lines is not a list of label and value";
     if (!optional(e, "details", isString)) return "summary: details is not a text";
     if (!optional(e, "exit", Number.isInteger)) return "summary: exit is not a whole number";
-    if (e.id === "status") return NEEDS.includes(e.needs) ? "" : "summary: needs is not nothing, setup, repair or update";
-    return e.needs === undefined ? "" : "summary: needs belongs to status only";
+    if (e.id === "status") {
+      if (!NEEDS.includes(e.needs)) return "summary: needs is not nothing, setup, repair or update";
+      if (!UPDATES.includes(e.updates)) return "summary: updates is not early or proven";
+      return "";
+    }
+    if (e.needs !== undefined) return "summary: needs belongs to status only";
+    return e.updates === undefined ? "" : "summary: updates belongs to status only";
   },
   done: (e) => {
     if (!OUTCOMES.includes(e.outcome)) return "done: outcome is not one of the five";

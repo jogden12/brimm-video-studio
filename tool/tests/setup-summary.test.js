@@ -6,7 +6,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildOf } from "../build.js";
-import { dropFolderOf, exportsFolderOf, folderWords } from "../settings.js";
+import { dropFolderOf, exportsFolderOf, folderWords, writeSettings } from "../settings.js";
 import { eventFault } from "../setup/protocol.js";
 import { APPS, ROOT_ADVICE, ROOT_GONE, claudeState, kindOf } from "../setup/checks.js";
 import { planArgs, planOf, reviewSummary, setupSummary, statusSummary, summaryText } from "../setup/summary.js";
@@ -353,6 +353,20 @@ describe("the status", () => {
       const summary = statusOf(m);
       assert.equal(summary.needs, "setup");
       assert.equal(valueOf(summary, "Setup"), "This Mac runs BRIMM Video Studio from an older copy. Setup moves it to this app.");
+    });
+  });
+
+  it("the status says this Mac's updates, proven unless its settings say early", async () => {
+    for (const settings of ["none", "takeover", "installed", "moved"]) {
+      await withMac({ settings }, (m) => {
+        assert.equal(statusOf(m).updates, "proven", settings);
+      });
+    }
+    await withMac({ settings: "installed" }, (m) => {
+      writeSettings(m.home, { updates: "early" });
+      const status = statusOf(m);
+      assert.equal(status.updates, "early");
+      assert.equal(eventFault(status), "");
     });
   });
 
