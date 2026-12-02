@@ -490,12 +490,15 @@ kept_appcast=$run/appcast.kept.xml
 before_names=$run/releases-before.txt
 # Puts the releases folder back as it was before step 8: the kept appcast over appcast.xml, and every name the folder did not hold then
 # taken away, release.sh's unfinished-release.txt and appcast.xml.before among them, so that the next run's step 4 finds the folder and
-# the live feed agreeing. It ends with 1 when it could not.
+# the live feed agreeing. It ends with 1 when it could not. A list of names that cannot be read, is empty or does not name appcast.xml
+# cannot be trusted, so then it changes nothing at all, since every name it does not hold would be taken away.
 put_back() {
   local -a kept_names
-  local entry
+  local entry said
   putting_back=0
-  kept_names=("${(@f)$(<$before_names)}")
+  said=$(<$before_names) 2>/dev/null || return 1
+  kept_names=("${(@f)said}")
+  (( ${kept_names[(Ie)appcast.xml]} )) || return 1
   cp "$kept_appcast" "$releases/appcast.xml" || return 1
   for entry in $releases/*(DN); do
     (( ${kept_names[(Ie)${entry:t}]} )) || rm -rf -- "$entry" || return 1

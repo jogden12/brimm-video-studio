@@ -78,6 +78,7 @@ const recordCommand = (w) =>
   );
 /** Runs a command line a run gave, from the world's repository, as a person pasting it would. */
 const pasted = (w, line) => spawnSync("/bin/sh", ["-c", line], { cwd: w.repo, encoding: "utf8", env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` } });
+const NOT_PUT_BACK = "The releases folder could not be put back as it was before this run. Look at it, and at the live feed, before anything else.";
 const noItemHere = (n) => `The appcast holds no item for build ${n}, so nothing was put. The releases folder is as it was before this run.`;
 const lockHeld = (releases, pid, what) => `Another release or promotion is using ${releases} (process ${pid}), so ${what}.`;
 const lockTaken = (releases, pid) => `An earlier run left its lock in ${releases}, and its process ${pid} has ended, so this run takes the lock over.`;
@@ -199,7 +200,8 @@ ditto -c -k --norsrc --noextattr --keepParent "$app" "$zip"
   );
   // release.sh's stand-in, committed in place of the real one: it writes its line into $RAN, keeps the appcast as appcast.xml.before,
   // copies $APPCAST_SAYS over appcast.xml and the zip beside --app into --releases, and says what release.sh says. With RELEASE_FAIL
-  // set it leaves unfinished-release.txt too, as a release.sh stopped part way does, and ends with 1.
+  // set it leaves unfinished-release.txt too, as a release.sh stopped part way does, and ends with 1. With EMPTIES set it empties that
+  // file.
   writeFileSync(
     join(tool, "studio-app", "release.sh"),
     `#!/bin/sh
@@ -216,6 +218,7 @@ cp "$releases/appcast.xml" "$releases/appcast.xml.before" || exit 1
 if [ -n "\${RELEASE_FAIL:-}" ]; then echo "${VERSION}" > "$releases/unfinished-release.txt"; fi
 cp "$APPCAST_SAYS" "$releases/appcast.xml" || exit 1
 cp "$(dirname "$app")/${ZIP}" "$releases/${ZIP}" || exit 1
+if [ -n "\${EMPTIES:-}" ]; then : > "$EMPTIES"; fi
 if [ -n "\${RELEASE_FAIL:-}" ]; then echo "release.sh failed here"; exit 1; fi
 rm -f "$releases/appcast.xml.before"
 echo "Made $releases/appcast.xml for BRIMM Video Studio ${VERSION}, build 5, tagged for the early Macs."
@@ -869,6 +872,15 @@ describe("ship.sh", { skip: notAMac }, () => {
       assert.ok(!again.stdout.includes(feedsDiffer(5, 4)) && !again.stdout.includes(stopped(4)), said(again));
       assert.equal(again.status, 0, said(again));
       assert.equal(linesOf(again.stdout).at(-1), done(VERSION, 5));
+    }));
+
+  it("a put back whose list of the folder's names is empty removes nothing", () =>
+    inWorld((w) => {
+      const r = w.ship(["--version", VERSION], { RELEASE_FAIL: "1", EMPTIES: join(w.run, "releases-before.txt") });
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(lastTwo(r), [NOT_PUT_BACK, stopped(8)]);
+      assert.deepEqual(readdirSync(w.releases).sort(), ["appcast.xml", "appcast.xml.before", ZIP, "unfinished-release.txt"].sort());
+      assert.equal(readFileSync(join(w.releases, "appcast.xml"), "utf8"), appcastTo(5));
     }));
 
   it("an appcast that cannot be put says to look at the live feed", () =>
