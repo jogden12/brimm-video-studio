@@ -125,16 +125,16 @@ describe("when the window waits, and when upkeep gives up", { skip: noChecker },
 
 describe("the updater's cycle", { skip: noChecker }, () => {
   it("what follows each thing the updater says", () => {
-    const after = (said, handingOver) => ask("after-updater", [said, handingOver]);
-    assert.deepEqual(after("on-quit", "no"), { act: "handOver", code: null });
-    assert.deepEqual(after("installing-now", "no"), { act: "endInstalling", code: null });
-    assert.deepEqual(after("installing-now", "yes"), { act: "endInstalling", code: null });
-    assert.deepEqual(after("unpacking", "no"), { act: "keepWaiting", code: null });
-    assert.deepEqual(after("ended:yes:no:no", "no"), { act: "end", code: "none" });
-    assert.deepEqual(after("ended:no:no:no", "no"), { act: "end", code: "none" });
-    assert.deepEqual(after("ended:no:yes:no", "no"), { act: "end", code: "download" });
-    assert.deepEqual(after("ended:no:yes:yes", "no"), { act: "end", code: "needs-person" });
-    assert.deepEqual(after("ended:no:yes:no", "yes"), { act: "keepWaiting", code: null });
+    const follows = (said, handingOver) => ask("after-updater", [said, handingOver]);
+    assert.deepEqual(follows("on-quit", "no"), { act: "handOver", code: null });
+    assert.deepEqual(follows("installing-now", "no"), { act: "endInstalling", code: null });
+    assert.deepEqual(follows("installing-now", "yes"), { act: "endInstalling", code: null });
+    assert.deepEqual(follows("unpacking", "no"), { act: "keepWaiting", code: null });
+    assert.deepEqual(follows("ended:yes:no:no", "no"), { act: "end", code: "none" });
+    assert.deepEqual(follows("ended:no:no:no", "no"), { act: "end", code: "none" });
+    assert.deepEqual(follows("ended:no:yes:no", "no"), { act: "end", code: "download" });
+    assert.deepEqual(follows("ended:no:yes:yes", "no"), { act: "end", code: "needs-person" });
+    assert.deepEqual(follows("ended:no:yes:no", "yes"), { act: "keepWaiting", code: null });
   });
 
   it("thirty minutes end the cycle before unpacking; after unpacking begins, ten more hand it over", () => {
