@@ -498,7 +498,7 @@ function command(args) {
     if (flags === null) return { fault: `A flag is not one of ${FLAGS.join(", ")}.` };
     return written(withPromotion(shipped, build, { at, flags }));
   }
-  // verdict
+  // Otherwise the command is the verdict: whether the build may be promoted.
   const [, nowWord, canaryWord, saidFile, changedFile, ...words] = more;
   if (!isTime(nowWord)) return { fault: "The time is not one like 2026-12-05T14:03:22.000Z." };
   if (!["ok", "no", "none"].includes(canaryWord)) return { fault: "The canary's word is not ok, no or none." };
