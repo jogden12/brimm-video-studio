@@ -1,6 +1,6 @@
 # Progress
 
-Where Studio stands. Last brought up to date on 2026-12-02 (the cutout, C11 and RK21 sections only); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
+Where Studio stands. Last brought up to date on 2026-12-02 (the cutout, effects, C11 and RK21 sections only); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
 ## 2026-12-02: the cutout is built, not merged
 
@@ -9,7 +9,13 @@ Where Studio stands. Last brought up to date on 2026-12-02 (the cutout, C11 and 
 - **A scratch run under macOS's own sandbox-exec** (synthetic clip, temp folder taken away) found one gap, fixed (the ffmpeg links), and showed the cutout working on the CPU only (CoreML can't under the profile): about 13 s a second of cut on a loaded Mac Studio, so a cut over about 45 s won't finish inside the ten-minute cap. RK7 measures for real.
 - **Waiting on Jason:** the PR's review and merge; then, on his yes, the By-Hand Checks page's group "The cutout" (the real install, then a real cutout through a job); and three calls (the ledger's "The cutout": long cuts, CoreML, the other background removals).
 
-## 2026-12-02: C11 fixed in a small PR (merged as #77, 58b5ab1)
+## 2026-12-02: effects' own scripts (merged as #78, 3241d87)
+
+- **#76 (RK21, option A) is merged** (456fb7e, 2 Dec) and the Mac Studio's checkout is pulled to it.
+- **The Reel Kit worker may run the kit's offline effects' own scripts** (Jason: "Allow the offline ones, after merge"), on the branch `claude/cranky-wiles-94b30a`, a pull request not merged. Every script in 1.2.0's `fx/` was read: 46 effects' scripts run, in the effect's folder under `PROJECT/fx/` named after the library effect; press-front and page-scroll's capture (a browser), icon-strike and search-suggest (the web) and layer-explode (renders Studio's table does not serve) stay out, and room-doors never with `--capture`. WORKER.md lists them. The read, the table and the ruling (known by the library's name, not the kit's bytes) are in the build ledger, "Effects' own scripts". By-hand steps are a group of their own on the Reel Kit By-Hand Checks page; Jason's open call there is whether layer-explode is ever served.
+- **Two sibling pull requests are in flight**: the no-network final render and the cutout (Studio serving `remove-background`). live-cursor's wider drag also asks for `remove-background` (`--quality best`, in `work/fx/<id>/`); it carries on without it.
+
+## 2026-12-02: C11 fixed in a small PR, merged as #77 (58b5ab1)
 
 - **`reelkit install`'s plan says the kit's files are "here already" again after Reel Kit's Python has run** (branch `claude/interesting-rosalind-5a4236`, test first, on Jason's "Fix it in a small PR later"). The kit stage's look leaves out real `__pycache__` folders; the kit's fingerprint, the check of a download against its pin and `reelKitEnv` are unchanged. Only the plan's "here already" look changed, not how install or update runs. No install on any Mac. The ledger's C11 entry has the detail. Waits on Jason's yes to merge.
 

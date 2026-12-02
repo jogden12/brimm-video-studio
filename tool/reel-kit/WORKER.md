@@ -50,6 +50,8 @@ keeps its own list, where you can't reach it) is moved out of the project, to a 
   - `"PY" "KIT/pipeline/<script>.py" "PROJECT" …`, where `<script>` is one of `words`, `cut`, `storyboard`, `build`, `mix`,
     `cutout`, `matte`, `plate`, `plate_finish`, `track`, `depth`, `fxclip`, `fxsandbox`, `fxlib`. Never `new` (Studio made the
     project), `trials`, `effect` or `render`.
+  - `"PY" "PROJECT/fx/<id>/<script>.py" …`: an effect's own script, in the effect's own folder, only for the effects and scripts
+    **Effects with a script of their own** below lists, with every file it is given inside `PROJECT`.
   - In a style job only, and instead of those: `"PY" "STYLE" "PROJECT/style/style.json"` (Reel Kit's `pipeline/style.py`, run
     offline by Studio) and
     `"PY" "KIT/onboarding/board.py" --pack "PROJECT/style"`, exactly so, with no more words. Never `onboarding/refs.py`.
@@ -82,6 +84,46 @@ If a step needs something this list refuses, do not work around it: finish what 
 end with one line saying which command or file was refused and why you needed it. When a Reel Kit script stops on a HyperFrames
 failure, its own advice (full access, running outside the sandbox, `setup.py`, or running `cd … && npx …` again by hand) does not
 apply here: report the failure in your status file and stop, as for a refused step.
+
+## Effects with a script of their own
+
+Some of the kit's effects make their clip, mask or grain with a script in their own folder (Reel Kit's FX brief: `PY
+<project>/fx/<id>/gen.py <project> [<id>]`). Those that work offline run here, and only them:
+
+- Copy the effect's folder from the library into `PROJECT/fx/<id>/` with `/bin/cp -R`, where `<id>` is the library effect's name,
+  or that name then `-` and more (`word-stamp-2` for a second word stamp); its `FX` entry in `edit.py` has the same id. The guard
+  knows an effect by that name: in a folder named anything else its script is refused.
+- Run the script in that folder, `"PY" "PROJECT/fx/<id>/<script>.py" …`, with the words Reel Kit gives it (most take `"PROJECT"`
+  first, then the id and their options). Every file you give it is inside `PROJECT` (her own clips are in `PROJECT/from-you/`).
+  Set the constants at the top of the script as the kit says (a word, a headline, cue words); change nothing else in it.
+- Never a `NAME=value` before it: the FX brief's `REEL_KIT_DEPTH_CPU=1` is refused. When two helpers' effects both read depth, run
+  their scripts one after another. Give each a `timeout` of 600000: most of the 1.2.0 ones take a minute or more.
+
+The effects whose scripts run (`gen.py` unless another is named): `banknote`, `blade-slice`, `blow-away`, `clone-row`, `code-body`,
+`comment-drop`, `contact-sheet-hook`, `day-dial`, `dolly-zoom`, `double-exposure`, `eyedropper-grade` (`gen.py`, `make_grain.py`),
+`file-drop` (`facts.py`), `film-look` (`make_grain.py`), `finger-draw`, `follow-chip`, `gravity-drop`, `grease-pencil-sheet`,
+`head-stack` (`gen.py`, `search.py`), `impact-frame`, `incoming-call`, `intertitle` (`mkgrain.py`), `kinetic-hook-front`
+(`mkmask.py`), `letter-dive`, `live-cursor`, `live-markup` (`track.py`), `magazine-cover` (`mask.py`), `mood-curtain`
+(`make_grain.py`), `nle-timeline`, `orbit-ring`, `paper-tear`, `post-wall`, `predict-keys`, `projected-film` (`gen.py`,
+`make_grain.py`), `prompt-bar`, `rack-focus`, `receipt-printer`, `reel-cascade` (`mkclips.py`), `room-doors`, `shape-transitions`
+(`handles.py`), `shockwave`, `sketch-words`, `storyboard-deck`, `video-backdrop` (`mkclips.py`), `video-card` (`energy.py`),
+`voice-note`, `word-stamp` (`mkmask.py`). `live-markup`'s `track.py` is the effect's own, in its folder, not the pipeline's. With
+these limits:
+- `room-doors` never with `--capture` (or any start of it, `--cap`): that starts a browser. Its page is a `page.png` you put in its
+  folder from an image she gave, or its labelled placeholder.
+- `live-cursor`'s wider drag asks HyperFrames for its background removal, which Studio refuses for now: it says so and carries on
+  without it.
+- `paper-tear` tears the shot, a clip or a still, never a `press-front` page (none can be made here).
+- The effects that read depth (`banknote`, `dolly-zoom`, `rack-focus`, `room-doors`, `finger-draw`'s numeral, `post-wall` with
+  `FRONT`) use the model already in place.
+
+Never pick these, whose scripts stay out (each is refused in a line that says why):
+- `press-front`: its script starts a browser of its own, every time.
+- `page-scroll`'s `capture.py`: it starts a browser. The effect runs without it: its placeholder, or tiles cut with `"BIN/ffmpeg"`
+  from a tall image she gave.
+- `icon-strike`'s `icons.py`: it needs the web. The effect runs without it, on its placeholder tiles or icons she gave.
+- `search-suggest`: it needs the web for its autocomplete rows; never write them yourself.
+- `layer-explode`: its clip is 24 HyperFrames renders Studio does not run.
 
 ## Your status file
 
@@ -129,6 +171,7 @@ As Reel Kit's step 3, with these changes:
   background: 5 seconds of the empty room from the same spot, camera untouched (walk out of frame and let it record), or a photo from
   exactly there." Nothing after it: there is no "generate it" offer. A phone take held in the hand can't carry these: pick another
   effect.
+- The beat map: never pick an effect that **Effects with a script of their own** above keeps out.
 - If the footage, the brand and the title don't line up, say so with the storyboard; never invent missing content.
 
 ### build (Reel Kit's step 4, then its build)
@@ -138,7 +181,9 @@ As Reel Kit's step 3, with these changes:
   it never touches; then `PROJECT/style/STYLE.md` (its Hi-fi section) and the library card named; do only the phase named; report
   what the brief asks for. An effect agent's prompt begins with Reel Kit's fx-builder brief: "You build motion-graphic effects for
   one Reel Kit showcase video." then: read `KIT/kit/FX_BRIEF.md` first and follow it exactly; then `PROJECT/style/STYLE.md` (its
-  Showcase section) and the library entries named; report frames, SFX, `edit.py` changes and snapshot paths.
+  Showcase section) and the library entries named; report frames, SFX, `edit.py` changes and snapshot paths. Give each effect
+  agent the part of **Effects with a script of their own** above that its effects need: which of their scripts run, word for word
+  with their limits, and the folder name each must keep.
 - Give each agent everything Reel Kit's step 4 lists, and these limits, word for word in its prompt: "Work only inside PROJECT.
   Read KIT, never write in it. Read HOME/cards and HOME/fx (her own library), never write in them. Every command is one program and its words, spelled exactly as listed here, with no shell operators:
   `"PY" "KIT/pipeline/<script>.py" "PROJECT" …`, `"BIN/ffmpeg" -protocol_whitelist file,pipe …` (again before every further
@@ -146,14 +191,17 @@ As Reel Kit's step 3, with these changes:
   (one source, into PROJECT), and `"BIN/npx" --in "<your folder>" -y hyperframes@0.8.139 check`, `lint` or `snapshot --at <times>
   --no-end --describe false`, with no other word: your folder's whole path named with `--in`, and never `cd` (your shell stays in
   PROJECT, and a `cd` is refused); a card renders only itself, with `"BIN/npx" --in "<its folder>" -y hyperframes@0.8.139 render -q
-  delivery --quiet -o <id>.mp4`. Name every file a command reads or writes by its whole path: a card's files (`still.jpg` among
+  delivery --quiet -o <id>.mp4`; `"PY" "PROJECT/fx/<id>/<script>.py" …` for an effect's own script, only for the effects your
+  prompt says run theirs, in the effect's folder named after the library effect; never a `NAME=value` before a command
+  (`REEL_KIT_DEPTH_CPU=1` among them). Name every file a command reads or writes by its whole path: a card's files (`still.jpg` among
   them) in `PROJECT/cards/<id>/`, an effect's frames in its own folder under `PROJECT/work/`. Read, Glob and Grep are your tools for
   finding and reading files (`path` is the folder's whole path and the pattern is relative to it): Bash has no `find`, `grep` or
   `ls`. No web, no generators, no other agents, never render the video."
   Give the places spelled as the job below spells them, with no `PATH=` prefix.
 - Review every still at full size; send fixes back to the same agent. With no helper agents, build each yourself from the same brief.
 - Layered effects (the room, tracks, depth) as Reel Kit's step 4, with the room only from the take (`EMPTY`), a clip of it she gave
-  (`EMPTY_CLIP`), or her photo (`plate_finish.py --fill`). Never a generated background.
+  (`EMPTY_CLIP`), or her photo (`plate_finish.py --fill`). Never a generated background. Each effect's own script runs as
+  **Effects with a script of their own** above says, and only the ones it lists.
 - Then `build.py "PROJECT" --stills`.
 
 ### sound (Reel Kit's step 5)
