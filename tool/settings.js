@@ -18,10 +18,10 @@
 // and whether it is in a cloud folder are found here too.
 //
 //   node settings.js write --machine "<this Mac>" --root "<path to BRIMM Video>" --checkout "<path to BRIMM Video Studio>"
-//                          [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--drop-folder "<path>"] [--exports-folder "<whole path>"] [--switch-back] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off]
+//                          [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--drop-folder "<path>"] [--exports-folder "<whole path>"] [--switch-back] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven]
 //   node settings.js plan --machine "<this Mac>" --root "<path to BRIMM Video>" --checkout "<path to BRIMM Video Studio>"
-//                         [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--drop-folder "<path>"] [--exports-folder "<whole path>"] [--switch-back] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off]
-//   node settings.js set [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--exports-folder "<whole path>"] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off]
+//                         [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--drop-folder "<path>"] [--exports-folder "<whole path>"] [--switch-back] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven]
+//   node settings.js set [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--exports-folder "<whole path>"] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven]
 //   node settings.js sessions --teachings on --cli-account <email> --app-account <email>
 //   node settings.js sessions --teachings off
 //   node settings.js show
@@ -192,6 +192,7 @@ export function settingsFault(s) {
   if (s.app !== undefined && s.app !== "hyperframes" && s.app !== "off") return 'the editing app must be "hyperframes" or "off"';
   if (s.appHandover !== undefined && typeof s.appHandover !== "boolean") return "whether her chat is handed to the app must be true or false";
   if (s.mode !== undefined && s.mode !== "dev" && s.mode !== "off") return 'the mode must be "dev" or "off"';
+  if (s.updates !== undefined && s.updates !== "early" && s.updates !== "proven") return 'updates must be "early" or "proven"';
   return "";
 }
 
@@ -332,7 +333,7 @@ export function writeSettings(home, fields, remove = []) {
 const HELP = `This Mac's settings for episodes, kept in ~/Library/Application Support/BRIMM Video/settings.json.
 
   node settings.js write --machine "<this Mac>" --root "<path to BRIMM Video>" --checkout "<path to BRIMM Video Studio>"
-                               [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--drop-folder "<path>"] [--exports-folder "<whole path>"] [--switch-back] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off]
+                               [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--drop-folder "<path>"] [--exports-folder "<whole path>"] [--switch-back] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven]
                                write them, as install.sh --machine does, and say where. The settings of the switch that it
                                is told are written with them, read as set reads them, and any setting it is not told is
                                kept. It refuses a value that will not do. Unlike set it changes the drop folder watched
@@ -357,7 +358,7 @@ const HELP = `This Mac's settings for episodes, kept in ~/Library/Application Su
                                a Mac has marked, nor a folder inside one. On a Mac with a drop folder of its own, --drop goes
                                back to one in Dropbox only with --switch-back
   node settings.js plan --machine "<this Mac>" --root "<path to BRIMM Video>" --checkout "<path to BRIMM Video Studio>"
-                               [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--drop-folder "<path>"] [--exports-folder "<whole path>"] [--switch-back] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off]
+                               [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--drop-folder "<path>"] [--exports-folder "<whole path>"] [--switch-back] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven]
                                say what write would write, whole, as JSON, but for the emails of the accounts of the
                                teachings from sessions, shown as (not shown), and then the import it will be (always light),
                                the drop folder as it is now and as it will be, and the exports folder it will be, a line
@@ -365,13 +366,14 @@ const HELP = `This Mac's settings for episodes, kept in ~/Library/Application Su
                                which) and whether macOS may ask about reading it; and, when the folder watched changes, the
                                old one's whole path; or why it would refuse it. Nothing is written. install.sh asks this
                                before it changes anything
-  node settings.js set [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--exports-folder "<whole path>"] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off]
+  node settings.js set [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--exports-folder "<whole path>"] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven]
                                change the settings of the switch to the light import, and say what changed. Any other
                                setting is kept. It does not change the drop folder: it is switched by the installer, which
                                makes the new folder, marks it and points the import at it, after it has checked the old one.
                                A change of it is refused, and nothing is changed: it says the installer's line that shows
                                what the switch would do. --mode dev marks this Mac as Jason's development Mac, which the app
-                               never takes over; --mode off takes the mark away.
+                               never takes over; --mode off takes the mark away. --updates early makes this Mac take a new version as soon as it
+                               is published, and proven once it is promoted.
   node settings.js sessions --teachings on --cli-account <email> --app-account <email>
                                record that Jason has checked that the setting letting Anthropic train on chats is off on
                                both accounts that touch a session, the one the claude command is signed in to and the one
@@ -918,6 +920,10 @@ export const SETTABLE = {
   "--mode": {
     field: "mode", takes: "dev or off", read: (v) => (v === "dev" || v === "off" ? v : undefined), said: String,
     otherwise: "off", subject: "This Mac's mode", be: "is", was: "it was"
+  },
+  "--updates": {
+    field: "updates", takes: "early or proven", read: (v) => (v === "early" || v === "proven" ? v : undefined), said: String,
+    otherwise: "proven", subject: "This Mac's updates", be: "are", was: "they were"
   }
 };
 
@@ -934,6 +940,9 @@ export const appHandoverOn = (s) => Boolean(s && s.appHandover === true);
     "dev" for a git checkout and "installed" for an app's copy, and no program puts this mark on. A marked Mac is never planned or
     written for an app's copy (Studio app phase 5). */
 export const devMarked = (s) => s?.mode === "dev";
+
+/** Which releases this Mac takes: early takes a release when it is published, proven once it is promoted; only "early" makes a Mac early. */
+export const updatesOf = (settings) => (settings?.updates === "early" ? "early" : "proven");
 
 /** The one line `plan` and `write` say when the checkout they are told is an app's copy and this Mac carries the mark. */
 export const DEV_REFUSAL = 'Not written: this Mac is marked as Jason\'s development Mac ("mode": "dev" in its settings), and the app does not take it over. Its settings are as they were.';
@@ -1099,6 +1108,7 @@ function show(home, say, now, build) {
   if (isSet(s.proxyPort)) say(`  Her folder's proxy port:  ${s.proxyPort}`);
   if (s.app !== undefined) say(`  The editing app:  ${s.app}`);
   if (s.appHandover !== undefined) say(`  Her chat handed to the app:  ${s.appHandover ? "on" : "off"}`);
+  if (s.updates !== undefined) say(`  Updates:  ${s.updates}`);
   return 0;
 }
 
