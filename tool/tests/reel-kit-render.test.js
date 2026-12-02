@@ -14,7 +14,7 @@ import { metaNameOf, metaOf } from "../exports.js";
 import { hfDir, kitDir, reelKitHome, venvPython } from "../reel-kit.js";
 import { markReady } from "./reel-kit-ready.js";
 import { compositionFingerprint, projectDirOf, readState, writeState } from "../reel-kit-project.js";
-import { MACH_SERVICES, RENDER_SAY, copyProject, renderProfile, renderReelKit, renderWhy, sweepCopies, writeMeta } from "../reel-kit-render.js";
+import { MACH_SERVICES, RENDER_SAY, copyProject, renderProfile, renderReelKit, renderWhy, writeMeta } from "../reel-kit-render.js";
 import { asideDir, macLock, macWorkerFile, noteOwnFile } from "../reel-kit-worker.js";
 import { workerSandbox } from "../reel-kit-worker-tools.js";
 import { factsOf, workFolder } from "../settings.js";
@@ -169,41 +169,23 @@ describe("the headless render", () => {
     assert.ok(w.reelKitRuns().filter((run) => run.script === "render.py").every((run) => run.args.includes("--no-deliver")));
   });
 
-  it("leaves no copy beside the source clip", async () => {
-    // A render whose deliver left its copies in its copy's source/ (fix round 3: the project's own source/ is never swept), a link there
-    // with such a name, and her own files.
+  it("leaves no copy beside the source clip, and moves nothing to the Trash", async () => {
+    // V3: a render always runs with --no-deliver, so Reel Kit's deliver never runs, and whatever the render's code leaves in its copy's
+    // source/ (here the copies a deliver would leave, and a link with such a name) goes with the copy, taken away whole. Nothing there is
+    // looked for by its path after the render's code had the copy, and nothing is moved to the Trash: neither a copy nor a file of hers.
     const w = world({ scenario: "deliver deliver-link" });
     const source = join(w.dir, "source");
     writeFileSync(join(w.outside, "hers.mp4"), "HERS");
     writeFileSync(join(source, "notes.mp4"), "NOT A COPY");
-    const lines = [];
-    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, log: (line) => lines.push(line) });
+    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, w.deps);
     assert.equal(r.ok, true, r.why);
-    assert.deepEqual(readdirSync(w.trash).sort(), [`${TITLE} v1 (phone).mp4`, `${TITLE} v1.mp4`]);
-    assert.ok(lines.some((line) => line.includes(`${TITLE} v2.mp4`)), "the link was refused and left, never followed");
+    assert.equal(w.reelKitRuns().filter((run) => run.script === "render.py").length, 1, "the render ran, and left its copies in its copy");
+    assert.deepEqual(w.trashed, [], "nothing was moved to the Trash");
+    assert.deepEqual(readdirSync(w.trash), []);
+    assert.ok(!existsSync(cloneOf(w)), "the copy, and what it left in its source/, is taken away whole");
     assert.deepEqual(readdirSync(source).sort(), ["clip.mp4", "notes.mp4"]);
     assert.equal(readFileSync(join(w.outside, "hers.mp4"), "utf8"), "HERS");
     assert.equal(readFileSync(w.src, "utf8"), "THE 4K COPY");
-    // sweepCopies alone: only the two names, only plain files, only to the Trash.
-    writeFileSync(join(source, `${TITLE} v1.mp4`), "A COPY");
-    writeFileSync(join(source, `${TITLE} v1 (phone).mp4`), "A PHONE COPY");
-    symlinkSync(join(w.outside, "hers.mp4"), join(source, `${TITLE} v2.mp4`));
-    assert.deepEqual(sweepCopies(source, TITLE, { trash: () => true, except: [`${TITLE} v1.mp4`, `${TITLE} v1 (phone).mp4`, `${TITLE} v2.mp4`] }), { trashed: [], left: [], refused: false }, "a name it is told to leave is left");
-    rmSync(join(source, `${TITLE} v1.mp4`));
-    rmSync(join(source, `${TITLE} v1 (phone).mp4`));
-    writeFileSync(join(source, `${TITLE} v3.mp4`), "A COPY");
-    mkdirSync(join(source, `${TITLE} v4.mp4`));
-    const swept = sweepCopies(source, TITLE, { trash: w.deps.trash });
-    assert.deepEqual(swept.trashed, [`${TITLE} v3.mp4`]);
-    assert.deepEqual(swept.left.sort(), [`${TITLE} v2.mp4`, `${TITLE} v4.mp4`]);
-    // A source folder that is a link is never looked in.
-    const linked = join(w.home, "linked source");
-    symlinkSync(source, linked);
-    assert.deepEqual(sweepCopies(linked, TITLE, { trash: w.deps.trash }), { trashed: [], left: [], refused: true });
-    // Reel Kit's own title rule: the characters a file name can't hold are left out.
-    writeFileSync(join(source, "Why: costs v1.mp4"), "X");
-    writeFileSync(join(source, "Why costs v1.mp4"), "A COPY");
-    assert.deepEqual(sweepCopies(source, "Why costs?", { trash: w.deps.trash }).trashed, ["Why costs v1.mp4"]);
   });
 
   it("writes the meta record exports.js reads, pointing at the render", async () => {
@@ -560,7 +542,7 @@ describe("fix round 1: what the render may not take for its own", () => {
     assert.ok(!existsSync(cloneOf(w)), "the copy is taken away");
   });
 
-  it("fix round 3: sweeps the copies in the render's copy of source/, never the project's own", async () => {
+  it("fix round 3: never touches the project's own source/, and the copy's goes with the copy", async () => {
     // Her own files in the project's source/, named as Reel Kit's copies are, and a render whose deliver left its copies in its copy's source/.
     const w = world({ scenario: "deliver" });
     const source = join(w.dir, "source");
@@ -568,10 +550,10 @@ describe("fix round 1: what the render may not take for its own", () => {
     writeFileSync(join(source, `${TITLE} v7 (phone).mp4`), "HERS TOO");
     const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, w.deps);
     assert.equal(r.ok, true, r.why);
-    assert.deepEqual(readdirSync(source).sort(), [`${TITLE} v7 (phone).mp4`, `${TITLE} v7.mp4`, "clip.mp4"], "the project's source/ is never swept");
+    assert.deepEqual(readdirSync(source).sort(), [`${TITLE} v7 (phone).mp4`, `${TITLE} v7.mp4`, "clip.mp4"], "the project's source/ is never looked in");
     assert.equal(readFileSync(join(source, `${TITLE} v7.mp4`), "utf8"), "HERS");
-    assert.ok(w.trashed.length > 0 && w.trashed.every((path) => path.startsWith(`${cloneOf(w)}/source/`)), "only the copy's source/ is swept");
-    assert.deepEqual(readdirSync(w.trash).sort(), [`${TITLE} v1 (phone).mp4`, `${TITLE} v1.mp4`], "only what the render left, never a clone of hers");
+    assert.deepEqual(w.trashed, [], "nothing goes to the Trash");
+    assert.ok(!existsSync(cloneOf(w)), "what the render left in its copy goes with the copy");
   });
 
   it("fix round 3: a find before the run is recorded as planted, not as an odd render", async () => {
