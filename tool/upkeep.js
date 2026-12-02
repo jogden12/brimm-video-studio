@@ -115,6 +115,63 @@ export function finishWith({ node, engine, app, tools, env, spawn: start = spawn
   });
 }
 
+/** The engine's finish for a run in `env`: finishWith, in engineEnv(env, tools). A run that names a home of its own (BRIMM_VIDEO_HOME,
+    which only a test or a by-hand run sets) starts nothing and gives { code: "busy" }, so that the record stays as it was and the run
+    ends with "none", as the kick is held back for it: the engine works only on the real HOME, so its update would be of this Mac and
+    not of the home the run decided on. Nor is the engine ever handed BRIMM_VIDEO_HOME, since its installer would then write launch
+    agents from a made-up home. */
+export function engineFinish(env, { node, engine, app, tools, spawn: start }) {
+  if (env.BRIMM_VIDEO_HOME !== undefined) return Promise.resolve({ code: "busy" });
+  return finishWith({ node, engine, app, tools, env: engineEnv(env, tools), spawn: start });
+}
+
+/** The modules only the run loads, so that begin, handed and ended stay quick: setup's checks, Studio Check, the feed's check and the
+    status's names. */
+const loadRun = () => Promise.all([import("./setup/checks.js"), import("./health.js"), import("./update-check.js"), import("./health-status.js")]);
+
+/**
+ * The run's deps beyond the command line's, as upkeepMain takes them, for the copy whose checkout is `checkout`: its app is three
+ * folders up, its tools in the app's node folder, and its engine in its own tool/setup. `load` gives the run's modules (loadRun's);
+ * one that cannot be loaded is a throw in the run, which still prints its one line, since kind is asked first and throws it. `spawn`
+ * starts the engine (node's own when it is not given).
+ */
+export async function runDeps({ home, checkout, build, now, env, load = loadRun, spawn: start }) {
+  const app = resolve(checkout, "..", "..", "..");
+  const tools = join(app, "Contents", "Resources", "node", "bin");
+  const node = process.execPath;
+  const engine = join(checkout, "tool", "setup", "engine.js");
+  let loaded = null;
+  let loadFault = null;
+  try {
+    loaded = await load();
+  } catch (e) {
+    loadFault = e;
+  }
+  const [{ kindOf }, { studioCheck }, { checkForUpdate }, { localStatusFile }] = loaded ?? [{}, {}, {}, {}];
+  return {
+    kind: () => {
+      if (loadFault) throw loadFault;
+      return kindOf({ home, checkout });
+    },
+    holder: () => runLockHolder({ home }),
+    takeLock: () => takeRunLock({ home }),
+    releaseLock: () => releaseRunLock({ home }),
+    idle: () => idleWhy({ home }),
+    quiet: () => quietWhy({ home, now: now() }),
+    finish: () => engineFinish(env, { node, engine, app, tools, spawn: start }),
+    check: () => studioCheck({ home, app, tools, build, now: now() }),
+    status: () => {
+      try {
+        const status = JSON.parse(readFileSync(localStatusFile(home), "utf8"));
+        return status !== null && typeof status === "object" && !Array.isArray(status) ? status : null;
+      } catch (e) {
+        return null;
+      }
+    },
+    look: ({ updates }) => checkForUpdate({ build, home, now: now(), updates, maxAgeMs: UPKEEP_LOOK_MS })
+  };
+}
+
 /** The time `at` (an ISO time) gives, as ms. */
 const msOf = (at) => Date.parse(at);
 
@@ -274,8 +331,9 @@ if (isMain(import.meta.url)) {
     process.exit(2);
   }
   // The import's background job is asked to look only by a run that names no other home: the app never sets BRIMM_VIDEO_HOME, and
-  // every test and by-hand run with a home of its own does, so none of them asks this Mac's own job to look. It may hold this command
-  // KICK_TIMEOUT_MS at most, and how it ends is not minded.
+  // every test and by-hand run with a home of its own does, so none of them asks this Mac's own job to look (nor starts the engine's
+  // finish: engineFinish). It may hold this command KICK_TIMEOUT_MS at most, and how it ends is not minded. The kick is busy.js's own
+  // (its isMain block), which busy.js does not export: the two are kept the same by hand.
   const kick = process.env.BRIMM_VIDEO_HOME ? undefined : () => spawnSync("/bin/launchctl", ["kickstart", `gui/${process.getuid()}/${AGENT_LABEL}`], { stdio: "ignore", timeout: KICK_TIMEOUT_MS });
   const argv = process.argv.slice(2);
   const home = studioHome();
@@ -292,43 +350,7 @@ if (isMain(import.meta.url)) {
     say: (line) => process.stdout.write(`${line}\n`),
     sayError: (line) => process.stderr.write(`${line}\n`)
   };
-  if (argv.length === 0) {
-    // Only the run loads Studio Check, the feed's check and setup's checks: begin, handed and ended stay quick.
-    const app = resolve(checkout, "..", "..", "..");
-    const tools = join(app, "Contents", "Resources", "node", "bin");
-    const node = process.execPath;
-    const engine = join(checkout, "tool", "setup", "engine.js");
-    // A module that cannot be loaded is a throw in the run, which still prints its one line: kind is asked first, and throws it.
-    let loaded = null;
-    let loadFault = null;
-    try {
-      loaded = await Promise.all([import("./setup/checks.js"), import("./health.js"), import("./update-check.js"), import("./health-status.js")]);
-    } catch (e) {
-      loadFault = e;
-    }
-    const [{ kindOf }, { studioCheck }, { checkForUpdate }, { localStatusFile }] = loaded ?? [{}, {}, {}, {}];
-    Object.assign(deps, {
-      kind: () => {
-        if (loadFault) throw loadFault;
-        return kindOf({ home, checkout });
-      },
-      holder: () => runLockHolder({ home }),
-      takeLock: () => takeRunLock({ home }),
-      releaseLock: () => releaseRunLock({ home }),
-      idle: () => idleWhy({ home }),
-      quiet: () => quietWhy({ home, now: now() }),
-      finish: () => finishWith({ node, engine, app, tools, env: engineEnv(process.env, tools) }),
-      check: () => studioCheck({ home, app, tools, build, now: now() }),
-      status: () => {
-        try {
-          const status = JSON.parse(readFileSync(localStatusFile(home), "utf8"));
-          return status !== null && typeof status === "object" && !Array.isArray(status) ? status : null;
-        } catch (e) {
-          return null;
-        }
-      },
-      look: ({ updates }) => checkForUpdate({ build, home, now: now(), updates, maxAgeMs: UPKEEP_LOOK_MS })
-    });
-  }
+  // Only the run loads Studio Check, the feed's check and setup's checks: begin, handed and ended stay quick.
+  if (argv.length === 0) Object.assign(deps, await runDeps({ home, checkout, build, now, env: process.env }));
   process.exitCode = await upkeepMain(argv, deps);
 }

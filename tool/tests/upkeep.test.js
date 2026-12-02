@@ -14,7 +14,7 @@ import { kindOf } from "../setup/checks.js";
 import { writeSetUp } from "../set-up.js";
 import { writeSettings } from "../settings.js";
 import { readUpkeep, upkeepNoteFile, writeUpkeep } from "../upkeep-record.js";
-import { engineEnv, finishWith, upkeepMain } from "../upkeep.js";
+import { engineEnv, engineFinish, finishWith, runDeps, upkeepMain } from "../upkeep.js";
 
 const NOW = Date.parse("2026-12-05T14:00:00.000Z");
 const INSTALLED = { mode: "installed", version: "1.0.0", build: 5, commit: "0123456789abcdef0123456789abcdef01234567", short: "0123456", feed: "https://updates.example.invalid/appcast.xml", channel: "stable", support: "", broken: false };
@@ -496,6 +496,54 @@ describe("upkeep's run", () => {
       assert.deepEqual(await finishWith({ node: join(dir, "no node here"), engine: silent, app: "/A", tools: "/T", env }), { code: "engine" });
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a run with a home of its own never starts the engine, which works only on the real HOME", async () => {
+    const started = [];
+    const spawn = (...args) => {
+      started.push(args);
+      throw new Error("not started in a test");
+    };
+    const paths = { node: "/A/node", engine: "/A/engine.js", app: "/A/BRIMM Video Studio.app", tools: "/A/tools", spawn };
+    assert.deepEqual(await engineFinish({ BRIMM_VIDEO_HOME: "/h", HOME: "/Users/her" }, paths), { code: "busy" });
+    assert.equal(started.length, 0);
+    // Without one, the engine is started once, with the real HOME and no BRIMM_VIDEO_HOME.
+    assert.deepEqual(await engineFinish({ HOME: "/Users/her", PATH: "/opt/homebrew/bin" }, paths), { code: "engine" });
+    assert.equal(started.length, 1);
+    assert.equal(started[0][0], "/A/node");
+    assert.equal(started[0][2].env.HOME, "/Users/her");
+    assert.equal("BRIMM_VIDEO_HOME" in started[0][2].env, false);
+
+    // The run's own deps, on a made-up installed Mac that is unfinished: nothing is started, the record stays as it was, and the run
+    // says none.
+    const w = world({ setUp: null });
+    try {
+      started.length = 0;
+      const made = await runDeps({ home: w.home, checkout: w.deps.checkout, build: INSTALLED, now: () => NOW, env: { BRIMM_VIDEO_HOME: w.home, HOME: join(w.dir, "real") }, spawn });
+      const r = await run(w, { kind: made.kind, holder: made.holder, finish: made.finish });
+      assert.deepEqual(r.line, { next: "none", updates: "proven" });
+      assert.equal(started.length, 0);
+      assert.deepEqual(readUpkeep(w.home), { version: 1, finish: null, outcome: null, looked: null });
+      assert.deepEqual(w.out.errors, []);
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("a run whose modules cannot be loaded still prints its one line, and says only the error's code", async () => {
+    const w = world();
+    try {
+      const load = async () => {
+        throw Object.assign(new Error("Cannot find module /Users/someone/x.js"), { code: "ERR_MODULE_NOT_FOUND" });
+      };
+      const made = await runDeps({ home: w.home, checkout: w.deps.checkout, build: INSTALLED, now: () => NOW, env: {}, load });
+      const r = await run(w, made);
+      assert.equal(r.code, 0);
+      assert.equal(r.said[0], '{"next":"none","updates":"proven"}');
+      assert.deepEqual(w.out.errors, ["ERR_MODULE_NOT_FOUND"]);
+    } finally {
+      w.cleanup();
     }
   });
 
