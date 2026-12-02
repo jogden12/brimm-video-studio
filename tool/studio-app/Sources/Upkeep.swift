@@ -159,6 +159,30 @@ func timeUp(now: Double, began: Double, unpackingSince: Double?) -> UpkeepAct? {
     return now - began >= upkeepUpdateLimit ? .end("timeout") : nil
 }
 
+/// The windowless update's one decision to end. The updater's calls can arrive inside a program upkeep runs on the main thread, while
+/// an outcome is still being written, so the end is marked decided before anything of it runs; once it is decided no other act is
+/// taken, no second outcome is ever written, and "ended" is never sent twice.
+struct UpkeepDecision {
+    /// Whether the run's end is decided.
+    private(set) var decided = false
+
+    /// Whether `act` may be acted on: every act until the end is decided, and none after it. An act that ends the run, an end with an
+    /// outcome's code or the end while an update is being installed, decides it here, before it is acted on.
+    mutating func take(_ act: UpkeepAct) -> Bool {
+        switch act {
+        case .end, .endInstalling: return takeEnd()
+        case .keepWaiting, .handOver: return !decided
+        }
+    }
+
+    /// Whether the run may end now, as the hand-over's end does: only once, and this decides it.
+    mutating func takeEnd() -> Bool {
+        guard !decided else { return false }
+        decided = true
+        return true
+    }
+}
+
 /// Whether the hand-over goes: on the gate's go, the second idle answer, with no other copy of the app running.
 func handOverGoes(_ gate: GateNext, otherCopy: Bool) -> Bool { gate == .go && !otherCopy }
 

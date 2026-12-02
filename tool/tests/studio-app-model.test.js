@@ -767,6 +767,29 @@ describe("the app's sources", () => {
     assert.ok(!text.includes("unpackingSince == nil"), "the unpack limit still counts from the first unpacking");
   });
 
+  // waitUntilExit turns the main run loop, so the updater's calls can arrive inside any program upkeep runs, the first outcome's
+  // "ended" among them. The end is marked decided before anything of it runs, no decided result is ever written over, and nothing
+  // more is started from the bundle once the end is decided.
+  it("upkeep takes one outcome, decided before anything of it runs, and never sends ended twice", () => {
+    const text = codeOf(source("UpkeepMain.swift"));
+    const update = topLevel(text, "func runSilentUpdate(");
+    assert.ok(update.includes("var decision = UpkeepDecision()"), "upkeep keeps no decision");
+    const outcome = body(update, "func outcome(_ act: UpkeepAct) -> Int32? {");
+    const taken = outcome.indexOf("guard decision.take(act) else { return nil }");
+    assert.ok(taken >= 0 && taken < outcome.indexOf("switch act"), "outcome acts before it marks the decision taken");
+    for (const at of indexesOf(update, "outcome(")) {
+      if (update.slice(at - "func ".length, at) === "func ") continue;
+      assert.equal(update.slice(at - "if let status = ".length, at), "if let status = ", "an outcome is written over the result without asking whether one was decided");
+    }
+    assert.ok(!/\bresult = outcome\(/.test(update), "a result is written over by a later outcome");
+    const loop = update.slice(update.indexOf("updater.checkInBackground()"));
+    const marked = loop.indexOf("keepMarker()");
+    assert.ok(marked >= 0 && loop.slice(marked, loop.indexOf("\n", loop.indexOf("\n", marked) + 1)).includes("if result != nil { continue }"), "a result decided while the marker was written does not end the loop at once");
+    const handed = loop.indexOf('_ = upkeep(["handed"])');
+    const goes = loop.lastIndexOf("if handOverGoes(", handed);
+    assert.ok(goes >= 0 && loop.slice(goes, handed).includes("decision.takeEnd()"), "the hand-over's end is not decided before handed runs");
+  });
+
   it("upkeep starts no updater it cannot keep the marker for, and the hand-over asks twice more", () => {
     const text = codeOf(source("UpkeepMain.swift"));
     const update = topLevel(text, "func runSilentUpdate(");

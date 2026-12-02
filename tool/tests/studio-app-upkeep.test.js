@@ -253,6 +253,22 @@ describe("the updater's cycle", { skip: noChecker }, () => {
     assert.deepEqual(ask("time-up", ["1300", "0", "700"]), { act: "handOver", code: null });
   });
 
+  // The updater's calls can arrive inside a program upkeep runs on the main thread, while the first outcome is still being written:
+  // the end is marked decided before anything of it runs, so no second outcome is ever taken and "ended" is never sent twice.
+  it("the run's end is decided once, before anything of it runs, and no act is taken after it", () => {
+    const decide = (...acts) => ask("decide", acts);
+    assert.deepEqual(decide("end:none", "end:none"), [true, false]);
+    assert.deepEqual(decide("end:timeout", "endInstalling"), [true, false]);
+    assert.deepEqual(decide("endInstalling", "end:none"), [true, false]);
+    assert.deepEqual(decide("end:none", "handOver", "keepWaiting"), [true, false, false]);
+    // Nothing ends the run until an end is taken: waiting and the hand-over decide nothing.
+    assert.deepEqual(decide("keepWaiting", "handOver", "keepWaiting", "handOver", "endInstalling"), [true, true, true, true, true]);
+    // The hand-over's own end is taken the same way: an install under way that was decided first stops it, and it stops a later one.
+    assert.deepEqual(decide("handOver", "endInstalling", "handed"), [true, true, false]);
+    assert.deepEqual(decide("handOver", "handed", "endInstalling"), [true, true, false]);
+    assert.deepEqual(decide("handed", "handed"), [true, false]);
+  });
+
   it("the hand-over goes only on the second idle answer with no other copy", () => {
     assert.equal(ask("hand-over", ["go", "no"]), true);
     assert.equal(ask("hand-over", ["go", "yes"]), false);

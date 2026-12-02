@@ -755,6 +755,23 @@ func checkTimeUp(_ args: [String]) -> Never {
     emit(upkeepActValue(act))
 }
 
+/// decide <act>…: whether each act in turn is taken by one UpkeepDecision. An act is keepWaiting, handOver, endInstalling,
+/// end:<code>, or handed for the hand-over's own end.
+func checkDecide(_ args: [String]) -> Never {
+    var decision = UpkeepDecision()
+    emit(atLeast(1, args, "decide").map { word -> Bool in
+        switch word {
+        case "keepWaiting": return decision.take(.keepWaiting)
+        case "handOver": return decision.take(.handOver)
+        case "endInstalling": return decision.take(.endInstalling)
+        case "handed": return decision.takeEnd()
+        default:
+            guard word.hasPrefix("end:") else { fail("\"\(word)\" is not keepWaiting, handOver, endInstalling, end:<code> or handed.") }
+            return decision.take(.end(String(word.dropFirst("end:".count))))
+        }
+    })
+}
+
 /// hand-over <again|go|wait|cannotTell> <other copy yes|no>.
 func checkHandOver(_ args: [String]) -> Never {
     let words = exactly(2, args, "hand-over")
@@ -837,6 +854,7 @@ case "other-copies": checkOtherCopies(rest)
 case "after-updater": checkAfterUpdater(rest)
 case "unpacking-after": checkUnpackingAfter(rest)
 case "time-up": checkTimeUp(rest)
+case "decide": checkDecide(rest)
 case "hand-over": checkHandOver(rest)
 case "window-may-check": checkWindowMayCheck(rest)
 case "upkeep-sentences": checkUpkeepSentences(rest)

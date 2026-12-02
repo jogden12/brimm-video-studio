@@ -131,10 +131,15 @@ func runSilentUpdate(app: String, updates: String) -> Int32 {
     var result: Int32?
     var handingOver = false
     var unpackingSince: Double?
+    var decision = UpkeepDecision()
 
-    /// What follows `act`: nothing yet, or the program's status. A hand-over starts the two-idle count afresh and asks at once: the
-    /// design's step 6 asks twice more, and the idle answers of step 3, from before the download, are not counted again.
+    /// What follows `act`: nothing yet, or the program's status, nil too for an act taken after the end was decided. The decision is
+    /// marked taken before anything of the act runs: an updater's call that arrives inside the program run below, while waitUntilExit
+    /// turns the run loop, is never taken as a second outcome, and "ended" is never sent twice. A hand-over starts the two-idle count
+    /// afresh and asks at once: the design's step 6 asks twice more, and the idle answers of step 3, from before the download, are not
+    /// counted again.
     func outcome(_ act: UpkeepAct) -> Int32? {
+        guard decision.take(act) else { return nil }
         switch act {
         case .keepWaiting:
             return nil
@@ -161,23 +166,26 @@ func runSilentUpdate(app: String, updates: String) -> Int32 {
     updater.onSaid = { said in
         guard result == nil else { return }
         unpackingSince = unpackingAfter(said, since: unpackingSince, now: awake())
-        result = outcome(afterUpdater(said, handingOver: handingOver, unpackingBegan: unpackingSince != nil))
+        if let status = outcome(afterUpdater(said, handingOver: handingOver, unpackingBegan: unpackingSince != nil)) { result = status }
     }
     updater.checkInBackground()
     let began = awake()
+    // A result decided inside a program run here, the marker's or idle-why's, ends the loop at its top, and is never written over.
     while true {
         if let decided = result { return decided }
         keepMarker()
+        if result != nil { continue }
         if !handingOver, let act = timeUp(now: awake(), began: began, unpackingSince: unpackingSince) {
-            result = outcome(act)
+            if let status = outcome(act) { result = status }
             continue
         }
-        // 6: the hand-over goes on two idle answers in a row with no other copy running, however long that takes.
+        // 6: the hand-over goes on two idle answers in a row with no other copy running, however long that takes. Its end is decided
+        // as an outcome's is, before handed runs, so an install under way decided during idle-why stops it, and it stops a later one.
         if handingOver && awake() - lastAsked >= checkEvery {
             lastAsked = awake()
             let next = idle(before: idleBefore)
             idleBefore = idleAfter(next, before: idleBefore)
-            if handOverGoes(next, otherCopy: copies()) {
+            if handOverGoes(next, otherCopy: copies()), decision.takeEnd() {
                 _ = upkeep(["handed"])
                 return 75
             }
