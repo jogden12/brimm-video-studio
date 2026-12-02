@@ -132,7 +132,7 @@ if (( want_print )) && [[ -n $promote ]]; then
   for line in \
     "ship.js release: build $promote's commit and when it was published, from shipped.json" \
     "git fetch origin main" \
-    "ship.js last-promoted, and git diff --name-only from that build's commit to build $promote's" \
+    "ship.js last-promoted, and git diff --no-renames --name-only from that build's commit to build $promote's" \
     "the canary: fleet.js canary, unless --without-canary is given" \
     "ship.js verdict, with the flags given" \
     "ship.js promote: the appcast with build $promote's beta tag taken off, written to appcast.xml.promoting" \
@@ -218,14 +218,15 @@ if [[ -n $promote ]]; then
   c=${line%%$'\t'*} published=${line#*$'\t'}
 
   # The files changed since the last promoted build's commit, which the verdict reads for the lock's files. With no build promoted
-  # before, the verdict is given - in their place.
+  # before, the verdict is given - in their place. Renames are turned off, so that a file moved or renamed out of the lock is listed
+  # under its old name as well as its new one, and paths are not quoted, so that each line is the path as it is.
   limited $promote_step git -C "$repo" fetch origin main || stop "origin/main could not be fetched, so build $n was not promoted."
   promote_into $run/last-promoted.txt node $here/ship.js last-promoted "$shipped" || refused $run/last-promoted.txt
   base=$(<$run/last-promoted.txt)
   changed=-
   rm -f $run/changed.txt
   if [[ -n $base ]]; then
-    promote_into $run/changed.txt git -C "$repo" diff --name-only "$base" "$c" ||
+    promote_into $run/changed.txt git -C "$repo" -c core.quotePath=false diff --no-renames --name-only "$base" "$c" ||
       stop "The files changed since the last promoted build could not be listed, so build $n was not promoted."
     changed=$run/changed.txt
   fi

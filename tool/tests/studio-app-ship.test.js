@@ -320,11 +320,11 @@ exit 0
   writeFileSync(join(bucket, "appcast.xml"), promoted ? appcastTo(5, { betaFrom: 5 }) : appcastTo(4));
   const shippedFile = join(releases, "shipped.json");
   const promoted4 = ago(4 * DAY);
-  // Writes shipped.json with build 4 and build 5, build 5 of `commit5` published at `published5`.
-  const writeShipped = ({ commit5 = main, published5 = ago(2 * DAY) } = {}) =>
+  // Writes shipped.json with build 4 of `commit4` and build 5 of `commit5`, build 5 published at `published5`.
+  const writeShipped = ({ commit4 = early, commit5 = main, published5 = ago(2 * DAY) } = {}) =>
     writeFileSync(
       shippedFile,
-      `${JSON.stringify({ version: 1, releases: [releaseRecord(4, early, ago(5 * DAY), promoted4), releaseRecord(5, commit5, published5)] }, null, 2)}\n`,
+      `${JSON.stringify({ version: 1, releases: [releaseRecord(4, commit4, ago(5 * DAY), promoted4), releaseRecord(5, commit5, published5)] }, null, 2)}\n`,
     );
   if (promoted) writeShipped();
   // fleet.js's stand-in, beside the copy's ship.sh: it writes its line into $RAN, prints $FLEET_SAYS, and ends with 0 only when that is ok.
@@ -872,6 +872,26 @@ describe("ship.sh --promote", { skip: notAMac }, () => {
       assert.equal(r.status, 0, said(r));
       assert.equal(linesOf(r.stdout).at(-1), PROMOTED(5));
       assert.deepEqual(w.shipped().releases.find((x) => x.build === 5).flags, ["without-canary", "lock-checked"]);
+    }));
+
+  it("a lock's file moved out of the lock needs --lock-checked too", () =>
+    inPromoteWorld((w) => {
+      // git sees the move as a rename, and lists only its new name unless renames are turned off.
+      const guard = `#!/bin/sh\n${"echo a made-up guard\n".repeat(20)}`;
+      const base = w.commit("guard", () => {
+        mkdirSync(join(w.tool, "studio"));
+        writeFileSync(join(w.tool, "studio", "guard.sh"), guard);
+      });
+      const moved = w.commit("moved", () => w.git("mv", "tool/studio/guard.sh", "tool/guard.sh"));
+      w.setMain(moved);
+      w.writeShipped({ commit4: base, commit5: moved });
+      const refused = promote(w, ["5", "--without-canary"]);
+      assert.equal(refused.status, 1, said(refused));
+      assert.equal(linesOf(refused.stdout).at(-1), lockChanged(5, ["tool/studio/guard.sh"]));
+      assert.deepEqual(cfLines(w), []);
+      const r = promote(w, ["5", "--without-canary", "--lock-checked"]);
+      assert.equal(r.status, 0, said(r));
+      assert.equal(linesOf(r.stdout).at(-1), PROMOTED(5));
     }));
 
   it("an appcast that cannot be put leaves the build unpromoted", () =>
