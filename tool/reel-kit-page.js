@@ -40,7 +40,8 @@ export function plainTree(dir) {
     written whole, in Studio's own place) and `base` (the environment's base: HOME and LANG). In this order:
     - KIT's storyboard/serve.py must be there: `{ why: "kit" }` when it is not;
     - the storyboard folder is found by going into it from the project itself (reel-kit-state.js pinned): only a real folder there,
-      reached by no link, with a notes file that is a plain file or none yet, and looked over there by its own names (plainTree).
+      reached by no link, with a notes file that is a plain file or none yet, no entry named `storyboard` (which the page program
+      would serve in its place), and looked over there by its own names (plainTree).
       Its real path is taken there, in the folder, never by resolving its path, which sandboxed code could have pointed at any other
       folder just after it was looked at (that folder would then be the page's to read, and its notes file to write). `{ why:
       "folder" }` otherwise;
@@ -48,7 +49,7 @@ export function plainTree(dir) {
       at that path is no longer it; its notes.json to write; its own port and no other network) is written to `profileFile`:
       `{ why: "profile" }` when it can't be.
     Gives `{ program, args, env, storyboard }`: `program` and `args` are `sandbox-exec -f <profile> <Reel Kit's Python> -I <serve.py>
-    <storyboard> --port 8765` (the folder's real path, never the project: serve.py serves the folder it is given when it holds no
+    <storyboard> --port 8765` (the folder's real path, never the project: serve.py serves the folder it is given, as it holds no
     `storyboard` of its own), `env` Reel Kit's quiet environment, `storyboard` the folder's real path. Nothing is started here. */
 export function pageStart({ home, dir, checkout, facts, sandboxExec, profileFile, base }) {
   const python = venvPython(home);
@@ -68,6 +69,16 @@ export function pageStart({ home, dir, checkout, facts, sandboxExec, profileFile
         if (e.code !== "ENOENT") throw e;
       }
       if (notes !== null && !notes.isFile()) throw new Error("its notes file is not a plain file");
+      // The page program is handed this folder, and serves its `storyboard` instead when it has one (its own look, which folds
+      // case as this one does on the Mac's disk): that inner folder's page would be served, and her notes there, which the
+      // profile does not let it write, lost. So any entry of that name, of whatever kind, refuses the start.
+      let inner = null;
+      try {
+        inner = lstatSync("storyboard");
+      } catch (e) {
+        if (e.code !== "ENOENT") throw e;
+      }
+      if (inner !== null) throw new Error("it holds a storyboard of its own");
       // Looked over from inside it, by its own names.
       if (!plainTree(".")) throw new Error("it holds what is no plain file or folder of its own");
       return realpathSync.native(".");

@@ -204,11 +204,41 @@ const PAGE_MACH = Object.freeze([
   "com.apple.system.opendirectoryd.membership", "com.apple.cfprefsd.daemon", "com.apple.cfprefsd.agent"
 ]);
 
+/** What of the system the local page's Python reads, far less than a render (SYSTEM_READS): it runs one program, Python, which loads
+    its own install and the system's libraries and serves files on threads. Each place is kept for a reason, after the system's own
+    base profile (/System/Library/Sandbox/Profiles/system.sb and dyld-support.sb), and narrower than it:
+    - `/` itself (its working folder; the loader opens it to find its way);
+    - /System/Library: the system's frameworks (this Python links CoreFoundation) and CoreFoundation's own files there. The sealed
+      system volume, which holds nothing of hers. Not the whole of /System, which reaches the data volume (/System/Volumes/Data);
+    - /System/Cryptexes/OS and /System/Volumes/Preboot/Cryptexes/OS, the two spellings of where the loader's shared cache of the
+      system's libraries is kept;
+    - /usr/lib: the loader itself and the system's libraries (libSystem);
+    - /usr/share: the locale data Python reads at its start for her language, the time zone link and ICU's data CoreFoundation may
+      load. Sealed system data too. Not the rest of /usr: /usr/local is no system's;
+    - /private/var/db/timezone: the time zone database, read through /etc/localtime for the time each note is saved at;
+    - the devices it may open: /dev/null and /dev/zero, /dev/random and /dev/urandom (Python's random numbers), /dev/autofs_nowait
+      (which the C library opens to look at a path without mounting anything) and /dev/dtracehelper (the loader's, for DTrace).
+    Left out, as nothing the page does needs them: /Library, /opt/homebrew, /bin, /sbin, /usr/bin and /usr/local, every file of
+    /private/etc (its zone link is looked at, never read: the server's look up of its own name goes through the system's directory
+    service, which it asks by name, and so never reads /etc/hosts itself), /private/var/db/dyld and /private/var/select, /dev/tty
+    and /dev/fd. */
+const PAGE_SYSTEM_READS = Object.freeze([
+  ["literal", "/"], ["subpath", "/System/Library"], ["subpath", "/System/Cryptexes/OS"], ["subpath", "/System/Volumes/Preboot/Cryptexes/OS"], ["subpath", "/usr/lib"],
+  ["subpath", "/usr/share"], ["subpath", "/private/var/db/timezone"], ["literal", "/dev/null"], ["literal", "/dev/zero"], ["literal", "/dev/random"], ["literal", "/dev/urandom"],
+  ["literal", "/dev/autofs_nowait"], ["literal", "/dev/dtracehelper"]
+]);
+/** The names the local page's Python looks at beyond the folders above what it reads, never what is in them: /etc/localtime's own link,
+    the zone it leads to, and the system's way to the data volume (as the system's base profile allows). */
+const PAGE_LOOKS = Object.freeze(["/private/etc/localtime", "/System/Volumes/Data/private"]);
+/** The devices the local page's Python may write to: nothing of hers, only what is thrown away and the loader's DTrace helper. */
+const PAGE_DEVICE_WRITES = Object.freeze(["/dev/null", "/dev/zero", "/dev/dtracehelper"]);
+
 /** The text of the sandbox-exec profile Reel Kit's local storyboard page runs in (`reelkit storyboard … local`: KIT's
     storyboard/serve.py, Python's own http.server on `<project>/storyboard`, opened in her browser). The page is the worker's making and
     the server follows links, so a link the worker left in that folder (to a file, or to her whole home) would be served to a page it
     wrote, in a browser that has the network. Under this profile the server reads only:
-    - the system, as a render does (SYSTEM_READS), and the programs in `programs` by themselves (Reel Kit's Python, by its real path);
+    - of the system, only what its Python needs (PAGE_SYSTEM_READS, far less than a render's), and the programs in `programs` by
+      themselves (Reel Kit's Python, by the venv's link and by its real path), which are the only programs it may run;
     - `storyboard` itself, by the folder's own real path as it is given (never resolved again here: a throw when what is at that path
       is no longer it; the sandbox judges the path a link leads to, so a link out of it, or one put at its path later, is refused
       whenever it is made), KIT's `storyboard/` (serve.py), and Reel Kit's Python and its venv in REEL_KIT_HOME;
@@ -216,8 +246,9 @@ const PAGE_MACH = Object.freeze([
     it writes only that folder's `notes.json` (her notes on the page, by that one name) and a few devices; and its network is its own
     port on this Mac, to bind and to be asked on, and nothing else: it can reach no other service here and nothing off this Mac.
     `port` is a whole number from 1024 to 65535. A hard link is a plain file to the sandbox: the look before the start refuses one
-    (reel-kit-commands.js plainTree). Not yet run under macOS's own sandbox-exec: a by-hand check does (the page loads, a note is
-    saved, a link out is refused). */
+    (reel-kit-page.js plainTree). Run once under macOS's own sandbox-exec (RK21's page check, 2 Dec 2026: it came up, served the page,
+    saved a note, and answered 404 for a link out), with the wider system reads of a render then; these narrower ones are to be run
+    again by hand. */
 export function pageProfile({ checkout, kit, rkHome, facts, storyboard, programs = [], port }) {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error(`pageProfile: ${JSON.stringify(port)} is not a port the page may listen on`);
   quoted(storyboard);
@@ -229,25 +260,26 @@ export function pageProfile({ checkout, kit, rkHome, facts, storyboard, programs
   const places = unique(bothSpellings(storyboard));
   const reads = unique([...places, ...[join(kit, "storyboard"), join(rkHome, ".venv"), join(rkHome, "tools", "python")].map(placeOf).flatMap(bothSpellings)]);
   const run = unique(programs.filter((p) => typeof p === "string" && isAbsolute(p)));
-  const looks = unique([...SYSTEM_LOOKS, ...[...reads, ...run].flatMap(above)]);
+  const looks = unique([...SYSTEM_LOOKS, ...PAGE_LOOKS, ...[...PAGE_SYSTEM_READS.map(([, path]) => path), ...PAGE_LOOKS, ...reads, ...run].flatMap(above)]);
+  // No process of its own (the server answers on threads, and Python starts none), and no program run but its Python: a model-written
+  // page has nothing to start, and nothing here to start it with.
   const lines = [
     "(version 1)",
     "(deny default)",
-    "(allow process-fork)",
-    "(allow process-exec)",
+    ...(run.length ? [`(allow process-exec ${filter("literal", run)})`] : []),
     "(allow process-info* (target same-sandbox))",
     "(allow signal (target same-sandbox))",
     "(allow sysctl-read)",
     "(allow file-ioctl)",
     `(allow mach-lookup ${PAGE_MACH.map((name) => `(global-name ${JSON.stringify(name)})`).join(" ")})`,
-    `(allow file-read* (literal "/") ${filter("subpath", SYSTEM_READS)})`,
+    `(allow file-read* ${PAGE_SYSTEM_READS.map(([kind, path]) => `(${kind} ${quoted(path)})`).join(" ")})`,
     `(deny file-read* ${filter("subpath", box.denyRead)})`,
     ...(run.length ? [`(allow file-read* ${filter("literal", run)})`] : []),
     `(allow file-read-metadata ${filter("literal", looks)})`,
     `(allow file-read* ${filter("subpath", reads)})`,
     `(deny file-read* (regex ${stringOf(ENV_FILE)}))`,
     `(allow file-write* ${filter("literal", places.map((dir) => join(dir, "notes.json")))})`,
-    `(allow file-write-data ${filter("literal", DEVICE_WRITES)})`,
+    `(allow file-write-data ${filter("literal", PAGE_DEVICE_WRITES)})`,
     "(deny network*)",
     `(allow network-bind (local ip "localhost:${port}"))`,
     `(allow network-inbound (local ip "localhost:${port}"))`

@@ -67,12 +67,54 @@ describe("the profile of the local storyboard page", () => {
     assert.throws(() => pageProfile({ ...given, port: "8765; (allow default)" }), /port/);
   });
 
-  it("holds exactly these process and Mach rules: no Launch Services, nothing that starts a program outside it", () => {
+  it("holds exactly these process and Mach rules: it runs its Python and nothing else, starts no process, and asks no Launch Services", () => {
     const held = text.split("\n").filter((line) => /^\(allow (signal|process|mach)/.test(line));
     assert.deepEqual(held, [
-      "(allow process-fork)", "(allow process-exec)", "(allow process-info* (target same-sandbox))", "(allow signal (target same-sandbox))",
+      `(allow process-exec (literal "${python}"))`, "(allow process-info* (target same-sandbox))", "(allow signal (target same-sandbox))",
       '(allow mach-lookup (global-name "com.apple.system.logger") (global-name "com.apple.logd") (global-name "com.apple.system.notification_center") (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.system.opendirectoryd.membership") (global-name "com.apple.cfprefsd.daemon") (global-name "com.apple.cfprefsd.agent"))'
     ]);
+  });
+
+  it("reads exactly these places of the system, and of hers only the storyboard, Reel Kit's page program and its Python (after RK21's run of it under the real sandbox)", () => {
+    const D = "/System/Volumes/Data";
+    const K = kitDir(FIXED);
+    const R = reelKitHome(FIXED);
+    const lines = text.split("\n");
+    assert.deepEqual(lines.filter((line) => /^\((allow|deny) (file-read\*|file-write|process-exec)/.test(line)).filter((line) => !line.startsWith("(deny file-read* (subpath")), [
+      `(allow process-exec (literal "${python}"))`,
+      '(allow file-read* (literal "/") (subpath "/System/Library") (subpath "/System/Cryptexes/OS") (subpath "/System/Volumes/Preboot/Cryptexes/OS") (subpath "/usr/lib") (subpath "/usr/share") (subpath "/private/var/db/timezone") (literal "/dev/null") (literal "/dev/zero") (literal "/dev/random") (literal "/dev/urandom") (literal "/dev/autofs_nowait") (literal "/dev/dtracehelper"))',
+      `(allow file-read* (literal "${python}"))`,
+      `(allow file-read* (subpath "${storyboard}") (subpath "${D}${storyboard}") (subpath "${K}/storyboard") (subpath "${D}${K}/storyboard") (subpath "${R}/.venv") (subpath "${D}${R}/.venv") (subpath "${R}/tools/python") (subpath "${D}${R}/tools/python"))`,
+      '(deny file-read* (regex "/\\\\.[eE][nN][vV](\\\\.[^/]*)?$"))',
+      `(allow file-write* (literal "${storyboard}/notes.json") (literal "${D}${storyboard}/notes.json"))`,
+      '(allow file-write-data (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper"))'
+    ]);
+    // Only the names of the folders on the way to those, and of the system's own links: never what is in them.
+    const looks = lines.filter((line) => line.startsWith("(allow file-read-metadata"));
+    assert.equal(looks.length, 1);
+    const ways = (path) => {
+      const all = [];
+      for (let at = dirname(path); at !== "/"; at = dirname(at)) all.push(at);
+      return all;
+    };
+    const expected = new Set(["/", "/etc", "/tmp", "/var", "/private", "/private/var", "/private/var/db", "/private/etc", "/private/etc/localtime", "/System", "/System/Cryptexes",
+      "/System/Volumes", "/System/Volumes/Preboot", "/System/Volumes/Preboot/Cryptexes", "/System/Volumes/Data", "/System/Volumes/Data/private", "/usr", "/dev",
+      ...[storyboard, `${K}/storyboard`, `${R}/.venv`, `${R}/tools/python`].flatMap((path) => [...ways(path), ...ways(`${D}${path}`)]), ...ways(python)]);
+    assert.deepEqual(new Set(filtersOf(looks[0]).map(([kind, path]) => (assert.equal(kind, "literal"), path))), expected);
+  });
+
+  it("serves nothing of the system a link could lead to that the page does not need: its settings, its other programs, Homebrew's, the Mac's own Library", () => {
+    for (const path of ["/etc/hosts", "/private/etc/hosts", "/private/etc/passwd", "/private/etc/ssh/ssh_config", "/Library/Preferences/com.apple.loginwindow.plist", "/Library/Keychains/System.keychain",
+      "/opt/homebrew/etc/my.cnf", "/bin/sh", "/sbin/mount", "/usr/local/etc/x", "/usr/bin/ssh", "/private/var/db/dyld/x", "/private/var/select/sh", "/dev/tty", "/dev/disk0", "/System/Volumes/Data/private/etc/hosts",
+      "/System/Volumes/Data/Library/Keychains/System.keychain"]) {
+      assert.ok(!allowed(text, "file-read*", path), path);
+    }
+    for (const path of ["/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", "/usr/lib/dyld", "/usr/share/locale/en_US.UTF-8/LC_CTYPE",
+      "/private/var/db/timezone/zoneinfo/America/Chicago", "/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_arm64e", "/dev/urandom"]) {
+      assert.ok(allowed(text, "file-read*", path), path);
+    }
+    assert.ok(!/\(allow process-fork\)/.test(text), "it starts no process of its own: its server answers on threads");
+    assert.ok(!/\(allow process-exec\)/.test(text), "it runs no program but its Python");
   });
 
   it("refuses a storyboard that is no whole path, and a path the profile can't hold", () => {
@@ -151,6 +193,19 @@ describe("the start of the local storyboard page", () => {
       const start = pageStart(w.given);
       assert.equal(start.why, "profile", `${target}: nothing is started`);
       assert.ok(!existsSync(w.profileFile), `${target}: no profile was written`);
+    }
+  });
+
+  it("starts nothing when the folder holds an entry named storyboard, in any case: the page program would serve that one instead, and her notes there could not be saved", () => {
+    for (const [name, make] of [["storyboard", "folder"], ["storyboard", "file"], ["Storyboard", "folder"]]) {
+      const w = world();
+      const at = join(w.storyboard, name);
+      if (make === "folder") {
+        mkdirSync(at);
+        writeFileSync(join(at, "index.html"), "<!doctype html><title>another page</title>");
+      } else writeFileSync(at, "not a folder");
+      assert.equal(pageStart(w.given).why, "folder", `${name}, a ${make}`);
+      assert.ok(!existsSync(w.profileFile), `${name}, a ${make}`);
     }
   });
 

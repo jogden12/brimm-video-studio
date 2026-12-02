@@ -28,7 +28,7 @@ import { gatedIndex, gatedPlaces, realOf } from "../places.js";
 import { HELP, editMain } from "../edit.js";
 import { kitDir, venvPython } from "../reel-kit.js";
 import { markReady, standInSandbox } from "./reel-kit-ready.js";
-import { EDIT_SAY, localHooks, notesFile, readNotes, STORYBOARD_SAY } from "../reel-kit-commands.js";
+import { bootTimeOf, EDIT_SAY, localHooks, notesFile, readNotes, STORYBOARD_SAY } from "../reel-kit-commands.js";
 import { entryOf, readState, writeState } from "../reel-kit-project.js";
 import { processStart } from "../reel-kit-worker.js";
 import { episodeWork } from "../settings.js";
@@ -642,7 +642,8 @@ function edited({ state = "storyboard", scenario = "" } = {}) {
   // The local page is started through Studio's sandbox: a stand-in for it here, which writes each run down (its words and its profile).
   const sandboxLog = join(t.home, "sandbox-exec.log");
   const sandboxRuns = () => (existsSync(sandboxLog) ? readFileSync(sandboxLog, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []);
-  return { t, found, dir, log, opened, sandboxRuns, reelKit: { open: (url) => opened.push(url), serveWaitMs: 5000, sandboxExec: standInSandbox(t.home) } };
+  // This Mac last started a day ago, as far as these tests go (never `sysctl` itself): every record they write is newer.
+  return { t, found, dir, log, opened, sandboxRuns, reelKit: { open: (url) => opened.push(url), serveWaitMs: 5000, sandboxExec: standInSandbox(t.home), bootedAt: () => Date.now() - 24 * 3600 * 1000 } };
 }
 async function reelkit(w, words) {
   const said = [];
@@ -1018,6 +1019,9 @@ describe("reelkit storyboard", () => {
       const child = [[pid + 1, 1, pid, start]];
       return [there, there, child, child, child, [[1, 0, 1, start]]];
     });
+    // The wait's own clock, a millisecond on at each look at it: however slow this Mac is just now, the wait is not over by then.
+    let clock = 0;
+    w.reelKit.pageClock = () => clock++;
     try {
       const atStart = [];
       w.t.ctx.deps.start = () => {
@@ -1030,6 +1034,106 @@ describe("reelkit storyboard", () => {
       assert.deepEqual(atStart, [6], "the job is started at the first look that shows nothing of the page's group");
     } finally {
       page.end();
+    }
+  });
+
+  it("gives up on a page that won't go by the clock, not by the number of looks: each look may take long on a loaded Mac", async () => {
+    const w = edited();
+    // Its child stays in its group whatever is sent, and each look at the processes takes a second and a half of the wait's clock.
+    const page = recorded(w, (pid, start) => [[[pid + 1, 1, pid, start]]]);
+    let clock = 1000000;
+    const looked = w.reelKit.pagePs;
+    Object.assign(w.reelKit, {
+      pageGoneMs: 2000, pageClock: () => clock,
+      pagePs: (...args) => {
+        clock += 1500;
+        return looked(...args);
+      }
+    });
+    try {
+      const go = await reelkit(w, ["go", FOLDER, SLUG]);
+      assert.deepEqual([go.code, go.said], [1, [EDIT_SAY.pageStillUp]]);
+      assert.deepEqual(w.t.started, []);
+      // Stopping looks twice; then the wait looks at 1.5 seconds, still within its 2, and at 3, past them: four in all.
+      assert.equal(page.looks(), 4);
+    } finally {
+      page.end();
+    }
+  });
+
+  it("names no page that can be up when its record can't be read, or holds no start, and was written before this Mac last started", async () => {
+    for (const how of ["its record unread", "no start in its record"]) {
+      for (const ask of ["go", "revise", "local"]) {
+        const w = edited();
+        if (ask === "revise") withChange(w);
+        // The record a page left before a power cut: written two hours ago, and the Mac started again an hour ago.
+        mkdirSync(dirname(recordOf(w)), { recursive: true });
+        writeFileSync(recordOf(w), how === "its record unread" ? "" : `${JSON.stringify({ pid: process.pid, dir: w.dir, at: "2026-11-23T10:00:00.000Z" })}\n`);
+        const twoHoursAgo = new Date(Date.now() - 2 * 3600 * 1000);
+        utimesSync(recordOf(w), twoHoursAgo, twoHoursAgo);
+        w.reelKit.bootedAt = () => Date.now() - 3600 * 1000;
+        try {
+          const r = await reelkit(w, ask === "local" ? ["storyboard", FOLDER, SLUG, "local"] : [ask, FOLDER, SLUG]);
+          assert.equal(r.code, 0, `${how}, ${ask}: ${r.said.join("\n")}`);
+          if (ask === "local") {
+            assert.equal(w.sandboxRuns().length, 1, `${how}: a new page is started`);
+            assert.notEqual(JSON.parse(readFileSync(recordOf(w), "utf8")).pid, process.pid, `${how}: and its record takes the old one's place`);
+          } else assert.equal(w.t.started.length, 1, `${how}, ${ask}: its job is started`);
+        } finally {
+          endPages(w);
+        }
+      }
+    }
+  });
+
+  it("keeps such a record unknown when it was written since this Mac last started, or when that can't be read", async () => {
+    for (const how of ["its record unread", "no start in its record"]) {
+      for (const when of ["written since", "the last start unread"]) {
+        const w = edited();
+        mkdirSync(dirname(recordOf(w)), { recursive: true });
+        writeFileSync(recordOf(w), how === "its record unread" ? "{ no record at all" : `${JSON.stringify({ pid: process.pid, dir: w.dir, at: "2026-11-23T10:00:00.000Z" })}\n`);
+        const twoHoursAgo = new Date(Date.now() - 2 * 3600 * 1000);
+        utimesSync(recordOf(w), twoHoursAgo, twoHoursAgo);
+        w.reelKit.bootedAt = when === "written since" ? () => Date.now() - 3 * 3600 * 1000 : () => null;
+        const go = await reelkit(w, ["go", FOLDER, SLUG]);
+        assert.deepEqual([go.code, go.said], [1, [EDIT_SAY.pageStillUp]], `${how}, ${when}`);
+        assert.deepEqual(w.t.started, [], `${how}, ${when}`);
+        const local = await reelkit(w, ["storyboard", FOLDER, SLUG, "local"]);
+        assert.deepEqual([local.code, local.said], [1, [STORYBOARD_SAY.localFailed]], `${how}, ${when}`);
+        assert.deepEqual(w.sandboxRuns(), [], `${how}, ${when}`);
+      }
+    }
+  });
+
+  it("reads when this Mac last started from what the system says of it, and nothing else", () => {
+    assert.equal(bootTimeOf("{ sec = 1764650000, usec = 250000 } Tue Dec  2 05:33:20 2025\n"), 1764650000250);
+    assert.equal(bootTimeOf("{ sec = 1764650000, usec = 0 }"), 1764650000000);
+    for (const text of ["", "{ sec = , usec = 0 }", "sec = 1764650000", null, undefined, "{ sec = -5, usec = 0 }"]) assert.equal(bootTimeOf(text), null, String(text));
+  });
+
+  it("says in a line of its own when the lock for the page can't be made, sends her to Jason, and starts nothing", async () => {
+    assert.doesNotMatch(EDIT_SAY.pageNoLock, PLAIN);
+    assert.match(EDIT_SAY.pageNoLock, /ask Jason/);
+    assert.notEqual(EDIT_SAY.pageNoLock, EDIT_SAY.pageBusy);
+    for (const ask of ["go", "revise", "local"]) {
+      const w = edited();
+      if (ask === "revise") withChange(w);
+      // The folder the lock is made in can be read (her settings are there), and nothing can be made in it.
+      const support = dirname(recordOf(w));
+      mkdirSync(support, { recursive: true });
+      const [state, notes] = [readState(w.dir), readNotes(w.dir)];
+      chmodSync(support, 0o555);
+      let r;
+      try {
+        r = await reelkit(w, ask === "local" ? ["storyboard", FOLDER, SLUG, "local"] : [ask, FOLDER, SLUG]);
+      } finally {
+        chmodSync(support, 0o755);
+        endPages(w);
+      }
+      assert.deepEqual([r.code, r.said], [1, [EDIT_SAY.pageNoLock]], ask);
+      assert.deepEqual(w.t.started, [], ask);
+      assert.deepEqual(w.sandboxRuns(), [], ask);
+      assert.deepEqual([readState(w.dir), readNotes(w.dir)], [state, notes], `${ask}: nothing of the edit changed`);
     }
   });
 

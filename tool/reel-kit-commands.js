@@ -63,7 +63,7 @@
 // of renderReelKit) or renderReelKit's own `sandboxExec`.
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { KEPT, NOT_SET_UP as APP_NOT_SET_UP, byReelKit, openOnly } from "./app.js";
 import { picked } from "./app-reel.js";
@@ -134,11 +134,19 @@ export function newPinOf(drop, pin = PIN) {
   return JSON.parse(JSON.stringify(pinFrom(JSON.stringify(made))));
 }
 
-/** Write a file whole: under a name of this run's own, then renamed. */
+/** Write a file whole: under a name of this run's own, on the disk itself, then renamed. The file is flushed to the disk before the
+    rename: a Mac that loses its power just after a rename that came first could otherwise be left with the file's new name and none
+    of its words, and a record that can't be read (the local page's, say) holds things up until it is taken away. */
 function writeWhole(file, text) {
   mkdirSync(dirname(file), { recursive: true });
   const writing = `${file}.${process.pid}.writing`;
-  writeFileSync(writing, text);
+  const fd = openSync(writing, "w");
+  try {
+    writeFileSync(fd, text);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
   renameSync(writing, file);
 }
 
@@ -389,6 +397,7 @@ export const EDIT_SAY = Object.freeze({
   busyFolder: "It is being made right now, so the folder for it wasn't opened: once it waits for you, say \"how are the Reel Kit edits going?\" again and that folder opens.",
   pageStillUp: "Your storyboard is still open on this Mac and couldn't be closed, so nothing was started: ask Jason.",
   pageBusy: "Your storyboard is being opened or closed on this Mac just now: say that again in a moment.",
+  pageNoLock: "This Mac couldn't keep track of your storyboard's page just now, so nothing was started: ask Jason.",
   noFolder: "The folder for it couldn't be opened: ask Jason.",
   noSuchEdit: "This video has no such Reel Kit edit.",
   beat: "A note goes on one beat of the storyboard, or on all of it.",
@@ -1045,7 +1054,9 @@ const holdsLocal = (ctx, lock) => (pid) => {
 };
 
 /** Run `fn` while this run holds the Mac's lock for the local page, and give what it gives; or, while another run holds it, say so
-    in her words (EDIT_SAY.pageBusy) and give 1, having run nothing. Three things take it, so that no two of them are ever under
+    in her words (EDIT_SAY.pageBusy) and give 1, having run nothing. When the lock can't be made at all (its folder or its file can't
+    be written: no other run is in the way, and saying it again won't help), say that in a line of its own that sends her to Jason
+    (EDIT_SAY.pageNoLock), and give 1, having run nothing. Three things take it, so that no two of them are ever under
     way at once: a local page's start (the page before it closed, the new one started and recorded), her go, and a revise (each
     closes its edit's page, then starts its job and marks it queued). Without it, two starts at one moment left a page that no
     record names, and a go beside a start left a page serving the folder its job writes. A lock a run that died left is taken
@@ -1053,12 +1064,12 @@ const holdsLocal = (ctx, lock) => (pid) => {
 async function underLocalLock(ctx, fn) {
   if (localHooks.beforeLock) await localHooks.beforeLock();
   const lock = localLock(ctx.home);
-  let held = null;
+  let held;
   try {
     mkdirSync(dirname(lock), { recursive: true });
     held = takeEpisodeLock(lock, "reelkit storyboard local", holdsLocal(ctx, lock));
   } catch {
-    held = null;
+    return refuse(ctx, EDIT_SAY.pageNoLock);
   }
   if (!held?.taken) return refuse(ctx, EDIT_SAY.pageBusy);
   try {
@@ -1068,28 +1079,60 @@ async function underLocalLock(ctx, fn) {
   }
 }
 
+/** When this Mac last started, in milliseconds, from what `sysctl -n kern.boottime` prints (`{ sec = 1764650000, usec = 0 } Tue Dec
+    2 …`); null for anything else. */
+export function bootTimeOf(text) {
+  const found = /^\{ sec = (\d+), usec = (\d+) \}/.exec(typeof text === "string" ? text : "");
+  return found ? Number(found[1]) * 1000 + Math.floor(Number(found[2]) / 1000) : null;
+}
+
+/** When this Mac last started (bootTimeOf), or null when it can't be read. */
+function macStarted() {
+  try {
+    const ran = spawnSync("/usr/sbin/sysctl", ["-n", "kern.boottime"], { encoding: "utf8", timeout: 5000, env: { LC_ALL: "C" } });
+    return ran.status === 0 ? bootTimeOf(ran.stdout) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** What this Mac's record says of its local page, against the processes now. With `dir`, of the page that serves that edit.
     - { state: "none" }: no page is up. There is no record, or it names another edit's page, or its process has gone, or that number
-      is surely another process now (another start).
+      is surely another process now (another start). Or the record can't be read, or holds no start, and was written before this
+      Mac last started (`bootedAt`, a test's, or the system's own: macStarted): no page started before then can be up now. That is
+      the record a Mac that lost its power just after writing it may be left with, and without this it would hold up her go, every
+      revise and every new page until someone took it away by hand. Only the record's own time is trusted for this, and only for a
+      record that can be told no other way: a record that can be read is judged by its process, as below.
     - { state: "it", pid, start }: the page is up, and surely that process still (its pid and its start).
-    - { state: "unknown" }: a page may be up, and it can't be told: the record is there and can't be read, or it holds no start, or
-      the start of its process can't be read now. */
+    - { state: "unknown" }: a page may be up, and it can't be told: the record is there and can't be read, or it holds no start,
+      and was written since this Mac last started, or when that was can't be read; or the start of its process can't be read now. */
 function localNow(ctx, startOf, dir) {
+  let at;
   try {
-    lstatSync(localFile(ctx.home));
+    at = lstatSync(localFile(ctx.home));
   } catch (e) {
     return { state: e.code === "ENOENT" ? "none" : "unknown" };
   }
+  // Whether the record was written before this Mac last started (false when that can't be read): then it names nothing that is up.
+  const beforeStart = () => {
+    let started = null;
+    try {
+      started = (kitOf(ctx).bootedAt ?? macStarted)();
+    } catch {
+      started = null;
+    }
+    return Number.isFinite(started) && at.mtimeMs < started;
+  };
   let left;
   try {
     left = JSON.parse(readCapped(localFile(ctx.home), 64 * 1024) ?? "null");
   } catch {
     left = null;
   }
-  if (!left || typeof left !== "object" || !Number.isInteger(left.pid) || left.pid <= 1) return { state: "unknown" };
+  if (!left || typeof left !== "object" || !Number.isInteger(left.pid) || left.pid <= 1) return { state: beforeStart() ? "none" : "unknown" };
   if (dir !== undefined && left.dir !== dir) return { state: "none" };
   if (!ctx.alive(left.pid)) return { state: "none" };
-  if (typeof left.start !== "string") return { state: "unknown" };
+  if (typeof left.start !== "string") return { state: beforeStart() ? "none" : "unknown" };
   const now = startOf(left.pid);
   if (typeof now !== "string") return { state: "unknown" };
   return now === left.start ? { state: "it", pid: left.pid, start: left.start } : { state: "none" };
@@ -1099,8 +1142,10 @@ function localNow(ctx, startOf, dir) {
     `dir`, only when it serves that edit. It was started in a group of its own, and the group is stopped with it, so that nothing
     the page's program started is left: asked first (SIGTERM), then, when it has not gone in `pageGraceMs`, killed, only while it is
     surely still the page's (reel-kit-hf.js stopCall, as a HyperFrames call another runner left is stopped). Then it waits until
-    nothing is left in that group. Resolves whether no such page is up any more: false when something of it is still there after
-    all that, and when it can't be told whether one is up (localNow's unknown). */
+    nothing is left in that group, for `pageGoneMs` at most by the clock (a test's `pageClock`, or the Mac's own): not by the number
+    of looks, as each look asks `ps`, which can take seconds on a loaded Mac while her go, a revise or a new page waits for the lock.
+    Resolves whether no such page is up any more: false when something of it is still there after all that, and when it can't be
+    told whether one is up (localNow's unknown). */
 async function closeLocal(ctx, startOf, dir) {
   const now = localNow(ctx, startOf, dir);
   if (now.state !== "it") return now.state === "none";
@@ -1113,7 +1158,9 @@ async function closeLocal(ctx, startOf, dir) {
   // The record's start goes with it: a number that is another process's by stopCall's own first look is not the page, and nothing
   // of it is signalled.
   await stopCall(now.pid, { grace: kit.pageGraceMs ?? 3000, gone: () => !ctx.alive(now.pid), wait, run: ps, start: now.start, child: false, kill });
-  for (let waited = 0; ; waited += 50) {
+  const clock = kit.pageClock ?? Date.now;
+  const until = clock() + (kit.pageGoneMs ?? 2000);
+  for (;;) {
     const rows = processesNow(ps);
     if (rows !== null) {
       // Its number is another process's now: the page went, and the number was given again.
@@ -1121,7 +1168,7 @@ async function closeLocal(ctx, startOf, dir) {
       if (leader !== undefined && leader.start !== now.start) return true;
       if (!rows.some((row) => row.group === now.pid)) return true;
     }
-    if (waited >= (kit.pageGoneMs ?? 2000)) return false;
+    if (clock() >= until) return false;
     await wait(50);
   }
 }
