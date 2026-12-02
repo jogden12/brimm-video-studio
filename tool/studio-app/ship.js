@@ -282,8 +282,8 @@ export function onlyTagRemoved(before, after, build) {
 // MARK: The verdict
 
 /** Why build `build` may not be promoted at `now` (milliseconds), in the design's order, or "". `flags` is a subset of FLAGS; `canary` is
-    fleet.js's answer, { ok: true } or { ok: false, said }, or null when it was not asked, which only --without-canary allows; `changed` is the list of paths
-    git diff --name-only gave since the last promoted build, or null when no build was promoted before. */
+    fleet.js's answer, { ok: true } or { ok: false, said }, or null when it was not asked, which only --without-canary allows; `changed`
+    is the list of paths git diff --name-only gave since the last promoted build, or null when no build was promoted before. */
 export function promotionFault({ shipped, build, now, flags, canary, changed }) {
   const release = releaseOf(shipped, build);
   if (!release) return notShipped(build);
