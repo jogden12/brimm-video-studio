@@ -79,8 +79,22 @@ export const EFFECTS_OUT = Object.freeze({ "press-front": "browser", "page-scrol
 export const EFFECT_REFUSALS = Object.freeze({
   browser: "Studio's Reel Kit worker does not run that effect's script: it starts a browser of its own. Pick another effect: WORKER.md lists those whose scripts run.",
   web: "Studio's Reel Kit worker does not run that effect's script: it needs the web. Pick another effect: WORKER.md lists those whose scripts run.",
-  name: "Studio's Reel Kit worker runs an effect's own script only as \"PY\" \"PROJECT/fx/<id>/<script>.py\" …: the script one WORKER.md lists for that effect, its path whole and spelled as itself, <id> the library effect's name, or that name then - and more."
+  name: "Studio's Reel Kit worker runs an effect's own script only as \"PY\" \"PROJECT/fx/<id>/<script>.py\" …: the script one WORKER.md lists for that effect, its path whole and spelled as itself, <id> the library effect's name, or that name then - and more.",
+  id: "Studio's Reel Kit worker runs layer-explode's scripts only with their folder's name as the id, or none: \"PY\" \"PROJECT/fx/<id>/<script>.py\" \"PROJECT\" <id>, the same <id> both times. Studio renders its passes only in work/fx/<id>/passes/ of a folder named after layer-explode."
 });
+/** layer-explode's scripts' options that take a value (argparse takes any start of the name, or `--name=value`); --nolut and --keep
+    take none. */
+const LAYER_VALUES = Object.freeze(["--workers", "--passes", "--conc", "--crf"]);
+/** The words of a run of one of layer-explode's scripts that are neither options nor their values: its project, then its id. */
+function layerPositionals(rest) {
+  const out = [];
+  for (let i = 0; i < rest.length; i++) {
+    const { text } = rest[i];
+    if (!text.startsWith("-")) out.push(text);
+    else if (!text.includes("=") && LAYER_VALUES.some((name) => name.startsWith(text))) i++;
+  }
+  return out;
+}
 /** The library effect a folder under the project's fx/ was copied from: the name EFFECT_SCRIPTS or EFFECTS_OUT knows that is the
     folder's name, or its start before a `-` (an effect used twice, or the second folder orbit-ring's and live-cursor's scripts write),
     or null. No name there is another's start before a `-`, so at most one fits (a test holds it). By the folder's own letters: the
@@ -633,7 +647,7 @@ function newFolder(output, folder) {
       clips/): "folder" for any other folder, the video's own public/ and a link to it among them (Studio renders the video, Task 14),
       "output" for any other output;
     - `render --format png-sequence [--quiet] [-w <1-24>] -o <folder>`, for a pass of layer-explode's film alone (passOutput: run in
-      its passes/p<k>/, its frames into a new passes/o<k>/, whole path): the format nowhere else, and nothing else there ("words" for
+      its passes/p<k>/, its frames into a new passes/o<k>/, whole path): the format nowhere else ("folder" anywhere else, E2), and nothing else there ("words" for
       other words, "output" for any other output). The table judges folders, never what they hold: a card's or a pass's folder that
       holds a copy of the video's composition renders the video. That the worker never renders the video itself is held by its prompt
       (WORKER.md) and by Studio's review of the cards, not by this table;
@@ -657,7 +671,8 @@ function hfWhy(words, cwd, roots) {
   if (command.text !== "render") return checkFolder(roots, cwd) ? "" : "folder";
   const pass = passOutput(roots, cwd);
   if (pass !== null) return given.format === undefined || given.quality !== undefined ? "words" : newFolder(given.output, pass) ? "" : "output";
-  if (given.format !== undefined) return "words";
+  // The format is served in a pass's folder alone: asked for anywhere else, the folder is what is wrong (E2).
+  if (given.format !== undefined) return "folder";
   const card = below(roots.cards, cwd) ? join(roots.cards, relative(roots.cards, cwd).split(sep)[0]) : null;
   const into = card ?? (sandboxOf(roots, cwd, "clip") === null ? null : join(sandboxOf(roots, cwd, "clip"), "clips"));
   if (into === null) return "folder";
@@ -717,6 +732,9 @@ function effectAnswer(script, rest, cwd, ctx, roots) {
   const path = join(roots.fx, folder, file);
   if (realOf(script) !== path || !plainFile(path)) return EFFECT_REFUSALS.name;
   if (rest.some(({ text }) => captures(text))) return EFFECT_REFUSALS.browser;
+  // layer-explode's scripts keep their passes in work/fx/<id>/passes/, and Studio serves a pass only in a folder named after
+  // layer-explode (passOutput): an id that is not the folder's own name is refused here, in its own line, never three passes later (E2).
+  if (effect === "layer-explode" && layerPositionals(rest).slice(1).some((word) => word !== folder)) return EFFECT_REFUSALS.id;
   return wordsStayIn(rest, cwd, [roots.project], roots.project);
 }
 

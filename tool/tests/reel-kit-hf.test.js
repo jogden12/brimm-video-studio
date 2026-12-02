@@ -155,7 +155,6 @@ describe("the one table for HyperFrames: the hook's and Studio's own, exactly th
       [card, [...CARD, "c1.mp4", "--docker"]], [card, [...CARD, "c1.mp4", "--composition", "other.html"]], [card, [...CARD, "c1.mp4", "-c", "other.html"]],
       [card, [...CARD, "c1.mp4", "--variables-file", "v.json"]], [card, [...CARD, "c1.mp4", "--batch", "b.json"]], [card, [...CARD, "c1.mp4", "--frames-cache-dir", "x"]],
       [card, [...CARD, "c1.mp4", "--debug"]], [card, [...CARD, "c1.mp4", "--skill", "x"]], [card, [...CARD, "c1.mp4", "--resume"]],
-      [card, ["render", "--format", "png-sequence", "--quiet", "-w", "3", "-o", "frames"]],
       [card, [...CARD, "c1.mp4", "--cloud"]], [card, [...CARD, "c1.mp4", "--publish"]], [card, [...CARD, "c1.mp4", "--upload"]], [card, [...CARD, "c1.mp4", "--provider=lambda"]],
       [card, [...CARD, "c1.mp4", "--url", "https://example.com"]],
       [card, ["render", "-o=c1.mp4"]], [card, ["render", "--output=c1.mp4"]],
@@ -168,6 +167,9 @@ describe("the one table for HyperFrames: the hook's and Studio's own, exactly th
       assert.equal(why(w, at, args), "words", args.join(" "));
       assert.equal(hooked(w, at, args), "deny", `the hook: ${args.join(" ")}`);
     }
+    // The png-sequence format in a card's folder: served in a pass's folder of layer-explode's alone, so the folder is what is wrong (E2).
+    const frames = ["render", "--format", "png-sequence", "--quiet", "-w", "3", "-o", "frames"];
+    assert.deepEqual([said(w, card, frames), why(w, card, frames), hooked(w, card, frames)], ["refuse", "folder", "deny"]);
     // What it does admit beyond the bare shapes: the long names, any order, a card's workers, and --no-end left out.
     for (const [at, args] of [
       [pub, ["snapshot", "--describe", "false", "--at", "0,1.5"]],

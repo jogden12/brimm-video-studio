@@ -57,7 +57,7 @@ function world() {
   writeFileSync(join(project, "from-you", "walkthrough.mov"), "HER SCREEN");
   const effects = ["blade-slice", "orbit-ring", "orbit-ring-2", "word-stamp", "eyedropper-grade", "video-card", "file-drop", "room-doors", "voice-note",
     "double-exposure", "head-stack", "kinetic-hook-front-2", "banknote", "press-front", "press-front-2", "page-scroll", "icon-strike", "search-suggest",
-    "layer-explode", "p03", "Blade-Slice", "blade-slicer", "video-card-2"];
+    "layer-explode", "layer-explode-2", "p03", "Blade-Slice", "blade-slicer", "video-card-2"];
   for (const id of effects) {
     mkdirSync(join(project, "fx", id), { recursive: true });
     for (const script of ["gen.py", "mkmask.py", "make_grain.py", "energy.py", "facts.py", "search.py", "inkscreen.py", "capture.py", "icons.py", "prerender.py",
@@ -103,8 +103,8 @@ describe("which effects' own scripts the worker runs", () => {
     for (const id of Object.keys(EFFECTS_OUT)) assert.ok(!Object.hasOwn(EFFECT_SCRIPTS, id), id);
     const names = [...Object.keys(EFFECT_SCRIPTS), ...Object.keys(EFFECTS_OUT)];
     for (const a of names) for (const b of names) assert.ok(a === b || !b.startsWith(`${a}-`), `${a} starts ${b}`);
-    assert.deepEqual(Object.keys(EFFECT_REFUSALS).sort(), ["browser", "name", "web"]);
-    for (const why of ["browser", "web", "name"]) assert.match(EFFECT_REFUSALS[why], /^Studio's Reel Kit worker /, why);
+    assert.deepEqual(Object.keys(EFFECT_REFUSALS).sort(), ["browser", "id", "name", "web"]);
+    for (const why of ["browser", "web", "name", "id"]) assert.match(EFFECT_REFUSALS[why], /^Studio's Reel Kit worker /, why);
     assert.ok(Object.isFrozen(EFFECT_SCRIPTS) && Object.isFrozen(EFFECTS_OUT) && Object.isFrozen(EFFECT_REFUSALS));
   });
 
@@ -136,6 +136,33 @@ describe("which effects' own scripts the worker runs", () => {
       assert.equal(answer(w, command), "pass", command);
       assert.ok(listed(w, command), `the allow list: ${command}`);
     }
+  });
+
+  it("gives layer-explode's scripts only their folder's own name as id, or none, and refuses another in a line of its own (E2)", () => {
+    // Its scripts keep their passes in work/fx/<id>/passes/, and Studio serves a pass only in a folder named after layer-explode: an id
+    // that is not the folder's name failed three passes later, with no reason shown (prerender.py sends the refusal to DEVNULL).
+    const w = world();
+    const { project } = w;
+    for (const command of [
+      run(w, "layer-explode", "prerender.py", q(project), "le1", "--passes", "24"),
+      run(w, "layer-explode", "prerender.py", q(project), "--passes", "24", "le1"),
+      run(w, "layer-explode", "calib.py", q(project), "layer-explode-2"),
+      run(w, "layer-explode", "layers.py", q(project), "rack-focus"),
+      run(w, "layer-explode", "gen.py", q(project), q("layer-explode-2")),
+      run(w, "layer-explode-2", "gen.py", q(project), "layer-explode")
+    ]) {
+      const said = bash(w, command);
+      assert.deepEqual([said.decision, said.reason], ["deny", EFFECT_REFUSALS.id], command);
+    }
+    assert.match(EFFECT_REFUSALS.id, /the same <id> both times/);
+    for (const command of [
+      run(w, "layer-explode", "prerender.py", q(project), q("layer-explode"), "--passes", "8"),
+      run(w, "layer-explode", "prerender.py", q(project), "--passes=8", "--keep", "--nolut"),
+      run(w, "layer-explode", "calib.py", "--workers", "3", q(project)),
+      run(w, "layer-explode", "calib.py", q(project), "layer-explode", "--workers", "3"),
+      run(w, "layer-explode-2", "gen.py", q(project), "layer-explode-2"),
+      run(w, "layer-explode-2", "layers.py", q(project))
+    ]) assert.equal(answer(w, command), "pass", command);
   });
 
   it("refuses the four that stay out, each in its own line, whatever folder they were copied into", () => {
@@ -359,7 +386,11 @@ describe("layer-explode's film passes are Studio's to render, and nothing wider"
       [join(project, "cards", "c1"), join(project, "cards", "c1", "c1.mp4")],
       [join(project, "work", "sandbox", "s1", "clip"), join(project, "work", "sandbox", "s1", "clips", "x.mp4")],
       [join(project, "public"), join(project, "public", "frames")]
-    ]) assert.equal(ask(cwd, ["render", "--format", "png-sequence", "-o", output]).decision, "refuse", cwd);
+    ]) {
+      // The format is served in a pass's folder alone: asked for anywhere else, the folder is what is wrong, not the words (E2).
+      const said = ask(cwd, ["render", "--format", "png-sequence", "-o", output]);
+      assert.deepEqual([said.decision, said.why], ["refuse", "folder"], cwd);
+    }
     // Folders that are not a layer-explode pass: another effect's name, a name that only begins like it, p00 and p100, deeper or
     // shallower, another tree, and a pass folder that is a link to the video's public/.
     symlinkSync(join(project, "public"), at("layer-explode", "p2"));
