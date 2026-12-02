@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "programs": {
+    "node/bin/node": "72661776a737f5bbd7bc66af9dc5a5ef324819a53df518fdc7143127927c1378",
+    "node/bin/ffmpeg": "dc4018fd5a116b04842fdea7e906428c68e1daedae533b2ef88a34c09562ce1e",
+    "node/bin/ffprobe": "ef415ec81ea54c15d59b3d603372a1cb3922171f1d8eb642ee25a456cf478f31",
+    "node/bin/whisper-cli": "91cd4b25d0bc9103aaefc4f138cfcf66c61b3060566d3f5333ab29920d7130e2"
+  }
+}

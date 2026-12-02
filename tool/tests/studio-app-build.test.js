@@ -136,7 +136,11 @@ function world({ identities = [IDENTITY], behind = false } = {}) {
   const pinFile = join(tool, "studio-app", "sparkle.pin.json");
   const pin = JSON.parse(readFileSync(pinFile, "utf8"));
   writeFileSync(pinFile, `${JSON.stringify({ ...pin, sha256: createHash("sha256").update(readFileSync(sparkle)).digest("hex"), publicKey: KEY }, null, 2)}\n`);
-  const git = (...args) => {
+  // The four programs as built are pinned to /usr/bin/true, which is what vendorFolder copies for each.
+  const truth = createHash("sha256").update(readFileSync("/usr/bin/true")).digest("hex");
+  const programs = Object.fromEntries(["node/bin/node", "node/bin/ffmpeg", "node/bin/ffprobe", "node/bin/whisper-cli"].map((path) => [path, truth]));
+  writeFileSync(join(tool, "studio-app", "vendor-built.pin.json"), `${JSON.stringify({ version: 1, programs }, null, 2)}\n`);
+  const git =(...args) => {
     const r = run("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-C", repo, ...args], { env: { PATH: "/usr/bin:/bin", HOME: dir } });
     assert.equal(r.status, 0, r.stderr);
     return r.stdout.trim();
@@ -550,6 +554,26 @@ describe("build-app.sh: --print, the refusals and the options", { skip: notAMac 
       assert.equal(existsSync(out), false);
       assert.deepEqual(readdirSync(w.tmp), []);
       assert.equal(w.ran(), "");
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("a vendored program that is not the one pinned as built stops the build before anything is written", () => {
+    const w = world();
+    try {
+      const out = join(w.dir, "out");
+      writeFileSync(join(w.vendor, "node", "bin", "ffmpeg"), "other");
+      // Sealed again, so the seal passes and only the built pin can stop it.
+      assert.equal(run(process.execPath, [VENDOR_JS, "seal", w.vendor]).status, 0);
+      for (const extra of [[], ["--print"]]) {
+        const r = w.build(...w.needed(out), ...extra);
+        assert.equal(r.status, 1, r.stdout + r.stderr);
+        assert.match(r.stdout, /^node\/bin\/ffmpeg is not the program vendor-built\.pin\.json names, so no app is built from it\.$/m);
+        assert.equal(existsSync(out), false);
+        assert.deepEqual(readdirSync(w.tmp), []);
+        assert.equal(w.ran(), "");
+      }
     } finally {
       w.cleanup();
     }

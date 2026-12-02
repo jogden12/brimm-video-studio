@@ -72,6 +72,7 @@ if (( ! any_commit )) && ! git -C $repo merge-base --is-ancestor $commit refs/re
   stop "This commit (${commit[1,7]}) is not on origin/main. Run git fetch first, to see what GitHub has. If it still is not there, merge it first, or use --any-commit."
 fi
 why=$(node $here/vendor.js check $vendor 2>&1) || stop $why
+why=$(node $here/vendor.js built $vendor 2>&1) || stop $why
 vendor=${vendor:A}
 # Sparkle's archive must be the pinned one, and the pin must hold the update key's public half. unpack_sparkle checks the archive
 # again before it unpacks it.
