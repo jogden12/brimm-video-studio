@@ -98,6 +98,9 @@ function above(path) {
       denyWrite) denied, and again at any depth under either, in either case, by a regular expression (the worker's Edit() rules do
       that in its sandbox; the look over the project after the render, sweepProject, is for the spellings the disk folds that no
       expression names);
+    - neither write root itself taken away or renamed (a rule on the folder's own path, not on what is in it): code under the profile
+      could otherwise put a link at a root's path, and what Studio does there afterwards, with no sandbox, would go wherever it led
+      (Studio checks each root again all the same: reel-kit-worker-own.js rootOf);
     - the network denied; then, last, what HyperFrames' Chrome needs (CHROME_NEEDS: loopback, its Mach port, its own priority). */
 export function renderProfile({ checkout, project, kit, rkHome, facts, tmp, programs = [], readOnly = [] }) {
   const box = workerSandbox({ checkout, project, kit, rkHome, facts, tmp }).filesystem;
@@ -137,6 +140,7 @@ export function renderProfile({ checkout, project, kit, rkHome, facts, tmp, prog
     `(allow file-write-data ${filter("literal", DEVICE_WRITES)})`,
     `(deny file-write* ${filter("subpath", box.denyWrite)})`,
     `(deny file-write* ${ownAnywhere})`,
+    `(deny file-write-unlink ${filter("literal", writes)})`,
     "(deny network*)",
     ...CHROME_NEEDS
   ];

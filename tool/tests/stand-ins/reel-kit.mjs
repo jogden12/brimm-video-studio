@@ -27,7 +27,8 @@
 //     link in public/) and `restate` (the project's own studio.json taken to `queued`, as a job that took the edit would), `deliver` (Reel Kit's two copies
 //     left in the copy's own source/, as a deliver would beside its clip) and `deliver-link` (a link there with such a name), and
 //     `swap-link` (its first act: the copy it was given renamed to a sibling, `<copy> moved`, and a link put in its place to
-//     $HOME/her-folder, then it ends 0 having rendered nothing: what edit.py could do to its own write root); later tasks add theirs
+//     $HOME/her-folder, then it ends 0 having rendered nothing: what edit.py could do to its own write root), `swap-tmp` (its first act:
+//     its whole temp folder, TMPDIR, removed and a link put at its path to $HOME/victim, then it ends 0); later tasks add theirs
 //     (no-ready, usage-limit).
 import { spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -98,6 +99,12 @@ const SCRIPTS = {
     if (!given || !existsSync(given) || !statSync(given).isDirectory()) stop("usage: render.py <project folder> [options]");
     const project = resolve(given);
     // The copy swapped for a link to her folder: renamed away, and a link put at its path.
+    // The render's whole temp folder (a write root of its own, and the copy's parent) taken away, and a link put at its path.
+    if (scenes.has("swap-tmp")) {
+      rmSync(process.env.TMPDIR, { recursive: true, force: true });
+      symlinkSync(join(process.env.HOME, "victim"), process.env.TMPDIR);
+      process.exit(0);
+    }
     if (scenes.has("swap-link")) {
       renameSync(project, `${project} moved`);
       symlinkSync(join(process.env.HOME, "her-folder"), project);

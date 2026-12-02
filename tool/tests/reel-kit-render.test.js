@@ -630,4 +630,46 @@ describe("a render's copy swapped for a link", () => {
     assert.equal(state.rendering, undefined);
     assert.ok(lines.some((line) => /no longer the folder Studio made/.test(line)), lines.join(" | "));
   });
+
+  it("a temp folder swapped for a link during the render is never cleaned up through: nothing is deleted where the link leads", async () => {
+    // Any folder on the Mac that holds one named `project`, as several in BRIMM Video Work do.
+    const w = world({ scenario: "swap-tmp" });
+    const victim = join(w.home, "victim");
+    mkdirSync(join(victim, "project", "deep"), { recursive: true });
+    writeFileSync(join(victim, "project", "keep.txt"), "hers");
+    writeFileSync(join(victim, "project", "deep", "keep.txt"), "hers");
+    mkdirSync(join(victim, "project", "source"));
+    writeFileSync(join(victim, "project", "source", `${TITLE} v1.mp4`), "HERS");
+    const lines = [];
+    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, log: (line) => lines.push(line) });
+    assert.equal(w.reelKitRuns().length, 1, "render.py ran, and swapped its temp folder");
+    assert.deepEqual(r, { ok: false, file: null, why: RENDER_SAY.own });
+    assert.equal(readFileSync(join(victim, "project", "keep.txt"), "utf8"), "hers", "nothing was deleted through the link");
+    assert.equal(readFileSync(join(victim, "project", "deep", "keep.txt"), "utf8"), "hers");
+    assert.equal(readFileSync(join(victim, "project", "source", `${TITLE} v1.mp4`), "utf8"), "HERS");
+    assert.deepEqual(w.trashed, []);
+    assert.deepEqual(readdirSync(victim), ["project"], "and nothing was written there");
+    const state = readState(w.dir);
+    assert.deepEqual([state.state, state.why, state.lastRender?.why, state.rendering], ["failed", "own", "own", undefined]);
+    assert.ok(lines.some((line) => /temp folder/.test(line) && /no longer/.test(line)), lines.join(" | "));
+    // The next render starts clean: the link is taken away as a link, and what it led to is still whole.
+    writeState(w.dir, { ...readState(w.dir), state: "ready", why: "" });
+    const again = world({ scenario: "" });
+    void again;
+    assert.equal(readFileSync(join(victim, "project", "keep.txt"), "utf8"), "hers");
+  });
+
+  it("lets nothing under the profile take a write root itself away: neither the project (or the render's copy) nor the temp folder", () => {
+    const FIXED = "/Users/sallie";
+    const facts = factsOf(FIXED, { root: `${FIXED}/Dropbox/BRIMM Video`, machine: "Mac Studio" }, { tmp: "/private/tmp", uid: 501, env: {} });
+    const project = `${FIXED}/BRIMM Video Work/Pricing/${NAME}`;
+    const tmp = `${FIXED}/BRIMM Video Work/.reel-kit/tmp/${SLUG}.render`;
+    const lines = renderProfile({ checkout: `${FIXED}/Studio`, project, kit: kitDir(FIXED), rkHome: reelKitHome(FIXED), facts, tmp }).split("\n");
+    const at = lines.findIndex((line) => line.startsWith("(deny file-write-unlink "));
+    assert.ok(at > lines.findIndex((line) => line.startsWith("(allow file-write* ")), "after the writes it holds back");
+    // Every root the profile lets it write (each in both of the Mac's spellings of a path), by the folder's own path alone.
+    const roots = [...lines.find((line) => line.startsWith("(allow file-write* ")).matchAll(/\(subpath ("(?:[^"\\]|\\.)*")\)/g)].map((m) => m[1]);
+    assert.ok(roots.includes(JSON.stringify(project)) && roots.includes(JSON.stringify(tmp)));
+    assert.equal(lines[at], `(deny file-write-unlink ${roots.map((root) => `(literal ${root})`).join(" ")})`);
+  });
 });

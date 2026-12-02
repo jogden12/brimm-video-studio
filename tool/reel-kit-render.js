@@ -460,6 +460,9 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
   }
   const tmp = workerTmp(home, `${slug}.render`);
   const clone = join(tmp, "project");
+  /** What the render's temp folder is (rootOf: device and inode), once this run has made it fresh: a write root of the render's sandbox,
+      and the folder the copy is in. undefined until then: a temp folder an earlier render left is never gone into. */
+  let tmpRoot;
   try {
     await stopLeftOver(home, { alive, startOf, grace, wait, log });
     const state = readState(dir);
@@ -483,6 +486,7 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
     const name = `${slug}-v${nextRender(dir, slug, state)}`;
     const began = new Date(ctx.now ? ctx.now() : Date.now());
     freshTmp(tmp);
+    tmpRoot = rootOf(tmp);
     copy(dir, clone);
     // The copy is a write root of the render's sandbox: what it is (device and inode) is recorded now, before anything sandboxed runs,
     // and every look into it after is only into that folder.
@@ -522,8 +526,8 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
     // The render could move its copy away and put a link (or another folder) at its path, so that what follows went wherever that led:
     // a copy that is no longer the folder recorded is not looked over, swept or brought back from, and fails as the render's own find
     // does. The project itself is never the render's to write, so its studio.json says so.
-    if (rootOf(clone) === null || rootOf(clone) !== root) {
-      log(`After Reel Kit's render of ${slug}, its copy is no longer the folder Studio made (it was replaced, by a link or another folder), so nothing in it was looked at or brought back.`);
+    if (tmpRoot === null || rootOf(tmp) !== tmpRoot || rootOf(clone) === null || rootOf(clone) !== root) {
+      log(`After Reel Kit's render of ${slug}, its copy or its temp folder is no longer the folder Studio made (it was replaced, by a link or another folder), so nothing in it was looked at or brought back.`);
       return leave({ state: "failed", why: "own", lastRender: { ...last, qa: "", why: "own" } }, RENDER_SAY.own);
     }
 
@@ -565,9 +569,13 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
     }
     return refuse(RENDER_SAY.failed);
   } finally {
-    // The copy is the render's own, made by this run in its temp folder: taken away whole, a link in it as a link.
+    // The copy is the render's own, made by this run in its temp folder: taken away whole, a link in it as a link. But only while the
+    // temp folder is still the one this run made: the render could take that folder away and put a link at its path, and a delete of
+    // `<temp folder>/project` would then go wherever the link led, with no sandbox around it. A temp folder that is no longer ours is
+    // left as it is (the next render takes a link there away as a link: freshTmp), and so is one this run never made.
     try {
-      rmSync(clone, { recursive: true, force: true });
+      if (tmpRoot !== undefined && tmpRoot !== null && rootOf(tmp) === tmpRoot) rmSync(clone, { recursive: true, force: true });
+      else if (tmpRoot !== undefined) log(`Reel Kit's temp folder for the render of ${slug} is no longer the folder Studio made, so nothing was taken away through it.`);
     } catch (e) {
       log(`Reel Kit's copy of ${slug} for its render could not be taken away: ${e.code || e.message}.`);
     }
