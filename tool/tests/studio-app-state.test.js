@@ -123,6 +123,12 @@ describe("the window's state, event by event", { skip: noChecker }, () => {
     assert.equal(state.status.details, "More.");
   });
 
+  it("a status keeps its updates word", () => {
+    const status = (more = {}) => stateOf([{ event: "summary", id: "status", ok: true, lines: [], needs: "nothing", ...more }]).status;
+    assert.equal(status({ updates: "early" }).updates, "early");
+    assert.equal(status().updates, null);
+  });
+
   it("a bar replaces the one of its part, and a new part is added after the others", () => {
     const bar = (part, state, done = 0, total = null) => ({ event: "progress", part, label: part, done, total, state });
     const state = stateOf([bar("programs", "running"), bar("model", "running", 10, 100), bar("programs", "done"), bar("installer", "waiting")]);

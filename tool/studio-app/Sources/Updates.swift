@@ -120,12 +120,10 @@ func waitedTooLong(now: Double, began: Double) -> Bool {
     now - began >= updateMarkLimit
 }
 
-/// The channels the build may take, from its build.json: the beta channel for a beta build, and none for any other.
-func allowedChannels(build: Data) -> [String] {
-    guard let object = (try? JSONSerialization.jsonObject(with: build)) as? [String: Any], object["channel"] as? String == "beta" else {
-        return []
-    }
-    return ["beta"]
+/// The channels this Mac may take besides the default one, from the status's word: the beta channel for exactly "early", and none
+/// for any other word.
+func allowedChannels(updates: String) -> [String] {
+    updates == "early" ? ["beta"] : []
 }
 
 /// busy.js's two command lines for the marker, from inside the app as Uninstall's idle-why is: updating begin, and updating end

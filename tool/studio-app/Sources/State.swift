@@ -69,6 +69,7 @@ struct Summary {
     let lines: [Line]
     let details: String?
     let needs: String?
+    let updates: String?
 }
 
 struct Guide {
@@ -197,7 +198,7 @@ private func readSummary(_ f: Fields) -> Summary? {
         return Line(label: label, value: value)
     }
     guard let id = f.string("id"), let ok = f.bool("ok"), let lines = f.list("lines", line) else { return nil }
-    return Summary(id: id, ok: ok, lines: lines, details: f.string("details"), needs: f.string("needs"))
+    return Summary(id: id, ok: ok, lines: lines, details: f.string("details"), needs: f.string("needs"), updates: f.string("updates"))
 }
 
 /// A done. Its guide is null when the run wrote none.

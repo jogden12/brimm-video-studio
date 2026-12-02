@@ -1,7 +1,8 @@
 // SparkleUpdater: the one file that names the updater's own framework. It starts the updater only when a check is first asked for,
-// hands a check over to the updater's window, and tells the model, through four closures, when an update is unpacked, when a check
-// has ended, when an update was skipped and when its install asks to relaunch, which it always postpones. It decides nothing: the
-// model asks Updates.swift. Without the framework, as in a typecheck with no -F, the class has the same members and never starts; a
+// gives the updater the Info.plist's feed and clears any feed kept in the app's preferences, so nothing outside the bundle can move
+// it, takes the channels the model sets from the status, hands a check over to the updater's window, and tells the model, through
+// four closures, when an update is unpacked, when a check has ended, when an update was skipped and when its install asks to
+// relaunch, which it always postpones. It decides nothing: the model asks Updates.swift. Without the framework, as in a typecheck with no -F, the class has the same members and never starts; a
 // real build links the framework, so it can never ship that class. The updater's types are main-actor, and every call here is made
 // on the main thread.
 #if canImport(Sparkle)
@@ -18,16 +19,15 @@ final class SparkleUpdater: NSObject, SPUUpdaterDelegate {
     /// Called when an update's install asks to relaunch the app, which is postponed until install() is called.
     var onInstallAsked: (() -> Void)?
 
-    /// The channels this build may take, besides the default one.
-    private let channels: Set<String>
+    /// The channels this Mac may take besides the default one, which the model sets from the status: none until a status says otherwise.
+    var channels: [String] = []
     private var controller: SPUStandardUpdaterController?
     /// Whether the updater started, once it has been asked to start: nil until then.
     private var started: Bool?
     /// The updater's block that installs and relaunches, kept from the postponed relaunch until install() calls it.
     private var installKept: (() -> Void)?
 
-    init(channels: [String]) {
-        self.channels = Set(channels)
+    override init() {
         super.init()
     }
 
@@ -37,6 +37,7 @@ final class SparkleUpdater: NSObject, SPUUpdaterDelegate {
         let made = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: nil)
         controller = made
         do {
+            _ = made.updater.clearFeedURLFromUserDefaults()
             try made.updater.start()
             started = true
         } catch {
@@ -64,7 +65,10 @@ final class SparkleUpdater: NSObject, SPUUpdaterDelegate {
 
     // MARK: The updater's delegate
 
-    func allowedChannels(for updater: SPUUpdater) -> Set<String> { channels }
+    func allowedChannels(for updater: SPUUpdater) -> Set<String> { Set(channels) }
+
+    /// The feed is only ever the one in the app's own Info.plist.
+    func feedURLString(for updater: SPUUpdater) -> String? { Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String }
 
     func updater(_ updater: SPUUpdater, willExtractUpdate item: SUAppcastItem) { onUnpacked?() }
 
@@ -91,8 +95,9 @@ final class SparkleUpdater: NSObject {
     var onEnded: ((Error?) -> Void)?
     var onSkipped: (() -> Void)?
     var onInstallAsked: (() -> Void)?
+    var channels: [String] = []
 
-    init(channels: [String]) {
+    override init() {
         super.init()
     }
 

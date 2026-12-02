@@ -190,7 +190,7 @@ func barValue(_ b: Bar) -> [String: Any] {
 }
 
 func summaryValue(_ s: Summary) -> [String: Any] {
-    ["id": s.id, "ok": s.ok, "lines": s.lines.map { ["label": $0.label, "value": $0.value] }, "details": orNull(s.details), "needs": orNull(s.needs)]
+    ["id": s.id, "ok": s.ok, "lines": s.lines.map { ["label": $0.label, "value": $0.value] }, "details": orNull(s.details), "needs": orNull(s.needs), "updates": orNull(s.updates)]
 }
 
 func doneValue(_ d: Done) -> [String: Any] {
@@ -597,10 +597,9 @@ func checkWaitedTooLong(_ args: [String]) -> Never {
     emit(waitedTooLong(now: secondsOf(words[0]), began: secondsOf(words[1])))
 }
 
-/// channels: stdin is the build.json.
+/// channels <word>: the channels a Mac whose status says <word> may take.
 func checkChannels(_ args: [String]) -> Never {
-    _ = exactly(0, args, "channels")
-    emit(allowedChannels(build: readInput()))
+    emit(allowedChannels(updates: exactly(1, args, "channels")[0]))
 }
 
 /// updating-commands <app>: { begin, end }, or null.

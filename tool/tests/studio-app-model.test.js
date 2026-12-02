@@ -399,6 +399,27 @@ describe("the app's sources", () => {
     assert.match(tick, /let limited = [^\n]*update == \.installing/, "installing's marker is not limited");
   });
 
+  it("the channel comes from the status, and the feed only from the Info.plist", () => {
+    const updates = source("Updates.swift");
+    assert.ok(updates.includes("func allowedChannels(updates: String) -> [String]"), "Updates.swift has no allowedChannels(updates:)");
+    assert.ok(!updates.includes("build.json"), "Updates.swift still reads the channel from build.json");
+    for (const name of swiftFiles()) assert.ok(!source(name).includes("allowedChannels(build:"), `${name} still asks allowedChannels(build:)`);
+
+    const model = source("AppModel.swift");
+    assert.ok(model.includes("updater = SparkleUpdater()"), "the model does not make its updater with no channels");
+    const begin = body(model, "func begin(chosen:");
+    assert.ok(begin.includes("updater.channels = allowedChannels(updates:"), "begin never gives the updater the status's channels");
+    assert.ok(begin.includes(".status?.updates"), "begin never reads the status's updates word");
+
+    const sparkle = source("SparkleUpdater.swift");
+    assert.equal(indexesOf(sparkle, "var channels: [String] = []").length, 2, "both halves of SparkleUpdater.swift do not keep a settable channels");
+    assert.match(sparkle, /func allowedChannels\(for updater: SPUUpdater\) -> Set<String> \{ Set\(channels\) \}/);
+    assert.match(sparkle, /func feedURLString\(for updater: SPUUpdater\) -> String\? \{[\s\S]*?forInfoDictionaryKey: "SUFeedURL"/);
+    const start = body(sparkle, "func startUpdater()");
+    const cleared = start.indexOf("clearFeedURLFromUserDefaults()");
+    assert.ok(cleared >= 0 && cleared < start.indexOf(".start()"), "startUpdater does not clear a kept feed before it starts the updater");
+  });
+
   it("no check is chosen while the move or Uninstall works, and none runs under a waiting check", () => {
     const text = source("AppModel.swift");
     assert.ok(body(text, "var mayCheck: Bool").includes("!working"), "mayCheck never asks whether the move or Uninstall works");

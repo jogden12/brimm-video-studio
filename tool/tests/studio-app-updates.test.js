@@ -201,16 +201,13 @@ describe("the marker's times", { skip: noChecker }, () => {
 });
 
 describe("the channels and the commands", { skip: noChecker }, () => {
-  it("a beta build allows the beta channel, and any other allows none", () => {
-    const channels = (text) => ask("channels", [], { input: text });
-    assert.deepEqual(channels('{"channel":"beta","version":"1.0.0-beta.2"}'), ["beta"]);
-    assert.deepEqual(channels('{"channel":"stable"}'), []);
-    assert.deepEqual(channels('{"channel":"Beta"}'), []);
-    assert.deepEqual(channels('{"channel":" beta"}'), []);
-    assert.deepEqual(channels('{"channel":["beta"]}'), []);
-    assert.deepEqual(channels("{}"), []);
-    assert.deepEqual(channels('["beta"]'), []);
-    assert.deepEqual(channels("not JSON"), []);
+  it("an early Mac allows the beta channel, and any other word allows none", () => {
+    const channels = (word) => ask("channels", [word]);
+    assert.deepEqual(channels("early"), ["beta"]);
+    assert.deepEqual(channels("proven"), []);
+    assert.deepEqual(channels("Early"), []);
+    assert.deepEqual(channels(" early"), []);
+    assert.deepEqual(channels("beta"), []);
     assert.deepEqual(channels(""), []);
   });
 
