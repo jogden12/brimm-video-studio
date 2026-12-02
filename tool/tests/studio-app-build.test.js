@@ -140,7 +140,7 @@ function world({ identities = [IDENTITY], behind = false } = {}) {
   const truth = createHash("sha256").update(readFileSync("/usr/bin/true")).digest("hex");
   const programs = Object.fromEntries(["node/bin/node", "node/bin/ffmpeg", "node/bin/ffprobe", "node/bin/whisper-cli"].map((path) => [path, truth]));
   writeFileSync(join(tool, "studio-app", "vendor-built.pin.json"), `${JSON.stringify({ version: 1, programs }, null, 2)}\n`);
-  const git =(...args) => {
+  const git = (...args) => {
     const r = run("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-C", repo, ...args], { env: { PATH: "/usr/bin:/bin", HOME: dir } });
     assert.equal(r.status, 0, r.stderr);
     return r.stdout.trim();
