@@ -177,6 +177,26 @@ describe("npxShim inside Studio's Reel Kit worker", () => {
     assert.ok(!existsSync(ran));
   });
 
+  it("leaves no request, and nothing half made, when any word's write fails, not only the last's", async () => {
+    // The stand-in for a failed write: /bin/sh on a Mac is bash, which takes a function from its environment, so `printf` here fails
+    // for the word FAIL alone and writes every other as the builtin does. A middle word's write failing while the last's works is
+    // the case a loop of writes hides: the request would be sent without that word.
+    const failing = { "BASH_FUNC_printf%%": '() { case " $* " in *" FAIL "*) return 1;; esac; builtin printf "$@"; }' };
+    const probe = spawnSync("/bin/sh", ["-c", 'printf "%s\\n" a FAIL b'], { env: { PATH: "/usr/bin:/bin", ...failing }, encoding: "utf8" });
+    if (probe.status === 0) return void assert.ok(true, "this Mac's /bin/sh takes no function from its environment: the stand-in can't be used");
+    const f = folders();
+    const run = start({ ...f, env: { ...f.env, ...failing } }, ["render", "FAIL", "-o", "c1.mp4"]);
+    // Had it left a request, it would wait for an answer: the run is ended for it, so that the test says what went wrong.
+    await until(() => run.code !== null || asked(f.ask).length > 0);
+    const left = asked(f.ask);
+    if (run.code === null) rmSync(f.answers, { recursive: true });
+    assert.deepEqual(left, [], "the request was left without one of its words");
+    assert.equal(await run.ended, 1);
+    assert.match(run.err, /couldn't be left/);
+    assert.deepEqual(readdirSync(f.ask), [], "no request, and no new.* left behind");
+    assert.ok(!existsSync(ran));
+  });
+
   it("says so, and starts nothing, when Studio's folder for requests is not there", async () => {
     const f = folders();
     rmSync(f.ask, { recursive: true });

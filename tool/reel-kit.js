@@ -239,7 +239,8 @@ const ASK_LOOKS = 108000;
     - Inside Studio's Reel Kit worker (both HF_ASK and HF_ANSWERS name a folder) it starts nothing itself (RK21, option 1: HyperFrames'
       Chrome can't run in the worker's Claude Code sandbox, so Studio runs every call, under its own profile). It leaves Studio a
       request, `<HF_ASK>/<id>.ask` (made whole under another name first: the folder it is run in, its own pid, then each of its
-      words, a line each; a word with a new line in it is asked for by nothing), waits for `<HF_ANSWERS>/<id>/code`, prints that
+      words, a line each, in one write whose status covers every word, so that a failed write of any of them leaves nothing; a
+      word with a new line in it is asked for by nothing), waits for `<HF_ANSWERS>/<id>/code`, prints that
       answer's `out` and `err` and ends with its code. Its pid is how Studio knows the asking command has gone (the worker's own
       time limit ended it, say) and stops the call. It stops waiting, with 125, once the answers' folder itself is gone: the run is
       over. This is the worker's own `"BIN/npx" …` and Reel Kit's Python alike (storyboard.py's snapshot, fxclip.py's render),
@@ -262,7 +263,7 @@ if [ "$1" = "-y" ] && [ "$2" = ${shellWord(`hyperframes@${version}`)} ]; then
     done
     made=$(/usr/bin/mktemp ${ask}/new.XXXXXXXXXXXX) || { echo "Studio isn't taking HyperFrames requests here." >&2; exit 1; }
     id=\${made##*/new.}
-    { pwd -P && printf '%s\\n' "$$" && for word in "$@"; do printf '%s\\n' "$word"; done; } > "$made" && /bin/mv "$made" ${ask}/"$id.ask" || { echo "Studio's HyperFrames request couldn't be left." >&2; exit 1; }
+    { pwd -P && printf '%s\\n' "$$" && { [ $# -eq 0 ] || printf '%s\\n' "$@"; }; } > "$made" && /bin/mv "$made" ${ask}/"$id.ask" || { /bin/rm -f "$made"; echo "Studio's HyperFrames request couldn't be left." >&2; exit 1; }
     looks=0
     while [ ! -f ${answer}/code" ]; do
       looks=$((looks + 1))

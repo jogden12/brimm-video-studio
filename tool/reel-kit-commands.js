@@ -69,7 +69,7 @@ import { picked } from "./app-reel.js";
 import { appVersionLine, noteAppVersion, readAppVersion } from "./app-version.js";
 import { localStamp } from "./episode.js";
 import { PIN as HF_PIN, cliPath } from "./hyperframes.js";
-import { kitDir, reelKitEnv, venvPython } from "./reel-kit.js";
+import { kitDir, npxAsks, reelKitEnv, venvPython } from "./reel-kit.js";
 import { studioFolder } from "./studio.js";
 import { pageOf, publishInput, stagePage } from "./storyboard-opening.js";
 import { styleCommand, styleNow } from "./reel-kit-style-chat.js";
@@ -102,6 +102,7 @@ export const INSTALL_SAY = Object.freeze({
   starting: (version) => `Reel Kit${v(version)} is starting to be set up on this Mac.`,
   died: (version) => `Setting up Reel Kit${v(version)} stopped before it was done. Drag the download into this chat again.`,
   done: (version) => `Reel Kit${v(version)} is set up on this Mac.`,
+  again: (version) => `Reel Kit${v(version)} needs setting up again on this Mac. Drag the download into this chat again.`,
   failed: (version) => `Reel Kit${v(version)} wasn't set up.`,
   leftOver: "A few of the old Reel Kit's files couldn't be tidied away: the next setup does it.",
   none: "Reel Kit hasn't been set up from a download on this Mac.",
@@ -316,6 +317,12 @@ export async function statusCommand(ctx) {
   const lines = Array.isArray(result.lines) ? result.lines.filter((line) => typeof line === "string") : [];
   if (result.state === "starting") {
     ctx.say(Number.isFinite(result.started) && ctx.now() - result.started < STARTING_MS ? INSTALL_SAY.starting(version) : INSTALL_SAY.died(version));
+    return 0;
+  }
+  // A Reel Kit set up before RK21's option 1 has an npx that doesn't ask Studio, and no start runs on it (reelKitReady): said so here
+  // too, for the version in use. One installed beside it is not judged by this Mac's npx.
+  if (result.state === "done" && version === (kitOf(ctx).pin ?? PIN).version && !npxAsks(ctx.home)) {
+    ctx.say(INSTALL_SAY.again(version));
     return 0;
   }
   if (result.state === "done") {
