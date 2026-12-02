@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { APPCAST_ITEM_MAX_CHARS, APPCAST_MAX_CHARS } from "../update-check.js";
 import { FEED, buildJson, infoPlist } from "../studio-app/build-info.js";
 import { sourceName, readPins } from "../studio-app/vendor.js";
-import { BETA_CHANNEL, BUCKET, RELEASES_URL, TOO_LONG, checkFault, enclosureNames, factsOf, mayFault, newestBuild } from "../studio-app/release.js";
+import { ASKS_A_PERSON, BUCKET, FEED_SIGNED, RELEASES_URL, TOO_LONG, checkFault, enclosureNames, factsOf, mayFault, newestBuild, noDownload, retagged, untagged } from "../studio-app/release.js";
 
 const TOOL = fileURLToPath(new URL("..", import.meta.url));
 const STUDIO_APP = join(TOOL, "studio-app");
@@ -49,8 +49,8 @@ const item = ({ build, version, channel = "", main, deltas = [] }) =>
   `<item><title>${version}</title><sparkle:version>${build}</sparkle:version><sparkle:shortVersionString>${version}</sparkle:shortVersionString>${channel ? `<sparkle:channel>${channel}</sparkle:channel>` : ""}${main ?? enc(zipOf(version))}${deltas.length ? `<sparkle:deltas>${deltas.map((d) => (d.startsWith("<") ? d : enc(d))).join("")}</sparkle:deltas>` : ""}</item>`;
 const appcast = (...items) => `<?xml version="1.0" standalone="yes"?>\n<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>BRIMM Video Studio</title>${items.map(item).join("")}</channel></rss>\n`;
 
-const BETA2 = { version: "1.0.0-beta.2", build: 2, channel: "beta", zip: zipOf("1.0.0-beta.2") };
-const STABLE = { version: "1.0.0", build: 5, channel: "stable", zip: zipOf("1.0.0") };
+const BETA2 = { version: "1.0.0-beta.2", build: 2, zip: zipOf("1.0.0-beta.2") };
+const STABLE = { version: "1.0.0", build: 5, zip: zipOf("1.0.0") };
 
 describe("release.js", () => {
   it("a build number that is not above every item's is refused, and so is a zip name the feed already has", () => {
@@ -69,37 +69,67 @@ describe("release.js", () => {
     assert.equal(mayFault(null, STABLE), "");
     const root = mkdtempSync(join(tmpdir(), "studio-release-may-"));
     try {
-      const ran = spawnSync(process.execPath, [join(STUDIO_APP, "release.js"), "may", join(root, "appcast.xml"), BETA2.version, "2", "beta", BETA2.zip], { encoding: "utf8", timeout: 20000 });
+      const ran = spawnSync(process.execPath, [join(STUDIO_APP, "release.js"), "may", join(root, "appcast.xml"), BETA2.version, "2", BETA2.zip], { encoding: "utf8", timeout: 20000 });
       assert.equal(ran.status, 0, `${ran.stdout}${ran.stderr}`);
       assert.equal(ran.stdout, "");
       writeFileSync(join(root, "appcast.xml"), appcast({ build: 2, version: "1.0.0-beta.1", channel: "beta" }));
-      const refused = spawnSync(process.execPath, [join(STUDIO_APP, "release.js"), "may", join(root, "appcast.xml"), BETA2.version, "2", "beta", BETA2.zip], { encoding: "utf8", timeout: 20000 });
+      const refused = spawnSync(process.execPath, [join(STUDIO_APP, "release.js"), "may", join(root, "appcast.xml"), BETA2.version, "2", BETA2.zip], { encoding: "utf8", timeout: 20000 });
       assert.equal(refused.status, 1);
       assert.equal(refused.stdout, "Build 2 is not above the feed's newest, 2. A release needs a higher build number.\n");
-      const wrong = spawnSync(process.execPath, [join(STUDIO_APP, "release.js"), "may", join(root, "appcast.xml"), BETA2.version, "two", "beta", BETA2.zip], { encoding: "utf8", timeout: 20000 });
+      const wrong = spawnSync(process.execPath, [join(STUDIO_APP, "release.js"), "may", join(root, "appcast.xml"), BETA2.version, "two", BETA2.zip], { encoding: "utf8", timeout: 20000 });
       assert.equal(wrong.status, 2);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  it("a beta version on the stable channel is refused, and a stable one on beta", () => {
-    assert.equal(mayFault(null, { ...BETA2, channel: "stable" }), BETA_CHANNEL);
-    assert.equal(mayFault(null, { ...STABLE, channel: "beta" }), BETA_CHANNEL);
-    assert.equal(BETA_CHANNEL, "A beta version goes on the beta channel, and only a beta version does. Build it again with the right --channel.");
+  it("the version says nothing of the channel", () => {
+    assert.equal(mayFault(null, BETA2), "");
+    assert.equal(mayFault(null, STABLE), "");
+    assert.equal(checkFault(appcast({ build: 5, version: "1.0.0", channel: "beta" }), STABLE), "");
   });
 
-  it("a beta item is tagged beta and a stable one is not tagged", () => {
+  it("the new item must be tagged beta, whatever its version", () => {
     assert.equal(checkFault(appcast({ build: 2, version: BETA2.version, channel: "beta" }), BETA2), "");
     const earlier = appcast({ build: 2, version: BETA2.version, channel: "beta" });
-    assert.equal(checkFault(appcast({ build: 2, version: BETA2.version, channel: "beta" }, { build: 5, version: "1.0.0" }), STABLE, earlier), "");
-    const untagged = checkFault(appcast({ build: 2, version: BETA2.version }), BETA2);
-    assert.match(untagged, /build 2/);
-    assert.match(untagged, /beta/);
-    const tagged = checkFault(appcast({ build: 5, version: "1.0.0", channel: "beta" }), STABLE);
-    assert.match(tagged, /build 5/);
-    assert.match(tagged, /tagged beta/);
-    for (const said of [untagged, tagged]) assert.ok(!said.includes("\n"), said);
+    assert.equal(checkFault(appcast({ build: 2, version: BETA2.version, channel: "beta" }, { build: 5, version: "1.0.0", channel: "beta" }), STABLE, earlier), "");
+    assert.equal(checkFault(appcast({ build: 2, version: BETA2.version }), BETA2), untagged(2));
+    assert.equal(checkFault(appcast({ build: 5, version: "1.0.0" }), STABLE), untagged(5));
+    assert.equal(untagged(2), "The appcast's item for build 2 is not tagged beta, so it would reach the proven Macs before it is promoted.");
+  });
+
+  it("no earlier item's tag may change in a run", () => {
+    const one = { build: 1, version: "1.0.0", channel: "" };
+    const two = { build: 2, version: "1.0.1", channel: "beta" };
+    const three = { build: 3, version: "1.0.2", channel: "beta" };
+    const before = appcast(one, two);
+    const release = { version: "1.0.2", build: 3, zip: zipOf("1.0.2") };
+    assert.equal(checkFault(appcast(one, two, three), release, before), "");
+    assert.equal(checkFault(appcast({ ...one, channel: "beta" }, two, three), release, before), retagged(1));
+    assert.equal(checkFault(appcast(one, { ...two, channel: "" }, three), release, before), retagged(2));
+    assert.equal(retagged(1), "The appcast's item for build 1, released before, is not tagged as it was.");
+  });
+
+  it("an appcast that would make a Mac ask a person, or that is signed, is refused", () => {
+    const mine = appcast({ build: 2, version: BETA2.version, channel: "beta" });
+    const inItem = (extra) => mine.replace("</item>", `${extra}</item>`);
+    const asks = [
+      "<sparkle:criticalUpdate></sparkle:criticalUpdate>",
+      "<sparkle:tags><sparkle:criticalUpdate/></sparkle:tags>",
+      "<sparkle:informationalUpdate><sparkle:version>1</sparkle:version></sparkle:informationalUpdate>",
+      "<sparkle:minimumAutoupdateVersion>2</sparkle:minimumAutoupdateVersion>",
+      "<sparkle:phasedRolloutInterval>86400</sparkle:phasedRolloutInterval>",
+    ];
+    for (const extra of asks) {
+      assert.equal(checkFault(inItem(extra), BETA2), ASKS_A_PERSON, extra);
+      assert.equal(checkFault(inItem(`<!-- ${extra} -->`), BETA2), "", `${extra} in a comment`);
+    }
+    assert.equal(ASKS_A_PERSON, "The appcast marks an item critical, informational or major, or rolls it out in phases, so a Mac would ask a person or wait. A release carries none of these.");
+    assert.equal(checkFault(`${mine}\n<!-- sparkle-signatures:\nedSignature: x\nlength: 1\n-->\n`, BETA2), FEED_SIGNED);
+    assert.equal(FEED_SIGNED, "The appcast carries a signature of its own, so taking a tag off an item would break it. A release's feed is never signed.");
+    const bare = { build: 1, version: "1.0.0-beta.1", channel: "beta", main: "" };
+    assert.equal(checkFault(appcast(bare, { build: 2, version: BETA2.version, channel: "beta" }), BETA2, appcast(bare)), noDownload(1));
+    assert.equal(noDownload(1), "The appcast's item for build 1 has no download of its own, so Sparkle would take it as information only.");
   });
 
   it("the new item is one behind's reader gives back", () => {
@@ -172,13 +202,13 @@ describe("release.js", () => {
       // check takes the earlier appcast second, and a path that is not there is no earlier appcast.
       const withNine = appcast({ build: 2, version: BETA2.version, channel: "beta" }, { build: 9, version: "1.0.0-beta.9", channel: "beta" });
       writeFileSync(file, withNine);
-      const stray = js("check", file, join(root, "none.xml"), BETA2.version, "2", "beta", BETA2.zip);
+      const stray = js("check", file, join(root, "none.xml"), BETA2.version, "2", BETA2.zip);
       assert.equal(stray.status, 1);
       assert.equal(stray.stdout, `${strayBuild(9)}\n`);
       writeFileSync(join(root, "before.xml"), appcast({ build: 9, version: "1.0.0-beta.9", channel: "beta" }));
-      const passed = js("check", file, join(root, "before.xml"), BETA2.version, "2", "beta", BETA2.zip);
+      const passed = js("check", file, join(root, "before.xml"), BETA2.version, "2", BETA2.zip);
       assert.equal(passed.status, 0, said(passed));
-      assert.equal(js("check", file, BETA2.version, "2", "beta", BETA2.zip).status, 2, "the old form, with no earlier appcast, is a fault");
+      assert.equal(js("check", file, BETA2.version, "2", BETA2.zip).status, 2, "the old form, with no earlier appcast, is a fault");
 
       // enclosures says each file's name and its url as the appcast has it, a tab between.
       writeFileSync(file, appcast({ build: 2, version: BETA2.version, channel: "beta", deltas: ["BRIMM%20Video%20Studio2-1.delta", "Studio%2B2-0.delta"] }));
@@ -204,10 +234,10 @@ describe("release.js", () => {
       const studio = join(root, APP, "Contents", "Resources", "Studio");
       mkdirSync(studio, { recursive: true });
       writeFileSync(join(studio, "build.json"), buildJson({ version: BETA2.version, build: 2, commit: COMMIT, channel: "beta" }).text);
-      assert.deepEqual(factsOf(join(root, APP)), BETA2);
+      assert.deepEqual(factsOf(join(root, APP)), { version: BETA2.version, build: 2, zip: BETA2.zip });
       const ran = spawnSync(process.execPath, [join(STUDIO_APP, "release.js"), "facts", join(root, APP)], { encoding: "utf8", timeout: 20000 });
       assert.equal(ran.status, 0, ran.stderr);
-      assert.equal(ran.stdout, `${BETA2.version}\t2\tbeta\t${BETA2.zip}\n`);
+      assert.equal(ran.stdout, `${BETA2.version}\t2\t${BETA2.zip}\n`);
       writeFileSync(join(studio, "build.json"), "{ not json");
       const broken = spawnSync(process.execPath, [join(STUDIO_APP, "release.js"), "facts", join(root, APP)], { encoding: "utf8", timeout: 20000 });
       assert.equal(broken.status, 1);
@@ -338,13 +368,13 @@ describe("release.sh", { skip: notAMac }, () => {
       assert.equal(readFileSync(join(w.releases, BETA2.zip)).equals(readFileSync(w.zip(BETA2.version))), true);
       assert.deepEqual(w.tmpLeft(), []);
 
-      // A stable build has no channel.
+      // Every release is tagged beta, whatever its version.
       w.clearRan();
       w.makeApp({ version: "1.0.0", build: 5, channel: "stable" });
-      w.says(appcast({ build: 2, version: BETA2.version, channel: "beta" }, { build: 5, version: "1.0.0" }));
+      w.says(appcast({ build: 2, version: BETA2.version, channel: "beta" }, { build: 5, version: "1.0.0", channel: "beta" }));
       const stable = w.release(w.standard());
       assert.equal(stable.status, 0, said(stable));
-      assert.ok(w.ranText().includes(`generate_appcast --download-url-prefix ${RELEASES_URL} --maximum-versions 0 -o ${join(w.releases, "appcast.xml")} ${w.releases}\n`), w.ranText());
+      assert.ok(w.ranText().includes(`generate_appcast --download-url-prefix ${RELEASES_URL} --maximum-versions 0 --channel beta -o ${join(w.releases, "appcast.xml")} ${w.releases}\n`), w.ranText());
       assert.ok(stable.stdout.includes("The feed's newest build before this release was 2.\n"), stable.stdout);
     } finally {
       rmSync(w.root, { recursive: true, force: true });

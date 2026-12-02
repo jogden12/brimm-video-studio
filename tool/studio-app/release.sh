@@ -63,7 +63,7 @@ refuse_watched "$releases"
 # 2. The app, and what its own build.json says.
 [[ -d $app && ${app:t} == $app_name ]] || stop "--app is not a folder named $app_name: name the stapled app build-app.sh made."
 facts=$(node $here/release.js facts "$app") || stop "$facts"
-IFS=$'\t' read -r version build channel zip_name <<<"$facts"
+IFS=$'\t' read -r version build zip_name <<<"$facts"
 
 # 3. The zip beside the app, made after stapling: only a stapled app has Contents/CodeResources.
 zip=${app:h}/$zip_name
@@ -97,26 +97,21 @@ else
 fi
 
 # 7. Whether this version and build may go into the feed.
-node $here/release.js may "$appcast" "$version" "$build" "$channel" "$zip_name" || exit 1
+node $here/release.js may "$appcast" "$version" "$build" "$zip_name" || exit 1
 
 # 8. Sparkle's archive is the pinned one.
 node $here/sparkle.js check "$sparkle" || exit 1
 
-channel_args=() channel_words=
-if [[ $channel == beta ]]; then
-  channel_args=(--channel beta)
-  channel_words="--channel beta "
-fi
-
+# Every release's item is tagged beta, whatever its version, so that it reaches only the early Macs until it is promoted.
 if (( want_print )); then
-  say "A release of BRIMM Video Studio $version, build $build, on the $channel channel, $after_words. --print makes no folder and starts nothing."
+  say "A release of BRIMM Video Studio $version, build $build, tagged for the early Macs, $after_words. --print makes no folder and starts nothing."
   say ""
   say "It would:"
   say "  1. Check the app's ticket: xcrun stapler validate \"$app\""
   say "  2. Unpack Sparkle's archive into a temporary folder, once its SHA-256 is the pin's."
   say "  3. Read the update key's public half from the login keychain with generate_keys -p, and stop unless it is the app's own."
   say "  4. Make $releases if it is not there, keep a copy of appcast.xml as appcast.xml.before, then write unfinished-release.txt, and copy $zip_name in."
-  say "  5. Write the signed appcast, keeping every earlier release in it: generate_appcast --download-url-prefix $releases_url --maximum-versions 0 ${channel_words}-o \"$appcast\" \"$releases\""
+  say "  5. Write the signed appcast, keeping every earlier release in it: generate_appcast --download-url-prefix $releases_url --maximum-versions 0 --channel beta -o \"$appcast\" \"$releases\""
   say "  6. Check the appcast as Studio reads it, and that each file it names is in the folder."
   say "  7. Take unfinished-release.txt and appcast.xml.before away."
   say "  8. Say the feed's newest build before this release, to be checked against the live feed before the appcast is put."
@@ -166,7 +161,7 @@ unfinished_stop() {
 }
 
 cp "$zip" "$releases/$zip_name" || unfinished_stop "$zip_name could not be copied into the releases folder."
-"$work/sparkle/bin/generate_appcast" --download-url-prefix "$releases_url" --maximum-versions 0 "${channel_args[@]}" -o "$appcast" "$releases" ||
+"$work/sparkle/bin/generate_appcast" --download-url-prefix "$releases_url" --maximum-versions 0 --channel beta -o "$appcast" "$releases" ||
   unfinished_stop "generate_appcast did not finish: what it said is above."
 
 # What a release.js command that did not pass said: its refusal on stdout, or else its fault on stderr, or else that the appcast could
@@ -176,7 +171,7 @@ not_checked() {
   [[ -n $why ]] || why=$(<$work/release-js-said)
   unfinished_stop "${why:-The appcast could not be checked.}"
 }
-checked=$(node $here/release.js check "$appcast" "$before" "$version" "$build" "$channel" "$zip_name" 2>$work/release-js-said) || not_checked "$checked"
+checked=$(node $here/release.js check "$appcast" "$before" "$version" "$build" "$zip_name" 2>$work/release-js-said) || not_checked "$checked"
 listed=$(node $here/release.js enclosures "$appcast" "$build" 2>$work/release-js-said) || not_checked "$listed"
 # Each line is a file's name and its url as the appcast has it, a tab between.
 listed_lines=("${(@f)listed}")
@@ -192,7 +187,7 @@ done
 
 rm -f "$unfinished" "$before" "$before.part" || stop "The release is made, but unfinished-release.txt and appcast.xml.before could not be taken away."
 
-say "Made $appcast for BRIMM Video Studio $version, build $build, on the $channel channel."
+say "Made $appcast for BRIMM Video Studio $version, build $build, tagged for the early Macs."
 say ""
 say "Publishing is a by-hand step, on Jason's yes. In this order, each only when the line before it answered:"
 for (( i = 1; i <= ${#names_list}; i++ )); do
