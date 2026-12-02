@@ -327,16 +327,38 @@ The tests that pin these sentences change with them: `tool/tests/studio.test.js:
 
 `tool/guide.js` and `tool/guide-note.js` say nothing of updates and are not touched.
 
-### 8. A new Mac, and a Mac whose app will not start (later)
+### 8. One pasted line installs over any copy (2 December, from Jason)
 
-Not built now. All three Macs are installed.
+[2 December: this section was "later", and said to put an older copy in the Trash first. Jason asked that the install "detect old versions of brimm video studio and write over them without user intervention or issues", and that it be tried by installing on his MacBook. It is built now, as Phase 5.]
 
-- **`get-studio.sh`**, on the update host. The pasted line downloads it, checks it against a SHA-256 the line itself carries, and runs it. It reads the feed, downloads the newest promoted zip with `curl`, which marks nothing as a download, checks the copy (`codesign --verify --deep --strict`, the team, `spctl`), refuses a build lower than the one the pasted line names, puts it in Applications with `ditto`, and opens it. The setup window does the rest. There is no unzip, no first-open question, no move and no copy left in Downloads. It is for a Mac that has no copy: where one is there it says to drag it to the Trash first, since macOS lets only the app's own updater replace it.
-- **`--doctor`**, the same script's second use, for a Mac whose app will not start and so cannot report. It reads what Terminal can read without the app (is the copy there, what `codesign` and `spctl` say of it, the two agents' state, macOS's version, free space) and writes `<this Mac>.doctor.json` beside the status files, in the status file's schema and codes, with no program's output copied into it, and only if the BRIMM Video folder is there. That case costs whoever is at the Mac one pasted line, and nothing is typed back.
+**What it gives.** One line pasted into Terminal, on any Mac: one with no copy, one with 1.0.0-beta.4 or any older build, one with a copy in Downloads or left on the Desktop. It ends with the newest build in Applications, set up or finished, its status file written, and nothing on screen but Terminal's own lines. Or it ends with one plain sentence saying why not, and the Mac as it was. Nobody clicks, unzips, drags or answers anything, but on a Mac never set up, where the setup window must ask its questions.
+
+**Why the new copy does the replacing.** macOS does not let a program such as Terminal change or remove an app in Applications without a permission a person must grant (App Management). It does let an app replace another app signed by the same developer: that is how the app's own updater has replaced it three times on these Macs. So the script only fetches, checks and starts the new copy; the new copy, signed by the same team as the old one, replaces it.
+
+**`get-studio.sh`**, kept in the repository and put on the update host by `ship.sh` beside the appcast, at `https://updates.thebrimminsights.com/get-studio.sh`. The pasted line downloads it with `curl`, checks it against a SHA-256 the line itself carries, so a script changed on the host is never run, and runs it with `zsh`. It uses only what every Mac has (`curl`, `ditto`, `codesign`, `spctl`, `plutil`, `shasum`, `launchctl`): a Mac with no copy has no node. In order:
+
+1. **Which build.** It reads the feed and takes the newest item this Mac may take: the proven channel, or the build the line names (`--build <n>`), whatever its tag. The line for Jason's MacBook names the build, so that the MacBook takes an early release before it is promoted.
+2. **No step down.** It reads the build of each copy already on the Mac (below) and stops when the one it would install is lower than the highest of them: "This Mac has build <m> of BRIMM Video Studio, newer than build <n>. Nothing was changed."
+3. **The download.** It downloads the zip with `curl`, which marks nothing as a download, into Studio's own install folder, `~/Library/Application Support/BRIMM Video/install/<build>/`, checks its length against the feed's, and unpacks it there with `ditto`. Nothing goes to Downloads, so there is no quarantine, no first-open question and no "damaged" dialog.
+4. **The checks.** `codesign --verify --deep --strict`; its team is the line's (`--team`), or that of the copy already in Applications when the line names none; `spctl` says Notarized Developer ID; its bundle identifier is Studio's; its build is the one chosen. The team is in the line and never in the repository.
+5. **The hand-over.** It starts the new copy with `--take-over` as a one-shot launchd job (`launchctl bootstrap` of a job file in the install folder, taken away when the job ends), so that the new copy is its own responsible process for macOS, as the updater's installer is, and not Terminal's child. It waits for the job's result file and prints its lines.
+
+**`--take-over`**, a new first word of the app's program, like `--upkeep`: a plain program with no window. Its decisions and its file work are in node, `tool/take-over.js`, run with the new copy's own node; the Swift half only quits the app's other running copies. In order:
+
+1. **The copies.** It finds every copy of the app on the Mac by its bundle identifier: in `/Applications`, `~/Applications`, and the top of `~/Downloads` and `~/Desktop`, with Spotlight's list where it answers. A copy in a git checkout, or any other place, is left alone.
+2. **Nothing at work.** It writes the update marker, so that no import and no chat's command starts, and waits for an idle Mac (`idleWhy`, which also sees a Reel Kit job), writing the marker again as upkeep does. It takes the one-run lock. If the Mac is not idle within thirty minutes, it takes the marker away and ends: "Something was at work on this Mac for half an hour, so nothing was changed. Paste the line again later."
+3. **The old copy's jobs and windows.** It boots out the import's agent and upkeep's, which run the old copy's program, and asks each running copy of the app to quit, as a person's Quit does. A copy that is in the middle of a setup or an update does not quit until that has ended; the take-over waits for it within the same thirty minutes.
+4. **The swap.** The copy in Applications, if any, is renamed aside within the same folder; the new copy is put in place with `ditto` under a temporary name and renamed over; the old one goes to the Trash. A failure at any point puts the old copy back where it was and starts its jobs again. Older copies found elsewhere (step 1) go to the Trash too, so nobody opens one by chance. Nothing is ever deleted outright.
+5. **The finish.** On a Mac already set up, it runs the new copy's engine with `--run update` and nobody there, as upkeep's finish does (section 5), which rewrites the import's agent and her folder, adds upkeep's agent, and runs Studio Check. On a Mac set up from a git checkout (the engine's takeover) or never set up, it opens the new copy's window, whose setup needs a person. The line may also say `--updates early`, which the take-over writes into the settings before the finish: the line for Jason's MacBook does.
+6. **The end.** It takes the marker away, lets the lock go, asks the import to look, removes the install folder, and writes its result for the script: one sentence, such as "BRIMM Video Studio 1.0.5, build 5, is installed and set up. Nothing more needs doing." When macOS refuses the swap, the old copy stays as it was and the sentence says so and names the way through that always works: "update Studio" in a chat, the old copy's own updater.
+
+What a person sees: the lines in Terminal, and at most macOS's own notice that BRIMM Video Studio added an item that runs in the background, which is upkeep's agent, once.
+
+**`--doctor`** stays for later: the same script's second use, for a Mac whose app will not start and so cannot report. It reads what Terminal can read without the app (is the copy there, what `codesign` and `spctl` say of it, the two agents' state, macOS's version, free space) and writes `<this Mac>.doctor.json` beside the status files, in the status file's schema and codes, with no program's output copied into it, and only if the BRIMM Video folder is there.
 
 ### 9. The bridge from 1.0.0-beta.4
 
-Both laptops run 1.0.0-beta.4. It never updates by itself, its channel is its build's, and it is offered every item on the feed, tagged or not. So the first build of this design reaches each laptop by one last update done by hand: "update Studio" in a chat, Install Update, Install and Relaunch, and the app finishes on its Finishing the update page.
+Both laptops run 1.0.0-beta.4. It never updates by itself, its channel is its build's, and it is offered every item on the feed, tagged or not. So the first build of this design reaches each laptop by one last step done by hand. [2 December: that step is now the one pasted line of section 8, which takes over beta.4 with no click. "update Studio" in a chat, Install Update, Install and Relaunch stays as the way through if macOS refuses the swap. Jason does not have Sallie's laptop: her checks are skipped, and her laptop takes the new build later by the same line. The MacBook goes first, as below.]
 
 1. The first release is made with `ship.sh`, once the first three pieces are merged. Its yes also covers the new launch agent on each laptop, and Jason is told so when asked.
 2. Jason updates his MacBook, with it at hand when the release is published. Its status file is the check of that update. Claude, in his MacBook's own checkout, sets it to early on his yes: `settings.js set --updates early`. This release changes the lock's files (the skill's words, `settings.js`), so it gets the by-hand pass of section 10 while he is there.
@@ -346,7 +368,7 @@ Both laptops run 1.0.0-beta.4. It never updates by itself, its channel is its bu
 ### 10. What stays by hand
 
 - Jason's one yes for each release.
-- The one last update by hand on each laptop.
+- The one pasted line on each laptop that runs beta.4 (section 8). [2 December: it was the one last update by hand.]
 - On the Mac Studio, once: if macOS asks whether `codesign`, `notarytool` or `generate_appcast` may use the keychain, Jason chooses Always Allow. For those three only (section 13).
 - When a release changes the lock's files, or when the Claude app's own Claude Code has changed on the MacBook since the last pass (`fleet.js` says so): one short pass on the MacBook of the asks only the Claude app can show (the date; a file outside the folder; a command in the terminal panel; publishing a page; a connector; a screenshot; the mode menu), on a by-hand page of a handful of steps. Then `--lock-checked`.
 - On a new Mac: one pasted line, the setup window, macOS's own questions and the sign-ins.
@@ -392,6 +414,7 @@ What is not proven, and what settles each. None needs a by-hand page.
 3. **A windowless update on macOS 27.** Read from the source but not yet seen on a Mac: which of section 6's three moments the install lands at when upkeep is started by launchd; that it is installed with nothing on screen and nothing opened; that launchd starts upkeep again from the new copy without the agent being loaded again; that macOS's privacy grants and the background item survive the swap; and that adding the second agent shows no more than macOS's own notice. The MacBook's first silent update shows all of it (section 9, step 3), and its status file is the record. If the updater will not install that way, the fallback is the block that installs at once: the app then opens once after each update to finish, which is automatic but shows.
 4. **An update on Sallie's laptop without a password.** Sparkle asks for one where the person may not write to the folder the app is in. Her one last update by hand shows it. If macOS asks, the app goes to the Applications folder in her home, where it does not.
 5. **`say` from a launch agent.** If it makes no sound file there, the pipeline check uses a tone, and is judged on the programs running and not on a transcript.
+6. **The take-over on macOS 27** (section 8). Apple documents that an app may be replaced by another signed by the same team, and developers report exceptions. Whether the new copy, started as a launchd job of its own, renames the old copy in Applications aside, puts itself in place and Trashes the old one with no App Management question. Jason's MacBook shows it, with its beta.4. If macOS refuses, the take-over changes nothing and says so, and "update Studio" is the way through.
 
 ## Phases
 
@@ -401,7 +424,8 @@ Each is its own run of commits, with the whole suite passing at its end. Nothing
 2. **Studio Check**: `health.js`, the guard's canned cases, the pipeline check, the status file, `fleet.js` and its list, promotion asking the early Mac's status, the engine running the check at the end of each run. Second relief: no more commands pasted and typed back.
 3. **Upkeep and silent updates**: the `--upkeep` mode, the second agent, quiet, the one-run lock, the updater's switches and its windowless step, the window that does not open during an update, her folder's files written whole, the words of section 7.
 4. **The documents and rules**: sections 11 and 12.
-5. **Later**: `get-studio.sh` and its `--doctor`.
+5. **One pasted line installs over any copy** (2 December): `get-studio.sh`, `--take-over`, `tool/take-over.js`, and `ship.sh` putting the script on the update host. With it, from the Reel Kit work merged on main: the update's finish refreshes Reel Kit's programs (`refreshReelKitPrograms`), `idleWhy` sees a Reel Kit job (`workerLockOf`), and the setup engine installs Reel Kit (the Reel Kit plan's Task 19). Built before the documents, which then cover it.
+6. **Later**: `--doctor`.
 
 ## Left to the builder
 
@@ -442,3 +466,6 @@ He asked for it to be figured out, so these were. Each is one line to change.
 7. **The scheduled task promotes by itself** once a build is proven, and tells him. The other choice is that it only tells him, and he says yes again.
 8. **The deploy keys' files and the old copies stay on the laptops** until someone is next there. Deleting the keys in GitHub is what ends them.
 9. **Her Claude no longer mentions a newer version at all.** Whether a Mac is behind is said to Jason, on the Mac Studio.
+10. **The take-over puts old copies in the Trash**, never deletes them, and takes them from Applications, the home's Applications, Downloads and the Desktop only. A copy in a git checkout or anywhere else is left alone (section 8).
+11. **The take-over never installs a lower build** than the highest copy on the Mac, and waits at most thirty minutes for the Mac to be idle before it gives up and changes nothing.
+12. **The pasted line carries the team** the new copy must be signed by, since the repository is public and holds no team ID; and the script's SHA-256, so that a changed script on the host is never run.
