@@ -241,6 +241,42 @@ function takeClaudes(real, at, rel, saw) {
     saw) that holds one thing, a folder `.cc-writes`, which holds only plain files, one at least. That is what a `claude` stopped in
     the middle of a write leaves. It is set aside like any other find (never deleted); the runner does not count it against a run it
     stopped itself. */
+/** Take Claude Code's own empty `.claude/.cc-writes` (takeClaudes: that exact shape, and nothing that holds a byte) out of the folders
+    Reel Kit's two linking scripts list, in the project `dir`: its public/ and each work/sandbox/<name>/public/. The worker's guard
+    does this just before it lets one of those scripts through (reel-kit-worker-tools.js LISTING_SCRIPTS), so that the script finds
+    none to link: the worker's shell is in the project's own folder then (the guard holds the two scripts to that), so Claude Code
+    makes its folder there and nowhere the scripts list. Each is taken away in its own folder, gone into from the project itself
+    (reel-kit-state.js pinned): a link on the way, at `work`, `sandbox`, a sandbox's name or `public`, is never gone through. The
+    project's own `.claude` is left (it is Claude Code's for the folder its shell is in), and so is one in any other folder (the look
+    after the run takes those). Gives the paths taken away. Never throws. */
+export function clearClaudes(dir) {
+  const took = [];
+  try {
+    const at = lstatSync(dir);
+    if (!at.isDirectory()) return took;
+    const real = realpathSync.native(dir);
+    const folders = ["public"];
+    try {
+      for (const name of readdirSync(join(real, "work", "sandbox"))) folders.push(`work/sandbox/${name}/public`);
+    } catch {
+      // no sandbox yet
+    }
+    for (const folder of folders) {
+      const rel = `${folder}/${CLAUDES}`;
+      let saw;
+      try {
+        saw = lstatSync(join(real, rel));
+      } catch {
+        continue;
+      }
+      if (saw.isDirectory() && takeClaudes(real, at, rel, saw)) took.push(rel);
+    }
+  } catch {
+    // What could not be cleared is found by the script, as before.
+  }
+  return took;
+}
+
 /** The folders of the project at `real` that held one of Claude Code's own `.claude` folders (`rels`, their paths in the project),
     below the project's top: each by what it is (device and inode). */
 function claudesHolders(real, rels) {

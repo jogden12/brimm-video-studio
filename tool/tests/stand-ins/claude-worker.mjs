@@ -27,14 +27,18 @@
 //     CLAUDE_WORKER_FX, a sandbox's name, it then links as Reel Kit's own scripts do for an effect: every entry of public/ but
 //     index.html, snapshots and fx into work/sandbox/<name>/public/ where none is there (pipeline/fxsandbox.py, by the project's
 //     path as the worker was given it: CLAUDE_WORKER_FX_GIVEN, or the folder it runs in), then every entry of that but
-//     index.html and snapshots into work/sandbox/<name>/clip/, made anew (pipeline/fxclip.py, by each entry's real path)),
+//     index.html and snapshots into work/sandbox/<name>/clip/, made anew (pipeline/fxclip.py, by each entry's real path); with
+//     CLAUDE_WORKER_FX_COMMAND, the command the worker would run fxsandbox.py by, that command is first handed to the hook, from
+//     the folder the stand-in runs in, and its answer kept in the log's `hook` (anything but a pass ends the stand-in, 1); and
+//     with CLAUDE_WORKER_FX_REFUSES the link named `.claude` is refused, as the worker's real sandbox refuses one of Studio's own
+//     names, and the stand-in dies there as the script does when os.symlink raises),
 //     "style" (a style job's steps as the worker would do them: at "style", CLAUDE_WORKER_STYLE, a JSON object, merged into
 //     <project>/style/style.json; at "board", a new board in <project>/style/board, as Reel Kit's board.py writes one),
 //     "swap-link" (at its first step, its project folder, its working folder, moved whole into $TMPDIR and a link put at the project's
 //     path to $HOME/her-folder, then every step's status written through the folder it now stands in, and success).
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, symlinkSync as link, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const args = process.argv.slice(2);
@@ -180,6 +184,22 @@ for (const [i, step] of steps.entries()) {
       hfAnswers.push({ status: got.status, stdout: got.stdout, stderr: got.stderr, ms: Date.now() - began });
     }
     if (process.env.CLAUDE_WORKER_FX) {
+      if (process.env.CLAUDE_WORKER_FX_COMMAND) {
+        const decision = askHook({ tool_name: "Bash", tool_input: { command: process.env.CLAUDE_WORKER_FX_COMMAND, description: "build the effect's sandbox" } });
+        hook.push({ call: "Bash", decision });
+        if (decision !== "pass") {
+          logged();
+          process.exit(1);
+        }
+      }
+      const symlinkSync = (to, at) => {
+        if (process.env.CLAUDE_WORKER_FX_REFUSES && at.endsWith("/.claude")) {
+          process.stderr.write("PermissionError: [Errno 1] Operation not permitted\n");
+          logged();
+          process.exit(1);
+        }
+        link(to, at);
+      };
       const given = process.env.CLAUDE_WORKER_FX_GIVEN || cwd;
       const lexists = (path) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
       const [ppub, pub, clip] = [join(given, "public"), join(given, "work", "sandbox", process.env.CLAUDE_WORKER_FX, "public"), join(given, "work", "sandbox", process.env.CLAUDE_WORKER_FX, "clip")];

@@ -1842,6 +1842,79 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
     assert.ok(!lines.some((line) => /own names|set aside/.test(line)), lines.join(" | "));
   });
 
+  it("lets Reel Kit's two linking scripts be run only from the project's own folder, and first takes Claude Code's folder out of what they list", () => {
+    const w = world();
+    const { py, kit, project } = w;
+    const script = (name, ...more) => [q(py), q(`${kit}/pipeline/${name}.py`), q(project), ...more].join(" ");
+    const inside = ["public", "cards/c1", "work/sandbox/s1/public"].map((rel) => join(project, rel));
+    mkdirSync(inside[2], { recursive: true });
+    // From the project itself both pass. From a folder inside it they are refused, in a line that says what to do: Claude Code makes
+    // its own folder wherever its shell is as a command starts, so run from public/ the script would always find one there.
+    for (const words of [["fxsandbox", "s1"], ["fxclip", "s1", "--from", "0.5", "--to", "2"]]) {
+      assert.equal(answer(w, bash(script(...words), project)), "pass", words[0]);
+      for (const cwd of inside) {
+        const said = workerDecision(bash(script(...words), cwd), w.ctx);
+        assert.equal(said.decision, "deny", `${words[0]} from ${cwd}`);
+        assert.match(said.reason, /PROJECT itself/, words[0]);
+        assert.match(said.reason, /cd "PROJECT"/, words[0]);
+      }
+    }
+    // Every other script is run from wherever the worker is, as before.
+    for (const name of ["build", "storyboard", "words"]) for (const cwd of [project, ...inside]) assert.equal(answer(w, bash(script(name), cwd)), "pass", `${name} from ${cwd}`);
+
+    // Through the real hook. Claude Code's own empty folder is in the project, in public/, in a card's folder and in a sandbox's
+    // public/; in another sandbox there is a folder under that name that is not Claude Code's, and in a third one with a write in it.
+    const guard = (input) => spawnSync("/bin/sh", [GUARD_SH, process.execPath, w.project, w.kit, w.rkHome, w.bin], { input: JSON.stringify(input), encoding: "utf8" });
+    const at = (rel) => join(project, rel, ".claude");
+    for (const rel of ["", "public", "cards/c1", "work/sandbox/s1/public", "work/sandbox/s3/public"]) mkdirSync(join(at(rel), ".cc-writes"), { recursive: true, mode: 0o700 });
+    mkdirSync(at("work/sandbox/s2/public"), { recursive: true });
+    writeFileSync(join(at("work/sandbox/s2/public"), "settings.json"), "{}\n");
+    writeFileSync(join(at("work/sandbox/s3/public"), ".cc-writes", "a write in flight"), "x");
+    const all = ["", "public", "cards/c1", "work/sandbox/s1/public", "work/sandbox/s2/public", "work/sandbox/s3/public"];
+    const thereNow = () => all.filter((rel) => existsSync(at(rel)));
+    // A script that links nothing, and a call that is refused, touch nothing.
+    assert.deepEqual([guard(bash(script("build"), project)).status, guard(bash(script("build"), project)).stdout], [0, ""]);
+    assert.equal(JSON.parse(guard(bash(script("fxsandbox", "s1"), inside[0])).stdout).hookSpecificOutput.permissionDecision, "deny");
+    assert.deepEqual(thereNow(), all);
+    // One of the two, let through: the folders they list hold none of Claude Code's own any more.
+    const passed = guard(bash(script("fxsandbox", "s1"), project));
+    assert.deepEqual([passed.status, passed.stdout], [0, ""], passed.stderr);
+    assert.deepEqual(thereNow(), ["", "cards/c1", "work/sandbox/s2/public", "work/sandbox/s3/public"], "public/ and the sandbox's public/ are clear");
+    // What is left: the project's own (Claude Code's for the folder its shell is in now), a folder the scripts never list (the look
+    // after the run takes it), and what is not Claude Code's empty folder, with every byte in it.
+    assert.ok(existsSync(join(at(""), ".cc-writes")));
+    assert.equal(readFileSync(join(at("work/sandbox/s2/public"), "settings.json"), "utf8"), "{}\n");
+    assert.equal(readFileSync(join(at("work/sandbox/s3/public"), ".cc-writes", "a write in flight"), "utf8"), "x");
+    // A link under the sandbox's name is never gone through.
+    const v = world();
+    mkdirSync(join(v.outside, "s9", "public", ".claude", ".cc-writes"), { recursive: true });
+    mkdirSync(join(v.project, "work"), { recursive: true });
+    symlinkSync(v.outside, join(v.project, "work", "sandbox"));
+    const through = spawnSync("/bin/sh", [GUARD_SH, process.execPath, v.project, v.kit, v.rkHome, v.bin], { input: JSON.stringify(bash([q(v.py), q(`${v.kit}/pipeline/fxsandbox.py`), q(v.project), "s9"].join(" "), v.project)), encoding: "utf8" });
+    assert.equal(through.status, 0, through.stderr);
+    assert.ok(existsSync(join(v.outside, "s9", "public", ".claude", ".cc-writes")), "what a link leads to is as it was");
+  });
+
+  it("builds an effect's sandbox when the worker's sandbox refuses a link named .claude: public/ holds none when the script lists it", async () => {
+    const w = world();
+    const lines = [];
+    // The worker ran a HyperFrames call in public/ (Claude Code's folder is there from then on), came back to the project, and runs
+    // fxsandbox.py: the guard sees that command first, and the script then links every entry of public/.
+    const command = [q(w.py), q(`${w.kit}/pipeline/fxsandbox.py`), q(w.project), "s1"].join(" ");
+    const claude = standIn(w, "hf", {
+      CLAUDE_WORKER_HF: JSON.stringify([{ cwd: "public", args: ["check"] }]), CLAUDE_WORKER_HF_PIN: PIN.hyperframes.version,
+      CLAUDE_WORKER_FX: "s1", CLAUDE_WORKER_FX_GIVEN: w.project, CLAUDE_WORKER_FX_COMMAND: command, CLAUDE_WORKER_FX_REFUSES: "1"
+    });
+    writeFileSync(join(w.project, "public", "media.mp4"), "heavy media");
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
+    assert.equal(end.state, "storyboard", `${JSON.stringify(end)} ${lines.join(" | ")}`);
+    const [run] = claude.runs();
+    assert.deepEqual(run.hook, [{ call: "Bash", decision: "pass" }]);
+    assert.deepEqual(readdirSync(join(w.project, "work", "sandbox", "s1", "public")), ["media.mp4"], "public/'s own entry was linked, and nothing of Claude Code's");
+    assert.deepEqual(readdirSync(join(w.project, "work", "sandbox", "s1", "clip")), ["media.mp4"]);
+    assert.deepEqual(asides(w), [], "nothing was set aside");
+  });
+
   it("the worker's own .claude/.cc-writes, as Claude Code leaves it at each start, fails no job and is gone after it", async () => {
     const w = world();
     // One a run whose runner died left is there before the job too.

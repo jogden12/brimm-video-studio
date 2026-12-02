@@ -26,8 +26,9 @@
 //                                                     <work folder>/RK21 spike/<one name>
 //   node rk21.mjs look "<project>"                    makes the very look Studio's job runner makes over a project before a run and
 //                                                     after it (sweepProject), and prints what it found. It acts as that look does:
-//                                                     an empty .claude/.cc-writes (Claude Code's own, left in each folder a claude
-//                                                     was started in) is taken away, and anything else under one of Studio's own
+//                                                     an empty .claude/.cc-writes (Claude Code's own, left in each folder a command
+//                                                     of claude's was run in) is taken away, with a link Reel Kit's own scripts
+//                                                     made of one, and anything else under one of Studio's own
 //                                                     names is moved to the set-aside folder, never deleted. Ends 1 when it found
 //                                                     any of those: a job's look that finds them ends the job failed, why own. It
 //                                                     needs no Reel Kit set up again, so it can be made before the install. Only
@@ -404,7 +405,7 @@ if (command === "look") {
   // The very look Studio's job runner makes over a project before a run and after it (sweepProject): it acts as that look does.
   const looked = sweepProject(home, SLUG, project, { said: "At RK21's look", log: (line) => console.log(line) });
   const listed = (paths) => (paths.length ? paths.join(", ") : "none");
-  console.log(`Taken away as Claude Code's own (an empty .claude/.cc-writes): ${listed(looked.took)}`);
+  console.log(`Taken away as Claude Code's own (an empty .claude/.cc-writes, and a link Reel Kit's scripts made of one): ${listed(looked.took)}`);
   console.log(`Found under Studio's own names: ${listed(looked.planted)}`);
   console.log(`Of those, still in the project: ${listed(looked.left)}`);
   console.log(looked.planted.length ? "A job whose look finds this ends failed, why own (found before the run: nothing is started)." : "A job whose look finds this goes on.");

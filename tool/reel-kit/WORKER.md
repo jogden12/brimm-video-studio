@@ -42,7 +42,8 @@ keeps its own list, where you can't reach it) is moved out of the project, to a 
   programs, spelled exactly:
   - `"PY" "KIT/pipeline/<script>.py" "PROJECT" …`, where `<script>` is one of `words`, `cut`, `storyboard`, `build`, `mix`,
     `cutout`, `matte`, `plate`, `plate_finish`, `track`, `depth`, `fxclip`, `fxsandbox`, `fxlib`. Never `new` (Studio made the
-    project), `trials`, `effect` or `render`.
+    project), `trials`, `effect` or `render`. Run `fxsandbox` and `fxclip` from `PROJECT` itself, never from a folder inside it:
+    after a `cd` into `public/` or another folder, `cd "PROJECT"` on its own first (the guard refuses them otherwise, and says so).
   - In a style job only, and instead of those: `"PY" "STYLE" "PROJECT/style/style.json"` (Reel Kit's `pipeline/style.py`, run
     offline by Studio) and
     `"PY" "KIT/onboarding/board.py" --pack "PROJECT/style"`, exactly so, with no more words. Never `onboarding/refs.py`.

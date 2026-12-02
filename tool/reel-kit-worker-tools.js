@@ -43,6 +43,15 @@ export const WORKER_MODEL = CLAUDE_MODEL;
 /** The pipeline scripts the worker may run, by name. Never trials (posting), effect (another video's effect, from a link) or render (Studio
     renders, after her go: Task 14). */
 export const WORKER_SCRIPTS = Object.freeze(["words", "cut", "storyboard", "build", "mix", "cutout", "matte", "plate", "plate_finish", "track", "depth", "fxclip", "fxsandbox", "fxlib"]);
+/** The two of them that link every entry of a folder into another: fxsandbox.py (the project's public/ into an effect's sandbox) and
+    fxclip.py (which runs it, then links the sandbox's public/ into its clip/). Claude Code makes a folder of its own, `.claude`, in
+    whatever folder its shell is in as it sets its sandbox up for a command (reel-kit-worker-own.js), and these two would make a link
+    of it under that name, which the worker's sandbox refuses as one of Studio's own names: the script then dies. So they are run
+    only from the project's own folder (LISTS_FROM says so to the worker), and the guard first takes Claude Code's folder out of what
+    they list (reel-kit/worker-guard.mjs, reel-kit-worker-own.js clearClaudes). */
+export const LISTING_SCRIPTS = Object.freeze(["fxclip", "fxsandbox"]);
+/** What a listing script run from a folder inside the project is told. */
+export const LISTS_FROM = 'Reel Kit\'s fxsandbox.py and fxclip.py are run from PROJECT itself, never from a folder inside it: run `cd "PROJECT"` on its own first, then the script again.';
 /** The folder of REEL_KIT_HOME the working copies of her style changes are in (reel-kit-style-chat.js): a project there is a style job's. */
 export const STYLE_WORK = "style-work";
 /** Whether the project `project` is a style job's working copy: a folder of its own directly under REEL_KIT_HOME's style-work/, as the
@@ -518,7 +527,9 @@ function bashAnswer(command, cwd, ctx, roots) {
   if (first.text === p.python) {
     const script = words[1];
     const name = script && script.quoted ? WORKER_SCRIPTS.find((n) => p.script(n) === script.text) : undefined;
-    return name !== undefined && spelled(words[2], ctx.project, true) && wordsStayIn(words.slice(3), cwdReal, [roots.project], roots.project);
+    if (name === undefined || !spelled(words[2], ctx.project, true) || !wordsStayIn(words.slice(3), cwdReal, [roots.project], roots.project)) return false;
+    // The two that link whole folders: from the project's own folder only (LISTING_SCRIPTS).
+    return LISTING_SCRIPTS.includes(name) && cwdReal !== roots.project ? LISTS_FROM : true;
   }
   if (first.text === p.ffmpeg) return protocolsKept(words.slice(1), true) && wordsStayIn(words.slice(1), cwdReal, [roots.project], roots.project);
   if (first.text === p.ffprobe) return protocolsKept(words.slice(1), false) && wordsStayIn(words.slice(1), cwdReal, [roots.project, roots.kit], roots.project);
@@ -583,13 +594,22 @@ function allows(input, ctx) {
   }
 }
 
+/** Whether the call `input`, which the table allows, runs one of the scripts that link whole folders (LISTING_SCRIPTS): the guard then
+    clears what they list of Claude Code's own folder before the script starts. */
+function listing(input, ctx) {
+  if (input?.tool_name !== "Bash") return false;
+  const words = commandWords(input.tool_input?.command);
+  const p = WORKER_TOOLS(ctx).programs;
+  return Boolean(words) && words[0].quoted && words[0].text === p.python && Boolean(words[1]?.quoted) && LISTING_SCRIPTS.some((name) => p.script(name) === words[1].text);
+}
+
 /** The hook's answer to a tool call: `{ decision: "pass" }` when the table allows it (the hook then says nothing, and the permission lists,
     which allow the same, decide), or `{ decision: "deny", reason }`. `ctx` is `{ project, kit, rkHome, bin }`, as WORKER_TOOLS takes it.
     Anything it cannot judge is refused. */
 export function workerDecision(input, ctx) {
   try {
     const said = allows(input, ctx);
-    return said === true ? { decision: "pass", reason: "" } : { decision: "deny", reason: typeof said === "string" ? said : REFUSED };
+    return said === true ? { decision: "pass", reason: "", lists: listing(input, ctx) } : { decision: "deny", reason: typeof said === "string" ? said : REFUSED };
   } catch {
     return { decision: "deny", reason: REFUSED };
   }
