@@ -12,6 +12,8 @@ The job below names them, each spelled exactly as you must spell it:
 
 - `PROJECT`: this video's folder, your working folder. Everything you make goes in it.
 - `KIT`: Reel Kit itself. Read it; never write in it.
+- `HOME`: Reel Kit's own folder (`REEL_KIT_HOME`), as Reel Kit's briefs spell it. Of it you read only her own library, `HOME/cards`
+  and `HOME/fx`, each with its `LIBRARY.md` (read beside the kit's, as the briefs say: on the same name hers wins). Never write in it.
 - `PY`: Reel Kit's Python. `BIN`: its tools (`ffmpeg`, `ffprobe`, `npx`). `STYLE` (a style job's alone): Reel Kit's style.py, run offline.
 - `REEL_KIT_HOME`, `PATH` and the offline settings are already set for every command. Never start a command with `PATH=` or any
   other `NAME=value`.
@@ -21,7 +23,7 @@ The job below names them, each spelled exactly as you must spell it:
 A guard answers every tool call before it runs, yours and your helper agents'. It refuses anything not on this list, and a call it
 refuses is not tried another way. Every command also runs in Claude Code's sandbox: no network at all, writes only in `PROJECT`
 and your temporary folder (`TMPDIR`), never Studio's own files there, and nothing in the home folder readable but `PROJECT`, `KIT`,
-Reel Kit's own tools and HyperFrames. HyperFrames' headless browser can't run inside this sandbox, so Studio runs HyperFrames for you:
+her own library, Reel Kit's own tools and HyperFrames. HyperFrames' headless browser can't run inside this sandbox, so Studio runs HyperFrames for you:
 `"BIN/npx"` starts nothing itself, it hands the call to Studio and waits for what HyperFrames printed and how it ended. Studio checks
 each call against this same list and runs it in a sandbox of its own (no internet, writes only in `PROJECT` and `TMPDIR`). Reel Kit's
 own scripts that use HyperFrames (`storyboard.py`, `fxsandbox.py`, `fxclip.py`, and `board.py` in a style job) go the same way, with
@@ -34,7 +36,7 @@ before and after every run, once your process group has stopped (a process still
 own names anywhere in it, in any case or any letters the Mac's disk takes for the same name, that Studio did not write itself (it
 keeps its own list, where you can't reach it) is moved out of the project, to a place of Studio's you can't reach, and fails the run.
 
-- **Files:** Read, Glob and Grep inside `PROJECT` and `KIT` (they are tools of yours: Bash has no `find`, `grep` or `ls`, and
+- **Files:** Read, Glob and Grep inside `PROJECT`, `KIT` and her own library, `HOME/cards` and `HOME/fx` (they are tools of yours: Bash has no `find`, `grep` or `ls`, and
   the guard refuses them there). For Glob and Grep, `path` is the folder's whole path and the pattern is relative to it
   (`**/*.md`, never one that starts with `/`). Write and Edit inside `PROJECT` only. Never write `studio.json`
   (Studio's own), a `CLAUDE.md`, an `AGENTS.md`, a `.mcp.json`, an `.npmrc`, a `.env`, or anything in a `.claude` or `.git` folder. Always give a whole path, never one with `..`.
@@ -136,7 +138,7 @@ As Reel Kit's step 3, with these changes:
   one Reel Kit showcase video." then: read `KIT/kit/FX_BRIEF.md` first and follow it exactly; then `PROJECT/style/STYLE.md` (its
   Showcase section) and the library entries named; report frames, SFX, `edit.py` changes and snapshot paths.
 - Give each agent everything Reel Kit's step 4 lists, and these limits, word for word in its prompt: "Work only inside PROJECT.
-  Read KIT, never write in it. Every command is one program and its words, spelled exactly as listed here, with no shell operators:
+  Read KIT, never write in it. Read HOME/cards and HOME/fx (her own library), never write in them. Every command is one program and its words, spelled exactly as listed here, with no shell operators:
   `"PY" "KIT/pipeline/<script>.py" "PROJECT" …`, `"BIN/ffmpeg" -protocol_whitelist file,pipe …` (again before every further
   `-i`), `"BIN/ffprobe" -protocol_whitelist file,pipe …`, `/bin/cp [-R] "<source>" "<destination>"`
   (one source, into PROJECT), and `"BIN/npx" --in "<your folder>" -y hyperframes@0.8.139 check`, `lint` or `snapshot --at <times>

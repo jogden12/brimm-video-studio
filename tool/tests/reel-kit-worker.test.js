@@ -327,6 +327,55 @@ describe("the worker's tools", () => {
     assert.equal(workerDecision(call("Glob", { pattern: "*.py", path: w.outside }, project), w.ctx).reason, tools.REFUSED);
   });
 
+  it("lets Read, Glob and Grep reach her own library, REEL_KIT_HOME's cards/ and fx/, and nothing else of REEL_KIT_HOME", () => {
+    const w = world();
+    const { project, rkHome } = w;
+    for (const name of ["cards/mine", "fx/glow", "trials", "tmp/other", "projects/old", "style", "tools"]) mkdirSync(join(rkHome, name), { recursive: true });
+    writeFileSync(join(rkHome, "cards", "LIBRARY.md"), "| mine |\n");
+    writeFileSync(join(rkHome, "fx", "LIBRARY.md"), "| glow |\n");
+    writeFileSync(join(rkHome, "cards", "mine", "index.html"), "<html></html>\n");
+    writeFileSync(join(rkHome, "fx", "glow", "fx.js"), "// glow\n");
+    writeFileSync(join(rkHome, "trials", ".env"), "ZERNIO=not a real key\n");
+    symlinkSync(w.outside, join(rkHome, "cards", "out"));
+    symlinkSync(join(rkHome, "trials"), join(rkHome, "fx", "keys"));
+    const lists = WORKER_TOOLS(w.ctx);
+    const facts = factsOf(w.home, settingsOf(w.home), { tmp: "/private/tmp", uid: 501 });
+    const sandbox = workerSettings({ checkout: CHECKOUT, node: process.execPath, ...w.ctx, facts, tmp: workerTmp(w.home, SLUG) }).sandbox.filesystem;
+    // Whether the sandbox lets a command read `path`: inside an allowRead place, by its real path.
+    const readable = (path) => {
+      const real = placeReal(path);
+      return sandbox.allowRead.some((root) => real === root || real.startsWith(`${root}/`));
+    };
+    const looks = (path) => [call("Read", { file_path: path }, project), call("Glob", { pattern: "*", path: dirname(path) }, project), call("Grep", { pattern: "x", path }, project)];
+    // Her library, as Reel Kit's briefs name it (HOME/cards/LIBRARY.md, HOME/fx/LIBRARY.md) and what is in it: the hook, the lists and
+    // the sandbox all let it be read.
+    for (const path of [join(rkHome, "cards", "LIBRARY.md"), join(rkHome, "fx", "LIBRARY.md"), join(rkHome, "cards", "mine", "index.html"), join(rkHome, "fx", "glow", "fx.js")]) {
+      for (const input of looks(path)) {
+        assert.equal(answer(w, input), "pass", `${input.tool_name} ${path}`);
+        assert.equal(listsAllow(lists, input), true, `the lists: ${input.tool_name} ${path}`);
+      }
+      assert.ok(readable(path), `the sandbox reads ${path}`);
+    }
+    // Anything else of REEL_KIT_HOME, and a link in her library that leads out of it, to the home or to trials/: the hook refuses each,
+    // and the sandbox reads none of them.
+    for (const path of [join(rkHome, "trials", ".env"), join(rkHome, "tmp", "other", "x"), join(rkHome, "projects", "old", "edit.py"), join(rkHome, "setup-version"),
+      join(rkHome, "cards", "out", "x"), join(rkHome, "fx", "keys", ".env")]) {
+      for (const input of looks(path)) assert.equal(answer(w, input), "deny", `${input.tool_name} ${path}`);
+      assert.ok(!readable(path), `the sandbox does not read ${path}`);
+    }
+    for (const path of [join(rkHome, "trials", ".env"), join(rkHome, "setup-version")]) {
+      for (const input of looks(path)) assert.equal(listsAllow(lists, input), false, `the lists: ${input.tool_name} ${path}`);
+    }
+    // The places a command may read and the Read tool may not stay so (GSAP, the style, Reel Kit's tools and Python), REEL_KIT_HOME
+    // whole is never looked through, and her library is read, never written.
+    for (const name of ["vendor", "style", "tools", ".venv"]) assert.equal(answer(w, call("Read", { file_path: join(rkHome, name, "x") }, project)), "deny", name);
+    assert.equal(answer(w, call("Glob", { pattern: "**/LIBRARY.md", path: rkHome }, project)), "deny", "REEL_KIT_HOME whole");
+    assert.equal(answer(w, call("Glob", { pattern: "cards/LIBRARY.md", path: rkHome }, project)), "deny", "REEL_KIT_HOME, its cards/ by a pattern");
+    assert.equal(answer(w, call("Write", { file_path: join(rkHome, "cards", "LIBRARY.md"), content: "x" }, project)), "deny");
+    assert.equal(answer(w, call("Edit", { file_path: join(rkHome, "fx", "LIBRARY.md"), old_string: "glow", new_string: "x" }, project)), "deny");
+    assert.equal(answer(w, bash(`/bin/cp -R ${q(join(rkHome, "cards", "mine"))} ${q(join(project, "cards", "mine"))}`, project)), "pass", "a copy from her library, as before");
+  });
+
   it("refuses a Write through a link that leads out of the project", () => {
     const w = world();
     const { project, outside } = w;
@@ -542,6 +591,12 @@ describe("the worker's tools", () => {
       call("Glob", { pattern: "*.py", path: project }, project),
       call("Grep", { pattern: "x", path: kit }, project),
       call("Grep", { pattern: "x", path: w.outside }, project),
+      call("Read", { file_path: join(w.rkHome, "cards", "LIBRARY.md") }, project),
+      call("Glob", { pattern: "*/index.html", path: join(w.rkHome, "fx") }, project),
+      call("Grep", { pattern: "x", path: join(w.rkHome, "cards") }, project),
+      call("Read", { file_path: join(w.rkHome, "trials", ".env") }, project),
+      call("Read", { file_path: join(w.rkHome, "vendor", "gsap.min.js") }, project),
+      call("Glob", { pattern: "*", path: w.rkHome }, project),
       ...SCRIPTS.map((name) => bash(`${q(py)} ${q(`${kit}/pipeline/${name}.py`)} ${q(project)} --x`, project)),
       bash(`${q(py)} ${q(`${kit}/pipeline/render.py`)} ${q(project)}`, project),
       bash(`${q(`${bin}/ffmpeg`)} ${WL} -i source/clip.mp4 -f null -`, project),
@@ -784,6 +839,8 @@ describe("the worker's jobs", () => {
     assert.match(prompt, /^Your steps, in order: beats, build, sound, storyboard\.$/m);
     // A job with no notes says so, and a note that is not hers in shape never reaches the prompt.
     assert.match(workerPrompt({ job: "edit", ...w.ctx, title, notes: [], from: "intake" }), /No notes from her/);
+    // The job names REEL_KIT_HOME as Reel Kit's briefs spell it, HOME, so that HOME/cards/LIBRARY.md and HOME/fx/LIBRARY.md are her library.
+    assert.ok(prompt.includes(`- HOME: "${w.rkHome}"`), "the job names HOME");
     assert.throws(() => workerPrompt({ job: "revise", ...w.ctx, title, notes: [{ beat: "p01", text: 4 }], from: "beats" }));
     assert.throws(() => workerPrompt({ job: "edit", ...w.ctx, title, notes: [], from: "render" }));
   });
@@ -2021,6 +2078,7 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
     assert.match(limits, /"BIN\/npx" --in "<your folder>" -y hyperframes@0\.8\.139 check/);
     assert.match(limits, /"BIN\/npx" --in "<its folder>" -y hyperframes@0\.8\.139 render -q delivery --quiet -o <id>\.mp4/);
     assert.match(limits, /never `cd`/);
+    assert.match(limits, /Read HOME\/cards and HOME\/fx \(her own library\), never write in them/);
     assert.match(limits, /Name every file a command reads or writes by its whole path: a card's files \(`still\.jpg` among them\) in `PROJECT\/cards\/<id>\/`/);
     assert.match(limits, /`path` is the folder's whole path and the pattern is relative to it/);
     assert.doesNotMatch(limits, /`cd "/);
@@ -2031,7 +2089,8 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
     assert.match(files, /`path` is the folder's whole path and the pattern is relative to it/);
     assert.doesNotMatch(worker, /`cd "<that folder>"` on its own first|after `cd` into your own folder/);
     // Glob and Grep are tools it has (the launch names them), and Bash has no find, grep or ls.
-    assert.match(worker, /Read, Glob and Grep inside `PROJECT` and `KIT`/);
+    assert.match(worker, /Read, Glob and Grep inside `PROJECT`, `KIT` and her own library, `HOME\/cards` and `HOME\/fx`/);
+    assert.match(worker, /- `HOME`: Reel Kit's own folder \(`REEL_KIT_HOME`\)/);
     assert.match(worker, /no `find`, `grep` or `ls`/);
     assert.doesNotMatch(worker, /whether HyperFrames' headless browser runs inside/);
     assert.doesNotMatch(worker, /excludedCommands|dangerouslyDisableSandbox/);

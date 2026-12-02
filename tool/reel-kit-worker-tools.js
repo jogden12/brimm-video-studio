@@ -78,6 +78,10 @@ const ownEditRules = (...roots) => roots.filter(Boolean).flatMap((path) => bothS
 const CP = "/bin/cp";
 /** REEL_KIT_HOME's folders a copy may come from: GSAP, the style, her own effects and cards. */
 const COPY_HOME = Object.freeze(["vendor", "style", "fx", "cards"]);
+/** REEL_KIT_HOME's folders Read, Glob and Grep may look in: her own library of cards and effects, each with its LIBRARY.md, which Reel
+    Kit's briefs read beside the kit's (`HOME/cards/LIBRARY.md`, `HOME/fx/LIBRARY.md`). Read only: nothing of REEL_KIT_HOME is ever
+    written, and the rest of it (its trials/ holds a key) is never looked in. The sandbox already lets a command read both (HOME_READS). */
+export const LIBRARY_HOME = Object.freeze(["cards", "fx"]);
 /** What the refusal of an agent not in the foreground says. */
 export const FOREGROUND = "Studio's Reel Kit worker runs its helper agents in the foreground only: pass run_in_background: false.";
 /** The words Reel Kit's npx is asked for (its common.py), which the npx in tools/bin serves alone. */
@@ -145,7 +149,7 @@ export function WORKER_TOOLS({ project, kit, rkHome, bin, tmp }) {
     ? [`Bash(${q(p.python)} ${q(p.style)} ${q(join(project, "style", "style.json"))})`, `Bash(${q(p.python)} ${q(p.board)} --pack ${q(join(project, "style"))})`]
     : WORKER_SCRIPTS.flatMap((name) => both(`${q(p.python)} ${q(p.script(name))} ${q(project)}`));
   const allowed = [
-    `Read(/${project}/**)`, `Read(/${kit}/**)`, `Edit(/${project}/**)`, `Write(/${project}/**)`,
+    `Read(/${project}/**)`, `Read(/${kit}/**)`, ...LIBRARY_HOME.map((name) => `Read(/${join(rkHome, name)}/**)`), `Edit(/${project}/**)`, `Write(/${project}/**)`,
     ...scripts,
     `Bash(${q(p.ffmpeg)} ${PROTOCOLS.join(" ")} *)`, `Bash(${q(p.ffprobe)} ${PROTOCOLS.join(" ")} *)`,
     // HyperFrames, its folder named: the folders the hook admits for the worker's own calls (inFolder), and a render in a card's alone.
@@ -213,7 +217,8 @@ function rootsOf(ctx) {
   const styleWork = realOf(join(String(ctx.rkHome), STYLE_WORK));
   // A style job's project is a folder directly under REEL_KIT_HOME's style-work/, by its real path.
   const style = project !== null && styleWork !== null && dirname(project) === styleWork;
-  return { project, kit, style, public: project && join(project, "public"), cards: project && join(project, "cards"), fx: project && join(project, "fx"), copyFrom: [kit, project, ...home] };
+  const library = LIBRARY_HOME.map((name) => realOf(join(String(ctx.rkHome), name)));
+  return { project, kit, style, public: project && join(project, "public"), cards: project && join(project, "cards"), fx: project && join(project, "fx"), copyFrom: [kit, project, ...home], readable: [project, kit, ...library] };
 }
 
 /** A glob pattern that stays where it is looked in: not whole, no `~`, no `..`. */
@@ -592,7 +597,7 @@ function allows(input, ctx) {
   switch (tool) {
     case "Read": {
       const real = realOf(args.file_path);
-      return within(roots.project, real) || within(roots.kit, real);
+      return roots.readable.some((root) => within(root, real));
     }
     case "Write":
     case "Edit": {
@@ -604,7 +609,7 @@ function allows(input, ctx) {
       const where = realOf(args.path ?? input.cwd);
       const patterns = tool === "Glob" ? [args.pattern] : args.glob === undefined ? [] : [args.glob];
       if (tool === "Grep" && typeof args.pattern !== "string") return false;
-      if (!within(roots.project, where) && !within(roots.kit, where)) return false;
+      if (!roots.readable.some((root) => within(root, where))) return false;
       return patterns.every(tamePattern) || (patterns.every((pattern) => typeof pattern === "string") ? PATTERN_RELATIVE : false);
     }
     case "Bash":
