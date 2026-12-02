@@ -88,7 +88,8 @@ keeps its own list, where you can't reach it) is moved out of the project, to a 
 If a step needs something this list refuses, do not work around it: finish what you can, write the step in your status file, and
 end with one line saying which command or file was refused and why you needed it. When a Reel Kit script stops on a HyperFrames
 failure, its own advice (full access, running outside the sandbox, `setup.py`, or running `cd … && npx …` again by hand) does not
-apply here: report the failure in your status file and stop, as for a refused step.
+apply here: report the failure in your status file and stop, as for a refused step. The cutout alone stops nothing: the cut step
+says how to go on without it.
 
 ## Effects with a script of their own
 
@@ -173,7 +174,12 @@ never 126: Studio's line (a refusal, or the cutout not set up on this Mac) and w
 `PROJECT/work/cutout.log`, written once it has ended (it is empty while it runs). Read it, and give its last line in the line you end
 with. If it is moved to the background, go on to beats, and before build look for `PROJECT/public/subject.webm`, which `cutout.py`
 writes last. A cutout that is refused, that fails, or whose
-`subject.webm` is still not there when the rest of build is done, is a refused step, as above: don't run it again.
+`subject.webm` is still not there when the rest of build is done stops nothing: never run it again in this job, take everything
+behind the head out of `edit.py`, and build the edit without it. Put one line in `NEEDS`, on `p01`, word for word: "Nothing is
+behind your head in this edit: cutting you out of the picture isn't set up on this Mac yet. Ask Jason; there's nothing to send."
+when `PROJECT/work/cutout.log` ends with Studio's line that the cutout isn't set up on this Mac, else "Nothing is behind your head
+in this edit: cutting you out of the picture didn't finish on this Mac. Ask Jason; there's nothing to send.". Take it out of a later
+version made with the cutout.
 
 ### beats (Reel Kit's step 3)
 As Reel Kit's step 3, with these changes:

@@ -2921,6 +2921,18 @@ describe("what the worker printed reaches the log as plain lines (RENDER-2, RK7-
   });
 });
 
+describe("what the worker said last is in the log for every job (cutout-serve-1)", () => {
+  it("logs its last line when the job reaches its last step too, so an edit made without the cutout says so there", async () => {
+    // It was logged only when a job ended short, so an edit that went on without the cutout left Jason the broker's refusal alone.
+    const w = world();
+    const claude = standIn(w);
+    const lines = [];
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
+    assert.equal(end.state, "storyboard");
+    assert.ok(lines.includes(`Reel Kit's worker for ${SLUG} ended at storyboard: Done.`), lines.join("\n"));
+  });
+});
+
 describe("a fix to a helper agent's work (RK7-8)", () => {
   it("goes to a new helper agent given the folder, the brief and the fix, or is made by the worker itself: a helper that has reported can't be carried on", () => {
     // Claude Code carries a finished helper on with SendMessage, which the guard refuses (NEVER_TOOLS), as it refuses an Agent call

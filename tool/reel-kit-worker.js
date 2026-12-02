@@ -929,8 +929,12 @@ async function workIn(ctx, { dir, job, notes, from, resume }, deps, made) {
   }
   // What Claude Code printed last and what the worker said last are theirs, never a line of Studio's: each is made one plain line.
   if (end.state === "failed" && !unsafe && end.why !== "fingerprint") log(`Reel Kit's worker for ${slug} ended ${code ?? signal}: ${logLine(stderr.trim().split("\n").at(-1))}`);
-  // What it said last, when it ended short of its last step (WORKER.md: a refused command it needed is said there), for Jason.
-  if (end.state !== JOB_ENDS[job] && typeof result?.result === "string") log(`Reel Kit's worker for ${slug} stopped at ${logLine(at.step ?? from)} (${end.why}): ${logLine(result.result).slice(0, 300)}`);
+  // What it said last, for Jason, however the job ended (WORKER.md: a refused command it needed is said there, and so is the last line
+  // of work/cutout.log when an edit was made without the cutout, cutout-serve-1).
+  if (typeof result?.result === "string") {
+    const said = logLine(result.result).slice(0, 300);
+    log(end.state === JOB_ENDS[job] ? `Reel Kit's worker for ${slug} ended at ${logLine(at.step ?? from)}: ${said}` : `Reel Kit's worker for ${slug} stopped at ${logLine(at.step ?? from)} (${end.why}): ${said}`);
+  }
   // The job ended as it ended whether or not its studio.json can say so: a write that fails here is said, and the end is given.
   try {
     mark({ ...end, ...recorded, worker: undefined, workerStart: undefined, minutesLeft: undefined });

@@ -324,6 +324,27 @@ describe("following an edit", () => {
     assert.equal(w.t.opened.length, 1);
   });
 
+  it("prints the cutout's NEEDS line and opens no folder for it alone: there is nothing to send (cutout-serve-1)", async () => {
+    const { CUTOUT_LEFT_OUT } = await import("../reel-kit-worker-tools.js");
+    const cutout = { beat: "p01", text: CUTOUT_LEFT_OUT.missing };
+    const room = { beat: "p09", text: "NEEDS: five seconds of the empty room." };
+    const made = { state: "storyboard", step: "storyboard" };
+    const w = world({ edits: [{ n: 2, mode: "hifi", state: { ...made, needs: [cutout, room] } }, { n: 1, mode: "lofi", state: { ...made, needs: [{ beat: "p01", text: CUTOUT_LEFT_OUT.unfinished }] } }] });
+    const r = await reelkit(w, ["status", FOLDER]);
+    assert.equal(r.code, 0);
+    assert.deepEqual(r.said, [
+      "Reel 2 (hi-fi, version 1): its storyboard is made: say \"show me the storyboard\" to see it.",
+      `  p01: ${cutout.text}`,
+      `  p09: ${room.text}`,
+      "Drop it in the folder that just opened.",
+      "Reel 1 (lo-fi, version 1): its storyboard is made: say \"show me the storyboard\" to see it.",
+      `  p01: ${CUTOUT_LEFT_OUT.unfinished}`
+    ]);
+    // A folder for what she has to send, and none for the cutout's line alone.
+    assert.deepEqual(w.t.opened, [["Finder", join(realpathSync(w.dirOf(2)), "from-you")]]);
+    assert.ok(!existsSync(join(w.dirOf(1), "from-you")));
+  });
+
   it("makes from-you in the project itself, never through a link put at the project's path (V4)", async () => {
     const needs = [{ beat: "p09", text: "NEEDS: five seconds of the empty room." }];
     const w = world({ edits: [{ n: 1, mode: "lofi", state: { state: "storyboard", step: "storyboard", needs } }] });

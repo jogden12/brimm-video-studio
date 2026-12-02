@@ -269,7 +269,32 @@ describe("what the worker is told of the cutout", () => {
     assert.match(text, /cutout isn't set up on this Mac/);
     assert.match(text, /Here it runs on the CPU, 7 to 13 seconds for each second of the cut/);
     assert.match(text, /If it is moved to the background, go on to beats, and before build look for `PROJECT\/public\/subject\.webm`, which `cutout\.py` writes last/);
-    assert.match(text, /A cutout that is refused, that fails, or whose `subject\.webm` is still not there when the rest of build is done, is a refused step/);
+  });
+
+  it("goes on with nothing behind the head when the cutout can't be made, and says so on the storyboard in one line (cutout-serve-1)", async () => {
+    // Jason's call (2 Dec): "Go on without it". A cutout that was refused (a Mac where it isn't set up), failed, or wasn't there by the
+    // end of build was a refused step: the edit stopped at cut, her line said "carry on", and each carry on met it again. Nobody was
+    // told why.
+    const { CUTOUT_LEFT_OUT } = await import("../reel-kit-worker-tools.js");
+    const cut = text.slice(text.indexOf("### cut (Reel Kit's step 2)"), text.indexOf("### beats (Reel Kit's step 3)"));
+    assert.ok(cut.startsWith("### cut"), cut);
+    assert.doesNotMatch(cut, /refused step/);
+    assert.match(cut, /A cutout that is refused, that fails, or whose `subject\.webm` is still not there when the rest of build is done stops nothing: never run it again in this job, take everything behind the head out of `edit\.py`, and build the edit without it\./);
+    // Her one line: at the top of the storyboard ("What I need from you") and in `reelkit status`, word for word, which one by what
+    // work/cutout.log ends with; and gone again once a version has the cutout.
+    assert.deepEqual(Object.keys(CUTOUT_LEFT_OUT).sort(), ["missing", "unfinished"]);
+    const rule = `Put one line in \`NEEDS\`, on \`p01\`, word for word: "${CUTOUT_LEFT_OUT.missing}" when \`PROJECT/work/cutout.log\` ends with Studio's line that the cutout isn't set up on this Mac, else "${CUTOUT_LEFT_OUT.unfinished}". Take it out of a later version made with the cutout.`;
+    assert.ok(cut.includes(rule), cut);
+    for (const line of Object.values(CUTOUT_LEFT_OUT)) {
+      assert.match(line, /^Nothing is behind your head in this edit: /);
+      assert.match(line, / Ask Jason; there's nothing to send\.$/);
+      assert.ok(!line.includes("\n") && line.length < 200, line);
+      assert.doesNotMatch(line, /carry on/i);
+    }
+    assert.match(CUTOUT_LEFT_OUT.missing, /isn't set up on this Mac/);
+    assert.match(CUTOUT_LEFT_OUT.unfinished, /didn't finish/);
+    // The rule for a Reel Kit script stopped by a HyperFrames failure, which cutout.py is, says the cutout is the one that stops nothing.
+    assert.match(text, /report the failure in your status file and stop, as for a refused step\. The cutout alone stops nothing: the cut step says how to go on without it\./);
   });
 
   it("says it prints only \"loading the model\" until it ends, and that its failure and Studio's line are in work/cutout.log (cutout-serve-3, RK7-9)", () => {

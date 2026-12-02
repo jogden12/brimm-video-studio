@@ -79,6 +79,7 @@ import { SANDBOX_EXEC } from "./reel-kit-profile.js";
 import { PAGE_URL, pageStart } from "./reel-kit-page.js";
 import { clearAnswers, processesNow, stopCall } from "./reel-kit-hf.js";
 import { pinned, unpinned } from "./reel-kit-state.js";
+import { CUTOUT_LEFT_OUT } from "./reel-kit-worker-tools.js";
 import { JOBS, dequeue, enqueue, macLock, markOpened, noteOwnFile, processStart, queuedOf, runJob, statusOf, stopLeftOver, stoppedLine, sweepProject, wasOpened } from "./reel-kit-worker.js";
 import { RENDER_SAY, renderReelKit, renderWhy, renderedChanged, renderingBy } from "./reel-kit-render.js";
 import { ownFacts, writeWhole as writeFileWhole } from "./reel-kit-worker-own.js";
@@ -758,7 +759,8 @@ async function editStatus(ctx, words, h) {
     const needs = (status?.needs ?? []).filter((n) => n && typeof n.text === "string" && typeof n.beat === "string");
     if (!needs.length) continue;
     for (const need of needs) ctx.say(`  ${need.beat}: ${need.text}`);
-    ctx.say(openFromYou(ctx, edit.dir, status));
+    // The worker's line for an edit made without the cutout asks her for nothing to send (cutout-serve-1): no folder for it alone.
+    if (needs.some((need) => !Object.values(CUTOUT_LEFT_OUT).includes(need.text))) ctx.say(openFromYou(ctx, edit.dir, status));
   }
   return 0;
 }

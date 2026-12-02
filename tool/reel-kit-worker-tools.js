@@ -885,6 +885,14 @@ const HF_REFUSALS = Object.freeze({
   cutoutFiles: "Studio's Reel Kit worker makes the cutout only from the cut in assets/: aroll.mp4 a plain file of its own (run cut.py first), and subject.webm a plain file or not there yet.",
   browser: "Studio's Reel Kit worker has no browser to hand to a script: an effect whose own script starts a browser can't be made here."
 });
+/** The one line the worker puts on the storyboard, in `NEEDS` on p01, when it built an edit with nothing behind the head because the
+    cutout could not be made (cutout-serve-1, Jason's "Go on without it"): "missing" when work/cutout.log ends with cutoutMissing's line,
+    "unfinished" for any other end (refused, failed, stopped for time, or not there when the rest of build was done). WORKER.md quotes
+    both word for word; `reelkit status` says them as every NEEDS line, and opens no from-you/ for them, as they ask for nothing to send. */
+export const CUTOUT_LEFT_OUT = Object.freeze({
+  missing: "Nothing is behind your head in this edit: cutting you out of the picture isn't set up on this Mac yet. Ask Jason; there's nothing to send.",
+  unfinished: "Nothing is behind your head in this edit: cutting you out of the picture didn't finish on this Mac. Ask Jason; there's nothing to send."
+});
 /** The one line a refused request is told, by the table's reason `why`. */
 export const hfRefusal = (why) => (typeof why === "string" && Object.hasOwn(HF_REFUSALS, why) ? HF_REFUSALS[why] : HF_REFUSED);
 /** What the log says of each reason. */
