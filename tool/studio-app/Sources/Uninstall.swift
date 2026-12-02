@@ -80,8 +80,10 @@ func firstLine(_ text: String) -> String? {
 
 /// Uninstall for the app at `app`. A stand-in build (`fake`) runs nothing and gives .removed. Otherwise `run` starts busy.js
 /// idle-why: any status but 0 gives its first line of stdout, else of stderr, else `cannotTell`, and nothing is stopped. Then it
-/// starts install.sh --remove through run-lock.js: 0 gives .removed; 75, a setup, repair or update that outlasted the wait, gives
-/// run-lock.js's first line of stdout, else `notStopped`; anything else `notStopped`.
+/// starts install.sh --remove through run-lock.js: 0 gives .removed; 75, run-lock.js's word that it ran nothing (a setup, repair or
+/// update that outlasted the wait, or anything else it says), gives run-lock.js's first line of stdout, else `notStopped`; anything
+/// else `notStopped`. run-lock.js is started as the app's own child, never through a shell, so that a wait whose app has quit can see
+/// its parent gone and run nothing.
 func uninstall(app: String, fake: Bool, run: (Command) -> (status: Int32, out: String, err: String)) -> Uninstalled {
     if fake { return .removed }
     let commands = uninstallCommands(app: app)

@@ -219,6 +219,17 @@ describe("Uninstall", { skip: noChecker }, () => {
     assert.deepEqual(ranLines(made.ran).slice(1), [removeLine(made)]);
   });
 
+  it("whatever run-lock.js says when it ran nothing is the notice, and a 75 with no line says to choose Repair", () => {
+    // run-lock.js may end with 75 and a line of its own, such as a Mac found at work once the wait is over.
+    const line = "An import is at work: it holds its lock (process 5).";
+    const atWork = makeApp({ node: `case "$1" in *run-lock.js) printf '%s\\n' '${line}'; exit 75 ;; esac\nexit 0` });
+    assert.deepEqual(uninstall(atWork), { notice: line });
+    const silent = makeApp({ node: 'case "$1" in *run-lock.js) exit 75 ;; esac\nexit 0' });
+    assert.deepEqual(uninstall(silent), { notice: NOT_STOPPED });
+    // run-lock.js is the app's own child, never started through a shell, so a wait whose app has quit sees its parent gone.
+    assert.match(source("Uninstall.swift"), /Command\(program: node, arguments: \[\(tool as NSString\)\.appendingPathComponent\("run-lock\.js"\), "run"/);
+  });
+
   it("a stand-in build's Uninstall starts no program", () => {
     const made = makeApp();
     assert.equal(uninstall(made, "yes"), "removed");
