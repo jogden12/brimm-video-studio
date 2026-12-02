@@ -13,6 +13,8 @@ import {
   notarizedCheck, noteHighestBuild, placeCheck, readHighestBuild, rootCheck, runHealth, updateCheck
 } from "../health.js";
 import { CHECKS, statusFault, writeLastRun } from "../health-status.js";
+import { upkeepAgentFile } from "../health-upkeep.js";
+import { writeUpkeep } from "../upkeep-record.js";
 import { writeSetUp } from "../set-up.js";
 import { factsFor } from "../loosened.js";
 import { episodesFolder, readSettings, writeSettings } from "../settings.js";
@@ -399,6 +401,62 @@ describe("runHealth", () => {
     assert.equal(statusFault(status), "");
     assert.deepEqual({ ...status, checks: undefined }, { schema: 1, machine: "Studio Test", written: "2026-12-05T14", macos: "27.0.1", app: { version: "1.4.2", build: 142, commit: "0123456" }, setUp: 142, updates: "proven", claudeCode: "2.1.296", claudeApp: "2.1.312", checks: undefined });
     assert.deepEqual(Object.entries(status.checks), CHECKS.map((c) => [c, "ok"]));
+  }));
+
+  it("the update check fails with what upkeep recorded for this build", async () => withWorldAsync(async (w) => {
+    writeStudio(w.home, { checkout: w.checkout, node: w.node });
+    writeSetUp(w.home, WHOLE);
+    const build = buildOf(w.checkout);
+    const at = "2026-12-05T14:03:00.000Z";
+    const empty = { version: 1, finish: null, outcome: null, looked: null };
+    const run = () => runHealth({ home: w.home, app: w.app, build, tools: w.tools, deps: w.deps });
+    for (const code of ["needs-person", "timeout", "not-installed"]) {
+      writeUpkeep(w.home, { ...empty, outcome: { code, build: build.build, at } });
+      const status = await run();
+      assert.equal(status.checks.update, `fail:${code}`);
+      assert.equal(statusFault(status), "");
+    }
+    writeUpkeep(w.home, { ...empty, outcome: { code: "ok", build: build.build, at } });
+    assert.equal((await run()).checks.update, "ok");
+    writeUpkeep(w.home, { ...empty, outcome: { code: "timeout", build: build.build - 1, at } });
+    assert.equal((await run()).checks.update, "ok");
+    // The last run comes first.
+    writeLastRun(w.home, "install");
+    writeUpkeep(w.home, { ...empty, outcome: { code: "timeout", build: build.build, at } });
+    assert.equal((await run()).checks.update, "fail:install");
+  }));
+
+  it("a made-up Mac whose upkeep agent is right has upkeep ok, and one without it has fail:missing", async () => withWorldAsync(async (w) => {
+    writeStudio(w.home, { checkout: w.checkout, node: w.node });
+    writeSetUp(w.home, WHOLE);
+    const asked = [];
+    const deps = { ...w.deps, run: (cmd, args, opts) => (asked.push({ cmd, args, opts }), w.deps.run(cmd, args, opts)) };
+    const run = () => runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), tools: w.tools, deps });
+    const file = upkeepAgentFile(w.realHome);
+    assert.equal((await run()).checks.upkeep, "ok");
+    const plutil = asked.find((one) => one.cmd === PROGRAMS.plutil && one.args.at(-1) === file);
+    assert.deepEqual(plutil?.args, ["-convert", "json", "-o", "-", "--", file]);
+    assert.equal(plutil.opts.timeout, 10000);
+    const launchctl = asked.find((one) => one.cmd === PROGRAMS.launchctl && one.args[1] === "gui/501/com.thebrimm.upkeep");
+    assert.deepEqual(launchctl?.args, ["print", "gui/501/com.thebrimm.upkeep"]);
+    assert.equal(launchctl.opts.timeout, 10000);
+
+    // The upkeep agent's file holds another copy's program: program. The job is not loaded: not-loaded. The file is gone: missing.
+    const right = w.says.upkeepPlist;
+    const agent = JSON.parse(right.stdout);
+    agent.ProgramArguments = [join(w.dir, "Old", "BRIMM Video Studio.app", "Contents", "MacOS", "BRIMM Video Studio"), "--upkeep"];
+    w.says.upkeepPlist = { status: 0, stdout: JSON.stringify(agent), stderr: "" };
+    assert.equal((await run()).checks.upkeep, "fail:program");
+    w.says.upkeepPlist = { status: 1, stdout: "", stderr: "Property List error" };
+    assert.equal((await run()).checks.upkeep, "fail:program");
+    w.says.upkeepPlist = right;
+    const launchd = w.deps.run;
+    const unloaded = { ...w.deps, run: (cmd, args, opts) => (cmd === PROGRAMS.launchctl && args[1].endsWith("/com.thebrimm.upkeep") ? { status: 113, stdout: "", stderr: "Could not find service" } : launchd(cmd, args, opts)) };
+    const status = await runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), tools: w.tools, deps: unloaded });
+    assert.equal(status.checks.upkeep, "fail:not-loaded");
+    assert.equal(status.checks.job, "ok");
+    rmSync(file);
+    assert.equal((await run()).checks.upkeep, "fail:missing");
   }));
 
   it("gives folder missing when Claude Code is here and new enough but her folder is not, signed in or signed out", () => withWorldAsync(async (w) => {

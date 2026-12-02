@@ -8,6 +8,7 @@ import { appCopy, xml } from "./app-copy.js";
 import { noteState } from "../access.js";
 import { AGENT_LABEL } from "../busy.js";
 import { PROGRAMS, appPaths } from "../health.js";
+import { upkeepAgentFile, upkeepExpected } from "../health-upkeep.js";
 import { episodesFolder, readSettings, writeSettings } from "../settings.js";
 
 /** A made-up installed Mac, built on appCopy, so its build is WHOLE's (build 142, short 0123456).
@@ -15,7 +16,8 @@ import { episodesFolder, readSettings, writeSettings } from "../settings.js";
     - `settings` are what the tool reads from the settings it wrote: machine "Studio Test", BRIMM Video at `root`, a drop folder of
       its own in the work folder, and this copy's checkout.
     - `says` holds each stand-in's answer, as spawnSync gives one ({ status, stdout, stderr }, or one with `error`), keyed by
-      program: spctl, plutil, launchctl, and claude by its arguments ("--version", "auth status --json"). A test changes them.
+      program: spctl, plutil, launchctl, and claude by its arguments ("--version", "auth status --json"). plutil answers by the file
+      it is given: `plutil` for the import's agent, `upkeepPlist` for the upkeep agent. A test changes them.
     - `deps` are the checks' stand-ins: `run` answers from `says` by the program it is given; the others give a healthy Mac.
     With `clients`, a client's name is about: an episode folder and a video in the drop folder name her, the import's note has a
     refused look at a folder named for her, and every stand-in's output names her and the home's path, so a test sees any leak. */
@@ -56,6 +58,16 @@ export function healthWorld({ clients = false } = {}) {
     ""
   ].join("\n"));
 
+  // The upkeep agent, as an empty file that is there; plutil's stand-in gives it as install.sh writes it for this copy.
+  const upkeep = {
+    ...upkeepExpected(app),
+    AssociatedBundleIdentifiers: ["com.thebrimm.video-studio"],
+    EnvironmentVariables: { PATH: `${tools}:/usr/bin:/bin` },
+    StandardOutPath: join(realHome, "Library", "Logs", "brimm-video-upkeep.log"),
+    StandardErrorPath: join(realHome, "Library", "Logs", "brimm-video-upkeep.log")
+  };
+  writeFileSync(upkeepAgentFile(realHome), "");
+
   // Her name and the home's path, in every stand-in's output when `clients` is given.
   const leak = clients ? `Jane Roe ${home}\n` : "";
   if (clients) {
@@ -67,6 +79,7 @@ export function healthWorld({ clients = false } = {}) {
   const says = {
     spctl: { status: 0, stdout: leak, stderr: `${app}: accepted\nsource=Notarized Developer ID\n${leak}` },
     plutil: { status: 0, stdout: JSON.stringify(clients ? { ...job, Comment: leak } : job), stderr: leak },
+    upkeepPlist: { status: 0, stdout: JSON.stringify(clients ? { ...upkeep, Comment: leak } : upkeep), stderr: leak },
     launchctl: { status: 0, stdout: `${AGENT_LABEL} = {\n\tstate = running\n}\n${leak}`, stderr: leak },
     claude: {
       "--version": { status: 0, stdout: `2.1.296 (Claude Code)\n${leak}`, stderr: leak },
@@ -79,7 +92,7 @@ export function healthWorld({ clients = false } = {}) {
   const run = (cmd, args = []) => {
     const answer =
       cmd === PROGRAMS.spctl ? says.spctl
-      : cmd === PROGRAMS.plutil ? says.plutil
+      : cmd === PROGRAMS.plutil ? (args.at(-1) === upkeepAgentFile(realHome) ? says.upkeepPlist : says.plutil)
       : cmd === PROGRAMS.launchctl ? says.launchctl
       : basename(cmd) === "claude" ? says.claude[args.join(" ")]
       : undefined;

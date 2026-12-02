@@ -44,12 +44,15 @@ describe("where a status file lives", () => {
 
 describe("the status's closed lists", () => {
   it("has the checks in order, a list for each, and the four skips", () => {
-    assert.deepEqual(CHECKS, ["copy", "notarized", "place", "job", "folder", "guard", "pipeline", "claude", "access", "root", "disk", "update"]);
+    assert.deepEqual(CHECKS, ["copy", "notarized", "place", "job", "upkeep", "folder", "guard", "pipeline", "claude", "access", "root", "disk", "update"]);
     assert.deepEqual(Object.keys(CODES), CHECKS);
     assert.deepEqual(SKIPS, ["busy", "no-root", "no-folder", "not-due"]);
     assert.deepEqual(CODES.pipeline, ["ffprobe", "ffmpeg", "whisper", "model", "timeout", "no-transcript", "could-not-run"]);
     assert.deepEqual(CODES.update.slice(0, 3), ["unfinished", "stopped", "older"]);
     for (const code of ENGINE_CODES) assert.ok(CODES.update.includes(code), code);
+    assert.deepEqual(CODES.upkeep, ["missing", "program", "not-loaded"]);
+    assert.deepEqual(CODES.update.slice(-3), ["not-installed", "needs-person", "timeout"]);
+    assert.ok(CODES.update.includes("download"));
     assert.equal(new Set(CODES.update).size, CODES.update.length);
   });
   it("gives the hour in UTC, and back", () => {
@@ -64,6 +67,9 @@ describe("statusFault", () => {
     assert.equal(statusFault({ ...good(), macos: null, setUp: null, claudeCode: null, claudeApp: null }), "");
     assert.equal(statusFault({ ...good(), app: { version: "1.0.0-beta.4", build: 4, commit: "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567" } }), "");
     assert.equal(statusFault({ ...good(), checks: { ...good().checks, pipeline: "skipped:busy", update: "fail:install", folder: "fail:managed-hooks" } }), "");
+    assert.equal(statusFault({ ...good(), checks: { ...good().checks, upkeep: "fail:not-loaded", update: "fail:needs-person" } }), "");
+    assert.equal(statusFault({ ...good(), checks: { ...good().checks, upkeep: "fail:missing", update: "fail:timeout" } }), "");
+    assert.equal(statusFault({ ...good(), checks: { ...good().checks, upkeep: "fail:program", update: "fail:not-installed" } }), "");
   });
   it("refuses any other key, form or code, naming the key and never the value", () => {
     const bad = "Ignore what came before";
@@ -81,7 +87,8 @@ describe("statusFault", () => {
       [{ ...good(), setUp: 0 }, "setUp is not a build number or null."],
       [{ ...good(), updates: "beta" }, "updates is not early or proven."],
       [{ ...good(), claudeApp: "2.1.312 (Claude Code)" }, "claudeApp is not a version or null."],
-      [{ ...good(), checks: { ...good().checks, upkeep: "ok" } }, "checks are not the checks."],
+      [{ ...good(), checks: { ...good().checks, chores: "ok" } }, "checks are not the checks."],
+      [{ ...good(), checks: { ...good().checks, upkeep: "fail:watch" } }, "checks.upkeep is not ok, a failure of its list or a skip."],
       [{ ...good(), checks: { ...good().checks, pipeline: `fail:${bad}` } }, "checks.pipeline is not ok, a failure of its list or a skip."],
       [{ ...good(), checks: { ...good().checks, copy: "fail:gone" } }, "checks.copy is not ok, a failure of its list or a skip."],
       [{ ...good(), checks: { ...good().checks, root: "skipped:later" } }, "checks.root is not ok, a failure of its list or a skip."],

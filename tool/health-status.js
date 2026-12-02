@@ -7,12 +7,13 @@ import { machineFault, settingsFile } from "./settings.js";
 import { CODES as ENGINE_CODES } from "./setup/protocol.js";
 
 export const STATUS_SCHEMA = 1;
-export const CHECKS = ["copy", "notarized", "place", "job", "folder", "guard", "pipeline", "claude", "access", "root", "disk", "update"];
+export const CHECKS = ["copy", "notarized", "place", "job", "upkeep", "folder", "guard", "pipeline", "claude", "access", "root", "disk", "update"];
 export const CODES = {
   copy: ["damaged"],
   notarized: ["rejected"],
   place: ["translocated", "elsewhere"],
   job: ["missing", "program", "watch", "not-loaded"],
+  upkeep: ["missing", "program", "not-loaded"],
   folder: ["missing", "settings", "skill", "claude-md", "script", "hooks", "guard", "bypass", "auto", "local", "user-hooks", "managed-hooks"],
   guard: ["wrong", "could-not-run"],
   pipeline: ["ffprobe", "ffmpeg", "whisper", "model", "timeout", "no-transcript", "could-not-run"],
@@ -20,7 +21,7 @@ export const CODES = {
   access: ["refused", "locked", "missing", "error"],
   root: ["gone"],
   disk: ["low"],
-  update: [...new Set(["unfinished", "stopped", "older", ...ENGINE_CODES])]
+  update: [...new Set(["unfinished", "stopped", "older", ...ENGINE_CODES, "not-installed", "needs-person", "timeout"])]
 };
 export const SKIPS = ["busy", "no-root", "no-folder", "not-due"];
 

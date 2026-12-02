@@ -15,11 +15,13 @@ import { isWhole, textWriter } from "./dropbox.js";
 import { runGuardCases } from "./health-guard.js";
 import { runPipeline } from "./health-pipeline.js";
 import { CHECKS, DOTTED, STATUS_SCHEMA, hourOf, hourStart, localStatusFile, readLastRun, statusFault } from "./health-status.js";
+import { UPKEEP_LABEL, upkeepCheck } from "./health-upkeep.js";
 import { homeRefusal, programHome, studioHome } from "./home.js";
 import { isMain } from "./is-main.js";
 import { factsFor, lockFor, sources } from "./loosened.js";
 import { fold, realOf } from "./places.js";
 import { readSetUp, unfinishedBy } from "./set-up.js";
+import { readUpkeep, updateFault } from "./upkeep-record.js";
 import { claudeState, copyFault } from "./setup/checks.js";
 import {
   dropFolderOf, episodesFolder, readSettings, rootGone, runsFolder, settingsFile, statusFileName, studioNodeOf, studioStatusFolder, updatesOf
@@ -96,6 +98,30 @@ export function jobCheck({ app, home, realHome, settings, deps: given = {} }) {
   if (!Array.isArray(job.WatchPaths) || !job.WatchPaths.includes(dropFolderOf(settings, home))) return "fail:watch";
   const loaded = deps.run(PROGRAMS.launchctl, ["print", `gui/${deps.uid}/${AGENT_LABEL}`], { encoding: "utf8", timeout: 10000 });
   return loaded?.status === 0 ? "ok" : "fail:not-loaded";
+}
+
+/** A launch agent's file as an object, read as jobCheck reads one (plutil's JSON), or null when plutil fails or gives no object. */
+function plistOf(file, deps) {
+  const read = deps.run(PROGRAMS.plutil, ["-convert", "json", "-o", "-", "--", file], { encoding: "utf8", timeout: 10000 });
+  if (read?.status !== 0) return null;
+  try {
+    const plist = JSON.parse(String(read.stdout));
+    return plist !== null && typeof plist === "object" && !Array.isArray(plist) ? plist : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The upkeep check (health-upkeep.js) with this Mac's looks: the agent's file in the real home, read by plutil, and launchctl asked
+    whether its job is loaded. */
+function upkeepOf({ app, realHome, deps }) {
+  return upkeepCheck({
+    home: realHome,
+    app,
+    exists: existsSync,
+    read: (file) => plistOf(file, deps),
+    loaded: () => deps.run(PROGRAMS.launchctl, ["print", `gui/${deps.uid}/${UPKEEP_LABEL}`], { encoding: "utf8", timeout: 10000 })?.status === 0
+  });
 }
 
 /** Whether Claude Code is here, new enough for her folder's guard, and signed in, with its version (or null). Its email and plan are
@@ -239,13 +265,16 @@ export function noteHighestBuild(home, build) {
 }
 
 /** Whether this copy's update is finished and ended well, and the Mac has not gone back to an older build than one it has run: in
-    this order, "fail:older", "fail:unfinished", "fail:<the last run's code>", else "ok". */
+    this order, "fail:older", "fail:unfinished", "fail:<the last run's code>", "fail:<the code upkeep's last update of this build
+    ended with>" (updateFault), else "ok". */
 export function updateCheck({ home, build }) {
   const highest = readHighestBuild(home);
   if (highest !== null && highest > build.build) return "fail:older";
   if (unfinishedBy(readSetUp(home), build)) return "fail:unfinished";
   const last = readLastRun(home);
   if (last !== null && last !== "ok") return `fail:${last}`;
+  const upkept = updateFault(readUpkeep(home), build);
+  if (upkept !== "") return `fail:${upkept}`;
   return "ok";
 }
 
@@ -339,6 +368,7 @@ export async function runHealth({ home, app, build, now = Date.now(), tools, cop
     notarized: notarizedCheck({ app, deps: d }),
     place: placeCheck({ app, realHome }),
     job: jobCheck({ app, home, realHome, settings, deps: d }),
+    upkeep: upkeepOf({ app, realHome, deps: d }),
     folder: folder === "skipped:no-folder" && !["fail:missing", "fail:old"].includes(claude.result) ? "fail:missing" : folder,
     claude: claude.result,
     access: accessCheck({ home, settings }),
