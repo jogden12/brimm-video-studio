@@ -91,7 +91,9 @@ const HF_IN = "--in";
     fxsandbox.py and fxclip.py link every entry of public/ and of an effect's sandbox's public/ into another folder, and the
     sandbox refuses a link under that name, so a command run in public/ made the next effect's script die (RK21's second run).
     A helper agent's shell is put back in the project's folder after every call, so it could never get to its card's folder. */
-export const NAME_THE_FOLDER = `Never cd: your shell stays in PROJECT. Name the folder of a HyperFrames call in the command itself: "BIN/npx" ${HF_IN} "<folder>" ${HF_WORDS.join(" ")} <its words>.`;
+export const NAME_THE_FOLDER = `Never cd: your shell stays in PROJECT. Name the folder of a HyperFrames call in the command itself, as itself: its whole path from PROJECT in double quotes, with no / at its end: "BIN/npx" ${HF_IN} "<folder>" ${HF_WORDS.join(" ")} <its words>.`;
+/** What a Glob or a Grep is told when its pattern is a whole path, or climbs out of its folder: the folder goes in `path`. */
+export const PATTERN_RELATIVE = "Glob and Grep: path is the folder's whole path and the pattern is relative to it (**/*.md), never one that starts with / or ~ or holds ..";
 /** The built-in tools the worker is offered, as Claude Code's --tools takes them: what WORKER.md lists, and no other. Claude Code
     2.1.318 offers a headless run no Glob and no Grep unless the launch names them: it puts find and grep in Bash in their place
     (its own program text; the real worker's first line in RK21's second run), which the guard refuses, so the worker could list
@@ -267,7 +269,7 @@ function wordsStayIn(words, cwd, roots, projectReal) {
     if (text.startsWith("/") && fits(realOf(text))) continue;
     // Anything else holds nothing ffmpeg or HyperFrames reads as more than one thing (a list, a quote, a stream specifier, a glob), and
     // names no protocol (`http:`, `tcp:`, `concat:`, `file:`), at its start or after a flag's `=`.
-    if (/[|'[\];<>*]/.test(text) || SCHEME.test(text) || (text.startsWith("-") && SCHEME.test(text.slice(text.indexOf("=") + 1)))) return false;
+    if (/[|'[\];<>*]/.test(text) || (SCHEME.test(text) && !STREAM.test(text)) || (text.startsWith("-") && SCHEME.test(text.slice(text.indexOf("=") + 1)))) return false;
     for (const piece of text.split(/[=:,]/)) {
       if (piece === "" || piece.startsWith("-")) continue;
       if (piece.split("/").includes("..")) return false;
@@ -279,6 +281,9 @@ function wordsStayIn(words, cwd, roots, projectReal) {
 
 /** A protocol's name at the start of a word: letters, then `:`. */
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
+/** A stream specifier by kind and number, as Reel Kit's card brief gives ffprobe (`-select_streams v:0`): one letter, then numbers. No
+    protocol is named so. */
+const STREAM = /^[vVasdt](?::[0-9]+)+$/;
 
 /** Whether the words after ffmpeg's or ffprobe's program keep it to files and pipes: they start with the whitelist (PROTOCOLS); for ffmpeg
     every `-i` has the whitelist among its own options (since the input before it); no other whitelist or blacklist, no `-safe`, no option
@@ -549,7 +554,11 @@ function bashAnswer(command, cwd, ctx, roots) {
     const named = words[2];
     if (named === undefined || !named.quoted || !isAbsolute(named.text)) return false;
     if (!spelled(words[3], HF_WORDS[0], false) || !spelled(words[4], HF_WORDS[1], false)) return false;
+    // The folder is named as itself, as the allow rules name it: under the project as Studio spells it, with no `.`, `..`, `//` or `/`
+    // at its end, in its own letters, and with no link on the way from the project to it.
     const to = realOf(named.text);
+    const rest = named.text.slice(ctx.project.length + 1);
+    if (named.text !== resolve(named.text) || !named.text.startsWith(`${ctx.project}/`) || to !== join(roots.project, rest)) return NAME_THE_FOLDER;
     return inFolder(roots, to) && hfWhy(words.slice(5), to, roots) === "";
   }
   return false;
@@ -595,7 +604,8 @@ function allows(input, ctx) {
       const where = realOf(args.path ?? input.cwd);
       const patterns = tool === "Glob" ? [args.pattern] : args.glob === undefined ? [] : [args.glob];
       if (tool === "Grep" && typeof args.pattern !== "string") return false;
-      return (within(roots.project, where) || within(roots.kit, where)) && patterns.every(tamePattern);
+      if (!within(roots.project, where) && !within(roots.kit, where)) return false;
+      return patterns.every(tamePattern) || (patterns.every((pattern) => typeof pattern === "string") ? PATTERN_RELATIVE : false);
     }
     case "Bash":
       return typeof args.command === "string" && (args.run_in_background === undefined || args.run_in_background === false)

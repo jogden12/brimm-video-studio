@@ -308,6 +308,25 @@ describe("the worker's tools", () => {
     }
   });
 
+  it("tells a Glob or a Grep given a whole path as its pattern that the path is the folder and the pattern is relative to it", () => {
+    const w = world();
+    const { project } = w;
+    for (const input of [
+      call("Glob", { pattern: `${project}/**/*.py` }, project),
+      call("Glob", { pattern: `${project}/**/*.py`, path: project }, project),
+      call("Grep", { pattern: "x", glob: `${project}/*.py`, path: project }, project),
+      call("Glob", { pattern: "~/x" }, project),
+      call("Glob", { pattern: "../x", path: project }, project)
+    ]) {
+      const said = workerDecision(input, w.ctx);
+      assert.equal(said.decision, "deny", JSON.stringify(input.tool_input));
+      assert.equal(said.reason, tools.PATTERN_RELATIVE, JSON.stringify(input.tool_input));
+    }
+    assert.equal(answer(w, call("Glob", { pattern: "**/*.py", path: project }, project)), "pass");
+    // Outside the project and the kit it is the plain refusal: nothing to spell differently.
+    assert.equal(workerDecision(call("Glob", { pattern: "*.py", path: w.outside }, project), w.ctx).reason, tools.REFUSED);
+  });
+
   it("refuses a Write through a link that leads out of the project", () => {
     const w = world();
     const { project, outside } = w;
@@ -483,7 +502,16 @@ describe("the worker's tools", () => {
     assert.equal(fp(`-v error a.mp4`), "deny", "ffprobe with no whitelist");
     assert.equal(fp(`${WL} -f lavfi a.mp4`), "deny", "ffprobe -f lavfi");
     assert.equal(fp(`${WL} http:evil.example/x`), "deny", "ffprobe of a web address");
-    const npx = (words, cwd = join(project, "public")) => answer(w, bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 ${words}`, cwd));
+    // Reel Kit's card brief checks a card's frames with a stream specifier (`v:0`): a stream, not a protocol.
+    const card = q(`${project}/cards/c1/c1.mp4`);
+    assert.equal(fp(`${WL} -v error -count_frames -select_streams v:0 -show_entries stream=nb_read_frames,width,height,r_frame_rate -of csv=p=0 ${card}`), "pass", "the card brief's frame check");
+    assert.equal(fp(`${WL} -v error -select_streams a:0 ${card}`), "pass", "a:0");
+    assert.equal(fp(`${WL} -v error -select_streams v:0:1 ${card}`), "pass", "v:0:1");
+    for (const word of ["v:x", "v:0:http", "http:x", "tcp:1.2.3.4:5", "concat:a", "file:x", "pipe:1", "vv:0"]) {
+      assert.equal(fp(`${WL} -v error -select_streams ${word} ${card}`), "deny", word);
+      assert.equal(fp(`${WL} -v error ${word}`), "deny", `${word} on its own`);
+    }
+    const npx = (words, folder = join(project, "public")) => answer(w, bash(`${q(`${bin}/npx`)} --in ${q(folder)} -y hyperframes@0.8.139 ${words}`, project));
     assert.equal(npx("snapshot --url http:evil.example"), "deny", "snapshot --url");
     assert.equal(npx("snapshot --url=index.html"), "deny", "snapshot --url=");
     assert.equal(npx("snapshot --at http:evil.example"), "deny", "a protocol in any word");
@@ -496,6 +524,14 @@ describe("the worker's tools", () => {
     const w = world();
     const { project, kit, bin, py } = w;
     const lists = WORKER_TOOLS(w.ctx);
+    mkdirSync(join(project, "work", "sandbox", "s1", "public"), { recursive: true });
+    // A folder outside the project, spelled with no space so that it can go unquoted, whose entry leads to the project's public/;
+    // and one inside the project that does the same.
+    const bare = mkdtempSync(join(tmpdir(), "rkbare-"));
+    homes.push(bare);
+    symlinkSync(join(project, "public"), join(bare, "pub"));
+    symlinkSync(join(project, "public"), join(project, "work", "pub"));
+    const hf = (folder, words = "check") => bash(`${q(`${bin}/npx`)} --in ${folder} -y hyperframes@0.8.139 ${words}`, project);
     const calls = [
       call("Read", { file_path: join(project, "edit.py") }, project),
       call("Read", { file_path: join(kit, "SKILL.md") }, project),
@@ -516,6 +552,17 @@ describe("the worker's tools", () => {
       bash(`${q(`${bin}/npx`)} --in ${q(`${project}/public`)} -y hyperframes@0.8.139 render -q delivery --quiet -o video.mp4`, project),
       bash(`${q(`${bin}/npx`)} --in ${q(`${project}/work`)} -y hyperframes@0.8.139 check`, project),
       bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 check`, join(project, "public")),
+      // Every other spelling of a folder the rules name: none of them matches a rule, and the hook refuses each.
+      hf(q(`${project}/work/sandbox/s1/public`)),
+      hf(q(`${project}/work/sandbox/s1/public/`)),
+      hf(q(`${project}/public/`)),
+      hf(q(`${project}/./public`)),
+      hf(q(`${project}//public`)),
+      hf(q(`${project}/PUBLIC`)),
+      hf(q(`${project}/work/pub`)),
+      hf(q(`${bare}/pub`)),
+      hf(`${bare}/pub`),
+      hf("public"),
       bash(`/bin/cp ${q(`${w.rkHome}/vendor/gsap.min.js`)} ${q(`${project}/cards/c1/gsap.min.js`)}`, project),
       bash(`/bin/rm -rf ${q(`${project}/cards`)}`, project),
       bash(`${q(`${bin}/ffmpeg`)} ${WL} -i source/clip.mp4 -f null - ; id`, project),
@@ -531,6 +578,13 @@ describe("the worker's tools", () => {
       const hook = workerDecision(input, w.ctx).decision === "pass";
       assert.equal(hook, listsAllow(lists, input), `${input.tool_name} ${JSON.stringify(input.tool_input)}`);
     }
+    // A folder spelled any other way than as itself is told how to spell it.
+    // A rule's `*` takes any letters, `/` among them, so the lists alone would take a card's folder spelled with a `/` at its end or
+    // through `..`: the hook refuses those.
+    for (const folder of [`${project}/public/`, `${project}/./public`, `${project}/work/pub`, `${bare}/pub`, `${project}/cards/c1/`, `${project}/cards/c1/../c2`]) {
+      assert.equal(workerDecision(hf(q(folder)), w.ctx).reason, tools.NAME_THE_FOLDER, folder);
+    }
+    assert.match(tools.NAME_THE_FOLDER, /no \/ at its end/);
   });
 
   it("runs claude on Opus with no setting sources but its own and no MCP servers", async () => {
@@ -1957,6 +2011,24 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
     // Code's own folder there, and Reel Kit's fxsandbox.py would die on it.
     assert.match(worker, /"BIN\/npx" --in "<folder>" -y hyperframes@0\.8\.139 check/);
     assert.match(worker, /never `cd`/i);
+    assert.match(worker, /\*\*Commands:\*\*[^\n]*Never `cd`:/);
+    // The helpers' limits, word for word in each helper's prompt: their own folder named with --in, never cd, every file by its
+    // whole path (a helper's shell is put back in PROJECT after each command), and what a Glob's path and pattern are.
+    const from = worker.indexOf('"Work only inside PROJECT.');
+    const to = worker.indexOf('never render the video."', from);
+    assert.ok(from > 0 && to > from, "the helpers' limits are there, whole");
+    const limits = worker.slice(from, to).replace(/\s+/g, " ");
+    assert.match(limits, /"BIN\/npx" --in "<your folder>" -y hyperframes@0\.8\.139 check/);
+    assert.match(limits, /"BIN\/npx" --in "<its folder>" -y hyperframes@0\.8\.139 render -q delivery --quiet -o <id>\.mp4/);
+    assert.match(limits, /never `cd`/);
+    assert.match(limits, /Name every file a command reads or writes by its whole path: a card's files \(`still\.jpg` among them\) in `PROJECT\/cards\/<id>\/`/);
+    assert.match(limits, /`path` is the folder's whole path and the pattern is relative to it/);
+    assert.doesNotMatch(limits, /`cd "/);
+    // The worker's own commands say the same.
+    const commands = worker.slice(worker.indexOf("- **Commands:**"), worker.indexOf("- **Helper agents:**")).replace(/\s+/g, " ");
+    assert.match(commands, /name every file a command reads or writes by its whole path/i);
+    const files = worker.slice(worker.indexOf("- **Files:**"), worker.indexOf("- **Commands:**")).replace(/\s+/g, " ");
+    assert.match(files, /`path` is the folder's whole path and the pattern is relative to it/);
     assert.doesNotMatch(worker, /`cd "<that folder>"` on its own first|after `cd` into your own folder/);
     // Glob and Grep are tools it has (the launch names them), and Bash has no find, grep or ls.
     assert.match(worker, /Read, Glob and Grep inside `PROJECT` and `KIT`/);
