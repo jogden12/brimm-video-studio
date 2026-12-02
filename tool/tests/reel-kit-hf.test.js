@@ -894,7 +894,13 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
     // HyperFrames ends at once and well; what it started holds its output open, so its answer waits for `settle`.
     for (const how of ["its time limit passes", "serving stops"]) {
       const sent = [];
-      const s = serving({ deps: { settle: 1500, limit: how === "its time limit passes" ? 300 : 60000, track: 1 << 30, kill: (target, signal) => (sent.push([target, signal]), process.kill(target, signal)) } });
+      // The limit passes when the test says so (no clock is raced): once the call itself has ended.
+      let passLimit = null;
+      const clock = (ms, fn) => {
+        passLimit = fn;
+        return () => (passLimit = null);
+      };
+      const s = serving({ deps: { settle: 2500, track: 1 << 30, clock, kill: (target, signal) => (sent.push([target, signal]), process.kill(target, signal)) } });
       const pub = join(s.project, "public");
       let holder = 0;
       try {
@@ -902,12 +908,17 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
         const id = s.request(pub, ["check"]);
         await until(() => existsSync(join(pub, "holder.txt")));
         holder = Number(readFileSync(join(pub, "holder.txt"), "utf8"));
-        await new Promise((r) => setTimeout(r, 500));
+        const call = s.kept.find((list) => list.length)[0].pid;
+        await until(() => !isRunning(call), "the call itself has ended");
+        // The runner hears of the end a moment after it happens.
+        await new Promise((r) => setTimeout(r, 150));
         assert.ok(!s.answered(id), `${how}: its output is still waited for`);
         if (how === "serving stops") {
           await s.server.stop();
           assert.deepEqual(sent.filter(([, signal]) => signal === "SIGTERM"), [], "nothing was asked to stop: the call had ended, and its number may be another process's");
         } else {
+          assert.equal(typeof passLimit, "function", "its limit was still to come");
+          passLimit();
           await until(() => s.answered(id));
           assert.deepEqual(s.answer(id), { out: "done\n", err: "", code: "0" }, "it is answered as it ended, not as one that ran too long");
           assert.deepEqual(sent.filter(([, signal]) => signal === "SIGTERM"), []);

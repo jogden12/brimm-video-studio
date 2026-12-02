@@ -7,6 +7,8 @@
 import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, cpSync, utimesSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -791,6 +793,44 @@ describe("reelkit storyboard", () => {
       assert.deepEqual(w.sandboxRuns(), [], `${what}: nothing was started`);
       assert.deepEqual(w.opened, [], what);
     }
+  });
+
+  it("never gives the page another folder to read: a storyboard swapped for a link just after it was looked at is refused", async () => {
+    const w = edited();
+    // Another folder of hers that would pass every look by itself: plain files only.
+    const other = join(w.t.dir, "Her other folder");
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, "index.html"), "<!doctype html><title>hers</title>");
+    writeFileSync(join(other, "private.txt"), "hers\n");
+    // Right after the storyboard folder is looked at (by its whole path, or by its own name from inside the project), it is moved
+    // away and a link to that other folder is put at its path: the swap a worker's left-over process would time.
+    const sb = join(w.dir, "storyboard");
+    const real = fs.lstatSync;
+    let swapped = false;
+    fs.lstatSync = (path, ...rest) => {
+      const at = real(path, ...rest);
+      const here = path === sb || (path === "storyboard" && realpathSync(process.cwd()) === realpathSync(w.dir));
+      if (!swapped && here) {
+        swapped = true;
+        renameSync(sb, `${sb} away`);
+        symlinkSync(other, sb);
+      }
+      return at;
+    };
+    syncBuiltinESMExports();
+    let r;
+    try {
+      r = await reelkit(w, ["storyboard", FOLDER, SLUG, "local"]);
+    } finally {
+      fs.lstatSync = real;
+      syncBuiltinESMExports();
+    }
+    assert.ok(swapped, "the swap was made");
+    assert.deepEqual([r.code, r.said], [1, [STORYBOARD_SAY.localFailed]]);
+    assert.deepEqual(w.sandboxRuns(), [], "nothing was started");
+    const profileFile = join(w.t.home, "Library", "Application Support", "BRIMM Video", "storyboard-local.sb");
+    assert.ok(!existsSync(profileFile) || !readFileSync(profileFile, "utf8").includes("Her other folder"), "no profile names the other folder");
+    assert.deepEqual(w.opened, []);
   });
 
   it("stops the edit's local page at go and at revise", async () => {

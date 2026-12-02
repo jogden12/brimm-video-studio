@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PIN, binDir, hfCli, kitDir, npxShim, reelKitHome } from "../reel-kit.js";
 import { answersDirOf } from "../reel-kit-hf.js";
-import { hfProfileFile, macLock, settingsFileOf, workerTmp } from "../reel-kit-worker.js";
+import { hfProfileFile, macLock, macWorkerFile, processStart, settingsFileOf, workerTmp } from "../reel-kit-worker.js";
 import { workFolder } from "../settings.js";
 import { studioFolder } from "../studio.js";
 
@@ -378,6 +378,45 @@ describe("RK21's harness: serve and ask, with stand-ins", () => {
       await s.closed;
     }
     assert.ok(!existsSync(lock), "the lock is let go at a clean stop");
+  });
+
+  it("stops what an earlier serve that died left running, and keeps a record of what it runs for the next to stop", async () => {
+    const w = world();
+    assert.equal(run(["prepare", w.project], w.env).status, 0);
+    // What a serve that was killed outright left: a HyperFrames call still running, named in the Mac's worker record.
+    const left = spawn("/bin/sleep", ["120"], { stdio: "ignore", detached: true });
+    left.unref();
+    const record = macWorkerFile(w.home);
+    try {
+      mkdirSync(dirname(record), { recursive: true });
+      writeFileSync(record, JSON.stringify({ pid: 999999, start: "Mon Jan  1 00:00:00 2001", hf: [{ pid: left.pid, start: processStart(left.pid) }] }));
+      const s = await serving(w);
+      try {
+        await until(() => !alive(left.pid), "the call an earlier serve left is stopped before this one serves");
+        // A call of its own, in flight: the record names it, so that a job after a killed serve can stop it.
+        writeFileSync(join(w.project, "public", "stand-in-wait"), "");
+        const asking = spawn(process.execPath, [HARNESS, "ask", w.project, "public", "check"], { env: envOf(w.env), stdio: "ignore" });
+        try {
+          await until(() => existsSync(join(w.project, "public", "pid.txt")), "the call is running");
+          await until(() => {
+            try {
+              const now = JSON.parse(readFileSync(record, "utf8"));
+              return now.pid === s.child.pid && Array.isArray(now.hf) && now.hf.length > 0;
+            } catch {
+              return false;
+            }
+          }, "the record names the serve and its call");
+        } finally {
+          kill(asking.pid);
+        }
+      } finally {
+        s.child.kill("SIGINT");
+        await s.closed;
+      }
+      assert.ok(!existsSync(record), "a clean stop takes its record away");
+    } finally {
+      kill(left.pid);
+    }
   });
 
   it("answers an ask through the stand-in sandbox and ends cleanly on SIGINT: the answers' folder gone, exit 0", async () => {

@@ -312,7 +312,8 @@ export async function stopLeft(entries, { grace, alive, wait, run = spawnSync, k
       gives macOS's own); `every` (ms between looks at the folder), `limit` (HF_MS), `atOnce` (HF_AT_ONCE), `most`
       (ASKS_MOST), `grace` and `wait` (how a call is stopped), `settle` (ms a call's output is waited for once it has ended), `track`
       (ms between looks at what runs under each call), `under` (the most groups noted under one call), `run` (spawnSync, for `ps`),
-      `kill` (process.kill; a test's, to see what would be signalled), `decide` (hfDecision; a test's).
+      `kill` (process.kill; a test's, to see what would be signalled), `decide` (hfDecision; a test's), `clock` (a call's time
+      limit: `(ms, fn)` giving what cancels it, setTimeout by default; a test's, to let the limit pass when it says).
     Each look: a call whose asking command has gone (`alive` of the request's pid) is stopped, and one still waiting its turn is
     dropped, neither answered: no one waits. The folder must still be the one made here (a folder, not a link, the same device and
     inode), and hold no more files than a run's requests could be, or nothing more is served, said once in the log. Then each
@@ -331,7 +332,11 @@ export async function stopLeft(entries, { grace, alive, wait, run = spawnSync, k
 export function serveHyperframes({
   ask, answers, profile, node, cli, env, tools, name = "", sandboxExec, every = 200, limit = HF_MS, atOnce = HF_AT_ONCE, most = ASKS_MOST,
   grace = 5000, settle = 2000, track = 2000, under = UNDER_MOST, wait = (ms) => new Promise((r) => setTimeout(r, ms)), startOf = () => null, alive = isRunning,
-  run = spawnSync, kill = (target, signal) => process.kill(target, signal), decide = hfDecision, running = () => {}, log = () => {}
+  run = spawnSync, kill = (target, signal) => process.kill(target, signal), decide = hfDecision, running = () => {}, log = () => {},
+  clock = (ms, fn) => {
+    const set = setTimeout(fn, ms);
+    return () => clearTimeout(set);
+  }
 }) {
   const of = name ? ` of Reel Kit's worker for ${name}` : "";
   sandboxProgram(sandboxExec, "serveHyperframes");
@@ -408,12 +413,12 @@ export function serveHyperframes({
     let err = "";
     child.stdout.on("data", (d) => (out = (out + d).slice(-OUT_MOST)));
     child.stderr.on("data", (d) => (err = (err + d).slice(-OUT_MOST)));
-    const clock = setTimeout(() => {
+    const cancelClock = clock(limit, () => {
       // One that has ended (its output still waited for) is not stopped again: its number may be another process's by now.
       if (call.exited) return;
       call.timedOut = true;
       if (call.pid) void stopCall(call.pid, { grace, gone: () => call.exited, wait, run, start: call.start, kill });
-    }, limit);
+    });
     call.closed = new Promise((done) => {
       let failed = null;
       let finished = false;
@@ -423,7 +428,7 @@ export function serveHyperframes({
         // the wait after its exit: it is answered once.
         if (finished) return;
         finished = true;
-        clearTimeout(clock);
+        cancelClock();
         clearTimeout(drain);
         active.delete(id);
         // Anything it left running in its own group goes with it; and what was noted under it in a group of its own while it ran (the

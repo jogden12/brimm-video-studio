@@ -384,6 +384,7 @@ export const EDIT_SAY = Object.freeze({
   notHere: "its project isn't on this Mac.",
   didNotStart: (why) => `its Reel Kit edit didn't start. ${why}`,
   dropIt: "Drop it in the folder that just opened.",
+  busyFolder: "It is being made right now, so the folder for it wasn't opened: once it waits for you, say \"how are the Reel Kit edits going?\" again and that folder opens.",
   noFolder: "The folder for it couldn't be opened: ask Jason.",
   noSuchEdit: "This video has no such Reel Kit edit.",
   beat: "A note goes on one beat of the storyboard, or on all of it.",
@@ -652,11 +653,11 @@ async function startCommand(ctx, words, h) {
 /** Open an edit's from-you/ folder in Finder for Reel Kit's NEEDS, made first when it is not there, and give her line for it. While the
     edit's worker may be at work (`status` queued or working, by statusOf, which counts its runner and its claude), nothing is made or
     opened: the worker can write the project and its from-you/, so a folder made or opened by the project's path could be one it put a
-    link at, and where the folder is, is said instead. Otherwise it is made in the project gone into from the folder itself
+    link at. Her line says it opens once the edit waits for her, and names no path (none of her lines does). Otherwise it is made in the project gone into from the folder itself
     (reel-kit-state.js pinned), only a folder of the project's own, never through a link at the project's path or at from-you, and Finder
     is opened on it by the folder the process is in. */
 function openFromYou(ctx, dir, status) {
-  if (isBusy(status)) return `It is being made right now, so the folder for it wasn't opened. Its folder is ${join(dir, "from-you")}: once it waits for you, say "how are the Reel Kit edits going?" again and that folder opens.`;
+  if (isBusy(status)) return EDIT_SAY.busyFolder;
   try {
     pinned(dir, () => {
       try {
@@ -954,12 +955,22 @@ async function localPage(ctx, edit) {
   } catch {
     return refuse(ctx, EDIT_SAY.notSetUp);
   }
-  // serve.py serves <project>/storyboard/ and writes its notes.json whole: only a real folder there, reached by no link, and a notes file
-  // that is a plain file or none yet, so its writes land in the project and nowhere a link leads.
-  if (!plainStoryboard(edit.dir)) return refuse(ctx, STORYBOARD_SAY.localFailed);
+  // serve.py serves <project>/storyboard/ and writes its notes.json whole. The folder the page's profile names is found by going into
+  // it from the project itself (pinned): only a real folder there, reached by no link, with a notes file that is a plain file or none
+  // yet. Its real path is taken there, in the folder, never by resolving its path, which sandboxed code could have pointed at any
+  // other folder just after it was looked at; that other folder would then be the page's to read and its notes file to write.
   let storyboard;
   try {
-    storyboard = realpathSync.native(join(edit.dir, "storyboard"));
+    storyboard = pinned(edit.dir, () => {
+      let notes = null;
+      try {
+        notes = lstatSync(NOTES_NAME);
+      } catch (e) {
+        if (e.code !== "ENOENT") throw e;
+      }
+      if (notes !== null && !notes.isFile()) throw new Error("its notes file is not a plain file");
+      return realpathSync.native(".");
+    }, { into: ["storyboard"] });
   } catch {
     return refuse(ctx, STORYBOARD_SAY.localFailed);
   }
@@ -1019,20 +1030,6 @@ async function localPage(ctx, edit) {
   }
   stopLocal(ctx, startOf);
   return refuse(ctx, STORYBOARD_SAY.localFailed);
-}
-
-/** Whether the edit `dir`'s storyboard/ is a real folder and its notes.json a plain file or not there yet. */
-function plainStoryboard(dir) {
-  try {
-    if (!lstatSync(join(dir, "storyboard")).isDirectory()) return false;
-  } catch {
-    return false;
-  }
-  try {
-    return lstatSync(notesFile(dir)).isFile();
-  } catch (error) {
-    return error?.code === "ENOENT";
-  }
 }
 
 /** Stop the local page this Mac started last, when it is surely that process still (its pid and its start): nothing else is ever stopped.

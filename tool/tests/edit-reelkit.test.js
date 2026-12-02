@@ -297,12 +297,12 @@ describe("following an edit", () => {
       "Reel 2 (hi-fi, version 1): being made, at beats: about 7 minutes left, by Reel Kit's own guess.",
       `  p06: ${needs[0].text}`,
       `  p09: ${needs[1].text}`,
-      `It is being made right now, so the folder for it wasn't opened. Its folder is ${place}: once it waits for you, say "how are the Reel Kit edits going?" again and that folder opens.`,
+      EDIT_SAY.busyFolder,
       "Reel 1 (lo-fi, version 1): its storyboard is made: say \"show me the storyboard\" to see it.",
       `  p09: ${needs[1].text}`,
       "Drop it in the folder that just opened."
     ]);
-    for (const line of r.said.filter((l) => !l.startsWith("  ") && !l.includes(place))) assert.doesNotMatch(line, PLAIN, line);
+    for (const line of r.said.filter((l) => !l.startsWith("  "))) assert.doesNotMatch(line, PLAIN, line);
     assert.ok(!existsSync(place), "nothing made in a project its worker can write");
     // The waiting edit's own from-you/ folder, made and opened in Finder: never the drop folder.
     assert.deepEqual(w.t.opened, [["Finder", join(realpathSync(w.dirOf(1)), "from-you")]]);

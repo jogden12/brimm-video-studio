@@ -215,7 +215,16 @@ The coordinating session checked the fix wave item by item (eight verifiers with
 - **W7: the harness.** The probe's deny list is the worker's own (with the `Edit(…)` rules Claude Code merges into the sandbox) plus the bare tool names, in its settings and on its command line. Places are compared as the disk spells them. A project in `.reel-kit`, `.toolchain` or `.runs`, one that is no folder, and one with no `public/index.html` are refused. The list of places a run leaves something names what the real `claude -p` leaves in the home.
 - **W8.** `decisions.md` says what a `.cc-writes` that holds something does now; `sandboxProgram`'s comment says what its test-runner guard does not cover.
 
+**What this wave's own check added** (four reviewers by lens, a sceptic on each, over the wave's commits), fixed test first:
+
+- **The page's folder was resolved by its path.** `localPage` looked at `<project>/storyboard`, then took its real path, and a swap between the two made any other folder of hers the page's to read and its `notes.json` the page's to write. Reproduced. The folder is now gone into from the project itself (pinned) and its real path taken there.
+- A render's end looks once more for what is still alive in its own group and what that started in a group of its own, and says in the log when something still held its output after it ended (it may be something Studio could not find).
+- The harness's `serve` stops what an earlier runner or serve left (as a job does once it holds the Mac) and keeps a record of what it runs, taken away at a clean stop.
+- Her line for `from-you` while an edit is being made names no path (none of her lines does); the list had asked for the path, and this goes back to the file's own rule.
+- The test of a call's time limit after it has ended runs on a clock the test pulls, and the look before a run has a test that every find must be a half-done write. The render tests' Trash, which nothing could reach any more, is gone.
+
+**A limit, not changed:** Reel Kit's `serve.py` takes a note from any page in her browser (it checks no origin), so a site she has open could post one while the local page runs. A note in `notes.json` was never proof that it is hers (the worker can write that file), and her go there only makes status ask her to say go in chat.
+
 **Not now, as the coordinating session set it:** the `.claude` link Reel Kit's effect scripts would copy into a sandbox (looked for in RK21's second run first); the recorded root at scaffold time (its own change after RK21); C11.
 
 **Noted, not changed:** `makeWorkingCopy` (`reel-kit-style.js`) reads an earlier change's `style/` by its path after one look, when a change builds on one still waiting (that change's job has ended by then). Her line for `from-you` while an edit is being made holds the folder's path, as the list asked; `EDIT_SAY`'s comment says her lines never hold one.
-

@@ -1807,6 +1807,14 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
     const planted = standIn(v);
     const refused = await runJob(ctxOf(v), { dir: v.project, job: "edit" }, depsOf(v, planted));
     assert.deepEqual([refused.state, refused.why, planted.runs().length], ["failed", "own", 0]);
+    // Nor does a half-done write excuse another find beside it in the project: every find must be one.
+    const x = world();
+    mkdirSync(join(x.project, ".claude", ".cc-writes"), { recursive: true });
+    writeFileSync(join(x.project, ".claude", ".cc-writes", "half a write"), "torn\n");
+    writeFileSync(join(x.project, "public", "AGENTS.md"), "planted\n");
+    const also = standIn(x);
+    const both = await runJob(ctxOf(x), { dir: x.project, job: "edit" }, depsOf(x, also));
+    assert.deepEqual([both.state, both.why, also.runs().length], ["failed", "own", 0]);
   });
 
   it("ends a job as it ended even when its studio.json can't be written at the last", async () => {

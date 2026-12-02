@@ -36,7 +36,7 @@ import { hyperframesPins, kitDir, reelKitEnv, reelKitHome, venvPython } from "./
 import { reelKitReady } from "./reel-kit-install.js";
 import { changedInApp, compositionFingerprint, readCapped, readState, writeStateHere } from "./reel-kit-project.js";
 import { pinned, readStateHere, unpinned } from "./reel-kit-state.js";
-import { killLeft, noteGroups, processesNow, stopCall } from "./reel-kit-hf.js";
+import { UNDER_MOST, groupsIn, killLeft, noteGroups, processesNow, stillThat, stopCall } from "./reel-kit-hf.js";
 import { freshTmp, macLock, macWorkerFile, processStart, settingsFileOf, stopLeftOver, sweepProject, workerTmp } from "./reel-kit-worker.js";
 import { holdersOf, rootOf, stopHolders, writeWhole } from "./reel-kit-worker-own.js";
 import { CHROME_NEEDS, MACH_SERVICES, SANDBOX_EXEC, programsOf, renderProfile, sandboxProgram } from "./reel-kit-profile.js";
@@ -226,7 +226,7 @@ const startClock = (ms, fn) => {
     (reel-kit-hf.js serveHyperframes): something it started may hold the pipe open long after, and the render must still end, so that
     what was left is killed, the record taken away and the Mac's lock let go. Its time limit runs on `timer` ((ms, fn), giving what
     cancels it; startClock by default). { code, signal, out, timedOut }, `out` the end of what it printed. */
-async function runRender({ home, dir, name, profile, env, sandboxExec, limit, grace, wait, track, run, settle, timer }) {
+async function runRender({ home, dir, name, profile, env, sandboxExec, limit, grace, wait, track, run, settle, timer, log = () => {} }) {
   const args = ["-f", profile, venvPython(home), join(kitDir(home), "pipeline", "render.py"), dir, name, "--no-deliver"];
   const child = spawn(sandboxExec, args, { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
   let out = "";
@@ -235,12 +235,15 @@ async function runRender({ home, dir, name, profile, env, sandboxExec, limit, gr
   child.stderr.on("data", keep);
   let exited = false;
   let drain = null;
+  /** Whether something still held the render's output once it had ended and been waited for. */
+  let held = false;
   const closed = new Promise((done) => {
     child.on("error", (e) => done({ code: 127, signal: "", error: e }));
     child.on("exit", (code, signal) => {
       exited = true;
       // Its output is waited for a moment, then let go: a process it started may hold the pipe open, and the render ends all the same.
       drain = setTimeout(() => {
+        held = true;
         child.stdout.destroy();
         child.stderr.destroy();
         done({ code, signal });
@@ -288,8 +291,21 @@ async function runRender({ home, dir, name, profile, env, sandboxExec, limit, gr
     clearTimeout(drain);
     clearInterval(tracker);
     if (child.pid) {
-      // What it left in its own group and in the groups noted under it, each only while it is surely still that (killLeft).
-      killLeft(processesNow(run), child.pid, start, under);
+      // What it left in its own group and in the groups noted under it, each only while it is surely still that (killLeft). First,
+      // one more look: what is still alive in the render's own group may have started something in a group of its own since the
+      // last noting, and it is found only while that parent lives.
+      const rows = processesNow(run);
+      if (rows !== null && stillThat(rows, child.pid, start)) {
+        for (const row of rows) {
+          if (row.group !== child.pid) continue;
+          for (const one of groupsIn(rows, row.pid)) {
+            if (one.group !== child.pid && typeof one.start === "string" && !under.has(one.group) && under.size < UNDER_MOST) under.set(one.group, one.start);
+          }
+        }
+      }
+      killLeft(rows, child.pid, start, under);
+      // Said for Jason: what held it may be something Studio could not find (a process that left both its group and its parent).
+      if (held) log(`Something Reel Kit's render ${name} started still held its output after it ended, so its output was let go: what Studio could find of it was stopped.`);
       try {
         const left = JSON.parse(readCapped(macWorkerFile(home), 64 * 1024) ?? "null");
         if (isObject(left) && left.pid === child.pid) rmSync(macWorkerFile(home), { force: true });
@@ -535,7 +551,7 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
     // Reel Kit's own environment, and the variables no file of the copy may set for the HyperFrames render.py starts (reel-kit.js
     // hyperframesPins: its `.env` loader adds only what is not there already).
     const env = { ...reelKitEnv({ home, node, base: ctx.base ?? { HOME: home } }), ...hyperframesPins(home), TMPDIR: tmp };
-    const ran = await runRender({ home, dir: clone, name, profile, env, sandboxExec, limit, grace, wait, track, run, settle, timer });
+    const ran = await runRender({ home, dir: clone, name, profile, env, sandboxExec, limit, grace, wait, track, run, settle, timer, log });
     const last = { at: began.toISOString(), name };
     const leave = (fields, said) => {
       mark({ rendering: undefined, ...fields });

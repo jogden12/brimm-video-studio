@@ -61,7 +61,7 @@
 //   - what a look sets aside (look), one folder per look:
 //       ~/Library/Application Support/BRIMM Video/reel-kit-worker/rk21 set aside/
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -71,7 +71,7 @@ const from = (name) => import(join(TOOL, name));
 const { HF_ANSWERS, HF_ASK, PIN, binDir, hfCli, hyperframesPins, kitDir, npxAsks, reelKitEnv, reelKitHome } = await from("reel-kit.js");
 const { answersDirOf, askDirOf, serveHyperframes } = await from("reel-kit-hf.js");
 const { SANDBOX_EXEC, programsOf, renderProfile } = await from("reel-kit-profile.js");
-const { asideDir, freshTmp, hfProfileFile, macLock, processStart, settingsFileOf, sweepProject, workerEnv, workerTmp } = await from("reel-kit-worker.js");
+const { asideDir, freshTmp, hfProfileFile, macLock, macWorkerFile, processStart, settingsFileOf, stopLeftOver, sweepProject, workerEnv, workerTmp } = await from("reel-kit-worker.js");
 const { releaseEpisodeLock, takeEpisodeLock } = await from("detached.js");
 const { isRunning } = await from("run.js");
 const { writeWhole } = await from("reel-kit-worker-own.js");
@@ -217,14 +217,32 @@ if (command === "serve") {
   if (!held.taken) refuse("A Reel Kit job, or another rk21 serve, holds this Mac just now: wait for it to end, then start serve again.", 1);
   // The lock is let go however this ends (a refusal below, a clean stop, a throw).
   process.on("exit", () => releaseEpisodeLock(lock, held.text));
+  // As a job does once it holds the Mac: what an earlier runner (or an earlier serve that was killed) left running is stopped first.
+  const stamp = (line) => console.log(`${new Date().toISOString()} ${line}`);
+  await stopLeftOver(home, { alive: isRunning, startOf: processStart, grace: 5000, wait: (ms) => new Promise((r) => setTimeout(r, ms)), log: stamp });
+  // And what this serve runs is kept in the Mac's worker record while it runs, so that the next to hold the Mac can stop it if
+  // this serve is killed outright. A clean stop takes the record away.
+  const record = macWorkerFile(home);
+  const mine = { pid: process.pid, start: processStart(process.pid), dir: project, at: new Date().toISOString(), serve: true };
+  const keep = (list) => {
+    try {
+      writeWhole(record, `${JSON.stringify({ ...mine, hf: list })}\n`);
+    } catch (e) {
+      stamp(`The record of what this serve runs could not be written: ${e.code || e.message}.`);
+    }
+  };
   // As the runner does before each job: the temp folder made fresh, so that serving can be started again after it was stopped.
   freshOrRefuse();
   const server = serveHyperframes({
     ask: askDirOf(tmp), answers: answersDirOf(tools.rkHome, SLUG), profile: hfProfileFile(home, SLUG), node, cli: hfCli(home), tools, name: SLUG,
     env: { ...reelKitEnv({ home, node, base }), ...hyperframesPins(home), TMPDIR: tmp }, startOf: processStart, sandboxExec,
-    log: (line) => console.log(`${new Date().toISOString()} ${line}`),
-    running: (list) => console.log(`${new Date().toISOString()} Running now: ${list.length ? list.map((one) => one.pid).join(", ") : "nothing"}`)
+    log: stamp,
+    running: (list) => {
+      stamp(`Running now: ${list.length ? list.map((one) => one.pid).join(", ") : "nothing"}`);
+      keep(list);
+    }
   });
+  keep([]);
   console.log("Serving. Control-C stops it, and whatever it is running.");
   // One stop, whatever signals come: a second Control-C (or the tab closed) while it stops is ignored, so that it never ends before
   // server.stop() has stopped the browser and taken the answers' folder away.
@@ -235,7 +253,15 @@ if (command === "serve") {
       return;
     }
     console.log(`${signal}: stopping what it runs.`);
-    stopping = server.stop().then(() => process.exit(0), (e) => {
+    stopping = server.stop().then(() => {
+      // Everything it ran is stopped: its record goes (left in place after a stop that failed, for the next to act on).
+      try {
+        if (JSON.parse(readFileSync(record, "utf8")).pid === process.pid) rmSync(record, { force: true });
+      } catch {
+        // none, or another's
+      }
+      process.exit(0);
+    }, (e) => {
       console.error(`It could not stop cleanly: ${e?.message ?? e}`);
       process.exit(1);
     });

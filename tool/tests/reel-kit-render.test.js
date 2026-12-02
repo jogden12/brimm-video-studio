@@ -2,7 +2,7 @@
 // Every test builds a temp home (with a space in its name, as BRIMM Video Work has) holding a made-up kit, Reel Kit's Python and a project
 // whose edit she approved and the worker finalized (studio.json `ready`, with its fingerprint). Nothing real is run: Reel Kit's Python is
 // the stand-in tests/stand-ins/reel-kit.mjs (its render.py and qa.py), `sandbox-exec` is tests/stand-ins/sandbox-exec.mjs (it writes down
-// what it was given, then runs the rest), and the Trash is a folder of the test's own.
+// what it was given, then runs the rest).
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -63,14 +63,6 @@ function world({ scenario = "" } = {}) {
   writeFileSync(join(dir, "cards", "c1", "index.html"), "<html>a card</html>\n");
   writeFileSync(join(dir, "fx", "f1", "fx.js"), "// an effect\n");
   writeState(dir, { slug: SLUG, key: "reel 2", mode: "hifi", version: 1, title: TITLE, name: NAME, state: "ready", job: "finalize", step: "ready", approved: { at: "2026-11-23T10:00:00Z" }, fingerprint: compositionFingerprint(dir) });
-  const trash = join(home, "Trash");
-  mkdirSync(trash);
-  const trashed = [];
-  const toTrash = (path) => {
-    trashed.push(path);
-    renameSync(path, join(trash, basename(path)));
-    return true;
-  };
   const outside = join(home, "Outside");
   mkdirSync(outside);
   const entry = { key: "reel 2", name: NAME, maker: "reel-kit", mode: "hifi", version: 1, state: "made" };
@@ -83,13 +75,13 @@ function world({ scenario = "" } = {}) {
     const pids = held(looks++, args);
     return { status: pids.length ? 0 : 1, stdout: pids.map((pid) => `${pid}\n`).join(""), stderr: "" };
   };
-  const deps = { sandboxExec, trash: toTrash, run, every: 10, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 10))), log: () => {} };
+  const deps = { sandboxExec, run, every: 10, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 10))), log: () => {} };
   const runs = (path) => (existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
   const hold = (fn) => {
     held = fn;
     looks = 0;
   };
-  return { home, kit, dir, work, src, trash, trashed, outside, entry, ctx, deps, hold, reelKitRuns: () => runs(log), sandboxRuns: () => runs(sandboxLog) };
+  return { home, kit, dir, work, src, outside, entry, ctx, deps, hold, reelKitRuns: () => runs(log), sandboxRuns: () => runs(sandboxLog) };
 }
 
 /** The copy of the project a render runs in: in the render's own temp folder. */
@@ -171,7 +163,7 @@ describe("the headless render", () => {
     assert.ok(w.reelKitRuns().filter((run) => run.script === "render.py").every((run) => run.args.includes("--no-deliver")));
   });
 
-  it("leaves no copy beside the source clip, and moves nothing to the Trash", async () => {
+  it("leaves no copy beside the source clip: what a render leaves in its copy goes with the copy", async () => {
     // V3: a render always runs with --no-deliver, so Reel Kit's deliver never runs, and whatever the render's code leaves in its copy's
     // source/ (here the copies a deliver would leave, and a link with such a name) goes with the copy, taken away whole. Nothing there is
     // looked for by its path after the render's code had the copy, and nothing is moved to the Trash: neither a copy nor a file of hers.
@@ -182,8 +174,6 @@ describe("the headless render", () => {
     const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, w.deps);
     assert.equal(r.ok, true, r.why);
     assert.equal(w.reelKitRuns().filter((run) => run.script === "render.py").length, 1, "the render ran, and left its copies in its copy");
-    assert.deepEqual(w.trashed, [], "nothing was moved to the Trash");
-    assert.deepEqual(readdirSync(w.trash), []);
     assert.ok(!existsSync(cloneOf(w)), "the copy, and what it left in its source/, is taken away whole");
     assert.deepEqual(readdirSync(source).sort(), ["clip.mp4", "notes.mp4"]);
     assert.equal(readFileSync(join(w.outside, "hers.mp4"), "utf8"), "HERS");
@@ -554,7 +544,6 @@ describe("fix round 1: what the render may not take for its own", () => {
     assert.equal(r.ok, true, r.why);
     assert.deepEqual(readdirSync(source).sort(), [`${TITLE} v7 (phone).mp4`, `${TITLE} v7.mp4`, "clip.mp4"], "the project's source/ is never looked in");
     assert.equal(readFileSync(join(source, `${TITLE} v7.mp4`), "utf8"), "HERS");
-    assert.deepEqual(w.trashed, [], "nothing goes to the Trash");
     assert.ok(!existsSync(cloneOf(w)), "what the render left in its copy goes with the copy");
   });
 
@@ -732,7 +721,6 @@ describe("a render's copy swapped for a link", () => {
     assert.equal(ino(join(hers, ".claude", "settings.json")), was.settings, "her lock is where it was");
     assert.equal(ino(join(hers, "CLAUDE.md")), was.notes, "her notes are where they were");
     assert.equal(ino(join(hers, "source", `${TITLE} v1.mp4`)), was.copy, "nothing of hers was sent to the Trash");
-    assert.deepEqual(w.trashed, []);
     const aside = asideDir(w.home, SLUG);
     assert.ok(!existsSync(aside) || readdirSync(aside).every((when) => readdirSync(join(aside, when)).length === 0), "nothing was set aside");
     assert.ok(!existsSync(join(hers, "renders")), "nothing was brought back through the link");
@@ -783,7 +771,6 @@ describe("a render's copy swapped for a link", () => {
     assert.equal(readFileSync(join(victim, "project", "keep.txt"), "utf8"), "hers", "nothing was deleted through the link");
     assert.equal(readFileSync(join(victim, "project", "deep", "keep.txt"), "utf8"), "hers");
     assert.equal(readFileSync(join(victim, "project", "source", `${TITLE} v1.mp4`), "utf8"), "HERS");
-    assert.deepEqual(w.trashed, []);
     assert.deepEqual(readdirSync(victim), ["project"], "and nothing was written there");
     const state = readState(w.dir);
     assert.deepEqual([state.state, state.why, state.lastRender?.why, state.rendering], ["failed", "own", "own", undefined]);
@@ -924,10 +911,13 @@ describe("what a render starts in a session of its own goes with it", () => {
     let holder = 0;
     try {
       // No limit comes into it: only the wait for its output once it has ended.
-      const rendering = renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, settle: 200, track: 50 });
+      const lines = [];
+      const rendering = renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, settle: 200, track: 50, log: (line) => lines.push(line) });
       await wait(() => existsSync(join(w.home, "holder.pid")), "the render started its holder");
       holder = holderOf(w);
       await ends(w, rendering, () => holder);
+      // It is said, for Jason: something held the render's output after it ended.
+      assert.ok(lines.some((line) => /still held its output after it ended/.test(line)), lines.join(" | "));
     } finally {
       end(holder);
     }
