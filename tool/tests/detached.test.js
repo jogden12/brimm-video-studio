@@ -3,7 +3,7 @@
 // stand-ins. Nothing here starts a program.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
@@ -223,5 +223,22 @@ describe("a dead run's lock, raced for by several runs", () => {
       assert.ok(ran >= 1, `trial ${trial}: no run took the lock`);
       t.done();
     }
+  });
+});
+
+describe("taking an episode's lock when nothing can be written", () => {
+  it("leaves no file of its own behind when its first write fails (the disk full, a file size limit)", () => {
+    const t = setup();
+    const lock = join(t.home, "episode.lock");
+    const detached = new URL("../detached.js", import.meta.url).href;
+    // A child process that may write no byte to a file: its takeEpisodeLock throws at its first write, which makes the file first.
+    const code = `const { takeEpisodeLock } = await import(process.argv[2]);
+try { takeEpisodeLock(process.argv[1], "edit", () => false); console.error("taken"); } catch (e) { console.error(e.code || e.message); }`;
+    const script = 'trap "" XFSZ; ulimit -f 0; exec "$0" --input-type=module -e "$1" "$2" "$3"';
+    const ran = spawnSync("/bin/sh", ["-c", script, process.execPath, code, lock, detached], { encoding: "utf8" });
+    assert.equal(ran.status, 0, ran.stderr);
+    assert.match(ran.stderr, /EFBIG|ENOSPC/, "its write failed");
+    assert.deepEqual(readdirSync(t.home).filter((name) => name.startsWith("episode.lock")), [], "nothing of the lock's is left");
+    t.done();
   });
 });

@@ -10,22 +10,27 @@ import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, rea
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { binDir, hfDir, kitDir, reelKitHome, venvPython } from "../reel-kit.js";
+import { HF_ANSWERS, HF_ASK, PIN, binDir, hfCli, hfDir, hyperframesPins, kitDir, npxShim, reelKitEnv, reelKitHome, venvPython } from "../reel-kit.js";
+import { answersDirOf, askDirOf } from "../reel-kit-hf.js";
+import { CHROME_NEEDS, renderProfile } from "../reel-kit-profile.js";
+import { isRunning as isRunningPid } from "../run.js";
 import { markReady } from "./reel-kit-ready.js";
 import { compositionFingerprint, readState, writeState } from "../reel-kit-project.js";
+import { pinHooks } from "../reel-kit-state.js";
 import { factsOf, workFolder } from "../settings.js";
 import { bashNeeds, bothSpellings, gatedPlaces, realOf as placeReal } from "../places.js";
 import { ENVIRONMENT, studioFolder } from "../studio.js";
 import { CLAUDE_MODEL } from "../unedited.js";
 import {
-  JOBS, OWN_NAMES, WORKER_MODEL, WORKER_TOOLS, enqueue, jobNotesFile, macLock, queuedOf, readWorkerStatus, workerStatusFile as statusFileOf, macWorkerFile, noteOwnFile, ownFile, processStart, queueFile, queuedFor, runJob, settingsFileOf, statusOf, usageLimited,
-  workerArgs, workerDecision, workerPrompt, workerSettings, workerStatusFile, workerTmp
+  JOBS, OWN_NAMES, WORKER_MODEL, WORKER_TOOLS, enqueue, jobNotesFile, macLock, queuedOf, readWorkerStatus, workerStatusFile as statusFileOf, macWorkerFile, noteOwnFile, ownFile, processStart, queueFile, queuedFor, runJob, settingsFileOf, statusOf, stopLeftOver, usageLimited,
+  WORKER_OFFERED, workerArgs, workerDecision, workerPrompt, workerSettings, workerStatusFile, workerTmp, hfProfileFile
 } from "../reel-kit-worker.js";
 import * as own from "../reel-kit-worker-own.js";
 import * as tools from "../reel-kit-worker-tools.js";
 
 const CHECKOUT = fileURLToPath(new URL("../../", import.meta.url)).replace(/\/$/, "");
 const STAND_IN = fileURLToPath(new URL("./stand-ins/claude-worker.mjs", import.meta.url));
+const SANDBOX = fileURLToPath(new URL("./stand-ins/sandbox-exec.mjs", import.meta.url));
 const GUARD_SH = join(CHECKOUT, "tool", "reel-kit", "worker-guard.sh");
 const SCRIPTS = ["words", "cut", "storyboard", "build", "mix", "cutout", "matte", "plate", "plate_finish", "track", "depth", "fxclip", "fxsandbox", "fxlib"];
 const q = (p) => `"${p}"`;
@@ -53,7 +58,26 @@ function world() {
   markReady(home);
   const bin = binDir(home);
   mkdirSync(bin, { recursive: true });
-  for (const name of ["ffmpeg", "ffprobe", "npx", "node", "python3"]) writeFileSync(join(bin, name), "#!/bin/sh\n");
+  for (const name of ["ffmpeg", "ffprobe", "node", "python3"]) writeFileSync(join(bin, name), "#!/bin/sh\n");
+  // Reel Kit's npx as an install writes it, and a stand-in for the pinned HyperFrames' program where an install puts it: it writes each
+  // run to a log (its words, its folder, its whole environment) and prints a line. A file `stand-in-wait` in the folder it is run in
+  // makes it write its pid (pid.txt) and stay until it is stopped, SIGTERM ignored: never a word, as the table admits only Reel Kit's.
+  const cli = hfCli(home);
+  mkdirSync(dirname(cli), { recursive: true });
+  writeFileSync(cli, `import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(join(home, "hyperframes.log"))}, JSON.stringify({ args, cwd: process.cwd(), env: process.env }) + "\\n");
+if (existsSync("stand-in-wait")) {
+  writeFileSync("pid.txt", String(process.pid));
+  process.on("SIGTERM", () => {});
+  setInterval(() => {}, 1000);
+} else process.stdout.write("9 layout samples\\n");
+`);
+  writeFileSync(join(bin, "npx"), npxShim({ node: process.execPath, cli, version: PIN.hyperframes.version }));
+  chmodSync(join(bin, "npx"), 0o755);
+  const sandboxExec = join(home, "sandbox-exec");
+  writeFileSync(sandboxExec, `#!/bin/sh\nSANDBOX_EXEC_LOG='${join(home, "sandbox-exec.log")}' exec '${process.execPath}' '${SANDBOX}' "$@"\n`);
+  chmodSync(sandboxExec, 0o755);
   const project = join(workFolder(home), "Pricing", "Pricing, Reel 2 Reel Kit v1");
   for (const folder of ["public", "cards/c1", "fx/f1", "work", "style", "source", "assets", "storyboard"]) mkdirSync(join(project, folder), { recursive: true });
   writeFileSync(join(project, "edit.py"), "TITLE = \"Pricing, plainly\"\n");
@@ -100,7 +124,7 @@ const runOf = (held = () => []) => (program, args, options) => {
   const pids = held(args);
   return { status: pids.length ? 0 : 1, stdout: pids.map((pid) => `${pid}\n`).join(""), stderr: "" };
 };
-const depsOf = (w, claude, more = {}) => ({ claude: claude.program, every: 20, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))), log: () => {}, run: runOf(), ...more });
+const depsOf = (w, claude, more = {}) => ({ claude: claude.program, sandboxExec: join(w.home, "sandbox-exec"), every: 20, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))), log: () => {}, run: runOf(), ...more });
 
 /** Wait until `test()` holds, or fail after a few seconds. */
 async function until(test, what) {
@@ -139,10 +163,10 @@ function listsAllow(lists, input) {
     if (name === "Bash" && tool === "Bash") {
       const command = String(args.command);
       if (/[;&|`$<>\n]/.test(command)) return false;
-      const loose = inner.endsWith(" *") ? inner.slice(0, -2) : null;
-      if (loose !== null) return command === loose || command.startsWith(`${loose} `);
-      const pattern = new RegExp(`^${inner.split("*").map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
-      return pattern.test(command);
+      // A rule that ends with " *" takes the words before it alone, or with any more after; a * inside a rule stands for anything.
+      const loose = inner.endsWith(" *");
+      const body = (loose ? inner.slice(0, -2) : inner).split("*").map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*");
+      return new RegExp(`^${body}${loose ? "(?: .*)?" : ""}$`).test(command);
     }
     if (name === "Agent" && tool === "Agent") return args.subagent_type === inner;
     return false;
@@ -165,11 +189,13 @@ describe("the worker's tools", () => {
       [bash(`${q(`${bin}/ffmpeg`)} ${WL} -y -ss 2.5 -i ${q(`${project}/source/clip.mp4`)} -frames:v 1 work/frame.jpg`, project), "a frame"],
       [bash(`${q(`${bin}/ffmpeg`)} ${WL} -i assets/aroll.mp4 -c copy public/clean.mp4`, project), "a copy of the cut"],
       [bash(`${q(`${bin}/ffprobe`)} ${WL} -v error -show_format ${q(`${project}/source/clip.mp4`)}`, project), "ffprobe"],
-      [bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 check`, join(project, "public")), "check in public"],
-      [bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 lint`, join(project, "cards", "c1")), "lint in a card"],
-      [bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 snapshot --at 1,2.5 --no-end --describe false`, join(project, "fx", "f1")), "snapshot in an effect"],
-      [bash(`cd ${q(`${project}/public`)}`, project), "cd into public"],
-      [bash(`cd ${q(`${project}/cards/c1`)}`, project), "cd into a card"]
+      // HyperFrames with its folder named: the worker's shell is in the project's own folder for every one of them.
+      [bash(`${q(`${bin}/npx`)} --in ${q(`${project}/public`)} -y hyperframes@0.8.139 check`, project), "check in public"],
+      [bash(`${q(`${bin}/npx`)} --in ${q(`${project}/cards/c1`)} -y hyperframes@0.8.139 lint`, project), "lint in a card"],
+      [bash(`${q(`${bin}/npx`)} --in ${q(`${project}/fx/f1`)} -y hyperframes@0.8.139 snapshot --at 1,2.5 --no-end --describe false`, project), "snapshot in an effect"],
+      [bash(`${q(`${bin}/npx`)} --in ${q(`${project}/cards/c1`)} -y hyperframes@0.8.139 render -q delivery --quiet -o c1.mp4`, project), "a card's render"],
+      // A helper agent's shell is put back in the project's folder after every call: its card's check runs from there all the same.
+      [call("Bash", { command: `${q(`${bin}/npx`)} --in ${q(`${project}/cards/c1`)} -y hyperframes@0.8.139 check`, description: "a step" }, project, { agent_id: "a1", agent_type: "general-purpose" }), "a helper agent's check of its card"]
     ];
     for (const [input, what] of passes) assert.equal(answer(w, input), "pass", what);
 
@@ -185,16 +211,35 @@ describe("the worker's tools", () => {
       [bash(`${q(`${bin}/ffmpeg`)} -f lavfi -i amovie=/etc/hosts -f null -`, project), "a filter reading outside"],
       [bash(`${q(`${bin}/ffmpeg`)} -i source/clip.mp4 -y studio.json`, project), "ffmpeg over Studio's own status"],
       [bash(`${q(`${bin}/ffmpeg`)} -i http://example.com/a.mp4 -f null -`, project), "a web address"],
-      [bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 check`, project), "check outside public, a card or an effect"],
-      [bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 render -o out.mp4`, join(project, "public")), "render"],
-      [bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.208 check`, join(project, "public")), "another HyperFrames"],
-      [bash(`${q(`${bin}/npx`)} hyperframes@0.8.139 check`, join(project, "public")), "npx without -y"],
-      [bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 publish`, join(project, "public")), "publish"],
+      [bash(`${q(`${bin}/npx`)} --in ${q(project)} -y hyperframes@0.8.139 check`, project), "check outside public, a card or an effect"],
+      [bash(`${q(`${bin}/npx`)} --in ${q(`${project}/work`)} -y hyperframes@0.8.139 check`, project), "check in a folder that is none of them"],
+      [bash(`${q(`${bin}/npx`)} --in ${q(`${project}/public`)} -y hyperframes@0.8.139 render -o out.mp4`, project), "render"],
+      [bash(`${q(`${bin}/npx`)} --in ${q(`${project}/public`)} -y hyperframes@0.8.208 check`, project), "another HyperFrames"],
+      [bash(`${q(`${bin}/npx`)} --in ${q(`${project}/public`)} hyperframes@0.8.139 check`, project), "npx without -y"],
+      [bash(`${q(`${bin}/npx`)} --in ${q(`${project}/public`)} -y hyperframes@0.8.139 publish`, project), "publish"],
+      [bash(`${q(`${bin}/npx`)} --in ${q(w.outside)} -y hyperframes@0.8.139 check`, project), "a folder outside the project"],
+      [bash(`${q(`${bin}/npx`)} --in ${q(`${project}/cards/../..`)} -y hyperframes@0.8.139 check`, project), "a folder climbing out"],
+      [bash(`${q(`${bin}/npx`)} --in ${q(`${project}/cards/none`)} -y hyperframes@0.8.139 check`, project), "a folder that is not there"],
+      [bash(`${q(`${bin}/npx`)} --in ${q("public")} -y hyperframes@0.8.139 check`, project), "a folder not named by its whole path"],
+      [bash(`${q(`${bin}/npx`)} --in ${project}/public -y hyperframes@0.8.139 check`, "/"), "a call from outside the project"],
+      [bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 --in ${q(`${project}/public`)} check`, project), "--in after the two words"],
+      [bash(`${q(`${bin}/npx`)} --in ${q(`${project}/public`)} --in ${q(`${project}/cards/c1`)} -y hyperframes@0.8.139 check`, project), "--in twice"],
+      [bash(`${q(`${bin}/npx`)} --in`, project), "--in with no folder"],
+      // Without its folder named it is refused wherever the shell is: the worker never changes folder, and never needs to.
+      [bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 check`, join(project, "public")), "check with no folder named, from public"],
+      [bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 check`, project), "check with no folder named, from the project"],
+      [bash(`cd ${q(`${project}/public`)}`, project), "cd into public"],
+      [bash(`cd ${q(`${project}/cards/c1`)}`, project), "cd into a card"],
+      [bash(`cd ${q(project)}`, join(project, "public")), "cd back to the project"],
       [bash(`cd ${q(w.outside)}`, project), "cd out of the project"],
       [bash(`cd ${q(`${project}/cards/../..`)}`, project), "cd climbing out"],
       [bash(`${q(`${bin}/ffprobe`)} ${WL} -v error`, w.outside), "a command run outside the project"]
     ];
     for (const [input, what] of refusals) assert.equal(answer(w, input), "deny", what);
+    // A cd, and HyperFrames with no folder named, are refused in a line that says how the folder is named.
+    for (const command of [`cd ${q(`${project}/public`)}`, `${q(`${bin}/npx`)} -y hyperframes@0.8.139 check`]) {
+      assert.match(workerDecision(bash(command, project), w.ctx).reason, /"BIN\/npx" --in "<folder>" -y hyperframes@0\.8\.139/, command);
+    }
 
     // No shell: a command is one program and its words, nothing the shell would act on.
     const words = `${q(`${bin}/ffprobe`)} ${WL} -v error source/clip.mp4`;
@@ -229,7 +274,19 @@ describe("the worker's tools", () => {
       call("RemoteTrigger", {}, project),
       call("CronCreate", {}, project),
       call("Workflow", {}, project),
-      call("SomeToolNobodyNamed", {}, project)
+      call("SomeToolNobodyNamed", {}, project),
+      // What the real worker's first line listed besides its own (RK21's second run, Claude Code 2.1.318). They are no longer
+      // offered (WORKER_OFFERED), and the hook refuses each all the same.
+      call("ToolSearch", { query: "select:Glob,Grep", max_results: 5 }, project),
+      call("DesignSync", {}, project),
+      call("EnterWorktree", { name: "x" }, project),
+      call("ExitWorktree", {}, project),
+      call("ListAgents", {}, project),
+      call("PushNotification", { message: "x" }, project),
+      call("ReportFindings", { findings: [] }, project),
+      call("ScheduleWakeup", { delaySeconds: 60, prompt: "x", reason: "x" }, project),
+      call("TaskStop", { task_id: "x" }, project),
+      call("Task", { description: "d", prompt: "p", subagent_type: "general-purpose", run_in_background: false }, project)
     ];
     for (const input of tools) assert.equal(answer(w, input), "deny", input.tool_name);
     for (const name of ["trials", "effect", "render"]) {
@@ -249,6 +306,74 @@ describe("the worker's tools", () => {
       { run_in_background: true }, { model: "sonnet" }, { mode: "bypassPermissions" }, { name: "helper" }]) {
       assert.equal(answer(w, agent(extra)), "deny", JSON.stringify(extra));
     }
+  });
+
+  it("tells a Glob or a Grep given a whole path as its pattern that the path is the folder and the pattern is relative to it", () => {
+    const w = world();
+    const { project } = w;
+    for (const input of [
+      call("Glob", { pattern: `${project}/**/*.py` }, project),
+      call("Glob", { pattern: `${project}/**/*.py`, path: project }, project),
+      call("Grep", { pattern: "x", glob: `${project}/*.py`, path: project }, project),
+      call("Glob", { pattern: "~/x" }, project),
+      call("Glob", { pattern: "../x", path: project }, project)
+    ]) {
+      const said = workerDecision(input, w.ctx);
+      assert.equal(said.decision, "deny", JSON.stringify(input.tool_input));
+      assert.equal(said.reason, tools.PATTERN_RELATIVE, JSON.stringify(input.tool_input));
+    }
+    assert.equal(answer(w, call("Glob", { pattern: "**/*.py", path: project }, project)), "pass");
+    // Outside the project and the kit it is the plain refusal: nothing to spell differently.
+    assert.equal(workerDecision(call("Glob", { pattern: "*.py", path: w.outside }, project), w.ctx).reason, tools.REFUSED);
+  });
+
+  it("lets Read, Glob and Grep reach her own library, REEL_KIT_HOME's cards/ and fx/, and nothing else of REEL_KIT_HOME", () => {
+    const w = world();
+    const { project, rkHome } = w;
+    for (const name of ["cards/mine", "fx/glow", "trials", "tmp/other", "projects/old", "style", "tools"]) mkdirSync(join(rkHome, name), { recursive: true });
+    writeFileSync(join(rkHome, "cards", "LIBRARY.md"), "| mine |\n");
+    writeFileSync(join(rkHome, "fx", "LIBRARY.md"), "| glow |\n");
+    writeFileSync(join(rkHome, "cards", "mine", "index.html"), "<html></html>\n");
+    writeFileSync(join(rkHome, "fx", "glow", "fx.js"), "// glow\n");
+    writeFileSync(join(rkHome, "trials", ".env"), "ZERNIO=not a real key\n");
+    symlinkSync(w.outside, join(rkHome, "cards", "out"));
+    symlinkSync(join(rkHome, "trials"), join(rkHome, "fx", "keys"));
+    const lists = WORKER_TOOLS(w.ctx);
+    const facts = factsOf(w.home, settingsOf(w.home), { tmp: "/private/tmp", uid: 501 });
+    const sandbox = workerSettings({ checkout: CHECKOUT, node: process.execPath, ...w.ctx, facts, tmp: workerTmp(w.home, SLUG) }).sandbox.filesystem;
+    // Whether the sandbox lets a command read `path`: inside an allowRead place, by its real path.
+    const readable = (path) => {
+      const real = placeReal(path);
+      return sandbox.allowRead.some((root) => real === root || real.startsWith(`${root}/`));
+    };
+    const looks = (path) => [call("Read", { file_path: path }, project), call("Glob", { pattern: "*", path: dirname(path) }, project), call("Grep", { pattern: "x", path }, project)];
+    // Her library, as Reel Kit's briefs name it (HOME/cards/LIBRARY.md, HOME/fx/LIBRARY.md) and what is in it: the hook, the lists and
+    // the sandbox all let it be read.
+    for (const path of [join(rkHome, "cards", "LIBRARY.md"), join(rkHome, "fx", "LIBRARY.md"), join(rkHome, "cards", "mine", "index.html"), join(rkHome, "fx", "glow", "fx.js")]) {
+      for (const input of looks(path)) {
+        assert.equal(answer(w, input), "pass", `${input.tool_name} ${path}`);
+        assert.equal(listsAllow(lists, input), true, `the lists: ${input.tool_name} ${path}`);
+      }
+      assert.ok(readable(path), `the sandbox reads ${path}`);
+    }
+    // Anything else of REEL_KIT_HOME, and a link in her library that leads out of it, to the home or to trials/: the hook refuses each,
+    // and the sandbox reads none of them.
+    for (const path of [join(rkHome, "trials", ".env"), join(rkHome, "tmp", "other", "x"), join(rkHome, "projects", "old", "edit.py"), join(rkHome, "setup-version"),
+      join(rkHome, "cards", "out", "x"), join(rkHome, "fx", "keys", ".env")]) {
+      for (const input of looks(path)) assert.equal(answer(w, input), "deny", `${input.tool_name} ${path}`);
+      assert.ok(!readable(path), `the sandbox does not read ${path}`);
+    }
+    for (const path of [join(rkHome, "trials", ".env"), join(rkHome, "setup-version")]) {
+      for (const input of looks(path)) assert.equal(listsAllow(lists, input), false, `the lists: ${input.tool_name} ${path}`);
+    }
+    // The places a command may read and the Read tool may not stay so (GSAP, the style, Reel Kit's tools and Python), REEL_KIT_HOME
+    // whole is never looked through, and her library is read, never written.
+    for (const name of ["vendor", "style", "tools", ".venv"]) assert.equal(answer(w, call("Read", { file_path: join(rkHome, name, "x") }, project)), "deny", name);
+    assert.equal(answer(w, call("Glob", { pattern: "**/LIBRARY.md", path: rkHome }, project)), "deny", "REEL_KIT_HOME whole");
+    assert.equal(answer(w, call("Glob", { pattern: "cards/LIBRARY.md", path: rkHome }, project)), "deny", "REEL_KIT_HOME, its cards/ by a pattern");
+    assert.equal(answer(w, call("Write", { file_path: join(rkHome, "cards", "LIBRARY.md"), content: "x" }, project)), "deny");
+    assert.equal(answer(w, call("Edit", { file_path: join(rkHome, "fx", "LIBRARY.md"), old_string: "glow", new_string: "x" }, project)), "deny");
+    assert.equal(answer(w, bash(`/bin/cp -R ${q(join(rkHome, "cards", "mine"))} ${q(join(project, "cards", "mine"))}`, project)), "pass", "a copy from her library, as before");
   });
 
   it("refuses a Write through a link that leads out of the project", () => {
@@ -360,7 +485,8 @@ describe("the worker's tools", () => {
   it("lets a card render only into its own folder, never the video", () => {
     const w = world();
     const { project, bin } = w;
-    const render = (words, cwd) => answer(w, bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 render ${words}`, cwd));
+    // The folder is named in the command; the worker's shell is in the project's own folder.
+    const render = (words, at) => answer(w, bash(`${q(`${bin}/npx`)} --in ${q(at)} -y hyperframes@0.8.139 render ${words}`, project));
     const card = join(project, "cards", "c1");
     assert.equal(render("-q delivery --quiet -o c1.mp4", card), "pass", "CARD_BRIEF's render, in the card's folder");
     assert.equal(render(`--output ${q(`${card}/c1.mp4`)}`, card), "pass", "its output by a whole path");
@@ -425,7 +551,16 @@ describe("the worker's tools", () => {
     assert.equal(fp(`-v error a.mp4`), "deny", "ffprobe with no whitelist");
     assert.equal(fp(`${WL} -f lavfi a.mp4`), "deny", "ffprobe -f lavfi");
     assert.equal(fp(`${WL} http:evil.example/x`), "deny", "ffprobe of a web address");
-    const npx = (words, cwd = join(project, "public")) => answer(w, bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 ${words}`, cwd));
+    // Reel Kit's card brief checks a card's frames with a stream specifier (`v:0`): a stream, not a protocol.
+    const card = q(`${project}/cards/c1/c1.mp4`);
+    assert.equal(fp(`${WL} -v error -count_frames -select_streams v:0 -show_entries stream=nb_read_frames,width,height,r_frame_rate -of csv=p=0 ${card}`), "pass", "the card brief's frame check");
+    assert.equal(fp(`${WL} -v error -select_streams a:0 ${card}`), "pass", "a:0");
+    assert.equal(fp(`${WL} -v error -select_streams v:0:1 ${card}`), "pass", "v:0:1");
+    for (const word of ["v:x", "v:0:http", "http:x", "tcp:1.2.3.4:5", "concat:a", "file:x", "pipe:1", "vv:0"]) {
+      assert.equal(fp(`${WL} -v error -select_streams ${word} ${card}`), "deny", word);
+      assert.equal(fp(`${WL} -v error ${word}`), "deny", `${word} on its own`);
+    }
+    const npx = (words, folder = join(project, "public")) => answer(w, bash(`${q(`${bin}/npx`)} --in ${q(folder)} -y hyperframes@0.8.139 ${words}`, project));
     assert.equal(npx("snapshot --url http:evil.example"), "deny", "snapshot --url");
     assert.equal(npx("snapshot --url=index.html"), "deny", "snapshot --url=");
     assert.equal(npx("snapshot --at http:evil.example"), "deny", "a protocol in any word");
@@ -438,6 +573,14 @@ describe("the worker's tools", () => {
     const w = world();
     const { project, kit, bin, py } = w;
     const lists = WORKER_TOOLS(w.ctx);
+    mkdirSync(join(project, "work", "sandbox", "s1", "public"), { recursive: true });
+    // A folder outside the project, spelled with no space so that it can go unquoted, whose entry leads to the project's public/;
+    // and one inside the project that does the same.
+    const bare = mkdtempSync(join(tmpdir(), "rkbare-"));
+    homes.push(bare);
+    symlinkSync(join(project, "public"), join(bare, "pub"));
+    symlinkSync(join(project, "public"), join(project, "work", "pub"));
+    const hf = (folder, words = "check") => bash(`${q(`${bin}/npx`)} --in ${folder} -y hyperframes@0.8.139 ${words}`, project);
     const calls = [
       call("Read", { file_path: join(project, "edit.py") }, project),
       call("Read", { file_path: join(kit, "SKILL.md") }, project),
@@ -448,12 +591,33 @@ describe("the worker's tools", () => {
       call("Glob", { pattern: "*.py", path: project }, project),
       call("Grep", { pattern: "x", path: kit }, project),
       call("Grep", { pattern: "x", path: w.outside }, project),
+      call("Read", { file_path: join(w.rkHome, "cards", "LIBRARY.md") }, project),
+      call("Glob", { pattern: "*/index.html", path: join(w.rkHome, "fx") }, project),
+      call("Grep", { pattern: "x", path: join(w.rkHome, "cards") }, project),
+      call("Read", { file_path: join(w.rkHome, "trials", ".env") }, project),
+      call("Read", { file_path: join(w.rkHome, "vendor", "gsap.min.js") }, project),
+      call("Glob", { pattern: "*", path: w.rkHome }, project),
       ...SCRIPTS.map((name) => bash(`${q(py)} ${q(`${kit}/pipeline/${name}.py`)} ${q(project)} --x`, project)),
       bash(`${q(py)} ${q(`${kit}/pipeline/render.py`)} ${q(project)}`, project),
       bash(`${q(`${bin}/ffmpeg`)} ${WL} -i source/clip.mp4 -f null -`, project),
       bash(`${q(`${bin}/ffprobe`)} ${WL} source/clip.mp4`, project),
+      bash(`${q(`${bin}/npx`)} --in ${q(`${project}/public`)} -y hyperframes@0.8.139 check`, project),
+      bash(`${q(`${bin}/npx`)} --in ${q(`${project}/fx/f1`)} -y hyperframes@0.8.139 snapshot --at 1,2.5 --no-end --describe false`, project),
+      bash(`${q(`${bin}/npx`)} --in ${q(`${project}/cards/c1`)} -y hyperframes@0.8.139 render -q delivery --quiet -o c1.mp4`, project),
+      bash(`${q(`${bin}/npx`)} --in ${q(`${project}/public`)} -y hyperframes@0.8.139 render -q delivery --quiet -o video.mp4`, project),
+      bash(`${q(`${bin}/npx`)} --in ${q(`${project}/work`)} -y hyperframes@0.8.139 check`, project),
       bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 check`, join(project, "public")),
-      bash(`${q(`${bin}/npx`)} -y hyperframes@0.8.139 render -q delivery --quiet -o c1.mp4`, join(project, "cards", "c1")),
+      // Every other spelling of a folder the rules name: none of them matches a rule, and the hook refuses each.
+      hf(q(`${project}/work/sandbox/s1/public`)),
+      hf(q(`${project}/work/sandbox/s1/public/`)),
+      hf(q(`${project}/public/`)),
+      hf(q(`${project}/./public`)),
+      hf(q(`${project}//public`)),
+      hf(q(`${project}/PUBLIC`)),
+      hf(q(`${project}/work/pub`)),
+      hf(q(`${bare}/pub`)),
+      hf(`${bare}/pub`),
+      hf("public"),
       bash(`/bin/cp ${q(`${w.rkHome}/vendor/gsap.min.js`)} ${q(`${project}/cards/c1/gsap.min.js`)}`, project),
       bash(`/bin/rm -rf ${q(`${project}/cards`)}`, project),
       bash(`${q(`${bin}/ffmpeg`)} ${WL} -i source/clip.mp4 -f null - ; id`, project),
@@ -469,6 +633,13 @@ describe("the worker's tools", () => {
       const hook = workerDecision(input, w.ctx).decision === "pass";
       assert.equal(hook, listsAllow(lists, input), `${input.tool_name} ${JSON.stringify(input.tool_input)}`);
     }
+    // A folder spelled any other way than as itself is told how to spell it.
+    // A rule's `*` takes any letters, `/` among them, so the lists alone would take a card's folder spelled with a `/` at its end or
+    // through `..`: the hook refuses those.
+    for (const folder of [`${project}/public/`, `${project}/./public`, `${project}/work/pub`, `${bare}/pub`, `${project}/cards/c1/`, `${project}/cards/c1/../c2`]) {
+      assert.equal(workerDecision(hf(q(folder)), w.ctx).reason, tools.NAME_THE_FOLDER, folder);
+    }
+    assert.match(tools.NAME_THE_FOLDER, /no \/ at its end/);
   });
 
   it("runs claude on Opus with no setting sources but its own and no MCP servers", async () => {
@@ -485,9 +656,14 @@ describe("the worker's tools", () => {
     assert.ok(!args.some((arg) => arg.includes("Read(//p/**)") || arg.includes("ffmpeg")));
     // Each rule is one argument of its own, so a path with a space in it is never split.
     assert.deepEqual(args.slice(args.indexOf("--disallowedTools") + 1), ["WebFetch", "mcp__*"]);
-    for (const never of ["--mcp-config", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--add-dir", "--plugin-dir", "--agents", "--tools"]) {
+    for (const never of ["--mcp-config", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--add-dir", "--plugin-dir", "--agents"]) {
       assert.ok(!args.includes(never), never);
     }
+    // The tools it is offered are named (WORKER_OFFERED), one argument, just before the deny rules. Claude Code 2.1.318 offers no
+    // Glob and no Grep unless the launch names them (it puts `find` and `grep` in Bash in their place, which the guard refuses),
+    // and offers nine more it never needs. Naming them allows nothing: the settings file's lists and the hook still decide.
+    assert.deepEqual(WORKER_OFFERED, ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "Agent"]);
+    assert.deepEqual(args.slice(args.indexOf("--tools"), args.indexOf("--disallowedTools")), ["--tools", "Read,Write,Edit,Glob,Grep,Bash,Agent"]);
     assert.deepEqual(workerArgs({ settingsFile: "/s/w.json", allowed: [], disallowed: [], resume: "abc" }).slice(14, 16), ["--resume", "abc"]);
 
     const w = world();
@@ -538,7 +714,7 @@ describe("the worker's tools", () => {
     const both = (path) => bothSpellings(real(path));
     const AS = join(w.home, "Library", "Application Support");
     const cased = (name) => [...new Set([name, name.toLowerCase(), name.toUpperCase()])];
-    assert.deepEqual(OWN_NAMES, ["studio.json", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude", ".mcp.json", ".git", ".npmrc"]);
+    assert.deepEqual(OWN_NAMES, ["studio.json", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude", ".mcp.json", ".git", ".npmrc", ".env"]);
     assert.deepEqual(settings.sandbox, {
       enabled: true,
       failIfUnavailable: true,
@@ -663,6 +839,8 @@ describe("the worker's jobs", () => {
     assert.match(prompt, /^Your steps, in order: beats, build, sound, storyboard\.$/m);
     // A job with no notes says so, and a note that is not hers in shape never reaches the prompt.
     assert.match(workerPrompt({ job: "edit", ...w.ctx, title, notes: [], from: "intake" }), /No notes from her/);
+    // The job names REEL_KIT_HOME as Reel Kit's briefs spell it, HOME, so that HOME/cards/LIBRARY.md and HOME/fx/LIBRARY.md are her library.
+    assert.ok(prompt.includes(`- HOME: "${w.rkHome}"`), "the job names HOME");
     assert.throws(() => workerPrompt({ job: "revise", ...w.ctx, title, notes: [{ beat: "p01", text: 4 }], from: "beats" }));
     assert.throws(() => workerPrompt({ job: "edit", ...w.ctx, title, notes: [], from: "render" }));
   });
@@ -812,7 +990,8 @@ describe("the worker's status", () => {
   it("kills the worker's whole group, with SIGKILL after a grace, when it runs out of time", async () => {
     const w = world();
     const claude = standIn(w, "stubborn");
-    const ended = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { limit: 400, grace: 200 }));
+    // The limit leaves the stand-in time to start and reach its first step on a busy Mac too.
+    const ended = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { limit: 2000, grace: 200 }));
     assert.deepEqual([ended.state, ended.why], ["stopped", "time"]);
     const grandchild = Number(readFileSync(join(w.project, "work", "grandchild.pid"), "utf8"));
     await until(() => {
@@ -1075,6 +1254,148 @@ describe("the worker's status", () => {
     assert.equal(readFileSync(join(w.project, "sub was", "CLAUDE.md"), "utf8"), "another\n");
   });
 
+  it("moves what it looked at in the project, never what a link leads to, when the path is swapped at the very moment of the move", () => {
+    const w = world();
+    mkdirSync(join(w.project, "sub"));
+    writeFileSync(join(w.project, "sub", "CLAUDE.md"), "planted\n");
+    writeFileSync(join(w.outside, "CLAUDE.md"), "hers, outside the project\n");
+    const lines = [];
+    // After the last look, as the move is made: the entry's folder is moved away and a link to a folder outside is at its path.
+    const rename = (from, to) => {
+      renameSync(join(w.project, "sub"), join(w.project, "sub was"));
+      symlinkSync(w.outside, join(w.project, "sub"));
+      renameSync(from, to);
+    };
+    const swept = own.sweepOwn({ file: ownFile(w.home, SLUG), dir: w.project, aside: asideOf(w), said: "In a test", log: (line) => lines.push(line), rename });
+    assert.equal(readFileSync(join(w.outside, "CLAUDE.md"), "utf8"), "hers, outside the project\n", "what the link leads to is where it was");
+    assert.deepEqual(swept, { planted: ["sub/CLAUDE.md"], left: [], took: [], torn: [] }, lines.join(" | "));
+    assert.equal(readFileSync(join(asides(w)[0], "sub", "CLAUDE.md"), "utf8"), "planted\n", "the planted file is what was set aside");
+    assert.ok(!existsSync(join(w.project, "sub was", "CLAUDE.md")));
+
+    // The same for the project itself: its path a link to her folder as an entry at its top is moved.
+    const v = world();
+    writeFileSync(join(v.project, "AGENTS.md"), "planted at the top\n");
+    writeFileSync(join(v.outside, "AGENTS.md"), "hers\n");
+    const swapTop = (from, to) => {
+      renameSync(v.project, `${v.project} away`);
+      symlinkSync(v.outside, v.project);
+      renameSync(from, to);
+    };
+    const top = own.sweepOwn({ file: ownFile(v.home, SLUG), dir: v.project, aside: asideOf(v), said: "In a test", log: () => {}, rename: swapTop });
+    assert.equal(readFileSync(join(v.outside, "AGENTS.md"), "utf8"), "hers\n");
+    assert.deepEqual(top, { planted: ["AGENTS.md"], left: [], took: [], torn: [] });
+    assert.equal(readFileSync(join(asides(v)[0], "AGENTS.md"), "utf8"), "planted at the top\n");
+  });
+
+  it("takes away the empty .claude/.cc-writes Claude Code itself makes where it is started, and nothing else under that name", () => {
+    const w = world();
+    const look = (more = {}) => {
+      const lines = [];
+      return { ...own.sweepOwn({ file: ownFile(w.home, SLUG), dir: w.project, aside: asideOf(w), said: "In a test", log: (line) => lines.push(line), ...more }), lines };
+    };
+    // As Claude Code leaves it at each start: `.claude/.cc-writes/`, empty, in the folder it was started in (here two of them).
+    for (const at of ["", "public"]) mkdirSync(join(w.project, at, ".claude", ".cc-writes"), { recursive: true, mode: 0o700 });
+    const clean = look();
+    assert.deepEqual([clean.planted, clean.left, clean.took], [[], [], [".claude", "public/.claude"]], clean.lines.join(" | "));
+    assert.ok(!existsSync(join(w.project, ".claude")) && !existsSync(join(w.project, "public", ".claude")));
+    assert.deepEqual(asides(w), [], "nothing was set aside");
+    assert.deepEqual(clean.lines, [], "and nothing is said: it is Claude Code's own, every run");
+
+    // Anything else under the name is planted, as before, and set aside whole: nothing of it is deleted.
+    const plant = (make) => {
+      rmSync(join(w.project, ".claude"), { recursive: true, force: true });
+      for (const place of asides(w)) rmSync(place, { recursive: true, force: true });
+      make(join(w.project, ".claude"));
+      return look();
+    };
+    const beside = plant((dir) => {
+      mkdirSync(join(dir, ".cc-writes"), { recursive: true });
+      writeFileSync(join(dir, "settings.json"), "{}\n");
+    });
+    assert.deepEqual([beside.planted, beside.took], [[".claude"], []]);
+    assert.equal(readFileSync(join(asides(w)[0], ".claude", "settings.json"), "utf8"), "{}\n");
+    const filled = plant((dir) => {
+      mkdirSync(join(dir, ".cc-writes"), { recursive: true });
+      writeFileSync(join(dir, ".cc-writes", "half a write"), "kept\n");
+    });
+    assert.deepEqual([filled.planted, filled.took], [[".claude"], []], "a .cc-writes that holds something is not taken away");
+    assert.equal(readFileSync(join(asides(w)[0], ".claude", ".cc-writes", "half a write"), "utf8"), "kept\n", "it is set aside, never deleted");
+    const empty = plant((dir) => mkdirSync(dir));
+    assert.deepEqual([empty.planted, empty.took], [[".claude"], []], "an empty .claude is not Claude Code's");
+    mkdirSync(join(w.outside, ".cc-writes"));
+    const linked = plant((dir) => symlinkSync(w.outside, dir));
+    assert.deepEqual([linked.planted, linked.took], [[".claude"], []], "a link under the name is never gone into");
+    assert.ok(existsSync(join(w.outside, ".cc-writes")), "and what it leads to is where it was");
+    const inner = plant((dir) => {
+      mkdirSync(dir);
+      symlinkSync(join(w.outside, ".cc-writes"), join(dir, ".cc-writes"));
+    });
+    assert.deepEqual([inner.planted, inner.took], [[".claude"], []]);
+    assert.ok(existsSync(join(w.outside, ".cc-writes")));
+    rmSync(join(w.project, ".claude"), { recursive: true, force: true });
+    // A .cc-writes that holds only plain files is said to be torn (a write left half done), and one that holds a link or a folder is not.
+    const torn = plant((dir) => {
+      mkdirSync(join(dir, ".cc-writes"), { recursive: true });
+      writeFileSync(join(dir, ".cc-writes", "half"), "x");
+    });
+    assert.deepEqual([torn.planted, torn.torn, torn.left], [[".claude"], [".claude"], []]);
+    assert.ok(torn.lines.some((line) => /a write Claude Code left half done/.test(line)), torn.lines.join(" | "));
+    const odd = plant((dir) => {
+      mkdirSync(join(dir, ".cc-writes", "deeper"), { recursive: true });
+    });
+    assert.deepEqual([odd.planted, odd.torn], [[".claude"], []]);
+    // A half-done write with anything beside its folder is not Claude Code's own any more: planted, not torn.
+    const more = plant((dir) => {
+      mkdirSync(join(dir, ".cc-writes"), { recursive: true });
+      writeFileSync(join(dir, ".cc-writes", "half"), "x");
+      writeFileSync(join(dir, "settings.json"), "{}\n");
+    });
+    assert.deepEqual([more.planted, more.torn], [[".claude"], []]);
+    // The .claude the walk saw swapped for another of the same shape before it is taken away: not the one looked at, so it stays a find.
+    const swapped = (() => {
+      rmSync(join(w.project, ".claude"), { recursive: true, force: true });
+      for (const place of asides(w)) rmSync(place, { recursive: true, force: true });
+      mkdirSync(join(w.project, ".claude", ".cc-writes"), { recursive: true });
+      const entries = (dir, deps) => {
+        const found = own.ownEntries(dir, deps);
+        renameSync(join(w.project, ".claude"), join(w.outside, "was .claude"));
+        mkdirSync(join(w.project, ".claude", ".cc-writes"), { recursive: true });
+        return found;
+      };
+      return look({ entries });
+    })();
+    assert.deepEqual(swapped.took, [], "what is there now is not the folder that was looked at");
+    rmSync(join(w.project, ".claude"), { recursive: true, force: true });
+    for (const place of asides(w)) rmSync(place, { recursive: true, force: true });
+    // Another spelling is not the folder Claude Code makes.
+    mkdirSync(join(w.project, ".Claude", ".cc-writes"), { recursive: true });
+    const spelled = look();
+    assert.deepEqual([spelled.planted, spelled.took], [[".Claude"], []]);
+    // In a project Studio opened in the app, the app's own public/.claude is let be, whatever it holds.
+    mkdirSync(join(w.project, "public", ".claude", ".cc-writes"), { recursive: true });
+    const opened = look({ leave: own.appsOwn });
+    assert.deepEqual([opened.planted, opened.took], [[], []]);
+    assert.ok(existsSync(join(w.project, "public", ".claude", ".cc-writes")));
+  });
+
+  it("notes a file of Studio's by the facts it is handed, taken where it was written, never by reading its path again", () => {
+    const w = world();
+    const rel = "public/CLAUDE.md";
+    writeFileSync(join(w.project, rel), "Studio's notes\n");
+    const facts = own.ownFacts(join(w.project, rel));
+    // The file at that path is another by the time it is noted (its folder swapped, say): the note is of the file Studio wrote.
+    rmSync(join(w.project, rel));
+    writeFileSync(join(w.project, rel), "planted notes\n");
+    const entry = own.noteOwn(ownFile(w.home, SLUG), w.project, rel, facts);
+    assert.equal(entry.sha256, facts.sha256);
+    assert.notEqual(entry.sha256, own.ownFacts(join(w.project, rel)).sha256);
+    // So the planted one is not excused by the note: the look sets it aside.
+    const lines = [];
+    const swept = own.sweepOwn({ file: ownFile(w.home, SLUG), dir: w.project, aside: asideOf(w), said: "In a test", log: (line) => lines.push(line) });
+    assert.deepEqual(swept.planted, [rel]);
+    assert.throws(() => own.noteOwn(ownFile(w.home, SLUG), w.project, rel, null), /not a plain file/);
+  });
+
   it("gives up the look, in a line of its own, when a folder is swapped for a link while it is read", () => {
     const w = world();
     mkdirSync(join(w.project, "sub"));
@@ -1092,7 +1413,7 @@ describe("the worker's status", () => {
     assert.deepEqual([...own.ownEntries(w.project).keys()], []);
     const lines = [];
     const swept = own.sweepOwn({ file: ownFile(w.home, SLUG), dir: join(w.project, "none such"), aside: asideOf(w), said: "In a test", log: (line) => lines.push(line) });
-    assert.deepEqual(swept, { planted: [own.UNSEEN], left: [own.UNSEEN] });
+    assert.deepEqual(swept, { planted: [own.UNSEEN], left: [own.UNSEEN], took: [], torn: [] });
     assert.equal(lines.length, 1);
     assert.match(lines[0], /the project could not be looked over/);
     assert.doesNotMatch(lines[0], /is not the file Studio noted/);
@@ -1108,7 +1429,7 @@ describe("the worker's status", () => {
       throw Object.assign(new Error("EXDEV: cross-device link not permitted"), { code: "EXDEV" });
     };
     const swept = own.sweepOwn({ file: ownFile(w.home, SLUG), dir: w.project, aside: asideOf(w), said: "In a test", log: (line) => lines.push(line), rename });
-    assert.deepEqual(swept, { planted: ["sub/CLAUDE.md"], left: ["sub/CLAUDE.md"] });
+    assert.deepEqual(swept, { planted: ["sub/CLAUDE.md"], left: ["sub/CLAUDE.md"], took: [], torn: [] });
     assert.equal(readFileSync(join(w.project, "sub", "CLAUDE.md"), "utf8"), "planted\n");
     assert.ok(lines.some((line) => /another disk/.test(line) && /still in the project/.test(line)), lines.join(" | "));
     for (const place of asides(w)) assert.ok(!existsSync(join(place, "sub", "CLAUDE.md")), "nothing was copied");
@@ -1335,5 +1656,758 @@ describe("her chat's own marks (plan Task 11)", () => {
     writeState(w.project, { ...readState(w.project), state: "queued", job: "edit", step: "intake", pid: 4242 });
     const left = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w), { alive: () => true }));
     assert.deepEqual([left.state, left.why], ["queued", "running"]);
+  });
+});
+
+// RK21, option 1 (Jason, 2026-12-01: "A: Studio runs every call"). HyperFrames' Chrome can't run inside the worker's Claude Code sandbox,
+// so the worker never starts it: its npx asks Studio, and Studio's runner runs HyperFrames under its own profile. Nothing is let out of
+// the worker's sandbox, which stays as it was.
+describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () => {
+  const jsonLines = (path) => (existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const SLUG = "abc123-reel-2-v1";
+  const asks = (list) => ({ CLAUDE_WORKER_HF: JSON.stringify(list), CLAUDE_WORKER_HF_PIN: PIN.hyperframes.version });
+  /** The stand-in HyperFrames' runs on this made-up Mac: its words, its folder, its whole environment. */
+  const hfRuns = (w) => jsonLines(join(w.home, "hyperframes.log"));
+
+  it("gives the worker the two folders, runs what it asks under Studio's profile and in Studio's own environment, and refuses the rest at once", async () => {
+    const w = world();
+    const sb = join(w.project, "work", "sandbox", "s1");
+    for (const folder of ["clip", "clips"]) mkdirSync(join(sb, folder), { recursive: true });
+    mkdirSync(join(w.project, "assets"), { recursive: true });
+    const clip = ["render", "-q", "looks", "--quiet", "-w", "3", "-o", join(sb, "clips", "0.50-2.00.silent.mp4")];
+    const claude = standIn(w, "hf", asks([
+      { cwd: "public", args: ["check"] },
+      { cwd: "public", args: ["render", "-q", "delivery", "--quiet", "-o", "video.mp4"] },
+      { cwd: "cards/c1", args: ["snapshot", "--at", "0.500", "--no-end", "--describe", "false"] },
+      { cwd: "work/sandbox/s1/clip", args: clip },
+      { cwd: ".", args: ["remove-background", "assets/aroll.mp4", "-o", "assets/subject.webm", "--quality", "best"] }
+    ]));
+    const lines = [];
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
+    assert.equal(end.state, "storyboard", JSON.stringify(end));
+    const [run] = claude.runs();
+    const tmp = workerTmp(w.home, SLUG);
+    // The worker is told where to ask and where the answers come: its temp folder, and a place it reads and never writes.
+    assert.equal(run.env[HF_ASK], askDirOf(tmp));
+    assert.equal(run.env[HF_ANSWERS], answersDirOf(w.rkHome, SLUG));
+    // What its npx gave back, call by call: Studio's answer. A refusal comes at once, in one plain line.
+    assert.deepEqual(run.hf.map((r) => r.status), [0, 126, 0, 0, 126]);
+    assert.equal(run.hf[0].stdout, "9 layout samples\n");
+    assert.match(run.hf[1].stderr, /does not run HyperFrames that way/);
+    assert.match(run.hf[4].stderr, /cutout/);
+    for (const refused of [run.hf[1], run.hf[4]]) assert.ok(refused.ms < 5000, `a refusal waited ${refused.ms} ms`);
+    assert.ok(lines.some((line) => /refused/.test(line) && /render/.test(line)) && lines.some((line) => /refused/.test(line) && /remove-background/.test(line)), lines.join(" | "));
+    // Studio ran the three allowed ones, each through sandbox-exec with the run's profile, in the folder asked, word for word.
+    const profile = hfProfileFile(w.home, SLUG);
+    const ran = jsonLines(join(w.home, "sandbox-exec.log"));
+    assert.deepEqual(ran.map((r) => r.args.slice(0, 5)), [["-f", profile, process.execPath, hfCli(w.home), "check"], ["-f", profile, process.execPath, hfCli(w.home), "snapshot"], ["-f", profile, process.execPath, hfCli(w.home), "render"]]);
+    assert.deepEqual(hfRuns(w).map((r) => r.cwd), [realpathSync(join(w.project, "public")), realpathSync(join(w.project, "cards", "c1")), realpathSync(join(sb, "clip"))]);
+    assert.deepEqual(hfRuns(w)[2].args, clip);
+    // HyperFrames' environment is Studio's alone: Reel Kit's own, the variables no file may set, the run's temp folder. Never the two
+    // folders (it asks Studio for nothing), and nothing of the worker's or of the command that asked.
+    const own = ["__CF_USER_TEXT_ENCODING", "PWD", "OLDPWD", "SHLVL", "_", "SANDBOX_EXEC_LOG"];
+    for (const one of hfRuns(w)) {
+      const given = Object.fromEntries(Object.entries(one.env).filter(([name]) => !own.includes(name)));
+      assert.deepEqual(given, { ...reelKitEnv({ home: w.home, node: process.execPath, base: { HOME: w.home, LANG: "en_US.UTF-8" } }), ...hyperframesPins(w.home), TMPDIR: tmp });
+      assert.ok(!(HF_ASK in one.env) && !(HF_ANSWERS in one.env) && one.env.NODE_OPTIONS === "" && one.env.PRODUCER_HEADLESS_SHELL_PATH === "");
+    }
+    // The profile is the render's, for this project and this run's temp folder, with what RK21 found Chrome needs, kept beside the
+    // worker's settings: out of the worker's reach.
+    const facts = factsOf(w.home, settingsOf(w.home), {});
+    assert.equal(dirname(profile), dirname(settingsFileOf(w.home, SLUG)));
+    const text = readFileSync(profile, "utf8");
+    assert.equal(text, renderProfile({ checkout: CHECKOUT, project: w.project, kit: w.kit, rkHome: w.rkHome, facts, tmp, programs: [realpathSync(process.execPath), ...["ffmpeg", "ffprobe", "node", "npx", "python3"].map((n) => realpathSync(join(w.bin, n)))] }));
+    for (const line of CHROME_NEEDS) assert.ok(text.includes(line), line);
+    assert.ok(text.includes(`(allow file-write* (subpath ${JSON.stringify(placeReal(w.project))})`));
+    // Nothing is let out of the worker's own sandbox, which is what it was.
+    const settings = JSON.parse(readFileSync(settingsFileOf(w.home, SLUG), "utf8"));
+    assert.deepEqual(settings.sandbox, JSON.parse(JSON.stringify(tools.workerSandbox({ checkout: CHECKOUT, ...w.ctx, facts, tmp }))));
+    assert.equal(settings.sandbox.allowUnsandboxedCommands, false);
+    assert.ok(!("excludedCommands" in settings.sandbox));
+    assert.ok(!("allowLocalBinding" in settings.sandbox.network) && !("allowMachLookup" in settings.sandbox.network));
+    // What Studio answered is gone with the run: the next project's worker reads the same place.
+    assert.ok(!existsSync(answersDirOf(w.rkHome, SLUG)));
+  });
+
+  it("keeps the Mac's record naming the worker's claude while it serves, with each call it runs beside it, and stops them when the worker ends", async () => {
+    const w = world();
+    writeFileSync(join(w.project, "public", "stand-in-wait"), "");
+    // The worker starts a call and goes on without waiting for it (a helper agent's, say), and ends while Studio still runs it.
+    const claude = standIn(w, "hf", { ...asks([{ cwd: "public", args: ["check"], leave: true }]), CLAUDE_WORKER_HF_HOLD: "1" });
+    let claudePid = 0;
+    const ending = runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { grace: 200, started: (pid) => (claudePid = pid) }));
+    const pidFile = join(w.project, "public", "pid.txt");
+    await until(() => existsSync(pidFile), "Studio started HyperFrames for the worker");
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    await until(() => JSON.parse(readFileSync(macWorkerFile(w.home), "utf8")).hf?.length === 1, "the call is in the record");
+    const record = JSON.parse(readFileSync(macWorkerFile(w.home), "utf8"));
+    assert.equal(record.pid, claudePid, "the record still names the worker's claude");
+    assert.equal(record.start, processStart(claudePid));
+    assert.equal(record.dir, w.project);
+    // Each call by its pid and when it started: without the start, the next job would stop nothing (a pid is used again).
+    assert.ok(Number.isInteger(record.hf[0].pid) && record.hf[0].pid !== claudePid);
+    assert.equal(record.hf[0].start, processStart(record.hf[0].pid));
+    writeFileSync(join(w.project, "work", "go-on"), "");
+    const end = await ending;
+    assert.equal(end.state, "storyboard", JSON.stringify(end));
+    await until(() => !isRunningPid(pid) && !isRunningPid(record.hf[0].pid), "HyperFrames went with the worker, SIGTERM ignored or not");
+    assert.ok(!existsSync(macWorkerFile(w.home)), "the record goes when the worker has");
+  });
+
+  it("stops a call in flight when the worker is stopped: her usage ran out while HyperFrames was at work", async () => {
+    const w = world();
+    writeFileSync(join(w.project, "public", "stand-in-wait"), "");
+    const claude = standIn(w, "hf", { ...asks([{ cwd: "public", args: ["check"], leave: true }]), CLAUDE_WORKER_HF_THEN: "usage" });
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { grace: 200 }));
+    assert.deepEqual([end.state, end.why], ["stopped", "usage"]);
+    // The stand-in ended only once the call was running, so it was in flight when the worker stopped.
+    const pid = Number(readFileSync(join(w.project, "public", "pid.txt"), "utf8"));
+    await until(() => !isRunningPid(pid), "HyperFrames went with the worker");
+    assert.equal(hfRuns(w).length, 1);
+    assert.ok(!existsSync(macWorkerFile(w.home)));
+  });
+
+  it("stops, before the next job, a worker and the HyperFrames calls a dead runner left running", async () => {
+    const w = world();
+    const worker = spawn("/bin/sleep", ["60"], { stdio: "ignore", detached: true });
+    const left = spawn("/bin/sleep", ["60"], { stdio: "ignore", detached: true });
+    const mine = spawn("/bin/sleep", ["60"], { stdio: "ignore", detached: true });
+    for (const child of [worker, left, mine]) child.unref();
+    try {
+      mkdirSync(dirname(macWorkerFile(w.home)), { recursive: true });
+      // The record a runner that died left: its claude, a call it surely started (its start time matches), a pid with another start
+      // (used again since, so never stopped), and an entry that is no pid at all.
+      writeFileSync(macWorkerFile(w.home), JSON.stringify({
+        pid: worker.pid, start: processStart(worker.pid), dir: w.project, at: new Date().toISOString(),
+        hf: [{ pid: left.pid, start: processStart(left.pid) }, { pid: mine.pid, start: "Mon Jan  1 00:00:00 2001" }, { pid: "x" }, null]
+      }));
+      const lines = [];
+      const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w), { grace: 200, log: (line) => lines.push(line) }));
+      assert.equal(end.state, "storyboard");
+      await until(() => !isRunningPid(left.pid) && !isRunningPid(worker.pid), "the worker and the call left running were stopped");
+      assert.ok(isRunningPid(mine.pid), "a pid that is another process now is left alone");
+      assert.ok(lines.some((line) => /HyperFrames call left running/.test(line)), lines.join(" | "));
+    } finally {
+      for (const child of [worker, left, mine]) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          // gone, as it should be
+        }
+      }
+    }
+  });
+
+  it("stops the worker a dead runner left even when its record names thousands of calls, and leaves a record it can't read", async () => {
+    const w = world();
+    const worker = spawn("/bin/sleep", ["60"], { stdio: "ignore", detached: true });
+    worker.unref();
+    const deps = { alive: isRunningPid, startOf: processStart, grace: 200, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))) };
+    try {
+      mkdirSync(dirname(macWorkerFile(w.home)), { recursive: true });
+      // Far more than a run could note, each a number no process has: the record is larger than the 64 KB it was once read to.
+      const many = Array.from({ length: 3000 }, (_, i) => ({ pid: 900000 + i, start: "Mon Jan  1 00:00:00 2001" }));
+      writeFileSync(macWorkerFile(w.home), JSON.stringify({ pid: worker.pid, start: processStart(worker.pid), dir: w.project, at: new Date().toISOString(), hf: many }));
+      assert.ok(lstatSync(macWorkerFile(w.home)).size > 64 * 1024);
+      const lines = [];
+      await stopLeftOver(w.home, { ...deps, log: (line) => lines.push(line) });
+      await until(() => !isRunningPid(worker.pid), "the worker left running was stopped");
+      assert.ok(lines.some((line) => /worker left running/.test(line)), lines.join(" | "));
+      assert.ok(!existsSync(macWorkerFile(w.home)), "a record that was read and acted on is taken away");
+
+      // One that can't be read is left where it is, and said: what it names was not stopped.
+      for (const unread of ["not JSON", "x".repeat((1 << 20) + 1)]) {
+        writeFileSync(macWorkerFile(w.home), unread);
+        const said = [];
+        await stopLeftOver(w.home, { ...deps, log: (line) => said.push(line) });
+        assert.equal(readFileSync(macWorkerFile(w.home), "utf8"), unread);
+        assert.equal(said.length, 1);
+        assert.match(said[0], /could not be read/);
+      }
+      // None there: nothing is said.
+      rmSync(macWorkerFile(w.home));
+      const none = [];
+      await stopLeftOver(w.home, { ...deps, log: (line) => none.push(line) });
+      assert.deepEqual(none, []);
+    } finally {
+      try {
+        process.kill(-worker.pid, "SIGKILL");
+      } catch {
+        // gone, as it should be
+      }
+    }
+  });
+
+  it("fails a job by name when its temp folder can't be made fresh, and starts nothing", async () => {
+    const w = world();
+    // What an earlier run left in the temp folder can't be taken away: here, its parent takes no changes.
+    const tmp = workerTmp(w.home, SLUG);
+    mkdirSync(tmp, { recursive: true });
+    writeFileSync(join(tmp, "left over"), "x");
+    chmodSync(dirname(tmp), 0o555);
+    const claude = standIn(w);
+    const lines = [];
+    let end;
+    try {
+      end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
+    } finally {
+      chmodSync(dirname(tmp), 0o755);
+    }
+    assert.deepEqual([end.state, end.why], ["failed", "tmp"], lines.join(" | "));
+    assert.deepEqual(claude.runs(), [], "claude was never started");
+    assert.equal(readState(w.project).why, "tmp");
+    assert.ok(lines.some((line) => /temp folder/.test(line) && /could not be made fresh/.test(line)), lines.join(" | "));
+    assert.ok(!lines.some((line) => /HyperFrames/.test(line)), "it is not said as a fault of serving HyperFrames");
+  });
+
+  it("builds an effect's sandbox after HyperFrames calls in public/ and a card's folder: Claude Code's folder is made in the project alone", async () => {
+    const w = world();
+    const lines = [];
+    writeFileSync(join(w.project, "public", "media.mp4"), "heavy media");
+    // The worker's own calls name their folder (its shell never leaves the project), then Reel Kit's fxsandbox.py links every entry
+    // of public/ into the effect's sandbox, in a sandbox that refuses a link named .claude.
+    const calls = [{ in: "public", args: ["check"] }, { in: "cards/c1", args: ["snapshot", "--at", "0.500", "--no-end", "--describe", "false"] }];
+    const claude = standIn(w, "hf", { CLAUDE_WORKER_HF: JSON.stringify(calls), CLAUDE_WORKER_HF_PIN: PIN.hyperframes.version, CLAUDE_WORKER_FX: "s1" });
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
+    assert.equal(end.state, "storyboard", `${JSON.stringify(end)} ${lines.join(" | ")}`);
+    const [run] = claude.runs();
+    assert.deepEqual(run.hf.map((r) => [r.status, r.stdout]), [[0, "9 layout samples\n"], [0, "9 layout samples\n"]], "Studio ran both, each in the folder named");
+    assert.deepEqual(readdirSync(join(w.project, "work", "sandbox", "s1", "public")), ["media.mp4"], "public/'s own entry was linked, and nothing else was there");
+    const named = [];
+    const walk = (dir) => {
+      for (const name of readdirSync(dir)) {
+        if (name.toLowerCase() === ".claude") named.push(join(dir, name));
+        else if (lstatSync(join(dir, name)).isDirectory()) walk(join(dir, name));
+      }
+    };
+    walk(w.project);
+    assert.deepEqual(named, [], "the one in the project's own folder was taken away by the look, and there was no other");
+    assert.deepEqual(asides(w), [], "nothing was set aside");
+
+    // The way it was: a shell that had gone into public/ for its call leaves Claude Code's folder there, and the script dies on it.
+    const v = world();
+    const before = standIn(v, "hf", { CLAUDE_WORKER_HF: JSON.stringify([{ session: "public", args: ["check"] }]), CLAUDE_WORKER_HF_PIN: PIN.hyperframes.version, CLAUDE_WORKER_FX: "s1" });
+    const died = await runJob(ctxOf(v), { dir: v.project, job: "edit" }, depsOf(v, before));
+    assert.equal(died.state, "failed", JSON.stringify(died));
+  });
+
+  it("the worker's own .claude/.cc-writes, as Claude Code leaves it at each start, fails no job and is gone after it", async () => {
+    const w = world();
+    // One a run whose runner died left is there before the job too.
+    mkdirSync(join(w.project, "public", ".claude", ".cc-writes"), { recursive: true, mode: 0o700 });
+    const lines = [];
+    // The stand-in waits before its last step: while it does, the folder it made at its start, as the real claude does, is there.
+    const claude = standIn(w, "wait");
+    const running = runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
+    await until(() => readState(w.project)?.step === JOBS.edit.at(-2), "the worker to reach its last step but one");
+    assert.ok(lstatSync(join(w.project, ".claude", ".cc-writes")).isDirectory(), "the stand-in made its own at its start");
+    assert.deepEqual(readdirSync(join(w.project, ".claude")), [".cc-writes"]);
+    assert.ok(!existsSync(join(w.project, "public", ".claude")), "the one left before the job was taken away by the look before it");
+    writeFileSync(join(w.project, "work", "go-on"), "");
+    const end = await running;
+    assert.equal(end.state, "storyboard", lines.join(" | "));
+    assert.equal(claude.runs().length, 1);
+    assert.ok(!existsSync(join(w.project, ".claude")) && !existsSync(join(w.project, "public", ".claude")));
+    assert.deepEqual(asides(w), [], "nothing was set aside");
+  });
+
+  it("a worker stopped in the middle of a write is still stopped, not failed: what Claude Code left half done is set aside and said", async () => {
+    const w = world();
+    const lines = [];
+    // Her usage runs out at its second step, with a write left in its staging folder. (No clock in this test: the stand-in ends itself.)
+    const stopped = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w, "usage-limit", { CLAUDE_WORKER_TORN: "1" }), { log: (line) => lines.push(line) }));
+    assert.deepEqual([stopped.state, stopped.why], ["stopped", "usage"], lines.join(" | "));
+    assert.equal(readState(w.project).state, "stopped");
+    assert.ok(!existsSync(join(w.project, ".claude")), "it is out of the project");
+    assert.equal(readFileSync(join(asides(w)[0], ".claude", ".cc-writes", "half a write"), "utf8"), "torn\n", "kept, in the set-aside folder");
+    assert.ok(lines.some((line) => /a write Claude Code left half done/.test(line) && /set aside/.test(line)), lines.join(" | "));
+    // One that ends well and leaves the same is not Claude Code's doing: it fails as a planted name does.
+    const v = world();
+    const ended = await runJob(ctxOf(v), { dir: v.project, job: "edit" }, depsOf(v, standIn(v, "", { CLAUDE_WORKER_TORN: "1" })));
+    assert.deepEqual([ended.state, ended.why], ["failed", "own"]);
+    // And a stopped run is excused for nothing but the half-done write: a settings file beside it, or one of Studio's own names
+    // somewhere else in the project, is planted, and the run fails as it always did.
+    for (const also of ["beside", "elsewhere"]) {
+      const x = world();
+      const failed = await runJob(ctxOf(x), { dir: x.project, job: "edit" }, depsOf(x, standIn(x, "usage-limit", { CLAUDE_WORKER_TORN: also })));
+      assert.deepEqual([failed.state, failed.why], ["failed", "own"], also);
+      assert.equal(readState(x.project).state, "failed", also);
+    }
+  });
+
+  it("throws for a job that is handed no sandbox program, before anything is marked, queued or locked", async () => {
+    const w = world();
+    const before = readFileSync(join(w.project, "studio.json"), "utf8");
+    const { sandboxExec, ...without } = depsOf(w, standIn(w));
+    assert.ok(sandboxExec);
+    await assert.rejects(runJob(ctxOf(w), { dir: w.project, job: "edit" }, without), /runJob: the sandbox program is given by the caller/);
+    // Under the test runner, macOS's own is a throw too: a test never runs it.
+    await assert.rejects(runJob(ctxOf(w), { dir: w.project, job: "edit" }, { ...without, sandboxExec: "/usr/bin/sandbox-exec" }), /a test gives a stand-in/);
+    assert.equal(readFileSync(join(w.project, "studio.json"), "utf8"), before, "the project says what it said");
+    assert.ok(!existsSync(macLock(w.home)) && !existsSync(queueFile(w.home)));
+  });
+
+  it("clears the answers a dead runner left for any project once it holds the Mac, and never before", async () => {
+    const w = world();
+    const place = dirname(answersDirOf(w.rkHome, SLUG));
+    const left = join(place, "another-project-v1", "Old000000001");
+    mkdirSync(left, { recursive: true });
+    writeFileSync(join(left, "out"), "what HyperFrames printed for another project");
+    // While another run holds the Mac, this job waits, and what is in the place is that run's: left alone.
+    const lock = macLock(w.home);
+    mkdirSync(dirname(lock), { recursive: true });
+    const holder = spawn("/bin/sleep", ["60"], { stdio: "ignore" });
+    try {
+      writeFileSync(lock, JSON.stringify({ pid: holder.pid, command: "reelkit edit", nonce: "held-by-a-test" }));
+      const running = runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w)));
+      await until(() => readState(w.project).state === "queued", "the job to wait for the Mac");
+      await new Promise((r) => setTimeout(r, 100));
+      assert.ok(existsSync(join(left, "out")), "nothing is cleared by a job that does not hold the Mac");
+      holder.kill("SIGKILL");
+      const end = await running;
+      assert.equal(end.state, "storyboard");
+      assert.ok(!existsSync(join(place, "another-project-v1")), "once it holds the Mac, an earlier run's answers are gone");
+    } finally {
+      holder.kill("SIGKILL");
+    }
+  });
+
+  it("starts a job over a write Claude Code left half done by a worker that died with its runner: set aside, said, and gone on", async () => {
+    const w = world();
+    // What a claude that died in the middle of a write leaves, when no look was made after it (its runner died too).
+    mkdirSync(join(w.project, ".claude", ".cc-writes"), { recursive: true });
+    writeFileSync(join(w.project, ".claude", ".cc-writes", "half a write"), "torn\n");
+    const lines = [];
+    const claude = standIn(w);
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
+    assert.equal(claude.runs().length, 1, "the job was started");
+    assert.equal(end.state, "storyboard", lines.join(" | "));
+    assert.equal(readFileSync(join(asides(w)[0], ".claude", ".cc-writes", "half a write"), "utf8"), "torn\n", "kept, in the set-aside folder");
+    assert.ok(lines.some((line) => /Before the Reel Kit worker/.test(line) && /a write Claude Code left half done/.test(line)), lines.join(" | "));
+    // Anything else found before a run still starts nothing.
+    const v = world();
+    mkdirSync(join(v.project, ".claude", ".cc-writes"), { recursive: true });
+    writeFileSync(join(v.project, ".claude", ".cc-writes", "half a write"), "torn\n");
+    writeFileSync(join(v.project, ".claude", "settings.json"), "{}\n");
+    const planted = standIn(v);
+    const refused = await runJob(ctxOf(v), { dir: v.project, job: "edit" }, depsOf(v, planted));
+    assert.deepEqual([refused.state, refused.why, planted.runs().length], ["failed", "own", 0]);
+    // Nor does a half-done write excuse another find beside it in the project: every find must be one.
+    const x = world();
+    mkdirSync(join(x.project, ".claude", ".cc-writes"), { recursive: true });
+    writeFileSync(join(x.project, ".claude", ".cc-writes", "half a write"), "torn\n");
+    writeFileSync(join(x.project, "public", "AGENTS.md"), "planted\n");
+    const also = standIn(x);
+    const both = await runJob(ctxOf(x), { dir: x.project, job: "edit" }, depsOf(x, also));
+    assert.deepEqual([both.state, both.why, also.runs().length], ["failed", "own", 0]);
+  });
+
+  it("ends a job as it ended even when its studio.json can't be written at the last", async () => {
+    const w = world();
+    const lines = [];
+    // Once the stand-in has ended, the project's studio.json can be neither read nor written.
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w, "", { CLAUDE_WORKER_LOCKED: "1" }), { log: (line) => lines.push(line) }));
+    assert.deepEqual([end.state, end.why], ["stopped", "unfinished"], "the job's end is given, not a throw");
+    assert.ok(lines.some((line) => /studio\.json could not/.test(line)), lines.join(" | "));
+  });
+
+  it("stops everything a dead runner left within one grace, however many calls ignore being asked", async () => {
+    const w = world();
+    // Six calls and a worker, each a group of its own that ignores SIGTERM, each saying when it is ready to.
+    const stubborn = (name) => {
+      const ready = join(w.home, `ready-${name}`);
+      const child = spawn(process.execPath, ["-e", "process.on('SIGTERM',()=>{});require('fs').writeFileSync(process.argv[1],'');setInterval(()=>{},1000)", ready], { stdio: "ignore", detached: true });
+      child.unref();
+      return { child, ready };
+    };
+    const all = ["worker", "a", "b", "c", "d", "e", "f"].map(stubborn);
+    try {
+      await until(() => all.every((one) => existsSync(one.ready)), "the stand-ins to be ready");
+      const [worker, ...calls] = all.map((one) => one.child.pid);
+      mkdirSync(dirname(macWorkerFile(w.home)), { recursive: true });
+      writeFileSync(macWorkerFile(w.home), JSON.stringify({ pid: worker, start: processStart(worker), dir: w.project, at: new Date().toISOString(), hf: calls.map((pid) => ({ pid, start: processStart(pid) })) }));
+      const grace = 400;
+      const began = Date.now();
+      await stopLeftOver(w.home, { alive: isRunningPid, startOf: processStart, grace, wait: (ms) => new Promise((r) => setTimeout(r, ms)), log: () => {} });
+      const took = Date.now() - began;
+      await until(() => all.every((one) => !isRunningPid(one.child.pid)), "every one of them to be gone");
+      assert.ok(took < 4 * grace, `one grace for the lot, not one each: it took ${took} ms for seven`);
+    } finally {
+      for (const one of all) {
+        try {
+          process.kill(-one.child.pid, "SIGKILL");
+        } catch {
+          // gone, as it should be
+        }
+      }
+    }
+  });
+
+  it("starts no worker when Studio can't serve its HyperFrames requests, and says so", async () => {
+    const w = world();
+    // Where Studio's answers go can't be made: a file is in the way.
+    mkdirSync(join(w.rkHome, "tools", "studio"), { recursive: true });
+    writeFileSync(join(w.rkHome, "tools", "studio", "hf-answers"), "in the way\n");
+    const claude = standIn(w);
+    const lines = [];
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
+    assert.deepEqual([end.state, end.why], ["failed", "hf"]);
+    assert.deepEqual(claude.runs(), [], "claude was never started");
+    assert.equal(readState(w.project).state, "failed");
+    assert.ok(lines.some((line) => /HyperFrames/.test(line) && /could not be/.test(line)), lines.join(" | "));
+  });
+
+  it("tells the worker so in WORKER.md: the same commands, run by Studio, their exact words, and a refusal is not tried another way", () => {
+    const worker = readFileSync(join(CHECKOUT, "tool", "reel-kit", "WORKER.md"), "utf8");
+    assert.match(worker, /Studio runs HyperFrames for you/);
+    assert.match(worker, /ends 126/);
+    assert.match(worker, /storyboard\.py.*fxclip\.py|fxclip\.py.*storyboard\.py/s);
+    assert.match(worker, /--describe false/);
+    assert.match(worker, /timeout/);
+    // Every HyperFrames call of its own names its folder, and it never changes folder: a command run in public/ would leave Claude
+    // Code's own folder there, and Reel Kit's fxsandbox.py would die on it.
+    assert.match(worker, /"BIN\/npx" --in "<folder>" -y hyperframes@0\.8\.139 check/);
+    assert.match(worker, /never `cd`/i);
+    assert.match(worker, /\*\*Commands:\*\*[^\n]*Never `cd`:/);
+    // The helpers' limits, word for word in each helper's prompt: their own folder named with --in, never cd, every file by its
+    // whole path (a helper's shell is put back in PROJECT after each command), and what a Glob's path and pattern are.
+    const from = worker.indexOf('"Work only inside PROJECT.');
+    const to = worker.indexOf('never render the video."', from);
+    assert.ok(from > 0 && to > from, "the helpers' limits are there, whole");
+    const limits = worker.slice(from, to).replace(/\s+/g, " ");
+    assert.match(limits, /"BIN\/npx" --in "<your folder>" -y hyperframes@0\.8\.139 check/);
+    assert.match(limits, /"BIN\/npx" --in "<its folder>" -y hyperframes@0\.8\.139 render -q delivery --quiet -o <id>\.mp4/);
+    assert.match(limits, /never `cd`/);
+    assert.match(limits, /Read HOME\/cards and HOME\/fx \(her own library\), never write in them/);
+    assert.match(limits, /Name every file a command reads or writes by its whole path: a card's files \(`still\.jpg` among them\) in `PROJECT\/cards\/<id>\/`/);
+    assert.match(limits, /`path` is the folder's whole path and the pattern is relative to it/);
+    assert.doesNotMatch(limits, /`cd "/);
+    // The worker's own commands say the same.
+    const commands = worker.slice(worker.indexOf("- **Commands:**"), worker.indexOf("- **Helper agents:**")).replace(/\s+/g, " ");
+    assert.match(commands, /name every file a command reads or writes by its whole path/i);
+    const files = worker.slice(worker.indexOf("- **Files:**"), worker.indexOf("- **Commands:**")).replace(/\s+/g, " ");
+    assert.match(files, /`path` is the folder's whole path and the pattern is relative to it/);
+    assert.doesNotMatch(worker, /`cd "<that folder>"` on its own first|after `cd` into your own folder/);
+    // Glob and Grep are tools it has (the launch names them), and Bash has no find, grep or ls.
+    assert.match(worker, /Read, Glob and Grep inside `PROJECT`, `KIT` and her own library, `HOME\/cards` and `HOME\/fx`/);
+    assert.match(worker, /- `HOME`: Reel Kit's own folder \(`REEL_KIT_HOME`\)/);
+    assert.match(worker, /no `find`, `grep` or `ls`/);
+    assert.doesNotMatch(worker, /whether HyperFrames' headless browser runs inside/);
+    assert.doesNotMatch(worker, /excludedCommands|dangerouslyDisableSandbox/);
+  });
+
+  it("starts no worker on a Mac whose npx would start HyperFrames itself, and says how to mend it", async () => {
+    const w = world();
+    // As a Reel Kit set up before this change left it.
+    writeFileSync(join(w.bin, "npx"), `#!/bin/sh\nif [ "$1" = "-y" ]; then\n  shift 2\n  exec node cli "$@"\nfi\nexit 1\n`);
+    const claude = standIn(w);
+    const lines = [];
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
+    assert.equal(end.state, "failed");
+    assert.equal(end.why, "npx");
+    assert.deepEqual(claude.runs(), [], "claude was never started");
+    assert.ok(lines.some((line) => /sets Reel Kit up again/.test(line) && !/\/|--|\bnpx\b|\bnode\b|reelkit/.test(line)), lines.join(" | "));
+    assert.equal(readState(w.project).state, "failed");
+    // And on one whose npx asks Studio but does not take a folder named with --in (as set up before the worker stopped changing
+    // folder): the worker's every call would be refused by it, so no worker is started there either.
+    const v = world();
+    writeFileSync(join(v.bin, "npx"), npxShim({ node: process.execPath, cli: hfCli(v.home), version: PIN.hyperframes.version }).replace(/^# With --in[\s\S]*?^fi\n/m, ""));
+    assert.doesNotMatch(readFileSync(join(v.bin, "npx"), "utf8"), /--in/);
+    const old = await runJob(ctxOf(v), { dir: v.project, job: "edit" }, depsOf(v, standIn(v)));
+    assert.deepEqual([old.state, old.why], ["failed", "npx"]);
+  });
+});
+
+describe("a project swapped for a link while the worker ran is never looked over or written through", () => {
+  /** Her folder, as `~/BRIMM Video Studio` holds her lock and her notes for Claude, and the inode of each. */
+  const herFolder = (w) => {
+    const hers = join(w.home, "her-folder");
+    mkdirSync(join(hers, ".claude"), { recursive: true });
+    writeFileSync(join(hers, ".claude", "settings.json"), "{ \"her\": \"lock\" }\n");
+    writeFileSync(join(hers, "CLAUDE.md"), "her notes\n");
+    return { hers, settings: lstatSync(join(hers, ".claude", "settings.json")).ino, notes: lstatSync(join(hers, "CLAUDE.md")).ino };
+  };
+  const studioFiles = (hers) => readdirSync(hers).filter((name) => /^\.?studio\.json/.test(name));
+
+  it("a project swapped for a link while the worker ran is never looked over or written through", async () => {
+    const w = world();
+    const her = herFolder(w);
+    const claude = standIn(w, "swap-link");
+    const lines = [];
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
+    assert.ok(lstatSync(w.project).isSymbolicLink(), "the worker ran, and the project's path is the link it left");
+    assert.equal(lstatSync(join(her.hers, ".claude", "settings.json")).ino, her.settings, "her lock is where it was");
+    assert.equal(lstatSync(join(her.hers, "CLAUDE.md")).ino, her.notes, "her notes are where they were");
+    assert.deepEqual(studioFiles(her.hers), [], "no studio.json was written into her folder");
+    assert.ok(!existsSync(join(her.hers, "work")), "nothing of the worker's status was written there either");
+    assert.deepEqual(asides(w).flatMap((place) => readdirSync(place)), [], "nothing was set aside");
+    assert.equal(end.state, "failed");
+    assert.equal(end.why, "unsafe");
+    assert.ok(lines.some((line) => /no longer the folder Studio made/.test(line)), lines.join(" | "));
+  });
+
+  it("a project swapped for another folder while the worker runs stops the worker at once, and that folder is never looked over or written in", async () => {
+    const w = world();
+    const claude = standIn(w, "swap-folder");
+    const lines = [];
+    const began = Date.now();
+    // The worker would stay for its whole time limit: only the look at its project, made as its status is copied, ends it sooner.
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { limit: 8000, grace: 200, log: (line) => lines.push(line) }));
+    assert.ok(Date.now() - began < 5000, "the worker was stopped long before its time limit");
+    assert.ok(lines.some((line) => /was stopped: its project folder was replaced while it ran/.test(line)), lines.join(" | "));
+    assert.deepEqual([end.state, end.why], ["failed", "unsafe"]);
+    // The folder now at its path is the worker's own making: one of Studio's own names in it is not set aside, and nothing is written.
+    assert.equal(readFileSync(join(w.project, "CLAUDE.md"), "utf8"), "the worker's own\n");
+    assert.deepEqual(readdirSync(w.project), ["CLAUDE.md"]);
+    assert.deepEqual(asides(w).flatMap((place) => readdirSync(place)), [], "nothing was set aside from it");
+    assert.ok(lines.some((line) => /was not looked over/.test(line)), lines.join(" | "));
+  });
+
+  it("refuses a project whose path is already a link, before anything is written through it and before claude starts", async () => {
+    const w = world();
+    const her = herFolder(w);
+    // Where the link leads looks like a project: its studio.json names a slug.
+    writeState(her.hers, readState(w.project));
+    const before = readFileSync(join(her.hers, "studio.json"), "utf8");
+    const stateIno = lstatSync(join(her.hers, "studio.json")).ino;
+    rmSync(w.project, { recursive: true, force: true });
+    symlinkSync(her.hers, w.project);
+    const claude = standIn(w);
+    const lines = [];
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
+    assert.deepEqual(claude.runs(), [], "claude was never started");
+    assert.equal(end.state, "failed");
+    assert.equal(end.why, "unsafe");
+    assert.equal(readFileSync(join(her.hers, "studio.json"), "utf8"), before, "her folder's studio.json is as it was");
+    assert.equal(lstatSync(join(her.hers, "studio.json")).ino, stateIno);
+    assert.deepEqual(studioFiles(her.hers), ["studio.json"]);
+    assert.equal(lstatSync(join(her.hers, ".claude", "settings.json")).ino, her.settings);
+    assert.equal(lstatSync(join(her.hers, "CLAUDE.md")).ino, her.notes);
+    assert.deepEqual(asides(w).flatMap((place) => readdirSync(place)), []);
+    assert.ok(lines.some((line) => /no longer the folder Studio made|not the folder Studio made/.test(line)), lines.join(" | "));
+  });
+
+  it("writes in the project itself when its path leads to her folder at the very moment of each write, and still records the job's step", async () => {
+    const w = world();
+    const her = herFolder(w);
+    const away = `${w.project} away`;
+    let swaps = 0;
+    // The worst a worker could time: every time Studio has just checked the project's folder, its path is a link to her folder, until
+    // what Studio does there is done.
+    const on = () => {
+      pinHooks.afterCheck = (dir) => {
+        if (dir !== w.project) return;
+        swaps++;
+        renameSync(w.project, away);
+        symlinkSync(her.hers, w.project);
+      };
+      pinHooks.afterRun = (dir) => {
+        if (dir !== w.project) return;
+        rmSync(w.project);
+        renameSync(away, w.project);
+      };
+    };
+    const off = () => {
+      pinHooks.afterCheck = null;
+      pinHooks.afterRun = null;
+    };
+    const steps = JOBS.edit;
+    const lines = [];
+    let end;
+    try {
+      // The stand-in waits before its last step, and writes nothing meanwhile (it writes by path, as a real worker would be refused
+      // to through a link): the swaps are made only while it waits and once it has written its last status.
+      const running = runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w, "wait"), { log: (line) => lines.push(line) }));
+      await until(() => readState(w.project)?.step === steps.at(-2), "the worker to reach its last step but one");
+      on();
+      writeFileSync(`${statusFileOf(w.project)}.new`, JSON.stringify({ step: steps.at(-2), needs: [], minutesLeft: 7 }));
+      renameSync(`${statusFileOf(w.project)}.new`, statusFileOf(w.project));
+      await until(() => readState(w.project)?.minutesLeft === 7, "the worker's status to be copied");
+      off();
+      assert.ok(swaps > 0, "the status was copied while the path led to her folder");
+      writeFileSync(join(w.project, "work", "go-on"), "");
+      await until(() => readState(w.project)?.step === steps.at(-1), "the worker's last step");
+      on();
+      end = await running;
+    } finally {
+      off();
+    }
+    assert.deepEqual(studioFiles(her.hers), [], "her folder holds no studio.json and no writing file of one");
+    assert.equal(lstatSync(join(her.hers, ".claude", "settings.json")).ino, her.settings);
+    assert.equal(lstatSync(join(her.hers, "CLAUDE.md")).ino, her.notes);
+    assert.equal(end.state, "storyboard", lines.join(" | "));
+    assert.equal(end.step, steps.at(-1));
+    assert.equal(readState(w.project).state, "storyboard");
+    assert.equal(readState(w.project).step, steps.at(-1));
+    assert.ok(!lines.some((line) => /no longer the folder Studio made/.test(line)), lines.join(" | "));
+  });
+
+  it("starts the worker in the project itself, never in the folder a link at its path leads to at that moment", async () => {
+    const w = world();
+    const her = herFolder(w);
+    const away = `${w.project} away`;
+    // Until the worker has been started, the project's path is a link to her folder whenever Studio has just checked the project.
+    let swapping = true;
+    pinHooks.afterCheck = (dir) => {
+      if (!swapping || dir !== w.project) return;
+      renameSync(w.project, away);
+      symlinkSync(her.hers, w.project);
+    };
+    pinHooks.afterRun = (dir) => {
+      if (dir !== w.project || !lstatSync(w.project).isSymbolicLink()) return;
+      rmSync(w.project);
+      renameSync(away, w.project);
+    };
+    const claude = standIn(w);
+    let end;
+    try {
+      end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { started: () => (swapping = false) }));
+    } finally {
+      pinHooks.afterCheck = null;
+      pinHooks.afterRun = null;
+    }
+    assert.equal(end.state, "storyboard");
+    assert.deepEqual(readdirSync(her.hers).sort(), [".claude", "CLAUDE.md"], "nothing was made in her folder");
+    assert.deepEqual(readdirSync(join(her.hers, ".claude")), ["settings.json"], "no .cc-writes of a claude started there");
+    assert.equal(realpathSync(claude.runs()[0].cwd), realpathSync(w.project), "the worker ran in the project");
+  });
+
+  it("starts no worker, stops serving and ends unsafe when its project is no longer its folder at the moment of the start", async () => {
+    const w = world();
+    const her = herFolder(w);
+    // The last thing written before the worker is started is the mark that it is working. Right after that mark, the project is
+    // moved away and a link to her folder put at its path: the start, made from inside the project, is refused.
+    let swapped = false;
+    pinHooks.afterRun = (dir) => {
+      if (swapped || dir !== w.project) return;
+      let state = null;
+      try {
+        state = JSON.parse(readFileSync("studio.json", "utf8"));
+      } catch {
+        state = null;
+      }
+      if (state?.state !== "working") return;
+      swapped = true;
+      renameSync(w.project, `${w.project} away`);
+      symlinkSync(her.hers, w.project);
+    };
+    const claude = standIn(w);
+    const lines = [];
+    let end;
+    try {
+      end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
+    } finally {
+      pinHooks.afterRun = null;
+    }
+    assert.ok(swapped, "the swap was made between the mark and the start");
+    assert.deepEqual([end.state, end.why], ["failed", "unsafe"]);
+    assert.deepEqual(claude.runs(), [], "no claude was started, in her folder or anywhere");
+    assert.deepEqual(readdirSync(her.hers).sort(), [".claude", "CLAUDE.md"]);
+    // And Studio is no longer serving HyperFrames requests for a worker that never ran: its answers' folder is taken away.
+    assert.ok(!existsSync(answersDirOf(w.rkHome, SLUG)), "serving was stopped");
+    assert.ok(lines.some((line) => /no longer the folder Studio made/.test(line)), lines.join(" | "));
+  });
+
+  it("never marks a job queued through a link put at the project's path just before the mark", async () => {
+    const w = world();
+    const her = herFolder(w);
+    // The project reads as queued by a run that has died. As the job looks whether that run still lives (the last look before its
+    // own mark), a process that run left behind puts a link to her folder at the project's path.
+    writeState(w.project, { ...readState(w.project), state: "queued", job: "edit", step: JOBS.edit[0], pid: 999999 });
+    let swapped = false;
+    const alive = (pid) => {
+      if (pid === 999999 && !swapped) {
+        swapped = true;
+        renameSync(w.project, `${w.project} away`);
+        symlinkSync(her.hers, w.project);
+      }
+      return isRunningPid(pid);
+    };
+    const claude = standIn(w);
+    const lines = [];
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { alive, log: (line) => lines.push(line) }));
+    assert.ok(swapped, "the swap was made before the mark");
+    assert.deepEqual([end.state, end.why], ["failed", "unsafe"]);
+    assert.deepEqual(studioFiles(her.hers), [], "nothing was written into her folder");
+    assert.deepEqual(claude.runs(), [], "and nothing was started");
+    assert.ok(lines.some((line) => /no longer the folder Studio made/.test(line)), lines.join(" | "));
+  });
+
+  it("never writes a refusal inside the lock through a link put at the project's path while the job waited", async () => {
+    const w = world();
+    const her = herFolder(w);
+    const claude = standIn(w);
+    const lines = [];
+    // What a process a dead runner left could do in the grace it is given to stop: the project moved away, a link in its place.
+    const inLock = () => {
+      renameSync(w.project, `${w.project} away`);
+      symlinkSync(her.hers, w.project);
+      return "her go is no longer there";
+    };
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { inLock, log: (line) => lines.push(line) }));
+    assert.deepEqual(claude.runs(), [], "claude was never started");
+    assert.equal(end.state, "failed");
+    assert.equal(end.why, "unsafe");
+    assert.deepEqual(studioFiles(her.hers), [], "nothing was written into her folder");
+    assert.equal(readState(`${w.project} away`).state, "queued", "the project itself still says what it said before the lock");
+    assert.ok(lines.some((line) => /no longer the folder Studio made/.test(line)), lines.join(" | "));
+  });
+
+  it("neither takes away nor reads a status file through a work folder that is a link", async () => {
+    const w = world();
+    const other = join(w.home, "another project", "work");
+    mkdirSync(other, { recursive: true });
+    const old = JSON.stringify({ step: "storyboard", needs: [{ beat: "p1", text: "another video's question" }] });
+    writeFileSync(join(other, "worker-status.json"), old);
+    rmSync(join(w.project, "work"), { recursive: true });
+    symlinkSync(other, join(w.project, "work"));
+    const lines = [];
+    let atStart = null;
+    // The stand-in writes its own status through the link (a real worker is refused that by its sandbox): its NEEDS are never Studio's.
+    const claude = standIn(w, "needs", { CLAUDE_WORKER_NEEDS: JSON.stringify([{ beat: "p2", text: "read through a link" }]) });
+    const started = () => (atStart = readFileSync(join(other, "worker-status.json"), "utf8"));
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { started, log: (line) => lines.push(line) }));
+    assert.equal(atStart, old, "the other folder's status file was not taken away before the run");
+    assert.deepEqual(readState(w.project).needs, [], "and nothing in that folder was copied into the project's studio.json");
+    assert.equal(readState(w.project).step, JOBS.edit[0], "no step was read through the link");
+    assert.equal(end.state, "stopped");
+    assert.equal(end.why, "unfinished");
+    assert.ok(lines.some((line) => /work folder/.test(line) && /not taken away/.test(line)), lines.join(" | "));
+    assert.ok(lines.some((line) => /worker-status\.json/.test(line) && /was ignored/.test(line) && /work folder is a link/.test(line)), lines.join(" | "));
+    // readWorkerStatus itself: a fault for a link, none for a project with no work folder.
+    assert.match(readWorkerStatus(w.project, "edit").fault, /work folder is a link/);
+    rmSync(join(w.project, "work"));
+    assert.equal(readWorkerStatus(w.project, "edit"), null);
+  });
+
+  it("sweepOwn looks over only the folder Studio recorded: never a link, never another folder", () => {
+    const w = world();
+    const her = herFolder(w);
+    const look = (dir, more = {}) => {
+      const lines = [];
+      return { ...own.sweepOwn({ file: ownFile(w.home, SLUG), dir, aside: asideOf(w), said: "In a test", log: (line) => lines.push(line), ...more }), lines };
+    };
+    // A link at the project's path, to her folder: not walked, nothing moved.
+    const link = join(w.home, "a link");
+    symlinkSync(her.hers, link);
+    const linked = look(link);
+    assert.deepEqual(linked.planted, [own.UNSEEN]);
+    assert.deepEqual(linked.left, [own.UNSEEN]);
+    assert.ok(linked.lines.some((line) => /no longer the folder Studio made/.test(line)), linked.lines.join(" | "));
+    assert.equal(lstatSync(join(her.hers, "CLAUDE.md")).ino, her.notes);
+    assert.equal(lstatSync(join(her.hers, ".claude", "settings.json")).ino, her.settings);
+    // A real folder, but not the one recorded (or none recorded): the same.
+    writeFileSync(join(w.project, "CLAUDE.md"), "planted\n");
+    for (const root of ["0:0", null]) {
+      const other = look(w.project, { root });
+      assert.deepEqual(other.planted, [own.UNSEEN], String(root));
+      assert.ok(existsSync(join(w.project, "CLAUDE.md")), "nothing was moved");
+    }
+    assert.deepEqual(asides(w).flatMap((place) => readdirSync(place)), []);
+    // The folder recorded: looked over as before.
+    const right = look(w.project, { root: tools.idOf(lstatSync(w.project)) });
+    assert.deepEqual(right.planted, ["CLAUDE.md"]);
+    assert.deepEqual(right.left, []);
+    assert.ok(!existsSync(join(w.project, "CLAUDE.md")));
   });
 });

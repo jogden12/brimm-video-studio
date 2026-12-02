@@ -25,10 +25,16 @@
 //     of the project itself, edit.py's SRC's, changed as the HyperFrames app would, while it renders), `plant` (cards/c1/Claude.md, one of Studio's own names), `renders-link`
 //     (renders/ made a link out of the project before it renders into it), `cli-meta` (a record of its own in public/renders/), `link` (a
 //     link in public/) and `restate` (the project's own studio.json taken to `queued`, as a job that took the edit would), `deliver` (Reel Kit's two copies
-//     left in the copy's own source/, as a deliver would beside its clip) and `deliver-link` (a link there with such a name); later tasks add theirs
+//     left in the copy's own source/, as a deliver would beside its clip) and `deliver-link` (a link there with such a name), and
+//     `swap-link` (its first act: the copy it was given renamed to a sibling, `<copy> moved`, and a link put in its place to
+//     $HOME/her-folder, then it ends 0 having rendered nothing: what edit.py could do to its own write root), `swap-tmp` (its first act:
+//     its whole temp folder, TMPDIR, removed and a link put at its path to $HOME/victim, then it ends 0), `browser` (it starts a process
+//     in a session of its own, as HyperFrames starts its browser, its pid in $HOME/browser.pid, then dies as a crash does; with
+//     `hang`, it stays until it is stopped), `holder` and `holder-session` (it starts a process that holds its output open, in its own
+//     group or in a session of its own, its pid in $HOME/holder.pid, then ends 0 having rendered nothing); later tasks add theirs
 //     (no-ready, usage-limit).
-import { spawnSync } from "node:child_process";
-import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -37,7 +43,9 @@ const FIXTURES = new URL("../fixtures/reel-kit-1.2.0/", import.meta.url);
 const isolated = process.argv[2] === "-I";
 const [script, ...args] = process.argv.slice(isolated ? 3 : 2);
 const name = basename(String(script ?? ""));
-const SEEN = ["REEL_KIT_HOME", "HF_HOME", "HF_HUB_OFFLINE", "PIP_NO_INDEX", "UV_OFFLINE", "PYTHONNOUSERSITE", "PATH", "HOME"];
+const SEEN = ["REEL_KIT_HOME", "HF_HOME", "HF_HUB_OFFLINE", "PIP_NO_INDEX", "UV_OFFLINE", "PYTHONNOUSERSITE", "PATH", "HOME",
+  "NODE_OPTIONS", "HYPERFRAMES_BROWSER_PATH", "PRODUCER_HEADLESS_SHELL_PATH", "HYPERFRAMES_FFMPEG_PATH", "HYPERFRAMES_FFPROBE_PATH", "HTTPS_PROXY", "GEMINI_API_KEY",
+  "STUDIO_HF_ASK", "STUDIO_HF_ANSWERS"];
 const log = process.env.REEL_KIT_STANDIN_LOG;
 if (log) {
   const env = Object.fromEntries(SEEN.filter((v) => v in process.env).map((v) => [v, process.env[v]]));
@@ -93,6 +101,68 @@ const SCRIPTS = {
     const given = argv[0];
     if (!given || !existsSync(given) || !statSync(given).isDirectory()) stop("usage: render.py <project folder> [options]");
     const project = resolve(given);
+    // The copy swapped for a link to her folder: renamed away, and a link put at its path.
+    // The render's whole temp folder (a write root of its own, and the copy's parent) taken away, and a link put at its path.
+    if (scenes.has("swap-tmp")) {
+      rmSync(process.env.TMPDIR, { recursive: true, force: true });
+      symlinkSync(join(process.env.HOME, "victim"), process.env.TMPDIR);
+      process.exit(0);
+    }
+    // As HyperFrames starts its browser: a process in a session of its own, its pid in $HOME/browser.pid. Then the render hangs
+    // (`hang`), or dies a while later as a crash does, with no clean-up of its own.
+    if (scenes.has("browser")) {
+      const browser = spawn("/bin/sleep", ["120"], { stdio: "ignore", detached: true });
+      browser.unref();
+      writeFileSync(join(process.env.HOME, "browser.pid"), String(browser.pid));
+      writeFileSync(join(process.env.HOME, "render.pid"), String(process.pid));
+      const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+      if (scenes.has("hang")) for (;;) pause(1000);
+      pause(700);
+      process.kill(process.pid, "SIGKILL");
+    }
+    // A process the render's code started that holds its output open after the render has ended, as edit.py could leave one: in the
+    // render's own group (`holder`), or in a session of its own (`holder-session`), its pid in $HOME/holder.pid. The render ends 0 with
+    // nothing rendered. In a session of its own, the render first waits for $HOME/holder.go (the test writes it once Studio's record
+    // names the holder), so that the holder is noted while the render lives, whatever the Mac's load.
+    // `late-child`: seventy processes stay in the render's own group, and so does one more that starts a child in a session of its own
+    // ($HOME/late.pid) and holds the render's output. The render's program ends once that child is there. Their pids: $HOME/members.pids.
+    if (scenes.has("late-child")) {
+      const pids = [];
+      for (let i = 0; i < 70; i++) {
+        const member = spawn("/bin/sleep", ["120"], { stdio: "ignore" });
+        member.unref();
+        pids.push(member.pid);
+      }
+      const late = join(process.env.HOME, "late.pid");
+      const helper = spawn(process.execPath, ["-e", `
+        const { spawn } = require("node:child_process");
+        const child = spawn("/bin/sleep", ["120"], { stdio: "ignore", detached: true });
+        child.unref();
+        require("node:fs").writeFileSync(process.argv[1], String(child.pid));
+        setInterval(() => {}, 1000);
+      `, late], { stdio: ["ignore", "inherit", "inherit"] });
+      helper.unref();
+      pids.push(helper.pid);
+      writeFileSync(join(process.env.HOME, "members.pids"), pids.join("\n"));
+      const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+      for (let waited = 0; waited < 30000 && !existsSync(late); waited += 20) pause(20);
+      process.exit(0);
+    }
+    if (scenes.has("holder") || scenes.has("holder-session")) {
+      const holder = spawn("/bin/sleep", ["120"], { stdio: ["ignore", "inherit", "inherit"], detached: scenes.has("holder-session") });
+      holder.unref();
+      writeFileSync(join(process.env.HOME, "holder.pid"), String(holder.pid));
+      if (scenes.has("holder-session")) {
+        const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+        for (let waited = 0; waited < 60000 && !existsSync(join(process.env.HOME, "holder.go")); waited += 20) pause(20);
+      }
+      process.exit(0);
+    }
+    if (scenes.has("swap-link")) {
+      renameSync(project, `${project} moved`);
+      symlinkSync(join(process.env.HOME, "her-folder"), project);
+      process.exit(0);
+    }
     const edit = readFileSync(join(project, "edit.py"), "utf8");
     const said = (key) => new RegExp(`^${key} = "(.*)"$`, "m").exec(edit)?.[1] ?? "";
     const rest = argv.slice(1).filter((a) => !a.startsWith("--"));
@@ -169,13 +239,16 @@ const SCRIPTS = {
   }
 };
 
-// KIT/storyboard/serve.py <project> --port <n> (plan Task 12): as Reel Kit's own, it says the address it serves, on 127.0.0.1 alone, and
+// KIT/storyboard/serve.py <project or folder> --port <n> (plan Task 12): as Reel Kit's own, it says the address it serves, on 127.0.0.1 alone, and
 // keeps running until it is stopped (here at most 20 seconds). It listens on nothing: no test takes a port. With the scenario `go`, it
-// writes what the page's "Looks good: render it" would: { beat: "all", text: "go", at } added to <project>/storyboard/notes.json.
+// writes what the page's "Looks good: render it" would: { beat: "all", text: "go", at } added to <project>/storyboard/notes.json. With
+// the scenario `stubborn` it does not stop when it is asked to (SIGTERM does nothing): only a kill ends it before its 20 seconds.
 SCRIPTS["serve.py"] = (argv) => {
   const { value: port, rest } = flagged(argv, ["--port"]);
   const [project] = rest;
-  const sb = join(resolve(String(project ?? "")), "storyboard");
+  // As Reel Kit's own: the folder's storyboard/ when it has one, else the folder itself.
+  const root = resolve(String(project ?? ""));
+  const sb = existsSync(join(root, "storyboard")) && statSync(join(root, "storyboard")).isDirectory() ? join(root, "storyboard") : root;
   if (!existsSync(join(sb, "index.html"))) stop(`nothing to review yet: ${sb}/index.html doesn't exist (build the storyboard or the style board first)`);
   const notes = join(sb, "notes.json");
   process.stdout.write(`Storyboard: http://127.0.0.1:${port ?? 8765}/   (notes -> ${notes})\n`);
@@ -184,7 +257,9 @@ SCRIPTS["serve.py"] = (argv) => {
     writeFileSync(notes, JSON.stringify([...kept, { beat: "all", text: "go", at: new Date().toISOString().slice(0, 19) }], null, 1));
   }
   setTimeout(() => process.exit(0), 20000);
-  process.on("SIGTERM", () => process.exit(0));
+  process.on("SIGTERM", () => {
+    if (!scenes.has("stubborn")) process.exit(0);
+  });
 };
 
 if (!Object.hasOwn(SCRIPTS, name)) stop(`reel-kit stand-in: no stand-in for ${name || "a script"}`, 2);

@@ -636,6 +636,14 @@ describe("reelKitReady: whether jobs may run on this Mac's Reel Kit", () => {
     assert.equal(reelKitReady(w.home), false, "the venv names another kit's pipeline");
     writeFileSync(pth, `${join(kitDir(w.home), "pipeline")}\n`);
     assert.equal(reelKitReady(w.home), true);
+    // An npx as a Reel Kit set up before Studio ran HyperFrames for the worker left it: it would start HyperFrames itself, inside the
+    // worker's sandbox, where its Chrome can't run. Not ready until the install writes it anew.
+    const npx = join(binDir(w.home), "npx");
+    const asking = readFileSync(npx, "utf8");
+    writeFileSync(npx, `#!/bin/sh\nif [ "$1" = "-y" ]; then\n  shift 2\n  exec node cli "$@"\nfi\nexit 1\n`);
+    assert.equal(reelKitReady(w.home), false, "its npx does not ask Studio");
+    writeFileSync(npx, asking);
+    assert.equal(reelKitReady(w.home), true);
     // An install running holds it: its lock, held by a live run.
     mkdirSync(dirname(installLockFile(w.home)), { recursive: true });
     writeFileSync(installLockFile(w.home), JSON.stringify({ pid: process.pid, command: "reelkit install" }));

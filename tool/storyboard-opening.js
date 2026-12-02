@@ -29,7 +29,7 @@
 // once (recordUrl) and kept by every later version.
 //
 // This file imports only Node's own modules and never.js, as the guard loads it for every call.
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, isAbsolute, join, normalize, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -432,18 +432,34 @@ function ownFolder(parent, name) {
     names are copied, each a plain file reached by no link; `files` are their names, index.html left out. A storyboard the same as the one
     staged for it (every file's name and hash) is not staged again: its stage is given back (reused). The version is `version` when given,
     else the next after the page's last. The page keeps the URL recorded for it. Throws, staging nothing, for a name files.json may not
-    give, a file that is a link or not there, a Storyboards or slug folder that is not her folder's own, or a registry that can't be read. */
-export function stagePage(home, folder, { from, slug, version, kind = "storyboard", episode = "", title = "", beforeWrite = () => {} }) {
+    give, a file that is a link or not there, a Storyboards or slug folder that is not her folder's own, or a registry that can't be read.
+    `holder` (optional) is the folder `from` is in, as its device and inode ("dev:ino"), from a caller that is in that folder: nothing
+    is staged when the path leads to another folder by now. */
+export function stagePage(home, folder, { from, slug, version, kind = "storyboard", episode = "", title = "", holder, beforeWrite = () => {} }) {
   if (typeof slug !== "string" || !SLUG.test(slug)) throw new Error(`stagePage: ${JSON.stringify(slug)} is not a slug`);
   if (!KINDS.includes(kind)) throw new Error(`stagePage: ${JSON.stringify(kind)} is not a kind of page`);
-  // The folders above the storyboard's are Studio's own (the episode's work folder, the project's); the storyboard folder and all in it
-  // are the worker's, and are looked at part by part.
+  // The storyboard folder and all in it are the worker's, and are looked at part by part. The folder it is in (an edit's project, a
+  // change's style/) is in a worker's write root too, and its path is resolved here, a link at it followed: a caller that holds
+  // that folder gives `holder`, and what the path leads to is then that folder or nothing is staged. (An edit's storyboard is
+  // staged by its project's path: what is at that path outside a job is the recorded root's question.)
   if (typeof from !== "string" || !isAbsolute(from) || normalize(from) !== from || from === sep) throw new Error("stagePage: the storyboard is not a whole path");
   let source;
   try {
     source = join(realpathSync.native(dirname(from)), basename(from));
   } catch {
     throw new Error("stagePage: the storyboard's project is not there");
+  }
+  // `holder`, when it is given: the folder the storyboard's folder is in, as the caller holds it (its device and inode, taken by a
+  // caller that is in that very folder). The path above was resolved a moment after the caller took it, and a link put at it in
+  // between was followed without a word: what it led to is looked at here, and is that folder or nothing is staged.
+  if (holder !== undefined) {
+    let held;
+    try {
+      held = statSync(dirname(source));
+    } catch {
+      throw new Error("stagePage: the storyboard's project is not there");
+    }
+    if (`${held.dev}:${held.ino}` !== holder) throw new Error("stagePage: the storyboard is not in the folder it was taken from");
   }
   if (!noLinkOnTheWay(source, "folder")) throw new Error("stagePage: the storyboard is not a folder reached by no link");
   from = source;

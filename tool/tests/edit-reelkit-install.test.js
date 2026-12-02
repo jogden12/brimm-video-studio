@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { COMMAND_NAMES, HELP, editMain } from "../edit.js";
 import { UNSCOPED, gateFor } from "../gate.js";
-import { PIN, folderFingerprint, kitDir, pinFrom, reelKitHome } from "../reel-kit.js";
+import { PIN, binDir, folderFingerprint, kitDir, npxShim, pinFrom, reelKitHome } from "../reel-kit.js";
 import { INSTALL_WHY, STEP_IDS } from "../reel-kit-install.js";
 import { INSTALL_SAY, installLockFile, installResultFile, newPinOf } from "../reel-kit-commands.js";
 import { workFolder } from "../settings.js";
@@ -95,6 +95,12 @@ function mac() {
     return { code: 22 };
   };
   return t;
+}
+
+/** Puts the npx a whole install leaves in Reel Kit's tools/bin: the one that asks Studio for HyperFrames inside a worker. */
+function askingNpx(t) {
+  mkdirSync(binDir(t.home), { recursive: true });
+  writeFileSync(join(binDir(t.home), "npx"), npxShim({ node: NODE, cli: "/made/up/hyperframes.mjs", version: PIN.hyperframes.version }));
 }
 
 /** The detached half the first half started, run here: the argv after edit.js, with the stand-ins. */
@@ -305,12 +311,31 @@ describe("reelkit install", () => {
     const failed = await reelkit(t, ["status"]);
     assert.equal(failed.code, 0);
     assert.ok(failed.said.includes(INSTALL_WHY.leftAsWas), failed.said.join("\n"));
-    // A whole install's credit line is said once.
+    // A whole install's credit line is said once (with the npx that asks Studio in place, as a whole install leaves it).
+    askingNpx(t);
     writeFileSync(installResultFile(t.home), JSON.stringify({ version: 1, state: "done", kit: "1.2.0", lines: ["Reel Kit's own check: done."], credit: "Reel Kit is part of a made-up course.", creditShown: false, leftOver: [] }));
     const first = await reelkit(t, ["status"]);
     assert.ok(first.said.includes("Reel Kit is part of a made-up course."), first.said.join("\n"));
     const second = await reelkit(t, ["status"]);
     assert.ok(!second.said.includes("Reel Kit is part of a made-up course."), second.said.join("\n"));
+  });
+
+  it("says Reel Kit needs setting up again, as a start does, while this Mac's npx is the old one that doesn't ask Studio", async () => {
+    const t = mac();
+    const done = { version: 1, state: "done", kit: "1.2.0", lines: ["Reel Kit's own check: done."], credit: "", creditShown: true, leftOver: [] };
+    writeFileSync(installResultFile(t.home), JSON.stringify(done));
+    // No npx at all, then one set up before RK21's option 1: it starts HyperFrames itself.
+    const none = await reelkit(t, ["status"]);
+    assert.deepEqual([none.code, none.said], [0, [INSTALL_SAY.again("1.2.0")]]);
+    mkdirSync(binDir(t.home), { recursive: true });
+    writeFileSync(join(binDir(t.home), "npx"), `#!/bin/sh\nexec /made/up/node /made/up/hyperframes.mjs "$@"\n`);
+    const old = await reelkit(t, ["status"]);
+    assert.deepEqual(old.said, [INSTALL_SAY.again("1.2.0")]);
+    for (const line of old.said) assert.doesNotMatch(line, PLAIN, line);
+    // The npx that asks Studio: set up.
+    askingNpx(t);
+    const now = await reelkit(t, ["status"]);
+    assert.deepEqual(now.said, [INSTALL_SAY.done("1.2.0"), "Reel Kit's own check: done."]);
   });
 
   it("never names a path or a command for her to type", async () => {

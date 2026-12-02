@@ -6,8 +6,9 @@
 // tool/reel-kit/worker-guard.mjs, that answers every call by `workerDecision`, and Claude Code's own OS sandbox around every command
 // (workerSandbox): no network, writes only in the project and the run's temp folder, no reads of the gated places. The sandbox is the
 // real limit: every pipeline script runs the project's edit.py, which the worker writes, so a script the hook lets run can do whatever
-// Python can. The hook is a guardrail on top. Whether HyperFrames' headless Chrome works inside this sandbox is the by-hand spike RK21,
-// before any real run. The lists and the hook's table both come from WORKER_TOOLS, so they cannot drift; the hook is the stricter of
+// Python can. The hook is a guardrail on top. HyperFrames' headless Chrome can't run inside this sandbox (RK21's first run, 2026-11-24),
+// and nothing is let out of it: the worker's npx asks Studio, and Studio runs every HyperFrames call itself, under its own profile and
+// by this same table (hfDecision below; reel-kit-hf.js). The lists and the hook's table both come from WORKER_TOOLS, so they cannot drift; the hook is the stricter of
 // the two, as it judges every path by its real path. It never says "allow": a call it lets pass is still the lists' to allow.
 //
 // What it allows, and nothing else:
@@ -19,10 +20,11 @@
 //   - Bash for one program and its words, nothing a shell would act on (no `;`, `&&`, `||`, `|`, backticks, `$`, redirects, a trailing `&`,
 //     new lines, globs, `~`, single quotes, an assignment before the program): Reel Kit's Python with one of its pipeline scripts and the
 //     project first; Studio's ffmpeg and ffprobe in Reel Kit's tools/bin; the pinned HyperFrames' check, lint and snapshot, through that
-//     folder's npx, run in the project's public/ or a card's or effect's folder, and its render only for a card, in the card's folder and
-//     into it (Studio renders the video itself); `/bin/cp` (or `-R`) of one source from the kit, the project or REEL_KIT_HOME's vendor,
-//     style, fx or cards, into the project, as Reel Kit's card brief starts a card; and `cd` into those folders. Each word that names a
-//     file must be inside the project (ffprobe may read the kit too).
+//     folder's npx, with the folder named in the command (`--in`): the project's public/, a card's or an effect's folder or an
+//     effect's sandbox's public/, and its render only for a card, in the card's folder and into it (Studio renders the video
+//     itself); `/bin/cp` (or `-R`) of one source from the kit, the project or REEL_KIT_HOME's vendor, style, fx or cards, into the
+//     project, as Reel Kit's card brief starts a card. Never `cd`: the worker's shell stays in the project's folder
+//     (NAME_THE_FOLDER says why). Each word that names a file must be inside the project (ffprobe may read the kit too).
 //   - In a style job alone (its project a working copy of her pack, under REEL_KIT_HOME's style-work/: styleJob), Reel Kit's own
 //     pipeline/style.py, through Studio's offline wrapper (styleWrapperOf), on the copy's style.json and onboarding/board.py with `--pack` the copy's style/, each in the shape its own help
 //     gives, and none of the edit's pipeline scripts; never onboarding/refs.py, which fetches links (yt-dlp).
@@ -57,8 +59,10 @@ export const PROTOCOLS = Object.freeze(["-protocol_whitelist", "file,pipe"]);
     input (lavfi) or names the network. */
 const FORMATS = new Set(["null", "mp4", "mov", "ipod", "wav", "mp3", "adts", "flac", "aiff", "image2", "mjpeg", "png", "apng", "gif", "webp", "webm", "matroska", "s16le", "f32le", "rawvideo"]);
 /** Studio's own names in a project, which nothing the worker runs may write (studioOwn judges the hook's calls by them; the sandbox's
-    denyWrite and the Edit() deny rules name them for everything else). */
-export const OWN_NAMES = Object.freeze(["studio.json", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude", ".mcp.json", ".git", ".npmrc"]);
+    denyWrite and the Edit() deny rules name them for everything else). A `.env` is one: HyperFrames reads the one in the folder it is
+    run in before any command and takes from it the program it starts as its browser, its ffmpeg and node's own options (the RK21
+    design review, 2026-12-01), for Studio's runs and, later, for the HyperFrames app's own agent, which has no profile around it. */
+export const OWN_NAMES = Object.freeze(["studio.json", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude", ".mcp.json", ".git", ".npmrc", ".env"]);
 /** A name as it is, in small letters and in capitals: the Mac's disk takes a name in any case, and a rule names one spelling. */
 const cases = (name) => [...new Set([name, name.toLowerCase(), name.toUpperCase()])];
 /** Deny rules for making Studio's own names anywhere under each place the worker may write (the project and, given, the run's temp
@@ -74,10 +78,32 @@ const ownEditRules = (...roots) => roots.filter(Boolean).flatMap((path) => bothS
 const CP = "/bin/cp";
 /** REEL_KIT_HOME's folders a copy may come from: GSAP, the style, her own effects and cards. */
 const COPY_HOME = Object.freeze(["vendor", "style", "fx", "cards"]);
+/** REEL_KIT_HOME's folders Read, Glob and Grep may look in: her own library of cards and effects, each with its LIBRARY.md, which Reel
+    Kit's briefs read beside the kit's (`HOME/cards/LIBRARY.md`, `HOME/fx/LIBRARY.md`). Read only: nothing of REEL_KIT_HOME is ever
+    written, and the rest of it (its trials/ holds a key) is never looked in. The sandbox already lets a command read both (HOME_READS). */
+export const LIBRARY_HOME = Object.freeze(["cards", "fx"]);
 /** What the refusal of an agent not in the foreground says. */
 export const FOREGROUND = "Studio's Reel Kit worker runs its helper agents in the foreground only: pass run_in_background: false.";
 /** The words Reel Kit's npx is asked for (its common.py), which the npx in tools/bin serves alone. */
 const HF_WORDS = ["-y", `hyperframes@${PIN.hyperframes.version}`];
+
+/** How the worker and its helper agents name the folder of a HyperFrames call of their own: two words of Studio's, before the two the
+    npx serves (reel-kit.js npxShim goes into the folder itself). */
+const HF_IN = "--in";
+/** What a cd, and a HyperFrames call with no folder named, is told. The worker's shell never leaves the project's folder: Claude
+    Code makes a folder of its own, .claude, in whatever folder a command of its is run in (reel-kit-worker-own.js), Reel Kit's
+    fxsandbox.py and fxclip.py link every entry of public/ and of an effect's sandbox's public/ into another folder, and the
+    sandbox refuses a link under that name, so a command run in public/ made the next effect's script die (RK21's second run).
+    A helper agent's shell is put back in the project's folder after every call, so it could never get to its card's folder. */
+export const NAME_THE_FOLDER = `Never cd: your shell stays in PROJECT. Name the folder of a HyperFrames call in the command itself, as itself: its whole path from PROJECT in double quotes, with no / at its end: "BIN/npx" ${HF_IN} "<folder>" ${HF_WORDS.join(" ")} <its words>.`;
+/** What a Glob or a Grep is told when its pattern is a whole path, or climbs out of its folder: the folder goes in `path`. */
+export const PATTERN_RELATIVE = "Glob and Grep: path is the folder's whole path and the pattern is relative to it (**/*.md), never one that starts with / or ~ or holds ..";
+/** The built-in tools the worker is offered, as Claude Code's --tools takes them: what WORKER.md lists, and no other. Claude Code
+    2.1.318 offers a headless run no Glob and no Grep unless the launch names them: it puts find and grep in Bash in their place
+    (its own program text; the real worker's first line in RK21's second run), which the guard refuses, so the worker could list
+    nothing. It also offers tools the worker never needs (ToolSearch, TaskStop, EnterWorktree and others). Naming the tools
+    allows nothing: the settings file's lists and the hook decide every call. */
+export const WORKER_OFFERED = Object.freeze(["Read", "Write", "Edit", "Glob", "Grep", "Bash", "Agent"]);
 
 /** The tools the worker is never given, by name, as Claude Code's --disallowedTools takes them. */
 export const NEVER_TOOLS = Object.freeze(["WebFetch", "WebSearch", "Artifact", "ArtifactComments", "ArtifactData", "mcp__*", "Skill", "NotebookEdit", "Monitor",
@@ -123,12 +149,13 @@ export function WORKER_TOOLS({ project, kit, rkHome, bin, tmp }) {
     ? [`Bash(${q(p.python)} ${q(p.style)} ${q(join(project, "style", "style.json"))})`, `Bash(${q(p.python)} ${q(p.board)} --pack ${q(join(project, "style"))})`]
     : WORKER_SCRIPTS.flatMap((name) => both(`${q(p.python)} ${q(p.script(name))} ${q(project)}`));
   const allowed = [
-    `Read(/${project}/**)`, `Read(/${kit}/**)`, `Edit(/${project}/**)`, `Write(/${project}/**)`,
+    `Read(/${project}/**)`, `Read(/${kit}/**)`, ...LIBRARY_HOME.map((name) => `Read(/${join(rkHome, name)}/**)`), `Edit(/${project}/**)`, `Write(/${project}/**)`,
     ...scripts,
     `Bash(${q(p.ffmpeg)} ${PROTOCOLS.join(" ")} *)`, `Bash(${q(p.ffprobe)} ${PROTOCOLS.join(" ")} *)`,
-    ...HF_COMMANDS.flatMap((command) => both(`${q(p.npx)} ${HF_WORDS.join(" ")} ${command}`)),
-    `Bash(${q(p.npx)} ${HF_WORDS.join(" ")} render *)`, `Bash(${CP} *)`,
-    `Bash(cd ${q(project)})`, `Bash(cd ${q(join(project, "public"))})`, `Bash(cd ${q(`${project}/cards/*`)})`, `Bash(cd ${q(`${project}/fx/*`)})`,
+    // HyperFrames, its folder named: the folders the hook admits for the worker's own calls (inFolder), and a render in a card's alone.
+    ...[join(project, "public"), `${project}/cards/*`, `${project}/fx/*`, `${project}/work/sandbox/*/public`]
+      .flatMap((folder) => HF_COMMANDS.flatMap((command) => both(`${q(p.npx)} ${HF_IN} ${q(folder)} ${HF_WORDS.join(" ")} ${command}`))),
+    `Bash(${q(p.npx)} ${HF_IN} ${q(`${project}/cards/*`)} ${HF_WORDS.join(" ")} render *)`, `Bash(${CP} *)`,
     "Agent(general-purpose)"
   ];
   return { allowed, disallowed: [...NEVER_TOOLS, ...ownEditRules(project, tmp)], programs: p };
@@ -190,7 +217,8 @@ function rootsOf(ctx) {
   const styleWork = realOf(join(String(ctx.rkHome), STYLE_WORK));
   // A style job's project is a folder directly under REEL_KIT_HOME's style-work/, by its real path.
   const style = project !== null && styleWork !== null && dirname(project) === styleWork;
-  return { project, kit, style, public: project && join(project, "public"), cards: project && join(project, "cards"), fx: project && join(project, "fx"), copyFrom: [kit, project, ...home] };
+  const library = LIBRARY_HOME.map((name) => realOf(join(String(ctx.rkHome), name)));
+  return { project, kit, style, public: project && join(project, "public"), cards: project && join(project, "cards"), fx: project && join(project, "fx"), copyFrom: [kit, project, ...home], readable: [project, kit, ...library] };
 }
 
 /** A glob pattern that stays where it is looked in: not whole, no `~`, no `..`. */
@@ -246,7 +274,7 @@ function wordsStayIn(words, cwd, roots, projectReal) {
     if (text.startsWith("/") && fits(realOf(text))) continue;
     // Anything else holds nothing ffmpeg or HyperFrames reads as more than one thing (a list, a quote, a stream specifier, a glob), and
     // names no protocol (`http:`, `tcp:`, `concat:`, `file:`), at its start or after a flag's `=`.
-    if (/[|'[\];<>*]/.test(text) || SCHEME.test(text) || (text.startsWith("-") && SCHEME.test(text.slice(text.indexOf("=") + 1)))) return false;
+    if (/[|'[\];<>*]/.test(text) || (SCHEME.test(text) && !STREAM.test(text)) || (text.startsWith("-") && SCHEME.test(text.slice(text.indexOf("=") + 1)))) return false;
     for (const piece of text.split(/[=:,]/)) {
       if (piece === "" || piece.startsWith("-")) continue;
       if (piece.split("/").includes("..")) return false;
@@ -258,6 +286,9 @@ function wordsStayIn(words, cwd, roots, projectReal) {
 
 /** A protocol's name at the start of a word: letters, then `:`. */
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
+/** A stream specifier by kind and number, as Reel Kit's card brief gives ffprobe (`-select_streams v:0`): one letter, then numbers. No
+    protocol is named so. */
+const STREAM = /^[vVasdt](?::[0-9]+)+$/;
 
 /** Whether the words after ffmpeg's or ffprobe's program keep it to files and pipes: they start with the whitelist (PROTOCOLS); for ffmpeg
     every `-i` has the whitelist among its own options (since the input before it); no other whitelist or blacklist, no `-safe`, no option
@@ -291,7 +322,7 @@ function protocolsKept(args, ffmpeg) {
 /** Whether `words[i]` is `text`, spelled as the lists spell it: quoted for a path, bare for any other word. */
 const spelled = (word, text, quoted) => word !== undefined && word.text === text && word.quoted === quoted;
 
-/** Whether a folder is one the worker may cd into or run HyperFrames in: public/, or a folder under cards/ or fx/ (and, for cd, the project). */
+/** Whether a folder is one of the worker's own for HyperFrames: public/, or a folder under cards/ or fx/. */
 const hfFolder = (roots, real) => real !== null && (real === roots.public || below(roots.cards, real) || below(roots.fx, real));
 
 /** Whether a real path is a folder that is there. */
@@ -313,7 +344,7 @@ const OWN_FOLDED = Object.freeze(OWN_NAMES.map(foldName));
     disk yet; for one that is, ownIds asks the disk too. */
 export const ownName = (name) => {
   const n = foldName(name);
-  return n.startsWith(".studio.json") || OWN_FOLDED.includes(n);
+  return n.startsWith(".studio.json") || n.startsWith(".env.") || OWN_FOLDED.includes(n);
 };
 
 /** One file on the disk, by its device and inode. */
@@ -378,25 +409,120 @@ function copyAnswer(words, cwd, roots) {
   return recursive ? cleanTree(from) : !ownName(basename(from)) && !ownOnDisk(dirname(from), basename(from));
 }
 
-/** The hook's answer to HyperFrames' render, with its words after `render`: a card's alone, run in a folder under the project's cards/, with
-    one output (`-o` or `--output`) whose real path is inside that same card's folder, and nothing of the cloud. The video itself is
-    Studio's to render (Task 14). */
-function cardRender(args, cwd, roots) {
-  if (!below(roots.cards, cwd)) return false;
-  const card = join(roots.cards, relative(roots.cards, cwd).split(sep)[0]);
-  const outputs = [];
-  const others = [];
-  for (let i = 0; i < args.length; i++) {
-    const { text, quoted } = args[i];
-    if (!quoted && (text === "-o" || text === "--output")) {
-      if (args[i + 1] === undefined) return false;
-      outputs.push(args[++i].text);
-    } else if (!quoted && /^(?:-o|--output)=/.test(text)) outputs.push(text.slice(text.indexOf("=") + 1));
-    else others.push(args[i]);
+/** The sandbox of a showcase effect that the real path `real` is the `name` folder of (Reel Kit's fxsandbox.py makes
+    `<project>/work/sandbox/<sandbox>/`, with its own `public/`, and fxclip.py its `clip/` and `clips/`), or null. */
+function sandboxOf(roots, real, name) {
+  if (roots.project === null || real === null) return null;
+  const parts = relative(roots.project, real).split(sep);
+  return parts.length === 4 && parts[0] === "work" && parts[1] === "sandbox" && parts[3] === name ? join(roots.project, "work", "sandbox", parts[2]) : null;
+}
+
+/** Whether the worker's own command may name the folder at the real path `real` for a HyperFrames call (--in): one that is there,
+    and is public/, a card's or an effect's folder, or an effect's sandbox's public/. These are the folders it could go into
+    while it still changed folder, and no other: Studio's table also runs HyperFrames in an effect's sandbox's clip/ and, in a
+    style job, in a board's folder, but only Reel Kit's own scripts ask for those. */
+const inFolder = (roots, real) => isFolder(real) && (hfFolder(roots, real) || sandboxOf(roots, real, "public") !== null);
+
+/** Whether a folder is one HyperFrames' check, lint or snapshot may run in: the worker's own (hfFolder: public/, a card's or an
+    effect's folder), a showcase effect's sandbox's public/ (fxsandbox.py's snapshots, and the brief's check there), and, in a style job
+    alone, a folder directly under the copy's style/board/_work/ (board.py's frames). */
+const checkFolder = (roots, real) => hfFolder(roots, real) || sandboxOf(roots, real, "public") !== null
+  || (roots.style && real !== null && dirname(real) === join(roots.project, "style", "board", "_work"));
+
+/** The times a snapshot is asked for, as Reel Kit writes them: seconds, comma between, no sign, at most 1,999. storyboard.py asks for
+    every beat's frames (up to three a beat) in one call, so a long edit asks for hundreds. A request may be no more than 16 KB
+    (reel-kit-hf.js), which about 2,000 such times fill, so that bounds it too. */
+const TIMES = /^(?:0|[1-9]\d{0,4})(?:\.\d{1,6})?(?:,(?:0|[1-9]\d{0,4})(?:\.\d{1,6})?){0,1998}$/;
+/** A render's capture workers: 1 to 24, as HyperFrames itself caps them. */
+const WORKERS = /^(?:[1-9]|1\d|2[0-4])$/;
+/** The options of each command the table admits, by every spelling: what its value must be (a pattern, a list, or "path": the one
+    output), null for one that takes none. Reel Kit's own shapes and nothing else of HyperFrames 0.8.139's (read from its code,
+    2026-12-01: `docs/superpowers/notes`): its other options reach other folders (`--output`, `--against`, `--variables-file`,
+    `--frames-cache-dir`), other compositions (`--composition`), other programs (`--docker`, `--browser-gpu`, `--proxy`) or the web
+    (`--describe` left out or true sends a snapshot's frames to a model; `--url`). */
+const HF_OPTIONS = Object.freeze({
+  check: {},
+  lint: {},
+  snapshot: { "--at": { key: "at", value: TIMES }, "--no-end": { key: "noEnd", value: null }, "--describe": { key: "describe", value: ["false"] } },
+  render: {
+    "-q": { key: "quality", value: ["draft", "looks", "delivery"] }, "--quality": { key: "quality", value: ["draft", "looks", "delivery"] },
+    "--quiet": { key: "quiet", value: null },
+    "-w": { key: "workers", value: WORKERS }, "--workers": { key: "workers", value: WORKERS },
+    "-o": { key: "output", value: "path" }, "--output": { key: "output", value: "path" }
   }
-  if (outputs.length !== 1 || outputs[0].split("/").includes("..") || SCHEME.test(outputs[0]) || /[|'[\];<>*]/.test(outputs[0])) return false;
-  if (others.some((w) => /cloud|lambda|publish|upload|share/i.test(w.text))) return false;
-  return below(card, realOf(isAbsolute(outputs[0]) ? outputs[0] : join(cwd, outputs[0]))) && wordsStayIn(others, cwd, [roots.project], roots.project);
+});
+/** What each command must be given. */
+const HF_NEEDS = Object.freeze({ check: [], lint: [], snapshot: ["at", "describe"], render: ["output"] });
+
+/** The options `words` give the command `command`, `{ key: value }` (true for one that takes none), or null when they are not a shape
+    the table admits: a word that is no option of the command's (a folder or a file named on its own, `--`, an option written with `=`,
+    any option not listed), an option given twice, one in quotes, a value that is not what the option takes, or a needed one left out. */
+function hfOptions(command, words) {
+  const known = HF_OPTIONS[command];
+  const given = {};
+  for (let i = 0; i < words.length; i++) {
+    const { text, quoted } = words[i];
+    const option = quoted || !Object.hasOwn(known, text) ? null : known[text];
+    if (option === null || Object.hasOwn(given, option.key)) return null;
+    if (option.value === null) {
+      given[option.key] = true;
+      continue;
+    }
+    const value = words[++i]?.text;
+    if (typeof value !== "string" || value === "") return null;
+    if (option.value instanceof RegExp ? !option.value.test(value) : Array.isArray(option.value) ? !option.value.includes(value) : value.startsWith("-") || value.includes("\0")) return null;
+    given[option.key] = value;
+  }
+  return HF_NEEDS[command].every((key) => Object.hasOwn(given, key)) ? given : null;
+}
+
+/** Whether a render's output `output`, as it was written, run in `cwd` (real), is a new or plain `.mp4` file directly inside `into`
+    (real): judged by its real path, never by its letters (a project's name may hold an apostrophe or a bracket, and nothing here goes
+    through a shell); no `..` in it; not one of Studio's own names; and neither a folder nor a link there already, as HyperFrames puts a
+    folder at its output's path away and writes through a link. */
+function outputInto(output, cwd, into, roots) {
+  if (output.split("/").includes("..") || !/\.mp4$/.test(output)) return false;
+  const path = isAbsolute(output) ? output : join(cwd, output);
+  const real = realOf(path);
+  if (real === null || dirname(real) !== into || studioOwn(roots.project, real)) return false;
+  try {
+    const there = lstatSync(path);
+    return there.isFile();
+  } catch (e) {
+    return e.code === "ENOENT";
+  }
+}
+
+/** The one table for HyperFrames, the hook's (the worker's own command) and Studio's (what the worker's npx asks, for the worker and for
+    Reel Kit's Python alike: hfDecision): why it may NOT be run with `words` (what follows `npx -y hyperframes@<pin>`: its command first)
+    in the folder `cwd` (real), as a fixed word, or "" when it may. Exactly the shapes Reel Kit makes:
+    - `check` and `lint`, with no other word, and `snapshot --at <times> [--no-end] --describe false`, in the project's public/, a card's
+      or an effect's folder, an effect's sandbox's public/, or (a style job) a board's work folder: "folder" otherwise;
+    - `render [-q draft|looks|delivery] [--quiet] [-w <1-24>] -o <file>.mp4`, for a card (run under its folder in cards/, the output
+      directly in that card's own folder) or an effect's clip (run in its sandbox's clip/, the output directly in that sandbox's
+      clips/): "folder" for any other folder, the video's own public/ and a link to it among them (Studio renders the video, Task 14),
+      "output" for any other output. The table judges folders, never what they hold: a card's folder that holds a copy of the
+      video's composition renders the video. That the worker never renders the video itself is held by its prompt (WORKER.md) and
+      by Studio's review of the cards, not by this table;
+    - "words" for anything else after a command it knows: no folder or file named on its own (HyperFrames takes one as the project to
+      work on, so the video could be rendered from a card's folder), no other option;
+    - "cutout" for `remove-background` (cutout.py's, and board.py's: the model it needs is not set up on any Mac, and whether Studio
+      serves it is Jason's to decide) and "browser" for `browser` (an effect's own script asking where the browser is, to start it
+      itself): each refused in its own plain line;
+    - "command" for every other command (publish, cloud, lambda, cloudrun, auth, preview, open, …). */
+function hfWhy(words, cwd, roots) {
+  const [command, ...rest] = words;
+  if (command === undefined || command.quoted) return "command";
+  if (command.text === "remove-background") return "cutout";
+  if (command.text === "browser") return "browser";
+  if (!Object.hasOwn(HF_OPTIONS, command.text)) return "command";
+  const given = hfOptions(command.text, rest);
+  if (given === null) return "words";
+  if (command.text !== "render") return checkFolder(roots, cwd) ? "" : "folder";
+  const card = below(roots.cards, cwd) ? join(roots.cards, relative(roots.cards, cwd).split(sep)[0]) : null;
+  const into = card ?? (sandboxOf(roots, cwd, "clip") === null ? null : join(sandboxOf(roots, cwd, "clip"), "clips"));
+  if (into === null) return "folder";
+  return outputInto(given.output, cwd, into, roots) ? "" : "output";
 }
 
 /** The hook's answer to a Bash command run in `cwd`, by the table. */
@@ -407,11 +533,8 @@ function bashAnswer(command, cwd, ctx, roots) {
   if (!within(roots.project, cwdReal)) return false;
   const p = WORKER_TOOLS(ctx).programs;
   const [first] = words;
-  if (spelled(first, "cd", false)) {
-    if (words.length !== 2 || !words[1].quoted) return false;
-    const to = realOf(words[1].text);
-    return isFolder(to) && (to === roots.project || hfFolder(roots, to));
-  }
+  // The worker never changes folder (NAME_THE_FOLDER).
+  if (spelled(first, "cd", false)) return NAME_THE_FOLDER;
   if (spelled(first, CP, false)) return copyAnswer(words, cwdReal, roots);
   if (!first.quoted) return false;
   if (first.text === p.python && roots.style) {
@@ -430,10 +553,18 @@ function bashAnswer(command, cwd, ctx, roots) {
   if (first.text === p.ffmpeg) return protocolsKept(words.slice(1), true) && wordsStayIn(words.slice(1), cwdReal, [roots.project], roots.project);
   if (first.text === p.ffprobe) return protocolsKept(words.slice(1), false) && wordsStayIn(words.slice(1), cwdReal, [roots.project, roots.kit], roots.project);
   if (first.text === p.npx) {
-    if (!spelled(words[1], HF_WORDS[0], false) || !spelled(words[2], HF_WORDS[1], false) || words[3] === undefined || words[3].quoted) return false;
-    if (words.slice(4).some((w) => w.text === "--url" || w.text.startsWith("--url="))) return false;
-    if (words[3].text === "render") return cardRender(words.slice(4), cwdReal, roots);
-    return HF_COMMANDS.includes(words[3].text) && hfFolder(roots, cwdReal) && wordsStayIn(words.slice(4), cwdReal, [roots.project], roots.project);
+    // A HyperFrames call of the worker's own names its folder, and is judged by the same table against that folder, by its real
+    // path, never against the folder the shell is in. Without one it is refused wherever the shell is.
+    if (!spelled(words[1], HF_IN, false)) return NAME_THE_FOLDER;
+    const named = words[2];
+    if (named === undefined || !named.quoted || !isAbsolute(named.text)) return false;
+    if (!spelled(words[3], HF_WORDS[0], false) || !spelled(words[4], HF_WORDS[1], false)) return false;
+    // The folder is named as itself, as the allow rules name it: under the project as Studio spells it, with no `.`, `..`, `//` or `/`
+    // at its end, in its own letters, and with no link on the way from the project to it.
+    const to = realOf(named.text);
+    const rest = named.text.slice(ctx.project.length + 1);
+    if (named.text !== resolve(named.text) || !named.text.startsWith(`${ctx.project}/`) || to !== join(roots.project, rest)) return NAME_THE_FOLDER;
+    return inFolder(roots, to) && hfWhy(words.slice(5), to, roots) === "";
   }
   return false;
 }
@@ -466,7 +597,7 @@ function allows(input, ctx) {
   switch (tool) {
     case "Read": {
       const real = realOf(args.file_path);
-      return within(roots.project, real) || within(roots.kit, real);
+      return roots.readable.some((root) => within(root, real));
     }
     case "Write":
     case "Edit": {
@@ -478,7 +609,8 @@ function allows(input, ctx) {
       const where = realOf(args.path ?? input.cwd);
       const patterns = tool === "Glob" ? [args.pattern] : args.glob === undefined ? [] : [args.glob];
       if (tool === "Grep" && typeof args.pattern !== "string") return false;
-      return (within(roots.project, where) || within(roots.kit, where)) && patterns.every(tamePattern);
+      if (!roots.readable.some((root) => within(root, where))) return false;
+      return patterns.every(tamePattern) || (patterns.every((pattern) => typeof pattern === "string") ? PATTERN_RELATIVE : false);
     }
     case "Bash":
       return typeof args.command === "string" && (args.run_in_background === undefined || args.run_in_background === false)
@@ -504,6 +636,61 @@ export function workerDecision(input, ctx) {
   }
 }
 
+// --- What Studio runs of HyperFrames for the worker ---
+
+/** What a refused HyperFrames request is told. */
+export const HF_REFUSED = "Studio's Reel Kit worker does not run HyperFrames that way: only what tool/reel-kit/WORKER.md lists, inside this project.";
+/** What the two refusals with a reason of their own are told, each one fixed line. */
+const HF_REFUSALS = Object.freeze({
+  cutout: "Studio's Reel Kit worker can't run HyperFrames' background removal yet, so the cutout can't be made here: that waits on Jason.",
+  browser: "Studio's Reel Kit worker has no browser to hand to a script: an effect whose own script starts a browser can't be made here."
+});
+/** The one line a refused request is told, by the table's reason `why`. */
+export const hfRefusal = (why) => (typeof why === "string" && Object.hasOwn(HF_REFUSALS, why) ? HF_REFUSALS[why] : HF_REFUSED);
+/** What the log says of each reason. */
+const HF_WHYS = Object.freeze({
+  command: "not a command Studio runs", folder: "not in a folder it may run in", words: "not with those words", output: "its output is not where it may write",
+  cutout: "the cutout is not set up", browser: "no browser is handed to a script", request: "it was not a request Studio reads"
+});
+/** HyperFrames 0.8.139's commands, by name: the only words of a request a log may hold. */
+const HF_NAMES = Object.freeze(["check", "lint", "snapshot", "render", "remove-background", "browser", "init", "add", "catalog", "media-use", "play", "present", "preview",
+  "publish", "open", "catch-up", "beats", "normalize-audio", "inspect", "keyframes", "layout", "info", "compositions", "timeline", "history", "benchmark", "transcribe",
+  "usage", "models", "tts", "docs", "doctor", "clean", "upgrade", "skills", "feedback", "telemetry", "events", "validate", "media-treatment", "grade-compare", "compare",
+  "capture", "lambda", "cloudrun", "cloud", "auth", "figma"]);
+/** What a log says of a refused request with the words `args`, for the table's reason `why`: the reason in fixed words, and its command
+    by name only when HyperFrames has a command of that name. Never the request's own bytes: they are written by code inside the
+    worker's sandbox. */
+export function hfSaid(args, why) {
+  const command = Array.isArray(args) && typeof args[0] === "string" && HF_NAMES.includes(args[0]) ? args[0] : "another command";
+  return `${command}, ${typeof why === "string" && Object.hasOwn(HF_WHYS, why) ? HF_WHYS[why] : HF_WHYS.request}`;
+}
+/** The most words a request may hold. */
+const HF_WORDS_MOST = 200;
+
+/** Studio's answer to a request for HyperFrames from its Reel Kit worker (reel-kit-hf.js: the worker's npx starts nothing itself, since
+    HyperFrames' Chrome can't run in the worker's sandbox; RK21, option 1), by the hook's own table (hfWhy): `request` is `{ cwd, args }`,
+    the folder the npx was run in and its words after `-y hyperframes@<pin>`, both written by code inside the worker's sandbox, so
+    nothing in them is believed: the folder is judged by its real path and must be there, inside the project, and every word by the
+    table. `{ decision: "run", cwd, why: "", reason: "" }`, `cwd` the real folder to run it in, or `{ decision: "refuse", cwd: null,
+    why, reason }`, `why` the table's fixed word ("request" for one that is no request at all) and `reason` the one line it is told
+    (hfRefusal). `ctx` is `{ project, kit, rkHome, bin }`, as WORKER_TOOLS takes it. Anything it cannot judge is refused. */
+export function hfDecision(request, ctx) {
+  const refuse = (why) => ({ decision: "refuse", cwd: null, why, reason: hfRefusal(why) });
+  try {
+    if (!isObject(request) || typeof request.cwd !== "string" || !Array.isArray(request.args)) return refuse("request");
+    const { args } = request;
+    if (args.length === 0 || args.length > HF_WORDS_MOST || args.some((word) => typeof word !== "string" || /\p{Cc}/u.test(word))) return refuse("request");
+    const roots = rootsOf(ctx);
+    if (roots.project === null || roots.kit === null) return refuse("request");
+    const cwd = realOf(request.cwd);
+    if (!within(roots.project, cwd) || !isFolder(cwd)) return refuse("folder");
+    const why = hfWhy(args.map((text) => ({ text, quoted: false })), cwd, roots);
+    return why === "" ? { decision: "run", cwd, why: "", reason: "" } : refuse(why);
+  } catch {
+    return refuse("request");
+  }
+}
+
 // --- How claude is started ---
 
 /** REEL_KIT_HOME's folders the worker's commands may read: its Pythons, tools, models, GSAP, the style, her effects and cards, and the
@@ -520,9 +707,11 @@ const HOME_READS = Object.freeze([".venv", ".venv-mp", "tools", "models", "vendo
     `facts`: settings.js factsOf), the checkout, the worker settings' folder and her folder, as her folder's open lock has them (studio.js
     openSettingsOf); and only these are let back in, as the open lock's allowRead carves out of its denyRead: the project, the run's temp
     folder, the kit, Reel Kit's own HyperFrames, HyperFrames' Chrome (~/.cache/hyperframes/chrome alone: its history/ holds every
-    HyperFrames project on the Mac; fonts/ and background-removal/ wait on RK21), REEL_KIT_HOME's HOME_READS and the three places
+    HyperFrames project on the Mac; fonts/ and background-removal/ were not needed in RK21's first run), REEL_KIT_HOME's HOME_READS and the three places
     Bash itself needs (places.js bashNeeds). The app's credentials (environment.json's deny list) are taken from every command, as the
-    open lock takes them. Whether HyperFrames' headless Chrome runs inside it is the by-hand spike RK21. */
+    open lock takes them. HyperFrames' headless Chrome can't run inside it (RK21's first run), and it is not widened for it: no
+    `excludedCommands`, no `allowLocalBinding`, no `allowMachLookup`. Studio runs HyperFrames itself (reel-kit-hf.js), and the profile it
+    runs it in reads these same lists (reel-kit-profile.js), which is why HyperFrames' places stay readable here. */
 export function workerSandbox({ checkout, project, kit, rkHome, facts, tmp }) {
   if (!facts || typeof facts.home !== "string" || typeof facts.root !== "string") throw new Error("workerSandbox: this Mac's facts (settings.js factsOf) are needed");
   if (typeof tmp !== "string" || !isAbsolute(tmp)) throw new Error("workerSandbox: tmp must be a whole path");
@@ -583,6 +772,7 @@ export function workerArgs({ settingsFile, disallowed, session, resume }) {
     "-p", "--model", WORKER_MODEL, "--permission-mode", "dontAsk", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "",
     "--settings", settingsFile, "--output-format", "stream-json", "--verbose",
     ...(resume ? ["--resume", resume] : session ? ["--session-id", session] : []),
+    "--tools", WORKER_OFFERED.join(","),
     "--disallowedTools", ...disallowed
   ];
 }

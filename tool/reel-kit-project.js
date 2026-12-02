@@ -17,7 +17,8 @@
 //   - entryOf: the record's entry for an edit, in the shape of a HyperFrames project's (app.js, app-reel.js), with `maker: "reel-kit"`.
 //     Reel Kit's own progress is in the project's studio.json, never in the record;
 //   - projectFolderOf, slugOf, linkProject, versionFor: the project's places and names;
-//   - stateFile, readState, writeState: studio.json, Studio's own, written whole and read the safe way;
+//   - stateFile, readState, writeState (and readStateHere, writeStateHere, inside a pin): studio.json, Studio's own, written whole and
+//     read the safe way, in the project's folder itself (reel-kit-state.js pinned);
 //   - scaffold: the project made, as a step of the queued job;
 //   - compositionFingerprint: what the edit is as Reel Kit built it (Decision 6), recorded when finalize ends ready and after each
 //     render, so that a render refuses an edit changed in HyperFrames since (reel-kit-render.js renderWhy; plan Task 14);
@@ -27,6 +28,7 @@
 //     agent in its public/, and why an episode's edit may not be opened there (any record the gate holds, any session).
 //
 // What she reads holds no path, no flag and no name of a command.
+import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { KEPT, copyOf, fromOf, plainName, projectDirOf } from "./app.js";
@@ -35,7 +37,7 @@ import { mayGoIn } from "./footage.js";
 import { HELD, NOT_FOR_SESSION, gateFor, gated } from "./gate.js";
 import { projectName, sharedRules } from "./project.js";
 import { kitDir, reelKitEnv, reelKitHome, venvPython } from "./reel-kit.js";
-import { compositionFingerprint, readCapped, readState, stateFile } from "./reel-kit-state.js";
+import { compositionFingerprint, pinned, readCapped, readState, readStateHere, stateFile } from "./reel-kit-state.js";
 import { reelKitReady, runCaptured } from "./reel-kit-install.js";
 import { syncPack } from "./reel-kit-style.js";
 import { episodeWork } from "./settings.js";
@@ -188,24 +190,39 @@ export function linkProject(home, slug, dir) {
 
 // --- studio.json ---
 
-/** Write the project's studio.json whole: into a file of its own beside it, then renamed over it, so that it is never read half
-    written. Throws when it cannot be written, and leaves no file of its own behind. */
-export function writeState(dir, state) {
+/** Write the studio.json of the project the process is pinned in (reel-kit-state.js pinned) whole: into a file of its own beside it,
+    then renamed over it, so that it is never read half written. Both by the folder's own names, never by a path. Throws when it
+    cannot be written, and leaves no file of its own behind. */
+export function writeStateHere(state) {
   if (!isObject(state)) throw new Error("writeState: the state is an object");
-  const temporary = join(dir, `.studio.json.${process.pid}.${Date.now()}`);
+  // A name no one can know beforehand: a worker that planted folders under the names a write would use (they were once made of the
+  // runner's pid and the time) could otherwise make every write throw, the last mark of its own job among them.
+  const temporary = `.studio.json.${randomUUID()}`;
   try {
     writeFileSync(temporary, `${JSON.stringify(state, null, 2)}\n`, { flag: "wx" });
-    renameSync(temporary, stateFile(dir));
+    renameSync(temporary, "studio.json");
   } catch (e) {
-    rmSync(temporary, { force: true });
+    try {
+      rmSync(temporary, { force: true });
+    } catch {
+      // What is at that name is not this write's (a folder, say): the write's own error is the one to say.
+    }
     throw e;
   }
+}
+
+/** Write the project `dir`'s studio.json whole, in the folder itself (reel-kit-state.js pinned): never through a link at `dir`, and
+    never anywhere else when its path is pointed elsewhere while it is written. Throws the pin's error (UNPINNED, ENOENT) for a
+    folder it does not go into. */
+export function writeState(dir, state) {
+  if (!isObject(state)) throw new Error("writeState: the state is an object");
+  pinned(dir, () => writeStateHere(state));
 }
 
 /** The folder of the project the record's `entry` names, where its exports are recorded (app.js projectDirOf, Decision 7). */
 export { projectDirOf };
 /** studio.json and the composition's fingerprint, kept in reel-kit-state.js so that exports.js reads them with no import cycle. */
-export { compositionFingerprint, readCapped, readState, stateFile };
+export { compositionFingerprint, pinned, readCapped, readState, readStateHere, stateFile };
 
 /** How the composition in the project `dir` stands against the one recorded in its studio.json `state` (`fingerprint`, when finalize
     ended ready): "changed" when it is no longer that one (changed in HyperFrames since), "odd" when no fingerprint can be made of it

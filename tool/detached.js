@@ -97,7 +97,13 @@ export function takeEpisodeLock(lock, command, alive) {
   const text = JSON.stringify({ pid: process.pid, command, nonce });
   const mine = `${lock}.${process.pid}.${randomUUID().slice(0, 8)}`;
   const guard = `${lock}.takeover`;
-  writeFileSync(mine, text);
+  try {
+    writeFileSync(mine, text);
+  } catch (e) {
+    // The write makes the file before it fails (a full disk, a file size limit): take it away again.
+    rmSync(mine, { force: true });
+    throw e;
+  }
   // Whether a takeover guard stood in the way: when the attempts run out so, another run is taking over the lock.
   let guarded = false;
   try {

@@ -32,7 +32,7 @@
 // arguments (style.py's style.json, board.py's --pack), so REEL_KIT_HOME stays the real one, where they find GSAP, HyperFrames and the tools.
 //
 // Everything she reads is in her words: never a path or a command for her to type.
-import { lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { chatOf } from "./app.js";
 import { releaseEpisodeLock, startDetached, takeEpisodeLock } from "./detached.js";
@@ -40,6 +40,7 @@ import { HELD_NARROWED } from "./held.js";
 import { lockFor } from "./loosened.js";
 import { reelKitHome } from "./reel-kit.js";
 import { readState, writeState } from "./reel-kit-project.js";
+import { pinned, unpinned } from "./reel-kit-state.js";
 import {
   SHIPPED_PACK, adoptPack, backupPack, backupsOf, carryPack, carryPlan, ensureHerPack, herPack, makeWorkingCopy, packDiff, packFault, packLines,
   packPrint, restorePack, shippedMoved, withHerBoard
@@ -122,6 +123,41 @@ export function changeDir(home, stamp) {
 }
 /** The copy of her pack inside a change's folder. */
 export const changePack = (dir) => join(dir, "style");
+
+/** Take a change's working copy away (the `style/` in its folder `dir`), in the change's own folder, gone into from the folder itself
+    (reel-kit-state.js pinned): the change is a write root of the style job's sandbox, so its path could be a link by now, and a
+    delete of `<path>/style` would then take away the `style` of whatever folder the link led to (every Reel Kit project has one,
+    and so has Reel Kit's home). A change whose path is a link, or that is not there, has nothing taken away. */
+export function dropPack(dir) {
+  try {
+    pinned(dir, () => rmSync("style", { recursive: true, force: true }));
+  } catch (e) {
+    if (!unpinned(e)) throw e;
+  }
+}
+
+/** What inOwnPack gives when the change's working copy could not be gone into. */
+const NOT_OWN = Symbol("not the change's own working copy");
+/** Run `fn` with the process inside a change's working copy (the `style/` in its folder `dir`), gone into from the change's folder itself
+    (reel-kit-state.js pinned, one step into `style`), and give what it gives. What this holds is the going in: `style` is looked at
+    once, then, and is the change's own folder, never a link. What `fn` then reads by relative names ("." being the copy) is read in
+    that very folder, whatever is put at its path afterwards: the look over a change and her yes read so. What `fn` reads by a path
+    is not held by the going in alone: show's staging reads so, and says there what it adds.
+    `style/` is in the style job's write root, so the job could leave a link there to another pack (another project's, a copy kept in
+    her pack), and a read through it would show, or copy into her pack, what is not this change. A `style` that is a link or no folder,
+    or a change whose path is a link or not there, gives NOT_OWN, having run nothing. */
+function inOwnPack(dir, fn) {
+  let ran = false;
+  try {
+    return pinned(dir, () => {
+      ran = true;
+      return fn();
+    }, { into: ["style"] });
+  } catch (e) {
+    if (ran || !unpinned(e)) throw e;
+    return NOT_OWN;
+  }
+}
 
 const two = (n) => String(n).padStart(2, "0");
 /** The stamp of the time `ms`, in this Mac's own time. */
@@ -242,9 +278,9 @@ function chatHolds(ctx) {
 
 /** Stage a style board in her folder (storyboard-opening.js stagePage, kind "style-board") and say the publish for her chat: true, or false
     having said nothing. */
-function stageBoard(ctx, h, { from, slug, title }) {
+function stageBoard(ctx, h, { from, holder, slug, title }) {
   try {
-    stagePage(ctx.home, studioFolder(ctx.home), { from, slug, kind: "style-board", title });
+    stagePage(ctx.home, studioFolder(ctx.home), { from, holder, slug, kind: "style-board", title });
   } catch {
     return false;
   }
@@ -270,7 +306,19 @@ async function show(ctx, more, h) {
     if (state === "queued") return tell(ctx, STYLE_SAY.waiting);
     if (state === "working") return tell(ctx, STYLE_SAY.working(step));
     if (state === "stopped") return tell(ctx, STYLE_SAY.stopped(step, why === "usage"));
-    if (!stageBoard(ctx, h, { from: join(changePack(pending.dir), "board"), slug: pending.state.slug, title: "Your Reel Kit style, changed" })) return refuse(ctx, STYLE_SAY.notStaged);
+    // Staged from the change's working copy. inOwnPack looks at style/ once, as it goes in: a link there, or no folder, stages
+    // nothing. Inside, the folder the process is in is taken twice: what it is (its device and inode) and where it is now (its real
+    // path, wherever it was moved since). stagePage reads the board by that path, and first looks at what the path leads to: when
+    // that is no longer this very folder (a link a style job still alive put there, or another folder), nothing is staged. Past
+    // that look each file of the board is read part by part, refusing a link on the way and a file that changed under the read
+    // (the list that names them, files.json, is opened by its path: it only names files, and each is then read so). So the one
+    // thing still followed is a real folder put at that path afterwards: one of the job's own making, which holds nothing the
+    // job could not have written into style/ itself.
+    const staged = inOwnPack(pending.dir, () => {
+      const here = statSync(".");
+      return stageBoard(ctx, h, { from: join(realpathSync.native("."), "board"), holder: `${here.dev}:${here.ino}`, slug: pending.state.slug, title: "Your Reel Kit style, changed" });
+    });
+    if (staged !== true) return refuse(ctx, STYLE_SAY.notStaged);
     ctx.say(STYLE_SAY.ready);
     return 0;
   }
@@ -367,12 +415,14 @@ async function yes(ctx, more, h) {
   return underMacLock(ctx, async () => {
     const now = pendingChange(ctx);
     if (!now || now.stamp !== pending.stamp || now.status.state !== "storyboard") return refuse(ctx, STYLE_SAY.noWaiting);
-    const pack = changePack(now.dir);
     const notKept = (why, line) => {
-      rmSync(pack, { recursive: true, force: true });
+      dropPack(now.dir);
       markChange(ctx, now.dir, { state: "refused", why });
       return refuse(ctx, line ?? why);
     };
+    // A working copy that is no longer a folder of the change's own (a link the style job left at style/) is never adopted: it is
+    // refused as a change with no board of its own, before her pack is copied for it.
+    if (inOwnPack(now.dir, () => true) !== true) return notKept(STYLE_SAY.noBoard);
     // Changed meanwhile (on the other Mac, or by going back): this change was made from what is no longer her pack. A pack that can't be
     // read whole just now (Dropbox still bringing it) leaves the change waiting.
     const print = packPrint(ctx.settings);
@@ -387,7 +437,8 @@ async function yes(ctx, more, h) {
     }
     markChange(ctx, now.dir, { backup });
     try {
-      adoptPack({ ...packOpts(ctx), from: pack });
+      // Read from inside the change's own working copy, by relative names ("." is the copy), so no link at its path is followed.
+      if (inOwnPack(now.dir, () => adoptPack({ ...packOpts(ctx), from: "." })) === NOT_OWN) return notKept(STYLE_SAY.noBoard);
     } catch (e) {
       if (e.wrote > 0) {
         markChange(ctx, now.dir, { state: "failed", why: "partly" });
@@ -398,7 +449,7 @@ async function yes(ctx, more, h) {
       return refuse(ctx, e.message);
     }
     markChange(ctx, now.dir, { state: "kept", keptAt: new Date(ctx.now()).toISOString() });
-    rmSync(pack, { recursive: true, force: true });
+    dropPack(now.dir);
     ctx.say(STYLE_SAY.changed);
     ctx.say(STYLE_SAY.kept(backup));
     return 0;
@@ -520,18 +571,25 @@ export async function styleCommand(ctx, words, h) {
 /** What the worker made, looked at once its job has ended at its board: a pack that breaks a brand rule (packFault), or no board, is
     refused, the working copy taken away (nothing of it is kept) and the change marked refused with why. "" when it may be shown. */
 function lookAtChange(dir) {
-  const pack = changePack(dir);
-  let fault = packFault(pack);
-  if (!fault) {
+  // Looked at from inside the change's own working copy (inOwnPack): one that is a link the job left, or no folder, has no board of its own.
+  let fault = inOwnPack(dir, () => {
+    const broken = packFault(".");
+    if (broken) return broken;
     try {
-      if (!lstatSync(join(pack, "board", "index.html")).isFile() || !lstatSync(join(pack, "board", "files.json")).isFile()) fault = STYLE_SAY.noBoard;
+      return lstatSync(join("board", "index.html")).isFile() && lstatSync(join("board", "files.json")).isFile() ? "" : STYLE_SAY.noBoard;
     } catch {
-      fault = STYLE_SAY.noBoard;
+      return STYLE_SAY.noBoard;
     }
-  }
+  });
+  if (fault === NOT_OWN) fault = STYLE_SAY.noBoard;
   if (!fault) return "";
-  rmSync(pack, { recursive: true, force: true });
-  writeState(dir, { ...(readState(dir) ?? {}), state: "refused", why: fault });
+  dropPack(dir);
+  try {
+    writeState(dir, { ...(readState(dir) ?? {}), state: "refused", why: fault });
+  } catch (e) {
+    // A change whose folder is no longer a folder of Studio's own is never written through: it reads as it did, and is not shown.
+    if (!unpinned(e)) throw e;
+  }
   return fault;
 }
 
