@@ -1,6 +1,7 @@
-// A release with one command: tool/studio-app/ship.sh (Phase 1, Tasks 10 to 12), its options, the limit on each step, the first four
+// A release with one command: tool/studio-app/ship.sh (Phase 1, Tasks 10 to 13), its options, the limit on each step, the first four
 // steps, steps 5 to 7: the build, notarizing with a kept submission, and the zip's seven checks, and steps 8 to 10: the appcast, each
-// file put and read back with the appcast last, the releases folder put back when publishing stops before it, and the record.
+// file put and read back with the appcast last, the releases folder put back when publishing stops before it, and the record; and
+// --promote (Task 13): its gates, its one-line edit of the appcast, its put and its record.
 // Each test runs the script in a made-up world: a temporary git repository holding copies of the files ship.sh needs, committed, with
 // refs/remotes/origin/main set by hand, a sealed vendor folder of copies of /usr/bin/true, and a releases folder whose appcast, like the
 // made-up bucket's, holds builds 1 to 4. Stand-ins come first on PATH: git does nothing for a fetch but write its line into the `ran`
@@ -63,7 +64,7 @@ const PROMOTE_CAME_BACK = (n, releases) =>
 const START = Date.now();
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
-const before = (ms) => new Date(Math.floor((START - ms) / 1000) * 1000).toISOString();
+const ago = (ms) => new Date(Math.floor((START - ms) / 1000) * 1000).toISOString();
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z$/;
 
 /** The files of this checkout's tool/ that the world's repository holds, as paths from tool/. */
@@ -318,12 +319,12 @@ exit 0
   writeFileSync(join(releases, "appcast.xml"), promoted ? appcastTo(5, { betaFrom: 5 }) : appcastTo(4));
   writeFileSync(join(bucket, "appcast.xml"), promoted ? appcastTo(5, { betaFrom: 5 }) : appcastTo(4));
   const shippedFile = join(releases, "shipped.json");
-  const promoted4 = before(4 * DAY);
+  const promoted4 = ago(4 * DAY);
   // Writes shipped.json with build 4 and build 5, build 5 of `commit5` published at `published5`.
-  const writeShipped = ({ commit5 = main, published5 = before(2 * DAY) } = {}) =>
+  const writeShipped = ({ commit5 = main, published5 = ago(2 * DAY) } = {}) =>
     writeFileSync(
       shippedFile,
-      `${JSON.stringify({ version: 1, releases: [releaseRecord(4, early, before(5 * DAY), promoted4), releaseRecord(5, commit5, published5)] }, null, 2)}\n`,
+      `${JSON.stringify({ version: 1, releases: [releaseRecord(4, early, ago(5 * DAY), promoted4), releaseRecord(5, commit5, published5)] }, null, 2)}\n`,
     );
   if (promoted) writeShipped();
   // fleet.js's stand-in, beside the copy's ship.sh: it writes its line into $RAN, prints $FLEET_SAYS, and ends with 0 only when that is ok.
@@ -819,7 +820,7 @@ describe("ship.sh --promote", { skip: notAMac }, () => {
 
   it("--without-canary still waits the day, and --now as well promotes", () =>
     inPromoteWorld((w) => {
-      w.writeShipped({ published5: before(HOUR) });
+      w.writeShipped({ published5: ago(HOUR) });
       const soon = promote(w, ["5", "--without-canary"]);
       assert.equal(soon.status, 1, said(soon));
       assert.equal(linesOf(soon.stdout).at(-1), tooSoon(5, 1));
