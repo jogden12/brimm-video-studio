@@ -7,7 +7,7 @@
 //
 //   node fleet.js [--json] [--releases <folder>] [--root <folder>] [--appcast <file>]
 //   node fleet.js canary --build <n> --commit <40 hex> --published <time> [--releases <folder>] [--root <folder>]
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { isWhole, readThrough } from "../dropbox.js";
 import { CHECKS, hourOf, hourStart, statusFault } from "../health-status.js";
@@ -165,7 +165,7 @@ export function linesOf(report, { feedRead = true, shippedFault = null } = {}) {
 // MARK: reading the files, and the command
 
 /** What was read of each listed Mac's status file, by its name: null when there is none, { unreadable: true } when it cannot be
-    brought down or read, is longer than STATUS_MAX_BYTES, is not JSON, does not hold to the schema, names another Mac or was written in
+    brought down or read, is not a regular file (a link, a folder or a device), is longer than STATUS_MAX_BYTES, is not JSON, does not hold to the schema, names another Mac or was written in
     an hour that starts more than an hour after now (a status proves nothing about the future), and
     { status } when it will do. The file's name is the Mac's identity: a status names the listed Mac when its machine makes the
     same file name (macOS's curly apostrophe and the list's straight one alike), and fleetFault lets no two listed Macs share one.
@@ -182,7 +182,13 @@ export async function readStatuses({ list, root, deps }) {
 async function readStatus(file, machine, deps) {
   const unreadable = { unreadable: true };
   try {
-    if (!deps.exists(file)) return null;
+    let info;
+    try {
+      info = deps.lstat(file);
+    } catch (e) {
+      return e?.code === "ENOENT" ? null : unreadable;
+    }
+    if (!info.isFile()) return unreadable;
     if (!deps.isWhole(file)) await deps.readThrough(file);
     if (deps.size(file) > STATUS_MAX_BYTES) return unreadable;
     const status = JSON.parse(deps.readFile(file));
@@ -308,6 +314,7 @@ export async function command(argv, deps = {}) {
     now: deps.now ?? Date.now(),
     readFile: deps.readFile ?? ((p) => readFileSync(p, "utf8")),
     exists: deps.exists ?? existsSync,
+    lstat: deps.lstat ?? lstatSync,
     size: deps.size ?? ((p) => statSync(p).size),
     isWhole: deps.isWhole ?? ((p) => isWhole(p)),
     readThrough: deps.readThrough ?? ((p) => readThrough(p)),

@@ -2,7 +2,7 @@
 // (or the report as JSON), and answers ship.sh --promote's canary. Everything is in a temporary folder: no network, no real home.
 import { after, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -102,6 +102,17 @@ describe("fleet.js's report", () => {
     }
     writeFileSync(join(root, ".studio-status", "jason-s-macbook.json"), JSON.stringify(status({ written: "2026-12-08T13" })));
     assert.equal((await command(args, deps)).text.split("\n")[0], "Jason's MacBook: healthy, build 6.");
+  });
+  it("reads a status file only when it is a regular file and not a link", async () => {
+    const elsewhere = join(dir, "a good status elsewhere.json");
+    writeFileSync(elsewhere, JSON.stringify(status()));
+    rmSync(join(root, ".studio-status", "jason-s-macbook.json"));
+    symlinkSync(elsewhere, join(root, ".studio-status", "jason-s-macbook.json"));
+    rmSync(join(root, ".studio-status", "sallie-s-laptop.json"));
+    symlinkSync(join(dir, "nothing here.json"), join(root, ".studio-status", "sallie-s-laptop.json"));
+    const r = await command(["--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")], deps);
+    assert.deepEqual(r.text.split("\n").slice(0, 2), ["Jason's MacBook: unhealthy: its status file cannot be read.", "Sallie's laptop: unhealthy: its status file cannot be read."]);
+    assert.equal(read.includes(elsewhere), false);
   });
   it("brings a placeholder down before it reads it", async () => {
     const brought = [];
