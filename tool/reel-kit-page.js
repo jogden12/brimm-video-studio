@@ -6,7 +6,7 @@
 // bare.
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { kitDir, reelKitEnv, reelKitHome, venvPython } from "./reel-kit.js";
+import { foldName, kitDir, reelKitEnv, reelKitHome, venvPython } from "./reel-kit.js";
 import { pageProfile, sandboxProgram } from "./reel-kit-profile.js";
 import { pinned } from "./reel-kit-state.js";
 import { writeWhole } from "./reel-kit-worker-own.js";
@@ -70,15 +70,10 @@ export function pageStart({ home, dir, checkout, facts, sandboxExec, profileFile
       }
       if (notes !== null && !notes.isFile()) throw new Error("its notes file is not a plain file");
       // The page program is handed this folder, and serves its `storyboard` instead when it has one (its own look, which folds
-      // case as this one does on the Mac's disk): that inner folder's page would be served, and her notes there, which the
-      // profile does not let it write, lost. So any entry of that name, of whatever kind, refuses the start.
-      let inner = null;
-      try {
-        inner = lstatSync("storyboard");
-      } catch (e) {
-        if (e.code !== "ENOENT") throw e;
-      }
-      if (inner !== null) throw new Error("it holds a storyboard of its own");
+      // case on the Mac's disk): that inner folder's page would be served, and her notes there, which the profile does not let it
+      // write, lost. So any entry of that name, of whatever kind, refuses the start. It is read from the folder's own list of names,
+      // each folded as Studio folds a name (foldName), so that it holds on a disk that does not fold case too.
+      if (readdirSync(".").some((name) => foldName(name) === "storyboard")) throw new Error("it holds a storyboard of its own");
       // Looked over from inside it, by its own names.
       if (!plainTree(".")) throw new Error("it holds what is no plain file or folder of its own");
       return realpathSync.native(".");

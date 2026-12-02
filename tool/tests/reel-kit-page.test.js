@@ -197,7 +197,9 @@ describe("the start of the local storyboard page", () => {
   });
 
   it("starts nothing when the folder holds an entry named storyboard, in any case: the page program would serve that one instead, and her notes there could not be saved", () => {
-    for (const [name, make] of [["storyboard", "folder"], ["storyboard", "file"], ["Storyboard", "folder"]]) {
+    // Read from the folder's own list of names, folded as Studio folds a name (reel-kit.js foldName), so that the check holds on a disk
+    // that does not fold case too (Linux's, in CI): one in other letters, or in letters only that folding takes for the same, is refused.
+    for (const [name, make] of [["storyboard", "folder"], ["storyboard", "file"], ["Storyboard", "folder"], ["STORYBOARD", "file"], ["\uff53\uff54\uff4f\uff52\uff59\uff42\uff4f\uff41\uff52\uff44", "folder"]]) {
       const w = world();
       const at = join(w.storyboard, name);
       if (make === "folder") {
