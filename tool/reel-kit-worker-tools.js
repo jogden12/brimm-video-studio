@@ -23,8 +23,10 @@
 //     folder's npx, with the folder named in the command (`--in`): the project's public/, a card's or an effect's folder or an
 //     effect's sandbox's public/, and its render only for a card, in the card's folder and into it (Studio renders the video
 //     itself); `/bin/cp` (or `-R`) of one source from the kit, the project or REEL_KIT_HOME's vendor, style, fx or cards, into the
-//     project, as Reel Kit's card brief starts a card. Never `cd`: the worker's shell stays in the project's folder
-//     (NAME_THE_FOLDER says why). Each word that names a file must be inside the project (ffprobe may read the kit too).
+//     project, as Reel Kit's card brief starts a card; and Reel Kit's Python with an effect's own script, for the kit's offline
+//     effects alone (EFFECT_SCRIPTS: their folder under the project's fx/ named after the library effect; EFFECTS_OUT stay out). Never
+//     `cd`: the worker's shell stays in the project's folder (NAME_THE_FOLDER says why). Each word that names a file must be inside
+//     the project (ffprobe may read the kit too).
 //   - In a style job alone (its project a working copy of her pack, under REEL_KIT_HOME's style-work/: styleJob), Reel Kit's own
 //     pipeline/style.py, through Studio's offline wrapper (styleWrapperOf), on the copy's style.json and onboarding/board.py with `--pack` the copy's style/, each in the shape its own help
 //     gives, and none of the edit's pipeline scripts; never onboarding/refs.py, which fetches links (yt-dlp).
@@ -44,6 +46,52 @@ export const WORKER_MODEL = CLAUDE_MODEL;
 /** The pipeline scripts the worker may run, by name. Never trials (posting), effect (another video's effect, from a link) or render (Studio
     renders, after her go: Task 14). */
 export const WORKER_SCRIPTS = Object.freeze(["words", "cut", "storyboard", "build", "mix", "cutout", "matte", "plate", "plate_finish", "track", "depth", "fxclip", "fxsandbox", "fxlib"]);
+/** The kit's effects whose own scripts the worker may run (Jason, 2 December 2026: "Allow the offline ones, after merge"), by the
+    library folder's name, each with the scripts in it Reel Kit runs: a layered effect's `PY <project>/fx/<id>/gen.py <project> [<id>]`
+    (FX_BRIEF) and the older effects' helpers its LIBRARY.md names. Every script in Reel Kit 1.2.0's fx/ was read for this on 2 December
+    (the build ledger, "Effects' own scripts"): these start no program but Reel Kit's Python, Studio's ffmpeg and ffprobe, and read and
+    write only the project, the kit and what the worker's sandbox already lets a command read. One asks HyperFrames for something:
+    live-cursor's wider drag asks for the background removal, which Studio refuses for now (the cutout), and it carries on without it.
+    The modules an effect imports (inkscreen.py, handmatte.py, sim.py, mk_buzz.py, mk_rip.py, rig_js.py) are not run on their own.
+    Known by the library's name, not by the kit's bytes: the kit puts each video's words in constants at the top of its gen.py, which
+    the builder edits, and the worker already runs any Python it writes (edit.py, which every pipeline script runs) in the same sandbox,
+    which is the real limit. This list is a guardrail on what Reel Kit itself asks for. */
+export const EFFECT_SCRIPTS = Object.freeze(Object.fromEntries(Object.entries({
+  banknote: ["gen.py"], "blade-slice": ["gen.py"], "blow-away": ["gen.py"], "clone-row": ["gen.py"], "code-body": ["gen.py"], "comment-drop": ["gen.py"],
+  "contact-sheet-hook": ["gen.py"], "day-dial": ["gen.py"], "dolly-zoom": ["gen.py"], "double-exposure": ["gen.py"], "eyedropper-grade": ["gen.py", "make_grain.py"],
+  "file-drop": ["facts.py"], "film-look": ["make_grain.py"], "finger-draw": ["gen.py"], "follow-chip": ["gen.py"], "gravity-drop": ["gen.py"],
+  "grease-pencil-sheet": ["gen.py"], "head-stack": ["gen.py", "search.py"], "impact-frame": ["gen.py"], "incoming-call": ["gen.py"], intertitle: ["mkgrain.py"],
+  "kinetic-hook-front": ["mkmask.py"], "letter-dive": ["gen.py"], "live-cursor": ["gen.py"], "live-markup": ["track.py"], "magazine-cover": ["mask.py"],
+  "mood-curtain": ["make_grain.py"], "nle-timeline": ["gen.py"], "orbit-ring": ["gen.py"], "paper-tear": ["gen.py"], "post-wall": ["gen.py"],
+  "predict-keys": ["gen.py"], "projected-film": ["gen.py", "make_grain.py"], "prompt-bar": ["gen.py"], "rack-focus": ["gen.py"], "receipt-printer": ["gen.py"],
+  "reel-cascade": ["mkclips.py"], "room-doors": ["gen.py"], "shape-transitions": ["handles.py"], "shockwave": ["gen.py"], "sketch-words": ["gen.py"],
+  "storyboard-deck": ["gen.py"], "video-backdrop": ["mkclips.py"], "video-card": ["energy.py"], "voice-note": ["gen.py"], "word-stamp": ["mkmask.py"]
+}).map(([name, scripts]) => [name, Object.freeze(scripts)])));
+/** The kit's effects whose own scripts stay out, each with why: press-front's and page-scroll's start a browser themselves, and so does
+    room-doors' `--capture` (refused by its word: argument words, below); icon-strike's and search-suggest's need the web; and
+    layer-explode's clip is 24 HyperFrames renders of a png sequence into a staging folder of its own, which Studio's table does not
+    serve (and is not widened for it). Jason's decision named the first five; layer-explode was found by the read of its scripts. */
+export const EFFECTS_OUT = Object.freeze({ "press-front": "browser", "page-scroll": "browser", "icon-strike": "web", "search-suggest": "web", "layer-explode": "render" });
+/** What a run of an effect's own script is told when it is refused: by why it stays out, or `name` for a script that is not one of an
+    effect's own, where and as the worker must spell it. */
+export const EFFECT_REFUSALS = Object.freeze({
+  browser: "Studio's Reel Kit worker does not run that effect's script: it starts a browser of its own. Pick another effect: WORKER.md lists those whose scripts run.",
+  web: "Studio's Reel Kit worker does not run that effect's script: it needs the web. Pick another effect: WORKER.md lists those whose scripts run.",
+  render: "Studio's Reel Kit worker does not run that effect's scripts: its clip needs HyperFrames renders Studio does not run. Pick another effect: WORKER.md lists those whose scripts run.",
+  name: "Studio's Reel Kit worker runs an effect's own script only as \"PY\" \"PROJECT/fx/<id>/<script>.py\" …: the script one WORKER.md lists for that effect, its path whole and spelled as itself, <id> the library effect's name, or that name then - and more."
+});
+/** The library effect a folder under the project's fx/ was copied from: the name EFFECT_SCRIPTS or EFFECTS_OUT knows that is the
+    folder's name, or its start before a `-` (an effect used twice, or the second folder orbit-ring's and live-cursor's scripts write),
+    or null. No name there is another's start before a `-`, so at most one fits (a test holds it). By the folder's own letters: the
+    Mac's disk takes `Blade-Slice` for the same folder, the guard does not. */
+const EFFECT_NAMES = Object.freeze([...Object.keys(EFFECT_SCRIPTS), ...Object.keys(EFFECTS_OUT)]);
+const effectOf = (folder) => EFFECT_NAMES.find((name) => folder === name || folder.startsWith(`${name}-`)) ?? null;
+/** Every script name EFFECT_SCRIPTS holds, once: the allow list names each in any effect's folder, and the hook judges which. */
+const EFFECT_FILES = Object.freeze([...new Set(Object.values(EFFECT_SCRIPTS).flat())].sort());
+/** room-doors' capture of a page in a browser, which no effect's script is passed: Python's argparse takes any start of an option's
+    name for it, `--cap` and `--capture=…` among them. A bare `-` or `--` is refused with them: no script of the kit's takes either. */
+const captures = (text) => "--capture".startsWith(text.split("=")[0]);
+
 /** The folder of REEL_KIT_HOME the working copies of her style changes are in (reel-kit-style-chat.js): a project there is a style job's. */
 export const STYLE_WORK = "style-work";
 /** Whether the project `project` is a style job's working copy: a folder of its own directly under REEL_KIT_HOME's style-work/, as the
@@ -147,7 +195,9 @@ export function WORKER_TOOLS({ project, kit, rkHome, bin, tmp }) {
   // an edit runs the pipeline's scripts on its project.
   const scripts = styleProject(project, rkHome)
     ? [`Bash(${q(p.python)} ${q(p.style)} ${q(join(project, "style", "style.json"))})`, `Bash(${q(p.python)} ${q(p.board)} --pack ${q(join(project, "style"))})`]
-    : WORKER_SCRIPTS.flatMap((name) => both(`${q(p.python)} ${q(p.script(name))} ${q(project)}`));
+    : [...WORKER_SCRIPTS.flatMap((name) => both(`${q(p.python)} ${q(p.script(name))} ${q(project)}`)),
+      // An effect's own script, in any folder under fx/: the hook judges which effect, which script and its words (effectAnswer).
+      ...EFFECT_FILES.flatMap((file) => both(`${q(p.python)} ${q(`${project}/fx/*/${file}`)}`))];
   const allowed = [
     `Read(/${project}/**)`, `Read(/${kit}/**)`, ...LIBRARY_HOME.map((name) => `Read(/${join(rkHome, name)}/**)`), `Edit(/${project}/**)`, `Write(/${project}/**)`,
     ...scripts,
@@ -525,6 +575,33 @@ function hfWhy(words, cwd, roots) {
   return outputInto(given.output, cwd, into, roots) ? "" : "output";
 }
 
+/** The hook's answer to Reel Kit's Python running `script`, a whole path under the project's fx/ as Studio spells the project, with the
+    words `rest`, run in `cwd` (real): the script one EFFECT_SCRIPTS lists for the library effect its folder is named after, directly in
+    that folder, spelled as itself (its real path that same path under the real project, so no `.`, `..`, `//` or link on the way, and
+    a plain file there); no word asking for room-doors' capture; and every word that could name a file inside the project
+    (wordsStayIn), as for a pipeline script. True, false, or the line it is told (EFFECT_REFUSALS): an effect that stays out is told
+    why, whatever its folder is called after. */
+function effectAnswer(script, rest, cwd, ctx, roots) {
+  const [folder, file] = script.slice(ctx.project.length + "/fx/".length).split("/");
+  const effect = effectOf(folder);
+  if (effect === null) return EFFECT_REFUSALS.name;
+  if (Object.hasOwn(EFFECTS_OUT, effect)) return EFFECT_REFUSALS[EFFECTS_OUT[effect]];
+  if (!EFFECT_SCRIPTS[effect].includes(file)) return EFFECT_REFUSALS.name;
+  const path = join(roots.fx, folder, file);
+  if (realOf(script) !== path || !plainFile(path)) return EFFECT_REFUSALS.name;
+  if (rest.some(({ text }) => captures(text))) return EFFECT_REFUSALS.browser;
+  return wordsStayIn(rest, cwd, [roots.project], roots.project);
+}
+
+/** Whether `path` is a plain file, no link followed. */
+const plainFile = (path) => {
+  try {
+    return lstatSync(path).isFile();
+  } catch {
+    return false;
+  }
+};
+
 /** The hook's answer to a Bash command run in `cwd`, by the table. */
 function bashAnswer(command, cwd, ctx, roots) {
   const words = commandWords(command);
@@ -547,6 +624,7 @@ function bashAnswer(command, cwd, ctx, roots) {
   }
   if (first.text === p.python) {
     const script = words[1];
+    if (script && script.quoted && script.text.startsWith(`${ctx.project}/fx/`)) return effectAnswer(script.text, words.slice(2), cwdReal, ctx, roots);
     const name = script && script.quoted ? WORKER_SCRIPTS.find((n) => p.script(n) === script.text) : undefined;
     return name !== undefined && spelled(words[2], ctx.project, true) && wordsStayIn(words.slice(3), cwdReal, [roots.project], roots.project);
   }
