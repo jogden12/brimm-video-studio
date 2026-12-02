@@ -5,18 +5,22 @@
 import { describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { CHAT_RECENT, UPDATING, markUpdating, updatingFile, updatingWhy } from "../busy.js";
 import { updateCheck } from "../health.js";
 import { writeLastRun } from "../health-status.js";
 import { kindOf } from "../setup/checks.js";
 import { writeSetUp } from "../set-up.js";
 import { writeSettings } from "../settings.js";
+import { runLockFile, takeRunLock } from "../run-lock.js";
 import { readUpkeep, upkeepNoteFile, writeUpkeep } from "../upkeep-record.js";
 import { FINISH_STALL_MS, engineEnv, engineFinish, finishWith, runDeps, upkeepMain } from "../upkeep.js";
 
+const TOOL = join(dirname(fileURLToPath(import.meta.url)), "..");
 const NOW = Date.parse("2026-12-05T14:00:00.000Z");
 const INSTALLED = { mode: "installed", version: "1.0.0", build: 5, commit: "0123456789abcdef0123456789abcdef01234567", short: "0123456", feed: "https://updates.example.invalid/appcast.xml", channel: "stable", support: "", broken: false };
 const BUSY = "An import is at work: it holds its lock (process 4242).";
@@ -815,5 +819,86 @@ describe("upkeep's run", () => {
     const base = { HOME: "/Users/her", USER: "her", LOGNAME: "her", TMPDIR: "/var/folders/x/", NODE_OPTIONS: "--require /x.js", BRIMM_VIDEO_HOME: "/h", PATH: "/opt/homebrew/bin" };
     assert.deepEqual(engineEnv(base, "/A/tools"), { HOME: "/Users/her", LANG: "en_US.UTF-8", PATH: "/A/tools:/usr/bin:/bin:/usr/sbin:/sbin", USER: "her", LOGNAME: "her", TMPDIR: "/var/folders/x/" });
     assert.deepEqual(engineEnv({ HOME: "/Users/her" }, "/T"), { HOME: "/Users/her", LANG: "en_US.UTF-8", PATH: "/T:/usr/bin:/bin:/usr/sbin:/sbin" });
+  });
+
+  it("ended by SIGTERM or SIGHUP, the program lets go the one-run lock it holds and ends with 143 or 129, saying nothing", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "brimm-upkeep-signal-"));
+    const children = [];
+    try {
+      // The program's own start, in a made-up home: the handlers as upkeep.js's start installs them, then, with "hold", the lock
+      // taken as the run takes it around Studio Check. It writes "ready" once it is waiting.
+      const script = join(dir, "start.mjs");
+      writeFileSync(script, [
+        'import { writeFileSync } from "node:fs";',
+        `import { takeRunLock } from ${JSON.stringify(pathToFileURL(join(TOOL, "run-lock.js")).href)};`,
+        `import { letGoOnSignals } from ${JSON.stringify(pathToFileURL(join(TOOL, "upkeep.js")).href)};`,
+        "const home = process.env.BRIMM_VIDEO_HOME;",
+        "letGoOnSignals({ home });",
+        'const took = process.argv[2] === "hold" ? takeRunLock({ home }) : null;',
+        "writeFileSync(process.argv[3], JSON.stringify({ took }));",
+        "setInterval(() => {}, 1000);",
+        ""
+      ].join("\n"));
+      /** Starts it in `home`, and waits until it is ready: { child, out, ended }, `ended` a promise of [code, signal]. */
+      const start = async (home, word) => {
+        const ready = join(home, "ready.json");
+        mkdirSync(home, { recursive: true });
+        const child = spawn(process.execPath, [script, word, ready], { env: { BRIMM_VIDEO_HOME: home, HOME: home, PATH: "/usr/bin:/bin" }, stdio: ["ignore", "pipe", "pipe"] });
+        children.push(child);
+        const seen = { out: "", err: "" };
+        child.stdout.on("data", (chunk) => (seen.out += chunk));
+        child.stderr.on("data", (chunk) => (seen.err += chunk));
+        const ended = once(child, "close");
+        const until = Date.now() + 10000;
+        while (!existsSync(ready)) {
+          assert.equal(child.exitCode, null, `the start ended before it was ready: ${seen.err}`);
+          assert.ok(Date.now() < until, "the start was not ready in ten seconds");
+          await new Promise((next) => setTimeout(next, 20));
+        }
+        return { child, seen, ended, took: JSON.parse(readFileSync(ready, "utf8")).took };
+      };
+
+      for (const [signal, code] of [["SIGTERM", 143], ["SIGHUP", 129]]) {
+        const home = join(dir, signal);
+        const s = await start(home, "hold");
+        assert.deepEqual(s.took, { taken: true }, signal);
+        assert.equal(readFileSync(runLockFile(home), "utf8"), `${s.child.pid}\n`, signal);
+        s.child.kill(signal);
+        assert.deepEqual(await s.ended, [code, null], signal);
+        assert.equal(existsSync(runLockFile(home)), false, signal);
+        assert.equal(s.seen.out, "", signal);
+        assert.equal(s.seen.err, "", signal);
+      }
+
+      // A lock another run holds (the engine's, during a finish) is left as it was.
+      const home = join(dir, "other");
+      const other = spawn("/bin/sleep", ["30"], { stdio: "ignore" });
+      children.push(other);
+      assert.deepEqual(takeRunLock({ home, pid: other.pid }), { taken: true });
+      const s = await start(home, "free");
+      s.child.kill("SIGTERM");
+      assert.deepEqual(await s.ended, [143, null]);
+      assert.equal(readFileSync(runLockFile(home), "utf8"), `${other.pid}\n`);
+    } finally {
+      for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("only the program's own start installs the handlers: a test that calls upkeepMain installs none", async () => {
+    const before = { SIGTERM: process.listenerCount("SIGTERM"), SIGHUP: process.listenerCount("SIGHUP") };
+    const w = world();
+    try {
+      await run(w);
+      upkeepMain(["begin"], w.deps);
+      upkeepMain(["ended", "--code", "none"], w.deps);
+    } finally {
+      w.cleanup();
+    }
+    assert.deepEqual({ SIGTERM: process.listenerCount("SIGTERM"), SIGHUP: process.listenerCount("SIGHUP") }, before);
+    // The start installs them for the run, the one command that takes the lock, before its deps are loaded.
+    const source = readFileSync(join(TOOL, "upkeep.js"), "utf8");
+    const startBlock = source.slice(source.indexOf("if (isMain(import.meta.url)) {"));
+    assert.match(startBlock, /if \(argv\.length === 0\) \{\n\s+letGoOnSignals\(\{ home \}\);\n\s+Object\.assign\(deps, await runDeps\(/);
   });
 });

@@ -323,6 +323,22 @@ async function decide(deps, found) {
   return answer?.state === "newer" ? "update" : "none";
 }
 
+/** The signals that end upkeep's run from outside (launchd's at a log-out, a restart or a boot-out, and a hang-up), each with the
+    code the program then ends with: 128 and the signal's number. */
+const ENDING_SIGNALS = [["SIGTERM", 143], ["SIGHUP", 129]];
+
+/** For the program's own start only, never for a test that calls upkeepMain: when SIGTERM or SIGHUP ends it, the one-run lock is let
+    go if this process holds it (around Studio Check; releaseRunLock takes away only a lock that names this process, so the engine's
+    own lock during a finish is left), and it ends with 143 or 129. It prints nothing: the run never says a second line. */
+export function letGoOnSignals({ home }) {
+  for (const [signal, code] of ENDING_SIGNALS) {
+    process.on(signal, () => {
+      releaseRunLock({ home });
+      process.exit(code);
+    });
+  }
+}
+
 /** The run: prints one line, {"next":…,"updates":…}, and ends with 0. Any throw ends it with "none", and only its error's code is
     written to stderr, never its message. */
 async function upkeepRun(deps) {
@@ -401,7 +417,11 @@ if (isMain(import.meta.url)) {
     say: (line) => process.stdout.write(`${line}\n`),
     sayError: (line) => process.stderr.write(`${line}\n`)
   };
-  // Only the run loads Studio Check, the feed's check and setup's checks: begin, handed and ended stay quick.
-  if (argv.length === 0) Object.assign(deps, await runDeps({ home, checkout, build, now, env: process.env }));
+  // Only the run loads Studio Check, the feed's check and setup's checks: begin, handed and ended stay quick. Only the run takes the
+  // one-run lock, so only the run lets it go when SIGTERM or SIGHUP ends it.
+  if (argv.length === 0) {
+    letGoOnSignals({ home });
+    Object.assign(deps, await runDeps({ home, checkout, build, now, env: process.env }));
+  }
   process.exitCode = await upkeepMain(argv, deps);
 }
