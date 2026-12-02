@@ -223,6 +223,21 @@ describe("the updater's cycle", { skip: noChecker }, () => {
     assert.deepEqual(up("2100", "0", "1500"), { act: "handOver", code: null });
   });
 
+  // A delta that will not apply is unpacked, fails, and the full update is downloaded and unpacked in its place: the ten minutes count
+  // from the last time the updater said it was unpacking, not the first, so they start again with the full update's unpacking.
+  it("the unpack limit counts from the last time the updater said it was unpacking", () => {
+    const since = (said, before, now) => ask("unpacking-after", [said, before, now]);
+    assert.equal(since("unpacking", "none", "100"), 100);
+    assert.equal(since("unpacking", "100", "700"), 700);
+    assert.equal(since("on-quit", "100", "700"), 100);
+    assert.equal(since("installing-now", "100", "700"), 100);
+    assert.equal(since("ended:no:no:no", "100", "700"), 100);
+    assert.equal(since("ended:no:yes:no", "none", "700"), null);
+    // The delta was unpacked at 100 and failed, and the full update at 700: at 1000 nothing is due, and at 1300 the hand-over is.
+    assert.equal(ask("time-up", ["1000", "0", String(since("unpacking", "100", "700"))]), null);
+    assert.deepEqual(ask("time-up", ["1300", "0", "700"]), { act: "handOver", code: null });
+  });
+
   it("the hand-over goes only on the second idle answer with no other copy", () => {
     assert.equal(ask("hand-over", ["go", "no"]), true);
     assert.equal(ask("hand-over", ["go", "yes"]), false);

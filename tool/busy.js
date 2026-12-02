@@ -1,6 +1,7 @@
 // What is at work on this Mac, in a line: the import's background job, an import's lock, an episode's command, a video being
-// made ready or copied for HyperFrames, or a Reel Kit job or its setting up. The installer asks it (`node busy.js idle-why`) before a real run touches the Mac, so that a repair
-// or an update never lands in the middle of a run (design 5, "Updating safely"). It also keeps the marker of an update under way,
+// made ready or copied for HyperFrames, or a Reel Kit job or its setting up. The installer asks it (`node busy.js idle-why --launchd -`) before a real run touches the Mac, so that a repair
+// or an update never lands in the middle of a run (design 5, "Updating safely"). The gates in the app ask `node busy.js idle-why`
+// with no other word, and that form also counts a run that holds the one-run lock (runLockWhy). It also keeps the marker of an update under way,
 // `updating.json` in Studio's support folder, beside settings.json. The app writes it again every thirty seconds while it updates
 // Studio, and it is live for two minutes after it was last written, by the file's own time and never by its text: while it is live
 // no new work starts. idleWhy never looks at it: the marker stops work from starting, and idleWhy says whether work is still going.
@@ -15,6 +16,9 @@ import { dirname, join } from "node:path";
 import { runningRun, lockOf, reelKitInstallLockOf, reelKitWorkerLockOf, whenReadyLockOf, workCopyLockOf } from "./detached.js";
 import { homeRefusal, studioHome } from "./home.js";
 import { isMain } from "./is-main.js";
+// run-lock.js imports busy.js too. Each module uses the other's names only inside its functions, never as it loads, so either may
+// be loaded first.
+import { runLockHolder } from "./run-lock.js";
 import { isRunning } from "./run.js";
 import { runsFolder, settingsFile, workFolder } from "./settings.js";
 
@@ -202,6 +206,18 @@ export function quietWhy(options = {}) {
   }
 }
 
+/** What the command idle-why says, with no other word, while a live process holds the one-run lock (run-lock.js). */
+export const RUN_LOCK_HELD = "A setup, repair, update or Studio Check of BRIMM Video Studio is at work on this Mac.";
+
+/** RUN_LOCK_HELD while a live process other than this one holds the one-run lock (run-lock.js's runLockHolder), else "": a lock
+    whose holder has ended, or that cannot be read, holds nothing. `options` are runLockHolder's (home, pid, alive). Never throws.
+    Only the command idle-why with no other word asks it, for the gates in the app (the window's update, upkeep's updater, Uninstall
+    and the move to Applications). idleWhy never asks it, nor does idle-why --launchd -: the engine and the pipeline check call
+    idleWhy, and install.sh asks idle-why --launchd -, from inside a run that holds the lock itself. */
+export function runLockWhy(options = {}) {
+  return runLockHolder(options) !== 0 ? RUN_LOCK_HELD : "";
+}
+
 /** How old an import's lock may be and still count: run.js's STALE_LOCK_MS (half a day), which run.js does not export. */
 export const RUNS_LOCK_STALE_MS = 43200000;
 
@@ -348,6 +364,13 @@ if (isMain(import.meta.url)) {
     }
     agentPid = pidFromPrint(printed);
   } else {
+    // With no other word, as the gates in the app ask it, a run that holds the one-run lock is at work too. It is asked first: it is
+    // the truer line while a Studio Check's pipeline also holds an import's lock.
+    const held = runLockWhy();
+    if (held) {
+      process.stdout.write(`${held}\n`);
+      process.exit(1);
+    }
     agentPid = launchdPid();
   }
   const why = idleWhy({ agentPid });

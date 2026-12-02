@@ -156,10 +156,11 @@ func runSilentUpdate(app: String, updates: String) -> Int32 {
     }
 
     // 5: each thing the updater says, and each turn's clock, decide what follows. Whether unpacking began is noted first, so a cycle
-    // that ends with nothing wrong after it is handed over, whichever of the updater's two last calls comes first.
+    // that ends with nothing wrong after it is handed over, whichever of the updater's two last calls comes first. The unpack limit
+    // counts from the last time the updater said it was unpacking, so a full update unpacked after a delta failed has its ten minutes.
     updater.onSaid = { said in
         guard result == nil else { return }
-        if said == .unpacking && unpackingSince == nil { unpackingSince = awake() }
+        unpackingSince = unpackingAfter(said, since: unpackingSince, now: awake())
         result = outcome(afterUpdater(said, handingOver: handingOver, unpackingBegan: unpackingSince != nil))
     }
     updater.checkInBackground()

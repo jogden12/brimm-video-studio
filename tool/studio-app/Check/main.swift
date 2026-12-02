@@ -742,6 +742,12 @@ func checkAfterUpdater(_ args: [String]) -> Never {
     emit(upkeepActValue(afterUpdater(updaterSaidOf(words[0]), handingOver: yesNo(words[1]), unpackingBegan: unpackingBegan)))
 }
 
+/// unpacking-after <said> <since|none> <now>: when the unpacking the limit counts from began, or null.
+func checkUnpackingAfter(_ args: [String]) -> Never {
+    let words = exactly(3, args, "unpacking-after")
+    emit(unpackingAfter(updaterSaidOf(words[0]), since: ageOf(words[1]), now: secondsOf(words[2])))
+}
+
 /// time-up <now> <began> <unpackingSince|none>: null or { act, code }.
 func checkTimeUp(_ args: [String]) -> Never {
     let words = exactly(3, args, "time-up")
@@ -829,6 +835,7 @@ case "upkeep-marker-due": checkUpkeepMarkerDue(rest)
 case "idle-gave-up": checkIdleGaveUp(rest)
 case "other-copies": checkOtherCopies(rest)
 case "after-updater": checkAfterUpdater(rest)
+case "unpacking-after": checkUnpackingAfter(rest)
 case "time-up": checkTimeUp(rest)
 case "hand-over": checkHandOver(rest)
 case "window-may-check": checkWindowMayCheck(rest)

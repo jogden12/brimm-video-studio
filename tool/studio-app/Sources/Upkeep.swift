@@ -144,6 +144,11 @@ func afterUpdater(_ said: UpdaterSaid, handingOver: Bool, unpackingBegan: Bool) 
     }
 }
 
+/// When the unpacking the limit counts from began, once the updater has said `said` at `now`, `since` being when it began before (nil
+/// until the updater first says it is unpacking). Each time it says so, the limit counts from then: a delta that will not apply is
+/// unpacked, fails, and the full update is downloaded and unpacked in its place, and its unpacking starts the ten minutes again.
+func unpackingAfter(_ said: UpdaterSaid, since: Double?, now: Double) -> Double? { said == .unpacking ? now : since }
+
 /// What the clock decides at `now` for a cycle that began at `began`. Once unpacking has begun, at `unpackingSince`, the update is
 /// handed over when the unpacking has lasted its limit; before then the cycle ends with timeout when it has lasted its own. Nil until
 /// either.

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { CHAT_RECENT, UPDATING, updatingFile, updatingWhy } from "../busy.js";
+import { CHAT_RECENT, UPDATING, markUpdating, updatingFile, updatingWhy } from "../busy.js";
 import { updateCheck } from "../health.js";
 import { writeLastRun } from "../health-status.js";
 import { kindOf } from "../setup/checks.js";
@@ -226,6 +226,54 @@ describe("upkeep's run", () => {
       await run(w);
       assert.equal(w.out.kicks, 1);
       assert.equal(existsSync(upkeepNoteFile(w.home)), false);
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("a live marker without upkeep's own note is an update the window or another copy is taking: no finish, no Studio Check", async () => {
+    // A finished Mac whose check is due, and the marker of the window's update written ten seconds ago: the run ends at once.
+    let w = world({ look: async () => ({ state: "newer", version: "1.0.1", have: "1.0.0" }) });
+    try {
+      markUpdating({ home: w.home, now: NOW - 10000 });
+      const r = await run(w);
+      assert.deepEqual(r.line, { next: "none", updates: "proven" });
+      assert.deepEqual(w.log, ["kind", "holder"]);
+      assert.equal(updatingWhy({ home: w.home, now: NOW }), UPDATING);
+      assert.equal(w.out.kicks, 0);
+    } finally {
+      w.cleanup();
+    }
+
+    // An unfinished Mac: the finish is not started either, and nothing is recorded.
+    w = world({ setUp: 4 });
+    try {
+      markUpdating({ home: w.home, now: NOW - 10000 });
+      assert.deepEqual((await run(w)).line, { next: "none", updates: "proven" });
+      assert.deepEqual(w.log, ["kind", "holder"]);
+      assert.deepEqual(readUpkeep(w.home), { version: 1, finish: null, outcome: null, looked: null });
+    } finally {
+      w.cleanup();
+    }
+
+    // Upkeep's own update: its note of an older build, and the marker the runs that said again kept live. This run is the finish.
+    w = world({ setUp: 4 });
+    try {
+      noteAt(w.home, NOTE_4, 30000);
+      markUpdating({ home: w.home, now: NOW - 30000 });
+      await run(w);
+      assert.equal(w.calls.finish, 1);
+      assert.equal(existsSync(upkeepNoteFile(w.home)), false);
+    } finally {
+      w.cleanup();
+    }
+
+    // A marker that has lapsed holds nothing back.
+    w = world();
+    try {
+      markUpdating({ home: w.home, now: NOW - 120000 });
+      await run(w);
+      assert.equal(w.calls.check, 1);
     } finally {
       w.cleanup();
     }

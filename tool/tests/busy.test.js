@@ -6,11 +6,12 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, wr
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CANNOT_TELL, RUNS_LOCK_STALE_MS, idleWhy, launchdPid, markUpdating, pidFromPrint } from "../busy.js";
+import { CANNOT_TELL, RUNS_LOCK_STALE_MS, RUN_LOCK_HELD, idleWhy, launchdPid, markUpdating, pidFromPrint, runLockWhy } from "../busy.js";
 import * as detached from "../detached.js";
 import { lockOf, whenReadyLockOf } from "../detached.js";
 import { installLockFile, workerLockOf } from "../reel-kit-install.js";
 import { macLock } from "../reel-kit-worker.js";
+import { runLockFile } from "../run-lock.js";
 import { lockFile } from "../run.js";
 import { runsFolder, workFolder } from "../settings.js";
 import { workCopyLockOf } from "../workcopy.js";
@@ -55,6 +56,13 @@ const oldImportLock = (home, text = "4321") => {
   const file = lockFile("/Volumes/Work/An old folder", tempOf(home));
   mkdirSync(tempOf(home), { recursive: true });
   writeFileSync(file, text);
+  return file;
+};
+/** The one-run lock (run-lock.js), naming `pid` as its holder and written now. */
+const runLock = (home, pid) => {
+  const file = runLockFile(home);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${pid}\n`);
   return file;
 };
 
@@ -289,6 +297,15 @@ describe("idleWhy", () => {
     });
   });
 
+  it("never counts the one-run lock: the engine and the pipeline check ask idleWhy from inside a run that holds it", () => {
+    withHome((home) => {
+      runLock(home, 4321);
+      assert.equal(whyOn(home, { agentPid: null, alive }), "");
+      runLock(home, process.pid);
+      assert.equal(whyOn(home, { agentPid: null, alive }), "");
+    });
+  });
+
   it("a runs folder or work folder that cannot be listed cannot be told, and one that is not there is nothing at work", { skip: process.getuid?.() === 0 ? "root can read it" : false }, () => {
     withHome((home) => {
       assert.equal(whyOn(home, { agentPid: null, alive }), "");
@@ -327,6 +344,31 @@ describe("idleWhy", () => {
   it("keeps run.js's half day", () => {
     assert.equal(RUNS_LOCK_STALE_MS, 43200000);
     assert.ok(readFileSync(join(TOOL, "run.js"), "utf8").includes("const STALE_LOCK_MS = 12 * 3600 * 1000;"));
+  });
+});
+
+// The gates in the app (the window's update, upkeep's updater, Uninstall and the move to Applications) ask `node busy.js idle-why`
+// with no other word, and that form counts the one-run lock too, so that none of them lands in the middle of a setup, repair, update
+// or Studio Check (Phase 3 review, Mover.swift:65, the coordinator's ruling). idleWhy and `idle-why --launchd -` never count it.
+describe("runLockWhy", () => {
+  it("says a setup, repair, update or Studio Check is at work while a live process holds the one-run lock", () => {
+    assert.equal(RUN_LOCK_HELD, "A setup, repair, update or Studio Check of BRIMM Video Studio is at work on this Mac.");
+    withHome((home) => {
+      assert.equal(runLockWhy({ home, alive }), "");
+      runLock(home, 4321);
+      assert.equal(runLockWhy({ home, alive }), RUN_LOCK_HELD);
+    });
+  });
+
+  it("a lock whose holder has ended counts as none", () => {
+    withHome((home) => {
+      runLock(home, 4321);
+      assert.equal(runLockWhy({ home, alive: () => false }), "");
+      // A process that has ended, by run-lock.js's own judge of a live holder.
+      const ended = spawnSync(process.execPath, ["-e", ""]).pid;
+      runLock(home, ended);
+      assert.equal(runLockWhy({ home }), "");
+    });
   });
 });
 
@@ -378,6 +420,27 @@ describe("node busy.js idle-why", () => {
       oldImportLock(home, String(process.pid));
       const held = ask(home, words, "");
       assert.deepEqual([held.status, held.stdout], [1, `An import is at work: it holds its lock (process ${process.pid}).\n`]);
+    });
+  });
+
+  it("with no other word, says a setup, repair, update or Studio Check is at work and ends 1 while a live process holds the one-run lock", () => {
+    // The lock is asked before launchd, so this run never reaches this Mac's real launchctl.
+    const source = readFileSync(BUSY, "utf8");
+    const asked = source.indexOf("const held = runLockWhy();");
+    assert.ok(asked > 0 && asked < source.indexOf("agentPid = launchdPid();"), "the one-run lock is asked before launchd");
+    withHome((home) => {
+      // The holder is this test's own process: live, and not the command's.
+      runLock(home, process.pid);
+      const held = ask(home, ["idle-why"]);
+      assert.deepEqual([held.status, held.stdout, held.stderr], [1, `${RUN_LOCK_HELD}\n`, ""]);
+    });
+  });
+
+  it("with --launchd -, which install.sh asks while the engine itself holds the one-run lock, never counts that lock", () => {
+    withHome((home) => {
+      runLock(home, process.pid);
+      const asked = ask(home, ["idle-why", "--launchd", "-"], "");
+      assert.deepEqual([asked.status, asked.stdout], [0, ""]);
     });
   });
 

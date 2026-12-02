@@ -760,9 +760,11 @@ describe("the app's sources", () => {
   it("the updater's word that its cycle ended is read knowing whether unpacking began", () => {
     const text = codeOf(source("UpkeepMain.swift"));
     const said = text.slice(text.indexOf("updater.onSaid = {"), text.indexOf("updater.checkInBackground()"));
-    const began = said.indexOf("unpackingSince = awake()");
+    const began = said.indexOf("unpackingSince = unpackingAfter(said, since: unpackingSince, now: awake())");
     const asked = said.indexOf("afterUpdater(said, handingOver: handingOver, unpackingBegan: unpackingSince != nil)");
     assert.ok(began >= 0 && asked > began, "onSaid does not note the unpacking before it asks afterUpdater with it");
+    // The unpack limit counts from the last time the updater said it was unpacking: nothing keeps the first.
+    assert.ok(!text.includes("unpackingSince == nil"), "the unpack limit still counts from the first unpacking");
   });
 
   it("upkeep starts no updater it cannot keep the marker for, and the hand-over asks twice more", () => {

@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildOf, isInstalled } from "./build.js";
-import { AGENT_LABEL, KICK_TIMEOUT_MS, endUpdating, idleWhy, markUpdating, quietWhy } from "./busy.js";
+import { AGENT_LABEL, KICK_TIMEOUT_MS, endUpdating, idleWhy, markUpdating, quietWhy, updatingWhy } from "./busy.js";
 import { homeRefusal, studioHome } from "./home.js";
 import { isMain } from "./is-main.js";
 import { releaseRunLock, runLockHolder, takeRunLock } from "./run-lock.js";
@@ -245,6 +245,10 @@ async function decide(deps, found) {
       endUpdating({ home, kick });
     }
   }
+
+  // A live marker without upkeep's own note: the window, or another copy, is taking an update, and its install could land in the
+  // middle of the finish or of Studio Check. Neither starts, and the run ends. The marker is read by busy.js's own reader.
+  if (!fromNote && updatingWhy({ home, now: now() }) !== "") return "none";
 
   // The finish of an update the app has yet to finish on this Mac.
   if (unfinished(home, build)) {
