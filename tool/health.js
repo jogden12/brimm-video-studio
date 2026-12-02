@@ -84,15 +84,8 @@ export function jobCheck({ app, home, realHome, settings, deps: given = {} }) {
   const deps = withDefaults(given);
   const file = join(realHome, "Library", "LaunchAgents", `${AGENT_LABEL}.plist`);
   if (!existsSync(file)) return "fail:missing";
-  const read = deps.run(PROGRAMS.plutil, ["-convert", "json", "-o", "-", "--", file], { encoding: "utf8", timeout: 10000 });
-  if (read?.status !== 0) return "fail:missing";
-  let job;
-  try {
-    job = JSON.parse(String(read.stdout));
-  } catch {
-    return "fail:missing";
-  }
-  if (job === null || typeof job !== "object" || Array.isArray(job)) return "fail:missing";
+  const job = plistOf(file, deps);
+  if (job === null) return "fail:missing";
   const args = Array.isArray(job.ProgramArguments) ? job.ProgramArguments : [];
   if (args[0] !== appPaths(app).exe || args[1] !== "--agent") return "fail:program";
   if (!Array.isArray(job.WatchPaths) || !job.WatchPaths.includes(dropFolderOf(settings, home))) return "fail:watch";
@@ -100,7 +93,8 @@ export function jobCheck({ app, home, realHome, settings, deps: given = {} }) {
   return loaded?.status === 0 ? "ok" : "fail:not-loaded";
 }
 
-/** A launch agent's file as an object, read as jobCheck reads one (plutil's JSON), or null when plutil fails or gives no object. */
+/** A launch agent's file as an object, read by plutil as JSON, or null when plutil fails or gives no object. jobCheck and the upkeep
+    check both read their agent's file with it. */
 function plistOf(file, deps) {
   const read = deps.run(PROGRAMS.plutil, ["-convert", "json", "-o", "-", "--", file], { encoding: "utf8", timeout: 10000 });
   if (read?.status !== 0) return null;
