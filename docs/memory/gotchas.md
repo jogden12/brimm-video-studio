@@ -124,6 +124,12 @@ Lessons from the repo's review notes, the 5 Nov team review, the Mac app reviews
 - **Lesson:** Code outside a sandbox that answers code inside it writes its answers where the sandboxed code can read and never write, and only reads in the folder the sandboxed code writes: never a write, a delete or a move there.
   - **Why:** The worker may write its temp folder, so an answer written beside a request could be led anywhere by a link put in its place. Studio's HyperFrames answers go to `.reel-kit/tools/studio/hf-answers/`, and it stops serving once the requests' folder is no longer the one it made.
   - **Source:** Reel Kit build ledger, "RK21, option 1 built" (2026-12-01). **Times:** 1.
+- **Lesson:** Before a program is run for untrusted code, read what the program itself reads at start and takes from its words: a rule about words that "name a file inside the project" is not a table of the program's shapes.
+  - **Why:** HyperFrames 0.8.139 loads `.env` from the folder it is run in (its browser's program, node's options), takes a bare word as the project folder (the video rendered from a card's folder), and describes a snapshot's frames with a model on the web unless told `--describe false`. The guard merged on 2026-11-24 let all three through. Found by reading its bundled code, not its help.
+  - **Source:** RK21 design review and the HyperFrames command-line sweep (2026-12-01). **Times:** 1.
+- **Lesson:** A test's helper that ends a process never takes pid 0 or below, and a stand-in never starts a child in a group of its own that nothing stops.
+  - **Why:** `process.kill(0, "SIGKILL")` ends the test run's own process group: a `finally` did it with a pid never read, and took the whole run (and the shell's next commands) with it. And a stand-in's detached "asker" outlived five test runs, polling for three hours each.
+  - **Source:** Reel Kit build ledger, "RK21, option 1 built" (2026-12-01). **Times:** 2.
 - **Lesson:** Never put a headless run's allow rules on its command line (`--allowedTools`): in `-p` a settings file that fails its check is passed over silently, and the command-line allow list then holds without the file's sandbox and hook. Allow rules live only in the settings file; deny rules may go on both.
   - **Source:** Reel Kit in Studio final review A1 (2026-11-23). **Times:** 1.
 - **Lesson:** Words withdrawn from BRIMM Ops are cleared in every copy (the second backup place, and Dropbox's version history by hand), and the withdraw tool says loudly when it stopped early.
