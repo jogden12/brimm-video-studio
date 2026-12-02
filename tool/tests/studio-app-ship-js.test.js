@@ -26,6 +26,7 @@ import {
   lockChanged,
   lockPathsIn,
   nextBuild,
+  notaryAnswer,
   noBase,
   noItem,
   notProved,
@@ -114,6 +115,21 @@ describe("ship.js", () => {
     assert.deepEqual(nextBuild(four, null, "1.0.6"), { fault: NO_LIVE });
     assert.equal(NO_LIVE, "The live feed could not be read, so the next build number is not known.");
     assert.deepEqual(nextBuild(four, four, "1.0.3"), { fault: "The feed already has 1.0.3. A release needs a new version." });
+    assert.deepEqual(nextBuild(null, four, "1.0.6"), { fault: feedsDiffer(0, 4) });
+  });
+
+  it("notaryAnswer reads notarytool's answer, after any lines of progress before it", () => {
+    const answer = '{"id":"aaaaaaaa-1111-2222-3333-444444444444","status":"Accepted","message":"x"}';
+    const read = { id: "aaaaaaaa-1111-2222-3333-444444444444", status: "Accepted" };
+    assert.deepEqual(notaryAnswer(answer), read);
+    assert.deepEqual(notaryAnswer(`${JSON.stringify(JSON.parse(answer), null, 2)}\n`), read);
+    assert.deepEqual(notaryAnswer(`Conducting pre-submission checks for x.zip and initiating connection to the Apple notary service...\n${answer}\n`), read);
+    assert.deepEqual(notaryAnswer(`{"progress":1}\n${answer}\nnot JSON\n`), read);
+    const older = '{"id":"bbbbbbbb-1111-2222-3333-444444444444","status":"In Progress"}';
+    assert.deepEqual(notaryAnswer(`${older}\n${answer}\n`), read);
+    assert.deepEqual(notaryAnswer('{"status":"Accepted"}'), { fault: "notarytool's answer has no id and status." });
+    assert.deepEqual(notaryAnswer("Uploading...\nnot JSON at all\n"), { fault: "notarytool's answer cannot be read as JSON." });
+    assert.deepEqual(notaryAnswer('Uploading...\n{"status":"Accepted"}\n'), { fault: "notarytool's answer cannot be read as JSON." });
   });
 
   it("shipped.json is read, checked and written whole", () => {
@@ -228,6 +244,8 @@ describe("ship.js", () => {
     assert.deepEqual(promotedAppcast(appcast(B5, B4, B4, B3), 4), { fault: twoItems(4) });
     assert.equal(twoItems(4), "The appcast has more than one item for build 4.");
     assert.deepEqual(promotedAppcast(feedOf([item(B5), item(B4)], "<!-- sparkle-signatures:\nx\n-->\n"), 4), { fault: FEED_SIGNED });
+    const twice = appcast(B5, B4, B3).replace(TAG_LINE, `${TAG_LINE}${TAG_LINE}`);
+    assert.deepEqual(promotedAppcast(twice, 5), { fault: "Build 5's item is tagged beta more than once, so it was not promoted." });
   });
 
   it("promotionFault gives the first reason, in the design's order", () => {
@@ -248,6 +266,8 @@ describe("ship.js", () => {
     assert.equal(notProved(5, "  one\n two \n"), "No early Mac has proved build 5 yet: one two");
     assert.equal(notProved(5, "\n"), "No early Mac has proved build 5 yet: fleet.js gave no reason.");
     assert.equal(asked({ now: day - 1 }), tooSoon(5, 23));
+    // A time before the build was published (a clock that is wrong) is never said as hours below 0.
+    assert.equal(asked({ now: Date.parse(PUBLISHED) - 3600000 }), tooSoon(5, 0));
     assert.equal(tooSoon(5, 23), "Build 5 was published 23 hours ago. It is promoted a day after it was published, or with --now on Jason's word.");
     assert.equal(asked({ changed: ["tool/settings.js"] }), lockChanged(5, ["tool/settings.js"]));
     assert.equal(
@@ -305,6 +325,9 @@ describe("ship.js", () => {
       const notYet = ship("verdict", shipped, "5", day, "no", said, changed);
       assert.equal(notYet.status, 1);
       assert.equal(notYet.stdout, `${notProved(5, "Jason's MacBook has not reported build 5.")}\n`);
+      const unsaid = ship("verdict", shipped, "5", day, "no", join(root, "no-said.txt"), changed);
+      assert.equal(unsaid.status, 1);
+      assert.equal(unsaid.stdout, "What fleet.js said cannot be read.\n");
       const lock = ship("verdict", shipped, "5", day, "ok", "-", changed);
       assert.equal(lock.status, 1);
       assert.equal(lock.stdout, `${lockChanged(5, ["tool/settings.js"])}\n`);
@@ -341,12 +364,19 @@ describe("ship.js", () => {
       const old = ship("launch-words", oldCore);
       assert.equal(old.status, 1);
       assert.equal(old.stdout, `${launchWordsSentence(["--agent"])}\n`);
+      const unread = ship("launch-words", join(root, "no-Core.swift"));
+      assert.equal(unread.status, 1);
+      assert.equal(unread.stdout, "That commit's Core.swift could not be read, so whether its app knows the launch words is not known.\n");
 
       const answer = join(root, "notary.json");
       writeFileSync(answer, '{"id":"aaaaaaaa-1111-2222-3333-444444444444","status":"In Progress","message":"x"}');
       const notary = ship("notary", answer);
       assert.equal(notary.status, 0, `${notary.stdout}${notary.stderr}`);
       assert.equal(notary.stdout, "aaaaaaaa-1111-2222-3333-444444444444\tIn Progress\n");
+      writeFileSync(answer, 'Uploading...\n{"id":"aaaaaaaa-1111-2222-3333-444444444444","status":"Accepted","message":"x"}\n');
+      const progress = ship("notary", answer);
+      assert.equal(progress.status, 0, `${progress.stdout}${progress.stderr}`);
+      assert.equal(progress.stdout, "aaaaaaaa-1111-2222-3333-444444444444\tAccepted\n");
       writeFileSync(answer, '{"status":"Accepted"}');
       assert.equal(ship("notary", answer).status, 2);
 

@@ -11,14 +11,15 @@
 //   node ship.js last-promoted <shipped.json>                           the commit of the build promoted last, or nothing
 //   node ship.js verdict <shipped.json> <build> <now> <ok|no|none> <canary said file or -> <changed file or -> [flag]…
 //                                                                       ends with 0, or with 1 and why the build may not be promoted.
-//                                                                       none means this checkout has no fleet.js; the changed file
-//                                                                       holds git diff --name-only's lines, or - when no build was
-//                                                                       promoted before
+//                                                                       none means fleet.js was not asked, which only without-canary
+//                                                                       allows: without that flag it counts as not proved. The changed
+//                                                                       file holds git diff --no-renames --name-only's lines, or - when
+//                                                                       no build was promoted before
 //   node ship.js promote <appcast> <build> <out>                        writes the appcast with that build's beta tag taken off to <out>
 //   node ship.js promoted <shipped.json> <build> <at> [flag]…           records the promotion in shipped.json
 //   node ship.js launch-words <Core.swift>                              ends with 0, or with 1 when the app does not know the launch words
 //   node ship.js notary <json file>                                     the submission's id and status from notarytool's answer, a tab
-//                                                                       between
+//                                                                       between; lines of progress before the answer are passed over
 // The flags are now, without-canary and lock-checked. Times are UTC with milliseconds, 2026-12-05T14:03:22.000Z.
 // A refusal is said on stdout and ends with 1. A fault in the command is said on stderr and ends with 2.
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -293,13 +294,46 @@ export function promotionFault({ shipped, build, now, flags, canary, changed }) 
     if (!canary.ok) return notProved(build, canary.said);
   }
   const published = Date.parse(release.published);
-  if (!flags.includes("now") && now < published + PROMOTE_WAIT_MS) return tooSoon(build, Math.floor((now - published) / HOUR_MS));
+  // A clock before the time it was published says 0 hours, never hours below 0.
+  if (!flags.includes("now") && now < published + PROMOTE_WAIT_MS) return tooSoon(build, Math.max(0, Math.floor((now - published) / HOUR_MS)));
   if (!flags.includes("lock-checked")) {
     if (changed === null) return noBase(build);
     const lock = lockPathsIn(changed);
     if (lock.length > 0) return lockChanged(build, lock);
   }
   return "";
+}
+
+// MARK: notarytool's answer
+
+const NOT_JSON = "notarytool's answer cannot be read as JSON.";
+const NO_ID = "notarytool's answer has no id and status.";
+
+/** The value of the text `text` as JSON, or undefined when it is not JSON. */
+function jsonOf(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether `value` is an answer with an id and a status that can be said on one line. */
+const isAnswer = (value) =>
+  isRecord(value) && typeof value.id === "string" && typeof value.status === "string" && value.id !== "" && !/[\t\r\n]/.test(value.id + value.status);
+
+/** notarytool's answer in the text `text`: { id, status }, or { fault }. When the whole text is not one JSON object, a line of progress
+    may come before the answer, so the last line that is a JSON object with an id and a status is taken; with no such line it is a
+    fault, as a text that is not JSON is. */
+export function notaryAnswer(text) {
+  const whole = jsonOf(String(text));
+  if (isRecord(whole)) return isAnswer(whole) ? { id: whole.id, status: whole.status } : { fault: NO_ID };
+  const found = String(text)
+    .split(/\r?\n/)
+    .map(jsonOf)
+    .filter(isAnswer)
+    .at(-1);
+  return found ? { id: found.id, status: found.status } : { fault: NOT_JSON };
 }
 
 // MARK: The command line
@@ -353,21 +387,20 @@ function command(args) {
     try {
       text = readFileSync(rest[0], "utf8");
     } catch {
-      text = "";
+      return said("That commit's Core.swift could not be read, so whether its app knows the launch words is not known.");
     }
     const missing = launchWordsMissing(text);
     return said(missing.length ? launchWordsSentence(missing) : "");
   }
   if (which === "notary") {
-    let answer;
+    let text;
     try {
-      answer = JSON.parse(readFileSync(rest[0], "utf8"));
+      text = readFileSync(rest[0], "utf8");
     } catch {
-      return { fault: "notarytool's answer cannot be read as JSON." };
+      return { fault: NOT_JSON };
     }
-    const { id, status } = isRecord(answer) ? answer : {};
-    if (typeof id !== "string" || typeof status !== "string" || id === "" || /[\t\r\n]/.test(id + status)) return { fault: "notarytool's answer has no id and status." };
-    return { text: `${id}\t${status}\n`, status: 0 };
+    const answer = notaryAnswer(text);
+    return answer.fault ? { fault: answer.fault } : { text: `${answer.id}\t${answer.status}\n`, status: 0 };
   }
   if (which === "promote") {
     const [appcastFile, buildWord, out] = rest;
@@ -441,7 +474,7 @@ function command(args) {
       try {
         text = readFileSync(saidFile, "utf8");
       } catch {
-        text = "";
+        return said("What fleet.js said cannot be read.");
       }
     }
     canary = { ok: false, said: text };
