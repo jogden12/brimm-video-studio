@@ -196,6 +196,8 @@ export function quietWhy(options = {}) {
     if (Number.isNaN(at)) return CHAT_UNTOLD;
     return now - at < CHAT_QUIET_MS && at - now <= CHAT_QUIET_MS ? CHAT_RECENT : "";
   } catch (e) {
+    // idleWhy never throws (a work check that fails says CANNOT_TELL), so what fails here is the note's part: the home, or the note
+    // itself. Anything that fails counts as not quiet, and is said as the note that could not be read.
     return CHAT_UNTOLD;
   }
 }

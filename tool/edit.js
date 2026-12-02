@@ -7365,7 +7365,7 @@ export async function editMain(argv, deps = {}) {
   // A command a chat runs is noted first, before the marker's refusal: a refused command is still a chat using Studio, and an update
   // waits until no chat has used it for ten minutes (busy.js quietWhy).
   if (env.CLAUDECODE === "1") noteChat({ home: ctx.home, now: ctx.now() });
-  const secondHalf =env.CLAUDECODE !== "1" && (rest[0] === "--now" || (command === "app" && rest[0] === "--when-ready"));
+  const secondHalf = env.CLAUDECODE !== "1" && (rest[0] === "--now" || (command === "app" && rest[0] === "--when-ready"));
   if (command !== "behind" && command !== "update" && !secondHalf) {
     const updatingLine = updatingWhy({ home: ctx.home, now: ctx.now() });
     if (updatingLine) {
