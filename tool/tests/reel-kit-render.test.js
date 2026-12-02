@@ -759,18 +759,109 @@ describe("what a render starts in a session of its own goes with it", () => {
     }
   });
 
+  /** A render's clock that starts counting only once `ready()` is true: the test, not the Mac's load, says when the limit may run
+      (the render's `timer`, which by default counts from the start). */
+  const clockFrom = (ready) => (ms, fn) => {
+    let t = null;
+    const look = setInterval(() => {
+      if (!ready()) return;
+      clearInterval(look);
+      t = setTimeout(fn, ms);
+    }, 10);
+    return () => {
+      clearInterval(look);
+      clearTimeout(t);
+    };
+  };
+
   it("a render stopped at its time limit takes its browser with it", async () => {
     const w = world({ scenario: "browser hang" });
     let browser = 0;
     try {
-      // Too slow a look to note anything: what is under the render is found when it is stopped. (The limit leaves the stand-in time
-      // to start its browser first, on a busy Mac too: one started after the look at the limit is the noting's to find, not this.)
-      const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, limit: 2500, grace: 200, track: 1 << 30 });
+      // Too slow a look to note anything: what is under the render is found when it is stopped. Its limit only starts once the stand-in
+      // has started its browser, so a slow start on a busy Mac is never taken for the limit (V20).
+      const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, limit: 300, grace: 200, track: 1 << 30, timer: clockFrom(() => existsSync(join(w.home, "browser.pid"))) });
       browser = browserOf(w);
       assert.equal(r.ok, false);
+      assert.equal(readState(w.dir).lastRender?.why, "time", "it was the limit that stopped it");
       await wait(() => !running(browser), "the browser went with the render");
     } finally {
       end(browser);
+    }
+  });
+
+  // W1 (V7): a render's program that ends while something it started still holds its output open. Its output is waited for a moment
+  // (`settle`), then let go, so the render ends, its record is taken away and the Mac's lock let go; and what was left is killed.
+  const holderOf = (w) => Number(readFileSync(join(w.home, "holder.pid"), "utf8"));
+  const ends = async (w, rendering, holder) => {
+    // A render that never ends fails here, and the test's own clean-up still runs.
+    let late;
+    const r = await Promise.race([rendering, new Promise((done) => (late = setTimeout(() => done("still rendering"), 60000)))]);
+    clearTimeout(late);
+    assert.notEqual(r, "still rendering", "the render ended");
+    assert.equal(r.ok, false, "nothing was rendered");
+    assert.ok(!existsSync(macWorkerFile(w.home)), "the Mac's record is taken away");
+    assert.ok(!existsSync(macLock(w.home)), "and its lock let go");
+    await wait(() => !running(holder()), "what held its output went with it");
+  };
+
+  it("a render whose program ends while a process in its own group holds its output ends, and leaves nothing running", async () => {
+    const w = world({ scenario: "holder" });
+    let holder = 0;
+    try {
+      // No limit comes into it: only the wait for its output once it has ended.
+      const rendering = renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, settle: 200, track: 50 });
+      await wait(() => existsSync(join(w.home, "holder.pid")), "the render started its holder");
+      holder = holderOf(w);
+      await ends(w, rendering, () => holder);
+    } finally {
+      end(holder);
+    }
+  });
+
+  it("a render whose program ends while a process in a session of its own holds its output ends, and leaves nothing running", async () => {
+    const w = world({ scenario: "holder-session" });
+    let holder = 0;
+    try {
+      const rendering = renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, settle: 200, track: 50 });
+      await wait(() => existsSync(join(w.home, "holder.pid")), "the render started its holder");
+      holder = holderOf(w);
+      // The render ends only once the Mac's record names its holder: it was noted while the render lived.
+      const named = () => {
+        try {
+          return JSON.parse(readFileSync(macWorkerFile(w.home), "utf8")).hf.some((one) => one.pid === holder);
+        } catch {
+          return false;
+        }
+      };
+      await wait(named, "the record names the holder");
+      writeFileSync(join(w.home, "holder.go"), "");
+      await ends(w, rendering, () => holder);
+    } finally {
+      end(holder);
+    }
+  });
+
+  it("a render whose time runs out after its program ended kills what holds its output, and ends", async () => {
+    const w = world({ scenario: "holder" });
+    let holder = 0;
+    let program = 0;
+    try {
+      // Its output is waited for far longer than the test runs: the limit, run once the render's own process has gone, is what ends it.
+      const gone = () => {
+        try {
+          program ||= JSON.parse(readFileSync(macWorkerFile(w.home), "utf8")).pid;
+        } catch {
+          return false;
+        }
+        return Number.isInteger(program) && program > 1 && !running(program);
+      };
+      const rendering = renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, settle: 10 * 60 * 1000, limit: 100, track: 50, timer: clockFrom(gone) });
+      await wait(() => existsSync(join(w.home, "holder.pid")), "the render started its holder");
+      holder = holderOf(w);
+      await ends(w, rendering, () => holder);
+    } finally {
+      end(holder);
     }
   });
 });

@@ -284,12 +284,21 @@ const plainFile = (path) => {
   }
 };
 
+/** A clock: `fn` run once `ms` have passed. What cancels it. */
+const startClock = (ms, fn) => {
+  const t = setTimeout(fn, ms);
+  return () => clearTimeout(t);
+};
+
 /** Run the render: `sandboxExec -f <profile> <PY> <kit>/pipeline/render.py <dir> <name> --no-deliver` in the project, in its own process
     group, recorded as the Mac's one worker (macWorkerFile) while it runs, so that the next job stops it if this run died; stopped whole
     when it runs out of time, with whatever runs under it in groups of their own (reel-kit-hf.js stopCall). Those groups are noted
     while it runs (every `track` ms; HyperFrames' browser is one), kept in the record, and killed at its end when they were left
-    behind (killLeft). { code, signal, out, timedOut }, `out` the end of what it printed. */
-async function runRender({ home, dir, name, profile, env, sandboxExec, limit, grace, wait, track, run }) {
+    behind (killLeft). Once it has ended, its output is waited for `settle` ms at most, as the broker waits for a HyperFrames call's
+    (reel-kit-hf.js serveHyperframes): something it started may hold the pipe open long after, and the render must still end, so that
+    what was left is killed, the record taken away and the Mac's lock let go. Its time limit runs on `timer` ((ms, fn), giving what
+    cancels it; startClock by default). { code, signal, out, timedOut }, `out` the end of what it printed. */
+async function runRender({ home, dir, name, profile, env, sandboxExec, limit, grace, wait, track, run, settle, timer }) {
   const args = ["-f", profile, venvPython(home), join(kitDir(home), "pipeline", "render.py"), dir, name, "--no-deliver"];
   const child = spawn(sandboxExec, args, { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
   let out = "";
@@ -297,9 +306,18 @@ async function runRender({ home, dir, name, profile, env, sandboxExec, limit, gr
   child.stdout.on("data", keep);
   child.stderr.on("data", keep);
   let exited = false;
+  let drain = null;
   const closed = new Promise((done) => {
     child.on("error", (e) => done({ code: 127, signal: "", error: e }));
-    child.on("exit", () => (exited = true));
+    child.on("exit", (code, signal) => {
+      exited = true;
+      // Its output is waited for a moment, then let go: a process it started may hold the pipe open, and the render ends all the same.
+      drain = setTimeout(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        done({ code, signal });
+      }, settle);
+    });
     child.on("close", (code, signal) => done({ code, signal }));
   });
   // The Mac's record names the render and, as they are noted, the groups under it (`hf`, as a worker's record names its HyperFrames
@@ -322,16 +340,24 @@ async function runRender({ home, dir, name, profile, env, sandboxExec, limit, gr
     }
   }, track);
   let timedOut = false;
-  const clock = setTimeout(() => {
+  const cancelClock = timer(limit, () => {
+    if (!child.pid) return;
+    // A render that has ended is never stopped again (its number may be another process's by now): what it left holding its output is
+    // killed, each only while it is surely still that (killLeft), so that its output closes. One still running: everything under it,
+    // in whatever groups, is asked to stop and then killed (stopCall).
+    if (exited) {
+      killLeft(processesNow(run), child.pid, start, under);
+      return;
+    }
     timedOut = true;
-    // Everything under it, in whatever groups, is asked to stop and then killed (stopCall).
-    if (child.pid && !exited) void stopCall(child.pid, { grace, gone: () => exited, wait, run, start });
-  }, limit);
+    void stopCall(child.pid, { grace, gone: () => exited, wait, run, start });
+  });
   try {
     const { code, signal } = await closed;
     return { code, signal, out, timedOut };
   } finally {
-    clearTimeout(clock);
+    cancelClock();
+    clearTimeout(drain);
     clearInterval(tracker);
     if (child.pid) {
       // What it left in its own group and in the groups noted under it, each only while it is surely still that (killLeft).
@@ -444,13 +470,15 @@ function othersHolding(dir, run) {
       `error`, `time`, `odd`, `record`, `own`, `planted`), the state left as it is, and she reads its line. The mark comes off, the copy is taken
       away and the lock is let go, whatever happened.
     `deps`: `sandboxExec` (always given: reel-kit-profile.js sandboxProgram), `trash` (sweepCopies'), `run` (spawnSync: lsof and ps), `alive`, `startOf`, `wait`, `every` (ms
-    between looks at the lock), `limit`, `grace`, `facts` (settings.js factsOf of ctx.settings by default), `node` (Studio's), `log`,
+    between looks at the lock), `limit`, `grace`, `track`, `settle` (ms its output is waited for once it has ended), `timer` (the clock
+    its limit runs on: a test's, to start it only once its stand-in is ready), `facts` (settings.js factsOf of ctx.settings by default), `node` (Studio's), `log`,
     `copy` (copyProject; a test's, to change the copy between the steps).
     `ctx`: `home`, `settings`, `checkout`, `node`, `base`, `now`. */
 export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
   const {
     sandboxExec, trash, run = spawnSync, alive = isRunning, startOf = processStart, wait = (ms) => new Promise((r) => setTimeout(r, ms)),
-    every = 2000, limit = RENDER_MS, grace = 5000, track = 2000, facts, node = ctx.node ?? process.execPath, log = () => {}, copy = copyProject
+    every = 2000, limit = RENDER_MS, grace = 5000, track = 2000, settle = 2000, timer = startClock, facts, node = ctx.node ?? process.execPath,
+    log = () => {}, copy = copyProject
   } = deps;
   const home = ctx.home;
   sandboxProgram(sandboxExec, "renderReelKit");
@@ -580,7 +608,7 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
     // Reel Kit's own environment, and the variables no file of the copy may set for the HyperFrames render.py starts (reel-kit.js
     // hyperframesPins: its `.env` loader adds only what is not there already).
     const env = { ...reelKitEnv({ home, node, base: ctx.base ?? { HOME: home } }), ...hyperframesPins(home), TMPDIR: tmp };
-    const ran = await runRender({ home, dir: clone, name, profile, env, sandboxExec, limit, grace, wait, track, run });
+    const ran = await runRender({ home, dir: clone, name, profile, env, sandboxExec, limit, grace, wait, track, run, settle, timer });
     const last = { at: began.toISOString(), name };
     const leave = (fields, said) => {
       mark({ rendering: undefined, ...fields });

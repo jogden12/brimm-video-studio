@@ -30,7 +30,8 @@
 //     $HOME/her-folder, then it ends 0 having rendered nothing: what edit.py could do to its own write root), `swap-tmp` (its first act:
 //     its whole temp folder, TMPDIR, removed and a link put at its path to $HOME/victim, then it ends 0), `browser` (it starts a process
 //     in a session of its own, as HyperFrames starts its browser, its pid in $HOME/browser.pid, then dies as a crash does; with
-//     `hang`, it stays until it is stopped); later tasks add theirs
+//     `hang`, it stays until it is stopped), `holder` and `holder-session` (it starts a process that holds its output open, in its own
+//     group or in a session of its own, its pid in $HOME/holder.pid, then ends 0 having rendered nothing); later tasks add theirs
 //     (no-ready, usage-limit).
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -117,6 +118,20 @@ const SCRIPTS = {
       if (scenes.has("hang")) for (;;) pause(1000);
       pause(700);
       process.kill(process.pid, "SIGKILL");
+    }
+    // A process the render's code started that holds its output open after the render has ended, as edit.py could leave one: in the
+    // render's own group (`holder`), or in a session of its own (`holder-session`), its pid in $HOME/holder.pid. The render ends 0 with
+    // nothing rendered. In a session of its own, the render first waits for $HOME/holder.go (the test writes it once Studio's record
+    // names the holder), so that the holder is noted while the render lives, whatever the Mac's load.
+    if (scenes.has("holder") || scenes.has("holder-session")) {
+      const holder = spawn("/bin/sleep", ["120"], { stdio: ["ignore", "inherit", "inherit"], detached: scenes.has("holder-session") });
+      holder.unref();
+      writeFileSync(join(process.env.HOME, "holder.pid"), String(holder.pid));
+      if (scenes.has("holder-session")) {
+        const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+        for (let waited = 0; waited < 60000 && !existsSync(join(process.env.HOME, "holder.go")); waited += 20) pause(20);
+      }
+      process.exit(0);
     }
     if (scenes.has("swap-link")) {
       renameSync(project, `${project} moved`);
