@@ -335,4 +335,7 @@ Lessons from the repo's review notes, the 5 Nov team review, the Mac app reviews
 - **Lesson:** A sandbox profile is written for the one program it holds, not copied from a wider one. The local page's Python needs a dozen system places; a render's list (all of `/Library`, `/private/etc`, `/opt/homebrew`) let the page serve `/etc/hosts` through a link.
   - **Why:** Seen in the page's first run under the real sandbox: links into the home were refused, a link to a system file was served.
   - **Source:** RK21's second run, the page check, 2026-12-02. **Times:** 1.
+- **Lesson:** When a rule takes away a way of working (here: the worker's `cd`), read every brief that depended on it for what it now does instead. A bare file name in Reel Kit's briefs (`x.jpg`, `still.jpg`) now lands in the project's top folder, and a check that was refused for one reason (`npx` with no `--in`) can hide that it would be refused for another.
+  - **Why:** The `--in` change passed its own tests; its review found the card brief's `ffprobe -select_streams v:0` refused, bare names landing in the project, and four network tests that had become vacuous.
+  - **Source:** this wave's own check of 4f089a1, 2026-12-02. **Times:** 1.
 
