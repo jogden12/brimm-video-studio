@@ -106,7 +106,7 @@ node $here/sparkle.js check "$sparkle" || exit 1
 # 9. The app carries the update key pinned in sparkle.pin.json. The keychain is not asked.
 pinned=$(node $here/sparkle.js key 2>/dev/null) || stop "$(node $here/sparkle.js key 2>&1)"
 app_key=$(plutil -extract SUPublicEDKey raw -o - "$app/Contents/Info.plist" 2>/dev/null)
-[[ $pinned == $app_key ]] || stop "This build carries another update key than the one pinned in sparkle.pin.json, so no Mac would take the update. Nothing was written."
+[[ $pinned == "$app_key" ]] || stop "This build carries another update key than the one pinned in sparkle.pin.json, so no Mac would take the update. Nothing was written."
 
 # Every release's item is tagged beta, whatever its version, so that it reaches only the early Macs until it is promoted.
 if (( want_print )); then

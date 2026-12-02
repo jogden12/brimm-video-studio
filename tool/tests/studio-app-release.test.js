@@ -551,6 +551,38 @@ describe("release.sh", { skip: notAMac }, () => {
         assert.equal(existsSync(w.releases), false);
         assert.deepEqual(w.tmpLeft(), []);
       }
+      // A key in the app's Info.plist that a pattern would match, "*", is another key: the pin is compared with it as text, even when
+      // the person's .zshenv, which zsh reads for every script, sets glob_subst.
+      writeFileSync(join(w.home, ".zshenv"), "setopt glob_subst\n");
+      w.makeApp();
+      const plist = join(w.app, "Contents", "Info.plist");
+      writeFileSync(plist, readFileSync(plist, "utf8").replace(`<string>${KEY}</string>`, "<string>*</string>"));
+      for (const mode of [[], ["--print"]]) {
+        const made = w.release(w.standard(["--first-release", ...mode]));
+        assert.equal(made.status, 1, said(made));
+        assert.equal(made.stdout.trim().split("\n").pop(), KEY_DIFFERS);
+        assert.equal(w.ranText(), "");
+        assert.equal(existsSync(w.releases), false);
+      }
+    } finally {
+      rmSync(w.root, { recursive: true, force: true });
+    }
+  });
+
+  it("a pin with no update key stops the run with what sparkle.js key says, before anything is written", () => {
+    const w = world();
+    try {
+      const pinFile = join(w.root, "studio-app", "sparkle.pin.json");
+      writeFileSync(pinFile, `${JSON.stringify({ ...JSON.parse(readFileSync(pinFile, "utf8")), publicKey: "" }, null, 2)}\n`);
+      w.makeApp();
+      w.says(appcast({ build: 2, version: BETA2.version, channel: "beta" }));
+      for (const mode of [[], ["--print"]]) {
+        const made = w.release(w.standard(["--first-release", ...mode]));
+        assert.equal(made.status, 1, said(made));
+        assert.equal(made.stdout.trim().split("\n").pop(), "The update key's public half is not in sparkle.pin.json yet. Reading it is a by-hand step.");
+        assert.equal(w.ranText(), "");
+        assert.equal(existsSync(w.releases), false);
+      }
     } finally {
       rmSync(w.root, { recursive: true, force: true });
     }
