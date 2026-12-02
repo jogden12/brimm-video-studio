@@ -378,12 +378,9 @@ function copyAnswer(words, cwd, roots) {
   return recursive ? cleanTree(from) : !ownName(basename(from)) && !ownOnDisk(dirname(from), basename(from));
 }
 
-/** The hook's answer to HyperFrames' render, with its words after `render`: a card's alone, run in a folder under the project's cards/, with
-    one output (`-o` or `--output`) whose real path is inside that same card's folder, and nothing of the cloud. The video itself is
-    Studio's to render (Task 14). */
-function cardRender(args, cwd, roots) {
-  if (!below(roots.cards, cwd)) return false;
-  const card = join(roots.cards, relative(roots.cards, cwd).split(sep)[0]);
+/** Whether HyperFrames' render, with its words `args` after `render`, run in `cwd`, writes one output (`-o` or `--output`) whose real path
+    is inside `into`, names nothing else outside the project, and nothing of the cloud. */
+function renderInto(args, cwd, into, roots) {
   const outputs = [];
   const others = [];
   for (let i = 0; i < args.length; i++) {
@@ -396,7 +393,52 @@ function cardRender(args, cwd, roots) {
   }
   if (outputs.length !== 1 || outputs[0].split("/").includes("..") || SCHEME.test(outputs[0]) || /[|'[\];<>*]/.test(outputs[0])) return false;
   if (others.some((w) => /cloud|lambda|publish|upload|share/i.test(w.text))) return false;
-  return below(card, realOf(isAbsolute(outputs[0]) ? outputs[0] : join(cwd, outputs[0]))) && wordsStayIn(others, cwd, [roots.project], roots.project);
+  const out = realOf(isAbsolute(outputs[0]) ? outputs[0] : join(cwd, outputs[0]));
+  return below(into, out) && !studioOwn(roots.project, out) && wordsStayIn(others, cwd, [roots.project], roots.project);
+}
+
+/** The answer to HyperFrames' render, with its words after `render`: a card's alone, run in a folder under the project's cards/, with
+    one output (`-o` or `--output`) whose real path is inside that same card's folder, and nothing of the cloud. The video itself is
+    Studio's to render (Task 14). */
+function cardRender(args, cwd, roots) {
+  if (!below(roots.cards, cwd)) return false;
+  return renderInto(args, cwd, join(roots.cards, relative(roots.cards, cwd).split(sep)[0]), roots);
+}
+
+/** The sandbox of a showcase effect that the real path `real` is the `name` folder of (Reel Kit's fxsandbox.py makes
+    `<project>/work/sandbox/<sandbox>/`, with its own `public/`, and fxclip.py its `clip/` and `clips/`), or null. */
+function sandboxOf(roots, real, name) {
+  if (roots.project === null || real === null) return null;
+  const parts = relative(roots.project, real).split(sep);
+  return parts.length === 4 && parts[0] === "work" && parts[1] === "sandbox" && parts[3] === name ? join(roots.project, "work", "sandbox", parts[2]) : null;
+}
+
+/** The answer to the render Reel Kit's fxclip.py asks for: of a showcase effect's clip, run in its sandbox's clip/, with one output inside
+    that same sandbox's clips/. Never the worker's own command (the guard's table has no such line): only what Studio runs for a script. */
+function clipRender(args, cwd, roots) {
+  const sandbox = sandboxOf(roots, cwd, "clip");
+  return sandbox !== null && renderInto(args, cwd, join(sandbox, "clips"), roots);
+}
+
+/** Whether a folder is one Reel Kit's own scripts run HyperFrames' check, lint or snapshot in, beyond the worker's own (hfFolder): a
+    showcase effect's sandbox's public/ (fxsandbox.py's snapshots), and, in a style job alone, a folder directly under the copy's
+    style/board/_work/ (board.py's frames). */
+const scriptFolder = (roots, real) => sandboxOf(roots, real, "public") !== null
+  || (roots.style && real !== null && dirname(real) === join(roots.project, "style", "board", "_work"));
+
+/** The one table for HyperFrames: whether it may be run with `words` (what follows `npx -y hyperframes@<pin>`: its command first), in the
+    folder `cwd` (real).
+    - The worker's own commands (the hook, `scripts` false): check, lint and snapshot in the project's public/ or a card's or effect's
+      folder; render only for a card, in its own folder and into it. Never `--url`, and no word that names a file outside the project.
+    - What Studio runs for the worker (hfDecision, `scripts` true) is that and the calls Reel Kit's own pipeline scripts make, which the
+      worker may run (WORKER_SCRIPTS): in an effect's sandbox, snapshots (fxsandbox.py) and its clip's render (fxclip.py); in a style
+      job, a board's frames (board.py). Nothing else: no other command (publish, cloud, lambda, cloudrun, browser, init, …), never the video's own render. */
+function hfAnswer(words, cwd, roots, { scripts = false } = {}) {
+  const [command, ...rest] = words;
+  if (command === undefined || command.quoted) return false;
+  if (rest.some((w) => w.text === "--url" || w.text.startsWith("--url="))) return false;
+  if (command.text === "render") return cardRender(rest, cwd, roots) || (scripts && clipRender(rest, cwd, roots));
+  return HF_COMMANDS.includes(command.text) && (hfFolder(roots, cwd) || (scripts && scriptFolder(roots, cwd))) && wordsStayIn(rest, cwd, [roots.project], roots.project);
 }
 
 /** The hook's answer to a Bash command run in `cwd`, by the table. */
@@ -430,10 +472,8 @@ function bashAnswer(command, cwd, ctx, roots) {
   if (first.text === p.ffmpeg) return protocolsKept(words.slice(1), true) && wordsStayIn(words.slice(1), cwdReal, [roots.project], roots.project);
   if (first.text === p.ffprobe) return protocolsKept(words.slice(1), false) && wordsStayIn(words.slice(1), cwdReal, [roots.project, roots.kit], roots.project);
   if (first.text === p.npx) {
-    if (!spelled(words[1], HF_WORDS[0], false) || !spelled(words[2], HF_WORDS[1], false) || words[3] === undefined || words[3].quoted) return false;
-    if (words.slice(4).some((w) => w.text === "--url" || w.text.startsWith("--url="))) return false;
-    if (words[3].text === "render") return cardRender(words.slice(4), cwdReal, roots);
-    return HF_COMMANDS.includes(words[3].text) && hfFolder(roots, cwdReal) && wordsStayIn(words.slice(4), cwdReal, [roots.project], roots.project);
+    if (!spelled(words[1], HF_WORDS[0], false) || !spelled(words[2], HF_WORDS[1], false)) return false;
+    return hfAnswer(words.slice(3), cwdReal, roots);
   }
   return false;
 }
@@ -501,6 +541,35 @@ export function workerDecision(input, ctx) {
     return said === true ? { decision: "pass", reason: "" } : { decision: "deny", reason: typeof said === "string" ? said : REFUSED };
   } catch {
     return { decision: "deny", reason: REFUSED };
+  }
+}
+
+// --- What Studio runs of HyperFrames for the worker ---
+
+/** What a refused HyperFrames request is told. */
+export const HF_REFUSED = "Studio's Reel Kit worker does not run HyperFrames that way: only what tool/reel-kit/WORKER.md lists, inside this project.";
+/** The most words a request may hold. */
+const HF_WORDS_MOST = 200;
+
+/** Studio's answer to a request for HyperFrames from its Reel Kit worker (reel-kit-hf.js: the worker's npx starts nothing itself, since
+    HyperFrames' Chrome can't run in the worker's sandbox; RK21, option 1), by the hook's own table (hfAnswer, with what Reel Kit's own
+    scripts ask): `request` is `{ cwd, args }`, the folder the npx was run in and its words after `-y hyperframes@<pin>`, both written
+    by code inside the worker's sandbox, so nothing in them is believed: the folder is judged by its real path and must be there, and
+    every word by the table. `{ decision: "run", cwd, reason: "" }`, `cwd` the real folder to run it in, or `{ decision: "refuse",
+    reason }`. `ctx` is `{ project, kit, rkHome, bin }`, as WORKER_TOOLS takes it. Anything it cannot judge is refused. */
+export function hfDecision(request, ctx) {
+  const refuse = { decision: "refuse", cwd: null, reason: HF_REFUSED };
+  try {
+    if (!isObject(request) || typeof request.cwd !== "string" || !Array.isArray(request.args)) return refuse;
+    const { args } = request;
+    if (args.length === 0 || args.length > HF_WORDS_MOST || args.some((word) => typeof word !== "string" || /\p{Cc}/u.test(word))) return refuse;
+    const roots = rootsOf(ctx);
+    if (roots.project === null || roots.kit === null) return refuse;
+    const cwd = realOf(request.cwd);
+    if (!within(roots.project, cwd) || !isFolder(cwd)) return refuse;
+    return hfAnswer(args.map((text) => ({ text, quoted: false })), cwd, roots, { scripts: true }) ? { decision: "run", cwd, reason: "" } : refuse;
+  } catch {
+    return refuse;
   }
 }
 
