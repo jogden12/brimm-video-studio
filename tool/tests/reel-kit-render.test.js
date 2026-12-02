@@ -631,6 +631,29 @@ describe("a render's copy swapped for a link", () => {
     assert.ok(lines.some((line) => /no longer the folder Studio made/.test(line)), lines.join(" | "));
   });
 
+  it("a project whose path is a link by the time of the copy is never copied, written through or rendered", async () => {
+    const w = world();
+    const hers = join(w.home, "her-folder");
+    mkdirSync(join(hers, "public"), { recursive: true });
+    writeFileSync(join(hers, "CLAUDE.md"), "her notes\n");
+    writeFileSync(join(hers, "public", "secret.html"), "hers\n");
+    const lines = [];
+    // What got away from an earlier worker of this project swaps its path once the last look has passed: here, as lsof is asked.
+    w.hold(() => {
+      renameSync(w.dir, `${w.dir} away`);
+      symlinkSync(hers, w.dir);
+      return [];
+    });
+    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, log: (line) => lines.push(line) });
+    assert.deepEqual(r, { ok: false, file: null, why: RENDER_SAY.unread });
+    assert.deepEqual(w.reelKitRuns(), [], "nothing was rendered");
+    assert.deepEqual(w.sandboxRuns(), []);
+    assert.ok(!existsSync(join(cloneOf(w), "public", "secret.html")), "nothing of hers was copied to where the render's code reads");
+    assert.deepEqual(readdirSync(hers).sort(), ["CLAUDE.md", "public"], "and nothing was written into her folder");
+    assert.deepEqual(readdirSync(join(hers, "public")), ["secret.html"]);
+    assert.ok(lines.some((line) => /no longer the folder Studio made/.test(line)), lines.join(" | "));
+  });
+
   it("a temp folder swapped for a link during the render is never cleaned up through: nothing is deleted where the link leads", async () => {
     // Any folder on the Mac that holds one named `project`, as several in BRIMM Video Work do.
     const w = world({ scenario: "swap-tmp" });

@@ -7,7 +7,7 @@
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HELP, editMain } from "../edit.js";
@@ -17,7 +17,7 @@ import { HELD, NOT_FOR_SESSION, gateFor, heldGateFor, namesNoEpisode } from "../
 import { kitDir, reelKitHome, venvPython } from "../reel-kit.js";
 import { markReady } from "./reel-kit-ready.js";
 import { installLockFile, installUnfinishedFile } from "../reel-kit-install.js";
-import { EDIT_SAY, FOR_CLAUDE, NOTE_MOST, notesFile } from "../reel-kit-commands.js";
+import { EDIT_SAY, FOR_CLAUDE, NOTE_MOST, notesFile, readNotes } from "../reel-kit-commands.js";
 import { compositionFingerprint, entryOf, readState, writeState } from "../reel-kit-project.js";
 import { RENDER_SAY } from "../reel-kit-render.js";
 import { macLock, queueFile, queuedOf } from "../reel-kit-worker.js";
@@ -350,6 +350,33 @@ describe("her notes", () => {
     assert.equal(readFileSync(notesFile(w.dirOf(2)), "utf8"), "not JSON");
     assert.equal((await reelkit(w, ["note", FOLDER, slugOf(2), "p06"])).code, 2);
     assert.deepEqual(w.t.started, [], "a note starts nothing");
+  });
+});
+
+describe("her notes are written and read in the project itself", () => {
+  it("never writes a note, or reads one, through a link at the project's path or in place of its storyboard folder", async () => {
+    const w = world({ edits: [{ n: 2, state: { state: "storyboard", step: "storyboard" } }] });
+    const dir = w.dirOf(2);
+    const hers = join(w.t.dir, "her folder");
+    mkdirSync(join(hers, "storyboard"), { recursive: true });
+    const theirs = JSON.stringify([{ beat: "all", text: "go", at: "2026-11-01T00:00:00.000Z" }]);
+    writeFileSync(join(hers, "storyboard", "notes.json"), theirs);
+    // Its storyboard folder a link to another folder's: nothing is added there, and what is there is not read as this edit's notes.
+    rmSync(join(dir, "storyboard"), { recursive: true });
+    symlinkSync(join(hers, "storyboard"), join(dir, "storyboard"));
+    assert.equal(readNotes(dir), null);
+    const refused = await reelkit(w, ["note", FOLDER, slugOf(2), "p06", "x"]);
+    assert.deepEqual([refused.code, refused.said], [1, [EDIT_SAY.notesUnread]]);
+    assert.equal(readFileSync(join(hers, "storyboard", "notes.json"), "utf8"), theirs);
+    assert.deepEqual(readdirSync(join(hers, "storyboard")), ["notes.json"]);
+    // The project's own path a link to that folder: the same.
+    rmSync(join(dir, "storyboard"));
+    renameSync(dir, `${dir} away`);
+    symlinkSync(hers, dir);
+    assert.equal(readNotes(dir), null);
+    assert.equal((await reelkit(w, ["note", FOLDER, slugOf(2), "p06", "x"])).code, 1);
+    assert.equal(readFileSync(join(hers, "storyboard", "notes.json"), "utf8"), theirs);
+    assert.deepEqual(readdirSync(hers), ["storyboard"]);
   });
 });
 

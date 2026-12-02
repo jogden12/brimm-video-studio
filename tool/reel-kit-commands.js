@@ -74,6 +74,7 @@ import { studioFolder } from "./studio.js";
 import { pageOf, publishInput, stagePage } from "./storyboard-opening.js";
 import { styleCommand, styleNow } from "./reel-kit-style-chat.js";
 import { MODES, appWhy, changedInApp, entryOf, modeLeans, modeOf as modeNamed, projectFolderOf, readCapped, readState, reelKitNotes, scaffold, slugOf, startWhy, writeState } from "./reel-kit-project.js";
+import { pinned, unpinned } from "./reel-kit-state.js";
 import { JOBS, dequeue, enqueue, macLock, markOpened, noteOwnFile, processStart, queuedOf, runJob, statusOf, stoppedLine, sweepProject, wasOpened } from "./reel-kit-worker.js";
 import { RENDER_SAY, renderReelKit, renderWhy, renderedChanged, renderingBy } from "./reel-kit-render.js";
 import { writeWhole as writeFileWhole } from "./reel-kit-worker-own.js";
@@ -424,15 +425,17 @@ const BEAT = /^(?:p\d{1,4}|all)$/;
 /** Reel Kit's own notes file in a project: [{ beat, text, at }]. */
 export const notesFile = (dir) => join(dir, "storyboard", "notes.json");
 
-/** Her notes in the project `dir`: the list in its notes file ([] when there is none), or null when what is there can't be read whole as
-    a list (not a plain file of its size, not JSON, not a list). Notes are data: each is kept as it is. */
-export function readNotes(dir) {
+/** The notes file's own name in a project's storyboard folder. */
+const NOTES_NAME = "notes.json";
+
+/** Her notes in the storyboard folder the process is pinned in (reel-kit-state.js pinned): readNotes's answer. */
+function readNotesHere() {
   try {
-    lstatSync(notesFile(dir));
+    lstatSync(NOTES_NAME);
   } catch (e) {
     return e.code === "ENOENT" ? [] : null;
   }
-  const text = readCapped(notesFile(dir), NOTES_FILE_MOST);
+  const text = readCapped(NOTES_NAME, NOTES_FILE_MOST);
   if (text === null) return null;
   try {
     const notes = JSON.parse(text);
@@ -442,24 +445,41 @@ export function readNotes(dir) {
   }
 }
 
-/** Add `note` to the project's notes file, whole (a file of its own beside it, then renamed over it), into storyboard/ only when that is a
-    folder of the project's own and not a link. "" or the line she reads. */
-function addNote(dir, note) {
-  const notes = readNotes(dir);
-  if (notes === null) return EDIT_SAY.notesUnread;
-  const folder = join(dir, "storyboard");
+/** Her notes in the project `dir`: the list in its notes file ([] when there is none), or null when what is there can't be read whole as
+    a list (not a plain file of its size, not JSON, not a list). Notes are data: each is kept as it is. Read in the project's own
+    storyboard folder, gone into from the project itself (pinned): a link at the project's path or in that folder's place is never
+    read through (null). */
+export function readNotes(dir) {
   try {
-    try {
-      if (!lstatSync(folder).isDirectory()) return EDIT_SAY.notesUnread;
-    } catch (e) {
-      if (e.code !== "ENOENT") return EDIT_SAY.notesUnread;
-      mkdirSync(folder);
-    }
-    writeFileWhole(notesFile(dir), `${JSON.stringify([...notes, note], null, 2)}\n`);
+    return pinned(dir, readNotesHere, { into: ["storyboard"] });
+  } catch (e) {
+    if (e?.code === "ENOENT") return [];
+    if (unpinned(e)) return null;
+    throw e;
+  }
+}
+
+/** Add `note` to the project's notes file, whole (a file of its own beside it, then renamed over it), in the project's own storyboard
+    folder, gone into from the project itself (pinned; made there when it is not there): never through a link at the project's path
+    or in that folder's place. "" or the line she reads. */
+function addNote(dir, note) {
+  try {
+    pinned(dir, () => {
+      try {
+        mkdirSync("storyboard");
+      } catch (e) {
+        if (e.code !== "EEXIST") throw e;
+      }
+    });
+    return pinned(dir, () => {
+      const notes = readNotesHere();
+      if (notes === null) return EDIT_SAY.notesUnread;
+      writeFileWhole(NOTES_NAME, `${JSON.stringify([...notes, note], null, 2)}\n`);
+      return "";
+    }, { into: ["storyboard"] });
   } catch {
     return EDIT_SAY.notesUnread;
   }
-  return "";
 }
 
 /** Whether a note is one of hers on the storyboard, as the worker is given it: { beat, text, at }, each a string, and not her go. */
@@ -1117,7 +1137,10 @@ async function appCommand(ctx, words, h) {
   try {
     const notes = reelKitNotes({ key: edit.key, name: edit.entry.name, mode: edit.mode, version: edit.version });
     for (const rel of NOTES) {
-      writeFileWhole(join(edit.dir, ...rel.split("/")), notes);
+      // Written in the project's own folder for it, gone into from the project itself (pinned): never where a link leads.
+      const folders = rel.split("/");
+      const name = folders.pop();
+      pinned(edit.dir, () => writeFileWhole(name, notes), { into: folders });
       noteOwnFile(ctx.home, edit.slug, edit.dir, rel);
     }
   } catch {
@@ -1259,7 +1282,12 @@ async function editNow(ctx, { found, record }, job, [slug, ...more], h) {
     const used = Number.isInteger(state.notesUsed) && state.notesUsed >= 0 ? state.notesUsed : 0;
     spec.notes = notes.slice(used).filter(isChange).map((n) => ({ beat: n.beat, text: n.text, ...(n.at === undefined ? {} : { at: n.at }) }));
     // Her go was for the storyboard these notes change: the next one waits for hers again.
-    writeState(edit.dir, { ...state, notesUsed: notes.length, approved: undefined });
+    try {
+      writeState(edit.dir, { ...state, notesUsed: notes.length, approved: undefined });
+    } catch (e) {
+      if (!unpinned(e)) throw e;
+      return "its project folder is no longer the folder Studio made";
+    }
     return "";
   };
   const ended = await runJob(ctx, spec, jobDeps(ctx, { inLock }));

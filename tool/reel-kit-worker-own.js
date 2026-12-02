@@ -34,6 +34,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { readCapped } from "./reel-kit-project.js";
+import { pinned, unpinned } from "./reel-kit-state.js";
 import { foldName, idOf, ownIds, ownName } from "./reel-kit-worker-tools.js";
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -202,13 +203,15 @@ const whyLeft = (e) => (e.code === "EXDEV" ? "Studio's set-aside folder is on an
     the record `file` by its path, or on it but not the file noted (any of device, inode, size, change time or SHA-256 differs from the
     note or from what the walk saw, or it is no longer a plain file). Each is moved by renaming, as it is (a link as a link, a folder
     whole, what is under it going with it), to `<aside>/<when>/<its path>`, and named in a line of `log` that starts with `said` and
-    says it "is not the file Studio noted". Just before each move the entry's folder must still be at its real path inside the
-    project, and the entry the one the walk saw (device and inode); if not, or the rename fails (EXDEV, when `aside` is on another
+    says it "is not the file Studio noted". Each move is made in the entry's own folder, gone into from the project itself
+    (reel-kit-state.js pinned: the project the folder looked over, every folder on the way a folder of its own and no link), where
+    the entry must be the one the walk saw (device and inode); if not, or the rename fails (EXDEV, when `aside` is on another
     disk: never a copy and a delete), it is left where it is and said to be still in the project. What landed is looked at again, and
     said loudly when it is not what was found. Gives { planted, left }: the paths found, and those of them not moved. A project that
     can't be looked over gives UNSEEN in both, with a line of its own. Never throws, never copies, deletes or writes over anything.
     `leave(rel, { kind })` says an entry found is let be, as `appsOwn` lets the app's own .claude folder be in a project Studio opened in
-    the app: none by default. `entries` and `rename` are ownEntries and renameSync (a test's, to change the tree between the steps).
+    the app: none by default. `entries` and `rename` are ownEntries and renameSync (a test's, to change the tree between the steps;
+    `rename` is given the entry's own name, the process being in its folder, and the whole path it goes to).
     Before anything else, `dir` itself is looked at with lstat, no link followed (its parent folders may be reached through a link, as
     /var is /private/var on a Mac): sandboxed code may write in it, and so could move it away and put a link, or another folder, at its
     path. When it is a link or not a folder, or `root` is given (the id, idOf, Studio recorded for it before any sandboxed code ran; null
@@ -248,11 +251,27 @@ export function sweepOwn({ file, dir, aside, said, log = () => {}, entries = own
         place ??= asideFor(aside);
         const to = join(place, rel);
         mkdirSync(dirname(to), { recursive: true });
-        // The last look before the move: its folder is where it was, by real path, and it is the entry the walk saw.
-        if (!samePath(realpathSync.native(dirname(from)), dirname(from))) throw coded("ESTALE", "its folder is no longer where it was");
-        const now = lstatSync(from);
-        if (now.dev !== saw.dev || now.ino !== saw.ino) throw coded("ESTALE", "it is no longer the entry that was looked at");
-        rename(from, to);
+        // The move is made in the entry's own folder, gone into from the project itself (reel-kit-state.js pinned): the project is
+        // the folder that was looked over, each folder on the way down is a folder of its own and never a link, and the entry, by
+        // its own name there, is the one the walk saw. Whatever is done to a path meanwhile, nothing outside the project is moved.
+        const parts = rel.split("/");
+        const name = parts.pop();
+        let fault = null;
+        try {
+          pinned(real, () => {
+            try {
+              const now = lstatSync(name);
+              if (now.dev !== saw.dev || now.ino !== saw.ino) throw coded("ESTALE", "it is no longer the entry that was looked at");
+              rename(name, to);
+            } catch (e) {
+              fault = e;
+            }
+          }, { root: idOf(at), into: parts });
+        } catch (e) {
+          if (!unpinned(e)) throw e;
+          throw coded("ESTALE", "its folder is no longer where it was");
+        }
+        if (fault) throw fault;
         const landed = lstatSync(to);
         if (landed.dev !== saw.dev || landed.ino !== saw.ino) {
           left.push(rel);

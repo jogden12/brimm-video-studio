@@ -35,7 +35,8 @@ import { releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
 import { thisCheckout } from "./filing.js";
 import { hyperframesPins, kitDir, reelKitEnv, reelKitHome, venvPython } from "./reel-kit.js";
 import { reelKitReady } from "./reel-kit-install.js";
-import { changedInApp, compositionFingerprint, readCapped, readState, writeState } from "./reel-kit-project.js";
+import { changedInApp, compositionFingerprint, readCapped, readState, writeStateHere } from "./reel-kit-project.js";
+import { pinned, readStateHere, unpinned } from "./reel-kit-state.js";
 import { freshTmp, killGroup, macLock, macWorkerFile, processStart, settingsFileOf, stopLeftOver, sweepProject, workerTmp } from "./reel-kit-worker.js";
 import { holdersOf, rootOf, stopHolders, writeWhole } from "./reel-kit-worker-own.js";
 import { CHROME_NEEDS, MACH_SERVICES, SANDBOX_EXEC, programsOf, renderProfile } from "./reel-kit-profile.js";
@@ -232,16 +233,20 @@ export function writeMeta(dir, { name, file, at }) {
   const kind = lstatSync(pub);
   if (kind.isSymbolicLink() || !kind.isDirectory()) throw new Error("writeMeta: public/ is not a folder of the project's own");
   const renders = join(pub, "renders");
-  ownFolder(renders);
-  const path = join(renders, `${name}_${metaStamp(at)}.meta.json`);
-  try {
-    lstatSync(path);
-    throw Object.assign(new Error("writeMeta: a record of that name is there already"), { code: "EEXIST" });
-  } catch (e) {
-    if (e.code !== "ENOENT") throw e;
-  }
-  writeWhole(path, `${JSON.stringify({ status: "complete", exportedTo: file, settings: { ...RENDER_SETTINGS } }, null, 2)}\n`);
-  return path;
+  // Made and written in the project's own folders, gone into from the project itself (reel-kit-state.js pinned): never where a
+  // link put at one of those paths meanwhile leads.
+  pinned(dir, () => ownFolder("renders"), { into: ["public"] });
+  const record = `${name}_${metaStamp(at)}.meta.json`;
+  pinned(dir, () => {
+    try {
+      lstatSync(record);
+      throw Object.assign(new Error("writeMeta: a record of that name is there already"), { code: "EEXIST" });
+    } catch (e) {
+      if (e.code !== "ENOENT") throw e;
+    }
+    writeWhole(record, `${JSON.stringify({ status: "complete", exportedTo: file, settings: { ...RENDER_SETTINGS } }, null, 2)}\n`);
+  }, { into: ["public", "renders"] });
+  return join(renders, record);
 }
 
 // --- The render ---
@@ -349,7 +354,7 @@ function bringBack(clone, dir, name, log) {
     log(`Reel Kit's render ${name} is not a file in its copy's own renders folder, so it was not kept.`);
     return null;
   }
-  const into = join(dir, "renders");
+  /** Move `source` in under the name `target`, the process being in the project's own renders/ (pinned): never over a file there. */
   const moveIn = (source, target) => {
     try {
       lstatSync(target);
@@ -360,15 +365,18 @@ function bringBack(clone, dir, name, log) {
     renameSync(source, target);
     return true;
   };
+  /** Run `fn` in the project's own renders/, gone into from the project itself (reel-kit-state.js pinned): never where a link at the
+      project's path, or in that folder's place, leads. */
+  const inRenders = (fn) => pinned(dir, fn, { into: ["renders"] });
   try {
-    ownFolder(into);
-    const final = join(into, `${name}.mp4`);
-    if (!moveIn(from, final) || !renderInProject(dir, final)) {
+    pinned(dir, () => ownFolder("renders"));
+    const final = join(dir, "renders", `${name}.mp4`);
+    if (!inRenders(() => moveIn(from, `${name}.mp4`)) || !renderInProject(dir, final)) {
       log(`Reel Kit's render ${name} could not be brought into its project's renders folder.`);
       return null;
     }
     const phone = join(clone, "renders", `${name}-phone.mp4`);
-    if (renderInProject(clone, phone) && !moveIn(phone, join(into, `${name}-phone.mp4`))) log(`Reel Kit's phone copy of ${name} could not be brought into its project.`);
+    if (renderInProject(clone, phone) && !inRenders(() => moveIn(phone, `${name}-phone.mp4`))) log(`Reel Kit's phone copy of ${name} could not be brought into its project.`);
     return final;
   } catch (e) {
     log(`Reel Kit's render ${name} could not be brought into its project's renders folder: ${e.code || e.message}.`);
@@ -427,7 +435,18 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
   const home = ctx.home;
   const refuse = (why) => ({ ok: false, file: null, why });
   const first = readState(dir);
-  const mark = (fields) => writeState(dir, { ...(readState(dir) ?? {}), ...fields });
+  /** Mark the project, read and written in its own folder in one go (reel-kit-state.js pinned). A project whose path is a link, or
+      not a folder, is never written through: said once, and the render goes on to refuse it at its next look. */
+  let unwritten = false;
+  const mark = (fields) => {
+    try {
+      pinned(dir, () => writeStateHere({ ...(readStateHere() ?? {}), ...fields }));
+    } catch (e) {
+      if (!unpinned(e)) throw e;
+      if (!unwritten) log(`Reel Kit's project at ${dir} is no longer the folder Studio made (a link, or nothing, is at its path), so nothing was written through it.`);
+      unwritten = true;
+    }
+  };
   // Her chat's mark for this very run comes off when it renders nothing.
   const unmark = () => {
     try {
@@ -487,7 +506,24 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
     const began = new Date(ctx.now ? ctx.now() : Date.now());
     freshTmp(tmp);
     tmpRoot = rootOf(tmp);
-    copy(dir, clone);
+    // The copy is made from the project's folder itself (pinned), by its own names: what a link at its path leads to is never
+    // copied to where the render's code can read it.
+    let threw = null;
+    try {
+      pinned(dir, () => {
+        try {
+          copy(".", clone);
+        } catch (e) {
+          threw = { e };
+        }
+      });
+    } catch (e) {
+      if (!unpinned(e)) throw e;
+      log(`Reel Kit's project at ${dir} is no longer the folder Studio made (a link, or nothing, is at its path), so it was not copied and nothing was rendered.`);
+      mark({ rendering: undefined });
+      return refuse(RENDER_SAY.unread);
+    }
+    if (threw) throw threw.e;
     // The copy is a write root of the render's sandbox: what it is (device and inode) is recorded now, before anything sandboxed runs,
     // and every look into it after is only into that folder.
     const root = rootOf(clone);

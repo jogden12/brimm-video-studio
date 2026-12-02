@@ -1099,6 +1099,39 @@ describe("the worker's status", () => {
     assert.equal(readFileSync(join(w.project, "sub was", "CLAUDE.md"), "utf8"), "another\n");
   });
 
+  it("moves what it looked at in the project, never what a link leads to, when the path is swapped at the very moment of the move", () => {
+    const w = world();
+    mkdirSync(join(w.project, "sub"));
+    writeFileSync(join(w.project, "sub", "CLAUDE.md"), "planted\n");
+    writeFileSync(join(w.outside, "CLAUDE.md"), "hers, outside the project\n");
+    const lines = [];
+    // After the last look, as the move is made: the entry's folder is moved away and a link to a folder outside is at its path.
+    const rename = (from, to) => {
+      renameSync(join(w.project, "sub"), join(w.project, "sub was"));
+      symlinkSync(w.outside, join(w.project, "sub"));
+      renameSync(from, to);
+    };
+    const swept = own.sweepOwn({ file: ownFile(w.home, SLUG), dir: w.project, aside: asideOf(w), said: "In a test", log: (line) => lines.push(line), rename });
+    assert.equal(readFileSync(join(w.outside, "CLAUDE.md"), "utf8"), "hers, outside the project\n", "what the link leads to is where it was");
+    assert.deepEqual(swept, { planted: ["sub/CLAUDE.md"], left: [] }, lines.join(" | "));
+    assert.equal(readFileSync(join(asides(w)[0], "sub", "CLAUDE.md"), "utf8"), "planted\n", "the planted file is what was set aside");
+    assert.ok(!existsSync(join(w.project, "sub was", "CLAUDE.md")));
+
+    // The same for the project itself: its path a link to her folder as an entry at its top is moved.
+    const v = world();
+    writeFileSync(join(v.project, "AGENTS.md"), "planted at the top\n");
+    writeFileSync(join(v.outside, "AGENTS.md"), "hers\n");
+    const swapTop = (from, to) => {
+      renameSync(v.project, `${v.project} away`);
+      symlinkSync(v.outside, v.project);
+      renameSync(from, to);
+    };
+    const top = own.sweepOwn({ file: ownFile(v.home, SLUG), dir: v.project, aside: asideOf(v), said: "In a test", log: () => {}, rename: swapTop });
+    assert.equal(readFileSync(join(v.outside, "AGENTS.md"), "utf8"), "hers\n");
+    assert.deepEqual(top, { planted: ["AGENTS.md"], left: [] });
+    assert.equal(readFileSync(join(asides(v)[0], "AGENTS.md"), "utf8"), "planted at the top\n");
+  });
+
   it("gives up the look, in a line of its own, when a folder is swapped for a link while it is read", () => {
     const w = world();
     mkdirSync(join(w.project, "sub"));
