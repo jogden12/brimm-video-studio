@@ -60,7 +60,7 @@
 //
 // Everything she reads is in her words: never a path or a command for her to type. A test gives stand-ins through ctx.deps.reelKit: `pin`
 // (the pin of the version in use), `unzip` (readDrop's), `programs`, `fetch`, `run` and `keepAwake`; and for a render, `render` (in place
-// of renderReelKit) or renderReelKit's own `sandboxExec` and `trash`.
+// of renderReelKit) or renderReelKit's own `sandboxExec`.
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -1100,7 +1100,7 @@ async function renderNow(ctx, { found, record }, [slug, ...more], h) {
   }
   const kit = kitOf(ctx);
   const render = kit.render ?? renderReelKit;
-  const given = Object.fromEntries(["trash", "run", "startOf", "wait", "every", "limit", "grace", "facts"].filter((k) => kit[k] !== undefined).map((k) => [k, kit[k]]));
+  const given = Object.fromEntries(["run", "startOf", "wait", "every", "limit", "grace", "facts"].filter((k) => kit[k] !== undefined).map((k) => [k, kit[k]]));
   // The sandbox program is always handed on: macOS's own on a Mac, a test's stand-in in a test (renderReelKit takes none by default).
   const ended = await render(ctx, { dir: edit.dir, entry: edit.entry }, { alive: ctx.alive, log: (line) => ctx.say(line), sandboxExec: kit.sandboxExec ?? SANDBOX_EXEC, ...given });
   ctx.say(`Reel Kit's render of ${slug} ${ended.ok ? "is done" : "made nothing to keep"}.${ended.why ? ` ${ended.why}` : ""}`);
