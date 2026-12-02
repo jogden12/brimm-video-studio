@@ -1,0 +1,219 @@
+#!/bin/zsh
+# Releases BRIMM Video Studio.app with one command (Phase 1): from a clean worktree of a commit of origin/main, under the builds folder,
+# it runs that commit's tests, checks the vendored programs, works out the next build number, builds and signs, notarizes, checks the
+# zip, writes the appcast, publishes and records the release, stopping at the first step that fails and saying which. Run on the Mac
+# Studio:
+#   zsh tool/studio-app/ship.sh --version <v> [--commit <40 hex>] [--print] [--builds <folder>] [--releases <folder>]
+#                               [--vendor <folder>] [--sparkle <archive>] [--step-limit <step>=<seconds>]…
+#   --version     the release's version, like 1.0.5. The run's folder is <builds>/release-<version>.
+#   --commit      releases that commit of origin/main's history in place of origin/main itself, which is how a bad release is undone.
+#                 The commit must have a ship.sh of its own, and its app must know the laptops' launch words.
+#   --print       says the ten steps and does nothing: it reads no file, starts no program and makes no folder.
+#   --builds      where each run's folder is kept (by default ~/BRIMM Video Work/App builds).
+#   --releases    the releases folder kept from one release to the next (by default ~/BRIMM Video Work/App releases).
+#   --vendor      the sealed vendored programs (by default /Users/Shared/brimm-studio-vendor/vendor).
+#   --sparkle     Sparkle's pinned archive (by default ~/Library/Caches/brimm-studio-app/sparkle/Sparkle-2.10.1.tar.xz).
+#   --step-limit  gives step <step> (1 to 10) a limit of <seconds> in place of its own; it may be said more than once.
+# Each step has a time limit, since a question on the Mac Studio's screen, such as macOS asking whether a program may use the keychain,
+# would hold it for ever with nobody there. Claude runs it only on Jason's yes for that release; --print changes nothing.
+# Step 1 is run by the copy that was started. It makes the worktree at the commit, then starts the worktree's own ship.sh with
+# --in-worktree <commit>, which runs steps 2 to 10 from there, and ends with what that copy ends with. --in-worktree is passed only by
+# ship.sh itself. The script ends with 0 when the release is published or --print said it, 1 when a step stops it, and 2 for a call it
+# does not take. Programs are named bare, so a test can put a stand-in first on PATH.
+set -u
+here=${0:A:h}
+repo=${here:h:h}
+source $here/common.zsh
+
+feed=https://updates.thebrimminsights.com/appcast.xml
+
+# The ten steps: each one's name and its limit in seconds.
+names=() limit=()
+for n name seconds in \
+  1 "a clean source" 600 \
+  2 "the tests" 1200 \
+  3 "the vendored programs" 300 \
+  4 "the number" 300 \
+  5 "build and sign" 2700 \
+  6 "notarize" 2700 \
+  7 "the zip's checks" 900 \
+  8 "the appcast" 900 \
+  9 "publish" 3600 \
+  10 "the record" 120; do
+  names[n]=$name
+  limit[n]=$seconds
+done
+
+usage() {
+  say "Say the version to release: --version <v> [--commit <40 hex>] [--print] [--builds <folder>] [--releases <folder>] [--vendor <folder>] [--sparkle <archive>] [--step-limit <step>=<seconds>]…"
+  exit 2
+}
+
+stopped() { print -r -- "The release stopped at step $1, ${names[$1]}." }
+timed_out() {
+  print -r -- "Step $1, ${names[$1]}, ran out of time. A question may be waiting on the Mac Studio's screen, such as macOS asking whether a program may use the keychain. Nothing more was done."
+}
+# Says why, then that the release stopped at that step, and ends with 1.
+stop_at() {
+  say "$2"
+  stop "$(stopped $1)"
+}
+
+version= commit= in_worktree=
+builds="$HOME/BRIMM Video Work/App builds"
+releases="$HOME/BRIMM Video Work/App releases"
+vendor=/Users/Shared/brimm-studio-vendor/vendor
+sparkle="$HOME/Library/Caches/brimm-studio-app/sparkle/Sparkle-2.10.1.tar.xz"
+want_print=0
+passed=()
+while (( $# )); do
+  case $1 in
+    --version|--commit|--builds|--releases|--vendor|--sparkle|--step-limit|--in-worktree)
+      (( $# >= 2 )) || usage
+      case $1 in
+        --version) version=$2 ;;
+        --commit) commit=$2 ;;
+        --builds) builds=$2 ;;
+        --releases) releases=$2 ;;
+        --vendor) vendor=$2 ;;
+        --sparkle) sparkle=$2 ;;
+        --in-worktree) in_worktree=$2 ;;
+        --step-limit)
+          [[ $2 =~ '^([1-9]|10)=([1-9][0-9]*)$' ]] || usage
+          limit[${2%%=*}]=${2#*=}
+          passed+=(--step-limit "$2") ;;
+      esac
+      shift 2 ;;
+    --print) want_print=1; shift ;;
+    *) usage ;;
+  esac
+done
+# The version is one build.js's VERSION takes, so that it names one folder under the builds folder.
+[[ $version =~ '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' ]] || usage
+[[ -z $commit || $commit =~ '^[0-9a-f]{40}$' ]] || usage
+[[ -z $in_worktree || $in_worktree =~ '^[0-9a-f]{40}$' ]] || usage
+
+if (( want_print )); then
+  say "A release of BRIMM Video Studio $version would run, each step held to its limit:"
+  for (( n = 1; n <= 10; n++ )); do say "  $n. ${names[n]}, at most ${limit[n]} seconds a command"; done
+  say "Nothing was done."
+  exit 0
+fi
+
+builds=${builds:A} releases=${releases:A} vendor=${vendor:A} sparkle=${sparkle:A}
+run=$builds/release-$version
+# Only ship.sh passes --in-worktree, and only to the copy in its run's worktree, whose commit commit.txt names.
+if [[ -n $in_worktree ]]; then
+  [[ $repo == $run/source && -f $run/commit.txt && $(<$run/commit.txt) == $in_worktree ]] || usage
+fi
+
+refuse_watched "$builds" "$releases"
+mkdir -p "$run" || stop "$run could not be made."
+
+# Runs one command, held to step $1's limit, and gives its exit code. When the limit runs out it stops the command and the run, saying
+# that a question may be waiting. The watchdog writes nothing to the run's stdout and keeps no sleep holding it, so a caller never waits
+# out the limit after the command has ended.
+limited() {
+  local step=$1; shift
+  rm -f $run/timed-out
+  "$@" &
+  local pid=$!
+  { trap 'kill $nap 2>/dev/null; exit 0' TERM
+    sleep ${limit[$step]} & nap=$!; wait $nap
+    : > $run/timed-out; kill -TERM $pid 2>/dev/null } >/dev/null 2>&1 </dev/null &
+  local dog=$!
+  wait $pid; local code=$?
+  kill -TERM $dog 2>/dev/null; wait $dog 2>/dev/null
+  if [[ -e $run/timed-out ]]; then say "$(timed_out $step)"; stop "$(stopped $step)"; fi
+  return $code
+}
+
+# Runs a command with its stdout written to a file, so that limited can hold it to a limit without the run's own words going there too.
+into() {
+  local file=$1; shift
+  "$@" > "$file"
+}
+
+if [[ -z $in_worktree ]]; then
+  # 1. A clean source. A run's folder binds its commit only once Apple has been asked about it; until then an earlier run's folder is
+  # taken away whole and the run starts afresh.
+  kept=
+  if [[ -f $run/commit.txt ]] && [[ -e $run/notary-id.txt || -e $run/notarized.txt ]]; then
+    kept=$(<$run/commit.txt)
+    [[ $kept =~ '^[0-9a-f]{40}$' ]] || stop_at 1 "commit.txt in $run does not name a commit. Find out why before $run is removed."
+    [[ -n $commit && $commit != $kept ]] &&
+      stop_at 1 "$run is a release of $kept that Apple has been asked about. Remove $run to release another commit as $version."
+    say "Going on with the release of $kept begun before."
+  else
+    if [[ -e $run/source ]]; then
+      git -C "$repo" worktree remove --force "$run/source"
+      git -C "$repo" worktree prune
+    fi
+    rm -rf -- $run/*(DN) || stop_at 1 "The earlier run's files in $run could not be taken away."
+  fi
+
+  limited 1 git -C "$repo" fetch origin main || stop "$(stopped 1)"
+  if [[ -n $kept ]]; then
+    c=$kept
+  elif [[ -n $commit ]]; then
+    c=$commit
+  else
+    c=$(git -C "$repo" rev-parse --verify -q refs/remotes/origin/main) || stop_at 1 "origin/main could not be read."
+  fi
+  limited 1 git -C "$repo" merge-base --is-ancestor "$c" refs/remotes/origin/main 2>/dev/null ||
+    stop_at 1 "That commit is not on origin/main, so it is not released. Merge it first."
+  limited 1 git -C "$repo" cat-file -e "${c}:tool/studio-app/ship.sh" 2>/dev/null ||
+    stop_at 1 "That commit has no ship.sh of its own, so this one does not release it."
+  limited 1 into "$run/Core.swift" git -C "$repo" show "${c}:tool/studio-app/Sources/Core.swift" ||
+    stop_at 1 "That commit's Core.swift could not be read, so whether its app knows the launch words is not known."
+  limited 1 node $here/ship.js launch-words "$run/Core.swift" || stop "$(stopped 1)"
+
+  # A worktree kept from a run Apple was asked about is used again when it is at that commit.
+  if [[ -e $run/source && $(git -C "$run/source" rev-parse HEAD 2>/dev/null) != $c ]]; then
+    git -C "$repo" worktree remove --force "$run/source"
+    git -C "$repo" worktree prune
+    rm -rf -- "$run/source"
+  fi
+  if [[ ! -e $run/source ]]; then
+    limited 1 git -C "$repo" worktree add --detach "$run/source" "$c" || stop_at 1 "The worktree of $c could not be made in $run."
+  fi
+  print -r -- "$c" > $run/commit.txt || stop_at 1 "commit.txt could not be written in $run."
+
+  # Steps 2 to 10 are the worktree's own ship.sh's. This copy waits for it, rather than handing over to it, so that it can take the
+  # worktree away once the release is recorded.
+  /bin/zsh "$run/source/tool/studio-app/ship.sh" --in-worktree "$c" --version "$version" --builds "$builds" --releases "$releases" \
+    --vendor "$vendor" --sparkle "$sparkle" "${passed[@]}"
+  exit $?
+fi
+
+# From here on this is the worktree's own copy, and $here is in the worktree.
+
+# 2. The tests, all of them, in the clean copy.
+cd "$run/source/tool" || stop_at 2 "The worktree's tool folder could not be opened."
+limited 2 node --test || stop_at 2 "The tests did not all pass in a clean copy of that commit, so nothing was built."
+
+# 3. The vendored programs: sealed under this commit's pins, and the four programs as built the ones vendor-built.pin.json names.
+limited 3 node $here/vendor.js check "$vendor" || stop "$(stopped 3)"
+limited 3 node $here/vendor.js built "$vendor" || stop "$(stopped 3)"
+[[ -f $sparkle ]] || stop_at 3 "Sparkle's archive is not a file at $sparkle."
+
+# 4. The number: one above the newest build, on which the releases folder and the live feed must agree.
+unfinished=$releases/unfinished-release.txt
+if [[ -e $unfinished ]]; then
+  stop_at 4 "An earlier release here did not finish ($(<$unfinished)). Put the folder right first: take that release's zip and deltas out, put appcast.xml.before back as appcast.xml, or remove appcast.xml when there is no appcast.xml.before, then remove unfinished-release.txt."
+fi
+[[ -f $releases/appcast.xml ]] || stop_at 4 "There is no appcast in $releases. ship.sh makes no first release."
+rm -f "$run/live.xml"
+# A feed that could not be fetched leaves no live.xml, and ship.js says so.
+limited 4 curl -sf --max-time 120 -o "$run/live.xml" $feed || rm -f "$run/live.xml"
+next=$(node $here/ship.js next "$releases/appcast.xml" "$run/live.xml" "$version") || stop_at 4 "${next:-The next build number could not be worked out: what ship.js said is above.}"
+if [[ -e $run/build.txt ]]; then
+  begun=$(<$run/build.txt)
+  [[ $begun == $next ]] ||
+    stop_at 4 "The next build number is now $next, but $run was begun as build $begun. Remove $run and run the same command again."
+else
+  print -r -- "$next" > $run/build.txt || stop_at 4 "build.txt could not be written in $run."
+fi
+
+say "Steps 5 to 10 are not written yet."
+exit 1
