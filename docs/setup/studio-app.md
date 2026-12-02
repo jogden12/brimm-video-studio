@@ -25,7 +25,7 @@ The Mac Studio is the development Mac. It runs Studio from its git checkout, and
 - **behind**: an older build, reported more than a day after the newer one reached its channel;
 - **quiet**: no report for three days. A shut laptop is quiet, not broken.
 
-`fleet.js` knows the Macs by a list on the Mac Studio, `fleet.json` in the releases folder (`~/BRIMM Video Work/App releases`), with each Mac's name and whether it is early or proven. It reads no other file, and prints nothing from a file but the names on that list and the checked codes.
+`fleet.js` knows the Macs by a list on the Mac Studio, `fleet.json` in the releases folder (`~/BRIMM Video Work/App releases`), with each Mac's name and whether it is early or proven. It reads the status file of no Mac that is not on that list, and prints nothing from a file but the names on it and the checked codes.
 
 ## How a release is made
 
