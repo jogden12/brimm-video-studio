@@ -7,7 +7,7 @@ import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir, uptime } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { RUN_LOCK_BUSY, RUN_LOCK_EVERY_MS, RUN_LOCK_FRESH_MS, RUN_LOCK_LIMIT_MS, RUN_LOCK_WAIT, releaseRunLock, runLockFile, runLockHolder, takeRunLock, waitForRun } from "../run-lock.js";
 import { UPDATING } from "../busy.js";
 import { settingsFile } from "../settings.js";
@@ -81,9 +81,10 @@ function runCli(home, words) {
   return spawnSync(process.execPath, [RUN_LOCK, ...words], { env: cliEnv(home), encoding: "utf8" });
 }
 
-/** The same, without holding this process while it waits: { status, stdout, stderr }. */
-async function runCliAsync(home, words) {
-  const child = spawn(process.execPath, [RUN_LOCK, ...words], { env: cliEnv(home), stdio: ["ignore", "pipe", "pipe"] });
+/** The same, without holding this process while it waits: { status, stdout, stderr }. `load`, when given, is a module node loads
+    first (--import). */
+async function runCliAsync(home, words, { load } = {}) {
+  const child = spawn(process.execPath, [...(load ? ["--import", load] : []), RUN_LOCK, ...words], { env: cliEnv(home), stdio: ["ignore", "pipe", "pipe"] });
   let stdout = "";
   let stderr = "";
   child.stdout.on("data", (chunk) => (stdout += chunk));
@@ -100,6 +101,36 @@ function holderAliveHere(pid) {
   } catch (e) {
     return e.code === "EPERM";
   }
+}
+
+/** Writes a module for node to load before run-lock.js (--import) that writes a file when run-lock.js first sleeps: once it has noted
+    the program that started it and found the lock held, so that its wait has begun. It changes nothing else of what run-lock.js does.
+    Gives { load }, the module's URL, and { began }, the file it writes. A test waits for that file rather than for a fixed time, which
+    a loaded runner could outlast. */
+function beganTeller(home) {
+  const began = join(home, "began to wait");
+  const file = join(home, "tell.mjs");
+  writeFileSync(file, [
+    'import { writeFileSync } from "node:fs";',
+    "const wait = Atomics.wait;",
+    "Atomics.wait = (...args) => {",
+    "  Atomics.wait = wait;",
+    `  writeFileSync(${JSON.stringify(began)}, "");`,
+    "  return wait.apply(Atomics, args);",
+    "};",
+    ""
+  ].join("\n"));
+  return { load: pathToFileURL(file).href, began };
+}
+
+/** Whether `file` is there within `ms`. */
+async function cameWithin(file, ms) {
+  const until = Date.now() + ms;
+  while (!existsSync(file)) {
+    if (Date.now() >= until) return false;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return true;
 }
 
 /** Whether process `pid` ends within `ms`. */
@@ -358,10 +389,21 @@ describe("the one-run lock", () => {
       assert.equal(runCli(home, ["run", "/bin/sh", "-c", `touch '${ran}'`]).status, 0);
       assert.equal(existsSync(ran), true);
       rmSync(ran);
-      // After a wait for a run that held the lock, an import that started meanwhile is said, and install.sh --remove never runs.
-      const holder = spawn("/bin/sleep", ["2"], { stdio: "ignore" });
-      writeLock(home, `${holder.pid}\n`);
-      const cli = await runCliAsync(home, ["run", "/bin/sh", "-c", `touch '${ran}'`]);
+      // After a wait for a run that held the lock, an import that started meanwhile is said, and install.sh --remove never runs. The
+      // run that held it ends only once run-lock.js has begun to wait for it.
+      const holder = sleeper();
+      let cli;
+      try {
+        writeLock(home, `${holder.pid}\n`);
+        const { load, began } = beganTeller(home);
+        const going = runCliAsync(home, ["run", "/bin/sh", "-c", `touch '${ran}'`], { load });
+        assert.equal(await cameWithin(began, 30000), true, "run-lock.js never began to wait");
+        holder.kill();
+        await once(holder, "exit");
+        cli = await going;
+      } finally {
+        holder.kill();
+      }
       assert.equal(cli.status, 75, cli.stderr);
       assert.match(cli.stdout, /^An import is at work: it holds its lock \(process \d+\)\.\n$/);
       assert.equal(existsSync(ran), false);
@@ -378,10 +420,14 @@ describe("the one-run lock", () => {
         const temp = join(home, "its temp folder");
         mkdirSync(temp, { recursive: true });
         const ran = join(home, "ran");
-        // A window that quit: the shell that started run-lock.js ends a second later, and run-lock.js is left waiting.
-        const started = spawnSync("/bin/sh", ["-c", `"$0" "$1" run /bin/sh -c "touch '${ran}'" >/dev/null 2>&1 </dev/null & echo $!; sleep 1`, process.execPath, RUN_LOCK], { env: { BRIMM_VIDEO_HOME: home, HOME: home, PATH: "/usr/bin:/bin", TMPDIR: temp }, encoding: "utf8" });
+        // A window that quit: the shell that started run-lock.js ends once run-lock.js has begun to wait (or after thirty seconds at
+        // the most), and run-lock.js is left waiting.
+        const { load, began } = beganTeller(home);
+        const shell = `"$0" --import "$2" "$1" run /bin/sh -c "touch '${ran}'" >/dev/null 2>&1 </dev/null & echo $!; i=0; while [ ! -e "$3" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done`;
+        const started = spawnSync("/bin/sh", ["-c", shell, process.execPath, RUN_LOCK, load, began], { env: { BRIMM_VIDEO_HOME: home, HOME: home, PATH: "/usr/bin:/bin", TMPDIR: temp }, encoding: "utf8" });
         orphan = Number(started.stdout.trim());
         assert.ok(orphan > 0, started.stderr);
+        assert.equal(existsSync(began), true, "run-lock.js never began to wait");
         const gone = await endsWithin(orphan, RUN_LOCK_EVERY_MS * 2);
         assert.equal(gone, true, "run-lock.js was still waiting");
         assert.equal(existsSync(ran), false);
