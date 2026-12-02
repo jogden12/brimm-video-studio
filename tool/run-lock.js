@@ -1,14 +1,15 @@
 // The one-run lock: one setup, repair, update, Studio Check or Uninstall of BRIMM Video Studio at work on a Mac at a time (design 5,
 // "One run at a time"). Two of them at once could each change the launch agents, the settings or the app under the other. The lock is
-// run.lock in Studio's support folder, beside settings.json, and its text is the holder's process number and a line feed. It is
-// written to a temp name beside it and linked into place, so a lock is never half-written and two runs never both take it. A lock
-// whose holder is gone, or whose text cannot be read, was left by a run that died, and is taken over at once. No wait for it is
-// endless: `waitForRun` gives up after RUN_LOCK_LIMIT_MS. `node run-lock.js run <program> …` waits for the lock, and for an update
-// under way (busy.js's marker), then runs the program holding it: Uninstall runs install.sh --remove through it, so that it never
-// stops a setup, a repair or an update in the middle, which would leave the Mac half-installed.
+// run.lock in Studio's support folder, beside settings.json, and its text is the holder's process number and a line feed. It is made
+// only when it is not there (an exclusive create, its text in one write), so two runs never both take it. A run that has just made
+// it may not yet have written its number, so a lock whose text is not a process number counts as held, by nobody known, for
+// RUN_LOCK_FRESH_MS; older, it was left by a run that died, as is a lock whose holder is gone, and either is taken over at once. No
+// wait for it is endless: `waitForRun` gives up after RUN_LOCK_LIMIT_MS. `node run-lock.js run <program> …` waits for the lock, and
+// for an update under way (busy.js's marker), then runs the program holding it: Uninstall runs install.sh --remove through it, so
+// that it never stops a setup, a repair or an update in the middle, which would leave the Mac half-installed.
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { constants } from "node:os";
 import { dirname, join } from "node:path";
 import { updatingWhy } from "./busy.js";
@@ -22,6 +23,10 @@ export const RUN_LOCK_EVERY_MS = 5000;
 
 /** The longest a wait for the lock goes on: thirty minutes. */
 export const RUN_LOCK_LIMIT_MS = 1800000;
+
+/** How long a lock whose text is not a process number counts as held, by a run that has just made it and not yet written its
+    number into it: ten seconds. Older, it was left by a run that died. */
+export const RUN_LOCK_FRESH_MS = 10000;
 
 /** What is said while a run waits for another to finish. */
 export const RUN_LOCK_WAIT = "Another setup, repair or update of BRIMM Video Studio is under way on this Mac. This one goes on once it has finished.";
@@ -56,20 +61,59 @@ function lockText(file) {
   }
 }
 
-/** The process number of a live holder of the lock other than `pid`, else 0. Never throws: a lock that cannot be read holds nothing. */
+/** The lock at `file` as one look saw it: { text, at, ino }, its text, its file's time in ms and its file's number, or null when it
+    is not there. A lock that cannot be read has the text "", and a time of 0 when even that cannot be told. */
+function lockAt(file) {
+  let fd;
+  try {
+    fd = openSync(file, "r");
+  } catch (e) {
+    return notThere(e) ? null : { text: "", at: 0, ino: -1 };
+  }
+  try {
+    const { mtimeMs, ino } = fstatSync(fd);
+    let text = "";
+    try {
+      text = readFileSync(fd, "utf8");
+    } catch (e) {
+      // A lock whose text cannot be read has its time all the same.
+    }
+    return { text, at: mtimeMs, ino };
+  } catch (e) {
+    return { text: "", at: 0, ino: -1 };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * What `lock` (lockAt's) says for a run of `pid`: { mine: true } when it names `pid`; { holder } when a live run holds it, `holder`
+ * its process number, or 0 for a lock whose text is not a process number yet (a run that has just made it), younger than
+ * RUN_LOCK_FRESH_MS; and { stale: true } when it was left by a run that died: its holder is gone, or its text is not a process
+ * number and it is older. A time ahead of the clock counts as young only as far as RUN_LOCK_FRESH_MS.
+ */
+function judge(lock, pid, alive) {
+  const holder = pidOf(lock.text);
+  if (!holder) return Math.abs(Date.now() - lock.at) < RUN_LOCK_FRESH_MS ? { holder: 0 } : { stale: true };
+  if (holder === pid) return { mine: true };
+  return alive(holder) ? { holder } : { stale: true };
+}
+
+/** The process number of a live holder of the lock other than `pid`, else 0, as for a lock whose text is not a process number yet.
+    Never throws: a lock that cannot be read holds nothing. */
 export function runLockHolder(options = {}) {
   try {
     const { home = studioHome(), pid = process.pid, alive = isRunning } = options;
-    const holder = pidOf(lockText(runLockFile(home)) ?? "");
-    return holder && holder !== pid && alive(holder) ? holder : 0;
+    const lock = lockAt(runLockFile(home));
+    return lock ? (judge(lock, pid, alive).holder ?? 0) : 0;
   } catch (e) {
     return 0;
   }
 }
 
 /**
- * Takes the lock for `pid`: { taken: true }, or { taken: false, holder } while a live process holds it. A lock that already names
- * `pid` counts as taken. A lock whose holder is gone, or whose text is not a process number, is renamed aside, taken away, and the
+ * Takes the lock for `pid`: { taken: true }, or { taken: false, holder } while a live run holds it, `holder` 0 when the run is not
+ * known yet. A lock that already names `pid` counts as taken. A lock left by a run that died is renamed aside, taken away, and the
  * lock tried once more. The support folder is made when it is not there. It throws only on a file-system error other than the lock
  * being there.
  */
@@ -78,46 +122,43 @@ export function takeRunLock(options = {}) {
   const file = runLockFile(home);
   const dir = dirname(file);
   mkdirSync(dir, { recursive: true });
-  const temp = join(dir, `.run.lock.${pid}.${random()}.tmp`);
-  try {
-    writeFileSync(temp, `${pid}\n`);
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        linkSync(temp, file);
-        return { taken: true };
-      } catch (e) {
-        if (e?.code !== "EEXIST") throw e;
-      }
-      if (attempt === 1) break;
-      const text = lockText(file);
-      // The lock went between the link and the read: it is tried once more.
-      if (text === null) continue;
-      const holder = pidOf(text);
-      if (holder === pid) return { taken: true };
-      if (holder && alive(holder)) return { taken: false, holder };
-      const stale = join(dir, `.run.lock.${pid}.${random()}.stale`);
-      try {
-        renameSync(file, stale);
-      } catch (e) {
-        if (notThere(e)) continue;
-        throw e;
-      }
-      // Another run may have taken the lock between the read and the rename: a lock that is not the one judged left is put back.
-      if (lockText(stale) !== text) {
-        try {
-          linkSync(stale, file);
-        } catch (e) {
-          // A lock taken by yet another run in the meantime stays.
-        }
-        rmSync(stale, { force: true });
-        break;
-      }
-      rmSync(stale, { force: true });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      writeFileSync(file, `${pid}\n`, { flag: "wx" });
+      return { taken: true };
+    } catch (e) {
+      if (e?.code !== "EEXIST") throw e;
     }
-    return { taken: false, holder: runLockHolder({ home, pid, alive }) };
-  } finally {
-    rmSync(temp, { force: true });
+    if (attempt === 1) break;
+    const lock = lockAt(file);
+    // The lock went between the create and the look: it is tried once more.
+    if (lock === null) continue;
+    const seen = judge(lock, pid, alive);
+    if (seen.mine) return { taken: true };
+    if (!seen.stale) return { taken: false, holder: seen.holder };
+    const stale = join(dir, `.run.lock.${pid}.${random()}.stale`);
+    try {
+      renameSync(file, stale);
+    } catch (e) {
+      if (notThere(e)) continue;
+      throw e;
+    }
+    // Another run may have taken the lock between the look and the rename. A lock renamed aside that is not the one judged is
+    // renamed back when no lock is there, and is otherwise taken away. That leaves one case open: should a third run take the lock
+    // between the rename and the look back, the second run's lock is taken away, and it goes on believing it holds the lock.
+    const moved = lockAt(stale);
+    if (moved === null || moved.ino !== lock.ino || moved.text !== lock.text) {
+      try {
+        if (moved !== null && !existsSync(file)) renameSync(stale, file);
+        else rmSync(stale, { force: true });
+      } catch (e) {
+        rmSync(stale, { force: true });
+      }
+      break;
+    }
+    rmSync(stale, { force: true });
   }
+  return { taken: false, holder: runLockHolder({ home, pid, alive }) };
 }
 
 /** Lets the lock go: it is taken away only when it names `pid`. Never throws. */

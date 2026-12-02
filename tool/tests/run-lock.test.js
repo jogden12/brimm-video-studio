@@ -3,11 +3,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { RUN_LOCK_BUSY, RUN_LOCK_EVERY_MS, RUN_LOCK_LIMIT_MS, RUN_LOCK_WAIT, releaseRunLock, runLockFile, runLockHolder, takeRunLock, waitForRun } from "../run-lock.js";
+import { RUN_LOCK_BUSY, RUN_LOCK_EVERY_MS, RUN_LOCK_FRESH_MS, RUN_LOCK_LIMIT_MS, RUN_LOCK_WAIT, releaseRunLock, runLockFile, runLockHolder, takeRunLock, waitForRun } from "../run-lock.js";
 import { UPDATING } from "../busy.js";
 import { settingsFile } from "../settings.js";
 
@@ -30,6 +30,12 @@ function withHome(body) {
 function writeLock(home, text) {
   mkdirSync(dirname(runLockFile(home)), { recursive: true });
   writeFileSync(runLockFile(home), text);
+}
+
+/** Sets the lock's file time `ms` before now. */
+function setTimeBack(home, ms) {
+  const at = new Date(Date.now() - ms);
+  utimesSync(runLockFile(home), at, at);
 }
 
 /** Runs `node run-lock.js` with `words`, with a home and a temp folder of its own. */
@@ -86,12 +92,49 @@ describe("the one-run lock", () => {
       assert.equal(runLockHolder({ home, pid: 4343, alive: (p) => p !== 4242 }), 0);
       assert.deepEqual(takeRunLock({ home, pid: 4343, alive: (p) => p !== 4242 }), { taken: true });
       assert.equal(readFileSync(runLockFile(home), "utf8"), "4343\n");
-      // A lock that cannot be read holds nothing.
+      // A lock whose text is not a process number, older than RUN_LOCK_FRESH_MS, was left by a run that died.
       writeLock(home, "half");
+      setTimeBack(home, RUN_LOCK_FRESH_MS + 1000);
       assert.equal(runLockHolder({ home, pid: 4343, alive: () => true }), 0);
       assert.deepEqual(takeRunLock({ home, pid: 4343, alive: () => true }), { taken: true });
       assert.equal(readFileSync(runLockFile(home), "utf8"), "4343\n");
       // No temp or stale file is left beside it.
+      assert.deepEqual(readdirSync(dirname(runLockFile(home))), ["run.lock"]);
+    });
+  });
+
+  it("a lock whose text is not a process number is held while it is fresh, by nobody known", () => {
+    assert.equal(RUN_LOCK_FRESH_MS, 10000);
+    for (const text of ["", "half", "12ab\n"]) {
+      withHome((home) => {
+        // A run that has just made the lock may not yet have written its number into it.
+        writeLock(home, text);
+        assert.deepEqual(takeRunLock({ home, pid: 4343, alive: () => true }), { taken: false, holder: 0 }, JSON.stringify(text));
+        assert.equal(runLockHolder({ home, pid: 4343, alive: () => true }), 0);
+        assert.equal(readFileSync(runLockFile(home), "utf8"), text);
+        // Older than RUN_LOCK_FRESH_MS, it is taken over.
+        setTimeBack(home, RUN_LOCK_FRESH_MS + 1000);
+        assert.deepEqual(takeRunLock({ home, pid: 4343, alive: () => true }), { taken: true }, JSON.stringify(text));
+        assert.equal(readFileSync(runLockFile(home), "utf8"), "4343\n");
+        assert.deepEqual(readdirSync(dirname(runLockFile(home))), ["run.lock"]);
+      });
+    }
+  });
+
+  it("a lock another run took while this one judged the old one stale is put back, and not taken", () => {
+    withHome((home) => {
+      writeLock(home, "4242\n");
+      // Holder 4242 is asked about between the look at the lock and its rename: just then another run (5151) takes the lock.
+      const alive = (p) => {
+        if (p === 4242) {
+          rmSync(runLockFile(home));
+          writeLock(home, "5151\n");
+          return false;
+        }
+        return true;
+      };
+      assert.deepEqual(takeRunLock({ home, pid: 4343, alive }), { taken: false, holder: 5151 });
+      assert.equal(readFileSync(runLockFile(home), "utf8"), "5151\n");
       assert.deepEqual(readdirSync(dirname(runLockFile(home))), ["run.lock"]);
     });
   });
