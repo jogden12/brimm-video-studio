@@ -515,7 +515,9 @@ EOF
 }
 # The upkeep agent, with --app only: the app's own program with --upkeep, every fifteen minutes and again 30 seconds after a run
 # that ended with anything but 0 (75, while an update is handed over), in the log-in session alone, with the main agent's PATH,
-# into a log of its own. It is not run when it is loaded. --print shows this and the Mac is given this, so the two cannot differ.
+# into a log of its own. launchd also runs it once when it is loaded and at each log-in, since KeepAlive's SuccessfulExit implies
+# RunAtLoad: the run that this installer's own load starts ends at once, at the one-run lock that the setup, repair or update which
+# runs this installer holds. --print shows this and the Mac is given this, so the two cannot differ.
 upkeep_agent() {
   cat <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
