@@ -228,3 +228,6 @@ The coordinating session checked the fix wave item by item (eight verifiers with
 **Not now, as the coordinating session set it:** the `.claude` link Reel Kit's effect scripts would copy into a sandbox (looked for in RK21's second run first); the recorded root at scaffold time (its own change after RK21); C11.
 
 **Noted, not changed:** `makeWorkingCopy` (`reel-kit-style.js`) reads an earlier change's `style/` by its path after one look, when a change builds on one still waiting (that change's job has ended by then). Her line for `from-you` while an edit is being made holds the folder's path, as the list asked; `EDIT_SAY`'s comment says her lines never hold one.
+
+**For the page's by-hand run (2026-12-02).** The start of the local page is one function now (`tool/reel-kit-page.js` `pageStart`: the look over the folder, the profile, the command and its environment), used by `reelkit storyboard … local` and by a new harness command, `rk21.mjs page "<project>"`, which runs it in the foreground for the test project until Control-C. So the by-hand run tries the very thing a real edit gets. Its profile is a file of rk21's own (`rk21.page.sb`); the test project must hold `storyboard/index.html`.
+

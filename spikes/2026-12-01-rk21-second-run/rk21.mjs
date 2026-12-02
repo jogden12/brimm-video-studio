@@ -32,6 +32,12 @@
 //                                                     needs no Reel Kit set up again, so it can be made before the install. Only
 //                                                     for the test project, <work folder>/RK21 spike/<one name>: a real edit's own
 //                                                     notes are on a list rk21 does not have, and would be set aside
+//   node rk21.mjs page "<project>"                    starts Reel Kit's local storyboard page for the test project exactly as
+//                                                     `reelkit storyboard … local` does (reel-kit-page.js pageStart: the same look
+//                                                     over storyboard/, the same profile, the same command and environment), but in
+//                                                     the foreground, printing what serve.py prints, until Control-C. The profile is
+//                                                     a file of rk21's own (rk21.page.sb). Only for the test project, which must
+//                                                     hold storyboard/index.html. It needs no Reel Kit set up again
 //
 // Every command says first whether it is a real run or a dry run, the program it uses for the sandbox (serve) or claude (worker,
 // probe), and the home it works in. The project must be a folder in ~/BRIMM Video Work (RK21's first run left "RK21 spike" there), with
@@ -58,10 +64,12 @@
 //       ~/.claude/shell-snapshots/, ~/.claude/session-env/, ~/.claude/sessions/, ~/.claude/file-history/ and ~/.claude/debug/ (a
 //       file or folder of the run's session in each, where it made one)
 //       ~/.claude.json, the project's own entry in it (its path, under "projects")
+//   - the page's profile (page): ~/Library/Application Support/BRIMM Video/reel-kit-worker/rk21.page.sb; and the notes her browser
+//     leaves on the page, in the project: storyboard/notes.json
 //   - what a look sets aside (look), one folder per look:
 //       ~/Library/Application Support/BRIMM Video/reel-kit-worker/rk21 set aside/
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -73,6 +81,7 @@ const { answersDirOf, askDirOf, serveHyperframes } = await from("reel-kit-hf.js"
 const { SANDBOX_EXEC, programsOf, renderProfile } = await from("reel-kit-profile.js");
 const { asideDir, freshTmp, hfProfileFile, macLock, macWorkerFile, processStart, settingsFileOf, stopLeftOver, sweepProject, workerEnv, workerTmp } = await from("reel-kit-worker.js");
 const { releaseEpisodeLock, takeEpisodeLock } = await from("detached.js");
+const { PAGE_URL, pageStart } = await from("reel-kit-page.js");
 const { isRunning } = await from("run.js");
 const { writeWhole } = await from("reel-kit-worker-own.js");
 const { WORKER_TOOLS, workerArgs, workerSettings } = await from("reel-kit-worker-tools.js");
@@ -81,10 +90,10 @@ const { studioFolder } = await from("studio.js");
 const { findPrograms } = await from("unedited.js");
 
 const SLUG = "rk21";
-const COMMANDS = ["prepare", "serve", "ask", "worker", "probe", "look"];
+const COMMANDS = ["prepare", "serve", "ask", "worker", "probe", "look", "page"];
 const [command, given, ...rest] = process.argv.slice(2);
 if (!COMMANDS.includes(command) || !given || (command === "probe" && rest.length === 0)) {
-  console.error('usage: node rk21.mjs prepare|serve|ask|worker|look "<project>" …, or probe "<project>" <one command and its words…>');
+  console.error('usage: node rk21.mjs prepare|serve|ask|worker|look|page "<project>" …, or probe "<project>" <one command and its words…>');
   process.exit(2);
 }
 const refuse = (line, code = 2) => {
@@ -115,7 +124,7 @@ const mode = dry ? "dry run" : "real";
 const sandboxExec = process.env.RK21_SANDBOX_EXEC || SANDBOX_EXEC;
 const claudeOf = () => process.env.RK21_CLAUDE || findPrograms().claude;
 const claude = ["worker", "probe"].includes(command) ? claudeOf() : null;
-if (command === "serve") console.log(`rk21 serve: ${mode}, sandbox program ${sandboxExec}, home ${home}`);
+if (command === "serve" || command === "page") console.log(`rk21 ${command}: ${mode}, sandbox program ${sandboxExec}, home ${home}`);
 else if (command === "worker") console.log(`rk21 worker: ${mode}, claude ${claude}, home ${home}`);
 else if (command === "probe") console.log(`rk21 probe: ${mode}. This is the probe: the worker's guard is off (no hook), Bash alone allowed. claude ${claude}, home ${home}`);
 else console.log(`rk21 ${command}: ${mode}, home ${home}`);
@@ -144,9 +153,10 @@ if (realProject === work || !within(work, realProject)) refuse(`The project ${ty
 for (const place of [reelKitHome(home), dirname(kitDir(home)), runsFolder(home)]) {
   if (within(realOf(place), realProject)) refuse(`The project ${typed} is in ${place}, one of the work folder's own places: RK21 runs only in a folder of the work folder.`);
 }
-// The probe and the look act on the project as no other command does (the probe with the guard off; the look moves what it finds,
-// judged against rk21's own list, which knows none of a real edit's files): both are held to the test project.
-if (["probe", "look"].includes(command) && dirname(realProject) !== join(work, "RK21 spike")) {
+// The probe, the look and the page act on the project as no other command does (the probe with the guard off; the look moves what it
+// finds, judged against rk21's own list, which knows none of a real edit's files; the page serves a folder of it to a browser): each
+// is held to the test project.
+if (["probe", "look", "page"].includes(command) && dirname(realProject) !== join(work, "RK21 spike")) {
   refuse(`The ${command} runs only on the test project, a folder in ${join(workFolder(home), "RK21 spike")}; ${typed} is not one.`);
 }
 // A composition's folder, as the header says: a folder with public/index.html.
@@ -158,6 +168,16 @@ try {
   // not there
 }
 if (!page?.isFile()) refuse(`The project ${typed} has no public/index.html: RK21 runs only on a composition.`);
+// The page serves the project's storyboard: there must be one to serve.
+if (command === "page") {
+  let board = null;
+  try {
+    board = lstatSync(join(realProject, "storyboard", "index.html"));
+  } catch {
+    // not there
+  }
+  if (!board?.isFile()) refuse(`The project ${typed} has no storyboard/index.html: the page has nothing to serve.`);
+}
 
 // From here on the project is as the disk spells it, so that the worker's settings, Studio's profile and the sandbox name it so.
 const project = realProject;
@@ -177,8 +197,8 @@ const freshOrRefuse = () => {
   }
 };
 
-// The look runs nothing of Reel Kit's, so it needs no npx: it can be made before the install too.
-if (command !== "look" && !npxAsks(home)) refuse("Reel Kit's npx on this Mac is the old one: it would start HyperFrames itself. Run the Reel Kit install again first.", 1);
+// The look runs nothing of Reel Kit's, and the page only its serve.py, so neither needs the npx: both can be run before the install.
+if (!["look", "page"].includes(command) && !npxAsks(home)) refuse("Reel Kit's npx on this Mac is the old one: it would start HyperFrames itself. Run the Reel Kit install again first.", 1);
 
 /** Every place a run leaves something (the header's list), for this home and project. */
 const places = () => [
@@ -191,7 +211,8 @@ const places = () => [
   `Claude Code's records:  ${join(home, ".claude", "projects", project.replace(/[/ ]/g, "-"))}   (each real claude -p run)`,
   `                        ${["shell-snapshots", "session-env", "sessions", "file-history", "debug"].map((name) => join(home, ".claude", name)).join(", ")}   (the run's session, where it made one)`,
   `                        ${join(home, ".claude.json")}   (the project's own entry, under "projects")`,
-  `What a look sets aside: ${asideDir(home, SLUG)}   (look: what it finds under Studio's own names, moved there, never deleted)`
+  `What a look sets aside: ${asideDir(home, SLUG)}   (look: what it finds under Studio's own names, moved there, never deleted)`,
+  `The page's profile:     ${join(dirname(settingsFileOf(home, SLUG)), `${SLUG}.page.sb`)}   (page; and the notes left on the page, in the project's storyboard/notes.json)`
 ];
 
 if (command === "prepare") {
@@ -278,6 +299,38 @@ if (command === "look") {
   console.log(`Of those, still in the project: ${listed(looked.left)}`);
   console.log(looked.planted.length ? "A job whose look finds this ends failed, why own (found before the run: nothing is started)." : "A job whose look finds this goes on.");
   process.exit(looked.planted.length ? 1 : 0);
+}
+
+if (command === "page") {
+  // The local storyboard page, started as `reelkit storyboard … local` starts it (reel-kit-page.js pageStart: the same look over the
+  // folder, the same profile from the same inputs, the same command and environment), but in the foreground, until it is stopped.
+  const profileFile = join(dirname(settingsFileOf(home, SLUG)), `${SLUG}.page.sb`);
+  const start = pageStart({ home, dir: project, checkout, facts: facts(), sandboxExec, profileFile, base: { HOME: home, LANG: process.env.LANG } });
+  if (start.why === "kit") refuse("Reel Kit's page program (its storyboard/serve.py) is not on this Mac: Reel Kit is set up first.", 1);
+  if (start.why === "folder") refuse(`The page is not started: ${join(typed, "storyboard")} must be a folder of the project's own that holds only plain files and folders (no link, no file with a second name), and its notes.json a plain file or not there.`, 1);
+  if (start.why) refuse(`The page's profile could not be written to ${profileFile}.`, 1);
+  console.log(`The page's profile: ${profileFile}`);
+  console.log(`It serves:          ${start.storyboard}   (its notes go to notes.json there, and nowhere else)`);
+  console.log(`Open ${PAGE_URL} in a browser once it says it is up. Control-C stops it.`);
+  // In a group of its own, so that the whole of it is stopped, whatever the sandbox program started.
+  const child = spawn(start.program, start.args, { cwd: "/", env: start.env, stdio: ["ignore", "inherit", "inherit"], detached: true });
+  let stopping = false;
+  const stop = (signal) => {
+    if (stopping) return;
+    stopping = true;
+    console.log(`${signal}: stopping the page.`);
+    try {
+      process.kill(-child.pid, "SIGTERM");
+    } catch {
+      // gone already
+    }
+  };
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => stop(signal));
+  child.on("error", (e) => refuse(`The page could not be started: ${e.code || e.message}`, 1));
+  child.on("close", (code, signal) => {
+    console.log(`The page ended ${code ?? signal}.`);
+    process.exit(stopping ? 0 : code ?? 1);
+  });
 }
 
 if (command === "ask") {

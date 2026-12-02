@@ -9,10 +9,11 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PIN, binDir, hfCli, kitDir, npxShim, reelKitHome } from "../reel-kit.js";
+import { PIN, binDir, hfCli, kitDir, npxShim, reelKitHome, venvPython } from "../reel-kit.js";
 import { answersDirOf } from "../reel-kit-hf.js";
+import { pageProfile } from "../reel-kit-profile.js";
 import { hfProfileFile, macLock, macWorkerFile, processStart, settingsFileOf, workerTmp } from "../reel-kit-worker.js";
-import { workFolder } from "../settings.js";
+import { factsOf, workFolder } from "../settings.js";
 import { studioFolder } from "../studio.js";
 
 const HARNESS = fileURLToPath(new URL("../../spikes/2026-12-01-rk21-second-run/rk21.mjs", import.meta.url));
@@ -513,5 +514,97 @@ describe("RK21's harness: look, the look a job makes over its project (A6)", () 
     assert.equal(refused.status, 2);
     assert.match(refused.stderr, /The look runs only on the test project/);
     assert.equal(readFileSync(join(real, "public", "CLAUDE.md"), "utf8"), "Studio's own notes for the app\n");
+  });
+});
+
+describe("RK21's harness: page, the local storyboard page as a real edit gets it", () => {
+  /** The made-up Mac with Reel Kit's page program and its Python stood in for: the stand-in writes down how it was run, says it is
+      up as serve.py does, and stays until it is stopped. */
+  function paged() {
+    const w = world();
+    const serve = join(kitDir(w.home), "storyboard", "serve.py");
+    mkdirSync(dirname(serve), { recursive: true });
+    writeFileSync(serve, "# made up\n");
+    const log = join(w.home, "page.log");
+    const script = join(w.home, "python-stand-in.mjs");
+    writeFileSync(script, `import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(log)}, JSON.stringify({ pid: process.pid, args: process.argv.slice(2), cwd: process.cwd(), env: process.env }) + "\\n");
+process.stdout.write("Storyboard: http://127.0.0.1:8765/   (notes -> made up)\\n");
+setInterval(() => {}, 1000);
+`);
+    mkdirSync(dirname(venvPython(w.home)), { recursive: true });
+    writeFileSync(venvPython(w.home), `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`);
+    chmodSync(venvPython(w.home), 0o755);
+    mkdirSync(join(w.project, "storyboard", "frames"), { recursive: true });
+    writeFileSync(join(w.project, "storyboard", "index.html"), "<!doctype html><title>blank</title>\n");
+    writeFileSync(join(w.project, "storyboard", "frames", "f001.jpg"), "a frame");
+    const pageRuns = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+    const sandboxRuns = () => {
+      const file = join(w.home, "sandbox-exec.log");
+      return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+    };
+    return { ...w, serve, pageRuns, sandboxRuns };
+  }
+
+  it("starts serve.py through the sandbox program with the page's own profile, in the foreground, until it is stopped", async () => {
+    const w = paged();
+    const child = spawn(process.execPath, [HARNESS, "page", w.project], { env: envOf(w.env), stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (err += d));
+    const closed = new Promise((done) => child.on("close", (code, signal) => done({ code, signal })));
+    try {
+      await until(() => out.includes("Storyboard: http://127.0.0.1:8765/") || child.exitCode !== null, "the page said it is up");
+      assert.ok(out.includes("Storyboard: http://127.0.0.1:8765/"), `${out}\n${err}`);
+      assert.equal(firstLine(out), `rk21 page: dry run, sandbox program ${w.sandboxExec}, home ${w.home}`);
+      // The very command a real edit gets: the sandbox program, the profile, Reel Kit's Python, its page program, the project.
+      const profileFile = join(dirname(settingsFileOf(w.home, "rk21")), "rk21.page.sb");
+      const [ran] = w.sandboxRuns();
+      assert.deepEqual(ran.args, ["-f", profileFile, venvPython(w.home), "-I", w.serve, w.project, "--port", "8765"]);
+      // And the very profile: the one pageProfile gives for the same inputs, as reelkit storyboard … local writes it.
+      const settings = JSON.parse(readFileSync(join(w.home, "Library", "Application Support", "BRIMM Video", "settings.json"), "utf8"));
+      const expected = pageProfile({
+        checkout: CHECKOUT, kit: kitDir(w.home), rkHome: reelKitHome(w.home), facts: factsOf(w.home, settings, {}),
+        storyboard: realpathSync.native(join(w.project, "storyboard")), programs: [venvPython(w.home), realpathSync(venvPython(w.home))], port: 8765
+      });
+      assert.equal(ran.profile, expected);
+      assert.equal(readFileSync(profileFile, "utf8"), expected);
+      const [page] = w.pageRuns();
+      assert.deepEqual(page.args, ["-I", w.serve, w.project, "--port", "8765"]);
+      assert.equal(page.env.HF_HUB_OFFLINE, "1", "Reel Kit's quiet environment");
+      assert.equal(page.env.HOME, w.home);
+    } finally {
+      child.kill("SIGINT");
+      await closed;
+    }
+    assert.match(out, /stopping the page/);
+    await until(() => !alive(w.pageRuns()[0].pid), "the page's program went with it");
+  });
+
+  it("refuses any project but the test project, one with no storyboard, and a storyboard that holds a link", () => {
+    const w = paged();
+    const other = join(workFolder(w.home), "Pricing", "Pricing, Reel 2 Reel Kit v1");
+    mkdirSync(join(other, "public"), { recursive: true });
+    writeFileSync(join(other, "public", "index.html"), "<!doctype html>\n");
+    mkdirSync(join(other, "storyboard"), { recursive: true });
+    writeFileSync(join(other, "storyboard", "index.html"), "<!doctype html>\n");
+    const real = run(["page", other], w.env);
+    assert.equal(real.status, 2);
+    assert.match(real.stderr, /The page runs only on the test project/);
+    // No storyboard to serve.
+    rmSync(join(w.project, "storyboard"), { recursive: true });
+    const none = run(["page", w.project], w.env);
+    assert.equal(none.status, 2);
+    assert.match(none.stderr, /no storyboard\/index\.html/);
+    // A link in the storyboard: nothing is started.
+    mkdirSync(join(w.project, "storyboard"));
+    writeFileSync(join(w.project, "storyboard", "index.html"), "<!doctype html>\n");
+    symlinkSync(join(w.home, "Library"), join(w.project, "storyboard", "k"));
+    const linked = run(["page", w.project], w.env);
+    assert.equal(linked.status, 1);
+    assert.match(linked.stderr, /The page is not started/);
+    assert.deepEqual(w.sandboxRuns(), []);
+    assert.deepEqual(w.pageRuns(), []);
   });
 });

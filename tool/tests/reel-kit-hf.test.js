@@ -287,6 +287,19 @@ const until = async (test, what = "it happened in time") => {
   for (let i = 0; i < 800 && !test(); i++) await new Promise((r) => setTimeout(r, 10));
   assert.ok(test(), what);
 };
+/** The pid a stand-in wrote in `dir`'s file `name`, or 0 while it has not: the file may be there and still empty for a moment. */
+const pidIn = (dir, name) => {
+  try {
+    return Number(readFileSync(join(dir, name), "utf8")) || 0;
+  } catch {
+    return 0;
+  }
+};
+/** That pid, waited for. */
+const pidOnceIn = async (dir, name) => {
+  await until(() => pidIn(dir, name) > 0, `the stand-in wrote its pid in ${name}`);
+  return pidIn(dir, name);
+};
 /** Every name under `dir`, links as links (never followed), as paths from it. */
 const tree = (dir, rel = "") => readdirSync(join(dir, rel)).flatMap((name) => {
   const at = rel ? `${rel}/${name}` : name;
@@ -661,8 +674,7 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
       writeFileSync(join(pub, "stand-in-wait"), "");
       const running = s.request(pub, ["check"], { pid: first.pid });
       const waiting = s.request(card, ["check"], { pid: second.pid });
-      await until(() => existsSync(join(pub, "pid.txt")));
-      const pid = Number(readFileSync(join(pub, "pid.txt"), "utf8"));
+      const pid = await pidOnceIn(pub, "pid.txt");
       // The worker's command ran out of time, say: its npx is gone, and so is the one still waiting its turn.
       await second.end();
       await first.end();
@@ -746,8 +758,7 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
       writeFileSync(join(pub, "stand-in-orphan"), "");
       writeFileSync(join(pub, "stand-in-die"), "");
       const id = s.request(pub, ["check"]);
-      await until(() => existsSync(join(pub, "orphan.txt")));
-      browser = Number(readFileSync(join(pub, "orphan.txt"), "utf8"));
+      browser = await pidOnceIn(pub, "orphan.txt");
       assert.ok(isRunning(browser));
       // While it runs, the record names the browser's own group beside the call's, each with when it started.
       await until(() => s.kept.some((list) => list.some((one) => one.pid === browser && one.start === processStart(browser))), "the browser's group is noted");
@@ -767,9 +778,8 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
     try {
       writeFileSync(join(pub, "stand-in-orphan"), "");
       s.request(pub, ["check"]);
-      await until(() => existsSync(join(pub, "orphan.txt")) && existsSync(join(pub, "pid.txt")));
-      browser = Number(readFileSync(join(pub, "orphan.txt"), "utf8"));
-      const hf = Number(readFileSync(join(pub, "pid.txt"), "utf8"));
+      browser = await pidOnceIn(pub, "orphan.txt");
+      const hf = await pidOnceIn(pub, "pid.txt");
       assert.ok(isRunning(browser) && isRunning(hf));
       await s.server.stop();
       await until(() => !isRunning(hf) && !isRunning(browser), "HyperFrames and the browser it started are both gone");
@@ -807,7 +817,7 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
       await until(() => s.answered(slow));
       assert.equal(s.answer(slow).code, "124");
       assert.match(s.answer(slow).err, /too long/);
-      const pid = Number(readFileSync(join(pub, "pid.txt"), "utf8"));
+      const pid = await pidOnceIn(pub, "pid.txt");
       await until(() => !isRunning(pid));
       const loud = s.request(card, ["check"]);
       await until(() => s.answered(loud));
@@ -873,8 +883,7 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
     try {
       writeFileSync(join(pub, "stand-in-holder"), "");
       const id = s.request(pub, ["check"], { pid: first.pid });
-      await until(() => existsSync(join(pub, "holder.txt")));
-      holder = Number(readFileSync(join(pub, "holder.txt"), "utf8"));
+      holder = await pidOnceIn(pub, "holder.txt");
       // HyperFrames has ended; what it started holds its output open, so its answer waits. Its asker goes meanwhile.
       await new Promise((r) => setTimeout(r, 300));
       assert.ok(!s.answered(id), "its output is still waited for");
@@ -906,8 +915,7 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
       try {
         writeFileSync(join(pub, "stand-in-holder"), "");
         const id = s.request(pub, ["check"]);
-        await until(() => existsSync(join(pub, "holder.txt")));
-        holder = Number(readFileSync(join(pub, "holder.txt"), "utf8"));
+        holder = await pidOnceIn(pub, "holder.txt");
         const call = s.kept.find((list) => list.length)[0].pid;
         await until(() => !isRunning(call), "the call itself has ended");
         // The runner hears of the end a moment after it happens.
@@ -939,7 +947,7 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
       writeFileSync(join(pub, "stand-in-child"), "");
       const id = s.request(pub, ["check"]);
       await until(() => s.answered(id));
-      child = Number(readFileSync(join(pub, "child.txt"), "utf8"));
+      child = await pidOnceIn(pub, "child.txt");
       assert.equal(s.answer(id).code, "0");
       await until(() => !isRunning(child), "the child it left is gone with it");
     } finally {
@@ -966,9 +974,9 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
       writeFileSync(join(pub, "stand-in-orphan"), "");
       writeFileSync(join(pub, "stand-in-die"), "");
       const id = s.request(pub, ["check"]);
-      await until(() => existsSync(join(pub, "orphan.txt")));
-      browser = Number(readFileSync(join(pub, "orphan.txt"), "utf8"));
-      hyperframes = Number(readFileSync(join(pub, "pid.txt"), "utf8"));
+      // The stand-in writes the "browser"'s pid, then its own: each is waited for until it holds a pid.
+      browser = await pidOnceIn(pub, "orphan.txt");
+      hyperframes = await pidOnceIn(pub, "pid.txt");
       await until(() => s.kept.some((list) => list.some((one) => one.pid === browser)), "the browser's group is noted");
       await until(() => s.answered(id));
       await new Promise((r) => setTimeout(r, 200));
@@ -1019,8 +1027,7 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
     const pub = join(s.project, "public");
     writeFileSync(join(pub, "stand-in-wait"), "");
     s.request(pub, ["check"]);
-    await until(() => existsSync(join(pub, "pid.txt")));
-    const pid = Number(readFileSync(join(pub, "pid.txt"), "utf8"));
+    const pid = await pidOnceIn(pub, "pid.txt");
     const first = s.server.stop();
     const second = s.server.stop();
     assert.equal(second, first);
