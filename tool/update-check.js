@@ -98,9 +98,10 @@ function atLeast(have, need) {
   return true;
 }
 
-/** The item with the highest build among those that count: an item with no channel counts for every build; one with a channel counts only
-    when it is this build's `channel` and that is not "stable", since Sparkle offers a tagged item only to an app that allows its channel and
-    a stable app allows none. Its minimum system version must be met too. */
+/** The item with the highest build among those that count: an item with no channel counts for every Mac; one with a channel counts only
+    when it is `channel`, the channel this Mac's updates setting allows ("beta" for an early Mac, "stable" for any other), and that is not
+    "stable", since Sparkle offers a tagged item only to an app that allows its channel and a proven Mac allows none. Its minimum system
+    version must be met too. */
 export function newestFor(items, { channel, system }) {
   let best = null;
   for (const it of items) {
