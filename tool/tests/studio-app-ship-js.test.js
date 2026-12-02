@@ -27,7 +27,6 @@ import {
   lockPathsIn,
   nextBuild,
   noBase,
-  noFleet,
   noItem,
   notProved,
   notShipped,
@@ -242,8 +241,8 @@ describe("ship.js", () => {
     assert.equal(notShipped(6), "Build 6 is not in shipped.json, so ship.sh did not publish it.");
     assert.equal(asked({ shipped: promoted }), promotedAlready(5, at));
     assert.equal(promotedAlready(5, at), `Build 5 was promoted already, at ${at}.`);
-    assert.equal(asked({ canary: null }), noFleet(5));
-    assert.equal(noFleet(5), "No early Mac can be asked about build 5 yet: this checkout has no fleet.js. Promote it with --without-canary, on Jason's word.");
+    assert.equal(asked({ canary: null }), notProved(5, ""));
+    assert.equal(notProved(5, ""), "No early Mac has proved build 5 yet: fleet.js gave no reason.");
     assert.equal(asked({ canary: { ok: false, said: "Jason's MacBook has not reported build 5.\n" } }), notProved(5, "Jason's MacBook has not reported build 5."));
     assert.equal(notProved(5, "Jason's MacBook has not reported build 5."), "No early Mac has proved build 5 yet: Jason's MacBook has not reported build 5.");
     assert.equal(notProved(5, "  one\n two \n"), "No early Mac has proved build 5 yet: one two");

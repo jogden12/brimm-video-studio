@@ -55,7 +55,6 @@ const NOT_ONE_TAG = "The promoted appcast changed more than one tag, so it was n
 
 export const notShipped = (n) => `Build ${n} is not in shipped.json, so ship.sh did not publish it.`;
 export const promotedAlready = (n, at) => `Build ${n} was promoted already, at ${at}.`;
-export const noFleet = (n) => `No early Mac can be asked about build ${n} yet: this checkout has no fleet.js. Promote it with --without-canary, on Jason's word.`;
 export const notProved = (n, said) => {
   const line = String(said ?? "")
     .split(/\r?\n/)
@@ -283,14 +282,14 @@ export function onlyTagRemoved(before, after, build) {
 // MARK: The verdict
 
 /** Why build `build` may not be promoted at `now` (milliseconds), in the design's order, or "". `flags` is a subset of FLAGS; `canary` is
-    fleet.js's answer, { ok: true } or { ok: false, said }, or null when this checkout has no fleet.js; `changed` is the list of paths
+    fleet.js's answer, { ok: true } or { ok: false, said }, or null when it was not asked, which only --without-canary allows; `changed` is the list of paths
     git diff --name-only gave since the last promoted build, or null when no build was promoted before. */
 export function promotionFault({ shipped, build, now, flags, canary, changed }) {
   const release = releaseOf(shipped, build);
   if (!release) return notShipped(build);
   if (release.promoted !== null) return promotedAlready(build, release.promoted);
   if (!flags.includes("without-canary")) {
-    if (canary === null) return noFleet(build);
+    if (canary === null) return notProved(build, "");
     if (!canary.ok) return notProved(build, canary.said);
   }
   const published = Date.parse(release.published);

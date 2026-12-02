@@ -21,7 +21,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { RELEASES_URL } from "../studio-app/release.js";
-import { feedsDiffer, launchWordsSentence, lockChanged, noFleet, notProved, notShipped, promotedAlready, tooSoon } from "../studio-app/ship.js";
+import { feedsDiffer, launchWordsSentence, lockChanged, notProved, notShipped, promotedAlready, tooSoon } from "../studio-app/ship.js";
 
 const TOOL = fileURLToPath(new URL("..", import.meta.url));
 const VENDOR_JS = join(TOOL, "studio-app", "vendor.js");
@@ -807,12 +807,12 @@ describe("ship.sh --promote", { skip: notAMac }, () => {
       }
     }));
 
-  it("with no fleet.js, a promotion is refused without --without-canary", () =>
+  it("with no fleet.js, a promotion is not proved without --without-canary", () =>
     inPromoteWorld((w) => {
       const shipped = readFileSync(w.shippedFile);
       const r = promote(w, ["5"]);
       assert.equal(r.status, 1, said(r));
-      assert.equal(linesOf(r.stdout).at(-1), noFleet(5));
+      assert.equal(linesOf(r.stdout).at(-1), notProved(5, "fleet.js could not be asked."));
       assert.equal(appcastOf(w.releases), TAGGED);
       assert.deepEqual(readFileSync(w.shippedFile), shipped);
       assert.deepEqual(cfLines(w), []);

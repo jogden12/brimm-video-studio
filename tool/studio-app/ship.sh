@@ -133,7 +133,7 @@ if (( want_print )) && [[ -n $promote ]]; then
     "ship.js release: build $promote's commit and when it was published, from shipped.json" \
     "git fetch origin main" \
     "ship.js last-promoted, and git diff --name-only from that build's commit to build $promote's" \
-    "the canary: fleet.js canary, unless --without-canary is given or this checkout has no fleet.js" \
+    "the canary: fleet.js canary, unless --without-canary is given" \
     "ship.js verdict, with the flags given" \
     "ship.js promote: the appcast with build $promote's beta tag taken off, written to appcast.xml.promoting" \
     "cf r2 objects put appcast.xml from appcast.xml.promoting, then appcast.xml.promoting moved over appcast.xml" \
@@ -231,12 +231,17 @@ if [[ -n $promote ]]; then
   fi
 
   # The canary: whether an early Mac has proved the build. fleet.js ends with 0 when one has, and with 1, the reason on its stdout, when
-  # none has; anything else is counted as not proved.
+  # none has; anything else, or no fleet.js beside this script, is counted as not proved. Only --without-canary leaves it unasked.
   canary=none canary_said=-
   rm -f $run/canary.txt
-  if (( ! without_canary )) && [[ -f $here/fleet.js ]]; then
-    promote_into $run/canary.txt node "$here/fleet.js" canary --build $n --commit "$c" --published "$published" --releases "$releases"
-    case $? in
+  if (( ! without_canary )); then
+    if [[ -f $here/fleet.js ]]; then
+      promote_into $run/canary.txt node "$here/fleet.js" canary --build $n --commit "$c" --published "$published" --releases "$releases"
+      asked=$?
+    else
+      asked=2
+    fi
+    case $asked in
       0) canary=ok ;;
       1) canary=no canary_said=$run/canary.txt ;;
       *) print -r -- "fleet.js could not be asked." > $run/canary.txt; canary=no canary_said=$run/canary.txt ;;
