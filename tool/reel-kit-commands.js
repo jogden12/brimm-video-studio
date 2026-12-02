@@ -70,16 +70,16 @@ import { picked } from "./app-reel.js";
 import { appVersionLine, noteAppVersion, readAppVersion } from "./app-version.js";
 import { localStamp } from "./episode.js";
 import { PIN as HF_PIN, cliPath } from "./hyperframes.js";
-import { kitDir, npxAsks } from "./reel-kit.js";
+import { kitDir, npxAsks, reelKitHome } from "./reel-kit.js";
 import { studioFolder } from "./studio.js";
 import { pageOf, publishInput, stagePage } from "./storyboard-opening.js";
 import { styleCommand, styleNow } from "./reel-kit-style-chat.js";
 import { MODES, appWhy, changedInApp, entryOf, modeLeans, modeOf as modeNamed, projectFolderOf, readCapped, readState, reelKitNotes, scaffold, slugOf, startWhy, writeState } from "./reel-kit-project.js";
 import { SANDBOX_EXEC } from "./reel-kit-profile.js";
 import { PAGE_URL, pageStart } from "./reel-kit-page.js";
-import { processesNow, stopCall } from "./reel-kit-hf.js";
+import { clearAnswers, processesNow, stopCall } from "./reel-kit-hf.js";
 import { pinned, unpinned } from "./reel-kit-state.js";
-import { JOBS, dequeue, enqueue, macLock, markOpened, noteOwnFile, processStart, queuedOf, runJob, statusOf, stoppedLine, sweepProject, wasOpened } from "./reel-kit-worker.js";
+import { JOBS, dequeue, enqueue, macLock, markOpened, noteOwnFile, processStart, queuedOf, runJob, statusOf, stopLeftOver, stoppedLine, sweepProject, wasOpened } from "./reel-kit-worker.js";
 import { RENDER_SAY, renderReelKit, renderWhy, renderedChanged, renderingBy } from "./reel-kit-render.js";
 import { ownFacts, writeWhole as writeFileWhole } from "./reel-kit-worker-own.js";
 import { appOf, episodeWork, exportsWords, factsOf } from "./settings.js";
@@ -283,6 +283,14 @@ export async function installNow(ctx, words, help) {
       return 1;
     }
     mac = held.text;
+    // A job or a render whose runner died may still be at work on what this changes: stopped first, by the Mac's record, as the next job
+    // stops it, and the answers dead runners left taken away (LEFT-1a).
+    await stopLeftOver(ctx.home, { alive: ctx.alive, startOf: processStart, grace: 5000, wait: (ms) => new Promise((r) => setTimeout(r, ms)), log: (line) => ctx.say(line) });
+    try {
+      clearAnswers(reelKitHome(ctx.home));
+    } catch {
+      // The next job takes them away.
+    }
     writeInstallResult(ctx.home, { ...base, state: "at work", step: "" });
     const progress = ({ words: step, state }) => {
       if (state !== "running") return;

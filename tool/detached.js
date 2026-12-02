@@ -327,3 +327,33 @@ export const reelKitInstallLockOf = (home) => join(dirname(settingsFile(home)), 
 export function startWhenReady(ctx, folder, asked) {
   ctx.start(process.execPath, [join(thisCheckout(), "tool", "edit.js"), "app", "--when-ready", folder, ...(asked === undefined ? [] : ["--asked", String(asked)])]);
 }
+
+/** The signals that stop a runner from outside, as guard.js's: launchctl's bootout sends SIGTERM, a terminal's Control-C SIGINT, and a
+    closed terminal SIGHUP. */
+export const STOP_SIGNALS = Object.freeze(["SIGTERM", "SIGINT", "SIGHUP"]);
+
+/** While a detached runner's own child runs (Reel Kit's render, the worker's claude): each of STOP_SIGNALS calls `stop(signal)` in place
+    of ending this process, for the first such signal alone, so that the runner stops what it started and lets go of what it holds before
+    it ends (endBy). The child runs in a session of its own, which the runner's end never reaches: a runner that died of a plain kill left
+    render.py and its npx waiting for hours (LEFT-1a). A runner killed outright can do nothing: the next job stops what it left by the
+    Mac's record. `signals` is what the handlers go on (`process`; a test's). { off, seen }: `off()` takes them away, `seen()` gives the
+    signal that came, or "". */
+export function catchStops(stop, signals = process) {
+  let seen = "";
+  const handlers = STOP_SIGNALS.map((signal) => {
+    const handler = () => {
+      if (seen) return;
+      seen = signal;
+      stop(signal);
+    };
+    signals.on(signal, handler);
+    return [signal, handler];
+  });
+  return { off: () => handlers.forEach(([signal, handler]) => signals.removeListener(signal, handler)), seen: () => seen };
+}
+
+/** End this process by `signal`, as it would have ended had nothing caught it, unless something else here handles that signal (guard.js's
+    rule). Nothing for no signal. */
+export function endBy(signal, signals = process) {
+  if (signal && !signals.listenerCount(signal)) process.kill(process.pid, signal);
+}

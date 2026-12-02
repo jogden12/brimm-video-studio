@@ -6,6 +6,7 @@
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
 import fs, { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync, renameSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -1251,6 +1252,45 @@ describe("what a render starts in a session of its own goes with it", () => {
     } finally {
       end(call);
     }
+  });
+
+  it("a run stopped by a signal stops the render, its HyperFrames calls and its broker, lets go of the Mac, and only then ends by that signal (LEFT-1a)", { timeout: 60000 }, async () => {
+    // The render and each HyperFrames call run in sessions of their own: a runner that died of a plain kill left render.py's npx
+    // waiting on its ask for six hours, and the call running, until the next Reel Kit job came.
+    const w = world();
+    writeFileSync(join(w.home, "hf-wait"), "");
+    const signals = new EventEmitter();
+    const ended = [];
+    let call = 0;
+    try {
+      const endBy = (signal) => ended.push({ signal, record: existsSync(macWorkerFile(w.home)), lock: existsSync(macLock(w.home)), answers: existsSync(answersDirOf(reelKitHome(w.home), `${SLUG}.render`)) });
+      const rendering = renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, grace: 200, settle: 200, track: 50, signals, endBy });
+      await wait(() => existsSync(join(w.home, "hf.pid")), "HyperFrames' render started");
+      call = Number(readFileSync(join(w.home, "hf.pid"), "utf8"));
+      const render = JSON.parse(readFileSync(macWorkerFile(w.home), "utf8")).pid;
+      assert.ok(running(render));
+      for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) assert.equal(signals.listenerCount(signal), 1, signal);
+      signals.emit("SIGTERM");
+      const r = await rendering;
+      assert.equal(r.ok, false);
+      assert.deepEqual(ended, [{ signal: "SIGTERM", record: false, lock: false, answers: false }], "the Mac let go of first, then the end");
+      await wait(() => !running(call) && !running(render), "the call and the render went with it");
+      for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) assert.equal(signals.listenerCount(signal), 0, signal);
+      assert.equal(readState(w.dir).rendering, undefined);
+      assert.deepEqual(renderTmps(w), []);
+    } finally {
+      end(call);
+    }
+  });
+
+  it("a run that no signal stopped catches none after it and ends by none (LEFT-1a)", async () => {
+    const w = world();
+    const signals = new EventEmitter();
+    const ended = [];
+    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, signals, endBy: (signal) => ended.push(signal) });
+    assert.equal(r.ok, true);
+    assert.deepEqual(ended, []);
+    for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) assert.equal(signals.listenerCount(signal), 0, signal);
   });
 });
 

@@ -352,3 +352,36 @@ describe("a lock whose run died, its number another process's by now (seam-1, CI
     }
   });
 });
+
+describe("a runner stopped by a signal (LEFT-1a)", () => {
+  it("stops what it started in a session of its own, then ends by that signal, never leaving it running", { timeout: 60000 }, async () => {
+    // A detached runner's child (the render, the worker's claude) runs in a session of its own, which the runner's end never reaches:
+    // a plain kill of the runner left render.py and its npx waiting for hours. catchStops stops it first; endBy then ends the runner as
+    // the signal would have.
+    const code = `
+      import { spawn } from "node:child_process";
+      import { catchStops, endBy } from ${JSON.stringify(new URL("../detached.js", import.meta.url).href)};
+      const child = spawn("/bin/sleep", ["600"], { detached: true, stdio: "ignore" });
+      const stops = catchStops(() => process.kill(-child.pid, "SIGKILL"));
+      child.on("exit", () => {
+        stops.off();
+        endBy(stops.seen());
+      });
+      process.stdout.write(child.pid + "\\n");
+      setInterval(() => {}, 1000);
+    `;
+    for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) {
+      const runner = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "inherit"] });
+      const child = await new Promise((done) => {
+        runner.stdout.once("data", (d) => done(Number(String(d).trim())));
+        runner.once("exit", () => done(0));
+      });
+      assert.ok(child > 1 && isRunning(child), "the runner started its child");
+      const ended = new Promise((done) => runner.on("exit", (c, s) => done(s)));
+      runner.kill(signal);
+      assert.equal(await ended, signal, "it ended by the signal, as it would have");
+      for (let i = 0; i < 100 && isRunning(child); i++) await new Promise((r) => setTimeout(r, 20));
+      assert.ok(!isRunning(child), `${signal}: what it started went first`);
+    }
+  });
+});

@@ -6,6 +6,7 @@
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -2956,5 +2957,29 @@ describe("what Reel Kit's own files lead the worker to that can't run here (RK7-
     const from = text.indexOf('"Work only inside PROJECT.');
     const limits = text.slice(from, text.indexOf('never render the video."', from) + 'never render the video."'.length).replace(/\s+/g, " ");
     assert.match(limits, /There is no `mkdir`: your folder is made by `\/bin\/cp -R` of the library card or effect, or by your first Write into it\./);
+  });
+});
+
+describe("a worker's run stopped by a signal (LEFT-1a)", () => {
+  it("stops the worker's claude, ends the job stopped at its step, lets go of the Mac, and only then ends by that signal", { timeout: 60000 }, async () => {
+    // The worker's claude runs in a session of its own: a runner that died of a plain kill left it working, with no clock and no
+    // broker, until the next Reel Kit job came.
+    const w = world();
+    writeState(w.project, { slug: "abc123-reel-2-v1", title: "Pricing, plainly" });
+    const signals = new EventEmitter();
+    const ended = [];
+    const endBy = (signal) => ended.push({ signal, lock: existsSync(macLock(w.home)), record: existsSync(macWorkerFile(w.home)) });
+    const job = runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w, "hang"), { grace: 200, signals, endBy }));
+    await until(() => readState(w.project)?.step === "cut", "the worker at its second step");
+    const worker = readState(w.project).worker;
+    assert.ok(isRunningPid(worker));
+    for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) assert.equal(signals.listenerCount(signal), 1, signal);
+    signals.emit("SIGINT");
+    const done = await job;
+    assert.deepEqual([done.state, done.why], ["stopped", "killed"]);
+    assert.deepEqual(statusOf(w.project), { state: "stopped", step: "cut", needs: [], pid: process.pid, why: "killed", minutesLeft: null });
+    assert.deepEqual(ended, [{ signal: "SIGINT", lock: false, record: false }], "the Mac let go of first, then the end");
+    await until(() => !isRunningPid(worker), "its claude went with it");
+    for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) assert.equal(signals.listenerCount(signal), 0, signal);
   });
 });

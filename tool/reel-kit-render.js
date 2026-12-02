@@ -34,7 +34,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { constants, cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { plainName } from "./app.js";
-import { releaseEpisodeLock } from "./detached.js";
+import { catchStops, endBy, releaseEpisodeLock } from "./detached.js";
 import { thisCheckout } from "./filing.js";
 import { HF_ANSWERS, HF_ASK, binDir, hfCli, hyperframesPins, kitDir, reelKitEnv, reelKitHome, venvPython } from "./reel-kit.js";
 import { reelKitReady } from "./reel-kit-install.js";
@@ -254,8 +254,11 @@ const startClock = (ms, fn) => {
     render's HyperFrames calls (reel-kit-hf.js serveHyperframes), and `served` what it reports running ({ list, rewrite }): those calls
     are kept in the Mac's record beside the render and the groups under it (they are the runner's children, never the render's, and
     the next job stops what a dead runner left by that record), and the broker is stopped, and waited for, before the record goes.
+    Stopped from outside while it runs (SIGTERM, SIGINT or SIGHUP, on `signals`: detached.js catchStops), it is stopped as at its time
+    limit and its end runs as always, the signal kept in `stopped.by`, by which renderReelKit ends the runner once the Mac is let go of
+    (LEFT-1a): the render, its groups and its HyperFrames calls are in sessions of their own, which the runner's own end never reaches.
     { code, signal, out, timedOut }, `out` the end of what it printed. */
-async function runRender({ home, dir, name, profile, env, sandboxExec, limit, grace, wait, track, run, settle, timer, hf, served, startOf = processStart, log = () => {} }) {
+async function runRender({ home, dir, name, profile, env, sandboxExec, limit, grace, wait, track, run, settle, timer, hf, served, signals = process, stopped = { by: "" }, startOf = processStart, log = () => {} }) {
   const args = ["-f", profile, venvPython(home), join(kitDir(home), "pipeline", "render.py"), dir, name, "--no-deliver"];
   const child = spawn(sandboxExec, args, { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
   let out = "";
@@ -308,18 +311,26 @@ async function runRender({ home, dir, name, profile, env, sandboxExec, limit, gr
     }
   }, track);
   let timedOut = false;
-  const cancelClock = timer(limit, () => {
+  // A render that has ended is never stopped again (its number may be another process's by now): what it left holding its output is
+  // killed, each only while it is surely still that (killLeft), so that its output closes. One still running: everything under it, in
+  // whatever groups, is asked to stop and then killed (stopCall).
+  const halt = () => {
     if (!child.pid) return;
-    // A render that has ended is never stopped again (its number may be another process's by now): what it left holding its output is
-    // killed, each only while it is surely still that (killLeft), so that its output closes. One still running: everything under it,
-    // in whatever groups, is asked to stop and then killed (stopCall).
     if (exited) {
       killLeft(processesNow(run), child.pid, start, under);
       return;
     }
-    timedOut = true;
     void stopCall(child.pid, { grace, gone: () => exited, wait, run, start });
+  };
+  const cancelClock = timer(limit, () => {
+    if (child.pid && !exited) timedOut = true;
+    halt();
   });
+  // Stopped from outside: as at its time limit, and the signal kept for renderReelKit (LEFT-1a).
+  const stops = catchStops((signal) => {
+    stopped.by = signal;
+    halt();
+  }, signals);
   try {
     // Written here, where a write that fails still runs the end below: the render it has started is stopped, its clock and its
     // look taken away, and nothing is left running that no record names.
@@ -369,6 +380,8 @@ async function runRender({ home, dir, name, profile, env, sandboxExec, limit, gr
         // the record is another's, or none
       }
     }
+    // Last: a second signal while all this ran was taken for the first.
+    stops.off();
   }
 }
 
@@ -502,9 +515,22 @@ function othersHolding(dir, run) {
     between looks at the lock), `waitMost` (the worker's MAC_WAIT_MS: once one run has held the Mac's lock that long while this one waited,
     it gives up, seam-1: nothing is rendered, its mark comes off, `lastRender.why` is "waited" and she reads RENDER_SAY.waited), `limit`, `grace`, `track`, `settle` (ms its output is waited for once it has ended), `timer` (the clock
     its limit runs on: a test's, to start it only once its stand-in is ready), `facts` (settings.js factsOf of ctx.settings by default), `node` (Studio's), `log`,
-    `copy` (copyProject; a test's, to change the copy between the steps).
+    `copy` (copyProject; a test's, to change the copy between the steps), `signals` (process: where SIGTERM, SIGINT and SIGHUP are caught
+    while it renders, LEFT-1a) and `endBy` (detached.js endBy: how this run ends by such a signal once all is let go of; a test's).
     `ctx`: `home`, `settings`, `checkout`, `node`, `base`, `now`. */
-export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
+export async function renderReelKit(ctx, target, deps = {}) {
+  const stopped = { by: "" };
+  try {
+    return await renderOnce(ctx, target, deps, stopped);
+  } finally {
+    // Stopped from outside while it rendered (LEFT-1a): the render, what it started and its HyperFrames calls are stopped by now, its
+    // mark and the Mac's lock let go of, and this run ends by that signal, as it would have.
+    if (stopped.by) (deps.endBy ?? endBy)(stopped.by, deps.signals ?? process);
+  }
+}
+
+/** renderReelKit's run itself: `stopped` is handed to runRender, which keeps there a signal that stopped it. */
+async function renderOnce(ctx, { dir, entry }, deps, stopped) {
   const {
     sandboxExec, run = spawnSync, alive = isRunning, startOf = processStart, wait = (ms) => new Promise((r) => setTimeout(r, ms)),
     every = 2000, limit = RENDER_MS, grace = 5000, track = 2000, settle = 2000, timer = startClock, facts, node = ctx.node ?? process.execPath,
@@ -688,7 +714,7 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
     }
     let ran;
     try {
-      ran = await runRender({ home, dir: clone, name, profile, env, sandboxExec, limit, grace, wait, track, run, settle, timer, startOf, log, hf, served });
+      ran = await runRender({ home, dir: clone, name, profile, env, sandboxExec, limit, grace, wait, track, run, settle, timer, startOf, log, hf, served, signals: deps.signals ?? process, stopped });
     } finally {
       // runRender stops it before its record goes; here too, in case it threw before its own end ran.
       await hf.stop();
@@ -712,7 +738,7 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
     if (ran.code !== 0 || !plainFile(join(clone, "renders", `${name}.mp4`))) {
       const qa = /QA failed/.test(ran.out);
       const failed = qa ? "qa" : ran.timedOut ? "time" : "error";
-      const ended = `ended ${ran.code ?? ran.signal} (${failed})`;
+      const ended = `ended ${ran.code ?? ran.signal} (${failed})${stopped.by ? `, Studio's run of it stopped by ${stopped.by}` : ""}`;
       const file = renderOutFile(home, slug);
       try {
         writeWhole(file, `Reel Kit's render of ${slug}, begun ${last.at}, ${ended}. The end of what it printed:\n\n${plainOutput(ran.out)}`);

@@ -4,10 +4,11 @@
 // this process, with a stand-in npm (a small node script, run by a /bin/sh line) and a fetch that serves nothing. Only node and /bin/sh run.
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { COMMAND_NAMES, HELP, editMain } from "../edit.js";
 import { UNSCOPED, gateFor } from "../gate.js";
@@ -16,7 +17,8 @@ import { INSTALL_WHY, STEP_IDS } from "../reel-kit-install.js";
 import { INSTALL_SAY, installLockFile, installResultFile, newPinOf } from "../reel-kit-commands.js";
 import { workFolder } from "../settings.js";
 import { takeEpisodeLock } from "../detached.js";
-import { macLock } from "../reel-kit-worker.js";
+import { macLock, macWorkerFile, processStart } from "../reel-kit-worker.js";
+import { isRunning } from "../run.js";
 import { setup } from "./episodes.js";
 
 const FIXTURE_KIT = fileURLToPath(new URL("./fixtures/reel-kit-1.2.0/kit", import.meta.url));
@@ -289,6 +291,33 @@ describe("reelkit install", () => {
     // Its lock is let go: the Mac's is the job's still.
     assert.ok(!existsSync(installLockFile(t.home)));
     assert.equal(readFileSync(macLock(t.home), "utf8"), job.text);
+  });
+
+  it("stops what a dead runner left on the Mac, and takes its answers away, before it installs, as a job does (LEFT-1a)", { timeout: 60000 }, async () => {
+    // A render whose runner died of a plain kill: its lock on the Mac, its group still running, named in the Mac's record, and its
+    // answers left. The install takes the Mac's lock over: it must not change Reel Kit under what still runs on it.
+    const t = mac();
+    const { at } = download(t);
+    mkdirSync(dirname(macLock(t.home)), { recursive: true });
+    writeFileSync(macLock(t.home), JSON.stringify({ pid: 424242, command: "reelkit render", nonce: "n" }));
+    const orphan = spawn("/bin/sleep", ["600"], { detached: true, stdio: "ignore" });
+    try {
+      writeFileSync(macWorkerFile(t.home), JSON.stringify({ pid: orphan.pid, start: processStart(orphan.pid), dir: join(t.home, "made up"), render: true, hf: [] }));
+      const left = join(reelKitHome(t.home), "tools", "studio", "hf-answers", "abc123-reel-2-v1.render", "1");
+      mkdirSync(left, { recursive: true });
+      const alive = (pid) => pid !== 424242 && isRunning(pid);
+      await reelkit(t, ["--now", "install", at], { deps: { alive }, reelKit: { programs: t.programs, fetch: t.fetch, keepAwake: () => {} } });
+      for (let i = 0; i < 400 && isRunning(orphan.pid); i++) await new Promise((r) => setTimeout(r, 25));
+      assert.ok(!isRunning(orphan.pid), "the dead runner's render was stopped");
+      assert.ok(!existsSync(macWorkerFile(t.home)), "and its record taken away");
+      assert.ok(!existsSync(dirname(left)), "its answers are taken away");
+    } finally {
+      try {
+        process.kill(-orphan.pid, "SIGKILL");
+      } catch {
+        // gone
+      }
+    }
   });
 
   it("starts its detached half only for Studio, never for a chat", async () => {

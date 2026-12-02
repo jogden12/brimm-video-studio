@@ -21,7 +21,7 @@ import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
-import { reelKitWorkerLockOf as macLock, processStart, releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
+import { catchStops, endBy, reelKitWorkerLockOf as macLock, processStart, releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
 import { thisCheckout } from "./filing.js";
 import { HF_ANSWERS, HF_ASK, binDir, cutoutHome, hfCli, hyperframesPins, kitDir, npxAsks, reelKitEnv, reelKitHome } from "./reel-kit.js";
 import { compositionFingerprint, readCapped, readState, scaffold, writeStateHere } from "./reel-kit-project.js";
@@ -775,6 +775,7 @@ async function workIn(ctx, { dir, job, notes, from, resume }, deps, made) {
   let planted = [];
   let halfDone = false;
   let through = false;
+  let stops = null;
   // From here on, whatever throws, its process group is stopped, and the project looked over, before the Mac's lock is let go.
   try {
     const workerStart = child.pid ? processStart(child.pid) : null;
@@ -790,6 +791,14 @@ async function workIn(ctx, { dir, job, notes, from, resume }, deps, made) {
 
     let fault = "";
     const stopAll = () => (child.pid ? killGroup(child.pid, { grace, gone: () => exited, wait }) : Promise.resolve());
+    // Stopped from outside (SIGTERM, SIGINT or SIGHUP: detached.js catchStops), its claude, in a session of its own that the runner's
+    // end never reaches, is stopped as at its time limit, the job ends stopped at its step as when it is killed, and runJob ends the
+    // runner by that signal once the Mac is let go of (LEFT-1a).
+    stops = catchStops((signal) => {
+      if (deps.stopped) deps.stopped.by = signal;
+      log(`Reel Kit's worker for ${slug} was stopped: Studio's run of it was sent ${signal}.`);
+      void stopAll();
+    }, deps.signals ?? process);
     const copy = () => {
       if (unsafe) return;
       // A project swapped for a link while it runs: the worker is stopped, and nothing is read or written through it.
@@ -886,6 +895,8 @@ async function workIn(ctx, { dir, job, notes, from, resume }, deps, made) {
         log(`Reel Kit's worker for ${slug} left Studio's own names in its project, and its studio.json could not say so: ${e.code || e.message}.`);
       }
     }
+    // Last: a second signal while all this ran was taken for the first.
+    stops?.off();
   }
 
   const at = stateNow() ?? {};
@@ -959,8 +970,20 @@ async function workIn(ctx, { dir, job, notes, from, resume }, deps, made) {
     `deps`: `claude` (the program; findPrograms' by default), `scaffold` and `scaffoldDeps`, `inLock` (a made project's last look, inside
     the lock: "" or why the job is not run), `alive`, `startOf` (processStart), `wait` (ms
     to a promise), `every` (how often, in ms, the lock and the status file are looked at), `waitMost` (MAC_WAIT_MS), `limit`, `grace`, `facts` (settings.js factsOf of
-    ctx.settings by default), `log`, `run` (spawnSync: `lsof` and `ps`, for what holds the project open), `started`, called with the `claude` pid once it runs (a test's, to throw there), `cutoutReady` (reel-kit-install.js cutoutReady by default: whether this Mac's cutout is set up; a test's), and `claudeTmp` (freshClaudeTmp by default: makes the run's folder for Claude Code's temp files, given this Mac's facts; a test's, in its made-up home). `sandboxExec`, the program Studio runs the worker's HyperFrames calls through: always given (her chat's detached half gives macOS's own, reel-kit-commands.js jobDeps), and a job with none is a throw before anything is marked (reel-kit-profile.js sandboxProgram). `ctx`: `home`, `settings` (this Mac's: BRIMM Video's place for the sandbox), `checkout`, `node`, `base`. */
+    ctx.settings by default), `log`, `run` (spawnSync: `lsof` and `ps`, for what holds the project open), `started`, called with the `claude` pid once it runs (a test's, to throw there), `cutoutReady` (reel-kit-install.js cutoutReady by default: whether this Mac's cutout is set up; a test's), `claudeTmp` (freshClaudeTmp by default: makes the run's folder for Claude Code's temp files, given this Mac's facts; a test's, in its made-up home), `signals` (process: where SIGTERM, SIGINT and SIGHUP are caught while its worker runs, LEFT-1a) and `endBy` (detached.js endBy: how this run ends by such a signal once all is let go of; a test's). `sandboxExec`, the program Studio runs the worker's HyperFrames calls through: always given (her chat's detached half gives macOS's own, reel-kit-commands.js jobDeps), and a job with none is a throw before anything is marked (reel-kit-profile.js sandboxProgram). `ctx`: `home`, `settings` (this Mac's: BRIMM Video's place for the sandbox), `checkout`, `node`, `base`. */
 export async function runJob(ctx, spec, deps = {}) {
+  const stopped = { by: "" };
+  try {
+    return await runOnce(ctx, spec, deps, stopped);
+  } finally {
+    // Stopped from outside while its worker ran (LEFT-1a): its claude and its HyperFrames calls are stopped by now, its project marked
+    // and the Mac's lock let go of, and this run ends by that signal, as it would have.
+    if (stopped.by) (deps.endBy ?? endBy)(stopped.by, deps.signals ?? process);
+  }
+}
+
+/** runJob's run itself: `stopped` is handed to the worker's run, which keeps there a signal that stopped it. */
+async function runOnce(ctx, spec, deps, stopped) {
   const {
     claude = findPrograms().claude, scaffold: make = scaffold, scaffoldDeps = {}, inLock, alive = isRunning, startOf = processStart,
     wait = (ms) => new Promise((r) => setTimeout(r, ms)), every = 2000, limit = WORKER_MS, grace = 5000, facts, log = () => {}, run = spawnSync,
@@ -1075,7 +1098,7 @@ export async function runJob(ctx, spec, deps = {}) {
       if (!isObject(made) || typeof made.dir !== "string") return { state: "failed", why: made?.why ?? "not made", step: "", dir: null };
       dir = made.dir;
     }
-    const ended = await work(ctx, { dir, job, notes: spec.notes ?? [], from, resume: spec.resume }, { claude, log, every, limit, grace, wait, alive, startOf, facts, run, started: deps.started, sandboxExec: deps.sandboxExec, cutoutReady: deps.cutoutReady, claudeTmp: deps.claudeTmp, runner });
+    const ended = await work(ctx, { dir, job, notes: spec.notes ?? [], from, resume: spec.resume }, { claude, log, every, limit, grace, wait, alive, startOf, facts, run, started: deps.started, sandboxExec: deps.sandboxExec, cutoutReady: deps.cutoutReady, claudeTmp: deps.claudeTmp, runner, signals: deps.signals, stopped });
     return { ...ended, dir, ...(made ? { made } : {}) };
   } finally {
     releaseEpisodeLock(lock, took.text);
