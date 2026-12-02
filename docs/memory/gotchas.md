@@ -338,4 +338,6 @@ Lessons from the repo's review notes, the 5 Nov team review, the Mac app reviews
 - **Lesson:** When a rule takes away a way of working (here: the worker's `cd`), read every brief that depended on it for what it now does instead. A bare file name in Reel Kit's briefs (`x.jpg`, `still.jpg`) now lands in the project's top folder, and a check that was refused for one reason (`npx` with no `--in`) can hide that it would be refused for another.
   - **Why:** The `--in` change passed its own tests; its review found the card brief's `ffprobe -select_streams v:0` refused, bare names landing in the project, and four network tests that had become vacuous.
   - **Source:** this wave's own check of 4f089a1, 2026-12-02. **Times:** 1.
-
+- **Lesson:** Studio's HyperFrames broker asks the Mac itself whether a call's asker still runs (`isRunning`), never a caller's `alive`. A fake or stale `alive` reads every asker as gone: the broker stops each call, answers none, and the npx that asked waits until the run is over.
+  - **Why:** Giving `serveHyperframes` the render's `alive` (a test's fake, for the lock's holder) hung the final render's lock test: the npx never got an answer, and only the render's three-hour limit would have ended it.
+  - **Source:** the final render's no-network follow-up, 2026-12-02. **Times:** 1.
