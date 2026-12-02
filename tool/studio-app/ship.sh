@@ -299,8 +299,9 @@ if [[ -n $promote ]]; then
 
   # The live feed must come back as the appcast that was put; otherwise nothing is recorded, and the person is told how to record it.
   came_back="The live feed came back different from the promoted appcast, and the releases folder's appcast is promoted already, so nothing was recorded. Look at the live feed before anything else: when it is the releases folder's appcast, record the promotion by hand with node tool/studio-app/ship.js promoted $releases/shipped.json $n <the time, as date -u +%Y-%m-%dT%H:%M:%S.000Z gives it> and the flags given."
+  not_read="The live feed could not be read after the promoted appcast was put, and the releases folder's appcast is promoted already, so nothing was recorded. Look at the live feed before anything else: when it is the releases folder's appcast, record the promotion by hand with node tool/studio-app/ship.js promoted $releases/shipped.json $n <the time, as date -u +%Y-%m-%dT%H:%M:%S.000Z gives it> and the flags given."
   rm -f $run/live.xml
-  limited $promote_step curl -sf --max-time 120 -o "$run/live.xml" $feed || stop "$came_back"
+  limited $promote_step curl -sf --max-time 120 -o "$run/live.xml" $feed || stop "$not_read"
   [[ $(sha256_of "$run/live.xml") == $(sha256_of "$appcast") ]] || stop "$came_back"
 
   # The record.
@@ -566,7 +567,8 @@ for line in "${(@f)$(<$run/enclosures.txt)}"; do
 done
 moved="The live feed changed while this release was made, so the appcast was not put. The releases folder is as it was before this run."
 rm -f "$run/live-again.xml"
-limited 9 curl -sf --max-time 120 -o "$run/live-again.xml" $feed || undo_at 9 "$moved"
+limited 9 curl -sf --max-time 120 -o "$run/live-again.xml" $feed ||
+  undo_at 9 "The live feed could not be read again, so the appcast was not put. The releases folder is as it was before this run."
 was=$(node $here/release.js newest "$run/live.xml") && now_newest=$(node $here/release.js newest "$run/live-again.xml") &&
   [[ $was == $now_newest ]] || undo_at 9 "$moved"
 # The whole feed must be as step 4 read it, not only its newest build: a promotion changes a tag and nothing else.

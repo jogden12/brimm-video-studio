@@ -91,6 +91,9 @@ const PROMOTED = (n) => `Build ${n} is promoted: every Mac on the proven channel
 const PROMOTE_PUT_FAILED = (n) => `The promoted appcast could not be put, so build ${n} is not promoted. The releases folder's appcast is as it was.`;
 const PROMOTE_CAME_BACK = (n, releases) =>
   `The live feed came back different from the promoted appcast, and the releases folder's appcast is promoted already, so nothing was recorded. Look at the live feed before anything else: when it is the releases folder's appcast, record the promotion by hand with node tool/studio-app/ship.js promoted ${releases}/shipped.json ${n} <the time, as date -u +%Y-%m-%dT%H:%M:%S.000Z gives it> and the flags given.`;
+const FEED_UNREAD = "The live feed could not be read again, so the appcast was not put. The releases folder is as it was before this run.";
+const PROMOTE_NOT_READ = (n, releases) =>
+  `The live feed could not be read after the promoted appcast was put, and the releases folder's appcast is promoted already, so nothing was recorded. Look at the live feed before anything else: when it is the releases folder's appcast, record the promotion by hand with node tool/studio-app/ship.js promoted ${releases}/shipped.json ${n} <the time, as date -u +%Y-%m-%dT%H:%M:%S.000Z gives it> and the flags given.`;
 const liveNotRead = (n) => `The live feed could not be read, so build ${n} was not promoted.`;
 const notTheLiveFeed = (n) => `The releases folder's appcast is not the live feed, so build ${n} was not promoted. They must agree before a promotion: find out why first.`;
 /** When this file's tests began, and a time that many milliseconds before it, as shipped.json keeps times. */
@@ -869,6 +872,17 @@ describe("ship.sh", { skip: notAMac }, () => {
       assert.equal(existsSync(join(w.releases, "shipped.json")), false);
     }));
 
+  it("a live feed that cannot be read again stops before the appcast is put, and says so", () =>
+    inWorld((w) => {
+      const before = folderOf(w.releases);
+      const r = w.ship(["--version", VERSION], { CURL_FEED_FAILS: "2" });
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(lastTwo(r), [FEED_UNREAD, stopped(9)]);
+      assert.ok(!linesOf(w.ranText()).some((l) => l.startsWith("cf ") && l.includes("appcast.xml")), w.ranText());
+      assert.deepEqual(folderOf(w.releases), before);
+      assert.equal(existsSync(join(w.releases, "shipped.json")), false);
+    }));
+
   it("a live feed whose newest build is the same but whose tags changed during the run stops before the appcast is put", () =>
     inWorld((w) => {
       const before = folderOf(w.releases);
@@ -1178,6 +1192,15 @@ describe("ship.sh --promote", { skip: notAMac }, () => {
       });
     }
   });
+
+  it("a live feed that cannot be read after the put says so, and how to record by hand", () =>
+    inPromoteWorld((w) => {
+      const r = promote(w, ["5", "--without-canary"], { CURL_FEED_FAILS: "2" });
+      assert.equal(r.status, 1, said(r));
+      assert.equal(linesOf(r.stdout).at(-1), PROMOTE_NOT_READ(5, w.releases));
+      assert.equal(appcastOf(w.releases), UNTAGGED);
+      assert.equal(w.shipped().releases.find((x) => x.build === 5).promoted, null);
+    }));
 
   it("a build promoted already, or not in shipped.json, is refused", () =>
     inPromoteWorld((w) => {
