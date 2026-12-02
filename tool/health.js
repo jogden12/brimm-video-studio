@@ -42,6 +42,8 @@ const freeOf = (path) => {
 
 /** The programs and checks the checks use, as they are on a Mac. */
 const DEFAULT_DEPS = { run: spawnSync, copyFault, free: freeOf, uid: process.getuid() };
+/** A caller's deps over the defaults, so that one it leaves out is the Mac's own and never undefined. */
+const withDefaults = (deps) => ({ ...DEFAULT_DEPS, ...deps });
 
 /** Where the parts of a copy of the app are: its checkout, its tools folder, its node and its own program. */
 export function appPaths(app) {
@@ -49,15 +51,20 @@ export function appPaths(app) {
   return { checkout: join(app, "Contents", "Resources", "Studio"), tools, node: join(tools, "node"), exe: join(app, "Contents", "MacOS", "BRIMM Video Studio") };
 }
 
-/** Whether this copy is whole, by the installer's own deep check, signature and all. Only whether it found something is kept. */
-export function copyCheck({ app, tools, checkout, deps = DEFAULT_DEPS }) {
-  const fault = deps.copyFault({ app, tools, checkout, programs: { codesign: PROGRAMS.codesign }, deep: true });
-  return fault === "" ? "ok" : "fail:damaged";
+/** Whether this copy is whole, by the installer's own deep check, signature and all. Only whether it found something is kept, and a
+    check that throws (a file replaced while it looked) finds the copy damaged. */
+export function copyCheck({ app, tools, checkout, deps = {} }) {
+  try {
+    const fault = withDefaults(deps).copyFault({ app, tools, checkout, programs: { codesign: PROGRAMS.codesign }, deep: true });
+    return fault === "" ? "ok" : "fail:damaged";
+  } catch {
+    return "fail:damaged";
+  }
 }
 
 /** Whether macOS takes this copy as notarized: spctl must accept it and say its source is Notarized Developer ID. */
-export function notarizedCheck({ app, deps = DEFAULT_DEPS }) {
-  const ran = deps.run(PROGRAMS.spctl, ["-a", "-t", "exec", "-vv", app], { encoding: "utf8", timeout: 60000 });
+export function notarizedCheck({ app, deps = {} }) {
+  const ran = withDefaults(deps).run(PROGRAMS.spctl, ["-a", "-t", "exec", "-vv", app], { encoding: "utf8", timeout: 60000 });
   const said = `${ran?.stdout ?? ""}\n${ran?.stderr ?? ""}`;
   return ran?.status === 0 && /source=Notarized Developer ID/.test(said) ? "ok" : "fail:rejected";
 }
@@ -71,7 +78,8 @@ export function placeCheck({ app, realHome }) {
 }
 
 /** Whether the import's launch agent is there, runs this copy's program as the agent, watches this Mac's drop folder, and is loaded. */
-export function jobCheck({ app, home, realHome, settings, deps = DEFAULT_DEPS }) {
+export function jobCheck({ app, home, realHome, settings, deps: given = {} }) {
+  const deps = withDefaults(given);
   const file = join(realHome, "Library", "LaunchAgents", `${AGENT_LABEL}.plist`);
   if (!existsSync(file)) return "fail:missing";
   const read = deps.run(PROGRAMS.plutil, ["-convert", "json", "-o", "-", "--", file], { encoding: "utf8", timeout: 10000 });
@@ -92,8 +100,8 @@ export function jobCheck({ app, home, realHome, settings, deps = DEFAULT_DEPS })
 
 /** Whether Claude Code is here, new enough for her folder's guard, and signed in, with its version (or null). Its email and plan are
     never read out of what is known of it. */
-export function claudeCheck({ realHome, tools, deps = DEFAULT_DEPS }) {
-  const state = claudeState({ home: realHome, tools, run: deps.run });
+export function claudeCheck({ realHome, tools, deps = {} }) {
+  const state = claudeState({ home: realHome, tools, run: withDefaults(deps).run });
   const version = typeof state.version === "string" ? state.version : null;
   const result = !state.here ? "fail:missing" : !state.enough ? "fail:old" : !state.signedIn ? "fail:signed-out" : "ok";
   return { result, version };
@@ -119,9 +127,9 @@ export function rootCheck({ settings }) {
 }
 
 /** Whether the home's disk has at least FREE_FLOOR free. A disk that cannot be asked counts as low. */
-export function diskCheck({ home, deps = DEFAULT_DEPS }) {
+export function diskCheck({ home, deps = {} }) {
   try {
-    return deps.free(home) < FREE_FLOOR ? "fail:low" : "ok";
+    return withDefaults(deps).free(home) < FREE_FLOOR ? "fail:low" : "ok";
   } catch {
     return "fail:low";
   }
@@ -206,24 +214,21 @@ export function readHighestBuild(home) {
 }
 
 /** Keeps the higher of `build` and the highest build kept, written to a temp name beside the file and renamed over it, so the kept
-    build never goes down. Gives whether a build is kept; never throws. */
+    build never goes down. Never throws. */
 export function noteHighestBuild(home, build) {
   const file = highestBuildFile(home);
   const temp = `${file}.${process.pid}.tmp`;
   try {
     const kept = readHighestBuild(home);
     const highest = Math.max(kept ?? 0, wholeBuild(build) ? build : 0);
-    if (highest === 0) return false;
-    if (highest === kept) return true;
+    if (highest === 0 || highest === kept) return;
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(temp, `${JSON.stringify({ version: 1, build: highest })}\n`);
     renameSync(temp, file);
-    return true;
   } catch {
     try {
       rmSync(temp, { force: true });
     } catch {}
-    return false;
   }
 }
 
@@ -330,8 +335,9 @@ export async function runHealth({ home, app, build, now = Date.now(), tools, cop
     disk: diskCheck({ home, deps: d }),
     update: updateCheck({ home, build })
   };
-  checks.guard = await d.guard({ checkout, node });
-  checks.pipeline = await d.pipeline({ home, tools });
+  // Neither of the two may stop the status: one that throws is its check's could-not-run.
+  checks.guard = await Promise.resolve().then(() => d.guard({ checkout, node })).catch(() => "fail:could-not-run");
+  checks.pipeline = await Promise.resolve().then(() => d.pipeline({ home, tools })).catch(() => "fail:could-not-run");
   return {
     schema: STATUS_SCHEMA,
     machine: settings.machine,

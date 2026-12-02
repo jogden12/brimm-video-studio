@@ -93,6 +93,11 @@ describe("copy", () => {
     assert.equal(asked.checkout, w.checkout);
     assert.equal(copyCheck({ ...given, deps: { copyFault: () => "the signature does not verify" } }), "fail:damaged");
   }));
+
+  it("copy: a deep check that throws is damaged, and keeps nothing of what it said", () => withWorld((w) => {
+    const deps = { copyFault: () => { throw new Error(`ENOENT: ${w.app}/Contents/Info.plist`); } };
+    assert.equal(copyCheck({ app: w.app, tools: w.tools, checkout: w.checkout, deps }), "fail:damaged");
+  }));
 });
 
 describe("notarized", () => {
@@ -171,6 +176,13 @@ describe("job", () => {
 
     w.says.launchctl = { status: 113, stdout: "", stderr: "Could not find service" };
     assert.equal(jobCheck(given), "fail:not-loaded");
+  }));
+
+  it("takes what a caller's deps leave out from the defaults", () => withWorld((w) => {
+    const asked = [];
+    const deps = { run: (cmd, args, opts) => (asked.push({ cmd, args }), w.deps.run(cmd, args, opts)) };
+    assert.equal(jobCheck({ app: w.app, home: w.home, realHome: w.realHome, settings: w.settings, deps }), "ok");
+    assert.deepEqual(asked[1].args, ["print", `gui/${process.getuid()}/com.thebrimm.unedited`]);
   }));
 
   it("no plist file is missing, and plutil is not asked", () => withWorld((w) => {
@@ -264,7 +276,10 @@ describe("the made-up Mac", () => {
   it("is healthy by every check of this file", () => withWorld((w) => {
     assert.equal(copyCheck({ app: w.app, tools: w.tools, checkout: w.checkout, deps: w.deps }), "ok");
     assert.equal(notarizedCheck({ app: w.app, deps: w.deps }), "ok");
+    assert.equal(placeCheck({ app: w.app, realHome: w.realHome }), "ok");
     assert.equal(jobCheck({ app: w.app, home: w.home, realHome: w.realHome, settings: w.settings, deps: w.deps }), "ok");
+    assert.equal(claudeCheck({ realHome: w.realHome, tools: w.tools, deps: w.deps }).result, "ok");
+    assert.equal(accessCheck({ home: w.home, settings: w.settings }), "ok");
     assert.equal(rootCheck({ settings: w.settings }), "ok");
     assert.equal(diskCheck({ home: w.home, deps: w.deps }), "ok");
     assert.equal(w.node, appPaths(w.app).node);
@@ -393,6 +408,27 @@ describe("runHealth", () => {
     assert.equal(status.checks.folder, "ok");
     assert.equal(status.checks.job, "ok");
     assert.deepEqual(guarded, { checkout: w.checkout, node: join(w.tools, "node") });
+  }));
+
+  it("takes the real path of tools given through a link, and gives them to the guard and the pipeline", () => withWorldAsync(async (w) => {
+    writeStudio(w.home, { checkout: w.checkout, node: w.node });
+    writeSetUp(w.home, WHOLE);
+    const link = join(w.dir, "linked-tools");
+    symlinkSync(w.tools, link);
+    let guarded;
+    let piped;
+    const deps = { ...w.deps, guard: async (g) => ((guarded = g), "ok"), pipeline: async (p) => ((piped = p), "ok") };
+    await runHealth({ home: w.home, app: w.app, tools: link, build: buildOf(w.checkout), deps });
+    assert.deepEqual(guarded, { checkout: w.checkout, node: join(w.tools, "node") });
+    assert.deepEqual(piped, { home: w.home, tools: w.tools });
+  }));
+
+  it("gives a guard or a pipeline that throws its could-not-run, and still a whole status", () => withWorldAsync(async (w) => {
+    const thrown = async () => { throw new TypeError("a fault in the code"); };
+    const status = await runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), deps: { ...w.deps, guard: thrown, pipeline: thrown } });
+    assert.equal(status.checks.guard, "fail:could-not-run");
+    assert.equal(status.checks.pipeline, "fail:could-not-run");
+    assert.equal(statusFault(status), "");
   }));
 
   it("takes copy as checked when the engine has just checked it, and runs no codesign", () => withWorldAsync(async (w) => {
