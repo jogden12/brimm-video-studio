@@ -323,7 +323,16 @@ Lessons from the repo's review notes, the 5 Nov team review, the Mac app reviews
 - **Lesson:** Before trusting a stand-in for a program's side effects, read where the real program makes them, in its own code. Claude Code makes `.claude/.cc-writes` not only where it is started but in every folder its shell is in as a command starts, and denies sandboxed code any write to it.
   - **Why:** The stand-in made the folder at its start only, so no test met one in `public/`, where Reel Kit's `fxsandbox.py` links every entry into an effect's sandbox. The first real run found it.
   - **Source:** RK21's second run, 2026-12-02. **Times:** 2 (the first: lock-k0's item 8, the folder itself).
-- **Lesson:** Something another program makes again before every command can't be kept away by sweeping on a clock. Find the one moment it must be gone (here: as a script that lists the folder is let through) and the condition under which it is not made again (the shell is elsewhere), and hold both.
-  - **Why:** A sweep in the status copy's rhythm was the first idea for Claude Code's folder in `public/`; a script run from `public/`, or within the interval, would still have found it.
+- **Lesson:** When a real run and a probe are both under way, build only what both outcomes need. Two cures were built for "the link can be made" and "the link is refused" while the probe ran; the probe then showed a third fact (a helper agent loses its folder) and one small change at the cause replaced both.
+  - **Why:** The look's rule for a link named `.claude` and the guard's clearing of Claude Code's folder were written, tested, committed and taken out again within three hours. The fix at the cause was that the worker never runs a command outside the project's folder.
   - **Source:** RK21's second run, 2026-12-02. **Times:** 1.
+- **Lesson:** What tools a headless `claude` has is read from its first line in a real run, and from its program's text, never from memory of an older version. Name the tools at the launch (`--tools`) so that the list is Studio's, not the build's.
+  - **Why:** Claude Code 2.1.318 offers no Glob and no Grep unless the launch names them, and nine tools the worker never needs. WORKER.md promised Glob and Grep; the hook had cases for them that nothing reached; the real worker could list no folder.
+  - **Source:** RK21's second run, 2026-12-02. **Times:** 1.
+- **Lesson:** A record that gates work ("is something still running?") needs a way to go stale by itself. Flush it to the disk before it is renamed into place, and let one that can't be read count as nothing once it is older than the Mac's last start: nothing started before a restart is still running.
+  - **Why:** The local page's record, written with a rename and no fsync, could be left unreadable by a power loss; `localNow` then said "can't be told" for ever, and every go, revise and new page was refused until someone deleted the file by hand.
+  - **Source:** the coordinating session's check of the third RK21 wave, 2026-12-02. **Times:** 1.
+- **Lesson:** A sandbox profile is written for the one program it holds, not copied from a wider one. The local page's Python needs a dozen system places; a render's list (all of `/Library`, `/private/etc`, `/opt/homebrew`) let the page serve `/etc/hosts` through a link.
+  - **Why:** Seen in the page's first run under the real sandbox: links into the home were refused, a link to a system file was served.
+  - **Source:** RK21's second run, the page check, 2026-12-02. **Times:** 1.
 
