@@ -213,7 +213,10 @@ describe("a program Studio runs that is installed in the home", () => {
 });
 
 describe("the profile's process and Mach rules", () => {
-  it("are exactly these, and none is wider: its own processes alone, and only the named services and Chrome's rendezvous", () => {
+  it("are exactly these, and none is wider: any program may be started, signals and looks at its own processes alone, and only the named services and Chrome's rendezvous", () => {
+    // The bare `(allow process-exec)` starts any program on the Mac, under this same profile (cutout-serve-5): HyperFrames' Chrome
+    // starts its helpers, the npx its shell, sleep and mktemp, and the render's Python its children. The cutout's profile names its
+    // three programs (tests/reel-kit-cutout.test.js); the render's does not yet.
     // Written out here, not taken from MACH_SERVICES, so that a name added there fails this test.
     const services = [
       "com.apple.system.logger", "com.apple.logd", "com.apple.diagnosticd", "com.apple.system.notification_center", "com.apple.distributed_notifications@Uv3",

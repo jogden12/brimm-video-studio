@@ -197,7 +197,7 @@ describe("the cutout's profile", () => {
     }
   });
 
-  it("runs only the programs it is given, one inside REEL_KIT_HOME by itself, and denies every gated place after them", () => {
+  it("reads only the programs it is given, one inside REEL_KIT_HOME by itself, and denies every gated place after them", () => {
     const text = cutoutProfile(given);
     const reads = placesOf(text, "(allow file-read* ");
     assert.ok(reads.subpath.includes("/opt/homebrew/Cellar/node/26.11.1"), "Studio's node, by the folder it is installed in");
@@ -212,6 +212,17 @@ describe("the cutout's profile", () => {
     const programs = lines.findIndex((line) => line.startsWith("(allow file-read* ") && line.includes(NODE.split("/bin/")[0]));
     const homeDeny = lines.findIndex((line) => line.startsWith("(deny file-read* ") && line.includes(`(subpath "${FIXED}")`));
     assert.ok(homeDeny > 0 && programs > homeDeny, "the home is denied, then the programs read back");
+  });
+
+  it("starts only the programs it is given, each by its real path: no other program on the Mac (cutout-serve-5)", () => {
+    // A bare `(allow process-exec)` let the code under it start any program on the Mac, one it could not even read among them
+    // (/usr/bin/defaults, /usr/bin/security, a script in the project): reading a program is not what starting it needs. HyperFrames'
+    // background removal starts ffmpeg and ffprobe, no shell; sandbox-exec starts Studio's node. As the local page's profile names its
+    // Python.
+    const lines = cutoutProfile(given).split("\n").filter((line) => /^\((allow|deny) process-exec/.test(line));
+    assert.deepEqual(lines, [`(allow process-exec (literal "${NODE}") (literal "${OWN_FFMPEG}") (literal "${rkHome}/tools/ffmpeg-9.0.2/ffprobe"))`]);
+    // Given none, it starts none: not even a bare line to fall back on.
+    assert.ok(!cutoutProfile({ ...given, programs: [] }).split("\n").some((line) => /process-exec/.test(line)));
   });
 
   it("writes only the project and the run's temp folder, never Studio's own names there, and never takes either away", () => {

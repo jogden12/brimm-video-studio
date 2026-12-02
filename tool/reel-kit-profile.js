@@ -104,6 +104,9 @@ function above(path) {
     from the inputs of the worker's sandbox (workerSandbox: `checkout`, `kit`, `rkHome`, this Mac's `facts`, settings.js factsOf) and its
     very lists, in this order, the last rule that matches being the one that holds:
     - nothing at all (deny default); then the processes, signals and system lookups a program needs, and the Mach services of MACH_SERVICES;
+      any program may be started (a bare `process-exec`: HyperFrames' Chrome starts its helpers, the npx its shell, sleep and mktemp,
+      and the render's Python its children), each under this same profile, which is no way out of it (cutout-serve-5: the cutout's
+      profile names its programs, the render's does not yet);
     - reads of the system (SYSTEM_READS);
     - every read the worker's sandbox denies (the whole home in both spellings, the gated places, the checkout, the worker settings' folder
       and her folder) denied;
@@ -192,7 +195,8 @@ export function renderProfile({ checkout, project, kit, rkHome, facts, tmp, prog
     port of Chrome's, no priority of its own), and it never reaches a service on this Mac or anything off it. In order, the last rule
     that matches holding:
     - nothing (deny default); the processes, signals, system lookups and Mach services of a render (MACH_SERVICES), but no preference
-      domain read (none of CHROME_NEEDS: RENDER-3);
+      domain read (none of CHROME_NEEDS: RENDER-3), and of programs only those in `programs` started, each by its real path, never
+      any other (cutout-serve-5);
     - reads of the system (SYSTEM_READS); then every read the worker's sandbox denies (the home in both spellings, the gated places,
       the checkout, the worker settings' folder, her folder) denied;
     - reads of the programs in `programs` (real paths: Studio's node, and the ffmpeg and ffprobe Reel Kit's tools/bin leads to): one
@@ -229,11 +233,15 @@ export function cutoutProfile({ checkout, project, kit, rkHome, facts, tmp, cuto
   // Studio's own names at any depth under each write root, as the render's profile writes them.
   const own = `(${[...OWN_NAMES.map(anyCase), `${anyCase(".env")}\\.[^/]*`, `${anyCase(".studio.json")}[^/]*`].join("|")})`;
   const ownAnywhere = writes.map((root) => `(regex ${stringOf(`^${literally(root)}/(.*/)?${own}(/.*)?$`)})`).join(" ");
+  // Only the programs it is given are started, each by its real path, as the local page's profile names its Python (cutout-serve-5):
+  // sandbox-exec starts Studio's node, and HyperFrames' background removal starts ffmpeg and ffprobe, no shell. Reading a program is
+  // not what starting it needs, so a bare line would let it start any program on the Mac.
+  const run = unique(programs.filter((p) => typeof p === "string" && isAbsolute(p)));
   const lines = [
     "(version 1)",
     "(deny default)",
     "(allow process-fork)",
-    "(allow process-exec)",
+    ...(run.length ? [`(allow process-exec ${filter("literal", run)})`] : []),
     "(allow process-info* (target same-sandbox))",
     "(allow signal (target same-sandbox))",
     "(allow sysctl-read)",
