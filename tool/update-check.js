@@ -1,5 +1,6 @@
-// The update check of an installed BRIMM Video Studio: it reads the Sparkle appcast at build.feed at most once a day, keeps what it read in
-// Application Support, and gives the line to tell. It sends a plain User-Agent and nothing else about the Mac. It never throws, and git is never run.
+// The update check of an installed BRIMM Video Studio: it reads the Sparkle appcast at build.feed at most once in its longest age, a day
+// unless told, keeps what it read in Application Support, and gives the line to tell. It sends a plain User-Agent and nothing else about the
+// Mac. It never throws, and git is never run.
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { VERSION, isInstalled } from "./build.js";
@@ -176,27 +177,29 @@ async function readFeed(feed, fetch, timeoutMs) {
   }
 }
 
-/** Whether the items hold a newer build than this Mac's: { state: "newer", version, have } or { state: "newest", have }. */
-function answerFrom(items, build, system) {
+/** Whether the items hold a newer build than this Mac's: { state: "newer", version, have } or { state: "newest", have }. This Mac's
+    `updates` (settings.js's updatesOf) chooses the channel: an early Mac counts items tagged "beta", any other counts only untagged ones. */
+function answerFrom(items, build, system, updates) {
   const usable = items.filter((it) => it && Number.isSafeInteger(it.build) && it.build > 0 && typeof it.version === "string" && VERSION.test(it.version) && typeof it.channel === "string" && typeof it.minimumSystemVersion === "string");
-  const best = newestFor(usable, { channel: build.channel, system });
+  const best = newestFor(usable, { channel: updates === "early" ? "beta" : "stable", system });
   return best && best.build > build.build ? { state: "newer", version: best.version, have: build.version } : { state: "newest", have: build.version };
 }
 
-/** Checks the feed at most once a day: { state: "newer", version, have }, { state: "newest", have } or { state: "unknown" }. Nothing is fetched
-    for a git checkout or a build file that cannot be read. Offline, it still says "newer" if a kept answer, of any age, shows one. Never throws. */
-export async function checkForUpdate({ build, home, now, fetch = globalThis.fetch, timeoutMs = UPDATE_TIMEOUT_MS, system = systemVersion() }) {
+/** Checks the feed at most once in its longest age, a day unless told: { state: "newer", version, have }, { state: "newest", have } or
+    { state: "unknown" }. Nothing is fetched for a git checkout or a build file that cannot be read. Offline, it still says "newer" if a kept
+    answer, of any age, shows one. Never throws. */
+export async function checkForUpdate({ build, home, now, updates = "proven", maxAgeMs = UPDATE_EVERY_MS, fetch = globalThis.fetch, timeoutMs = UPDATE_TIMEOUT_MS, system = systemVersion() }) {
   try {
     if (!isInstalled(build) || build.broken) return { state: "unknown" };
     const file = updateCheckFile(home);
     const cache = readCache(file, build.feed);
-    if (cache && now - cache.checkedAt >= 0 && now - cache.checkedAt < UPDATE_EVERY_MS) return answerFrom(cache.items, build, system);
+    if (cache && now - cache.checkedAt >= 0 && now - cache.checkedAt < maxAgeMs) return answerFrom(cache.items, build, system, updates);
     const items = await readFeed(build.feed, fetch, timeoutMs);
     if (items) {
       writeCache(file, { version: 1, feed: build.feed, checkedAt: now, items });
-      return answerFrom(items, build, system);
+      return answerFrom(items, build, system, updates);
     }
-    const known = cache ? answerFrom(cache.items, build, system) : null;
+    const known = cache ? answerFrom(cache.items, build, system, updates) : null;
     return known && known.state === "newer" ? known : { state: "unknown" };
   } catch (e) {
     return { state: "unknown" };

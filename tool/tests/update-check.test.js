@@ -171,6 +171,31 @@ test("keeps its answer for a day", async () => {
   assert.equal(later.calls.length, 1);
 });
 
+test("an early Mac counts an item tagged beta, and a proven Mac does not, whatever the build says", async () => {
+  const NEWER = { state: "newer", version: "1.5.0", have: "1.4.2" };
+  const NEWEST = { state: "newest", have: "1.4.2" };
+  for (const build of [BUILD, { ...BUILD, channel: "beta" }]) {
+    const answer = (extra) => run(homeDir(), feed(appcast({ build: 150, version: "1.5.0", channel: "beta" })).fetch, { build, ...extra });
+    assert.deepEqual(await answer({ updates: "early" }), NEWER, build.channel);
+    assert.deepEqual(await answer({ updates: "proven" }), NEWEST, build.channel);
+    assert.deepEqual(await answer({}), NEWEST, build.channel);
+  }
+});
+
+test("a longest age of its own reads the feed again sooner", async () => {
+  const AGE = 3 * 3600000;
+  const home = homeDir();
+  await run(home, feed(appcast()).fetch);
+  const sooner = feed(appcast());
+  await run(home, sooner.fetch, { now: NOW + AGE, maxAgeMs: AGE });
+  assert.equal(sooner.calls.length, 1);
+  const other = homeDir();
+  await run(other, feed(appcast()).fetch);
+  const notYet = feed(appcast());
+  await run(other, notYet.fetch, { now: NOW + AGE, maxAgeMs: AGE + 1 });
+  assert.equal(notYet.calls.length, 0);
+});
+
 test("a cache from the future is checked again", async () => {
   const home = homeDir();
   writeCache(home, known(150, { checkedAt: NOW + 1000 }));

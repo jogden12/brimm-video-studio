@@ -21,7 +21,7 @@ const OFFLINE = "Could not check for a newer BRIMM Video Studio. Is this Mac off
 const NODE = "/opt/homebrew/bin/node";
 const NOW = Date.parse("2026-11-09T10:00:00-06:00");
 
-const item = ({ build, version }) => `<item><title>Version ${version}</title><sparkle:version>${build}</sparkle:version><sparkle:shortVersionString>${version}</sparkle:shortVersionString><enclosure url="https://updates.example.invalid/s.zip" length="1" type="application/octet-stream" sparkle:edSignature="x"/></item>`;
+const item = ({ build, version, channel = "" }) => `<item><title>Version ${version}</title><sparkle:version>${build}</sparkle:version><sparkle:shortVersionString>${version}</sparkle:shortVersionString>${channel && `<sparkle:channel>${channel}</sparkle:channel>`}<enclosure url="https://updates.example.invalid/s.zip" length="1" type="application/octet-stream" sparkle:edSignature="x"/></item>`;
 const appcast = (...items) => `<?xml version="1.0" encoding="utf-8"?><rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><title>BRIMM Video Studio</title>${items.map(item).join("")}</channel></rss>`;
 /** A fetch stand-in: answers text as a 200 or an Error by rejecting; keeps its calls. */
 const feed = (answer) => {
@@ -79,6 +79,18 @@ describe("behind: on an installed Mac", () => {
     assert.equal(f.calls.length, 2);
     assert.equal(JSON.parse(readFileSync(updateCheckFile(t.home), "utf8")).feed, INSTALLED.feed);
     t.done();
+  });
+  it("an early Mac is told of a newer version tagged beta, and a proven one is not", async () => {
+    const BETA_FEED = () => feed(appcast({ build: 150, version: "1.5.0", channel: "beta" }));
+    const proven = setup();
+    const r = await on(proven, BETA_FEED().fetch);
+    assert.deepEqual([r.code, r.said], [0, [NEWEST]]);
+    proven.done();
+    const early = setup();
+    writeSettings(early.home, { updates: "early" });
+    const e = await on(early, BETA_FEED().fetch);
+    assert.deepEqual([e.code, e.said], [0, [NEWER]]);
+    early.done();
   });
   it("says its build file cannot be read, and checks nothing, when it is broken", async () => {
     const t = setup();
