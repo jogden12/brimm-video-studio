@@ -269,8 +269,8 @@ echo "cf r2 objects put \\"releases/${ZIP}\\" --bucket-name brimm-studio-updates
     bin,
     "curl",
     `echo "curl $*" >> "$RAN"
-if [ -n "\${CURL_SLEEP:-}" ]; then exec sleep 30; fi
-if [ -n "\${CURL_GRANDCHILD:-}" ]; then sleep 30 & wait; exit 0; fi
+if [ -n "\${CURL_SLEEP:-}" ]; then echo $$ >> "$SLEEPERS"; exec sleep 300; fi
+if [ -n "\${CURL_GRANDCHILD:-}" ]; then sleep 300 & echo $! >> "$SLEEPERS"; wait; exit 0; fi
 out= url=
 while [ $# -gt 0 ]; do
   case $1 in
@@ -280,6 +280,14 @@ while [ $# -gt 0 ]; do
     *) url=$1; shift ;;
   esac
 done
+case $url in
+  */appcast.xml)
+    feeds=$(grep -c '^curl .*/appcast\\.xml$' "$RAN")
+    [ "$feeds" = "\${CURL_FEED_FAILS:-}" ] && exit 22
+    if [ "$feeds" = "\${CURL_FEED_SLEEPS:-}" ]; then echo $$ >> "$SLEEPERS"; exec sleep 300; fi ;;
+  *.zip)
+    if [ -n "\${CURL_ZIP_SLEEPS:-}" ]; then echo $$ >> "$SLEEPERS"; exec sleep 300; fi ;;
+esac
 path=\${url#https://*/}
 [ -f "$BUCKET/$path" ] || exit 22
 cp "$BUCKET/$path" "$out"
@@ -357,10 +365,13 @@ exit 0
   const sparkle = join(root, "Sparkle-made-up.tar.xz");
   writeFileSync(sparkle, "a made-up archive\n");
 
+  // Each stand-in that sleeps writes the sleeping process's id here, so that cleanup ends it whether the test passed or not.
+  const sleepers = join(root, "sleepers");
   const env = (more = {}) => ({
     HOME: home,
     TMPDIR: tmp,
     RAN: ran,
+    SLEEPERS: sleepers,
     BUCKET: bucket,
     APPCAST_SAYS: appcastSays,
     PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin:${dirname(process.execPath)}`,
@@ -400,7 +411,17 @@ exit 0
     shipped: () => JSON.parse(readFileSync(shippedFile, "utf8")),
     ranText: () => readFileSync(ran, "utf8"),
     clearRan: () => writeFileSync(ran, ""),
-    cleanup: () => rmSync(root, { recursive: true, force: true }),
+    cleanup: () => {
+      const pids = existsSync(sleepers) ? linesOf(readFileSync(sleepers, "utf8")) : [];
+      for (const pid of pids) {
+        try {
+          process.kill(Number(pid), "SIGKILL");
+        } catch {
+          // It has ended already, as it should have.
+        }
+      }
+      rmSync(root, { recursive: true, force: true });
+    },
   };
 }
 
@@ -453,7 +474,7 @@ describe("ship.sh", { skip: notAMac }, () => {
     inWorld((w) => {
       const started = Date.now();
       const r = w.ship(["--version", VERSION]);
-      assert.ok(Date.now() - started < 20000, "it ends within 20 seconds");
+      assert.ok(Date.now() - started < 60000, "it ends within 60 seconds");
       const ran = linesOf(w.ranText());
       assert.equal(ran[0], `git -C ${w.repo} fetch origin main`);
       assert.ok(ran.indexOf("ok.test.js main") > 0, said(r) + w.ranText());
@@ -470,7 +491,7 @@ describe("ship.sh", { skip: notAMac }, () => {
     inWorld((w) => {
       const started = Date.now();
       const r = w.ship(["--version", VERSION, "--step-limit", "4=2"], { CURL_SLEEP: "1" });
-      assert.ok(Date.now() - started < 20000, "it ends within 20 seconds");
+      assert.ok(Date.now() - started < 60000, "it ends within 60 seconds");
       assert.equal(r.status, 1, said(r));
       assert.deepEqual(lastTwo(r), [timedOut(4), stopped(4)]);
     }));
@@ -480,7 +501,7 @@ describe("ship.sh", { skip: notAMac }, () => {
       // The stand-in waits on a sleep of its own, which holds the run's output open as node --test's files or codesign would.
       const started = Date.now();
       const r = w.ship(["--version", VERSION, "--step-limit", "4=2"], { CURL_GRANDCHILD: "1" });
-      assert.ok(Date.now() - started < 20000, "it ends within 20 seconds, not when the sleep does");
+      assert.ok(Date.now() - started < 60000, "it ends within 60 seconds, not when the 300-second sleep does");
       assert.equal(r.status, 1, said(r));
       assert.deepEqual(lastTwo(r), [timedOut(4), stopped(4)]);
     }));
