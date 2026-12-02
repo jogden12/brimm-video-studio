@@ -31,6 +31,7 @@
 //   node settings.js user-deny
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -68,6 +69,18 @@ export function rootGone(root) {
 export const referencesFolder = (root) => join(root, "References");
 /** The folder of the small status files that say how far each import has got, in Episodes. */
 export const importingFolder = (root) => join(episodesFolder(root), ".importing");
+/** The folder of each Mac's Studio Check status file. It sits directly in BRIMM Video beside Episodes, so it is never inside a drop
+    folder (root/Drop/<Mac>, root/Unedited Video/<Mac>, or a Mac's own drop folder, which dropFolderFault forbids to be or to hold BRIMM Video). */
+export const studioStatusFolder = (root) => join(root, ".studio-status");
+/** The name of a Mac's status file in studioStatusFolder: its name in lower case, each run of characters outside a-z and 0-9 one "-",
+    trimmed of "-", and ".json"; a name with nothing left gets "mac-" and the first 12 hex of its SHA-256. The folder it goes in sits
+    directly in BRIMM Video beside Episodes, so it is never inside a drop folder (root/Drop/<Mac>, root/Unedited Video/<Mac>, or a Mac's
+    own drop folder, which dropFolderFault forbids to be or to hold BRIMM Video). */
+export function statusFileName(machine) {
+  const name = String(machine);
+  const folded = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return folded ? `${folded}.json` : `mac-${createHash("sha256").update(name).digest("hex").slice(0, 12)}.json`;
+}
 /** Where this Mac keeps each episode's work: its projects, renders and copies, on its own disk, never in Dropbox. */
 export const workFolder = (home) => join(home, "BRIMM Video Work");
 /** Where the HyperFrames app saves an export unless the Export dialog is given another folder (architecture 8.1). On the Mac Studio it is a
