@@ -387,5 +387,7 @@ Its own pull request, stacked on the one above. **One new shape in the shared ta
 
 **Disk and time** (not proven by test): each pass writes the window's frames as PNGs (about 90 for a 3-second window, a few hundred megabytes), 24 of them for the final film, removed when `prerender.py` ends (`--keep` and a stopped run leave them in `work/`). About 3 minutes for 24 passes, three at a time, within the worker's ten-minute command limit. The by-hand page has a check of one pass render under Studio's real profile, and the first showcase edit with layer-explode shows the whole chain.
 
+**One real pass render, 2 December (the Mac Studio, on Jason's "Yes, run it", from this branch at be709e0):** Reel Kit's 2-second card template as pass 0 of a test project with no footage, served by `rk21.mjs serve` under macOS's own `sandbox-exec`. The png-sequence render ended 0 in 10 seconds with 60 frames (2.1 MB) in the new `o0`, in the brand's type; asking again was refused ("its output is not where it may write"); serving stopped on one Control-C with nothing left, and Studio's look found none of its own names. Still not run: the whole chain (layers, the rig, calib, 24 passes at a real window's size) and its disk and time.
+
 **Install and update: nothing**, as above.
 
