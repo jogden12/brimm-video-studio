@@ -22,6 +22,13 @@
 //                                                     ended. It shows what only the worker's real sandbox can show. Its settings are a
 //                                                     file of their own (rk21.probe.json), never the worker's. Only for the test project,
 //                                                     <work folder>/RK21 spike/<one name>
+//   node rk21.mjs look "<project>"                    makes the very look Studio's job runner makes over a project before a run and
+//                                                     after it (sweepProject), and prints what it found. It acts as that look does:
+//                                                     an empty .claude/.cc-writes (Claude Code's own, left in each folder a claude
+//                                                     was started in) is taken away, and anything else under one of Studio's own
+//                                                     names is moved to the set-aside folder, never deleted. Ends 1 when it found
+//                                                     any of those: a job's look that finds them ends the job failed, why own. It
+//                                                     needs no Reel Kit set up again, so it can be made before the install
 //
 // Every command says first whether it is a real run or a dry run, the program it uses for the sandbox (serve) or claude (worker,
 // probe), and the home it works in. The project must be a folder in ~/BRIMM Video Work (RK21's first run left "RK21 spike" there), with
@@ -43,6 +50,8 @@
 //     worker or the probe's one command writes there
 //   - Claude Code's own records of each real `claude -p` run (worker and probe), when its home is the real one:
 //       ~/.claude/projects/<the project's path with / and spaces turned into ->
+//   - what a look sets aside (look), one folder per look:
+//       ~/Library/Application Support/BRIMM Video/reel-kit-worker/rk21 set aside/
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
@@ -54,7 +63,7 @@ const from = (name) => import(join(TOOL, name));
 const { HF_ANSWERS, HF_ASK, PIN, binDir, hfCli, hyperframesPins, kitDir, npxAsks, reelKitEnv, reelKitHome } = await from("reel-kit.js");
 const { answersDirOf, askDirOf, serveHyperframes } = await from("reel-kit-hf.js");
 const { SANDBOX_EXEC, programsOf, renderProfile } = await from("reel-kit-profile.js");
-const { freshTmp, hfProfileFile, processStart, settingsFileOf, workerEnv, workerTmp } = await from("reel-kit-worker.js");
+const { asideDir, freshTmp, hfProfileFile, processStart, settingsFileOf, sweepProject, workerEnv, workerTmp } = await from("reel-kit-worker.js");
 const { writeWhole } = await from("reel-kit-worker-own.js");
 const { NEVER_TOOLS, WORKER_TOOLS, workerArgs, workerSettings } = await from("reel-kit-worker-tools.js");
 const { dropFolderOf, factsOf, readSettings, workFolder } = await from("settings.js");
@@ -62,10 +71,10 @@ const { studioFolder } = await from("studio.js");
 const { findPrograms } = await from("unedited.js");
 
 const SLUG = "rk21";
-const COMMANDS = ["prepare", "serve", "ask", "worker", "probe"];
+const COMMANDS = ["prepare", "serve", "ask", "worker", "probe", "look"];
 const [command, given, ...rest] = process.argv.slice(2);
 if (!COMMANDS.includes(command) || !given || (command === "probe" && rest.length === 0)) {
-  console.error('usage: node rk21.mjs prepare|serve|ask|worker "<project>" …, or probe "<project>" <one command and its words…>');
+  console.error('usage: node rk21.mjs prepare|serve|ask|worker|look "<project>" …, or probe "<project>" <one command and its words…>');
   process.exit(2);
 }
 const refuse = (line, code = 2) => {
@@ -130,7 +139,8 @@ const facts = () => factsOf(home, read.settings, {});
 const env = () => workerEnv({ home, node, base, tmp, slug: SLUG });
 const probeFile = join(dirname(settingsFileOf(home, SLUG)), `${SLUG}.probe.json`);
 
-if (!npxAsks(home)) refuse("Reel Kit's npx on this Mac is the old one: it would start HyperFrames itself. Run the Reel Kit install again first.", 1);
+// The look runs nothing of Reel Kit's, so it needs no npx: it can be made before the install too.
+if (command !== "look" && !npxAsks(home)) refuse("Reel Kit's npx on this Mac is the old one: it would start HyperFrames itself. Run the Reel Kit install again first.", 1);
 
 /** Every place a run leaves something (the header's list), for this home and project. */
 const places = () => [
@@ -140,7 +150,8 @@ const places = () => [
   `The run's temp folder:  ${tmp}   (its requests' folder ${askDirOf(tmp)}; claude's own temp files too)`,
   `The answers' folder:    ${answersDirOf(tools.rkHome, SLUG)}   (while serving; taken away at a clean stop)`,
   `In the project:         ${join(project, "snapshots")}, ${join(project, ".transcode-cache")}, a render's output, and what the worker or the probe's command writes`,
-  `Claude Code's records:  ${join(home, ".claude", "projects", project.replace(/[/ ]/g, "-"))}   (each real claude -p run)`
+  `Claude Code's records:  ${join(home, ".claude", "projects", project.replace(/[/ ]/g, "-"))}   (each real claude -p run)`,
+  `What a look sets aside: ${asideDir(home, SLUG)}   (look: what it finds under Studio's own names, moved there, never deleted)`
 ];
 
 if (command === "prepare") {
@@ -182,6 +193,17 @@ if (command === "serve") {
     });
   };
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => stop(signal));
+}
+
+if (command === "look") {
+  // The very look Studio's job runner makes over a project before a run and after it (sweepProject): it acts as that look does.
+  const looked = sweepProject(home, SLUG, project, { said: "At RK21's look", log: (line) => console.log(line) });
+  const listed = (paths) => (paths.length ? paths.join(", ") : "none");
+  console.log(`Taken away as Claude Code's own (an empty .claude/.cc-writes): ${listed(looked.took)}`);
+  console.log(`Found under Studio's own names: ${listed(looked.planted)}`);
+  console.log(`Of those, still in the project: ${listed(looked.left)}`);
+  console.log(looked.planted.length ? "A job whose look finds this ends failed, why own (found before the run: nothing is started)." : "A job whose look finds this goes on.");
+  process.exit(looked.planted.length ? 1 : 0);
 }
 
 if (command === "ask") {

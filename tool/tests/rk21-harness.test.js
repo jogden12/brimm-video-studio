@@ -322,3 +322,27 @@ describe("RK21's harness: serve and ask, with stand-ins", () => {
     }
   });
 });
+
+describe("RK21's harness: look, the look a job makes over its project (A6)", () => {
+  it("takes away Claude Code's own empty .claude/.cc-writes, sets aside what is planted, and says what it found", () => {
+    const w = world();
+    // As the real claude leaves a folder it was started in, here two of them; and one of Studio's own names, planted.
+    for (const at of ["", "public"]) mkdirSync(join(w.project, at, ".claude", ".cc-writes"), { recursive: true, mode: 0o700 });
+    writeFileSync(join(w.project, "public", "CLAUDE.md"), "planted\n");
+    const first = run(["look", w.project], w.env);
+    assert.equal(firstLine(first.stdout), `rk21 look: dry run, home ${w.home}`);
+    assert.equal(first.status, 1, first.stdout + first.stderr);
+    assert.match(first.stdout, /Taken away as Claude Code's own.*: \.claude, public\/\.claude/);
+    assert.match(first.stdout, /Found under Studio's own names: public\/CLAUDE\.md/);
+    assert.match(first.stdout, /still in the project: none/);
+    assert.ok(!existsSync(join(w.project, ".claude")) && !existsSync(join(w.project, "public", ".claude")));
+    assert.ok(!existsSync(join(w.project, "public", "CLAUDE.md")), "the planted file was set aside");
+    // A second look finds nothing, and says a job would go on.
+    const second = run(["look", w.project], w.env);
+    assert.equal(second.status, 0, second.stdout + second.stderr);
+    assert.match(second.stdout, /Found under Studio's own names: none/);
+    // It needs no Reel Kit set up again: it runs before the install too.
+    rmSync(join(binDir(w.home), "npx"));
+    assert.equal(run(["look", w.project], w.env).status, 0);
+  });
+});
