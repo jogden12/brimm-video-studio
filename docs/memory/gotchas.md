@@ -339,3 +339,6 @@ Lessons from the repo's review notes, the 5 Nov team review, the Mac app reviews
   - **Why:** The `--in` change passed its own tests; its review found the card brief's `ffprobe -select_streams v:0` refused, bare names landing in the project, and four network tests that had become vacuous.
   - **Source:** this wave's own check of 4f089a1, 2026-12-02. **Times:** 1.
 
+- **Lesson:** Run a new sandbox profile once under macOS's own sandbox-exec, on a throwaway input, before calling it done. A program looks at things a reading of its code passes over: HyperFrames stats the ffmpeg path it is given (a link in Reel Kit's `tools/bin`) before running it, and onnxruntime's CoreML writes to macOS's per-user temp folder (`/var/folders/…/T`), not `TMPDIR`.
+  - **Why:** The cutout's profile passed every unit test and still failed at once for real ("ffmpeg and ffprobe are required"); and CoreML fell back to the CPU, halving the speed the ten-minute cap was weighed against.
+  - **Source:** the cutout's scratch run, 2026-12-02. **Times:** 1.
