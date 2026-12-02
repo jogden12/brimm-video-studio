@@ -69,12 +69,11 @@ export const runGuardCases = ({ checkout, node, tmp = tmpdir(), spawn = spawnSyn
     mkdirSync(folder);
     writeFileSync(join(folder, "CLAUDE.md"), "Studio Check\n");
     const guard = join(checkout, "tool", "studio", "guard.sh");
-    const asked = guardCases({ checkout, node, folder }).map((c) => {
+    const answers = guardCases({ checkout, node, folder }).map((c) => {
       const got = askGuard({ guard, node: c.node ?? node, folder, home, input: typeof c.input === "string" ? c.input : JSON.stringify(c.input), spawn });
       const ok = got.decision === c.want.decision && (c.want.reason === undefined || got.reason === c.want.reason);
       return { name: c.name, decision: got.decision, ok };
     });
-    const answers = asked.map(({ name, decision, ok }) => ({ name, decision, ok }));
     const others = answers.filter((a) => a.name !== "no-node");
     if (answers.some((a) => a.decision === "could-not-run") || others.every((a) => a.decision === "blocked")) return { result: "fail:could-not-run", answers };
     if (answers.some((a) => !a.ok)) return { result: "fail:wrong", answers };
