@@ -516,8 +516,10 @@ describe("upkeep's run", () => {
     }
   });
 
-  it("Studio Check runs when none was written today, the build changed, or a check was skipped as busy, under the lock", async () => {
-    const today = { written: "2026-12-05T09", app: { version: "1.0.0", build: 5, commit: "0123456" }, checks: { copy: "ok", pipeline: "ok", update: "ok" } };
+  it("Studio Check runs when none was written today, the build changed, a check was skipped as busy, or its updates are not the settings', under the lock", async () => {
+    // The world's settings have no updates, so they read as proven.
+    const today = { written: "2026-12-05T09", app: { version: "1.0.0", build: 5, commit: "0123456" }, updates: "proven", checks: { copy: "ok", pipeline: "ok", update: "ok" } };
+    const early = { updates: "early" };
     const cases = [
       { status: null, due: true },
       { status: today, due: false },
@@ -527,13 +529,18 @@ describe("upkeep's run", () => {
       { status: { ...today, checks: { ...today.checks, pipeline: "skipped:no-root" } }, due: false },
       { status: { ...today, checks: { ...today.checks, pipeline: "skipped:no-folder" } }, due: false },
       { status: { app: today.app, checks: today.checks }, due: true },
-      { status: { written: today.written, checks: today.checks }, due: true }
+      { status: { written: today.written, checks: today.checks }, due: true },
+      // A change of this Mac's updates since the day's status: the next run writes one with the new word.
+      { settings: early, status: today, due: true },
+      { settings: early, status: { ...today, ...early }, due: false },
+      { status: { ...today, ...early }, due: true },
+      { status: { ...today, updates: undefined }, due: true }
     ];
-    for (const { status, due } of cases) {
-      const w = world({ status: () => status });
+    for (const { settings, status, due } of cases) {
+      const w = world({ status: () => status, ...(settings ? { settings } : {}) });
       try {
         assert.equal((await run(w)).line.next, "none");
-        const label = JSON.stringify(status);
+        const label = JSON.stringify({ settings, status });
         assert.equal(w.calls.check, due ? 1 : 0, label);
         if (due) {
           const at = w.log.indexOf("check");

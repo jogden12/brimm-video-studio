@@ -236,13 +236,15 @@ export function heldBack(record, build, now) {
   return Boolean(finish) && finish.build === build.build && (finish.failures >= FINISH_TRIES || finish.unrecorded) && within(finish.at, FINISH_HELD_MS, now);
 }
 
-/** Whether Studio Check is due, given the local status (or null): none was written today (UTC), it was of another build, or one of its
-    checks was skipped because the Mac was busy. Any other skip waits for the next day or the next build. A status whose fields will
-    not do counts as none, so that the check writes a whole one. Pure. */
-export function checkDue(status, build, now) {
+/** Whether Studio Check is due, given the local status (or null) and this Mac's settings: none was written today (UTC), it was of
+    another build, its updates are not what the settings say (updatesOf), so that a change of them is in the status by the next run,
+    or one of its checks was skipped because the Mac was busy. Any other skip waits for the next day or the next build. A status whose
+    fields will not do counts as none, so that the check writes a whole one. Pure. */
+export function checkDue(status, build, now, settings) {
   if (!status || typeof status.written !== "string") return true;
   if (status.written.slice(0, 10) !== new Date(now).toISOString().slice(0, 10)) return true;
   if (status.app?.build !== build.build) return true;
+  if (status.updates !== updatesOf(settings)) return true;
   const checks = status.checks !== null && typeof status.checks === "object" ? status.checks : {};
   return Object.values(checks).some((value) => value === "skipped:busy");
 }
@@ -305,7 +307,7 @@ async function decide(deps, found) {
   }
 
   // The day's Studio Check, under the one-run lock.
-  if (deps.idle() === "" && checkDue(deps.status(), build, now())) {
+  if (deps.idle() === "" && checkDue(deps.status(), build, now(), found.settings)) {
     if (deps.takeLock()?.taken) {
       try {
         await deps.check();
