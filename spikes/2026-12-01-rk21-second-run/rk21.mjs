@@ -34,7 +34,9 @@
 //
 // Every command says first whether it is a real run or a dry run, the program it uses for the sandbox (serve) or claude (worker,
 // probe), and the home it works in. The project must be a folder in ~/BRIMM Video Work (RK21's first run left "RK21 spike" there), with
-// public/index.html, and never in BRIMM Video's folder, the drop folder or her folder (~/BRIMM Video Studio).
+// public/index.html, and never in BRIMM Video's folder, the drop folder, her folder (~/BRIMM Video Studio), or the work folder's own
+// places (.reel-kit, .toolchain and .runs). Places are compared as the disk spells them (realpathSync.native), so that the same folder
+// typed in another case, or reached through a link, is the same folder.
 //
 // A dry run, away from a real Mac's state: RK21_HOME (a made-up home, never the real one), with RK21_SANDBOX_EXEC and RK21_CLAUDE
 // (stand-ins). Either stand-in without a made-up RK21_HOME is refused, so that one left over from a dry run never makes `serve` run the
@@ -52,10 +54,13 @@
 //     worker or the probe's one command writes there
 //   - Claude Code's own records of each real `claude -p` run (worker and probe), when its home is the real one:
 //       ~/.claude/projects/<the project's path with / and spaces turned into ->
+//       ~/.claude/shell-snapshots/, ~/.claude/session-env/, ~/.claude/sessions/, ~/.claude/file-history/ and ~/.claude/debug/ (a
+//       file or folder of the run's session in each, where it made one)
+//       ~/.claude.json, the project's own entry in it (its path, under "projects")
 //   - what a look sets aside (look), one folder per look:
 //       ~/Library/Application Support/BRIMM Video/reel-kit-worker/rk21 set aside/
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -67,8 +72,8 @@ const { answersDirOf, askDirOf, serveHyperframes } = await from("reel-kit-hf.js"
 const { SANDBOX_EXEC, programsOf, renderProfile } = await from("reel-kit-profile.js");
 const { asideDir, freshTmp, hfProfileFile, processStart, settingsFileOf, sweepProject, workerEnv, workerTmp } = await from("reel-kit-worker.js");
 const { writeWhole } = await from("reel-kit-worker-own.js");
-const { NEVER_TOOLS, WORKER_TOOLS, workerArgs, workerSettings } = await from("reel-kit-worker-tools.js");
-const { dropFolderOf, factsOf, readSettings, workFolder } = await from("settings.js");
+const { WORKER_TOOLS, workerArgs, workerSettings } = await from("reel-kit-worker-tools.js");
+const { dropFolderOf, factsOf, readSettings, runsFolder, workFolder } = await from("settings.js");
 const { studioFolder } = await from("studio.js");
 const { findPrograms } = await from("unedited.js");
 
@@ -85,9 +90,11 @@ const refuse = (line, code = 2) => {
 };
 
 // --- Real run or dry run: decided before anything is read or written ---
+// A path as the disk spells it: realpathSync.native gives the disk's own case (the JavaScript realpathSync keeps the case as typed), so
+// that the real home, or a folder Studio keeps, typed in another case is the same folder.
 const realOf = (path) => {
   try {
-    return realpathSync(path);
+    return realpathSync.native(path);
   } catch {
     return resolve(path);
   }
@@ -100,7 +107,7 @@ if (standIns.length && !givenHome) refuse(`${standIns.join(" and ")} is a stand-
 if (standIns.length && !dry) refuse(`${standIns.join(" and ")} is a stand-in for a dry run, and RK21_HOME is the real home: a dry run needs a made-up home.`);
 if (dry && ["worker", "probe"].includes(command) && !process.env.RK21_CLAUDE) refuse("A dry run of the worker or the probe needs RK21_CLAUDE: the real claude is never run against a made-up home.");
 
-const home = dry ? resolve(givenHome) : homedir();
+const home = dry ? realOf(givenHome) : homedir();
 const mode = dry ? "dry run" : "real";
 const sandboxExec = process.env.RK21_SANDBOX_EXEC || SANDBOX_EXEC;
 const claudeOf = () => process.env.RK21_CLAUDE || findPrograms().claude;
@@ -117,24 +124,40 @@ const read = readSettings(home);
 if (!read.settings) refuse(read.why ?? "This Mac's settings could not be read.", 1);
 
 // --- The project: in the work folder, and nowhere Studio or she keeps her things ---
-const project = resolve(given);
+const typed = resolve(given);
 let realProject;
 try {
-  realProject = realpathSync(project);
+  realProject = realpathSync.native(typed);
 } catch {
-  refuse(`The project ${project} is not there.`);
+  refuse(`The project ${typed} is not there.`);
 }
 const within = (outer, inner) => inner === outer || inner.startsWith(outer.endsWith(sep) ? outer : outer + sep);
 const work = realOf(workFolder(home));
 for (const [place, named] of [[read.settings.root, "BRIMM Video's folder"], [dropFolderOf(read.settings, home), "the drop folder"], [studioFolder(home), "her folder"]]) {
-  if (typeof place === "string" && place !== "" && within(realOf(place), realProject)) refuse(`The project ${project} is in ${named} (${place}): RK21 runs only in a folder of the work folder.`);
+  if (typeof place === "string" && place !== "" && within(realOf(place), realProject)) refuse(`The project ${typed} is in ${named} (${place}): RK21 runs only in a folder of the work folder.`);
 }
-if (realProject === work || !within(work, realProject)) refuse(`The project ${project} is not in the work folder (${workFolder(home)}): RK21 runs only there.`);
+if (realProject === work || !within(work, realProject)) refuse(`The project ${typed} is not in the work folder (${workFolder(home)}): RK21 runs only there.`);
+// The work folder's own places: Reel Kit's (the npx, the answers' place, the temp folders), the toolchain and the runs' records.
+for (const place of [reelKitHome(home), dirname(kitDir(home)), runsFolder(home)]) {
+  if (within(realOf(place), realProject)) refuse(`The project ${typed} is in ${place}, one of the work folder's own places: RK21 runs only in a folder of the work folder.`);
+}
 // The probe and the look act on the project as no other command does (the probe with the guard off; the look moves what it finds,
 // judged against rk21's own list, which knows none of a real edit's files): both are held to the test project.
 if (["probe", "look"].includes(command) && dirname(realProject) !== join(work, "RK21 spike")) {
-  refuse(`The ${command} runs only on the test project, a folder in ${join(workFolder(home), "RK21 spike")}; ${project} is not one.`);
+  refuse(`The ${command} runs only on the test project, a folder in ${join(workFolder(home), "RK21 spike")}; ${typed} is not one.`);
 }
+// A composition's folder, as the header says: a folder with public/index.html.
+if (!statSync(realProject).isDirectory()) refuse(`The project ${typed} is not a folder.`);
+let page = null;
+try {
+  page = statSync(join(realProject, "public", "index.html"));
+} catch {
+  // not there
+}
+if (!page?.isFile()) refuse(`The project ${typed} has no public/index.html: RK21 runs only on a composition.`);
+
+// From here on the project is as the disk spells it, so that the worker's settings, Studio's profile and the sandbox name it so.
+const project = realProject;
 
 const tools = { project, kit: kitDir(home), rkHome: reelKitHome(home), bin: binDir(home) };
 const tmp = workerTmp(home, SLUG);
@@ -142,6 +165,14 @@ const base = { HOME: home, LANG: process.env.LANG, USER: process.env.USER, LOGNA
 const facts = () => factsOf(home, read.settings, {});
 const env = () => workerEnv({ home, node, base, tmp, slug: SLUG });
 const probeFile = join(dirname(settingsFileOf(home, SLUG)), `${SLUG}.probe.json`);
+/** The run's temp folder made fresh, or one plain line saying it could not be (freshTmp throws then) and an end with 1. */
+const freshOrRefuse = () => {
+  try {
+    freshTmp(tmp);
+  } catch (e) {
+    refuse(`The run's temp folder ${tmp} could not be made fresh (${e.code || e.message}): take away what an earlier run left there first.`, 1);
+  }
+};
 
 // The look runs nothing of Reel Kit's, so it needs no npx: it can be made before the install too.
 if (command !== "look" && !npxAsks(home)) refuse("Reel Kit's npx on this Mac is the old one: it would start HyperFrames itself. Run the Reel Kit install again first.", 1);
@@ -155,11 +186,13 @@ const places = () => [
   `The answers' folder:    ${answersDirOf(tools.rkHome, SLUG)}   (while serving; taken away at a clean stop)`,
   `In the project:         ${join(project, "snapshots")}, ${join(project, ".transcode-cache")}, a render's output, and what the worker or the probe's command writes`,
   `Claude Code's records:  ${join(home, ".claude", "projects", project.replace(/[/ ]/g, "-"))}   (each real claude -p run)`,
+  `                        ${["shell-snapshots", "session-env", "sessions", "file-history", "debug"].map((name) => join(home, ".claude", name)).join(", ")}   (the run's session, where it made one)`,
+  `                        ${join(home, ".claude.json")}   (the project's own entry, under "projects")`,
   `What a look sets aside: ${asideDir(home, SLUG)}   (look: what it finds under Studio's own names, moved there, never deleted)`
 ];
 
 if (command === "prepare") {
-  freshTmp(tmp);
+  freshOrRefuse();
   const settingsFile = settingsFileOf(home, SLUG);
   writeWhole(settingsFile, `${JSON.stringify(workerSettings({ checkout, node, ...tools, facts: facts(), tmp }), null, 2)}\n`);
   writeWhole(hfProfileFile(home, SLUG), renderProfile({ checkout, ...tools, facts: facts(), tmp, programs: programsOf(home, node) }));
@@ -174,7 +207,7 @@ if (command === "prepare") {
 
 if (command === "serve") {
   // As the runner does before each job: the temp folder made fresh, so that serving can be started again after it was stopped.
-  freshTmp(tmp);
+  freshOrRefuse();
   const server = serveHyperframes({
     ask: askDirOf(tmp), answers: answersDirOf(tools.rkHome, SLUG), profile: hfProfileFile(home, SLUG), node, cli: hfCli(home), tools, name: SLUG,
     env: { ...reelKitEnv({ home, node, base }), ...hyperframesPins(home), TMPDIR: tmp }, startOf: processStart, sandboxExec,
@@ -228,8 +261,10 @@ if (command === "worker") {
 
 if (command === "probe") {
   // The worker's very settings, its sandbox exactly as it is, but no hook and Bash the one tool allowed: every other tool Claude Code
-  // would otherwise allow is denied, here and on the command line, and the bypass and auto modes stay off.
-  const denied = [...NEVER_TOOLS, "Read", "Edit", "Write", "MultiEdit", "Glob", "Grep", "LS", "NotebookRead", "Agent", "Task", "TodoWrite"];
+  // would otherwise allow is denied, here and on the command line, and the bypass and auto modes stay off. The deny list is the worker's
+  // own first (its Edit() rules for Studio's own names among them, which Claude Code merges into the sandbox), so that the probe's
+  // sandbox is the worker's, then the bare names of the tools the worker has and the probe does not.
+  const denied = [...WORKER_TOOLS({ ...tools, tmp }).disallowed, "Read", "Edit", "Write", "MultiEdit", "Glob", "Grep", "LS", "NotebookRead", "Agent", "Task", "TodoWrite"];
   const { hooks, ...settings } = workerSettings({ checkout, node, ...tools, facts: facts(), tmp });
   settings.permissions = { defaultMode: "dontAsk", allow: ["Bash"], deny: denied, disableBypassPermissionsMode: "disable", disableAutoMode: "disable" };
   writeWhole(probeFile, `${JSON.stringify(settings, null, 2)}\n`);

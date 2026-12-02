@@ -178,6 +178,73 @@ describe("RK21's harness: only a project in the work folder (D2)", () => {
     assert.notEqual(ran.status, 0);
     assert.match(ran.stderr, /BRIMM Video's folder/);
   });
+  it("refuses a project in the work folder's own places (.reel-kit, .toolchain, .runs), one that is no folder, and one with no public/index.html (V29)", () => {
+    const w = world();
+    const work = workFolder(w.home);
+    const noPage = join(work, "RK21 spike", "no page");
+    mkdirSync(join(noPage, "public"), { recursive: true });
+    for (const at of [join(reelKitHome(w.home), "tools"), join(work, ".toolchain", "x"), join(work, ".runs", "x")]) {
+      mkdirSync(join(at, "public"), { recursive: true });
+      writeFileSync(join(at, "public", "index.html"), "<!doctype html>\n");
+    }
+    for (const [project, said] of [[join(reelKitHome(w.home), "tools"), /\.reel-kit/], [join(work, ".toolchain", "x"), /\.toolchain/], [join(work, ".runs", "x"), /\.runs/],
+      [join(w.project, "public", "index.html"), /not a folder/], [noPage, /public\/index\.html/]]) {
+      const ran = run(["prepare", project], w.env);
+      assert.notEqual(ran.status, 0, `${project}: ${ran.stdout}`);
+      assert.match(ran.stderr, said, project);
+      assert.equal(ran.stderr.trim().split("\n").length, 1, ran.stderr);
+    }
+    assert.equal(existsSync(settingsFileOf(w.home, "rk21")), false);
+  });
+});
+
+/** Whether the disk under `path` takes another case of a name for the same one (APFS as macOS sets it up), so that a test of case
+    variants means something there. */
+const caseBlind = (path) => {
+  const other = path.replace(/[a-z]/g, (c) => c.toUpperCase());
+  return other !== path && existsSync(other) && realpathSync.native(other) === realpathSync.native(path);
+};
+/** The same path with one name's case changed: `name` (a name in it) in capitals. */
+const recased = (path, name) => path.replace(name, name.toUpperCase());
+
+describe("RK21's harness: the same folder in another case is the same folder (V12, V29)", () => {
+  it("refuses RK21_HOME as the real home spelt in another case", (t) => {
+    const w = world();
+    if (!caseBlind(w.home)) return t.skip("this disk tells cases apart");
+    // homedir() follows HOME: here the made-up home stands for the real one, and RK21_HOME is it in capitals.
+    const ran = run(["serve", "/nowhere/at all"], { HOME: w.home, RK21_HOME: w.home.toUpperCase(), RK21_SANDBOX_EXEC: w.sandboxExec });
+    assert.equal(ran.status, 2, ran.stdout + ran.stderr);
+    assert.equal(ran.stdout, "");
+    assert.match(ran.stderr, /real home/);
+  });
+  it("refuses a project in the drop folder spelt in another case, and in .reel-kit spelt in another case", (t) => {
+    const w = world();
+    if (!caseBlind(w.home)) return t.skip("this disk tells cases apart");
+    const settings = join(w.home, "Library", "Application Support", "BRIMM Video", "settings.json");
+    const s = JSON.parse(readFileSync(settings, "utf8"));
+    const drop = join(workFolder(w.home), "Drop");
+    mkdirSync(join(drop, "x", "public"), { recursive: true });
+    writeFileSync(join(drop, "x", "public", "index.html"), "<!doctype html>\n");
+    writeFileSync(settings, `${JSON.stringify({ ...s, dropPath: drop })}\n`);
+    const tools = join(reelKitHome(w.home), "tools");
+    mkdirSync(join(tools, "public"), { recursive: true });
+    writeFileSync(join(tools, "public", "index.html"), "<!doctype html>\n");
+    for (const [project, said] of [[join(workFolder(w.home), "drop", "x"), /drop folder/], [join(workFolder(w.home), ".REEL-KIT", "tools"), /\.reel-kit/]]) {
+      const ran = run(["prepare", project], w.env);
+      assert.notEqual(ran.status, 0, `${project}: ${ran.stdout}`);
+      assert.match(ran.stderr, said, project);
+      assert.equal(ran.stderr.trim().split("\n").length, 1, ran.stderr);
+    }
+    assert.equal(existsSync(settingsFileOf(w.home, "rk21")), false);
+  });
+  it("takes the test project spelt in another case as the test project", (t) => {
+    const w = world();
+    if (!caseBlind(w.home)) return t.skip("this disk tells cases apart");
+    const ran = run(["probe", recased(w.project, "RK21 spike"), "/bin/echo", "hi"], w.env);
+    assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+    const [call] = w.claudeRuns();
+    assert.equal(call.cwd, w.project, "it is run in the project as the disk spells it");
+  });
 });
 
 describe("RK21's harness: prepare says every place a run leaves something (D3)", () => {
@@ -188,10 +255,36 @@ describe("RK21's harness: prepare says every place a run leaves something (D3)",
     const rk = reelKitHome(w.home);
     for (const place of [settingsFileOf(w.home, "rk21"), hfProfileFile(w.home, "rk21"), join(dirname(settingsFileOf(w.home, "rk21")), "rk21.probe.json"),
       workerTmp(w.home, "rk21"), join(workerTmp(w.home, "rk21"), "hf-ask"), answersDirOf(rk, "rk21"), join(w.project, "snapshots"), join(w.project, ".transcode-cache"),
-      join(w.home, ".claude", "projects", w.project.replace(/[/ ]/g, "-"))]) {
+      join(w.home, ".claude", "projects", w.project.replace(/[/ ]/g, "-")), join(w.home, ".claude", "shell-snapshots"), join(w.home, ".claude", "session-env"),
+      join(w.home, ".claude", "sessions"), join(w.home, ".claude", "file-history"), join(w.home, ".claude", "debug"), join(w.home, ".claude.json")]) {
       assert.ok(ran.stdout.includes(place), `${place} in:\n${ran.stdout}`);
     }
   });
+});
+
+describe("RK21's harness: a temp folder that can't be made fresh (V27)", () => {
+  for (const command of ["prepare", "serve"]) {
+    it(`${command} says so in one plain line, with no stack, and ends 1`, () => {
+      const w = world();
+      // What an earlier run left in the temp folder can't be taken away: here, its parent takes no changes.
+      const tmp = workerTmp(w.home, "rk21");
+      mkdirSync(tmp, { recursive: true });
+      writeFileSync(join(tmp, "left over"), "x");
+      chmodSync(dirname(tmp), 0o555);
+      let ran;
+      try {
+        ran = run([command, w.project], w.env);
+      } finally {
+        chmodSync(dirname(tmp), 0o755);
+      }
+      assert.equal(ran.status, 1, ran.stdout + ran.stderr);
+      assert.equal(ran.stderr.trim().split("\n").length, 1, ran.stderr);
+      assert.ok(ran.stderr.includes(tmp), ran.stderr);
+      assert.match(ran.stderr, /could not be made fresh/);
+      assert.ok(!/^\s+at /m.test(ran.stderr), ran.stderr);
+      assert.ok(!ran.stdout.includes("Serving."), ran.stdout);
+    });
+  }
 });
 
 describe("RK21's harness: probe, the worker's sandbox without its guard (D4)", () => {
@@ -224,6 +317,13 @@ describe("RK21's harness: probe, the worker's sandbox without its guard (D4)", (
     const denied = call.args.slice(call.args.indexOf("--disallowedTools") + 1);
     assert.ok(!denied.includes("Bash"));
     for (const tool of ["Read", "Edit", "Write", "Glob", "Grep", "Agent", "WebFetch"]) assert.ok(denied.includes(tool), tool);
+    // Every rule the worker is denied (its Edit() rules for Studio's own names among them, which Claude Code merges into the sandbox)
+    // is the probe's too, in its settings and on its command line: its sandbox is the worker's own (V11).
+    assert.ok(worker.permissions.deny.some((rule) => rule.startsWith("Edit(")), "the worker has Edit() rules to compare");
+    for (const rule of worker.permissions.deny) {
+      assert.ok(probe.permissions.deny.includes(rule), `settings: ${rule}`);
+      assert.ok(denied.includes(rule), `command line: ${rule}`);
+    }
     const lines = call.prompt.trim().split("\n");
     assert.equal(lines.length, 2);
     assert.match(lines[0], /Bash/);
