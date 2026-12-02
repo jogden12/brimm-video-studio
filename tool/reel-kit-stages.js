@@ -18,7 +18,7 @@ import { chmodSync, closeSync, copyFileSync, cpSync, existsSync, mkdirSync, open
 import { createHash } from "node:crypto";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { binDir, folderFingerprint, hfCli, hfDir, kitDir, leftover, npxShim, reelKitEnv, reelKitHome } from "./reel-kit.js";
+import { binDir, filesUnder, folderFingerprint, hfCli, hfDir, kitDir, leftover, manifestFingerprint, npxShim, reelKitEnv, reelKitHome } from "./reel-kit.js";
 import { PIN as HF_PIN } from "./hyperframes.js";
 import { sha256Of } from "./setup/install.js";
 import { workFolder } from "./settings.js";
@@ -169,8 +169,11 @@ const kit = {
   here(ctx) {
     if (kindOf(ctx.paths.kit) !== "folder" || kindOf(ctx.paths.license) !== "file" || kindOf(ctx.drop.license) !== "file") return false;
     if (!readFileSync(ctx.paths.license).equals(readFileSync(ctx.drop.license))) return false;
+    // Reel Kit's own check imports its Python, which leaves __pycache__ folders in the kit; only this look leaves them out (C11). The
+    // fingerprint itself keeps them, since it checks a download against its pin and a .pyc can be loaded without its .py.
+    const pycache = (rel) => basename(rel) === "__pycache__" && kindOf(join(ctx.paths.kit, rel)) === "folder";
     try {
-      return folderFingerprint(ctx.paths.kit) === ctx.drop.fingerprint;
+      return manifestFingerprint(filesUnder(ctx.paths.kit, { skip: pycache })) === ctx.drop.fingerprint;
     } catch {
       return false;
     }
