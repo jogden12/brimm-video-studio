@@ -1,6 +1,8 @@
-// The update check of an installed BRIMM Video Studio: it reads the Sparkle appcast at build.feed at most once in its longest age, a day
-// unless told, keeps what it read in Application Support, and gives the line to tell. It sends a plain User-Agent and nothing else about the
-// Mac. It never throws, and git is never run.
+// The update check of an installed BRIMM Video Studio: whether a newer build is ready for this Mac (checkForUpdate, which upkeep asks).
+// It reads the Sparkle appcast at build.feed at most once in its longest age, a day unless told, and keeps what it read in Application
+// Support. It gives no line to tell: `behind` says nothing of versions on an installed Mac, and asks the feed nothing. Its appcast reader
+// (appcastItems) is the release scripts' and fleet.js's too. It sends a plain User-Agent and nothing else about the Mac. It never throws,
+// and git is never run.
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { VERSION, isInstalled } from "./build.js";
