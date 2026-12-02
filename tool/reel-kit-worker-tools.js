@@ -6,8 +6,9 @@
 // tool/reel-kit/worker-guard.mjs, that answers every call by `workerDecision`, and Claude Code's own OS sandbox around every command
 // (workerSandbox): no network, writes only in the project and the run's temp folder, no reads of the gated places. The sandbox is the
 // real limit: every pipeline script runs the project's edit.py, which the worker writes, so a script the hook lets run can do whatever
-// Python can. The hook is a guardrail on top. Whether HyperFrames' headless Chrome works inside this sandbox is the by-hand spike RK21,
-// before any real run. The lists and the hook's table both come from WORKER_TOOLS, so they cannot drift; the hook is the stricter of
+// Python can. The hook is a guardrail on top. HyperFrames' headless Chrome can't run inside this sandbox (RK21's first run, 2026-11-24),
+// and nothing is let out of it: the worker's npx asks Studio, and Studio runs every HyperFrames call itself, under its own profile and
+// by this same table (hfDecision below; reel-kit-hf.js). The lists and the hook's table both come from WORKER_TOOLS, so they cannot drift; the hook is the stricter of
 // the two, as it judges every path by its real path. It never says "allow": a call it lets pass is still the lists' to allow.
 //
 // What it allows, and nothing else:
@@ -589,9 +590,11 @@ const HOME_READS = Object.freeze([".venv", ".venv-mp", "tools", "models", "vendo
     `facts`: settings.js factsOf), the checkout, the worker settings' folder and her folder, as her folder's open lock has them (studio.js
     openSettingsOf); and only these are let back in, as the open lock's allowRead carves out of its denyRead: the project, the run's temp
     folder, the kit, Reel Kit's own HyperFrames, HyperFrames' Chrome (~/.cache/hyperframes/chrome alone: its history/ holds every
-    HyperFrames project on the Mac; fonts/ and background-removal/ wait on RK21), REEL_KIT_HOME's HOME_READS and the three places
+    HyperFrames project on the Mac; fonts/ and background-removal/ were not needed in RK21's first run), REEL_KIT_HOME's HOME_READS and the three places
     Bash itself needs (places.js bashNeeds). The app's credentials (environment.json's deny list) are taken from every command, as the
-    open lock takes them. Whether HyperFrames' headless Chrome runs inside it is the by-hand spike RK21. */
+    open lock takes them. HyperFrames' headless Chrome can't run inside it (RK21's first run), and it is not widened for it: no
+    `excludedCommands`, no `allowLocalBinding`, no `allowMachLookup`. Studio runs HyperFrames itself (reel-kit-hf.js), and the profile it
+    runs it in reads these same lists (reel-kit-profile.js), which is why HyperFrames' places stay readable here. */
 export function workerSandbox({ checkout, project, kit, rkHome, facts, tmp }) {
   if (!facts || typeof facts.home !== "string" || typeof facts.root !== "string") throw new Error("workerSandbox: this Mac's facts (settings.js factsOf) are needed");
   if (typeof tmp !== "string" || !isAbsolute(tmp)) throw new Error("workerSandbox: tmp must be a whole path");

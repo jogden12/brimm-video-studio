@@ -407,6 +407,9 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
       await until(() => s.answered(id));
       assert.equal(s.answer(id).code, "126");
       assert.deepEqual(s.hfRuns(), []);
+      await new Promise((r) => setTimeout(r, 100));
+      assert.deepEqual(s.said.filter((line) => /could not be answered/.test(line)), [], "it is answered once");
+      assert.equal(s.said.filter((line) => /could not be started/.test(line)).length, 1);
     } finally {
       await s.server.stop();
     }

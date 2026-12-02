@@ -115,6 +115,15 @@ Lessons from the repo's review notes, the 5 Nov team review, the Mac app reviews
 - **Lesson:** A process a worker starts with `setsid` (or anything that leaves its process group) survives the group kill: `killGroup` stops only the group, and `stopHolders` names holders in the log but stops none.
   - **Why:** Known limit from final review A of Reel Kit in Studio (2026-11-23); the per-step checks (ownEntries, sweepOwn) are what is left.
   - **Source:** Reel Kit in Studio final review A. **Times:** 1.
+- **Lesson:** Before a rule is built around the commands a worker runs, find every place the kit it runs starts that program itself: a rule on the worker's own commands (the hook, a command let out of the sandbox) never reaches a child of a script.
+  - **Why:** RK21's first plan was one HyperFrames wrapper in `sandbox.excludedCommands`. Reel Kit's `storyboard.py`, `fxsandbox.py`, `fxclip.py` and `board.py` start HyperFrames from inside Python, through the `npx` on PATH, so no storyboard could have been made. Found by reading Reel Kit's `common.py` before building.
+  - **Source:** Reel Kit build ledger, "RK21, option 1 built" (2026-12-01). **Times:** 1.
+- **Lesson:** A program a test stands in for is passed all the way down: when a function hands only named `deps` on to the next, a new one left out runs the real program in the test, with no failure to say so.
+  - **Why:** `runJob` passes `work` a list of its own; `sandboxExec` was not on it, so one test of the worker's HyperFrames calls ran macOS's real `sandbox-exec` on the stand-in (seen only because the real profile refused the stand-in's log). Fixed before it was committed.
+  - **Source:** Reel Kit build ledger, "RK21, option 1 built" (2026-12-01). **Times:** 1.
+- **Lesson:** Code outside a sandbox that answers code inside it writes its answers where the sandboxed code can read and never write, and only reads in the folder the sandboxed code writes: never a write, a delete or a move there.
+  - **Why:** The worker may write its temp folder, so an answer written beside a request could be led anywhere by a link put in its place. Studio's HyperFrames answers go to `.reel-kit/tools/studio/hf-answers/`, and it stops serving once the requests' folder is no longer the one it made.
+  - **Source:** Reel Kit build ledger, "RK21, option 1 built" (2026-12-01). **Times:** 1.
 - **Lesson:** Never put a headless run's allow rules on its command line (`--allowedTools`): in `-p` a settings file that fails its check is passed over silently, and the command-line allow list then holds without the file's sandbox and hook. Allow rules live only in the settings file; deny rules may go on both.
   - **Source:** Reel Kit in Studio final review A1 (2026-11-23). **Times:** 1.
 - **Lesson:** Words withdrawn from BRIMM Ops are cleared in every copy (the second backup place, and Dropbox's version history by hand), and the withdraw tool says loudly when it stopped early.

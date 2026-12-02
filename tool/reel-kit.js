@@ -199,6 +199,19 @@ export function reelKitEnv(options) {
     answers (in REEL_KIT_HOME's tools/, which the worker may read and never write). reel-kit-hf.js serves them. */
 export const HF_ASK = "STUDIO_HF_ASK";
 export const HF_ANSWERS = "STUDIO_HF_ANSWERS";
+/** Whether this Mac's npx (the file in Reel Kit's tools/bin) is one that asks Studio inside a worker: a Reel Kit set up before RK21's
+    option 1 has one that would start HyperFrames itself, in the worker's sandbox, where its Chrome can't run. The install's own look
+    (reel-kit-stages.js binHolds) compares the whole text; this asks only that both folders are read, so that a worker is not started
+    on a Mac where the answer is no. */
+export function npxAsks(home) {
+  try {
+    const text = readFileSync(join(binDir(home), "npx"), "utf8");
+    return text.includes(`"$${HF_ASK}"`) && text.includes(`"$${HF_ANSWERS}`);
+  } catch {
+    return false;
+  }
+}
+
 /** How many times the npx looks for Studio's answer, five times a second, before it gives up: three hours. Studio answers every
     request it takes long before that (reel-kit-hf.js HF_MS). */
 const ASK_LOOKS = 54000;

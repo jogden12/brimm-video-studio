@@ -21,9 +21,12 @@ The job below names them, each spelled exactly as you must spell it:
 A guard answers every tool call before it runs, yours and your helper agents'. It refuses anything not on this list, and a call it
 refuses is not tried another way. Every command also runs in Claude Code's sandbox: no network at all, writes only in `PROJECT`
 and your temporary folder (`TMPDIR`), never Studio's own files there, and nothing in the home folder readable but `PROJECT`, `KIT`,
-Reel Kit's own tools and HyperFrames. (By hand, RK21, before Studio's first real run: whether HyperFrames' headless browser runs inside
-this sandbox with only its `~/.cache/hyperframes/chrome` readable, or also needs `fonts/` or `background-removal/` there; and a
-real worker killed mid-step, with `ps -o pid,pgid,command` showing nothing of its process group left.) Studio looks over the project
+Reel Kit's own tools and HyperFrames. HyperFrames' headless browser can't run inside this sandbox, so Studio runs HyperFrames for you:
+`"BIN/npx"` starts nothing itself, it hands the call to Studio and waits for what HyperFrames printed and how it ended. Studio checks
+each call against this same list and runs it in a sandbox of its own (no internet, writes only in `PROJECT` and `TMPDIR`). Reel Kit's
+own scripts that use HyperFrames (`storyboard.py`, `fxsandbox.py`, `fxclip.py`, and `board.py` in a style job) go the same way, with
+nothing for you to do. A HyperFrames call that ends 126 with "Studio's Reel Kit worker does not run HyperFrames that way" was refused:
+it is not tried another way. Studio looks over the project
 before and after every run, once your process group has stopped (a process still holding the project open is noted, not stopped): one of Studio's
 own names anywhere in it, in any case or any letters the Mac's disk takes for the same name, that Studio did not write itself (it
 keeps its own list, where you can't reach it) is moved out of the project, to a place of Studio's you can't reach, and fails the run.
@@ -47,7 +50,7 @@ keeps its own list, where you can't reach it) is moved out of the project, to a 
     `mp3`, `image2`, `png` and the like; never `tee`, `concat`, `hls`, `segment` or `lavfi`).
   - `"BIN/npx" -y hyperframes@0.8.139 check`, `lint` or `snapshot …`, run in `PROJECT/public` or a folder under
     `PROJECT/cards/` or `PROJECT/fx/`. To get there, `cd "<that folder>"` on its own first. Never `--url`, `publish` or anything of
-    the cloud.
+    the cloud. (Studio runs it, as said above: the command is the same.)
   - `"BIN/npx" -y hyperframes@0.8.139 render … -o <id>.mp4` only for a card: run in its own folder under `PROJECT/cards/`, with one
     `-o` (or `--output`) inside that same folder. Never a render of the video, in `public/` or anywhere else: Studio renders it.
   - `/bin/cp "<source>" "<destination>"`, or `/bin/cp -R …` for a folder: one source, from `KIT`, `PROJECT` or `REEL_KIT_HOME`'s

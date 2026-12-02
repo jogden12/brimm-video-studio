@@ -1,6 +1,11 @@
 # Progress
 
-Where Studio stands. Last brought up to date on 2026-11-24 (main at 2570bf1); the sections below 2026-11-24's were written on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
+Where Studio stands. Last brought up to date on 2026-12-01 (the RK21 section only); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
+
+## 2026-12-01: RK21's option 1 is built, not merged
+
+- **Built on the branch `claude/vigorous-torvalds-11a69a`, test first, as a pull request against main** (Jason's yes merges). Studio runs every HyperFrames call of the Reel Kit worker itself: the worker's npx leaves a request and waits, and Studio's job runner checks it against the guard's table and runs it under its own `sandbox-exec` profile (the render's, with RK21's three additions). Nothing is let out of the worker's Claude Code sandbox, which is unchanged. Jason chose this on 2026-12-01 ("A: Studio runs every call") after a gap was found in the wrapper plan: Reel Kit's own `storyboard.py` and `fxclip.py` start HyperFrames themselves. The whole of it is in the build ledger, "RK21, option 1 built".
+- **Waits for the Mac Studio, each on Jason's yes:** merge; pull the live checkout; run `reelkit install` again there (the old npx is refused: no worker starts until it is written anew); then RK21's second run, on the By-Hand Checks page. No real Reel Kit edit or render runs before RK21 passes.
 
 ## 2026-11-24: where it stands before Jason travels
 

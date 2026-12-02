@@ -18,6 +18,8 @@
 //     nothing until it is killed),
 //     "hook" (before its steps, each call of CLAUDE_WORKER_CALLS, a JSON list, handed to the PreToolUse hook its --settings file names, as
 //     Claude Code does: `<command> <args…>` with the call on standard input),
+//     "hf" (at its first step, each call of CLAUDE_WORKER_HF, a JSON list of { cwd, args }, `cwd` inside the project, made through the npx
+//     first on PATH as `npx -y hyperframes@<CLAUDE_WORKER_HF_PIN> <args…>`, and what it gave back kept in the log as `hf`),
 //     "style" (a style job's steps as the worker would do them: at "style", CLAUDE_WORKER_STYLE, a JSON object, merged into
 //     <project>/style/style.json; at "board", a new board in <project>/style/board, as Reel Kit's board.py writes one).
 import { spawn, spawnSync } from "node:child_process";
@@ -44,10 +46,12 @@ const status = (value) => {
   writeFileSync(`${file}.tmp`, typeof value === "string" ? value : JSON.stringify(value));
   renameSync(`${file}.tmp`, file);
 };
-const seen = ["REEL_KIT_HOME", "HF_HUB_OFFLINE", "PIP_NO_INDEX", "UV_OFFLINE", "HOME", "PATH", "TMPDIR", "CLAUDE_CODE_TMPDIR"];
+const seen = ["REEL_KIT_HOME", "HF_HUB_OFFLINE", "PIP_NO_INDEX", "UV_OFFLINE", "HOME", "PATH", "TMPDIR", "CLAUDE_CODE_TMPDIR", "STUDIO_HF_ASK", "STUDIO_HF_ANSWERS"];
+/** What the worker's npx gave back for each call of the "hf" scenario. */
+const hfAnswers = [];
 function logged(extra = {}) {
   const env = Object.fromEntries(Object.keys(process.env).filter((k) => !k.startsWith("CLAUDE_WORKER_") && k !== "__CF_USER_TEXT_ENCODING").map((k) => [k, seen.includes(k) ? process.env[k] : "set"]));
-  if (process.env.CLAUDE_WORKER_LOG) appendFileSync(process.env.CLAUDE_WORKER_LOG, `${JSON.stringify({ args, cwd, prompt, env, stepsRun: ran, hook, ...extra })}\n`);
+  if (process.env.CLAUDE_WORKER_LOG) appendFileSync(process.env.CLAUDE_WORKER_LOG, `${JSON.stringify({ args, cwd, prompt, env, stepsRun: ran, hook, hf: hfAnswers, ...extra })}\n`);
 }
 
 /** Hand a tool call to the hook the settings file names, as Claude Code does, and say what it answered: "deny", "pass" or "blocked". */
@@ -116,6 +120,14 @@ for (const [i, step] of steps.entries()) {
     for (const [rel, to] of Object.entries(JSON.parse(process.env.CLAUDE_WORKER_LINKS ?? "{}"))) {
       mkdirSync(join(cwd, rel, ".."), { recursive: true });
       symlinkSync(to, join(cwd, rel));
+    }
+  }
+  if (scenario === "hf" && i === 0) {
+    // As a command of the worker's, or Reel Kit's Python, would: the npx first on PATH, in the folder named, in the worker's own environment.
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("CLAUDE_WORKER_")));
+    for (const one of JSON.parse(process.env.CLAUDE_WORKER_HF ?? "[]")) {
+      const got = spawnSync("npx", ["-y", `hyperframes@${process.env.CLAUDE_WORKER_HF_PIN}`, ...one.args], { cwd: join(cwd, one.cwd), env, encoding: "utf8" });
+      hfAnswers.push({ status: got.status, stdout: got.stdout, stderr: got.stderr });
     }
   }
   if (scenario === "stubborn" && i === 0) {

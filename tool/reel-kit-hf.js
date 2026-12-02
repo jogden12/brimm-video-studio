@@ -153,7 +153,11 @@ export function serveHyperframes({
         failed = e;
         if (!run.pid) finish(null, null);
       });
-      const finish = (code, signal) => {
+      let finished = false;
+      const finish = (code) => {
+        // A call that could not be started may say so twice (its error, then its close): it is answered once.
+        if (finished) return;
+        finished = true;
         clearTimeout(clock);
         active.delete(id);
         // Anything it left running in its group goes with it.

@@ -23,7 +23,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
 import { thisCheckout } from "./filing.js";
-import { binDir, kitDir, reelKitEnv, reelKitHome } from "./reel-kit.js";
+import { HF_ANSWERS, HF_ASK, binDir, hfCli, kitDir, npxAsks, reelKitEnv, reelKitHome } from "./reel-kit.js";
 import { compositionFingerprint, readCapped, readState, scaffold, writeState } from "./reel-kit-project.js";
 import { factsOf } from "./settings.js";
 import { JOBS, JOB_ENDS, notesOf, startFault, usageLimited, workerPrompt } from "./reel-kit-worker-jobs.js";
@@ -32,6 +32,8 @@ import { appsOwn, killGroup, noteOwn, stopHolders, sweepOwn, writeWhole } from "
 /** How a process group is stopped (reel-kit-worker-own.js), named here for the render. */
 export { killGroup };
 import { WORKER_TOOLS, styleWrapperOf, workerArgs, workerSettings } from "./reel-kit-worker-tools.js";
+import { answersDirOf, askDirOf, serveHyperframes } from "./reel-kit-hf.js";
+import { programsOf, renderProfile } from "./reel-kit-profile.js";
 import { isRunning } from "./run.js";
 import { findPrograms } from "./unedited.js";
 
@@ -110,6 +112,12 @@ export function wasOpened(home, slug) {
 }
 /** Mark that Studio opened the project `slug` in the app at `at` (an ISO time), keeping the times before. */
 export const markOpened = (home, slug, at) => writeWhole(openedFile(home, slug), `${JSON.stringify({ opened: [...openedTimes(home, slug), at] }, null, 2)}\n`);
+/** Where Studio's sandbox-exec profile for the HyperFrames calls of the project `slug`'s worker is written (reel-kit-hf.js): beside the
+    worker's settings, out of the worker's reach. */
+export const hfProfileFile = (home, slug) => join(appSupport(home), "reel-kit-worker", `${settingsSlug(slug)}.hf.sb`);
+/** The HyperFrames calls Studio now runs for the Mac's one worker, `[{ pid, start }]`, each leading a process group of its own: kept so
+    that the next job stops what a runner that died left running (stopLeftOver). */
+export const hfRunningFile = (home) => join(appSupport(home), "reel-kit-hf.json");
 /** The record of the worker at work on this Mac, { pid, start, dir, at }: its `claude`, whose process group holds everything it started,
     so that a worker left running by a runner that died is found and stopped before the next one starts. */
 export const macWorkerFile = (home) => join(appSupport(home), "reel-kit-worker.json");
@@ -257,10 +265,14 @@ export function queuedFor(home, episode, key, alive = isRunning) {
 // --- The job ---
 
 /** The environment the worker runs in: Reel Kit's own (reel-kit.js reelKitEnv: offline, REEL_KIT_HOME, its tools/bin first), with the
-    user's name and temporary folder from `base` and zsh for its commands. Nothing of the chat it was started from. */
-function workerEnv({ home, node, base, tmp }) {
+    user's name and temporary folder from `base` and zsh for its commands, and the two folders its npx asks Studio for HyperFrames
+    through (reel-kit.js HF_ASK, HF_ANSWERS; reel-kit-hf.js). Nothing of the chat it was started from. */
+export function workerEnv({ home, node, base, tmp, slug }) {
   const named = Object.fromEntries(["USER", "LOGNAME"].filter((k) => typeof base[k] === "string" && base[k] !== "").map((k) => [k, base[k]]));
-  return { ...reelKitEnv({ home, node, base }), ...named, SHELL: "/bin/zsh", TMPDIR: tmp, CLAUDE_CODE_TMPDIR: tmp };
+  return {
+    ...reelKitEnv({ home, node, base }), ...named, SHELL: "/bin/zsh", TMPDIR: tmp, CLAUDE_CODE_TMPDIR: tmp,
+    [HF_ASK]: askDirOf(tmp), [HF_ANSWERS]: answersDirOf(reelKitHome(home), slug)
+  };
 }
 
 /** Make the run's temporary folder fresh: what an earlier run left there taken away (a link in its place taken away as a link). */
@@ -289,6 +301,19 @@ export async function stopLeftOver(home, { alive, startOf, grace, wait, log }) {
     await killGroup(left.pid, { grace, gone: () => !alive(left.pid), wait });
   }
   rmSync(macWorkerFile(home), { force: true });
+  // And the HyperFrames calls it ran for that worker (reel-kit-hf.js), each a process group of its own.
+  let calls = [];
+  try {
+    calls = JSON.parse(readCapped(hfRunningFile(home), 64 * 1024) ?? "[]");
+  } catch {
+    calls = [];
+  }
+  for (const call of Array.isArray(calls) ? calls.filter(isObject) : []) {
+    if (!surely(call.pid, call.start, alive, startOf)) continue;
+    log(`A HyperFrames call left running for a Reel Kit worker (process ${call.pid}) was stopped before the next one started.`);
+    await killGroup(call.pid, { grace, gone: () => !alive(call.pid), wait });
+  }
+  rmSync(hfRunningFile(home), { force: true });
 }
 
 /** Take the worker's status file away before a run, so that a step from an earlier job is never read as this one's. */
@@ -329,6 +354,12 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
   };
   if (!claude) return fail("no claude");
   if (!isObject(ctx.settings) || typeof ctx.settings.root !== "string") return fail("no settings");
+  // HyperFrames is Studio's to run (RK21, option 1): a Mac whose npx would start it itself, inside the worker's sandbox where its Chrome
+  // can't run, was set up before that. Nothing is started there.
+  if (!npxAsks(home)) {
+    log(`Reel Kit on this Mac was set up before Studio ran HyperFrames for it, so nothing was started for ${slug}: Jason sets Reel Kit up again first.`);
+    return fail("npx");
+  }
 
   // Studio's own names in the project that Studio did not write (ownFile is its list) are set aside, out of the project, before the run
   // and after it. What is found before it (left by a run whose runner died, say) refuses this run: nothing is started.
@@ -354,6 +385,11 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
   const facts = deps.facts ?? factsOf(home, ctx.settings, {});
   const settingsFile = settingsFileOf(home, slug);
   writeWhole(settingsFile, `${JSON.stringify(workerSettings({ checkout: ctx.checkout ?? thisCheckout(), node: ctx.node ?? process.execPath, ...tools, facts, tmp }), null, 2)}\n`);
+  // Every HyperFrames call of this run is Studio's to run, outside the worker's sandbox and inside Studio's own profile (reel-kit-hf.js):
+  // the render's profile, for this project and this temp folder, written out of the worker's reach.
+  const node = ctx.node ?? process.execPath;
+  const hfProfile = hfProfileFile(home, slug);
+  writeWhole(hfProfile, renderProfile({ checkout: ctx.checkout ?? thisCheckout(), ...tools, facts, tmp, programs: programsOf(home, node) }));
   const lists = WORKER_TOOLS({ ...tools, tmp });
   const carryOn = resume && typeof before.session === "string" ? before.session : null;
   let session = carryOn ?? randomUUID();
@@ -364,8 +400,22 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
   mark({ state: "working", job, step: from, pid: process.pid, why: "", session, needs: resume && Array.isArray(before.needs) ? before.needs : [] });
 
   // Its own process group, so that everything it starts (Python, ffmpeg, HyperFrames' browser) is stopped with it.
-  const env = workerEnv({ home, node: ctx.node ?? process.execPath, base: ctx.base ?? { HOME: home }, tmp });
-  const child = spawn(claude, args, { cwd: dir, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
+  const base = ctx.base ?? { HOME: home };
+  const env = workerEnv({ home, node, base, tmp, slug });
+  // Studio serves the worker's HyperFrames requests from before it starts until it has ended (stopped in the `finally` below).
+  const hf = serveHyperframes({
+    ask: askDirOf(tmp), answers: answersDirOf(reelKitHome(home), slug), profile: hfProfile, node, cli: hfCli(home), tools, name: slug,
+    env: { ...reelKitEnv({ home, node, base }), TMPDIR: tmp }, ...(deps.sandboxExec ? { sandboxExec: deps.sandboxExec } : {}),
+    every: Math.min(every, 200), grace, wait, startOf: (pid) => deps.startOf(pid, deps.run), log,
+    running: (list) => writeWhole(hfRunningFile(home), `${JSON.stringify(list)}\n`)
+  });
+  let child;
+  try {
+    child = spawn(claude, args, { cwd: dir, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
+  } catch (e) {
+    await hf.stop();
+    throw e;
+  }
   let exited = false;
   const closed = new Promise((done) => {
     child.on("error", () => done({ code: 127, signal: "" }));
@@ -476,6 +526,8 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
       // Its `claude` is gone before the project is looked over (it is, but when something threw).
       for (let waited = 0; waited < grace && !exited; waited += 25) await wait(25);
     }
+    // What Studio ran of HyperFrames for it goes too, before the project is looked over.
+    await hf.stop();
     // Studio's own names left anywhere in the project (a folder moved in, a link): each is set aside and named in the log, and the run
     // fails, also when something threw (the throw goes on its way after).
     planted = await look(`After the Reel Kit worker for ${slug} ended`);
@@ -545,7 +597,7 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
     `deps`: `claude` (the program; findPrograms' by default), `scaffold` and `scaffoldDeps`, `inLock` (a made project's last look, inside
     the lock: "" or why the job is not run), `alive`, `startOf` (processStart), `wait` (ms
     to a promise), `every` (how often, in ms, the lock and the status file are looked at), `limit`, `grace`, `facts` (settings.js factsOf of
-    ctx.settings by default), `log`, `run` (spawnSync: `lsof` and `ps`, for what holds the project open), and `started`, called with the `claude` pid once it runs (a test's, to throw there). `ctx`: `home`, `settings` (this Mac's: BRIMM Video's place for the sandbox), `checkout`, `node`, `base`. */
+    ctx.settings by default), `log`, `run` (spawnSync: `lsof` and `ps`, for what holds the project open), and `started`, called with the `claude` pid once it runs (a test's, to throw there). `sandboxExec`, the program Studio runs the worker's HyperFrames calls through (macOS's own by default; reel-kit-hf.js). `ctx`: `home`, `settings` (this Mac's: BRIMM Video's place for the sandbox), `checkout`, `node`, `base`. */
 export async function runJob(ctx, spec, deps = {}) {
   const {
     claude = findPrograms().claude, scaffold: make = scaffold, scaffoldDeps = {}, inLock, alive = isRunning, startOf = processStart,
@@ -617,7 +669,7 @@ export async function runJob(ctx, spec, deps = {}) {
       if (!isObject(made) || typeof made.dir !== "string") return { state: "failed", why: made?.why ?? "not made", step: "", dir: null };
       dir = made.dir;
     }
-    const ended = await work(ctx, { dir, job, notes: spec.notes ?? [], from, resume: spec.resume }, { claude, log, every, limit, grace, wait, alive, startOf, facts, run, started: deps.started });
+    const ended = await work(ctx, { dir, job, notes: spec.notes ?? [], from, resume: spec.resume }, { claude, log, every, limit, grace, wait, alive, startOf, facts, run, started: deps.started, sandboxExec: deps.sandboxExec });
     return { ...ended, dir, ...(made ? { made } : {}) };
   } finally {
     releaseEpisodeLock(lock, took.text);
