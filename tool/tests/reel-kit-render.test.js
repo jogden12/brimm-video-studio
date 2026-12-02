@@ -980,6 +980,43 @@ describe("a render's copy swapped for a link", () => {
   });
 });
 
+describe("the tests' own sandbox-exec, left by a run that was cut off (LEFT-1c)", () => {
+  it("takes its whole group with it once the run that started it is gone, so nothing a test started outlives it", { timeout: 60000 }, async () => {
+    // It leads the group of every render and every call a test starts: a run cut off (a time limit, Control-C) left the render in flight
+    // running for six hours and more, its npx waiting on an ask.
+    const home = mkdtempSync(join(tmpdir(), "rk render-"));
+    homes.push(home);
+    const profile = join(home, "p.sb");
+    writeFileSync(profile, "(version 1)\n");
+    const parent = spawnSync(process.execPath, ["-e", `
+      const { spawn } = require("node:child_process");
+      const box = spawn(process.execPath, [${JSON.stringify(SANDBOX)}, "-f", ${JSON.stringify(profile)}, "/bin/sleep", "600"], { detached: true, stdio: "ignore" });
+      box.unref();
+      setTimeout(() => {
+        process.stdout.write(String(box.pid));
+        process.exit(0);
+      }, 500);
+    `], { encoding: "utf8" });
+    const group = Number(parent.stdout);
+    assert.ok(group > 1, parent.stderr);
+    const members = () => spawnSync("/usr/bin/pgrep", ["-g", String(group)], { encoding: "utf8" }).stdout.trim();
+    let left = members();
+    for (let i = 0; i < 250 && left !== ""; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+      left = members();
+    }
+    try {
+      assert.equal(left, "", "the stand-in and the program it ran are gone once their parent is");
+    } finally {
+      try {
+        process.kill(-group, "SIGKILL");
+      } catch {
+        // gone
+      }
+    }
+  });
+});
+
 describe("a render is handed its sandbox program", () => {
   it("throws for a render that is handed none, before anything is marked or locked", async () => {
     const w = world();
