@@ -145,4 +145,26 @@ describe("the pipeline check", () => {
       assert.deepEqual(w.calls, []);
     }
   });
+  // CODES.pipeline has no code of its own for these, so they are told as no transcript: the check made none, and no program is
+  // blamed for what was not its doing.
+  it("blames no program when its temporary folder cannot be made, and takes no lock", async () => {
+    const w = world();
+    assert.equal(await runPipeline({ ...w.given, tmp: join(w.dir, "no-such-tmp") }), "fail:no-transcript");
+    assert.deepEqual(w.calls, []);
+    assert.equal(existsSync(runsFolder(w.home)), false);
+  });
+  it("blames no program when .runs cannot be made, and leaves no folder", async () => {
+    const w = world();
+    mkdirSync(w.home);
+    writeFileSync(join(w.home, "BRIMM Video Work"), "a file where the folder should be");
+    assert.equal(await runPipeline(w.given), "fail:no-transcript");
+    assert.deepEqual(w.calls, []);
+    assert.deepEqual(readdirSync(w.tmp), []);
+  });
+  it("blames no program when asking whether the Mac is idle throws, and makes nothing", async () => {
+    const w = world();
+    assert.equal(await runPipeline({ ...w.given, idle: () => { throw new Error("launchctl could not be asked."); } }), "fail:no-transcript");
+    assert.deepEqual(w.calls, []);
+    assert.deepEqual(readdirSync(w.tmp), []);
+  });
 });

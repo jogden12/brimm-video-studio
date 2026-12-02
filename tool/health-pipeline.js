@@ -120,7 +120,9 @@ export async function runPipeline({ home, tools, run = runProgram, idle = () => 
       rmSync(dir, { recursive: true, force: true });
     }
   } catch (e) {
-    // Anything unforeseen, a folder that cannot be made among them, is a failure of the pipeline, never a rejection.
-    return "fail:ffmpeg";
+    // Anything unforeseen (its temporary folder or .runs cannot be made, the idle check throws, a fault in this code) is a failure,
+    // never a rejection. CODES.pipeline has no code of its own for it: it is told as no transcript, since none was made, and never
+    // as a program's failure, which would send whoever reads the status file after a program that did nothing wrong.
+    return "fail:no-transcript";
   }
 }
