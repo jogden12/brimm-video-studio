@@ -6,12 +6,16 @@
 // and a small script for HyperFrames' program. Every test builds a temp home with a space in its name, as BRIMM Video Work has.
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { PIN, binDir, kitDir, reelKitHome, venvPython } from "../reel-kit.js";
-import { workFolder } from "../settings.js";
-import { STYLE_WORK, hfDecision, workerDecision } from "../reel-kit-worker-tools.js";
+import { fileURLToPath } from "node:url";
+import { realOf as realOfPlace } from "../places.js";
+import { HF_ANSWERS, HF_ASK, PIN, binDir, kitDir, reelKitEnv, reelKitHome, venvPython } from "../reel-kit.js";
+import { answersDirOf, askDirOf, serveHyperframes } from "../reel-kit-hf.js";
+import { isRunning } from "../run.js";
+import { factsOf, workFolder } from "../settings.js";
+import { STYLE_WORK, hfDecision, workerDecision, workerSandbox } from "../reel-kit-worker-tools.js";
 
 const homes = [];
 after(() => {
@@ -152,5 +156,259 @@ describe("what Studio runs of HyperFrames for the worker: the guard's table, and
     assert.equal(bash(`${npx} render -q looks --quiet -w 3 -o "${join(sb, "clips", "a.mp4")}"`, join(sb, "clip")), "deny");
     assert.equal(bash(`${npx} render -o video.mp4`, join(w.project, "public")), "deny");
     assert.equal(bash(`${npx} publish`, join(w.project, "public")), "deny");
+  });
+});
+
+// --- Studio serves the requests ---
+
+const SANDBOX = fileURLToPath(new URL("./stand-ins/sandbox-exec.mjs", import.meta.url));
+const CHECKOUT = fileURLToPath(new URL("../../", import.meta.url)).replace(/\/$/, "");
+const SLUG = "abc123-reel-2-v1";
+const lines = (path) => (existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+const until = async (test, what = "it happened in time") => {
+  for (let i = 0; i < 600 && !test(); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(test(), what);
+};
+
+/** A made-up Mac with Studio serving one run's requests: a stand-in for HyperFrames' program (it writes each run to a log: its words, its
+    folder and the names of its environment; `check` prints a line, `lint` fails with 3, `snapshot` writes a frame in its folder, and a
+    word `wait` makes it write its pid and stay until it is stopped), started through the stand-in sandbox-exec. */
+function serving(more = {}) {
+  const w = world();
+  const hfLog = join(w.home, "hyperframes.log");
+  const sandboxLog = join(w.home, "sandbox-exec.log");
+  const cli = join(w.home, "hyperframes.mjs");
+  writeFileSync(cli, `import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(hfLog)}, JSON.stringify({ args, cwd: process.cwd(), env: Object.keys(process.env).sort(), tmp: process.env.TMPDIR }) + "\\n");
+if (args.includes("wait")) {
+  writeFileSync("pid.txt", String(process.pid));
+  process.on("SIGTERM", () => {});
+  setInterval(() => {}, 1000);
+} else if (args[0] === "lint") {
+  process.stderr.write("1 error\\n");
+  process.exit(3);
+} else if (args[0] === "snapshot") {
+  mkdirSync("snapshots", { recursive: true });
+  writeFileSync("snapshots/frame-0.png", "a frame");
+  process.stdout.write("1 frame\\n");
+} else if (args[0] === "check" && args.includes("loud")) {
+  process.stdout.write("x".repeat(3 << 20));
+} else process.stdout.write("9 layout samples\\n");
+`);
+  const sandboxExec = join(w.home, "sandbox-exec");
+  writeFileSync(sandboxExec, `#!/bin/sh\nSANDBOX_EXEC_LOG='${sandboxLog}' exec '${process.execPath}' '${SANDBOX}' "$@"\n`);
+  chmodSync(sandboxExec, 0o755);
+  const tmp = join(w.rkHome, "tmp", SLUG);
+  mkdirSync(tmp, { recursive: true });
+  const ask = askDirOf(tmp);
+  const answers = answersDirOf(w.rkHome, SLUG);
+  const profile = join(w.home, "Library", "Application Support", "BRIMM Video", "reel-kit-worker", `${SLUG}.hf.sb`);
+  mkdirSync(dirname(profile), { recursive: true });
+  writeFileSync(profile, "(version 1)\n(deny default)\n; a made-up profile\n");
+  const said = [];
+  const kept = [];
+  const env = { ...reelKitEnv({ home: w.home, node: process.execPath, base: { HOME: w.home } }), TMPDIR: tmp };
+  const server = serveHyperframes({
+    ask, answers, profile, node: process.execPath, cli, env, tools: more.tools ?? w.ctx, sandboxExec, every: 10, grace: 200,
+    wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))), log: (line) => said.push(line), running: (list) => kept.push(list), ...more.deps
+  });
+  let n = 0;
+  /** Leave a request as the worker's npx does: whole, under another name first. Its id. */
+  const request = (cwd, args, id = `Req${String(++n).padStart(9, "0")}`) => {
+    writeFileSync(join(ask, `new.${id}`), [cwd, ...args].map((line) => `${line}\n`).join(""));
+    renameSync(join(ask, `new.${id}`), join(ask, `${id}.ask`));
+    return id;
+  };
+  const answered = (id) => existsSync(join(answers, id, "code"));
+  const answer = (id) => ({ out: readFileSync(join(answers, id, "out"), "utf8"), err: readFileSync(join(answers, id, "err"), "utf8"), code: readFileSync(join(answers, id, "code"), "utf8") });
+  return { ...w, server, ask, answers, profile, tmp, cli, said, kept, request, answered, answer, hfRuns: () => lines(hfLog), sandboxRuns: () => lines(sandboxLog) };
+}
+
+describe("Studio serves the worker's HyperFrames requests, outside the worker's sandbox and inside its own profile", () => {
+  it("runs an allowed request through sandbox-exec with its profile, in the folder asked, and answers with what it printed and how it ended", async () => {
+    const s = serving();
+    try {
+      const pub = join(s.project, "public");
+      const id = s.request(pub, ["snapshot", "--at", "0.500,1.250", "--no-end", "--describe", "false"]);
+      await until(() => s.answered(id));
+      assert.deepEqual(s.answer(id), { out: "1 frame\n", err: "", code: "0" });
+      const [ran] = s.sandboxRuns();
+      assert.deepEqual(ran.args, ["-f", s.profile, process.execPath, s.cli, "snapshot", "--at", "0.500,1.250", "--no-end", "--describe", "false"]);
+      assert.match(ran.profile, /a made-up profile/);
+      const [hf] = s.hfRuns();
+      assert.equal(hf.cwd, realpathSync(pub));
+      assert.ok(existsSync(join(pub, "snapshots", "frame-0.png")));
+      // Reel Kit's own quiet environment, and never the two folders: HyperFrames run by Studio asks Studio for nothing.
+      assert.equal(hf.tmp, s.tmp);
+      assert.ok(hf.env.includes("HYPERFRAMES_NO_TELEMETRY") && hf.env.includes("REEL_KIT_HOME"));
+      assert.deepEqual(hf.env.filter((name) => name === HF_ASK || name === HF_ANSWERS || /ANTHROPIC|CLAUDE/.test(name)), []);
+      const failed = s.request(join(s.project, "cards", "c1"), ["lint"]);
+      await until(() => s.answered(failed));
+      assert.deepEqual(s.answer(failed), { out: "", err: "1 error\n", code: "3" });
+    } finally {
+      await s.server.stop();
+    }
+  });
+
+  it("refuses what the table refuses, running nothing, and says so to the worker and in the log", async () => {
+    const s = serving();
+    try {
+      const ids = [
+        s.request(join(s.project, "public"), ["render", "-o", "video.mp4"]),
+        s.request(join(s.project, "public"), ["publish"]),
+        s.request(s.outside, ["check"]),
+        s.request(join(s.project, "public"), ["snapshot", "--out", join(s.outside, "frames")])
+      ];
+      await until(() => ids.every(s.answered));
+      for (const id of ids) {
+        const a = s.answer(id);
+        assert.equal(a.code, "126", id);
+        assert.equal(a.out, "");
+        assert.match(a.err, /Studio's Reel Kit worker does not run HyperFrames that way/);
+      }
+      assert.deepEqual(s.sandboxRuns(), []);
+      assert.deepEqual(s.hfRuns(), []);
+      assert.equal(s.said.filter((line) => /refused/.test(line)).length, 4);
+      assert.ok(s.said.some((line) => line.includes("publish")), "the log names what was asked");
+    } finally {
+      await s.server.stop();
+    }
+  });
+
+  it("takes a request only as a plain file of the right name, once, and never through a link", async () => {
+    const s = serving();
+    try {
+      const pub = join(s.project, "public");
+      // Not requests: a name still being written, another ending, an id of the wrong shape, a folder, a link to a request elsewhere.
+      writeFileSync(join(s.ask, "new.Abcdefghijkl"), `${pub}\ncheck\n`);
+      writeFileSync(join(s.ask, "Abcdefghijkl.txt"), `${pub}\ncheck\n`);
+      writeFileSync(join(s.ask, "short.ask"), `${pub}\ncheck\n`);
+      mkdirSync(join(s.ask, "Folderfolder.ask"));
+      writeFileSync(join(s.outside, "elsewhere"), `${pub}\ncheck\n`);
+      symlinkSync(join(s.outside, "elsewhere"), join(s.ask, "Linkedlinked.ask"));
+      // Not readable as one: no line's end, nothing at all, far too large.
+      const cut = "Cutcutcutcut";
+      writeFileSync(join(s.ask, `${cut}.ask`), `${pub}\ncheck`);
+      const empty = "Emptyempty00";
+      writeFileSync(join(s.ask, `${empty}.ask`), "");
+      const large = "Largelarge00";
+      writeFileSync(join(s.ask, `${large}.ask`), `${pub}\ncheck\n${"x\n".repeat(60000)}`);
+      const good = s.request(pub, ["check"]);
+      await until(() => s.answered(good) && s.answered(cut) && s.answered(empty) && s.answered(large));
+      await new Promise((r) => setTimeout(r, 100));
+      assert.equal(s.hfRuns().length, 1, "only the one good request ran, once");
+      for (const id of [cut, empty, large]) assert.equal(s.answer(id).code, "126", id);
+      assert.deepEqual(readdirSync(s.answers).sort(), [cut, empty, large, good].sort());
+      // Studio takes nothing away from the folder the worker writes: it only reads there.
+      assert.ok(existsSync(join(s.ask, `${good}.ask`)) && existsSync(join(s.outside, "elsewhere")));
+    } finally {
+      await s.server.stop();
+    }
+  });
+
+  it("stops serving, and says so, once the requests' folder is no longer the folder it made", async () => {
+    const s = serving();
+    try {
+      const pub = join(s.project, "public");
+      const first = s.request(pub, ["check"]);
+      await until(() => s.answered(first));
+      // The worker may write its temp folder: it moves the folder away and puts a link to another in its place.
+      const planted = join(s.outside, "asks");
+      mkdirSync(planted);
+      writeFileSync(join(planted, "Plantedplant.ask"), `${pub}\ncheck\n`);
+      renameSync(s.ask, `${s.ask}.moved`);
+      symlinkSync(planted, s.ask);
+      await until(() => s.said.some((line) => /no longer/.test(line)));
+      await new Promise((r) => setTimeout(r, 100));
+      assert.ok(!s.answered("Plantedplant"));
+      assert.equal(s.hfRuns().length, 1);
+    } finally {
+      await s.server.stop();
+    }
+  });
+
+  it("writes its answers where the worker can't write, and makes that folder fresh", async () => {
+    const w = world();
+    assert.equal(answersDirOf(w.rkHome, SLUG), join(w.rkHome, "tools", "studio", "hf-answers", SLUG));
+    assert.equal(askDirOf("/a/tmp"), "/a/tmp/hf-ask");
+    assert.throws(() => answersDirOf(w.rkHome, "../x"));
+    const facts = factsOf(w.home, { root: join(w.home, "Dropbox", "BRIMM Video"), machine: "Mac Studio" }, { tmp: "/private/tmp", uid: 501, env: {} });
+    const box = workerSandbox({ checkout: CHECKOUT, project: w.project, kit: w.kit, rkHome: w.rkHome, facts, tmp: join(w.rkHome, "tmp", SLUG) }).filesystem;
+    const inside = (roots, path) => roots.some((root) => path === root || path.startsWith(`${root}/`));
+    const answers = realOfPlace(answersDirOf(w.rkHome, SLUG));
+    assert.ok(inside(box.allowRead, answers), "the worker reads Studio's answers");
+    assert.ok(!inside(box.allowWrite, answers), "and never writes them");
+    assert.ok(inside(box.allowWrite, realOfPlace(askDirOf(join(w.rkHome, "tmp", SLUG)))), "it writes its requests");
+    // An answer an earlier run left is gone when the next one starts serving.
+    const s = serving();
+    try {
+      const id = s.request(join(s.project, "public"), ["check"]);
+      await until(() => s.answered(id));
+    } finally {
+      await s.server.stop();
+    }
+    mkdirSync(s.ask, { recursive: true });
+    rmSync(s.ask, { recursive: true });
+    const again = serveHyperframes({ ask: s.ask, answers: s.answers, profile: s.profile, node: process.execPath, cli: s.cli, env: {}, tools: s.ctx, every: 10 });
+    try {
+      assert.deepEqual(readdirSync(s.answers), []);
+    } finally {
+      await again.stop();
+    }
+  });
+
+  it("runs a few at once, the rest in turn, and keeps a list of what runs for the next job to stop", async () => {
+    const s = serving({ deps: { atOnce: 2 } });
+    try {
+      const folders = ["public", "cards/c1", "cards/c2"].map((name) => join(s.project, name));
+      const ids = folders.map((folder) => s.request(folder, ["snapshot", "--describe", "wait"]));
+      await until(() => folders.slice(0, 2).every((folder) => existsSync(join(folder, "pid.txt"))));
+      await new Promise((r) => setTimeout(r, 150));
+      assert.ok(!existsSync(join(folders[2], "pid.txt")), "the third waits its turn");
+      assert.equal(s.kept.at(-1).length, 2);
+      for (const one of s.kept.at(-1)) assert.ok(Number.isInteger(one.pid) && one.pid > 0);
+      const pids = folders.slice(0, 2).map((folder) => Number(readFileSync(join(folder, "pid.txt"), "utf8")));
+      await s.server.stop();
+      await until(() => pids.every((pid) => !isRunning(pid)), "stopping takes what it runs with it, SIGTERM ignored or not");
+      assert.deepEqual(s.kept.at(-1), []);
+      assert.ok(!ids.some(s.answered), "a request cut short by the stop gets no answer: nothing waits for it");
+      assert.ok(!existsSync(join(folders[2], "pid.txt")), "and nothing more is started");
+    } finally {
+      await s.server.stop();
+    }
+  });
+
+  it("stops a call that runs too long and answers 124, and keeps only the end of a very long output", async () => {
+    const s = serving({ deps: { limit: 1000 } });
+    try {
+      const pub = join(s.project, "public");
+      const slow = s.request(pub, ["snapshot", "--describe", "wait"]);
+      await until(() => existsSync(join(pub, "pid.txt")));
+      assert.ok(!s.answered(slow), "no answer while it runs");
+      await until(() => s.answered(slow));
+      assert.equal(s.answer(slow).code, "124");
+      assert.match(s.answer(slow).err, /too long/);
+      const pid = Number(readFileSync(join(pub, "pid.txt"), "utf8"));
+      await until(() => !isRunning(pid));
+      const loud = s.request(pub, ["check", "loud"]);
+      await until(() => s.answered(loud));
+      assert.equal(s.answer(loud).code, "0");
+      assert.ok(s.answer(loud).out.length <= 1 << 20);
+    } finally {
+      await s.server.stop();
+    }
+  });
+
+  it("answers 126 when the sandbox program can't be started, never running HyperFrames without it", async () => {
+    const s = serving({ deps: { sandboxExec: "/nowhere/sandbox-exec" } });
+    try {
+      const id = s.request(join(s.project, "public"), ["check"]);
+      await until(() => s.answered(id));
+      assert.equal(s.answer(id).code, "126");
+      assert.deepEqual(s.hfRuns(), []);
+    } finally {
+      await s.server.stop();
+    }
   });
 });

@@ -320,3 +320,17 @@ export async function stopHolders({ dirs, said, run = spawnSync, startOf, spare 
     log(`${said}, what still holds the project open could not be named (${e.code || e.message}).`);
   }
 }
+
+/** Stop the process group `pid` leads, everything a worker started: SIGTERM, then SIGKILL once `gone()` or `grace` ms have passed. */
+export async function killGroup(pid, { grace, gone, wait }) {
+  const signal = (sig) => {
+    try {
+      process.kill(-pid, sig);
+    } catch {
+      // the group is gone
+    }
+  };
+  signal("SIGTERM");
+  for (let waited = 0; waited < grace && !gone(); waited += 25) await wait(25);
+  signal("SIGKILL");
+}

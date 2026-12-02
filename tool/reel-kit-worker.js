@@ -27,7 +27,10 @@ import { binDir, kitDir, reelKitEnv, reelKitHome } from "./reel-kit.js";
 import { compositionFingerprint, readCapped, readState, scaffold, writeState } from "./reel-kit-project.js";
 import { factsOf } from "./settings.js";
 import { JOBS, JOB_ENDS, notesOf, startFault, usageLimited, workerPrompt } from "./reel-kit-worker-jobs.js";
-import { appsOwn, noteOwn, stopHolders, sweepOwn, writeWhole } from "./reel-kit-worker-own.js";
+import { appsOwn, killGroup, noteOwn, stopHolders, sweepOwn, writeWhole } from "./reel-kit-worker-own.js";
+
+/** How a process group is stopped (reel-kit-worker-own.js), named here for the render. */
+export { killGroup };
 import { WORKER_TOOLS, styleWrapperOf, workerArgs, workerSettings } from "./reel-kit-worker-tools.js";
 import { isRunning } from "./run.js";
 import { findPrograms } from "./unedited.js";
@@ -269,20 +272,6 @@ export function freshTmp(tmp) {
     // none there
   }
   mkdirSync(tmp, { recursive: true });
-}
-
-/** Stop the process group `pid` leads, everything a worker started: SIGTERM, then SIGKILL once `gone()` or `grace` ms have passed. */
-export async function killGroup(pid, { grace, gone, wait }) {
-  const signal = (sig) => {
-    try {
-      process.kill(-pid, sig);
-    } catch {
-      // the group is gone
-    }
-  };
-  signal("SIGTERM");
-  for (let waited = 0; waited < grace && !gone(); waited += 25) await wait(25);
-  signal("SIGKILL");
 }
 
 /** Stop a worker an earlier runner left running (macWorkerFile), before this one starts: it is the Mac's one worker. Its own project's

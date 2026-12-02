@@ -33,22 +33,23 @@ import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { plainName } from "./app.js";
 import { releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
 import { thisCheckout } from "./filing.js";
-import { bashNeeds, bothSpellings, realOf as placeOf } from "./places.js";
-import { binDir, kitDir, reelKitEnv, reelKitHome, venvPython } from "./reel-kit.js";
+import { kitDir, reelKitEnv, reelKitHome, venvPython } from "./reel-kit.js";
 import { reelKitReady } from "./reel-kit-install.js";
 import { changedInApp, compositionFingerprint, readCapped, readState, writeState } from "./reel-kit-project.js";
 import { freshTmp, killGroup, macLock, macWorkerFile, processStart, settingsFileOf, stopLeftOver, sweepProject, workerTmp } from "./reel-kit-worker.js";
 import { holdersOf, stopHolders, writeWhole } from "./reel-kit-worker-own.js";
-import { OWN_NAMES, foldName, workerSandbox } from "./reel-kit-worker-tools.js";
+import { CHROME_NEEDS, MACH_SERVICES, SANDBOX_EXEC, programsOf, renderProfile } from "./reel-kit-profile.js";
+import { OWN_NAMES, foldName } from "./reel-kit-worker-tools.js";
 import { isRunning } from "./run.js";
 import { factsOf } from "./settings.js";
+
+/** The profile a render runs in, and macOS's own sandbox program: reel-kit-profile.js's, named here for those that read them of a render. */
+export { CHROME_NEEDS, MACH_SERVICES, SANDBOX_EXEC, renderProfile };
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
 /** What a render is, as the meta record says it: Reel Kit renders an upright 1080 by 1920 MP4. */
 export const RENDER_SETTINGS = Object.freeze({ format: "mp4", resolution: "1080x1920" });
-/** macOS's own sandbox program. */
-export const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 /** macOS's own program that moves a file to the Trash, as Finder does (macOS 15 and later). */
 const TRASH = "/usr/bin/trash";
 /** How long a render may run before it is stopped: three hours. A Reel renders in minutes. */
@@ -118,151 +119,10 @@ export function renderedChanged(dir, state) {
   return changedInApp(dir, state) === "changed" ? RENDER_SAY.changed(typeof state.name === "string" && state.name.trim() !== "" ? state.name : "This edit") : "";
 }
 
-// --- Where it runs ---
-
-/** The system places a render reads: its programs, libraries, frameworks and fonts, Homebrew's programs (Studio's node and ffmpeg on the
-    Mac Studio), the system's settings, time zones and shared caches, and its devices. */
-const SYSTEM_READS = Object.freeze(["/System", "/usr", "/bin", "/sbin", "/Library", "/opt/homebrew", "/private/etc", "/private/var/db/timezone", "/private/var/db/dyld", "/private/var/select", "/dev"]);
-/** The names of the system's own links and folders above those, which a program looks at to find its way. */
-const SYSTEM_LOOKS = Object.freeze(["/", "/etc", "/tmp", "/var", "/private", "/private/var", "/private/var/db"]);
-/** The system's devices a render may write to. */
-const DEVICE_WRITES = Object.freeze(["/dev/null", "/dev/zero", "/dev/tty", "/dev/dtracehelper"]);
-/** The system services a render may ask by name: the log, notifications, user and preference lookups, fonts, the GPU and Core Animation
-    that a headless Chrome and VideoToolbox ask for. None that reaches the network (no nsurlsessiond, mDNSResponder, trustd or networkd),
-    and none that starts a program outside the sandbox: Launch Services (launchservicesd, lsd.mapdb and coreservicesd) would let the
-    model-written edit.py `open` an app or a link, which runs outside it, and the window server is left out with them. RK21 settles the
-    list: it runs `open -g https://example.com` and `open -a TextEdit` inside the profile and expects both refused. */
-export const MACH_SERVICES = Object.freeze([
-  "com.apple.system.logger", "com.apple.logd", "com.apple.diagnosticd", "com.apple.system.notification_center", "com.apple.distributed_notifications@Uv3",
-  "com.apple.system.opendirectoryd.libinfo", "com.apple.system.opendirectoryd.membership", "com.apple.cfprefsd.daemon", "com.apple.cfprefsd.agent",
-  "com.apple.fonts", "com.apple.FontObjectsServer", "com.apple.SecurityServer", "com.apple.CARenderServer", "com.apple.MTLCompilerService",
-  "com.apple.gpumemd.source", "com.apple.PowerManagement.control", "com.apple.audio.coreaudiod", "com.apple.audio.audiohald"
-]);
-
-/** What HyperFrames' headless Chrome needs beyond the rest, as RK21's first run found (2026-11-24, the Mac Studio, the build ledger's
-    "RK21, first run"), and nothing wider: the network on this Mac's loopback alone (HyperFrames serves the composition to its Chrome from
-    `server.listen(0, "127.0.0.1")`, a port no rule can name, so the whole loopback: a known cost, as Jason chose, since it reaches every
-    service listening there), after the network is denied; Chrome's own Mach port rendezvous, registered and looked up by its prefix; and
-    `system-sched`, as HyperFrames' lint worker lowers its own priority (`process-info-setcontrol` and `process-info*` of `target self` were
-    each not enough). The internet stays out: RK21 found `curl` to a name or an address, Python's `urllib`, and `open` all refused. */
-export const CHROME_NEEDS = Object.freeze([
-  '(allow network-bind (local ip "localhost:*"))',
-  '(allow network-inbound (local ip "localhost:*"))',
-  '(allow network-outbound (remote ip "localhost:*"))',
-  '(allow mach-register (global-name-prefix "org.chromium.Chromium.MachPortRendezvousServer."))',
-  '(allow mach-lookup (global-name-prefix "org.chromium.Chromium.MachPortRendezvousServer."))',
-  "(allow system-sched)"
-]);
-
-/** A name in a regular expression that matches it in either case, letter by letter: `[cC][lL]…`, anything else escaped. */
-const anyCase = (name) => [...name].map((ch) => (ch.toLowerCase() !== ch.toUpperCase() ? `[${ch.toLowerCase()}${ch.toUpperCase()}]` : ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).join("");
-/** A path as the start of a regular expression, each character that means something in one escaped. */
-const literally = (path) => path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** A path as a string of the profile's language, between double quotes with `\` and `"` escaped. A control character in it (a new
-    line) throws: no path Studio makes holds one. */
-function quoted(path) {
-  if (typeof path !== "string" || !isAbsolute(path)) throw new Error(`renderProfile: ${JSON.stringify(path)} is not a whole path the profile can hold`);
-  return stringOf(path);
-}
-/** Any text as a string of the profile's language (a regular expression's, say), `\` and `"` escaped; a control character throws. */
-function stringOf(text) {
-  if (/\p{Cc}/u.test(text)) throw new Error(`renderProfile: ${JSON.stringify(text)} holds a character the profile can't`);
-  return `"${text.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
-}
-const unique = (list) => [...new Set(list)];
-const filter = (kind, paths) => unique(paths).map((path) => `(${kind} ${quoted(path)})`).join(" ");
-/** Every folder above `path`, up to and with /. */
-function above(path) {
-  const all = [];
-  for (let at = dirname(path); ; at = dirname(at)) {
-    all.push(at);
-    if (dirname(at) === at) return all;
-  }
-}
-
-/** The text of the sandbox-exec profile a render runs in, for the project it may write, `project` (the render's copy of the edit, inside
-    its fresh temp folder `tmp`), and the folders it may only read, `readOnly` (the edit's own project, whose source clip edit.py names),
-    from the inputs of the worker's sandbox (workerSandbox: `checkout`, `kit`, `rkHome`, this Mac's `facts`, settings.js factsOf) and its
-    very lists, in this order, the last rule that matches being the one that holds:
-    - nothing at all (deny default); then the processes, signals and system lookups a program needs, and the Mach services of MACH_SERVICES;
-    - reads of the system (SYSTEM_READS) and of each program in `programs` (real paths: Studio's node, the programs Reel Kit's tools/bin
-      links to), by the folder it is installed in unless that is the home or above it, then by itself;
-    - every read the worker's sandbox denies (the whole home in both spellings, the gated places, the checkout, the worker settings' folder
-      and her folder) denied;
-    - the folders above each place read back in looked at (their names only, never their contents), and the places the worker's sandbox
-      reads back in, but for the three of Claude Code's own (places.js bashNeeds), which no render needs: the project, `tmp`, KIT, Reel
-      Kit's HyperFrames, HyperFrames' Chrome and REEL_KIT_HOME's own folders; and `readOnly`, read and never written;
-    - writes of the project and `tmp` (the worker's allowWrite) and a few devices; then Studio's own names in both (the worker's
-      denyWrite) denied, and again at any depth under either, in either case, by a regular expression (the worker's Edit() rules do
-      that in its sandbox; the look over the project after the render, sweepProject, is for the spellings the disk folds that no
-      expression names);
-    - the network denied; then, last, what HyperFrames' Chrome needs (CHROME_NEEDS: loopback, its Mach port, its own priority). */
-export function renderProfile({ checkout, project, kit, rkHome, facts, tmp, programs = [], readOnly = [] }) {
-  const box = workerSandbox({ checkout, project, kit, rkHome, facts, tmp }).filesystem;
-  const claudeOwn = new Set(bashNeeds({ ...facts, folder: project }));
-  const reads = unique([...box.allowRead.filter((path) => !claudeOwn.has(path)), ...readOnly.map(placeOf)].flatMap(bothSpellings));
-  const writes = unique(box.allowWrite.flatMap(bothSpellings));
-  const homes = unique([facts.home, facts.claudeHome ?? facts.home]);
-  const installed = programs.filter((p) => typeof p === "string" && isAbsolute(p)).map((program) => {
-    const root = dirname(dirname(program));
-    const tooHigh = root === "/" || homes.some((home) => home === root || home.startsWith(`${root}/`));
-    return tooHigh ? { kind: "literal", path: program } : { kind: "subpath", path: root };
-  });
-  const looks = unique([...SYSTEM_LOOKS, ...[...reads, ...writes].flatMap(above)]);
-  const own = `(${OWN_NAMES.map(anyCase).join("|")})`;
-  const ownAnywhere = writes.map((root) => `(regex ${stringOf(`^${literally(root)}/(.*/)?${own}(/.*)?$`)})`).join(" ");
-  const lines = [
-    "(version 1)",
-    "(deny default)",
-    "(allow process-fork)",
-    "(allow process-exec)",
-    "(allow process-info* (target same-sandbox))",
-    "(allow signal (target same-sandbox))",
-    "(allow sysctl-read)",
-    "(allow user-preference-read)",
-    "(allow ipc-posix-shm*)",
-    "(allow ipc-posix-sem)",
-    "(allow iokit-open)",
-    "(allow file-ioctl)",
-    `(allow mach-lookup ${MACH_SERVICES.map((name) => `(global-name ${JSON.stringify(name)})`).join(" ")})`,
-    `(allow file-read* (literal "/") ${filter("subpath", SYSTEM_READS)})`,
-    ...(installed.length ? [`(allow file-read* ${installed.map(({ kind, path }) => `(${kind} ${quoted(path)})`).join(" ")})`] : []),
-    `(deny file-read* ${filter("subpath", box.denyRead)})`,
-    `(allow file-read-metadata ${filter("literal", looks)})`,
-    `(allow file-read* ${filter("subpath", reads)})`,
-    `(allow file-write* ${filter("subpath", writes)})`,
-    `(allow file-write-data ${filter("literal", DEVICE_WRITES)})`,
-    `(deny file-write* ${filter("subpath", box.denyWrite)})`,
-    `(deny file-write* ${ownAnywhere})`,
-    "(deny network*)",
-    ...CHROME_NEEDS
-  ];
-  return `${lines.join("\n")}\n`;
-}
+// --- Where it runs (the profile itself is reel-kit-profile.js's) ---
 
 /** Where a render's profile is written for the project `slug`: beside the worker's settings, out of the render's reach. */
 export const renderProfileFile = (home, slug) => join(dirname(settingsFileOf(home, slug)), `${slug}.render.sb`);
-
-/** The real paths of the programs a render runs that live outside the places it reads: Studio's node (`node`) and what each entry of Reel
-    Kit's tools/bin links to (its node, ffmpeg, ffprobe and Python; its npx is a file there). A link that leads nowhere is left out. */
-function programsOf(home, node) {
-  const found = [];
-  let inBin = [];
-  try {
-    inBin = readdirSync(binDir(home)).map((name) => join(binDir(home), name));
-  } catch {
-    // no tools/bin
-  }
-  for (const path of [node, ...inBin]) {
-    try {
-      found.push(realpathSync(path));
-    } catch {
-      // not there
-    }
-  }
-  return unique(found);
-}
 
 // --- The copies beside the source ---
 
