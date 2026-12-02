@@ -207,13 +207,13 @@ cp "$BUCKET/$path" "$out"
 `,
   );
   // notarytool answers with NOTARY_STATUS (Accepted unless said); stapler staple puts Contents/CodeResources into the app, and stapler
-  // validate passes only when it is there.
+  // validate passes only when it is there. NOTARY_WARNS, when set, is a line notarytool submit and wait also write on stderr.
   standIn(
     bin,
     "xcrun",
     `echo "xcrun $*" >> "$RAN"
 case "$1 $2" in
-  "notarytool submit"|"notarytool wait") printf '{"id":"${NOTARY_ID}","status":"%s","message":"x"}\\n' "\${NOTARY_STATUS:-Accepted}"; exit 0 ;;
+  "notarytool submit"|"notarytool wait") [ -n "\${NOTARY_WARNS:-}" ] && echo "$NOTARY_WARNS" >&2; printf '{"id":"${NOTARY_ID}","status":"%s","message":"x"}\\n' "\${NOTARY_STATUS:-Accepted}"; exit 0 ;;
   "notarytool log") echo "a made-up log"; exit 0 ;;
   "stapler staple") : > "$3/Contents/CodeResources"; exit 0 ;;
   "stapler validate") [ -f "$3/Contents/CodeResources" ]; exit $? ;;
@@ -452,6 +452,15 @@ describe("ship.sh", { skip: notAMac }, () => {
       assert.equal(existsSync(join(w.run, "notary-id.txt")), false);
       // The zip is the stapled app's: the copy that came out of it holds what stapler put in.
       assert.ok(existsSync(join(copy, "Contents", "CodeResources")));
+    }));
+
+  it("what notarytool writes on stderr is shown, and kept out of its answer", () =>
+    inWorld((w) => {
+      const warning = "notarytool: a made-up warning";
+      const r = w.ship(["--version", VERSION], { NOTARY_WARNS: warning });
+      assert.ok(pastStep7(r), said(r));
+      assert.ok(linesOf(said(r)).includes(warning), said(r));
+      assert.ok(!readFileSync(join(w.run, "notary.json"), "utf8").includes(warning));
     }));
 
   it("a notarization still in progress is waited on by the next run, never submitted again", () =>

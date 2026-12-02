@@ -221,9 +221,14 @@ app="$out/BRIMM Video Studio.app"
 notary_id=$run/notary-id.txt
 notarized=$run/notarized.txt
 profile="BRIMM notary"
-# Runs a command held to step $1's limit with its stdout, and its stderr too, written to the file $2, so that the run's own words never
-# go there.
+# Runs a command held to step $1's limit with its stdout written to the file $2, so that the run's own words never go there. Its stderr
+# still reaches the terminal, so a warning cannot spoil what the file holds and an error is not hidden in it.
 limited_into() {
+  local step=$1 file=$2; shift 2
+  limited $step /bin/sh -c 'exec "$@" > "$0"' "$file" "$@"
+}
+# The same, with the command's stderr written to the file as well: for spctl, which says what it found on stderr.
+limited_all_into() {
   local step=$1 file=$2; shift 2
   limited $step /bin/sh -c 'exec "$@" > "$0" 2>&1' "$file" "$@"
 }
@@ -283,7 +288,7 @@ limited 7 xattr -w com.apple.quarantine "0081;00000000;Safari;" "$copy" || stop 
 check_failed() { stop_at 7 "The zip's app did not pass $1." }
 limited 7 codesign --verify --deep --strict "$copy" || check_failed "codesign --verify --deep --strict"
 limited 7 xcrun stapler validate "$copy" || check_failed "stapler validate"
-limited_into 7 $run/spctl.txt spctl -a -t exec -vv "$copy"
+limited_all_into 7 $run/spctl.txt spctl -a -t exec -vv "$copy"
 spctl_code=$?
 spctl_said=$(<$run/spctl.txt)
 if (( spctl_code != 0 )) || [[ $spctl_said != *"source=Notarized Developer ID"* ]]; then
