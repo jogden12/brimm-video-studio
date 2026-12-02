@@ -820,6 +820,14 @@ export async function main() {
   // A shell that has gone away leaves stdout and stderr broken: the run still goes to its end, as a cancel after the installer's start does.
   process.stdout.on("error", () => {});
   process.stderr.on("error", () => {});
+  // A log-out, a restart or launchd ends the engine with SIGTERM or SIGHUP, and a run ended so never reaches its own end, which lets
+  // the one-run lock go: it is let go here (only when it names this process), and the engine ends with the status the signal gives.
+  for (const [signal, status] of [["SIGTERM", 143], ["SIGHUP", 129]]) {
+    process.on(signal, () => {
+      releaseRunLock({ home });
+      process.exit(status);
+    });
+  }
   const code = await runSetup({
     argv: process.argv.slice(2),
     input: process.stdin,

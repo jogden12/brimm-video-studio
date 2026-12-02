@@ -17,7 +17,7 @@ import { RUN_LOCK_BUSY, RUN_LOCK_WAIT, runLockFile } from "../run-lock.js";
 import { readSetUp, setUpFile } from "../set-up.js";
 import { DEV_REFUSAL, defaultDropFolder, downloadsFolder, episodesFolder, folderWords, writeSettings } from "../settings.js";
 import { studioFolder } from "../studio.js";
-import { DAMAGED, NO_BRIMM_VIDEO, ROOT_ADVICE, ROOT_GONE, nameClash } from "../setup/checks.js";
+import { DAMAGED, NO_BRIMM_VIDEO, ROOT_ADVICE, ROOT_GONE, copyFault, nameClash } from "../setup/checks.js";
 import { GUIDE_NAME } from "../setup/guide.js";
 import { LABELS } from "../setup/install.js";
 import { PARTS, STEPS, eventFault } from "../setup/protocol.js";
@@ -756,6 +756,55 @@ describe("the one-run lock, and an update from upkeep", () => {
       assert.equal(call[call.indexOf(m.app) + 1], "--from-upkeep");
       assert.deepEqual(call, ["--yes", "--machine", "Studio Test", "--tools", m.tools, "--app", m.app, "--from-upkeep", m.root]);
     });
+  });
+
+  it("the engine as a program lets the lock go when a log-out, a restart or launchd ends it, and ends with 143 or 129", async () => {
+    // Each case: the signal, the status it gives, and whether another run holds the lock, so that the engine waits for it instead.
+    for (const [signal, status, held] of [["SIGTERM", 143, false], ["SIGHUP", 129, false], ["SIGTERM", 143, true]]) {
+      const name = `${signal}${held ? ", while it waits for another run's lock" : ""}`;
+      await withMac({ settings: "none" }, async (m) => {
+        // The engine runs from the made-up copy, as the app starts it, so its checkout is the copy's. A setup on a fresh Mac holds the
+        // lock while its first question waits for the shell, and nothing of this Mac runs before then but the copy's own stand-ins.
+        // The copy is whole (a damaged one would ask this Mac's import job to look), and stdin stays open until the engine has ended
+        // (its end counts as a cancel, which would ask the same).
+        assert.equal(copyFault({ app: m.app, tools: m.tools, checkout: m.checkout, programs: {}, deep: false }), "");
+        const holder = held ? liveHolder() : null;
+        if (holder) lockFor(m, holder.pid);
+        const engine = join(m.checkout, "tool", "setup", "engine.js");
+        const child = spawn(process.execPath, [engine, "--run", "setup", "--app", m.app, "--tools", m.tools, "--protocol", "1"], { env: { HOME: m.home, PATH: "/usr/bin:/bin" }, stdio: ["pipe", "pipe", "pipe"] });
+        const ended = once(child, "exit");
+        const reached = held ? (event) => event.event === "progress" && event.detail === RUN_LOCK_WAIT : (event) => event.event === "question" && event.id === "welcome";
+        try {
+          let out = "";
+          let err = "";
+          child.stderr.on("data", (chunk) => (err += chunk));
+          await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error(`${name}: not waiting in 20 s: ${out} ${err}`)), 20000);
+            child.stdout.on("data", (chunk) => {
+              out += chunk;
+              if (out.split("\n").slice(0, -1).map((line) => JSON.parse(line)).some(reached)) {
+                clearTimeout(timer);
+                resolve();
+              }
+            });
+            child.on("exit", () => reject(new Error(`${name}: the engine ended before it waited: ${out} ${err}`)));
+          });
+          assert.equal(readFileSync(runLockFile(m.home), "utf8"), `${(holder ?? child).pid}\n`, name);
+          child.kill(signal);
+          const [code, by] = await ended;
+          assert.deepEqual([code, by], [status, null], `${name}: ${err}`);
+          // The engine lets go only a lock of its own: another run's stays as it was.
+          if (holder) assert.equal(readFileSync(runLockFile(m.home), "utf8"), `${holder.pid}\n`, name);
+          else assert.equal(existsSync(runLockFile(m.home)), false, name);
+        } finally {
+          if (child.exitCode === null && child.signalCode === null) {
+            child.kill("SIGKILL");
+            await ended;
+          }
+          child.stdin.destroy();
+        }
+      });
+    }
   });
 });
 
