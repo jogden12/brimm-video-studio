@@ -164,6 +164,27 @@ fi
 refuse_watched "$builds" "$releases"
 mkdir -p "$run" || stop "$run could not be made."
 
+# The one lock a release and a promotion share, so that two runs never change the releases folder or shipped.json at once (a
+# promotion may be started by a scheduled task with nobody watching): a link in the releases folder whose target is the process id of
+# the run that holds it. take_lock ends with 1, holder set to that id, while a live run holds it, and takes over a lock whose run has
+# ended. The caller lets it go when this run ends with `trap let_go EXIT`, at the top level, since zsh runs an EXIT trap set inside a
+# function when that function returns. A release takes it before step 4, so the releases folder holds it before step 8 and put_back
+# leaves it where it is.
+lock=$releases/.ship-lock
+holder=
+take_lock() {
+  if ! ln -s $$ "$lock" 2>/dev/null; then
+    holder=$(readlink "$lock" 2>/dev/null)
+    [[ $holder =~ '^[0-9]+$' ]] && kill -0 $holder 2>/dev/null && return 1
+    say "An earlier run left its lock in $releases, and its process $holder has ended, so this run takes the lock over."
+    rm -f -- "$lock"
+    ln -s $$ "$lock" 2>/dev/null || return 1
+  fi
+  holder=$(readlink "$lock" 2>/dev/null)
+  [[ $holder == "$$" ]]
+}
+let_go() { [[ $(readlink "$lock" 2>/dev/null) == "$$" ]] && rm -f -- "$lock" }
+
 # Runs one external command, held to step $1's limit, and gives its exit code. When the limit runs out it stops the command and the
 # run, saying that a question may be waiting. The watchdog writes nothing to the run's stdout and keeps no sleep holding it, so a caller
 # never waits out the limit after the command has ended. The command is started in a process group of its own (perl's setpgrp, since
@@ -211,6 +232,9 @@ if [[ -n $promote ]]; then
     [[ -s $1 ]] && say "$(<$1)"
     exit 1
   }
+
+  take_lock || stop "Another release or promotion is using $releases (process $holder), so build $n was not promoted."
+  trap let_go EXIT
 
   # The build's commit and when it was published.
   promote_into $run/release.txt node $here/ship.js release "$shipped" $n || refused $run/release.txt
@@ -342,7 +366,10 @@ limited 3 node $here/vendor.js check "$vendor" || stop "$(stopped 3)"
 limited 3 node $here/vendor.js built "$vendor" || stop "$(stopped 3)"
 [[ -f $sparkle ]] || stop_at 3 "Sparkle's archive is not a file at $sparkle."
 
-# 4. The number: one above the newest build, on which the releases folder and the live feed must agree.
+# 4. The number: one above the newest build, on which the releases folder and the live feed must agree. The lock is taken first and
+# held to the end of the run.
+take_lock || stop_at 4 "Another release or promotion is using $releases (process $holder), so nothing was built."
+trap let_go EXIT
 unfinished=$releases/unfinished-release.txt
 if [[ -e $unfinished ]]; then
   stop_at 4 "An earlier release here did not finish ($(<$unfinished)). Put the folder right first: take that release's zip and deltas out, put appcast.xml.before back as appcast.xml, or remove appcast.xml when there is no appcast.xml.before, then remove unfinished-release.txt."
@@ -501,6 +528,12 @@ down=$run/down
 rm -rf "$down" && mkdir -p "$down" || undo_at 9 "$down could not be emptied, so nothing was put. The releases folder is as it was before this run."
 limited_into 9 $run/enclosures.txt node $here/release.js enclosures "$releases/appcast.xml" "$next" ||
   undo_at 9 "The appcast's files for build $next could not be listed, so nothing was put. The releases folder is as it was before this run."
+# The list must name this build's own zip: an appcast that has lost the build's item would otherwise put nothing and record the build.
+has_zip=0
+for line in "${(@f)$(<$run/enclosures.txt)}"; do
+  [[ ${line%%$'\t'*} == "${zip:t}" ]] && has_zip=1
+done
+(( has_zip )) || undo_at 9 "The appcast holds no item for build $next, so nothing was put. The releases folder is as it was before this run."
 for line in "${(@f)$(<$run/enclosures.txt)}"; do
   [[ -n $line ]] || continue
   file=${line%%$'\t'*} url=${line#*$'\t'}
@@ -517,6 +550,8 @@ rm -f "$run/live-again.xml"
 limited 9 curl -sf --max-time 120 -o "$run/live-again.xml" $feed || undo_at 9 "$moved"
 was=$(node $here/release.js newest "$run/live.xml") && now_newest=$(node $here/release.js newest "$run/live-again.xml") &&
   [[ $was == $now_newest ]] || undo_at 9 "$moved"
+# The whole feed must be as step 4 read it, not only its newest build: a promotion changes a tag and nothing else.
+[[ $(sha256_of "$run/live.xml") == $(sha256_of "$run/live-again.xml") ]] || undo_at 9 "$moved"
 # From here the appcast is put, so the releases folder keeps this release's appcast whatever happens.
 putting_back=0
 appcast_failed="appcast.xml could not be put, or came back different. Look at the live feed before anything else: the releases folder keeps this release's appcast."

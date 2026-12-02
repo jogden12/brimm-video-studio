@@ -16,7 +16,21 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -53,6 +67,9 @@ const cameBack = (name) => `${name} came back from the update host different fro
 const FEED_MOVED = "The live feed changed while this release was made, so the appcast was not put. The releases folder is as it was before this run.";
 const RELEASE_FAILED = "release.sh did not make the appcast, so nothing was put. The releases folder is as it was before this run.";
 const APPCAST_FAILED = "appcast.xml could not be put, or came back different. Look at the live feed before anything else: the releases folder keeps this release's appcast.";
+const noItemHere = (n) => `The appcast holds no item for build ${n}, so nothing was put. The releases folder is as it was before this run.`;
+const lockHeld = (releases, pid, what) => `Another release or promotion is using ${releases} (process ${pid}), so ${what}.`;
+const lockTaken = (releases, pid) => `An earlier run left its lock in ${releases}, and its process ${pid} has ended, so this run takes the lock over.`;
 const done = (v, n) => `Published BRIMM Video Studio ${v}, build ${n}, to the early Macs. To promote it: zsh tool/studio-app/ship.sh --promote ${n}`;
 const MADE = (releases) => `Made ${releases}/appcast.xml for BRIMM Video Studio ${VERSION}, build 5, tagged for the early Macs.`;
 const BY_HAND = "Publishing is a by-hand step, on Jason's yes. In this order, each only when the line before it answered:";
@@ -391,6 +408,8 @@ exit 0
 const linesOf = (text) => text.split("\n").filter((line, i, all) => !(i === all.length - 1 && line === ""));
 const lastTwo = (r) => linesOf(r.stdout).slice(-2);
 const said = (r) => `${r.stdout}${r.stderr}`;
+/** The cf lines a world's `ran` file holds. */
+const cfLines = (w) => linesOf(w.ranText()).filter((l) => l.startsWith("cf "));
 /** Whether a run went on past step 7: nothing stopped it at steps 1 to 7. */
 const pastStep7 = (r) => [1, 2, 3, 4, 5, 6, 7].every((n) => !r.stdout.includes(stopped(n)) && !r.stdout.includes(timedOut(n)));
 /** What the releases folder `dir` holds: its names, sorted, and its appcast's bytes. */
@@ -755,6 +774,53 @@ describe("ship.sh", { skip: notAMac }, () => {
       assert.equal(existsSync(join(w.releases, "shipped.json")), false);
     }));
 
+  it("a live feed whose newest build is the same but whose tags changed during the run stops before the appcast is put", () =>
+    inWorld((w) => {
+      const before = folderOf(w.releases);
+      const retagged = join(w.root, "appcast-4-untagged.xml");
+      writeFileSync(retagged, appcastTo(4, { betaFrom: 5 }));
+      const r = w.ship(["--version", VERSION], { CF_MOVE_FEED: retagged });
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(lastTwo(r), [FEED_MOVED, stopped(9)]);
+      assert.ok(!linesOf(w.ranText()).some((l) => l.startsWith("cf ") && l.includes("appcast.xml")), w.ranText());
+      assert.deepEqual(folderOf(w.releases), before);
+      assert.equal(existsSync(join(w.releases, "shipped.json")), false);
+    }));
+
+  it("an appcast that holds no item for the build puts nothing and records nothing", () =>
+    inWorld((w) => {
+      const before = folderOf(w.releases);
+      const without = join(w.root, "appcast-without-5.xml");
+      writeFileSync(without, appcastTo(4));
+      const r = w.ship(["--version", VERSION], { APPCAST_SAYS: without });
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(lastTwo(r), [noItemHere(5), stopped(9)]);
+      assert.deepEqual(cfLines(w), []);
+      assert.deepEqual(folderOf(w.releases), before);
+      assert.equal(existsSync(join(w.releases, "shipped.json")), false);
+    }));
+
+  it("a release is refused while another run holds the releases folder's lock, and takes over a lock whose run has ended", () =>
+    inWorld((w) => {
+      const lock = join(w.releases, ".ship-lock");
+      symlinkSync(String(process.pid), lock);
+      const before = folderOf(w.releases);
+      const r = w.ship(["--version", VERSION]);
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(lastTwo(r), [lockHeld(w.releases, process.pid, "nothing was built"), stopped(4)]);
+      assert.equal(readlinkSync(lock), String(process.pid));
+      assert.deepEqual(folderOf(w.releases), before);
+      assert.ok(!w.ranText().includes("build-app.sh"), w.ranText());
+      rmSync(lock);
+      const ended = spawnSync("/usr/bin/true").pid;
+      symlinkSync(String(ended), lock);
+      const again = w.ship(["--version", VERSION]);
+      assert.equal(again.status, 0, said(again));
+      assert.ok(linesOf(again.stdout).includes(lockTaken(w.releases, ended)), said(again));
+      assert.equal(linesOf(again.stdout).at(-1), done(VERSION, 5));
+      assert.throws(() => lstatSync(lock), "the lock is let go when the run ends");
+    }));
+
   it("release.sh that fails leaves the releases folder as it was", () =>
     inWorld((w) => {
       const before = folderOf(w.releases);
@@ -788,7 +854,6 @@ describe("ship.sh --promote", { skip: notAMac }, () => {
   const UNTAGGED = appcastTo(5, { betaFrom: 6 });
   const inPromoteWorld = (test) => inWorld(test, { promoted: true });
   const promote = (w, args, more) => w.ship(["--promote", ...args], more);
-  const cfLines = (w) => linesOf(w.ranText()).filter((l) => l.startsWith("cf "));
   const appcastOf = (dir) => readFileSync(join(dir, "appcast.xml"), "utf8");
 
   it("--print says what a promotion would do and runs nothing", () =>
@@ -912,6 +977,28 @@ describe("ship.sh --promote", { skip: notAMac }, () => {
       assert.equal(linesOf(r.stdout).at(-1), PROMOTE_CAME_BACK(5, w.releases));
       assert.equal(appcastOf(w.releases), UNTAGGED);
       assert.equal(w.shipped().releases.find((x) => x.build === 5).promoted, null);
+    }));
+
+  it("a promotion is refused while another run holds the releases folder's lock", () =>
+    inPromoteWorld((w) => {
+      const lock = join(w.releases, ".ship-lock");
+      symlinkSync(String(process.pid), lock);
+      const shipped = readFileSync(w.shippedFile);
+      const r = promote(w, ["5", "--without-canary"]);
+      assert.equal(r.status, 1, said(r));
+      assert.equal(linesOf(r.stdout).at(-1), lockHeld(w.releases, process.pid, "build 5 was not promoted"));
+      assert.equal(readlinkSync(lock), String(process.pid));
+      assert.equal(w.ranText(), "");
+      assert.equal(appcastOf(w.releases), TAGGED);
+      assert.deepEqual(readFileSync(w.shippedFile), shipped);
+      rmSync(lock);
+      const ended = spawnSync("/usr/bin/true").pid;
+      symlinkSync(String(ended), lock);
+      const again = promote(w, ["5", "--without-canary"]);
+      assert.equal(again.status, 0, said(again));
+      assert.ok(linesOf(again.stdout).includes(lockTaken(w.releases, ended)), said(again));
+      assert.equal(linesOf(again.stdout).at(-1), PROMOTED(5));
+      assert.throws(() => lstatSync(lock));
     }));
 
   it("a build promoted already, or not in shipped.json, is refused", () =>
