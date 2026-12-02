@@ -386,6 +386,32 @@ describe("runHealth", () => {
     assert.deepEqual(Object.entries(status.checks), CHECKS.map((c) => [c, "ok"]));
   }));
 
+  it("gives folder missing when Claude Code is here and new enough but her folder is not, signed in or signed out", () => withWorldAsync(async (w) => {
+    writeSetUp(w.home, WHOLE);
+    const run = () => runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), tools: w.tools, deps: w.deps });
+    const signedIn = await run();
+    assert.equal(signedIn.checks.claude, "ok");
+    assert.equal(signedIn.checks.folder, "fail:missing");
+    assert.equal(statusFault(signedIn), "");
+    w.says.claude["auth status --json"] = { status: 1, stdout: JSON.stringify({ loggedIn: false }), stderr: "" };
+    const signedOut = await run();
+    assert.equal(signedOut.checks.claude, "fail:signed-out");
+    assert.equal(signedOut.checks.folder, "fail:missing");
+  }));
+
+  it("keeps folder skipped when Claude Code is missing or too old, as the installer then leaves her folder unwritten", () => withWorldAsync(async (w) => {
+    writeSetUp(w.home, WHOLE);
+    const run = () => runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), tools: w.tools, deps: w.deps });
+    w.says.claude["--version"] = { status: 0, stdout: "2.0.0 (Claude Code)\n", stderr: "" };
+    const old = await run();
+    assert.equal(old.checks.claude, "fail:old");
+    assert.equal(old.checks.folder, "skipped:no-folder");
+    rmSync(join(w.home, ".local", "bin", "claude"));
+    const missing = await run();
+    assert.equal(missing.checks.claude, "fail:missing");
+    assert.equal(missing.checks.folder, "skipped:no-folder");
+  }));
+
   it("passes the guard and the pipeline this copy's own checkout, node and tools", () => withWorldAsync(async (w) => {
     writeStudio(w.home, { checkout: w.checkout, node: w.node });
     writeSetUp(w.home, WHOLE);

@@ -323,12 +323,15 @@ export async function runHealth({ home, app, build, now = Date.now(), tools, cop
   const { checkout } = appPaths(app);
   const node = join(tools, "node");
   const claude = claudeCheck({ realHome, tools, deps: d });
+  // The installer leaves her folder unwritten only when Claude Code is missing or too old. With any other claude result it wrote her
+  // folder, so one that is not there now is missing, not a check that could not be made.
+  const folder = folderCheck({ home, checkout, node, deps: d });
   const checks = {
     copy: copyChecked ? "ok" : copyCheck({ app, tools, checkout, deps: d }),
     notarized: notarizedCheck({ app, deps: d }),
     place: placeCheck({ app, realHome }),
     job: jobCheck({ app, home, realHome, settings, deps: d }),
-    folder: folderCheck({ home, checkout, node, deps: d }),
+    folder: folder === "skipped:no-folder" && !["fail:missing", "fail:old"].includes(claude.result) ? "fail:missing" : folder,
     claude: claude.result,
     access: accessCheck({ home, settings }),
     root: rootCheck({ settings }),
