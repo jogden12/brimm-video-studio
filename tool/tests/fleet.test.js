@@ -66,6 +66,13 @@ describe("standing", () => {
     assert.deepEqual(pick(stand(JASON, { status: status({ app: { version: "1.0.0", build: 5, commit: "aaaaaaa" }, setUp: 6 }) }), ["verdict", "reasons", "build", "setUp"]), { verdict: "unhealthy", reasons: ["build-down"], build: 5, setUp: 6 });
   });
   it("behind, more than a day after its channel's newest build reached it", () => assert.deepEqual(stand(SALLIE, { status: sallie({ app: { version: "0.9.0", build: 4, commit: "ddddddd" }, setUp: 4 }) }), { machine: "Sallie's laptop", verdict: "behind", was: null, build: 4, setUp: 4, updates: "proven", listed: "proven", reasons: [], skipped: [], since: "2026-12-08T11", newest: 5, reached: "2026-12-03T09", tell: true, week: false }));
+  it("not behind when its channel's newest build has no record in shipped.json, since when it reached the channel is not known", () => {
+    const four = { status: sallie({ app: { version: "0.9.0", build: 4, commit: "ddddddd" }, setUp: 4 }) };
+    assert.deepEqual(pick(stand(SALLIE, four, { shipped: [] }), ["verdict", "tell", "newest", "reached"]), { verdict: "healthy", tell: false, newest: 5, reached: null });
+    assert.equal(lineOf(SALLIE, four, { shipped: [] }), "Sallie's laptop: healthy, build 4.");
+    const five = { status: status({ app: { version: "1.0.0", build: 5, commit: "aaaaaaa" }, setUp: 5 }) };
+    assert.deepEqual(pick(stand(JASON, five, { shipped: [SHIPPED[0]] }), ["verdict", "tell", "newest", "reached"]), { verdict: "healthy", tell: false, newest: 6, reached: null });
+  });
   it("healthy, not behind, within that day", () => assert.equal(stand(SALLIE, { status: sallie({ app: { version: "0.9.0", build: 4, commit: "ddddddd" }, setUp: 4, written: "2026-12-03T20" }) }, { now: Date.UTC(2026, 11, 3, 21) }).verdict, "healthy"));
   it("quiet after three days, said at once only when it matters", () => {
     assert.deepEqual(pick(stand(JASON, { status: status({ written: "2026-12-04T11" }) }), ["verdict", "was", "tell", "week"]), { verdict: "quiet", was: "healthy", tell: false, week: false });

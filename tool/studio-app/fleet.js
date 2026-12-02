@@ -22,7 +22,8 @@ import { readShipped } from "./ship.js";
 export const QUIET_MS = 259200000;
 /** A week, for what has happened lately. */
 export const WEEK_MS = 604800000;
-/** A Mac is behind when it reports an older build more than a day after its channel's newest build reached that channel. */
+/** A Mac is behind when it reports an older build more than a day after its channel's newest build reached that channel; when
+    shipped.json holds no record of that build, when it reached the channel is not known and the Mac is not behind. */
 export const BEHIND_MS = 86400000;
 /** A build is promoted no sooner than a day after it was published. */
 export const PROMOTE_WAIT_MS = 86400000;
@@ -100,7 +101,7 @@ export function standing({ mac, entry, items, shipped, waiting, now }) {
   const reachedMs = release === undefined ? -Infinity : Date.parse(mac.updates === "early" ? release.published : (release.promoted ?? release.published));
   const reached = Number.isFinite(reachedMs) ? hourOf(reachedMs) : null;
   const writtenMs = hourStart(status.written);
-  const fresh = reasons.length > 0 ? "unhealthy" : newest !== null && status.app.build < newest && writtenMs - reachedMs > BEHIND_MS ? "behind" : "healthy";
+  const fresh = reasons.length > 0 ? "unhealthy" : newest !== null && status.app.build < newest && Number.isFinite(reachedMs) && writtenMs - reachedMs > BEHIND_MS ? "behind" : "healthy";
   const age = now - writtenMs;
   const quiet = age > QUIET_MS;
   return {
