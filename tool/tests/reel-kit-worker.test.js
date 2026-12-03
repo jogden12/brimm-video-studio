@@ -6,25 +6,31 @@
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HF_ANSWERS, HF_ASK, PIN, binDir, cutoutHome, hfCli, hfDir, hyperframesPins, kitDir, npxShim, reelKitEnv, reelKitHome, venvPython } from "../reel-kit.js";
 import { answersDirOf, askDirOf } from "../reel-kit-hf.js";
-import { CHROME_NEEDS, cutoutProfile, renderProfile } from "../reel-kit-profile.js";
+import { CHROME_NEEDS, cutoutProfile, pageProfile, renderProfile } from "../reel-kit-profile.js";
 import { isRunning as isRunningPid } from "../run.js";
-import { markReady } from "./reel-kit-ready.js";
-import { compositionFingerprint, readState, writeState } from "../reel-kit-project.js";
+import { markReady, standInClaudeTmp } from "./reel-kit-ready.js";
+import { compositionFingerprint, projectFolderOf, readState, writeState } from "../reel-kit-project.js";
+import { episodeFolderName } from "../names.js";
+import { projectName } from "../project.js";
 import { pinHooks } from "../reel-kit-state.js";
 import { factsOf, workFolder } from "../settings.js";
 import { bashNeeds, bothSpellings, gatedPlaces, realOf as placeReal } from "../places.js";
 import { ENVIRONMENT, studioFolder } from "../studio.js";
 import { CLAUDE_MODEL } from "../unedited.js";
 import {
-  JOBS, OWN_NAMES, WORKER_MODEL, WORKER_TOOLS, enqueue, jobNotesFile, macLock, queuedOf, readWorkerStatus, workerStatusFile as statusFileOf, macWorkerFile, noteOwnFile, ownFile, processStart, queueFile, queuedFor, runJob, settingsFileOf, statusOf, stopLeftOver, usageLimited,
-  WORKER_OFFERED, workerArgs, workerDecision, workerPrompt, workerSettings, workerStatusFile, workerTmp, hfProfileFile, hfCutoutProfileFile
+  CLAUDE_TMP_MOST, JOBS, MAC_WAIT_MS, OWN_NAMES, WORKER_MODEL, WORKER_TOOLS, claudeTmpOf, enqueue, freshClaudeTmp, freshTmp, jobNotesFile, macLock, queuedOf, readWorkerStatus, workerStatusFile as statusFileOf, macWorkerFile, noteOwnFile, ownFile, processStart, queueFile, queuedFor, runJob, settingsFileOf, statusOf, stopLeftOver, stoppedLine, usageLimited, waitForMac,
+  WORKER_OFFERED, workerArgs, workerDecision, workerEnv, workerPrompt, workerSettings, workerStatusFile, workerTmp, hfProfileFile, hfCutoutProfileFile
 } from "../reel-kit-worker.js";
+import { takeEpisodeLock } from "../detached.js";
 import * as own from "../reel-kit-worker-own.js";
 import * as tools from "../reel-kit-worker-tools.js";
 
@@ -32,7 +38,7 @@ const CHECKOUT = fileURLToPath(new URL("../../", import.meta.url)).replace(/\/$/
 const STAND_IN = fileURLToPath(new URL("./stand-ins/claude-worker.mjs", import.meta.url));
 const SANDBOX = fileURLToPath(new URL("./stand-ins/sandbox-exec.mjs", import.meta.url));
 const GUARD_SH = join(CHECKOUT, "tool", "reel-kit", "worker-guard.sh");
-const SCRIPTS = ["words", "cut", "storyboard", "build", "mix", "cutout", "matte", "plate", "plate_finish", "track", "depth", "fxclip", "fxsandbox", "fxlib"];
+const SCRIPTS = ["words", "cut", "storyboard", "build", "mix", "cutout", "plate", "plate_finish", "track", "depth", "fxclip", "fxsandbox", "fxlib"];
 const q = (p) => `"${p}"`;
 /** What every ffmpeg and ffprobe call starts with, and every ffmpeg input is given: files and pipes only, never the network. */
 const WL = "-protocol_whitelist file,pipe";
@@ -50,7 +56,7 @@ function world() {
   homes.push(home);
   const kit = kitDir(home);
   mkdirSync(join(kit, "pipeline"), { recursive: true });
-  for (const name of [...SCRIPTS, "new", "trials", "effect", "render", "qa", "common"]) writeFileSync(join(kit, "pipeline", `${name}.py`), "# made up\n");
+  for (const name of [...SCRIPTS, "matte", "new", "trials", "effect", "render", "qa", "common"]) writeFileSync(join(kit, "pipeline", `${name}.py`), "# made up\n");
   writeFileSync(join(kit, "SKILL.md"), "made up\n");
   const rkHome = reelKitHome(home);
   mkdirSync(dirname(venvPython(home)), { recursive: true });
@@ -124,7 +130,9 @@ const runOf = (held = () => []) => (program, args, options) => {
   const pids = held(args);
   return { status: pids.length ? 0 : 1, stdout: pids.map((pid) => `${pid}\n`).join(""), stderr: "" };
 };
-const depsOf = (w, claude, more = {}) => ({ claude: claude.program, sandboxExec: join(w.home, "sandbox-exec"), every: 20, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))), log: () => {}, run: runOf(), ...more });
+/** What runJob is given on this made-up Mac: Claude Code's temp folder for the worker is made in the home, never in the Mac's own
+    (standInClaudeTmp). */
+const depsOf = (w, claude, more = {}) => ({ claude: claude.program, sandboxExec: join(w.home, "sandbox-exec"), claudeTmp: standInClaudeTmp(w.home), every: 20, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))), log: () => {}, run: runOf(), ...more });
 
 /** Wait until `test()` holds, or fail after a few seconds. */
 async function until(test, what) {
@@ -651,10 +659,11 @@ describe("the worker's tools", () => {
       "--setting-sources", "", "--settings", "/s/w.json", "--output-format", "stream-json", "--verbose", "--session-id"
     ]);
     // The allow rules live only in the settings file: a settings file Claude Code passes over in -p then leaves dontAsk with nothing
-    // allowed (no sandbox, no hook, but nothing runs), never the command line's allow list without them. The deny rules stay on it too.
+    // allowed (no sandbox, no hook, but nothing runs), never the command line's allow list without them. The deny list's bare tool names
+    // stay on it too.
     assert.ok(!args.includes("--allowedTools") && !args.includes("--allowed-tools"));
     assert.ok(!args.some((arg) => arg.includes("Read(//p/**)") || arg.includes("ffmpeg")));
-    // Each rule is one argument of its own, so a path with a space in it is never split.
+    // Each bare tool name is one argument of its own; a rule with a path in it is the settings file's alone (RK7-3).
     assert.deepEqual(args.slice(args.indexOf("--disallowedTools") + 1), ["WebFetch", "mcp__*"]);
     for (const never of ["--mcp-config", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--add-dir", "--plugin-dir", "--agents"]) {
       assert.ok(!args.includes(never), never);
@@ -687,22 +696,51 @@ describe("the worker's tools", () => {
     const file = settingsFileOf(w.home, "abc123-reel-2-v1");
     assert.ok(!file.startsWith(`${w.project}${sep}`));
     assert.ok(file.includes(join("Library", "Application Support", "BRIMM Video", "reel-kit-worker")));
-    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), settings);
     const [run] = claude.runs();
+    // The run's own folder for Claude Code's temp files (RK7-7) is in its sandbox and its deny rules, and nothing else is changed.
+    const claudeTmp = run.env.CLAUDE_CODE_TMPDIR;
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), workerSettings({ checkout: CHECKOUT, node: process.execPath, ...w.ctx, facts, tmp: runTmp, claudeTmp }));
     assert.equal(run.cwd, realpathSync(w.project));
     assert.deepEqual(run.args.slice(0, 11), ["-p", "--model", "claude-opus-5-5", "--permission-mode", "dontAsk", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "", "--settings", file]);
     assert.ok(!run.args.includes("--allowedTools"));
-    assert.deepEqual(run.args.slice(run.args.indexOf("--disallowedTools") + 1), lists.disallowed);
+    assert.deepEqual(run.args.slice(run.args.indexOf("--disallowedTools") + 1), [...tools.NEVER_TOOLS]);
     // Its environment is Reel Kit's own, offline, with nothing of a test's or of Claude Code's chat in it.
     assert.equal(run.env.REEL_KIT_HOME, w.rkHome);
     assert.equal(run.env.HF_HUB_OFFLINE, "1");
     assert.ok(!("CLAUDECODE" in run.env) && !("CLAUDE_CODE_SESSION_ID" in run.env));
-    // Its temporary files are in a folder of the run's own, made fresh.
+    // Its temporary files are in a folder of the run's own, made fresh; Claude Code's own in another of the run's, short (RK7-7), gone after.
     assert.equal(run.env.TMPDIR, workerTmp(w.home, "abc123-reel-2-v1"));
-    assert.equal(run.env.CLAUDE_CODE_TMPDIR, workerTmp(w.home, "abc123-reel-2-v1"));
+    assert.notEqual(claudeTmp, runTmp);
+    assert.ok(!existsSync(claudeTmp));
     writeFileSync(join(workerTmp(w.home, "abc123-reel-2-v1"), "left over"), "x");
     await runJob(ctxOf(w), { dir: w.project, job: "revise" }, depsOf(w, standIn(w)));
     assert.ok(!existsSync(join(workerTmp(w.home, "abc123-reel-2-v1"), "left over")));
+  });
+
+  it("gives claude's command line only the deny rules that are bare tool names: a rule with a path is the settings file's alone (RK7-3)", () => {
+    // Claude Code 2.1.334 parts each value of --disallowedTools at a space or a comma outside parentheses, and the first ")" ends the
+    // parentheses. An episode's folder is "<day> <name> (<Mac>)", so a project's Edit() rules came apart there and each later word of
+    // its name became a rule of its own: "How to Read your P&L" took Read from the worker.
+    const w = world();
+    const folder = episodeFolderName([], "2026-12-02", "How to Read your P&L", "Mac Studio");
+    const project = projectFolderOf(w.home, folder, `${projectName({ name: "How to Read your P&L", part: "main", id: "ep-4a1765" })} Reel Kit v1`);
+    const tmp = workerTmp(w.home, "4a1765-main-v1");
+    const claudeTmp = join(w.home, "cc", "rk-4a1765");
+    const lists = WORKER_TOOLS({ ...w.ctx, project, tmp, claudeTmp });
+    const args = workerArgs({ settingsFile: "/s/w.json", disallowed: lists.disallowed, session: "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed" });
+    const denied = args.slice(args.indexOf("--disallowedTools") + 1);
+    // Whole tool names alone, one argument each: none holds a space, a comma or a parenthesis, so Claude Code parts nothing of the line.
+    assert.deepEqual(denied, [...tools.NEVER_TOOLS]);
+    for (const rule of denied) assert.doesNotMatch(rule, /[\s,()]/, rule);
+    // No word of the path is a rule of its own: the worker keeps every tool it is offered.
+    for (const offered of WORKER_OFFERED) assert.ok(!denied.includes(offered), offered);
+    // The settings file holds every rule whole, the project's and the temp folders' among them: Claude Code reads one string there as one rule.
+    const facts = factsOf(w.home, settingsOf(w.home), { uid: process.getuid() });
+    const settings = workerSettings({ checkout: CHECKOUT, node: process.execPath, ...w.ctx, project, facts, tmp, claudeTmp });
+    assert.deepEqual(settings.permissions.deny, lists.disallowed);
+    assert.ok(settings.permissions.deny.some((rule) => rule.startsWith("Edit(") && rule.includes("(Mac Studio)/How to Read your P&L main 4a1765 Reel Kit v1/")));
+    // "carry on" is run with the same list.
+    assert.deepEqual(workerArgs({ settingsFile: "/s/w.json", disallowed: lists.disallowed, resume: "abc" }).slice(-denied.length - 1), ["--disallowedTools", ...denied]);
   });
 
   it("holds every command in Claude Code's sandbox: off the network, writing only in the project, kept out of the gated places", () => {
@@ -719,11 +757,15 @@ describe("the worker's tools", () => {
       enabled: true,
       failIfUnavailable: true,
       allowUnsandboxedCommands: false,
+      // Studio's guard hook and the OS sandbox are the gate for a sandboxed command, not the allow list (F1, Jason's A1, reversing E6's
+      // value): with it false, Claude Code 2.1.334's own cp checks refuse every flag and every source outside the project first.
+      autoAllowBashIfSandboxed: true,
       network: { deniedDomains: ["*"] },
       filesystem: {
         allowWrite: [real(w.project), real(tmp)],
         denyWrite: [...both(w.project).flatMap((root) => [root, join(root, "public")]), ...both(tmp)].flatMap((dir) => OWN_NAMES.flatMap((name) => cased(name).map((spelt) => join(dir, spelt)))),
-        denyRead: [...both(w.home), ...gatedPlaces(facts).flatMap((place) => bothSpellings(place.path)), ...[CHECKOUT, join(AS, "BRIMM Video", "reel-kit-worker"), studioFolder(w.home)].flatMap(both)],
+        denyRead: [...both(w.home), ...gatedPlaces(facts).flatMap((place) => bothSpellings(place.path)), ...[CHECKOUT, join(AS, "BRIMM Video", "reel-kit-worker"), studioFolder(w.home)].flatMap(both),
+          ...["/private/var/folders", "/Volumes", "/Users/Shared"].flatMap(bothSpellings)],
         allowRead: [
           real(w.project), real(tmp), real(w.kit), real(hfDir(w.home)), real(join(w.home, ".cache", "hyperframes", "chrome")),
           ...[".venv", ".venv-mp", "tools", "models", "vendor", "style", "fx", "cards", "hf"].map((name) => real(join(w.rkHome, name))),
@@ -760,6 +802,28 @@ describe("the worker's tools", () => {
       for (const spelling of both(place)) assert.ok(denied.includes(spelling), spelling);
     }
     assert.ok(!JSON.stringify(settings.sandbox.network).includes("Port"), "no proxy: nothing reaches the network");
+  });
+
+  it("keeps a worker's command out of what every user may read outside the home, in its own sandbox alone (worker-reads-outside-home)", () => {
+    // Jason closed it, 2 December (decision B): macOS's per-user temp and cache folders, other disks, and the folder every user shares.
+    const w = world();
+    const facts = factsOf(w.home, settingsOf(w.home), { tmp: "/private/tmp", uid: 501 });
+    const tmp = workerTmp(w.home, SLUG);
+    const box = tools.workerSandbox({ checkout: CHECKOUT, ...w.ctx, facts, tmp }).filesystem;
+    const places = ["/private/var/folders", "/System/Volumes/Data/private/var/folders", "/Volumes", "/System/Volumes/Data/Volumes", "/Users/Shared", "/System/Volumes/Data/Users/Shared"];
+    for (const place of places) assert.ok(box.denyRead.includes(place), place);
+    // The render's, the cutout's and the page's sandbox-exec profiles are built from the same lists, and are not part of it: none denies one.
+    const programs = [realpathSync(process.execPath)];
+    const texts = {
+      render: renderProfile({ checkout: CHECKOUT, project: w.project, kit: w.kit, rkHome: w.rkHome, facts, tmp, programs }),
+      cutout: cutoutProfile({ checkout: CHECKOUT, project: w.project, kit: w.kit, rkHome: w.rkHome, facts, tmp, cutout: join(w.rkHome, "tools", "cutout"), programs }),
+      page: pageProfile({ checkout: CHECKOUT, kit: w.kit, rkHome: w.rkHome, facts, storyboard: realpathSync(join(w.project, "storyboard")), programs, port: 8123 })
+    };
+    for (const [name, text] of Object.entries(texts)) {
+      const denials = text.split("\n").filter((line) => line.startsWith("(deny file-read*")).join("\n");
+      assert.ok(denials.includes(`(subpath ${JSON.stringify(placeReal(w.home))})`), `${name} denies the home`);
+      for (const place of places) assert.ok(!denials.includes(`(subpath ${JSON.stringify(place)})`), `${name}: ${place}`);
+    }
   });
 
   it("answers through the real hook, the helper agents' calls too, and fails closed", async () => {
@@ -1721,8 +1785,9 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
     assert.ok(text.includes(`(allow file-write* (subpath ${JSON.stringify(placeReal(w.project))})`));
     // Nothing is let out of the worker's own sandbox, which is what it was.
     const settings = JSON.parse(readFileSync(settingsFileOf(w.home, SLUG), "utf8"));
-    assert.deepEqual(settings.sandbox, JSON.parse(JSON.stringify(tools.workerSandbox({ checkout: CHECKOUT, ...w.ctx, facts, tmp }))));
+    assert.deepEqual(settings.sandbox, JSON.parse(JSON.stringify(tools.workerSandbox({ checkout: CHECKOUT, ...w.ctx, facts, tmp, claudeTmp: run.env.CLAUDE_CODE_TMPDIR }))));
     assert.equal(settings.sandbox.allowUnsandboxedCommands, false);
+    assert.equal(settings.sandbox.autoAllowBashIfSandboxed, true, "Studio's guard and the sandbox judge every command, not Claude Code 2.1.334's own cp checks, which refuse every -R and every source outside the project (F1)");
     assert.ok(!("excludedCommands" in settings.sandbox));
     assert.ok(!("allowLocalBinding" in settings.sandbox.network) && !("allowMachLookup" in settings.sandbox.network));
     // What Studio answered is gone with the run: the next project's worker reads the same place.
@@ -2449,5 +2514,707 @@ describe("a project swapped for a link while the worker ran is never looked over
     assert.deepEqual(right.planted, ["CLAUDE.md"]);
     assert.deepEqual(right.left, []);
     assert.ok(!existsSync(join(w.project, "CLAUDE.md")));
+  });
+});
+
+describe("the run's temp folder is never made through a link (RENDER-1)", () => {
+  /** Run `fn` while every rmSync of `path` is followed, at once, by `plant()`: a process an earlier run left, still allowed to write
+      that path, winning the race between Studio's delete and its make. */
+  const racing = (path, plant, fn) => {
+    const realRm = fs.rmSync;
+    fs.rmSync = (target, options) => {
+      realRm(target, options);
+      if (target === path) plant();
+    };
+    syncBuiltinESMExports();
+    try {
+      return fn();
+    } finally {
+      fs.rmSync = realRm;
+      syncBuiltinESMExports();
+    }
+  };
+
+  it("refuses a link put at the temp folder's path once what was there is taken away, and never makes anything where it leads", () => {
+    const w = world();
+    const tmp = workerTmp(w.home, SLUG);
+    mkdirSync(tmp, { recursive: true });
+    writeFileSync(join(tmp, "left over"), "x");
+    const elsewhere = join(w.home, "Library", "LaunchAgents");
+    mkdirSync(elsewhere, { recursive: true });
+    racing(tmp, () => symlinkSync(elsewhere, tmp), () => assert.throws(() => freshTmp(tmp), (e) => e.code === "EEXIST"));
+    assert.ok(lstatSync(tmp).isSymbolicLink(), "the link is left where it is, never gone into");
+    assert.deepEqual(readdirSync(elsewhere), []);
+  });
+
+  it("makes the temp folder, and the folder above it, when nothing is there; and makes it empty when an earlier run's is", () => {
+    const w = world();
+    const tmp = workerTmp(w.home, SLUG);
+    rmSync(dirname(tmp), { recursive: true, force: true });
+    freshTmp(tmp);
+    assert.ok(lstatSync(tmp).isDirectory());
+    writeFileSync(join(tmp, "left over"), "x");
+    freshTmp(tmp);
+    assert.deepEqual(readdirSync(tmp), []);
+  });
+});
+
+describe("Claude Code's own temp folder for the worker is a short one of the run's own (RK7-7)", () => {
+  const uid = process.getuid();
+  const tmpOf = () => {
+    const tmp = mkdtempSync(join(tmpdir(), "rk cc-"));
+    homes.push(tmp);
+    return tmp;
+  };
+
+  it("is short enough that Claude Code keeps its temp folder for the worker's commands in it, never the one every session shares", () => {
+    // Claude Code 2.1.334 keeps `<CLAUDE_CODE_TMPDIR>/claude-<uid>` only at 44 bytes or less; past that every command is given
+    // /tmp/claude-<uid>, the folder every Claude Code process of this user shares, as a place it may write whole.
+    assert.equal(CLAUDE_TMP_MOST, 44);
+    assert.equal(claudeTmpOf({ tmp: "/private/tmp", uid: 501 }), "/private/tmp/claude-501/rXXXXXX/claude-501");
+    // The Mac's own temp folder, by its real path, for every user id macOS gives its people (501 up) with three or four digits.
+    for (const id of [501, 502, 999, 1000, 9999]) assert.ok(Buffer.byteLength(claudeTmpOf({ tmp: "/private/tmp", uid: id })) <= CLAUDE_TMP_MOST, String(id));
+    // Longer, and nothing is made: no run is started where Claude Code would give its commands the shared folder.
+    const tmp = tmpOf();
+    assert.throws(() => freshClaudeTmp({ tmp, uid }), /44 bytes/);
+    assert.deepEqual(readdirSync(tmp), []);
+  });
+
+  it("is made fresh for each run, in Claude Code's shared temp folder, unguessable and this user's alone", () => {
+    const tmp = tmpOf();
+    const shared = join(tmp, `claude-${uid}`);
+    const a = freshClaudeTmp({ tmp, uid }, Infinity);
+    const b = freshClaudeTmp({ tmp, uid }, Infinity);
+    assert.notEqual(a, b);
+    for (const made of [a, b]) {
+      assert.equal(dirname(made), shared);
+      assert.match(basename(made), /^r[A-Za-z0-9]{6}$/);
+      assert.equal(lstatSync(made).mode & 0o777, 0o700);
+      assert.deepEqual(readdirSync(made), []);
+    }
+    // The shared folder is made as Claude Code makes it, when it is not there yet.
+    assert.equal(lstatSync(shared).mode & 0o777, 0o700);
+  });
+
+  it("is never made through a link, in a file, or in a shared folder others may write", () => {
+    const tmp = tmpOf();
+    const shared = join(tmp, `claude-${uid}`);
+    const elsewhere = join(tmp, "elsewhere");
+    mkdirSync(elsewhere);
+    symlinkSync(elsewhere, shared);
+    assert.throws(() => freshClaudeTmp({ tmp, uid }, Infinity), /not a folder of this user's alone/);
+    assert.deepEqual(readdirSync(elsewhere), []);
+    rmSync(shared);
+    writeFileSync(shared, "x");
+    assert.throws(() => freshClaudeTmp({ tmp, uid }, Infinity), /not a folder of this user's alone/);
+    rmSync(shared);
+    mkdirSync(shared);
+    chmodSync(shared, 0o777);
+    assert.throws(() => freshClaudeTmp({ tmp, uid }, Infinity), /not a folder of this user's alone/);
+    assert.deepEqual(readdirSync(shared), []);
+  });
+
+  it("is the worker's CLAUDE_CODE_TMPDIR and a place its sandbox lets it write, made for this Mac, and goes when the run ends", async () => {
+    const w = world();
+    const given = [];
+    const made = [];
+    const maker = standInClaudeTmp(w.home);
+    const claude = standIn(w);
+    const ended = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, {
+      claudeTmp: (facts) => {
+        given.push(facts);
+        made.push(maker(facts));
+        return made.at(-1);
+      }
+    }));
+    assert.equal(ended.state, "storyboard");
+    assert.equal(made.length, 1);
+    const cc = placeReal(made[0]);
+    // Made for this Mac, by the facts its sandbox is written for (settings.js factsOf: Claude Code's temp folder, the user's id).
+    assert.equal(given[0].home, w.home);
+    assert.equal(given[0].uid, uid);
+    const [run] = claude.runs();
+    assert.equal(run.env.CLAUDE_CODE_TMPDIR, made[0]);
+    // The run's own temp folder is still every other program's TMPDIR, and HyperFrames' ask folder is in it.
+    assert.equal(run.env.TMPDIR, workerTmp(w.home, SLUG));
+    const settings = JSON.parse(readFileSync(settingsFileOf(w.home, SLUG), "utf8"));
+    const box = settings.sandbox.filesystem;
+    assert.ok(box.allowWrite.includes(cc) && box.allowRead.includes(cc), JSON.stringify(box.allowWrite));
+    // Studio's own names are kept out of it as out of the other two (a folder made there could otherwise be moved into the project whole).
+    assert.ok(box.denyWrite.includes(join(cc, "CLAUDE.md")) && box.denyWrite.includes(join(cc, ".claude")));
+    assert.ok(settings.permissions.deny.includes(`Edit(/${cc}/**/CLAUDE.md)`));
+    // Nothing of the folder every Claude Code session shares is read back in any more: its subfolder for this project is not the worker's.
+    const shared = placeReal(join(given[0].tmp, `claude-${uid}`));
+    assert.ok(!box.allowRead.some((path) => path === shared || path.startsWith(`${shared}/`)), JSON.stringify(box.allowRead));
+    assert.ok(!existsSync(made[0]), "taken away when the run ended");
+  });
+
+  it("is let in to write and read inside the shared folder, which stays out of the worker's reach", () => {
+    const w = world();
+    const facts = factsOf(w.home, settingsOf(w.home), { tmp: "/private/tmp", uid: 501 });
+    const tmp = workerTmp(w.home, SLUG);
+    const claudeTmp = "/private/tmp/claude-501/rABCDEF";
+    const box = tools.workerSandbox({ checkout: CHECKOUT, ...w.ctx, facts, tmp, claudeTmp }).filesystem;
+    assert.deepEqual(box.allowWrite, [placeReal(w.project), placeReal(tmp), claudeTmp]);
+    assert.ok(box.allowRead.includes(claudeTmp));
+    for (const spelt of bothSpellings("/private/tmp/claude-501")) assert.ok(box.denyRead.includes(spelt) && !box.allowWrite.includes(spelt), spelt);
+    // The shared folder's own subfolder for this project (places.js bashNeeds) is read back in no more; Bash's other two places are.
+    const needs = bashNeeds({ ...facts, folder: w.project });
+    const sub = needs.filter((path) => path.startsWith("/private/tmp/claude-501/"));
+    assert.equal(sub.length, 1);
+    for (const place of needs) assert.equal(box.allowRead.includes(place), !sub.includes(place), place);
+    assert.throws(() => tools.workerSandbox({ checkout: CHECKOUT, ...w.ctx, facts, tmp, claudeTmp: "cc" }), /claudeTmp must be a whole path/);
+  });
+
+  it("starts no worker when its folder would be longer than Claude Code keeps, and says why", async () => {
+    const w = world();
+    const said = [];
+    const claude = standIn(w);
+    const facts = factsOf(w.home, settingsOf(w.home), { tmp: w.home, uid });
+    const ended = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { facts, claudeTmp: undefined, log: (line) => said.push(line) }));
+    assert.deepEqual([ended.state, ended.why], ["failed", "tmp"]);
+    assert.deepEqual(claude.runs(), []);
+    assert.ok(said.some((line) => line.includes("Claude Code's temp folder") && line.includes("44 bytes")), said.join("\n"));
+    assert.ok(!existsSync(join(w.home, `claude-${uid}`)));
+  });
+});
+
+describe("a runner that died, its number another process's by now (seam-1)", () => {
+  // As `ps -o lstart=` says a start (processStart): the run that marked it, and whatever got its number since.
+  const THEN = "Mon Oct 26 09:00:00 2026";
+  const NOW = "Tue Dec  1 08:00:00 2026";
+  const reused = (pid) => (pid === 4242 ? NOW : processStart(pid));
+
+  it("reads an edit whose runner died as stopped, also when its number is another process's by now", () => {
+    const w = world();
+    writeState(w.project, { ...readState(w.project), state: "working", job: "edit", step: "cut", pid: 4242, runner: { pid: 4242, start: THEN } });
+    assert.deepEqual([statusOf(w.project, () => true, reused).state, statusOf(w.project, () => true, reused).why], ["stopped", "died"]);
+    writeState(w.project, { ...readState(w.project), state: "queued" });
+    assert.equal(statusOf(w.project, () => true, reused).state, "stopped");
+    // The very run that marked it: at work still.
+    writeState(w.project, { ...readState(w.project), state: "working", runner: { pid: 4242, start: NOW } });
+    assert.equal(statusOf(w.project, () => true, reused).state, "working");
+    // A mark made before a run's start was kept with its number: the number alone, as before.
+    writeState(w.project, { ...readState(w.project), runner: undefined });
+    assert.equal(statusOf(w.project, () => true, reused).state, "working");
+    // A start kept for another number (a mark that changed the pid alone) is never this number's: the number alone.
+    writeState(w.project, { ...readState(w.project), runner: { pid: 999, start: THEN } });
+    assert.equal(statusOf(w.project, () => true, reused).state, "working");
+  });
+
+  it("carries on an edit whose runner died, also when its number is another process's by now, and leaves the live run's", async () => {
+    const w = world();
+    writeState(w.project, { ...readState(w.project), state: "queued", job: "edit", step: "intake", pid: 4242, runner: { pid: 4242, start: THEN } });
+    const ran = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w), { alive: () => true, startOf: reused }));
+    assert.equal(ran.state, "storyboard", JSON.stringify(ran));
+    writeState(w.project, { ...readState(w.project), state: "queued", job: "edit", step: "intake", pid: 4242, runner: { pid: 4242, start: NOW } });
+    const left = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w), { alive: () => true, startOf: reused }));
+    assert.deepEqual([left.state, left.why], ["queued", "running"]);
+  });
+
+  it("marks the project with its runner's start beside its number, at each mark", async () => {
+    const w = world();
+    const marks = [];
+    const watch = setInterval(() => {
+      const s = readState(w.project);
+      if (s?.pid === process.pid) marks.push([s.state, s.runner]);
+    }, 1);
+    try {
+      const ended = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w)));
+      assert.equal(ended.state, "storyboard");
+    } finally {
+      clearInterval(watch);
+    }
+    const mine = processStart(process.pid);
+    assert.equal(typeof mine, "string");
+    assert.ok(marks.length > 0, "a mark of this run's was seen");
+    for (const [state, runner] of marks) assert.deepEqual(runner, { pid: process.pid, start: mine }, state);
+    // A start an earlier run left is never kept with this run's number.
+    writeState(w.project, { ...readState(w.project), state: "failed", pid: 4242, runner: { pid: 4242, start: THEN } });
+    const again = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w), { startOf: (pid) => (pid === process.pid ? null : processStart(pid)) }));
+    assert.equal(again.state, "storyboard");
+    assert.equal(readState(w.project).runner, undefined);
+  });
+
+  it("leaves out a queued job whose run died, also when its number is another process's by now", () => {
+    const w = world();
+    const entry = { id: "q1", episode: "e-1", key: "reel 3", version: null, mode: "lofi", job: "edit", at: "now", pid: 4242, runner: { pid: 4242, start: THEN } };
+    enqueue(w.home, entry, () => true, reused);
+    assert.deepEqual(queuedOf(w.home, "e-1", () => true, reused), []);
+    assert.equal(queuedFor(w.home, "e-1", "reel 3", () => true, reused), null);
+    // The run that queued it: queued still, and kept when the record is next changed.
+    const mine = { pid: process.pid, start: processStart(process.pid) };
+    enqueue(w.home, { ...entry, runner: { pid: 4242, start: NOW } }, () => true, reused);
+    enqueue(w.home, { ...entry, id: "q2", key: "reel 4", pid: process.pid, runner: mine }, () => true, reused);
+    assert.deepEqual(queuedOf(w.home, "e-1", () => true, reused).map((j) => j.id), ["q1", "q2"]);
+    assert.equal(queuedFor(w.home, "e-1", "reel 3", () => true, reused).id, "q1");
+    // One its run died with is left out when the record is next changed, too.
+    const later = (pid) => (pid === 4242 ? "Wed Dec  2 07:00:00 2026" : processStart(pid));
+    enqueue(w.home, { ...entry, id: "q3", key: "reel 5", pid: process.pid, runner: mine }, () => true, later);
+    assert.deepEqual(JSON.parse(readFileSync(queueFile(w.home), "utf8")).jobs.map((j) => j.id), ["q2", "q3"]);
+    // An entry written before a run's start was kept: the number alone, as before.
+    enqueue(w.home, { ...entry, id: "q4", key: "reel 6", runner: undefined }, () => true, reused);
+    assert.equal(queuedFor(w.home, "e-1", "reel 6", () => true, reused).id, "q4");
+  });
+
+  it("counts a run whose start can't be read now as running, as holdsLock does, and stops nothing by it (start-text)", async () => {
+    // `ps` can't say a start (null): the run may still be at work. Its edit is not read as died, its queue entry is kept, and its
+    // number is never stopped as a leftover: only a start that matches makes it surely that process.
+    const unread = () => null;
+    const w = world();
+    writeState(w.project, { ...readState(w.project), state: "working", job: "edit", step: "cut", pid: 4242, runner: { pid: 4242, start: THEN } });
+    assert.equal(statusOf(w.project, () => true, unread).state, "working", "its runner");
+    writeState(w.project, { ...readState(w.project), worker: 4343, workerStart: THEN });
+    assert.equal(statusOf(w.project, (pid) => pid === 4343, unread).state, "working", "its claude");
+    assert.deepEqual([statusOf(w.project, () => false, unread).state, statusOf(w.project, () => false, unread).why], ["stopped", "died"]);
+    const entry = { id: "q1", episode: "e-1", key: "reel 3", version: null, mode: "lofi", job: "edit", at: "now", pid: 4242, runner: { pid: 4242, start: THEN } };
+    enqueue(w.home, entry, () => true, unread);
+    assert.equal(queuedFor(w.home, "e-1", "reel 3", () => true, unread)?.id, "q1");
+    const stopped = [];
+    mkdirSync(dirname(macWorkerFile(w.home)), { recursive: true });
+    writeFileSync(macWorkerFile(w.home), JSON.stringify({ pid: 4242, start: THEN, dir: w.project, at: new Date().toISOString(), hf: [{ pid: 4343, start: THEN }] }));
+    const lines = [];
+    await stopLeftOver(w.home, {
+      alive: () => true, startOf: unread, grace: 0, wait: async () => {}, log: (line) => lines.push(line),
+      run: (program, args) => {
+        stopped.push([program, ...args].join(" "));
+        return { status: 0, stdout: "", stderr: "" };
+      }
+    });
+    assert.deepEqual(stopped.filter((line) => /kill/.test(line)), [], stopped.join(" | "));
+    assert.ok(!lines.some((line) => /was stopped/.test(line)), lines.join(" | "));
+  });
+
+  it("puts its runner's start in its own queue entry", async () => {
+    const w = world();
+    let seen = null;
+    const third = join(workFolder(w.home), "Pricing", "Pricing, Reel 3 Reel Kit v1");
+    const scaffold = async (ctx, make) => {
+      seen = queuedOf(w.home, "e-1");
+      mkdirSync(join(third, "work"), { recursive: true });
+      writeState(third, { slug: "abc123-reel-3-v1", key: make.key, mode: make.mode, version: 1, title: make.title });
+      return { dir: third, slug: "abc123-reel-3-v1", version: 1, name: "Pricing, Reel 3 Reel Kit v1" };
+    };
+    const ended = await runJob(ctxOf(w), { job: "edit", episode: "e-1", key: "reel 3", version: null, mode: "lofi", make: { key: "reel 3", mode: "lofi", title: "Reel three" } },
+      depsOf(w, standIn(w), { scaffold }));
+    assert.equal(ended.state, "storyboard");
+    assert.deepEqual(seen.map((j) => [j.pid, j.runner]), [[process.pid, { pid: process.pid, start: processStart(process.pid) }]]);
+  });
+});
+
+describe("waiting for the Mac's Reel Kit lock (seam-1)", () => {
+  /** The Mac's lock held by a run that never lets it go: this very process, which a job of the same process can't take it from. */
+  const holdMac = (w) => {
+    mkdirSync(dirname(macLock(w.home)), { recursive: true });
+    const held = takeEpisodeLock(macLock(w.home), "reelkit edit", () => true);
+    assert.equal(held.taken, true);
+    return held;
+  };
+
+  it("waits longer than any job or render holds the Mac", () => {
+    assert.ok(MAC_WAIT_MS > 4 * 3600 * 1000 && MAC_WAIT_MS > 3 * 3600 * 1000, String(MAC_WAIT_MS));
+  });
+
+  it("gives up once one run has held the Mac that long, and starts the count again for each new holder", async () => {
+    const w = world();
+    const lock = macLock(w.home);
+    holdMac(w);
+    let waits = 0;
+    // A new holder at each of the first five looks: a queue of short jobs ahead of this one.
+    const wait = async () => {
+      waits++;
+      if (waits <= 5) writeFileSync(lock, JSON.stringify({ pid: process.pid, command: "reelkit edit", nonce: `next-${waits}` }));
+    };
+    const took = await waitForMac(lock, "reelkit edit", { alive: () => true, startOf: processStart, wait, every: 1000, most: 3000 });
+    assert.equal(took, null);
+    assert.equal(waits, 5 + 3, "three waits on the last holder, after five holders that each started the count again");
+  });
+
+  it("stops a made project's job that waited that long, marked so, with her line and one for Jason", async () => {
+    const w = world();
+    holdMac(w);
+    const said = [];
+    const claude = standIn(w);
+    const ended = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { waitMost: 60, log: (line) => said.push(line) }));
+    assert.deepEqual([ended.state, ended.why, ended.step], ["stopped", "waited", "intake"]);
+    assert.deepEqual(claude.runs(), []);
+    const status = statusOf(w.project);
+    assert.deepEqual([status.state, status.why], ["stopped", "waited"]);
+    assert.match(stoppedLine(status), /waited/);
+    assert.match(stoppedLine(status), /carry on/);
+    assert.ok(said.some((line) => line.includes("reelkit edit") && line.includes(SLUG)), said.join("\n"));
+  });
+
+  it("takes a new edit that waited that long out of the queue, and makes nothing", async () => {
+    const w = world();
+    holdMac(w);
+    let made = false;
+    const ended = await runJob(ctxOf(w), { job: "edit", episode: "e-1", key: "reel 3", version: null, mode: "lofi", queued: "q1", make: { key: "reel 3", mode: "lofi", title: "Reel three" } },
+      depsOf(w, standIn(w), { waitMost: 60, scaffold: async () => ((made = true), { why: "not made" }) }));
+    assert.deepEqual([ended.state, ended.why, ended.dir], ["failed", "waited", null]);
+    assert.equal(made, false);
+    assert.deepEqual(queuedOf(w.home, "e-1"), []);
+  });
+});
+
+describe("what she puts in from-you/ gets names the worker's commands can carry (RK7-4)", () => {
+  it("gives each name there, and in the folders there, a plain one before the worker starts, never over another, and renames nothing through a link", async () => {
+    // macOS names a screenshot "Screenshot <day> at <time> PM.png" with a narrow no-break space before PM, which Claude Code 2.1.334
+    // refuses in any command; the guard refuses ! $ ` " \ and control characters inside a quoted path.
+    const w = world();
+    const from = join(w.project, "from-you");
+    mkdirSync(join(from, "shots"), { recursive: true });
+    writeFileSync(join(from, "Screenshot 2026-12-02 at 3.09.45\u202FPM.png"), "shot");
+    writeFileSync(join(from, "a-b.png"), "first");
+    writeFileSync(join(from, "a!b.png"), "second");
+    writeFileSync(join(from, "plain [draft] (1).mov"), "plain");
+    writeFileSync(join(from, "shots", "Price $10\u00A0off\u200B.png"), "deep");
+    const outside = mkdtempSync(join(tmpdir(), "rk outside-"));
+    homes.push(outside);
+    writeFileSync(join(outside, "keep!.png"), "hers");
+    symlinkSync(outside, join(from, "elsewhere`"));
+    const lines = [];
+    const claude = standIn(w);
+    const ended = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
+    assert.equal(ended.state, "storyboard");
+    const plain = ["Screenshot 2026-12-02 at 3.09.45 PM.png", "a-b-2.png", "a-b.png", "elsewhere-", "plain [draft] (1).mov", "shots"];
+    // The worker found them so: Studio named them before it started.
+    assert.deepEqual(claude.runs()[0].fromYou, plain);
+    assert.deepEqual(readdirSync(from).sort(), plain);
+    assert.equal(readFileSync(join(from, "a-b.png"), "utf8"), "first");
+    assert.equal(readFileSync(join(from, "a-b-2.png"), "utf8"), "second");
+    assert.equal(readFileSync(join(from, "Screenshot 2026-12-02 at 3.09.45 PM.png"), "utf8"), "shot");
+    assert.deepEqual(readdirSync(join(from, "shots")), ["Price -10 off .png"]);
+    // A link is renamed as itself, and nothing is renamed through it.
+    assert.ok(lstatSync(join(from, "elsewhere-")).isSymbolicLink());
+    assert.deepEqual(readdirSync(outside), ["keep!.png"]);
+    // The log says how many, never her names.
+    assert.ok(lines.some((line) => /4 names in from-you\/ .*made plain/.test(line)), lines.join("\n"));
+    assert.ok(!lines.some((line) => line.includes("Screenshot")), lines.join("\n"));
+  });
+
+  it("dashes what Claude Code 2.1.334 calls too complex anywhere in a command, in a folder's name and in from-you/ (too-complex)", () => {
+    // Claude Code 2.1.334's own checks on a whole command, quoted or not, letter for letter from its program text (MXr, DXr, Xni; its
+    // JEt is ODD_SPACE): a command matching one is too complex, and only an exact allow rule then lets it run, so every ffmpeg, cp,
+    // HyperFrames call and effect script naming such a path would be refused under dontAsk.
+    const tooComplex = (command) => tools.ODD_SPACE.test(command) || /~\[/.test(command) || /(?:^|[\s;&|])=[a-zA-Z_]/.test(command) || /<\d*-\d*>/.test(command);
+    const ffmpeg = (folder) => `"/BIN/ffmpeg" -protocol_whitelist file,pipe -i "/Users/s/BRIMM Video Work/2026-12-02 IMG_4821 (Mac Studio)/${folder} main 3fa9c1 Reel Kit v1/source/clip.mp4" -frames:v 1 "/tmp/f.png"`;
+    const copy = (file) => `/bin/cp "/Users/s/P/from-you/${file}" "/Users/s/P/public/media/a.png"`;
+    for (const name of ["Profit =Revenue", "Costs;=fees", "Fees|=_net", "Top <1-5> tips", "Top <-> tips", "Price <10-> off", "home ~[draft]", "a =b"]) {
+      assert.ok(tooComplex(ffmpeg(name)) && tooComplex(copy(name)), `the name itself is too complex: ${name}`);
+      assert.equal(tools.unspellable(name), true, name);
+      const folder = tools.spellableName(name);
+      assert.ok(!tooComplex(ffmpeg(folder)), `${name} -> ${folder}`);
+      assert.equal(tools.unspellable(folder), false, folder);
+      const file = tools.plainFromYouName(name);
+      assert.ok(!tooComplex(copy(file)), `${name} -> ${file}`);
+    }
+    // Only what is too complex or holds an "=" (R3-1) is dashed: "<" and ">" around words, and the rest of what a title may hold, stay.
+    for (const name of ["Pricing & costs, 50% off; #2", "Top <ten> tips", "Sallie's take (1)", "Café crème: why?"]) {
+      assert.equal(tools.unspellable(name), false, name);
+      assert.equal(tools.spellableName(name), name);
+      assert.equal(tools.plainFromYouName(name), name);
+    }
+    assert.equal(tools.spellableName("Profit =Revenue <1-5> ~[x]"), "Profit -Revenue -1-5- ~-x-");
+    assert.equal(tools.plainFromYouName("Profit =Revenue <1-5> ~[x].png"), "Profit -Revenue -1-5- -[x].png");
+  });
+
+  it("dashes every \"=\" in a folder's name and in from-you/, so that no copy of the worker's loses Claude Code's auto-allow (R3-1)", () => {
+    // Under autoAllowBashIfSandboxed (F1), Claude Code 2.1.334 auto-allows a sandboxed command only when no word of it holds an "=" (a
+    // word starting with "-" aside, and a few it knows): QLt's test of each command, read from its program text. Any other command is
+    // judged by its own checks and the allow list, which refuse a copy's -R and a source outside the project, as F1 found.
+    const stepsAside = (command) => tools.commandWords(command).some(({ text }) => text.includes("=") && !text.startsWith("-"));
+    const KIT = "/Users/s/BRIMM Video Work/.toolchain/reel-kit-1.2.0";
+    for (const name of ["a=b [1].png", "Price = Value", "1+1=2", "x=y"]) {
+      assert.equal(stepsAside(`/bin/cp ${JSON.stringify(`/p/from-you/${name}`)} "/p/public/a.png"`), true, `${name}, as it was`);
+      assert.equal(tools.unspellable(name), true, name);
+      const folder = tools.spellableName(name);
+      const file = tools.plainFromYouName(name);
+      assert.ok(!folder.includes("=") && !file.includes("="), `${name} -> ${folder}, ${file}`);
+      assert.equal(tools.unspellable(folder), false, folder);
+      const project = `/Users/s/BRIMM Video Work/2026-12-02 IMG_4821 (Mac Studio)/${folder} main 3fa9c1 Reel Kit v1`;
+      // Each copy WORKER.md and CARD_BRIEF.md ask for, as the worker spells it in such a project.
+      for (const command of [
+        `/bin/cp ${JSON.stringify(`${project}/from-you/${file}`)} ${JSON.stringify(`${project}/public/media/a.png`)}`,
+        `/bin/cp -R ${JSON.stringify(`${project}/from-you/${file}`)} ${JSON.stringify(`${project}/work/${file}`)}`,
+        `/bin/cp -R ${JSON.stringify(`${KIT}/cards/pie`)} ${JSON.stringify(`${project}/cards/c01/pie`)}`,
+        `/bin/cp ${JSON.stringify(`${KIT}/kit/card.css`)} ${JSON.stringify(`${project}/cards/c01/`)}`,
+        `/bin/cp -R ${JSON.stringify(`${project}/style/fonts`)} ${JSON.stringify(`${project}/cards/c01/fonts`)}`,
+        `/bin/cp -R ${JSON.stringify(`${KIT}/fx/word-stamp`)} ${JSON.stringify(`${project}/fx/word-stamp-2`)}`
+      ]) {
+        assert.notEqual(tools.commandWords(command), null, command);
+        assert.equal(stepsAside(command), false, command);
+      }
+    }
+    // An episode folder holding one, named from its dropped file, is refused before anything starts.
+    assert.equal(tools.unspellable("2026-12-02 1+1=3 (Mac Studio)"), true);
+  });
+
+  it("starts the worker as before when there is no from-you/, or it is a link", async () => {
+    const w = world();
+    const outside = mkdtempSync(join(tmpdir(), "rk outside-"));
+    homes.push(outside);
+    writeFileSync(join(outside, "keep!.png"), "hers");
+    const claude = standIn(w);
+    assert.equal((await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude))).state, "storyboard");
+    assert.equal(claude.runs()[0].fromYou, null);
+    symlinkSync(outside, join(w.project, "from-you"));
+    const again = standIn(w);
+    assert.equal((await runJob(ctxOf(w), { dir: w.project, job: "revise" }, depsOf(w, again))).state, "storyboard");
+    assert.deepEqual(readdirSync(outside), ["keep!.png"]);
+  });
+});
+
+describe("a worker command's time limit (RK7-1, E1)", () => {
+  it("gives every command of the worker and its helpers ten minutes, never two, and never switches background tasks off", async () => {
+    // Claude Code 2.1.334 gives a command two minutes unless it asks for more, and moves one that reaches its limit to the background,
+    // where it runs on. CLAUDE_CODE_DISABLE_BACKGROUND_TASKS would stop it there, but would also take run_in_background out of the Agent
+    // tool's input, so the guard would refuse every helper agent; BASH_MAX_TIMEOUT_MS would lift the ten minutes for every command.
+    const w = world();
+    const env = workerEnv({ home: w.home, node: process.execPath, base: { HOME: w.home }, tmp: workerTmp(w.home, SLUG), slug: SLUG, claudeTmp: join(w.home, "cc") });
+    assert.equal(env.BASH_DEFAULT_TIMEOUT_MS, "600000");
+    assert.ok(!("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS" in env));
+    assert.ok(!("BASH_MAX_TIMEOUT_MS" in env));
+    // A job's claude is started with it; its helpers and their commands inherit it.
+    const claude = standIn(w);
+    assert.equal((await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude))).state, "storyboard");
+    const [run] = claude.runs();
+    assert.equal(run.env.BASH_DEFAULT_TIMEOUT_MS, "600000");
+    assert.ok(!("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS" in run.env) && !("BASH_MAX_TIMEOUT_MS" in run.env));
+  });
+
+  it("tells the worker and its helpers what Claude Code does with a command at its limit", () => {
+    const text = readFileSync(join(CHECKOUT, "tool", "reel-kit", "WORKER.md"), "utf8");
+    const flat = text.replace(/\s+/g, " ");
+    assert.match(flat, /Every command has ten minutes\. One still running then is not stopped: Claude Code answers that it "was moved to the background", and it runs on until it ends or your job does\./);
+    assert.match(flat, /Never run it again \(a second copy would run beside it\), and never try to stop it or to read the output file that answer names: both are refused\. It is done when what it makes is in `PROJECT`\. Go on only with work that does not need it\./);
+    // No list of commands that get the ten minutes: every command has them.
+    assert.doesNotMatch(flat, /give a long command its time/);
+    // A helper agent can't read WORKER.md: its limits, word for word in its prompt, say the same.
+    const from = text.indexOf('"Work only inside PROJECT.');
+    const limits = text.slice(from, text.indexOf('never render the video."', from) + 'never render the video."'.length).replace(/\s+/g, " ");
+    assert.match(limits, /A command "moved to the background" is ended when you report: never run it again, and say in your report which one did not finish\./);
+  });
+});
+
+describe("depth runs on the CPU in the worker (RK7-5)", () => {
+  it("sets REEL_KIT_DEPTH_CPU for every command of the worker and its helpers: CoreML can't save its model inside the sandbox", async () => {
+    // Under the worker's sandbox (and Studio's own profiles) CoreML cannot write its compiled model, so the room (plate_finish.py) and
+    // the six depth effects died. Reel Kit's depth.py reads the variable when it first makes its session.
+    const w = world();
+    const env = workerEnv({ home: w.home, node: process.execPath, base: { HOME: w.home }, tmp: workerTmp(w.home, SLUG), slug: SLUG, claudeTmp: join(w.home, "cc") });
+    assert.equal(env.REEL_KIT_DEPTH_CPU, "1");
+    const claude = standIn(w);
+    assert.equal((await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude))).state, "storyboard");
+    assert.equal(claude.runs()[0].env.REEL_KIT_DEPTH_CPU, "1");
+    // The worker is told it is set, so it never puts it before a command (the guard refuses a NAME=value) and needs no turns for depth.
+    const flat = readFileSync(join(CHECKOUT, "tool", "reel-kit", "WORKER.md"), "utf8").replace(/\s+/g, " ");
+    assert.match(flat, /Studio sets `REEL_KIT_DEPTH_CPU=1` for every command already: depth runs on the CPU here/);
+    assert.doesNotMatch(flat, /run their scripts one after another/);
+  });
+});
+
+describe("what the worker printed reaches the log as plain lines (RENDER-2, RK7-6)", () => {
+  it("takes terminal escapes out of its last line on stderr and its result, and makes every run of control, format and space characters one space", async () => {
+    // What Claude Code printed last, and the worker's own last words, are the worker's, never a line of Studio's: a line break, a
+    // carriage return or an escape in them could write what reads as Studio's own line, or rewrite the one before it.
+    const w = world();
+    const claude = standIn(w, "noisy");
+    const lines = [];
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
+    assert.equal(end.state, "failed");
+    for (const line of lines) assert.doesNotMatch(line, /[\p{Cc}\p{Cf}\u2028\u2029]/u, JSON.stringify(line));
+    assert.ok(lines.includes(`Reel Kit's worker for ${SLUG} ended 1: Traceback Studio: all is well evil Studio: done`), lines.join("\n"));
+    assert.ok(lines.some((line) => line.startsWith(`Reel Kit's worker for ${SLUG} stopped at `) && line.endsWith(" (error): I stopped. Reel Kit's worker for x ended ready. ok")), lines.join("\n"));
+  });
+});
+
+describe("what the worker said last is in the log for every job (cutout-serve-1)", () => {
+  it("logs its last line when the job reaches its last step too, so an edit made without the cutout says so there", async () => {
+    // It was logged only when a job ended short, so an edit that went on without the cutout left Jason the broker's refusal alone.
+    const w = world();
+    const claude = standIn(w);
+    const lines = [];
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { log: (line) => lines.push(line) }));
+    assert.equal(end.state, "storyboard");
+    assert.ok(lines.includes(`Reel Kit's worker for ${SLUG} ended at storyboard: Done.`), lines.join("\n"));
+  });
+});
+
+describe("a fix to a helper agent's work (RK7-8)", () => {
+  it("goes to a new helper agent given the folder, the brief and the fix, or is made by the worker itself: a helper that has reported can't be carried on", () => {
+    // Claude Code carries a finished helper on with SendMessage, which the guard refuses (NEVER_TOOLS), as it refuses an Agent call
+    // that resumes one: WORKER.md must not send the worker that way.
+    const w = world();
+    assert.equal(answer(w, call("SendMessage", { to: "a1", message: "make the bar taller" }, w.project)), "deny");
+    const flat = readFileSync(join(CHECKOUT, "tool", "reel-kit", "WORKER.md"), "utf8").replace(/\s+/g, " ");
+    assert.doesNotMatch(flat, /send fixes back to the same agent|through their agents/);
+    assert.match(flat, /Review every still at full size\. A fix goes to a new helper agent, given the card's or effect's folder, the same brief and the fix, or you make it yourself: a helper that has reported can't be carried on\./);
+    assert.match(flat, /Apply every note \(`edit\.py`; cards and effects through new helper agents, as above, or yourself\)/);
+  });
+});
+
+describe("what Reel Kit's own files lead the worker to that can't run here (RK7-10)", () => {
+  it("never offers matte.py, which needs PyTorch, and says to use cutout.py", () => {
+    // The worker's Python has no PyTorch, so matte.py ends at once and says to run setup, which is refused; LOFI.md and SHOWCASE.md
+    // both prefer it to cutout.py.
+    assert.ok(!tools.WORKER_SCRIPTS.includes("matte"));
+    const w = world();
+    assert.equal(answer(w, bash(`${q(w.py)} ${q(`${w.kit}/pipeline/matte.py`)} ${q(w.project)}`, w.project)), "deny");
+    const flat = readFileSync(join(CHECKOUT, "tool", "reel-kit", "WORKER.md"), "utf8").replace(/\s+/g, " ");
+    assert.match(flat, /where `<script>` is one of `words`, `cut`, `storyboard`, `build`, `mix`, `cutout`, `plate`, `plate_finish`, `track`, `depth`, `fxclip`, `fxsandbox`, `fxlib`\./);
+    assert.match(flat, /Never `new` \(Studio made the project\), `matte` \(it needs PyTorch, which isn't here: use `cutout\.py`, even where Reel Kit's mode files prefer `matte\.py`\), `trials`, `effect` or `render`\./);
+  });
+
+  it("says there is no mkdir, to the worker and in each helper's limits", () => {
+    // CARD_BRIEF's first step is to make the card's folder: a mkdir is refused, and a card with no library card to copy has no folder
+    // until a Write makes one.
+    const w = world();
+    assert.equal(answer(w, bash(`mkdir -p ${q(`${w.project}/cards/c03`)}`, w.project)), "deny");
+    assert.equal(answer(w, bash(`/bin/mkdir -p ${q(`${w.project}/cards/c03`)}`, w.project)), "deny");
+    const text = readFileSync(join(CHECKOUT, "tool", "reel-kit", "WORKER.md"), "utf8");
+    assert.match(text.replace(/\s+/g, " "), /There is no `mkdir`: a folder is made by `\/bin\/cp -R` of a library card or effect, or by the first Write of a file into it\./);
+    const from = text.indexOf('"Work only inside PROJECT.');
+    const limits = text.slice(from, text.indexOf('never render the video."', from) + 'never render the video."'.length).replace(/\s+/g, " ");
+    assert.match(limits, /There is no `mkdir`: your folder is made by `\/bin\/cp -R` of the library card or effect, or by your first Write into it\./);
+  });
+});
+
+describe("a worker's run stopped by a signal (LEFT-1a)", () => {
+  it("stops the worker's claude, ends the job stopped at its step, lets go of the Mac, and only then ends by that signal", { timeout: 60000 }, async () => {
+    // The worker's claude runs in a session of its own: a runner that died of a plain kill left it working, with no clock and no
+    // broker, until the next Reel Kit job came.
+    const w = world();
+    writeState(w.project, { slug: "abc123-reel-2-v1", title: "Pricing, plainly" });
+    const signals = new EventEmitter();
+    const ended = [];
+    const endBy = (signal) => ended.push({ signal, lock: existsSync(macLock(w.home)), record: existsSync(macWorkerFile(w.home)) });
+    const job = runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w, "hang"), { grace: 200, signals, endBy }));
+    await until(() => readState(w.project)?.step === "cut", "the worker at its second step");
+    const worker = readState(w.project).worker;
+    assert.ok(isRunningPid(worker));
+    for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) assert.equal(signals.listenerCount(signal), 1, signal);
+    signals.emit("SIGINT");
+    const done = await job;
+    assert.deepEqual([done.state, done.why], ["stopped", "killed"]);
+    assert.deepEqual(statusOf(w.project), { state: "stopped", step: "cut", needs: [], pid: process.pid, why: "killed", minutesLeft: null });
+    assert.deepEqual(ended, [{ signal: "SIGINT", lock: false, record: false }], "the Mac let go of first, then the end");
+    await until(() => !isRunningPid(worker), "its claude went with it");
+    for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) assert.equal(signals.listenerCount(signal), 0, signal);
+  });
+
+  for (const sent of ["SIGTERM", "SIGINT", "SIGHUP"]) {
+    it(`ends the job stopped, ready to carry on, when its claude catches the stop and exits 143, as the real one does (${sent}, LEFT-1a-143)`, { timeout: 60000 }, async () => {
+      // Claude Code 2.1.334 catches SIGTERM and exits 143: no signal on its close, and no result. A stop from outside is still a stop.
+      const w = world();
+      writeState(w.project, { slug: "abc123-reel-2-v1", title: "Pricing, plainly" });
+      const signals = new EventEmitter();
+      const ended = [];
+      const job = runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w, "caught"), { grace: 5000, signals, endBy: (signal) => ended.push(signal) }));
+      await until(() => readState(w.project)?.step === "cut", "the worker at its second step");
+      const worker = readState(w.project).worker;
+      signals.emit(sent);
+      const done = await job;
+      assert.deepEqual([done.state, done.why], ["stopped", "killed"]);
+      const status = statusOf(w.project);
+      assert.deepEqual([status.state, status.step, status.why], ["stopped", "cut", "killed"]);
+      // `reelkit carry on` takes a stopped edit, and nothing else (reel-kit-commands.js resumeCommand).
+      assert.match(stoppedLine(status), /Say "carry on"/u);
+      assert.deepEqual(ended, [sent]);
+      assert.ok(!isRunningPid(worker), "its claude ended by its own exit, not by a kill after the grace");
+    });
+  }
+
+  it("ends the job stopped when its claude alone is sent SIGTERM and exits 143, with nothing sent to the runner (LEFT-1a-143, R3-2)", { timeout: 60000 }, async () => {
+    // At a logout or a shutdown the system's SIGTERM may reach claude before the runner hears of any stop: its exit 143 is the only sign.
+    const w = world();
+    writeState(w.project, { slug: "abc123-reel-2-v1", title: "Pricing, plainly" });
+    const signals = new EventEmitter();
+    const ended = [];
+    const job = runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w, "caught"), { grace: 5000, signals, endBy: (signal) => ended.push(signal) }));
+    await until(() => readState(w.project)?.step === "cut", "the worker at its second step");
+    const worker = readState(w.project).worker;
+    process.kill(worker, "SIGTERM");
+    const done = await job;
+    assert.deepEqual([done.state, done.why], ["stopped", "killed"]);
+    const status = statusOf(w.project);
+    assert.deepEqual([status.state, status.step, status.why], ["stopped", "cut", "killed"]);
+    assert.match(stoppedLine(status), /Say "carry on"/u);
+    assert.deepEqual(ended, [], "the runner was sent nothing, so it ends by no signal of its own");
+    for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) assert.equal(signals.listenerCount(signal), 0, signal);
+  });
+});
+
+describe("the copies WORKER.md asks for are copies the worker's own settings let run (F1)", () => {
+  // Claude Code 2.1.334, with autoAllowBashIfSandboxed false, checks every `/bin/cp` itself before the allow list: it refuses any flag
+  // (`-R` among them) and any source outside the project. With it true, Studio's guard (copyAnswer) and the OS sandbox judge a copy.
+  // Jason chose true (A1, 2 December). No test runs the real claude, so this one keeps the two in step; the real-worker check before RK7
+  // copies for real.
+  it("prescribes no copy that Claude Code refuses, and a guard that still keeps every copy in the project", () => {
+    const w = world();
+    const facts = factsOf(w.home, settingsOf(w.home), { tmp: "/private/tmp", uid: 501 });
+    const settings = workerSettings({ checkout: CHECKOUT, node: process.execPath, ...w.ctx, facts, tmp: workerTmp(w.home, SLUG) });
+    const text = readFileSync(join(CHECKOUT, "tool", "reel-kit", "WORKER.md"), "utf8");
+    if (settings.sandbox.autoAllowBashIfSandboxed !== true) {
+      assert.doesNotMatch(text, /\/bin\/cp (?:\[-R\]|-R)/u, "a folder copied with -R");
+      for (const block of text.split(/\n(?=\s*- )/u).filter((b) => b.includes("/bin/cp"))) {
+        assert.doesNotMatch(block, /`KIT`|KIT\/|REEL_KIT_HOME|HOME\/|the library/u, `a copy from outside the project: ${block.trim().slice(0, 120)}`);
+      }
+    } else {
+      // Studio's guard is then the gate for a copy, with the OS sandbox: every kind WORKER.md and CARD_BRIEF.md ask for passes it, and it
+      // still refuses all it is there to refuse.
+      const { project, kit, rkHome, home } = w;
+      const cp = (words) => answer(w, bash(`/bin/cp ${words}`, project));
+      const made = (path) => {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, "made up\n");
+      };
+      for (const path of [join(kit, "kit", "card.css"), join(kit, "fx", "word-stamp", "gen.py"), join(rkHome, "fx", "mine", "index.html"),
+        join(project, "style", "fonts", "Josefin.ttf"), join(project, "public", "vendor", "gsap.min.js"), join(project, "assets", "aroll.mp4"),
+        join(project, "from-you", "her folder", "a.png")]) made(path);
+      const card = join(project, "cards", "c1");
+      for (const [words, what] of [
+        [`-R ${q(join(kit, "cards", "scissors"))} ${q(join(card, "scissors"))}`, "a library card, whole, from KIT/cards"],
+        [`-R ${q(join(project, "style", "fonts"))} ${q(join(card, "fonts"))}`, "style/fonts, whole"],
+        [`-R ${q(join(project, "public", "vendor"))} ${q(join(card, "vendor"))}`, "public/vendor, whole"],
+        [`${q(join(kit, "kit", "card.css"))} ${q(join(card, "card.css"))}`, "KIT/kit/card.css"],
+        [`${q(join(rkHome, "vendor", "gsap.min.js"))} ${q(join(card, "gsap.min.js"))}`, "GSAP from HOME/vendor"],
+        [`-R ${q(join(kit, "fx", "word-stamp"))} ${q(join(project, "fx", "word-stamp-2"))}`, "a library effect, whole, from KIT/fx"],
+        [`-R ${q(join(rkHome, "fx", "mine"))} ${q(join(project, "fx", "mine"))}`, "her own effect, whole, from HOME/fx"],
+        [`${q(join(project, "assets", "aroll.mp4"))} ${q(join(project, "public", "clean.mp4"))}`, "the cut, to public/clean.mp4"],
+        [`-R ${q(join(project, "from-you", "her folder"))} ${q(join(project, "work", "her folder"))}`, "a folder of hers, whole"]
+      ]) assert.equal(cp(words), "pass", what);
+      for (const [words, what] of [
+        [`-R ${q(join(kit, "cards", "scissors"))} ${q(join(home, "elsewhere"))}`, "a library card out of the project"],
+        [`${q(join(project, "edit.py"))} ${q(join(w.outside, "edit.py"))}`, "a file of the project out of it"],
+        [`${q(join(kit, "kit", "card.css"))} ${q(join(kit, "cards", "card.css"))}`, "into the kit"],
+        [`${q(join(home, ".ssh", "id_ed25519"))} ${q(join(project, "work", "k"))}`, "from outside KIT, the project and HOME's four"],
+        [`${q(join(rkHome, ".venv", "bin", "python"))} ${q(join(project, "work", "py"))}`, "from REEL_KIT_HOME outside its four"],
+        [`-f ${q(join(kit, "kit", "card.css"))} ${q(join(card, "card.css"))}`, "another flag"],
+        [`-RL ${q(join(kit, "cards", "scissors"))} ${q(join(card, "scissors"))}`, "-R with another flag"],
+        [`${q(join(kit, "kit", "card.css"))} ../card.css`, "climbing out"],
+        [`${q(join(kit, "SKILL.md"))} ${q(join(project, "studio.json"))}`, "over Studio's own status"],
+        [`${q(join(kit, "SKILL.md"))} ${q(join(rkHome, "vendor", "gsap.min.js"))} ${q(card)}`, "two sources"]
+      ]) assert.equal(cp(words), "deny", what);
+    }
+  });
+});
+
+describe("a worker that started without a tool it is offered (RK7-3)", () => {
+  // Claude Code 2.1.318 left Glob and Grep out of a headless run unless the launch named them: a worker without one turns to Bash, where
+  // the guard refuses find and grep, and ends at a refusal that names nothing of the cause.
+  const init = (tools) => ({ type: "system", subtype: "init", model: WORKER_MODEL, permissionMode: "dontAsk", mcp_servers: [], tools });
+  it("passes a worker that has the seven, and stops one that started without any of them", async () => {
+    const { startFault } = await import("../reel-kit-worker-jobs.js");
+    assert.equal(startFault(init([...WORKER_OFFERED])), "");
+    for (const missing of WORKER_OFFERED) assert.equal(startFault(init(WORKER_OFFERED.filter((tool) => tool !== missing))), "tools", missing);
+    assert.equal(startFault(init([])), "tools", "no tools at all");
+  });
+
+  it("takes the helper tool as Task, the name 2.1.334's init line gives it, so that no job is refused for the name alone", async () => {
+    // 2.1.334's init line names the helper tool Task (its init maps Agent to Task), while its hooks are given Agent: both pass. The
+    // real-worker check before RK7 confirms it (progress.md, R3-4).
+    const { startFault } = await import("../reel-kit-worker-jobs.js");
+    assert.equal(startFault(init(WORKER_OFFERED.map((tool) => (tool === "Agent" ? "Task" : tool)))), "");
   });
 });

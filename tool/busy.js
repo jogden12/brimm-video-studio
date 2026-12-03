@@ -7,13 +7,16 @@
 // no new work starts. idleWhy never looks at it: the marker stops work from starting, and idleWhy says whether work is still going.
 // It keeps the note of a chat's last command too, `chat-used.json` beside the marker, which edit.js writes at the start of every
 // command a chat runs. quietWhy says whether the Mac is quiet, which upkeep asks before it takes an update: nothing is at work
-// (idleWhy), and no chat has used Studio in the last ten minutes. A note that cannot be read is not quiet.
+// (idleWhy), no Reel Kit storyboard page of Studio's is up on this Mac and none was shown in the last hour (seam-7: an update would
+// end a page while she reads it), and no chat has used Studio in the last ten minutes. A page's record or a note that cannot be read
+// is not quiet, with two limits: neither holds once this Mac has started since it was written (localPageNow, noteWhy), and a note
+// holds only for its own window from its file's time.
 // A line names a command at most, and never an episode's folder: its name can carry a client's name.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { runningRun, lockOf, reelKitInstallLockOf, reelKitWorkerLockOf, whenReadyLockOf, workCopyLockOf } from "./detached.js";
+import { basename, dirname, join } from "node:path";
+import { processStart, runningRun, lockOf, reelKitInstallLockOf, reelKitWorkerLockOf, whenReadyLockOf, workCopyLockOf } from "./detached.js";
 import { homeRefusal, studioHome } from "./home.js";
 import { isMain } from "./is-main.js";
 // run-lock.js imports busy.js too. Each module uses the other's names only inside its functions, never as it loads, so either may
@@ -153,15 +156,13 @@ export const CHAT_UNTOLD = "Whether a chat is using BRIMM Video Studio could not
 /** The note of a chat's last command: chat-used.json, in the folder settings.json is in. Its whole text is one time. */
 export const chatNoteFile = (home) => join(dirname(settingsFile(home)), "chat-used.json");
 
-/** Writes the note of a chat's last command with the time `now` (a number of ms): to a temp file beside it, then renamed into place.
-    The support folder is made when it is not there. False when the note could not be written. Never throws. */
-export function noteChat(options = {}) {
+/** Writes a note (the chat's, or a storyboard's showing) holding the one time `now` (a number of ms) at `file`: to a temp file beside it,
+    then renamed into place. The support folder is made when it is not there. False when the note could not be written. Never throws. */
+function writeNote(file, now) {
   let temp = "";
   try {
-    const { home = studioHome(), now = Date.now() } = options;
-    const file = chatNoteFile(home);
     mkdirSync(dirname(file), { recursive: true });
-    temp = join(dirname(file), `.chat-used.json.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`);
+    temp = join(dirname(file), `.${basename(file)}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`);
     writeFileSync(temp, `${JSON.stringify({ at: new Date(now).toISOString() })}\n`);
     renameSync(temp, file);
     return true;
@@ -175,30 +176,207 @@ export function noteChat(options = {}) {
   }
 }
 
-/** Why the Mac is not quiet, in one line, or "" when it is: idleWhy's line when something is at work; else CHAT_RECENT when a chat's
-    note is less than CHAT_QUIET_MS before `now` and not more than CHAT_QUIET_MS after it; CHAT_UNTOLD when the note is there and
-    cannot be read, is not JSON, or holds no time that parses. No note is quiet. `options` are idleWhy's, and `now`. Never throws. */
+/** Writes the note of a chat's last command with the time `now` (a number of ms), as writeNote does. False when the note could not
+    be written. Never throws. */
+export function noteChat(options = {}) {
+  try {
+    const { home = studioHome(), now = Date.now() } = options;
+    return writeNote(chatNoteFile(home), now);
+  } catch (e) {
+    return false;
+  }
+}
+
+/** How long a storyboard shown by `reelkit storyboard` keeps the Mac from being quiet: an hour from its last showing (seam-7, the
+    coordinating session's call on Jason's behalf, 2026-12-02, his to change). Studio can't see the side-panel page, and a long read
+    with comments can pass half an hour; an update that waits an hour costs nothing. */
+export const SHOWN_QUIET_MS = 3600000;
+
+/** What is said while a storyboard was shown within SHOWN_QUIET_MS. */
+export const SHOWN_RECENT = "A Reel Kit storyboard was shown on this Mac in the last hour.";
+
+/** What is said when the note of the last showing could not be read: that counts as not quiet. */
+export const SHOWN_UNTOLD = "Whether a Reel Kit storyboard was shown on this Mac in the last hour could not be told.";
+
+/** The note of the last showing of a storyboard, beside the chat's: storyboard-shown.json. Its whole text is one time. */
+export const shownNoteFile = (home) => join(dirname(settingsFile(home)), "storyboard-shown.json");
+
+/** Writes the note of a storyboard's showing (`reelkit storyboard`, in the side panel or on the local page) with the time `now`, as
+    writeNote does: each showing starts the hour again. False when the note could not be written. Never throws. */
+export function noteShown(options = {}) {
+  try {
+    const { home = studioHome(), now = Date.now() } = options;
+    return writeNote(shownNoteFile(home), now);
+  } catch (e) {
+    return false;
+  }
+}
+
+/** What the note at `file` says against `now`: `recent` while its time is less than `ms` before `now` and not more than `ms` after it
+    (a clock put back holds nothing), "" when it is older or not there. A note that is there and cannot be read, is not JSON, or holds
+    no time that parses is judged by its file's own time instead (shown-note-stuck): `untold` while that is within `ms` of `now` in the
+    same way, or when the file's time can't be read either; "" when it is older, or when the file was written before this Mac last
+    started (`bootedAt`, as localPageNow judges a record it can't read; when that can't be read, the time alone is the rule). A Mac
+    that loses its power just after a note is written may be left with an empty one, and without this it would never be quiet again
+    until the next note. */
+function noteWhy(file, now, ms, recent, untold, bootedAt) {
+  const within = (at) => now - at < ms && at - now <= ms;
+  const byFileTime = () => {
+    let written;
+    try {
+      written = statSync(file).mtimeMs;
+    } catch (e) {
+      return notThere(e) ? "" : untold;
+    }
+    let started = null;
+    try {
+      started = bootedAt();
+    } catch {
+      started = null;
+    }
+    if (Number.isFinite(started) && written < started) return "";
+    return within(written) ? untold : "";
+  };
+  let text;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (e) {
+    return notThere(e) ? "" : byFileTime();
+  }
+  let held;
+  try {
+    held = JSON.parse(text)?.at;
+  } catch (e) {
+    return byFileTime();
+  }
+  const at = typeof held === "string" ? Date.parse(held) : NaN;
+  if (Number.isNaN(at)) return byFileTime();
+  return within(at) ? recent : "";
+}
+
+/** The record of the local storyboard page Studio started last on this Mac (reel-kit-commands.js writes it as it starts one, and
+    closes the page by it): { pid, start, dir, at }, in Studio's support folder. */
+export const localPageFile = (home) => join(home, "Library", "Application Support", "BRIMM Video", "storyboard-local.json");
+
+/** What is said while a Reel Kit storyboard page of Studio's is up on this Mac (seam-7). */
+export const PAGE_OPEN = "A Reel Kit storyboard page is open on this Mac.";
+
+/** What is said when whether one is up could not be told: that counts as not quiet. */
+export const PAGE_UNTOLD = "Whether a Reel Kit storyboard page is open on this Mac could not be told.";
+
+/** When this Mac last started, in milliseconds, from what `sysctl -n kern.boottime` prints (`{ sec = 1764650000, usec = 0 } Tue Dec
+    2 …`); null for anything else. */
+export function bootTimeOf(text) {
+  const found = /^\{ sec = (\d+), usec = (\d+) \}/.exec(typeof text === "string" ? text : "");
+  return found ? Number(found[1]) * 1000 + Math.floor(Number(found[2]) / 1000) : null;
+}
+
+/** When this Mac last started (bootTimeOf), or null when it can't be read. */
+export function macStarted() {
+  try {
+    const ran = spawnSync("/usr/sbin/sysctl", ["-n", "kern.boottime"], { encoding: "utf8", timeout: 5000, env: { LC_ALL: "C" } });
+    return ran.status === 0 ? bootTimeOf(ran.stdout) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The text of the plain file at `path`, read without following a link at it, or null when it is not one, is larger than 64 KB, or
+    can't be read whole (as reel-kit-state.js readCapped reads a record). */
+function readSmall(path) {
+  let fd;
+  try {
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    const opened = fstatSync(fd);
+    if (!opened.isFile() || opened.size > 64 * 1024) return null;
+    const buffer = Buffer.alloc(opened.size);
+    let got = 0;
+    while (got < buffer.length) {
+      const read = readSync(fd, buffer, got, buffer.length - got, got);
+      if (read === 0) break;
+      got += read;
+    }
+    return got === buffer.length ? buffer.toString("utf8") : null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/** What this Mac's record of its local storyboard page says of it, against the processes now: the one reading of it, by which
+    reel-kit-commands.js closes the page (at her go, a revise, the next page) and quietWhy holds an update while it is up. With `dir`,
+    of the page that serves that edit. `alive`, `startOf` and `bootedAt` are a test's, or the system's own. Never throws.
+    - { state: "none" }: no page is up. There is no record, or it names another edit's page, or its process has gone, or that number
+      is surely another process now (another start). Or the record can't be read, or holds no start, and was written before this
+      Mac last started (`bootedAt`, a test's, or the system's own: macStarted): no page started before then can be up now. That is
+      the record a Mac that lost its power just after writing it may be left with, and without this it would hold up her go, every
+      revise and every new page until someone took it away by hand. Only the record's own time is trusted for this, and only for a
+      record that can be told no other way: a record that can be read is judged by its process, as below.
+    - { state: "it", pid, start }: the page is up, and surely that process still (its pid and its start).
+    - { state: "unknown" }: a page may be up, and it can't be told: the record is there and can't be read, or it holds no start,
+      and was written since this Mac last started, or when that was can't be read; or the start of its process can't be read now. */
+export function localPageNow(options = {}) {
+  const { home = studioHome(), alive = isRunning, startOf = processStart, bootedAt = macStarted, dir } = options;
+  const file = localPageFile(home);
+  let at;
+  try {
+    at = lstatSync(file);
+  } catch (e) {
+    return { state: e.code === "ENOENT" ? "none" : "unknown" };
+  }
+  // Whether the record was written before this Mac last started (false when that can't be read): then it names nothing that is up.
+  const beforeStart = () => {
+    let started = null;
+    try {
+      started = bootedAt();
+    } catch {
+      started = null;
+    }
+    return Number.isFinite(started) && at.mtimeMs < started;
+  };
+  let left;
+  try {
+    left = JSON.parse(readSmall(file) ?? "null");
+  } catch {
+    left = null;
+  }
+  if (!left || typeof left !== "object" || !Number.isInteger(left.pid) || left.pid <= 1) return { state: beforeStart() ? "none" : "unknown" };
+  if (dir !== undefined && left.dir !== dir) return { state: "none" };
+  if (!alive(left.pid)) return { state: "none" };
+  if (typeof left.start !== "string") return { state: beforeStart() ? "none" : "unknown" };
+  const now = startOf(left.pid);
+  if (typeof now !== "string") return { state: "unknown" };
+  return now === left.start ? { state: "it", pid: left.pid, start: left.start } : { state: "none" };
+}
+
+/** Why the Mac is not quiet, in one line, or "" when it is: idleWhy's line when something is at work; else PAGE_OPEN while a Reel Kit
+    storyboard page of Studio's is up (localPageNow), PAGE_UNTOLD when that can't be told; else SHOWN_RECENT for an hour from the last
+    showing of a storyboard (noteShown); else CHAT_RECENT when a chat's note is less than CHAT_QUIET_MS before `now` and not more
+    than CHAT_QUIET_MS after it. A note that is there and cannot be read, is not JSON, or holds no time that parses says SHOWN_UNTOLD
+    or CHAT_UNTOLD for as long by its file's own time, since this Mac last started (noteWhy). No note is quiet. `options` are
+    idleWhy's (its `alive` asked of the page's process too), `now`, and a test's `startOf` for the page and `bootedAt` for the page
+    and the notes. Never throws. */
 export function quietWhy(options = {}) {
   try {
     const idle = idleWhy(options);
     if (idle) return idle;
     const { home = studioHome(), now = Date.now() } = options;
-    let text;
+    // Her local page runs until her go, a revise or the next page closes it, however long since the chat's last command (seam-7).
+    let page;
     try {
-      text = readFileSync(chatNoteFile(home), "utf8");
+      page = localPageNow({ home, alive: options.alive ?? isRunning, startOf: options.startOf ?? processStart, bootedAt: options.bootedAt ?? macStarted }).state;
     } catch (e) {
-      if (notThere(e)) return "";
-      return CHAT_UNTOLD;
+      page = "unknown";
     }
-    let held;
-    try {
-      held = JSON.parse(text)?.at;
-    } catch (e) {
-      return CHAT_UNTOLD;
-    }
-    const at = typeof held === "string" ? Date.parse(held) : NaN;
-    if (Number.isNaN(at)) return CHAT_UNTOLD;
-    return now - at < CHAT_QUIET_MS && at - now <= CHAT_QUIET_MS ? CHAT_RECENT : "";
+    if (page === "it") return PAGE_OPEN;
+    if (page !== "none") return PAGE_UNTOLD;
+    // A storyboard shown in the last hour, in the side panel Studio can't see or on the local page; the chat's ten minutes still
+    // hold on top of it, so whichever ends later wins.
+    const bootedAt = options.bootedAt ?? macStarted;
+    const shown = noteWhy(shownNoteFile(home), now, SHOWN_QUIET_MS, SHOWN_RECENT, SHOWN_UNTOLD, bootedAt);
+    if (shown) return shown;
+    return noteWhy(chatNoteFile(home), now, CHAT_QUIET_MS, CHAT_RECENT, CHAT_UNTOLD, bootedAt);
   } catch (e) {
     // idleWhy never throws (a work check that fails says CANNOT_TELL), so what fails here is the note's part: the home, or the note
     // itself. Anything that fails counts as not quiet, and is said as the note that could not be read.

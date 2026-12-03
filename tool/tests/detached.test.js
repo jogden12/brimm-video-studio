@@ -4,11 +4,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { tmpdir } from "node:os";
+import { tmpdir, uptime } from "node:os";
 import { join } from "node:path";
-import { startDetached, startWhenReady, runDetached, resultFile, readResult, runningCommand, runningRun, lockOf } from "../detached.js";
+import { startDetached, startWhenReady, runDetached, resultFile, readResult, runningCommand, runningRun, lockOf, holdsLock, takeEpisodeLock, releaseEpisodeLock } from "../detached.js";
+import { isRunning } from "../run.js";
 
 const FOLDER = "2026-10-13 Talk (Mac Studio)";
 /** The edit.js of the checkout this code is in, worked out from this file's place: tool/tests/ is beside tool/edit.js. */
@@ -240,5 +241,164 @@ try { takeEpisodeLock(process.argv[1], "edit", () => false); console.error("take
     assert.match(ran.stderr, /EFBIG|ENOSPC/, "its write failed");
     assert.deepEqual(readdirSync(t.home).filter((name) => name.startsWith("episode.lock")), [], "nothing of the lock's is left");
     t.done();
+  });
+});
+
+describe("a lock whose run died, its number another process's by now (seam-1, CI-4)", () => {
+  /** A process of this test's own, started now: a sleep, which no lock of these tests was taken by. */
+  const sleeper = () => spawn("/bin/sleep", ["30"], { stdio: "ignore" });
+  const hourAgo = () => new Date(Date.now() - 3600 * 1000);
+  const lockAt = (t) => {
+    mkdirSync(join(t.home, "BRIMM Video Work", FOLDER), { recursive: true });
+    return lockOf(t.home, FOLDER);
+  };
+
+  it("is no run at work, and is taken over, when the process at its number started after the lock was taken", () => {
+    const t = setup();
+    const other = sleeper();
+    try {
+      const lock = lockAt(t);
+      writeFileSync(lock, JSON.stringify({ pid: other.pid, command: "bring", nonce: "left" }));
+      utimesSync(lock, hourAgo(), hourAgo());
+      assert.equal(runningRun(t.home, FOLDER, isRunning), null);
+      assert.equal(runningCommand(t.home, FOLDER, isRunning), "");
+      const took = takeEpisodeLock(lock, "bring", isRunning);
+      assert.equal(took.taken, true);
+      releaseEpisodeLock(lock, took.text);
+      // A lock taken by the process at its number, once it ran, is that run's: it is at work, and nothing takes it over.
+      writeFileSync(lock, JSON.stringify({ pid: other.pid, command: "bring", nonce: "held" }));
+      assert.deepEqual(runningRun(t.home, FOLDER, isRunning), { pid: other.pid, command: "bring", nonce: "held" });
+      assert.deepEqual(takeEpisodeLock(lock, "bring", isRunning), { running: "bring" });
+    } finally {
+      other.kill("SIGKILL");
+      t.done();
+    }
+  });
+
+  it("is no run at work when it was taken before this Mac last started, whatever runs at its number now", () => {
+    const t = setup();
+    try {
+      const lock = lockAt(t);
+      writeFileSync(lock, JSON.stringify({ pid: process.pid, command: "bring", nonce: "left" }));
+      // Its holder's start can't be read here, so only the boot says the run is gone.
+      const unknown = () => null;
+      const beforeBoot = new Date(Date.now() - uptime() * 1000 - 5 * 60 * 1000);
+      utimesSync(lock, beforeBoot, beforeBoot);
+      assert.equal(runningRun(t.home, FOLDER, () => true, lockOf(t.home, FOLDER), unknown), null);
+      assert.equal(holdsLock(lock, process.pid, () => true, { startOf: unknown }), false);
+      // Taken since the boot, by a process whose start can't be read: held still, as a lock nothing says is dead is.
+      const now = new Date();
+      utimesSync(lock, now, now);
+      assert.equal(holdsLock(lock, process.pid, () => true, { startOf: unknown }), true);
+      // A process that is not alive holds nothing; one that answers only EPERM is alive (run.js isRunning).
+      assert.equal(holdsLock(lock, process.pid, () => false, { startOf: unknown }), false);
+    } finally {
+      t.done();
+    }
+  });
+
+  it("counts a start less than a minute after the lock's time as the holder's, as the clock is stepped", () => {
+    const t = setup();
+    try {
+      const lock = lockAt(t);
+      writeFileSync(lock, JSON.stringify({ pid: process.pid, command: "bring" }));
+      const at = new Date(Date.parse("2026-10-26T10:00:00"));
+      utimesSync(lock, at, at);
+      const booted = () => Date.parse("2026-10-25T08:00:00");
+      // As `ps -o lstart=` says a start (processStart), in this Mac's own time.
+      const started = (lstart) => () => lstart;
+      assert.equal(holdsLock(lock, process.pid, () => true, { startOf: started("Mon Oct 26 10:00:30 2026"), bootedAt: booted }), true);
+      assert.equal(holdsLock(lock, process.pid, () => true, { startOf: started("Mon Oct 26 10:05:00 2026"), bootedAt: booted }), false);
+      assert.equal(holdsLock(lock, process.pid, () => true, { startOf: started("Mon Oct 26 09:00:00 2026"), bootedAt: booted }), true);
+    } finally {
+      t.done();
+    }
+  });
+
+  it("asks no process's start of a lock taken less than a minute ago: no start can be a minute after it", () => {
+    const t = setup();
+    try {
+      const lock = lockAt(t);
+      writeFileSync(lock, JSON.stringify({ pid: process.pid, command: "bring" }));
+      const asked = [];
+      const startOf = (pid) => (asked.push(pid), null);
+      assert.equal(holdsLock(lock, process.pid, () => true, { startOf }), true);
+      assert.deepEqual(asked, []);
+      const old = new Date(Date.now() - 5 * 60 * 1000);
+      utimesSync(lock, old, old);
+      holdsLock(lock, process.pid, () => true, { startOf, bootedAt: () => 0 });
+      assert.deepEqual(asked, [process.pid]);
+    } finally {
+      t.done();
+    }
+  });
+
+  it("takes away a takeover guard a run that died left, also when its number is another process's by now", () => {
+    const t = setup();
+    const other = sleeper();
+    try {
+      const lock = lockAt(t);
+      // The dead run's lock, and the guard another run died holding, an hour ago: the sleep at the guard's number is not that run.
+      const gone = spawnSync("/usr/bin/true").pid;
+      writeFileSync(lock, JSON.stringify({ pid: gone, command: "bring", nonce: "left" }));
+      writeFileSync(`${lock}.takeover`, JSON.stringify({ pid: other.pid, command: "bring", nonce: "guard" }));
+      utimesSync(`${lock}.takeover`, hourAgo(), hourAgo());
+      const took = takeEpisodeLock(lock, "bring", isRunning);
+      assert.equal(took.taken, true, JSON.stringify(took));
+      releaseEpisodeLock(lock, took.text);
+    } finally {
+      other.kill("SIGKILL");
+      t.done();
+    }
+  });
+});
+
+describe("a runner stopped by a signal (LEFT-1a)", () => {
+  it("stops what it started in a session of its own, then ends by that signal, never leaving it running", { timeout: 60000 }, async () => {
+    // A detached runner's child (the render, the worker's claude) runs in a session of its own, which the runner's end never reaches:
+    // a plain kill of the runner left render.py and its npx waiting for hours. catchStops stops it first; endBy then ends the runner as
+    // the signal would have.
+    const code = `
+      import { spawn } from "node:child_process";
+      import { catchStops, endBy } from ${JSON.stringify(new URL("../detached.js", import.meta.url).href)};
+      const child = spawn("/bin/sleep", ["600"], { detached: true, stdio: "ignore" });
+      const stops = catchStops(() => process.kill(-child.pid, "SIGKILL"));
+      child.on("exit", () => {
+        stops.off();
+        endBy(stops.seen());
+      });
+      process.stdout.write(child.pid + "\\n");
+      setInterval(() => {}, 1000);
+    `;
+    // A stop that regressed would leave the runner (its piped output and its interval) and its sleep running, and the file waiting
+    // on them for ever: each is ended in a finally, and the runner's end has a deadline of its own, so such a change fails here.
+    const within = (promise, ms, what) => Promise.race([promise, new Promise((done) => setTimeout(() => done(`no ${what} in ${ms} ms`), ms).unref())]);
+    for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) {
+      const runner = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "inherit"] });
+      const exited = new Promise((done) => runner.once("exit", (c, s) => done(s)));
+      let child = 0;
+      try {
+        child = await within(new Promise((done) => {
+          runner.stdout.once("data", (d) => done(Number(String(d).trim())));
+          runner.once("exit", () => done(0));
+        }), 10000, "child");
+        assert.ok(child > 1 && isRunning(child), "the runner started its child");
+        runner.kill(signal);
+        assert.equal(await within(exited, 10000, "end"), signal, "it ended by the signal, as it would have");
+        for (let i = 0; i < 100 && isRunning(child); i++) await new Promise((r) => setTimeout(r, 20));
+        assert.ok(!isRunning(child), `${signal}: what it started went first`);
+      } finally {
+        // Never pid 1 or below: 0 and below would be this run's whole process group.
+        if (Number.isInteger(child) && child > 1) {
+          try {
+            process.kill(-child, "SIGKILL");
+          } catch {
+            // gone already
+          }
+        }
+        runner.kill("SIGKILL");
+        runner.stdout.destroy();
+      }
+    }
   });
 });

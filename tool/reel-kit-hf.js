@@ -31,8 +31,10 @@
 //     its output read through a pipe and kept only from its end, and a fault in handling one request refuses that one alone.
 //   - Nothing a call starts outlives it: it leads a process group of its own, and what it started in groups of their own (puppeteer
 //     starts Chrome so) is found under it and stopped with it, SIGTERM first, so that HyperFrames closes its browser, then SIGKILL. A
-//     call is stopped when the command that asked for it has gone (the worker's own time limit ended it, say), when it has run as
-//     long as the job may, and when the server stops, which the runner awaits before it looks the project over.
+//     call is stopped when the command that asked for it has gone (its job ended, or the helper agent that ran it reported: Claude
+//     Code 2.1.334 moves a command past its ten minutes to the background, where it runs on, rather than ending it), when it has run
+//     as long as the job may (the cutout, sooner: CUTOUT_MS, and one at a time), and when the server stops, which the runner awaits
+//     before it looks the project over.
 //
 // The final render's Python (reel-kit-render.js: Reel Kit's render.py, run with no network at all) asks the same way, and is served the
 // same way around its run, by the table's entry for that render alone (reel-kit-worker-tools.js finalWhy: its `check` and its `render -q
@@ -53,9 +55,18 @@ import { isRunning } from "./run.js";
 /** How long one HyperFrames call may run before Studio stops it: as long as a worker's whole job may (the runner gives its own limit).
     A call whose asking command has gone is stopped long before. */
 export const HF_MS = 4 * 3600 * 1000;
+/** How long cutout.py's background removal may run before Studio stops it, answered 124 in Studio's line, which cutout.py turns into a
+    failed step (cutout-serve-6): Studio's own limit, since its asker no longer ends at ten minutes (Claude Code 2.1.334 moves a command
+    past its limit to the background, where it runs on: RK7-1), and the asker is whatever pid the request names. A little over the ten
+    minutes a worker's command may ask for, the cap Jason kept while RK7 measures ("Keep 10, measure first"); the number is his to
+    settle with RK7's measure (the build ledger's "The cutout": long cuts). */
+export const CUTOUT_MS = 11 * 60 * 1000;
 /** How many HyperFrames calls run at once (each starts a Chrome). Reel Kit launches its card and effect builders together and each asks
-    on its own, as they would run side by side without Studio in between; the worker's own commands time out in minutes, so a call is
-    not kept waiting behind a small number. Past this many the rest wait their turn: a stop against a run that asks without end. */
+    on its own, as they would run side by side without Studio in between, so a call is not kept waiting behind a small number; a command
+    past its ten minutes runs on in the background (Claude Code 2.1.334), holding its place as long as it runs. Past this many the rest
+    wait their turn: a stop against a run that asks without end. One of them a cutout at most: each is a background removal on every
+    core, about 1.5 GB by HyperFrames' own figure, so a second waits its turn while one runs, every other call going past it
+    (cutout-serve-6). */
 export const HF_AT_ONCE = 8;
 /** How many requests one run may make before Studio serves no more of them: far more than an edit asks for (a storyboard's frames, each
     card's and effect's checks, stills and renders), and a stop against code that asks without end. */
@@ -339,7 +350,8 @@ export async function stopLeft(entries, { grace, alive, wait, run = spawnSync, k
       leading a process group of its own, whenever it changes (the runner keeps it in the Mac's worker record, where the next job finds
       it, to stop what a dead runner left); `startOf` (the worker's processStart); `alive` (whether a pid still runs);
     - `sandboxExec`, the sandbox program, always given (reel-kit-profile.js sandboxProgram: a throw when it is not, and when a test
-      gives macOS's own); `every` (ms between looks at the folder), `limit` (HF_MS), `atOnce` (HF_AT_ONCE), `most`
+      gives macOS's own); `every` (ms between looks at the folder), `limit` (HF_MS), `cutoutLimit` (CUTOUT_MS: the cutout's own, never
+      longer than `limit`), `atOnce` (HF_AT_ONCE: the cutout one at a time among them), `most`
       (ASKS_MOST), `grace` and `wait` (how a call is stopped), `settle` (ms a call's output is waited for once it has ended), `track`
       (ms between looks at what runs under each call), `under` (the most groups noted under one call), `run` (spawnSync, for `ps`),
       `kill` (process.kill; a test's, to see what would be signalled), `decide` (hfDecision; a test's), `clock` (a call's time
@@ -360,7 +372,7 @@ export async function stopLeft(entries, { grace, alive, wait, run = spawnSync, k
     (stopCall) and waits for them (a call it cut short gets no answer), then takes the answers' folder away; asked again, it gives
     the same promise. Nothing a request holds can throw out of a look: a fault refuses that one request. */
 export function serveHyperframes({
-  ask, answers, profile, node, cli, env, tools, cutout = null, name = "", sandboxExec, every = 200, limit = HF_MS, atOnce = HF_AT_ONCE, most = ASKS_MOST,
+  ask, answers, profile, node, cli, env, tools, cutout = null, name = "", sandboxExec, every = 200, limit = HF_MS, cutoutLimit = CUTOUT_MS, atOnce = HF_AT_ONCE, most = ASKS_MOST,
   grace = 5000, settle = 2000, track = 2000, under = UNDER_MOST, wait = (ms) => new Promise((r) => setTimeout(r, ms)), startOf = () => null, alive = isRunning,
   run = spawnSync, kill = (target, signal) => process.kill(target, signal), decide = hfDecision, running = () => {}, log = () => {},
   clock = (ms, fn) => {
@@ -415,7 +427,7 @@ export function serveHyperframes({
   };
   const refuse = (id, text = HF_REFUSED) => answer(id, { err: `${text}\n`, code: CODE_REFUSED });
   const start = ({ id, cwd, args, asker, isCutout }) => {
-    const call = { id, asker, command: args[0], pid: null, start: null, under: new Map(), full: false, exited: false, timedOut: false, cancelled: false, closed: Promise.resolve() };
+    const call = { id, asker, isCutout, command: args[0], pid: null, start: null, under: new Map(), full: false, exited: false, timedOut: false, cancelled: false, closed: Promise.resolve() };
     // Judged again now that its turn has come: the worker's code may have changed the folder since (a card's folder swapped for a link
     // to the video's). Only a request that is still allowed, in the very folder first judged, is run. A small window stays between
     // this look and the start itself; the profile, not the table, is what holds whatever runs.
@@ -445,7 +457,8 @@ export function serveHyperframes({
     let err = "";
     child.stdout.on("data", (d) => (out = (out + d).slice(-OUT_MOST)));
     child.stderr.on("data", (d) => (err = (err + d).slice(-OUT_MOST)));
-    const cancelClock = clock(limit, () => {
+    // The cutout has a limit of its own, as no other call has (cutout-serve-6): its asker no longer ends at ten minutes.
+    const cancelClock = clock(isCutout ? Math.min(limit, cutoutLimit) : limit, () => {
       // One that has ended (its output still waited for) is not stopped again: its number may be another process's by now.
       if (call.exited) return;
       call.timedOut = true;
@@ -507,8 +520,14 @@ export function serveHyperframes({
       tell();
     }
   };
+  /** Start what may start, in turn: no more than `atOnce` at once, and one cutout at a time, a second waiting its turn while one runs
+      and every other call going past it (cutout-serve-6). */
   function pump() {
-    while (!stopped && active.size < atOnce && line.length) start(line.shift());
+    const cutoutRuns = () => [...active.values()].some((call) => call.isCutout);
+    for (let i = 0; !stopped && active.size < atOnce && i < line.length; ) {
+      if (line[i].isCutout && cutoutRuns()) i++;
+      else start(line.splice(i, 1)[0]);
+    }
   }
   /** Stop the calls whose asking command has gone, and drop those still waiting their turn: no one waits for their answers. */
   const cancelGone = () => {

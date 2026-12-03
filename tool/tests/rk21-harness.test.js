@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { PIN, binDir, hfCli, kitDir, npxShim, reelKitHome, venvPython } from "../reel-kit.js";
 import { answersDirOf } from "../reel-kit-hf.js";
 import { pageProfile } from "../reel-kit-profile.js";
-import { hfProfileFile, macLock, macWorkerFile, processStart, settingsFileOf, workerTmp } from "../reel-kit-worker.js";
+import { CLAUDE_TMP_MOST, hfProfileFile, macLock, macWorkerFile, processStart, settingsFileOf, workerTmp } from "../reel-kit-worker.js";
 import { factsOf, workFolder } from "../settings.js";
 import { studioFolder } from "../studio.js";
 
@@ -90,7 +90,8 @@ const at = args.indexOf("--settings");
 let settings = null;
 try { settings = JSON.parse(readFileSync(args[at + 1], "utf8")); } catch {}
 const prompt = readFileSync(0, "utf8");
-appendFileSync(${JSON.stringify(claudeLog)}, JSON.stringify({ args, settings, prompt, cwd: process.cwd() }) + "\\n");
+const env = { TMPDIR: process.env.TMPDIR, CLAUDE_CODE_TMPDIR: process.env.CLAUDE_CODE_TMPDIR };
+appendFileSync(${JSON.stringify(claudeLog)}, JSON.stringify({ args, settings, prompt, cwd: process.cwd(), env }) + "\\n");
 process.stdout.write("stand-in claude ran\\n");
 `);
   const claude = join(home, "claude");
@@ -101,9 +102,10 @@ process.stdout.write("stand-in claude ran\\n");
   return { home, root, project, cli, sandboxExec, claude, env, claudeRuns };
 }
 
-/** The environment a run of the harness gets: a plain one, no RK21_* of the test's own, then `more`. */
+/** The environment a run of the harness gets: a plain one, no RK21_* of the test's own and no CLAUDE_CODE_TMPDIR (a chat's own, when
+    the tests run in one: this Mac's facts then name /tmp, as in Jason's Terminal), then `more`. */
 const envOf = (more = {}) => {
-  const base = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("RK21_")));
+  const base = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("RK21_") && name !== "CLAUDE_CODE_TMPDIR"));
   return { ...base, ...more };
 };
 const run = (args, more = {}, input = "") => spawnSync(process.execPath, [HARNESS, ...args], { env: envOf(more), input, encoding: "utf8", timeout: 60000 });
@@ -512,6 +514,7 @@ describe("RK21's harness: probe, the worker's sandbox without its guard (D4)", (
   it("writes its own settings (the worker's sandbox as it is, no hooks, Bash alone) and asks claude to run the one command", () => {
     const w = world();
     assert.equal(run(["prepare", w.project], w.env).status, 0);
+    assert.equal(run(["worker", w.project], w.env, "hello\n").status, 0);
     const workerFile = settingsFileOf(w.home, "rk21");
     const before = readFileSync(workerFile, "utf8");
     const ran = run(["probe", w.project, "/bin/echo", "hello world"], w.env);
@@ -522,7 +525,10 @@ describe("RK21's harness: probe, the worker's sandbox without its guard (D4)", (
     const probeFile = join(dirname(workerFile), "rk21.probe.json");
     const probe = JSON.parse(readFileSync(probeFile, "utf8"));
     const worker = JSON.parse(before);
-    assert.deepEqual(probe.sandbox, worker.sandbox);
+    // The worker's sandbox, each run with a short folder of its own for Claude Code's temp files (RK7-7).
+    const [workerRun, call] = w.claudeRuns();
+    const own = (sandbox, made) => JSON.parse(JSON.stringify(sandbox).split(made).join("<its own>"));
+    assert.deepEqual(own(probe.sandbox, call.env.CLAUDE_CODE_TMPDIR), own(worker.sandbox, workerRun.env.CLAUDE_CODE_TMPDIR));
     assert.equal("hooks" in probe, false);
     assert.equal(probe.permissions.defaultMode, "dontAsk");
     assert.deepEqual(probe.permissions.allow, ["Bash"]);
@@ -530,7 +536,6 @@ describe("RK21's harness: probe, the worker's sandbox without its guard (D4)", (
     assert.equal(probe.permissions.disableAutoMode, "disable");
     assert.ok(!probe.permissions.deny.includes("Bash"));
     for (const tool of ["Read", "Edit", "Write", "Glob", "Grep", "Agent", "WebFetch", "mcp__*"]) assert.ok(probe.permissions.deny.includes(tool), tool);
-    const [call] = w.claudeRuns();
     assert.equal(call.cwd, w.project);
     assert.deepEqual(call.settings, probe);
     assert.equal(call.args[call.args.indexOf("--settings") + 1], probeFile);
@@ -539,12 +544,15 @@ describe("RK21's harness: probe, the worker's sandbox without its guard (D4)", (
     assert.ok(!denied.includes("Bash"));
     for (const tool of ["Read", "Edit", "Write", "Glob", "Grep", "Agent", "WebFetch"]) assert.ok(denied.includes(tool), tool);
     // Every rule the worker is denied (its Edit() rules for Studio's own names among them, which Claude Code merges into the sandbox)
-    // is the probe's too, in its settings and on its command line: its sandbox is the worker's own (V11).
+    // is the probe's too, in its settings: its sandbox is the worker's own (V11). Its command line, as the worker's, gives the bare tool
+    // names alone, since Claude Code parts a rule with a path in it at its spaces, commas and first ")" (RK7-3).
     assert.ok(worker.permissions.deny.some((rule) => rule.startsWith("Edit(")), "the worker has Edit() rules to compare");
     for (const rule of worker.permissions.deny) {
-      assert.ok(probe.permissions.deny.includes(rule), `settings: ${rule}`);
-      assert.ok(denied.includes(rule), `command line: ${rule}`);
+      const its = rule.split(workerRun.env.CLAUDE_CODE_TMPDIR).join(call.env.CLAUDE_CODE_TMPDIR);
+      assert.ok(probe.permissions.deny.includes(its), `settings: ${rule}`);
+      assert.equal(denied.includes(its), !/[\s,()]/.test(its), `command line: ${rule}`);
     }
+    for (const rule of denied) assert.doesNotMatch(rule, /[\s,()]/, rule);
     const lines = call.prompt.trim().split("\n");
     assert.equal(lines.length, 2);
     assert.match(lines[0], /Bash/);
@@ -878,5 +886,37 @@ setInterval(() => {}, 1000);
     assert.match(linked.stderr, /The page is not started/);
     assert.deepEqual(w.sandboxRuns(), []);
     assert.deepEqual(w.pageRuns(), []);
+  });
+});
+
+describe("RK21's harness: worker and probe give claude the worker's short temp folder (RK7-7, TR-2)", () => {
+  // The job runner gives Claude Code a fresh folder short enough that it keeps its temp files there (freshClaudeTmp): with a long one it
+  // falls back to /private/tmp/claude-<uid>, which every Claude Code on the Mac shares. A check through the harness must test that.
+  for (const command of ["worker", "probe"]) {
+    it(`${command}: makes it fresh in this Mac's own claude-<uid> folder, names it in the settings and the environment, and takes it away`, () => {
+      const w = world();
+      assert.equal(run(["prepare", w.project], w.env).status, 0);
+      const ran = command === "worker" ? run(["worker", w.project], w.env, "hello\n") : run(["probe", w.project, "/bin/echo", "hi"], w.env);
+      assert.equal(ran.status, 0, ran.stderr);
+      const call = w.claudeRuns().at(-1);
+      const made = call.env.CLAUDE_CODE_TMPDIR;
+      const shared = join(realpathSync("/tmp"), `claude-${process.getuid()}`);
+      assert.equal(dirname(made), shared, made);
+      assert.ok(Buffer.byteLength(join(made, `claude-${process.getuid()}`)) <= CLAUDE_TMP_MOST, made);
+      assert.equal(call.env.TMPDIR, workerTmp(w.home, "rk21"));
+      assert.ok(call.settings.sandbox.filesystem.allowWrite.includes(made), JSON.stringify(call.settings.sandbox.filesystem.allowWrite));
+      assert.ok(!call.settings.sandbox.filesystem.allowWrite.includes(shared));
+      assert.equal(existsSync(made), false, "taken away when the run ended");
+    });
+  }
+  it("prepare lists that folder among the places a run leaves, and the run's temp folder as holding none of claude's own files (R3-7)", () => {
+    // With the short folder given, Claude Code keeps its temp files there, not in the run's temp folder (the header's list says so too).
+    const w = world();
+    const prepare = run(["prepare", w.project], w.env);
+    assert.equal(prepare.status, 0, prepare.stderr);
+    const listed = prepare.stdout.slice(prepare.stdout.indexOf("Every place a run leaves something:"));
+    const shared = join(realpathSync("/tmp"), `claude-${process.getuid()}`);
+    assert.ok(listed.includes(`Claude Code's temp:     ${shared}/r…   (one for each worker or probe run, made fresh, taken away when it ends)`), listed);
+    assert.doesNotMatch(listed, /claude's own temp files/);
   });
 });

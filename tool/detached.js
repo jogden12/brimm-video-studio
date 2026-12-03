@@ -3,9 +3,10 @@
 // works on its own: one run at a time for an episode, holding the episode's lock on this Mac's own disk, with the Mac kept
 // awake while it runs. When it ends it leaves a result file, which `status` reads: what it made, what failed, and what to ask
 // next. Everything here is on this Mac's own disk, in BRIMM Video Work, and never in Dropbox.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { uptime } from "node:os";
 import { studioHome } from "./home.js";
 import { dirname, join } from "node:path";
 import { episodeWork, settingsFile } from "./settings.js";
@@ -38,19 +39,59 @@ function holder(home, folder, lock = lockOf(home, folder)) {
   }
 }
 
-/** The detached run at work on an episode on this Mac, { pid, command, nonce }, or null when none is: a lock whose run is no
-    longer running was left by a run that died, and counts as none. It is the run that holds the episode's lock, or `lock` when
-    one is given: a run with a lock of its own, as the working copy's (workcopy.js), runs beside the episode's. The nonce is the
-    one the run took its lock with, which names that run alone (a process number can be used again): "" for a lock written
-    without one. */
-export function runningRun(home, folder, alive = isRunning, lock = lockOf(home, folder)) {
-  const held = holder(home, folder, lock);
-  return held && alive(held.pid) ? { pid: held.pid, command: held.command, nonce: typeof held.nonce === "string" ? held.nonce : "" } : null;
+/** When the process `pid` started, as `ps -o lstart=` says it with LC_ALL=C ("Mon Oct 26 09:00:00 2026", as chain.js reads it), or null
+    when it is not running or `ps` can't say: with the pid, it names one process, since a pid is used again. Every lock here is judged
+    by it (holdsLock); reel-kit-worker.js gives it on, for the records that name a process with its start. */
+export function processStart(pid, run = spawnSync) {
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  try {
+    const ran = run("/bin/ps", ["-o", "lstart=", "-p", String(pid)], { env: { LC_ALL: "C" }, encoding: "utf8", timeout: 5000 });
+    const start = ran.status === 0 ? String(ran.stdout).trim() : "";
+    return /^\w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4}$/.test(start) ? start : null;
+  } catch {
+    return null;
+  }
 }
 
-/** The command a detached run is at for an episode on this Mac, or "" when none is (runningRun), by the episode's lock or `lock`. */
-export function runningCommand(home, folder, alive = isRunning, lock = lockOf(home, folder)) {
-  const run = runningRun(home, folder, alive, lock);
+/** How far a lock's time may be from a holder's boot or start before it says the holder is gone: a minute, on the safe side, as
+    run-lock.js has it, since macOS moves the boot's time, and `ps` a start, when the clock is stepped. */
+const CLOCK_MARGIN_MS = 60000;
+
+/** Whether the process `pid`, which the lock (or takeover guard) at `file` names, still holds it (seam-1): it is alive by `alive` (EPERM
+    counting as alive, as run.js isRunning has it: a sandboxed asker may signal none but its own sandbox's processes); the lock was not
+    written more than a minute before this Mac's last boot (run-lock.js's rule: a restart, shutdown or power cut ends every holder,
+    and its number may since have gone to a process started at log-in); and the process at that number did not start more than a
+    minute after the lock was written (the local page's rule, reel-kit-commands.js holdsLocal: a number is used again). What can't be
+    read (the lock's time, the process's start) counts as holding. `startOf` and `bootedAt` are a test's. */
+export function holdsLock(file, pid, alive, { startOf = processStart, bootedAt = () => Date.now() - uptime() * 1000 } = {}) {
+  if (!alive(pid)) return false;
+  let at;
+  try {
+    at = statSync(file).mtimeMs;
+  } catch {
+    return true;
+  }
+  if (at < bootedAt() - CLOCK_MARGIN_MS) return false;
+  // No process started more than a minute after a lock less than a minute old: `ps` is asked only of an older lock's holder.
+  if (Date.now() - at < CLOCK_MARGIN_MS) return true;
+  const began = Date.parse(startOf(pid) ?? "");
+  return !(Number.isFinite(began) && began > at + CLOCK_MARGIN_MS);
+}
+
+/** The detached run at work on an episode on this Mac, { pid, command, nonce }, or null when none is: a lock whose run no longer holds
+    it (holdsLock: no longer running, or its number another process's by now) was left by a run that died, and counts as none. It is
+    the run that holds the episode's lock, or `lock` when one is given: a run with a lock of its own, as the working copy's
+    (workcopy.js), runs beside the episode's. The nonce is the one the run took its lock with, which names that run alone (a process
+    number can be used again): "" for a lock written without one. `startOf` is a test's. */
+export function runningRun(home, folder, alive = isRunning, lock = lockOf(home, folder), startOf = processStart) {
+  const held = holder(home, folder, lock);
+  return held && holdsLock(lock, held.pid, alive, { startOf }) ? { pid: held.pid, command: held.command, nonce: typeof held.nonce === "string" ? held.nonce : "" } : null;
+}
+
+/** The command a detached run is at for an episode on this Mac, or "" when none is (runningRun), by the episode's lock or `lock`.
+    `startOf` is a test's. */
+export function runningCommand(home, folder, alive = isRunning, lock = lockOf(home, folder), startOf = processStart) {
+  const run = runningRun(home, folder, alive, lock, startOf);
   return run ? run.command : "";
 }
 
@@ -90,9 +131,11 @@ const GUARD_STALE_MS = 10000;
     naming the command of the live run that holds it. Safe for any number of runs at once:
     - the lock is taken by a hard link of a file of this run's own to the lock's name, which fails when the lock is there,
       so one run alone takes a free lock;
-    - a lock whose run is not running is taken away only by the run that holds the takeover guard (taken by a hard link too),
-      and only when its text is still, word for word, the dead run's: no live run's lock is ever taken away. */
-export function takeEpisodeLock(lock, command, alive) {
+    - a lock whose run no longer holds it (holdsLock: not running, or its number another process's by now) is taken away only by
+      the run that holds the takeover guard (taken by a hard link too), and only when its text is still, word for word, the dead
+      run's: no live run's lock is ever taken away. A guard is judged so too, once it is older than it is ever held.
+    `startOf` is a test's. */
+export function takeEpisodeLock(lock, command, alive, { startOf = processStart } = {}) {
   const nonce = randomUUID();
   const text = JSON.stringify({ pid: process.pid, command, nonce });
   const mine = `${lock}.${process.pid}.${randomUUID().slice(0, 8)}`;
@@ -118,7 +161,7 @@ export function takeEpisodeLock(lock, command, alive) {
       const seen = textOf(lock);
       if (seen === null) continue;
       const held = heldBy(seen);
-      if (held && alive(held.pid)) return { running: held.command };
+      if (held && holdsLock(lock, held.pid, alive, { startOf })) return { running: held.command };
       // The lock is a dead run's. Only the run that holds the guard may take it away, and only if it is still that one.
       try {
         linkSync(mine, guard);
@@ -131,7 +174,7 @@ export function takeEpisodeLock(lock, command, alive) {
         } catch (gone) {
           continue;
         }
-        if (age > GUARD_STALE_MS && !(keeper && alive(keeper.pid))) rmSync(guard, { force: true });
+        if (age > GUARD_STALE_MS && !(keeper && holdsLock(guard, keeper.pid, alive, { startOf }))) rmSync(guard, { force: true });
         else pause(5);
         guarded = true;
         continue;
@@ -149,7 +192,7 @@ export function takeEpisodeLock(lock, command, alive) {
       }
     }
     const held = heldBy(textOf(lock));
-    if (guarded && !(held && alive(held.pid))) return { taking: true };
+    if (guarded && !(held && holdsLock(lock, held.pid, alive, { startOf }))) return { taking: true };
     return { running: held ? held.command : "another run" };
   } finally {
     rmSync(mine, { force: true });
@@ -283,4 +326,34 @@ export const reelKitInstallLockOf = (home) => join(dirname(settingsFile(home)), 
     requestWorkCopy), given after the folder as `--asked <n>` when there is one. */
 export function startWhenReady(ctx, folder, asked) {
   ctx.start(process.execPath, [join(thisCheckout(), "tool", "edit.js"), "app", "--when-ready", folder, ...(asked === undefined ? [] : ["--asked", String(asked)])]);
+}
+
+/** The signals that stop a runner from outside, as guard.js's: launchctl's bootout sends SIGTERM, a terminal's Control-C SIGINT, and a
+    closed terminal SIGHUP. */
+export const STOP_SIGNALS = Object.freeze(["SIGTERM", "SIGINT", "SIGHUP"]);
+
+/** While a detached runner's own child runs (Reel Kit's render, the worker's claude): each of STOP_SIGNALS calls `stop(signal)` in place
+    of ending this process, for the first such signal alone, so that the runner stops what it started and lets go of what it holds before
+    it ends (endBy). The child runs in a session of its own, which the runner's end never reaches: a runner that died of a plain kill left
+    render.py and its npx waiting for hours (LEFT-1a). A runner killed outright can do nothing: the next job stops what it left by the
+    Mac's record. `signals` is what the handlers go on (`process`; a test's). { off, seen }: `off()` takes them away, `seen()` gives the
+    signal that came, or "". */
+export function catchStops(stop, signals = process) {
+  let seen = "";
+  const handlers = STOP_SIGNALS.map((signal) => {
+    const handler = () => {
+      if (seen) return;
+      seen = signal;
+      stop(signal);
+    };
+    signals.on(signal, handler);
+    return [signal, handler];
+  });
+  return { off: () => handlers.forEach(([signal, handler]) => signals.removeListener(signal, handler)), seen: () => seen };
+}
+
+/** End this process by `signal`, as it would have ended had nothing caught it, unless something else here handles that signal (guard.js's
+    rule). Nothing for no signal. */
+export function endBy(signal, signals = process) {
+  if (signal && !signals.listenerCount(signal)) process.kill(process.pid, signal);
 }

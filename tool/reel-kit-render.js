@@ -31,17 +31,17 @@
 //
 // What she reads holds no path, no flag and no name of a command.
 import { spawn, spawnSync } from "node:child_process";
-import { constants, cpSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { constants, cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { plainName } from "./app.js";
-import { releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
+import { catchStops, endBy, releaseEpisodeLock } from "./detached.js";
 import { thisCheckout } from "./filing.js";
 import { HF_ANSWERS, HF_ASK, binDir, hfCli, hyperframesPins, kitDir, reelKitEnv, reelKitHome, venvPython } from "./reel-kit.js";
 import { reelKitReady } from "./reel-kit-install.js";
 import { changedInApp, compositionFingerprint, readCapped, readState, writeStateHere } from "./reel-kit-project.js";
 import { pinned, readStateHere, unpinned } from "./reel-kit-state.js";
 import { UNDER_MOST, answersDirOf, askDirOf, clearAnswers, groupsIn, killLeft, noteGroups, processesNow, serveHyperframes, stillThat, stopCall } from "./reel-kit-hf.js";
-import { freshTmp, macLock, macWorkerFile, processStart, settingsFileOf, stopLeftOver, sweepProject, workerTmp } from "./reel-kit-worker.js";
+import { MAC_WAIT_MS, macLock, macWorkerFile, plainOutput, processStart, settingsFileOf, stopLeftOver, sweepProject, waitForMac, workerTmp } from "./reel-kit-worker.js";
 import { holdersOf, rootOf, stopHolders, writeWhole } from "./reel-kit-worker-own.js";
 import { CHROME_NEEDS, MACH_SERVICES, SANDBOX_EXEC, programsOf, renderProfile, sandboxProgram } from "./reel-kit-profile.js";
 import { ownName } from "./reel-kit-worker-tools.js";
@@ -74,8 +74,10 @@ export const RENDER_SAY = Object.freeze({
   unread: "Its project can't be read, so it wasn't rendered: ask Jason.",
   notSetUp: "Reel Kit isn't set up on this Mac as it should be, so it wasn't rendered: ask Jason.",
   busy: "It is being rendered already.",
+  waited: "It waited hours for this Mac while another Reel Kit job held it, so it wasn't rendered: say it again.",
   qaFailed: "Reel Kit's own checks of the render didn't pass, so nothing was kept as an export: ask Jason.",
   failed: "The render didn't finish, so nothing was kept as an export: ask Jason.",
+  stopped: "The render was stopped before it finished (the Mac restarted or logged out, or its run was stopped), so nothing was kept as an export: say it again.",
   open: "It is open in HyperFrames or another app on this Mac, so it wasn't rendered: close it there first, then say it again.",
   own: "The render left something in its project that isn't Reel Kit's, so nothing was kept as an export: ask Jason.",
   oddRender: "The render didn't come out as Reel Kit makes one, so nothing was kept as an export: ask Jason.",
@@ -133,6 +135,9 @@ export const renderProfileFile = (home, slug) => join(dirname(settingsFileOf(hom
 /** Where the profile of the HyperFrames calls Studio runs for a render is written (the render's own, with what HyperFrames' Chrome
     needs): beside it. */
 export const renderHfProfileFile = (home, slug) => join(dirname(settingsFileOf(home, slug)), `${slug}.render-hf.sb`);
+/** Where what a render that ended badly printed is kept for Jason (RENDER-2, RK7-6): beside its profiles, out of the render's reach.
+    What it printed is edit.py's, which the worker wrote, so it is never a line of Studio's log: the log names this file. */
+export const renderOutFile = (home, slug) => join(dirname(settingsFileOf(home, slug)), `${slug}.render-out.txt`);
 
 /** The two profiles of a render, from the same inputs (renderProfile): `python`, Reel Kit's render.py's, with no network at all
     (`chrome: false`), and `hf`, the one Studio runs its HyperFrames calls in, with what HyperFrames' Chrome needs. `copy` is the render's
@@ -250,8 +255,11 @@ const startClock = (ms, fn) => {
     render's HyperFrames calls (reel-kit-hf.js serveHyperframes), and `served` what it reports running ({ list, rewrite }): those calls
     are kept in the Mac's record beside the render and the groups under it (they are the runner's children, never the render's, and
     the next job stops what a dead runner left by that record), and the broker is stopped, and waited for, before the record goes.
+    Stopped from outside while it runs (SIGTERM, SIGINT or SIGHUP, on `signals`: detached.js catchStops), it is stopped as at its time
+    limit and its end runs as always, the signal kept in `stopped.by`, by which renderReelKit ends the runner once the Mac is let go of
+    (LEFT-1a): the render, its groups and its HyperFrames calls are in sessions of their own, which the runner's own end never reaches.
     { code, signal, out, timedOut }, `out` the end of what it printed. */
-async function runRender({ home, dir, name, profile, env, sandboxExec, limit, grace, wait, track, run, settle, timer, hf, served, startOf = processStart, log = () => {} }) {
+async function runRender({ home, dir, name, profile, env, sandboxExec, limit, grace, wait, track, run, settle, timer, hf, served, signals = process, stopped = { by: "" }, startOf = processStart, log = () => {} }) {
   const args = ["-f", profile, venvPython(home), join(kitDir(home), "pipeline", "render.py"), dir, name, "--no-deliver"];
   const child = spawn(sandboxExec, args, { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
   let out = "";
@@ -304,18 +312,26 @@ async function runRender({ home, dir, name, profile, env, sandboxExec, limit, gr
     }
   }, track);
   let timedOut = false;
-  const cancelClock = timer(limit, () => {
+  // A render that has ended is never stopped again (its number may be another process's by now): what it left holding its output is
+  // killed, each only while it is surely still that (killLeft), so that its output closes. One still running: everything under it, in
+  // whatever groups, is asked to stop and then killed (stopCall).
+  const halt = () => {
     if (!child.pid) return;
-    // A render that has ended is never stopped again (its number may be another process's by now): what it left holding its output is
-    // killed, each only while it is surely still that (killLeft), so that its output closes. One still running: everything under it,
-    // in whatever groups, is asked to stop and then killed (stopCall).
     if (exited) {
       killLeft(processesNow(run), child.pid, start, under);
       return;
     }
-    timedOut = true;
     void stopCall(child.pid, { grace, gone: () => exited, wait, run, start });
+  };
+  const cancelClock = timer(limit, () => {
+    if (child.pid && !exited) timedOut = true;
+    halt();
   });
+  // Stopped from outside: as at its time limit, and the signal kept for renderReelKit (LEFT-1a).
+  const stops = catchStops((signal) => {
+    stopped.by = signal;
+    halt();
+  }, signals);
   try {
     // Written here, where a write that fails still runs the end below: the render it has started is stopped, its clock and its
     // look taken away, and nothing is left running that no record names.
@@ -364,6 +380,31 @@ async function runRender({ home, dir, name, profile, env, sandboxExec, limit, gr
       } catch {
         // the record is another's, or none
       }
+    }
+    // Last: a second signal while all this ran was taken for the first.
+    stops.off();
+  }
+}
+
+/** Take away what earlier renders of the edit `slug` left in Reel Kit's tmp/ (`parent`): the fixed `<slug>.render` of renders before
+    each had a folder of its own, and every `<slug>.render.<letters>` a runner that died left, a link taken away as a link. A render
+    that ends takes its own away; these are a dead runner's, or what a process it left made there. One that can't be taken away is
+    said in the log and left: the new render's own folder is never one of them. */
+function clearOldRenders(parent, slug, log) {
+  let names;
+  try {
+    names = readdirSync(parent);
+  } catch (e) {
+    if (e.code === "ENOENT") return;
+    throw e;
+  }
+  for (const name of names) {
+    if (name !== `${slug}.render` && !name.startsWith(`${slug}.render.`)) continue;
+    const path = join(parent, name);
+    try {
+      rmSync(path, { recursive: lstatSync(path).isDirectory(), force: true });
+    } catch (e) {
+      log(`What an earlier render of Reel Kit's ${slug} left in its temp folders could not be taken away (${e.code || e.message}).`);
     }
   }
 }
@@ -446,7 +487,8 @@ function othersHolding(dir, run) {
     - as a courtesy, not a guard, a project that something else holds open (lsof: the HyperFrames app, a Terminal, QuickTime) is not
       rendered, RENDER_SAY.open, each holder named in the log and left running (stopHolders): the app may read files into memory and hold
       none, so the copy is the guard;
-    - the project is copied into the render's fresh temp folder (the worker's workerTmp of `<slug>.render`, as `project/`; copyProject:
+    - the project is copied into a temp folder made new for this render alone (`<slug>.render.<six letters>` beside the worker's temp
+      folders, by mkdtemp, so that nothing an earlier render left can know its path: RENDER-1), as `project/` (copyProject:
       APFS clones, without Studio's own names), the copy looked over for Studio's own names (sweepProject: a find refuses it,
       RENDER_SAY.planted, `lastRender.why` "planted"), and the copy's own fingerprint compared with `state.fingerprint`: a copy that is not
       the edit she approved (an app save between the look above and the copy) renders nothing, RENDER_SAY.changed; two profiles
@@ -471,15 +513,29 @@ function othersHolding(dir, run) {
       `error`, `time`, `odd`, `record`, `own`, `planted`), the state left as it is, and she reads its line. The mark comes off, the copy is taken
       away and the lock is let go, whatever happened.
     `deps`: `sandboxExec` (always given: reel-kit-profile.js sandboxProgram), `run` (spawnSync: lsof and ps), `alive`, `startOf`, `wait`, `every` (ms
-    between looks at the lock), `limit`, `grace`, `track`, `settle` (ms its output is waited for once it has ended), `timer` (the clock
+    between looks at the lock), `waitMost` (the worker's MAC_WAIT_MS: once one run has held the Mac's lock that long while this one waited,
+    it gives up, seam-1: nothing is rendered, its mark comes off, `lastRender.why` is "waited" and she reads RENDER_SAY.waited), `limit`, `grace`, `track`, `settle` (ms its output is waited for once it has ended), `timer` (the clock
     its limit runs on: a test's, to start it only once its stand-in is ready), `facts` (settings.js factsOf of ctx.settings by default), `node` (Studio's), `log`,
-    `copy` (copyProject; a test's, to change the copy between the steps).
+    `copy` (copyProject; a test's, to change the copy between the steps), `signals` (process: where SIGTERM, SIGINT and SIGHUP are caught
+    while it renders, LEFT-1a) and `endBy` (detached.js endBy: how this run ends by such a signal once all is let go of; a test's).
     `ctx`: `home`, `settings`, `checkout`, `node`, `base`, `now`. */
-export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
+export async function renderReelKit(ctx, target, deps = {}) {
+  const stopped = { by: "" };
+  try {
+    return await renderOnce(ctx, target, deps, stopped);
+  } finally {
+    // Stopped from outside while it rendered (LEFT-1a): the render, what it started and its HyperFrames calls are stopped by now, its
+    // mark and the Mac's lock let go of, and this run ends by that signal, as it would have.
+    if (stopped.by) (deps.endBy ?? endBy)(stopped.by, deps.signals ?? process);
+  }
+}
+
+/** renderReelKit's run itself: `stopped` is handed to runRender, which keeps there a signal that stopped it. */
+async function renderOnce(ctx, { dir, entry }, deps, stopped) {
   const {
     sandboxExec, run = spawnSync, alive = isRunning, startOf = processStart, wait = (ms) => new Promise((r) => setTimeout(r, ms)),
     every = 2000, limit = RENDER_MS, grace = 5000, track = 2000, settle = 2000, timer = startClock, facts, node = ctx.node ?? process.execPath,
-    log = () => {}, copy = copyProject
+    log = () => {}, copy = copyProject, waitMost = MAC_WAIT_MS
   } = deps;
   const home = ctx.home;
   sandboxProgram(sandboxExec, "renderReelKit");
@@ -521,15 +577,26 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
 
   const lock = macLock(home);
   mkdirSync(dirname(lock), { recursive: true });
-  let took;
-  for (;;) {
-    took = takeEpisodeLock(lock, "reelkit render", alive);
-    if (took.taken) break;
-    await wait(every);
+  const took = await waitForMac(lock, "reelkit render", { alive, startOf, wait, every, most: waitMost });
+  if (took === null) {
+    // One run held the Mac longer than any job or render may (seam-1): nothing is rendered, and the edit stays ready, to render again.
+    const holder = readCapped(lock, 4096) ?? "";
+    log(`Reel Kit's render of ${slug} waited ${Math.round(waitMost / 3600000)} hours for this Mac, held the whole time by ${holder.slice(0, 300)}, and was not run: Jason looks at what holds the Mac's Reel Kit lock (${lock}).`);
+    try {
+      if (readState(dir)?.rendering?.pid === process.pid) mark({ rendering: undefined, lastRender: { at: at.toISOString(), qa: "", why: "waited" } });
+    } catch {
+      // the mark dies with this run
+    }
+    return refuse(RENDER_SAY.waited);
   }
-  const tmp = workerTmp(home, `${slug}.render`);
-  const clone = join(tmp, "project");
-  /** What the render's temp folder is (rootOf: device and inode), once this run has made it fresh: a write root of the render's sandbox,
+  // The render's temp folder: one of its own, made new by this run in Reel Kit's tmp/ under a name no one can know before (mkdtemp, for
+  // this user alone), never a fixed path (RENDER-1). A process an earlier render left, still confined by that render's profile, may
+  // write that render's folder, and could have put a link at a fixed path, or swapped a folder of the copy for one while Studio copied
+  // the project in: it can write nothing of this one's.
+  const tmps = dirname(workerTmp(home, `${slug}.render`));
+  let tmp = null;
+  let clone = null;
+  /** What the render's temp folder is (rootOf: device and inode), once this run has made it: a write root of the render's sandbox,
       and the folder the copy is in. undefined until then: a temp folder an earlier render left is never gone into. */
   let tmpRoot;
   try {
@@ -562,13 +629,16 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
     const name = `${slug}-v${nextRender(dir, slug, state)}`;
     const began = new Date(ctx.now ? ctx.now() : Date.now());
     try {
-      freshTmp(tmp);
+      clearOldRenders(tmps, slug, log);
+      mkdirSync(tmps, { recursive: true });
+      tmp = mkdtempSync(join(tmps, `${slug}.render.`));
     } catch (e) {
-      log(`The temp folder of Reel Kit's render of ${slug} could not be made fresh (${e.code || e.message}), so nothing was rendered: Jason takes away what an earlier render left there.`);
+      log(`The temp folder of Reel Kit's render of ${slug} could not be made (${e.code || e.message}), so nothing was rendered.`);
       mark({ rendering: undefined });
       return refuse(RENDER_SAY.failed);
     }
     tmpRoot = rootOf(tmp);
+    clone = join(tmp, "project");
     // The copy is made from the project's folder itself (pinned), by its own names: what a link at its path leads to is never
     // copied to where the render's code can read it.
     let threw = null;
@@ -645,7 +715,7 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
     }
     let ran;
     try {
-      ran = await runRender({ home, dir: clone, name, profile, env, sandboxExec, limit, grace, wait, track, run, settle, timer, startOf, log, hf, served });
+      ran = await runRender({ home, dir: clone, name, profile, env, sandboxExec, limit, grace, wait, track, run, settle, timer, startOf, log, hf, served, signals: deps.signals ?? process, stopped });
     } finally {
       // runRender stops it before its record goes; here too, in case it threw before its own end ran.
       await hf.stop();
@@ -668,9 +738,17 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
     if (planted.length) return leave({ state: "failed", why: "own", lastRender: { ...last, qa: "", why: "own" } }, RENDER_SAY.own);
     if (ran.code !== 0 || !plainFile(join(clone, "renders", `${name}.mp4`))) {
       const qa = /QA failed/.test(ran.out);
-      const failed = qa ? "qa" : ran.timedOut ? "time" : "error";
-      log(`Reel Kit's render of ${slug} ended ${ran.code ?? ran.signal} (${failed}): ${ran.out.trim().split("\n").slice(-3).join(" | ")}`);
-      return leave({ lastRender: { ...last, qa: qa ? "failed" : "", why: failed } }, qa ? RENDER_SAY.qaFailed : RENDER_SAY.failed);
+      // A stop from outside (a restart, a log-out: catchStops, LEFT-1a) is no broken render: she says it again (LBS-N1).
+      const failed = qa ? "qa" : ran.timedOut ? "time" : stopped.by ? "stopped" : "error";
+      const ended = `ended ${ran.code ?? ran.signal} (${failed})${stopped.by ? `, Studio's run of it stopped by ${stopped.by}` : ""}`;
+      const file = renderOutFile(home, slug);
+      try {
+        writeWhole(file, `Reel Kit's render of ${slug}, begun ${last.at}, ${ended}. The end of what it printed:\n\n${plainOutput(ran.out)}`);
+        log(`Reel Kit's render of ${slug} ${ended}; what it printed is in ${file}.`);
+      } catch (e) {
+        log(`Reel Kit's render of ${slug} ${ended}; what it printed could not be kept: ${e.code || "unwritten"}.`);
+      }
+      return leave({ lastRender: { ...last, qa: qa ? "failed" : "", why: failed } }, qa ? RENDER_SAY.qaFailed : failed === "stopped" ? RENDER_SAY.stopped : RENDER_SAY.failed);
     }
     // A job that took the edit while it rendered (its state no longer ready) is left its own: this render is of an edit no longer there.
     if (readState(dir)?.state !== "ready") {
@@ -698,12 +776,12 @@ export async function renderReelKit(ctx, { dir, entry }, deps = {}) {
     }
     return refuse(RENDER_SAY.failed);
   } finally {
-    // The copy is the render's own, made by this run in its temp folder: taken away whole, a link in it as a link. But only while the
-    // temp folder is still the one this run made: the render could take that folder away and put a link at its path, and a delete of
-    // `<temp folder>/project` would then go wherever the link led, with no sandbox around it. A temp folder that is no longer ours is
-    // left as it is (the next render takes a link there away as a link: freshTmp), and so is one this run never made.
+    // The temp folder is the render's own, made by this run, with the copy in it: taken away whole, a link in it as a link. But only
+    // while it is still the folder this run made: the render could take that folder away and put a link at its path, and a delete
+    // through that path would then go wherever the link led, with no sandbox around it. A temp folder that is no longer ours is left as
+    // it is (the next render of the edit takes a link there away as a link: clearOldRenders), and so is one this run never made.
     try {
-      if (tmpRoot !== undefined && tmpRoot !== null && rootOf(tmp) === tmpRoot) rmSync(clone, { recursive: true, force: true });
+      if (tmpRoot !== undefined && tmpRoot !== null && rootOf(tmp) === tmpRoot) rmSync(tmp, { recursive: true, force: true });
       else if (tmpRoot !== undefined) log(`Reel Kit's temp folder for the render of ${slug} is no longer the folder Studio made, so nothing was taken away through it.`);
     } catch (e) {
       log(`Reel Kit's copy of ${slug} for its render could not be taken away: ${e.code || e.message}.`);

@@ -18,10 +18,10 @@
 // Task 17's `reelkit app` owes it is said there). Either fails the run, `why: "own"`.
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
-import { reelKitWorkerLockOf as macLock, releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
+import { catchStops, endBy, reelKitWorkerLockOf as macLock, processStart, releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
 import { thisCheckout } from "./filing.js";
 import { HF_ANSWERS, HF_ASK, binDir, cutoutHome, hfCli, hyperframesPins, kitDir, npxAsks, reelKitEnv, reelKitHome } from "./reel-kit.js";
 import { compositionFingerprint, readCapped, readState, scaffold, writeStateHere } from "./reel-kit-project.js";
@@ -32,7 +32,7 @@ import { appsOwn, killGroup, noteOwn, rootOf, stopHolders, sweepOwn, writeWhole 
 
 /** How a process group is stopped (reel-kit-worker-own.js), named here for the render. */
 export { killGroup };
-import { WORKER_TOOLS, styleWrapperOf, workerArgs, workerSettings } from "./reel-kit-worker-tools.js";
+import { WORKER_TOOLS, plainFromYouName, styleWrapperOf, workerArgs, workerSettings } from "./reel-kit-worker-tools.js";
 import { answersDirOf, askDirOf, clearAnswers, serveHyperframes, stopLeft } from "./reel-kit-hf.js";
 import { cutoutProfile, cutoutProgramsOf, programsOf, renderProfile, sandboxProgram } from "./reel-kit-profile.js";
 import { cutoutReady } from "./reel-kit-install.js";
@@ -47,6 +47,9 @@ const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v)
 
 /** How long a worker may run before it is stopped, at its step: four hours. An edit takes minutes to an hour. */
 const WORKER_MS = 4 * 3600 * 1000;
+/** The longest one run may hold the Mac's lock while a job or a render waits for it, before the waiting one gives up (waitForMac,
+    seam-1): longer than a worker may run (WORKER_MS) or a render (reel-kit-render.js RENDER_MS, three hours), with an hour to spare. */
+export const MAC_WAIT_MS = WORKER_MS + 3600 * 1000;
 /** The most of work/worker-status.json read: a step and a few NEEDS lines. */
 const STATUS_MOST = 64 * 1024;
 /** The most NEEDS lines, and the longest, taken from it. */
@@ -60,7 +63,8 @@ const appSupport = (home) => join(home, "Library", "Application Support", "BRIMM
     reelKitWorkerLockOf, the name busy.js reads it by too, passed on as it is (an export of the import, so that no cycle of
     imports can find it not yet made). */
 export { macLock };
-/** The queue record: { jobs: [{ id, episode, key, version, mode, job, at, pid }] }, the jobs waiting whose project is not made yet. */
+/** The queue record: { jobs: [{ id, episode, key, version, mode, job, at, pid, runner }] }, the jobs waiting whose project is not made yet
+    (`runner`: { pid, start }, when the run at `pid` started, when `ps` could say it, enqueue). */
 export const queueFile = (home) => join(appSupport(home), "reel-kit-queue.json");
 /** The worker's settings file for the project `slug`, written by Studio outside the project, out of the worker's Write reach. */
 const settingsSlug = (slug) => {
@@ -130,29 +134,32 @@ export const hfCutoutProfileFile = (home, slug) => join(appSupport(home), "reel-
     own (reel-kit-hf.js), so that a worker and its calls left running by a runner that died are found and stopped before the next one
     starts. */
 export const macWorkerFile = (home) => join(appSupport(home), "reel-kit-worker.json");
-/** The run's own temporary folder (TMPDIR and CLAUDE_CODE_TMPDIR), made fresh each run, one of the two places its sandbox lets it write. */
+/** The run's own temporary folder (TMPDIR), made fresh each run, one of the places its sandbox lets it write. Claude Code's own temp
+    files are not kept here: no folder under it is short enough (freshClaudeTmp). */
 export const workerTmp = (home, slug) => {
   if (typeof slug !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(slug)) throw new Error(`workerTmp: ${JSON.stringify(slug)} is not a slug`);
   return join(reelKitHome(home), "tmp", slug);
 };
 
-/** When the process `pid` started, as `ps -o lstart=` says it with LC_ALL=C ("Mon Oct 26 09:00:00 2026", as chain.js reads it), or null
-    when it is not running or `ps` can't say: with the pid, it names one process, since a pid is used again. */
-export function processStart(pid, run = spawnSync) {
-  if (!Number.isInteger(pid) || pid <= 0) return null;
-  try {
-    const ran = run("/bin/ps", ["-o", "lstart=", "-p", String(pid)], { env: { LC_ALL: "C" }, encoding: "utf8", timeout: 5000 });
-    const start = ran.status === 0 ? String(ran.stdout).trim() : "";
-    return /^\w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4}$/.test(start) ? start : null;
-  } catch {
-    return null;
-  }
-}
+/** When the process `pid` started (detached.js processStart, which judges every lock by it), given on from here for the records that
+    name a process with its start. */
+export { processStart };
 
-/** Whether the process `pid` that started at `start` still runs: alive, and the same process (its start, when one was recorded). */
-const stillRuns = (pid, start, alive, startOf) => Number.isInteger(pid) && alive(pid) && (typeof start !== "string" || startOf(pid) === start);
-/** Whether `pid` is, for sure, the process that started at `start`: only then is it ever killed, as a pid is used again. */
-const surely = (pid, start, alive, startOf) => typeof start === "string" && stillRuns(pid, start, alive, startOf);
+/** Whether the process `pid` that started at `start` still runs: alive, and the same process (its start, when one was recorded). A start
+    that can't be read now counts as the same, as holdsLock counts what it can't read as holding (start-text): the run may be at work. */
+const stillRuns = (pid, start, alive, startOf) => {
+  if (!Number.isInteger(pid) || !alive(pid)) return false;
+  if (typeof start !== "string") return true;
+  const now = startOf(pid);
+  return typeof now !== "string" || now === start;
+};
+/** Whether `pid` is, for sure, the process that started at `start`: only then is it ever killed, as a pid is used again. A start that
+    can't be read now is never sure. */
+const surely = (pid, start, alive, startOf) => typeof start === "string" && Number.isInteger(pid) && alive(pid) && startOf(pid) === start;
+/** The start kept for the run a record (studio.json, a queue entry) names by its `pid`: its `runner`, { pid, start }, when that is the
+    same number (seam-1: a number is used again), or undefined, and the number alone decides. A start kept for another number, as a
+    mark that changed the pid alone would leave, is never this one's. */
+const startKept = (record) => (isObject(record?.runner) && record.runner.pid === record.pid && typeof record.runner.start === "string" ? record.runner.start : undefined);
 
 // --- Status ---
 
@@ -199,9 +206,10 @@ export function readWorkerStatus(dir, job, { root } = {}) {
 
 /** What the project in `dir` says of its edit: { state, step, needs, pid, why, minutesLeft }, or null when it has no studio.json. `minutesLeft`
     is the worker's own guess while it works (a whole number), or null. `state` is studio.json's
-    (`queued`, `working`, `stopped`, `storyboard`, `ready`, `failed`, and later ones), but a `queued` job whose run (`pid`) is not running,
-    and a `working` one whose run and whose `claude` (`worker`, with its start) are neither running, read `stopped` at their step,
-    `why: "died"`: never working for a dead process, and working while its `claude` still runs. */
+    (`queued`, `working`, `stopped`, `storyboard`, `ready`, `failed`, and later ones), but a `queued` job whose run (`pid`, with its start
+    when that was kept, startKept: a number is used again, seam-1) is not running, and a `working` one whose run and whose `claude`
+    (`worker`, with its start) are neither running, read `stopped` at their step, `why: "died"`: never working for a dead process, and
+    working while its `claude` still runs. */
 export function statusOf(dir, alive = isRunning, startOf = processStart) {
   const state = readState(dir);
   if (!state) return null;
@@ -213,7 +221,7 @@ export function statusOf(dir, alive = isRunning, startOf = processStart) {
     why: typeof state.why === "string" ? state.why : "",
     minutesLeft: Number.isInteger(state.minutesLeft) && state.minutesLeft >= 1 ? state.minutesLeft : null
   };
-  const runs = status.pid !== null && alive(status.pid);
+  const runs = status.pid !== null && stillRuns(status.pid, startKept(state), alive, startOf);
   const worker = status.state === "working" && stillRuns(state.worker, state.workerStart, alive, startOf);
   if ((status.state === "working" || status.state === "queued") && !runs && !worker) return { ...status, state: "stopped", why: "died" };
   return status;
@@ -224,6 +232,7 @@ export function stoppedLine(status) {
   if (!status || status.state !== "stopped") return "";
   const at = status.step ? ` at ${status.step}` : "";
   if (status.why === "usage") return `Your Claude usage ran out, so this edit stopped${at}. Once it's back, say "carry on" and it picks up from there.`;
+  if (status.why === "waited") return `This edit waited hours for this Mac while another Reel Kit job held it, so it stopped${at}. Say "carry on" and it picks up from there.`;
   return `This edit stopped${at} before it was done. Say "carry on" and it picks up from there.`;
 }
 
@@ -242,63 +251,147 @@ function readQueue(home) {
   }
 }
 
-/** Change the queue record under its own short lock: `change` is given its jobs, those of runs that are no longer running left out, and
-    gives the jobs back. Throws when the lock can't be had in a few seconds. */
-function changeQueue(home, change, alive) {
+/** Whether the queue entry `j` is a running run's: its `pid` alive, and the process that queued it (its start, when that was kept,
+    startKept: a number is used again, seam-1). */
+const queuedBy = (j, alive, startOf) => stillRuns(j.pid, startKept(j), alive, startOf);
+
+/** Change the queue record under its own short lock: `change` is given its jobs, those of runs that are no longer running left out
+    (queuedBy), and gives the jobs back. Throws when the lock can't be had in a few seconds. */
+function changeQueue(home, change, alive, startOf = processStart) {
   const lock = `${queueFile(home)}.lock`;
   mkdirSync(dirname(lock), { recursive: true });
   let took = null;
   for (let attempt = 0; attempt < 800 && !took?.taken; attempt++) {
-    took = takeEpisodeLock(lock, "reelkit queue", alive);
+    took = takeEpisodeLock(lock, "reelkit queue", alive, { startOf });
     if (!took.taken) pause(5);
   }
   if (!took?.taken) throw new Error("The Reel Kit queue is busy.");
   try {
-    const jobs = readQueue(home).filter((j) => Number.isInteger(j.pid) && alive(j.pid));
+    const jobs = readQueue(home).filter((j) => queuedBy(j, alive, startOf));
     writeWhole(queueFile(home), `${JSON.stringify({ jobs: change(jobs) }, null, 2)}\n`);
   } finally {
     releaseEpisodeLock(lock, took.text);
   }
 }
 
-/** Put `entry` ({ id, episode, key, version, mode, job, at, pid }) in the queue record, in place of one with its id: so that her chat's
-    `reelkit start` makes its job visible at once, before it returns, with the pid of the detached run it started, and that run, given the
-    same id (runJob's `queued`), takes the entry for its own. Throws when the queue's lock can't be had. */
-export function enqueue(home, entry, alive = isRunning) {
+/** Put `entry` ({ id, episode, key, version, mode, job, at, pid, runner }: `runner`, { pid, start }, that run's start in processStart's
+    words, when `ps` could say it) in the queue record, in place of one with its id: so that her chat's `reelkit start` makes its job visible at once, before it
+    returns, with the pid of the detached run it started, and that run, given the same id (runJob's `queued`), takes the entry for its
+    own. Throws when the queue's lock can't be had. */
+export function enqueue(home, entry, alive = isRunning, startOf = processStart) {
   if (!isObject(entry) || typeof entry.id !== "string" || entry.id === "" || !Number.isInteger(entry.pid)) throw new Error("enqueue: an entry has an id and a pid");
-  changeQueue(home, (jobs) => [...jobs.filter((j) => j.id !== entry.id), entry], alive);
+  changeQueue(home, (jobs) => [...jobs.filter((j) => j.id !== entry.id), entry], alive, startOf);
 }
 
 /** Take the entry `id` out of the queue record: a start her chat could not finish. Throws when the queue's lock can't be had. */
-export function dequeue(home, id, alive = isRunning) {
-  changeQueue(home, (jobs) => jobs.filter((j) => j.id !== id), alive);
+export function dequeue(home, id, alive = isRunning, startOf = processStart) {
+  changeQueue(home, (jobs) => jobs.filter((j) => j.id !== id), alive, startOf);
 }
 
-/** The queued jobs of the episode `episode` whose projects are not made yet, oldest first: none whose run is no longer running. */
-export const queuedOf = (home, episode, alive = isRunning) => readQueue(home).filter((j) => j.episode === episode && Number.isInteger(j.pid) && alive(j.pid));
+/** The queued jobs of the episode `episode` whose projects are not made yet, oldest first: none whose run is no longer running (queuedBy). */
+export const queuedOf = (home, episode, alive = isRunning, startOf = processStart) => readQueue(home).filter((j) => j.episode === episode && queuedBy(j, alive, startOf));
 
-/** The queued job for the part `key` of the episode `episode` whose project is not made yet, { episode, key, version, mode, job, at, pid },
-    or null: one whose run is no longer running is none. A job whose project is there says so in its studio.json instead (statusOf). */
-export function queuedFor(home, episode, key, alive = isRunning) {
-  return readQueue(home).find((j) => j.episode === episode && j.key === key && Number.isInteger(j.pid) && alive(j.pid)) ?? null;
+/** The queued job for the part `key` of the episode `episode` whose project is not made yet, { episode, key, version, mode, job, at, pid,
+    runner }, or null: one whose run is no longer running is none (queuedBy). A job whose project is there says so in its studio.json
+    instead (statusOf). */
+export function queuedFor(home, episode, key, alive = isRunning, startOf = processStart) {
+  return readQueue(home).find((j) => j.episode === episode && j.key === key && queuedBy(j, alive, startOf)) ?? null;
+}
+
+/** Wait for the Mac's lock `lock` for `command` (detached.js takeEpisodeLock, a dead run's taken over): { taken, text, nonce } once this
+    run holds it, or null once one run has held it `most` ms on end while this one waited (seam-1: a run that holds it longer than any
+    job or render may is hung, or not the run it was). The time is counted by the waits, `every` ms each, and starts again with each
+    new holder (the lock's text another), so that a job queued behind others waits for them all. */
+export async function waitForMac(lock, command, { alive, startOf = processStart, wait, every, most = MAC_WAIT_MS }) {
+  let holder = null;
+  let waited = 0;
+  for (;;) {
+    const took = takeEpisodeLock(lock, command, alive, { startOf });
+    if (took.taken) return took;
+    const now = readCapped(lock, 4096);
+    if (now !== holder) {
+      holder = now;
+      waited = 0;
+    }
+    if (waited >= most) return null;
+    await wait(every);
+    waited += every;
+  }
 }
 
 // --- The job ---
 
 /** The environment the worker runs in: Reel Kit's own (reel-kit.js reelKitEnv: offline, REEL_KIT_HOME, its tools/bin first), with the
-    user's name and temporary folder from `base` and zsh for its commands, and the two folders its npx asks Studio for HyperFrames
-    through (reel-kit.js HF_ASK, HF_ANSWERS; reel-kit-hf.js). Nothing of the chat it was started from. */
-export function workerEnv({ home, node, base, tmp, slug }) {
+    user's name from `base`, the run's temporary folder (`tmp`), Claude Code's own temp folder (`claudeTmp`: the run's short one,
+    freshClaudeTmp, which RK21's harness makes too; without one, the run's temp folder) and zsh for its commands,
+    and the two folders its npx asks Studio for HyperFrames through (reel-kit.js HF_ASK, HF_ANSWERS; reel-kit-hf.js). Nothing of the
+    chat it was started from. */
+export function workerEnv({ home, node, base, tmp, slug, claudeTmp }) {
   const named = Object.fromEntries(["USER", "LOGNAME"].filter((k) => typeof base[k] === "string" && base[k] !== "").map((k) => [k, base[k]]));
   return {
-    ...reelKitEnv({ home, node, base }), ...named, SHELL: "/bin/zsh", TMPDIR: tmp, CLAUDE_CODE_TMPDIR: tmp,
-    [HF_ASK]: askDirOf(tmp), [HF_ANSWERS]: answersDirOf(reelKitHome(home), slug)
+    ...reelKitEnv({ home, node, base }), ...named, SHELL: "/bin/zsh", TMPDIR: tmp, CLAUDE_CODE_TMPDIR: claudeTmp ?? tmp,
+    [HF_ASK]: askDirOf(tmp), [HF_ANSWERS]: answersDirOf(reelKitHome(home), slug),
+    // Every command of the worker and its helpers has ten minutes, never Claude Code's two (RK7-1, E1). Claude Code 2.1.334 moves a
+    // command still running then to the background, where it runs on (WORKER.md says what to do): never CLAUDE_CODE_DISABLE_BACKGROUND_TASKS,
+    // which would also take run_in_background out of the Agent tool's input, so the guard would refuse every helper agent.
+    BASH_DEFAULT_TIMEOUT_MS: String(WORKER_COMMAND_MS),
+    // Depth on the CPU (RK7-5): inside the worker's sandbox CoreML can't save its compiled model, so the room (plate_finish.py) and the
+    // depth effects died. Reel Kit's depth.py reads it when it first makes its session; helpers and the scripts they run inherit it.
+    REEL_KIT_DEPTH_CPU: "1"
   };
+}
+
+/** How long each command of the worker's and its helpers' may run before Claude Code moves it to the background: ten minutes, the most
+    Claude Code gives a command (BASH_MAX_TIMEOUT_MS, which Studio leaves as it is). */
+export const WORKER_COMMAND_MS = 600000;
+
+/** A terminal's escape sequences: a CSI one (colours, a cursor's moves, a clear screen) and an OSC one (a window's title, a link). */
+const ESCAPES = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g;
+/** `text`, which a run printed, for one line of Studio's log (RENDER-2, RK7-6): its escape sequences taken out, and every run of control
+    characters (a line break, a carriage return, an escape), invisible format characters (a direction override among them) and spaces
+    made one space, so that nothing in it can start a line of its own, rewrite the one before it, or change how one reads. */
+export const logLine = (text) => String(text ?? "").replace(ESCAPES, "").replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim();
+/** What a run printed, for a file of Studio's own (RENDER-2, RK7-6): its escape sequences taken out, a carriage return or a line or
+    paragraph separator made a line break, and every other control or invisible format character but the tab taken out, so that the file
+    shows what was printed, line by line, and nothing in it acts on the terminal it is read in. */
+export const plainOutput = (text) => String(text ?? "").replace(ESCAPES, "").replace(/\r\n?|[\u2028\u2029]/g, "\n").replace(/(?![\n\t])[\p{Cc}\p{Cf}]/gu, "");
+
+/** The most bytes Claude Code (2.1.334) lets its own temp folder have, `<CLAUDE_CODE_TMPDIR>/claude-<uid>`: with a longer one it gives
+    every command, as its TMPDIR and as a place the command may write whole, /tmp/claude-<uid>, the folder every Claude Code process of
+    this Mac user shares (RK7-7). */
+export const CLAUDE_TMP_MOST = 44;
+
+/** Claude Code's own temp folder for the worker's commands, as Claude Code names it in the short folder freshClaudeTmp makes for
+    `tmp` and `uid` (the six characters mkdtemp adds written as X): what CLAUDE_TMP_MOST holds. */
+export const claudeTmpOf = ({ tmp, uid }) => join(tmp, `claude-${uid}`, "rXXXXXX", `claude-${uid}`);
+
+/** Make the run's own folder for Claude Code's temp files (the worker's CLAUDE_CODE_TMPDIR), fresh, unguessable and this user's alone
+    (mkdtemp: 0700), and give its path: in Claude Code's shared temp folder for this user, `<tmp>/claude-<uid>` (this Mac's facts,
+    settings.js factsOf; made 0700 when it is not there, as Claude Code makes it), which her chat's commands are already kept from
+    reading (places.js gatedPlaces), and short enough (`most` bytes, claudeTmpOf) that Claude Code keeps its own temp folder for the
+    worker's commands in it. Throws, making nothing, when that would be longer, or when the shared folder is not a folder of this user's
+    that only this user may write (a link put there, say): the caller fails its job by name. The worker's sandbox may write the folder
+    made (reel-kit-worker-tools.js workerSandbox) and never the shared one around it. */
+export function freshClaudeTmp({ tmp, uid }, most = CLAUDE_TMP_MOST) {
+  const theirs = claudeTmpOf({ tmp, uid });
+  if (Buffer.byteLength(theirs) > most) throw new Error(`${theirs} would be longer than the ${most} bytes Claude Code keeps its temp folder at`);
+  const shared = join(tmp, `claude-${uid}`);
+  try {
+    mkdirSync(shared, { mode: 0o700 });
+  } catch (e) {
+    if (e.code !== "EEXIST") throw e;
+  }
+  const there = lstatSync(shared);
+  if (!there.isDirectory() || there.uid !== process.getuid() || (there.mode & 0o022) !== 0) throw new Error(`${shared} is not a folder of this user's alone`);
+  return mkdtempSync(join(shared, "r"));
 }
 
 /** Make the run's temporary folder fresh: what an earlier run left there taken away (a link in its place taken away as a link). Throws
     when what is there can't be taken away, or the folder can't be made: a run is never started in a temp folder that holds an earlier
-    run's files (the caller fails its job by name). */
+    run's files (the caller fails its job by name). The folder itself is made only where nothing is (RENDER-1): a process an earlier
+    run left, still allowed by that run's sandbox to write this path, could put a link here between the delete and the make, and a
+    make that took what is there would then give the new run's write root, and its TMPDIR, at wherever the link leads. Such a link
+    makes this throw EEXIST, and is left where it is. */
 export function freshTmp(tmp) {
   let there = null;
   try {
@@ -307,7 +400,8 @@ export function freshTmp(tmp) {
     if (e.code !== "ENOENT") throw e;
   }
   if (there !== null) rmSync(tmp, { recursive: there.isDirectory(), force: true });
-  mkdirSync(tmp, { recursive: true });
+  mkdirSync(dirname(tmp), { recursive: true });
+  mkdirSync(tmp);
 }
 
 /** The most of the Mac's worker record read: the worker's claude and what Studio ran for it, a few hundred entries at the very most
@@ -351,6 +445,61 @@ export async function stopLeftOver(home, { alive, startOf, grace, wait, log, run
   }
   await stopLeft(entries, { grace, alive, wait, run });
   rmSync(file, { force: true });
+}
+
+/** Whether something is at `name` in the folder the process is in, a link or a dangling one among them. */
+const takenHere = (name) => {
+  try {
+    lstatSync(name);
+    return true;
+  } catch {
+    return false;
+  }
+};
+/** `name`, or when something is there already the first free `<stem>-<n><ext>` from 2: a rename never lands on another file. */
+function freeHere(name) {
+  if (!takenHere(name)) return name;
+  const dot = name.lastIndexOf(".");
+  const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+  for (let n = 2; ; n++) if (!takenHere(`${stem}-${n}${ext}`)) return `${stem}-${n}${ext}`;
+}
+
+/** Give each file and folder in the project's from-you/, and in the folders there, a name the worker's commands can carry
+    (reel-kit-worker-tools.js plainFromYouName, RK7-4) before the worker starts: macOS puts a narrow no-break space in every
+    screenshot's own name, which Claude Code refuses in any command, and the guard refuses ! $ ` " \ in a quoted path. Never over a name
+    that is there (freeHere). Each folder is gone into from the project itself (pinned, `root` the id Studio recorded; each step a
+    folder of its own, never a link), so nothing is renamed through a link, and nothing outside the project is touched. How many were
+    renamed: her names are never logged. */
+function plainFromYou(dir, root) {
+  let renamed = 0;
+  const walk = (into) => {
+    const folders = [];
+    try {
+      pinned(dir, () => {
+        for (const entry of readdirSync(".", { withFileTypes: true })) {
+          let name = entry.name;
+          const plain = plainFromYouName(name);
+          if (plain !== name) {
+            try {
+              const free = freeHere(plain);
+              renameSync(name, free);
+              name = free;
+              renamed++;
+            } catch {
+              // left as it is: the worker can still copy its folder whole
+            }
+          }
+          if (entry.isDirectory()) folders.push(name);
+        }
+      }, { root, into });
+    } catch (e) {
+      if (unpinned(e)) return;
+      throw e;
+    }
+    for (const name of folders) walk([...into, name]);
+  };
+  walk(["from-you"]);
+  return renamed;
 }
 
 /** Take the worker's status file away before a run, so that a step from an earlier job is never read as this one's: in the project's
@@ -411,7 +560,32 @@ const hasSlug = (state) => isObject(state) && typeof state.slug === "string" && 
     What it does not hold: a folder the worker made itself and put at the path before the root was recorded (a worker a dead runner
     left) is taken for the project, which gives sandboxed code nothing it did not already write; and the walk of the look reads by
     path (it gives the look up when a folder under it is not where it was). */
-async function work(ctx, { dir, job, notes, from, resume }, deps) {
+async function work(ctx, spec, deps) {
+  // The run's own folder for Claude Code's temp files (workIn makes it) goes when the run ends, however it ends.
+  const made = { claudeTmp: null, root: null };
+  try {
+    return await workIn(ctx, spec, deps, made);
+  } finally {
+    if (made.claudeTmp !== null) dropClaudeTmp(made, deps.log);
+  }
+}
+
+/** Take away the run's folder for Claude Code's temp files (`claudeTmp`), whole, while it is the folder Studio made (`root`, rootOf): a
+    link or another folder put at its path is left as it is, and said. */
+function dropClaudeTmp({ claudeTmp, root }, log) {
+  if (root === null || rootOf(claudeTmp) !== root) {
+    log(`Claude Code's temp folder of a Reel Kit worker, ${claudeTmp}, is no longer the folder Studio made for it, so it was left as it is.`);
+    return;
+  }
+  try {
+    rmSync(claudeTmp, { recursive: true, force: true });
+  } catch (e) {
+    log(`Claude Code's temp folder of a Reel Kit worker, ${claudeTmp}, could not be taken away (${e.code || e.message}).`);
+  }
+}
+
+/** work's own steps. `made` is where it notes the folder it makes for Claude Code's temp files, for work to take away. */
+async function workIn(ctx, { dir, job, notes, from, resume }, deps, made) {
   const { claude, log, every, limit, grace, wait } = deps;
   const home = ctx.home;
   const steps = JOBS[job];
@@ -461,7 +635,7 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
   const slug = before.slug;
   const fail = (why) => {
     if (!ours()) return unsafeEnd();
-    mark({ state: "failed", job, step: from, pid: process.pid, why });
+    mark({ state: "failed", job, step: from, pid: process.pid, runner: deps.runner, why });
     return { state: "failed", why, step: from };
   };
   if (!claude) return fail("no claude");
@@ -477,13 +651,16 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
   // and after it. What is found before it (left by a run whose runner died, say) refuses this run: nothing is started.
   // Before each look, whatever still holds the project or the temp folder open is named in the log, and left running: it may be hers.
   const look = async (said) => {
-    await stopHolders({ dirs: [dir, workerTmp(home, slug)], said, run: deps.run, startOf: (pid) => deps.startOf(pid, deps.run), log });
+    await stopHolders({ dirs: [dir, workerTmp(home, slug), ...(made.claudeTmp !== null ? [made.claudeTmp] : [])], said, run: deps.run, startOf: (pid) => deps.startOf(pid, deps.run), log });
     return sweepProject(home, slug, dir, { said, log, root });
   };
   // A write Claude Code left half done (a worker that died with its runner, in the middle of a write) is set aside and said by the
   // look itself, and the job goes on: it is no one's planting. Anything else found, or anything that could not be set aside, starts nothing.
   const found = await look(`Before the Reel Kit worker for ${slug} started`);
   if (found.planted.length && !(found.left.length === 0 && found.planted.every((rel) => found.torn.includes(rel)))) return fail("own");
+  // What she put in from-you/ gets names the worker's commands can carry (RK7-4).
+  const plained = replaced || root === null ? 0 : plainFromYou(dir, root);
+  if (plained) log(`${plained} ${plained === 1 ? "name" : "names"} in from-you/ of ${slug} ${plained === 1 ? "was" : "were"} made plain, so that the worker's commands can name them.`);
 
   // Her notes (a style job's: her ask) go with the job, so that a resume sends them again.
   const given = resume ? (job === "revise" || job === "style" ? keptNotes(home, slug) : []) : notesOf(notes);
@@ -495,6 +672,18 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
     log(`The temp folder of Reel Kit's worker for ${slug} could not be made fresh (${e.code || e.message}), so no worker was started: Jason takes away what an earlier run left there.`);
     return fail("tmp");
   }
+  const facts = deps.facts ?? factsOf(home, ctx.settings, {});
+  // Claude Code's own temp files go in a short folder of the run's own (freshClaudeTmp, RK7-7), never in the folder every Claude Code
+  // process of this user shares, which Claude Code would otherwise give each of the worker's commands as a place it may write whole.
+  let claudeTmp;
+  try {
+    claudeTmp = (deps.claudeTmp ?? freshClaudeTmp)(facts);
+    made.claudeTmp = claudeTmp;
+    made.root = rootOf(claudeTmp);
+  } catch (e) {
+    log(`Claude Code's temp folder for Reel Kit's worker for ${slug} could not be made (${e.message}), so no worker was started.`);
+    return fail("tmp");
+  }
   // A style job runs Reel Kit's style.py through Studio's offline wrapper: put there whole from this checkout, where the worker can read
   // it and never write it (styleWrapperOf).
   if (job === "style") {
@@ -502,15 +691,14 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
     mkdirSync(dirname(wrapper), { recursive: true });
     writeWhole(wrapper, readFileSync(join(ctx.checkout ?? thisCheckout(), "tool", "reel-kit", "style-offline.py"), "utf8"));
   }
-  const facts = deps.facts ?? factsOf(home, ctx.settings, {});
   const settingsFile = settingsFileOf(home, slug);
-  writeWhole(settingsFile, `${JSON.stringify(workerSettings({ checkout: ctx.checkout ?? thisCheckout(), node: ctx.node ?? process.execPath, ...tools, facts, tmp }), null, 2)}\n`);
+  writeWhole(settingsFile, `${JSON.stringify(workerSettings({ checkout: ctx.checkout ?? thisCheckout(), node: ctx.node ?? process.execPath, ...tools, facts, tmp, claudeTmp }), null, 2)}\n`);
   // Every HyperFrames call of this run is Studio's to run, outside the worker's sandbox and inside Studio's own profile (reel-kit-hf.js):
   // the render's profile, for this project and this temp folder, written out of the worker's reach.
   const node = ctx.node ?? process.execPath;
   const hfProfile = hfProfileFile(home, slug);
   writeWhole(hfProfile, renderProfile({ checkout: ctx.checkout ?? thisCheckout(), ...tools, facts, tmp, programs: programsOf(home, node) }));
-  const lists = WORKER_TOOLS({ ...tools, tmp });
+  const lists = WORKER_TOOLS({ ...tools, tmp, claudeTmp });
   const carryOn = resume && typeof before.session === "string" ? before.session : null;
   let session = carryOn ?? randomUUID();
   const args = workerArgs({ settingsFile, ...lists, ...(carryOn ? { resume: carryOn } : { session }) });
@@ -521,7 +709,7 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
   // Studio serves the worker's HyperFrames requests from before it starts until it has ended (stopped in the `finally` below). When that
   // can't be set up (its answers' folder can't be made), no worker is started: without it every HyperFrames call would wait unanswered.
   const base = ctx.base ?? { HOME: home };
-  const env = workerEnv({ home, node, base, tmp, slug });
+  const env = workerEnv({ home, node, base, tmp, slug, claudeTmp });
   // The cutout (cutout.py's background removal) runs only on a Mac whose cutout is set up as the pin has it, under a profile of its own
   // written beside the run's, and with the cutout's home as HOME, where HyperFrames finds its model and onnxruntime-node. Otherwise
   // Studio refuses that one call in a line that says so.
@@ -553,7 +741,7 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
   }
   if (!clearStatus(dir, root)) log(`Reel Kit's work folder in ${slug} is a link, or not a folder of the project's own, so the status file in it was not taken away, and none is read through it.`);
   try {
-    mark({ state: "working", job, step: from, pid: process.pid, why: "", session, needs: resume && Array.isArray(before.needs) ? before.needs : [] });
+    mark({ state: "working", job, step: from, pid: process.pid, runner: deps.runner, why: "", session, needs: resume && Array.isArray(before.needs) ? before.needs : [] });
   } catch (e) {
     await hf.stop();
     throw e;
@@ -594,6 +782,7 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
   let planted = [];
   let halfDone = false;
   let through = false;
+  let stops = null;
   // From here on, whatever throws, its process group is stopped, and the project looked over, before the Mac's lock is let go.
   try {
     const workerStart = child.pid ? processStart(child.pid) : null;
@@ -609,6 +798,14 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
 
     let fault = "";
     const stopAll = () => (child.pid ? killGroup(child.pid, { grace, gone: () => exited, wait }) : Promise.resolve());
+    // Stopped from outside (SIGTERM, SIGINT or SIGHUP: detached.js catchStops), its claude, in a session of its own that the runner's
+    // end never reaches, is stopped as at its time limit, the job ends stopped at its step as when it is killed, and runJob ends the
+    // runner by that signal once the Mac is let go of (LEFT-1a).
+    stops = catchStops((signal) => {
+      if (deps.stopped) deps.stopped.by = signal;
+      log(`Reel Kit's worker for ${slug} was stopped: Studio's run of it was sent ${signal}.`);
+      void stopAll();
+    }, deps.signals ?? process);
     const copy = () => {
       if (unsafe) return;
       // A project swapped for a link while it runs: the worker is stopped, and nothing is read or written through it.
@@ -705,18 +902,24 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
         log(`Reel Kit's worker for ${slug} left Studio's own names in its project, and its studio.json could not say so: ${e.code || e.message}.`);
       }
     }
+    // Last: a second signal while all this ran was taken for the first.
+    stops?.off();
   }
 
   const at = stateNow() ?? {};
   const reached = at.step === steps.at(-1);
   const finished = result !== null && result.is_error === false && code === 0;
+  // Stopped from outside: its claude ended by a signal, or caught the stop and exited 143 as Claude Code does (LEFT-1a-143), or this run
+  // was sent the stop itself. At a logout or a shutdown the system sends claude its SIGTERM too, which may end it before the runner's
+  // own listener has run.
+  const killed = Boolean(signal || code === 143 || stops?.seen() || deps.stopped?.by);
   let end;
   if (unsafe || !ours()) end = { state: "failed", why: "unsafe" };
-  else if (planted.length && !(halfDone && (timedOut || usage || signal))) end = { state: "failed", why: "own" };
+  else if (planted.length && !(halfDone && (timedOut || usage || killed))) end = { state: "failed", why: "own" };
   else if (usage && !(finished && reached)) end = { state: "stopped", why: "usage" };
   else if (timedOut) end = { state: "stopped", why: "time" };
   else if (finished) end = reached ? { state: JOB_ENDS[job], why: "" } : { state: "stopped", why: "unfinished" };
-  else if (signal) end = { state: "stopped", why: "killed" };
+  else if (killed) end = { state: "stopped", why: "killed" };
   else end = { state: "failed", why: "error" };
   // An edit built to render records what it is (Task 14, Decision 6): its render refuses it once it was changed in HyperFrames. One that
   // can't be fingerprinted (a link in it) is not ready: it fails, as a render of what a link leads to is never made. An earlier render's
@@ -735,9 +938,14 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
       end = { state: "failed", why: "unsafe" };
     }
   }
-  if (end.state === "failed" && !unsafe && end.why !== "fingerprint") log(`Reel Kit's worker for ${slug} ended ${code ?? signal}: ${stderr.trim().split("\n").at(-1) ?? ""}`);
-  // What it said last, when it ended short of its last step (WORKER.md: a refused command it needed is said there), for Jason.
-  if (end.state !== JOB_ENDS[job] && typeof result?.result === "string") log(`Reel Kit's worker for ${slug} stopped at ${at.step ?? from} (${end.why}): ${result.result.slice(0, 300)}`);
+  // What Claude Code printed last and what the worker said last are theirs, never a line of Studio's: each is made one plain line.
+  if (end.state === "failed" && !unsafe && end.why !== "fingerprint") log(`Reel Kit's worker for ${slug} ended ${code ?? signal}: ${logLine(stderr.trim().split("\n").at(-1))}`);
+  // What it said last, for Jason, however the job ended (WORKER.md: a refused command it needed is said there, and so is the last line
+  // of work/cutout.log when an edit was made without the cutout, cutout-serve-1).
+  if (typeof result?.result === "string") {
+    const said = logLine(result.result).slice(0, 300);
+    log(end.state === JOB_ENDS[job] ? `Reel Kit's worker for ${slug} ended at ${logLine(at.step ?? from)}: ${said}` : `Reel Kit's worker for ${slug} stopped at ${logLine(at.step ?? from)} (${end.why}): ${said}`);
+  }
   // The job ended as it ended whether or not its studio.json can say so: a write that fails here is said, and the end is given.
   try {
     mark({ ...end, ...recorded, worker: undefined, workerStart: undefined, minutesLeft: undefined });
@@ -760,8 +968,11 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
     - `notes`, her notes for a revise ({ beat, text, at }), kept with the job (jobNotesFile, beside its settings, out of its reach); `from`, the step to start from (the
       job's first by default); `resume`, to carry on a stopped job: its job (studio.json's, and a `job` given must be the same, or nothing
       is done: `why: "job"`), from the step studio.json says, in its own session, with a revise's notes again.
-    In this order: the job is marked queued (its studio.json, or the queue record), before anything waits; it waits for the Mac-wide lock
-    while another job holds it; inside the lock, a worker an earlier runner left running is stopped (macWorkerFile), then, for `make`, its
+    In this order: the job is marked queued (its studio.json, or the queue record), before anything waits, with this run's pid and its
+    start (`runner`, startKept: a number is used again, seam-1); it waits for the Mac-wide lock while another job holds it
+    (waitForMac), and gives up once one run has held it `waitMost` ms on end: then nothing is run, a made project is marked stopped at the
+    step it would have started from, `why: "waited"`, so that "carry on" runs it, and a new edit's queue entry is taken away, the job
+    ending failed, `why: "waited"`; inside the lock, a worker an earlier runner left running is stopped (macWorkerFile), then, for `make`, its
     project is made (scaffold: her pack synced, the folder, the copy, new.py) and its queue record taken away; then the worker runs, in its
     own process group, which is stopped whole (SIGTERM, then SIGKILL after `grace`) when it runs out of time or does not start as told, and
     the lock is let go whatever happened. Before the worker is started, and after it has ended (also when something threw), every
@@ -773,15 +984,32 @@ async function work(ctx, { dir, job, notes, from, resume }, deps) {
     but whose `claude` still runs is queued, and that `claude` stopped once this job holds the Mac.
     `deps`: `claude` (the program; findPrograms' by default), `scaffold` and `scaffoldDeps`, `inLock` (a made project's last look, inside
     the lock: "" or why the job is not run), `alive`, `startOf` (processStart), `wait` (ms
-    to a promise), `every` (how often, in ms, the lock and the status file are looked at), `limit`, `grace`, `facts` (settings.js factsOf of
-    ctx.settings by default), `log`, `run` (spawnSync: `lsof` and `ps`, for what holds the project open), `started`, called with the `claude` pid once it runs (a test's, to throw there), and `cutoutReady` (reel-kit-install.js cutoutReady by default: whether this Mac's cutout is set up; a test's). `sandboxExec`, the program Studio runs the worker's HyperFrames calls through: always given (her chat's detached half gives macOS's own, reel-kit-commands.js jobDeps), and a job with none is a throw before anything is marked (reel-kit-profile.js sandboxProgram). `ctx`: `home`, `settings` (this Mac's: BRIMM Video's place for the sandbox), `checkout`, `node`, `base`. */
+    to a promise), `every` (how often, in ms, the lock and the status file are looked at), `waitMost` (MAC_WAIT_MS), `limit`, `grace`, `facts` (settings.js factsOf of
+    ctx.settings by default), `log`, `run` (spawnSync: `lsof` and `ps`, for what holds the project open), `started`, called with the `claude` pid once it runs (a test's, to throw there), `cutoutReady` (reel-kit-install.js cutoutReady by default: whether this Mac's cutout is set up; a test's), `claudeTmp` (freshClaudeTmp by default: makes the run's folder for Claude Code's temp files, given this Mac's facts; a test's, in its made-up home), `signals` (process: where SIGTERM, SIGINT and SIGHUP are caught while its worker runs, LEFT-1a) and `endBy` (detached.js endBy: how this run ends by such a signal once all is let go of; a test's). `sandboxExec`, the program Studio runs the worker's HyperFrames calls through: always given (her chat's detached half gives macOS's own, reel-kit-commands.js jobDeps), and a job with none is a throw before anything is marked (reel-kit-profile.js sandboxProgram). `ctx`: `home`, `settings` (this Mac's: BRIMM Video's place for the sandbox), `checkout`, `node`, `base`. */
 export async function runJob(ctx, spec, deps = {}) {
+  const stopped = { by: "" };
+  try {
+    return await runOnce(ctx, spec, deps, stopped);
+  } finally {
+    // Stopped from outside while its worker ran (LEFT-1a): its claude and its HyperFrames calls are stopped by now, its project marked
+    // and the Mac's lock let go of, and this run ends by that signal, as it would have.
+    if (stopped.by) (deps.endBy ?? endBy)(stopped.by, deps.signals ?? process);
+  }
+}
+
+/** runJob's run itself: `stopped` is handed to the worker's run, which keeps there a signal that stopped it. */
+async function runOnce(ctx, spec, deps, stopped) {
   const {
     claude = findPrograms().claude, scaffold: make = scaffold, scaffoldDeps = {}, inLock, alive = isRunning, startOf = processStart,
-    wait = (ms) => new Promise((r) => setTimeout(r, ms)), every = 2000, limit = WORKER_MS, grace = 5000, facts, log = () => {}, run = spawnSync
+    wait = (ms) => new Promise((r) => setTimeout(r, ms)), every = 2000, limit = WORKER_MS, grace = 5000, facts, log = () => {}, run = spawnSync,
+    waitMost = MAC_WAIT_MS
   } = deps;
   const home = ctx.home;
   sandboxProgram(deps.sandboxExec, "runJob");
+  /** This run's own start, kept with its pid in each mark and its queue entry (`runner`, startKept, seam-1): undefined, and so no
+      start kept (and an earlier run's taken away), when `ps` can't say it. */
+  const mine = startOf(process.pid);
+  const runner = typeof mine === "string" ? { pid: process.pid, start: mine } : undefined;
   let dir = spec.dir ?? null;
   if (dir === null && !isObject(spec.make)) throw new Error("runJob: a job is given its project, or what makes it");
   const before = dir !== null ? readState(dir) : null;
@@ -822,25 +1050,37 @@ export async function runJob(ctx, spec, deps = {}) {
     // A project Studio opened in the HyperFrames app is the app's from then on (plan Task 17): nothing of the worker's runs in it again,
     // and nothing of it is marked. Further Reel Kit changes are a new version.
     if (wasOpened(home, before.slug)) return { state: status.state, why: "opened", step: status.step, dir };
-    // A project marked queued by this very run (her chat's first half marks it with the pid of the run it starts) is this job's own.
-    const runs = status.pid !== null && status.pid !== process.pid && alive(status.pid);
+    // A project marked queued by this very run (her chat's first half marks it with the pid of the run it starts) is this job's own. A
+    // run is judged by its start too, when that was kept: a number is used again (seam-1).
+    const runs = status.pid !== null && status.pid !== process.pid && stillRuns(status.pid, startKept(before), alive, startOf);
     if ((status.state === "working" || status.state === "queued") && runs) return { state: status.state, why: "running", step: status.step, dir };
     if (spec.resume) from = JOBS[job].includes(status.step) ? status.step : JOBS[job][0];
     if (!JOBS[job].includes(from)) throw new Error(`runJob: ${JSON.stringify(from)} is not a step of ${job}`);
-    if (!markHere({ state: "queued", job, step: from, pid: process.pid, why: "", queuedAt: at })) return unsafe(status.step);
+    if (!markHere({ state: "queued", job, step: from, pid: process.pid, runner, why: "", queuedAt: at })) return unsafe(status.step);
   } else {
     // The entry her chat's first half wrote for this run (`queued`, its id) is taken for its own: one entry per job.
-    entry = { id: typeof spec.queued === "string" && spec.queued !== "" ? spec.queued : randomUUID(), episode: spec.episode, key: spec.key, version: spec.version ?? null, mode: spec.mode, job, at, pid: process.pid };
-    changeQueue(home, (jobs) => [...jobs.filter((j) => j.id !== entry.id), entry], alive);
+    entry = { id: typeof spec.queued === "string" && spec.queued !== "" ? spec.queued : randomUUID(), episode: spec.episode, key: spec.key, version: spec.version ?? null, mode: spec.mode, job, at, pid: process.pid, runner };
+    changeQueue(home, (jobs) => [...jobs.filter((j) => j.id !== entry.id), entry], alive, startOf);
   }
 
   const lock = macLock(home);
   mkdirSync(dirname(lock), { recursive: true });
-  let took;
-  for (;;) {
-    took = takeEpisodeLock(lock, `reelkit ${job}`, alive);
-    if (took.taken) break;
-    await wait(every);
+  const took = await waitForMac(lock, `reelkit ${job}`, { alive, startOf, wait, every, most: waitMost });
+  if (took === null) {
+    // One run held the Mac longer than any job may (seam-1): nothing is run. A made project reads as stopped at the step it would have
+    // started from, so that "carry on" runs it; a new edit's entry is taken out of the queue, and her chat's start says it didn't start.
+    const holder = readCapped(lock, 4096) ?? "";
+    log(`Reel Kit's ${job} of ${dir !== null ? (before.slug ?? dir) : `${spec.key} of ${spec.episode}`} waited ${Math.round(waitMost / 3600000)} hours for this Mac, held the whole time by ${holder.slice(0, 300)}, and was not run: Jason looks at what holds the Mac's Reel Kit lock (${lock}).`);
+    if (dir !== null) {
+      if (!markHere({ state: "stopped", job, step: from, pid: process.pid, runner, why: "waited", queuedAt: undefined })) return unsafe(from);
+      return { state: "stopped", why: "waited", step: from, dir };
+    }
+    try {
+      changeQueue(home, (jobs) => jobs.filter((j) => j.id !== entry.id), alive, startOf);
+    } catch {
+      // Its entry goes with this run, which ends now.
+    }
+    return { state: "failed", why: "waited", step: "", dir: null };
   }
   try {
     await stopLeftOver(home, { alive, startOf, grace, wait, log });
@@ -859,7 +1099,7 @@ export async function runJob(ctx, spec, deps = {}) {
         log(`Reel Kit's ${job} of ${before.slug} was not run: ${why}`);
         // In the lock, a worker an earlier runner left has been stopped, but what got away from its group may still run: the mark is
         // made in the folder itself.
-        if (!markHere({ state: "stopped", job, step: from, pid: process.pid, why: "refused", queuedAt: undefined })) return unsafe(from);
+        if (!markHere({ state: "stopped", job, step: from, pid: process.pid, runner, why: "refused", queuedAt: undefined })) return unsafe(from);
         return { state: "stopped", why: "refused", step: from, dir };
       }
     }
@@ -868,12 +1108,12 @@ export async function runJob(ctx, spec, deps = {}) {
       try {
         made = await make(ctx, spec.make, scaffoldDeps);
       } finally {
-        changeQueue(home, (jobs) => jobs.filter((j) => j.id !== entry.id), alive);
+        changeQueue(home, (jobs) => jobs.filter((j) => j.id !== entry.id), alive, startOf);
       }
       if (!isObject(made) || typeof made.dir !== "string") return { state: "failed", why: made?.why ?? "not made", step: "", dir: null };
       dir = made.dir;
     }
-    const ended = await work(ctx, { dir, job, notes: spec.notes ?? [], from, resume: spec.resume }, { claude, log, every, limit, grace, wait, alive, startOf, facts, run, started: deps.started, sandboxExec: deps.sandboxExec, cutoutReady: deps.cutoutReady });
+    const ended = await work(ctx, { dir, job, notes: spec.notes ?? [], from, resume: spec.resume }, { claude, log, every, limit, grace, wait, alive, startOf, facts, run, started: deps.started, sandboxExec: deps.sandboxExec, cutoutReady: deps.cutoutReady, claudeTmp: deps.claudeTmp, runner, signals: deps.signals, stopped });
     return { ...ended, dir, ...(made ? { made } : {}) };
   } finally {
     releaseEpisodeLock(lock, took.text);

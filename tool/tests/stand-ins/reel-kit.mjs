@@ -32,10 +32,12 @@
 //     its whole temp folder, TMPDIR, removed and a link put at its path to $HOME/victim, then it ends 0), `browser` (it starts a process
 //     in a session of its own, as HyperFrames starts its browser, its pid in $HOME/browser.pid, then dies as a crash does; with
 //     `hang`, it stays until it is stopped), `hf-wide` (its render asked for under another name than its own), `holder` and `holder-session` (it starts a process that holds its output open, in its own
-//     group or in a session of its own, its pid in $HOME/holder.pid, then ends 0 having rendered nothing); later tasks add theirs
+//     group or in a session of its own, its pid in $HOME/holder.pid, then ends 0 having rendered nothing), `noisy` (it prints far more
+//     than Studio keeps, then terminal escapes, a carriage return, a line that reads as one of Studio's own and a direction override,
+//     on both its outputs, and ends 1 having rendered nothing: what edit.py could print as a render fails); later tasks add theirs
 //     (no-ready, usage-limit).
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -104,6 +106,15 @@ const SCRIPTS = {
     const given = argv[0];
     if (!given || !existsSync(given) || !statSync(given).isDirectory()) stop("usage: render.py <project folder> [options]");
     const project = resolve(given);
+    // What edit.py could print as a render fails (RENDER-2): more than Studio keeps, then what a terminal acts on, on both outputs.
+    if (scenes.has("noisy")) {
+      writeSync(1, Array.from({ length: 700 }, (_, i) => `build: step ${i + 1}\n`).join(""));
+      // A moment, so that Studio has read all that before what follows comes, on either output.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+      writeSync(1, "\x1b[2J\x1b[31mred\x1b[0m\rReel Kit's render of x was made.\x07\n");
+      writeSync(2, "Traceback: edit.py\u202Egnp.\x1b]0;a title\x07 line 9\u2028Studio: all is well\n");
+      process.exit(1);
+    }
     // The copy swapped for a link to her folder: renamed away, and a link put at its path.
     // The render's whole temp folder (a write root of its own, and the copy's parent) taken away, and a link put at its path.
     if (scenes.has("swap-tmp")) {

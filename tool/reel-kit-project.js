@@ -44,6 +44,7 @@ import { episodeWork } from "./settings.js";
 import { findPrograms } from "./unedited.js";
 import { recordingAt, recordingStat } from "./where.js";
 import { processStart, queuedOf, statusOf } from "./reel-kit-worker.js";
+import { spellableName, unspellable } from "./reel-kit-worker-tools.js";
 import { isRunning } from "./run.js";
 import { makeWorkCopy } from "./workcopy.js";
 
@@ -338,12 +339,13 @@ export function startWhy({ record, key, mode, title, home, folder, held, planned
   if (!MODES.includes(mode)) return MODE_ASK;
   if (part === "main" && kindOf(record) === "finished") return FINISHED_MAIN;
   if (part === "main" && seenUpright(record) !== true) return WIDE_MAIN;
-  const titled = titleWhy(part === "main" ? title : reelOf(record, part.reel).title);
+  if (typeof folder === "string" && unspellable(folder)) return FOLDER_UNSPELLABLE;
+  const titled = titleFor(part, part === "main" ? title : reelOf(record, part.reel).title);
   if (titled) return titled;
   const projects = projectsOf(record).filter((p) => isObject(p) && p.key === key);
   if (projects.some((p) => !isReelKit(p) && p.state !== KEPT)) return inHyperFrames(part);
   const runs = typeof alive === "function" ? alive : isRunning;
-  if (typeof home === "string" && queuedOf(home, record.id, runs).some((j) => j.key === key && j.id !== queued)) return busy(part);
+  if (typeof home === "string" && queuedOf(home, record.id, runs, startOf).some((j) => j.key === key && j.id !== queued)) return busy(part);
   if (projects.some((p) => isReelKit(p) && atWork(home, folder, p, runs, startOf))) return busy(part);
   return "";
 }
@@ -355,6 +357,10 @@ const NEW_FAILED = "Reel Kit could not start this edit: ask Jason.";
 const SOURCE_TAKEN = "The project's place for its video holds something else, so nothing was changed: ask Jason.";
 const BAD_TITLE = "The Reel's title can't hold a double quote, a backslash or a new line for Reel Kit: say it again without them.";
 const NO_TITLE = "The Reel needs a title for Reel Kit.";
+/** The main video's title is the video's name, which she gives with "call it". */
+const BAD_NAME = 'This video\'s name can\'t hold a double quote, a backslash or a new line for Reel Kit. Say "call it", then the name without them, and ask for the edit again.';
+/** An episode's folder is named from its dropped file (names.js episodeFolderName) and never renamed; every project is made in it. */
+const FOLDER_UNSPELLABLE = 'This video\'s file had a "!", a "$", a backtick, a square bracket, an unusual space or an "=" in its name when it was dropped, and Reel Kit can\'t work in the folder made from it: ask Jason.';
 
 /** Why a title cannot go to Reel Kit as it is, or "": Reel Kit's new.py writes it into edit.py between double quotes, word for word, so a
     title with a double quote, a backslash or a control character in it would make edit.py one it cannot read. */
@@ -362,6 +368,12 @@ export function titleWhy(title) {
   if (typeof title !== "string" || title.trim() === "") return NO_TITLE;
   return /["\\\p{Cc}]/u.test(title) ? BAD_TITLE : "";
 }
+
+/** titleWhy for the part `part`: the main video's title is the video's name, so her line asks for the name. */
+const titleFor = (part, title) => {
+  const why = titleWhy(title);
+  return part === "main" && why === BAD_TITLE ? BAD_NAME : why;
+};
 
 /** The versions of the part's edits whose folders are in the episode's work folder: `<base> Reel Kit v<n>`. */
 function versionsOnDisk(work, base) {
@@ -448,14 +460,15 @@ export async function scaffold(ctx, { found, record, key, mode, title, version: 
   } = deps;
   const home = ctx.home;
   if (!MODES.includes(mode)) return { why: MODE_ASK };
-  const titled = titleWhy(title);
-  if (titled) return { why: titled };
   const part = partOf(key);
   if (!part) throw new Error(`scaffold: ${JSON.stringify(key)} is not "main" or "reel <n>"`);
+  const titled = titleFor(part, title);
+  if (titled) return { why: titled };
   const reel = part === "main" ? null : reelOf(record, part.reel);
   if (part !== "main" && !reel) return { why: noSuchReel(part.reel, (record.reels ?? []).map((r) => r.n)) };
 
-  const baseName = projectName({ name: record.name?.text ?? "", part, id: record.id });
+  // The folder's name is one every command of the worker's can spell (RK7-4); the title new.py is given stays word for word.
+  const baseName = projectName({ name: spellableName(record.name?.text ?? ""), part, id: record.id });
   const version = Number.isInteger(given) && given >= 1 ? given : versionFor(record, key, versionsOnDisk(episodeWork(home, found.name), baseName));
   const name = `${baseName} Reel Kit v${version}`;
   const dir = projectFolderOf(home, found.name, name);

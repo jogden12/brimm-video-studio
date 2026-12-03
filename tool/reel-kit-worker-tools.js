@@ -44,9 +44,10 @@ import { CLAUDE_MODEL } from "./unedited.js";
 /** The model of the worker and of its card and FX helpers: Studio's pinned model. */
 export const WORKER_MODEL = CLAUDE_MODEL;
 
-/** The pipeline scripts the worker may run, by name. Never trials (posting), effect (another video's effect, from a link) or render (Studio
-    renders, after her go: Task 14). */
-export const WORKER_SCRIPTS = Object.freeze(["words", "cut", "storyboard", "build", "mix", "cutout", "matte", "plate", "plate_finish", "track", "depth", "fxclip", "fxsandbox", "fxlib"]);
+/** The pipeline scripts the worker may run, by name. Never trials (posting), effect (another video's effect, from a link), render (Studio
+    renders, after her go: Task 14) or matte (RK7-10: it needs PyTorch, which Studio's install of Reel Kit leaves out, so it ends at once
+    and says to run setup, which is refused; cutout.py makes the same cutout). */
+export const WORKER_SCRIPTS = Object.freeze(["words", "cut", "storyboard", "build", "mix", "cutout", "plate", "plate_finish", "track", "depth", "fxclip", "fxsandbox", "fxlib"]);
 /** The kit's effects whose own scripts the worker may run (Jason, 2 December 2026: "Allow the offline ones, after merge"), by the
     library folder's name, each with the scripts in it Reel Kit runs: a layered effect's `PY <project>/fx/<id>/gen.py <project> [<id>]`
     (FX_BRIEF) and the older effects' helpers its LIBRARY.md names. Every script in Reel Kit 1.2.0's fx/ was read for this on 2 December
@@ -73,13 +74,34 @@ export const EFFECT_SCRIPTS = Object.freeze(Object.fromEntries(Object.entries({
 /** The kit's effects whose own scripts stay out, each with why: press-front's and page-scroll's start a browser themselves, and so does
     room-doors' `--capture` (refused by its word: argument words, below); icon-strike's and search-suggest's need the web. */
 export const EFFECTS_OUT = Object.freeze({ "press-front": "browser", "page-scroll": "browser", "icon-strike": "web", "search-suggest": "web" });
+/** What a run of the script of an effect that stays out but runs without it is told, by the effect (E5): its own line, as WORKER.md
+    says it, never "pick another effect". */
+export const EFFECT_WITHOUT = Object.freeze({
+  "page-scroll": "Studio's Reel Kit worker does not run page-scroll's capture.py: it starts a browser of its own. The effect runs without it: its placeholder, or tiles cut with \"BIN/ffmpeg\" from a tall image she gave.",
+  "icon-strike": "Studio's Reel Kit worker does not run icon-strike's icons.py: it needs the web. The effect runs without it, on its placeholder tiles or icons she gave."
+});
 /** What a run of an effect's own script is told when it is refused: by why it stays out, or `name` for a script that is not one of an
     effect's own, where and as the worker must spell it. */
 export const EFFECT_REFUSALS = Object.freeze({
   browser: "Studio's Reel Kit worker does not run that effect's script: it starts a browser of its own. Pick another effect: WORKER.md lists those whose scripts run.",
   web: "Studio's Reel Kit worker does not run that effect's script: it needs the web. Pick another effect: WORKER.md lists those whose scripts run.",
-  name: "Studio's Reel Kit worker runs an effect's own script only as \"PY\" \"PROJECT/fx/<id>/<script>.py\" …: the script one WORKER.md lists for that effect, its path whole and spelled as itself, <id> the library effect's name, or that name then - and more."
+  capture: "Studio's Reel Kit worker runs an effect's own script without --capture (or any start of it, a bare - or --, or an empty word): --capture starts a browser of its own. room-doors' gen.py runs without it: put page.png in its folder, from an image she gave, or use its placeholder.",
+  name: "Studio's Reel Kit worker runs an effect's own script only as \"PY\" \"PROJECT/fx/<id>/<script>.py\" …: the script one WORKER.md lists for that effect, its path whole and spelled as itself, <id> the library effect's name, or that name then - and more.",
+  id: "Studio's Reel Kit worker runs layer-explode's scripts only with their folder's name as the id, or none: \"PY\" \"PROJECT/fx/<id>/<script>.py\" \"PROJECT\" <id>, the same <id> both times. Studio renders its passes only in work/fx/<id>/passes/ of a folder named after layer-explode."
 });
+/** layer-explode's scripts' options that take a value (argparse takes any start of the name, or `--name=value`); --nolut and --keep
+    take none. */
+const LAYER_VALUES = Object.freeze(["--workers", "--passes", "--conc", "--crf"]);
+/** The words of a run of one of layer-explode's scripts that are neither options nor their values: its project, then its id. */
+function layerPositionals(rest) {
+  const out = [];
+  for (let i = 0; i < rest.length; i++) {
+    const { text } = rest[i];
+    if (!text.startsWith("-")) out.push(text);
+    else if (!text.includes("=") && LAYER_VALUES.some((name) => name.startsWith(text))) i++;
+  }
+  return out;
+}
 /** The library effect a folder under the project's fx/ was copied from: the name EFFECT_SCRIPTS or EFFECTS_OUT knows that is the
     folder's name, or its start before a `-` (an effect used twice, or the second folder orbit-ring's and live-cursor's scripts write),
     or null. No name there is another's start before a `-`, so at most one fits (a test holds it). By the folder's own letters: the
@@ -180,12 +202,12 @@ function programsOf({ kit, rkHome, bin }) {
   };
 }
 
-/** The worker's tools for the project `project`, the kit `kit`, REEL_KIT_HOME `rkHome`, its tools/bin `bin` and the run's temp folder `tmp`
-    (when given: its Edit() deny rules), `allowed` and `disallowed`,
-    Claude Code's permission rules as the settings file's allow and deny lists hold them (only the deny list also goes on the command line,
-    as --disallowedTools), and `programs`, the exact spellings the hook's table checks a command against. One table for both: the hook (workerDecision) is
+/** The worker's tools for the project `project`, the kit `kit`, REEL_KIT_HOME `rkHome`, its tools/bin `bin`, the run's temp folder `tmp`
+    and its folder for Claude Code's temp files `claudeTmp` (each, when given: its Edit() deny rules), `allowed` and `disallowed`,
+    Claude Code's permission rules as the settings file's allow and deny lists hold them (only the deny list's bare tool names also go on
+    the command line, as --disallowedTools: workerArgs), and `programs`, the exact spellings the hook's table checks a command against. One table for both: the hook (workerDecision) is
     built on this, never beside it. Glob and Grep are under the Read rules, as Claude Code judges them. */
-export function WORKER_TOOLS({ project, kit, rkHome, bin, tmp }) {
+export function WORKER_TOOLS({ project, kit, rkHome, bin, tmp, claudeTmp }) {
   for (const [name, path] of Object.entries({ project, kit, rkHome, bin })) {
     if (typeof path !== "string" || !isAbsolute(path)) throw new Error(`WORKER_TOOLS: ${name} must be a whole path`);
   }
@@ -196,8 +218,13 @@ export function WORKER_TOOLS({ project, kit, rkHome, bin, tmp }) {
   const scripts = styleProject(project, rkHome)
     ? [`Bash(${q(p.python)} ${q(p.style)} ${q(join(project, "style", "style.json"))})`, `Bash(${q(p.python)} ${q(p.board)} --pack ${q(join(project, "style"))})`]
     : [...WORKER_SCRIPTS.flatMap((name) => both(`${q(p.python)} ${q(p.script(name))} ${q(project)}`)),
-      // An effect's own script, in any folder under fx/: the hook judges which effect, which script and its words (effectAnswer).
+      // An effect's own script, in any folder under fx/: the hook judges which effect, which script and its words (effectAnswer). The
+      // rule's `*` is not one folder's name: Claude Code matches it to any run of characters, spaces and slashes among them, so the rule
+      // alone admits any Python whose words later hold `/gen.py"` (Python's -c among them). Only the hook tells an effect's script from
+      // any Python (E6).
       ...EFFECT_FILES.flatMap((file) => both(`${q(p.python)} ${q(`${project}/fx/*/${file}`)}`))];
+  // Claude Code 2.1.334 judges a Write by the Edit rules (RK7-3), so `Write(...)` has no effect there and narrowing `Edit(...)` narrows
+  // Write too; it stays for a Claude Code that reads Write rules of their own.
   const allowed = [
     `Read(/${project}/**)`, `Read(/${kit}/**)`, ...LIBRARY_HOME.map((name) => `Read(/${join(rkHome, name)}/**)`), `Edit(/${project}/**)`, `Write(/${project}/**)`,
     ...scripts,
@@ -208,7 +235,7 @@ export function WORKER_TOOLS({ project, kit, rkHome, bin, tmp }) {
     `Bash(${q(p.npx)} ${HF_IN} ${q(`${project}/cards/*`)} ${HF_WORDS.join(" ")} render *)`, `Bash(${CP} *)`,
     "Agent(general-purpose)"
   ];
-  return { allowed, disallowed: [...NEVER_TOOLS, ...ownEditRules(project, tmp)], programs: p };
+  return { allowed, disallowed: [...NEVER_TOOLS, ...ownEditRules(project, tmp, claudeTmp)], programs: p };
 }
 
 // --- Paths ---
@@ -279,7 +306,42 @@ const tamePattern = (pattern) => typeof pattern === "string" && pattern !== "" &
 /** A word a shell takes as it is, unquoted: no character it acts on. */
 const BARE = /^[A-Za-z0-9_./:,+@%-][A-Za-z0-9_./:,=+@%-]*$/;
 /** What is never inside a double-quoted word: what a shell acts on there, a quote, or a control character. */
-const NOT_QUOTED = /["$`\\!\p{Cc}]/u;
+export const NOT_QUOTED = /["$`\\!\p{Cc}]/u;
+/** Every space but the plain one, with the zero-width space: Claude Code 2.1.334 tests each whole command for one before anything else
+    and refuses it ("Contains Unicode whitespace"), whatever the rules allow. macOS puts a narrow no-break space before AM or PM in
+    every screenshot's own name. */
+export const ODD_SPACE = /[\u00A0\u1680\u2000-\u200B\u2028\u2029\u202F\u205F\u3000\uFEFF]/u;
+/** A square bracket: Claude Code's sandbox takes a path holding one for a glob, and its Read, Edit and Write rules read one as a
+    character class, so nothing under a folder so named can be read or written. */
+const BRACKET = /[[\]]/u;
+/** Any `=`. Under autoAllowBashIfSandboxed (F1), Claude Code 2.1.334 auto-allows a sandboxed command only when no word of it holds one
+    (a word starting with `-` aside, and a few it knows: its QLt), and judges any other by its own checks and the allow list, which
+    refuse a copy's `-R` and a source outside the project (F1), so no copy naming such a path could run (R3-1). An `=` after a space
+    or ; & | and before a letter is also one of what it calls too complex, quoted or not (its zsh check "=cmd", too-complex). */
+const EQUALS = /=/u;
+/** A number range in `<` `>` (`<1-5>`, `<->`): Claude Code 2.1.334 calls a command holding one too complex, quoted or not (its zsh check
+    "<N-M>"), and then only an exact allow rule lets it run, so no command naming such a path could (too-complex). Its third, `~[`,
+    holds a square bracket. */
+const RANGE = /<(\d*-\d*)>/u;
+const everyOf = (...kinds) => new RegExp(kinds.map((kind) => kind.source).join("|"), "gu");
+/** `name` with each `=` a dash, then the `<` `>` of each RANGE: as dashes leave neither again. */
+const tamed = (name) => name.replace(everyOf(EQUALS), "-").replace(new RegExp(RANGE.source, "gu"), "-$1-");
+
+/** Whether no command of the worker's can spell a folder's `name` inside a whole path (RK7-4): it holds what the guard refuses in a
+    quoted word (NOT_QUOTED), an odd space (ODD_SPACE), a square bracket (BRACKET), an `=` (EQUALS) or what Claude Code calls too
+    complex (RANGE). */
+export const unspellable = (name) => NOT_QUOTED.test(name) || ODD_SPACE.test(name) || BRACKET.test(name) || EQUALS.test(name) || RANGE.test(name);
+
+/** `name` as a folder's name every command of the worker's can spell (RK7-4): each odd space a plain one, and each other character
+    unspellable finds a dash. */
+export const spellableName = (name) => tamed(String(name).replace(everyOf(ODD_SPACE), " ").replace(everyOf(NOT_QUOTED, BRACKET), "-"));
+
+/** `name` as a file's or folder's name in from-you/ every command of the worker's can carry (RK7-4): each odd space a plain one, each
+    character the guard refuses in a quoted word a dash, every `=` (EQUALS) a dash, and what Claude Code calls too complex (RANGE, and
+    the `~` of a `~[`) a dash. A bracket stays, as do `?`, `*` and a brace: with autoAllowBashIfSandboxed true (F1), Claude Code checks
+    no path of a sandboxed `/bin/cp` itself while no word of it holds an `=` (with the setting false, or with an `=`, 2.1.334 refuses a
+    glob character or a brace in any path a copy writes, VWC-1), and the guard and the sandbox judge where a copy lands. */
+export const plainFromYouName = (name) => tamed(String(name).replace(everyOf(ODD_SPACE), " ").replace(everyOf(NOT_QUOTED), "-")).replace(/~(?=\[)/gu, "-");
 
 /** The words of a command, `[{ text, quoted }]`, when it is one program and its words and nothing a shell would act on; null otherwise.
     A word is bare (only letters, digits and `_ . / : , = + @ % -`, not starting with `=`) or in double quotes with no `$`, backtick,
@@ -529,8 +591,10 @@ function hfOptions(command, words) {
 
 /** Whether a render's output `output`, as it was written, run in `cwd` (real), is a new or plain `.mp4` file directly inside `into`
     (real): judged by its real path, never by its letters (a project's name may hold an apostrophe or a bracket, and nothing here goes
-    through a shell); no `..` in it; not one of Studio's own names; and neither a folder nor a link there already, as HyperFrames puts a
-    folder at its output's path away and writes through a link. */
+    through a shell); no `..` in it; not one of Studio's own names; and neither a folder nor a link there already. HyperFrames 0.8.139
+    renders into a staging folder of its own beside the output and renames the file over the name: whatever is there (a folder, a file,
+    a link) is first renamed into that staging folder and deleted with it, no link followed. Serving only a new or plain file is stricter
+    than that needs, so that a render Studio runs never deletes a folder of the worker's (E3). */
 function outputInto(output, cwd, into, roots) {
   if (output.split("/").includes("..") || !/\.mp4$/.test(output)) return false;
   const path = isAbsolute(output) ? output : join(cwd, output);
@@ -560,20 +624,21 @@ function soleFile(path, absent = false) {
   }
 }
 
-/** Why the background removal `words` run in `cwd` (real) is NOT cutout.py's, as a fixed word ("cutout"), or "" when it is: exactly
-    CUTOUT_WORDS, in an edit's own folder (never a style job's), its assets/ a folder of its own there (no link), its aroll.mp4 a plain
-    file of one name (no link, no hard link), and its subject.webm a plain file of one name or not there yet (HyperFrames writes it beside, then renames it over the name: never
-    a folder or a link there). */
+/** Why the background removal `words` run in `cwd` (real) may NOT be run, as a fixed word, or "" when it may: "cutout" when it is not
+    cutout.py's (exactly CUTOUT_WORDS, in an edit's own folder, never a style job's), and "cutoutFiles" when it is but the cut's files
+    are not as they must be (M6: cutout.py asks without looking): its assets/ a folder of its own there (no link), its aroll.mp4 a plain
+    file of one name (no link, no hard link), and its subject.webm a plain file of one name or not there yet (HyperFrames writes it
+    beside, then renames it over the name: never a folder or a link there). */
 function cutoutWhy(words, cwd, roots) {
   if (words.length !== CUTOUT_WORDS.length || words.some((word, i) => word.quoted || word.text !== CUTOUT_WORDS[i])) return "cutout";
   if (roots.style || cwd !== roots.project) return "cutout";
   const assets = join(roots.project, "assets");
   try {
-    if (!lstatSync(assets).isDirectory()) return "cutout";
+    if (!lstatSync(assets).isDirectory()) return "cutoutFiles";
   } catch {
-    return "cutout";
+    return "cutoutFiles";
   }
-  return soleFile(join(assets, "aroll.mp4")) && soleFile(join(assets, "subject.webm"), true) ? "" : "cutout";
+  return soleFile(join(assets, "aroll.mp4")) && soleFile(join(assets, "subject.webm"), true) ? "" : "cutoutFiles";
 }
 
 /** The one output a pass of layer-explode's film may name when HyperFrames runs in the folder at the real path `real`: Reel Kit's
@@ -587,8 +652,13 @@ function passOutput(roots, real) {
   return k === undefined ? null : join(roots.project, "work", "fx", parts[2], "passes", `o${k}`);
 }
 
-/** Whether `output`, as it was written, is the whole path of `folder` (real), and nothing is there: HyperFrames writes a png sequence
-    into a folder that is there already, and through any link in it, so only a new one is served. */
+/** Whether `output`, as it was written, is the whole path of `folder` (real), and nothing is there. HyperFrames 0.8.139 stages a png
+    sequence in a sibling folder of its own (`passes/.o<k>.hf-transaction-XXXXXX/o<k>/`) and swaps it in: whatever is at the output (a
+    folder, a file, a link to something that is there) is renamed into that staging folder and deleted with it, no link followed, and a
+    link to nothing makes the rename fail. Beside the output it also makes and removes `work-<job id>-XXXXXX`, and at its start deletes
+    any folder there that looks like an abandoned render's (`work-<uuid>-XXXXXX`, `hf-render-XXXXXX` or `.<name>.hf-transaction-XXXXXX`,
+    with an owner.json naming a pid that is gone): all in passes/, inside the project. Only a new output is served, stricter than that
+    needs, so that a render Studio runs never replaces or deletes what is there (E3). */
 function newFolder(output, folder) {
   if (realOf(output) !== folder) return false;
   try {
@@ -609,15 +679,15 @@ function newFolder(output, folder) {
       clips/): "folder" for any other folder, the video's own public/ and a link to it among them (Studio renders the video, Task 14),
       "output" for any other output;
     - `render --format png-sequence [--quiet] [-w <1-24>] -o <folder>`, for a pass of layer-explode's film alone (passOutput: run in
-      its passes/p<k>/, its frames into a new passes/o<k>/, whole path): the format nowhere else, and nothing else there ("words" for
+      its passes/p<k>/, its frames into a new passes/o<k>/, whole path): the format nowhere else ("folder" anywhere else, E2), and nothing else there ("words" for
       other words, "output" for any other output). The table judges folders, never what they hold: a card's or a pass's folder that
       holds a copy of the video's composition renders the video. That the worker never renders the video itself is held by its prompt
       (WORKER.md) and by Studio's review of the cards, not by this table;
     - "words" for anything else after a command it knows: no folder or file named on its own (HyperFrames takes one as the project to
       work on, so the video could be rendered from a card's folder), no other option;
     - `remove-background` only as cutout.py asks for it (CUTOUT_WORDS, cutoutWhy), and "cutout" for any other (board.py's frame, an
-      effect's own script's), and "browser" for `browser` (an effect's own script asking where the browser is, to start it itself):
-      each refused in its own plain line;
+      effect's own script's), "cutoutFiles" for cutout.py's own before the cut's files are there as they must be, and "browser" for
+      `browser` (an effect's own script asking where the browser is, to start it itself): each refused in its own plain line;
     - "command" for every other command (publish, cloud, lambda, cloudrun, auth, preview, open, …).
     For Studio's final render alone (`roots.final`, the render's own name, which only hfDecision takes, from the context Studio's render
     gives its broker: never the hook, whose context is its own command line), the table is finalWhy's, and nothing above applies. */
@@ -633,7 +703,8 @@ function hfWhy(words, cwd, roots) {
   if (command.text !== "render") return checkFolder(roots, cwd) ? "" : "folder";
   const pass = passOutput(roots, cwd);
   if (pass !== null) return given.format === undefined || given.quality !== undefined ? "words" : newFolder(given.output, pass) ? "" : "output";
-  if (given.format !== undefined) return "words";
+  // The format is served in a pass's folder alone: asked for anywhere else, the folder is what is wrong (E2).
+  if (given.format !== undefined) return "folder";
   const card = below(roots.cards, cwd) ? join(roots.cards, relative(roots.cards, cwd).split(sep)[0]) : null;
   const into = card ?? (sandboxOf(roots, cwd, "clip") === null ? null : join(sandboxOf(roots, cwd, "clip"), "clips"));
   if (into === null) return "folder";
@@ -688,11 +759,14 @@ function effectAnswer(script, rest, cwd, ctx, roots) {
   const [folder, file] = script.slice(ctx.project.length + "/fx/".length).split("/");
   const effect = effectOf(folder);
   if (effect === null) return EFFECT_REFUSALS.name;
-  if (Object.hasOwn(EFFECTS_OUT, effect)) return EFFECT_REFUSALS[EFFECTS_OUT[effect]];
+  if (Object.hasOwn(EFFECTS_OUT, effect)) return EFFECT_WITHOUT[effect] ?? EFFECT_REFUSALS[EFFECTS_OUT[effect]];
   if (!EFFECT_SCRIPTS[effect].includes(file)) return EFFECT_REFUSALS.name;
   const path = join(roots.fx, folder, file);
   if (realOf(script) !== path || !plainFile(path)) return EFFECT_REFUSALS.name;
-  if (rest.some(({ text }) => captures(text))) return EFFECT_REFUSALS.browser;
+  if (rest.some(({ text }) => captures(text))) return EFFECT_REFUSALS.capture;
+  // layer-explode's scripts keep their passes in work/fx/<id>/passes/, and Studio serves a pass only in a folder named after
+  // layer-explode (passOutput): an id that is not the folder's own name is refused here, in its own line, never three passes later (E2).
+  if (effect === "layer-explode" && layerPositionals(rest).slice(1).some((word) => word !== folder)) return EFFECT_REFUSALS.id;
   return wordsStayIn(rest, cwd, [roots.project], roots.project);
 }
 
@@ -821,11 +895,21 @@ export function workerDecision(input, ctx) {
 
 /** What a refused HyperFrames request is told. */
 export const HF_REFUSED = "Studio's Reel Kit worker does not run HyperFrames that way: only what tool/reel-kit/WORKER.md lists, inside this project.";
-/** What the two refusals with a reason of their own are told, each one fixed line. */
+/** What each refusal with a reason of its own is told, one fixed line each. */
 const HF_REFUSALS = Object.freeze({
   cutout: "Studio's Reel Kit worker runs HyperFrames' background removal only as cutout.py asks for it, in the edit's own folder: no other cutout is made here.",
   cutoutMissing: "Studio's Reel Kit worker can't make the cutout yet: it isn't set up on this Mac, and Reel Kit's install sets it up. Ask Jason.",
+  cutoutFiles: "Studio's Reel Kit worker makes the cutout only from the cut in assets/: aroll.mp4 a plain file of its own (run cut.py first), and subject.webm a plain file or not there yet.",
   browser: "Studio's Reel Kit worker has no browser to hand to a script: an effect whose own script starts a browser can't be made here."
+});
+/** The one line the worker puts on the storyboard, in `NEEDS` on p01, when it built an edit with nothing that needs the matte
+    (nothing behind the head; in a showcase edit no room and no effect that reads subject.webm) because the cutout could not be made
+    (cutout-serve-1, Jason's "Go on without it"): "missing" when work/cutout.log ends with cutoutMissing's line, "unfinished" for any
+    other end (refused, failed, stopped for time, or not there when the rest of build was done). WORKER.md quotes both word for word;
+    `reelkit status` says them as every NEEDS line, and opens no from-you/ for them, as they ask for nothing to send. */
+export const CUTOUT_LEFT_OUT = Object.freeze({
+  missing: "Nothing in this edit goes behind you or needs you cut out of the picture: cutting you out isn't set up on this Mac yet. Ask Jason; there's nothing to send.",
+  unfinished: "Nothing in this edit goes behind you or needs you cut out of the picture: cutting you out didn't finish on this Mac. Ask Jason; there's nothing to send."
 });
 /** The one line a refused request is told, by the table's reason `why`. */
 export const hfRefusal = (why) => (typeof why === "string" && Object.hasOwn(HF_REFUSALS, why) ? HF_REFUSALS[why] : HF_REFUSED);
@@ -833,6 +917,7 @@ export const hfRefusal = (why) => (typeof why === "string" && Object.hasOwn(HF_R
 const HF_WHYS = Object.freeze({
   command: "not a command Studio runs", folder: "not in a folder it may run in", words: "not with those words", output: "its output is not where it may write",
   cutout: "not the cutout cutout.py asks for", cutoutMissing: "the cutout is not set up on this Mac", browser: "no browser is handed to a script",
+  cutoutFiles: "the cut is not there yet, or its files are not plain ones",
   request: "it was not a request Studio reads"
 });
 /** HyperFrames 0.8.139's commands, by name: the only words of a request a log may hold. */
@@ -885,40 +970,62 @@ export function hfDecision(request, ctx) {
     faster-whisper model. Never its trials/ (a key lives there) or another run's tmp/. */
 const HOME_READS = Object.freeze([".venv", ".venv-mp", "tools", "models", "vendor", "style", "fx", "cards", "hf"]);
 
+/** What every user may read outside the home and no command of the worker's needs: macOS's per-user temp and cache folders, other
+    disks, and the folder every user shares (worker-reads-outside-home; Jason closed it, 2 December). Only the worker's own sandbox
+    denies them: the profiles built from its lists leave them out (reel-kit-profile.js). */
+export const OUTSIDE_HOME_READS = Object.freeze(["/private/var/folders", "/Volumes", "/Users/Shared"]);
+
 /** Claude Code's OS sandbox around every command the worker or its helpers run: on, or the run does not start (failIfUnavailable), with no
-    command let out of it (allowUnsandboxedCommands false, so `dangerouslyDisableSandbox` does nothing; the hook refuses it too); no
-    network at all (every domain denied, and no proxy port, so nothing is let through one); writes only in the project and the run's own
-    temp folder (`tmp`), and never Studio's own names (OWN_NAMES) at the project's top, in its public/ or at the temp folder's top, in both
-    spellings (the Edit() deny rules hold them at any depth below both writable places; seatbelt matches a name in any case on the
-    Mac's disk). Reads are an allowlist inside the home: the whole home is denied (both spellings, and
+    command let out of it (allowUnsandboxedCommands false, so `dangerouslyDisableSandbox` does nothing; the hook refuses it too), and
+    Studio's guard hook and this sandbox as the gate for every command in it no word of which holds an `=` (autoAllowBashIfSandboxed
+    true, Jason's A1, F1: with it false, Claude Code 2.1.334's own cp checks refuse every flag and every source outside the project
+    before the allow list, as they still do for a command with such a word, so the names Studio makes hold no `=`, R3-1); no
+    network at all (every domain denied, and no proxy port, so nothing is let through one); writes only in the project, the run's own
+    temp folder (`tmp`) and, given, the run's folder for Claude Code's temp files (`claudeTmp`, reel-kit-worker.js freshClaudeTmp: short
+    enough that Claude Code keeps its own temp folder for each command in it, and never gives the command the folder every Claude Code
+    process of this user shares as a place it may write, RK7-7), and never Studio's own names (OWN_NAMES) at the project's top, in its
+    public/ or at the top of either temp folder, in both spellings (the Edit() deny rules hold them at any depth below every writable
+    place; seatbelt matches a name in any case on the Mac's disk). The shared folder can't be denied a write here as well: `claudeTmp`
+    lies in it, where her chat's commands are kept from reading it (places.js gatedPlaces). Reads are an allowlist inside the home: the whole home is denied (both spellings, and
     Claude Code's own home when BRIMM_VIDEO_HOME gives Studio another), with the gated places (places.js gatedPlaces, for this Mac's
     `facts`: settings.js factsOf), the checkout, the worker settings' folder and her folder, as her folder's open lock has them (studio.js
-    openSettingsOf); and only these are let back in, as the open lock's allowRead carves out of its denyRead: the project, the run's temp
-    folder, the kit, Reel Kit's own HyperFrames, HyperFrames' Chrome (~/.cache/hyperframes/chrome alone: its history/ holds every
-    HyperFrames project on the Mac; fonts/ and background-removal/ were not needed in RK21's first run), REEL_KIT_HOME's HOME_READS and the three places
-    Bash itself needs (places.js bashNeeds). The app's credentials (environment.json's deny list) are taken from every command, as the
+    openSettingsOf), and outside the home OUTSIDE_HOME_READS; and only these are let back in, as the open lock's allowRead carves out of its denyRead: the project, the run's temp
+    folder (and `claudeTmp`), the kit, Reel Kit's own HyperFrames, HyperFrames' Chrome (~/.cache/hyperframes/chrome alone: its history/ holds every
+    HyperFrames project on the Mac; fonts/ and background-removal/ were not needed in RK21's first run), REEL_KIT_HOME's HOME_READS and the places
+    Bash itself needs (places.js bashNeeds), but for the shared temp folder's subfolder for the project when `claudeTmp` is given: Claude
+    Code's temp files are not there then. The app's credentials (environment.json's deny list) are taken from every command, as the
     open lock takes them. HyperFrames' headless Chrome can't run inside it (RK21's first run), and it is not widened for it: no
     `excludedCommands`, no `allowLocalBinding`, no `allowMachLookup`. Studio runs HyperFrames itself (reel-kit-hf.js), and the profile it
     runs it in reads these same lists (reel-kit-profile.js), which is why HyperFrames' places stay readable here. */
-export function workerSandbox({ checkout, project, kit, rkHome, facts, tmp }) {
+export function workerSandbox({ checkout, project, kit, rkHome, facts, tmp, claudeTmp }) {
   if (!facts || typeof facts.home !== "string" || typeof facts.root !== "string") throw new Error("workerSandbox: this Mac's facts (settings.js factsOf) are needed");
   if (typeof tmp !== "string" || !isAbsolute(tmp)) throw new Error("workerSandbox: tmp must be a whole path");
+  if (claudeTmp !== undefined && (typeof claudeTmp !== "string" || !isAbsolute(claudeTmp))) throw new Error("workerSandbox: claudeTmp must be a whole path");
   const both = (path) => bothSpellings(placeOf(path));
   const homes = [...new Set([facts.home, facts.claudeHome ?? facts.home])];
   const own = [checkout, join(facts.home, "Library", "Application Support", "BRIMM Video", "reel-kit-worker"), studioFolder(facts.home)];
-  const ownWrites = [...both(project).flatMap((root) => [root, join(root, "public")]), ...both(tmp)].flatMap((dir) => OWN_NAMES.flatMap((name) => cases(name).map((spelt) => join(dir, spelt))));
+  const temps = claudeTmp === undefined ? [tmp] : [tmp, claudeTmp];
+  const ownWrites = [...both(project).flatMap((root) => [root, join(root, "public")]), ...temps.flatMap(both)].flatMap((dir) => OWN_NAMES.flatMap((name) => cases(name).map((spelt) => join(dir, spelt))));
+  const shared = placeOf(join(facts.tmp ?? "/private/tmp", `claude-${facts.uid}`));
+  const needs = bashNeeds({ ...facts, folder: project }).filter((path) => claudeTmp === undefined || !(path === shared || path.startsWith(`${shared}/`)));
   return {
     enabled: true,
     failIfUnavailable: true,
     allowUnsandboxedCommands: false,
+    // Studio's guard hook and the macOS sandbox are the gate for every command in it, not the allow list (F1, Jason's A1, 2 December,
+    // reversing E6's value): with it false, Claude Code 2.1.334's own cp checks refuse every flag and every source outside the project
+    // before the allow list, so no library card or effect could be copied in as WORKER.md says. It auto-allows a command only when no
+    // word of it holds an `=` (one starting with `-` aside), and judges any other as with the setting false: the names Studio makes hold
+    // no `=` (R3-1). Set, never left to 2.1.334's default, which comes from a flag of its own server's.
+    autoAllowBashIfSandboxed: true,
     network: { deniedDomains: ["*"] },
     filesystem: {
-      allowWrite: [placeOf(project), placeOf(tmp)],
+      allowWrite: [placeOf(project), ...temps.map(placeOf)],
       denyWrite: ownWrites,
-      denyRead: [...homes.flatMap(both), ...gatedPlaces(facts).flatMap((place) => bothSpellings(place.path)), ...own.flatMap(both)],
+      denyRead: [...homes.flatMap(both), ...gatedPlaces(facts).flatMap((place) => bothSpellings(place.path)), ...own.flatMap(both), ...OUTSIDE_HOME_READS.flatMap(bothSpellings)],
       allowRead: [
-        placeOf(project), placeOf(tmp), placeOf(kit), placeOf(hfDir(facts.home)), placeOf(join(facts.home, ".cache", "hyperframes", "chrome")),
-        ...HOME_READS.map((name) => placeOf(join(rkHome, name))), ...bashNeeds({ ...facts, folder: project })
+        placeOf(project), ...temps.map(placeOf), placeOf(kit), placeOf(hfDir(facts.home)), placeOf(join(facts.home, ".cache", "hyperframes", "chrome")),
+        ...HOME_READS.map((name) => placeOf(join(rkHome, name))), ...needs
       ]
     },
     credentials: { envVars: ENVIRONMENT.deny.map((name) => ({ name, mode: "deny" })) }
@@ -930,11 +1037,11 @@ export function workerSandbox({ checkout, project, kit, rkHome, facts, tmp }) {
     folder's guard: studio.js settingsOf); the permission lists of WORKER_TOOLS in the mode that refuses anything not on them without asking;
     the bypass and auto modes off; Claude Code's /feedback and its transcript-share survey off; the helper agents on the worker's model;
     memory, dreams and skills' shell off; hooks said to be on; and every command in Claude Code's sandbox (workerSandbox). Only keys Claude Code knows: in `-p` a settings file that fails its check is
-    passed over without a word; the allow rules are only here (workerArgs gives only the deny list), so nothing is allowed then. */
-export function workerSettings({ checkout, node, project, kit, rkHome, bin, facts, tmp }) {
-  const { allowed, disallowed } = WORKER_TOOLS({ project, kit, rkHome, bin, tmp });
+    passed over without a word; the allow rules are only here (workerArgs gives only the deny list's bare tool names), so nothing is allowed then. */
+export function workerSettings({ checkout, node, project, kit, rkHome, bin, facts, tmp, claudeTmp }) {
+  const { allowed, disallowed } = WORKER_TOOLS({ project, kit, rkHome, bin, tmp, claudeTmp });
   return {
-    sandbox: workerSandbox({ checkout, project, kit, rkHome, facts, tmp }),
+    sandbox: workerSandbox({ checkout, project, kit, rkHome, facts, tmp, claudeTmp }),
     permissions: { defaultMode: "dontAsk", allow: allowed, deny: disallowed, disableBypassPermissionsMode: "disable", disableAutoMode: "disable" },
     env: { DISABLE_FEEDBACK_COMMAND: "1", CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: "1", CLAUDE_CODE_SUBAGENT_MODEL: WORKER_MODEL },
     autoMemoryEnabled: false,
@@ -947,20 +1054,27 @@ export function workerSettings({ checkout, node, project, kit, rkHome, bin, fact
   };
 }
 
+/** Whether a deny rule goes on claude's command line too: a bare tool name, with no space, comma or parenthesis in it (RK7-3). Claude Code
+    2.1.334 parts each value of --disallowedTools at a space or a comma outside parentheses, and the first ")" ends the parentheses, so a
+    rule with a path in it came apart there (an episode's folder is "<day> <name> (<Mac>)") and each later word of the path became a rule of
+    its own: one that is a tool's name, as "Read" in "How to Read your P&L", took that tool from the worker. The settings file holds every
+    rule, whole (workerSettings: permissions.deny, where one string is one rule), as Claude Code's own warning for such a list says to. */
+const bareRule = (rule) => !/[\s,()]/.test(rule);
+
 /** What `claude` is run with for the worker (Decision 4): it prints and stops, on the worker's model, in the mode that refuses anything not
     allowed without asking, with no MCP server, no skill or slash command, no setting source but its own settings file (`--setting-sources ""`
     keeps out the user's, the project's and the local settings; `--settings` is loaded beside them, checked against `claude --help` 2.1.318),
     and its stream of events as JSON lines. `session` names a new session (`--session-id`, so it is known before the first event); `resume`
-    carries on an earlier one (`--resume`). The deny list last, each rule one argument of its own, so a path with a space in it is never
-    split. No allow list: the allow rules live only in the settings file, beside its sandbox and hook, so a settings file Claude Code
-    passes over in `-p` leaves dontAsk with nothing allowed (the job ends unfinished) rather than the allow rules without the sandbox.
-    The prompt goes in on standard input. */
+    carries on an earlier one (`--resume`). The deny list's bare tool names last, each one argument of its own (bareRule): every rule with a
+    path in it is the settings file's alone (RK7-3). No allow list: the allow rules live only in the settings file, beside its sandbox and
+    hook, so a settings file Claude Code passes over in `-p` leaves dontAsk with nothing allowed (the job ends unfinished) rather than the
+    allow rules without the sandbox. The prompt goes in on standard input. */
 export function workerArgs({ settingsFile, disallowed, session, resume }) {
   return [
     "-p", "--model", WORKER_MODEL, "--permission-mode", "dontAsk", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "",
     "--settings", settingsFile, "--output-format", "stream-json", "--verbose",
     ...(resume ? ["--resume", resume] : session ? ["--session-id", session] : []),
     "--tools", WORKER_OFFERED.join(","),
-    "--disallowedTools", ...disallowed
+    "--disallowedTools", ...disallowed.filter(bareRule)
   ];
 }

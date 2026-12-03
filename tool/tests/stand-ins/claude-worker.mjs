@@ -7,7 +7,7 @@
 // The test bakes what it wants into the small script that runs this, since the worker runs in Reel Kit's own environment, which carries no
 // variable of a test's:
 //   - CLAUDE_WORKER_LOG: a file it appends one JSON line to as it ends: its arguments, folder, prompt, the names and Reel Kit values of its
-//     environment, the steps it ran and the hook's answers;
+//     environment, the steps it ran, the hook's answers and the names in the project's from-you/ as it started (`fromYou`, null when none);
 //   - CLAUDE_WORKER_STANDIN, the scenario: "" (every step, then success), "usage-limit" (two steps, then Claude Code's usage-limit result,
 //     exit 1), "wait" (every step, but the last only once <project>/work/go-on is there), "hang" (two steps, then nothing until it is
 //     killed), "needs" (CLAUDE_WORKER_NEEDS, a JSON list of {beat, text}, written with the "beats" step and after), "bad-status" (its first
@@ -35,7 +35,10 @@
 //     "style" (a style job's steps as the worker would do them: at "style", CLAUDE_WORKER_STYLE, a JSON object, merged into
 //     <project>/style/style.json; at "board", a new board in <project>/style/board, as Reel Kit's board.py writes one),
 //     "swap-link" (at its first step, its project folder, its working folder, moved whole into $TMPDIR and a link put at the project's
-//     path to $HOME/her-folder, then every step's status written through the folder it now stands in, and success).
+//     path to $HOME/her-folder, then every step's status written through the folder it now stands in, and success),
+//     "noisy" (two steps, then a last line on stderr and a result that hold terminal escapes, a carriage return, a line break and a
+//     direction override, and exit 1),
+//     "caught" (as "hang", having caught SIGTERM before it printed anything, which ends it with exit 143, as the real claude's does).
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -52,6 +55,14 @@ const steps = (/^Your steps, in order: (.+)\.$/m.exec(prompt)?.[1] ?? "").split(
 const needs = scenario === "needs" ? JSON.parse(process.env.CLAUDE_WORKER_NEEDS ?? "[]") : [];
 const ran = [];
 const hook = [];
+/** The names in the project's from-you/ as the worker found them when it started, sorted: what Studio left them. */
+const fromYou = (() => {
+  try {
+    return readdirSync(join(cwd, "from-you")).sort();
+  } catch {
+    return null;
+  }
+})();
 
 const emit = (event) => process.stdout.write(`${JSON.stringify({ session_id: session, ...event })}\n`);
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -61,12 +72,13 @@ const status = (value) => {
   writeFileSync(`${file}.tmp`, typeof value === "string" ? value : JSON.stringify(value));
   renameSync(`${file}.tmp`, file);
 };
-const seen = ["REEL_KIT_HOME", "HF_HUB_OFFLINE", "PIP_NO_INDEX", "UV_OFFLINE", "HOME", "PATH", "TMPDIR", "CLAUDE_CODE_TMPDIR", "STUDIO_HF_ASK", "STUDIO_HF_ANSWERS"];
+const seen = ["REEL_KIT_HOME", "HF_HUB_OFFLINE", "PIP_NO_INDEX", "UV_OFFLINE", "HOME", "PATH", "TMPDIR", "CLAUDE_CODE_TMPDIR", "STUDIO_HF_ASK", "STUDIO_HF_ANSWERS",
+  "BASH_DEFAULT_TIMEOUT_MS", "BASH_MAX_TIMEOUT_MS", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "REEL_KIT_DEPTH_CPU"];
 /** What the worker's npx gave back for each call of the "hf" scenario. */
 const hfAnswers = [];
 function logged(extra = {}) {
   const env = Object.fromEntries(Object.keys(process.env).filter((k) => !k.startsWith("CLAUDE_WORKER_") && k !== "__CF_USER_TEXT_ENCODING").map((k) => [k, seen.includes(k) ? process.env[k] : "set"]));
-  if (process.env.CLAUDE_WORKER_LOG) appendFileSync(process.env.CLAUDE_WORKER_LOG, `${JSON.stringify({ args, cwd, prompt, env, stepsRun: ran, hook, hf: hfAnswers, ...extra })}\n`);
+  if (process.env.CLAUDE_WORKER_LOG) appendFileSync(process.env.CLAUDE_WORKER_LOG, `${JSON.stringify({ args, cwd, prompt, env, stepsRun: ran, hook, hf: hfAnswers, fromYou, ...extra })}\n`);
 }
 
 /** Hand a tool call to the hook the settings file names, as Claude Code does, and say what it answered: "deny", "pass" or "blocked". */
@@ -113,6 +125,8 @@ try {
 } catch {
   // The folder is not one it can make it in (a test's project that is a link, say).
 }
+// The real Claude Code catches SIGTERM and exits 143 (LEFT-1a-143): so does the "caught" scenario, from before it prints anything.
+if (scenario === "caught") process.on("SIGTERM", () => process.exit(143));
 emit({ type: "system", subtype: "init", cwd, model: after("--model"), permissionMode: scenario === "unsafe-init" ? "bypassPermissions" : after("--permission-mode"),
   tools: ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "Agent"], mcp_servers: [], claude_code_version: process.env.CLAUDE_WORKER_VERSION || "2.1.318" });
 if (scenario === "hook") for (const call of JSON.parse(process.env.CLAUDE_WORKER_CALLS ?? "[]")) hook.push({ call: call.tool_name, decision: askHook(call) });
@@ -222,7 +236,13 @@ for (const [i, step] of steps.entries()) {
     logged();
     for (;;) await pause(1000);
   }
-  if (scenario === "hang" && i === 1) {
+  if (scenario === "noisy" && i === 1) {
+    logged();
+    process.stderr.write("first line\nTraceback\x1b[2J\rStudio: all is well\u202Eevil\u2028Studio: done\x07\n");
+    emit({ type: "result", subtype: "error_during_execution", is_error: true, result: "I stopped.\nReel Kit's worker for x ended ready.\x1b[31m\r\u202Eok" });
+    process.exit(1);
+  }
+  if ((scenario === "hang" || scenario === "caught") && i === 1) {
     logged();
     for (;;) await pause(1000);
   }
