@@ -701,7 +701,9 @@ async function decide(deps, found) {
 }
 
 /** The signals that end upkeep's run from outside (launchd's at a log-out, a restart or a boot-out, and a hang-up), each with the
-    code the program then ends with: 128 and the signal's number. */
+    code the program then ends with: 128 and the signal's number. launchd sends them to the job's own program, the app's Swift
+    program, and not to this node: a child of Foundation's Process sits in a process group of its own. The Swift program passes them
+    on to node (runToEnd's passingOn, in the app's Uninstall.swift, as the agent passes its own), and then ends with node's code. */
 const ENDING_SIGNALS = [["SIGTERM", 143], ["SIGHUP", 129]];
 
 /** For the program's own start only, never for a test that calls upkeepMain: when SIGTERM or SIGHUP ends it (`on`, process.on unless

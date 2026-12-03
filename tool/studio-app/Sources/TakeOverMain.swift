@@ -44,10 +44,12 @@ func runTakeOver(app: String, rest: [String]) -> Int32 {
 
     /// take-over.js run with `arguments` to its end, its stderr passed on to the job's log: its status and its stdout, or nil where
     /// its command line is nil, for an app that is not absolute or holds a colon. It has no limit: begin may wait half an hour for a
-    /// free Mac, and a limit would end node in the middle of a swap.
+    /// free Mac, and a limit would end node in the middle of a swap. The signals launchd sends, at a log-out or a restart, are passed
+    /// on to it (runToEnd's passingOn), and a run so told ends the program with node's status, starting no later phase: get-studio.sh
+    /// boots this job out only once it has ended, and neither the finish nor the installer touches it.
     func takeOver(_ arguments: [String]) -> (status: Int32, out: String)? {
         guard let command = takeOverCommand(app: app, arguments: arguments) else { return nil }
-        let ran = runToEnd(command, environment: environment)
+        let ran = runToEnd(command, environment: environment, passingOn: true)
         if !ran.err.isEmpty { try? FileHandle.standardError.write(contentsOf: Data(ran.err.utf8)) }
         return (status: ran.status, out: ran.out)
     }
