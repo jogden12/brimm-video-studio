@@ -886,7 +886,8 @@ describe("take-over.js swap", () => {
   it("keeps the marker written through a slow swap, and every Trash goes through run", async () => {
     // Every Trash on the swap's paths: a half swap's old copy and a copy set aside, mended first; the copy swapped out; another copy;
     // and the copy the settings name, after the finish. The target's build reads 3, then 4, then 4. Each copy, codesign and
-    // /usr/bin/trash takes 25 seconds of the clock.
+    // /usr/bin/trash takes 25 seconds of the clock, and the finish a minute: the marker is written as each starts, and every thirty
+    // seconds through the finish, so it is never older than the moment at any of them.
     await withWorld({ slow: 25000 }, async (w) => {
       writeFileSync(join(w.old, "Contents", "Info.plist"), plistOf(3));
       w.made(w.apps, OLD_NAME, { build: 2 });
@@ -899,6 +900,13 @@ describe("take-over.js swap", () => {
         if (ms !== SETTLE_MS || landed) return;
         landed = true;
         writeFileSync(join(w.old, "Contents", "Info.plist"), plistOf(4));
+      };
+      w.finishAnswer = (w) => {
+        for (let n = 0; n < 3; n++) {
+          if (n > 0) w.pass(MARK_EVERY_MS);
+          w.ages.push({ what: "finish", age: w.t - markedAt(w) });
+        }
+        return { outcome: "updated" };
       };
       const { code, lines, ran } = await w.go(SWAP);
       assert.equal(code, 0);
@@ -914,8 +922,12 @@ describe("take-over.js swap", () => {
       ]);
       assert.deepEqual(sleeps(w), [TAKE_OVER_EVERY_MS, SETTLE_MS, SETTLE_MS], "a settle of three reads");
       const slow = w.ages.map(({ what }) => what);
-      assert.deepEqual(slow, ["trash", "trash", "codesign -d", "copy", "codesign --verify", "trash", "trash", "trash"]);
-      assert.ok(w.ages.every(({ age }) => age >= 0 && age <= 30000), JSON.stringify(w.ages));
+      assert.deepEqual(slow, ["trash", "trash", "codesign -d", "copy", "codesign --verify", "trash", "trash", "finish", "finish", "finish", "trash"]);
+      assert.deepEqual(
+        w.ages.map(({ age }) => age),
+        slow.map(() => 0),
+        `the marker is written as each long step starts: ${JSON.stringify(w.ages)}`
+      );
       // Every copy that went to the Trash went through /usr/bin/trash, the world's stand-in, and nothing else reached the Trash.
       assert.equal(trashed(ran).length, 5);
       assert.deepEqual(inTrash(w).map(({ build }) => build).sort(), ["1", "1", "2", "2", "4"]);
