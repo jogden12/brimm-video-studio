@@ -223,6 +223,8 @@ export function WORKER_TOOLS({ project, kit, rkHome, bin, tmp, claudeTmp }) {
       // alone admits any Python whose words later hold `/gen.py"` (Python's -c among them). Only the hook tells an effect's script from
       // any Python (E6).
       ...EFFECT_FILES.flatMap((file) => both(`${q(p.python)} ${q(`${project}/fx/*/${file}`)}`))];
+  // Claude Code 2.1.334 judges a Write by the Edit rules (RK7-3), so `Write(...)` has no effect there and narrowing `Edit(...)` narrows
+  // Write too; it stays for a Claude Code that reads Write rules of their own.
   const allowed = [
     `Read(/${project}/**)`, `Read(/${kit}/**)`, ...LIBRARY_HOME.map((name) => `Read(/${join(rkHome, name)}/**)`), `Edit(/${project}/**)`, `Write(/${project}/**)`,
     ...scripts,

@@ -3,7 +3,7 @@
 // notes as data), and the two readings of Claude Code's stream-json that decide how a run ended: usageLimited and startFault.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { WORKER_MODEL, styleWrapperOf } from "./reel-kit-worker-tools.js";
+import { WORKER_MODEL, WORKER_OFFERED, styleWrapperOf } from "./reel-kit-worker-tools.js";
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
@@ -104,8 +104,10 @@ export function usageLimited(event) {
   return texts.some((text) => typeof text === "string" && LIMIT_WORDS.test(text));
 }
 
-/** Why the init event shows a worker that did not start as it was told, or "": another model, another permission mode, an MCP server, or
-    a tool of the web, MCP or Artifacts among its tools. */
+/** Why the init event shows a worker that did not start as it was told, or "": another model, another permission mode, an MCP server, a
+    tool of the web, MCP or Artifacts among its tools, or one of the tools it is offered (WORKER_OFFERED) missing from them (RK7-3: a
+    Claude Code that stops offering one, as 2.1.318 did Glob and Grep, would leave the worker to end at a refusal that names nothing).
+    The helper tool passes under its older name, Task, too: which name 2.1.334's init line gives it waits on the real-worker check. */
 export function startFault(init) {
   if (!isObject(init)) return "no init";
   if (typeof init.model !== "string" || !init.model.startsWith(WORKER_MODEL)) return "model";
@@ -113,5 +115,7 @@ export function startFault(init) {
   if (Array.isArray(init.mcp_servers) && init.mcp_servers.length > 0) return "mcp";
   const never = ["WebFetch", "WebSearch", "Artifact", "ArtifactComments", "ArtifactData"];
   if (Array.isArray(init.tools) && init.tools.some((tool) => typeof tool === "string" && (tool.startsWith("mcp__") || never.includes(tool)))) return "tools";
+  const has = (tool) => init.tools.includes(tool) || (tool === "Agent" && init.tools.includes("Task"));
+  if (Array.isArray(init.tools) && !WORKER_OFFERED.every(has)) return "tools";
   return "";
 }

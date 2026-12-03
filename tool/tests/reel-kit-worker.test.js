@@ -3040,3 +3040,22 @@ describe("the copies WORKER.md asks for are copies the worker's own settings let
     }
   });
 });
+
+describe("a worker that started without a tool it is offered (RK7-3)", () => {
+  // Claude Code 2.1.318 left Glob and Grep out of a headless run unless the launch named them: a worker without one turns to Bash, where
+  // the guard refuses find and grep, and ends at a refusal that names nothing of the cause.
+  const init = (tools) => ({ type: "system", subtype: "init", model: WORKER_MODEL, permissionMode: "dontAsk", mcp_servers: [], tools });
+  it("passes a worker that has the seven, and stops one that started without any of them", async () => {
+    const { startFault } = await import("../reel-kit-worker-jobs.js");
+    assert.equal(startFault(init([...WORKER_OFFERED])), "");
+    for (const missing of WORKER_OFFERED) assert.equal(startFault(init(WORKER_OFFERED.filter((tool) => tool !== missing))), "tools", missing);
+    assert.equal(startFault(init([])), "tools", "no tools at all");
+  });
+
+  it("takes the helper tool under its older name, Task, so that no job is refused for the name alone", async () => {
+    // RK21's streams were not kept, so which name 2.1.334's init line gives the helper tool is confirmed on the real-worker check
+    // before RK7 (progress.md); until then either passes.
+    const { startFault } = await import("../reel-kit-worker-jobs.js");
+    assert.equal(startFault(init(WORKER_OFFERED.map((tool) => (tool === "Agent" ? "Task" : tool)))), "");
+  });
+});
