@@ -518,7 +518,8 @@ function othersHolding(dir, run) {
     its limit runs on: a test's, to start it only once its stand-in is ready), `facts` (settings.js factsOf of ctx.settings by default), `node` (Studio's), `log`,
     `copy` (copyProject; a test's, to change the copy between the steps), `signals` (process: where SIGTERM, SIGINT and SIGHUP are caught
     while it renders, LEFT-1a) and `endBy` (detached.js endBy: how this run ends by such a signal once all is let go of; a test's).
-    `ctx`: `home`, `settings`, `checkout`, `node`, `base`, `now`. */
+    `ctx`: `home`, `settings`, `checkout`, `node`, `deps` (its `env`, else process.env: the run's own environment, reel-kit.js reelKitBase;
+    RK7-11), `now`. */
 export async function renderReelKit(ctx, target, deps = {}) {
   const stopped = { by: "" };
   try {
