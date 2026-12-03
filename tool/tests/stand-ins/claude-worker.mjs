@@ -37,7 +37,8 @@
 //     "swap-link" (at its first step, its project folder, its working folder, moved whole into $TMPDIR and a link put at the project's
 //     path to $HOME/her-folder, then every step's status written through the folder it now stands in, and success),
 //     "noisy" (two steps, then a last line on stderr and a result that hold terminal escapes, a carriage return, a line break and a
-//     direction override, and exit 1).
+//     direction override, and exit 1),
+//     "caught" (as "hang", having caught SIGTERM before it printed anything, which ends it with exit 143, as the real claude's does).
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -124,6 +125,8 @@ try {
 } catch {
   // The folder is not one it can make it in (a test's project that is a link, say).
 }
+// The real Claude Code catches SIGTERM and exits 143 (LEFT-1a-143): so does the "caught" scenario, from before it prints anything.
+if (scenario === "caught") process.on("SIGTERM", () => process.exit(143));
 emit({ type: "system", subtype: "init", cwd, model: after("--model"), permissionMode: scenario === "unsafe-init" ? "bypassPermissions" : after("--permission-mode"),
   tools: ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "Agent"], mcp_servers: [], claude_code_version: process.env.CLAUDE_WORKER_VERSION || "2.1.318" });
 if (scenario === "hook") for (const call of JSON.parse(process.env.CLAUDE_WORKER_CALLS ?? "[]")) hook.push({ call: call.tool_name, decision: askHook(call) });
@@ -239,7 +242,7 @@ for (const [i, step] of steps.entries()) {
     emit({ type: "result", subtype: "error_during_execution", is_error: true, result: "I stopped.\nReel Kit's worker for x ended ready.\x1b[31m\r\u202Eok" });
     process.exit(1);
   }
-  if (scenario === "hang" && i === 1) {
+  if ((scenario === "hang" || scenario === "caught") && i === 1) {
     logged();
     for (;;) await pause(1000);
   }

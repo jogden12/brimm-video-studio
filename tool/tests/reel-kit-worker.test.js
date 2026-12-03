@@ -2994,4 +2994,26 @@ describe("a worker's run stopped by a signal (LEFT-1a)", () => {
     await until(() => !isRunningPid(worker), "its claude went with it");
     for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) assert.equal(signals.listenerCount(signal), 0, signal);
   });
+
+  for (const sent of ["SIGTERM", "SIGINT", "SIGHUP"]) {
+    it(`ends the job stopped, ready to carry on, when its claude catches the stop and exits 143, as the real one does (${sent}, LEFT-1a-143)`, { timeout: 60000 }, async () => {
+      // Claude Code 2.1.334 catches SIGTERM and exits 143: no signal on its close, and no result. A stop from outside is still a stop.
+      const w = world();
+      writeState(w.project, { slug: "abc123-reel-2-v1", title: "Pricing, plainly" });
+      const signals = new EventEmitter();
+      const ended = [];
+      const job = runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w, "caught"), { grace: 5000, signals, endBy: (signal) => ended.push(signal) }));
+      await until(() => readState(w.project)?.step === "cut", "the worker at its second step");
+      const worker = readState(w.project).worker;
+      signals.emit(sent);
+      const done = await job;
+      assert.deepEqual([done.state, done.why], ["stopped", "killed"]);
+      const status = statusOf(w.project);
+      assert.deepEqual([status.state, status.step, status.why], ["stopped", "cut", "killed"]);
+      // `reelkit carry on` takes a stopped edit, and nothing else (reel-kit-commands.js resumeCommand).
+      assert.match(stoppedLine(status), /Say "carry on"/u);
+      assert.deepEqual(ended, [sent]);
+      assert.ok(!isRunningPid(worker), "its claude ended by its own exit, not by a kill after the grace");
+    });
+  }
 });

@@ -902,13 +902,17 @@ async function workIn(ctx, { dir, job, notes, from, resume }, deps, made) {
   const at = stateNow() ?? {};
   const reached = at.step === steps.at(-1);
   const finished = result !== null && result.is_error === false && code === 0;
+  // Stopped from outside: its claude ended by a signal, or caught the stop and exited 143 as Claude Code does (LEFT-1a-143), or this run
+  // was sent the stop itself. At a logout or a shutdown the system sends claude its SIGTERM too, which may end it before the runner's
+  // own listener has run.
+  const killed = Boolean(signal || code === 143 || stops?.seen() || deps.stopped?.by);
   let end;
   if (unsafe || !ours()) end = { state: "failed", why: "unsafe" };
-  else if (planted.length && !(halfDone && (timedOut || usage || signal))) end = { state: "failed", why: "own" };
+  else if (planted.length && !(halfDone && (timedOut || usage || killed))) end = { state: "failed", why: "own" };
   else if (usage && !(finished && reached)) end = { state: "stopped", why: "usage" };
   else if (timedOut) end = { state: "stopped", why: "time" };
   else if (finished) end = reached ? { state: JOB_ENDS[job], why: "" } : { state: "stopped", why: "unfinished" };
-  else if (signal) end = { state: "stopped", why: "killed" };
+  else if (killed) end = { state: "stopped", why: "killed" };
   else end = { state: "failed", why: "error" };
   // An edit built to render records what it is (Task 14, Decision 6): its render refuses it once it was changed in HyperFrames. One that
   // can't be fingerprinted (a link in it) is not ready: it fails, as a render of what a link leads to is never made. An earlier render's
