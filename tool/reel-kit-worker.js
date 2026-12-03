@@ -23,7 +23,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { catchStops, endBy, reelKitWorkerLockOf as macLock, processStart, releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
 import { thisCheckout } from "./filing.js";
-import { HF_ANSWERS, HF_ASK, binDir, cutoutHome, hfCli, hyperframesPins, kitDir, npxAsks, reelKitEnv, reelKitHome } from "./reel-kit.js";
+import { HF_ANSWERS, HF_ASK, binDir, cutoutHome, hfCli, hyperframesPins, kitDir, npxAsks, reelKitBase, reelKitEnv, reelKitHome } from "./reel-kit.js";
 import { compositionFingerprint, readCapped, readState, scaffold, writeStateHere } from "./reel-kit-project.js";
 import { UNPINNED, pinned, readStateHere, unpinned } from "./reel-kit-state.js";
 import { factsOf } from "./settings.js";
@@ -708,7 +708,9 @@ async function workIn(ctx, { dir, job, notes, from, resume }, deps, made) {
   let record = null;
   // Studio serves the worker's HyperFrames requests from before it starts until it has ended (stopped in the `finally` below). When that
   // can't be set up (its answers' folder can't be made), no worker is started: without it every HyperFrames call would wait unanswered.
-  const base = ctx.base ?? { HOME: home };
+  // The Mac user's name from this run's own environment (her chat's, or the launch agent's, with CLAUDECODE taken out: detached.js
+  // spawnDetached), else the Mac's: claude finds its sign-in by it (RK7-11).
+  const base = reelKitBase({ home, env: ctx.deps?.env || process.env });
   const env = workerEnv({ home, node, base, tmp, slug, claudeTmp });
   // The cutout (cutout.py's background removal) runs only on a Mac whose cutout is set up as the pin has it, under a profile of its own
   // written beside the run's, and with the cutout's home as HOME, where HyperFrames finds its model and onnxruntime-node. Otherwise
