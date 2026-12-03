@@ -155,14 +155,32 @@ function setAside(fs, dir, path) {
   return false;
 }
 
+/** Sets aside the copy a stopped Trash left in TRASH_STAGE in `dir`, renamed to the first free oldAside(n), and removes the folder
+    once it is empty: false when a copy is there that could not be set aside, else true. A TRASH_STAGE that is not a folder itself,
+    a link among them, is never looked into. */
+function recoverStage(fs, dir) {
+  const stage = join(dir, TRASH_STAGE);
+  if (!folderAt(fs, stage)) return true;
+  const staged = join(stage, APP_FILE);
+  const ok = !there(fs, staged) || setAside(fs, dir, staged);
+  try {
+    fs.rmdir(stage);
+  } catch {
+    // Not empty: the copy that could not be set aside is still in it.
+  }
+  return ok;
+}
+
 /** Mends what a stopped run left in `dir`, an Applications folder, and gives "", "put-back", "trashed", "kept", "stranded" or
     "failed". In order:
-    1. A copy a stop left in TRASH_STAGE is renamed to the first free oldAside(n), and the folder, then empty, is removed.
+    1. A copy a stop left in TRASH_STAGE is renamed to the first free oldAside(n), and the folder, then empty, is removed
+       (recoverStage).
     2. A NEW_NAME, only ever the swap's own, is removed whole.
     3. An OLD_NAME with nothing at APP_FILE beside it is renamed back to APP_FILE ("put-back"). When that rename fails, the old copy
        stays hidden at OLD_NAME with nothing at APP_FILE ("stranded").
     4. An OLD_NAME beside a copy at APP_FILE goes to the Trash under the app's own name ("trashed"), or, when the Trash fails, is
-       renamed to the first free oldAside(n) ("kept"), so that the swap's own name is free again.
+       renamed to the first free oldAside(n) ("kept"), so that the swap's own name is free again: from OLD_NAME, or, when even
+       trashCopy's rename back out of TRASH_STAGE was refused, from there, as in 1.
     5. Each oldAside(n) that `fs.list(dir)` names goes to the Trash under the app's own name; one the Trash refuses stays, hidden,
        for the next run.
     Only a folder at TRASH_STAGE, OLD_NAME or an oldAside(n) is worked on (`fs.folder`): a link at any of them, which could lead out
@@ -176,16 +194,7 @@ export function mendSwap({ dir, home, fs = NODE_FS, trash = trashCopy } = {}) {
     let stranded = false;
     let outcome = "";
     const app = join(dir, APP_FILE);
-    const stage = join(dir, TRASH_STAGE);
-    if (folderAt(fs, stage)) {
-      const staged = join(stage, APP_FILE);
-      if (there(fs, staged) && !setAside(fs, dir, staged)) refused = true;
-      try {
-        fs.rmdir(stage);
-      } catch {
-        // Not empty: the copy that could not be set aside is still in it.
-      }
-    }
+    if (!recoverStage(fs, dir)) refused = true;
     const made = join(dir, NEW_NAME);
     if (there(fs, made)) removeNew(fs, made);
     const old = join(dir, OLD_NAME);
@@ -194,7 +203,8 @@ export function mendSwap({ dir, home, fs = NODE_FS, trash = trashCopy } = {}) {
         if (renamed(fs, old, app)) stranded = true;
         else outcome = "put-back";
       } else if (intoTrash(trash, old, home)) outcome = "trashed";
-      else if (setAside(fs, dir, old)) outcome = "kept";
+      // The Trash failed: the copy is back at OLD_NAME, or, when even trashCopy's rename back was refused, still in TRASH_STAGE.
+      else if (folderAt(fs, old) ? setAside(fs, dir, old) : recoverStage(fs, dir)) outcome = "kept";
       else refused = true;
     }
     let names = [];

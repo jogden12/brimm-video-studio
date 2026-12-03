@@ -102,6 +102,23 @@ function world() {
   return w;
 }
 
+/** A Trash that fails and leaves the copy in its staging folder: trashCopy with Apple's trash program failing and its rename back to
+    OLD_NAME refused (EPERM), so that the copy stays in TRASH_STAGE in `w`'s folder. */
+const stuckTrash = (w) => (path, options) =>
+  trashCopy(path, {
+    ...options,
+    run: () => ({ status: 1 }),
+    fs: {
+      rename: (from, to) => {
+        if (to === w.at(OLD_NAME)) throw failing("EPERM");
+        renameSync(from, to);
+      },
+      mkdir: mkdirSync,
+      rmdir: rmdirSync,
+      lstat: lstatSync
+    }
+  });
+
 /** Runs `body` with a world of its own, removed after. */
 function withWorld(body) {
   const w = world();
@@ -362,18 +379,9 @@ describe("the next run's mend", () => {
     withWorld((w) => {
       w.made(w.at(APP_FILE), 4);
       // Apple's trash program fails, and trashCopy's rename back out of its staging folder is refused too: the copy stays there.
-      const noWayBack = {
-        rename: (from, to) => {
-          if (to === w.at(OLD_NAME)) throw failing("EPERM");
-          renameSync(from, to);
-        },
-        mkdir: mkdirSync,
-        rmdir: rmdirSync,
-        lstat: lstatSync
-      };
       const answers = [];
       const stuck = (path, options) => {
-        const answer = trashCopy(path, { ...options, run: () => ({ status: 1 }), fs: noWayBack });
+        const answer = stuckTrash(w)(path, options);
         answers.push(answer);
         return answer;
       };
@@ -389,6 +397,33 @@ describe("the next run's mend", () => {
       assert.equal(buildIn(w.at(APP_FILE)), "5");
       assert.deepEqual(inTrash(w), [APP_FILE]);
       assert.equal(buildIn(join(w.home, ".Trash", APP_FILE)), "4");
+    });
+  });
+
+  it("an old copy the Trash leaves in its staging folder during the mend is set aside from there", () => {
+    withWorld((w) => {
+      // Step 4: an old copy aside beside the copy in place, whose Trash fails, and trashCopy's rename back out of its staging folder
+      // is refused too, so the copy is no longer at OLD_NAME: it is set aside from the staging folder, as step 1 does.
+      w.made(w.at(OLD_NAME), 4);
+      w.made(w.at(APP_FILE), 5);
+      assert.equal(w.mend({ trash: stuckTrash(w) }), "kept");
+      assert.deepEqual(callsOf(w, "rename").map(([, from, to]) => [from, to]), [[join(w.dir, TRASH_STAGE, APP_FILE), w.at(oldAside(2))]]);
+      assert.deepEqual(inDir(w), [oldAside(2), APP_FILE].sort());
+      assert.equal(buildIn(w.at(oldAside(2))), "4");
+      assert.equal(buildIn(w.at(APP_FILE)), "5");
+      // A later mend whose Trash works puts it in the Trash.
+      assert.equal(w.mend(), "");
+      assert.deepEqual(inDir(w), [APP_FILE]);
+      assert.equal(buildIn(join(w.home, ".Trash", APP_FILE)), "4");
+    });
+    withWorld((w) => {
+      // Its set-aside refused too: "failed", as for step 1, and the copy stays in the staging folder, and the folder with it.
+      w.made(w.at(OLD_NAME), 4);
+      w.made(w.at(APP_FILE), 5);
+      w.fail.set(keyOf("rename", APP_FILE, oldAside(2)), "EPERM");
+      assert.equal(w.mend({ trash: stuckTrash(w) }), "failed");
+      assert.deepEqual(inDir(w), [TRASH_STAGE, APP_FILE].sort());
+      assert.equal(buildIn(join(w.dir, TRASH_STAGE, APP_FILE)), "4");
     });
   });
 
