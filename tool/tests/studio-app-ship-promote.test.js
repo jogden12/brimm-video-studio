@@ -30,6 +30,7 @@ import {
   lockTaken,
   done,
   PROMOTED,
+  BACKUP,
   PROMOTE_PUT_FAILED,
   PROMOTE_CAME_BACK,
   PROMOTE_NOT_READ,
@@ -99,7 +100,7 @@ describe("ship.sh --promote", { skip: notAMac }, () => {
       assert.deepEqual(cfLines(w), []);
       const r = promote(w, ["5", "--without-canary", "--now"]);
       assert.equal(r.status, 0, said(r));
-      assert.equal(linesOf(r.stdout).at(-1), PROMOTED(5));
+      assert.deepEqual(linesOf(r.stdout).slice(-2), [PROMOTED(5), BACKUP]);
       assert.equal(appcastOf(w.releases), UNTAGGED);
       assert.equal(appcastOf(w.bucket), UNTAGGED);
       assert.equal(existsSync(join(w.releases, "appcast.xml.promoting")), false);
@@ -125,7 +126,7 @@ describe("ship.sh --promote", { skip: notAMac }, () => {
       w.clearRan();
       const r = promote(w, ["5"], { FLEET_SAYS: "ok" });
       assert.equal(r.status, 0, said(r));
-      assert.equal(linesOf(r.stdout).at(-1), PROMOTED(5));
+      assert.deepEqual(linesOf(r.stdout).slice(-2), [PROMOTED(5), BACKUP]);
       assert.ok(linesOf(w.ranText()).includes(asked), w.ranText());
       assert.equal(appcastOf(w.releases), UNTAGGED);
       assert.deepEqual(w.shipped().releases.find((x) => x.build === 5).flags, []);
@@ -142,7 +143,7 @@ describe("ship.sh --promote", { skip: notAMac }, () => {
       assert.deepEqual(cfLines(w), []);
       const r = promote(w, ["5", "--without-canary", "--lock-checked"]);
       assert.equal(r.status, 0, said(r));
-      assert.equal(linesOf(r.stdout).at(-1), PROMOTED(5));
+      assert.deepEqual(linesOf(r.stdout).slice(-2), [PROMOTED(5), BACKUP]);
       assert.deepEqual(w.shipped().releases.find((x) => x.build === 5).flags, ["without-canary", "lock-checked"]);
     }));
 
@@ -163,7 +164,7 @@ describe("ship.sh --promote", { skip: notAMac }, () => {
       assert.deepEqual(cfLines(w), []);
       const r = promote(w, ["5", "--without-canary", "--lock-checked"]);
       assert.equal(r.status, 0, said(r));
-      assert.equal(linesOf(r.stdout).at(-1), PROMOTED(5));
+      assert.deepEqual(linesOf(r.stdout).slice(-2), [PROMOTED(5), BACKUP]);
     }));
 
   it("an appcast that cannot be put leaves the build unpromoted", () =>
@@ -195,7 +196,7 @@ describe("ship.sh --promote", { skip: notAMac }, () => {
       const r = promote(w, ["5", "--without-canary"], { CF_FAIL_AFTER: "appcast.xml" });
       assert.equal(r.status, 0, said(r));
       assert.ok(linesOf(r.stdout).includes(cfEndedPromote(1)), said(r));
-      assert.equal(linesOf(r.stdout).at(-1), PROMOTED(5));
+      assert.deepEqual(linesOf(r.stdout).slice(-2), [PROMOTED(5), BACKUP]);
       assert.equal(appcastOf(w.releases), UNTAGGED);
       assert.equal(appcastOf(w.bucket), UNTAGGED);
       assert.equal(existsSync(join(w.releases, "appcast.xml.promoting")), false);
@@ -213,7 +214,7 @@ describe("ship.sh --promote", { skip: notAMac }, () => {
       const r = promote(w, ["5", "--without-canary"]);
       assert.equal(r.status, 0, said(r));
       assert.ok(linesOf(r.stdout).includes(alreadyPromotedLive(5)), said(r));
-      assert.equal(linesOf(r.stdout).at(-1), PROMOTED(5));
+      assert.deepEqual(linesOf(r.stdout).slice(-2), [PROMOTED(5), BACKUP]);
       assert.deepEqual(cfLines(w), []);
       assert.equal(appcastOf(w.releases), UNTAGGED);
       const five = w.shipped().releases.find((x) => x.build === 5);
@@ -301,7 +302,7 @@ describe("ship.sh --promote", { skip: notAMac }, () => {
       const again = promote(w, ["5", "--without-canary"]);
       assert.equal(again.status, 0, said(again));
       assert.ok(linesOf(again.stdout).includes(lockTaken(w.releases, ended)), said(again));
-      assert.equal(linesOf(again.stdout).at(-1), PROMOTED(5));
+      assert.deepEqual(linesOf(again.stdout).slice(-2), [PROMOTED(5), BACKUP]);
       assert.throws(() => lstatSync(lock));
     }));
 

@@ -32,6 +32,7 @@ import {
   APPCAST_NOT_PUT,
   lockTaken,
   done,
+  BACKUP,
   MADE,
   BY_HAND,
   FEED_UNREAD,
@@ -71,7 +72,7 @@ describe("ship.sh", { skip: notAMac }, () => {
     inWorld((w) => {
       const r = w.ship(["--version", VERSION]);
       assert.equal(r.status, 0, said(r));
-      assert.equal(linesOf(r.stdout).at(-1), done(VERSION, 5));
+      assert.deepEqual(linesOf(r.stdout).slice(-2), [done(VERSION, 5), BACKUP]);
       const out = join(w.run, "out");
       const ran = linesOf(w.ranText());
       let at = ran.findIndex((l) => l.startsWith("gktool scan"));
@@ -84,7 +85,7 @@ describe("ship.sh", { skip: notAMac }, () => {
       assert.deepEqual(cfLines(w), [zipPut(w), scriptPut(w), appcastPut(w)]);
       assert.deepEqual(readFileSync(join(w.bucket, "get-studio", `${sha256Of(scriptOf(w))}.sh`)), readFileSync(scriptOf(w)));
       // The lines to paste, then the run's last.
-      assert.deepEqual(linesOf(r.stdout).slice(-5), [...linesToPaste(w), done(VERSION, 5)]);
+      assert.deepEqual(linesOf(r.stdout).slice(-6), [...linesToPaste(w), done(VERSION, 5), BACKUP]);
       assert.ok(!ran.some((l) => l.includes("--any-commit") || l.includes("--first-release")), w.ranText());
       assert.ok(linesOf(r.stdout).includes(MADE(w.releases)), said(r));
       assert.ok(!r.stdout.includes(BY_HAND), said(r));
@@ -142,7 +143,7 @@ describe("ship.sh", { skip: notAMac }, () => {
       assert.ok(linesOf(r.stdout).includes(ALREADY_THERE), said(r));
       assert.deepEqual(cfLines(w), [zipPut(w), appcastPut(w)]);
       assert.deepEqual(readFileSync(join(w.bucket, "get-studio", `${sha256Of(scriptOf(w))}.sh`)), readFileSync(scriptOf(w)));
-      assert.deepEqual(linesOf(r.stdout).slice(-5), [...linesToPaste(w, "TEAMTEST02"), done(VERSION, 5)]);
+      assert.deepEqual(linesOf(r.stdout).slice(-6), [...linesToPaste(w, "TEAMTEST02"), done(VERSION, 5), BACKUP]);
     }));
 
   it("a get-studio.sh that comes back different stops before the appcast is put, and the next run puts it again", () => {
@@ -171,7 +172,7 @@ describe("ship.sh", { skip: notAMac }, () => {
         assert.ok(!again.stdout.includes(ALREADY_THERE), said(again));
         assert.deepEqual(cfLines(w), [zipPut(w), scriptPut(w), appcastPut(w)]);
         assert.deepEqual(readFileSync(address), readFileSync(scriptOf(w)));
-        assert.equal(linesOf(again.stdout).at(-1), done(VERSION, 5));
+        assert.deepEqual(linesOf(again.stdout).slice(-2), [done(VERSION, 5), BACKUP]);
       });
     }
   });
@@ -307,7 +308,7 @@ describe("ship.sh", { skip: notAMac }, () => {
       const again = w.ship(["--version", VERSION]);
       assert.equal(again.status, 0, said(again));
       assert.ok(linesOf(again.stdout).includes(lockTaken(w.releases, ended)), said(again));
-      assert.equal(linesOf(again.stdout).at(-1), done(VERSION, 5));
+      assert.deepEqual(linesOf(again.stdout).slice(-2), [done(VERSION, 5), BACKUP]);
       assert.throws(() => lstatSync(lock), "the lock is let go when the run ends");
     }));
 
@@ -326,7 +327,7 @@ describe("ship.sh", { skip: notAMac }, () => {
       const again = w.ship(["--version", VERSION]);
       assert.ok(!again.stdout.includes(feedsDiffer(5, 4)) && !again.stdout.includes(stopped(4)), said(again));
       assert.equal(again.status, 0, said(again));
-      assert.equal(linesOf(again.stdout).at(-1), done(VERSION, 5));
+      assert.deepEqual(linesOf(again.stdout).slice(-2), [done(VERSION, 5), BACKUP]);
     }));
 
   it("a put back whose list of the folder's names is empty removes nothing", () =>
@@ -351,7 +352,7 @@ describe("ship.sh", { skip: notAMac }, () => {
       assert.ok(!r.stdout.includes("ship.js record"), "a put that failed put nothing live, so there is nothing to record");
       const again = w.ship(["--version", VERSION]);
       assert.equal(again.status, 0, said(again));
-      assert.equal(linesOf(again.stdout).at(-1), done(VERSION, 5));
+      assert.deepEqual(linesOf(again.stdout).slice(-2), [done(VERSION, 5), BACKUP]);
       assert.equal(w.shipped().releases[0].build, 5);
     }));
 });

@@ -12,7 +12,8 @@
 # python3, whose stand-ins on a Mac without the command line tools ask a person to install them, nor sed. Every number from the feed,
 # a file or the line is checked as digits before any arithmetic or comparison, since zsh would run a command hidden in one. Every
 # curl starts curl -q, so that no ~/.curlrc is read, and takes https alone.
-# A development Mac, or settings it cannot judge, is refused first, by plutil alone, before anything is made, loaded or downloaded.
+# A line pasted as the Mac's administrator (after sudo) is refused first, by id alone; then a development Mac, or settings it cannot
+# judge, by plutil alone; both before anything is made, loaded or downloaded.
 # Then it takes a lock of its own in Studio's install folder, so that two lines pasted at once never run together; reads the feed;
 # refuses a build older than the first that knows --take-over (lowest=, below), or older than a copy already in Applications;
 # downloads the zip with curl into a run folder of its own, named by the build, this run's process number and a random number, so
@@ -43,8 +44,10 @@ emulate -R zsh
 set -u
 
 # The first build that knows --take-over: release 2's own, build 6, since ship.sh's next build is the feed's newest plus one and
-# release 1 is build 5. The line never downloads or starts an older build, which could not take over. Were another build published
-# first, ship.sh stops the release and says to set this line.
+# release 1 is build 5. The line never downloads or starts an older build, which could not take over. ship.sh's step 4 stops a
+# release only when its own build is below this line. Were another build published before a release that first knows --take-over,
+# whoever publishes it raises this line by hand to that release's build: otherwise a line that picks the other build refuses it after
+# its download, as one without take-over.js, with the Mac unchanged (the plan's Decided 18).
 lowest=6
 
 umask 022
@@ -242,8 +245,13 @@ read_result() {
   return 0
 }
 
-# 1. A Mac, and the words of the line.
+# 1. A Mac, the person's own user, and the words of the line. A window where sudo was run keeps the person's home, so a line pasted
+# there would make the install folder the administrator's (root's), which no later line pasted as the person could use, and would
+# start the new copy where nobody is signed in: it stops here, before step 2 makes anything. When id fails, zsh's own UID is taken.
 [[ $(uname -s 2>/dev/null) == Darwin ]] || stop "This is for a Mac."
+uid=$(id -u 2>/dev/null)
+[[ $uid == <-> ]] || uid=$UID
+[[ $uid != 0 ]] || stop "This window works as the Mac's administrator, after sudo, so nothing was changed. Paste the line in a new window."
 team="" build="" zip="" early=0
 while (( $# )); do
   case $1 in
@@ -297,9 +305,7 @@ trap tidy EXIT
 
 # 4. A take-over that has not ended, running or about to, is never disturbed; one that has ended, but is still loaded, is booted
 # out. A run folder an earlier run left is not removed here: it may hold a copy macOS has checked and guards, and the next
-# take-over's begin clears it.
-uid=$(id -u 2>/dev/null)
-[[ $uid == <-> ]] || uid=$UID
+# take-over's begin clears it. The job is this user's (uid, from step 1).
 case $(job_state) in
   live) stop "$already" ;;
   ended) launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 ;;

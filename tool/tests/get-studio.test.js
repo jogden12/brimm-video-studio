@@ -55,7 +55,8 @@ const SAY = {
   stopped: (n, place) => `BRIMM Video Studio, build ${n}, is in ${place}, but the install stopped before it was finished on this Mac. Open BRIMM Video Studio once, and it finishes.`,
   unsaid: "The install ended without saying how. Open BRIMM Video Studio to see how this Mac stands.",
   notPut: "The install stopped before BRIMM Video Studio was put on this Mac, so nothing was changed. Paste the line again.",
-  still: "BRIMM Video Studio is still being installed, and goes on by itself. This window can be closed."
+  still: "BRIMM Video Studio is still being installed, and goes on by itself. This window can be closed.",
+  root: "This window works as the Mac's administrator, after sudo, so nothing was changed. Paste the line in a new window."
 };
 /** The requirement the line's team gives the new copy, as the script hands it to codesign. */
 const REQUIREMENT = `=anchor apple generic and identifier "com.thebrimm.video-studio" and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "${TEAM}"`;
@@ -524,6 +525,20 @@ describe("get-studio.sh", { skip: notAMac }, () => {
       const r = w.run(LINE, { CURL_FAIL: FEED });
       ends(r, 1, [SAY.host]);
       assert.ok(w.ranLines().some((line) => line.startsWith("curl ") && line.endsWith(` ${FEED}`)), w.ranLines().join("\n"));
+    });
+  });
+
+  it("a line pasted as the Mac's administrator, after sudo, stops in step 1, before anything is made, loaded or downloaded", () => {
+    // id's stand-in says the user is root (0), as it does in a window where sudo -s was run, whose home is still the person's.
+    const id = `#!/bin/zsh -f\nprint -r -- "id $*" >> $RAN\nprint -r -- 0\n`;
+    inWorld({ standIns: { id } }, (w) => {
+      const r = w.run(LINE);
+      ends(r, 1, [SAY.root]);
+      assert.ok(w.ranAny("id -u"), w.ranLines().join("\n"));
+      assert.equal(w.ranAny("curl "), false);
+      assert.equal(w.ranAny("launchctl "), false);
+      assert.equal(existsSync(w.install), false);
+      assert.equal(existsSync(join(w.home, "Library")), false);
     });
   });
 
