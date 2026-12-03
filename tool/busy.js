@@ -8,8 +8,9 @@
 // It keeps the note of a chat's last command too, `chat-used.json` beside the marker, which edit.js writes at the start of every
 // command a chat runs. quietWhy says whether the Mac is quiet, which upkeep asks before it takes an update: nothing is at work
 // (idleWhy), no Reel Kit storyboard page of Studio's is up on this Mac and none was shown in the last hour (seam-7: an update would
-// end a page while she reads it), and no chat has used Studio in the last ten minutes. A note or a record that cannot be read is not
-// quiet.
+// end a page while she reads it), and no chat has used Studio in the last ten minutes. A page's record or a note that cannot be read
+// is not quiet, with two limits: neither holds once this Mac has started since it was written (localPageNow, noteWhy), and a note
+// holds only for its own window from its file's time.
 // A line names a command at most, and never an episode's folder: its name can carry a client's name.
 import { spawnSync } from "node:child_process";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
