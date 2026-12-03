@@ -492,13 +492,14 @@ EOF
 # one step, and the file is the old one or the new one, whole, never half written. A writer or a check that fails, or a rename that is
 # refused (a LaunchAgents folder that cannot be written to), takes the temp file away, leaves <file> as it was, and fails, so the setup
 # ends there, as a failed check has always ended it. The temp file is never in LaunchAgents, whose watcher could count a new file
-# there as a new background item.
+# there as a new background item. Its mode is set to 644 before the check, so that the job's file never takes its mode from the
+# umask of whoever runs the installer: launchd will not load a job file that anyone but its owner can write to.
 write_whole() {
   local file="$1" writer="$2" folder="$HOME/Library/Application Support/BRIMM Video"
   shift 2
   local temp="$folder/.${file:t}.$$.new"
   mkdir -p "$folder"
-  if "$writer" "$@" > "$temp" && plutil -lint "$temp" >/dev/null && mv -f "$temp" "$file"; then
+  if "$writer" "$@" > "$temp" && chmod 644 "$temp" && plutil -lint "$temp" >/dev/null && mv -f "$temp" "$file"; then
     return 0
   fi
   rm -f "$temp"

@@ -537,6 +537,14 @@ describe("the installer's own text", () => {
     // refuses: each leaves the old file.
     for (const writer of ["half", "failing", "refused"]) keptOld(writeJob(writer), writer);
   });
+  // launchd will not load a job file that others may write to, and the installer is run with whatever umask its caller has.
+  it("writes a job's file with mode 644, whatever the umask", { skip: notAMac }, () => {
+    for (const umask of ["022", "002", "000", "077"]) {
+      const made = writeJob("whole", { umask });
+      assert.equal(made.r.status, 0, umask);
+      assert.equal(made.mode.toString(8), "644", `with umask ${umask}`);
+    }
+  });
   it("a job's file that LaunchAgents will not let be renamed over leaves the old file, and no temp file", {
     skip: notAMac || (process.getuid() === 0 && "root can write to a folder whatever its mode")
   }, () => {
