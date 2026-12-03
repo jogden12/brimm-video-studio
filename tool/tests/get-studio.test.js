@@ -449,8 +449,12 @@ describe("get-studio.sh", { skip: notAMac }, () => {
     const zips = { 5: kit.zip5, 6: kit.zip6 };
     const feed = feedOf(zips);
     const zip5 = `${RELEASES_URL}BRIMM-Video-Studio-1.0.5.zip`;
-    // An item a stranger could write, holding a command where the build's number goes, and no tag.
-    const hidden = (w) => `        <item>\n            <sparkle:version>7$(touch ${w.root}/ran-it)</sparkle:version>\n            <enclosure url="${RELEASES_URL}BRIMM-Video-Studio-1.0.7.zip" length="9" type="application/octet-stream"/>\n        </item>\n`;
+    // Items a stranger could write, each holding a command where the build's number goes, and no tag: after a digit, and in the
+    // subscript of an array that is always set, the form zsh's arithmetic runs.
+    const hidden = (w) =>
+      [`7$(touch ${w.root}/ran-it)`, `path[$(touch ${w.root}/ran-it)]`]
+        .map((version) => `        <item>\n            <sparkle:version>${version}</sparkle:version>\n            <enclosure url="${RELEASES_URL}BRIMM-Video-Studio-1.0.7.zip" length="9" type="application/octet-stream"/>\n        </item>\n`)
+        .join("");
     const cases = [
       [{}, { CURL_FAIL: FEED }, LINE, SAY.host],
       [{ feed: feedOf(zips, { betaFrom: 1 }) }, {}, LINE, SAY.noRelease],
@@ -470,13 +474,13 @@ describe("get-studio.sh", { skip: notAMac }, () => {
         assert.deepEqual(w.runFolders(), [], say);
       });
     }
-    // The stranger's item is passed over, and the command in it never runs.
+    // The stranger's items are passed over, and the command in them never runs.
     const world7 = world({ zips });
     try {
       writeFileSync(world7.feedFile, feedOf(zips, { betaFrom: 1 }).replace("    </channel>", `${hidden(world7)}    </channel>`));
       const r = world7.run(LINE);
+      assert.equal(existsSync(join(world7.root, "ran-it")), false, "a command hidden in the feed ran");
       ends(r, 1, [SAY.noRelease]);
-      assert.equal(existsSync(join(world7.root, "ran-it")), false);
       assert.equal(zipFetched(world7), false);
     } finally {
       world7.cleanup();
