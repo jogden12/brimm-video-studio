@@ -334,7 +334,9 @@ export const spellableName = (name) => tamed(String(name).replace(everyOf(ODD_SP
 
 /** `name` as a file's or folder's name in from-you/ every command of the worker's can carry (RK7-4): each odd space a plain one, each
     character the guard refuses in a quoted word a dash, and what Claude Code calls too complex (EQUALS_CMD, RANGE, and the `~` of a
-    `~[`) a dash. A bracket stays: it is a glob only in the root of a rule. */
+    `~[`) a dash. A bracket stays, as do `?`, `*` and a brace: with autoAllowBashIfSandboxed true (F1), Claude Code does not check a
+    sandboxed `/bin/cp`'s paths itself (with it false, 2.1.334 refused a glob character or a brace in any path a copy writes, VWC-1),
+    and the guard and the sandbox judge where a copy lands. */
 export const plainFromYouName = (name) => tamed(String(name).replace(everyOf(ODD_SPACE), " ").replace(everyOf(NOT_QUOTED), "-")).replace(/~(?=\[)/gu, "-");
 
 /** The words of a command, `[{ text, quoted }]`, when it is one program and its words and nothing a shell would act on; null otherwise.
