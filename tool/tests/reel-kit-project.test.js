@@ -158,8 +158,8 @@ describe("what Reel Kit refuses", () => {
 
   it("refuses an episode whose own folder, named from its dropped file, holds a character no command of the worker's can spell (RK7-4)", () => {
     const upright = { ...RAW, reels: REELS, answer: { ...ANSWERED, seen: "upright, 0:40" } };
-    const SAY = 'This video\'s file had a "!", a "$", a backtick, a square bracket, an unusual space, an "=" after a space or numbers in "<" and ">" in its name when it was dropped, and Reel Kit can\'t work in the folder made from it: ask Jason.';
-    for (const folder of ["2026-12-02 Stop doing this! (Mac Studio)", "2026-12-02 How I made $10k (Mac Studio)", "2026-12-02 Use `ls` (Mac Studio)", "2026-12-02 Pricing [take 2] (Mac Studio)", "2026-12-02 Pricing\u200Btalk (Mac Studio)", "2026-12-02 Profit =Revenue (Mac Studio)", "2026-12-02 Top <1-5> tips (Mac Studio)"]) {
+    const SAY = 'This video\'s file had a "!", a "$", a backtick, a square bracket, an unusual space or an "=" in its name when it was dropped, and Reel Kit can\'t work in the folder made from it: ask Jason.';
+    for (const folder of ["2026-12-02 Stop doing this! (Mac Studio)", "2026-12-02 How I made $10k (Mac Studio)", "2026-12-02 Use `ls` (Mac Studio)", "2026-12-02 Pricing [take 2] (Mac Studio)", "2026-12-02 Pricing\u200Btalk (Mac Studio)", "2026-12-02 Profit =Revenue (Mac Studio)", "2026-12-02 1+1=3 (Mac Studio)", "2026-12-02 x=y (Mac Studio)", "2026-12-02 Top <1-5> tips (Mac Studio)"]) {
       assert.equal(ask({ record: upright, key: "reel 2", mode: "lofi", folder }), SAY, folder);
       assert.equal(ask({ record: upright, key: "main", mode: "lofi", folder }), SAY, folder);
     }

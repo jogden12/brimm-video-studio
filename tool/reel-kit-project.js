@@ -360,7 +360,7 @@ const NO_TITLE = "The Reel needs a title for Reel Kit.";
 /** The main video's title is the video's name, which she gives with "call it". */
 const BAD_NAME = 'This video\'s name can\'t hold a double quote, a backslash or a new line for Reel Kit. Say "call it", then the name without them, and ask for the edit again.';
 /** An episode's folder is named from its dropped file (names.js episodeFolderName) and never renamed; every project is made in it. */
-const FOLDER_UNSPELLABLE = 'This video\'s file had a "!", a "$", a backtick, a square bracket, an unusual space, an "=" after a space or numbers in "<" and ">" in its name when it was dropped, and Reel Kit can\'t work in the folder made from it: ask Jason.';
+const FOLDER_UNSPELLABLE = 'This video\'s file had a "!", a "$", a backtick, a square bracket, an unusual space or an "=" in its name when it was dropped, and Reel Kit can\'t work in the folder made from it: ask Jason.';
 
 /** Why a title cannot go to Reel Kit as it is, or "": Reel Kit's new.py writes it into edit.py between double quotes, word for word, so a
     title with a double quote, a backslash or a control character in it would make edit.py one it cannot read. */

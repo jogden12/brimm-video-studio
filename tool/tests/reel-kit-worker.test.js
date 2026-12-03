@@ -2909,14 +2909,45 @@ describe("what she puts in from-you/ gets names the worker's commands can carry 
       const file = tools.plainFromYouName(name);
       assert.ok(!tooComplex(copy(file)), `${name} -> ${file}`);
     }
-    // Only what is too complex is dashed: an "=" not after a space or ; & |, or not before a letter, and "<" and ">" around words.
-    for (const name of ["a = b", "x=y", "Pricing & costs, 50% off; #2", "1 =2", "Top <ten> tips", "Sallie's take (1)"]) {
+    // Only what is too complex or holds an "=" (R3-1) is dashed: "<" and ">" around words, and the rest of what a title may hold, stay.
+    for (const name of ["Pricing & costs, 50% off; #2", "Top <ten> tips", "Sallie's take (1)", "Café crème: why?"]) {
       assert.equal(tools.unspellable(name), false, name);
       assert.equal(tools.spellableName(name), name);
       assert.equal(tools.plainFromYouName(name), name);
     }
     assert.equal(tools.spellableName("Profit =Revenue <1-5> ~[x]"), "Profit -Revenue -1-5- ~-x-");
     assert.equal(tools.plainFromYouName("Profit =Revenue <1-5> ~[x].png"), "Profit -Revenue -1-5- -[x].png");
+  });
+
+  it("dashes every \"=\" in a folder's name and in from-you/, so that no copy of the worker's loses Claude Code's auto-allow (R3-1)", () => {
+    // Under autoAllowBashIfSandboxed (F1), Claude Code 2.1.334 auto-allows a sandboxed command only when no word of it holds an "=" (a
+    // word starting with "-" aside, and a few it knows): QLt's test of each command, read from its program text. Any other command is
+    // judged by its own checks and the allow list, which refuse a copy's -R and a source outside the project, as F1 found.
+    const stepsAside = (command) => tools.commandWords(command).some(({ text }) => text.includes("=") && !text.startsWith("-"));
+    const KIT = "/Users/s/BRIMM Video Work/.toolchain/reel-kit-1.2.0";
+    for (const name of ["a=b [1].png", "Price = Value", "1+1=2", "x=y"]) {
+      assert.equal(stepsAside(`/bin/cp ${JSON.stringify(`/p/from-you/${name}`)} "/p/public/a.png"`), true, `${name}, as it was`);
+      assert.equal(tools.unspellable(name), true, name);
+      const folder = tools.spellableName(name);
+      const file = tools.plainFromYouName(name);
+      assert.ok(!folder.includes("=") && !file.includes("="), `${name} -> ${folder}, ${file}`);
+      assert.equal(tools.unspellable(folder), false, folder);
+      const project = `/Users/s/BRIMM Video Work/2026-12-02 IMG_4821 (Mac Studio)/${folder} main 3fa9c1 Reel Kit v1`;
+      // Each copy WORKER.md and CARD_BRIEF.md ask for, as the worker spells it in such a project.
+      for (const command of [
+        `/bin/cp ${JSON.stringify(`${project}/from-you/${file}`)} ${JSON.stringify(`${project}/public/media/a.png`)}`,
+        `/bin/cp -R ${JSON.stringify(`${project}/from-you/${file}`)} ${JSON.stringify(`${project}/work/${file}`)}`,
+        `/bin/cp -R ${JSON.stringify(`${KIT}/cards/pie`)} ${JSON.stringify(`${project}/cards/c01/pie`)}`,
+        `/bin/cp ${JSON.stringify(`${KIT}/kit/card.css`)} ${JSON.stringify(`${project}/cards/c01/`)}`,
+        `/bin/cp -R ${JSON.stringify(`${project}/style/fonts`)} ${JSON.stringify(`${project}/cards/c01/fonts`)}`,
+        `/bin/cp -R ${JSON.stringify(`${KIT}/fx/word-stamp`)} ${JSON.stringify(`${project}/fx/word-stamp-2`)}`
+      ]) {
+        assert.notEqual(tools.commandWords(command), null, command);
+        assert.equal(stepsAside(command), false, command);
+      }
+    }
+    // An episode folder holding one, named from its dropped file, is refused before anything starts.
+    assert.equal(tools.unspellable("2026-12-02 1+1=3 (Mac Studio)"), true);
   });
 
   it("starts the worker as before when there is no from-you/, or it is a link", async () => {

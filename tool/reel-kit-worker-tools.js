@@ -314,29 +314,33 @@ export const ODD_SPACE = /[\u00A0\u1680\u2000-\u200B\u2028\u2029\u202F\u205F\u30
 /** A square bracket: Claude Code's sandbox takes a path holding one for a glob, and its Read, Edit and Write rules read one as a
     character class, so nothing under a folder so named can be read or written. */
 const BRACKET = /[[\]]/u;
-/** An `=` after a space or ; & | and before a letter or `_`, and a number range in `<` `>` (`<1-5>`, `<->`): Claude Code 2.1.334 calls a
-    command holding either too complex, quoted or not (its zsh checks, "=cmd" and "<N-M>"), and then only an exact allow rule lets it
-    run, so no command naming such a path could (too-complex). Its third, `~[`, holds a square bracket. */
-const EQUALS_CMD = /(?<=[\s;&|])=(?=[a-zA-Z_])/u;
+/** Any `=`. Under autoAllowBashIfSandboxed (F1), Claude Code 2.1.334 auto-allows a sandboxed command only when no word of it holds one
+    (a word starting with `-` aside, and a few it knows: its QLt), and judges any other by its own checks and the allow list, which
+    refuse a copy's `-R` and a source outside the project (F1), so no copy naming such a path could run (R3-1). An `=` after a space
+    or ; & | and before a letter is also one of what it calls too complex, quoted or not (its zsh check "=cmd", too-complex). */
+const EQUALS = /=/u;
+/** A number range in `<` `>` (`<1-5>`, `<->`): Claude Code 2.1.334 calls a command holding one too complex, quoted or not (its zsh check
+    "<N-M>"), and then only an exact allow rule lets it run, so no command naming such a path could (too-complex). Its third, `~[`,
+    holds a square bracket. */
 const RANGE = /<(\d*-\d*)>/u;
 const everyOf = (...kinds) => new RegExp(kinds.map((kind) => kind.source).join("|"), "gu");
-/** `name` with each `=` EQUALS_CMD finds a dash, then the `<` `>` of each RANGE: as dashes leave neither again. */
-const tamed = (name) => name.replace(everyOf(EQUALS_CMD), "-").replace(new RegExp(RANGE.source, "gu"), "-$1-");
+/** `name` with each `=` a dash, then the `<` `>` of each RANGE: as dashes leave neither again. */
+const tamed = (name) => name.replace(everyOf(EQUALS), "-").replace(new RegExp(RANGE.source, "gu"), "-$1-");
 
 /** Whether no command of the worker's can spell a folder's `name` inside a whole path (RK7-4): it holds what the guard refuses in a
-    quoted word (NOT_QUOTED), an odd space (ODD_SPACE), a square bracket (BRACKET), or what Claude Code calls too complex (EQUALS_CMD,
-    RANGE). */
-export const unspellable = (name) => NOT_QUOTED.test(name) || ODD_SPACE.test(name) || BRACKET.test(name) || EQUALS_CMD.test(name) || RANGE.test(name);
+    quoted word (NOT_QUOTED), an odd space (ODD_SPACE), a square bracket (BRACKET), an `=` (EQUALS) or what Claude Code calls too
+    complex (RANGE). */
+export const unspellable = (name) => NOT_QUOTED.test(name) || ODD_SPACE.test(name) || BRACKET.test(name) || EQUALS.test(name) || RANGE.test(name);
 
 /** `name` as a folder's name every command of the worker's can spell (RK7-4): each odd space a plain one, and each other character
     unspellable finds a dash. */
 export const spellableName = (name) => tamed(String(name).replace(everyOf(ODD_SPACE), " ").replace(everyOf(NOT_QUOTED, BRACKET), "-"));
 
 /** `name` as a file's or folder's name in from-you/ every command of the worker's can carry (RK7-4): each odd space a plain one, each
-    character the guard refuses in a quoted word a dash, and what Claude Code calls too complex (EQUALS_CMD, RANGE, and the `~` of a
-    `~[`) a dash. A bracket stays, as do `?`, `*` and a brace: with autoAllowBashIfSandboxed true (F1), Claude Code does not check a
-    sandboxed `/bin/cp`'s paths itself (with it false, 2.1.334 refused a glob character or a brace in any path a copy writes, VWC-1),
-    and the guard and the sandbox judge where a copy lands. */
+    character the guard refuses in a quoted word a dash, every `=` (EQUALS) a dash, and what Claude Code calls too complex (RANGE, and
+    the `~` of a `~[`) a dash. A bracket stays, as do `?`, `*` and a brace: with autoAllowBashIfSandboxed true (F1), Claude Code checks
+    no path of a sandboxed `/bin/cp` itself while no word of it holds an `=` (with the setting false, or with an `=`, 2.1.334 refuses a
+    glob character or a brace in any path a copy writes, VWC-1), and the guard and the sandbox judge where a copy lands. */
 export const plainFromYouName = (name) => tamed(String(name).replace(everyOf(ODD_SPACE), " ").replace(everyOf(NOT_QUOTED), "-")).replace(/~(?=\[)/gu, "-");
 
 /** The words of a command, `[{ text, quoted }]`, when it is one program and its words and nothing a shell would act on; null otherwise.
@@ -973,8 +977,9 @@ export const OUTSIDE_HOME_READS = Object.freeze(["/private/var/folders", "/Volum
 
 /** Claude Code's OS sandbox around every command the worker or its helpers run: on, or the run does not start (failIfUnavailable), with no
     command let out of it (allowUnsandboxedCommands false, so `dangerouslyDisableSandbox` does nothing; the hook refuses it too), and
-    Studio's guard hook and this sandbox as the gate for every command in it (autoAllowBashIfSandboxed true, Jason's A1, F1: with it
-    false, Claude Code 2.1.334's own cp checks refuse every flag and every source outside the project before the allow list); no
+    Studio's guard hook and this sandbox as the gate for every command in it no word of which holds an `=` (autoAllowBashIfSandboxed
+    true, Jason's A1, F1: with it false, Claude Code 2.1.334's own cp checks refuse every flag and every source outside the project
+    before the allow list, as they still do for a command with such a word, so the names Studio makes hold no `=`, R3-1); no
     network at all (every domain denied, and no proxy port, so nothing is let through one); writes only in the project, the run's own
     temp folder (`tmp`) and, given, the run's folder for Claude Code's temp files (`claudeTmp`, reel-kit-worker.js freshClaudeTmp: short
     enough that Claude Code keeps its own temp folder for each command in it, and never gives the command the folder every Claude Code
@@ -1009,8 +1014,9 @@ export function workerSandbox({ checkout, project, kit, rkHome, facts, tmp, clau
     allowUnsandboxedCommands: false,
     // Studio's guard hook and the macOS sandbox are the gate for every command in it, not the allow list (F1, Jason's A1, 2 December,
     // reversing E6's value): with it false, Claude Code 2.1.334's own cp checks refuse every flag and every source outside the project
-    // before the allow list, so no library card or effect could be copied in as WORKER.md says. Set, never left to 2.1.334's default,
-    // which comes from a flag of its own server's.
+    // before the allow list, so no library card or effect could be copied in as WORKER.md says. It auto-allows a command only when no
+    // word of it holds an `=` (one starting with `-` aside), and judges any other as with the setting false: the names Studio makes hold
+    // no `=` (R3-1). Set, never left to 2.1.334's default, which comes from a flag of its own server's.
     autoAllowBashIfSandboxed: true,
     network: { deniedDomains: ["*"] },
     filesystem: {
