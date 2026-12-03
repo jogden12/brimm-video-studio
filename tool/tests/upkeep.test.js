@@ -1347,6 +1347,38 @@ describe("Reel Kit's quiet chore", () => {
     }
   });
 
+  it("afterReelKit keeps how far Reel Kit has got for a failure before the chore looked, on any build, and counts it as a failure; no zip, or one that will not do, still records 0 of 0", () => {
+    const B5 = { ...INSTALLED };
+    const B6 = { ...INSTALLED, build: 6 };
+    // What quietStep answers when it fails before it has looked (QUIET_WHY.failed: a fault before its locks, or in the chore's hook, a
+    // stop of what a dead Reel Kit job left that threw among them), as the chore answers a fault of its own: failed, failing, 0 of 0.
+    const early = { state: "failed", stage: "", reason: "failing", done: 0, total: 0, code: null, credit: "" };
+    // Five of twelve parts here, and one failure in a row, on build 5.
+    const prev = { stage: "mp", state: "failed", reason: "failing", done: 5, total: 12, failures: 1, at: at(NOW - HOUR), build: 5, wholeAt: null, credit: "" };
+    // It learned nothing of how far Reel Kit has got: the record's 5 of 12, with the answer's own stage, state, reason and time, and one
+    // more failure in a row on the record's build ...
+    assert.deepEqual(afterReelKit(prev, early, B5, NOW), { stage: "", state: "failed", reason: "failing", done: 5, total: 12, failures: 2, at: at(NOW), build: 5, wholeAt: null, credit: "" });
+    // ... and the first in a row on another.
+    assert.deepEqual(afterReelKit(prev, early, B6, NOW), { stage: "", state: "failed", reason: "failing", done: 5, total: 12, failures: 1, at: at(NOW), build: 6, wholeAt: null, credit: "" });
+    // A whole Reel Kit's record keeps its 11 of 11, when it was found whole and its credit line, as for any answer that finds no part
+    // missing.
+    const CREDIT = "Reel Kit is part of a made-up course.";
+    const whole = { stage: "", state: "fresh", reason: "", done: 11, total: 11, failures: 0, at: at(NOW - HOUR), build: 5, wholeAt: at(NOW - HOUR), credit: CREDIT };
+    assert.deepEqual(afterReelKit(whole, early, B5, NOW), { stage: "", state: "failed", reason: "failing", done: 11, total: 11, failures: 1, at: at(NOW), build: 5, wholeAt: at(NOW - HOUR), credit: CREDIT });
+    // A stage that failed once the chore had looked says how far it got itself, even none: the kit, the first stage, at 0 of 11.
+    assert.deepEqual(afterReelKit(prev, { ...early, stage: "kit", total: 11 }, B5, NOW), { stage: "kit", state: "failed", reason: "failing", done: 0, total: 11, failures: 2, at: at(NOW), build: 5, wholeAt: null, credit: "" });
+    // No zip in BRIMM Video (the switch off), and a zip or a kit that will not do, still record 0 of 0 on either build, so that she hears
+    // Reel Kit isn't set up.
+    for (const got of [{ ...early, state: "skipped", reason: "noKit" }, { ...early, reason: "refused" }]) {
+      for (const build of [B5, B6]) {
+        const after = afterReelKit(prev, got, build, NOW);
+        assert.deepEqual([after.state, after.reason, after.done, after.total], [got.state, got.reason, 0, 0], `${got.reason} on build ${build.build}`);
+      }
+    }
+    // With no record before, there is nothing to keep.
+    assert.deepEqual(afterReelKit(null, early, B5, NOW), { stage: "", state: "failed", reason: "failing", done: 0, total: 0, failures: 1, at: at(NOW), build: 5, wholeAt: null, credit: "" });
+  });
+
   it("afterReelKit keeps Reel Kit's credit line from the stage whose check ended READY, until another one comes", () => {
     const B5 = { ...INSTALLED };
     const CREDIT = "Reel Kit is part of a made-up course.";

@@ -576,6 +576,48 @@ describe("reelkit install", () => {
     assert.deepEqual([r.code, r.said, t.started], [1, [EDIT_SAY.settingUp], []]);
   });
 
+  it("says how far the quiet set-up has got after failures from before the chore looked, never that Reel Kit isn't set up, and after three, that it couldn't be set up by itself", async () => {
+    const { t } = episode({ ...RAW, answer: { ...ANSWERED, seen: "wide, 0:23, no retakes" } });
+    roots.push(t.dir);
+    t.pin = testPin(t);
+    // Upkeep's record as upkeep writes it from each of the chore's answers (afterReelKit), an hour apart, on one build.
+    let now = Date.parse("2026-12-05T14:00:00.000Z");
+    const chore = (got) => {
+      now += 3600000;
+      const answer = { stage: "", reason: "", done: 0, total: 0, code: null, ...got };
+      writeUpkeep(t.home, { ...readUpkeep(t.home), reelKit: afterReelKit(readUpkeep(t.home).reelKit, answer, { build: 142 }, now) });
+    };
+    const status = async () => {
+      const r = await reelkit(t, ["status"]);
+      assert.equal(r.code, 0);
+      return r.said;
+    };
+    const edit = async () => {
+      const r = await reelkit(t, ["start", FOLDER, "reel", "2", "--mode", "hifi"]);
+      assert.deepEqual(t.started, []);
+      return [r.code, r.said];
+    };
+    // Five parts of twelve set up.
+    chore({ state: "done", stage: "mp", done: 5, total: 12 });
+    assert.deepEqual(await status(), [INSTALL_SAY.quiet(PIN.version, 5, 12)]);
+    // Then failures from before the chore looked (failed, failing, 0 of 0: QUIET_WHY.failed's fault before its locks, a fault in the
+    // chore, or a stop of what a dead Reel Kit job left that threw), which learned nothing of how far it has got: under REEL_KIT_TRIES
+    // in a row it is still being set up, 5 of 12, and an edit is told so.
+    const early = { state: "failed", reason: "failing", stage: "", done: 0, total: 0 };
+    for (let tries = 1; tries < REEL_KIT_TRIES; tries++) {
+      chore(early);
+      assert.deepEqual(await status(), [INSTALL_SAY.quiet(PIN.version, 5, 12)], `${tries}`);
+      assert.deepEqual(await edit(), [1, [EDIT_SAY.settingUp]], `${tries}`);
+    }
+    // At REEL_KIT_TRIES in a row she hears, word for word, that it couldn't be set up by itself, how far it got, and to ask Jason; an
+    // edit is told Reel Kit isn't set up.
+    chore(early);
+    assert.equal(readUpkeep(t.home).reelKit.failures, REEL_KIT_TRIES);
+    assert.deepEqual(await status(), [INSTALL_SAY.stuck(PIN.version, 5, 12)]);
+    assert.deepEqual(await status(), [`Reel Kit ${PIN.version} couldn't be set up by itself on this Mac (5 of 12 parts are done): ask Jason.`]);
+    assert.deepEqual(await edit(), [1, [EDIT_SAY.notSetUp]]);
+  });
+
   it("says a chat install that ended after the quiet set-up's last record in its own words, not the record's", async () => {
     const { t } = episode({ ...RAW, answer: { ...ANSWERED, seen: "wide, 0:23, no retakes" } });
     roots.push(t.dir);

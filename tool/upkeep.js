@@ -220,6 +220,14 @@ export const REEL_KIT_HELD_MS = 86400000;
     and total on another. */
 const NOT_LOOKED = ["busy", "updating", "notYet"];
 
+/** Whether the chore's answer `got`, whose reason is `reason`, is a failure from before it looked at Reel Kit: "failed" with "failing"
+    and a total of 0. quietStep answers so only before it has looked (QUIET_WHY.failed for a fault before it has its locks and its
+    context, the chore's hook among them, where a stop of what a dead Reel Kit job left that throws counts, and INSTALL_WHY.notPutBack
+    for one in putting right what a killed install left), and the chore so for a fault of its own. Like an answer that did not look, it
+    learned nothing of how far Reel Kit has got, so afterReelKit keeps the record's done and total for it, on any build; unlike one, it
+    is a failure. */
+const failedUnlooked = (got, reason) => got?.state === "failed" && reason === "failing" && got.total === 0;
+
 /** The reasons of an answer that made no try: those that did not look, a wait for room, and no zip at all. afterReelKit keeps the
     record's failures in a row on its build for them. */
 const NO_TRY = [...NOT_LOOKED, "room", "noKit"];
@@ -412,21 +420,24 @@ export function reelKitDue(reelKit, build, now) {
     room is still said as one, its hour's hold stays anchored at the wait's time (reelKitDue), and an install result is compared with
     the last look's time (reel-kit-commands.js quietLine). Any other answer, and one that did not look with no record or one of another
     build, makes the answer's stage, state and reason (a reason not of REEL_KIT_REASONS is ""); how far it has got, the record's for an
-    answer that did not look, else the answer's own, so that no zip, or one that will not do, says 0 of 0 and she hears Reel Kit isn't
-    set up; its failed tries in a row on this build, one more for a failure, the record's for an answer that made no try (NO_TRY: a
-    skip, or a wait for room, is no try), else 0, counted from 0 when the record is of another build, as afterFinish counts a finish's,
-    so that each build has REEL_KIT_TRIES of its own; when, and on which build; `wholeAt`, the time of the last answer that found Reel
-    Kit whole (fresh, or done with every part here), kept by later answers until one finds a part missing (done below total), so that
-    a skip, a wait or a failure with every part here never brings an older install result back (reel-kit-commands.js wholeSince); and
-    `credit`, Reel Kit's credit line from the answer of a final stage whose check ended READY, kept by later answers with none (or one
-    the record will not keep: upkeep-record.js isCreditLine) until another comes, so that `reelkit status` says it once (it marks that
-    it said it in a file of Reel Kit's own: only upkeep writes this record). Pure. */
+    answer that did not look, and on any build for a failure from before the chore looked (failedUnlooked: "failed" with "failing" and
+    a total of 0), which learned nothing of Reel Kit either, so that `reelkit status` still says how far the quiet set-up has got, and
+    after REEL_KIT_TRIES of them that it couldn't be set up by itself, never that Reel Kit isn't set up; else the answer's own, so that
+    no zip, or one that will not do, says 0 of 0 and she hears Reel Kit isn't set up; its failed tries in a row on this build, one more
+    for a failure, the record's for an answer that made no try (NO_TRY: a skip, or a wait for room, is no try), else 0, counted from 0
+    when the record is of another build, as afterFinish counts a finish's, so that each build has REEL_KIT_TRIES of its own; when, and
+    on which build; `wholeAt`, the time of the last answer that found Reel Kit whole (fresh, or done with every part here), kept by
+    later answers until one finds a part missing (done below total), so that a skip, a wait or a failure with every part here never
+    brings an older install result back (reel-kit-commands.js wholeSince); and `credit`, Reel Kit's credit line from the answer of a
+    final stage whose check ended READY, kept by later answers with none (or one the record will not keep: upkeep-record.js
+    isCreditLine) until another comes, so that `reelkit status` says it once (it marks that it said it in a file of Reel Kit's own:
+    only upkeep writes this record). Pure. */
 export function afterReelKit(reelKit, got, build, now) {
   const reason = reasonOf(got);
   const same = Boolean(reelKit) && reelKit.build === build.build;
   if (same && NOT_LOOKED.includes(reason)) return reelKit;
   const at = new Date(now).toISOString();
-  const kept = NOT_LOOKED.includes(reason) && reelKit;
+  const kept = (NOT_LOOKED.includes(reason) || failedUnlooked(got, reason)) && reelKit;
   const done = kept ? reelKit.done : got.done;
   const total = kept ? reelKit.total : got.total;
   const before = same ? reelKit.failures : 0;
