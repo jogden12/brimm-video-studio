@@ -6,7 +6,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,8 +20,10 @@ import {
   LOCK_FILES,
   LOCK_FOLDER,
   NO_LIVE,
+  NO_LOWEST,
   PROMOTE_WAIT_MS,
   SHIPPED_FILE,
+  belowLowest,
   emptyShipped,
   feedsDiffer,
   getStudioUrl,
@@ -111,6 +113,15 @@ function inFolder(prefix, run) {
   }
 }
 const ship = (...args) => spawnSync(process.execPath, [SHIP_JS, ...args], { encoding: "utf8", timeout: 20000 });
+/** A copy of ship.js, with what it imports, in `root`'s own tool folder, beside a stand-in get-studio.sh that holds only `text`, as
+    its verdict reads the get-studio.sh in its own folder: a runner of that copy, as `ship` is of this checkout's. */
+function shipBeside(root, text) {
+  const tool = join(root, "tool");
+  mkdirSync(join(tool, "studio-app"), { recursive: true });
+  for (const file of ["build.js", "is-main.js", "update-check.js", "studio-app/ship.js", "studio-app/release.js"]) copyFileSync(join(TOOL, file), join(tool, file));
+  writeFileSync(join(tool, "studio-app", "get-studio.sh"), text);
+  return (...args) => spawnSync(process.execPath, [join(tool, "studio-app", "ship.js"), ...args], { encoding: "utf8", timeout: 20000 });
+}
 
 const ROOT = join(TOOL, "..");
 /** The lock's own programs, from which the chain of what the lock runs is walked: the guard, and studio.js. */
@@ -339,11 +350,18 @@ describe("ship.js", () => {
     const ok = { ok: true };
     const at = "2026-12-06T15:00:00.000Z";
     const promoted = withPromotion(shipped, 5, { at, flags: [] }).shipped;
-    const asked = (over) => promotionFault({ shipped, build: 5, now: day, flags: [], canary: ok, changed: [], ...over });
+    const asked = (over) => promotionFault({ shipped, build: 5, now: day, flags: [], canary: ok, changed: [], lowest: 1, ...over });
     assert.equal(asked({ build: 6 }), notShipped(6));
     assert.equal(notShipped(6), "Build 6 is not in shipped.json, so ship.sh did not publish it.");
     assert.equal(asked({ shipped: promoted }), promotedAlready(5, at));
     assert.equal(promotedAlready(5, at), `Build 5 was promoted already, at ${at}.`);
+    // A build below get-studio.sh's lowest cannot install itself from the pasted line, so it is never promoted, whatever the flags
+    // (Decided 30, review5 SH-4). The lowest itself may be.
+    assert.equal(asked({ shipped: promoted, lowest: 6 }), promotedAlready(5, at));
+    assert.equal(asked({ lowest: 6 }), belowLowest(5, 6));
+    assert.equal(asked({ lowest: 6, canary: null, changed: null, now: day - 1, flags: ["now", "without-canary", "lock-checked"] }), belowLowest(5, 6));
+    assert.equal(belowLowest(5, 6), "Build 5 is below build 6, the first that can install itself from the pasted line, so it is never promoted.");
+    assert.equal(asked({ lowest: 5 }), "");
     assert.equal(asked({ canary: null }), notProved(5, ""));
     assert.equal(notProved(5, ""), "No early Mac has proved build 5 yet: fleet.js gave no reason.");
     assert.equal(asked({ canary: { ok: false, said: "Jason's MacBook has not reported build 5.\n" } }), notProved(5, "Jason's MacBook has not reported build 5."));
@@ -365,6 +383,32 @@ describe("ship.js", () => {
     assert.equal(asked({ flags: ["lock-checked"], changed: null }), "");
     assert.equal(asked({ canary: null, flags: ["without-canary"], now: day - 1 }), tooSoon(5, 23));
     assert.equal(asked({ canary: null, flags: ["without-canary", "now"], now: day - 1, changed: [] }), "");
+  });
+
+  it("the verdict holds a build to the lowest of the get-studio.sh beside it: the world's, a stand-in's, or none it can read", () => {
+    inFolder("studio-ship-lowest-", (root) => {
+      const shipped = join(root, SHIPPED_FILE);
+      writeShipped(shipped, EXAMPLE);
+      const day = new Date(Date.parse(PUBLISHED) + PROMOTE_WAIT_MS).toISOString();
+      const all = ["ok", "-", "-", "now", "lock-checked"];
+      // The world's: this checkout's get-studio.sh, whose lowest is above build 5 (Decided 30: build 5 is never promoted).
+      const world = lowestOf(readFileSync(GET_STUDIO, "utf8"));
+      assert.ok(world > 5, `get-studio.sh's lowest is ${world}`);
+      const refused = ship("verdict", shipped, "5", day, ...all);
+      assert.equal(refused.status, 1);
+      assert.equal(refused.stdout, `${belowLowest(5, world)}\n`);
+      // A stand-in's: build 5 at its lowest may be promoted, and below it may not.
+      const atFive = shipBeside(join(root, "five"), "#!/bin/zsh -f\nlowest=5\n");
+      assert.equal(atFive("verdict", shipped, "5", day, ...all).status, 0);
+      const atSix = shipBeside(join(root, "six"), "lowest=6\n");
+      assert.deepEqual([atSix("verdict", shipped, "5", day, ...all).status, atSix("verdict", shipped, "5", day, ...all).stdout], [1, `${belowLowest(5, 6)}\n`]);
+      // One that names no lowest, or names it twice, holds every build back.
+      for (const [name, text] of [["none", "#!/bin/zsh -f\n"], ["twice", "lowest=1\nlowest=1\n"]]) {
+        const got = shipBeside(join(root, name), text)("verdict", shipped, "5", day, ...all);
+        assert.deepEqual([got.status, got.stdout], [1, `${NO_LOWEST}\n`], name);
+      }
+      assert.equal(NO_LOWEST, "get-studio.sh names no lowest build.");
+    });
   });
 
   it("the command line does the same, and refuses a faulty call with 2", () => {
@@ -403,26 +447,28 @@ describe("ship.js", () => {
       assert.equal(none.stdout, "");
 
       const day = new Date(Date.parse(PUBLISHED) + PROMOTE_WAIT_MS).toISOString();
+      // The verdicts of build 5 are a stand-in get-studio.sh's, whose lowest is 1; the world's is in the test before this one.
+      const besideOne = shipBeside(join(root, "beside"), "lowest=1\n");
       const said = join(root, "said.txt");
       const changed = join(root, "changed.txt");
       writeFileSync(said, "Jason's MacBook has not reported build 5.\n");
       writeFileSync(changed, "tool/edit.js\ntool/settings.js\n");
-      const notYet = ship("verdict", shipped, "5", day, "no", said, changed);
+      const notYet = besideOne("verdict", shipped, "5", day, "no", said, changed);
       assert.equal(notYet.status, 1);
       assert.equal(notYet.stdout, `${notProved(5, "Jason's MacBook has not reported build 5.")}\n`);
-      const unsaid = ship("verdict", shipped, "5", day, "no", join(root, "no-said.txt"), changed);
+      const unsaid = besideOne("verdict", shipped, "5", day, "no", join(root, "no-said.txt"), changed);
       assert.equal(unsaid.status, 1);
       assert.equal(unsaid.stdout, "What fleet.js said cannot be read.\n");
-      const lock = ship("verdict", shipped, "5", day, "ok", "-", changed);
+      const lock = besideOne("verdict", shipped, "5", day, "ok", "-", changed);
       assert.equal(lock.status, 1);
       assert.equal(lock.stdout, `${lockChanged(5, ["tool/settings.js"])}\n`);
-      const noBaseYet = ship("verdict", shipped, "5", day, "ok", "-", "-");
+      const noBaseYet = besideOne("verdict", shipped, "5", day, "ok", "-", "-");
       assert.equal(noBaseYet.status, 1);
       assert.equal(noBaseYet.stdout, `${noBase(5)}\n`);
-      const checked = ship("verdict", shipped, "5", day, "ok", "-", changed, "lock-checked");
+      const checked = besideOne("verdict", shipped, "5", day, "ok", "-", changed, "lock-checked");
       assert.equal(checked.status, 0, `${checked.stdout}${checked.stderr}`);
       assert.equal(checked.stdout, "");
-      const fleetless = ship("verdict", shipped, "5", day, "none", "-", "-", "without-canary", "lock-checked");
+      const fleetless = besideOne("verdict", shipped, "5", day, "none", "-", "-", "without-canary", "lock-checked");
       assert.equal(fleetless.status, 0, `${fleetless.stdout}${fleetless.stderr}`);
 
       const out = join(root, "promoted.xml");

@@ -14,7 +14,9 @@
 //                                                                       none means fleet.js was not asked, which only without-canary
 //                                                                       allows: without that flag it counts as not proved. The changed
 //                                                                       file holds git diff --no-renames --name-only's lines, or - when
-//                                                                       no build was promoted before
+//                                                                       no build was promoted before. A build below the lowest of the
+//                                                                       get-studio.sh beside this file is never promoted, and one
+//                                                                       that names no lowest holds every build back
 //   node ship.js promote <appcast> <build> <out>                        writes the appcast with that build's beta tag taken off to <out>
 //   node ship.js promoted <shipped.json> <build> <at> [flag]…           records the promotion in shipped.json
 //   node ship.js launch-words <Core.swift>                              ends with 0, or with 1 when the app does not know the launch words
@@ -118,6 +120,7 @@ export const launchWordsSentence = (words) =>
   `That commit's app does not know ${words.join(", ")}, which Studio's own jobs on each Mac start it with, so those jobs would not do their work. Release a newer commit.`;
 export const noItem = (n) => `The appcast has no item for build ${n}.`;
 export const twoItems = (n) => `The appcast has more than one item for build ${n}.`;
+export const belowLowest = (n, lowest) => `Build ${n} is below build ${lowest}, the first that can install itself from the pasted line, so it is never promoted.`;
 export const notTagged = (n) => `Build ${n}'s item is not tagged beta, so there is nothing to promote.`;
 const taggedTwice = (n) => `Build ${n}'s item is tagged beta more than once, so it was not promoted.`;
 
@@ -268,7 +271,9 @@ const TEAM_LINE = /^TeamIdentifier=([A-Z0-9]{10})$/;
     numbers are. */
 const LOWEST_LINE = /^lowest=([1-9]\d{0,8})$/;
 const NO_TEAM = "The app's team could not be read from its signature.";
-const NO_LOWEST = "get-studio.sh names no lowest build.";
+export const NO_LOWEST = "get-studio.sh names no lowest build.";
+/** The get-studio.sh in ship.js's own folder, whose lowest the verdict holds a build to. */
+const OWN_GET_STUDIO = new URL("./get-studio.sh", import.meta.url);
 /** What a pasted line says when the script it fetched is not the one it names. */
 const NOT_THE_ONE = "This installer is not the one the line names, so it was not run. Ask Jason for the newest line.";
 /** What a pasted line says when the script cannot be fetched: get-studio.sh's own sentence for a host it cannot reach. */
@@ -387,11 +392,14 @@ export function onlyTagRemoved(before, after, build) {
 
 /** Why build `build` may not be promoted at `now` (milliseconds), in the design's order, or "". `flags` is a subset of FLAGS; `canary` is
     fleet.js's answer, { ok: true } or { ok: false, said }, or null when it was not asked, which only --without-canary allows; `changed`
-    is the list of paths git diff --name-only gave since the last promoted build, or null when no build was promoted before. */
-export function promotionFault({ shipped, build, now, flags, canary, changed }) {
+    is the list of paths git diff --name-only gave since the last promoted build, or null when no build was promoted before; `lowest`
+    is get-studio.sh's lowest build. A build below it cannot install itself from the pasted line, so it is never promoted, whatever
+    the flags (Decided 30: the proven Macs' line would then find no release it may take). */
+export function promotionFault({ shipped, build, now, flags, canary, changed, lowest }) {
   const release = releaseOf(shipped, build);
   if (!release) return notShipped(build);
   if (release.promoted !== null) return promotedAlready(build, release.promoted);
+  if (!(build >= lowest)) return belowLowest(build, lowest);
   if (!flags.includes("without-canary")) {
     if (canary === null) return notProved(build, "");
     if (!canary.ok) return notProved(build, canary.said);
@@ -634,7 +642,15 @@ function command(args) {
       return said("The list of files changed since the last promoted build cannot be read.");
     }
   }
-  return said(promotionFault({ shipped, build, now: Date.parse(nowWord), flags, canary, changed }));
+  // The lowest of the get-studio.sh beside this ship.js: one that cannot be read, or names none, holds every build back.
+  let lowest = null;
+  try {
+    lowest = lowestOf(readFileSync(OWN_GET_STUDIO, "utf8"));
+  } catch {
+    lowest = null;
+  }
+  if (lowest === null) return said(NO_LOWEST);
+  return said(promotionFault({ shipped, build, now: Date.parse(nowWord), flags, canary, changed, lowest }));
 }
 
 if (isMain(import.meta.url)) {
