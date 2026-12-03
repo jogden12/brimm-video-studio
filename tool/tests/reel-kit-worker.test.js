@@ -122,7 +122,7 @@ function standIn(w, scenario = "", extra = {}) {
 }
 
 /** What runJob is given on this made-up Mac. */
-const ctxOf = (w) => ({ home: w.home, checkout: CHECKOUT, node: process.execPath, base: { HOME: w.home, LANG: "en_US.UTF-8" }, settings: settingsOf(w.home) });
+const ctxOf = (w) => ({ home: w.home, checkout: CHECKOUT, node: process.execPath, settings: settingsOf(w.home) });
 /** What stands in for the programs runJob runs to find what holds a project open: `lsof` finds `held()` (pids; none by default), and
     `ps` is the real one. */
 const runOf = (held = () => []) => (program, args, options) => {
@@ -2962,6 +2962,19 @@ describe("what she puts in from-you/ gets names the worker's commands can carry 
     const again = standIn(w);
     assert.equal((await runJob(ctxOf(w), { dir: w.project, job: "revise" }, depsOf(w, again))).state, "storyboard");
     assert.deepEqual(readdirSync(outside), ["keep!.png"]);
+  });
+});
+
+describe("the worker's sign-in (RK7-11)", () => {
+  it("takes the worker's base from the run's own environment, never from one a caller hands in", async () => {
+    // A base only tests filled (`ctx.base`) hid that the real runs gave claude no USER, which it finds its sign-in by: RK7's first edit
+    // stopped "Not logged in". The run's environment is the context's (`ctx.deps.env`, as edit.js gives it) or this process's.
+    const w = world();
+    const claude = standIn(w);
+    const ctx = { ...ctxOf(w), base: { HOME: w.home, USER: "someone-else", LOGNAME: "someone-else" }, deps: { env: { USER: "sallie", LOGNAME: "sallie" } } };
+    assert.equal((await runJob(ctx, { dir: w.project, job: "edit" }, depsOf(w, claude))).state, "storyboard");
+    const [run] = claude.runs();
+    assert.deepEqual([run.env.USER, run.env.LOGNAME, run.env.HOME], ["sallie", "sallie", w.home]);
   });
 });
 
