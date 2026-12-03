@@ -31,7 +31,9 @@
 # It ends with 0 when the new copy is installed, its window is open, or this Mac has a newer build; with 1 when it stops, saying why;
 # and with 2, saying how it is called, for words it does not take. Test hooks: BRIMM_GET_PATH, its PATH (/usr/bin:/bin:/usr/sbin:/sbin
 # by default); BRIMM_GET_APPLICATIONS, the Applications folder (/Applications by default); BRIMM_GET_LIMIT, the longest wait for the
-# job, in seconds (7200 by default); and BRIMM_GET_END_WAIT, the longest wait for the job to end after its last line (60 by default).
+# job, in seconds (7200 by default); BRIMM_GET_END_WAIT, the longest wait for the job to end after its last line (60 by default); and
+# BRIMM_GET_EVERY, the time between two looks at the job, in tenths of a second (20 by default), halved for the looks after its last
+# line. Any of the last three that is not digits, or BRIMM_GET_EVERY at 0, is not taken: its default is.
 emulate -R zsh
 set -u
 
@@ -72,6 +74,9 @@ usage() {
 
 # Whether $1 is a build's number as Studio writes one: 1 to 9 digits, the first not 0, as a run folder's name has it (RUN_FOLDER).
 build_like() { [[ $1 == <-> && $1 != 0* && ${#1} -le 9 ]] }
+
+# Sleeps $1 tenths of a second, $1 a number this script worked out from digits it checked.
+nap() { sleep $(( $1 / 10 )).$(( $1 % 10 )) }
 
 # The value of the key $2 in the Info.plist of the copy at $1, as plutil prints it, or nothing. plutil's own words, which name the
 # path, are never shown.
@@ -408,14 +413,17 @@ if ! plutil -lint -- "$job" >/dev/null 2>&1 || ! launchctl bootstrap "gui/$uid" 
   stop "macOS did not start the new copy, so nothing was changed."
 fi
 
-# 11. The take-over's lines, as they come, a look every two seconds, until its END line. A job that is no longer running and wrote
-# no END stopped part way: what the two Applications folders hold now says how far it got. The limit passing leaves it running.
+# 11. The take-over's lines, as they come, a look every two seconds (BRIMM_GET_EVERY), until its END line. A job that is no longer
+# running and wrote no END stopped part way: what the two Applications folders hold now says how far it got. The limit passing
+# leaves it running.
 seen=0 ended=0 code=""
 limit=${BRIMM_GET_LIMIT:-7200}
 [[ $limit == <-> && ${#limit} -le 9 ]] || limit=7200
+every=${BRIMM_GET_EVERY:-20}
+[[ $every == <-> && ${#every} -le 9 ]] && (( every > 0 )) || every=20
 until_at=$(( EPOCHSECONDS + limit ))
 while true; do
-  sleep 2
+  nap $every
   read_result
   (( ended )) && break
   if [[ $(job_state) != running ]]; then
@@ -446,6 +454,7 @@ done
 # 12. After END: once the job has ended, it is booted out, and its file, the result file and the feed are removed, and its log but
 # for a take-over that failed, was left unfinished or was refused. The run folder is the take-over's, which removed it after its END.
 # A job still running when the wait is over is left loaded, with its file: the next line's step 4 boots it out once it has ended.
+# It looks twice as often as step 11, every second by default.
 ending=1
 [[ $code == installed || $code == window || $code == newer ]] && ending=0
 end_wait=${BRIMM_GET_END_WAIT:-60}
@@ -453,7 +462,7 @@ end_wait=${BRIMM_GET_END_WAIT:-60}
 until_at=$(( EPOCHSECONDS + end_wait ))
 while [[ $(job_state) == running ]]; do
   (( EPOCHSECONDS < until_at )) || exit $ending
-  sleep 1
+  nap $(( (every + 1) / 2 ))
 done
 launchctl bootout "gui/$uid/$label" >/dev/null 2>&1
 rm -f -- "$job" "$result" "$root/appcast.xml"

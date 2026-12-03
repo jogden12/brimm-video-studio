@@ -206,14 +206,14 @@ exit 64
 
 /** The take-over's stand-in, which launchctl's starts in place of the program in the copy: it runs `first`, writes $JOB_SAYS's lines
     into the result file 0.2 s apart, as the take-over does, and runs `last`. It leaves its run folder, which the take-over would
-    remove, so that a folder still there after a run is one the script left. */
+    remove, so that a folder still there after a run is one the script left. It sleeps by /bin/sleep, never a stand-in's. */
 const jobWith = ({ first = "", last = "" } = {}) => `#!/bin/zsh -f
 ${first}
 result="$HOME/Library/Application Support/BRIMM Video/install/take-over.txt"
 for line in "\${(@f)JOB_SAYS}"; do
   [[ -n $line ]] || continue
   print -r -- "$line" >> "$result"
-  sleep 0.2
+  /bin/sleep 0.2
 done
 ${last}
 `;
@@ -222,13 +222,15 @@ let kit;
 
 /**
  * A made-up Mac in a folder of its own, removed by `cleanup`: `home`, `apps` (its Applications), `install` (Studio's install folder
- * in that home, not made yet), the stand-ins, `job.zsh` (`job`, jobWith's by default), the feed (`feed`, or feedOf's of `zips`), and
- * the zips served, `zips` by build (builds 5 and 6 by default). The script is a copy whose lowest= line says `lowest`.
- * `run(args, env)` runs it as a pasted line would, under a umask of 002, which the script must set right: { status, stdout, stderr,
- * pid }. `ranLines()` gives the stand-ins' lines, `ranAny(start)` whether one starts with `start`, and `runFolders()` the names in
- * the install folder that RUN_FOLDER matches.
+ * in that home, not made yet), the stand-ins (STAND_INS, with `standIns` added or put in their place), `job.zsh` (`job`, jobWith's by
+ * default), the feed (`feed`, or feedOf's of `zips`), and the zips served, `zips` by build (builds 5 and 6 by default). The script,
+ * `script`, is a copy whose lowest= line says `lowest`. `envOf(env)` is the environment a run is given: the world's, a look at the job
+ * every tenth of a second (BRIMM_GET_EVERY 1), with `env` over it, and a name given undefined left out. `run(args, env)` runs the
+ * script as a pasted line would, under a umask of 002, which the script must set right: { status, stdout, stderr, pid }. `ranLines()`
+ * gives the stand-ins' lines, `ranAny(start)` whether one starts with `start`, and `runFolders()` the names in the install folder that
+ * RUN_FOLDER matches.
  */
-function world({ lowest = 5, job = jobWith(), zips = { 5: kit.zip5, 6: kit.zip6 }, feed } = {}) {
+function world({ lowest = 5, job = jobWith(), zips = { 5: kit.zip5, 6: kit.zip6 }, feed, standIns = {} } = {}) {
   // The script is read before the world's folder is made, so that a script that is not there leaves no folder behind.
   const text = scriptText();
   assert.match(text, /^lowest=\d+$/m, "the script's lowest= line");
@@ -245,13 +247,31 @@ function world({ lowest = 5, job = jobWith(), zips = { 5: kit.zip5, 6: kit.zip6 
   const script = join(root, "get-studio.sh");
   writeFileSync(script, text.replace(/^lowest=\d+$/m, `lowest=${lowest}`));
   writeFileSync(join(root, "job.zsh"), job);
-  for (const [name, body] of Object.entries(STAND_INS)) {
+  for (const [name, body] of Object.entries({ ...STAND_INS, ...standIns })) {
     writeFileSync(join(bin, name), body);
     chmodSync(join(bin, name), 0o755);
   }
   const ran = join(root, "ran");
   const ranLines = () => (existsSync(ran) ? readFileSync(ran, "utf8").split("\n").filter(Boolean) : []);
   const install = installRoot(home);
+  const envOf = (env = {}) =>
+    Object.fromEntries(
+      Object.entries({
+        HOME: home,
+        TMPDIR: tmp,
+        PATH: "/usr/bin:/bin",
+        BRIMM_GET_PATH: `${bin}:/usr/bin:/bin`,
+        BRIMM_GET_APPLICATIONS: apps,
+        BRIMM_GET_LIMIT: "30",
+        BRIMM_GET_END_WAIT: "10",
+        BRIMM_GET_EVERY: "1",
+        WORLD: root,
+        RAN: ran,
+        FEED_FILE: feedFile,
+        JOB_SAYS: says(5),
+        ...env
+      }).filter(([, value]) => value !== undefined)
+    );
   return {
     root,
     home,
@@ -260,24 +280,13 @@ function world({ lowest = 5, job = jobWith(), zips = { 5: kit.zip5, 6: kit.zip6 
     ran,
     feedFile,
     served,
+    script,
+    envOf,
     run: (args, env = {}) =>
       spawnSync("/bin/sh", ["-c", 'umask 002; exec /bin/zsh -f "$0" "$@"', script, ...args], {
         encoding: "utf8",
         timeout: 90000,
-        env: {
-          HOME: home,
-          TMPDIR: tmp,
-          PATH: "/usr/bin:/bin",
-          BRIMM_GET_PATH: `${bin}:/usr/bin:/bin`,
-          BRIMM_GET_APPLICATIONS: apps,
-          BRIMM_GET_LIMIT: "30",
-          BRIMM_GET_END_WAIT: "10",
-          WORLD: root,
-          RAN: ran,
-          FEED_FILE: feedFile,
-          JOB_SAYS: says(5),
-          ...env
-        }
+        env: envOf(env)
       }),
     ranLines,
     ranAny: (start) => ranLines().some((line) => line.startsWith(start)),
@@ -675,7 +684,8 @@ describe("get-studio.sh", { skip: notAMac }, () => {
 
   it("a limit that passes leaves the job running", () => {
     inWorld({ job: jobWith({ last: "exec sleep 5" }) }, (w) => {
-      const r = w.run(LINE, { BRIMM_GET_LIMIT: "1", JOB_SAYS: TAKE_OVER_SAY.putting });
+      // Two seconds, not one: a look every tenth of a second could find a limit of one second passed before the job's first line.
+      const r = w.run(LINE, { BRIMM_GET_LIMIT: "2", JOB_SAYS: TAKE_OVER_SAY.putting });
       ends(r, 1, [SAY.downloading(5), SAY.handing, TAKE_OVER_SAY.putting, SAY.still]);
       assert.equal(w.ranAny("launchctl bootout "), false);
       assert.equal(existsSync(join(w.install, JOB_FILE)), true);
@@ -691,6 +701,29 @@ describe("get-studio.sh", { skip: notAMac }, () => {
       assert.equal(existsSync(join(w.install, JOB_FILE)), true);
       assert.equal(w.runFolders().length, 1);
     });
+  });
+
+  it("looks at the job every BRIMM_GET_EVERY tenths of a second, two seconds unless that is a number above 0", () => {
+    // sleep's stand-in writes what it is asked into $WORLD/sleeps, and sleeps a tenth of a second whatever that is. The take-over's
+    // stand-in sleeps by /bin/sleep, so the file holds only the script's: its looks for the job's lines, then, after the END line, its
+    // looks for the job's end, twice as often (a second by default).
+    const sleep = `#!/bin/zsh -f\nprint -r -- "$*" >> $WORLD/sleeps\nexec /bin/sleep 0.1\n`;
+    for (const [every, look, end] of [
+      [undefined, "2.0", "1.0"],
+      ["15", "1.5", "0.8"],
+      ["0", "2.0", "1.0"],
+      ["1.5", "2.0", "1.0"]
+    ]) {
+      inWorld({ standIns: { sleep }, job: jobWith({ last: "/bin/sleep 0.3" }) }, (w) => {
+        const r = w.run(LINE, { BRIMM_GET_EVERY: every, JOB_SAYS: "END installed" });
+        ends(r, 0, [SAY.downloading(5), SAY.handing]);
+        const sleeps = readFileSync(join(w.root, "sleeps"), "utf8").split("\n").filter(Boolean);
+        const why = `BRIMM_GET_EVERY ${every}: ${sleeps.join(", ")}`;
+        assert.equal(sleeps[0], look, why);
+        assert.equal(sleeps.at(-1), end, why);
+        assert.ok(sleeps.every((asked) => asked === look || asked === end), why);
+      });
+    }
   });
 
   it("any other words say how it is called", () => {
