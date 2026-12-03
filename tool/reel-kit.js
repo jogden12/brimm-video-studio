@@ -254,9 +254,13 @@ export function npxAsks(home) {
   }
 }
 
-/** How many times the npx looks for Studio's answer, five times a second, before it gives up: six hours, longer than a worker's whole
-    job may run (four), which is as long as Studio lets any one call run (reel-kit-hf.js HF_MS). It ends long before when the run is
-    over: Studio takes its answers' folder away as it stops serving. */
+/** How many times the npx looks for Studio's answer before it gives up. Each look is a fifth of a second's sleep and a look of its own,
+    so it waits a little over six hours (about six and a quarter), longer than a worker's whole job may run (four), which is as long as
+    Studio lets any one call run (reel-kit-hf.js HF_MS). It ends long before when its runner stops: a live runner, or one stopped by a
+    signal it catches, takes the answers' folder away as it stops serving; after a runner killed outright, the next Reel Kit job or
+    `reelkit install` stops what it left and takes the folder away (stopLeftOver, clearAnswers), or this limit ends it (LEFT-1b). These
+    words are not the npx's: its text stays as it is, since the install compares it whole (reel-kit-stages.js binHolds), and a change
+    would mean `reelkit install` again on every Mac. */
 const ASK_LOOKS = 108000;
 
 /** The text of the `npx` Studio puts in Reel Kit's tools/bin (a /bin/sh script; Task 5 writes it). Reel Kit's common.py puts that
