@@ -46,6 +46,8 @@ const timedOut = (n) =>
   `Step ${n}, ${STEPS[n - 1]}, ran out of time. A question may be waiting on the Mac Studio's screen, such as macOS asking whether a program may use the keychain. Nothing more was done.`;
 const NOT_ON_MAIN = "That commit is not on origin/main, so it is not released. Merge it first.";
 const NO_SHIP_THERE = "That commit has no ship.sh of its own, so this one does not release it.";
+/** What step 1 says when the copy of ship.sh that was started is not origin/main's, its ship.js judged by its git blob. */
+const NOT_MAIN_COPY = "The ship.sh that was started is not origin/main's (its ship.js differs), so nothing was built: start ship.sh from a copy at origin/main.";
 const TESTS_FAILED = "The tests did not all pass in a clean copy of that commit, so nothing was built.";
 const NOTARY_ID = "aaaaaaaa-1111-2222-3333-444444444444";
 const notaryWaiting = (n) => `Apple has not finished with build ${n} yet. Run the same command again later: it waits on the same submission and sends nothing again.`;
@@ -563,6 +565,7 @@ export {
   timedOut,
   NOT_ON_MAIN,
   NO_SHIP_THERE,
+  NOT_MAIN_COPY,
   TESTS_FAILED,
   NOTARY_ID,
   notaryWaiting,

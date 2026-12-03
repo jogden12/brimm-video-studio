@@ -16,6 +16,7 @@ import {
   stopped,
   NOT_ON_MAIN,
   NO_SHIP_THERE,
+  NOT_MAIN_COPY,
   TESTS_FAILED,
   unfinishedThere,
   lockNotTaken,
@@ -161,6 +162,31 @@ describe("ship.sh", { skip: notAMac }, () => {
       assert.ok(ran.includes("ok.test.js early"), said(r) + w.ranText());
       assert.ok(!ran.includes("ok.test.js main"));
       assert.equal(readFileSync(join(w.run, "commit.txt"), "utf8").trim(), w.early);
+    }));
+
+  it("a started copy whose ship.js is not origin/main's stops at step 1, before anything is made, with --commit too; one that is goes on", () =>
+    inWorld((w) => {
+      // The started copy lags origin/main: its ship.js is not origin/main's, as a live checkout not yet pulled would have it. It judges
+      // the commit's launch words by its own ship.js, so it would let an older commit through: it stops after the fetch.
+      const shipJs = join(w.tool, "studio-app", "ship.js");
+      const text = readFileSync(shipJs, "utf8");
+      writeFileSync(shipJs, `${text}// An older copy.\n`);
+      for (const args of [[], ["--commit", w.early]]) {
+        w.clearRan();
+        const r = w.ship(["--version", VERSION, ...args]);
+        assert.equal(r.status, 1, said(r));
+        assert.deepEqual(lastTwo(r), [NOT_MAIN_COPY, stopped(1)]);
+        const ran = linesOf(w.ranText());
+        assert.deepEqual(ran, [`git -C ${w.repo} fetch origin main`], w.ranText());
+        assert.equal(existsSync(join(w.run, "source")), false);
+        assert.equal(existsSync(join(w.run, "commit.txt")), false);
+      }
+      // origin/main moves to a commit with that ship.js: the started copy is origin/main's now, and the release goes on.
+      w.setMain(w.commit("ship.js", () => {}));
+      w.clearRan();
+      const r = w.ship(["--version", VERSION]);
+      assert.equal(r.status, 0, said(r));
+      assert.ok(linesOf(w.ranText()).includes("ok.test.js main"), said(r) + w.ranText());
     }));
 
   it("a commit whose tests fail stops at step 2", () =>

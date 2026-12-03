@@ -7,7 +7,8 @@
 #                               [--vendor <folder>] [--sparkle <archive>] [--step-limit <step>=<seconds>]…
 #   --version     the release's version, like 1.0.5. The run's folder is <builds>/release-<version>.
 #   --commit      releases that commit of origin/main's history in place of origin/main itself, which is how a bad release is undone.
-#                 The commit must have a ship.sh of its own, and its app must know the laptops' launch words.
+#                 The commit must have a ship.sh of its own, and its app must know the laptops' launch words. Whatever the commit,
+#                 the copy started must be origin/main's: step 1 checks its ship.js against origin/main's.
 #   --print       says the ten steps and does nothing: it reads no file, starts no program and makes no folder.
 #   --builds      where each run's folder is kept (by default ~/BRIMM Video Work/App builds).
 #   --releases    the releases folder kept from one release to the next (by default ~/BRIMM Video Work/App releases).
@@ -400,6 +401,13 @@ if [[ -z $in_worktree ]]; then
   fi
 
   limited 1 git -C "$repo" fetch origin main || stop "$(stopped 1)"
+  # Step 1 judges the commit's launch words by this copy's ship.js, so this copy must be origin/main's: an older one (a live checkout
+  # not yet pulled) would let through a commit whose app does not know the words the newest one requires, --commit's older commit
+  # among them. Its ship.js is judged by its git blob against origin/main's, whatever commit is released.
+  started_js=$(git -C "$repo" hash-object -- "$here/ship.js" 2>/dev/null) &&
+    main_js=$(git -C "$repo" rev-parse --verify -q "refs/remotes/origin/main:tool/studio-app/ship.js" 2>/dev/null) &&
+    [[ -n $started_js && $started_js == "$main_js" ]] ||
+    stop_at 1 "The ship.sh that was started is not origin/main's (its ship.js differs), so nothing was built: start ship.sh from a copy at origin/main."
   if [[ -n $kept ]]; then
     c=$kept
   elif [[ -n $commit ]]; then
