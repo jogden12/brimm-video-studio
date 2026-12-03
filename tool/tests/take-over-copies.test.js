@@ -128,6 +128,27 @@ describe("Studio's copies", () => {
     });
   });
 
+  it("reads each copy with the readInfo it is given, and then never runs plutil itself", () => {
+    withWorld((w) => {
+      w.made(w.apps, APP_FILE, { build: "4" });
+      w.made(w.apps, "BRIMM Video Studio 2.app", { build: "3" });
+      w.made(join(w.home, "Applications"), APP_FILE, { build: "2" });
+      // A readInfo that answers otherwise than the Info.plists say: build 9 for the copy in Applications, another app's identifier for
+      // "BRIMM Video Studio 2.app", and nothing for the copy in the home's own folder.
+      const asked = [];
+      const readInfo = (app) => {
+        asked.push(app);
+        if (app === join(w.apps, APP_FILE)) return { id: BUNDLE_ID, build: 9 };
+        if (app === join(w.apps, "BRIMM Video Studio 2.app")) return { id: "com.example.other", build: 3 };
+        return null;
+      };
+      const list = (dir) => readdirSync(dir).sort();
+      assert.deepEqual(findCopies({ home: w.home, applications: w.apps, run: w.run, list, readInfo }), [{ path: join(w.apps, APP_FILE), build: 9, place: "Applications" }]);
+      assert.deepEqual(asked, [join(w.apps, "BRIMM Video Studio 2.app"), join(w.apps, APP_FILE), join(w.home, "Applications", APP_FILE)]);
+      assert.deepEqual(w.calls, [], "plutil is never run");
+    });
+  });
+
   it("a copy whose build cannot be read counts as older than any; one whose Info.plist cannot be read is not Studio's", () => {
     withWorld((w) => {
       const unnumbered = w.made(w.apps, APP_FILE, { build: "1.0" });
