@@ -1029,14 +1029,20 @@ describe("Reel Kit's quiet chore", () => {
       w.cleanup();
     }
 
-    // A look made in the last three hours: quiet is asked all the same, once, and the chore runs without a look.
+    // A look made in the last three hours: quiet is asked all the same, once, and the chore runs without a look. Its write keeps the
+    // rest of the record: the look's time and the last update's outcome, as `ended` wrote them, are as they were.
     w = world({ look: NEWER });
     try {
-      writeUpkeep(w.home, { version: 1, finish: null, outcome: null, looked: { at: at(NOW - HOUR) } });
+      const outcome = { code: "needs-person", build: 5, at: at(NOW - HOUR) };
+      writeUpkeep(w.home, { version: 1, finish: null, outcome, looked: { at: at(NOW - HOUR) } });
       assert.equal((await run(w)).line.next, "none");
       assert.equal(w.calls.quiet, 1);
       assert.equal(w.calls.look.length, 0);
       assert.deepEqual(w.calls.reelKit, [{ root: w.root }]);
+      const after = readUpkeep(w.home);
+      assert.equal(after.reelKit?.state, "fresh");
+      assert.deepEqual(after.looked, { at: at(NOW - HOUR) });
+      assert.deepEqual(after.outcome, outcome);
     } finally {
       w.cleanup();
     }
