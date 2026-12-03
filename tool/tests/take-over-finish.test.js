@@ -1292,7 +1292,8 @@ describe("take-over.js swap", () => {
       assert.equal(existsSync(updatingFile(w.home)), false, "the marker taken away");
       assert.equal(w.kicks, 1);
     });
-    // A signal during a swap that puts the old copy back (the check refused): the old copy is in place, and the run ends with 129.
+    // A signal during a swap that puts the old copy back (the check refused): the old copy is in place, the swap's own sentence and
+    // its END are written as without a signal, and the run ends with 129.
     await withWorld({ verify: 1 }, async (w) => {
       const s = holdOf(w);
       const before = treeOf(w.apps);
@@ -1301,12 +1302,57 @@ describe("take-over.js swap", () => {
         s.handlers.SIGHUP();
         return copy(from, to);
       };
-      const { code, lines } = await w.go(SWAP);
+      const { code, said, lines } = await w.go(SWAP);
       assert.equal(code, 129);
+      assert.deepEqual(s.exits, [], "not ended at once");
       assert.deepEqual(treeOf(w.apps), before, "the old copy is where it was");
-      assert.deepEqual(lines, [SAY.putting], "no END");
+      assert.deepEqual(said, ENDED);
+      assert.deepEqual(lines, [SAY.putting, SAY.swapFailed, "END failed"]);
       assert.equal(existsSync(runLockFile(w.home)), false);
       assert.equal(existsSync(updatingFile(w.home)), false);
+      assert.deepEqual([w.finished, w.opened], [[], []]);
+    });
+  });
+
+  it("a signal during a swap that ends stranded or locked says the swap's own sentence and its END, then ends with 128 and its number", async () => {
+    // TERM comes while the new copy is being copied in, and the swap ends stranded: the old copy hidden, nothing at the app's name.
+    await withWorld({ record: true }, async (w) => {
+      const s = holdOf(w);
+      w.fail.set(keyOf("rename", NEW_NAME, APP_FILE), "EACCES");
+      w.fail.set(keyOf("rename", OLD_NAME, APP_FILE), "EACCES");
+      const copy = w.copy;
+      w.copy = (from, to) => {
+        s.handlers.SIGTERM();
+        return copy(from, to);
+      };
+      const { code, said, lines } = await w.go(SWAP);
+      assert.equal(code, 143);
+      assert.deepEqual(s.exits, [], "not ended at once");
+      assert.deepEqual(said, ENDED);
+      assert.deepEqual(lines, [SAY.putting, SAY.stranded("Applications"), "END failed"]);
+      assert.deepEqual(readdirSync(w.apps), [OLD_NAME], "the old copy, hidden, alone");
+      assert.equal(existsSync(runLockFile(w.home)), false, "the lock let go");
+      assert.equal(existsSync(updatingFile(w.home)), false, "the marker taken away");
+      assert.equal(w.kicks, 1);
+      assert.deepEqual([w.finished, w.opened, inTrash(w)], [[], [], []]);
+    });
+    // INT comes during a swap whose rename aside is refused (EACCES): the locked sentence, END refused, and 130.
+    await withWorld({ record: true }, async (w) => {
+      const s = holdOf(w);
+      w.fail.set(keyOf("rename", APP_FILE, OLD_NAME), "EACCES");
+      const copy = w.copy;
+      w.copy = (from, to) => {
+        s.handlers.SIGINT();
+        return copy(from, to);
+      };
+      const { code, lines } = await w.go(SWAP);
+      assert.equal(code, 130);
+      assert.deepEqual(s.exits, [], "not ended at once");
+      assert.deepEqual(lines, [SAY.putting, SAY.locked("Applications"), "END refused"]);
+      assert.equal(buildIn(w.old), "4", "the old copy is as it was");
+      assert.equal(existsSync(runLockFile(w.home)), false);
+      assert.equal(existsSync(updatingFile(w.home)), false);
+      assert.deepEqual([w.finished, w.opened], [[], []]);
     });
   });
 

@@ -34,7 +34,8 @@
 // and in begin's and the swap's waits, where nothing has been changed, a signal ends the run at once, letting go only what it took.
 // From the swap's mend on it is only noted, and heard at the next safe point: the swap's two renames are synchronous, so they end
 // whole or put back, and the finish's engine is let run to its end; then the run lets the lock and the marker go and ends, starting
-// no further step. A run a signal ends writes no END: get-studio.sh says from the two Applications folders how far it got.
+// no further step. A run a signal ends writes no END, but a swap that ended refused, stranded or failed, which says its own sentence
+// and END first: get-studio.sh says from the two Applications folders how far it got.
 // What the person reads goes to the result file, take-over.txt: one sentence a line, and END <code> last, which get-studio.sh prints
 // as it comes. stdout carries only the one line the Swift half reads, and the usage line goes to stderr.
 import { spawnSync } from "node:child_process";
@@ -129,10 +130,11 @@ export const ENDING_SIGNALS = Object.freeze([
  * until a signal comes, then the code of the first. While a phase has set `atOnce` to a function, a signal ends the run at once:
  * `atOnce` lets go what the run holds, and the program ends (`exit`, process.exit unless given) with the code. may sets it, and begin
  * and the swap for their waits, where nothing has been changed yet. While it is null, from the swap's mend on, the signal is only
- * noted, and the swap ends with the code at its next safe point (signalHeard): once swapIn has returned, whole or put back, since it
- * is synchronous and a handler runs only after it; before the finish or the window; and once the finish's engine has run to its end.
- * launchd's own limit, after which it kills, stays the backstop. A run a signal ends writes no END, so get-studio.sh says from the two
- * Applications folders how far it got. It prints nothing.
+ * noted, and the swap ends with the code at its next safe point (signalHeard): once swapIn has returned, whole, put back or
+ * stranded, since it is synchronous and a handler runs only after it; before the finish or the window; and once the finish's engine
+ * has run to its end. launchd's own limit, after which it kills, stays the backstop. A run a signal ends writes no END, so
+ * get-studio.sh says from the two Applications folders how far it got; but a swap that ended refused, stranded or failed says its own
+ * sentence and writes its END first, as without a signal, and only then ends with the code. It prints nothing.
  */
 export function holdSignals({ on = (signal, f) => process.on(signal, f), exit = (code) => process.exit(code) } = {}) {
   const hold = { code: null, atOnce: null };
@@ -700,9 +702,10 @@ function earlyWritten(home) {
  * 9. On any other Mac, the new copy's window, to set the Mac up.
  * Nothing boots a job out or loads one. It gives 0 once its END was written, and 1 otherwise.
  * A signal (holdSignals) during 1 to 4, or 5's look before the mend, ends it at once, letting the lock go and taking the marker away.
- * From the mend on it is only noted: once swapIn has returned, whole or put back, before the finish or the window, and once the
- * finish has run to its end, a signal heard lets the lock go and takes the marker away, and the swap ends with 128 and the signal's
- * number, writing no END and starting no further step.
+ * From the mend on it is only noted: once swapIn has returned, whole, put back or stranded, before the finish or the window, and
+ * once the finish has run to its end, a signal heard lets the lock go and takes the marker away, and the swap ends with 128 and the
+ * signal's number, writing no END and starting no further step. A swapIn that ended refused, stranded or failed is the exception: its
+ * sentence and its END are written first, as without a signal, and then the swap ends with 128 and the signal's number.
  */
 async function swap(p) {
   const { home, holder, kick, run } = p;
@@ -781,11 +784,23 @@ async function swap(p) {
     trash,
     fs: p.fs
   });
-  // swapIn is synchronous, so a signal that came during it is heard only now, with the swap whole or put back.
-  if (await signalHeard(p)) return signalled();
-  if (swapped.state === "refused") return stop(swapped.code === "EACCES" ? TAKE_OVER_SAY.locked(target.words) : TAKE_OVER_SAY.refused, "refused");
-  if (swapped.state === "stranded") return stop(TAKE_OVER_SAY.stranded(target.words), "failed");
-  if (swapped.state !== "done") return stop(TAKE_OVER_SAY.swapFailed, "failed");
+  // swapIn is synchronous, so a signal that came during it is heard only now, with the swap whole, put back or stranded. A swap that
+  // did not end done says its own sentence and writes its END first, as without a signal, so that the person hears where the old copy
+  // is; then a signal heard ends the run with its code.
+  const heard = await signalHeard(p);
+  const notDone =
+    swapped.state === "refused"
+      ? [swapped.code === "EACCES" ? TAKE_OVER_SAY.locked(target.words) : TAKE_OVER_SAY.refused, "refused"]
+      : swapped.state === "stranded"
+        ? [TAKE_OVER_SAY.stranded(target.words), "failed"]
+        : swapped.state !== "done"
+          ? [TAKE_OVER_SAY.swapFailed, "failed"]
+          : null;
+  if (notDone !== null) {
+    const status = stop(...notDone);
+    return heard ? p.hold.code : status;
+  }
+  if (heard) return signalled();
   if (swapped.old === "trashed") say(TAKE_OVER_SAY.trashed(target.words));
   else if (swapped.old === "left") say(TAKE_OVER_SAY.hidden(target.words));
 
