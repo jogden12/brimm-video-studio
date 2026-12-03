@@ -15,10 +15,12 @@
 // kitInHand gives the chore its kit: the one already on this Mac at the pin, or the shared zip in BRIMM Video, unpacked into a folder
 // of this Mac's own; the zip being there at all is the switch.
 //
-// Nothing here reaches the network or starts a program by itself: `programs` are given (absolute paths: Studio's node, npm, ffmpeg
-// and ffprobe from findPrograms, curl, /bin/sh, tar, and ditto as `unzip`), `run` starts them and `fetch` downloads, by default
-// curlFetch's `curl -q -fsSL --proto =https --proto-redir =https` with its limits, through setup/install.js runProgram. Tests give
-// stand-ins for all of them.
+// Nothing here reaches the network by itself, and the one program started by itself is `/bin/cp -c`: on a Mac, a runner that keeps
+// its downloads' parts (quietStep, setUpCutout) clones each kept part into its place with it, started by reel-kit-stages.js placed
+// (dropbox.js cloneFile) and not through `run`. Every other program is given in `programs` (absolute paths: Studio's node, npm,
+// ffmpeg and ffprobe from findPrograms, curl, /bin/sh, tar, and ditto as `unzip`), `run` starts them and `fetch` downloads, by
+// default curlFetch's `curl -q -fsSL --proto =https --proto-redir =https` with its limits, through setup/install.js runProgram. Tests
+// give stand-ins for all of these.
 import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { updatingWhy } from "./busy.js";
@@ -262,12 +264,13 @@ export const CUTOUT_WHY = Object.freeze({
     - "done": the cutout stage's own `make` ran (reel-kit-stages.js), and the cutout is now whole where HyperFrames looks.
     - "failed": a download wasn't the pin's or couldn't be had, tar failed, the time limit passed ("timedOut") or `signal` said stop
       ("stopped"). The cutout is left exactly as it was (none, or the one in use), and nothing half made is left.
-    It asks nothing and shows nothing: it runs no program but `tar` (each with nothing to read from: runCaptured), fetches nothing but
-    the pin's addresses, opens no window and needs no yes. It downloads cutoutDownloadBytes (the model is copied instead when the one
-    in use is already the pin's), and gives up after `timeoutMs` (CUTOUT_MS by default), stopping the download it is in. Each
-    download's part is kept until the cutout is whole, the whole ones too (reel-kit-stages.js fetchChecked), so that the next run
-    fetches nothing it had whole and goes on from the one that was cut. `fetch` and `run` must end when the signal they are given says
-    stop, as curlFetch and runCaptured do.
+    It asks nothing and shows nothing: through `run` it runs no program but `tar` (each with nothing to read from: runCaptured); on a
+    Mac, reel-kit-stages.js placed starts `/bin/cp -c` itself (dropbox.js cloneFile), which asks nothing, to clone each kept part into
+    its place; it fetches nothing but the pin's addresses, opens no window and needs no yes. It downloads cutoutDownloadBytes (the
+    model is copied instead when the one in use is already the pin's), and gives up after `timeoutMs` (CUTOUT_MS by default), stopping
+    the download it is in. Each download's part is kept until the cutout is whole, the whole ones too (reel-kit-stages.js
+    fetchChecked), so that the next run fetches nothing it had whole and goes on from the one that was cut. `fetch` and `run` must end
+    when the signal they are given says stop, as curlFetch and runCaptured do.
     It is safe to stop halfway, or to kill, and to run again: it builds in `tools/cutout.new` and swaps it in last, whole, so a part
     made before is never taken as installed (cutoutReady reads only `tools/cutout`, and checks its model's SHA-256); the next run
     takes away a `.new`, and finds a `.old` (a run killed in its swap) whole or not: put back when the cutout is not whole, taken

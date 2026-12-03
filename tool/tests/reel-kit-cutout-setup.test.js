@@ -84,12 +84,13 @@ describe("setUpCutout: the cutout set up with no one there", () => {
     assert.equal(cutoutDownloadBytes(w.pin), w.pin.cutout.model.bytes + w.pin.cutout.packages.reduce((n, p) => n + p.bytes, 0));
   });
 
-  it("sets the cutout up, runs nothing but the pinned tar, fetches nothing but the pin's addresses, and lets the Mac's worker lock go", async () => {
+  it("sets the cutout up, runs no program through `run` but the pinned tar, fetches nothing but the pin's addresses, and lets the Mac's worker lock go", async () => {
     const w = world();
     assert.deepEqual(await w.set(), { state: "done", why: "" });
     assert.equal(cutoutReady(w.home, w.pin), true);
     assert.deepEqual(w.fetched, [w.pin.cutout.model.url, ...w.pin.cutout.packages.map((p) => p.url)]);
-    // Asks nothing and shows nothing: no program but tar, each run with nothing to read from (runCaptured gives none), and no window.
+    // Asks nothing and shows nothing: no program run through `run` but tar, each with nothing to read from (runCaptured gives none),
+    // and no window. (On a Mac, placed starts /bin/cp -c itself, not through `run`, to clone each kept part: the head comment.)
     assert.deepEqual([...new Set(w.ran.map((r) => r.program))], [w.tar]);
     assert.ok(w.ran.every((r) => r.args[0] === "-xzf"));
     assert.deepEqual(w.leftovers(), []);
