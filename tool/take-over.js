@@ -737,8 +737,9 @@ async function swap(p) {
     endUpdating({ home, kick });
     return swapEnded(p, sentence, code);
   };
-  // Each long step writes the marker first, so that it never lapses in the middle of the swap: each such step is well under the two
-  // minutes the marker is live for, the copy too, which COPY_CHILD_MS ends before then.
+  // Each long step writes the marker first, so that it does not lapse in the middle of the swap: each such step has a limit of its
+  // own, the copy COPY_CHILD_MS and a Trash TRASH_CHILD_MS, both under the two minutes the marker is live for. The check's limit
+  // (satisfies') is the two minutes themselves, so a check that runs to its limit ends as the marker lapses.
   const marked =
     (f) =>
     (...args) => {
