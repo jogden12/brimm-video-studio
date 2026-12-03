@@ -17,6 +17,8 @@ import {
   runZipChanged,
   LOG_NOT_FETCHED,
   checkFailed,
+  SIGNER,
+  spctlKept,
   otherCommit,
   worktreeStuck,
   worktreeNotAt,
@@ -233,6 +235,24 @@ describe("ship.sh", { skip: notAMac }, () => {
         const r = w.ship(["--version", VERSION], more);
         assert.equal(r.status, 1, `${check}: ${said(r)}`);
         assert.deepEqual(lastTwo(r), [checkFailed(check), stopped(7)], said(r));
+      });
+    }
+  });
+
+  it("spctl's own words, which name the identity that signed the app, are never printed: a refusal says where they are kept", () => {
+    // spctl refuses the copy and ends with 3, as the real one does, or accepts it from another source than Notarized Developer ID;
+    // either way its words on stderr end with the origin= line that names the made-up signer.
+    for (const more of [{ SPCTL_REFUSES: "1", SPCTL_SAYS: "source=Unnotarized Developer ID" }, { SPCTL_SAYS: "source=Developer ID" }]) {
+      inWorld((w) => {
+        const r = w.ship(["--version", VERSION], more);
+        const why = `${JSON.stringify(more)}\n${said(r)}`;
+        assert.equal(r.status, 1, why);
+        assert.ok(!said(r).includes("Developer ID Application"), why);
+        assert.ok(!said(r).includes("ABCDE12345"), why);
+        assert.deepEqual(linesOf(r.stdout).slice(-3), [spctlKept(w.run), checkFailed("spctl, which must say Notarized Developer ID"), stopped(7)], why);
+        // The file the sentence names holds spctl's words, the signer among them, and the run stopped at spctl: no check after it ran.
+        assert.ok(readFileSync(join(w.run, "spctl.txt"), "utf8").includes(`origin=${SIGNER}\n`), why);
+        assert.ok(!linesOf(w.ranText()).some((l) => l.startsWith("syspolicy_check ")), w.ranText());
       });
     }
   });

@@ -581,7 +581,8 @@ limited_all_into 7 $run/spctl.txt spctl -a -t exec -vv "$copy"
 spctl_code=$?
 spctl_said=$(<$run/spctl.txt)
 if (( spctl_code != 0 )) || [[ $spctl_said != *"source=Notarized Developer ID"* ]]; then
-  say "$spctl_said"
+  # spctl's own lines name the identity that signed the app (origin=), which is never printed: only where they are kept is said.
+  say "What spctl said is in $run/spctl.txt."
   check_failed "spctl, which must say Notarized Developer ID"
 fi
 limited 7 syspolicy_check distribution "$copy" || check_failed "syspolicy_check distribution"

@@ -54,6 +54,10 @@ const runZipChanged = (run, file) =>
   `${run}/${file} was kept for another zip than the one in ${run}/out, so this run neither waits on Apple nor sends anything again. Remove ${run} and run the same command again.`;
 const LOG_NOT_FETCHED = "Apple's log could not be fetched.";
 const checkFailed = (check) => `The zip's app did not pass ${check}.`;
+/** The made-up identity that signed the copy, as spctl's stand-in names it: never printed by a run. */
+const SIGNER = "Developer ID Application: Made Up (ABCDE12345)";
+/** What a run says when spctl refuses the zip's app: where spctl's own words are kept, never the words. */
+const spctlKept = (run) => `What spctl said is in ${run}/spctl.txt.`;
 const otherCommit = (run, kept) => `${run} is a release of ${kept} that Apple has been asked about. Remove ${run} to release another commit as ${VERSION}.`;
 const worktreeStuck = (run, c) => `The worktree in ${run} is not at ${c} and could not be taken away. Remove ${run}/source and run the same command again.`;
 const worktreeNotAt = (run, c) => `The worktree in ${run} is not at ${c}, so nothing was tested or built. Remove ${run}/source and run the same command again.`;
@@ -380,8 +384,10 @@ esac
 exit 1
 `,
   );
-  // codesign, syspolicy_check and gktool pass unless their FAIL_ variable is set; spctl says what SPCTL_SAYS says, on stderr. codesign,
-  // given -dv, says the signature's team on stderr as the real one does: TEAMTEST01, or what TEAM_SAYS says.
+  // codesign, syspolicy_check and gktool pass unless their FAIL_ variable is set. spctl says on stderr, as the real one given -vv does,
+  // that the copy is accepted, what SPCTL_SAYS says, and the identity that signed it (`origin=` and SIGNER); with SPCTL_REFUSES set, it
+  // says the copy is rejected and ends with 3. codesign, given -dv, says the signature's team on stderr as the real one does:
+  // TEAMTEST01, or what TEAM_SAYS says.
   standIn(bin, "codesign", `echo "codesign $*" >> "$RAN"\n[ "$1" = -dv ] && echo "TeamIdentifier=\${TEAM_SAYS:-TEAMTEST01}" >&2\n[ -z "\${FAIL_CODESIGN:-}" ]\n`);
   for (const [name, fail] of [
     ["syspolicy_check", "FAIL_SYSPOLICY_CHECK"],
@@ -389,7 +395,16 @@ exit 1
   ]) {
     standIn(bin, name, `echo "${name} $*" >> "$RAN"\n[ -z "\${${fail}:-}" ]\n`);
   }
-  standIn(bin, "spctl", `echo "spctl $*" >> "$RAN"\necho "$5: accepted" >&2\necho "\${SPCTL_SAYS:-source=Notarized Developer ID}" >&2\n`);
+  standIn(
+    bin,
+    "spctl",
+    `echo "spctl $*" >> "$RAN"
+if [ -n "\${SPCTL_REFUSES:-}" ]; then echo "$5: rejected" >&2; else echo "$5: accepted" >&2; fi
+echo "\${SPCTL_SAYS:-source=Notarized Developer ID}" >&2
+echo "origin=${SIGNER}" >&2
+[ -z "\${SPCTL_REFUSES:-}" ] || exit 3
+`,
+  );
   // cf r2 objects put <key> … --file <file> … copies the file to $BUCKET/<key>. It writes other bytes there in its place when the key
   // ends with $CF_CORRUPT, and ends with 1 when it ends with $CF_FAIL. When the key ends with $CF_FAIL_AFTER it copies the file and then
   // ends with 1, and when it ends with $CF_SLEEPS it copies the file and then sleeps, as a cf whose object landed before it failed. With CF_MOVE_FEED set, putting the zip also copies that file over
@@ -555,6 +570,8 @@ export {
   runZipChanged,
   LOG_NOT_FETCHED,
   checkFailed,
+  SIGNER,
+  spctlKept,
   otherCommit,
   worktreeStuck,
   worktreeNotAt,
