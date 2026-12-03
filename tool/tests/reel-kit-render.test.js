@@ -1310,6 +1310,10 @@ describe("what a render starts in a session of its own goes with it", () => {
       signals.emit("SIGTERM");
       const r = await rendering;
       assert.equal(r.ok, false);
+      // A stop from outside (a restart, a log-out) is no broken render: it is recorded stopped, and she is told to say it again (LBS-N1).
+      assert.equal(r.why, RENDER_SAY.stopped);
+      assert.doesNotMatch(RENDER_SAY.stopped, /ask Jason/);
+      assert.equal(readState(w.dir).lastRender.why, "stopped");
       assert.deepEqual(ended, [{ signal: "SIGTERM", record: false, lock: false, answers: false }], "the Mac let go of first, then the end");
       await wait(() => !running(call) && !running(render), "the call and the render went with it");
       for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) assert.equal(signals.listenerCount(signal), 0, signal);

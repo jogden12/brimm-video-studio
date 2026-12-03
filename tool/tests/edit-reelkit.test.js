@@ -888,6 +888,18 @@ describe("a run her chat started, its number another process's by now (seam-1)",
     assert.deepEqual((await reelkit(w, ["status", FOLDER])).said, [`Reel 2: its Reel Kit edit didn't start. ${EDIT_SAY.waited}`]);
   });
 
+  it("says a render stopped from outside (a restart, a log-out) can be said again, with no ask Jason (LBS-N1)", async () => {
+    const w = world({ edits: [{ n: 2 }] });
+    const dir = w.dirOf(2);
+    writeFileSync(join(dir, "edit.py"), `TITLE = "Know your costs"\n`);
+    mkdirSync(join(dir, "public"), { recursive: true });
+    writeFileSync(join(dir, "public", "index.html"), "<html>the composition</html>\n");
+    writeState(dir, { ...readState(dir), state: "ready", job: "finalize", step: "ready", approved: { at: "2026-11-23T10:00:00.000Z" }, fingerprint: compositionFingerprint(dir), lastRender: { at: "2026-12-02T10:00:00.000Z", qa: "", why: "stopped" } });
+    assert.deepEqual((await reelkit(w, ["status", FOLDER])).said, [`Reel 2 (lo-fi, version 1): ${EDIT_SAY.renderStopped}`]);
+    assert.doesNotMatch(EDIT_SAY.renderStopped, /ask Jason/);
+    assert.match(EDIT_SAY.renderStopped, /say "render" again/);
+  });
+
   it("says a render that waited longer than any job holds the Mac rendered nothing, and hands the render its limit", async () => {
     const w = world({ edits: [{ n: 2 }] });
     const dir = w.dirOf(2);

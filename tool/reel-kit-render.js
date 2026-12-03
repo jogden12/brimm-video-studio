@@ -77,6 +77,7 @@ export const RENDER_SAY = Object.freeze({
   waited: "It waited hours for this Mac while another Reel Kit job held it, so it wasn't rendered: say it again.",
   qaFailed: "Reel Kit's own checks of the render didn't pass, so nothing was kept as an export: ask Jason.",
   failed: "The render didn't finish, so nothing was kept as an export: ask Jason.",
+  stopped: "The render was stopped before it finished (the Mac restarted or logged out, or its run was stopped), so nothing was kept as an export: say it again.",
   open: "It is open in HyperFrames or another app on this Mac, so it wasn't rendered: close it there first, then say it again.",
   own: "The render left something in its project that isn't Reel Kit's, so nothing was kept as an export: ask Jason.",
   oddRender: "The render didn't come out as Reel Kit makes one, so nothing was kept as an export: ask Jason.",
@@ -737,7 +738,8 @@ async function renderOnce(ctx, { dir, entry }, deps, stopped) {
     if (planted.length) return leave({ state: "failed", why: "own", lastRender: { ...last, qa: "", why: "own" } }, RENDER_SAY.own);
     if (ran.code !== 0 || !plainFile(join(clone, "renders", `${name}.mp4`))) {
       const qa = /QA failed/.test(ran.out);
-      const failed = qa ? "qa" : ran.timedOut ? "time" : "error";
+      // A stop from outside (a restart, a log-out: catchStops, LEFT-1a) is no broken render: she says it again (LBS-N1).
+      const failed = qa ? "qa" : ran.timedOut ? "time" : stopped.by ? "stopped" : "error";
       const ended = `ended ${ran.code ?? ran.signal} (${failed})${stopped.by ? `, Studio's run of it stopped by ${stopped.by}` : ""}`;
       const file = renderOutFile(home, slug);
       try {
@@ -746,7 +748,7 @@ async function renderOnce(ctx, { dir, entry }, deps, stopped) {
       } catch (e) {
         log(`Reel Kit's render of ${slug} ${ended}; what it printed could not be kept: ${e.code || "unwritten"}.`);
       }
-      return leave({ lastRender: { ...last, qa: qa ? "failed" : "", why: failed } }, qa ? RENDER_SAY.qaFailed : RENDER_SAY.failed);
+      return leave({ lastRender: { ...last, qa: qa ? "failed" : "", why: failed } }, qa ? RENDER_SAY.qaFailed : failed === "stopped" ? RENDER_SAY.stopped : RENDER_SAY.failed);
     }
     // A job that took the edit while it rendered (its state no longer ready) is left its own: this render is of an edit no longer there.
     if (readState(dir)?.state !== "ready") {
