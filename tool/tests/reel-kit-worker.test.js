@@ -3017,3 +3017,26 @@ describe("a worker's run stopped by a signal (LEFT-1a)", () => {
     });
   }
 });
+
+describe("the copies WORKER.md asks for are copies the worker's own settings let run (F1)", () => {
+  // Claude Code 2.1.334, with autoAllowBashIfSandboxed false, checks every `/bin/cp` itself before the allow list: it refuses any flag
+  // (`-R` among them) and any source outside the project. With it true, Studio's guard (copyAnswer) and the OS sandbox judge a copy.
+  // No test runs the real claude, so this one keeps the two in step; the real-worker check before RK7 copies for real.
+  it("prescribes no copy that Claude Code refuses, and a guard that still keeps every copy in the project", { todo: "Jason's decision A (F1): until it is made, WORKER.md asks for copies Claude Code 2.1.334 refuses" }, () => {
+    const w = world();
+    const facts = factsOf(w.home, settingsOf(w.home), { tmp: "/private/tmp", uid: 501 });
+    const settings = workerSettings({ checkout: CHECKOUT, node: process.execPath, ...w.ctx, facts, tmp: workerTmp(w.home, SLUG) });
+    const text = readFileSync(join(CHECKOUT, "tool", "reel-kit", "WORKER.md"), "utf8");
+    if (settings.sandbox.autoAllowBashIfSandboxed !== true) {
+      assert.doesNotMatch(text, /\/bin\/cp (?:\[-R\]|-R)/u, "a folder copied with -R");
+      for (const block of text.split(/\n(?=\s*- )/u).filter((b) => b.includes("/bin/cp"))) {
+        assert.doesNotMatch(block, /`KIT`|KIT\/|REEL_KIT_HOME|HOME\/|the library/u, `a copy from outside the project: ${block.trim().slice(0, 120)}`);
+      }
+    } else {
+      const { project, kit } = w;
+      assert.equal(answer(w, bash(`/bin/cp -R ${q(join(kit, "cards", "scissors"))} ${q(join(w.home, "elsewhere"))}`, project)), "deny", "a library card out of the project");
+      assert.equal(answer(w, bash(`/bin/cp ${q(join(project, "public", "a.png"))} ${q(join(w.home, "a.png"))}`, project)), "deny", "a file of the project out of it");
+      assert.equal(answer(w, bash(`/bin/cp -R ${q(join(kit, "cards", "scissors"))} ${q(join(project, "cards", "c1", "scissors"))}`, project)), "pass", "a library card into a card's folder");
+    }
+  });
+});
