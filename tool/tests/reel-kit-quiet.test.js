@@ -10,13 +10,16 @@ import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, re
 import { dirname, join, relative } from "node:path";
 import { PIN, binDir, hfCli, kitDir, npxShim, reelKitHome } from "../reel-kit.js";
 import { workFolder } from "../settings.js";
-import { idleWhy, markUpdating } from "../busy.js";
+import { idleWhy, markUpdating, updatingFile } from "../busy.js";
 import { takeEpisodeLock } from "../detached.js";
 import { FREE_FLOOR } from "../health.js";
 import { kitMatches, pathsOf, placed } from "../reel-kit-stages.js";
 import { DROP_WHY } from "../reel-kit-drop.js";
+import { answersDirOf } from "../reel-kit-hf.js";
+import { macWorkerFile } from "../reel-kit-worker.js";
+import { reelKitChore } from "../upkeep.js";
 import {
-  INSTALL_WHY, QUIET_FLOOR, QUIET_ORDER, QUIET_ROOM, QUIET_STEP_MS, QUIET_WHY, SHARED_KIT, cutoutReady, installLockFile, installPlan, installUnfinishedFile,
+  INSTALL_WHY, QUIET_COMMAND, QUIET_FLOOR, QUIET_ORDER, QUIET_ROOM, QUIET_STEP_MS, QUIET_WHY, SHARED_KIT, cutoutReady, installLockFile, installPlan, installUnfinishedFile,
   kitInHand, pinnedDropOf, quietStep, reelKitReady, runCaptured, sharedKitZip, takeAwayScratch, workerLockOf
 } from "../reel-kit-install.js";
 import { CREDIT, NODE, leftovers, sha, world } from "./reel-kit-world.js";
@@ -604,6 +607,115 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     assert.deepEqual(await step(w, { now: now(NOW + 180000) }), { state: "done", stage: "kit", why: "", reason: "", credit: "", done: 1, total: TOTAL, code: null });
   });
 
+  it("calls afterLocks once it holds both locks and has passed the marker's look, before anything of the stage is touched, and never when it skips", async () => {
+    const w = world();
+    const r = recorded(w);
+    let hooks = 0;
+    const counting = { afterLocks: () => hooks++, run: r.run, fetch: r.fetch };
+    // Nothing done: no kit in hand, a plan refused, a job or an install holding Reel Kit, or an update's live marker. Nothing is
+    // touched, so nothing is stopped.
+    assert.equal((await step(w, { ...counting, drop: null })).reason, "noKit");
+    assert.equal((await step(w, { ...counting, drop: { ...w.drop, fingerprint: `sha256-${"2".repeat(64)}` } })).reason, "refused");
+    mkdirSync(dirname(workerLockOf(w.home)), { recursive: true });
+    const job = takeEpisodeLock(workerLockOf(w.home), "reelkit --now start", () => true);
+    assert.equal((await step(w, counting)).reason, "busy");
+    rmSync(workerLockOf(w.home));
+    const install = takeEpisodeLock(installLockFile(w.home), "reelkit install", () => true);
+    assert.equal((await step(w, counting)).reason, "busy");
+    rmSync(installLockFile(w.home));
+    assert.ok(job.taken && install.taken);
+    const NOW = Date.now();
+    assert.ok(markUpdating({ home: w.home, now: NOW }));
+    assert.equal((await step(w, { ...counting, now: () => NOW + 1000 })).reason, "updating");
+    rmSync(updatingFile(w.home));
+    assert.equal(hooks, 0);
+    assert.deepEqual(r.calls, []);
+    assert.ok(noLocks(w));
+    assert.ok(!existsSync(kitDir(w.home, "1.2.0")));
+
+    // A stage: what a chat's install killed in its python stage's swap left (its mark, and the Python in use set aside as .old) is
+    // still as it was when the hook runs, both locks are held, and no run, fetch or keeping awake has come before it.
+    await upTo(w, "kit");
+    const p = pathsOf(w.home, w.pin, "1.2.0");
+    mkdirSync(`${p.pythonDir}.old`, { recursive: true });
+    writeFileSync(join(`${p.pythonDir}.old`, "made-by"), "the Python in use\n");
+    mkdirSync(dirname(installUnfinishedFile(w.home)), { recursive: true });
+    writeFileSync(installUnfinishedFile(w.home), "1.2.0\n");
+    const events = [];
+    const seen = [];
+    const lockText = (file) => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null);
+    const watched = {
+      afterLocks: () => {
+        seen.push({ before: [...events], install: lockText(installLockFile(w.home)), worker: lockText(workerLockOf(w.home)), aside: existsSync(join(`${p.pythonDir}.old`, "made-by")), mark: existsSync(installUnfinishedFile(w.home)) });
+        events.push("hook");
+      },
+      keepAwake: () => events.push("awake"),
+      run: (program, args, options) => (events.push("run"), runCaptured(program, args, options)),
+      fetch: (url, dest, options) => (events.push("fetch"), w.fetch(url, dest, options))
+    };
+    assert.deepEqual(await step(w, watched), { state: "done", stage: "python", why: "", reason: "", credit: "", done: 2, total: TOTAL, code: null });
+    assert.equal(seen.length, 1);
+    const [at] = seen;
+    assert.deepEqual(at.before, []);
+    assert.deepEqual([at.install?.pid, at.install?.command, at.worker?.pid, at.worker?.command], [process.pid, QUIET_COMMAND, process.pid, QUIET_COMMAND]);
+    assert.deepEqual([at.aside, at.mark], [true, true]);
+    assert.equal(events[0], "hook");
+    assert.ok(events.includes("awake") && events.includes("run"), events.join(" "));
+    assert.ok(!existsSync(installUnfinishedFile(w.home)));
+    assert.ok(noLocks(w));
+
+    // A wait for room has held both locks and passed the marker's look: the hook ran, once, before it waited.
+    seen.length = 0;
+    assert.equal((await step(w, { ...watched, free: () => 0 })).reason, "room");
+    assert.equal(seen.length, 1);
+    // A caller that holds the Mac's worker lock itself (lockHeld): once, with Reel Kit's install lock held and the caller's lock left
+    // to it.
+    const mine = takeEpisodeLock(workerLockOf(w.home), "upkeep's chore", () => true);
+    assert.ok(mine.taken);
+    seen.length = 0;
+    assert.equal((await step(w, { ...watched, lockHeld: true })).stage, "venv");
+    assert.equal(seen.length, 1);
+    assert.deepEqual([seen[0].install?.command, seen[0].worker?.command], [QUIET_COMMAND, "upkeep's chore"]);
+    assert.equal(readFileSync(workerLockOf(w.home), "utf8"), mine.text);
+    rmSync(workerLockOf(w.home));
+  });
+
+  it("a hook that throws fails the call before anything of the stage is touched, as a chat's install sets nothing up when its stop fails, and lets both locks go", async () => {
+    const w = world();
+    await upTo(w, "kit");
+    // What a killed chat install left, which a call puts right before its stage: still as it was after a hook that throws.
+    const p = pathsOf(w.home, w.pin, "1.2.0");
+    mkdirSync(`${p.pythonDir}.old`, { recursive: true });
+    writeFileSync(join(`${p.pythonDir}.old`, "made-by"), "the Python in use\n");
+    mkdirSync(dirname(installUnfinishedFile(w.home)), { recursive: true });
+    writeFileSync(installUnfinishedFile(w.home), "1.2.0\n");
+    const r = recorded(w);
+    const awake = [];
+    const failed = { state: "failed", stage: "", why: QUIET_WHY.failed, reason: "failing", credit: "", done: 0, total: 0, code: null };
+    // Thrown at once, or a promise that rejects with what a failed download carries: neither's curl code, line or staleness is taken.
+    const faults = [
+      () => {
+        throw new Error("the stop failed");
+      },
+      async () => {
+        throw Object.assign(new Error("the stop failed"), { code: "EPERM", curl: 22, stale: true, line: "A line of its own." });
+      }
+    ];
+    for (const afterLocks of faults) {
+      assert.deepEqual(await step(w, { afterLocks, run: r.run, fetch: r.fetch, keepAwake: (pid) => awake.push(pid) }), failed);
+      assert.ok(noLocks(w));
+    }
+    assert.doesNotMatch(failed.why, /internet/);
+    assert.deepEqual([r.calls, awake], [[], []]);
+    assert.ok(existsSync(join(`${p.pythonDir}.old`, "made-by")));
+    assert.ok(existsSync(installUnfinishedFile(w.home)));
+    assert.ok(!existsSync(p.pythonDir));
+    // Once its hook ends well, the call goes on as before: what the killed install left is put right, then the stage.
+    assert.deepEqual(await step(w, { afterLocks: () => {} }), { state: "done", stage: "python", why: "", reason: "", credit: "", done: 2, total: TOTAL, code: null });
+    assert.ok(!existsSync(installUnfinishedFile(w.home)));
+    assert.ok(noLocks(w));
+  });
+
   it("with every stage here, sets tools/bin right by the bin stage's own make, and changes nothing when it is right", async () => {
     const w = world();
     await upTo(w, "cutout");
@@ -975,5 +1087,55 @@ describe("the shared zip: Reel Kit's switch, and the kit in hand for upkeep's ch
       assert.deepEqual(kitInHand({ home: w.home, root, pin: w.pin, whole: () => true, unzip: bad }), { from: "refused", why });
       assert.deepEqual(readdirSync(join(workFolder(w.home), ".toolchain", "incoming")), [], why);
     }
+  });
+});
+
+describe("upkeep's chore with Reel Kit's own quietStep and worker: what a dead Reel Kit job left is stopped inside both locks, before the stage", () => {
+  it("stops it and takes away the answers dead runners left, by Reel Kit's own worker, and a stop that fails sets nothing up", async () => {
+    const w = world();
+    const real = await import("../reel-kit-install.js");
+    // The chore's own module, with this world's kit in hand and its test pin, which installPlan takes only on a dev Mac.
+    const load = async () => ({
+      ...real,
+      kitInHand: () => ({ from: "here", drop: w.drop }),
+      quietStep: (args) => real.quietStep({ ...args, pin: w.pin, mode: "dev", fetch: w.fetch, free: () => 1e15, keepAwake: () => {} })
+    });
+    const logged = [];
+    const chore = (more = {}) => reelKitChore({ home: w.home, root: w.root, tools: join(w.root, "tools"), load, programs: w.programs, log: (line) => logged.push(line), ...more });
+
+    // The record a dead runner left of its worker, naming a process that is not running, and the HyperFrames answers dead runners left.
+    const record = macWorkerFile(w.home);
+    mkdirSync(dirname(record), { recursive: true });
+    writeFileSync(record, `${JSON.stringify({ pid: 2147483646, start: "Mon Dec  1 09:00:00 2026", dir: join(w.root, "an edit"), at: "2026-12-01T09:00:00.000Z", hf: [] })}\n`);
+    const answers = answersDirOf(reelKitHome(w.home), "pricing-talk");
+    mkdirSync(join(answers, "1"), { recursive: true });
+    writeFileSync(join(answers, "1", "out"), "what HyperFrames printed\n");
+
+    // A stop that fails, with both locks held: nothing is set up, both locks are let go, and the record and the answers are left.
+    const held = [];
+    const failing = async () => ({
+      stopLeftOver: async () => {
+        held.push(existsSync(installLockFile(w.home)) && existsSync(workerLockOf(w.home)));
+        throw Object.assign(new Error("a stop that failed"), { code: "EPERM" });
+      },
+      clearAnswers: () => {
+        throw new Error("never asked");
+      },
+      reelKitHome
+    });
+    assert.deepEqual(await chore({ loadWorker: failing }), { state: "failed", stage: "", reason: "failing", done: 0, total: 0, code: null, credit: "" });
+    assert.deepEqual(held, [true]);
+    assert.ok(noLocks(w));
+    assert.ok(!existsSync(kitDir(w.home, "1.2.0")));
+    assert.ok(existsSync(record));
+    assert.ok(existsSync(join(answers, "1", "out")));
+
+    // Reel Kit's own worker, by the chore's own loader: the record read, nothing it names running, so nothing stopped and nothing said,
+    // the record taken away, the answers taken away, then the stage.
+    assert.deepEqual(await chore(), { state: "done", stage: "kit", reason: "", done: 1, total: TOTAL, code: null, credit: "" });
+    assert.ok(!existsSync(record));
+    assert.ok(!existsSync(answers));
+    assert.deepEqual(logged, []);
+    assert.ok(noLocks(w));
   });
 });

@@ -532,21 +532,24 @@ export function kitInHand({ home, root, pin = PIN, whole = isWhole, unzip } = {}
     reel-kit-drop.js readDrop read it). Resolves `{ state, stage, why, reason, done, total, code, credit }` and never throws. `state` is
     "fresh" (Reel Kit is whole, and nothing changed: QUIET_WHY.whole), "done" (`stage` was set up and kept), "skipped" (`why`
     QUIET_WHY's noKit, busy or updating: nothing was done), "waiting" (room, slice or stopped: `stage` waits), "failed" (installPlan's
-    refusal, the stage's own line, INSTALL_WHY's, or QUIET_WHY.failed for a fault before it had its locks and nothing was changed) or
-    "stale" (what came down is not what the pin names, which only a new build follows, so the chore does not try it again on this
-    build); `stage` an id of QUIET_ORDER or ""; `reason` the fixed word upkeep's record keeps (upkeep-record.js REEL_KIT_REASONS): a
-    skip's or a wait's own (noKit, busy, updating, room, slice, stopped), "refused" for installPlan's refusal, "failing" for any other
-    failure, and "" for fresh, done and stale; `done` how many of QUIET_ORDER's `total` are here (both 0 until it has looked); `code`
-    the exit code of a download that failed (curl's), else null; `credit` Reel Kit's credit line from a `final` stage that was kept,
-    its check having ended READY (as runInstall's `credit`), else "", for upkeep's record to keep and `reelkit status` to say once.
+    refusal, the stage's own line, INSTALL_WHY's, or QUIET_WHY.failed for a fault before it had its locks, or in the caller's
+    `afterLocks`, when nothing of Reel Kit was changed) or "stale" (what came down is not what the pin names, which only a new build
+    follows, so the chore does not try it again on this build); `stage` an id of QUIET_ORDER or ""; `reason` the fixed word upkeep's
+    record keeps (upkeep-record.js REEL_KIT_REASONS): a skip's or a wait's own (noKit, busy, updating, room, slice, stopped),
+    "refused" for installPlan's refusal, "failing" for any other failure, and "" for fresh, done and stale; `done` how many of
+    QUIET_ORDER's `total` are here (both 0 until it has looked); `code` the exit code of a download that failed (curl's), else null;
+    `credit` Reel Kit's credit line from a `final` stage that was kept, its check having ended READY (as runInstall's `credit`), else
+    "", for upkeep's record to keep and `reelkit status` to say once.
     In order: no kit in hand, or a home that is not a whole path, is skipped; a plan installPlan refuses fails; it takes Reel Kit's
     install lock, then, unless the caller holds it already (`lockHeld`), the Mac's worker lock, either held by another run being
-    busy; with both held, an update's live marker is skipped; then what a run killed half way left is put right (recoverAll) and its
-    half-way mark taken away; then the first id of QUIET_ORDER that is not here (`final` while `.setup-version` is not the pin's
-    version, or while a stage before it is not here) is set up, if the home's disk has QUIET_ROOM to spare above QUIET_FLOOR (else it
-    waits), with this process keeping the Mac awake (`keepAwake`, CI-8: idle sleep held off until upkeep's run ends, at most the
-    stage's time later; resuming covers a lid shut all the same), under a stop that fires after `timeoutMs` (slice) or when `signal`
-    says stop (stopped), and is kept (commit), and the parts of its downloads with it. Both locks are let go before it answers.
+    busy; with both held, an update's live marker is skipped; then the caller's `afterLocks`, when it gives one, is awaited once (one
+    that throws fails the call, QUIET_WHY.failed, with nothing of Reel Kit touched); then what a run killed half way left is put right
+    (recoverAll) and its half-way mark taken away; then the first id of QUIET_ORDER that is not here (`final` while `.setup-version`
+    is not the pin's version, or while a stage before it is not here) is set up, if the home's disk has QUIET_ROOM to spare above
+    QUIET_FLOOR (else it waits), with this process keeping the Mac awake (`keepAwake`, CI-8: idle sleep held off until upkeep's run
+    ends, at most the stage's time later; resuming covers a lid shut all the same), under a stop that fires after `timeoutMs` (slice)
+    or when `signal` says stop (stopped), and is kept (commit), and the parts of its downloads with it. Both locks are let go before
+    it answers.
     It keeps each stage because a call is bounded, by its time limit and by how long the Mac stays quiet: a Mac seldom quiet for long
     still gets there, a stage at a time, and nothing kept is fetched again. A stage that fails or is stopped puts back only what it
     swapped in and takes away what it was building, every earlier stage left as it is, and the parts of its downloads are kept, the
@@ -565,6 +568,12 @@ export function kitInHand({ home, root, pin = PIN, whole = isWhole, unzip } = {}
     It looks at the marker once it holds its locks because a take-over (or another update) whose marker went up after upkeep's run
     looked may have had its idle answers before this call's lock was taken, so the stage yields to it; one that writes its marker
     after this look sees the lock (idleWhy: "Reel Kit is being set up") and waits.
+    It awaits `afterLocks` there, with both locks held, past the marker's look and before recoverAll, because upkeep's chore stops
+    there what a dead Reel Kit job left running (render.py, its npx, a `claude`: reel-kit-worker.js stopLeftOver, then clearAnswers),
+    as a chat's install does since the Reel Kit fix pull request (#83), so that no stage swaps tools/bin or the kit under them; a call
+    that skips touches nothing, so it stops nothing. The hook is the caller's: reel-kit-worker.js, which imports this file, is never
+    imported here. One that throws fails the call before anything of Reel Kit is touched, as a chat's install sets nothing up when
+    its stop fails.
     It ends on a whole Reel Kit with the bin stage's own make (seam-2) because an app moved or updated leaves tools/bin naming a node
     that may still be there, which the planning look, and the update hook's look at the npx's text, pass over: the make asks the
     programs' ffmpeg about its encoders and compares every link exactly, so it is set right here ("done", `stage` "bin"), and when
@@ -572,8 +581,8 @@ export function kitInHand({ home, root, pin = PIN, whole = isWhole, unzip } = {}
     It reaches the network only through `fetch` (curlFetch by default) and `run` (runCaptured), as runInstall does, and only for what
     the pin names. `programs` are runInstall's; `mode` "installed", the default, takes only the fingerprint Studio pins, and "dev" a
     test's pin too (installPlan); `alive` tells a live run; `free` says the bytes free to this account on the home's disk; `now` is
-    the time, in milliseconds. */
-export async function quietStep({ home, drop, programs, pin = PIN, mode = "installed", alive = isRunning, run = runCaptured, fetch, free = freeOf, timeoutMs = QUIET_STEP_MS, lockHeld = false, signal, keepAwake = caffeinate, now = Date.now } = {}) {
+    the time, in milliseconds; `afterLocks`, none by default, is the caller's own act inside both locks (above). */
+export async function quietStep({ home, drop, programs, pin = PIN, mode = "installed", alive = isRunning, run = runCaptured, fetch, free = freeOf, timeoutMs = QUIET_STEP_MS, lockHeld = false, signal, keepAwake = caffeinate, now = Date.now, afterLocks = null } = {}) {
   let at = "";
   let done = 0;
   let total = 0;
@@ -613,6 +622,9 @@ export async function quietStep({ home, drop, programs, pin = PIN, mode = "insta
       held.push({ lock, text: took.text });
     }
     if (updatingWhy({ home, now: now() }) !== "") return say("skipped", "updating", QUIET_WHY.updating);
+    // The caller's own first act with both locks held, before anything here is put right or swapped in: upkeep's chore stops what a
+    // dead Reel Kit job left running there. One that throws fails the call with nothing of Reel Kit touched (the catch: no context).
+    if (typeof afterLocks === "function") await afterLocks();
     const fetchWith = fetch ?? curlFetch({ curl: programs?.curl, home });
     // `parts`: a stage's whole downloads are kept in their parts until the stage is kept (reel-kit-stages.js fetchChecked).
     ctx = { ...contextOf({ home, drop, pin: plan.pin, programs: withPrograms(programs), run, fetch: fetchWith, signal: stop.signal }), parts: [] };
@@ -671,8 +683,8 @@ export async function quietStep({ home, drop, programs, pin = PIN, mode = "insta
   } catch (e) {
     if (!putBack()) return say("failed", "failing", INSTALL_WHY.notPutBack, e?.curl ?? null);
     if (stop.signal.aborted) return timedOut ? say("waiting", "slice", QUIET_WHY.slice) : say("waiting", "stopped", QUIET_WHY.stopped);
-    // A fault before any stage began: in putting right what a killed run left, or before it had the locks and its context, when
-    // nothing was changed.
+    // A fault before any stage began: in putting right what a killed run left, or before it had the locks and its context (the
+    // caller's afterLocks among them), when nothing of Reel Kit was changed.
     if (!at) return say("failed", "failing", ctx ? INSTALL_WHY.notPutBack : QUIET_WHY.failed);
     if (e?.stale) return say("stale", "", e.line, e.curl ?? null);
     return say("failed", "failing", e?.line ?? INSTALL_WHY.failed((current ?? stagesOf(at)[0]).words(ctx)), e?.curl ?? null);

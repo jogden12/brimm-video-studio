@@ -11,9 +11,12 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { CHAT_RECENT, UPDATING, markUpdating, updatingFile, updatingWhy } from "../busy.js";
+import { processStart } from "../detached.js";
 import { updateCheck } from "../health.js";
 import { writeLastRun } from "../health-status.js";
 import { kindOf } from "../setup/checks.js";
+import { reelKitHome } from "../reel-kit.js";
+import { isRunning } from "../run.js";
 import { writeSetUp } from "../set-up.js";
 import { writeSettings } from "../settings.js";
 import { runLockFile, takeRunLock } from "../run-lock.js";
@@ -1500,6 +1503,109 @@ describe("Reel Kit's quiet chore", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("gives quietStep a hook that stops what a dead Reel Kit job left running, then takes away the answers dead runners left, as a chat's install does", async () => {
+    const signal = new AbortController().signal;
+    const drop = { ok: true, kit: "/h/BRIMM Video Work/.toolchain/incoming/0a1b/skills/reel-kit", scratch: "/h/BRIMM Video Work/.toolchain/incoming/0a1b" };
+    const LINE = "A Reel Kit worker left running (process 4242) was stopped before the next one started.";
+    const order = [];
+    const logged = [];
+    let loads = 0;
+    // Stand-ins for what the hook calls of Reel Kit's worker: nothing real is stopped or taken away.
+    const loadWorker = async () => {
+      loads++;
+      return {
+        stopLeftOver: async (home, options) => {
+          order.push(["stop", home, options]);
+          options.log(LINE);
+        },
+        clearAnswers: (rkHome) => order.push(["clear", rkHome]),
+        reelKitHome
+      };
+    };
+    // A stand-in for reel-kit-install.js whose quietStep, once it holds its locks, calls the hook, then sets its stage up; or skips.
+    const kit = (hand, { skip = false } = {}) => ({
+      load: async () => ({
+        kitInHand: () => hand,
+        quietStep: async (args) => {
+          if (skip) return { state: "skipped", stage: "", why: "", reason: "busy", done: 0, total: 0, code: null, credit: "" };
+          order.push(["locks"]);
+          await args.afterLocks();
+          order.push(["stage"]);
+          return { state: "done", stage: "kit", why: "", reason: "", done: 1, total: 11, code: null, credit: "" };
+        },
+        takeAwayScratch: () => order.push(["scratch"])
+      })
+    });
+    const chore = (k) => reelKitChore({ home: "/h", root: "/R", tools: "/A", signal, load: k.load, loadWorker, programs: { curl: "/usr/bin/curl" }, log: (line) => logged.push(line) });
+
+    // No stage asked for, or a stage that skips: Reel Kit's worker is not even loaded, and nothing is stopped.
+    for (const hand of [{ from: "none" }, { from: "not-yet" }, { from: "refused", why: "That zip couldn't be opened." }]) await chore(kit(hand));
+    await chore(kit({ from: "shared", drop }, { skip: true }));
+    assert.equal(loads, 0);
+    assert.deepEqual(order, [["scratch"]]);
+    order.length = 0;
+
+    assert.deepEqual(await chore(kit({ from: "shared", drop })), { state: "done", stage: "kit", reason: "", done: 1, total: 11, code: null, credit: "" });
+    assert.equal(loads, 1);
+    // Inside quietStep's locks and before its stage: what was left running stopped first, then the answers taken away.
+    assert.deepEqual(order.map(([what]) => what), ["locks", "stop", "clear", "stage", "scratch"]);
+    const [, home, options] = order[1];
+    assert.equal(home, "/h");
+    // What a chat's install (reel-kit-commands.js installNow) passes them: this Mac's own look at a live process and at its start, five
+    // seconds' grace, a real wait, and a log, here upkeep's.
+    assert.deepEqual(Object.keys(options).sort(), ["alive", "grace", "log", "startOf", "wait"]);
+    assert.deepEqual([options.alive, options.startOf, options.grace], [isRunning, processStart, 5000]);
+    const before = Date.now();
+    await options.wait(40);
+    assert.ok(Date.now() - before >= 30);
+    assert.deepEqual(logged, [LINE]);
+    assert.deepEqual(order[2], ["clear", reelKitHome("/h")]);
+  });
+
+  it("a stop that fails makes the hook fail, so that quietStep sets nothing up, and answers that can't be taken away are left to the next job, as a chat's install does", async () => {
+    const drop = { ok: true, kit: "/h/BRIMM Video Work/.toolchain/incoming/0a1b/skills/reel-kit", scratch: "/h/BRIMM Video Work/.toolchain/incoming/0a1b" };
+    const fault = Object.assign(new Error("a stop that failed"), { code: "EISDIR" });
+    const caught = [];
+    const cleared = [];
+    // quietStep's stand-in calls the hook, as quietStep does once it holds its locks, and when it throws sets nothing up.
+    const load = async () => ({
+      kitInHand: () => ({ from: "shared", drop }),
+      quietStep: async (args) => {
+        try {
+          await args.afterLocks();
+        } catch (e) {
+          caught.push(e);
+          return { state: "failed", stage: "", why: "A line.", reason: "failing", done: 0, total: 0, code: null, credit: "" };
+        }
+        return { state: "done", stage: "kit", why: "", reason: "", done: 1, total: 11, code: null, credit: "" };
+      },
+      takeAwayScratch: () => {}
+    });
+    const worker = (stopLeftOver, clearAnswers = (rkHome) => cleared.push(rkHome)) => async () => ({ stopLeftOver, clearAnswers, reelKitHome });
+    const chore = (loadWorker) => reelKitChore({ home: "/h", root: "/R", tools: "/A", load, loadWorker, programs: { curl: "/usr/bin/curl" }, log: () => {} });
+    const FAILED = { state: "failed", stage: "", reason: "failing", done: 0, total: 0, code: null, credit: "" };
+
+    // A stop that rejects, or throws at once: the hook throws what it threw, and the answers are left as they are.
+    assert.deepEqual(await chore(worker(async () => {
+      throw fault;
+    })), FAILED);
+    assert.deepEqual(await chore(worker(() => {
+      throw fault;
+    })), FAILED);
+    assert.deepEqual(caught, [fault, fault]);
+    assert.deepEqual(cleared, []);
+    // Reel Kit's worker that cannot be loaded: the hook throws, and nothing is stopped.
+    caught.length = 0;
+    assert.deepEqual(await chore(() => Promise.reject(new Error("Cannot find module"))), FAILED);
+    assert.equal(caught.length, 1);
+    // Answers that can't be taken away: left to the next job, and the stage goes on.
+    caught.length = 0;
+    assert.deepEqual(await chore(worker(async () => {}, () => {
+      throw fault;
+    })), { state: "done", stage: "kit", reason: "", done: 1, total: 11, code: null, credit: "" });
+    assert.deepEqual(caught, []);
   });
 
   it("the run's own deps start the chore and keep it where the program's ending waits for it", async () => {

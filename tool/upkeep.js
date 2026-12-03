@@ -20,9 +20,11 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildOf, isInstalled } from "./build.js";
 import { AGENT_LABEL, KICK_TIMEOUT_MS, endUpdating, idleWhy, markUpdating, quietWhy, updatingWhy } from "./busy.js";
+import { processStart } from "./detached.js";
 import { homeRefusal, programHome, studioHome } from "./home.js";
 import { isMain } from "./is-main.js";
 import { releaseRunLock, runLockHolder, takeRunLock } from "./run-lock.js";
+import { isRunning } from "./run.js";
 import { unfinished } from "./set-up.js";
 import { updatesOf } from "./settings.js";
 import {
@@ -238,6 +240,15 @@ async function appPrograms(home, tools) {
   return { node: join(tools, "node"), npm: join(tools, "npm"), ffmpeg: found.ffmpeg, ffprobe: found.ffprobe, curl: "/usr/bin/curl", sh: "/bin/sh", tar: "/usr/bin/tar", unzip: "/usr/bin/ditto" };
 }
 
+/** What the chore's hook calls of Reel Kit's worker, loaded only when the hook runs, as reel-kit-install.js is loaded only for the
+    chore, so that begin, handed and ended stay quick: reel-kit-worker.js's stopLeftOver, and the clearAnswers (reel-kit-hf.js) and
+    reelKitHome (reel-kit.js) a chat's install calls beside it, both of which reel-kit-worker.js loads itself. reel-kit-worker.js is
+    never imported into reel-kit-install.js, which it imports. */
+async function loadReelKitWorker() {
+  const [{ stopLeftOver }, { clearAnswers }, { reelKitHome }] = await Promise.all([import("./reel-kit-worker.js"), import("./reel-kit-hf.js"), import("./reel-kit.js")]);
+  return { stopLeftOver, clearAnswers, reelKitHome };
+}
+
 /**
  * Reel Kit's quiet chore: one stage of the pinned Reel Kit set up with nobody there (reel-kit-install.js quietStep), from the kit in
  * hand (kitInHand: the kit already on this Mac at the pin, or the shared zip in BRIMM Video, `root`, unpacked into a folder of this
@@ -252,12 +263,30 @@ async function appPrograms(home, tools) {
  * It holds no lock of its own, and never upkeep's one-run lock: that lock is Studio Check's and a finish's, and a stage may take
  * twenty minutes. quietStep takes Reel Kit's install lock and the Mac's worker lock for its stage, and lets both go before it
  * answers: those are what keep a chat's install, a Reel Kit edit and the update window's install off it, and launchd starts no
- * second upkeep run while this one works. It writes no marker and no note. `load` gives reel-kit-install.js (loaded only for the
- * chore, so that begin, handed and ended stay quick), `signal` stops the stage, and `programs` are the app's (appPrograms) unless
- * given.
+ * second upkeep run while this one works. It writes no marker and no note.
+ * Once quietStep holds both of its locks, and before it changes anything, its hook (`afterLocks`) stops what a dead Reel Kit job left
+ * running (render.py, its npx, a `claude`: reel-kit-worker.js stopLeftOver) and takes away the HyperFrames answers dead runners left
+ * (clearAnswers), as a chat's install does since the Reel Kit fix pull request (#83), with what that install passes them, so that no
+ * stage swaps tools/bin or the kit under them; what stopLeftOver says goes to upkeep's log. A stop that fails, or a worker that
+ * cannot be loaded, throws, and quietStep then sets nothing up and answers "failed" with "failing", as a chat's install sets nothing
+ * up when its stop fails; answers that can't be taken away are left to the next job, as that install leaves them.
+ * `load` gives reel-kit-install.js and `loadWorker` what the hook calls of Reel Kit's worker (loadReelKitWorker), each loaded only
+ * for the chore, the worker only once the hook runs, so that begin, handed and ended stay quick; `signal` stops the stage;
+ * `programs` are the app's (appPrograms) unless given; and `log` writes a line to upkeep's log, stderr.
  */
-export async function reelKitChore({ home, root, tools, signal, load = () => import("./reel-kit-install.js"), programs }) {
+export async function reelKitChore({ home, root, tools, signal, load = () => import("./reel-kit-install.js"), loadWorker = loadReelKitWorker, programs, log = (line) => process.stderr.write(`${line}\n`) }) {
   const nothing = (state, reason) => ({ state, stage: "", reason, done: 0, total: 0, code: null, credit: "" });
+  // quietStep's hook, with what a chat's install (reel-kit-commands.js installNow) passes stopLeftOver and clearAnswers. A stop that
+  // throws is thrown on, and a worker that can't be loaded too: quietStep then fails with nothing of Reel Kit touched.
+  const afterLocks = async () => {
+    const worker = await loadWorker();
+    await worker.stopLeftOver(home, { alive: isRunning, startOf: processStart, grace: 5000, wait: (ms) => new Promise((done) => setTimeout(done, ms)), log });
+    try {
+      worker.clearAnswers(worker.reelKitHome(home));
+    } catch {
+      // The next job takes them away.
+    }
+  };
   try {
     const kit = await load();
     const hand = kit.kitInHand({ home, root });
@@ -266,7 +295,7 @@ export async function reelKitChore({ home, root, tools, signal, load = () => imp
     if (hand?.from === "refused") return nothing("failed", "refused");
     if (hand?.from !== "here" && hand?.from !== "shared") return nothing("failed", "failing");
     try {
-      const got = await kit.quietStep({ home, drop: hand.drop, programs: programs ?? (await appPrograms(home, tools)), signal });
+      const got = await kit.quietStep({ home, drop: hand.drop, programs: programs ?? (await appPrograms(home, tools)), signal, afterLocks });
       return { state: got.state, stage: got.stage, reason: got.reason ?? "", done: got.done, total: got.total, code: got.code, credit: typeof got.credit === "string" ? got.credit : "" };
     } finally {
       kit.takeAwayScratch(home, hand.drop);
