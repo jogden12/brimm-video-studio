@@ -30,13 +30,10 @@ func takeOverPhase(_ phase: String, words: TakeOverWords, holder: Int32, quit: S
     return said
 }
 
-/// take-over.js's command line, from inside the app: the app's node with the app's take-over.js and then `arguments`. Nil where the
-/// engine's own command line is nil, for an app that is not absolute or holds a colon.
+/// take-over.js's command line, from inside the app (toolCommand): the app's node with the app's take-over.js and then `arguments`.
+/// Nil where the engine's own command line is nil, for an app that is not absolute or holds a colon.
 func takeOverCommand(app: String, arguments: [String]) -> Command? {
-    guard engineCommand(run: .status, app: app) != nil else { return nil }
-    let node = (toolsFolder(app: app) as NSString).appendingPathComponent("node")
-    let takeOver = (((studioFolder(app: app) as NSString).appendingPathComponent("tool")) as NSString).appendingPathComponent("take-over.js")
-    return Command(program: node, arguments: [takeOver] + arguments)
+    toolCommand(app: app, script: "take-over.js", arguments: arguments)
 }
 
 /// What take-over.js's line says comes next: begin, after may; the swap, after begin, with when the half hour is up in milliseconds
@@ -54,15 +51,11 @@ private func wholeNumber(_ value: Any?) -> Int64? {
     return whole
 }
 
-/// What take-over.js's line in `out` says: its last line that is not blank, read as a JSON object that is exactly {"next":"begin"},
-/// {"next":"end"} or {"next":"swap","until":<whole number>}. Nil for anything else, such as a log line last, a key or a next it does
-/// not know, or an until with a fraction, in quotes, below 0, or true.
+/// What take-over.js's line in `out` says: its last line that is not blank, read as a JSON object (lastJSONObject) that is exactly
+/// {"next":"begin"}, {"next":"end"} or {"next":"swap","until":<whole number>}. Nil for anything else, such as a log line last, a key
+/// or a next it does not know, or an until with a fraction, in quotes, below 0, or true.
 func takeOverNext(_ out: String) -> TakeOverNext? {
-    let lines = out.split(separator: "\n", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-    guard let line = lines.last(where: { !$0.isEmpty }),
-        let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
-        let next = object["next"] as? String
-    else { return nil }
+    guard let object = lastJSONObject(out), let next = object["next"] as? String else { return nil }
     let keys = Set(object.keys)
     switch next {
     case "begin" where keys == ["next"]: return .begin

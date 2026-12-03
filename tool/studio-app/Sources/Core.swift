@@ -1,5 +1,5 @@
-// The shell's pure decisions: the engine's lines, the engine's and the background job's command lines, the app's paths, and which
-// screen comes next. It imports only Foundation, so studio-check is compiled from it and node's tests ask it each answer.
+// The shell's pure decisions: the engine's lines and the one line a script of the tool prints, the command lines of the engine, the
+// background job and the tool's scripts, the app's paths, and which screen comes next. It imports only Foundation, so studio-check is compiled from it and node's tests ask it each answer.
 import Foundation
 
 // MARK: The shell's fixed names
@@ -57,6 +57,14 @@ struct LineSplitter {
     }
 }
 
+/// The one line a script of Studio's tool folder prints for the app, in its stdout `out`: the last line that is not blank, read as
+/// a JSON object. Nil for anything else, such as a log line last or a line that is not an object.
+func lastJSONObject(_ out: String) -> [String: Any]? {
+    let lines = out.split(separator: "\n", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+    guard let line = lines.last(where: { !$0.isEmpty }) else { return nil }
+    return (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any]
+}
+
 // MARK: Command lines
 
 /// The engine runs the shell starts. `update` is a repair that a copy runs when it finds the Mac was set up by another build.
@@ -86,6 +94,14 @@ func engineCommand(run: Run, app: String) -> Command? {
             joined(studioFolder(app: app), "tool", "setup", "engine.js"),
             "--run", run.rawValue, "--app", app, "--tools", tools, "--protocol", "1",
         ])
+}
+
+/// The command line of `script`, a script of Studio's tool folder, from inside the app: the app's node with the app's
+/// tool/`script` and then `arguments`. Nil where the engine's own command line is nil, for an app that is not absolute or holds a
+/// colon.
+func toolCommand(app: String, script: String, arguments: [String]) -> Command? {
+    guard engineCommand(run: .status, app: app) != nil else { return nil }
+    return Command(program: joined(toolsFolder(app: app), "node"), arguments: [joined(studioFolder(app: app), "tool", script)] + arguments)
 }
 
 /// The environment the engine and the background job are given, built from scratch so that nothing stray, such as NODE_OPTIONS,
