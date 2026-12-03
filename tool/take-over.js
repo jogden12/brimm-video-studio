@@ -289,6 +289,11 @@ function inUseOf(kind) {
   return typeof named === "string" ? resolve(named, "..", "..", "..") : null;
 }
 
+/** The build that putting the running copy (`build`, buildOf's) in place would step down from, or 0 when there is none: the newest
+    of `copies` (findCopies') and of the build that last set the Mac up (`kind.setUpBy`, kindOf's, for kind installed), which stands
+    for a copy the settings name outside the two Applications folders, never read. Refusal 3 and begin's look once it has waited. */
+const newerOf = ({ copies, kind, build }) => stepDown([...copies, { build: kind?.setUpBy ?? null }], build.build);
+
 /**
  * Why the take-over may not go on, as { say, code }, the sentence for the result file and its END code; or null when it may. In
  * order: 1. settings that cannot be read (`kind` is kindOf's), or a development Mac. 2. A running copy (`build`, buildOf's) that is
@@ -304,7 +309,7 @@ function inUseOf(kind) {
 export function refusals({ home, checkout, build, kind, copies, applications, writable, readInfo, run, continuity = false }) {
   const first = settingsOrBuild(kind, build);
   if (first) return first;
-  const have = stepDown([...copies, { build: kind?.setUpBy ?? null }], build.build);
+  const have = newerOf({ copies, kind, build });
   if (have) return { say: TAKE_OVER_SAY.newer(have, build.build), code: "newer" };
   const target = targetOf({ home, applications, copies, writable, inUse: inUseOf(kind) });
   const there = whatIsAt(target.path);
@@ -474,7 +479,7 @@ async function begin(p) {
     endUpdating({ home, kick });
     return ended(p, TAKE_OVER_SAY.busy, "busy");
   }
-  const have = stepDown([...copiesOf(p), { build: kindOf({ home, checkout: p.checkout }).setUpBy ?? null }], p.build.build);
+  const have = newerOf({ copies: copiesOf(p), kind: kindOf({ home, checkout: p.checkout }), build: p.build });
   if (have) {
     releaseRunLock({ home, pid: holder });
     endUpdating({ home, kick });

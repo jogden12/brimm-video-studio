@@ -614,6 +614,25 @@ describe("take-over.js may and begin", () => {
       assert.equal(w.kicks, 1);
       assert.equal(existsSync(w.runFolder), false);
     });
+    // A newer build that set the Mac up while it waited, as an update of a copy the settings name outside the two Applications
+    // folders leaves it: the same.
+    await withWorld({}, async (w) => {
+      assert.ok(markUpdating({ home: w.home, now: NOW }));
+      let landed = false;
+      w.onSleep = (w) => {
+        if (landed || w.t < NOW + 20000) return;
+        landed = true;
+        rmSync(updatingFile(w.home));
+        writeFileSync(setUpFile(w.home), `${JSON.stringify({ version: 1, build: 7 })}\n`);
+      };
+      const { code, said, lines } = await w.go(["begin", "--holder", "4242"]);
+      assert.equal(code, 0);
+      assert.deepEqual(lines, [TAKE_OVER_SAY.waiting, TAKE_OVER_SAY.newer(7, 5), "END newer"]);
+      assert.deepEqual(said, ['{"next":"end"}']);
+      assert.equal(existsSync(updatingFile(w.home)), false);
+      assert.equal(existsSync(runLockFile(w.home)), false);
+      assert.equal(w.kicks, 1);
+    });
   });
 
   it("refuses a development Mac, unreadable settings, a broken build, a step down and a stranger at the target, changing nothing", async () => {
