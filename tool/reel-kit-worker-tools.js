@@ -323,8 +323,8 @@ const BRACKET = /[[\]]/u;
     also one of what it calls too complex, quoted or not (its zsh check "=cmd", too-complex). */
 const EQUALS = /=/u;
 /** A number range in `<` `>` (`<1-5>`, `<->`): Claude Code 2.1.334 calls a command holding one too complex, quoted or not (its zsh check
-    "<N-M>"), and then only an exact allow rule lets it run, so no command naming such a path could (too-complex). Its third, `~[`,
-    holds a square bracket. */
+    "<N-M>"), and then only an exact allow rule lets it run, so no command naming such a path could (too-complex). The other of those
+    zsh checks, `~[`, holds a square bracket (BRACKET), and the "=cmd" one an `=` (EQUALS). */
 const RANGE = /<(\d*-\d*)>/u;
 const everyOf = (...kinds) => new RegExp(kinds.map((kind) => kind.source).join("|"), "gu");
 /** `name` with each `=` a dash, then the `<` `>` of each RANGE: as dashes leave neither again. */
