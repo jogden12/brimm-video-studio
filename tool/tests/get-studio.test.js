@@ -163,21 +163,28 @@ print -r -- "spctl $*" >> $RAN
 print -u2 -r -- "$argv[-1]: accepted"
 print -u2 -r -- "\${SPCTL_SAYS:-source=Notarized Developer ID}"
 `,
-  // launchctl: print says the job runs while $WORLD/job-pid names a live process, that it is loaded and not running while
-  // $WORLD/job-loaded is there, and ends with 113 otherwise. bootstrap ends with 5 when $BOOTSTRAP_FAILS is set; else it makes
-  // job-loaded, copies the job file to $WORLD/job.plist and its mode to $WORLD/job-mode, and starts $WORLD/job.zsh in the background
-  // with the job file's ProgramArguments, its output going to the job's log as launchd's would, writing its process number into
-  // job-pid and adding it to $WORLD/jobs. bootout takes job-loaded away.
+  // launchctl: print says, as launchd does, that the job is about to start (state = spawn scheduled, runs = 0) while
+  // $WORLD/spawn-left holds a number above 0, which each such answer counts down; that it runs (runs = 1) while $WORLD/job-pid
+  // names a live process; that it is loaded and not running, having run $JOB_RUNS times (1 unless said), while $WORLD/job-loaded is
+  // there; and ends with 113 otherwise. bootstrap ends with 5 when $BOOTSTRAP_FAILS is set; else it makes job-loaded, writes
+  // $SPAWN_LOOKS, when it is set, into spawn-left, copies the job file to $WORLD/job.plist and its mode to $WORLD/job-mode, and starts
+  // $WORLD/job.zsh in the background with the job file's ProgramArguments, its output going to the job's log as launchd's would,
+  // writing its process number into job-pid and adding it to $WORLD/jobs. bootout takes job-loaded away.
   launchctl: `#!/bin/zsh -f
 print -r -- "launchctl $*" >> $RAN
 case $1 in
   print)
+    if [[ -f $WORLD/spawn-left ]] && (( $(<$WORLD/spawn-left) > 0 )); then
+      print -r -- $(( $(<$WORLD/spawn-left) - 1 )) > $WORLD/spawn-left
+      print -r -- "$2 = {"$'\\n\\t'"active count = 0"$'\\n\\t'"state = spawn scheduled"$'\\n\\t'"runs = 0"$'\\n'"}"
+      exit 0
+    fi
     if [[ -f $WORLD/job-pid ]] && kill -0 "$(<$WORLD/job-pid)" 2>/dev/null; then
-      print -r -- "$2 = {"$'\\n\\t'"active count = 1"$'\\n\\t'"state = running"$'\\n'"}"
+      print -r -- "$2 = {"$'\\n\\t'"active count = 1"$'\\n\\t'"state = running"$'\\n\\t'"runs = 1"$'\\n'"}"
       exit 0
     fi
     if [[ -f $WORLD/job-loaded ]]; then
-      print -r -- "$2 = {"$'\\n\\t'"active count = 0"$'\\n\\t'"state = not running"$'\\n'"}"
+      print -r -- "$2 = {"$'\\n\\t'"active count = 0"$'\\n\\t'"state = not running"$'\\n\\t'"runs = \${JOB_RUNS:-1}"$'\\n'"}"
       exit 0
     fi
     print -u2 -r -- "Could not find service in domain for user gui."
@@ -186,6 +193,7 @@ case $1 in
     if [[ -n \${BOOTSTRAP_FAILS-} ]]; then print -u2 -r -- "Bootstrap failed: 5: Input/output error"; exit 5; fi
     file=$3
     : > $WORLD/job-loaded
+    [[ -z \${SPAWN_LOOKS-} ]] || print -r -- $SPAWN_LOOKS > $WORLD/spawn-left
     cp -- "$file" $WORLD/job.plist
     stat -f %Lp "$file" > $WORLD/job-mode
     args=() i=0
@@ -580,6 +588,36 @@ describe("get-studio.sh", { skip: notAMac }, () => {
       assert.equal(fresh.length, 1, w.runFolders().join(", "));
       assert.ok(fresh[0].startsWith("5-"), fresh[0]);
       for (const name of ["4-1-1", "5-1-1"]) assert.equal(readFileSync(join(w.install, name, "left.txt"), "utf8"), "left by an earlier run\n");
+    });
+  });
+
+  it("a job counts as ended only once launchd says it is not running and has run: one about to start is never booted out", () => {
+    // At step 4: a job loaded and about to start (state = spawn scheduled, runs = 0), or loaded and not yet run (not running,
+    // runs = 0), is an install under way, as one running is.
+    for (const [why, env, make] of [
+      ["spawn scheduled", {}, (w) => writeFileSync(join(w.root, "spawn-left"), "1\n")],
+      ["not yet run", { JOB_RUNS: "0" }, () => {}]
+    ]) {
+      inWorld({}, (w) => {
+        writeFileSync(join(w.root, "job-loaded"), "");
+        make(w);
+        const r = w.run(LINE, env);
+        ends(r, 1, [SAY.already]);
+        assert.equal(w.ranAny("launchctl bootout "), false, why);
+        assert.equal(w.ranAny("curl "), false, why);
+      });
+    }
+    // At step 11: the job just handed over is about to start at the first look, then runs, then ends; its lines are all read, and it
+    // is booted out once, after its END.
+    inWorld({ job: jobWith({ first: "/bin/sleep 1" }) }, (w) => {
+      const r = w.run(LINE, { SPAWN_LOOKS: "1" });
+      ends(r, 0, wholeRun(5));
+      assert.equal(readFileSync(join(w.root, "spawn-left"), "utf8"), "0\n", "the first look found the job about to start");
+      const lines = w.ranLines();
+      const bootstrap = lines.findIndex((line) => line.startsWith("launchctl bootstrap "));
+      const bootouts = lines.flatMap((line, at) => (line.startsWith("launchctl bootout ") ? [at] : []));
+      assert.equal(bootouts.length, 1, lines.join("\n"));
+      assert.ok(bootstrap >= 0 && bootouts[0] > bootstrap, lines.join("\n"));
     });
   });
 

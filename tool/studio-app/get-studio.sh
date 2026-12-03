@@ -22,8 +22,8 @@
 # The new copy does the replacing, since macOS lets an app replace another app signed by the same team, while Terminal would need a
 # person's leave. So the script starts it with --take-over as a one-shot launchd job of its own, from a job file in the install
 # folder: macOS then takes it for a process of its own, as it takes the updater's installer, and not for Terminal's child, and it
-# goes on if this window is closed. The script prints the job's result lines as they come. It never boots out a job that is still
-# running: at its start it says an install is under way, and at its end it leaves the job to finish.
+# goes on if this window is closed. The script prints the job's result lines as they come. It never boots out a job that has not
+# ended, one running or about to start: at its start it says an install is under way, and at its end it leaves the job to finish.
 # Once it has handed over, the script never changes, renames or removes a bundle, its own run folder's copy included: the take-over
 # does all of that (Jason's ruling of 15:45), since macOS guards a checked app from other teams' code, and this script is Terminal's
 # child. A copy is removed here only before its assessment, or because it failed it, and a run folder an earlier run left is never
@@ -105,21 +105,22 @@ designated_of() {
   done
 }
 
-# What launchctl says of the take-over's job: running; loaded, and not running; or none, when it is not there or launchctl says
-# nothing of it.
+# What launchctl says of the take-over's job: gone, when it is not there; ended, when it says the job is not running (state = not
+# running) and has run (runs = a number above 0); or live otherwise, as when it runs or is about to (state = spawn scheduled, or not
+# running with runs = 0). A job counts as ended only on those two lines, never for want of a line that says it runs, so a job that
+# has not ended is never booted out.
 job_state() {
-  local shown line
+  local shown line stopped=0 ran=0
   if ! shown=$(launchctl print "gui/$uid/$label" 2>/dev/null); then
-    say none
+    say gone
     return 0
   fi
   for line in "${(@f)shown}"; do
-    if [[ ${line//[[:space:]]/} == "state=running" ]]; then
-      say running
-      return 0
-    fi
+    line=${line//[[:space:]]/}
+    [[ $line == state=notrunning ]] && stopped=1
+    [[ $line == runs=<-> && $line != runs=0* ]] && ran=1
   done
-  say loaded
+  if (( stopped && ran )); then say ended; else say live; fi
 }
 
 # Whether the lock that is there is held: younger than ten seconds with no process number in it yet, since its maker writes the
@@ -275,13 +276,14 @@ if ! { print -r -- $$ > "$lock/pid" } 2>/dev/null; then
 fi
 trap let_go EXIT
 
-# 4. A take-over still running is never disturbed; one that has ended, but is still loaded, is booted out. A run folder an earlier
-# run left is not removed here: it may hold a copy macOS has checked and guards, and the next take-over's begin clears it.
+# 4. A take-over that has not ended, running or about to, is never disturbed; one that has ended, but is still loaded, is booted
+# out. A run folder an earlier run left is not removed here: it may hold a copy macOS has checked and guards, and the next
+# take-over's begin clears it.
 uid=$(id -u 2>/dev/null)
 [[ $uid == <-> ]] || uid=$UID
 case $(job_state) in
-  running) stop "$already" ;;
-  loaded) launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 ;;
+  live) stop "$already" ;;
+  ended) launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 ;;
 esac
 
 # 5. The feed.
@@ -413,9 +415,9 @@ if ! plutil -lint -- "$job" >/dev/null 2>&1 || ! launchctl bootstrap "gui/$uid" 
   stop "macOS did not start the new copy, so nothing was changed."
 fi
 
-# 11. The take-over's lines, as they come, a look every two seconds (BRIMM_GET_EVERY), until its END line. A job that is no longer
-# running and wrote no END stopped part way: what the two Applications folders hold now says how far it got. The limit passing
-# leaves it running.
+# 11. The take-over's lines, as they come, a look every two seconds (BRIMM_GET_EVERY), until its END line. A job that has ended, or
+# is gone, and wrote no END stopped part way: what the two Applications folders hold now says how far it got. One about to start is
+# looked at again. The limit passing leaves it running.
 seen=0 ended=0 code=""
 limit=${BRIMM_GET_LIMIT:-7200}
 [[ $limit == <-> && ${#limit} -le 9 ]] || limit=7200
@@ -426,7 +428,7 @@ while true; do
   nap $every
   read_result
   (( ended )) && break
-  if [[ $(job_state) != running ]]; then
+  if [[ $(job_state) != live ]]; then
     read_result
     (( ended )) && break
     found=""
@@ -460,7 +462,7 @@ ending=1
 end_wait=${BRIMM_GET_END_WAIT:-60}
 [[ $end_wait == <-> && ${#end_wait} -le 9 ]] || end_wait=60
 until_at=$(( EPOCHSECONDS + end_wait ))
-while [[ $(job_state) == running ]]; do
+while [[ $(job_state) == live ]]; do
   (( EPOCHSECONDS < until_at )) || exit $ending
   nap $(( (every + 1) / 2 ))
 done
