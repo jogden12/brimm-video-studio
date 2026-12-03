@@ -808,3 +808,8 @@ Jason's own decisions and the coordinator's rulings are this plan's ground (its 
 - Existing tests a worker meets are named (Tasks 4, 5, 9, 10, 11); the greps whose `$` was not escaped are fixed (Tasks 8, 9, 10); `lowest=6` said (Task 7); ship.sh's look-up of the script runs under `limited 9` into a named file (Task 8).
 - Trial 6: back to early before the window's way through, the Dock's tile, no pasted line in gotchas; Trial 7: a box for every question macOS shows (Trial 6, Trial 7).
 - Not taken, with reasons: the install lock before the zip is unpacked (Decided 24); a free-space check in the script (Decided 14, R2-18(5)).
+
+## Waits for the Reel Kit fix PR (#83), added 2 December, 22:20
+
+- **Leftovers stopped before the quiet chore works (the coordinator's NF1 and F8).** Once #83 is merged into `distribution-release-2`, test first: `quietStep` gains a hook it calls once it holds both of its locks (Reel Kit's install lock and the Mac's worker lock), before `recoverAll`, and upkeep's chore passes one that calls `reel-kit-worker.js`'s `stopLeftOver`, then `clearAnswers`, as `installNow` does after #83. `reel-kit-worker.js` is never imported into `reel-kit-install.js`. Reason: after #83 a chat's install first stops what a dead Reel Kit job left running (`render.py`, its `npx`, a `claude`), and the chore would otherwise swap `tools/bin` or the kit under them. It goes with #83 into whichever release takes it, since before #83 no install stops leftovers.
+- **The cutout (F6).** Release 2 keeps the cutout as `quietStep`'s own stage and never calls `setUpCutout`, which #83 keeps as a named spare; the rest of `setUpCutout`'s comment is settled after the merge, on #83's words.
