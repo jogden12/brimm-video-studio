@@ -512,6 +512,34 @@ describe("reelkit install", () => {
     assert.equal(INSTALL_SAY.stuck("1.2.0", 9, 11), "Reel Kit 1.2.0 couldn't be set up by itself on this Mac (9 of 11 parts are done): ask Jason.");
   });
 
+  it("counts a new build's failed tries afresh: its first failure is still being set up, not that it couldn't be set up by itself", async () => {
+    const { t } = episode({ ...RAW, answer: { ...ANSWERED, seen: "wide, 0:23, no retakes" } });
+    roots.push(t.dir);
+    t.pin = testPin(t);
+    // Upkeep's record as upkeep writes it from each of the chore's answers (afterReelKit), an hour apart, on the build given.
+    let now = Date.parse("2026-12-05T14:00:00.000Z");
+    const chore = (got, build) => {
+      now += 3600000;
+      const answer = { stage: "", reason: "", done: 0, total: 0, code: null, ...got };
+      writeUpkeep(t.home, { ...readUpkeep(t.home), reelKit: afterReelKit(readUpkeep(t.home).reelKit, answer, { build }, now) });
+    };
+    const status = async () => {
+      const r = await reelkit(t, ["status"]);
+      assert.equal(r.code, 0);
+      return r.said;
+    };
+    const failed = { state: "failed", reason: "failing", stage: "final", done: 9, total: 11 };
+    // Reel Kit's own check fails at every try on build 6: after REEL_KIT_TRIES in a row, she hears it couldn't be set up by itself.
+    for (let tries = 0; tries < REEL_KIT_TRIES; tries++) chore(failed, 6);
+    assert.deepEqual(await status(), [INSTALL_SAY.stuck(PIN.version, 9, 11)]);
+    // Build 7 is tried at once and fails once: one failure in a row on it, so it is still being set up, and an edit is told so.
+    chore(failed, 7);
+    assert.equal(readUpkeep(t.home).reelKit.failures, 1);
+    assert.deepEqual(await status(), [INSTALL_SAY.quiet(PIN.version, 9, 11)]);
+    const r = await reelkit(t, ["start", FOLDER, "reel", "2", "--mode", "hifi"]);
+    assert.deepEqual([r.code, r.said, t.started], [1, [EDIT_SAY.settingUp], []]);
+  });
+
   it("says a chat install that ended after the quiet set-up's last record in its own words, not the record's", async () => {
     const { t } = episode({ ...RAW, answer: { ...ANSWERED, seen: "wide, 0:23, no retakes" } });
     roots.push(t.dir);

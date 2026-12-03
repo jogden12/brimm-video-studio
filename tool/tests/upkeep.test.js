@@ -1211,6 +1211,44 @@ describe("Reel Kit's quiet chore", () => {
     }
   });
 
+  it("counts the failed tries in a row afresh on a new build, so that each build has REEL_KIT_TRIES of its own", async () => {
+    const B6 = { ...INSTALLED, build: 6 };
+    const B7 = { ...INSTALLED, build: 7 };
+    const failed = { state: "failed", stage: "final", reason: "failing", done: 9, total: 11, code: null };
+    // Three failures in a row on build 6, an hour apart: held a day there.
+    let record = null;
+    for (let tries = 0; tries < REEL_KIT_TRIES; tries++) record = afterReelKit(record, failed, B6, NOW + tries * HOUR);
+    assert.equal(record.failures, REEL_KIT_TRIES);
+    assert.equal(reelKitDue(record, B6, NOW + 3 * HOUR), false);
+    // Build 7 is tried at once, and its first failure is the first in a row on it: held an hour, not a day.
+    const T = NOW + 3 * HOUR;
+    const seventh = afterReelKit(record, failed, B7, T);
+    assert.deepEqual(seventh, { stage: "final", state: "failed", reason: "failing", done: 9, total: 11, failures: 1, at: at(T), build: 7, wholeAt: null, credit: "" });
+    assert.equal(reelKitDue(seventh, B7, T + HOUR - 1), false);
+    assert.equal(reelKitDue(seventh, B7, T + HOUR), true);
+    // An answer on a new build that made no try (a wait for room) has none in a row on it either.
+    assert.equal(afterReelKit(record, { state: "waiting", stage: "final", reason: "room", done: 9, total: 11, code: null }, B7, T).failures, 0);
+
+    // In the run: three failures on build 6, then build 7, finished, is tried at once, and after its first failure waits an hour.
+    const w = world({ build: B6, setUp: 6, reelKit: async () => failed });
+    try {
+      for (let tries = 0; tries < REEL_KIT_TRIES; tries++) await run(w, { now: () => NOW + tries * HOUR });
+      assert.equal(w.calls.reelKit.length, REEL_KIT_TRIES);
+      assert.equal(readUpkeep(w.home).reelKit.failures, REEL_KIT_TRIES);
+      writeSetUp(w.home, B7);
+      await run(w, { build: B7, now: () => T });
+      assert.equal(w.calls.reelKit.length, REEL_KIT_TRIES + 1);
+      assert.equal(readUpkeep(w.home).reelKit.failures, 1);
+      await run(w, { build: B7, now: () => T + HOUR - 1 });
+      assert.equal(w.calls.reelKit.length, REEL_KIT_TRIES + 1);
+      await run(w, { build: B7, now: () => T + HOUR });
+      assert.equal(w.calls.reelKit.length, REEL_KIT_TRIES + 2);
+      assert.equal(readUpkeep(w.home).reelKit.failures, 2);
+    } finally {
+      w.cleanup();
+    }
+  });
+
   it("afterReelKit keeps how far it got across answers that did not look, the failures in a row across those that made no try, and when it was whole", () => {
     const B5 = { ...INSTALLED };
     /** The chore's answer: its state and reason, and the stage, how far, and a download's code when they are given. */

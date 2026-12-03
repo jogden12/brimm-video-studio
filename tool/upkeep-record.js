@@ -46,8 +46,8 @@ const REEL_KIT_STATES = ["fresh", "done", "skipped", "waiting", "failed", "stale
     (a part failed), and "" for an answer that needs none (fresh, done, stale). */
 export const REEL_KIT_REASONS = ["", "room", "slice", "stopped", "busy", "updating", "noKit", "notYet", "refused", "failing"];
 
-/** How many of Reel Kit's failed tries in a row hold its chore for a day (upkeep.js reelKitDue), and after which `reelkit status` says
-    it couldn't be set up by itself. Here, so that reel-kit-commands.js reads it without loading upkeep.js. */
+/** How many of Reel Kit's failed tries in a row on one build hold its chore for a day (upkeep.js reelKitDue), and after which
+    `reelkit status` says it couldn't be set up by itself. Here, so that reel-kit-commands.js reads it without loading upkeep.js. */
 export const REEL_KIT_TRIES = 3;
 
 /** The record when there is none, or it will not do. */
@@ -87,10 +87,10 @@ export const isCreditLine = (value) => typeof value === "string" && value.length
 
 /** What Reel Kit's quiet chore last came to (upkeep.js afterReelKit), as it was written, or null when it will not do: `stage` the id
     of the stage it was at ("" for none), `state` one of quietStep's, `reason` one of REEL_KIT_REASONS, `done` of `total` stages here,
-    `failures` the failed tries in a row, `at` when, `build` the build that ran it, `wholeAt` when it last found Reel Kit whole (null
-    for not since a part went missing), and `credit` Reel Kit's credit line from the last of its own checks that ended READY ("" for
-    none yet), which `reelkit status` says once. One written before the record kept a reason, wholeAt or a credit line reads as "",
-    null and "". */
+    `failures` the failed tries in a row on that build, `at` when, `build` the build that ran it, `wholeAt` when it last found Reel
+    Kit whole (null for not since a part went missing), and `credit` Reel Kit's credit line from the last of its own checks that ended
+    READY ("" for none yet), which `reelkit status` says once. One written before the record kept a reason, wholeAt or a credit line
+    reads as "", null and "". */
 function reelKitOf(reelKit) {
   if (!isObject(reelKit)) return null;
   const { stage, state, reason = "", done, total, failures, at, build, wholeAt = null, credit = "" } = reelKit;
