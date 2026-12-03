@@ -965,8 +965,9 @@ export function hfDecision(request, ctx) {
 const HOME_READS = Object.freeze([".venv", ".venv-mp", "tools", "models", "vendor", "style", "fx", "cards", "hf"]);
 
 /** Claude Code's OS sandbox around every command the worker or its helpers run: on, or the run does not start (failIfUnavailable), with no
-    command let out of it (allowUnsandboxedCommands false, so `dangerouslyDisableSandbox` does nothing; the hook refuses it too) and none
-    let through for being in it (autoAllowBashIfSandboxed false: the permission lists judge every command, E6); no
+    command let out of it (allowUnsandboxedCommands false, so `dangerouslyDisableSandbox` does nothing; the hook refuses it too), and
+    Studio's guard hook and this sandbox as the gate for every command in it (autoAllowBashIfSandboxed true, Jason's A1, F1: with it
+    false, Claude Code 2.1.334's own cp checks refuse every flag and every source outside the project before the allow list); no
     network at all (every domain denied, and no proxy port, so nothing is let through one); writes only in the project, the run's own
     temp folder (`tmp`) and, given, the run's folder for Claude Code's temp files (`claudeTmp`, reel-kit-worker.js freshClaudeTmp: short
     enough that Claude Code keeps its own temp folder for each command in it, and never gives the command the folder every Claude Code
@@ -999,10 +1000,11 @@ export function workerSandbox({ checkout, project, kit, rkHome, facts, tmp, clau
     enabled: true,
     failIfUnavailable: true,
     allowUnsandboxedCommands: false,
-    // Every sandboxed command still goes through the permission lists, whatever Claude Code's default becomes (E6): left unset, 2.1.334
-    // takes it from a flag of its own server's, and with it on a command in the sandbox runs without the allow list (the hook still
-    // judges it).
-    autoAllowBashIfSandboxed: false,
+    // Studio's guard hook and the macOS sandbox are the gate for every command in it, not the allow list (F1, Jason's A1, 2 December,
+    // reversing E6's value): with it false, Claude Code 2.1.334's own cp checks refuse every flag and every source outside the project
+    // before the allow list, so no library card or effect could be copied in as WORKER.md says. Set, never left to 2.1.334's default,
+    // which comes from a flag of its own server's.
+    autoAllowBashIfSandboxed: true,
     network: { deniedDomains: ["*"] },
     filesystem: {
       allowWrite: [placeOf(project), ...temps.map(placeOf)],

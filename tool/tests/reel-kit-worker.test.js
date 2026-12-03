@@ -757,9 +757,9 @@ describe("the worker's tools", () => {
       enabled: true,
       failIfUnavailable: true,
       allowUnsandboxedCommands: false,
-      // Every sandboxed command still goes through the permission lists (E6): left unset, Claude Code 2.1.334 takes it from a flag of
-      // its own, and with it on a sandboxed command runs without the allow list.
-      autoAllowBashIfSandboxed: false,
+      // Studio's guard hook and the OS sandbox are the gate for a sandboxed command, not the allow list (F1, Jason's A1, reversing E6's
+      // value): with it false, Claude Code 2.1.334's own cp checks refuse every flag and every source outside the project first.
+      autoAllowBashIfSandboxed: true,
       network: { deniedDomains: ["*"] },
       filesystem: {
         allowWrite: [real(w.project), real(tmp)],
@@ -1764,7 +1764,7 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
     const settings = JSON.parse(readFileSync(settingsFileOf(w.home, SLUG), "utf8"));
     assert.deepEqual(settings.sandbox, JSON.parse(JSON.stringify(tools.workerSandbox({ checkout: CHECKOUT, ...w.ctx, facts, tmp, claudeTmp: run.env.CLAUDE_CODE_TMPDIR }))));
     assert.equal(settings.sandbox.allowUnsandboxedCommands, false);
-    assert.equal(settings.sandbox.autoAllowBashIfSandboxed, false, "the allow list is consulted for every sandboxed command (E6)");
+    assert.equal(settings.sandbox.autoAllowBashIfSandboxed, true, "Studio's guard and the sandbox judge every command, not Claude Code 2.1.334's own cp checks, which refuse every -R and every source outside the project (F1)");
     assert.ok(!("excludedCommands" in settings.sandbox));
     assert.ok(!("allowLocalBinding" in settings.sandbox.network) && !("allowMachLookup" in settings.sandbox.network));
     // What Studio answered is gone with the run: the next project's worker reads the same place.
@@ -3075,8 +3075,9 @@ describe("a worker's run stopped by a signal (LEFT-1a)", () => {
 describe("the copies WORKER.md asks for are copies the worker's own settings let run (F1)", () => {
   // Claude Code 2.1.334, with autoAllowBashIfSandboxed false, checks every `/bin/cp` itself before the allow list: it refuses any flag
   // (`-R` among them) and any source outside the project. With it true, Studio's guard (copyAnswer) and the OS sandbox judge a copy.
-  // No test runs the real claude, so this one keeps the two in step; the real-worker check before RK7 copies for real.
-  it("prescribes no copy that Claude Code refuses, and a guard that still keeps every copy in the project", { todo: "Jason's decision A (F1): until it is made, WORKER.md asks for copies Claude Code 2.1.334 refuses" }, () => {
+  // Jason chose true (A1, 2 December). No test runs the real claude, so this one keeps the two in step; the real-worker check before RK7
+  // copies for real.
+  it("prescribes no copy that Claude Code refuses, and a guard that still keeps every copy in the project", () => {
     const w = world();
     const facts = factsOf(w.home, settingsOf(w.home), { tmp: "/private/tmp", uid: 501 });
     const settings = workerSettings({ checkout: CHECKOUT, node: process.execPath, ...w.ctx, facts, tmp: workerTmp(w.home, SLUG) });
@@ -3087,10 +3088,41 @@ describe("the copies WORKER.md asks for are copies the worker's own settings let
         assert.doesNotMatch(block, /`KIT`|KIT\/|REEL_KIT_HOME|HOME\/|the library/u, `a copy from outside the project: ${block.trim().slice(0, 120)}`);
       }
     } else {
-      const { project, kit } = w;
-      assert.equal(answer(w, bash(`/bin/cp -R ${q(join(kit, "cards", "scissors"))} ${q(join(w.home, "elsewhere"))}`, project)), "deny", "a library card out of the project");
-      assert.equal(answer(w, bash(`/bin/cp ${q(join(project, "public", "a.png"))} ${q(join(w.home, "a.png"))}`, project)), "deny", "a file of the project out of it");
-      assert.equal(answer(w, bash(`/bin/cp -R ${q(join(kit, "cards", "scissors"))} ${q(join(project, "cards", "c1", "scissors"))}`, project)), "pass", "a library card into a card's folder");
+      // Studio's guard is then the gate for a copy, with the OS sandbox: every kind WORKER.md and CARD_BRIEF.md ask for passes it, and it
+      // still refuses all it is there to refuse.
+      const { project, kit, rkHome, home } = w;
+      const cp = (words) => answer(w, bash(`/bin/cp ${words}`, project));
+      const made = (path) => {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, "made up\n");
+      };
+      for (const path of [join(kit, "kit", "card.css"), join(kit, "fx", "word-stamp", "gen.py"), join(rkHome, "fx", "mine", "index.html"),
+        join(project, "style", "fonts", "Josefin.ttf"), join(project, "public", "vendor", "gsap.min.js"), join(project, "assets", "aroll.mp4"),
+        join(project, "from-you", "her folder", "a.png")]) made(path);
+      const card = join(project, "cards", "c1");
+      for (const [words, what] of [
+        [`-R ${q(join(kit, "cards", "scissors"))} ${q(join(card, "scissors"))}`, "a library card, whole, from KIT/cards"],
+        [`-R ${q(join(project, "style", "fonts"))} ${q(join(card, "fonts"))}`, "style/fonts, whole"],
+        [`-R ${q(join(project, "public", "vendor"))} ${q(join(card, "vendor"))}`, "public/vendor, whole"],
+        [`${q(join(kit, "kit", "card.css"))} ${q(join(card, "card.css"))}`, "KIT/kit/card.css"],
+        [`${q(join(rkHome, "vendor", "gsap.min.js"))} ${q(join(card, "gsap.min.js"))}`, "GSAP from HOME/vendor"],
+        [`-R ${q(join(kit, "fx", "word-stamp"))} ${q(join(project, "fx", "word-stamp-2"))}`, "a library effect, whole, from KIT/fx"],
+        [`-R ${q(join(rkHome, "fx", "mine"))} ${q(join(project, "fx", "mine"))}`, "her own effect, whole, from HOME/fx"],
+        [`${q(join(project, "assets", "aroll.mp4"))} ${q(join(project, "public", "clean.mp4"))}`, "the cut, to public/clean.mp4"],
+        [`-R ${q(join(project, "from-you", "her folder"))} ${q(join(project, "work", "her folder"))}`, "a folder of hers, whole"]
+      ]) assert.equal(cp(words), "pass", what);
+      for (const [words, what] of [
+        [`-R ${q(join(kit, "cards", "scissors"))} ${q(join(home, "elsewhere"))}`, "a library card out of the project"],
+        [`${q(join(project, "edit.py"))} ${q(join(w.outside, "edit.py"))}`, "a file of the project out of it"],
+        [`${q(join(kit, "kit", "card.css"))} ${q(join(kit, "cards", "card.css"))}`, "into the kit"],
+        [`${q(join(home, ".ssh", "id_ed25519"))} ${q(join(project, "work", "k"))}`, "from outside KIT, the project and HOME's four"],
+        [`${q(join(rkHome, ".venv", "bin", "python"))} ${q(join(project, "work", "py"))}`, "from REEL_KIT_HOME outside its four"],
+        [`-f ${q(join(kit, "kit", "card.css"))} ${q(join(card, "card.css"))}`, "another flag"],
+        [`-RL ${q(join(kit, "cards", "scissors"))} ${q(join(card, "scissors"))}`, "-R with another flag"],
+        [`${q(join(kit, "kit", "card.css"))} ../card.css`, "climbing out"],
+        [`${q(join(kit, "SKILL.md"))} ${q(join(project, "studio.json"))}`, "over Studio's own status"],
+        [`${q(join(kit, "SKILL.md"))} ${q(join(rkHome, "vendor", "gsap.min.js"))} ${q(card)}`, "two sources"]
+      ]) assert.equal(cp(words), "deny", what);
     }
   });
 });
