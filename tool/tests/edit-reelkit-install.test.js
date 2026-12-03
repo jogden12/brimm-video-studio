@@ -441,7 +441,15 @@ describe("reelkit install", () => {
     };
     const v = PIN.version;
 
-    // Seven parts of eleven set up, then a download cut by its time, then one stopped from outside: it goes on, so it is being set up.
+    // Too little free room before the first part (every quiet run then waits at the kit, 0 of 11): nothing is set up, so she hears that
+    // Reel Kit needs more free room before it can be set up, and to ask Jason, never that it is set up part way; an edit is told Reel Kit
+    // isn't set up.
+    chore({ state: "waiting", reason: "room", stage: "kit", done: 0, total: 11 });
+    assert.deepEqual(await status(), [`Reel Kit ${v} needs more free room on this Mac before it can be set up: ask Jason.`]);
+    assert.deepEqual(await edit(), [1, [EDIT_SAY.notSetUp]]);
+
+    // Room freed: seven parts of eleven set up, then a download cut by its time, then one stopped from outside: it goes on, so it is
+    // being set up.
     chore({ state: "done", stage: "models", done: 7, total: 11 });
     assert.deepEqual(await status(), [INSTALL_SAY.quiet(v, 7, 11)]);
     chore({ state: "waiting", reason: "slice", stage: "whisper", done: 7, total: 11 });
@@ -498,7 +506,8 @@ describe("reelkit install", () => {
     for (let tries = 0; tries < REEL_KIT_TRIES; tries++) chore({ state: "failed", reason: "failing", stage: "cutout", done: 10, total: 11 });
     assert.deepEqual(await status(), [INSTALL_SAY.quiet(v, 10, 11)]);
 
-    for (const line of [INSTALL_SAY.room(v, 8, 11), INSTALL_SAY.stuck(v, 9, 11)]) assert.doesNotMatch(line, PLAIN, line);
+    for (const line of [INSTALL_SAY.room(v, 0, 11), INSTALL_SAY.room(v, 8, 11), INSTALL_SAY.stuck(v, 9, 11)]) assert.doesNotMatch(line, PLAIN, line);
+    assert.equal(INSTALL_SAY.room("1.2.0", 0, 11), "Reel Kit 1.2.0 needs more free room on this Mac before it can be set up: ask Jason.");
     assert.equal(INSTALL_SAY.room("1.2.0", 8, 11), "Reel Kit 1.2.0 is set up part way on this Mac (8 of 11 parts) and needs more free room on it to go on: ask Jason.");
     assert.equal(INSTALL_SAY.stuck("1.2.0", 9, 11), "Reel Kit 1.2.0 couldn't be set up by itself on this Mac (9 of 11 parts are done): ask Jason.");
   });

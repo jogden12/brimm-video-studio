@@ -114,7 +114,11 @@ export const INSTALL_SAY = Object.freeze({
   busy: `Reel Kit is working on an edit on this Mac, so nothing was set up. Once it's done (say "how are the Reel Kit edits going?" to follow it), drag the download into this chat again.`,
   beside: (version, inUse) => `Reel Kit ${version} is installed beside ${inUse}. It is used once its pin is merged and its checks pass.`,
   quiet: (version, done, total) => `Reel Kit${v(version)} is being set up on this Mac by itself, a part at a time while the Mac is quiet: ${done} of ${total} parts are done.`,
-  room: (version, done, total) => `Reel Kit${v(version)} is set up part way on this Mac (${done} of ${total} parts) and needs more free room on it to go on: ask Jason.`,
+  // A wait for room before the first part has set nothing up, so it is not said to be set up part way.
+  room: (version, done, total) =>
+    done === 0
+      ? `Reel Kit${v(version)} needs more free room on this Mac before it can be set up: ask Jason.`
+      : `Reel Kit${v(version)} is set up part way on this Mac (${done} of ${total} parts) and needs more free room on it to go on: ask Jason.`,
   stuck: (version, done, total) => `Reel Kit${v(version)} couldn't be set up by itself on this Mac (${done} of ${total} parts are done): ask Jason.`,
   stale: (version) => `Reel Kit${v(version)} waits on this Mac for a newer BRIMM Video Studio: one of the files it needs is no longer the one this version names. Ask Jason.`,
 });
@@ -187,8 +191,9 @@ const resultAt = (result) => (Number.isFinite(result?.ended) ? result.ended : Nu
     under way, or when an install's `result` was written after the chore's record (or has no time, so that which came first can't be
     told): a chat install that ended since is said in its own words, until the chore writes again. While Reel Kit is not ready
     (`ready`), a chore that waits for more free room, and one whose tries failed REEL_KIT_TRIES times or more in a row, can't go on by
-    itself: each says how far it got and to ask Jason, and an edit is told Reel Kit isn't set up. Any other is being set up, a part at
-    a time, and so is a ready Reel Kit whose cutout is still to come after its own check. */
+    itself: each says how far it got (a wait for room before the first part, that Reel Kit needs more free room before it can be set
+    up) and to ask Jason, and an edit is told Reel Kit isn't set up. Any other is being set up, a part at a time, and so is a ready
+    Reel Kit whose cutout is still to come after its own check. */
 function quietLine(quiet, result, ready) {
   if (!underWay(quiet)) return null;
   if (result && !(Date.parse(quiet.at) > resultAt(result))) return null;
