@@ -12,7 +12,7 @@
 // The script's text is read on Linux too.
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -123,7 +123,8 @@ const feedOf = (zips, { betaFrom = 6 } = {}) =>
 const STAND_INS = {
   // curl: copies the feed ($FEED_FILE) or a zip the world serves ($WORLD/zips/<name>) to its -o file, and ends with 22, as curl -f
   // does when the host answers with an error, for $CURL_FAIL's url or one the world does not serve. When it fetches the feed, it
-  // writes what the script's lock holds then into $WORLD/lock-at-curl.
+  // writes what the script's lock holds then into $WORLD/lock-at-curl. With $CURL_STALL set, a zip comes down part way and stalls:
+  // a part of it in the -o file, $WORLD/stalled made, and twenty seconds asleep.
   curl: `#!/bin/zsh -f
 print -r -- "curl $*" >> $RAN
 url=$argv[-1] out=""
@@ -134,6 +135,7 @@ if [[ -n \${CURL_FAIL-} && $url == "$CURL_FAIL" ]]; then exit 22; fi
 if [[ $url == "${FEED}" ]]; then cp -- "$FEED_FILE" "$out"; exit; fi
 name=\${url#"${RELEASES_URL}"}
 if [[ $name == "$url" || ! -f $WORLD/zips/$name ]]; then exit 22; fi
+if [[ -n \${CURL_STALL-} ]]; then print -r -- "part of a zip" > "$out"; : > $WORLD/stalled; exec /bin/sleep 20; fi
 cp -- "$WORLD/zips/$name" "$out"
 `,
   // codesign: --verify ends with 0 only when $FAIL_CODESIGN is unset and the requirement after -R is Studio's, Developer ID's, and
@@ -326,6 +328,46 @@ function inWorld(options, test) {
 /** The lines a zip was fetched by, and whether any job was handed over. */
 const zipFetched = (w) => w.ranLines().some((line) => line.startsWith("curl ") && line.endsWith(".zip"));
 const handedOver = (w) => w.ranAny("launchctl bootstrap ");
+/** The names in the world's install folder, sorted: none when it is not there. */
+const leftIn = (w) => (existsSync(w.install) ? readdirSync(w.install).sort() : []);
+
+/** Runs the script as `w.run` does, but in a process group of its own and without waiting: once the file `ready` is there, it sends
+    `signal` to the whole group, as Control-C or a closed window does to what runs in Terminal. Resolves to { status, signal,
+    stdout, stderr }. */
+function signalled(w, args, env, ready, signal) {
+  return new Promise((resolve, reject) => {
+    const child = spawn("/bin/sh", ["-c", 'umask 002; exec /bin/zsh -f "$0" "$@"', w.script, ...args], { detached: true, env: w.envOf(env) });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (text) => (stdout += text));
+    child.stderr.setEncoding("utf8").on("data", (text) => (stderr += text));
+    const began = Date.now();
+    const send = (what) => {
+      try {
+        process.kill(-child.pid, what);
+      } catch {
+        // The group has ended already.
+      }
+    };
+    const look = setInterval(() => {
+      if (existsSync(ready)) {
+        clearInterval(look);
+        send(signal);
+      } else if (Date.now() - began > 30000) {
+        clearInterval(look);
+        send("SIGKILL");
+      }
+    }, 20);
+    child.on("error", (error) => {
+      clearInterval(look);
+      reject(error);
+    });
+    child.on("close", (status, killedBy) => {
+      clearInterval(look);
+      resolve({ status, signal: killedBy, stdout, stderr });
+    });
+  });
+}
 
 describe("get-studio.sh", { skip: notAMac }, () => {
   before(() => {
@@ -391,6 +433,8 @@ describe("get-studio.sh", { skip: notAMac }, () => {
       assert.ok(zipFetched(w));
       assert.deepEqual(w.runFolders(), []);
       assert.equal(handedOver(w), false);
+      // A stop before the hand-over leaves only the install folder: no run folder, no feed, no lock.
+      assert.deepEqual(leftIn(w), []);
     });
   });
 
@@ -434,6 +478,7 @@ describe("get-studio.sh", { skip: notAMac }, () => {
       assert.equal(zipFetched(w), false);
       assert.equal(handedOver(w), false);
       assert.deepEqual(w.runFolders(), []);
+      assert.deepEqual(leftIn(w), []);
     });
   });
 
@@ -444,6 +489,7 @@ describe("get-studio.sh", { skip: notAMac }, () => {
       assert.deepEqual(w.runFolders(), []);
       assert.equal(w.ranAny("spctl "), false);
       assert.equal(handedOver(w), false);
+      assert.deepEqual(leftIn(w), []);
     });
   });
 
@@ -455,6 +501,8 @@ describe("get-studio.sh", { skip: notAMac }, () => {
       assert.equal(zipFetched(w), false);
       assert.equal(handedOver(w), false);
       assert.deepEqual(w.runFolders(), []);
+      // The feed it read goes too.
+      assert.deepEqual(leftIn(w), []);
     });
     // The highest of the copies in either folder decides, whatever a copy's name, so long as it holds "brimm" in any case, as the
     // take-over's own look has it (findCopies): no other app's Info.plist is read.
@@ -496,6 +544,7 @@ describe("get-studio.sh", { skip: notAMac }, () => {
         assert.equal(zipFetched(w), false, say);
         assert.equal(handedOver(w), false, say);
         assert.deepEqual(w.runFolders(), [], say);
+        assert.deepEqual(leftIn(w), [], say);
       });
     }
     // The stranger's items are passed over, and the command in them never runs.
@@ -506,6 +555,7 @@ describe("get-studio.sh", { skip: notAMac }, () => {
       assert.equal(existsSync(join(world7.root, "ran-it")), false, "a command hidden in the feed ran");
       ends(r, 1, [SAY.noRelease]);
       assert.equal(zipFetched(world7), false);
+      assert.deepEqual(leftIn(world7), []);
     } finally {
       world7.cleanup();
     }
@@ -530,7 +580,27 @@ describe("get-studio.sh", { skip: notAMac }, () => {
         assert.equal(handedOver(w), false, say);
         // The assessment is the last check, so only a copy that failed it was assessed.
         assert.equal(w.ranAny("spctl "), say === SAY.untrusted("its notarization"), say);
+        assert.deepEqual(leftIn(w), [], say);
       });
+    }
+  });
+
+  it("a stop or a signal before the hand-over leaves only the install folder, its lock let go", async () => {
+    // Control-C, or the window closed, while the zip comes down: the run folder with its part of the zip goes, and the feed, and the
+    // lock is let go; nothing is handed over.
+    for (const signal of ["SIGINT", "SIGHUP"]) {
+      const w = world();
+      try {
+        const r = await signalled(w, LINE, { CURL_STALL: "1" }, join(w.root, "stalled"), signal);
+        assert.equal(r.status, 1, `${signal}: ${said(r)}`);
+        assert.equal(r.stdout, `${SAY.downloading(5)}\n`, `${signal}: ${said(r)}`);
+        assert.equal(r.stderr, "", `${signal}: ${said(r)}`);
+        assert.ok(existsSync(join(w.root, "stalled")), signal);
+        assert.deepEqual(leftIn(w), [], signal);
+        assert.equal(handedOver(w), false, signal);
+      } finally {
+        w.cleanup();
+      }
     }
   });
 
@@ -550,6 +620,7 @@ describe("get-studio.sh", { skip: notAMac }, () => {
         assert.deepEqual(w.runFolders(), []);
         assert.equal(w.ranAny("spctl "), false);
         assert.equal(handedOver(w), false);
+        assert.deepEqual(leftIn(w), []);
       });
     }
     // A copy whose requirement names no team has no grant to keep, and is passed over.
@@ -717,6 +788,8 @@ describe("get-studio.sh", { skip: notAMac }, () => {
       const folders = w.runFolders();
       assert.equal(folders.length, 1);
       assert.equal(existsSync(join(w.install, folders[0], APP, "Contents", "Info.plist")), true);
+      // The run folder is all that is left: the job file and the feed are gone, and the lock is let go.
+      assert.deepEqual(leftIn(w), folders);
     });
   });
 
@@ -847,5 +920,17 @@ describe("get-studio.sh's text", () => {
       assert.doesNotMatch(line, /\b(mv|cp|ditto)\b/, line);
       for (const remover of removers) assert.doesNotMatch(line, new RegExp(`\\b${remover}\\b`), line);
     }
+    // Every stop ends by way of the exit trap, which removes the run folder only while own_run is 1, and nothing but the lock once
+    // handed_over is 1: own_run is set once, on the line after the one that makes the run folder, and put back to 0 after the
+    // assessment and before the bootstrap; handed_over is set once, after the bootstrap.
+    assert.ok(removers.has("tidy"), "the exit trap removes the run folder");
+    const made = code.findIndex((line) => /^mkdir -- "\$dir"/.test(line));
+    const assessed = code.findIndex((line) => /\bspctl\b/.test(line));
+    const at = (pattern) => code.flatMap((line, i) => (pattern.test(line) ? [i] : []));
+    assert.deepEqual(at(/\bown_run=1\b/), [made + 1], "own_run is set right after the run folder is made");
+    const cleared = at(/\bown_run=0\b/).at(-1);
+    assert.ok(made >= 0 && assessed > made && cleared > assessed && cleared < boot, "own_run is put back to 0 after the assessment, before the bootstrap");
+    const handed = at(/\bhanded_over=1\b/);
+    assert.ok(handed.length === 1 && handed[0] > boot, "handed_over is set once, after the bootstrap");
   });
 });

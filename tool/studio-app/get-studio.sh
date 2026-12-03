@@ -28,6 +28,10 @@
 # does all of that (Jason's ruling of 15:45), since macOS guards a checked app from other teams' code, and this script is Terminal's
 # child. A copy is removed here only before its assessment, or because it failed it, and a run folder an earlier run left is never
 # removed here: the next take-over's begin clears it.
+# What a stop, or a signal (Control-C, or the window closed), leaves before the hand-over: the install folder, with what earlier runs
+# left in it but the feed, which goes, and its lock let go. This run's folder goes too, with its download and its copy, until the
+# copy has passed its assessment; from then on it is left for the next take-over's begin, as the job file is when a signal comes
+# between its writing and the hand-over. From the hand-over on, a signal only lets the lock go.
 # It ends with 0 when the new copy is installed, its window is open, or this Mac has a newer build; with 1 when it stops, saying why;
 # and with 2, saying how it is called, for words it does not take. Test hooks: BRIMM_GET_PATH, its PATH (/usr/bin:/bin:/usr/sbin:/sbin
 # by default); BRIMM_GET_APPLICATIONS, the Applications folder (/Applications by default); BRIMM_GET_LIMIT, the longest wait for the
@@ -45,7 +49,8 @@ lowest=6
 umask 022
 export PATH=${BRIMM_GET_PATH:-/usr/bin:/bin:/usr/sbin:/sbin}
 zmodload zsh/datetime
-# A signal ends the script by way of exit, so that the exit trap lets the lock go: a window closed while it works leaves no lock.
+# A signal ends the script by way of exit, so that the exit trap (tidy) does its work: a window closed while it works leaves no lock,
+# and, before the hand-over, nothing of this run's.
 trap 'exit 1' INT TERM HUP
 
 feed=https://updates.thebrimminsights.com/appcast.xml
@@ -141,11 +146,21 @@ lock_held() {
   (( age < 10 ))
 }
 
-# Lets the lock go when it is still this run's: the exit trap's work.
+# Lets the lock go when it is still this run's.
 let_go() {
   local holder=""
   { IFS= read -r holder < "$lock/pid" } 2>/dev/null
   [[ $holder == "$$" ]] && rm -rf -- "$lock"
+}
+
+# The exit trap's work, from step 3 on. Before the hand-over (handed_over 0): this run's folder, while own_run says it is this run's
+# to remove (from its making until its copy has passed its assessment), and the feed. Then, at any time, the lock (let_go).
+tidy() {
+  if (( ! handed_over )); then
+    (( own_run )) && rm -rf -- "$dir"
+    rm -f -- "$root/appcast.xml"
+  fi
+  let_go
 }
 
 # Removes this run's folder, with its download and its copy, says $1 and ends with 1. Called only for a failure before the copy has
@@ -258,7 +273,7 @@ if [[ -e $settings ]]; then
 fi
 
 # 3. The install folder, and this script's own lock in it, so that two lines pasted at once never run together. A lock that is not
-# held is removed and made again, once. The exit trap lets it go.
+# held is removed and made again, once. From here on the exit trap (tidy) lets it go.
 root="$HOME/Library/Application Support/BRIMM Video/install"
 lock=$root/get-studio.lock
 mkdir -p -- "$root" 2>/dev/null || stop "$not_whole"
@@ -274,7 +289,8 @@ if ! { print -r -- $$ > "$lock/pid" } 2>/dev/null; then
   rm -rf -- "$lock"
   stop "$not_whole"
 fi
-trap let_go EXIT
+own_run=0 handed_over=0
+trap tidy EXIT
 
 # 4. A take-over that has not ended, running or about to, is never disturbed; one that has ended, but is still loaded, is booted
 # out. A run folder an earlier run left is not removed here: it may hold a copy macOS has checked and guards, and the next
@@ -362,12 +378,14 @@ if (( newest )); then
   exit 0
 fi
 
-# 8. The download, into a run folder of this run's own, made new: one already there is another run's, and is left as it is.
+# 8. The download, into a run folder of this run's own, made new: one already there is another run's, and is left as it is. Once
+# this run has made it, the exit trap removes it until the copy has passed its assessment (own_run).
 say "Downloading BRIMM Video Studio, build $n."
 dir=$root/$n-$$-$RANDOM
 download=$dir/download.zip
 app=$dir/$app_file
 mkdir -- "$dir" 2>/dev/null || stop "$not_whole"
+own_run=1
 curl -q -fsS --proto '=https' --connect-timeout 60 --speed-limit 1024 --speed-time 120 --max-time 1800 -o "$download" "$url" || drop_run "$not_whole"
 size=$(stat -f %z -- "$download" 2>/dev/null)
 [[ $size == <-> && $size == "$length" ]] || drop_run "$not_whole"
@@ -402,9 +420,12 @@ if assessed=$(spctl -a -t exec -vv "$app" 2>&1); then
   done
 fi
 (( notarized )) || distrust "its notarization"
+# The copy has passed its assessment: from here on the script removes no bundle, and the exit trap leaves the run folder.
+own_run=0
 
 # 10. The hand-over: the job file, written fresh, and the result file of an earlier run taken away. From the bootstrap on, the
 # script removes no bundle: the copy passed its assessment, and a job that did not start leaves it for the next take-over's begin.
+# Once the job is loaded, the exit trap takes nothing away but the lock (handed_over).
 say "Handing over to the new copy."
 job=$root/$label.plist
 result=$root/take-over.txt
@@ -414,6 +435,7 @@ if ! plutil -lint -- "$job" >/dev/null 2>&1 || ! launchctl bootstrap "gui/$uid" 
   rm -f -- "$job"
   stop "macOS did not start the new copy, so nothing was changed."
 fi
+handed_over=1
 
 # 11. The take-over's lines, as they come, a look every two seconds (BRIMM_GET_EVERY), until its END line. A job that has ended, or
 # is gone, and wrote no END stopped part way: what the two Applications folders hold now says how far it got. One about to start is
