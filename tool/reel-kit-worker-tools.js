@@ -143,7 +143,9 @@ const cases = (name) => [...new Set([name, name.toLowerCase(), name.toUpperCase(
     inside a folder moved, so both writable places are covered: nothing can make the names in the temp folder to move them in whole. A
     link or a move these rules miss, and a name spelled in letters the Mac's disk folds into one of these (foldName: the rules name
     three spellings of each, never every one), is what Studio's look over the project before and after each run is for
-    (reel-kit-worker-own.js sweepOwn: what Studio did not write under these names is set aside, out of the project). */
+    (reel-kit-worker-own.js sweepOwn: what Studio did not write under these names is set aside, out of the project). On the real worker
+    (Claude Code 2.1.335, RK20) Claude Code's own rules refused even `public/Studio.JSON`, a spelling they don't name, before the hook
+    ran, so the hook's refusal of these names and its folding were not reached there: only a test of a path no rule names reaches them. */
 const ownEditRules = (...roots) => roots.filter(Boolean).flatMap((path) => bothSpellings(placeOf(path)))
   .flatMap((root) => OWN_NAMES.flatMap((name) => cases(name).map((spelt) => `Edit(/${root}/**/${spelt})`)));
 /** The copy program, by its whole path: one source, one destination, `-R` or no flag. */
