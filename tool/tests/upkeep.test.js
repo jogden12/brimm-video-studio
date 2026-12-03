@@ -16,6 +16,7 @@ import { updateCheck } from "../health.js";
 import { writeLastRun } from "../health-status.js";
 import { kindOf } from "../setup/checks.js";
 import { reelKitHome } from "../reel-kit.js";
+import { QUIET_STEP_MS } from "../reel-kit-install.js";
 import { isRunning } from "../run.js";
 import { writeSetUp } from "../set-up.js";
 import { writeSettings } from "../settings.js";
@@ -24,6 +25,7 @@ import { REEL_KIT_TRIES, readUpkeep, upkeepNoteFile, writeUpkeep } from "../upke
 import {
   CHORE_END_MS,
   FINISH_STALL_MS,
+  REEL_KIT_ASK_MS,
   REEL_KIT_HELD_MS,
   REEL_KIT_RETRY_MS,
   afterReelKit,
@@ -31,6 +33,7 @@ import {
   engineFinish,
   finishWith,
   letGoOnSignals,
+  reelKitAskedFile,
   reelKitChore,
   reelKitDue,
   runDeps,
@@ -1856,6 +1859,211 @@ describe("Reel Kit's quiet chore", () => {
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("Reel Kit's chore asks Dropbox for the kit's zip, at most once a day (Decided 28)", () => {
+  const DAY = 86400000;
+  const DONE = { state: "done", stage: "kit", why: "", reason: "", done: 1, total: 11, code: null, credit: "" };
+  const NOT_YET = { state: "waiting", stage: "", reason: "notYet", done: 0, total: 0, code: null, credit: "" };
+  const WHOLE_LINE = "Reel Kit: asked Dropbox for the kit's zip (whole)";
+  const NOT_YET_LINE = "Reel Kit: asked Dropbox for the kit's zip (not yet)";
+
+  /** A made-up Mac with a home of its own, and stand-ins for reel-kit-install.js (kitInHand answers not-yet until `w.whole`, or
+      `w.from` when given), for the read-through (`w.read(path, options)`, which resolves by default) and for the note's clock (`w.now`).
+      Nothing real is read, spawned or reached. */
+  function askWorld() {
+    const dir = mkdtempSync(join(tmpdir(), "brimm-upkeep-ask-"));
+    const home = join(dir, "home");
+    const root = join(dir, "BRIMM Video");
+    const zip = join(root, ".reel-kit", "reel-kit-9.9.9.zip");
+    const drop = { ok: true, kit: join(dir, "scratch", "skills", "reel-kit"), scratch: join(dir, "scratch") };
+    const w = { dir, home, root, zip, drop, whole: false, from: null, now: NOW, steps: [], reads: [], logged: [], order: [], read: async () => {} };
+    const module = {
+      sharedKitZip: (r) => join(r, ".reel-kit", "reel-kit-9.9.9.zip"),
+      kitInHand: () => {
+        w.order.push("hand");
+        return w.from ?? (w.whole ? { from: "shared", drop } : { from: "not-yet" });
+      },
+      quietStep: async (args) => {
+        w.order.push("step");
+        w.steps.push(args);
+        return DONE;
+      },
+      takeAwayScratch: () => {}
+    };
+    w.chore = (more = {}) =>
+      reelKitChore({
+        home,
+        root,
+        tools: "/A",
+        signal: new AbortController().signal,
+        load: async () => module,
+        programs: { curl: "/usr/bin/curl" },
+        log: (line) => w.logged.push(line),
+        now: () => w.now,
+        readThrough: async (path, options) => {
+          w.order.push(["read", existsSync(reelKitAskedFile(home)) ? readFileSync(reelKitAskedFile(home), "utf8") : null]);
+          w.reads.push({ path, options });
+          return w.read(path, options);
+        },
+        ...more
+      });
+    w.cleanup = () => rmSync(dir, { recursive: true, force: true });
+    return w;
+  }
+
+  it("names its note in Studio's support folder, beside the settings and the other notes, and holds the read to a stage's time", () => {
+    assert.equal(reelKitAskedFile("/Users/s"), join("/Users/s", "Library", "Application Support", "BRIMM Video", "reel-kit-asked.json"));
+    // The read is held to a stage's own time at most (quietStep's QUIET_STEP_MS).
+    assert.ok(REEL_KIT_ASK_MS > 0 && REEL_KIT_ASK_MS <= QUIET_STEP_MS, `${REEL_KIT_ASK_MS}`);
+    // dropbox.js is loaded only for the chore, so that begin, handed and ended stay quick.
+    assert.doesNotMatch(readFileSync(join(TOOL, "upkeep.js"), "utf8"), /^import [^\n]* from "\.\/dropbox\.js";$/m);
+  });
+
+  it("not whole and never asked: writes the note first, asks once for the zip, and goes on to the stage in the same run once it is whole", async () => {
+    const w = askWorld();
+    try {
+      w.read = async () => {
+        w.whole = true;
+      };
+      assert.deepEqual(await w.chore(), { state: "done", stage: "kit", reason: "", done: 1, total: 11, code: null, credit: "" });
+      assert.equal(w.reads.length, 1);
+      assert.equal(w.reads[0].path, w.zip);
+      // Its default quiet limit: the chore gives only the spawn that ties the reader to it.
+      assert.deepEqual(Object.keys(w.reads[0].options), ["spawn"]);
+      // The note was there, whole, with this run's time, before the read was asked for.
+      assert.deepEqual(w.order, ["hand", ["read", `${JSON.stringify({ at: new Date(NOW).toISOString() })}\n`], "hand", "step"]);
+      assert.equal(w.steps.length, 1);
+      assert.equal(w.steps[0].drop, w.drop);
+      assert.deepEqual(w.logged, [WHOLE_LINE]);
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("the read resolves but the zip is still not whole: waiting, notYet, and no stage", async () => {
+    const w = askWorld();
+    try {
+      assert.deepEqual(await w.chore(), NOT_YET);
+      assert.equal(w.reads.length, 1);
+      assert.deepEqual([w.steps, w.logged], [[], [NOT_YET_LINE]]);
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("a read that rejects answers waiting with notYet, says (not yet) with no path, and keeps the note", async () => {
+    const w = askWorld();
+    try {
+      w.read = async () => {
+        throw new Error("Dropbox sent nothing of /Users/someone/BRIMM Video/.reel-kit/reel-kit-9.9.9.zip");
+      };
+      assert.deepEqual(await w.chore(), NOT_YET);
+      assert.deepEqual(w.logged, [NOT_YET_LINE]);
+      assert.doesNotMatch(w.logged[0], /\//);
+      assert.equal(w.steps.length, 0);
+      assert.equal(JSON.parse(readFileSync(reelKitAskedFile(w.home), "utf8")).at, new Date(NOW).toISOString());
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("asks at most once a day: not again less than a day after, again a day or more after, or once the clock went back by more than a day", async () => {
+    const w = askWorld();
+    try {
+      assert.deepEqual(await w.chore(), NOT_YET);
+      assert.equal(w.reads.length, 1);
+      for (const later of [0, 1, HOUR, DAY - 1]) {
+        w.now = NOW + later;
+        assert.deepEqual(await w.chore(), NOT_YET, `${later}`);
+        assert.equal(w.reads.length, 1, `${later}`);
+      }
+      // A clock gone back by a day or less still holds it.
+      w.now = NOW - DAY;
+      assert.deepEqual(await w.chore(), NOT_YET);
+      assert.equal(w.reads.length, 1);
+      // A day after: asked again, and the note says the new time.
+      w.now = NOW + DAY;
+      assert.deepEqual(await w.chore(), NOT_YET);
+      assert.equal(w.reads.length, 2);
+      assert.equal(JSON.parse(readFileSync(reelKitAskedFile(w.home), "utf8")).at, new Date(NOW + DAY).toISOString());
+      // The clock gone back by more than a day from the note: old, so asked again.
+      w.now = NOW - 1;
+      assert.deepEqual(await w.chore(), NOT_YET);
+      assert.equal(w.reads.length, 3);
+      assert.deepEqual(w.logged, [NOT_YET_LINE, NOT_YET_LINE, NOT_YET_LINE]);
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("a note that can't be read is judged by its file's own time", async () => {
+    const w = askWorld();
+    try {
+      const file = reelKitAskedFile(w.home);
+      mkdirSync(dirname(file), { recursive: true });
+      for (const text of ["", "{not json", JSON.stringify({ at: "not a time" }), JSON.stringify({ when: 1 })]) {
+        // Written an hour ago by its file's time: not asked.
+        writeFileSync(file, text);
+        utimesSync(file, (NOW - HOUR) / 1000, (NOW - HOUR) / 1000);
+        const before = w.reads.length;
+        assert.deepEqual(await w.chore(), NOT_YET, text);
+        assert.equal(w.reads.length, before, text);
+        // A day and an hour ago: asked, and the note written whole again.
+        writeFileSync(file, text);
+        utimesSync(file, (NOW - DAY - HOUR) / 1000, (NOW - DAY - HOUR) / 1000);
+        assert.deepEqual(await w.chore(), NOT_YET, text);
+        assert.equal(w.reads.length, before + 1, text);
+        assert.equal(JSON.parse(readFileSync(file, "utf8")).at, new Date(NOW).toISOString(), text);
+      }
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("ties the reader to the chore's signal, with a limit no longer than a stage's, so that upkeep's ending stops it, and then answers waiting with notYet", async () => {
+    const w = askWorld();
+    try {
+      const stop = new AbortController();
+      const spawned = [];
+      const spawn = (program, args, options) => {
+        spawned.push({ program, args, options });
+        return { kill: () => {} };
+      };
+      w.read = (path, options) =>
+        new Promise((done, fail) => {
+          options.spawn("/A/brimm-read-through", [path], { stdio: ["ignore", "pipe", "pipe"] });
+          stop.signal.addEventListener("abort", () => fail(Object.assign(new Error("The operation was aborted"), { code: "ABORT_ERR" })));
+          setTimeout(() => stop.abort(), 5);
+        });
+      assert.deepEqual(await w.chore({ signal: stop.signal, spawn }), NOT_YET);
+      assert.equal(spawned.length, 1);
+      const [{ program, args, options }] = spawned;
+      assert.deepEqual([program, args], ["/A/brimm-read-through", [w.zip]]);
+      assert.equal(options.signal, stop.signal);
+      assert.deepEqual(options.stdio, ["ignore", "pipe", "pipe"]);
+      assert.equal(options.timeout, REEL_KIT_ASK_MS);
+      assert.equal(options.killSignal, "SIGKILL");
+      assert.deepEqual([w.steps, w.logged], [[], [NOT_YET_LINE]]);
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("never asks, and writes no note, with no zip, a refused zip, or the kit already here", async () => {
+    const w = askWorld();
+    try {
+      for (const from of [{ from: "none" }, { from: "refused", why: "That zip couldn't be opened." }, { from: "here", drop: w.drop }]) {
+        w.from = from;
+        await w.chore();
+      }
+      assert.deepEqual(w.reads, []);
+      assert.equal(existsSync(reelKitAskedFile(w.home)), false);
+      assert.deepEqual(w.logged, []);
+    } finally {
+      w.cleanup();
     }
   });
 });

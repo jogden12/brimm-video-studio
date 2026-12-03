@@ -15,8 +15,8 @@
 //                                     written
 //   node upkeep.js ended --code <c>   the marker and the note taken away, the import asked to look, the outcome recorded; 0
 import { spawn, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildOf, isInstalled } from "./build.js";
 import { AGENT_LABEL, KICK_TIMEOUT_MS, endUpdating, idleWhy, markUpdating, quietWhy, updatingWhy } from "./busy.js";
@@ -26,7 +26,7 @@ import { isMain } from "./is-main.js";
 import { releaseRunLock, runLockHolder, takeRunLock } from "./run-lock.js";
 import { isRunning } from "./run.js";
 import { unfinished } from "./set-up.js";
-import { updatesOf } from "./settings.js";
+import { settingsFile, updatesOf } from "./settings.js";
 import {
   ENDED_CODES,
   FINISH_HELD_MS,
@@ -235,6 +235,109 @@ const NO_TRY = [...NOT_LOOKED, "room", "noKit"];
 /** The reason the chore's answer `got` carries, as upkeep's record and log keep it: one of REEL_KIT_REASONS, else "". */
 const reasonOf = (got) => (REEL_KIT_REASONS.includes(got?.reason) ? got.reason : "");
 
+/** The note of the chore's last ask of Dropbox for the kit's zip: reel-kit-asked.json, in the folder settings.json is in. Its whole
+    text is one time, as busy.js's notes are. */
+export const reelKitAskedFile = (home) => join(dirname(settingsFile(home)), "reel-kit-asked.json");
+
+/** The longest the chore's ask of Dropbox may take: a stage's own time (reel-kit-install.js QUIET_STEP_MS, twenty minutes), not
+    imported, since upkeep.js loads reel-kit-install.js only for the chore; a test holds the two together. */
+export const REEL_KIT_ASK_MS = 1200000;
+
+/** When the chore last asked Dropbox for the kit's zip, in ms, by its note: null when there is none; its file's own time when it is
+    there and can't be read, is not JSON or holds no time that parses (as busy.js judges its notes); NaN when not even that can be
+    read, which counts as asked just now. */
+function askedAt(home) {
+  const file = reelKitAskedFile(home);
+  const fileTime = () => {
+    try {
+      return statSync(file).mtimeMs;
+    } catch {
+      return NaN;
+    }
+  };
+  let text;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (e) {
+    return e?.code === "ENOENT" || e?.code === "ENOTDIR" ? null : fileTime();
+  }
+  let at = NaN;
+  try {
+    const held = JSON.parse(text)?.at;
+    at = typeof held === "string" ? Date.parse(held) : NaN;
+  } catch {
+    at = NaN;
+  }
+  return Number.isNaN(at) ? fileTime() : at;
+}
+
+/** Whether the chore may ask Dropbox for the kit's zip at `now` (ms): there is no note, or its time is REEL_KIT_HELD_MS (a day) or
+    more before `now`, or more than that after it, as `within` counts the other day-long holds: a clock gone back by more than a day
+    makes the note old. */
+function askDue(home, now) {
+  const at = askedAt(home);
+  if (at === null) return true;
+  if (Number.isNaN(at)) return false;
+  return !(now - at < REEL_KIT_HELD_MS && at - now <= REEL_KIT_HELD_MS);
+}
+
+/** Writes the chore's note with the one time `now` (ms), whole: to a temp file beside it, then renamed into place, as busy.js writes
+    its notes. The support folder is made when it is not there. False when it could not be written. Never throws. */
+function writeAsked(home, now) {
+  const file = reelKitAskedFile(home);
+  let temp = "";
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    temp = join(dirname(file), `.${basename(file)}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`);
+    writeFileSync(temp, `${JSON.stringify({ at: new Date(now).toISOString() })}\n`);
+    renameSync(temp, file);
+    return true;
+  } catch {
+    try {
+      if (temp) rmSync(temp, { force: true });
+    } catch {
+      // A temp file that cannot be taken away is left.
+    }
+    return false;
+  }
+}
+
+/** Studio's own read-through (dropbox.js readThrough), loaded only when the chore asks, so that begin, handed and ended stay quick. */
+const readThroughOf = async (path, options) => (await import("./dropbox.js")).readThrough(path, options);
+
+/** A spawn for the read-through that ties its reader to the chore's `signal`, so that upkeep's ending stops it as it stops a stage
+    (CI-3), and gives it REEL_KIT_ASK_MS at most, each by SIGKILL. `start` is node's spawn unless a test gives another. */
+const tiedSpawn = (start, signal) => (program, args, options) => start(program, args, { ...options, signal, timeout: REEL_KIT_ASK_MS, killSignal: "SIGKILL" });
+
+/** The chore's ask of Dropbox for the shared zip that kitInHand found not down whole (Decided 28): at most once a day (askDue), with
+    the note written first, so that a run killed mid-read does not ask again that day, and not at all when it can't be written or the
+    chore is told to stop. It reads the zip through with Studio's own reader (dropbox.js readThrough, its default quiet limit), which
+    has Dropbox bring it down and writes nothing, then asks kitInHand again. Gives kitInHand's new answer, or null when it did not ask,
+    or the read rejected or was stopped, which learned nothing. Says each ask in one line of upkeep's log, fixed words, never a path
+    or the reader's own message: "(whole)" when the zip then came down whole (shared or here), else "(not yet)". Never throws. */
+async function askForZip({ kit, home, root, signal, now, readThrough, spawn: start, log }) {
+  try {
+    if (signal?.aborted || !askDue(home, now())) return null;
+    if (!writeAsked(home, now())) return null;
+  } catch {
+    return null;
+  }
+  let again = null;
+  try {
+    await readThrough(kit.sharedKitZip(root), { spawn: tiedSpawn(start, signal) });
+    again = kit.kitInHand({ home, root });
+  } catch {
+    again = null;
+  }
+  const whole = again?.from === "shared" || again?.from === "here";
+  try {
+    log(`Reel Kit: asked Dropbox for the kit's zip (${whole ? "whole" : "not yet"})`);
+  } catch {
+    // A log that can't be written changes nothing of the answer.
+  }
+  return again;
+}
+
 /** The longest the program's ending waits for Reel Kit's chore to stop, once SIGTERM or SIGHUP came: ten seconds, well inside the
     twenty launchd waits before it kills. */
 export const CHORE_END_MS = 10000;
@@ -273,6 +376,14 @@ const stopCodeOf = (e) => (typeof e?.code === "string" && /^[A-Z0-9_]{1,40}$/.te
  * record and log keep the stage, the state and the reason, a fixed word, and her chat says how far it has got). The folder a zip was
  * unpacked into is taken away after the stage, whatever it came to, since quietStep never takes it. A module that cannot be loaded,
  * any other answer of kitInHand, or any throw, is "failed" with "failing".
+ * A zip Dropbox has not brought down whole is asked for, at most once a day (Jason's "Ask Dropbox daily", Decided 28: askForZip):
+ * the chore's note (reelKitAskedFile) is written first, then Studio's own read-through (dropbox.js readThrough, `readThrough`) reads
+ * the zip to its end, which has Dropbox bring it down and writes nothing, its reader tied to `signal` and to a stage's time at most
+ * (REEL_KIT_ASK_MS), so that upkeep's ending stops it as it stops a stage; kitInHand is then asked again, and a zip now down whole
+ * is set up from in the same run, as one whole to begin with. Anything else, a read that rejects or is stopped among it, is still
+ * "waiting" with "notYet", which leaves upkeep's record as it was. Each ask is one line of upkeep's log, "Reel Kit: asked Dropbox
+ * for the kit's zip (whole)" or "(not yet)". It is never asked with no zip, a refused one, or the kit already here at the pin. The
+ * reader is the one program from the bundle the chore starts before quietStep's locks (brimm-read-through, beside node).
  * It holds no lock of its own, and never upkeep's one-run lock: that lock is Studio Check's and a finish's, and a stage may take
  * twenty minutes. quietStep takes Reel Kit's install lock and the Mac's worker lock for its stage, and lets both go before it
  * answers: those are what keep a chat's install, a Reel Kit edit and the update window's install off it, and launchd starts no
@@ -287,9 +398,22 @@ const stopCodeOf = (e) => (typeof e?.code === "string" && /^[A-Z0-9_]{1,40}$/.te
  * left to the next job, as that install leaves them, and say nothing.
  * `load` gives reel-kit-install.js and `loadWorker` what the hook calls of Reel Kit's worker (loadReelKitWorker), each loaded only
  * for the chore, the worker only once the hook runs, so that begin, handed and ended stay quick; `signal` stops the stage;
- * `programs` are the app's (appPrograms) unless given; and `log` writes a line to upkeep's log, stderr.
+ * `programs` are the app's (appPrograms) unless given; `log` writes a line to upkeep's log, stderr; and `readThrough` (dropbox.js's,
+ * loaded only when the chore asks), `spawn` (node's) and `now` (the note's clock, Date.now) are for tests to give others.
  */
-export async function reelKitChore({ home, root, tools, signal, load = () => import("./reel-kit-install.js"), loadWorker = loadReelKitWorker, programs, log = (line) => process.stderr.write(`${line}\n`) }) {
+export async function reelKitChore({
+  home,
+  root,
+  tools,
+  signal,
+  load = () => import("./reel-kit-install.js"),
+  loadWorker = loadReelKitWorker,
+  programs,
+  log = (line) => process.stderr.write(`${line}\n`),
+  readThrough = readThroughOf,
+  spawn: start = spawn,
+  now = Date.now
+}) {
   const nothing = (state, reason) => ({ state, stage: "", reason, done: 0, total: 0, code: null, credit: "" });
   // quietStep's hook, with what a chat's install (reel-kit-commands.js installNow) passes stopLeftOver and clearAnswers. A stop that
   // throws, and a worker that can't be loaded, is said in one line of upkeep's log by its code alone (stopCodeOf), then thrown on:
@@ -315,9 +439,14 @@ export async function reelKitChore({ home, root, tools, signal, load = () => imp
   };
   try {
     const kit = await load();
-    const hand = kit.kitInHand({ home, root });
+    let hand = kit.kitInHand({ home, root });
     if (hand?.from === "none") return nothing("skipped", "noKit");
-    if (hand?.from === "not-yet") return nothing("waiting", "notYet");
+    if (hand?.from === "not-yet") {
+      // Dropbox is asked for the zip, at most once a day; the zip is used only once it is down whole.
+      const again = await askForZip({ kit, home, root, signal, now, readThrough, spawn: start, log });
+      if (again?.from !== "shared" && again?.from !== "here") return nothing("waiting", "notYet");
+      hand = again;
+    }
     if (hand?.from === "refused") return nothing("failed", "refused");
     if (hand?.from !== "here" && hand?.from !== "shared") return nothing("failed", "failing");
     try {
