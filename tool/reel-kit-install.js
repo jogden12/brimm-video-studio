@@ -378,8 +378,9 @@ export const QUIET_ROOM = 2000000000;
 export const QUIET_FLOOR = 10000000000;
 
 /** What quietStep says, each a fixed line, never a path: why it did nothing, why it waits, or that Reel Kit is whole. A stage that
-    fails says its own line (INSTALL_WHY's). Each comes with a fixed reason of its own (upkeep-record.js REEL_KIT_REASONS), which is
-    what upkeep's chore keeps: it keeps no line. */
+    fails says its own line (INSTALL_WHY's); a fault before any stage, before the call had its locks or its context, says `failed`,
+    which names no cause it can't know (the internet least of all). Each comes with a fixed reason of its own (upkeep-record.js
+    REEL_KIT_REASONS), which is what upkeep's chore keeps: it keeps no line. */
 export const QUIET_WHY = Object.freeze({
   noKit: "There is no Reel Kit in BRIMM Video to set up, so nothing was done.",
   busy: "Reel Kit is in use on this Mac, so it is set up another time.",
@@ -387,7 +388,8 @@ export const QUIET_WHY = Object.freeze({
   slice: "That part of Reel Kit is still coming down, and goes on at the next quiet moment.",
   whole: "Reel Kit is set up on this Mac.",
   updating: "BRIMM Video Studio is being updated on this Mac, so Reel Kit is set up another time.",
-  stopped: "Setting Reel Kit up was stopped part way, and goes on at the next quiet moment."
+  stopped: "Setting Reel Kit up was stopped part way, and goes on at the next quiet moment.",
+  failed: "Setting Reel Kit up couldn't begin on this Mac, so nothing was done; it is tried again later, by itself."
 });
 
 /** The command quietStep's locks name, by which `reelkit status` tells the chore's hold on Reel Kit's install lock from a chat install's. */
@@ -523,13 +525,13 @@ export function kitInHand({ home, root, pin = PIN, whole = isWhole, unzip } = {}
     reel-kit-drop.js readDrop read it). Resolves `{ state, stage, why, reason, done, total, code, credit }` and never throws. `state` is
     "fresh" (Reel Kit is whole, and nothing changed: QUIET_WHY.whole), "done" (`stage` was set up and kept), "skipped" (`why`
     QUIET_WHY's noKit, busy or updating: nothing was done), "waiting" (room, slice or stopped: `stage` waits), "failed" (installPlan's
-    refusal, or the stage's own line, INSTALL_WHY's) or "stale" (what came down is not what the pin names, which only a new build
-    follows, so the chore does not try it again on this build); `stage` an id of QUIET_ORDER or ""; `reason` the fixed word upkeep's
-    record keeps (upkeep-record.js REEL_KIT_REASONS): a skip's or a wait's own (noKit, busy, updating, room, slice, stopped),
-    "refused" for installPlan's refusal, "failing" for any other failure, and "" for fresh, done and stale; `done` how many of
-    QUIET_ORDER's `total` are here (both 0 until it has looked); `code` the exit code of a download that failed (curl's), else null;
-    `credit` Reel Kit's credit line from a `final` stage that was kept, its check having ended READY (as runInstall's `credit`), else
-    "", for upkeep's record to keep and `reelkit status` to say once.
+    refusal, the stage's own line, INSTALL_WHY's, or QUIET_WHY.failed for a fault before it had its locks and nothing was changed) or
+    "stale" (what came down is not what the pin names, which only a new build follows, so the chore does not try it again on this
+    build); `stage` an id of QUIET_ORDER or ""; `reason` the fixed word upkeep's record keeps (upkeep-record.js REEL_KIT_REASONS): a
+    skip's or a wait's own (noKit, busy, updating, room, slice, stopped), "refused" for installPlan's refusal, "failing" for any other
+    failure, and "" for fresh, done and stale; `done` how many of QUIET_ORDER's `total` are here (both 0 until it has looked); `code`
+    the exit code of a download that failed (curl's), else null; `credit` Reel Kit's credit line from a `final` stage that was kept,
+    its check having ended READY (as runInstall's `credit`), else "", for upkeep's record to keep and `reelkit status` to say once.
     In order: no kit in hand, or a home that is not a whole path, is skipped; a plan installPlan refuses fails; it takes Reel Kit's
     install lock, then, unless the caller holds it already (`lockHeld`), the Mac's worker lock, either held by another run being
     busy; with both held, an update's live marker is skipped; then what a run killed half way left is put right (recoverAll) and its
@@ -662,8 +664,9 @@ export async function quietStep({ home, drop, programs, pin = PIN, mode = "insta
   } catch (e) {
     if (!putBack()) return say("failed", "failing", INSTALL_WHY.notPutBack, e?.curl ?? null);
     if (stop.signal.aborted) return timedOut ? say("waiting", "slice", QUIET_WHY.slice) : say("waiting", "stopped", QUIET_WHY.stopped);
-    // A fault before any stage began: in putting right what a killed run left, or before it had the locks.
-    if (!at) return say("failed", "failing", ctx ? INSTALL_WHY.notPutBack : INSTALL_WHY.failed("Reel Kit"));
+    // A fault before any stage began: in putting right what a killed run left, or before it had the locks and its context, when
+    // nothing was changed.
+    if (!at) return say("failed", "failing", ctx ? INSTALL_WHY.notPutBack : QUIET_WHY.failed);
     if (e?.stale) return say("stale", "", e.line, e.curl ?? null);
     return say("failed", "failing", e?.line ?? INSTALL_WHY.failed((current ?? stagesOf(at)[0]).words(ctx)), e?.curl ?? null);
   } finally {

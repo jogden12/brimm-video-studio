@@ -365,6 +365,22 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     assert.ok(!existsSync(kitDir(w.home, "1.2.0")));
   });
 
+  it("says plainly, without naming the internet, that a set-up whose locks can't be taken did nothing", async () => {
+    const w = world();
+    const r = recorded(w);
+    // Where Reel Kit's locks go, beside settings.json, is a file: neither lock can be taken, and nothing is changed.
+    const support = dirname(installLockFile(w.home));
+    mkdirSync(dirname(support), { recursive: true });
+    writeFileSync(support, "not a folder\n");
+    const got = await step(w, { run: r.run, fetch: r.fetch });
+    assert.doesNotMatch(got.why, /internet/);
+    assert.deepEqual(got, { state: "failed", stage: "", why: QUIET_WHY.failed, reason: "failing", credit: "", done: 0, total: 0, code: null });
+    assert.equal(QUIET_WHY.failed, "Setting Reel Kit up couldn't begin on this Mac, so nothing was done; it is tried again later, by itself.");
+    assert.deepEqual(r.calls, []);
+    assert.ok(!existsSync(kitDir(w.home, "1.2.0")));
+    assert.equal(readFileSync(support, "utf8"), "not a folder\n");
+  });
+
   it("waits when the Mac has too little room for the next stage with Studio Check's floor kept", async () => {
     assert.equal(QUIET_FLOOR, FREE_FLOOR);
     assert.equal(QUIET_ROOM, 2000000000);
