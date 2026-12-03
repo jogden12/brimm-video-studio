@@ -930,7 +930,7 @@ describe("upkeep's run", () => {
     assert.deepEqual(engineEnv({ HOME: "/Users/her" }, "/T"), { HOME: "/Users/her", LANG: "en_US.UTF-8", PATH: "/T:/usr/bin:/bin:/usr/sbin:/sbin" });
   });
 
-  it("ended by SIGTERM or SIGHUP, the program lets go the one-run lock it holds and ends with 143 or 129, saying nothing", async () => {
+  it("ended by SIGTERM, SIGHUP or SIGINT, the program lets go the one-run lock it holds and ends with 143, 129 or 130, saying nothing", async () => {
     const dir = mkdtempSync(join(tmpdir(), "brimm-upkeep-signal-"));
     const children = [];
     try {
@@ -967,7 +967,7 @@ describe("upkeep's run", () => {
         return { child, seen, ended, took: JSON.parse(readFileSync(ready, "utf8")).took };
       };
 
-      for (const [signal, code] of [["SIGTERM", 143], ["SIGHUP", 129]]) {
+      for (const [signal, code] of [["SIGTERM", 143], ["SIGHUP", 129], ["SIGINT", 130]]) {
         const home = join(dir, signal);
         const s = await start(home, "hold");
         assert.deepEqual(s.took, { taken: true }, signal);
@@ -995,7 +995,7 @@ describe("upkeep's run", () => {
   });
 
   it("only the program's own start installs the handlers: a test that calls upkeepMain installs none", async () => {
-    const before = { SIGTERM: process.listenerCount("SIGTERM"), SIGHUP: process.listenerCount("SIGHUP") };
+    const before = { SIGTERM: process.listenerCount("SIGTERM"), SIGHUP: process.listenerCount("SIGHUP"), SIGINT: process.listenerCount("SIGINT") };
     const w = world();
     try {
       await run(w);
@@ -1004,7 +1004,7 @@ describe("upkeep's run", () => {
     } finally {
       w.cleanup();
     }
-    assert.deepEqual({ SIGTERM: process.listenerCount("SIGTERM"), SIGHUP: process.listenerCount("SIGHUP") }, before);
+    assert.deepEqual({ SIGTERM: process.listenerCount("SIGTERM"), SIGHUP: process.listenerCount("SIGHUP"), SIGINT: process.listenerCount("SIGINT") }, before);
     // The start installs them for the run, the one command that takes the lock, before its deps are loaded, with Reel Kit's chore,
     // which the handlers stop and wait for and the run's deps start.
     const source = readFileSync(join(TOOL, "upkeep.js"), "utf8");
@@ -1868,7 +1868,7 @@ describe("Reel Kit's quiet chore", () => {
       let settle;
       const chore = { stop: new AbortController(), running: new Promise((done) => (settle = done)) };
       const one = install(chore);
-      assert.deepEqual(Object.keys(one.handlers).sort(), ["SIGHUP", "SIGTERM"]);
+      assert.deepEqual(Object.keys(one.handlers).sort(), ["SIGHUP", "SIGINT", "SIGTERM"]);
       one.handlers.SIGTERM();
       assert.equal(chore.stop.signal.aborted, true);
       await new Promise((next) => setTimeout(next, 50));

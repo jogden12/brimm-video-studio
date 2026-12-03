@@ -339,8 +339,8 @@ async function askForZip({ kit, home, root, signal, now, readThrough, spawn: sta
   return again;
 }
 
-/** The longest the program's ending waits for Reel Kit's chore to stop, once SIGTERM or SIGHUP came: ten seconds, well inside the
-    twenty launchd waits before it kills. */
+/** The longest the program's ending waits for Reel Kit's chore to stop, once SIGTERM, SIGHUP or SIGINT came: ten seconds, well
+    inside the twenty launchd waits before it kills. */
 export const CHORE_END_MS = 10000;
 
 /** The programs a stage of Reel Kit runs, the app's own: its node and npm in its tools (`tools`, the app's node folder), its ffmpeg
@@ -702,16 +702,16 @@ async function decide(deps, found) {
   return "none";
 }
 
-/** The signals that end upkeep's run from outside (launchd's at a log-out, a restart or a boot-out, and a hang-up), each with the
-    code the program then ends with: 128 and the signal's number. launchd sends them to the job's own program, the app's Swift
+/** The signals that end upkeep's run from outside (launchd's at a log-out, a restart or a boot-out, a hang-up, and a Control-C on a
+    run by hand), each with the code the program then ends with: 128 and the signal's number. launchd sends them to the job's own program, the app's Swift
     program, and not to this node: a child of Foundation's Process sits in a process group of its own. The Swift program passes them
     on to node (runToEnd's passingOn, in the app's Uninstall.swift, as the agent passes its own), and then ends with node's code. */
-const ENDING_SIGNALS = [["SIGTERM", 143], ["SIGHUP", 129]];
+const ENDING_SIGNALS = [["SIGTERM", 143], ["SIGHUP", 129], ["SIGINT", 130]];
 
-/** For the program's own start only, never for a test that calls upkeepMain: when SIGTERM or SIGHUP ends it (`on`, process.on unless
+/** For the program's own start only, never for a test that calls upkeepMain: when SIGTERM, SIGHUP or SIGINT ends it (`on`, process.on unless
     given), Reel Kit's chore is told to stop (`chore.stop`) and waited for (`chore.running`), `waitMs` at most (CHORE_END_MS); then
     the one-run lock is let go if this process holds it (around Studio Check; releaseRunLock takes away only a lock that names this
-    process, so the engine's own lock during a finish is left), and it ends (`exit`, process.exit unless given) with 143 or 129.
+    process, so the engine's own lock during a finish is left), and it ends (`exit`, process.exit unless given) with 143, 129 or 130.
     It waits for the chore because a stage killed half way would leave its curl running, its `.new` behind, and Reel Kit's install
     lock and the worker lock naming a dead process, whose number, once used again, would read as live; told to stop, quietStep puts
     back what its stage swapped in, takes away what it was building and lets both locks go before it answers. Ten seconds is well
@@ -818,7 +818,7 @@ if (isMain(import.meta.url)) {
     sayError: (line) => process.stderr.write(`${line}\n`)
   };
   // Only the run loads Studio Check, the feed's check and setup's checks: begin, handed and ended stay quick. Only the run takes the
-  // one-run lock, so only the run lets it go when SIGTERM or SIGHUP ends it; and only the run starts Reel Kit's chore, which the
+  // one-run lock, so only the run lets it go when SIGTERM, SIGHUP or SIGINT ends it; and only the run starts Reel Kit's chore, which the
   // handlers stop and wait for.
   if (argv.length === 0) {
     const chore = { stop: new AbortController(), running: null };
