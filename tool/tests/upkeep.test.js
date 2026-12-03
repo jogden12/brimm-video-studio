@@ -1488,6 +1488,7 @@ describe("Reel Kit's quiet chore", () => {
     const kit = (hand, step = async () => DONE) => {
       const seen = { hand: [], step: [], taken: [] };
       const module = {
+        sharedKitZip: (root) => join(root, ".reel-kit", "reel-kit-9.9.9.zip"),
         kitInHand: (args) => (seen.hand.push(args), hand),
         quietStep: (args) => (seen.step.push(args), step(args)),
         takeAwayScratch: (home, drop) => seen.taken.push([home, drop])
@@ -1502,11 +1503,20 @@ describe("Reel Kit's quiet chore", () => {
     assert.deepEqual(await chore(k), { state: "skipped", stage: "", reason: "noKit", done: 0, total: 0, code: null, credit: "" });
     assert.deepEqual(k.seen.hand, [{ home: "/h", root: "/R" }]);
     assert.deepEqual([k.seen.step, k.seen.taken], [[], []]);
-    // Still coming down in Dropbox: waiting, its reason notYet. Something at the zip's name that will not do: failed, refused. Any
-    // other answer of kitInHand: failed, failing.
-    k = kit({ from: "not-yet" });
-    assert.deepEqual(await chore(k), { state: "waiting", stage: "", reason: "notYet", done: 0, total: 0, code: null, credit: "" });
-    assert.equal(k.seen.step.length, 0);
+    // Still coming down in Dropbox: waiting, its reason notYet, once the chore has asked Dropbox for it (Decided 28), here in a home of
+    // this test's own, through a stand-in read, so that nothing is written outside the test's temporary folder. Something at the zip's
+    // name that will not do: failed, refused. Any other answer of kitInHand: failed, failing.
+    const asked = mkdtempSync(join(tmpdir(), "brimm-upkeep-asked-"));
+    try {
+      const reads = [];
+      k = kit({ from: "not-yet" });
+      const more = { home: join(asked, "home"), readThrough: async (path) => reads.push(path), now: () => NOW, log: () => {} };
+      assert.deepEqual(await chore(k, more), { state: "waiting", stage: "", reason: "notYet", done: 0, total: 0, code: null, credit: "" });
+      assert.equal(k.seen.step.length, 0);
+      assert.deepEqual(reads, [join("/R", ".reel-kit", "reel-kit-9.9.9.zip")]);
+    } finally {
+      rmSync(asked, { recursive: true, force: true });
+    }
     k = kit({ from: "refused", why: "That zip couldn't be opened." });
     assert.deepEqual(await chore(k), { ...FAILED, reason: "refused" });
     assert.equal(k.seen.step.length, 0);
@@ -1598,6 +1608,7 @@ describe("Reel Kit's quiet chore", () => {
     // A stand-in for reel-kit-install.js whose quietStep, once it holds its locks, calls the hook, then sets its stage up; or skips.
     const kit = (hand, { skip = false } = {}) => ({
       load: async () => ({
+        sharedKitZip: (root) => join(root, ".reel-kit", "reel-kit-9.9.9.zip"),
         kitInHand: () => hand,
         quietStep: async (args) => {
           if (skip) return { state: "skipped", stage: "", why: "", reason: "busy", done: 0, total: 0, code: null, credit: "" };
@@ -1609,10 +1620,18 @@ describe("Reel Kit's quiet chore", () => {
         takeAwayScratch: () => order.push(["scratch"])
       })
     });
-    const chore = (k) => reelKitChore({ home: "/h", root: "/R", tools: "/A", signal, load: k.load, loadWorker, programs: { curl: "/usr/bin/curl" }, log: (line) => logged.push(line) });
+    const chore = (k, more = {}) => reelKitChore({ home: "/h", root: "/R", tools: "/A", signal, load: k.load, loadWorker, programs: { curl: "/usr/bin/curl" }, log: (line) => logged.push(line), ...more });
 
-    // No stage asked for, or a stage that skips: Reel Kit's worker is not even loaded, and nothing is stopped.
-    for (const hand of [{ from: "none" }, { from: "not-yet" }, { from: "refused", why: "That zip couldn't be opened." }]) await chore(kit(hand));
+    // No stage asked for, or a stage that skips: Reel Kit's worker is not even loaded, and nothing is stopped. The zip still coming down
+    // is asked for in a home of this test's own, through a stand-in read, so that nothing is written outside the test's temporary folder.
+    const asked = mkdtempSync(join(tmpdir(), "brimm-upkeep-asked-"));
+    try {
+      await chore(kit({ from: "none" }));
+      await chore(kit({ from: "not-yet" }), { home: join(asked, "home"), readThrough: async () => {}, now: () => NOW, log: () => {} });
+      await chore(kit({ from: "refused", why: "That zip couldn't be opened." }));
+    } finally {
+      rmSync(asked, { recursive: true, force: true });
+    }
     await chore(kit({ from: "shared", drop }, { skip: true }));
     assert.equal(loads, 0);
     assert.deepEqual(order, [["scratch"]]);
