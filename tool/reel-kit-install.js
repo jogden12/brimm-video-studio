@@ -447,8 +447,8 @@ function dropParts(ctx) {
     skips it, and outside every drop folder, which alone the import watches. */
 export const SHARED_KIT = ".reel-kit";
 
-/** The shared zip of the pin's Reel Kit in BRIMM Video (`root`): one zip, named by the pin's version. Jason puts it there, and every
-    laptop's upkeep sets that Reel Kit up from it, by itself (kitInHand). */
+/** The shared zip of the pin's Reel Kit in BRIMM Video (`root`): one zip, named by the pin's version. Claude puts it there, on
+    Jason's yes, and every laptop's upkeep sets that Reel Kit up from it, by itself (kitInHand). */
 export const sharedKitZip = (root, pin = PIN) => join(root, SHARED_KIT, `reel-kit-${pin.version}.zip`);
 
 /** Why what is at the shared zip's name is not taken: never a path. The chore keeps only that it was refused (its reason "refused",
