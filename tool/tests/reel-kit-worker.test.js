@@ -3211,9 +3211,9 @@ describe("a worker that started without a tool it is offered (RK7-3)", () => {
     assert.equal(startFault(init([])), "tools", "no tools at all");
   });
 
-  it("takes the helper tool under its older name, Task, so that no job is refused for the name alone", async () => {
-    // RK21's streams were not kept, so which name 2.1.334's init line gives the helper tool is confirmed on the real-worker check
-    // before RK7 (progress.md); until then either passes.
+  it("takes the helper tool as Task, the name 2.1.334's init line gives it, so that no job is refused for the name alone", async () => {
+    // 2.1.334's init line names the helper tool Task (its init maps Agent to Task), while its hooks are given Agent: both pass. The
+    // real-worker check before RK7 confirms it (progress.md, R3-4).
     const { startFault } = await import("../reel-kit-worker-jobs.js");
     assert.equal(startFault(init(WORKER_OFFERED.map((tool) => (tool === "Agent" ? "Task" : tool)))), "");
   });

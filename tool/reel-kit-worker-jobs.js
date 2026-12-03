@@ -107,7 +107,8 @@ export function usageLimited(event) {
 /** Why the init event shows a worker that did not start as it was told, or "": another model, another permission mode, an MCP server, a
     tool of the web, MCP or Artifacts among its tools, or one of the tools it is offered (WORKER_OFFERED) missing from them (RK7-3: a
     Claude Code that stops offering one, as 2.1.318 did Glob and Grep, would leave the worker to end at a refusal that names nothing).
-    The helper tool passes under its older name, Task, too: which name 2.1.334's init line gives it waits on the real-worker check. */
+    The helper tool passes under either name: 2.1.334's init line names it Task (its init maps every tool's name through one that gives
+    Agent as Task), while its hooks are given Agent. The real-worker check confirms this; neither branch is ever dropped (R3-4). */
 export function startFault(init) {
   if (!isObject(init)) return "no init";
   if (typeof init.model !== "string" || !init.model.startsWith(WORKER_MODEL)) return "model";
