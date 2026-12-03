@@ -72,8 +72,11 @@ func runTakeOver(app: String, rest: [String]) -> Int32 {
     case .begin, nil: return 1
     }
 
-    // 4: the wait for the other copies to quit. The marker's command line is nil only where take-over.js's is, so never once begin
-    // has run.
+    // 4: the wait for the other copies to quit. The marker's command line and take-over.js's are nil for the same apps only, those
+    // engineCommand refuses (not absolute, or holding a colon), and begin has just run with take-over.js's command line for this same
+    // app, so the marker's is never nil here. Were it nil, the program would end with 1 and leave both to lapse by themselves: the
+    // one-run lock is in this program's name, so the next run finds it stale once the program has ended, and the marker lapses two
+    // minutes after begin wrote it.
     guard let marker = updatingCommands(app: app) else { return 1 }
 
     /// How the wait for the other copies ended: "done" once no other copy runs, or "open" once the half hour is up with one still
