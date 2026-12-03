@@ -811,7 +811,7 @@ Jason's own decisions and the coordinator's rulings are this plan's ground (its 
 
 ## Changed on 3 December, after the whole-branch review
 
-The whole-branch review (3 December, 00:09) and its fix wave, F1 and then F1b on F1's residuals, changed the code where the tasks above said otherwise. The tasks keep their words, but for Task 8's line of `pastedLine`, which other documents quote. Each line names its commits.
+The whole-branch review (3 December, 00:09) and its fix wave, F1 and then F1b on F1's residuals, changed the code where the tasks above said otherwise. The tasks keep their words, but for Task 7's usage words and Task 8's line of `pastedLine`, which the other documents quote; the Global Constraints' lines on the run folder, the script's looks and its test hooks follow the code too. Each line below names its commits.
 
 - The pasted line's fetch is an `if`, with `--connect-timeout 60 --max-time 120`; a fetch that fails prints "The update host could not be reached, so nothing was changed. Check this Mac's internet connection, then paste the line again." and runs nothing (Task 8, GS-1: `cab9d565`).
 - The take-over keeps the update marker written as its finish starts and every 30 s while it runs, until the engine's event `{ event: "progress", part: "installer", state: "running" }`, and the swap's closing `endUpdating` asks the import to look, once. The real finish is the exported `finishAt(app, { env, spawn, onEvent })`, and `takeOverMain`'s deps give `finish({ app, onEvent })` and `every(ms, f)` (Task 4, TO-1: `ce0ce675`, on `finishWith`'s `onEvent`, `6bf1ea11`).
