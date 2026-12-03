@@ -552,6 +552,44 @@ describe("runInstall", () => {
     assert.deepEqual(leftovers(workFolder(m.home)), []);
   });
 
+  it("a whole install takes away the parts of downloads it no longer needs, but the cutout's when the cutout alone failed", async () => {
+    // A model's first source cut part way: its part is kept as any cut download's is, and the model's second source is taken. Once
+    // the install is whole, nothing needs that part: it goes, and .downloads with it.
+    const w = world();
+    const pose = w.pin.models.find((m) => m.sources.length > 1);
+    const cut = (urls, fetch) => async (url, dest, options) => (urls.includes(url) ? (writeFileSync(dest, "the first bytes"), { code: 28 }) : fetch(url, dest, options));
+    const done = await w.install(undefined, { fetch: cut([pose.sources[0].url], w.fetch) });
+    assert.equal(done.ok, true, done.lines.join("\n"));
+    assert.ok(w.fetched.includes(pose.sources[1].url), w.fetched.join("\n"));
+    assert.equal(existsSync(join(reelKitHome(w.home), ".downloads")), false);
+    assert.deepEqual(leftovers(workFolder(w.home)), []);
+
+    // The cutout's model cut part way too, beside a part of one of its packages a quiet run left: the cutout alone fails (CI-6), and
+    // the cutout's parts stay, for upkeep's quiet chore to go on from; the model's cut part goes.
+    const c = world();
+    const downloads = join(reelKitHome(c.home), ".downloads");
+    const [node] = c.pin.cutout.packages;
+    mkdirSync(downloads, { recursive: true });
+    writeFileSync(join(downloads, `${node.sha256}.part`), "the first bytes of a tarball");
+    const cpose = c.pin.models.find((m) => m.sources.length > 1);
+    const ci6 = await c.install(undefined, { fetch: cut([cpose.sources[0].url, c.pin.cutout.model.url], c.fetch) });
+    assert.equal(ci6.ok, true, ci6.lines.join("\n"));
+    assert.equal(ci6.lines[ci6.lines.indexOf(INSTALL_WHY.notFetched("Reel Kit's cutout model")) + 1], INSTALL_WHY.withoutCutout, ci6.lines.join("\n"));
+    assert.deepEqual(readdirSync(downloads).sort(), [`${c.pin.cutout.model.sha256}.part`, `${node.sha256}.part`].sort());
+    assert.equal(readFileSync(join(downloads, `${c.pin.cutout.model.sha256}.part`), "utf8"), "the first bytes");
+    assert.equal(readFileSync(join(downloads, `${node.sha256}.part`), "utf8"), "the first bytes of a tarball");
+
+    // An install beside the version in use (a dev Mac's next version) leaves .downloads as it is: its parts are the version in use's.
+    const next = JSON.parse(JSON.stringify(c.pin));
+    next.version = "1.3.0";
+    const besideDrop = { ...c.drop, version: "1.3.0" };
+    const plan = installPlan({ home: c.home, drop: besideDrop, pin: c.pin, next, mode: "dev" });
+    assert.equal(plan.beside, true, plan.refused);
+    const beside = await runInstall({ home: c.home, drop: besideDrop, plan, programs: c.programs, fetch: c.fetch });
+    assert.equal(beside.ok, true, beside.lines.join("\n"));
+    assert.deepEqual(readdirSync(downloads).sort(), [`${c.pin.cutout.model.sha256}.part`, `${node.sha256}.part`].sort());
+  });
+
   it("a tar that fails says it could not unpack, not to check the internet", async () => {
     // uv's tar ends 1.
     const w = world();

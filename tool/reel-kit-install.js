@@ -19,7 +19,7 @@
 // and ffprobe from findPrograms, curl, /bin/sh, tar, and ditto as `unzip`), `run` starts them and `fetch` downloads, by default
 // curlFetch's `curl -q -fsSL --proto =https --proto-redir =https` with its limits, through setup/install.js runProgram. Tests give
 // stand-ins for all of them.
-import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { updatingWhy } from "./busy.js";
 import { reelKitInstallLockOf as installLockFile, reelKitWorkerLockOf as workerLockOf, releaseEpisodeLock, runningRun, takeEpisodeLock } from "./detached.js";
@@ -757,6 +757,29 @@ export function installPlan({ home, drop, pin = PIN, next, mode }) {
   return { refused: "", steps, pin: used, mode, beside };
 }
 
+/** The names in `.downloads` of the cutout's parts, by `pin`: its model's and each package's (reel-kit-stages.js fetchChecked). */
+const cutoutParts = (pin) => [pin.cutout.model.sha256, ...pin.cutout.packages.map((p) => p.sha256)].map((sha256) => `${sha256}.part`);
+
+/** Takes away what is in `.downloads` once an install of the version in use is whole: a part a cut download left, such as that of a
+    model's source given up on when the next source came down, is no longer needed. Those named in `keep` stay: the cutout's, when
+    the cutout alone was left out (CI-6), for upkeep's quiet chore to go on from. One that can't be taken away now goes at the next
+    whole install, or once upkeep's chore finds Reel Kit whole. */
+function dropDownloads(ctx, keep) {
+  try {
+    if (keep.length === 0) return takeAway(ctx, ctx.paths.downloads);
+    for (const name of readdirSync(ctx.paths.downloads)) {
+      if (keep.includes(name)) continue;
+      try {
+        takeAway(ctx, join(ctx.paths.downloads, name));
+      } catch {
+        // Taken away later, with the rest.
+      }
+    }
+  } catch {
+    // No .downloads, or one that can't be read or taken away now: taken away later.
+  }
+}
+
 /** Takes away the folder a zip was unpacked into (readDrop's `scratch`), and only that: a real folder (no link) inside
     `<work folder>/.toolchain/incoming/`. Anything else is left where it is. */
 export function takeAwayScratch(home, drop) {
@@ -783,7 +806,9 @@ export function takeAwayScratch(home, drop) {
     swapped in goes back (the journal's entries since it began) and what it was building is taken away, the line after its own says
     so (INSTALL_WHY.withoutCutout), and the install goes on to the programs and the check, so that a first install ends set up
     without the cutout, `ok`, and upkeep's quiet chore (quietStep) sets the cutout up later, by itself. Otherwise it is all or
-    nothing: any other stage that fails, and a stop at any stage, the cutout's included, puts everything back as it was. */
+    nothing: any other stage that fails, and a stop at any stage, the cutout's included, puts everything back as it was.
+    An install of the version in use that ends whole takes away the parts its downloads left in `.downloads` (dropDownloads), but the
+    cutout's when the cutout was left out; one beside it leaves them, since they are the version in use's. */
 export async function runInstall({ home, drop, plan, programs, run = runCaptured, fetch, progress = () => {}, signal }) {
   const lines = [];
   try {
@@ -801,6 +826,8 @@ export async function runInstall({ home, drop, plan, programs, run = runCaptured
     const ctx = contextOf({ home, drop, pin: plan.pin, programs: given, run, fetch: fetch ?? curlFetch({ curl: given.curl, home }), signal });
     recoverAll(ctx, STAGES.flatMap((stage) => stage.targets(ctx)));
     let credit = "";
+    // Whether the cutout alone failed and was left out (CI-6): its parts in .downloads are then kept.
+    let withoutCutout = false;
     for (const stage of STAGES) {
       const words = stage.words(ctx);
       const tell = (state) => progress({ step: stage.id, words, state });
@@ -831,6 +858,7 @@ export async function runInstall({ home, drop, plan, programs, run = runCaptured
         if (stage.id === "cutout" && e?.line !== INSTALL_WHY.stopped && !signal?.aborted) {
           if (undoStage(ctx, stage.targets(ctx), began)) {
             lines.push(INSTALL_WHY.withoutCutout);
+            withoutCutout = true;
             continue;
           }
           whole = false;
@@ -857,6 +885,7 @@ export async function runInstall({ home, drop, plan, programs, run = runCaptured
       leftOver = ctx.journal.map(({ aside }) => aside).filter(Boolean);
     }
     unmark();
+    if (marks) dropDownloads(ctx, withoutCutout ? cutoutParts(ctx.pin) : []);
     return { ok: true, lines, credit, leftOver };
   } finally {
     takeAwayScratch(home, drop);
