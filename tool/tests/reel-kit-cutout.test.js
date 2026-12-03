@@ -307,7 +307,15 @@ describe("what the worker is told of the cutout", () => {
     const build = step("### build (Reel Kit's step 4, then its build)", "### sound (Reel Kit's step 5)");
     assert.ok(cut.includes("take out of `edit.py` everything that needs the matte (`public/subject.webm`): everything behind the head, the room (`plate.py`, `plate_finish.py`), and every effect whose supply column in `KIT/fx/LIBRARY.md` or whose README asks for the matte or `subject.webm`, or whose own script uses `fxlib.alpha`, `fxlib.rgba` or `fxlib.scene`; and build the edit without them."), cut);
     assert.ok(beats.includes("While `PROJECT/public/subject.webm` is not there (the cutout is still running, or can't be made), pick nothing that needs the matte: not the room, and no effect the cut step says needs it."), beats);
-    assert.ok(build.includes("Layered effects (the room, tracks, depth) as Reel Kit's step 4, only once `PROJECT/public/subject.webm` is there and none of them without it,"), build);
+    assert.ok(build.includes("Layered effects (the room, tracks, depth) as Reel Kit's step 4: the room and every effect the cut step says needs the matte only once `PROJECT/public/subject.webm` is there, and never without it;"), build);
+  });
+
+  it("in a showcase edit runs tracks and depth whether or not the matte is there (cutout-serve-1, R3-6)", () => {
+    // The kit's pipeline/track.py reads public/clean.mp4 and timeline.json, and pipeline/depth.py a frame or the clip: neither reads
+    // subject.webm. blade-slice and predict-keys need track.py and no matte, so the build line must not hold them back with the room.
+    const layered = text.slice(text.indexOf("- Layered effects"), text.indexOf("- Then `build.py"));
+    assert.ok(layered.includes("tracks (`track.py`) and depth (`depth.py`) need no matte and run either way."), layered);
+    assert.doesNotMatch(layered, /none of them without it/);
   });
 
   it("says it prints only \"loading the model\" until it ends, and that its failure and Studio's line are in work/cutout.log (cutout-serve-3, RK7-9)", () => {

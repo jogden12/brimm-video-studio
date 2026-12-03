@@ -229,10 +229,11 @@ As Reel Kit's step 3, with these changes:
 - Review every still at full size. A fix goes to a new helper agent, given the card's or effect's folder, the same brief and the
   fix, or you make it yourself: a helper that has reported can't be carried on. With no helper agents, build each yourself from the
   same brief.
-- Layered effects (the room, tracks, depth) as Reel Kit's step 4, only once `PROJECT/public/subject.webm` is there and none of them
-  without it, with the room only from the take (`EMPTY`), a clip of it she gave (`EMPTY_CLIP`), or her photo (`plate_finish.py
-  --fill`). Never a generated background. Each effect's own script runs as
-  **Effects with a script of their own** above says, and only the ones it lists.
+- Layered effects (the room, tracks, depth) as Reel Kit's step 4: the room and every effect the cut step says needs the matte only
+  once `PROJECT/public/subject.webm` is there, and never without it; tracks (`track.py`) and depth (`depth.py`) need no matte and
+  run either way. The room only from the take (`EMPTY`), a clip of it she gave (`EMPTY_CLIP`), or her photo (`plate_finish.py
+  --fill`). Never a generated background. Each effect's own script runs as **Effects with a script of their own** above says, and
+  only the ones it lists.
 - Then `build.py "PROJECT" --stills`.
 
 ### sound (Reel Kit's step 5)
