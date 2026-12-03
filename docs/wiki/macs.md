@@ -9,6 +9,7 @@ Both Macs edit in the HyperFrames app. A0 installed it on the Mac Studio first; 
 - **Each Mac picks its own drop folder and exports folder** (Phase 3, 6 November 2026; the default drop folder is `~/BRIMM Video Work/Drop`).
 - **A video's own files stay on the Mac that took it in until its hand-off**, and its recordings then move into `Original files` in the episode's folder in Dropbox. Edits are not handed between Macs. Episodes from before the switch keep the old way.
 - **Final Cut is retired from Studio** (6 November 2026, Jason: "Retire it now"). Final Cut can still open HyperFrames' MOV export by hand.
+- **Reel Kit's worker needs a user id of four digits or fewer** (Claude Code's temp folder must fit 44 bytes: `docs/memory/gotchas.md`, TR-1). The Mac Studio's user is 501 (checked 2 December), as a Mac's first account's is; a Mac whose user has five or more digits (a managed or directory account) starts no Reel Kit job.
 
 ## Updates, Studio Check and status files (from the release of 2 December)
 

@@ -400,3 +400,6 @@ Lessons from the repo's review notes, the 5 Nov team review, the Mac app reviews
   - **Source:** the review's fix pull request, 2 December. **Times:** 1.
 - **Lesson:** A name the worker's commands can't carry (`!`, `$`, a backtick, `"`, `\`, `[` or `]`, or an odd space such as the narrow no-break space macOS puts before PM in a screenshot's name) makes every command that holds it fail: Studio names project folders and `from-you/` files plainly, and the title keeps her words.
   - **Source:** the 2 December review, RK7-4. **Times:** 1.
+- **Lesson:** Claude Code (2.1.334) keeps its own temp folder, `<CLAUDE_CODE_TMPDIR>/claude-<uid>`, only while that is at most 44 bytes; with a longer one it gives every command the shared `/tmp/claude-<uid>`. Studio's short folder for a worker, `/private/tmp/claude-<uid>/r<six letters>` (`freshClaudeTmp`), fits a user id of up to four digits (42 bytes for 501): on a Mac whose user id has five or more (a managed or directory account) no Reel Kit worker job starts, each failing `tmp` by name. The Mac Studio's user is 501 (checked 2 December), as a Mac's first account's is.
+  - **Why:** RK7-7 made the folder short, and the limit was written down only in a test (TR-1).
+  - **Source:** the review of the fix pull request, 2 December, TR-1. **Times:** 1.
