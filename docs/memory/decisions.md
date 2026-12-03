@@ -161,6 +161,7 @@ Ruled after the whole-branch review of Phase 5 (3 December; the coordinator's ru
 - **On a Mac the chore set up, `reelkit status` says Reel Kit's credit line once, and marks it in `reel-kit-credit.json`.** Why: only upkeep writes upkeep's record, so status keeps a mark of its own.
 - **While the chore holds Reel Kit's install lock, status says the chore's progress, or, for a Reel Kit ready but for that run, that it is set up.** Why: an install result on disk is a chat install's, and the chore's daily look at a whole Reel Kit sets nothing up.
 - **A chat install of the version in use that ends whole takes `.downloads` away, but the cutout's parts when it left the cutout out.** Why: the parts are no longer needed, and the cutout's are what the chore goes on from.
+- **When the shared zip goes away between quiet runs, part way through the set-up, the parts in `.downloads/` and any stages already set up stay on the Mac's disk, and nothing takes them away.** It is a known state, not a fault, until Jason decides otherwise; Decided 28 does not change it. Why: nothing promised a clean-up, and a zip that comes back goes on from them. The cost: on a laptop short of room, the parts hold up to a few GB meanwhile.
 - **install.sh makes each job file mode 644 before its check.** Why: a job file's mode must never follow the umask of whoever runs the installer.
 
 ## How the work is done
