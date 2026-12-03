@@ -19,10 +19,11 @@
 // laid out as HyperFrames looks for them under a home: reel-kit.js cutoutLayout), `tools/ffmpeg-<version>/` (only when Studio's ffmpeg
 // has no libvpx-vp9), `tools/bin/` (links, and the `npx` file), `.setup-version`, which only a check that ends READY writes, and
 // `.downloads/` (the parts of downloads not yet whole).
-import { chmodSync, closeSync, copyFileSync, cpSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, readSync, readlinkSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readlinkSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cloneFile, onSameDisk } from "./dropbox.js";
 import { binDir, cutoutHome, cutoutLayout, filesUnder, folderFingerprint, hfCli, hfDir, kitDir, leftover, manifestFingerprint, npxShim, reelKitEnv, reelKitHome } from "./reel-kit.js";
 import { PIN as HF_PIN } from "./hyperframes.js";
 import { sha256Of } from "./setup/install.js";
@@ -140,18 +141,26 @@ function sizeOf(path) {
 }
 
 /** Gives a whole part, with the pin's SHA-256, its place at `dest`. When the runner keeps the parts of a stage until the stage is kept
-    (`ctx.parts`: quietStep's and setUpCutout's), the part keeps its own name too, as a second name for the same file (a hard link, so no more room is
-    used), and is noted in `ctx.parts` for the runner to take away once the stage is kept: a stage cut or failed after it takes its
-    place away with the rest of what it built, and the next try finds the part whole and asks the host nothing. Otherwise, or on a
-    disk that can't give a file two names, the part itself takes the place. */
-function placed(ctx, part, dest) {
+    (`ctx.parts`: quietStep's and setUpCutout's), the part keeps its own name, and its place is a clone of it, made by dropbox.js's
+    cloneFile (`/bin/cp -c`, which calls clonefile(2), so no more room is used; Node's COPYFILE_FICLONE made a full copy on the Mac
+    Studio, as dropbox.js's head comment says) once onSameDisk says the part and the place's folder are on one disk: across disks cp -c
+    copies byte for byte. A clone is a file of its own, not a second name for the part: brimm-video makes no hard link here (rule K1,
+    tests/no-hard-link.test.js). The part is noted in `ctx.parts` for the runner to take away once the stage is kept: a stage cut or
+    failed after it takes its place away with the rest of what it built, and the next try finds the part whole and asks the host
+    nothing. Otherwise, on two disks, or when the clone fails, the part itself takes the place, and is not noted. `ctx.clone` and
+    `ctx.sameDisk` are cloneFile and onSameDisk unless a test gives others. */
+export function placed(ctx, part, dest) {
   if (Array.isArray(ctx.parts)) {
+    const { clone = cloneFile, sameDisk = onSameDisk } = ctx;
     try {
-      linkSync(part, dest);
-      ctx.parts.push(part);
-      return;
+      if (sameDisk(part, dirname(dest))) {
+        clone(part, dest);
+        ctx.parts.push(part);
+        return;
+      }
     } catch {
-      // A disk that can't give a file two names: the part itself takes the place, as for a runner that keeps no parts.
+      // A clone that can't be made: the part itself takes the place, over whatever a clone that failed part way left there, as for a
+      // runner that keeps no parts.
     }
   }
   renameSync(part, dest);
@@ -159,7 +168,7 @@ function placed(ctx, part, dest) {
 
 /** Downloads `url` with the runner's fetch into its part, `<downloads>/<sha256>.part`, which is kept from one call to the next: the
     fetch is asked to go on from what the part holds (`resume`) and, when the pin gives a size (`bytes`), to refuse a larger file. The
-    part is given the name `dest` only when its SHA-256 is `sha256` (placed). A part already whole with it, one a stage that did not
+    part is given its place at `dest` only when its SHA-256 is `sha256` (placed). A part already whole with it, one a stage that did not
     end kept, is given its place without asking the host. A stop keeps the part, for the next call to go on from. A fetch that ends 0
     with another SHA-256 takes the part away (notPinned, and stale: the host serves something else); one that ends 33, a range the
     host refuses, takes it away too, so that the next try starts again from nothing; any other fault keeps it, unless it is already

@@ -2,7 +2,8 @@
 // takes no update. Each call holds Reel Kit's install lock and the Mac's worker lock, sets up the first stage of QUIET_ORDER that is
 // not here, keeps it, and lets both locks go; a download cut by its time limit keeps its part and goes on at the next call; the
 // half-way mark is never written, and `.setup-version` only by the last act. Nothing real is run or fetched: the made-up Mac is
-// tests/reel-kit-world.js, whose programs are stand-ins and whose fetch serves made-up bytes. It runs on Linux too.
+// tests/reel-kit-world.js, whose programs are stand-ins and whose fetch serves made-up bytes; on a Mac, /bin/cp -c clones each part
+// kept into its place (reel-kit-stages.js placed). It runs on Linux too.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -12,7 +13,7 @@ import { workFolder } from "../settings.js";
 import { idleWhy, markUpdating } from "../busy.js";
 import { takeEpisodeLock } from "../detached.js";
 import { FREE_FLOOR } from "../health.js";
-import { kitMatches, pathsOf } from "../reel-kit-stages.js";
+import { kitMatches, pathsOf, placed } from "../reel-kit-stages.js";
 import { DROP_WHY } from "../reel-kit-drop.js";
 import {
   INSTALL_WHY, QUIET_FLOOR, QUIET_ORDER, QUIET_ROOM, QUIET_STEP_MS, QUIET_WHY, SHARED_KIT, cutoutReady, installLockFile, installPlan, installUnfinishedFile,
@@ -315,6 +316,36 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     assert.deepEqual(await step(w, { fetch: on }), { state: "done", stage: "cutout", why: "", reason: "", credit: "", done: TOTAL, total: TOTAL, code: null });
     assert.deepEqual(again, w.pin.cutout.packages.map((p) => p.url));
     assert.equal(cutoutReady(w.home, w.pin), true);
+    assert.deepEqual(leftovers(workFolder(w.home)), []);
+  });
+
+  it("gives a whole download its place as a clone of its part, a file of its own, and a stage cut after it leaves the part whole", async () => {
+    const w = world();
+    await upTo(w, "gsap");
+    // The first model comes down whole and is swapped in; when the second is asked for, the first's part and its place are looked
+    // at, and the stage is stopped.
+    const [first, second] = w.pin.models;
+    const part = partOf(w, first.sources[0].sha256);
+    const place = join(reelKitHome(w.home), "models", first.name);
+    const stop = new AbortController();
+    let seen = null;
+    const looks = (url, dest, options = {}) => {
+      if (url !== second.sources[0].url) return w.fetch(url, dest, options);
+      const [p, d] = [statSync(part), statSync(place)];
+      seen = { sameBytes: readFileSync(place).equals(readFileSync(part)), apart: p.ino !== d.ino, nlink: [p.nlink, d.nlink] };
+      stop.abort();
+      return Promise.resolve({ code: null });
+    };
+    assert.deepEqual(await step(w, { fetch: looks, signal: stop.signal }), { state: "waiting", stage: "models", why: QUIET_WHY.stopped, reason: "stopped", credit: "", done: 6, total: TOTAL, code: null });
+    // Two files, each of one name: never one file under two names (a hard link, rule K1).
+    assert.deepEqual(seen, { sameBytes: true, apart: true, nlink: [1, 1] });
+    // Undone with the stage, the place is gone and the part is whole, for the next try, which asks the host nothing for it.
+    assert.ok(!existsSync(place));
+    assert.equal(sha(readFileSync(part)), first.sources[0].sha256);
+    const fetched = w.fetched.length;
+    assert.deepEqual(await step(w), { state: "done", stage: "models", why: "", reason: "", credit: "", done: 7, total: TOTAL, code: null });
+    assert.deepEqual(w.fetched.slice(fetched), w.pin.models.slice(1).map((m) => m.sources[0].url));
+    assert.equal(sha(readFileSync(place)), first.sources[0].sha256);
     assert.deepEqual(leftovers(workFolder(w.home)), []);
   });
 
@@ -673,6 +704,70 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     events.length = 0;
     assert.equal((await step(w, watched)).state, "fresh");
     assert.deepEqual(events, ["run"]);
+  });
+});
+
+/** A whole part with `text` in a `.downloads` folder of its own under the world `w`'s root, and the name of its place in a folder beside
+    it, as fetchChecked has them: { part, dest }. `name` keeps each case's folders apart. */
+function partAndPlace(w, name, text) {
+  const downloads = join(w.root, name, ".downloads");
+  const into = join(w.root, name, "models");
+  mkdirSync(downloads, { recursive: true });
+  mkdirSync(into, { recursive: true });
+  const part = join(downloads, `${sha(Buffer.from(text))}.part`);
+  writeFileSync(part, text);
+  return { part, dest: join(into, "model.onnx.new") };
+}
+
+describe("placed: a whole part given its place by a clone, never by a hard link (rule K1)", () => {
+  it("with the runner's parts kept, gives the part its place as a clone of it: two names, each a file of its own, and the part noted", () => {
+    const w = world();
+    const { part, dest } = partAndPlace(w, "kept", "a whole download");
+    const ctx = { parts: [] };
+    placed(ctx, part, dest);
+    assert.deepEqual([readFileSync(part, "utf8"), readFileSync(dest, "utf8")], ["a whole download", "a whole download"]);
+    // Two files, each of one name (cp -c on a Mac, a plain copy elsewhere): never one file under two names.
+    const [p, d] = [statSync(part), statSync(dest)];
+    assert.notEqual(p.ino, d.ino);
+    assert.deepEqual([p.nlink, d.nlink], [1, 1]);
+    assert.deepEqual(ctx.parts, [part]);
+    // What is written into the place is not written into the part.
+    appendFileSync(dest, ", changed in its place");
+    assert.equal(readFileSync(part, "utf8"), "a whole download");
+  });
+
+  it("on two disks, or when the clone fails, renames the part itself into place and notes nothing", () => {
+    const w = world();
+    // Each case's stand-ins, in ctx as the runner's own are, writing down each call in `calls`.
+    const cases = [
+      // cp -c copies byte for byte across disks, and the clone is there to take no more room: it is never asked for.
+      ["two disks", (calls) => ({ sameDisk: (...args) => (calls.push(["sameDisk", ...args]), false), clone: (...args) => calls.push(["clone", ...args]) })],
+      ["a disk that can't be told", (calls) => ({ sameDisk: (...args) => { calls.push(["sameDisk", ...args]); throw new Error("no such folder"); }, clone: (...args) => calls.push(["clone", ...args]) })],
+      ["a clone that fails", (calls) => ({ clone: (...args) => { calls.push(["clone", ...args]); throw new Error("cp: clonefile failed"); } })],
+      // What a clone that failed part way left at the place, the part replaces.
+      ["a clone that fails part way", (calls) => ({ clone: (from, to) => { calls.push(["clone", from, to]); writeFileSync(to, "a who"); throw new Error("cp: no room"); } })]
+    ];
+    for (const [i, [why, standIns]] of cases.entries()) {
+      const { part, dest } = partAndPlace(w, `case-${i}`, `a whole download, ${why}`);
+      const calls = [];
+      const ctx = { parts: [], ...standIns(calls) };
+      placed(ctx, part, dest);
+      assert.equal(readFileSync(dest, "utf8"), `a whole download, ${why}`, why);
+      assert.ok(!existsSync(part), why);
+      assert.equal(statSync(dest).nlink, 1, why);
+      assert.deepEqual(ctx.parts, [], why);
+      assert.deepEqual(calls, why.startsWith("a clone") ? [["clone", part, dest]] : [["sameDisk", part, dirname(dest)]], why);
+    }
+  });
+
+  it("a runner that keeps no parts renames the part into place, as before, and asks for no clone", () => {
+    const w = world();
+    const { part, dest } = partAndPlace(w, "none-kept", "a whole download");
+    const calls = [];
+    placed({ sameDisk: (...args) => (calls.push(["sameDisk", ...args]), true), clone: (...args) => calls.push(["clone", ...args]) }, part, dest);
+    assert.equal(readFileSync(dest, "utf8"), "a whole download");
+    assert.ok(!existsSync(part));
+    assert.deepEqual(calls, []);
   });
 });
 

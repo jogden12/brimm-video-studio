@@ -2,7 +2,8 @@
 // stage a call with nobody there). Not a test itself: tests/reel-kit-install.test.js and tests/reel-kit-quiet.test.js import it.
 // Nothing real is run or fetched: every program is a stand-in (uv is tests/stand-ins/uv.mjs; npm, tar, unzip, ffmpeg, ffprobe and
 // curl are small node scripts made here, each run by a /bin/sh line), the kit's setup.sh is a stand-in that only answers --check,
-// and `fetch` serves made-up bytes whose SHA-256 the test's own pin holds. Only the test's node and /bin/sh run. Every world's
+// and `fetch` serves made-up bytes whose SHA-256 the test's own pin holds. Only the test's node and /bin/sh run, and on a Mac
+// /bin/cp -c, which clones a part that quietStep or setUpCutout keeps into its place (reel-kit-stages.js placed). Every world's
 // folder is taken away when the tests of the file that imports this one end.
 import { after } from "node:test";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";

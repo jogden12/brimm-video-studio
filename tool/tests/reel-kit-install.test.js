@@ -1,7 +1,8 @@
 // The install of a pinned Reel Kit beside Studio's toolchain (reel-kit-install.js; plan Task 5). Nothing real is run or fetched:
 // every program is a stand-in (uv is tests/stand-ins/uv.mjs; npm, tar, unzip, ffmpeg, ffprobe and curl are small node scripts made
 // here, each run by a /bin/sh line), the kit's setup.sh is a stand-in that only answers --check, and `fetch` serves made-up bytes
-// whose SHA-256 the test's own pin holds. Only the test's node and /bin/sh run. The made-up Mac's world is tests/reel-kit-world.js.
+// whose SHA-256 the test's own pin holds. Only the test's node and /bin/sh run, and on a Mac /bin/cp -c, which clones a part that
+// setUpCutout keeps into its place (reel-kit-stages.js placed). The made-up Mac's world is tests/reel-kit-world.js.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";

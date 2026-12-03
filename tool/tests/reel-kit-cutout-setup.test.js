@@ -3,7 +3,7 @@
 // anything else that runs with no one at the Mac. It asks nothing and shows nothing, has a time limit, never throws, and leaves the
 // cutout as it was when it fails, times out or is stopped; a part made before is never taken as installed, and the next run finishes.
 // Nothing real is run or fetched: tar is a small node script run by /bin/sh, and `fetch` serves made-up bytes whose SHA-256 the
-// test's own pin holds.
+// test's own pin holds. On a Mac, /bin/cp -c clones each part kept into its place (reel-kit-stages.js placed).
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
