@@ -10,8 +10,8 @@
 // --check, which Studio never runs: without it setup.sh and setup.py pip install unpinned packages and fetch what they like).
 //
 // quietStep sets the version in use up with nobody there, for upkeep's quiet chore: one stage a call, each kept once it is made,
-// under Reel Kit's install lock and the Mac's worker lock, so that a Mac that is seldom quiet for long still gets there, and a
-// download cut short goes on from its part at the next call.
+// under Reel Kit's install lock and the Mac's worker lock, so that a Mac that is seldom quiet for long still gets there: a download
+// cut short goes on from its part at the next call, and one that came down whole in a stage that did not end is not fetched again.
 //
 // Nothing here reaches the network or starts a program by itself: `programs` are given (absolute paths: Studio's node, npm, ffmpeg
 // and ffprobe from findPrograms, curl, /bin/sh, tar, and ditto as `unzip`), `run` starts them and `fetch` downloads, by default
@@ -260,8 +260,10 @@ export const CUTOUT_WHY = Object.freeze({
       ("stopped"). The cutout is left exactly as it was (none, or the one in use), and nothing half made is left.
     It asks nothing and shows nothing: it runs no program but `tar` (each with nothing to read from: runCaptured), fetches nothing but
     the pin's addresses, opens no window and needs no yes. It downloads cutoutDownloadBytes (the model is copied instead when the one
-    in use is already the pin's), and gives up after `timeoutMs` (CUTOUT_MS by default), stopping the download it is in. `fetch` and
-    `run` must end when the signal they are given says stop, as curlFetch and runCaptured do.
+    in use is already the pin's), and gives up after `timeoutMs` (CUTOUT_MS by default), stopping the download it is in. Each
+    download's part is kept until the cutout is whole, the whole ones too (reel-kit-stages.js fetchChecked), so that the next run
+    fetches nothing it had whole and goes on from the one that was cut. `fetch` and `run` must end when the signal they are given says
+    stop, as curlFetch and runCaptured do.
     It is safe to stop halfway, or to kill, and to run again: it builds in `tools/cutout.new` and swaps it in last, whole, so a part
     made before is never taken as installed (cutoutReady reads only `tools/cutout`, and checks its model's SHA-256); the next run
     takes away a `.new`, and finds a `.old` (a run killed in its swap) whole or not: put back when the cutout is not whole, taken
@@ -307,7 +309,8 @@ export async function setUpCutout(home, { pin = PIN, tar = "/usr/bin/tar", curl 
     // Each check again, now that nothing else changes the Mac's Reel Kit.
     const inLock = settledWhy(home, alive);
     if (inLock) return say("skipped", CUTOUT_WHY[inLock]);
-    ctx = { home, drop: null, pin, version: pin.version, programs: { tar }, run, fetch: fetch ?? curlFetch({ curl, home }), signal: stop.signal, journal: [], paths };
+    // `parts`: a whole download's part is kept until the cutout is whole (reel-kit-stages.js fetchChecked), as quietStep keeps them.
+    ctx = { home, drop: null, pin, version: pin.version, programs: { tar }, run, fetch: fetch ?? curlFetch({ curl, home }), signal: stop.signal, journal: [], paths, parts: [] };
     // What a run that was stopped or killed left: a `.old` is the cutout that was in use, set aside in a swap that never finished. Put
     // back when what is in its place isn't whole, taken away when it is. A `.new` is always taken away.
     if (there(`${target}.old`)) {
@@ -341,6 +344,7 @@ export async function setUpCutout(home, { pin = PIN, tar = "/usr/bin/tar", curl 
         // Left for the next run.
       }
     }
+    dropParts(ctx);
     return say("done");
   } catch {
     return failed(timedOut ? CUTOUT_WHY.timedOut : CUTOUT_WHY.failed);
@@ -394,14 +398,42 @@ const freeOf = (path) => {
 const stageOf = (id) => STAGES.find((stage) => stage.id === id);
 /** The stages of STAGES an id of QUIET_ORDER runs: `final` is Chrome's, then the check's. */
 const stagesOf = (id) => (id === "final" ? [stageOf("chrome"), stageOf("check")] : [stageOf(id)]);
-/** Whether the id `id` of QUIET_ORDER is here, by each stage's own look: the kit's (which leaves real `__pycache__` folders out),
-    bin's with no programs (as at planning), and `final` while `.setup-version` is the pin's version. A look that throws is not here. */
+/** Whether the id `id` of QUIET_ORDER (any but `final`, which quietMissing judges) is here, by each stage's own look: the kit's (which
+    leaves real `__pycache__` folders out), and bin's with no programs (as at planning). A look that throws is not here. */
 function quietHere(id, ctx) {
   try {
-    if (id === "final") return textOf(ctx.paths.setupVersion) === ctx.pin.version;
     return Boolean(stageOf(id).here(id === "bin" ? { ...ctx, programs: null } : ctx));
   } catch {
     return false;
+  }
+}
+/** The ids of QUIET_ORDER that are not here, in its order. `final` is here while `.setup-version` is the pin's version (`checked`) and
+    every stage before it is here: a check is of the set it checked, so one that has changed since (a pin changed within its version,
+    or a piece lost) needs the check again. */
+function quietMissing(ctx, checked) {
+  const missing = [];
+  for (const id of QUIET_ORDER) if (!(id === "final" ? checked && missing.length === 0 : quietHere(id, ctx))) missing.push(id);
+  return missing;
+}
+
+/** Sets `target` aside as `<target>.old`, noted in the journal as a swap with nothing in its place: commit takes it away, and rollBack
+    (or, after a run killed half way, recoverAll) puts it back. */
+function setAside(ctx, target) {
+  const aside = `${target}.old`;
+  takeAway(ctx, aside);
+  renameSync(target, aside);
+  ctx.journal.push({ target, aside });
+}
+
+/** Takes away the parts of the downloads a stage used, once the stage is kept (reel-kit-stages.js fetchChecked notes each in
+    `ctx.parts`). One that can't be taken away now goes with the rest once Reel Kit is whole. */
+function dropParts(ctx) {
+  for (const part of ctx.parts.splice(0)) {
+    try {
+      takeAway(ctx, part);
+    } catch {
+      // Taken away with the rest once Reel Kit is whole.
+    }
   }
 }
 
@@ -416,16 +448,22 @@ function quietHere(id, ctx) {
     In order: no kit in hand, or a home that is not a whole path, is skipped; a plan installPlan refuses fails; it takes Reel Kit's
     install lock, then, unless the caller holds it already (`lockHeld`), the Mac's worker lock, either held by another run being
     busy; with both held, an update's live marker is skipped; then what a run killed half way left is put right (recoverAll) and its
-    half-way mark taken away; then the first id of QUIET_ORDER that is not here is set up, if the home's disk has QUIET_ROOM to spare
-    above QUIET_FLOOR (else it waits), with this process keeping the Mac awake (`keepAwake`, CI-8: idle sleep held off until upkeep's
-    run ends, at most the stage's time later; resuming covers a lid shut all the same), under a stop that fires after `timeoutMs`
-    (slice) or when `signal` says stop (stopped), and is kept (commit). Both locks are let go before it answers.
+    half-way mark taken away; then the first id of QUIET_ORDER that is not here (`final` while `.setup-version` is not the pin's
+    version, or while a stage before it is not here) is set up, if the home's disk has QUIET_ROOM to spare above QUIET_FLOOR (else it
+    waits), with this process keeping the Mac awake (`keepAwake`, CI-8: idle sleep held off until upkeep's run ends, at most the
+    stage's time later; resuming covers a lid shut all the same), under a stop that fires after `timeoutMs` (slice) or when `signal`
+    says stop (stopped), and is kept (commit), and the parts of its downloads with it. Both locks are let go before it answers.
     It keeps each stage because a call is bounded, by its time limit and by how long the Mac stays quiet: a Mac seldom quiet for long
     still gets there, a stage at a time, and nothing kept is fetched again. A stage that fails or is stopped puts back only what it
-    swapped in and takes away what it was building, every earlier stage left as it is, and its download's part is kept for the next
-    call to go on from (reel-kit-stages.js fetchChecked).
+    swapped in and takes away what it was building, every earlier stage left as it is, and the parts of its downloads are kept, the
+    whole ones too, so that the next call fetches nothing it had whole and goes on from the one that was cut (reel-kit-stages.js
+    fetchChecked): on a slow line a stage of several files, the transcription model's or the cutout's, would otherwise never end.
     `final` comes last and once because `.setup-version`, which only Reel Kit's own check writes, stays the one gate reelKitReady
     reads, so Reel Kit never reads as set up half way; the check, with its render, runs once, after every stage it checks is here.
+    For the same reason a stage before `final` made again on a Mac whose check passed (a pin changed within its version, or a piece
+    lost) first sets `.setup-version` aside, in its own journal: kept with the stage, it stays away, so that no job starts on a Reel
+    Kit changed half way, until `final` runs the check again on the changed set; a stage that fails or is stopped puts it back, and
+    the Reel Kit that was checked stays in use.
     The half-way mark is never written, for the same reason: no install runs while the install lock is held, so a mark is only ever a
     killed install's, and is taken away here.
     The cutout runs here, as the cutout stage of STAGES under the call's own locks, and not through setUpCutout, whose own look would
@@ -479,11 +517,14 @@ export async function quietStep({ home, drop, programs, pin = PIN, mode = "insta
       held.push({ lock, text: took.text });
     }
     if (updatingWhy({ home, now: now() }) !== "") return say("skipped", QUIET_WHY.updating);
-    ctx = contextOf({ home, drop, pin: plan.pin, programs: withPrograms(programs), run, fetch: fetch ?? curlFetch({ curl: programs?.curl, home }), signal: stop.signal });
+    const fetchWith = fetch ?? curlFetch({ curl: programs?.curl, home });
+    // `parts`: a stage's whole downloads are kept in their parts until the stage is kept (reel-kit-stages.js fetchChecked).
+    ctx = { ...contextOf({ home, drop, pin: plan.pin, programs: withPrograms(programs), run, fetch: fetchWith, signal: stop.signal }), parts: [] };
     recoverAll(ctx, STAGES.flatMap((stage) => stage.targets(ctx)));
     rmSync(installUnfinishedFile(home), { force: true });
 
-    const missing = QUIET_ORDER.filter((id) => !quietHere(id, ctx));
+    const checked = textOf(ctx.paths.setupVersion) === ctx.pin.version;
+    const missing = quietMissing(ctx, checked);
     total = QUIET_ORDER.length;
     done = total - missing.length;
     if (missing.length === 0) {
@@ -492,6 +533,7 @@ export async function quietStep({ home, drop, programs, pin = PIN, mode = "insta
       const made = await underStop(() => stageOf("bin").make(ctx));
       if (made !== "skipped" || ctx.journal.length > 0) {
         commit(ctx);
+        dropParts(ctx);
         return say("done");
       }
       try {
@@ -518,12 +560,15 @@ export async function quietStep({ home, drop, programs, pin = PIN, mode = "insta
       // A Mac that can't be kept awake still sets the stage up: a download a sleep cuts goes on from its part at the next call.
     }
     await underStop(async () => {
+      // A stage before `final` made again on a Mac whose check passed sets `.setup-version` aside first, in its own journal.
+      if (checked && QUIET_ORDER.indexOf(at) < QUIET_ORDER.indexOf("final")) setAside(ctx, ctx.paths.setupVersion);
       for (const stage of stagesOf(at)) {
         current = stage;
         await stage.make(ctx);
       }
     });
     commit(ctx);
+    dropParts(ctx);
     done += 1;
     return say("done");
   } catch (e) {

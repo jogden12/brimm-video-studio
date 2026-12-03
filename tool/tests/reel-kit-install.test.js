@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { PIN, binDir, cutoutHome, cutoutLayout, folderFingerprint, hfDir, kitDir, npxShim, hfCli, reelKitHome } from "../reel-kit.js";
 import { PIN as HF_PIN } from "../hyperframes.js";
 import { workFolder } from "../settings.js";
-import { INSTALL_WHY, STEP_IDS, curlFetch, cutoutReady, installLockFile, installPlan, installUnfinishedFile, reelKitReady, runInstall, takeAwayScratch } from "../reel-kit-install.js";
+import { CUTOUT_WHY, INSTALL_WHY, STEP_IDS, curlFetch, cutoutReady, installLockFile, installPlan, installUnfinishedFile, reelKitReady, runInstall, setUpCutout, takeAwayScratch } from "../reel-kit-install.js";
 import { CREDIT, NODE, leftovers, sha, standIn, world } from "./reel-kit-world.js";
 
 const TOOL = fileURLToPath(new URL("..", import.meta.url));
@@ -244,6 +244,20 @@ describe("runInstall", () => {
     assert.deepEqual(m.fetched.filter((u) => pose.sources.some((s) => s.url === u)), pose.sources.map((s) => s.url));
     assert.ok(!existsSync(join(reelKitHome(m.home), "models", pose.name)));
     assert.deepEqual(leftovers(workFolder(m.home)), []);
+  });
+
+  it("takes a whole part a quiet run left without asking the host, and leaves no part behind", async () => {
+    const w = world();
+    // What upkeep's chore keeps when a stage stops after uv's tarball came down whole: its part, with the pin's SHA-256.
+    const part = join(reelKitHome(w.home), ".downloads", `${w.pin.uv.sha256}.part`);
+    mkdirSync(dirname(part), { recursive: true });
+    writeFileSync(part, "a made-up uv tarball");
+    const done = await w.install();
+    assert.equal(done.ok, true, done.lines.join("\n"));
+    assert.ok(!w.fetched.includes(w.pin.uv.url), w.fetched.join("\n"));
+    assert.ok(statSync(join(reelKitHome(w.home), "tools", "uv", "uv")).isFile());
+    assert.ok(!existsSync(part));
+    assert.deepEqual(leftovers(workFolder(w.home)), []);
   });
 
   it("refuses npm's HyperFrames when its integrity is not the pin's", async () => {
@@ -786,5 +800,32 @@ describe("curlFetch", () => {
       [...plain, "-C", "-", "-o", dest, url],
       [...plain, "--max-filesize", "22", "-C", "-", "-o", dest, url]
     ]);
+  });
+});
+
+describe("setUpCutout: the cutout's whole downloads kept until the cutout is whole", () => {
+  it("keeps the part of a download that came down whole when its time limit cuts the next, and the next run fetches only the rest", async () => {
+    const w = world();
+    const done = await w.install();
+    assert.equal(done.ok, true, done.lines.join("\n"));
+    // A Mac with no cutout: its model comes down whole, then the time limit ends onnxruntime-node's download part way.
+    rmSync(cutoutHome(w.home), { recursive: true });
+    const [node] = w.pin.cutout.packages;
+    const tarball = Buffer.from(`npm tarball ${node.name} ${node.version}`);
+    const slow = (url, dest, options = {}) => {
+      if (url !== node.url) return w.fetch(url, dest, options);
+      writeFileSync(dest, tarball.subarray(0, 5));
+      return new Promise((ended) => options.signal.addEventListener("abort", () => ended({ code: null }), { once: true }));
+    };
+    assert.deepEqual(await setUpCutout(w.home, { pin: w.pin, tar: w.programs.tar, fetch: slow, timeoutMs: 300 }), { state: "failed", why: CUTOUT_WHY.timedOut });
+    const partOf = (sha256) => join(reelKitHome(w.home), ".downloads", `${sha256}.part`);
+    assert.equal(sha(readFileSync(partOf(w.pin.cutout.model.sha256))), w.pin.cutout.model.sha256);
+    // The next run asks the host nothing for the model, and leaves no part once the cutout is whole.
+    const asked = [];
+    const rest = (url, dest, options) => (asked.push(url), w.fetch(url, dest, options));
+    assert.deepEqual(await setUpCutout(w.home, { pin: w.pin, tar: w.programs.tar, fetch: rest }), { state: "done", why: "" });
+    assert.deepEqual(asked, w.pin.cutout.packages.map((p) => p.url));
+    assert.equal(cutoutReady(w.home, w.pin), true);
+    assert.deepEqual(leftovers(workFolder(w.home)), []);
   });
 });

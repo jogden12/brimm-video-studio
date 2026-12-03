@@ -7,8 +7,9 @@
 // A venv can't be moved once it is made unless uv made it relocatable, so both venvs are made with `uv venv --relocatable`. Every
 // download is checked against its pinned SHA-256 (npm's HyperFrames against its pinned integrity) and taken away when it is not the
 // pin's. Each comes down into a part of its own, `.downloads/<sha256>.part`, kept from one run to the next, so that a download that
-// was cut goes on from where it stopped; it is given its place only once its SHA-256 is the pin's. Nothing here reaches the network
-// by itself: the runner's `fetch` and `run` do, and only for what the pin names.
+// was cut goes on from where it stopped; it is given its place only once its SHA-256 is the pin's. A runner with nobody there
+// (quietStep, setUpCutout) keeps a whole part too, until what it is for is kept, so that a run cut after it never fetches it again.
+// Nothing here reaches the network by itself: the runner's `fetch` and `run` do, and only for what the pin names.
 //
 // What is made, all in the work folder (never in Dropbox): KIT, `.toolchain/reel-kit-<version>/`, and its licence beside it,
 // `.toolchain/reel-kit-<version>.LICENSE` (so the kit's fingerprint is the drop's); Reel Kit's own HyperFrames in
@@ -18,7 +19,7 @@
 // laid out as HyperFrames looks for them under a home: reel-kit.js cutoutLayout), `tools/ffmpeg-<version>/` (only when Studio's ffmpeg
 // has no libvpx-vp9), `tools/bin/` (links, and the `npx` file), `.setup-version`, which only a check that ends READY writes, and
 // `.downloads/` (the parts of downloads not yet whole).
-import { chmodSync, closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readlinkSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, cpSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, readSync, readlinkSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -129,40 +130,80 @@ const readJson = (path) => {
 const stamped = (dir, want) => kindOf(dir) === "folder" && JSON.stringify(readJson(join(dir, STAMP))) === JSON.stringify(want);
 const stamp = (dir, value) => writeFileSync(join(dir, STAMP), `${JSON.stringify(value)}\n`);
 
+/** A file's size in bytes, or 0 when there is no file. */
+function sizeOf(path) {
+  try {
+    return kindOf(path) === "file" ? statSync(path).size : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** Gives a whole part, with the pin's SHA-256, its place at `dest`. When the runner keeps the parts of a stage until the stage is kept
+    (`ctx.parts`: quietStep's and setUpCutout's), the part keeps its own name too, as a second name for the same file (a hard link, so no more room is
+    used), and is noted in `ctx.parts` for the runner to take away once the stage is kept: a stage cut or failed after it takes its
+    place away with the rest of what it built, and the next try finds the part whole and asks the host nothing. Otherwise, or on a
+    disk that can't give a file two names, the part itself takes the place. */
+function placed(ctx, part, dest) {
+  if (Array.isArray(ctx.parts)) {
+    try {
+      linkSync(part, dest);
+      ctx.parts.push(part);
+      return;
+    } catch {
+      // A disk that can't give a file two names: the part itself takes the place, as for a runner that keeps no parts.
+    }
+  }
+  renameSync(part, dest);
+}
+
 /** Downloads `url` with the runner's fetch into its part, `<downloads>/<sha256>.part`, which is kept from one call to the next: the
     fetch is asked to go on from what the part holds (`resume`) and, when the pin gives a size (`bytes`), to refuse a larger file. The
-    part is given the name `dest` only when its SHA-256 is `sha256`. A stop keeps the part, for the next call to go on from. A fetch
-    that ends 0 with another SHA-256 takes the part away (notPinned, and stale: the host serves something else); one that ends 33, a
-    range the host refuses, takes it away too, so that the next try starts again from nothing; any other fault keeps it, unless it is
-    already whole with the pin's SHA-256 (a host answering a range past its end with 416), and then it is taken. Each fault carries
-    the fetch's exit code (`curl`). Whatever else is at the part's name (a folder, a link) is taken away first, never followed. */
+    part is given the name `dest` only when its SHA-256 is `sha256` (placed). A part already whole with it, one a stage that did not
+    end kept, is given its place without asking the host. A stop keeps the part, for the next call to go on from. A fetch that ends 0
+    with another SHA-256 takes the part away (notPinned, and stale: the host serves something else); one that ends 33, a range the
+    host refuses, takes it away too, so that the next try starts again from nothing; any other fault keeps it, unless it is already
+    whole with the pin's SHA-256 (a host answering a range past its end with 416), and then it is taken. But a fetch that went on
+    from bytes a part already held may have been misled by them (a part a crash left half written, or one of a file the host has
+    changed since): when what it leaves is not the pin's, and it ended 0 or the part is as long as the pin says or longer (no good
+    beginning of the file), the part is taken away and the file fetched once more from nothing, in the same call. So only what comes
+    down from nothing is called stale. Each fault carries the fetch's exit code (`curl`). Whatever else is at the part's name (a
+    folder, a link) is taken away first, never followed. */
 async function fetchChecked(ctx, { url, sha256, dest, what, bytes }) {
   takeAway(ctx, dest);
   mkdirSync(ctx.paths.downloads, { recursive: true });
   const part = join(ctx.paths.downloads, `${sha256}.part`);
   if (kindOf(part) !== "" && kindOf(part) !== "file") takeAway(ctx, part);
-  const got = await ctx.fetch(url, part, { signal: ctx.signal, resume: true, bytes });
-  if (ctx.signal?.aborted) throw stopped();
-  const code = got?.code ?? null;
   const pinned = async () => kindOf(part) === "file" && (await sha256Of(part)) === sha256;
-  if (code === 0) {
-    if (await pinned()) {
-      renameSync(part, dest);
-      return;
+  if (await pinned()) return placed(ctx, part, dest);
+  // Whether this fetch goes on from bytes the part already holds.
+  let went = sizeOf(part) > 0;
+  for (;;) {
+    const got = await ctx.fetch(url, part, { signal: ctx.signal, resume: true, bytes });
+    if (ctx.signal?.aborted) throw stopped();
+    const code = got?.code ?? null;
+    if (code === 0) {
+      if (await pinned()) return placed(ctx, part, dest);
+      const came = kindOf(part) === "file";
+      takeAway(ctx, part);
+      if (came && went) {
+        went = false;
+        continue;
+      }
+      throw came ? fault(INSTALL_WHY.notPinned(what), { curl: 0, stale: true }) : fault(INSTALL_WHY.notFetched(what), { curl: 0 });
     }
-    const came = kindOf(part) === "file";
-    takeAway(ctx, part);
-    throw came ? fault(INSTALL_WHY.notPinned(what), { curl: 0, stale: true }) : fault(INSTALL_WHY.notFetched(what), { curl: 0 });
+    if (code === 33) {
+      takeAway(ctx, part);
+      throw fault(INSTALL_WHY.notFetched(what), { curl: 33 });
+    }
+    if (await pinned()) return placed(ctx, part, dest);
+    if (went && bytes && sizeOf(part) >= bytes) {
+      takeAway(ctx, part);
+      went = false;
+      continue;
+    }
+    throw fault(INSTALL_WHY.notFetched(what), { curl: code });
   }
-  if (code === 33) {
-    takeAway(ctx, part);
-    throw fault(INSTALL_WHY.notFetched(what), { curl: 33 });
-  }
-  if (await pinned()) {
-    renameSync(part, dest);
-    return;
-  }
-  throw fault(INSTALL_WHY.notFetched(what), { curl: code });
 }
 
 /** Runs a program with the runner's `run`; a stop ends the stage. */
@@ -552,8 +593,10 @@ const bin = {
   id: "bin",
   words: () => "The programs Reel Kit runs",
   targets: (ctx) => [ctx.paths.bin, ctx.paths.ffmpeg],
-  // Planning knows no programs: tools/bin is here already when each link leads to a file and its npx serves the pin. A run asks
-  // Studio's ffmpeg about its encoders and compares every link exactly (make says "skipped" when they are all as they should be).
+  // Planning knows no programs: tools/bin is here already when each link leads to a file and its npx serves the pin, and, when it
+  // leads to Reel Kit's own ffmpeg, that ffmpeg is the pin's (so a pin that changes only it, within Reel Kit's version, makes bin
+  // again, and Reel Kit's own check runs again on it). A run asks Studio's ffmpeg about its encoders and compares every link exactly
+  // (make says "skipped" when they are all as they should be).
   here(ctx) {
     if (ctx.programs) return false;
     const leadsTo = (name) => {
@@ -564,6 +607,10 @@ const bin = {
       }
     };
     const want = Object.fromEntries(LINKS.map((name) => [name, leadsTo(name)]));
+    const own = ["ffmpeg", "ffprobe"];
+    if (own.some((name) => want[name].startsWith(join(ctx.paths.tools, "ffmpeg-")))) {
+      if (!ownFfmpegHere(ctx) || !own.every((name) => want[name] === join(ctx.paths.ffmpeg, name))) return false;
+    }
     return want.python3 === interpreterOf(ctx) && binHolds(ctx, want, want.node);
   },
   async make(ctx) {

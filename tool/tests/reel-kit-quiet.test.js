@@ -6,7 +6,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { binDir, hfCli, kitDir, npxShim, reelKitHome } from "../reel-kit.js";
 import { workFolder } from "../settings.js";
 import { idleWhy, markUpdating } from "../busy.js";
@@ -14,8 +14,8 @@ import { takeEpisodeLock } from "../detached.js";
 import { FREE_FLOOR } from "../health.js";
 import { pathsOf } from "../reel-kit-stages.js";
 import {
-  INSTALL_WHY, QUIET_FLOOR, QUIET_ORDER, QUIET_ROOM, QUIET_STEP_MS, QUIET_WHY, installLockFile, installPlan, installUnfinishedFile, quietStep,
-  reelKitReady, runCaptured, workerLockOf
+  INSTALL_WHY, QUIET_FLOOR, QUIET_ORDER, QUIET_ROOM, QUIET_STEP_MS, QUIET_WHY, cutoutReady, installLockFile, installPlan, installUnfinishedFile,
+  quietStep, reelKitReady, runCaptured, workerLockOf
 } from "../reel-kit-install.js";
 import { NODE, leftovers, sha, world } from "./reel-kit-world.js";
 
@@ -68,6 +68,15 @@ function madeBy(w) {
 
 const noLocks = (w) => !existsSync(installLockFile(w.home)) && !existsSync(workerLockOf(w.home));
 const partOf = (w, sha256) => join(reelKitHome(w.home), ".downloads", `${sha256}.part`);
+/** The parts of the downloads `sha256s` name, as leftovers() gives them: relative to the work folder, in its order. */
+const partsOf = (w, sha256s) => sha256s.map((s) => relative(workFolder(w.home), partOf(w, s))).sort();
+/** A fetch as the host meets curl -C -: the bytes `served` that the part does not hold yet are added to it (all of them, when there
+    is none); a part as long as they are or longer asks for a range past their end, which curl ends 0 when it goes on from a part. */
+const goesOn = (served) => (url, dest) => {
+  const had = existsSync(dest) ? readFileSync(dest).length : 0;
+  if (had < served.length) appendFileSync(dest, served.subarray(had));
+  return Promise.resolve({ code: 0 });
+};
 const linesOf = (file) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : []);
 /** What tools/bin holds: each link's target, and each file's text. */
 function binOf(w) {
@@ -147,25 +156,138 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     assert.deepEqual(w.setupRuns(), ["--check"]);
   });
 
+  it("a pin changed within its version sets .setup-version aside while a stage changes, and Reel Kit's own check runs again", async () => {
+    const w = world();
+    await upTo(w, "cutout");
+    const setupVersion = join(reelKitHome(w.home), ".setup-version");
+    assert.equal(reelKitReady(w.home), true);
+    // A build whose pin is still Reel Kit 1.2.0's, but names another depth model.
+    const next = JSON.parse(JSON.stringify(w.pin));
+    const [depth] = next.models;
+    const newer = Buffer.from("a newer depth model, still Reel Kit 1.2.0");
+    depth.sources = [{ url: depth.sources[0].url, sha256: sha(newer) }];
+    assert.equal(next.version, w.pin.version);
+    const seen = [];
+    const serving = (code) => (url, dest, options) => {
+      if (url !== depth.sources[0].url) return w.fetch(url, dest, options);
+      // While the stage changes Reel Kit, nothing reads it as set up, its install lock aside.
+      seen.push({ setupVersion: existsSync(setupVersion), ready: reelKitReady(w.home, { alive: () => false }) });
+      if (code === 0) writeFileSync(dest, newer);
+      return Promise.resolve({ code });
+    };
+    // Its download fails: the stage is undone and .setup-version put back, so the Reel Kit that was checked stays in use.
+    const what = INSTALL_WHY.notFetched("Reel Kit's tracking and depth models");
+    assert.deepEqual(await step(w, { pin: next, fetch: serving(7) }), { state: "failed", stage: "models", why: what, done: 9, total: TOTAL, code: 7 });
+    assert.deepEqual(seen, [{ setupVersion: false, ready: false }]);
+    assert.equal(readFileSync(setupVersion, "utf8"), "1.2.0\n");
+    assert.equal(reelKitReady(w.home), true);
+    assert.deepEqual(leftovers(workFolder(w.home)), []);
+    // It comes down: the stage is kept, and .setup-version stays away until Reel Kit's own check has run on what changed.
+    assert.deepEqual(await step(w, { pin: next, fetch: serving(0) }), { state: "done", stage: "models", why: "", done: 10, total: TOTAL, code: null });
+    assert.ok(!existsSync(setupVersion));
+    assert.equal(reelKitReady(w.home), false);
+    assert.deepEqual(w.setupRuns(), ["--check"]);
+    assert.deepEqual(await step(w, { pin: next }), { state: "done", stage: "final", why: "", done: TOTAL, total: TOTAL, code: null });
+    assert.deepEqual(w.setupRuns(), ["--check", "--check"]);
+    assert.equal(readFileSync(setupVersion, "utf8"), "1.2.0\n");
+    assert.equal(reelKitReady(w.home), true);
+    assert.deepEqual(await step(w, { pin: next }), { state: "fresh", stage: "", why: QUIET_WHY.whole, done: TOTAL, total: TOTAL, code: null });
+    assert.deepEqual(leftovers(workFolder(w.home)), []);
+  });
+
+  it("a pin that changes only Reel Kit's own ffmpeg, where Studio's has no libvpx-vp9, makes bin again and runs the check again", async () => {
+    const w = world({ vp9: false });
+    await upTo(w, "cutout");
+    const setupVersion = join(reelKitHome(w.home), ".setup-version");
+    const own = pathsOf(w.home, w.pin, "1.2.0").ffmpeg;
+    assert.equal(readlinkSync(join(binDir(w.home), "ffmpeg")), join(own, "ffmpeg"));
+    // A build whose pin is still Reel Kit 1.2.0's, and its ffmpeg 9.0.2, but names another ffmpeg zip.
+    const next = JSON.parse(JSON.stringify(w.pin));
+    const zip = Buffer.from("a newer made-up ffmpeg zip, still 9.0.2");
+    next.ffmpeg.ffmpeg.sha256 = sha(zip);
+    assert.equal(next.version, w.pin.version);
+    const serving = (url, dest, options) => (url === next.ffmpeg.ffmpeg.url ? (writeFileSync(dest, zip), Promise.resolve({ code: 0 })) : w.fetch(url, dest, options));
+    // bin's own look sees Reel Kit's ffmpeg is not the pin's: bin is made again, and .setup-version stays away until the check has run.
+    assert.deepEqual(await step(w, { pin: next, fetch: serving }), { state: "done", stage: "bin", why: "", done: 10, total: TOTAL, code: null });
+    assert.ok(!existsSync(setupVersion));
+    assert.equal(reelKitReady(w.home), false);
+    assert.deepEqual(w.setupRuns(), ["--check"]);
+    assert.deepEqual(await step(w, { pin: next, fetch: serving }), { state: "done", stage: "final", why: "", done: TOTAL, total: TOTAL, code: null });
+    assert.deepEqual(w.setupRuns(), ["--check", "--check"]);
+    assert.equal(reelKitReady(w.home), true);
+    assert.deepEqual(await step(w, { pin: next, fetch: serving }), { state: "fresh", stage: "", why: QUIET_WHY.whole, done: TOTAL, total: TOTAL, code: null });
+    assert.deepEqual(leftovers(workFolder(w.home)), []);
+  });
+
   it("a stage that fails takes away only what it was building, and the next call redoes it alone", async () => {
     const w = world();
     const made = madeBy(w);
     await upTo(w, "gsap");
-    // The first two models come down and are swapped in, then the third can't be had: the stage's own swaps are undone too.
-    const third = w.pin.models[2];
+    // The first two models come down and are swapped in, then the third can't be had: the stage's own swaps are undone too. What
+    // came down whole is kept in its part, for the next call.
+    const [first, second, third, fourth] = w.pin.models;
     const broken = (url, dest, options) => (third.sources.some((s) => s.url === url) ? Promise.resolve({ code: 6 }) : w.fetch(url, dest, options));
     const failed = await step(w, { fetch: broken });
     assert.deepEqual(failed, { state: "failed", stage: "models", why: INSTALL_WHY.notFetched("Reel Kit's tracking and depth models"), done: 6, total: TOTAL, code: 6 });
     for (const id of ["kit", "python", "venv", "mp", "hyperframes", "gsap"]) for (const path of made[id]) assert.ok(existsSync(path), `${id}'s ${path}`);
     for (const path of made.models) assert.ok(!existsSync(path) && !existsSync(`${path}.new`), path);
-    assert.deepEqual(leftovers(workFolder(w.home)), []);
+    assert.deepEqual(leftovers(workFolder(w.home)), partsOf(w, [first, second].map((m) => m.sources[0].sha256)));
+    for (const m of [first, second]) assert.equal(sha(readFileSync(partOf(w, m.sources[0].sha256))), m.sources[0].sha256, m.name);
     assert.ok(noLocks(w));
     const fetched = w.fetched.length;
     assert.deepEqual(await step(w), { state: "done", stage: "models", why: "", done: 7, total: TOTAL, code: null });
     for (const path of made.models) assert.ok(existsSync(path), path);
-    // Only the models were fetched again.
-    const models = new Set(w.pin.models.flatMap((m) => m.sources.map((s) => s.url)));
-    assert.ok(w.fetched.slice(fetched).every((url) => models.has(url)), w.fetched.slice(fetched).join("\n"));
+    for (const [i, m] of w.pin.models.entries()) assert.equal(sha(readFileSync(made.models[i])), m.sources[0].sha256, m.name);
+    // Only what had not come down was fetched again: the two kept took their places from their parts, and the host was not asked.
+    assert.deepEqual(w.fetched.slice(fetched), [third.sources[0].url, fourth.sources[0].url]);
+    // Kept, the stage's parts are taken away.
+    assert.deepEqual(leftovers(workFolder(w.home)), []);
+  });
+
+  it("a stage cut after a whole download keeps that download's part too, and the next call fetches only the rest", async () => {
+    const w = world();
+    await upTo(w, "models");
+    // The transcription model: its first file comes down whole, then the slice ends part way through the second, the big one.
+    const [config, model] = w.pin.whisper.files;
+    const isModel = (url) => url.endsWith(`/${model.path}`);
+    const bytes = Buffer.from(`whisper ${model.path}`);
+    const half = bytes.subarray(0, Math.floor(bytes.length / 2));
+    const cut = (url, dest, options = {}) => {
+      if (!isModel(url)) return w.fetch(url, dest, options);
+      writeFileSync(dest, half);
+      return new Promise((done) => options.signal.addEventListener("abort", () => done({ code: null }), { once: true }));
+    };
+    assert.deepEqual(await step(w, { fetch: cut, timeoutMs: 50 }), { state: "waiting", stage: "whisper", why: QUIET_WHY.slice, done: 7, total: TOTAL, code: null });
+    const whisper = pathsOf(w.home, w.pin, "1.2.0").whisper;
+    assert.ok(!existsSync(whisper) && !existsSync(`${whisper}.new`));
+    assert.deepEqual(leftovers(workFolder(w.home)), partsOf(w, [config.sha256, model.sha256]));
+    assert.equal(sha(readFileSync(partOf(w, config.sha256))), config.sha256);
+    assert.deepEqual(readFileSync(partOf(w, model.sha256)), half);
+    // The next call asks the host nothing for the whole one, and goes on from the cut one.
+    const asked = [];
+    const rest = (url, dest, options = {}) => (asked.push(url), isModel(url) ? goesOn(bytes)(url, dest, options) : w.fetch(url, dest, options));
+    assert.deepEqual(await step(w, { fetch: rest }), { state: "done", stage: "whisper", why: "", done: 8, total: TOTAL, code: null });
+    assert.deepEqual(asked, w.pin.whisper.files.slice(1).map((f) => `https://huggingface.co/${w.pin.whisper.repo}/resolve/${w.pin.whisper.revision}/${f.path}`));
+    for (const f of w.pin.whisper.files) assert.equal(sha(readFileSync(join(whisper, "blobs", f.sha256))), f.sha256, f.path);
+    assert.deepEqual(leftovers(workFolder(w.home)), []);
+
+    // The cutout, after Reel Kit's own check: its model comes down whole, then the slice ends part way through onnxruntime-node.
+    await upTo(w, "final");
+    const [node] = w.pin.cutout.packages;
+    const tarball = Buffer.from(`npm tarball ${node.name} ${node.version}`);
+    const slow = (url, dest, options = {}) => {
+      if (url !== node.url) return w.fetch(url, dest, options);
+      writeFileSync(dest, tarball.subarray(0, 5));
+      return new Promise((done) => options.signal.addEventListener("abort", () => done({ code: null }), { once: true }));
+    };
+    assert.deepEqual(await step(w, { fetch: slow, timeoutMs: 50 }), { state: "waiting", stage: "cutout", why: QUIET_WHY.slice, done: 10, total: TOTAL, code: null });
+    assert.deepEqual(leftovers(workFolder(w.home)), partsOf(w, [w.pin.cutout.model.sha256, node.sha256]));
+    const again = [];
+    const on = (url, dest, options = {}) => (again.push(url), url === node.url ? goesOn(tarball)(url, dest, options) : w.fetch(url, dest, options));
+    assert.deepEqual(await step(w, { fetch: on }), { state: "done", stage: "cutout", why: "", done: TOTAL, total: TOTAL, code: null });
+    assert.deepEqual(again, w.pin.cutout.packages.map((p) => p.url));
+    assert.equal(cutoutReady(w.home, w.pin), true);
+    assert.deepEqual(leftovers(workFolder(w.home)), []);
   });
 
   it("never writes the half-way mark, and mends one a killed install left", async () => {
@@ -322,6 +444,58 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     assert.deepEqual(leftovers(workFolder(w.home)), []);
   });
 
+  it("a part whose own bytes are wrong is fetched once more from nothing, and only what comes down from nothing is stale", async () => {
+    // A part a crash left half written: half as long as uv's tarball, and its bytes not the tarball's.
+    const corrupt = async (served) => {
+      const w = world();
+      await upTo(w, "kit");
+      const part = partOf(w, w.pin.uv.sha256);
+      mkdirSync(dirname(part), { recursive: true });
+      writeFileSync(part, Buffer.alloc(Math.floor(served.length / 2), 7));
+      const asked = [];
+      const fetch = (url, dest, options = {}) => {
+        if (url !== w.pin.uv.url) return w.fetch(url, dest, options);
+        asked.push({ resume: options.resume, had: existsSync(dest) ? readFileSync(dest).length : 0 });
+        return goesOn(served)(url, dest, options);
+      };
+      return { w, part, asked, got: await step(w, { fetch }) };
+    };
+    // curl goes on from the part and ends 0, and what is there is not the pin's: the part is taken away, and the tarball fetched
+    // again, from nothing, in the same call.
+    const right = Buffer.from("a made-up uv tarball");
+    const mended = await corrupt(right);
+    assert.deepEqual(mended.got, { state: "done", stage: "python", why: "", done: 2, total: TOTAL, code: null });
+    assert.deepEqual(mended.asked, [{ resume: true, had: Math.floor(right.length / 2) }, { resume: true, had: 0 }]);
+    assert.ok(!existsSync(mended.part));
+    assert.deepEqual(leftovers(workFolder(mended.w.home)), []);
+    // A host that serves something else now: what comes down from nothing is not the pin's either, and only that is stale.
+    const other = await corrupt(Buffer.from("something else at uv's address"));
+    assert.deepEqual(other.got, { state: "stale", stage: "python", why: INSTALL_WHY.notPinned("Reel Kit's Python installer"), done: 1, total: TOTAL, code: 0 });
+    assert.deepEqual(other.asked.map((a) => a.had), [15, 0]);
+    assert.ok(!existsSync(other.part));
+
+    // A part as long as the pin says, and not the pin's, is no beginning of the cutout's model: a host that refuses the range past
+    // its end (22) has the part taken away and the model fetched again from nothing, in the same call.
+    const c = world();
+    await upTo(c, "final");
+    const model = c.pin.cutout.model;
+    const bytes = Buffer.from("a made-up cutout model");
+    assert.equal(model.bytes, bytes.length);
+    mkdirSync(dirname(partOf(c, model.sha256)), { recursive: true });
+    writeFileSync(partOf(c, model.sha256), Buffer.alloc(model.bytes, 120));
+    const tries = [];
+    const refuses = (url, dest, options = {}) => {
+      if (url !== model.url) return c.fetch(url, dest, options);
+      const had = existsSync(dest) ? readFileSync(dest).length : 0;
+      tries.push({ bytes: options.bytes, had });
+      return had >= model.bytes ? Promise.resolve({ code: 22 }) : goesOn(bytes)(url, dest, options);
+    };
+    assert.deepEqual(await step(c, { fetch: refuses }), { state: "done", stage: "cutout", why: "", done: TOTAL, total: TOTAL, code: null });
+    assert.deepEqual(tries, [{ bytes: model.bytes, had: model.bytes }, { bytes: model.bytes, had: 0 }]);
+    assert.equal(cutoutReady(c.home, c.pin), true);
+    assert.deepEqual(leftovers(workFolder(c.home)), []);
+  });
+
   it("judges the kit by the kit stage's own look: a checked kit's __pycache__ changes nothing", async () => {
     const w = world();
     await upTo(w, "kit");
@@ -410,6 +584,9 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     assert.deepEqual(got, { state: "waiting", stage: "models", why: QUIET_WHY.stopped, done: 6, total: TOTAL, code: null });
     for (const path of made.models) assert.ok(!existsSync(path) && !existsSync(`${path}.new`), path);
     assert.equal(readFileSync(part, "utf8"), "model face_lan");
+    // The first model, which came down whole and was swapped in, is undone with the stage, and its part is kept whole.
+    const [first] = w.pin.models;
+    assert.equal(sha(readFileSync(partOf(w, first.sources[0].sha256))), first.sources[0].sha256);
     for (const id of ["kit", "python", "venv", "mp", "hyperframes", "gsap"]) for (const path of made[id]) assert.ok(existsSync(path), `${id}'s ${path}`);
 
     // A stop already given runs nothing.
