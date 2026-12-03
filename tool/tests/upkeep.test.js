@@ -1954,7 +1954,8 @@ describe("Reel Kit's chore asks Dropbox for the kit's zip, at most once a day (D
     assert.equal(reelKitAskedFile("/Users/s"), join("/Users/s", "Library", "Application Support", "BRIMM Video", "reel-kit-asked.json"));
     // The read is held to a stage's own time at most (quietStep's QUIET_STEP_MS).
     assert.ok(REEL_KIT_ASK_MS > 0 && REEL_KIT_ASK_MS <= QUIET_STEP_MS, `${REEL_KIT_ASK_MS}`);
-    // dropbox.js is loaded only for the chore, so that begin, handed and ended stay quick.
+    // upkeep.js reaches dropbox.js's readThrough by readThroughOf, which a test can stand in for, not by an import of its own (dropbox.js
+    // is loaded anyway, through settings.js, so this keeps no load time down).
     assert.doesNotMatch(readFileSync(join(TOOL, "upkeep.js"), "utf8"), /^import [^\n]* from "\.\/dropbox\.js";$/m);
   });
 
