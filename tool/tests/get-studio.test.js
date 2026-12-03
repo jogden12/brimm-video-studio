@@ -1,0 +1,769 @@
+// get-studio.sh (design 8, Phase 5): the script one pasted line runs. It refuses a development Mac, or settings it cannot judge,
+// before it makes, loads or downloads anything; downloads the newest build that can take over into a run folder of its own; checks
+// it; and hands over to it as a one-shot launchd job, whose result lines it prints. Each test runs a copy of the script, its lowest=
+// line saying 5 unless the test says otherwise, in a made-up world: a home of its own (HOME), an Applications folder of its own
+// (BRIMM_GET_APPLICATIONS), and a folder of stand-ins first on the script's PATH (BRIMM_GET_PATH), then /usr/bin and /bin for the
+// Mac's own plutil, ditto, stat and shasum, which only ever read or write made-up files. Each stand-in writes its line into the
+// `ran` file: curl serves the made-up feed and zips from files; codesign and spctl say what the real ones would of a copy signed by
+// the line's team and notarized, or not; launchctl's print says whether the job runs, and its bootstrap starts the world's job.zsh,
+// never the program in the copy, with the job file's arguments. Nothing is fetched, signed, assessed, installed or loaded, and the
+// Mac's own home, Applications and launchd are never looked at. The two made-up apps, builds 5 and 6, are zipped with the real
+// ditto. The tests that run the script need a Mac, which has zsh, ditto and plutil; anywhere else they skip themselves and say why.
+// The script's text is read on Linux too.
+import { after, before, describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { BUNDLE_ID, FEED } from "../studio-app/build-info.js";
+import { RELEASES_URL } from "../studio-app/release.js";
+import { settingsFile } from "../settings.js";
+import { RUN_FOLDER, installRoot } from "../take-over-copies.js";
+import { TAKE_OVER_SAY } from "../take-over.js";
+import { appcastTo } from "./studio-app-ship-world.js";
+
+/** The script in this checkout. */
+const SCRIPT = fileURLToPath(new URL("../studio-app/get-studio.sh", import.meta.url));
+const notAMac = process.platform !== "darwin" || !existsSync("/bin/zsh") || !existsSync("/usr/bin/ditto") || !existsSync("/usr/bin/plutil") ? "get-studio.sh runs on a Mac, which has zsh, ditto and plutil" : false;
+/** The made-up team that signs the made-up copies. */
+const TEAM = "TEAMTEST01";
+const APP = "BRIMM Video Studio.app";
+const LABEL = "com.thebrimm.take-over";
+const JOB_FILE = `${LABEL}.plist`;
+/** The words of the line a person pastes, at their plainest. */
+const LINE = ["--team", TEAM];
+/** What the script says, word for word. */
+const SAY = {
+  usage: "Say: zsh get-studio.sh --team <team> [--build <n> --zip <sha256>] [--updates early]",
+  already: "BRIMM Video Studio is already being installed on this Mac. Wait for it to finish, then paste the line again.",
+  host: "The update host could not be reached, so nothing was changed. Check this Mac's internet connection, then paste the line again.",
+  cannot: (n) => `Build ${n} of BRIMM Video Studio cannot install itself from this line, so nothing was changed.`,
+  notThere: (n) => `Build ${n} of BRIMM Video Studio is not on the update host, so nothing was changed.`,
+  noRelease: "No release of BRIMM Video Studio is ready for this Mac yet, so nothing was changed.",
+  stranger: "The update host named a download that is not BRIMM Video Studio's, so nothing was changed.",
+  downloading: (n) => `Downloading BRIMM Video Studio, build ${n}.`,
+  notTheOne: "The download is not the one this line names, so nothing was changed.",
+  notWhole: "The download did not come whole, so nothing was changed. Paste the line again.",
+  untrusted: (what) => `The download is not a BRIMM Video Studio this line trusts (${what}), so nothing was changed.`,
+  handing: "Handing over to the new copy.",
+  notStarted: "macOS did not start the new copy, so nothing was changed.",
+  hidden: (place) => `The install stopped part way, and the older copy of BRIMM Video Studio is hidden in ${place}. Paste the line again, which puts it back.`,
+  stopped: (n, place) => `BRIMM Video Studio, build ${n}, is in ${place}, but the install stopped before it was finished on this Mac. Open BRIMM Video Studio once, and it finishes.`,
+  unsaid: "The install ended without saying how. Open BRIMM Video Studio to see how this Mac stands.",
+  still: "BRIMM Video Studio is still being installed, and goes on by itself. This window can be closed."
+};
+/** The requirement the line's team gives the new copy, as the script hands it to codesign. */
+const REQUIREMENT = `=anchor apple generic and identifier "com.thebrimm.video-studio" and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "${TEAM}"`;
+/** What the take-over's stand-in writes for build `n` installed: its lines, the last END installed. */
+const says = (n) => [TAKE_OVER_SAY.putting, TAKE_OVER_SAY.installed(`1.0.${n}`, n), "END installed"].join("\n");
+/** What the script prints for a whole run that installs build `n`. */
+const wholeRun = (n) => [SAY.downloading(n), SAY.handing, TAKE_OVER_SAY.putting, TAKE_OVER_SAY.installed(`1.0.${n}`, n)];
+
+const said = (r) => `status ${r.status}\n--- stdout\n${r.stdout}--- stderr\n${r.stderr}`;
+/** That the run `r` ended with `status`, printed exactly `lines`, a line each, and said nothing on its standard error. */
+function ends(r, status, lines) {
+  assert.equal(r.status, status, said(r));
+  assert.equal(r.stdout, lines.map((line) => `${line}\n`).join(""), said(r));
+  assert.equal(r.stderr, "", said(r));
+}
+const sha256Of = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
+/** The plist at `file`, as the Mac's own plutil reads it. */
+function plistOf(file) {
+  const read = spawnSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", "--", file], { encoding: "utf8" });
+  assert.equal(read.status, 0, read.stderr);
+  return JSON.parse(read.stdout);
+}
+/** The script's text. */
+const scriptText = () => readFileSync(SCRIPT, "utf8");
+
+/** An app's Info.plist, as XML, which the Mac's own plutil reads. */
+const infoPlist = ({ id, version }) =>
+  `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n\t<key>CFBundleIdentifier</key>\n\t<string>${id}</string>\n\t<key>CFBundleVersion</key>\n\t<string>${version}</string>\n</dict>\n</plist>\n`;
+/** A made-up copy at the folder `app`: its Info.plist naming `id` (Studio's unless said) and `version`, and with `takeOver` the
+    take-over's program, Contents/Resources/Studio/tool/take-over.js, which is never run. */
+function makeApp(app, { id = BUNDLE_ID, version, takeOver = true }) {
+  mkdirSync(join(app, "Contents", "Resources", "Studio", "tool"), { recursive: true });
+  writeFileSync(join(app, "Contents", "Info.plist"), infoPlist({ id, version }));
+  if (takeOver) writeFileSync(join(app, "Contents", "Resources", "Studio", "tool", "take-over.js"), "// A made-up take-over, never run.\n");
+}
+
+/** The made-up apps' zips, made once with the real ditto in a folder of their own: `zip5` and `zip6`, the builds 5 and 6, and
+    `zipOf(name, app)` for another, `app` as makeApp takes it. */
+function makeKit() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "get-studio-kit-")));
+  const zipOf = (name, app) => {
+    const folder = join(root, name);
+    makeApp(join(folder, APP), app);
+    const zip = join(root, `${name}.zip`);
+    const made = spawnSync("/usr/bin/ditto", ["-c", "-k", "--keepParent", join(folder, APP), zip], { encoding: "utf8" });
+    assert.equal(made.status, 0, made.stderr);
+    return zip;
+  };
+  return { zip5: zipOf("5", { version: "5" }), zip6: zipOf("6", { version: "6" }), zipOf, cleanup: () => rmSync(root, { recursive: true, force: true }) };
+}
+
+/** The feed of builds 1 to 6, each from `betaFrom` on tagged beta, as ship.sh's tests have it, with the length of each build in
+    `zips` (its zip, by build) made that zip's size. */
+const feedOf = (zips, { betaFrom = 6 } = {}) =>
+  Object.entries(zips).reduce(
+    (xml, [build, zip]) => xml.replace(`BRIMM-Video-Studio-1.0.${build}.zip" length="1"`, `BRIMM-Video-Studio-1.0.${build}.zip" length="${statSync(zip).size}"`),
+    appcastTo(6, { betaFrom })
+  );
+
+/** The stand-ins, each first on the script's PATH, and each writing its line into $RAN. */
+const STAND_INS = {
+  // curl: copies the feed ($FEED_FILE) or a zip the world serves ($WORLD/zips/<name>) to its -o file, and ends with 22, as curl -f
+  // does when the host answers with an error, for $CURL_FAIL's url or one the world does not serve. When it fetches the feed, it
+  // writes what the script's lock holds then into $WORLD/lock-at-curl.
+  curl: `#!/bin/zsh -f
+print -r -- "curl $*" >> $RAN
+url=$argv[-1] out=""
+for (( i = 1; i < $#; i++ )); do [[ $argv[i] == -o ]] && out=$argv[i+1]; done
+lock="$HOME/Library/Application Support/BRIMM Video/install/get-studio.lock/pid"
+if [[ $url == "${FEED}" && -f $lock ]]; then print -r -- "$(<"$lock")" >> $WORLD/lock-at-curl; fi
+if [[ -n \${CURL_FAIL-} && $url == "$CURL_FAIL" ]]; then exit 22; fi
+if [[ $url == "${FEED}" ]]; then cp -- "$FEED_FILE" "$out"; exit; fi
+name=\${url#"${RELEASES_URL}"}
+if [[ $name == "$url" || ! -f $WORLD/zips/$name ]]; then exit 22; fi
+cp -- "$WORLD/zips/$name" "$out"
+`,
+  // codesign: --verify ends with 0 only when $FAIL_CODESIGN is unset and the requirement after -R is Studio's, Developer ID's, and
+  // names the team the copy is signed by ($TEAM_SAYS, the line's unless said), quoted or not: the line's requirement, or a copy's
+  // designated one. -d -r- prints $OLD_REQ, or a Developer ID copy's designated requirement whose team is $OLD_TEAM.
+  codesign: `#!/bin/zsh -f
+print -r -- "codesign $*" >> $RAN
+if [[ $1 == --verify ]]; then
+  [[ -z \${FAIL_CODESIGN-} ]] || exit 3
+  req=""
+  for (( i = 1; i < $#; i++ )); do [[ $argv[i] == -R ]] && req=$argv[i+1]; done
+  team=\${TEAM_SAYS:-${TEAM}}
+  [[ $req == '=anchor apple generic and identifier "com.thebrimm.video-studio"'* ]] || exit 3
+  [[ $req == *"subject.OU] = \\"$team\\""* || $req == *"subject.OU] = $team"* ]] || exit 3
+  exit 0
+fi
+if [[ $1 == -d ]]; then
+  if [[ -n \${OLD_REQ-} ]]; then print -r -- "$OLD_REQ"; exit 0; fi
+  print -r -- "designated => anchor apple generic and identifier \\"com.thebrimm.video-studio\\" and (certificate leaf[field.1.2.840.113635.100.6.1.9] /* exists */ or certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = \${OLD_TEAM:-${TEAM}})"
+  exit 0
+fi
+exit 2
+`,
+  // spctl: says on its standard error, as the real one does, that the copy is accepted, and $SPCTL_SAYS for its source.
+  spctl: `#!/bin/zsh -f
+print -r -- "spctl $*" >> $RAN
+print -u2 -r -- "$argv[-1]: accepted"
+print -u2 -r -- "\${SPCTL_SAYS:-source=Notarized Developer ID}"
+`,
+  // launchctl: print says the job runs while $WORLD/job-pid names a live process, that it is loaded and not running while
+  // $WORLD/job-loaded is there, and ends with 113 otherwise. bootstrap ends with 5 when $BOOTSTRAP_FAILS is set; else it makes
+  // job-loaded, copies the job file to $WORLD/job.plist and its mode to $WORLD/job-mode, and starts $WORLD/job.zsh in the background
+  // with the job file's ProgramArguments, its output going to the job's log as launchd's would, writing its process number into
+  // job-pid and adding it to $WORLD/jobs. bootout takes job-loaded away.
+  launchctl: `#!/bin/zsh -f
+print -r -- "launchctl $*" >> $RAN
+case $1 in
+  print)
+    if [[ -f $WORLD/job-pid ]] && kill -0 "$(<$WORLD/job-pid)" 2>/dev/null; then
+      print -r -- "$2 = {"$'\\n\\t'"active count = 1"$'\\n\\t'"state = running"$'\\n'"}"
+      exit 0
+    fi
+    if [[ -f $WORLD/job-loaded ]]; then
+      print -r -- "$2 = {"$'\\n\\t'"active count = 0"$'\\n\\t'"state = not running"$'\\n'"}"
+      exit 0
+    fi
+    print -u2 -r -- "Could not find service in domain for user gui."
+    exit 113 ;;
+  bootstrap)
+    if [[ -n \${BOOTSTRAP_FAILS-} ]]; then print -u2 -r -- "Bootstrap failed: 5: Input/output error"; exit 5; fi
+    file=$3
+    : > $WORLD/job-loaded
+    cp -- "$file" $WORLD/job.plist
+    stat -f %Lp "$file" > $WORLD/job-mode
+    args=() i=0
+    while arg=$(plutil -extract ProgramArguments.$i raw -o - -- "$file" 2>/dev/null); do args+=("$arg"); (( i++ )); done
+    out=$(plutil -extract StandardOutPath raw -o - -- "$file")
+    err=$(plutil -extract StandardErrorPath raw -o - -- "$file")
+    /bin/zsh -f $WORLD/job.zsh "\${args[@]}" < /dev/null >> "$out" 2>> "$err" &!
+    print -r -- $! > $WORLD/job-pid
+    print -r -- $! >> $WORLD/jobs
+    exit 0 ;;
+  bootout)
+    rm -f -- $WORLD/job-loaded
+    exit 0 ;;
+esac
+exit 64
+`
+};
+
+/** The take-over's stand-in, which launchctl's starts in place of the program in the copy: it runs `first`, writes $JOB_SAYS's lines
+    into the result file 0.2 s apart, as the take-over does, and runs `last`. It leaves its run folder, which the take-over would
+    remove, so that a folder still there after a run is one the script left. */
+const jobWith = ({ first = "", last = "" } = {}) => `#!/bin/zsh -f
+${first}
+result="$HOME/Library/Application Support/BRIMM Video/install/take-over.txt"
+for line in "\${(@f)JOB_SAYS}"; do
+  [[ -n $line ]] || continue
+  print -r -- "$line" >> "$result"
+  sleep 0.2
+done
+${last}
+`;
+
+let kit;
+
+/**
+ * A made-up Mac in a folder of its own, removed by `cleanup`: `home`, `apps` (its Applications), `install` (Studio's install folder
+ * in that home, not made yet), the stand-ins, `job.zsh` (`job`, jobWith's by default), the feed (`feed`, or feedOf's of `zips`), and
+ * the zips served, `zips` by build (builds 5 and 6 by default). The script is a copy whose lowest= line says `lowest`.
+ * `run(args, env)` runs it as a pasted line would, under a umask of 002, which the script must set right: { status, stdout, stderr,
+ * pid }. `ranLines()` gives the stand-ins' lines, `ranAny(start)` whether one starts with `start`, and `runFolders()` the names in
+ * the install folder that RUN_FOLDER matches.
+ */
+function world({ lowest = 5, job = jobWith(), zips = { 5: kit.zip5, 6: kit.zip6 }, feed } = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "get-studio-")));
+  const home = join(root, "home");
+  const apps = join(root, "apps");
+  const bin = join(root, "bin");
+  const served = join(root, "zips");
+  const tmp = join(root, "tmp");
+  for (const folder of [home, apps, bin, served, tmp]) mkdirSync(folder);
+  for (const [build, zip] of Object.entries(zips)) copyFileSync(zip, join(served, `BRIMM-Video-Studio-1.0.${build}.zip`));
+  const feedFile = join(root, "feed.xml");
+  writeFileSync(feedFile, feed ?? feedOf(zips));
+  const text = scriptText();
+  assert.match(text, /^lowest=\d+$/m, "the script's lowest= line");
+  const script = join(root, "get-studio.sh");
+  writeFileSync(script, text.replace(/^lowest=\d+$/m, `lowest=${lowest}`));
+  writeFileSync(join(root, "job.zsh"), job);
+  for (const [name, body] of Object.entries(STAND_INS)) {
+    writeFileSync(join(bin, name), body);
+    chmodSync(join(bin, name), 0o755);
+  }
+  const ran = join(root, "ran");
+  const ranLines = () => (existsSync(ran) ? readFileSync(ran, "utf8").split("\n").filter(Boolean) : []);
+  const install = installRoot(home);
+  return {
+    root,
+    home,
+    apps,
+    install,
+    ran,
+    feedFile,
+    served,
+    run: (args, env = {}) =>
+      spawnSync("/bin/sh", ["-c", 'umask 002; exec /bin/zsh -f "$0" "$@"', script, ...args], {
+        encoding: "utf8",
+        timeout: 90000,
+        env: {
+          HOME: home,
+          TMPDIR: tmp,
+          PATH: "/usr/bin:/bin",
+          BRIMM_GET_PATH: `${bin}:/usr/bin:/bin`,
+          BRIMM_GET_APPLICATIONS: apps,
+          BRIMM_GET_LIMIT: "30",
+          BRIMM_GET_END_WAIT: "10",
+          WORLD: root,
+          RAN: ran,
+          FEED_FILE: feedFile,
+          JOB_SAYS: says(5),
+          ...env
+        }
+      }),
+    ranLines,
+    ranAny: (start) => ranLines().some((line) => line.startsWith(start)),
+    runFolders: () => (existsSync(install) ? readdirSync(install).filter((name) => RUN_FOLDER.test(name)).sort() : []),
+    cleanup() {
+      const jobs = join(root, "jobs");
+      for (const pid of existsSync(jobs) ? readFileSync(jobs, "utf8").split("\n").filter(Boolean) : []) {
+        try {
+          process.kill(Number(pid), "SIGKILL");
+        } catch {
+          // It has ended already.
+        }
+      }
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+}
+
+/** Runs `test` in a new world made with `options`, and removes the world whatever happens. */
+function inWorld(options, test) {
+  const w = world(options);
+  try {
+    test(w);
+  } finally {
+    w.cleanup();
+  }
+}
+
+/** The lines a zip was fetched by, and whether any job was handed over. */
+const zipFetched = (w) => w.ranLines().some((line) => line.startsWith("curl ") && line.endsWith(".zip"));
+const handedOver = (w) => w.ranAny("launchctl bootstrap ");
+
+describe("get-studio.sh", { skip: notAMac }, () => {
+  before(() => {
+    kit = makeKit();
+  });
+  after(() => kit?.cleanup());
+
+  it("takes the newest proven build, hands over, prints the lines and tidies up", () => {
+    inWorld({}, (w) => {
+      const r = w.run(LINE);
+      ends(r, 0, wholeRun(5));
+      const folders = w.runFolders();
+      assert.equal(folders.length, 1, folders.join(", "));
+      assert.ok(folders[0].startsWith("5-"), folders[0]);
+      const dir = join(w.install, folders[0]);
+      // The job file, the result file, the feed, the job's log and the lock are gone; the run folder is left, its copy in it and its
+      // download not: the script removes no copy once it has handed over.
+      assert.deepEqual(readdirSync(w.install), [folders[0]]);
+      assert.deepEqual(readdirSync(dir), [APP]);
+      assert.equal(existsSync(join(w.home, "Library", "LaunchAgents")), false);
+
+      const job = plistOf(join(w.root, "job.plist"));
+      assert.deepEqual(Object.keys(job).sort(), ["AssociatedBundleIdentifiers", "Label", "LimitLoadToSessionType", "ProgramArguments", "RunAtLoad", "StandardErrorPath", "StandardOutPath"]);
+      assert.equal(job.Label, LABEL);
+      assert.deepEqual(job.ProgramArguments, [`${dir}/BRIMM Video Studio.app/Contents/MacOS/BRIMM Video Studio`, "--take-over"]);
+      assert.equal(job.RunAtLoad, true);
+      assert.equal(job.LimitLoadToSessionType, "Aqua");
+      assert.deepEqual(job.AssociatedBundleIdentifiers, [BUNDLE_ID]);
+      assert.equal(job.StandardOutPath, join(w.install, "take-over.log"));
+      assert.equal(job.StandardErrorPath, join(w.install, "take-over.log"));
+      assert.equal(readFileSync(join(w.root, "job-mode"), "utf8").trim(), "644");
+
+      const lines = w.ranLines();
+      const uid = process.getuid();
+      const signature = lines.indexOf(`codesign --verify --deep --strict -R ${REQUIREMENT} ${dir}/${APP}`);
+      const order = [
+        lines.indexOf(`curl -q -fsS --proto =https --max-time 60 -o ${w.install}/appcast.xml ${FEED}`),
+        lines.indexOf(`curl -q -fsS --proto =https --connect-timeout 60 --speed-limit 1024 --speed-time 120 --max-time 1800 -o ${dir}/download.zip ${RELEASES_URL}BRIMM-Video-Studio-1.0.5.zip`),
+        signature,
+        lines.indexOf(`spctl -a -t exec -vv ${dir}/${APP}`),
+        lines.indexOf(`launchctl bootstrap gui/${uid} ${w.install}/${JOB_FILE}`),
+        lines.lastIndexOf(`launchctl bootout gui/${uid}/${LABEL}`)
+      ];
+      assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1])), lines.join("\n"));
+      assert.equal(lines.filter((line) => line.startsWith("launchctl bootout ")).length, 1, lines.join("\n"));
+    });
+  });
+
+  it("--build takes that build whatever its tag, checks its zip's SHA-256, and --updates early reaches the job", () => {
+    inWorld({}, (w) => {
+      const r = w.run([...LINE, "--build", "6", "--zip", sha256Of(kit.zip6), "--updates", "early"], { JOB_SAYS: says(6) });
+      ends(r, 0, wholeRun(6));
+      const [folder] = w.runFolders();
+      assert.ok(folder.startsWith("6-"), folder);
+      const dir = join(w.install, folder);
+      assert.ok(w.ranLines().includes(`curl -q -fsS --proto =https --connect-timeout 60 --speed-limit 1024 --speed-time 120 --max-time 1800 -o ${dir}/download.zip ${RELEASES_URL}BRIMM-Video-Studio-1.0.6.zip`), w.ranLines().join("\n"));
+      assert.deepEqual(plistOf(join(w.root, "job.plist")).ProgramArguments, [`${dir}/BRIMM Video Studio.app/Contents/MacOS/BRIMM Video Studio`, "--take-over", "--updates", "early"]);
+    });
+    inWorld({}, (w) => {
+      const other = createHash("sha256").update("another text").digest("hex");
+      const r = w.run([...LINE, "--build", "6", "--zip", other]);
+      ends(r, 1, [SAY.downloading(6), SAY.notTheOne]);
+      assert.ok(zipFetched(w));
+      assert.deepEqual(w.runFolders(), []);
+      assert.equal(handedOver(w), false);
+    });
+  });
+
+  it("a development Mac, or settings that cannot be judged, are refused before anything is made, loaded or downloaded", () => {
+    for (const [text, say] of [
+      ['{"version":1,"machine":"Studio Test","mode":"dev"}\n', TAKE_OVER_SAY.dev],
+      // A mark plutil does not see at the top, which the file's text shows.
+      ['{"version": 1, "machine": "Studio Test", "before": {"mode" : "dev"}}\n', TAKE_OVER_SAY.dev],
+      ["{", TAKE_OVER_SAY.settings],
+      ['{"machine":"Studio Test"}\n', TAKE_OVER_SAY.settings],
+      ['{"version":2,"machine":"Studio Test"}\n', TAKE_OVER_SAY.settings]
+    ]) {
+      inWorld({}, (w) => {
+        mkdirSync(dirname(settingsFile(w.home)), { recursive: true });
+        writeFileSync(settingsFile(w.home), text);
+        const r = w.run(LINE);
+        ends(r, 1, [say]);
+        assert.equal(w.ranAny("curl "), false, text);
+        assert.equal(w.ranAny("launchctl "), false, text);
+        assert.equal(existsSync(w.install), false, text);
+      });
+    }
+    inWorld({}, (w) => {
+      mkdirSync(dirname(settingsFile(w.home)), { recursive: true });
+      writeFileSync(settingsFile(w.home), '{"version":1,"machine":"Studio Test"}\n');
+      const r = w.run(LINE, { CURL_FAIL: FEED });
+      ends(r, 1, [SAY.host]);
+      assert.ok(w.ranLines().some((line) => line.startsWith("curl ") && line.endsWith(` ${FEED}`)), w.ranLines().join("\n"));
+    });
+  });
+
+  it("a build older than the take-over is refused before any download", () => {
+    inWorld({ lowest: 6 }, (w) => {
+      let r = w.run([...LINE, "--build", "5", "--zip", sha256Of(kit.zip5)]);
+      ends(r, 1, [SAY.cannot(5)]);
+      assert.equal(zipFetched(w), false);
+      assert.equal(handedOver(w), false);
+      // Without --build, the newest proven build is 5, below the lowest.
+      r = w.run(LINE);
+      ends(r, 1, [SAY.noRelease]);
+      assert.equal(zipFetched(w), false);
+      assert.equal(handedOver(w), false);
+      assert.deepEqual(w.runFolders(), []);
+    });
+  });
+
+  it("a download that holds no take-over is never started", () => {
+    inWorld({ zips: { 5: kit.zipOf("5-without", { version: "5", takeOver: false }), 6: kit.zip6 } }, (w) => {
+      const r = w.run(LINE);
+      ends(r, 1, [SAY.downloading(5), SAY.cannot(5)]);
+      assert.deepEqual(w.runFolders(), []);
+      assert.equal(w.ranAny("spctl "), false);
+      assert.equal(handedOver(w), false);
+    });
+  });
+
+  it("a newer copy in Applications stops before the download", () => {
+    inWorld({}, (w) => {
+      makeApp(join(w.apps, APP), { version: "7" });
+      const r = w.run(LINE);
+      ends(r, 0, [TAKE_OVER_SAY.newer(7, 5)]);
+      assert.equal(zipFetched(w), false);
+      assert.equal(handedOver(w), false);
+      assert.deepEqual(w.runFolders(), []);
+    });
+    // The highest of the copies in either folder decides, whatever a copy's name, so long as it holds "brimm" in any case, as the
+    // take-over's own look has it (findCopies): no other app's Info.plist is read.
+    inWorld({}, (w) => {
+      makeApp(join(w.apps, APP), { version: "4" });
+      makeApp(join(w.apps, "Brimm Old.app"), { version: "8" });
+      makeApp(join(w.home, "Applications", "BRIMM Video Studio 2.app"), { version: "7" });
+      makeApp(join(w.apps, "Video Studio.app"), { version: "9" });
+      const r = w.run(LINE);
+      ends(r, 0, [TAKE_OVER_SAY.newer(8, 5)]);
+      assert.equal(zipFetched(w), false);
+    });
+  });
+
+  it("a feed that cannot be read, no proven build, an unknown build, a stranger's url or a number that is not digits change nothing", () => {
+    const zips = { 5: kit.zip5, 6: kit.zip6 };
+    const feed = feedOf(zips);
+    const zip5 = `${RELEASES_URL}BRIMM-Video-Studio-1.0.5.zip`;
+    // An item a stranger could write, holding a command where the build's number goes, and no tag.
+    const hidden = (w) => `        <item>\n            <sparkle:version>7$(touch ${w.root}/ran-it)</sparkle:version>\n            <enclosure url="${RELEASES_URL}BRIMM-Video-Studio-1.0.7.zip" length="9" type="application/octet-stream"/>\n        </item>\n`;
+    const cases = [
+      [{}, { CURL_FAIL: FEED }, LINE, SAY.host],
+      [{ feed: feedOf(zips, { betaFrom: 1 }) }, {}, LINE, SAY.noRelease],
+      [{}, {}, [...LINE, "--build", "9", "--zip", sha256Of(kit.zip6)], SAY.notThere(9)],
+      [{ feed: feed.replace(zip5, "https://example.com/BRIMM-Video-Studio-1.0.5.zip") }, {}, LINE, SAY.stranger],
+      [{ feed: feed.replace(zip5, `${RELEASES_URL}BRIMM-Video-Studio-1.0.5.dmg`) }, {}, LINE, SAY.stranger],
+      [{ feed: feed.replace(zip5, `${RELEASES_URL}other/BRIMM-Video-Studio-1.0.5.zip`) }, {}, LINE, SAY.stranger],
+      [{ feed: feed.replace(zip5, `${RELEASES_URL}{BRIMM-Video-Studio-1.0.5,other}.zip`) }, {}, LINE, SAY.stranger],
+      [{ feed: feed.replace(`1.0.5.zip" length="${statSync(kit.zip5).size}"`, '1.0.5.zip" length="1+1"') }, {}, LINE, SAY.stranger]
+    ];
+    for (const [options, env, args, say] of cases) {
+      inWorld({ zips, ...options }, (w) => {
+        const r = w.run(args, env);
+        ends(r, 1, [say]);
+        assert.equal(zipFetched(w), false, say);
+        assert.equal(handedOver(w), false, say);
+        assert.deepEqual(w.runFolders(), [], say);
+      });
+    }
+    // The stranger's item is passed over, and the command in it never runs.
+    const world7 = world({ zips });
+    try {
+      writeFileSync(world7.feedFile, feedOf(zips, { betaFrom: 1 }).replace("    </channel>", `${hidden(world7)}    </channel>`));
+      const r = world7.run(LINE);
+      ends(r, 1, [SAY.noRelease]);
+      assert.equal(existsSync(join(world7.root, "ran-it")), false);
+      assert.equal(zipFetched(world7), false);
+    } finally {
+      world7.cleanup();
+    }
+  });
+
+  it("a download that is not whole, or not trusted, is removed and nothing is started", () => {
+    const zips = { 5: kit.zip5, 6: kit.zip6 };
+    const short = feedOf(zips).replace(`1.0.5.zip" length="${statSync(kit.zip5).size}"`, '1.0.5.zip" length="2"');
+    const cases = [
+      [{ zips, feed: short }, {}, SAY.notWhole],
+      [{ zips }, { FAIL_CODESIGN: "1" }, SAY.untrusted("its signature")],
+      [{ zips }, { TEAM_SAYS: "OTHERTEAM1" }, SAY.untrusted("its signature")],
+      [{ zips: { 5: kit.zipOf("5-named-otherwise", { version: "5", id: "com.example.other" }), 6: kit.zip6 } }, {}, SAY.untrusted("its name")],
+      [{ zips: { 5: kit.zipOf("5-says-4", { version: "4" }), 6: kit.zip6 } }, {}, SAY.untrusted("its build")],
+      [{ zips }, { SPCTL_SAYS: "source=Developer ID" }, SAY.untrusted("its notarization")]
+    ];
+    for (const [options, env, say] of cases) {
+      inWorld(options, (w) => {
+        const r = w.run(LINE, env);
+        ends(r, 1, [SAY.downloading(5), say]);
+        assert.deepEqual(w.runFolders(), [], say);
+        assert.equal(handedOver(w), false, say);
+        // The assessment is the last check, so only a copy that failed it was assessed.
+        assert.equal(w.ranAny("spctl "), say === SAY.untrusted("its notarization"), say);
+      });
+    }
+  });
+
+  it("a copy in Applications signed by another team stops it before the hand-over", () => {
+    const otherTeam = 'designated => anchor apple generic and identifier "com.thebrimm.video-studio" and (certificate leaf[field.1.2.840.113635.100.6.1.9] /* exists */ or certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = OTHERTEAM1)';
+    for (const [where, place, env] of [
+      ["apps", "Applications", { OLD_TEAM: "OTHERTEAM1" }],
+      ["home", "your own Applications folder", { OLD_TEAM: "OTHERTEAM1" }],
+      ["apps", "Applications", { OLD_REQ: `# ${otherTeam}` }]
+    ]) {
+      inWorld({}, (w) => {
+        const old = where === "apps" ? join(w.apps, APP) : join(w.home, "Applications", APP);
+        makeApp(old, { version: "4" });
+        const r = w.run(LINE, env);
+        ends(r, 1, [SAY.downloading(5), TAKE_OVER_SAY.unlike(place)]);
+        assert.ok(w.ranLines().includes(`codesign -d -r- ${old}`), w.ranLines().join("\n"));
+        assert.deepEqual(w.runFolders(), []);
+        assert.equal(w.ranAny("spctl "), false);
+        assert.equal(handedOver(w), false);
+      });
+    }
+    // A copy whose requirement names no team has no grant to keep, and is passed over.
+    inWorld({}, (w) => {
+      makeApp(join(w.apps, APP), { version: "4" });
+      const r = w.run(LINE, { OLD_REQ: 'designated => identifier "com.thebrimm.video-studio" and anchor apple generic and certificate leaf[subject.CN] = "Apple Development: Made Up (ABCDE12345)"' });
+      ends(r, 0, wholeRun(5));
+      assert.ok(handedOver(w));
+    });
+  });
+
+  it("a job still running is not disturbed; one left loaded is booted out first, and an earlier run's folder is left where it is", () => {
+    inWorld({}, (w) => {
+      for (const name of ["4-1-1", "5-1-1"]) {
+        mkdirSync(join(w.install, name), { recursive: true });
+        writeFileSync(join(w.install, name, "left.txt"), "left by an earlier run\n");
+      }
+      writeFileSync(join(w.root, "job-pid"), `${process.pid}\n`);
+      let r = w.run(LINE);
+      ends(r, 1, [SAY.already]);
+      assert.equal(w.ranAny("curl "), false);
+      assert.equal(w.ranAny("launchctl bootout "), false);
+      assert.deepEqual(w.runFolders(), ["4-1-1", "5-1-1"]);
+      for (const name of ["4-1-1", "5-1-1"]) assert.equal(readFileSync(join(w.install, name, "left.txt"), "utf8"), "left by an earlier run\n");
+
+      rmSync(join(w.root, "job-pid"));
+      writeFileSync(join(w.root, "job-loaded"), "");
+      rmSync(w.ran);
+      r = w.run(LINE);
+      ends(r, 0, wholeRun(5));
+      const lines = w.ranLines();
+      const bootout = lines.indexOf(`launchctl bootout gui/${process.getuid()}/${LABEL}`);
+      const feed = lines.findIndex((line) => line.startsWith("curl ") && line.endsWith(` ${FEED}`));
+      assert.ok(bootout >= 0 && feed > bootout, lines.join("\n"));
+      const fresh = w.runFolders().filter((name) => name !== "4-1-1" && name !== "5-1-1");
+      assert.equal(fresh.length, 1, w.runFolders().join(", "));
+      assert.ok(fresh[0].startsWith("5-"), fresh[0]);
+      for (const name of ["4-1-1", "5-1-1"]) assert.equal(readFileSync(join(w.install, name, "left.txt"), "utf8"), "left by an earlier run\n");
+    });
+  });
+
+  it("two lines pasted at once: the second says the install is under way and changes nothing", () => {
+    inWorld({}, (w) => {
+      const lock = join(w.install, "get-studio.lock");
+      mkdirSync(join(w.install, "5-1-1"), { recursive: true });
+      writeFileSync(join(w.install, "5-1-1", "left.txt"), "left by an earlier run\n");
+      mkdirSync(lock);
+      writeFileSync(join(lock, "pid"), `${process.pid}\n`);
+      let r = w.run(LINE);
+      ends(r, 1, [SAY.already]);
+      assert.equal(w.ranAny("curl "), false);
+      assert.equal(readFileSync(join(lock, "pid"), "utf8"), `${process.pid}\n`);
+      assert.equal(readFileSync(join(w.install, "5-1-1", "left.txt"), "utf8"), "left by an earlier run\n");
+
+      // A lock made a moment ago, whose maker has not yet written its number into it.
+      rmSync(lock, { recursive: true });
+      mkdirSync(lock);
+      r = w.run(LINE);
+      ends(r, 1, [SAY.already]);
+      assert.equal(w.ranAny("curl "), false);
+      assert.equal(existsSync(lock), true);
+
+      // A holder that has ended, a lock with no number long after it was made, and a live number in a lock older than the script's
+      // longest run, which a later process took: each lock is taken, and let go at the end.
+      const ended = spawnSync("/usr/bin/true").pid;
+      const seconds = (ago) => (Date.now() - ago) / 1000;
+      for (const [why, make] of [
+        ["a holder that has ended", () => writeFileSync(join(lock, "pid"), `${ended}\n`)],
+        ["no number, 20 s old", () => utimesSync(lock, seconds(20000), seconds(20000))],
+        [
+          "a live number, four hours old",
+          () => {
+            writeFileSync(join(lock, "pid"), `${process.pid}\n`);
+            utimesSync(lock, seconds(4 * 3600000), seconds(4 * 3600000));
+          }
+        ]
+      ]) {
+        rmSync(lock, { recursive: true, force: true });
+        mkdirSync(lock);
+        make();
+        rmSync(w.ran, { force: true });
+        rmSync(join(w.root, "lock-at-curl"), { force: true });
+        r = w.run(LINE, { CURL_FAIL: FEED });
+        ends(r, 1, [SAY.host]);
+        assert.equal(readFileSync(join(w.root, "lock-at-curl"), "utf8"), `${r.pid}\n`, why);
+        assert.equal(existsSync(lock), false, why);
+      }
+      assert.equal(readFileSync(join(w.install, "5-1-1", "left.txt"), "utf8"), "left by an earlier run\n");
+    });
+  });
+
+  it("a job that ends without END says what Applications now holds", () => {
+    const app = `"$BRIMM_GET_APPLICATIONS/${APP}"`;
+    for (const [first, say] of [
+      [`mv -- ${app} "$BRIMM_GET_APPLICATIONS/.${APP}.old"`, SAY.hidden("Applications")],
+      [`plutil -replace CFBundleVersion -string 5 -- ${app.slice(0, -1)}/Contents/Info.plist"`, SAY.stopped(5, "Applications")],
+      ["", SAY.unsaid]
+    ]) {
+      inWorld({ job: jobWith({ first }) }, (w) => {
+        makeApp(join(w.apps, APP), { version: "4" });
+        const r = w.run(LINE, { JOB_SAYS: TAKE_OVER_SAY.putting });
+        ends(r, 1, [SAY.downloading(5), SAY.handing, TAKE_OVER_SAY.putting, say]);
+        const lines = w.ranLines();
+        const bootstrap = lines.findIndex((line) => line.startsWith("launchctl bootstrap "));
+        assert.ok(bootstrap >= 0 && lines.indexOf(`launchctl bootout gui/${process.getuid()}/${LABEL}`) > bootstrap, lines.join("\n"));
+        assert.equal(existsSync(join(w.install, JOB_FILE)), false);
+        assert.equal(w.runFolders().length, 1);
+        assert.equal(existsSync(join(w.install, "take-over.log")), true);
+      });
+    }
+  });
+
+  it("an END that is not a success ends with 1, and the log stays for failed, unfinished and refused", () => {
+    for (const [code, status, logKept] of [
+      ["window", 0, false],
+      ["failed", 1, true],
+      ["busy", 1, false]
+    ]) {
+      inWorld({}, (w) => {
+        const r = w.run(LINE, { JOB_SAYS: `${TAKE_OVER_SAY.putting}\nEND ${code}` });
+        ends(r, status, [SAY.downloading(5), SAY.handing, TAKE_OVER_SAY.putting]);
+        assert.equal(existsSync(join(w.install, "take-over.log")), logKept, code);
+        assert.equal(existsSync(join(w.install, JOB_FILE)), false, code);
+        assert.equal(existsSync(join(w.install, "take-over.txt")), false, code);
+        assert.equal(existsSync(join(w.install, "appcast.xml")), false, code);
+      });
+    }
+  });
+
+  it("a bootstrap that fails says so, and leaves the checked copy for the take-over", () => {
+    inWorld({}, (w) => {
+      const r = w.run(LINE, { BOOTSTRAP_FAILS: "1" });
+      ends(r, 1, [SAY.downloading(5), SAY.handing, SAY.notStarted]);
+      assert.equal(existsSync(join(w.install, JOB_FILE)), false);
+      const folders = w.runFolders();
+      assert.equal(folders.length, 1);
+      assert.equal(existsSync(join(w.install, folders[0], APP, "Contents", "Info.plist")), true);
+    });
+  });
+
+  it("a limit that passes leaves the job running", () => {
+    inWorld({ job: jobWith({ last: "exec sleep 5" }) }, (w) => {
+      const r = w.run(LINE, { BRIMM_GET_LIMIT: "1", JOB_SAYS: TAKE_OVER_SAY.putting });
+      ends(r, 1, [SAY.downloading(5), SAY.handing, TAKE_OVER_SAY.putting, SAY.still]);
+      assert.equal(w.ranAny("launchctl bootout "), false);
+      assert.equal(existsSync(join(w.install, JOB_FILE)), true);
+      assert.equal(w.runFolders().length, 1);
+    });
+  });
+
+  it("a job still running after its END is left loaded, with its folder", () => {
+    inWorld({ job: jobWith({ last: "exec sleep 5" }) }, (w) => {
+      const r = w.run(LINE, { BRIMM_GET_END_WAIT: "1" });
+      ends(r, 0, wholeRun(5));
+      assert.equal(w.ranAny("launchctl bootout "), false);
+      assert.equal(existsSync(join(w.install, JOB_FILE)), true);
+      assert.equal(w.runFolders().length, 1);
+    });
+  });
+
+  it("any other words say how it is called", () => {
+    inWorld({}, (w) => {
+      const sha = sha256Of(kit.zip6);
+      for (const args of [
+        [],
+        ["--team", "teamtest01"],
+        ["--team", "TEAMTEST1"],
+        ["--team", TEAM, "--team", TEAM],
+        [...LINE, "--build", "0", "--zip", sha],
+        [...LINE, "--build", "06", "--zip", sha],
+        [...LINE, "--build", "6"],
+        [...LINE, "--zip", sha],
+        [...LINE, "--build", "6", "--zip", sha.slice(1)],
+        [...LINE, "--build", "6", "--zip", sha.toUpperCase()],
+        [...LINE, "--updates", "proven"],
+        [...LINE, "--updates"],
+        [...LINE, "--x"]
+      ]) {
+        const r = w.run(args);
+        ends(r, 2, [SAY.usage]);
+        assert.deepEqual(w.ranLines(), [], args.join(" "));
+        assert.equal(existsSync(w.install), false, args.join(" "));
+      }
+    });
+  });
+});
+
+/** The script's lines that are code, not comments. */
+const codeOf = (text) => text.split("\n").filter((line) => line.trim() !== "" && !line.trim().startsWith("#"));
+
+/** The script's functions, by name, each with its text from the brace after its name to the brace that closes it. */
+function functionsOf(text) {
+  const found = new Map();
+  for (const head of text.matchAll(/^([A-Za-z_][A-Za-z0-9_]*)\(\) \{/gm)) {
+    let depth = 0;
+    let at = head.index + head[0].length - 1;
+    for (; at < text.length; at++) {
+      if (text[at] === "{") depth++;
+      else if (text[at] === "}" && --depth === 0) break;
+    }
+    found.set(head[1], text.slice(head.index + head[0].length, at));
+  }
+  return found;
+}
+
+describe("get-studio.sh's text", () => {
+  it("names the update host's addresses as release.js and build-info.js have them, and asks nothing of a developer's tools", () => {
+    const text = scriptText();
+    for (const words of [FEED, RELEASES_URL, TAKE_OVER_SAY.dev, TAKE_OVER_SAY.settings, TAKE_OVER_SAY.unlike("${place}")]) assert.ok(text.includes(words), words);
+    assert.match(text, /^lowest=[1-9]\d*$/m);
+    const code = codeOf(text);
+    for (const line of code) {
+      for (const curl of line.matchAll(/\bcurl\b/g)) assert.equal(line.slice(curl.index, curl.index + 8), "curl -q ", line);
+      for (const proto of line.matchAll(/--proto\b/g)) assert.equal(line.slice(proto.index, proto.index + 16), "--proto '=https'", line);
+      assert.doesNotMatch(line, /\b(xcrun|stapler|python3|sed)\b/, line);
+    }
+    // No line after the one that runs launchctl bootstrap removes the run folder or anything in it (Jason's ruling of 15:45): every rm
+    // there names only the job file, the result file, the feed or the job's log; nothing there moves, copies or unpacks; and no
+    // function that removes the run folder, itself or by another such function, is called there.
+    const boot = code.findIndex((line) => /\blaunchctl bootstrap\b/.test(line));
+    assert.ok(boot >= 0, "a line runs launchctl bootstrap");
+    const functions = functionsOf(text);
+    const removers = new Set([...functions].filter(([, body]) => /\brm\b[^\n]*"\$\{?dir\b/.test(body)).map(([name]) => name));
+    assert.ok(removers.size > 0, "a function removes the run folder, before the hand-over");
+    for (let more = true; more; ) {
+      more = false;
+      for (const [name, body] of functions) {
+        if (!removers.has(name) && [...removers].some((remover) => new RegExp(`\\b${remover}\\b`).test(body))) {
+          removers.add(name);
+          more = true;
+        }
+      }
+    }
+    const allowed = new Set(['"$job"', '"$result"', '"$root/appcast.xml"', '"$root/take-over.log"']);
+    for (const line of code.slice(boot + 1)) {
+      const rm = /\brm -f -- (.*)$/.exec(line.trim());
+      if (/\brm\b/.test(line)) {
+        assert.ok(rm, line);
+        for (const named of rm[1].split(" ")) assert.ok(allowed.has(named), line);
+      }
+      assert.doesNotMatch(line, /\b(mv|cp|ditto)\b/, line);
+      for (const remover of removers) assert.doesNotMatch(line, new RegExp(`\\b${remover}\\b`), line);
+    }
+  });
+});
