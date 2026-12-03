@@ -44,8 +44,10 @@ emulate -R zsh
 set -u
 
 # The first build that knows --take-over: release 2's own, build 6, since ship.sh's next build is the feed's newest plus one and
-# release 1 is build 5. The line never downloads or starts an older build, which could not take over. Were another build published
-# first, ship.sh stops the release and says to set this line.
+# release 1 is build 5. The line never downloads or starts an older build, which could not take over. ship.sh's step 4 stops a
+# release only when its own build is below this line. Were another build published before a release that first knows --take-over,
+# whoever publishes it raises this line by hand to that release's build: otherwise a line that picks the other build refuses it after
+# its download, as one without take-over.js, with the Mac unchanged (the plan's Decided 18).
 lowest=6
 
 umask 022
