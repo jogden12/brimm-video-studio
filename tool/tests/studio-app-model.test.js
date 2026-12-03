@@ -831,6 +831,12 @@ describe("the app's sources", () => {
     const body = text.slice(text.indexOf("func runTakeOver("));
     for (const words of ["func runTakeOver(", 'takeOverPhase("may"', "askOthers(", 'takeOverPhase("begin"', 'takeOverPhase("swap"']) assert.ok(body.includes(words), `runTakeOver never holds ${words}`);
     assert.ok(body.indexOf('takeOverPhase("may"') < body.indexOf("askOthers(") && body.indexOf("askOthers(") < body.indexOf('takeOverPhase("begin"'), "may, then the copies asked, then begin");
+    // The order alone is not enough: may's line is read, and a refused line (may's {"next":"end"}, its status 0) or one that will not
+    // do ends the run, all before the first ask.
+    const mayToAsk = body.slice(body.indexOf('takeOverPhase("may"'), body.indexOf("askOthers("));
+    assert.match(mayToAsk, /switch takeOverNext\(may\.out\)/, "may's line is read before any copy is asked to quit");
+    assert.match(mayToAsk, /case \.end:\s*return 0/, "a line may refuses ends the run before any copy is asked to quit");
+    assert.match(mayToAsk, /case \.swap, nil:\s*return 1/, "a line from may that will not do ends the run before any copy is asked to quit");
     const begin = body.indexOf('takeOverPhase("begin"');
     const again = body.indexOf("askOthers(", begin);
     assert.ok(again > begin && again < body.indexOf('takeOverPhase("swap"'), "the copies are not asked again in the wait before the swap");
