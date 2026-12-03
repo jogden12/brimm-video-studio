@@ -68,6 +68,8 @@ describe("the profile of the local storyboard page", () => {
   });
 
   it("holds exactly these process and Mach rules: it runs its Python and nothing else, starts no process, and asks no Launch Services", () => {
+    // Nor reads any preference domain: only HyperFrames' Chrome does (RENDER-3), and the page's exact lists below filter by rule.
+    assert.doesNotMatch(text, /user-preference-read/);
     const held = text.split("\n").filter((line) => /^\(allow (signal|process|mach)/.test(line));
     assert.deepEqual(held, [
       `(allow process-exec (literal "${python}"))`, "(allow process-info* (target same-sandbox))", "(allow signal (target same-sandbox))",
