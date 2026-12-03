@@ -7,7 +7,7 @@
 // "Only Applications"). macOS guards the Desktop and Downloads, and a look there could make it ask the person whether to allow it,
 // with nobody there to answer; Spotlight is not asked either. A copy anywhere else, the one the settings name included, is never
 // read, moved or named, and neither is a link. Only a folder whose name ends in .app and holds "brimm", in any case, is read, by
-// plutil, so that no other app's Info.plist is opened.
+// plutil, so that no app but BRIMM's own has its Info.plist opened.
 // A copy goes to the Trash by Apple's own program, /usr/bin/trash (macOS 15 and later): it is the system's own way to put an item in
 // the Trash, the Trash of the item's own disk as Finder does it, and node has none. It runs as a child of its own, killed once it
 // has taken TRASH_CHILD_MS, so that a Trash that hangs never holds up the take-over, whose update marker lapses unless it is
