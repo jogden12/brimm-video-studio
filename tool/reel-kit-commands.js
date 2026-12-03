@@ -121,7 +121,11 @@ export const INSTALL_SAY = Object.freeze({
     done === 0
       ? `Reel Kit${v(version)} needs more free room on this Mac before it can be set up: ask Jason.`
       : `Reel Kit${v(version)} is set up part way on this Mac (${done} of ${total} parts) and needs more free room on it to go on: ask Jason.`,
-  stuck: (version, done, total) => `Reel Kit${v(version)} couldn't be set up by itself on this Mac (${done} of ${total} parts are done): ask Jason.`,
+  // Failures from before the chore's first look know of no parts, so none is said.
+  stuck: (version, done, total) =>
+    total === 0
+      ? `Reel Kit${v(version)} couldn't be set up by itself on this Mac: ask Jason.`
+      : `Reel Kit${v(version)} couldn't be set up by itself on this Mac (${done} of ${total} parts are done): ask Jason.`,
   stale: (version) => `Reel Kit${v(version)} waits on this Mac for a newer BRIMM Video Studio: one of the files it needs is no longer the one this version names. Ask Jason.`,
 });
 
@@ -197,11 +201,15 @@ const resultAt = (result) => (Number.isFinite(result?.ended) ? result.ended : Nu
     told): a chat install that ended since is said in its own words, until the chore writes again. While Reel Kit is not ready
     (`ready`), a chore that waits for more free room, and one whose tries failed REEL_KIT_TRIES times or more in a row, can't go on by
     itself: each says how far it got (a wait for room before the first part, that Reel Kit needs more free room before it can be set
-    up) and to ask Jason, and an edit is told Reel Kit isn't set up. Any other is being set up, a part at a time, and so is a ready
-    Reel Kit whose cutout is still to come after its own check. */
-function quietLine(quiet, result, ready) {
-  if (!underWay(quiet)) return null;
+    up) and to ask Jason, and an edit is told Reel Kit isn't set up. So too, before the first part, a record of this Mac's `build`
+    that failed REEL_KIT_TRIES times or more in a row with a total of 0 (failures before the chore looked, with no record before, or
+    after no zip): it says it couldn't be set up by itself, with no parts, and to ask Jason, while reelKitDue holds the chore for a
+    day. Any other is being set up, a part at a time, and so is a ready Reel Kit whose cutout is still to come after its own check. */
+function quietLine(quiet, result, ready, build) {
+  const stuckBefore = !ready && Boolean(quiet) && quiet.build === build && quiet.state === "failed" && quiet.total === 0 && quiet.failures >= REEL_KIT_TRIES;
+  if (!stuckBefore && !underWay(quiet)) return null;
   if (result && !(Date.parse(quiet.at) > resultAt(result))) return null;
+  if (stuckBefore) return { say: INSTALL_SAY.stuck(PIN.version, 0, 0), edit: EDIT_SAY.notSetUp };
   if (!ready && quiet.state === "waiting" && quiet.reason === "room") return { say: INSTALL_SAY.room(PIN.version, quiet.done, quiet.total), edit: EDIT_SAY.notSetUp };
   if (!ready && quiet.failures >= REEL_KIT_TRIES) return { say: INSTALL_SAY.stuck(PIN.version, quiet.done, quiet.total), edit: EDIT_SAY.notSetUp };
   return { say: INSTALL_SAY.quiet(PIN.version, quiet.done, quiet.total), edit: EDIT_SAY.settingUp };
@@ -435,7 +443,7 @@ export async function statusCommand(ctx) {
     return 0;
   }
   const ready = reelKitReady(ctx.home, { alive: ctx.alive });
-  const line = quietLine(quiet, result, ready);
+  const line = quietLine(quiet, result, ready, ctx.build?.build);
   if (line) {
     ctx.say(line.say);
     return 0;
@@ -708,7 +716,7 @@ function startWords(words) {
 function notReady(ctx) {
   if (reelKitReady(ctx.home, { alive: ctx.alive })) return "";
   if (installRunning(ctx)) return EDIT_SAY.settingUp;
-  return quietLine(quietOf(ctx), readInstallResult(ctx.home), false)?.edit ?? EDIT_SAY.notSetUp;
+  return quietLine(quietOf(ctx), readInstallResult(ctx.home), false, ctx.build?.build)?.edit ?? EDIT_SAY.notSetUp;
 }
 
 /** Start the detached half `reelkit --now <folder> <args…>`: the pid of the run it started, or undefined. */

@@ -569,8 +569,10 @@ export function reelKitDue(reelKit, build, now) {
     build, makes the answer's stage, state and reason (a reason not of REEL_KIT_REASONS is ""); how far it has got, the record's for an
     answer that did not look, and on any build for a failure from before the chore looked (failedUnlooked: "failed" with "failing" and
     a total of 0), which learned nothing of Reel Kit either, so that `reelkit status` still says how far the quiet set-up has got, and
-    after REEL_KIT_TRIES of them that it couldn't be set up by itself, never that Reel Kit isn't set up; else the answer's own, so that
-    no zip, or one that will not do, says 0 of 0 and she hears Reel Kit isn't set up; its failed tries in a row on this build, one more
+    after REEL_KIT_TRIES of them on this build that it couldn't be set up by itself, never that Reel Kit isn't set up: with how many
+    parts are done, or, where the record had none (no record before, or one after no zip), at 0 of 0, with no parts
+    (reel-kit-commands.js quietLine); else the answer's own, so that no zip says 0 of 0 and she hears Reel Kit isn't set up, as she
+    does for one that will not do until it has failed REEL_KIT_TRIES times in a row; its failed tries in a row on this build, one more
     for a failure, the record's for an answer that made no try (NO_TRY: a skip, or a wait for room, is no try), else 0, counted from 0
     when the record is of another build, as afterFinish counts a finish's, so that each build has REEL_KIT_TRIES of its own; when, and
     on which build; `wholeAt`, the time of the last answer that found Reel Kit whole (fresh, or done with every part here), kept by
