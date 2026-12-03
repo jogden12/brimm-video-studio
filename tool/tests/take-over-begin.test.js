@@ -6,17 +6,19 @@
 // Mac's own home, /Applications or launchd. It runs on Linux.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { UPDATING, markUpdating, updatingFile, updatingWhy } from "../busy.js";
 import { runLockFile } from "../run-lock.js";
 import { setUpFile } from "../set-up.js";
 import { settingsFile, writeSettings } from "../settings.js";
 import { APP_FILE, BUNDLE_ID, installRoot, resultFile } from "../take-over-copies.js";
 import {
+  ENDING_SIGNALS,
   END_CODES,
   MARK_EVERY_MS,
   SETTLE_MS,
@@ -24,6 +26,7 @@ import {
   TAKE_OVER_LIMIT_MS,
   TAKE_OVER_SAY,
   UPKEEP_LABEL,
+  holdSignals,
   takeOverMain,
   upkeepAtWork,
   waitForQuiet
@@ -143,6 +146,7 @@ function world(over = {}) {
       kick: () => {
         w.kicks += 1;
       },
+      ...(w.hold ? { hold: w.hold } : {}),
       say: (line) => said.push(line),
       sayError: (line) => errors.push(line)
     });
@@ -181,6 +185,25 @@ const treeOf = (dir) =>
     .map(String)
     .sort()
     .map((name) => (name.endsWith("Info.plist") ? `${name}: ${readFileSync(join(dir, name), "utf8")}` : name));
+
+/** The result file's lines, [] with none. */
+const linesOf = (w) => (existsSync(resultFile(w.home)) ? readFileSync(resultFile(w.home), "utf8").split("\n").slice(0, -1) : []);
+
+/** A hold on the ending signals (holdSignals) for `w`'s runs, with recorders in place of process.on and process.exit: { handlers,
+    exits }. The exit stand-in throws once it has noted its code, as process.exit never returns, so that a run it ends goes no
+    further. */
+function holdOf(w) {
+  const handlers = {};
+  const exits = [];
+  w.hold = holdSignals({
+    on: (signal, f) => (handlers[signal] = f),
+    exit: (code) => {
+      exits.push(code);
+      throw new Error(`exit ${code}`);
+    }
+  });
+  return { handlers, exits };
+}
 
 /** The launchctl calls among `ran`. */
 const launchctl = (ran) => ran.filter(([program]) => program === "/bin/launchctl");
@@ -774,5 +797,116 @@ describe("take-over.js may and begin", () => {
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
+  });
+
+  it("ends on TERM, HUP and INT, each with 128 and its number, and only the program's own start installs the handlers", async () => {
+    assert.deepEqual(ENDING_SIGNALS, [["SIGTERM", 143], ["SIGHUP", 129], ["SIGINT", 130]]);
+    const count = () => Object.fromEntries(ENDING_SIGNALS.map(([signal]) => [signal, process.listenerCount(signal)]));
+    const before = count();
+    await withWorld({}, async (w) => {
+      await w.go(["may", "--holder", "4242"]);
+      await w.go(["begin", "--holder", "4242"]);
+    });
+    assert.deepEqual(count(), before, "a test that calls takeOverMain installs none");
+    const source = readFileSync(TAKE_OVER, "utf8");
+    const start = source.slice(source.indexOf("if (isMain(import.meta.url)) {"));
+    assert.match(start, /\n\s+hold: holdSignals\(\),\n/, "the program's own start gives every phase the hold");
+    assert.ok(start.indexOf("holdSignals()") > start.indexOf("} else {"), "and only once it has refused a home of its own");
+  });
+
+  it("the handlers end at once, letting go first, while a phase lets them, and else only note the signal", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "take-over-signal-"));
+    const children = [];
+    try {
+      // The program's own handlers, in a node of their own. With "now", the hold lets go at once (it writes let-go); with "later" it
+      // only notes, and the script itself, looking every twenty milliseconds, writes the code it noted and ends with 0.
+      const script = join(dir, "start.mjs");
+      writeFileSync(script, [
+        'import { writeFileSync } from "node:fs";',
+        `import { holdSignals } from ${JSON.stringify(pathToFileURL(TAKE_OVER).href)};`,
+        "const [how, ready, out] = process.argv.slice(2);",
+        "const hold = holdSignals();",
+        'if (how === "now") hold.atOnce = () => writeFileSync(out, "let go");',
+        "setInterval(() => {",
+        "  if (hold.code === null) return;",
+        "  writeFileSync(out, `noted ${hold.code}`);",
+        "  process.exit(0);",
+        "}, 20);",
+        'writeFileSync(ready, "");',
+        ""
+      ].join("\n"));
+      for (const how of ["now", "later"]) {
+        for (const [signal, code] of ENDING_SIGNALS) {
+          const ready = join(dir, `${how}-${signal}.ready`);
+          const out = join(dir, `${how}-${signal}.out`);
+          const child = spawn(process.execPath, [script, how, ready, out], { env: { PATH: "/usr/bin:/bin" }, stdio: ["ignore", "pipe", "pipe"] });
+          children.push(child);
+          const seen = { out: "", err: "" };
+          child.stdout.on("data", (chunk) => (seen.out += chunk));
+          child.stderr.on("data", (chunk) => (seen.err += chunk));
+          const ended = once(child, "close");
+          const until = Date.now() + 10000;
+          while (!existsSync(ready)) {
+            assert.equal(child.exitCode, null, `the start ended before it was ready: ${seen.err}`);
+            assert.ok(Date.now() < until, "the start was not ready in ten seconds");
+            await new Promise((next) => setTimeout(next, 20));
+          }
+          child.kill(signal);
+          const name = `${how} ${signal}`;
+          assert.deepEqual(await ended, how === "now" ? [code, null] : [0, null], name);
+          assert.equal(readFileSync(out, "utf8"), how === "now" ? "let go" : `noted ${code}`, name);
+          assert.equal(seen.out, "", name);
+          assert.equal(seen.err, "", name);
+        }
+      }
+    } finally {
+      for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a signal during begin's wait ends it at once with 128 and its number, letting go only what it took, and changes nothing", async () => {
+    // A busy Mac: its own marker written, the lock not taken. TERM comes at the fourth look: the run ends with 143, its marker is
+    // taken away (the import's job asked to look), and it writes no END.
+    await withWorld({ idle: () => "Something is at work." }, async (w) => {
+      const s = holdOf(w);
+      const before = treeOf(w.apps);
+      w.onSleep = (w) => {
+        if (w.t >= NOW + 3 * TAKE_OVER_EVERY_MS) s.handlers.SIGTERM();
+      };
+      await assert.rejects(w.go(["begin", "--holder", "4242"]), { message: "exit 143" });
+      assert.deepEqual(s.exits, [143]);
+      assert.equal(w.t, NOW + 3 * TAKE_OVER_EVERY_MS, "it ended at that look");
+      assert.deepEqual(linesOf(w), [TAKE_OVER_SAY.waiting], "no END");
+      assert.equal(existsSync(updatingFile(w.home)), false, "its own marker taken away");
+      assert.equal(w.kicks, 1);
+      assert.equal(existsSync(runLockFile(w.home)), false);
+      assert.deepEqual(treeOf(w.apps), before);
+      assert.ok(existsSync(w.ownApp), "nothing is removed");
+    });
+    // Another's marker live, so its own is never written: HUP ends the wait with 129, and the other's marker is as its owner wrote
+    // it, with the import's job not asked to look.
+    await withWorld({}, async (w) => {
+      assert.ok(markUpdating({ home: w.home, now: NOW }));
+      const theirs = readFileSync(updatingFile(w.home), "utf8");
+      const s = holdOf(w);
+      w.onSleep = () => s.handlers.SIGHUP();
+      await assert.rejects(w.go(["begin", "--holder", "4242"]), { message: "exit 129" });
+      assert.deepEqual(s.exits, [129]);
+      assert.equal(readFileSync(updatingFile(w.home), "utf8"), theirs);
+      assert.equal(markedAt(w), NOW, "the other's marker is not written over");
+      assert.equal(w.kicks, 0);
+      assert.equal(existsSync(runLockFile(w.home)), false);
+      assert.deepEqual(linesOf(w), [TAKE_OVER_SAY.waiting], "no END");
+    });
+    // A begin with no signal: the hold is never used, and the swap is next.
+    await withWorld({}, async (w) => {
+      const s = holdOf(w);
+      const { code, said } = await w.go(["begin", "--holder", "4242"]);
+      assert.equal(code, 0);
+      assert.deepEqual(said, [SWAP]);
+      assert.deepEqual(s.exits, []);
+      assert.equal(w.hold.code, null);
+    });
   });
 });

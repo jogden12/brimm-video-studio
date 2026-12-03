@@ -30,6 +30,11 @@
 // ruling of 15:45): get-studio.sh runs as Terminal's child, and since macOS 13 Gatekeeper checks a notarized app at its first start
 // and then guards its bundle from other teams' code. So every phase that writes its END removes its own run folder as its last act,
 // since nothing after it needs that copy, and begin removes every earlier run's.
+// The Swift half passes on the signals launchd sends at a log-out or a restart, and a hang-up or a Control-C (holdSignals). In may,
+// and in begin's and the swap's waits, where nothing has been changed, a signal ends the run at once, letting go only what it took.
+// From the swap's mend on it is only noted, and heard at the next safe point: the swap's two renames are synchronous, so they end
+// whole or put back, and the finish's engine is let run to its end; then the run lets the lock and the marker go and ends, starting
+// no further step. A run a signal ends writes no END: get-studio.sh says from the two Applications folders how far it got.
 // What the person reads goes to the result file, take-over.txt: one sentence a line, and END <code> last, which get-studio.sh prints
 // as it comes. stdout carries only the one line the Swift half reads, and the usage line goes to stderr.
 import { spawnSync } from "node:child_process";
@@ -107,6 +112,46 @@ export const TAKE_OVER_SAY = Object.freeze({
   earlyNot: "This Mac's updates setting could not be written, so it stays as it was.",
   earlyLater: "This Mac has no settings yet, so it takes proven releases until it is set up."
 });
+
+/** The signals that end the take-over from outside, each with the code the program then ends with: 128 and the signal's number.
+    launchd sends TERM to the job's own program, the app's Swift program, at a log-out, a restart or a boot-out, and not to this node:
+    a child of Foundation's Process sits in a process group of its own. The Swift program passes TERM, HUP and INT on to node
+    (runToEnd's passingOn, in the app's Uninstall.swift), and then ends with node's code, starting no later phase. */
+export const ENDING_SIGNALS = Object.freeze([
+  ["SIGTERM", 143],
+  ["SIGHUP", 129],
+  ["SIGINT", 130]
+]);
+
+/**
+ * For the program's own start only, never for a test that calls takeOverMain without one: a handler for each of ENDING_SIGNALS,
+ * installed by `on` (process.on unless given), and the hold they share, { code, atOnce }, which every phase is given. `code` is null
+ * until a signal comes, then the code of the first. While a phase has set `atOnce` to a function, a signal ends the run at once:
+ * `atOnce` lets go what the run holds, and the program ends (`exit`, process.exit unless given) with the code. may sets it, and begin
+ * and the swap for their waits, where nothing has been changed yet. While it is null, from the swap's mend on, the signal is only
+ * noted, and the swap ends with the code at its next safe point (signalHeard): once swapIn has returned, whole or put back, since it
+ * is synchronous and a handler runs only after it; before the finish or the window; and once the finish's engine has run to its end.
+ * launchd's own limit, after which it kills, stays the backstop. A run a signal ends writes no END, so get-studio.sh says from the two
+ * Applications folders how far it got. It prints nothing.
+ */
+export function holdSignals({ on = (signal, f) => process.on(signal, f), exit = (code) => process.exit(code) } = {}) {
+  const hold = { code: null, atOnce: null };
+  for (const [signal, code] of ENDING_SIGNALS) {
+    on(signal, () => {
+      hold.code ??= code;
+      const letGo = hold.atOnce;
+      if (typeof letGo !== "function") return;
+      hold.atOnce = null;
+      try {
+        letGo();
+      } catch {
+        // What could not be let go lapses by itself: the marker after two minutes, and the lock with the Swift program.
+      }
+      exit(hold.code);
+    });
+  }
+  return hold;
+}
 
 /** The command's usage line. */
 const USAGE =
@@ -213,10 +258,11 @@ function lockTaken({ home, holder, alive }) {
  * more: not at work, "ok"; at work, the count starts again, and with `letGo` (begin's) the lock is let go first, so that upkeep's own
  * run can take it and end. Without it (the swap's, whose lock is held since begin) the lock is kept. A lock another holds is waited
  * for, the count kept, and taken at the next "" answer once it is free. `onWait()` is called once, at the first answer that is not
- * "", or the first look at which the Mac is not free. `sleep(ms)` gives a promise. It never throws but for what `idle`, `onWait` or
- * `sleep` throw.
+ * "", or the first look at which the Mac is not free. `onMark()` is called as its own marker is first written, with `first`, so that
+ * begin knows from then on that the marker is its own to take away. `sleep(ms)` gives a promise. It never throws but for what `idle`,
+ * `onWait`, `onMark` or `sleep` throw.
  */
-export async function waitForQuiet({ home, holder, until, now, sleep, idle, alive, uid, run, first = false, letGo = false, onWait = () => {} }) {
+export async function waitForQuiet({ home, holder, until, now, sleep, idle, alive, uid, run, first = false, letGo = false, onWait = () => {}, onMark = () => {} }) {
   let told = false;
   const waiting = () => {
     if (told) return;
@@ -230,6 +276,7 @@ export async function waitForQuiet({ home, holder, until, now, sleep, idle, aliv
       if (now() >= until) return "others";
       await sleep(TAKE_OVER_EVERY_MS);
     }
+    onMark();
     markUpdating({ home, now: now() });
   }
   let marked = now();
@@ -443,8 +490,9 @@ const refusedNow = (p, continuity) =>
   refusals({ home: p.home, checkout: p.checkout, build: p.build, kind: kindOf({ home: p.home, checkout: p.checkout }), copies: copiesOf(p), applications: p.applications, writable: p.writable, readInfo: p.readInfo, run: p.run, continuity });
 
 /** may: every refusal, the signature's among them, before the Swift half asks any copy to quit. It reads only: no marker, no lock,
-    and nothing removed but its own run folder after a refusal's END. */
+    and nothing removed but its own run folder after a refusal's END. So a signal ends it at once, with nothing to let go. */
 function may(p) {
+  p.hold.atOnce = () => {};
   const refused = refusedNow(p, true);
   if (refused) return ended(p, refused.say, refused.code);
   p.say(JSON.stringify({ next: "begin" }));
@@ -453,9 +501,15 @@ function may(p) {
 
 /** begin: the refusals again (the signature's was may's), every earlier run's folder removed, the wait for a free Mac, which writes
     the marker and takes the lock in the holder's name, and the step down judged again, for a build that landed while it waited.
-    Then the swap is next, until the half hour that began here is up. */
+    Then the swap is next, until the half hour that began here is up. A signal ends it at once, as the Mac was before it: the lock is
+    let go when it is the holder's, and the marker taken away once it is begin's own, never while another's update is waited for. */
 async function begin(p) {
   const { home, holder, kick } = p;
+  let marked = false;
+  p.hold.atOnce = () => {
+    releaseRunLock({ home, pid: holder });
+    if (marked) endUpdating({ home, kick });
+  };
   const refused = refusedNow(p, false);
   if (refused) return ended(p, refused.say, refused.code);
   removeEarlierRuns(p);
@@ -472,7 +526,10 @@ async function begin(p) {
     run: p.run,
     first: true,
     letGo: true,
-    onWait: () => sayTo(p.file, TAKE_OVER_SAY.waiting)
+    onWait: () => sayTo(p.file, TAKE_OVER_SAY.waiting),
+    onMark: () => {
+      marked = true;
+    }
   });
   // Another's update outlasted the half hour: its marker was never written over, so nothing is taken away.
   if (quiet === "others") return ended(p, TAKE_OVER_SAY.busy, "busy");
@@ -604,6 +661,10 @@ function repeatEvery(ms, f) {
   return () => clearInterval(timer);
 }
 
+/** A promise of whether a signal has come (the hold's code is set), once node has turned its loop: a handler runs only between the
+    synchronous steps, so one that came during a step is heard here. The swap's safe points ask it. */
+const signalHeard = (p) => new Promise((done) => setImmediate(() => done(p.hold.code !== null)));
+
 /** Whether the setting for early releases could be written: true once it is, false when the settings cannot be written. */
 function earlyWritten(home) {
   try {
@@ -638,6 +699,10 @@ function earlyWritten(home) {
  *    jobs run its program until then. A copy the settings name anywhere else is never looked at, moved or named.
  * 9. On any other Mac, the new copy's window, to set the Mac up.
  * Nothing boots a job out or loads one. It gives 0 once its END was written, and 1 otherwise.
+ * A signal (holdSignals) during 1 to 4, or 5's look before the mend, ends it at once, letting the lock go and taking the marker away.
+ * From the mend on it is only noted: once swapIn has returned, whole or put back, before the finish or the window, and once the
+ * finish has run to its end, a signal heard lets the lock go and takes the marker away, and the swap ends with 128 and the signal's
+ * number, writing no END and starting no further step.
  */
 async function swap(p) {
   const { home, holder, kick, run } = p;
@@ -658,6 +723,15 @@ async function swap(p) {
       return f(...args);
     };
   const trash = marked((path, options) => trashCopy(path, { ...options, run }));
+  const letGo = () => {
+    releaseRunLock({ home, pid: holder });
+    endUpdating({ home, kick });
+  };
+  const signalled = () => {
+    letGo();
+    return p.hold.code;
+  };
+  p.hold.atOnce = letGo;
 
   const first = settingsOrBuild(kindOf({ home, checkout: p.checkout }), p.build);
   if (first) return stop(first.say, first.code);
@@ -672,6 +746,8 @@ async function swap(p) {
     mark();
     if (p.idle() === "" && !upkeepAtWork({ home, now: p.now(), uid: p.uid, run, holder, alive: p.alive })) break;
   }
+  // From here a signal is only noted, and heard at the safe points below.
+  p.hold.atOnce = null;
 
   // What a stopped run left is mended in both Applications folders, not only the target's: a hidden copy is not one the look for
   // copies finds, so after a strand in one folder the target can be the other.
@@ -705,6 +781,8 @@ async function swap(p) {
     trash,
     fs: p.fs
   });
+  // swapIn is synchronous, so a signal that came during it is heard only now, with the swap whole or put back.
+  if (await signalHeard(p)) return signalled();
   if (swapped.state === "refused") return stop(swapped.code === "EACCES" ? TAKE_OVER_SAY.locked(target.words) : TAKE_OVER_SAY.refused, "refused");
   if (swapped.state === "stranded") return stop(TAKE_OVER_SAY.stranded(target.words), "failed");
   if (swapped.state !== "done") return stop(TAKE_OVER_SAY.swapFailed, "failed");
@@ -727,10 +805,13 @@ async function swap(p) {
   }
 
   const { version, build } = p.build;
+  if (await signalHeard(p)) return signalled();
   if (kind.kind === "installed") {
     releaseRunLock({ home, pid: holder });
     say(TAKE_OVER_SAY.finishing);
     const got = await finishMarked(p, target.path, mark);
+    // The finish's engine was let run to its end. A signal that came meanwhile starts no next step.
+    if (p.hold.code !== null) return signalled();
     const updated = got?.outcome === "updated";
     // The copy in use, once the finish has ended well: when it is not the copy now in place, and is still a folder of Studio's.
     if (updated && named !== null && oneFolder(named, target.path, lstat) === false && whatIsAt(named) === "folder" && idOf(p.readInfo, named) === BUNDLE_ID) {
@@ -761,7 +842,9 @@ async function swap(p) {
  * look; for the swap, `copy(from, to)`, true once the whole copy is at `to`, `finish({ app, onEvent })`, a promise of finishWith's
  * answer, `onEvent` hearing each event the engine prints, and `open(path)`, true once the copy at `path` was opened; and `say` and
  * `sayError`. A test may give `fs`, the swap's file calls (take-over-swap.js's), `lstat`, `list`, the look at an Applications
- * folder, and `every(ms, f)`, which calls `f` every `ms` until the function it gives is called: node's own unless given.
+ * folder, and `every(ms, f)`, which calls `f` every `ms` until the function it gives is called: node's own unless given. `hold` is
+ * holdSignals' answer, which the program's own start gives; without it no signal is ever heard. A phase a signal ends at once does not
+ * settle, and one that hears it later gives 128 and the signal's number.
  */
 export async function takeOverMain(argv, deps) {
   const words = wordsOf(argv);
@@ -777,6 +860,7 @@ export async function takeOverMain(argv, deps) {
     early: words.early,
     readInfo: deps.readInfo ?? ((app) => infoOf(app, { run: deps.run })),
     every: deps.every ?? repeatEvery,
+    hold: deps.hold ?? { code: null, atOnce: null },
     file: resultFile(deps.home),
     ownApp: resolve(deps.checkout, "..", "..", "..")
   };
@@ -793,6 +877,7 @@ if (isMain(import.meta.url)) {
     const home = studioHome();
     const uid = process.getuid();
     process.exitCode = await takeOverMain(process.argv.slice(2), {
+      hold: holdSignals(),
       home,
       checkout: OWN_CHECKOUT,
       build: buildOf(OWN_CHECKOUT),

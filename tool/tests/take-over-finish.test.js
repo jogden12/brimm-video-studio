@@ -21,7 +21,7 @@ import { setUpFile } from "../set-up.js";
 import { readSettings, settingsFile, updatesOf, writeSettings } from "../settings.js";
 import { APP_FILE, BUNDLE_ID, TRASH_STAGE, installRoot, resultFile } from "../take-over-copies.js";
 import { NEW_NAME, OLD_NAME, oldAside } from "../take-over-swap.js";
-import { COPY_CHILD_MS, MARK_EVERY_MS, SETTLE_MS, TAKE_OVER_EVERY_MS, TAKE_OVER_LIMIT_MS, TAKE_OVER_SAY as SAY, UPKEEP_LABEL, finishAt, finishOf, takeOverMain } from "../take-over.js";
+import { COPY_CHILD_MS, MARK_EVERY_MS, SETTLE_MS, TAKE_OVER_EVERY_MS, TAKE_OVER_LIMIT_MS, TAKE_OVER_SAY as SAY, UPKEEP_LABEL, finishAt, finishOf, holdSignals, takeOverMain } from "../take-over.js";
 import { removeNote, upkeepNoteFile, writeNote } from "../upkeep-record.js";
 
 /** The made-up clock's start. */
@@ -299,6 +299,7 @@ function world(over = {}) {
         return w.openAnswer;
       },
       ...(w.record ? { fs: w.fs, list: w.list } : {}),
+      ...(w.hold ? { hold: w.hold } : {}),
       ...(w.lstat ? { lstat: w.lstat } : {}),
       say: (line) => said.push(line),
       sayError: (line) => errors.push(line)
@@ -335,6 +336,25 @@ const treeOf = (dir) =>
     .map(String)
     .sort()
     .map((name) => (name.endsWith("Info.plist") ? `${name}: ${readFileSync(join(dir, name), "utf8")}` : name));
+
+/** The result file's lines, [] with none. */
+const linesOf = (w) => (existsSync(resultFile(w.home)) ? readFileSync(resultFile(w.home), "utf8").split("\n").slice(0, -1) : []);
+
+/** A hold on the ending signals (holdSignals) for `w`'s runs, with recorders in place of process.on and process.exit: { handlers,
+    exits }. The exit stand-in throws once it has noted its code, as process.exit never returns, so that a run it ends goes no
+    further. */
+function holdOf(w) {
+  const handlers = {};
+  const exits = [];
+  w.hold = holdSignals({
+    on: (signal, f) => (handlers[signal] = f),
+    exit: (code) => {
+      exits.push(code);
+      throw new Error(`exit ${code}`);
+    }
+  });
+  return { handlers, exits };
+}
 
 /** The launchctl calls among `ran`, as text. */
 const launchctl = (ran) => ran.filter(([program]) => program === "/bin/launchctl").map((call) => call.join(" "));
@@ -1228,6 +1248,129 @@ describe("take-over.js swap", () => {
       assert.equal(markedAt(w), NOW, "the marker is begin's, as it was");
       assert.equal(w.kicks, 0);
       assert.ok(existsSync(w.ownApp), "nothing is removed");
+    });
+  });
+
+  it("a signal during the swap's wait ends it at once with 128 and its number, letting go the lock and the marker", async () => {
+    await withWorld({ idle: () => "Something is at work." }, async (w) => {
+      const s = holdOf(w);
+      const before = treeOf(w.apps);
+      w.onSleep = () => s.handlers.SIGINT();
+      await assert.rejects(w.go(SWAP), { message: "exit 130" });
+      assert.deepEqual(s.exits, [130]);
+      assert.deepEqual(treeOf(w.apps), before);
+      assert.equal(existsSync(runLockFile(w.home)), false, "the lock let go");
+      assert.equal(existsSync(updatingFile(w.home)), false, "the marker taken away");
+      assert.equal(w.kicks, 1);
+      assert.deepEqual(linesOf(w), [], "no END");
+      assert.deepEqual([w.finished, w.opened, inTrash(w)], [[], [], []]);
+    });
+  });
+
+  it("a signal during the swap leaves the swap whole, then ends with 143 and starts no further step", async () => {
+    await withWorld({}, async (w) => {
+      const s = holdOf(w);
+      w.made(w.apps, "BRIMM Video Studio 2.app", { build: 3 });
+      const copy = w.copy;
+      // TERM comes while the new copy is being copied in: it is only noted, and the swap goes on to its end.
+      w.copy = (from, to) => {
+        s.handlers.SIGTERM();
+        return copy(from, to);
+      };
+      const { code, said, lines } = await w.go(SWAP);
+      assert.equal(code, 143);
+      assert.deepEqual(s.exits, [], "not ended at once");
+      assert.deepEqual(said, [], "the Swift half is told nothing");
+      assert.deepEqual(lines, [SAY.putting], "no END");
+      // The swap whole: the new copy at the app's own name, the old one in the Trash, no hidden name left.
+      assert.equal(buildIn(join(w.apps, APP_FILE)), "5");
+      assert.deepEqual(inTrash(w), [{ name: APP_FILE, build: "4" }]);
+      assert.deepEqual(readdirSync(w.apps).sort(), [APP_FILE, "BRIMM Video Studio 2.app"].sort(), "the other copy is not Trashed");
+      assert.deepEqual(w.finished, [], "no finish");
+      assert.deepEqual(w.opened, [], "no window");
+      assert.equal(existsSync(runLockFile(w.home)), false, "the lock let go");
+      assert.equal(existsSync(updatingFile(w.home)), false, "the marker taken away");
+      assert.equal(w.kicks, 1);
+    });
+    // A signal during a swap that puts the old copy back (the check refused): the old copy is in place, and the run ends with 129.
+    await withWorld({ verify: 1 }, async (w) => {
+      const s = holdOf(w);
+      const before = treeOf(w.apps);
+      const copy = w.copy;
+      w.copy = (from, to) => {
+        s.handlers.SIGHUP();
+        return copy(from, to);
+      };
+      const { code, lines } = await w.go(SWAP);
+      assert.equal(code, 129);
+      assert.deepEqual(treeOf(w.apps), before, "the old copy is where it was");
+      assert.deepEqual(lines, [SAY.putting], "no END");
+      assert.equal(existsSync(runLockFile(w.home)), false);
+      assert.equal(existsSync(updatingFile(w.home)), false);
+    });
+  });
+
+  it("a signal during the finish lets it end, then ends with 143 and starts no next step", async () => {
+    // The settings name "BRIMM Video Studio 2.app" beside the copy at the app's own name, so that a finish that ends well would be
+    // followed by that copy's Trash: TERM comes while the finish runs, which is let run to its end.
+    await withWorld({}, async (w) => {
+      const s = holdOf(w);
+      writeFileSync(join(w.old, "Contents", "Info.plist"), plistOf(3));
+      const named = w.made(w.apps, "BRIMM Video Studio 2.app", { build: 4 });
+      w.name(named);
+      let ran = false;
+      w.finishAnswer = async () => {
+        s.handlers.SIGTERM();
+        await new Promise((next) => setTimeout(next, 20));
+        ran = true;
+        return { outcome: "updated" };
+      };
+      const { code, said, lines } = await w.go(SWAP);
+      assert.equal(code, 143);
+      assert.equal(ran, true, "the finish ran to its end");
+      assert.deepEqual(s.exits, [], "not ended at once");
+      assert.deepEqual(said, []);
+      assert.deepEqual(lines, [SAY.putting, SAY.trashed("Applications"), SAY.finishing], "no END");
+      assert.deepEqual(w.finished, [{ given: { app: join(w.apps, APP_FILE) }, lock: false }]);
+      assert.equal(buildIn(named), "4", "the copy in use is not Trashed after the finish");
+      assert.deepEqual(inTrash(w).map(({ build }) => build), ["3"]);
+      assert.equal(existsSync(updatingFile(w.home)), false, "the marker taken away");
+      assert.equal(existsSync(runLockFile(w.home)), false);
+      assert.equal(w.kicks, 1);
+      assert.ok(existsSync(w.runFolder), "its own folder stays, with no END");
+    });
+    // A signal that came while the other copies went to the Trash, heard before the finish: no finish is started.
+    await withWorld({}, async (w) => {
+      const s = holdOf(w);
+      w.made(w.apps, "BRIMM Video Studio 2.app", { build: 3 });
+      const run = w.run;
+      w.run = (program, args, options) => {
+        if (program === "/usr/bin/trash" && basename(args.at(-1)) === "BRIMM Video Studio 2.app") s.handlers.SIGTERM();
+        return run(program, args, options);
+      };
+      const { code, lines } = await w.go(SWAP);
+      assert.equal(code, 143);
+      assert.deepEqual(lines, [SAY.putting, SAY.trashed("Applications"), SAY.trashed("Applications")], "no END");
+      assert.deepEqual(w.finished, [], "no finish");
+      assert.deepEqual(w.opened, []);
+      assert.equal(existsSync(updatingFile(w.home)), false);
+    });
+    // On a Mac with no settings, a signal heard before the window: no window is opened.
+    await withWorld({}, async (w) => {
+      const s = holdOf(w);
+      rmSync(settingsFile(w.home));
+      w.made(w.apps, "BRIMM Video Studio 2.app", { build: 3 });
+      const run = w.run;
+      w.run = (program, args, options) => {
+        if (program === "/usr/bin/trash" && basename(args.at(-1)) === "BRIMM Video Studio 2.app") s.handlers.SIGTERM();
+        return run(program, args, options);
+      };
+      const { code, lines } = await w.go(SWAP);
+      assert.equal(code, 143);
+      assert.deepEqual(lines, [SAY.putting, SAY.trashed("Applications"), SAY.trashed("Applications")], "no END");
+      assert.deepEqual(w.opened, [], "no window");
+      assert.deepEqual(w.finished, []);
+      assert.equal(existsSync(updatingFile(w.home)), false);
     });
   });
 });
