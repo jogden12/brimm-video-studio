@@ -660,6 +660,18 @@ describe("reelkit install", () => {
     writeUpkeep(t.home, { ...readUpkeep(t.home), reelKit: null });
     for (let tries = 1; tries <= REEL_KIT_TRIES; tries++) chore(early, 141);
     assert.deepEqual(await status(), [INSTALL_SAY.none]);
+    // A zip in BRIMM Video that will not do, refused REEL_KIT_TRIES times in a row on this build (failed, refused, 0 of 0), needs Jason
+    // too, as the release session ruled: under three, Reel Kit isn't set up; at three, the same stuck line, and an edit hears that Reel
+    // Kit isn't set up.
+    writeUpkeep(t.home, { ...readUpkeep(t.home), reelKit: null });
+    for (let tries = 1; tries < REEL_KIT_TRIES; tries++) {
+      chore({ state: "failed", reason: "refused" });
+      assert.deepEqual(await status(), [INSTALL_SAY.none], `refused ${tries}`);
+    }
+    chore({ state: "failed", reason: "refused" });
+    assert.deepEqual([readUpkeep(t.home).reelKit.reason, readUpkeep(t.home).reelKit.failures], ["refused", REEL_KIT_TRIES]);
+    assert.deepEqual(await status(), [`Reel Kit ${PIN.version} couldn't be set up by itself on this Mac: ask Jason.`]);
+    assert.deepEqual(await edit(), [1, [EDIT_SAY.notSetUp]]);
     assert.equal(INSTALL_SAY.stuck("1.2.0", 0, 0), "Reel Kit 1.2.0 couldn't be set up by itself on this Mac: ask Jason.");
     assert.doesNotMatch(INSTALL_SAY.stuck("1.2.0", 0, 0), PLAIN);
   });
