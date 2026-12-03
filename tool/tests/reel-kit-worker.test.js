@@ -2734,6 +2734,34 @@ describe("a runner that died, its number another process's by now (seam-1)", () 
     assert.equal(queuedFor(w.home, "e-1", "reel 6", () => true, reused).id, "q4");
   });
 
+  it("counts a run whose start can't be read now as running, as holdsLock does, and stops nothing by it (start-text)", async () => {
+    // `ps` can't say a start (null): the run may still be at work. Its edit is not read as died, its queue entry is kept, and its
+    // number is never stopped as a leftover: only a start that matches makes it surely that process.
+    const unread = () => null;
+    const w = world();
+    writeState(w.project, { ...readState(w.project), state: "working", job: "edit", step: "cut", pid: 4242, runner: { pid: 4242, start: THEN } });
+    assert.equal(statusOf(w.project, () => true, unread).state, "working", "its runner");
+    writeState(w.project, { ...readState(w.project), worker: 4343, workerStart: THEN });
+    assert.equal(statusOf(w.project, (pid) => pid === 4343, unread).state, "working", "its claude");
+    assert.deepEqual([statusOf(w.project, () => false, unread).state, statusOf(w.project, () => false, unread).why], ["stopped", "died"]);
+    const entry = { id: "q1", episode: "e-1", key: "reel 3", version: null, mode: "lofi", job: "edit", at: "now", pid: 4242, runner: { pid: 4242, start: THEN } };
+    enqueue(w.home, entry, () => true, unread);
+    assert.equal(queuedFor(w.home, "e-1", "reel 3", () => true, unread)?.id, "q1");
+    const stopped = [];
+    mkdirSync(dirname(macWorkerFile(w.home)), { recursive: true });
+    writeFileSync(macWorkerFile(w.home), JSON.stringify({ pid: 4242, start: THEN, dir: w.project, at: new Date().toISOString(), hf: [{ pid: 4343, start: THEN }] }));
+    const lines = [];
+    await stopLeftOver(w.home, {
+      alive: () => true, startOf: unread, grace: 0, wait: async () => {}, log: (line) => lines.push(line),
+      run: (program, args) => {
+        stopped.push([program, ...args].join(" "));
+        return { status: 0, stdout: "", stderr: "" };
+      }
+    });
+    assert.deepEqual(stopped.filter((line) => /kill/.test(line)), [], stopped.join(" | "));
+    assert.ok(!lines.some((line) => /was stopped/.test(line)), lines.join(" | "));
+  });
+
   it("puts its runner's start in its own queue entry", async () => {
     const w = world();
     let seen = null;

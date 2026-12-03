@@ -145,10 +145,17 @@ export const workerTmp = (home, slug) => {
     name a process with its start. */
 export { processStart };
 
-/** Whether the process `pid` that started at `start` still runs: alive, and the same process (its start, when one was recorded). */
-const stillRuns = (pid, start, alive, startOf) => Number.isInteger(pid) && alive(pid) && (typeof start !== "string" || startOf(pid) === start);
-/** Whether `pid` is, for sure, the process that started at `start`: only then is it ever killed, as a pid is used again. */
-const surely = (pid, start, alive, startOf) => typeof start === "string" && stillRuns(pid, start, alive, startOf);
+/** Whether the process `pid` that started at `start` still runs: alive, and the same process (its start, when one was recorded). A start
+    that can't be read now counts as the same, as holdsLock counts what it can't read as holding (start-text): the run may be at work. */
+const stillRuns = (pid, start, alive, startOf) => {
+  if (!Number.isInteger(pid) || !alive(pid)) return false;
+  if (typeof start !== "string") return true;
+  const now = startOf(pid);
+  return typeof now !== "string" || now === start;
+};
+/** Whether `pid` is, for sure, the process that started at `start`: only then is it ever killed, as a pid is used again. A start that
+    can't be read now is never sure. */
+const surely = (pid, start, alive, startOf) => typeof start === "string" && Number.isInteger(pid) && alive(pid) && startOf(pid) === start;
 /** The start kept for the run a record (studio.json, a queue entry) names by its `pid`: its `runner`, { pid, start }, when that is the
     same number (seam-1: a number is used again), or undefined, and the number alone decides. A start kept for another number, as a
     mark that changed the pid alone would leave, is never this one's. */
