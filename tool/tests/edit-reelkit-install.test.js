@@ -392,8 +392,8 @@ describe("reelkit install", () => {
     assert.deepEqual(await status(), [INSTALL_SAY.done(PIN.version)]);
     left({ state: "at work", step: "Reel Kit's Python" });
     assert.deepEqual(await status(), [INSTALL_SAY.done(PIN.version)]);
-    // Nor after a later run that did not look (busy: its record keeps 11 of 11), or whose bin failed with every part here: the record
-    // keeps when the chore last found Reel Kit whole.
+    // Nor after a later run that did not look, on a new build (busy: its record keeps 11 of 11; on the record's own build such a run
+    // leaves the record as it was), or whose bin failed with every part here: the record keeps when the chore last found Reel Kit whole.
     left(failedChat);
     for (const later of [{ state: "skipped", reason: "busy", stage: "" }, { state: "failed", reason: "failing", stage: "bin", failures: 1 }]) {
       record({ ...later, done: 11, total: 11, at: "2026-12-05T15:00:00.000Z", wholeAt: "2026-12-05T14:00:00.000Z" });
@@ -464,10 +464,17 @@ describe("reelkit install", () => {
     chore({ state: "waiting", reason: "room", stage: "bin", done: 8, total: 11 });
     assert.deepEqual(await status(), [INSTALL_SAY.room(v, 8, 11)]);
     assert.deepEqual(await edit(), [1, [EDIT_SAY.notSetUp]]);
+    // A run that was busy, or came while the app was being updated, did not look: the record is still the wait's, so she still hears
+    // that it needs more free room, and an edit is still told Reel Kit isn't set up.
+    for (const got of [{ state: "skipped", reason: "busy" }, { state: "skipped", reason: "updating" }]) {
+      chore(got);
+      assert.deepEqual(await status(), [INSTALL_SAY.room(v, 8, 11)], got.reason);
+      assert.deepEqual(await edit(), [1, [EDIT_SAY.notSetUp]], got.reason);
+    }
 
     // Room freed, and on it goes; then Reel Kit's own check fails at every try. Under REEL_KIT_TRIES in a row it is still being set up;
     // at REEL_KIT_TRIES, she hears it couldn't be set up by itself, and to ask Jason, and so does an edit; a run that was busy meanwhile
-    // made no try, and changes neither.
+    // did not look, and changes nothing.
     chore({ state: "done", stage: "bin", done: 9, total: 11 });
     assert.deepEqual(await status(), [INSTALL_SAY.quiet(v, 9, 11)]);
     for (let tries = 1; tries < REEL_KIT_TRIES; tries++) {
@@ -481,7 +488,7 @@ describe("reelkit install", () => {
     chore({ state: "skipped", reason: "busy" });
     assert.deepEqual(await status(), [INSTALL_SAY.stuck(v, 9, 11)]);
 
-    // A run that was busy keeps how far it got, and says it is being set up.
+    // A run while the app was being updated did not look either: the record is the last look's, so it is still being set up.
     chore({ state: "done", stage: "final", done: 10, total: 11 });
     chore({ state: "skipped", reason: "updating" });
     assert.deepEqual(await status(), [INSTALL_SAY.quiet(v, 10, 11)]);

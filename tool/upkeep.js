@@ -213,13 +213,17 @@ export const REEL_KIT_RETRY_MS = 3600000;
     build: a day. */
 export const REEL_KIT_HELD_MS = 86400000;
 
-/** The reasons of an answer that did not look, so that how far it got is not known from it: Reel Kit in use, the app being updated, or
-    the shared zip not yet down whole. afterReelKit keeps the record's done and total for them. */
+/** The reasons of an answer that did not look, so that it learned nothing of Reel Kit: Reel Kit in use, the app being updated, or the
+    shared zip not yet down whole. afterReelKit gives the record back as it was for them on the record's own build, and keeps its done
+    and total on another. */
 const NOT_LOOKED = ["busy", "updating", "notYet"];
 
 /** The reasons of an answer that made no try: those that did not look, a wait for room, and no zip at all. afterReelKit keeps the
-    record's failures in a row for them. */
+    record's failures in a row on its build for them. */
 const NO_TRY = [...NOT_LOOKED, "room", "noKit"];
+
+/** The reason the chore's answer `got` carries, as upkeep's record and log keep it: one of REEL_KIT_REASONS, else "". */
+const reasonOf = (got) => (REEL_KIT_REASONS.includes(got?.reason) ? got.reason : "");
 
 /** The longest the program's ending waits for Reel Kit's chore to stop, once SIGTERM or SIGHUP came: ten seconds, well inside the
     twenty launchd waits before it kills. */
@@ -374,24 +378,29 @@ export function reelKitDue(reelKit, build, now) {
   return !(reelKit.state === "failed" && reelKit.failures >= REEL_KIT_TRIES && within(reelKit.at, REEL_KIT_HELD_MS, now));
 }
 
-/** Upkeep's record of Reel Kit once the chore answered `got` on `build` at `now`, the record before being `reelKit` (or null): the
-    answer's stage, state and reason (a reason not of REEL_KIT_REASONS is ""); how far it has got, the record's for an answer that did
-    not look (NOT_LOOKED), else the answer's own, so that no zip, or one that will not do, says 0 of 0 and she hears Reel Kit isn't set
-    up; its failed tries in a row on this build, one more for a failure, the record's for an answer that made no try (NO_TRY: a skip,
-    or a wait for room, is no try), else 0, counted from 0 when the record is of another build, as afterFinish counts a finish's, so
-    that each build has REEL_KIT_TRIES of its own; when, and on which build; `wholeAt`, the time of the last answer that found Reel Kit
-    whole (fresh, or done with every part here), kept by later answers until one finds a part missing (done below total), so that a
-    skip, a wait or a failure with every part here never brings an older install result back (reel-kit-commands.js wholeSince); and
+/** Upkeep's record of Reel Kit once the chore answered `got` on `build` at `now`, the record before being `reelKit` (or null). An
+    answer that did not look (NOT_LOOKED) learned nothing, so on the record's own build it gives the record back as it was: a wait for
+    room is still said as one, its hour's hold stays anchored at the wait's time (reelKitDue), and an install result is compared with
+    the last look's time (reel-kit-commands.js quietLine). Any other answer, and one that did not look with no record or one of another
+    build, makes the answer's stage, state and reason (a reason not of REEL_KIT_REASONS is ""); how far it has got, the record's for an
+    answer that did not look, else the answer's own, so that no zip, or one that will not do, says 0 of 0 and she hears Reel Kit isn't
+    set up; its failed tries in a row on this build, one more for a failure, the record's for an answer that made no try (NO_TRY: a
+    skip, or a wait for room, is no try), else 0, counted from 0 when the record is of another build, as afterFinish counts a finish's,
+    so that each build has REEL_KIT_TRIES of its own; when, and on which build; `wholeAt`, the time of the last answer that found Reel
+    Kit whole (fresh, or done with every part here), kept by later answers until one finds a part missing (done below total), so that
+    a skip, a wait or a failure with every part here never brings an older install result back (reel-kit-commands.js wholeSince); and
     `credit`, Reel Kit's credit line from the answer of a final stage whose check ended READY, kept by later answers with none (or one
     the record will not keep: upkeep-record.js isCreditLine) until another comes, so that `reelkit status` says it once (it marks that
     it said it in a file of Reel Kit's own: only upkeep writes this record). Pure. */
 export function afterReelKit(reelKit, got, build, now) {
+  const reason = reasonOf(got);
+  const same = Boolean(reelKit) && reelKit.build === build.build;
+  if (same && NOT_LOOKED.includes(reason)) return reelKit;
   const at = new Date(now).toISOString();
-  const reason = REEL_KIT_REASONS.includes(got.reason) ? got.reason : "";
   const kept = NOT_LOOKED.includes(reason) && reelKit;
   const done = kept ? reelKit.done : got.done;
   const total = kept ? reelKit.total : got.total;
-  const before = reelKit && reelKit.build === build.build ? reelKit.failures : 0;
+  const before = same ? reelKit.failures : 0;
   const failures = got.state === "failed" ? before + 1 : NO_TRY.includes(reason) ? before : 0;
   const whole = (got.state === "fresh" || got.state === "done") && got.total > 0 && got.done === got.total;
   const missing = got.total > 0 && got.done < got.total;
@@ -400,11 +409,12 @@ export function afterReelKit(reelKit, got, build, now) {
   return { stage: got.stage, state: got.state, reason, done, total, failures, at, build: build.build, wholeAt, credit };
 }
 
-/** Upkeep's log line of the chore's answer `got`, kept as `record`: its stage ("-" for none) and state, then, in brackets, its reason
-    and a failed download's curl code, when it has either: "Reel Kit: bin waiting (room)", "Reel Kit: models failed (failing, curl 22)".
-    Fixed words, never a path. */
-const reelKitLine = (got, record) => {
-  const more = [record.reason, typeof got.code === "number" ? `curl ${got.code}` : ""].filter(Boolean);
+/** Upkeep's log line of the chore's answer `got`: its own stage ("-" for none) and state, then, in brackets, its own reason (reasonOf)
+    and a failed download's curl code, when it has either: "Reel Kit: bin waiting (room)", "Reel Kit: models failed (failing, curl 22)",
+    "Reel Kit: - skipped (busy)". Never the record's, which an answer that did not look leaves as the last look made it. Fixed words,
+    never a path. */
+const reelKitLine = (got) => {
+  const more = [reasonOf(got), typeof got.code === "number" ? `curl ${got.code}` : ""].filter(Boolean);
   return `Reel Kit: ${got.stage || "-"} ${got.state}${more.length ? ` (${more.join(", ")})` : ""}`;
 };
 
@@ -495,10 +505,9 @@ async function decide(deps, found) {
   if (!choreDue) return "none";
   const got = await deps.reelKit({ root: found.settings?.root });
   const after = readUpkeep(home);
-  const kept = afterReelKit(after.reelKit, got, build, now());
-  writeUpkeep(home, { ...after, reelKit: kept });
-  // Upkeep's log says what the stage came to and why, and a download's curl code when one failed (CI-5).
-  deps.tell(reelKitLine(got, kept));
+  writeUpkeep(home, { ...after, reelKit: afterReelKit(after.reelKit, got, build, now()) });
+  // Upkeep's log says what this answer came to and why, and a download's curl code when one failed (CI-5).
+  deps.tell(reelKitLine(got));
   return "none";
 }
 

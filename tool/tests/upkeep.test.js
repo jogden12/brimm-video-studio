@@ -1249,17 +1249,62 @@ describe("Reel Kit's quiet chore", () => {
     }
   });
 
-  it("afterReelKit keeps how far it got across answers that did not look, the failures in a row across those that made no try, and when it was whole", () => {
+  it("an answer that did not look, on the record's own build, gives the record back as the last look left it, and upkeep's log names the skip", async () => {
+    const B6 = { ...INSTALLED, build: 6 };
+    const B7 = { ...INSTALLED, build: 7 };
+    const MINUTE = 60000;
+    const CREDIT = "Reel Kit is part of a made-up course.";
+    const answer = (state, reason, stage = "", done = 0, total = 0) => ({ state, stage, reason, done, total, code: null });
+    // A wait for room ten minutes ago, as the last look left it.
+    const W = NOW - 10 * MINUTE;
+    const room = afterReelKit(null, answer("waiting", "room", "bin", 8, 11), B6, W);
+    // A run that was busy, one while the app was being updated, and one before Dropbox brought the zip down whole learned nothing: on
+    // the record's build, the record is as it was, so the room hold stays anchored at the wait's time, until an hour after it.
+    for (const got of [answer("skipped", "busy"), answer("skipped", "updating"), answer("waiting", "notYet")]) {
+      const kept = afterReelKit(room, got, B6, NOW);
+      assert.deepEqual(kept, room, got.reason);
+      assert.equal(reelKitDue(kept, B6, NOW), false, got.reason);
+      assert.equal(reelKitDue(kept, B6, W + REEL_KIT_RETRY_MS - 1), false, got.reason);
+      assert.equal(reelKitDue(kept, B6, W + REEL_KIT_RETRY_MS), true, got.reason);
+    }
+    // On another build it is the answer's own stage, state, reason, time and build, with how far it got, when it was whole and the
+    // credit line kept from the record, and none in a row.
+    const whole = { stage: "", state: "fresh", reason: "", done: 11, total: 11, failures: 0, at: at(W), build: 6, wholeAt: at(W), credit: CREDIT };
+    assert.deepEqual(afterReelKit(whole, answer("skipped", "busy"), B7, NOW), { stage: "", state: "skipped", reason: "busy", done: 11, total: 11, failures: 0, at: at(NOW), build: 7, wholeAt: at(W), credit: CREDIT });
+
+    // In the run: a wait for room, then, once its hour is up, a run that was busy. The record is the wait's, and upkeep's log says the
+    // busy skip, never the record's reason.
+    let got = answer("waiting", "room", "bin", 8, 11);
+    const w = world({ build: B6, setUp: 6, reelKit: async () => got });
+    try {
+      await run(w);
+      const before = readUpkeep(w.home).reelKit;
+      assert.equal(before.reason, "room");
+      got = answer("skipped", "busy");
+      await run(w, { now: () => NOW + REEL_KIT_RETRY_MS });
+      assert.equal(w.calls.reelKit.length, 2);
+      assert.deepEqual(readUpkeep(w.home).reelKit, before);
+      assert.deepEqual(w.out.told, ["Reel Kit: bin waiting (room)", "Reel Kit: - skipped (busy)"]);
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("afterReelKit gives the record back for an answer that did not look on its build, keeps how far it got across those on another, the failures in a row across those that made no try, and when it was whole", () => {
     const B5 = { ...INSTALLED };
+    const B6 = { ...INSTALLED, build: 6 };
     /** The chore's answer: its state and reason, and the stage, how far, and a download's code when they are given. */
     const answer = (state, reason, stage = "", done = 0, total = 0, code = null) => ({ state, stage, reason, done, total, code });
-    const prev = { stage: "models", state: "failed", reason: "failing", done: 6, total: 11, failures: 2, at: at(NOW - HOUR), build: 5, wholeAt: null };
+    const prev = { stage: "models", state: "failed", reason: "failing", done: 6, total: 11, failures: 2, at: at(NOW - HOUR), build: 5, wholeAt: null, credit: "" };
+    // Answers that did not look learned nothing: busy, updating, and a zip Dropbox has not brought down whole. On the record's own build
+    // they give it back as it was; on another, they keep how far it got, with their own stage, state, reason, time and build, and none
+    // in a row on it.
+    for (const got of [answer("skipped", "busy"), answer("skipped", "updating"), answer("waiting", "notYet")]) {
+      assert.deepEqual(afterReelKit(prev, got, B5, NOW), prev, got.reason);
+      assert.deepEqual(afterReelKit(prev, got, B6, NOW), { stage: "", state: got.state, reason: got.reason, done: 6, total: 11, failures: 0, at: at(NOW), build: 6, wholeAt: null, credit: "" }, got.reason);
+    }
     // Each row: the answer, then the record's done, total and failures after it.
     const rows = [
-      // Answers that did not look keep how far it got, and made no try: busy, updating, and a zip Dropbox has not brought down whole.
-      [answer("skipped", "busy"), 6, 11, 2],
-      [answer("skipped", "updating"), 6, 11, 2],
-      [answer("waiting", "notYet"), 6, 11, 2],
       // No zip (the switch off), and a zip or kit that will not do: their own 0 and 0, so that she hears Reel Kit isn't set up, never
       // that it is being set up. A skip is no try; a refusal is a failure.
       [answer("skipped", "noKit"), 0, 0, 2],
