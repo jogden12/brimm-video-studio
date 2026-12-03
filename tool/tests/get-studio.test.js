@@ -232,21 +232,21 @@ ${last}
 let kit;
 
 /**
- * A made-up Mac in a folder of its own, removed by `cleanup`: `home`, `apps` (its Applications), `install` (Studio's install folder
- * in that home, not made yet), the stand-ins (STAND_INS, with `standIns` added or put in their place), `job.zsh` (`job`, jobWith's by
- * default), the feed (`feed`, or feedOf's of `zips`), and the zips served, `zips` by build (builds 5 and 6 by default). The script,
- * `script`, is a copy whose lowest= line says `lowest`. `envOf(env)` is the environment a run is given: the world's, a look at the job
- * every tenth of a second (BRIMM_GET_EVERY 1), with `env` over it, and a name given undefined left out. `run(args, env)` runs the
- * script as a pasted line would, under a umask of 002, which the script must set right: { status, stdout, stderr, pid }. `ranLines()`
- * gives the stand-ins' lines, `ranAny(start)` whether one starts with `start`, and `runFolders()` the names in the install folder that
- * RUN_FOLDER matches.
+ * A made-up Mac in a folder of its own, removed by `cleanup`: `home` (named `homeName`), `apps` (its Applications), `install`
+ * (Studio's install folder in that home, not made yet), the stand-ins (STAND_INS, with `standIns` added or put in their place),
+ * `job.zsh` (`job`, jobWith's by default), the feed (`feed`, or feedOf's of `zips`), and the zips served, `zips` by build (builds 5
+ * and 6 by default). The script, `script`, is a copy whose lowest= line says `lowest`. `envOf(env)` is the environment a run is
+ * given: the world's, a look at the job every tenth of a second (BRIMM_GET_EVERY 1), with `env` over it, and a name given undefined
+ * left out. `run(args, env)` runs the script as a pasted line would, under a umask of 002, which the script must set right:
+ * { status, stdout, stderr, pid }. `ranLines()` gives the stand-ins' lines, `ranAny(start)` whether one starts with `start`, and
+ * `runFolders()` the names in the install folder that RUN_FOLDER matches.
  */
-function world({ lowest = 5, job = jobWith(), zips = { 5: kit.zip5, 6: kit.zip6 }, feed, standIns = {} } = {}) {
+function world({ lowest = 5, job = jobWith(), zips = { 5: kit.zip5, 6: kit.zip6 }, feed, standIns = {}, homeName = "home" } = {}) {
   // The script is read before the world's folder is made, so that a script that is not there leaves no folder behind.
   const text = scriptText();
   assert.match(text, /^lowest=\d+$/m, "the script's lowest= line");
   const root = realpathSync(mkdtempSync(join(tmpdir(), "get-studio-")));
-  const home = join(root, "home");
+  const home = join(root, homeName);
   const apps = join(root, "apps");
   const bin = join(root, "bin");
   const served = join(root, "zips");
@@ -481,6 +481,31 @@ describe("get-studio.sh", { skip: notAMac }, () => {
       assert.deepEqual(w.runFolders(), []);
       assert.deepEqual(leftIn(w), []);
     });
+  });
+
+  it("a home whose name holds XML's characters, a backslash or a new line takes the line as any other", () => {
+    // &, <, >, ' and " reach the job file through the script's own escape, and launchd reads them back as they are.
+    inWorld({ homeName: `home & <one> 'two' "three"` }, (w) => {
+      const r = w.run(LINE);
+      ends(r, 0, wholeRun(5));
+      const [folder] = w.runFolders();
+      const job = plistOf(join(w.root, "job.plist"));
+      assert.deepEqual(job.ProgramArguments, [`${join(w.install, folder)}/${APP}/Contents/MacOS/BRIMM Video Studio`, "--take-over"]);
+      assert.equal(job.StandardOutPath, join(w.install, "take-over.log"));
+      assert.equal(job.StandardErrorPath, join(w.install, "take-over.log"));
+    });
+    // shasum writes the name of a file whose name holds a backslash or a new line escaped, its line starting with a backslash: the
+    // zip a line names is still found to be the one, through to the hand-over.
+    for (const homeName of ["home\\one", "home\none"]) {
+      inWorld({ homeName }, (w) => {
+        const r = w.run([...LINE, "--build", "6", "--zip", sha256Of(kit.zip6)], { JOB_SAYS: says(6) });
+        ends(r, 0, wholeRun(6));
+        assert.ok(handedOver(w), JSON.stringify(homeName));
+        const [folder] = w.runFolders();
+        const job = plistOf(join(w.root, "job.plist"));
+        assert.deepEqual(job.ProgramArguments, [`${join(w.install, folder)}/${APP}/Contents/MacOS/BRIMM Video Studio`, "--take-over"]);
+      });
+    }
   });
 
   it("a download that holds no take-over is never started", () => {
