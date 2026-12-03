@@ -909,4 +909,14 @@ describe("RK21's harness: worker and probe give claude the worker's short temp f
       assert.equal(existsSync(made), false, "taken away when the run ended");
     });
   }
+  it("prepare lists that folder among the places a run leaves, and the run's temp folder as holding none of claude's own files (R3-7)", () => {
+    // With the short folder given, Claude Code keeps its temp files there, not in the run's temp folder (the header's list says so too).
+    const w = world();
+    const prepare = run(["prepare", w.project], w.env);
+    assert.equal(prepare.status, 0, prepare.stderr);
+    const listed = prepare.stdout.slice(prepare.stdout.indexOf("Every place a run leaves something:"));
+    const shared = join(realpathSync("/tmp"), `claude-${process.getuid()}`);
+    assert.ok(listed.includes(`Claude Code's temp:     ${shared}/r…   (one for each worker or probe run, made fresh, taken away when it ends)`), listed);
+    assert.doesNotMatch(listed, /claude's own temp files/);
+  });
 });
