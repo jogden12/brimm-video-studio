@@ -791,6 +791,9 @@ print -r -- "$record_line" > $run/record-line.txt ||
 putting_back=0
 # A signal from here on says how to record the build by hand, as a time-out after the put does.
 timeout_note="$not_recorded"$'\n'"$record_line"
+# A signal that comes from here until cf has started says so too, though nothing was put: the words hedge ("may be live"), and the
+# release session's ruling (review3 B1) leaves it so. README's stopped-run paragraph says that when the live feed still offers the
+# build before, the releases folder is put back by hand from appcast.kept.xml and releases-before.txt, as after a stop no trap sees.
 # The put is held with soft_limit, so that one that runs out of time after the object landed still goes on to the read back.
 soft_limit=1
 limited 9 cf r2 objects put appcast.xml --bucket-name $bucket --file "$releases/appcast.xml" --content-type application/xml
