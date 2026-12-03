@@ -115,7 +115,9 @@ describe("ship.sh", { skip: notAMac }, () => {
         assert.equal(r.status, 143, why);
         const [, at] = lines.at(-2).match(promotedCommand(w, 5, ["without-canary"])) ?? [];
         assert.ok(at, why);
-        assert.deepEqual([lines.at(-3), lines.at(-1)], [PROMOTE_NOT_READ(5, w.releases, at), stopped(11)], why);
+        // A promotion's commands are held to step 11's limit, the step ship.sh names promote; the world's stopped() names the ten steps
+        // of a release only.
+        assert.deepEqual([lines.at(-3), lines.at(-1)], [PROMOTE_NOT_READ(5, w.releases, at), "The release stopped at step 11, promote."], why);
         assert.equal(w.shipped().releases.find((x) => x.build === 5).promoted, null);
       },
       { promoted: true },
