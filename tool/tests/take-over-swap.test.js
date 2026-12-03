@@ -307,6 +307,29 @@ describe("the swap", () => {
     });
   });
 
+  it("where Apple's trash program is not there, each old copy is renamed into the home's own Trash, under the app's name", () => {
+    withWorld((w) => {
+      // macOS 13 and 14 have no /usr/bin/trash, so trashCopy renames each copy into the Trash of the home the swap and the mend give it.
+      w.run = (program, args) => {
+        w.ran.push([program, ...args]);
+        return { error: failing("ENOENT") };
+      };
+      w.made(w.at(APP_FILE), 4);
+      assert.deepEqual(w.swap(), { state: "done", old: "trashed" });
+      assert.deepEqual(inTrash(w), [APP_FILE]);
+      assert.equal(buildIn(join(w.home, ".Trash", APP_FILE)), "4");
+      // The mend's step 4, an old copy aside beside the copy in place, and its step 5, a copy set aside.
+      w.made(w.at(OLD_NAME), 3);
+      w.made(w.at(oldAside(2)), 2);
+      assert.equal(w.mend(), "trashed");
+      assert.deepEqual(inDir(w), [APP_FILE]);
+      const names = [APP_FILE, "BRIMM Video Studio 2.app", "BRIMM Video Studio 3.app"];
+      assert.deepEqual(inTrash(w), [...names].sort());
+      assert.deepEqual(names.map((name) => buildIn(join(w.home, ".Trash", name))), ["4", "3", "2"]);
+      assert.equal(w.ran.length, 3, "Apple's program was looked for each time");
+    });
+  });
+
   it("a Trash that fails leaves the old copy aside, hidden, and the swap stands", () => {
     withWorld((w) => {
       w.made(w.at(APP_FILE), 4);
