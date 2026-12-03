@@ -2,7 +2,7 @@
 # get-studio.sh: one line pasted into Terminal puts the newest BRIMM Video Studio in Applications in place of any older copy, with
 # nobody clicking (design 8, as Jason's rulings of 2 December shape it), or says in one sentence why not and leaves the Mac as it was.
 # The pasted line fetches this script from the update host, checks it against the SHA-256 the line itself carries, and runs it:
-#   zsh get-studio.sh --team <team> [--build <n> --zip <sha256>] [--updates early]
+#   /bin/zsh -f get-studio.sh --team <team> [--build <n> --zip <sha256>] [--updates early]
 #   --team     the ten capital letters or digits of the team that signs BRIMM Video Studio. The line carries it; no file here names it.
 #   --build    the build to install, whatever its tag on the feed, with --zip, the SHA-256 of its zip, which the download must match.
 #              Without them, the newest proven build that can take over is installed.
