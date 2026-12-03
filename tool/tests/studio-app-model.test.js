@@ -706,6 +706,8 @@ describe("the app's sources", () => {
     ]) {
       assert.ok(text.includes(name), `UpkeepMain.swift never asks ${name}`);
     }
+    // No exit( here: each function gives a status, which main.swift ends the program with. A run a signal came to is ended in runToEnd,
+    // in Uninstall.swift, outside this file.
     for (const word of ["Process()", "NSApplication", "exit(", ".terminate("]) assert.ok(!text.includes(word), `UpkeepMain.swift holds ${word}`);
     for (const word of ['"ended", "--code"', '"handed"', '"begin"']) assert.ok(text.includes(word), `UpkeepMain.swift never says ${word}`);
     const returns = indexesOf(text, "return 75");
@@ -826,6 +828,8 @@ describe("the app's sources", () => {
   it("the take-over's program runs may before it asks any copy to quit, and lets node do the rest", () => {
     const text = codeOf(source("TakeOverMain.swift"));
     for (const name of ["takeOverWords(", "takeOverPhase(", "takeOverCommand(", "takeOverNext(", "quitAct(", "otherCopies(", "toAsk(", "askOthers(", "updatingCommands(app:", "runToEnd(", ".terminate()", "\"may\"", "\"begin\"", "\"swap\""]) assert.ok(text.includes(name), name);
+    // No exit( here either: runTakeOver gives a status, which main.swift ends the program with, and a phase a signal came to is ended
+    // in runToEnd, in Uninstall.swift.
     for (const word of ["Process()", "NSApplication", "exit(", "FileManager.default.moveItem", "trashItem", "forceTerminate"]) assert.ok(!text.includes(word), word);
     for (const word of ['"done"', '"open"']) assert.ok(text.includes(word), `the swap is never told ${word}`);
     const body = text.slice(text.indexOf("func runTakeOver("));

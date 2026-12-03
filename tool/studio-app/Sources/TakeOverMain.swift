@@ -12,7 +12,8 @@
 // only once begin ends, and begin gives up at the half hour. From begin on, take-over.js holds the lock in this program's name, and
 // while the copies are waited for, with no take-over.js running, this program keeps the update marker written. It is a plain program
 // with a run loop and no application object: AppKit is imported only to see the app's other running copies and to ask them to quit.
-// runTakeOver gives the program's status, and main.swift ends the program with it.
+// runTakeOver gives the program's status, and main.swift ends the program with it; but a phase that a signal came to is ended in
+// runToEnd (in Uninstall.swift), once node has ended, with node's status, so that no later phase is started.
 import AppKit
 import Foundation
 

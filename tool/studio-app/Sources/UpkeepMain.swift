@@ -3,7 +3,9 @@
 // starts upkeep's updater, keeps the marker written, and hands the update over to be installed when the program ends. It is a plain
 // program with a run loop and no application object; AppKit is imported only to see the app's other running copies. Every decision
 // is asked of Upkeep.swift and Updates.swift, and every file is written by busy.js and upkeep.js, but for the note's time, which an
-// install under way sets so the run after the swap reads the note as fresh. Each function gives the program's status and ends nothing.
+// install under way sets so the run after the swap reads the note as fresh. Each function gives the program's status, which main.swift
+// ends the program with, and none ends it here; but a run of the plain upkeep.js that a signal came to is ended in runToEnd (in
+// Uninstall.swift), once node has ended, with node's status, so that the windowless update is never started.
 import AppKit
 import Foundation
 
