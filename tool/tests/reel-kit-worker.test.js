@@ -121,8 +121,9 @@ function standIn(w, scenario = "", extra = {}) {
   return { program, runs };
 }
 
-/** What runJob is given on this made-up Mac. */
-const ctxOf = (w) => ({ home: w.home, checkout: CHECKOUT, node: process.execPath, settings: settingsOf(w.home) });
+/** What runJob is given on this made-up Mac: a run's environment (`deps.env`, as edit.js gives it) with a LANG of its own, so that the
+    exact environments below fail should any of it reach the worker or what Studio runs for it (RK7-11). */
+const ctxOf = (w) => ({ home: w.home, checkout: CHECKOUT, node: process.execPath, settings: settingsOf(w.home), deps: { env: { LANG: "C" } } });
 /** What stands in for the programs runJob runs to find what holds a project open: `lsof` finds `held()` (pids; none by default), and
     `ps` is the real one. */
 const runOf = (held = () => []) => (program, args, options) => {

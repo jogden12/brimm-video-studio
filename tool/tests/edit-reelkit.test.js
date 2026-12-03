@@ -955,6 +955,7 @@ describe("the worker's sign-in (RK7-11)", () => {
       assert.deepEqual([one.env.USER, one.env.LOGNAME], [user, logname], JSON.stringify(env));
       // Only the name: HOME is Studio's home and LANG Reel Kit's own, and nothing else of the run's environment reaches the worker.
       assert.equal(one.env.HOME, w.t.home);
+      assert.equal(one.env.LANG, "en_US.UTF-8", JSON.stringify(env));
       assert.ok(!("OTHER" in one.env) && !("CLAUDE_CODE_SESSION_ID" in one.env), JSON.stringify(Object.keys(one.env)));
     }
   });
