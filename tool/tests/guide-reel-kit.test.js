@@ -258,7 +258,7 @@ describe("what the guide reads of a video's Reel Kit edits (reelKitEdits)", () =
     assert.deepEqual(one(seen("ready", { refused: "This edit was changed in HyperFrames, so Reel Kit won't render it: export it from HyperFrames on This Mac." })), EDIT("main", "refused"));
     assert.deepEqual(one(seen("ready", { state: { lastRender: { qa: "failed", why: "exit" } } })), EDIT("main", "render-failed", { qa: true }));
     assert.deepEqual(one(seen("ready", { state: { lastRender: { qa: "", why: "error" } } })), EDIT("main", "render-failed"));
-    // Every other end reel-kit-render.js writes stays render-failed, Jason's to look at: Reel Kit's checks ("qa"), the job's time run out
+    // Every other end reel-kit-render.js writes that leaves the edit ready stays render-failed, Jason's to look at ("own" fails the edit itself): Reel Kit's checks ("qa"), the job's time run out
     // ("time"), something found in the copy before the run ("planted"), and a render that passed but isn't as Reel Kit makes one ("odd")
     // or couldn't be recorded ("record"). Only "stopped" and "waited" are said again as ready (F-3).
     assert.deepEqual(one(seen("ready", { state: { lastRender: { qa: "failed", why: "qa" } } })), EDIT("main", "render-failed", { qa: true }));
