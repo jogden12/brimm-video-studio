@@ -75,7 +75,7 @@ stop() {
 }
 
 usage() {
-  say "Say: zsh get-studio.sh --team <team> [--build <n> --zip <sha256>] [--updates early]"
+  say "Say: /bin/zsh -f get-studio.sh --team <team> [--build <n> --zip <sha256>] [--updates early]"
   exit 2
 }
 
