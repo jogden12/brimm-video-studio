@@ -310,7 +310,7 @@ const BARE = /^[A-Za-z0-9_./:,+@%-][A-Za-z0-9_./:,=+@%-]*$/;
 /** What is never inside a double-quoted word: what a shell acts on there, a quote, or a control character. */
 export const NOT_QUOTED = /["$`\\!\p{Cc}]/u;
 /** Every space but the plain one, with the zero-width space: Claude Code 2.1.334 tests each whole command for one before anything else
-    and refuses it ("Contains Unicode whitespace"), whatever the rules allow. macOS puts a narrow no-break space before AM or PM in
+    and calls it too complex ("Contains Unicode whitespace"), so that only an exact allow rule lets it run, as for RANGE. macOS puts a narrow no-break space before AM or PM in
     every screenshot's own name. */
 export const ODD_SPACE = /[\u00A0\u1680\u2000-\u200B\u2028\u2029\u202F\u205F\u3000\uFEFF]/u;
 /** A square bracket: Claude Code's sandbox takes a path holding one for a glob, and its Read, Edit and Write rules read one as a
