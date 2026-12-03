@@ -28,10 +28,11 @@
 # does all of that (Jason's ruling of 15:45), since macOS guards a checked app from other teams' code, and this script is Terminal's
 # child. A copy is removed here only before its assessment, or because it failed it, and a run folder an earlier run left is never
 # removed here: the next take-over's begin clears it.
-# What a stop, or a signal (Control-C, or the window closed), leaves before the hand-over: the install folder, with what earlier runs
-# left in it but the feed, which goes, and its lock let go. This run's folder goes too, with its download and its copy, until the
-# copy has passed its assessment; from then on it is left for the next take-over's begin, as the job file is when a signal comes
-# between its writing and the hand-over. From the hand-over on, a signal only lets the lock go.
+# What a stop, or a signal (Control-C, or the window closed), leaves before the hand-over: the install folder, its lock let go,
+# with what earlier runs left in it but the feed, which goes, and, once step 10 has begun, an earlier run's job file and result
+# file, which step 10 replaces and removes. This run's folder goes too, with its download and its copy, until the copy has passed
+# its assessment; from then on it is left for the next take-over's begin, as this run's job file is when a signal comes between its
+# writing and the hand-over. From the hand-over on, a signal only lets the lock go.
 # It ends with 0 when the new copy is installed, its window is open, or this Mac has a newer build; with 1 when it stops, saying why;
 # and with 2, saying how it is called, for words it does not take. Test hooks: BRIMM_GET_PATH, its PATH (/usr/bin:/bin:/usr/sbin:/sbin
 # by default); BRIMM_GET_APPLICATIONS, the Applications folder (/Applications by default); BRIMM_GET_LIMIT, the longest wait for the
