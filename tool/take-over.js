@@ -31,7 +31,8 @@
 // and then guards its bundle from other teams' code. So every phase that writes its END removes its own run folder as its last act,
 // since nothing after it needs that copy, and begin removes every earlier run's.
 // The Swift half passes on the signals launchd sends at a log-out or a restart, and a hang-up or a Control-C (holdSignals). In may,
-// and in begin's and the swap's waits, where nothing has been changed, a signal ends the run at once, letting go only what it took.
+// and in begin's and the swap's waits, where nothing has been changed, a signal ends the run at once, letting go only what it took;
+// one that came during the swap's last synchronous steps before its mend is heard just before the mend, with nothing changed yet.
 // From the swap's mend on it is only noted, and heard at the next safe point: the swap's two renames are synchronous, so they end
 // whole or put back, and the finish's engine is let run to its end; then the run lets the lock and the marker go and ends, starting
 // no further step. A run a signal ends writes no END, but a swap that ended refused, stranded or failed, which says its own sentence
@@ -130,9 +131,10 @@ export const ENDING_SIGNALS = Object.freeze([
  * until a signal comes, then the code of the first. While a phase has set `atOnce` to a function, a signal ends the run at once:
  * `atOnce` lets go what the run holds, and the program ends (`exit`, process.exit unless given) with the code. may sets it, and begin
  * and the swap for their waits, where nothing has been changed yet. While it is null, from the swap's mend on, the signal is only
- * noted, and the swap ends with the code at its next safe point (signalHeard): once swapIn has returned, whole, put back or
- * stranded, since it is synchronous and a handler runs only after it; before the finish or the window; and once the finish's engine
- * has run to its end. launchd's own limit, after which it kills, stays the backstop. A run a signal ends writes no END, so
+ * noted, and the swap ends with the code at its next safe point (signalHeard): just before the mend, for one that came during the
+ * swap's last synchronous steps (settled's last read and step 5's look), with nothing changed; once swapIn has returned, whole, put
+ * back or stranded, since it is synchronous and a handler runs only after it; before the finish or the window; and once the
+ * finish's engine has run to its end. launchd's own limit, after which it kills, stays the backstop. A run a signal ends writes no END, so
  * get-studio.sh says from the two Applications folders how far it got; but a swap that ended refused, stranded or failed says its own
  * sentence and writes its END first, as without a signal, and only then ends with the code. A signal that comes after the last safe
  * point (once the finish's engine has ended and its code was looked at, or once the window's step has begun) is noted and never
@@ -703,8 +705,10 @@ function earlyWritten(home) {
  *    jobs run its program until then. A copy the settings name anywhere else is never looked at, moved or named.
  * 9. On any other Mac, the new copy's window, to set the Mac up.
  * Nothing boots a job out or loads one. It gives 0 once its END was written, and 1 otherwise.
- * A signal (holdSignals) during 1 to 4, or 5's look before the mend, ends it at once, letting the lock go and taking the marker away.
- * From the mend on it is only noted: once swapIn has returned, whole, put back or stranded, before the finish or the window, and
+ * A signal (holdSignals) during 1 to 4's waits ends it at once, letting the lock go and taking the marker away. One that came during
+ * a synchronous step before the mend (settled's last read, 5's mark and look) is heard just before the mend, with nothing changed: it
+ * lets the lock go and takes the marker away, and the swap ends with 128 and the signal's number, writing no END. From the mend on it
+ * is only noted: once swapIn has returned, whole, put back or stranded, before the finish or the window, and
  * once the finish has run to its end, a signal heard lets the lock go and takes the marker away, and the swap ends with 128 and the
  * signal's number, writing no END and starting no further step. A swapIn that ended refused, stranded or failed is the exception: its
  * sentence and its END are written first, as without a signal, and then the swap ends with 128 and the signal's number.
@@ -751,8 +755,10 @@ async function swap(p) {
     mark();
     if (p.idle() === "" && !upkeepAtWork({ home, now: p.now(), uid: p.uid, run, holder, alive: p.alive })) break;
   }
-  // From here a signal is only noted, and heard at the safe points below.
+  // From here a signal is only noted, and heard at the safe points below. The first is here, before the mend: settled's last read,
+  // the mark and the look above are synchronous, so a signal that came during them is heard only now, and nothing has been changed.
   p.hold.atOnce = null;
+  if (await signalHeard(p)) return signalled();
 
   // What a stopped run left is mended in both Applications folders, not only the target's: a hidden copy is not one the look for
   // copies finds, so after a strand in one folder the target can be the other.

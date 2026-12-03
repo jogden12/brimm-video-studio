@@ -1267,6 +1267,34 @@ describe("take-over.js swap", () => {
     });
   });
 
+  it("a signal during the swap's last look is heard before the mend, and ends with 143 with Applications as it was", async () => {
+    // TERM comes during step 5's look (the third idle()), which, like settled's read and the mark before it, is synchronous: its
+    // handler runs only once node turns its loop. The swap hears it before the mend, so nothing in Applications is changed, the lock
+    // is let go and the marker taken away (review5 TO-1).
+    await withWorld({}, async (w) => {
+      const s = holdOf(w);
+      const before = treeOf(w.apps);
+      let looks = 0;
+      w.idle = () => {
+        looks += 1;
+        if (looks === 3) setImmediate(() => s.handlers.SIGTERM());
+        return "";
+      };
+      const { code, said, lines } = await w.go(SWAP);
+      assert.equal(looks, 3, "the swap's last look is the third");
+      assert.equal(code, 143);
+      assert.deepEqual(s.exits, [], "heard at the safe point before the mend");
+      assert.deepEqual(said, [], "the Swift half is told nothing");
+      assert.deepEqual(lines, [], "no END");
+      assert.deepEqual(treeOf(w.apps), before, "Applications as it was");
+      assert.deepEqual(w.log.filter((e) => e.kind === "copy"), [], "no copy was made");
+      assert.equal(existsSync(runLockFile(w.home)), false, "the lock let go");
+      assert.equal(existsSync(updatingFile(w.home)), false, "the marker taken away");
+      assert.equal(w.kicks, 1);
+      assert.deepEqual([w.finished, w.opened, inTrash(w)], [[], [], []]);
+    });
+  });
+
   it("a signal during the swap leaves the swap whole, then ends with 143 and starts no further step", async () => {
     await withWorld({}, async (w) => {
       const s = holdOf(w);
