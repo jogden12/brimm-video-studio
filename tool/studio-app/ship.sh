@@ -217,13 +217,37 @@ let_go() {
   [[ $(readlink "$lock" 2>/dev/null) == "$$" ]] && rm -f -- "$lock"
 }
 
+# Ends the run stopped by a signal (Control-C, or TERM when its background task is stopped) at step $2, with $1, as a time-out there
+# would: while the releases folder is being changed (steps 8 and 9, putting_back set), it puts the folder back first and says so, or
+# that it could not; once the appcast is put, it says how to record the build by hand (timeout_note). Further INT and TERM are ignored
+# from here, so that nothing stops the putting back half way. put_back sets putting_back to 0 as it starts, so it never runs twice. A
+# stop no trap sees (SIGKILL, power loss) leaves the run's folder holding appcast.kept.xml and releases-before.txt, from which the
+# documents say how to put the releases folder back, and a run again of the same command gives the record command when the live feed
+# holds this run's build and shipped.json does not.
+signalled() {
+  trap '' INT TERM
+  local code=$1 at=$2
+  if (( ${putting_back:-0} )); then
+    if put_back; then
+      say "The run was stopped, so the releases folder was put back as it was before this run."
+    else
+      say "$not_put_back"
+    fi
+    say "$(stopped $at)"
+  elif [[ -n ${timeout_note:-} ]]; then
+    say "$timeout_note"
+    (( at <= 10 )) && say "$(stopped $at)"
+  fi
+  exit $code
+}
+
 # Runs one external command, held to step $1's limit, and gives its exit code. When the limit runs out it stops the command and the
 # run, saying that a question may be waiting. The watchdog writes nothing to the run's stdout and keeps no sleep holding it, so a caller
 # never waits out the limit after the command has ended. The command is started in a process group of its own (perl's setpgrp, since
 # zsh has no job control without a terminal), and the limit stops the whole group: node --test's runner starts a process for each test
 # file, and a build script's codesign may be the one waiting on the keychain, and any of them left running would keep the run's stdout
-# open, so that a caller reading it through a pipe would wait as long as the question did. Should the run itself be stopped (Control-C),
-# the group is stopped with it.
+# open, so that a caller reading it through a pipe would wait as long as the question did. Should the run itself be stopped (Control-C,
+# or TERM when its background task is stopped), the group is stopped with it, and the run ends as signalled says.
 limited() {
   setopt local_options local_traps
   local step=$1; shift
@@ -234,8 +258,9 @@ limited() {
     sleep ${limit[$step]} & nap=$!; wait $nap
     : > $run/timed-out; kill -TERM -- -$pid 2>/dev/null || kill -TERM $pid 2>/dev/null } >/dev/null 2>&1 </dev/null &
   local dog=$!
-  trap "kill -TERM -- -$pid $dog 2>/dev/null; exit 130" INT
-  trap "kill -TERM -- -$pid $dog 2>/dev/null; exit 143" TERM
+  # The command's group is stopped and waited for before signalled puts anything back, so that nothing of it writes there afterwards.
+  trap "kill -TERM -- -$pid $dog 2>/dev/null; wait $pid 2>/dev/null; signalled 130 $step" INT
+  trap "kill -TERM -- -$pid $dog 2>/dev/null; wait $pid 2>/dev/null; signalled 143 $step" TERM
   wait $pid; local code=$?
   kill -TERM $dog 2>/dev/null; wait $dog 2>/dev/null
   if [[ -e $run/timed-out ]]; then
@@ -492,6 +517,18 @@ fi
 rm -f "$run/live.xml"
 # A feed that could not be fetched leaves no live.xml, and ship.js says so.
 limited 4 curl -sf --max-time 120 -o "$run/live.xml" $feed || rm -f "$run/live.xml"
+# A run of this release stopped after its appcast was put and before its record, where no trap could say how to record it (SIGKILL,
+# power loss), left its build on the live feed, unrecorded, and the record command in its folder (record-line.txt): a run again says
+# that command, in place of the feed's refusal of a version it has.
+if [[ -s $run/record-line.txt && -f $run/build.txt && -f $run/live.xml ]]; then
+  begun=$(<$run/build.txt)
+  if [[ $begun =~ '^[1-9][0-9]*$' && $(node $here/release.js newest "$run/live.xml" 2>/dev/null) == "$begun" &&
+    $(node $here/ship.js release "$releases/shipped.json" "$begun" 2>/dev/null) == "Build $begun is not in shipped.json"* ]]; then
+    say "Build $begun is on the live feed from an earlier run of this release that stopped before its record, and shipped.json does not record it, so the release is not run again. Record it by hand, then check the live feed:"
+    say "$(<$run/record-line.txt)"
+    stop "$(stopped 4)"
+  fi
+fi
 next=$(node $here/ship.js next "$releases/appcast.xml" "$run/live.xml" "$version") || stop_at 4 "${next:-The next build number could not be worked out: what ship.js said is above.}"
 # The pasted line never downloads or starts a build below get-studio.sh's lowest, so a release never prints a line that would refuse
 # its own build.
@@ -634,8 +671,11 @@ before_names=$run/releases-before.txt
 # Puts the releases folder back as it was before step 8: the kept appcast over appcast.xml, and every name the folder did not hold then
 # taken away, release.sh's unfinished-release.txt and appcast.xml.before among them, so that the next run's step 4 finds the folder and
 # the live feed agreeing. It ends with 1 when it could not. A list of names that cannot be read, is empty or does not name appcast.xml
-# cannot be trusted, so then it changes nothing at all, since every name it does not hold would be taken away.
+# cannot be trusted, so then it changes nothing at all, since every name it does not hold would be taken away. INT and TERM are ignored
+# while it works, so that a signal never leaves the folder put back half way; putting_back is 0 from its start, so it never runs twice.
 put_back() {
+  setopt local_options local_traps
+  trap '' INT TERM
   local -a kept_names
   local entry said
   putting_back=0
@@ -659,6 +699,11 @@ undo_at() {
 # how to publish by hand, which step 9 does, so that is not shown.
 cp "$releases/appcast.xml" "$kept_appcast" || stop_at 8 "appcast.xml could not be kept in $run, so release.sh was not run."
 print -rl -- $releases/*(DN:t) > $before_names || stop_at 8 "The releases folder's names could not be kept in $run, so release.sh was not run."
+# From here a signal that comes between two commands ends the run as one that comes while a command runs does (signalled): limited's
+# own traps stand in for these while it runs, and put them back as it returns. step_at says which step the run is at.
+step_at=8
+trap 'signalled 130 $step_at' INT
+trap 'signalled 143 $step_at' TERM
 putting_back=1
 if limited_into 8 $run/release-said.txt zsh $here/release.sh --app "$app" --releases "$releases" --sparkle "$sparkle"; then
   for line in "${(@f)$(<$run/release-said.txt)}"; do
@@ -672,6 +717,7 @@ fi
 
 # 9. Publish: each of the build's files is put and read back, and only when each came back the same, and the live feed is still what
 # step 4 read, is the appcast put, last.
+step_at=9
 bucket=brimm-studio-updates
 down=$run/down
 rm -rf "$down" && mkdir -p "$down" || undo_at 9 "$down could not be emptied, so nothing was put. The releases folder is as it was before this run."
@@ -719,8 +765,8 @@ was=$(node $here/release.js newest "$run/live.xml") && now_newest=$(node $here/r
 # The whole feed must be as step 4 read it, not only its newest build: a promotion changes a tag and nothing else.
 [[ $(sha256_of "$run/live.xml") == $(sha256_of "$run/live-again.xml") ]] || undo_at 9 "$moved"
 # The appcast is put, and the put is judged by the live feed read back, whatever cf ended with. A failure from here on says how to
-# record the build by hand: the whole command step 10 would run, ready to paste, with the time the appcast was put.
-putting_back=0
+# record the build by hand: the whole command step 10 would run, ready to paste, with the time the appcast was put. That command is
+# written to the run's folder before the put, so that a run again after a stop no trap saw (SIGKILL, power loss) can say it at step 4.
 appcast_failed="appcast.xml could not be put, or came back different. Look at the live feed before anything else: the releases folder keeps this release's appcast."
 shipped_file=$releases/shipped.json
 zip_sha=$(sha256_of "$zip")
@@ -734,13 +780,17 @@ record_by_hand() {
   [[ -n ${3:-} ]] && say "$3"
   stop "$(stopped $2)"
 }
+print -r -- "$record_line" > $run/record-line.txt ||
+  undo_at 9 "record-line.txt could not be written in $run, so the appcast was not put. The releases folder is as it was before this run."
+putting_back=0
+# A signal from here on says how to record the build by hand, as a time-out after the put does.
+timeout_note="$not_recorded"$'\n'"$record_line"
 # The put is held with soft_limit, so that one that runs out of time after the object landed still goes on to the read back.
 soft_limit=1
 limited 9 cf r2 objects put appcast.xml --bucket-name $bucket --file "$releases/appcast.xml" --content-type application/xml
 put_code=$?
 soft_limit=0
 [[ -e $run/timed-out ]] && say "The put of appcast.xml ran out of time, so the live feed is read back to see whether it landed."
-timeout_note="$not_recorded"$'\n'"$record_line"
 rm -f "$down/appcast.xml"
 limited 9 curl -sf --max-time 600 -o "$down/appcast.xml" $feed || record_by_hand "$not_recorded" 9 "$appcast_failed"
 live_now=$(sha256_of "$down/appcast.xml")
@@ -756,6 +806,7 @@ fi
 
 # 10. The record. The copy that started this one takes the worktree away once this ends with 0. A record that fails leaves a build
 # that is live but cannot be promoted, and that the next run counts on from, so the run says how to record it by hand.
+step_at=10
 record_failed="Build $next is published, but shipped.json does not record it, so it cannot be promoted yet. Record it by hand, then check the live feed:"
 timeout_note="$record_failed"$'\n'"$record_line"
 limited 10 node $here/ship.js record "$shipped_file" "$next" "$version" "$in_worktree" "${zip:t}" "$zip_sha" "$published" ||

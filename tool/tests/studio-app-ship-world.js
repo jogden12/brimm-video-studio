@@ -16,7 +16,7 @@
 // NODE_TEST_CONTEXT never reaches the `node --test` of step 2. The tests need a Mac (zsh); anywhere else they skip themselves and say
 // why, with the reason notAMac gives. Not a test: node --test runs only *.test.js.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -92,6 +92,11 @@ const recordCommand = (w) =>
 /** Runs a command line a run gave, from the world's repository, as a person pasting it would. */
 const pasted = (w, line) => spawnSync("/bin/sh", ["-c", line], { cwd: w.repo, encoding: "utf8", env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` } });
 const NOT_PUT_BACK = "The releases folder could not be put back as it was before this run. Look at it, and at the live feed, before anything else.";
+/** What a run stopped by a signal while it changed the releases folder says once it has put the folder back. */
+const SIGNAL_PUT_BACK = "The run was stopped, so the releases folder was put back as it was before this run.";
+/** What a run again says when the live feed holds build `n` of a release an earlier run of it published, which shipped.json lacks. */
+const liveUnrecorded = (n) =>
+  `Build ${n} is on the live feed from an earlier run of this release that stopped before its record, and shipped.json does not record it, so the release is not run again. Record it by hand, then check the live feed:`;
 const noItemHere = (n) => `The appcast holds no item for build ${n}, so nothing was put. The releases folder is as it was before this run.`;
 const lockHeld = (releases, pid, what) =>
   `Another release or promotion is using ${releases} (process ${pid}), so ${what}. Its lock is ${releases}/.ship-lock, which may be removed by hand when no release or promotion is running.`;
@@ -505,6 +510,59 @@ exit 0
       cwd: root,
       timeout,
     });
+  /** Runs ship.sh as `ship` does, but in a process group of its own and without waiting: once the file `ready` is there, it sends
+      `signal` to the whole group, as Control-C does, or a background task's stop. A stand-in in a process group of its own (limited's)
+      is not sent it, but with SIGKILL each stand-in that sleeps is ended too, as a power loss would end it. Resolves to { status, signal, stdout, stderr }; a run that has not ended 240 seconds after it began is killed. */
+  const shipSignalled = (args, more, ready, signal) =>
+    new Promise((resolve, reject) => {
+      const child = spawn("/bin/zsh", [shipSh, "--builds", builds, "--releases", releases, "--vendor", vendor, "--sparkle", sparkle, ...args], {
+        env: env(more),
+        cwd: root,
+        detached: true,
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.setEncoding("utf8").on("data", (text) => (stdout += text));
+      child.stderr.setEncoding("utf8").on("data", (text) => (stderr += text));
+      const began = Date.now();
+      const send = (what) => {
+        try {
+          process.kill(-child.pid, what);
+        } catch {
+          // The group has ended already.
+        }
+      };
+      const look = setInterval(() => {
+        if (existsSync(ready)) {
+          clearInterval(look);
+          send(signal);
+          // A killed run's stand-ins in groups of their own would hold its output open as long as they sleep.
+          if (signal === "SIGKILL") endSleepers();
+        } else if (Date.now() - began > 240000) {
+          clearInterval(look);
+          send("SIGKILL");
+        }
+      }, 50);
+      child.on("error", (error) => {
+        clearInterval(look);
+        reject(error);
+      });
+      child.on("close", (status, killedBy) => {
+        clearInterval(look);
+        resolve({ status, signal: killedBy, stdout, stderr });
+      });
+    });
+  /** Ends each stand-in that sleeps, now, and forgets it. */
+  const endSleepers = () => {
+    for (const pid of existsSync(sleepers) ? linesOf(readFileSync(sleepers, "utf8")) : []) {
+      try {
+        process.kill(Number(pid), "SIGKILL");
+      } catch {
+        // It has ended already.
+      }
+    }
+    rmSync(sleepers, { force: true });
+  };
   /** When the stand-in that sleeps began, in milliseconds, or null when none did. */
   const sleepStarted = () => (existsSync(`${sleepers}.started`) ? Number(readFileSync(`${sleepers}.started`, "utf8")) * 1000 : null);
   return {
@@ -527,6 +585,9 @@ exit 0
     setMain,
     reseal,
     ship,
+    shipSignalled,
+    sleepers,
+    endSleepers,
     shippedFile,
     promoted4,
     writeShipped,
@@ -577,6 +638,16 @@ function inWorld(test, options) {
   }
 }
 
+/** Runs the async `test` in a new world, made with shipWorld's `options`, removed after it. */
+async function inWorldAsync(test, options) {
+  const w = shipWorld(options);
+  try {
+    await test(w);
+  } finally {
+    w.cleanup();
+  }
+}
+
 export {
   TOOL,
   VENDOR_JS,
@@ -620,6 +691,8 @@ export {
   recordCommand,
   pasted,
   NOT_PUT_BACK,
+  SIGNAL_PUT_BACK,
+  liveUnrecorded,
   noItemHere,
   lockHeld,
   lockNotTaken,
@@ -669,4 +742,5 @@ export {
   folderOf,
   changeAByte,
   inWorld,
+  inWorldAsync,
 };
