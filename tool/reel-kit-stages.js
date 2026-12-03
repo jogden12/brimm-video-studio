@@ -232,6 +232,20 @@ const interpreterOf = (ctx) => {
   return typeof rel === "string" && rel !== "" && !rel.startsWith("..") ? join(ctx.paths.pythonDir, rel) : "";
 };
 
+/** Whether the kit in the folder `dir` has the fingerprint `fingerprint`, by the kit stage's own look, which upkeep's chore shares to
+    find the kit already on this Mac (reel-kit-install.js pinnedDropOf). Reel Kit's own check imports its Python, which leaves
+    __pycache__ folders in the kit; only this look leaves them out (C11), and only real folders by that name, never a link. The
+    fingerprint itself keeps them, since it checks a download against its pin and a .pyc can be loaded without its .py. False when the
+    kit can't be read whole. Never throws. */
+export function kitMatches(dir, fingerprint) {
+  const pycache = (rel) => basename(rel) === "__pycache__" && kindOf(join(dir, rel)) === "folder";
+  try {
+    return manifestFingerprint(filesUnder(dir, { skip: pycache })) === fingerprint;
+  } catch {
+    return false;
+  }
+}
+
 const kit = {
   id: "kit",
   words: (ctx) => `Reel Kit ${ctx.version}'s files`,
@@ -239,14 +253,7 @@ const kit = {
   here(ctx) {
     if (kindOf(ctx.paths.kit) !== "folder" || kindOf(ctx.paths.license) !== "file" || kindOf(ctx.drop.license) !== "file") return false;
     if (!readFileSync(ctx.paths.license).equals(readFileSync(ctx.drop.license))) return false;
-    // Reel Kit's own check imports its Python, which leaves __pycache__ folders in the kit; only this look leaves them out (C11). The
-    // fingerprint itself keeps them, since it checks a download against its pin and a .pyc can be loaded without its .py.
-    const pycache = (rel) => basename(rel) === "__pycache__" && kindOf(join(ctx.paths.kit, rel)) === "folder";
-    try {
-      return manifestFingerprint(filesUnder(ctx.paths.kit, { skip: pycache })) === ctx.drop.fingerprint;
-    } catch {
-      return false;
-    }
+    return kitMatches(ctx.paths.kit, ctx.drop.fingerprint);
   },
   async make(ctx) {
     const made = fresh(ctx, ctx.paths.kit, { folder: false });

@@ -12,7 +12,7 @@ import { workFolder } from "../settings.js";
 import { idleWhy, markUpdating } from "../busy.js";
 import { takeEpisodeLock } from "../detached.js";
 import { FREE_FLOOR } from "../health.js";
-import { pathsOf } from "../reel-kit-stages.js";
+import { kitMatches, pathsOf } from "../reel-kit-stages.js";
 import { DROP_WHY } from "../reel-kit-drop.js";
 import {
   INSTALL_WHY, QUIET_FLOOR, QUIET_ORDER, QUIET_ROOM, QUIET_STEP_MS, QUIET_WHY, SHARED_KIT, cutoutReady, installLockFile, installPlan, installUnfinishedFile,
@@ -755,6 +755,9 @@ describe("the shared zip: Reel Kit's switch, and the kit in hand for upkeep's ch
     writeFileSync(join(here.kit, "pipeline", "__pycache__", "common.cpython-312.pyc"), "bytecode the check's Python wrote");
     assert.deepEqual(hand(), { from: "here", drop: here });
     assert.deepEqual([seen, calls], [[], []]);
+    // The kit stage's own look still takes it as here: the chore and the stage judge the kit by one look (kitMatches).
+    assert.equal(installPlan({ home: w.home, drop: here, pin: w.pin, mode: "dev" }).steps.find((s) => s.id === "kit").needed, false);
+    assert.equal(kitMatches(here.kit, w.pin.fingerprint), true);
     // A kit with no licence beside it is not here.
     const licence = readFileSync(here.license);
     rmSync(here.license);
@@ -766,6 +769,7 @@ describe("the shared zip: Reel Kit's switch, and the kit in hand for upkeep's ch
     assert.equal(pinnedDropOf(join(w.root, "another home"), w.pin), null);
     // A kit with a file that is not the pin's: the zip is unpacked and read in its place.
     appendFileSync(join(here.kit, "SKILL.md"), "\nchanged\n");
+    assert.equal(kitMatches(here.kit, w.pin.fingerprint), false);
     assert.equal(pinnedDropOf(w.home, w.pin), null);
     const got = hand();
     assert.equal(got.from, "shared");

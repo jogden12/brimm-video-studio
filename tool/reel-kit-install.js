@@ -20,17 +20,17 @@
 // curlFetch's `curl -q -fsSL --proto =https --proto-redir =https` with its limits, through setup/install.js runProgram. Tests give
 // stand-ins for all of them.
 import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { updatingWhy } from "./busy.js";
 import { reelKitInstallLockOf as installLockFile, reelKitWorkerLockOf as workerLockOf, releaseEpisodeLock, runningRun, takeEpisodeLock } from "./detached.js";
 import { isWhole } from "./dropbox.js";
 import { caffeinate } from "./filing.js";
-import { PIN, filesUnder, kitDir, manifestFingerprint, pinFrom, reelKitHome, venvPython, npxAsks } from "./reel-kit.js";
+import { PIN, kitDir, pinFrom, reelKitHome, venvPython, npxAsks } from "./reel-kit.js";
 import { readDrop } from "./reel-kit-drop.js";
 import { isRunning } from "./run.js";
 import { runProgram } from "./setup/install.js";
 import { rootGone, workFolder } from "./settings.js";
-import { INSTALL_WHY, STAGES, cutoutHeld, fault, ownFfmpegHere, pathsOf } from "./reel-kit-stages.js";
+import { INSTALL_WHY, STAGES, cutoutHeld, fault, kitMatches, ownFfmpegHere, pathsOf } from "./reel-kit-stages.js";
 import { commit, kindOf, recoverAll, rollBack, takeAway, there } from "./reel-kit-swap.js";
 
 export { INSTALL_WHY };
@@ -458,15 +458,14 @@ const SHARED_WHY = Object.freeze({
 
 /** The kit already on this Mac at the pin, as a drop quietStep takes: { ok: true, kit, version, fingerprint, hyperframes, gsap, license },
     or null. Its folder (kitDir, no link) and its licence beside it (a file) are there, and its fingerprint is the pin's, by the kit stage's
-    own look, which leaves out the real `__pycache__` folders Reel Kit's own check leaves; its HyperFrames and GSAP are the pin's. It is
-    not read with readDrop, which refuses a path inside `.toolchain`, where Studio keeps it. Never throws. */
+    own look (reel-kit-stages.js kitMatches), which leaves out the real `__pycache__` folders Reel Kit's own check leaves; its HyperFrames
+    and GSAP are the pin's. It is not read with readDrop, which refuses a path inside `.toolchain`, where Studio keeps it. Never throws. */
 export function pinnedDropOf(home, pin = PIN) {
   try {
     const kit = kitDir(home, pin.version);
     const license = pathsOf(home, pin, pin.version).license;
     if (kindOf(kit) !== "folder" || kindOf(license) !== "file") return null;
-    const pycache = (rel) => basename(rel) === "__pycache__" && kindOf(join(kit, rel)) === "folder";
-    if (manifestFingerprint(filesUnder(kit, { skip: pycache })) !== pin.fingerprint) return null;
+    if (!kitMatches(kit, pin.fingerprint)) return null;
     return { ok: true, kit, version: pin.version, fingerprint: pin.fingerprint, hyperframes: pin.hyperframes.version, gsap: pin.gsap.version, license };
   } catch {
     return null;
