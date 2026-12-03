@@ -177,8 +177,8 @@ the line you end with. If it is moved to the background, go on to beats, and bef
 which `cutout.py` writes last. A cutout that is refused, that fails, or whose `subject.webm` is still not there when the rest of
 build is done stops nothing: never run it again in this job, take out of `edit.py` everything that needs the matte
 (`public/subject.webm`): everything behind the head, the room (`plate.py`, `plate_finish.py`), and every effect whose supply
-column in `KIT/fx/LIBRARY.md` or whose README asks for the matte or `subject.webm`, or whose own script uses `fxlib.alpha`,
-`fxlib.rgba` or `fxlib.scene`; and build the edit without them. Put one line in `NEEDS`, on `p01`, word for word: "Nothing in this
+column in `KIT/fx/LIBRARY.md` or whose README asks for the matte or `subject.webm`, any of whose files names `subject.webm`, or
+whose own script uses `fxlib.alpha`, `fxlib.rgba` or `fxlib.scene`; and build the edit without them. Put one line in `NEEDS`, on `p01`, word for word: "Nothing in this
 edit goes behind you or needs you cut out of the picture: cutting you out isn't set up on this Mac yet. Ask Jason; there's nothing
 to send." when `PROJECT/work/cutout.log` ends with Studio's line that the cutout isn't set up on this Mac, else "Nothing in this
 edit goes behind you or needs you cut out of the picture: cutting you out didn't finish on this Mac. Ask Jason; there's nothing to
@@ -230,8 +230,8 @@ As Reel Kit's step 3, with these changes:
   fix, or you make it yourself: a helper that has reported can't be carried on. With no helper agents, build each yourself from the
   same brief.
 - Layered effects (the room, tracks, depth) as Reel Kit's step 4: the room and every effect the cut step says needs the matte only
-  once `PROJECT/public/subject.webm` is there, and never without it; tracks (`track.py`) and depth (`depth.py`) need no matte and
-  run either way. The room only from the take (`EMPTY`), a clip of it she gave (`EMPTY_CLIP`), or her photo (`plate_finish.py
+  once `PROJECT/public/subject.webm` is there, and never without it; tracks (the pipeline's `track.py`, not `live-markup`'s own)
+  and depth (`depth.py`) need no matte and run either way. The room only from the take (`EMPTY`), a clip of it she gave (`EMPTY_CLIP`), or her photo (`plate_finish.py
   --fill`). Never a generated background. Each effect's own script runs as **Effects with a script of their own** above says, and
   only the ones it lists.
 - Then `build.py "PROJECT" --stills`.
