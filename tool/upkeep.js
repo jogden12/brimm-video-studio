@@ -277,10 +277,10 @@ export async function reelKitChore({ home, root, tools, signal, load = () => imp
  * folders up, its tools in the app's node folder, and its engine in its own tool/setup. `load` gives the run's modules (loadRun's);
  * one that cannot be loaded is a throw in the run, which still prints its one line, since kind is asked first and throws it. `spawn`
  * starts the engine (node's own when it is not given). `chore` is the program's own { stop, running } for Reel Kit's chore: `reelKit`
- * starts the chore with its stop's signal and keeps it in `running`, so that the program's ending stops it and waits for it
- * (letGoOnSignals). `tell` writes a line to stderr, upkeep's log.
+ * starts the chore (`runChore`, reelKitChore when it is not given) with its stop's signal and keeps it in `running`, so that the
+ * program's ending stops it and waits for it (letGoOnSignals). `tell` writes a line to stderr, upkeep's log.
  */
-export async function runDeps({ home, checkout, build, now, env, load = loadRun, spawn: start, chore = { stop: new AbortController(), running: null } }) {
+export async function runDeps({ home, checkout, build, now, env, load = loadRun, spawn: start, chore = { stop: new AbortController(), running: null }, runChore = reelKitChore }) {
   const app = resolve(checkout, "..", "..", "..");
   const tools = join(app, "Contents", "Resources", "node", "bin");
   const node = process.execPath;
@@ -314,7 +314,7 @@ export async function runDeps({ home, checkout, build, now, env, load = loadRun,
       }
     },
     look: ({ updates }) => checkForUpdate({ build, home, now: now(), updates, maxAgeMs: UPKEEP_LOOK_MS }),
-    reelKit: ({ root }) => (chore.running = reelKitChore({ home, root, tools, signal: chore.stop.signal })),
+    reelKit: ({ root }) => (chore.running = runChore({ home, root, tools, signal: chore.stop.signal })),
     tell: (line) => process.stderr.write(`${line}\n`)
   };
 }

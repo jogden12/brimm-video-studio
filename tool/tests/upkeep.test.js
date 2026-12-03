@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { CHAT_RECENT, UPDATING, markUpdating, updatingFile, updatingWhy } from "../busy.js";
 import { updateCheck } from "../health.js";
@@ -1423,6 +1423,30 @@ describe("Reel Kit's quiet chore", () => {
       assert.equal(chore.running, started);
       // No shared zip in this BRIMM Video: the chore skips, and nothing is set up.
       assert.deepEqual(await started, { state: "skipped", stage: "", reason: "noKit", done: 0, total: 0, code: null, credit: "" });
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("the run's own deps give Reel Kit's chore the program's stop signal, which the program's ending aborts", async () => {
+    const w = world();
+    try {
+      const chore = { stop: new AbortController(), running: null };
+      const asked = [];
+      const answer = Promise.resolve({ state: "done", stage: "kit", reason: "", done: 1, total: 11, code: null, credit: "" });
+      const runChore = (args) => {
+        asked.push(args);
+        return answer;
+      };
+      const made = await runDeps({ home: w.home, checkout: w.deps.checkout, build: INSTALLED, now: () => NOW, env: {}, load: async () => [{}, {}, {}, {}], chore, runChore });
+      assert.equal(made.reelKit({ root: w.root }), answer);
+      assert.equal(chore.running, answer);
+      // The chore is asked once, in this home and BRIMM Video, with the app's own tools and the very signal letGoOnSignals aborts.
+      const tools = join(resolve(w.deps.checkout, "..", "..", ".."), "Contents", "Resources", "node", "bin");
+      assert.equal(asked.length, 1);
+      assert.equal(asked[0].signal, chore.stop.signal);
+      assert.deepEqual(Object.keys(asked[0]).sort(), ["home", "root", "signal", "tools"]);
+      assert.deepEqual([asked[0].home, asked[0].root, asked[0].tools], [w.home, w.root, tools]);
     } finally {
       w.cleanup();
     }
