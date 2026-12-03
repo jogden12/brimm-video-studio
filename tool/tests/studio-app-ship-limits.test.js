@@ -19,6 +19,8 @@ import {
   liveUnrecorded,
   putNotRecorded,
   recordCommand,
+  PROMOTE_NOT_READ,
+  promotedCommand,
   pasted,
   appcastTo,
   done,
@@ -102,6 +104,22 @@ describe("ship.sh", { skip: notAMac }, () => {
       assert.equal(readFileSync(join(w.releases, "appcast.xml"), "utf8"), appcastTo(5));
       assert.equal(existsSync(w.shippedFile), false);
     }));
+
+  it("a TERM during a promotion's read back, after its put, says the record command and the step it stopped at", () =>
+    inWorldAsync(
+      async (w) => {
+        // The third read of the live feed, the one after the promoted appcast was put and moved over the releases folder's, sleeps.
+        const r = await w.shipSignalled(["--promote", "5", "--without-canary"], { CURL_FEED_SLEEPS: "3" }, w.sleepers, "SIGTERM");
+        const lines = linesOf(r.stdout);
+        const why = `${JSON.stringify(r.signal)} ${r.status}\n${r.stdout}${r.stderr}`;
+        assert.equal(r.status, 143, why);
+        const [, at] = lines.at(-2).match(promotedCommand(w, 5, ["without-canary"])) ?? [];
+        assert.ok(at, why);
+        assert.deepEqual([lines.at(-3), lines.at(-1)], [PROMOTE_NOT_READ(5, w.releases, at), stopped(11)], why);
+        assert.equal(w.shipped().releases.find((x) => x.build === 5).promoted, null);
+      },
+      { promoted: true },
+    ));
 
   it("a run killed between the appcast's put and its record, run again, prints the record command, which records the build", () =>
     inWorldAsync(async (w) => {

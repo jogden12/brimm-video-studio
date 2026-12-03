@@ -222,7 +222,8 @@ let_go() {
 
 # Ends the run stopped by a signal (Control-C, or TERM when its background task is stopped) at step $2, with $1, as a time-out there
 # would: while the releases folder is being changed (steps 8 and 9, putting_back set), it puts the folder back first and says so, or
-# that it could not; once the appcast is put, it says how to record the build by hand (timeout_note). Further INT and TERM are ignored
+# that it could not; once the appcast is put, it says how to record the build by hand (timeout_note), a promotion's too, and the step
+# it stopped at, as a time-out does at every step. Further INT and TERM are ignored
 # from here, so that nothing stops the putting back half way. put_back sets putting_back to 0 as it starts, so it never runs twice. A
 # stop no trap sees (SIGKILL, power loss) leaves the run's folder holding appcast.kept.xml and releases-before.txt, from which the
 # documents say how to put the releases folder back, and a run again of the same command gives the record command when the live feed
@@ -239,7 +240,7 @@ signalled() {
     say "$(stopped $at)"
   elif [[ -n ${timeout_note:-} ]]; then
     say "$timeout_note"
-    (( at <= 10 )) && say "$(stopped $at)"
+    say "$(stopped $at)"
   fi
   exit $code
 }

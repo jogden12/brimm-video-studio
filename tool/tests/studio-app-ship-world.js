@@ -40,7 +40,7 @@ const VENDOR_JS = join(TOOL, "studio-app", "vendor.js");
 const notAMac = process.platform !== "darwin" || !existsSync("/bin/zsh") ? "a release is made on a Mac, which has zsh" : false;
 const VERSION = "1.0.5";
 const SIG = `${"QUJD".repeat(21)}QU==`;
-const STEPS = ["a clean source", "the tests", "the vendored programs", "the number", "build and sign", "notarize", "the zip's checks", "the appcast", "publish", "the record"];
+const STEPS = ["a clean source", "the tests", "the vendored programs", "the number", "build and sign", "notarize", "the zip's checks", "the appcast", "publish", "the record", "promote"];
 const stopped = (n) => `The release stopped at step ${n}, ${STEPS[n - 1]}.`;
 const timedOut = (n) =>
   `Step ${n}, ${STEPS[n - 1]}, ran out of time. A question may be waiting on the Mac Studio's screen, such as macOS asking whether a program may use the keychain. Nothing more was done.`;
