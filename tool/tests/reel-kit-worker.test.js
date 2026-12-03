@@ -2870,6 +2870,32 @@ describe("what she puts in from-you/ gets names the worker's commands can carry 
     assert.ok(!lines.some((line) => line.includes("Screenshot")), lines.join("\n"));
   });
 
+  it("dashes what Claude Code 2.1.334 calls too complex anywhere in a command, in a folder's name and in from-you/ (too-complex)", () => {
+    // Claude Code 2.1.334's own checks on a whole command, quoted or not, letter for letter from its program text (MXr, DXr, Xni; its
+    // JEt is ODD_SPACE): a command matching one is too complex, and only an exact allow rule then lets it run, so every ffmpeg, cp,
+    // HyperFrames call and effect script naming such a path would be refused under dontAsk.
+    const tooComplex = (command) => tools.ODD_SPACE.test(command) || /~\[/.test(command) || /(?:^|[\s;&|])=[a-zA-Z_]/.test(command) || /<\d*-\d*>/.test(command);
+    const ffmpeg = (folder) => `"/BIN/ffmpeg" -protocol_whitelist file,pipe -i "/Users/s/BRIMM Video Work/2026-12-02 IMG_4821 (Mac Studio)/${folder} main 3fa9c1 Reel Kit v1/source/clip.mp4" -frames:v 1 "/tmp/f.png"`;
+    const copy = (file) => `/bin/cp "/Users/s/P/from-you/${file}" "/Users/s/P/public/media/a.png"`;
+    for (const name of ["Profit =Revenue", "Costs;=fees", "Fees|=_net", "Top <1-5> tips", "Top <-> tips", "Price <10-> off", "home ~[draft]", "a =b"]) {
+      assert.ok(tooComplex(ffmpeg(name)) && tooComplex(copy(name)), `the name itself is too complex: ${name}`);
+      assert.equal(tools.unspellable(name), true, name);
+      const folder = tools.spellableName(name);
+      assert.ok(!tooComplex(ffmpeg(folder)), `${name} -> ${folder}`);
+      assert.equal(tools.unspellable(folder), false, folder);
+      const file = tools.plainFromYouName(name);
+      assert.ok(!tooComplex(copy(file)), `${name} -> ${file}`);
+    }
+    // Only what is too complex is dashed: an "=" not after a space or ; & |, or not before a letter, and "<" and ">" around words.
+    for (const name of ["a = b", "x=y", "Pricing & costs, 50% off; #2", "1 =2", "Top <ten> tips", "Sallie's take (1)"]) {
+      assert.equal(tools.unspellable(name), false, name);
+      assert.equal(tools.spellableName(name), name);
+      assert.equal(tools.plainFromYouName(name), name);
+    }
+    assert.equal(tools.spellableName("Profit =Revenue <1-5> ~[x]"), "Profit -Revenue -1-5- ~-x-");
+    assert.equal(tools.plainFromYouName("Profit =Revenue <1-5> ~[x].png"), "Profit -Revenue -1-5- -[x].png");
+  });
+
   it("starts the worker as before when there is no from-you/, or it is a link", async () => {
     const w = world();
     const outside = mkdtempSync(join(tmpdir(), "rk outside-"));

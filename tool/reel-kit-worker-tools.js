@@ -314,19 +314,28 @@ export const ODD_SPACE = /[\u00A0\u1680\u2000-\u200B\u2028\u2029\u202F\u205F\u30
 /** A square bracket: Claude Code's sandbox takes a path holding one for a glob, and its Read, Edit and Write rules read one as a
     character class, so nothing under a folder so named can be read or written. */
 const BRACKET = /[[\]]/u;
+/** An `=` after a space or ; & | and before a letter or `_`, and a number range in `<` `>` (`<1-5>`, `<->`): Claude Code 2.1.334 calls a
+    command holding either too complex, quoted or not (its zsh checks, "=cmd" and "<N-M>"), and then only an exact allow rule lets it
+    run, so no command naming such a path could (too-complex). Its third, `~[`, holds a square bracket. */
+const EQUALS_CMD = /(?<=[\s;&|])=(?=[a-zA-Z_])/u;
+const RANGE = /<(\d*-\d*)>/u;
 const everyOf = (...kinds) => new RegExp(kinds.map((kind) => kind.source).join("|"), "gu");
+/** `name` with each `=` EQUALS_CMD finds a dash, then the `<` `>` of each RANGE: as dashes leave neither again. */
+const tamed = (name) => name.replace(everyOf(EQUALS_CMD), "-").replace(new RegExp(RANGE.source, "gu"), "-$1-");
 
 /** Whether no command of the worker's can spell a folder's `name` inside a whole path (RK7-4): it holds what the guard refuses in a
-    quoted word (NOT_QUOTED), an odd space (ODD_SPACE) or a square bracket (BRACKET). */
-export const unspellable = (name) => NOT_QUOTED.test(name) || ODD_SPACE.test(name) || BRACKET.test(name);
+    quoted word (NOT_QUOTED), an odd space (ODD_SPACE), a square bracket (BRACKET), or what Claude Code calls too complex (EQUALS_CMD,
+    RANGE). */
+export const unspellable = (name) => NOT_QUOTED.test(name) || ODD_SPACE.test(name) || BRACKET.test(name) || EQUALS_CMD.test(name) || RANGE.test(name);
 
 /** `name` as a folder's name every command of the worker's can spell (RK7-4): each odd space a plain one, and each other character
     unspellable finds a dash. */
-export const spellableName = (name) => String(name).replace(everyOf(ODD_SPACE), " ").replace(everyOf(NOT_QUOTED, BRACKET), "-");
+export const spellableName = (name) => tamed(String(name).replace(everyOf(ODD_SPACE), " ").replace(everyOf(NOT_QUOTED, BRACKET), "-"));
 
-/** `name` as a file's or folder's name in from-you/ every command of the worker's can carry (RK7-4): each odd space a plain one, and
-    each character the guard refuses in a quoted word a dash. A bracket stays: it is a glob only in the root of a rule. */
-export const plainFromYouName = (name) => String(name).replace(everyOf(ODD_SPACE), " ").replace(everyOf(NOT_QUOTED), "-");
+/** `name` as a file's or folder's name in from-you/ every command of the worker's can carry (RK7-4): each odd space a plain one, each
+    character the guard refuses in a quoted word a dash, and what Claude Code calls too complex (EQUALS_CMD, RANGE, and the `~` of a
+    `~[`) a dash. A bracket stays: it is a glob only in the root of a rule. */
+export const plainFromYouName = (name) => tamed(String(name).replace(everyOf(ODD_SPACE), " ").replace(everyOf(NOT_QUOTED), "-")).replace(/~(?=\[)/gu, "-");
 
 /** The words of a command, `[{ text, quoted }]`, when it is one program and its words and nothing a shell would act on; null otherwise.
     A word is bare (only letters, digits and `_ . / : , = + @ % -`, not starting with `=`) or in double quotes with no `$`, backtick,
