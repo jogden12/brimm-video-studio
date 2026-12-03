@@ -3124,6 +3124,25 @@ describe("a worker's run stopped by a signal (LEFT-1a)", () => {
       assert.ok(!isRunningPid(worker), "its claude ended by its own exit, not by a kill after the grace");
     });
   }
+
+  it("ends the job stopped when its claude alone is sent SIGTERM and exits 143, with nothing sent to the runner (LEFT-1a-143, R3-2)", { timeout: 60000 }, async () => {
+    // At a logout or a shutdown the system's SIGTERM may reach claude before the runner hears of any stop: its exit 143 is the only sign.
+    const w = world();
+    writeState(w.project, { slug: "abc123-reel-2-v1", title: "Pricing, plainly" });
+    const signals = new EventEmitter();
+    const ended = [];
+    const job = runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, standIn(w, "caught"), { grace: 5000, signals, endBy: (signal) => ended.push(signal) }));
+    await until(() => readState(w.project)?.step === "cut", "the worker at its second step");
+    const worker = readState(w.project).worker;
+    process.kill(worker, "SIGTERM");
+    const done = await job;
+    assert.deepEqual([done.state, done.why], ["stopped", "killed"]);
+    const status = statusOf(w.project);
+    assert.deepEqual([status.state, status.step, status.why], ["stopped", "cut", "killed"]);
+    assert.match(stoppedLine(status), /Say "carry on"/u);
+    assert.deepEqual(ended, [], "the runner was sent nothing, so it ends by no signal of its own");
+    for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) assert.equal(signals.listenerCount(signal), 0, signal);
+  });
 });
 
 describe("the copies WORKER.md asks for are copies the worker's own settings let run (F1)", () => {
