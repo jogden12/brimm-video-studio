@@ -144,8 +144,11 @@ const cases = (name) => [...new Set([name, name.toLowerCase(), name.toUpperCase(
     link or a move these rules miss, and a name spelled in letters the Mac's disk folds into one of these (foldName: the rules name
     three spellings of each, never every one), is what Studio's look over the project before and after each run is for
     (reel-kit-worker-own.js sweepOwn: what Studio did not write under these names is set aside, out of the project). On the real worker
-    (Claude Code 2.1.335, RK20) Claude Code's own rules refused even `public/Studio.JSON`, a spelling they don't name, before the hook
-    ran, so the hook's refusal of these names and its folding were not reached there: only a test of a path no rule names reaches them. */
+    (Claude Code 2.1.335, RK20) these rules, as Claude Code matched them, refused even `public/Studio.JSON`, a spelling they don't name,
+    at the Write tool's own check before the hook ran: Claude Code took the change of case for a name they hold. So the hook's refusal of
+    these names and its folding were not reached there. No change of case reaches them; a Write to a name only the hook takes for one of
+    Studio's (`.env.local`) would, and so would a Bash copy onto any of them (copyAnswer), which the hook judges before Claude Code's
+    rules (RK20: the `cards/c=02` copy passed the hook, then Claude Code refused it). */
 const ownEditRules = (...roots) => roots.filter(Boolean).flatMap((path) => bothSpellings(placeOf(path)))
   .flatMap((root) => OWN_NAMES.flatMap((name) => cases(name).map((spelt) => `Edit(/${root}/**/${spelt})`)));
 /** The copy program, by its whole path: one source, one destination, `-R` or no flag. */
