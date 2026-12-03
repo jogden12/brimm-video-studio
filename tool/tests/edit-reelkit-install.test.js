@@ -379,8 +379,8 @@ describe("reelkit install", () => {
     roots.push(t.dir);
     t.pin = testPin(t);
     const record = (reelKit) => writeUpkeep(t.home, { ...readUpkeep(t.home), reelKit: { stage: "hyperframes", state: "done", done: 4, total: 11, failures: 0, at: "2026-12-05T14:00:00.000Z", build: 142, ...reelKit } });
-    const status = async () => {
-      const r = await reelkit(t, ["status"]);
+    const status = async (build) => {
+      const r = await reelkit(t, ["status"], build ? { build } : {});
       assert.equal(r.code, 0);
       return r.said;
     };
@@ -397,8 +397,9 @@ describe("reelkit install", () => {
     assert.deepEqual(await status(), [INSTALL_SAY.quiet(PIN.version, 6, 11)]);
 
     // Stale: a file it needs is no longer the one the pin names, so it waits for a newer build, and is never said to be under way.
+    // Asked on the record's own build, 142, since a stale record is that build's only (review5 MG-2).
     record({ state: "stale", stage: "models", done: 6, total: 11 });
-    assert.deepEqual(await status(), [INSTALL_SAY.stale(PIN.version)]);
+    assert.deepEqual(await status(INSTALLED), [INSTALL_SAY.stale(PIN.version)]);
     r = await edit();
     assert.deepEqual([r.code, r.said, t.started], [1, [EDIT_SAY.notSetUp], []]);
 
@@ -688,8 +689,9 @@ describe("reelkit install", () => {
       const answer = { stage: "", reason: "", done: 0, total: 0, code: null, credit: "", ...got };
       writeUpkeep(t.home, { ...readUpkeep(t.home), reelKit: afterReelKit(readUpkeep(t.home).reelKit, answer, { build: 142 }, now) });
     };
+    // Asked on the record's own build, as a laptop on that build asks it: a stale record is this build's (review5 MG-2).
     const status = async () => {
-      const r = await reelkit(t, ["status"]);
+      const r = await reelkit(t, ["status"], { build: INSTALLED });
       assert.equal(r.code, 0);
       return r.said;
     };
@@ -747,8 +749,9 @@ describe("reelkit install", () => {
       const answer = { stage: "", reason: "", done: 0, total: 0, code: null, credit: "", ...got };
       writeUpkeep(t.home, { ...readUpkeep(t.home), reelKit: afterReelKit(readUpkeep(t.home).reelKit, answer, { build: 142 }, now) });
     };
+    // Asked on the record's own build, as a laptop on that build asks it: a stale record is this build's (review5 MG-2).
     const status = async () => {
-      const r = await reelkit(t, ["status"]);
+      const r = await reelkit(t, ["status"], { build: INSTALLED });
       assert.equal(r.code, 0);
       return r.said;
     };
@@ -771,6 +774,58 @@ describe("reelkit install", () => {
 
     assert.equal(INSTALL_SAY.partStale, "One part of Reel Kit waits for a newer BRIMM Video Studio, and Reel Kit works as it is for now.");
     assert.doesNotMatch(INSTALL_SAY.partStale, PLAIN);
+  });
+
+  // A stale record holds the chore only for the build that wrote it: a new build tries again (upkeep.js reelKitDue). Until its next
+  // quiet run, status on the new build says what it said before the stale lines, never that something waits for a newer Studio
+  // (review5 MG-2).
+  it("says a stale record of another build as status said before its stale lines", async () => {
+    const { t } = episode({ ...RAW, answer: { ...ANSWERED, seen: "wide, 0:23, no retakes" } });
+    roots.push(t.dir);
+    t.pin = testPin(t);
+    // Upkeep's record as upkeep writes it from each of the chore's answers (afterReelKit), an hour apart, on build 141; status is
+    // asked on build 142 (INSTALLED).
+    const HOUR = 3600000;
+    let now = Date.parse("2026-12-05T14:00:00.000Z");
+    const chore = (got) => {
+      now += HOUR;
+      const answer = { stage: "", reason: "", done: 0, total: 0, code: null, credit: "", ...got };
+      writeUpkeep(t.home, { ...readUpkeep(t.home), reelKit: afterReelKit(readUpkeep(t.home).reelKit, answer, { build: 141 }, now) });
+    };
+    const status = async () => {
+      const r = await reelkit(t, ["status"], { build: INSTALLED });
+      assert.equal(r.code, 0);
+      return r.said;
+    };
+    const ready = () => {
+      mkdirSync(dirname(venvPython(t.home)), { recursive: true });
+      writeFileSync(venvPython(t.home), "#!/bin/sh\n");
+      markReady(t.home);
+    };
+    const v = PIN.version;
+    // Reel Kit ready, the cutout stale on build 141, no install result: set up, as before, and no word of a newer Studio.
+    ready();
+    chore({ state: "done", stage: "final", done: 10, total: 11 });
+    chore({ state: "stale", stage: "cutout", done: 10, total: 11 });
+    assert.deepEqual([readUpkeep(t.home).reelKit.state, readUpkeep(t.home).reelKit.build], ["stale", 141]);
+    assert.deepEqual(await status(), [INSTALL_SAY.done(v)]);
+    // A part other than the cutout stale on build 141, Reel Kit ready: set up, as before.
+    chore({ state: "stale", stage: "models", done: 10, total: 11 });
+    assert.deepEqual(await status(), [INSTALL_SAY.done(v)]);
+    // Not ready, no install result: not set up, as before, never that it waits for a newer Studio and to ask Jason.
+    rmSync(venvPython(t.home));
+    assert.deepEqual(await status(), [INSTALL_SAY.none]);
+    // A chat install, newer than the record, that ended done without its cutout: its own lines, the cutout's as it is (set up later,
+    // by itself, which the new build's chore does).
+    const chat = { version: 1, command: "reelkit install", kit: "1.2.0", started: now + HOUR / 2, ended: now + HOUR, pid: 4242, credit: "", creditShown: true, leftOver: [] };
+    const left = (result) => writeFileSync(installResultFile(t.home), JSON.stringify({ ...chat, ...result }));
+    ready();
+    left({ state: "done", lines: ["Reel Kit's own check: done.", INSTALL_WHY.withoutCutout] });
+    assert.deepEqual(await status(), [INSTALL_SAY.done("1.2.0"), "Reel Kit's own check: done.", INSTALL_WHY.withoutCutout]);
+    // One older than the record, with Reel Kit not ready: said in its own words, as before, not held under the record.
+    rmSync(venvPython(t.home));
+    left({ state: "failed", started: now - 2 * HOUR, ended: now - HOUR, lines: [INSTALL_WHY.leftAsWas] });
+    assert.deepEqual(await status(), [INSTALL_SAY.failed("1.2.0"), INSTALL_WHY.leftAsWas]);
   });
 
   it("says a chat install that ended after the quiet set-up's last record in its own words, not the record's", async () => {

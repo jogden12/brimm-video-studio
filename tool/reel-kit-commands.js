@@ -453,8 +453,10 @@ export async function statusCommand(ctx) {
   const ready = reelKitReady(ctx.home, { alive: ctx.alive });
   // A stale record holds the chore for the rest of the build (upkeep.js reelKitDue), so nothing writes over it. An install result
   // written since is said in its own words, below; a ready Reel Kit whose cutout, or another part, is stale is set up, with what
-  // waits for a newer build and the record's credit once.
-  if (quiet?.state === "stale" && !resultSince(quiet, result)) {
+  // waits for a newer build and the record's credit once. Only a record of this Mac's build is stale here, as quietLine's stuck
+  // record is: a new build tries again, so until its next quiet run status says what it said before these lines.
+  const staleHere = quiet?.state === "stale" && quiet.build === ctx.build?.build;
+  if (staleHere && !resultSince(quiet, result)) {
     if (ready) {
       ctx.say(INSTALL_SAY.done(PIN.version));
       ctx.say(quiet.stage === "cutout" ? INSTALL_SAY.cutoutStale : INSTALL_SAY.partStale);
@@ -491,8 +493,8 @@ export async function statusCommand(ctx) {
   }
   if (result.state === "done") {
     ctx.say(INSTALL_SAY.done(version));
-    // Under a stale record this build's chore no longer runs, so a cutout left for later waits for a newer build.
-    for (const line of lines) ctx.say(line === INSTALL_WHY.withoutCutout && quiet?.state === "stale" ? INSTALL_SAY.cutoutStale : line);
+    // Under a stale record of this build its chore no longer runs, so a cutout left for later waits for a newer build.
+    for (const line of lines) ctx.say(line === INSTALL_WHY.withoutCutout && staleHere ? INSTALL_SAY.cutoutStale : line);
     if (Array.isArray(result.leftOver) && result.leftOver.length) ctx.say(INSTALL_SAY.leftOver);
     sayCredit(ctx, result);
     return 0;
