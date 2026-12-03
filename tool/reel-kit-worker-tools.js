@@ -318,8 +318,8 @@ const BRACKET = /[[\]]/u;
     (its QLt: a word starting with `-` aside, and a few it knows: `dd`'s operands, a setting it takes for safe, and in a command of
     `python`, `node` and the like run by bare name a word whose part before the `=` holds a space), and judges any other as with the
     setting off. The allow list then admits Reel Kit's Python, ffmpeg, ffprobe, HyperFrames' npx and `/bin/cp *`, but Claude Code's own
-    checks refuse a copy with a flag such as `-R` or a source outside the project (F1), and a glob or brace in a path a command writes,
-    so a library card's or effect's copy naming such a path could not run (R3-1). An `=` after a space or ; & | and before a letter is
+    checks refuse a copy with a flag such as `-R` or a source outside the project (F1), or a glob or brace in any path of it (a copy's
+    source counts as written too; it checks only the paths of commands such as cp, mv and rm), so a library card's or effect's copy naming such a path could not run (R3-1). An `=` after a space or ; & | and before a letter is
     also one of what it calls too complex, quoted or not (its zsh check "=cmd", too-complex). */
 const EQUALS = /=/u;
 /** A number range in `<` `>` (`<1-5>`, `<->`): Claude Code 2.1.334 calls a command holding one too complex, quoted or not (its zsh check
