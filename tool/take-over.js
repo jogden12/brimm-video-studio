@@ -503,8 +503,19 @@ function oneFolder(a, b, lstat) {
   }
 }
 
-/** The words of the Applications folder that holds `path` itself, or undefined when neither does. Only the path is looked at. */
-const placeOf = (p, path) => placesOf({ home: p.home, applications: p.applications }).find((place) => resolve(dirname(path)) === resolve(place.dir))?.words;
+/** The words of the Applications folder that holds `path` itself, or undefined when neither does. A Mac's usual disk does not tell
+    capitals from small letters, so the settings can name an Applications folder in other letters: a folder whose path is one of the
+    two in any letters is asked of the disk (`lstat`), by device and inode (oneFolder), and counts only when it is that very folder.
+    So only a folder named as an Applications folder is ever looked at, and on a disk that tells letters apart another folder so
+    named is not one of the two. */
+function placeOf(p, path, lstat) {
+  const dir = resolve(dirname(path));
+  for (const place of placesOf({ home: p.home, applications: p.applications })) {
+    const own = resolve(place.dir);
+    if (dir === own || (dir.toLowerCase() === own.toLowerCase() && oneFolder(dir, own, lstat) === true)) return place.words;
+  }
+  return undefined;
+}
 
 /** The Mac as it is now: kindOf's kind, Studio's copies in the two Applications folders, the copy in use (inUseOf) and the target,
     by begin's rule (targetOf). */
@@ -700,7 +711,7 @@ async function swap(p) {
   // Every other copy goes to the Trash, but the copy now in place and the copy in use, when it is in one of the two Applications
   // folders (it is kept until the finish has ended well). Both are told by device and inode, never by name, so that neither goes
   // however a listing spelt it, and a copy that cannot be looked at, or is gone, stays.
-  const named = inUse !== null && placeOf(p, inUse) !== undefined ? inUse : null;
+  const named = inUse !== null && placeOf(p, inUse, lstat) !== undefined ? inUse : null;
   for (const copy of copies) {
     if (oneFolder(copy.path, target.path, lstat) !== false) continue;
     if (named !== null && oneFolder(copy.path, named, lstat) === true) continue;
@@ -720,7 +731,7 @@ async function swap(p) {
     const updated = got?.outcome === "updated";
     // The copy in use, once the finish has ended well: when it is not the copy now in place, and is still a folder of Studio's.
     if (updated && named !== null && oneFolder(named, target.path, lstat) === false && whatIsAt(named) === "folder" && idOf(p.readInfo, named) === BUNDLE_ID) {
-      say(trashedOr(trash(named, { home }), placeOf(p, named)));
+      say(trashedOr(trash(named, { home }), placeOf(p, named, lstat)));
     }
     endUpdating({ home, kick });
     return updated ? swapEnded(p, TAKE_OVER_SAY.installed(version, build), "installed") : swapEnded(p, TAKE_OVER_SAY.unfinished(version, build, target.words), "unfinished");

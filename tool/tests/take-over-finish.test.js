@@ -1065,10 +1065,12 @@ describe("take-over.js swap", () => {
     // new copy's folder.
     const LOWER = "brimm video studio.app";
     const LOWER_2 = "brimm video studio 2.app";
+    // What a Mac's usual disk finds for a name in other letters, in a path's last two parts: the made-up Applications folder for
+    // "applications", and each copy for its name in small letters.
+    const storedAs = (name) => (name === "applications" ? "Applications" : name === LOWER ? APP_FILE : name === LOWER_2 ? "BRIMM Video Studio 2.app" : name);
     const asMac = (path, options) => {
-      const name = basename(path);
-      const stored = name === LOWER ? APP_FILE : name === LOWER_2 ? "BRIMM Video Studio 2.app" : name;
-      return lstatSync(join(dirname(path), stored), options);
+      const dir = dirname(path);
+      return lstatSync(join(dirname(dir), storedAs(basename(dir)), storedAs(basename(path))), options);
     };
     // A Mac set up from a checkout, so that no copy is in use, or one whose settings name the old copy in small letters.
     for (const setUp of ["checkout", "lower"]) {
@@ -1098,6 +1100,18 @@ describe("take-over.js swap", () => {
       writeFileSync(join(w.old, "Contents", "Info.plist"), plistOf(3));
       const inUse = w.made(w.apps, "BRIMM Video Studio 2.app", { build: 4 });
       w.name(join(w.apps, LOWER_2));
+      const { code, lines } = await w.go(SWAP);
+      assert.equal(code, 0);
+      assert.deepEqual(lines, [SAY.putting, SAY.trashed("Applications"), SAY.finishing, SAY.unfinished("1.0.5", 5, "Applications"), "END unfinished"]);
+      assert.equal(buildIn(inUse), "4", "the copy in use is where it was");
+      assert.deepEqual(inTrash(w), [{ name: APP_FILE, build: "3" }]);
+    });
+    // The settings spell the Applications folder itself in small letters: on a Mac's usual disk that is Applications, so the copy in
+    // use there is kept too until a finish that ends well. This finish fails, and the copy in use is where it was.
+    await withWorld({ lstat: asMac, finishAnswer: { code: "root" } }, async (w) => {
+      writeFileSync(join(w.old, "Contents", "Info.plist"), plistOf(3));
+      const inUse = w.made(w.apps, "BRIMM Video Studio 2.app", { build: 4 });
+      w.name(join(w.root, "applications", "BRIMM Video Studio 2.app"));
       const { code, lines } = await w.go(SWAP);
       assert.equal(code, 0);
       assert.deepEqual(lines, [SAY.putting, SAY.trashed("Applications"), SAY.finishing, SAY.unfinished("1.0.5", 5, "Applications"), "END unfinished"]);
