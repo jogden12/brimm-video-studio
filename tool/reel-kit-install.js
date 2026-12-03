@@ -283,10 +283,10 @@ export const CUTOUT_WHY = Object.freeze({
     takes away a `.new`, and finds a `.old` (a run killed in its swap) whole or not: put back when the cutout is not whole, taken
     away when it is. It holds the Mac's worker lock while it changes anything (taken as a job takes it, let go at the end), unless
     the caller holds it already and says so (`lockHeld`). It stops nothing a dead Reel Kit job left running (render.py, its npx, a
-    `claude`), as a chat's install does since the fix pull request and upkeep's chore does through quietStep's `afterLocks`: a caller
-    that takes this spare up stops those first (reel-kit-worker.js stopLeftOver). `tar` is the program that unpacks the npm tarballs
-    (/usr/bin/tar); `curl` is the one curlFetch downloads with, when no `fetch` is given; `alive` tells a live run; `pin` is PIN (a
-    test gives its own). */
+    `claude`), unlike a chat's install, which stops them since the fix pull request, and upkeep's chore, which stops them through
+    quietStep's `afterLocks`: a caller that takes this spare up stops those first (reel-kit-worker.js stopLeftOver). `tar` is the
+    program that unpacks the npm tarballs (/usr/bin/tar); `curl` is the one curlFetch downloads with, when no `fetch` is given;
+    `alive` tells a live run; `pin` is PIN (a test gives its own). */
 export async function setUpCutout(home, { pin = PIN, tar = "/usr/bin/tar", curl = "/usr/bin/curl", fetch, run = runCaptured, signal, timeoutMs = CUTOUT_MS, lockHeld = false, alive = isRunning } = {}) {
   const say = (state, why = "") => ({ state, why });
   let held = null;
