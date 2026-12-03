@@ -12,6 +12,8 @@ import {
   FINISH_HELD_MS,
   FINISH_TRIES,
   RECORDED,
+  REEL_KIT_REASONS,
+  REEL_KIT_TRIES,
   UPKEEP_LOOK_MS,
   UPKEEP_NOTE_FRESH_MS,
   readNote,
@@ -57,6 +59,10 @@ describe("upkeep's record and its note", () => {
     assert.equal(FINISH_HELD_MS, 86400000);
     assert.deepEqual(ENDED_CODES, ["none", "needs-person", "download", "timeout", "busy", "window"]);
     assert.deepEqual(RECORDED, ["none", "needs-person", "download", "timeout"]);
+    // Reel Kit's: the failed stages in a row that hold the chore a day (here, so that `reelkit status` reads the same number without
+    // loading upkeep.js), and the reasons the chore's answer carries, "" for one that needs none.
+    assert.equal(REEL_KIT_TRIES, 3);
+    assert.deepEqual(REEL_KIT_REASONS, ["", "room", "slice", "stopped", "busy", "updating", "noKit", "notYet", "refused", "failing"]);
   });
 
   it("an empty or broken record reads as the empty one", () => {
@@ -81,7 +87,7 @@ describe("upkeep's record and its note", () => {
 
   it("keeps Reel Kit's record through every other write, and reads one that will not do as null", () => {
     withHome((home) => {
-      const reelKit = { stage: "models", state: "failed", done: 6, total: 11, failures: 2, at: "2026-12-05T13:30:00.000Z", build: 5 };
+      const reelKit = { stage: "models", state: "failed", reason: "failing", done: 6, total: 11, failures: 2, at: "2026-12-05T13:30:00.000Z", build: 5, wholeAt: null };
       assert.equal(writeUpkeep(home, { ...readUpkeep(home), reelKit }), true);
       assert.deepEqual(readUpkeep(home).reelKit, reelKit);
       // Each other write spreads the record it read, as upkeep's run, `ended` and a finish do: Reel Kit's is kept, field for field.
@@ -101,6 +107,18 @@ describe("upkeep's record and its note", () => {
         writeUpkeep(home, { ...readUpkeep(home), reelKit: one });
         assert.deepEqual(readUpkeep(home).reelKit, one, state);
       }
+      // So does each reason the chore's answer carries, and the time it last found Reel Kit whole.
+      for (const reason of REEL_KIT_REASONS) {
+        const one = { ...reelKit, state: "waiting", reason, wholeAt: "2026-12-05T12:00:00.000Z" };
+        writeUpkeep(home, { ...readUpkeep(home), reelKit: one });
+        assert.deepEqual(readUpkeep(home).reelKit, one, reason);
+      }
+      // One written before the chore kept a reason or that time reads as one with neither: reason "" and wholeAt null.
+      const older = Object.fromEntries(Object.entries(reelKit).filter(([key]) => key !== "reason" && key !== "wholeAt"));
+      mkdirSync(dirname(upkeepFile(home)), { recursive: true });
+      writeFileSync(upkeepFile(home), `${JSON.stringify({ ...readUpkeep(home), reelKit: older })}\n`);
+      assert.deepEqual(readUpkeep(home).reelKit, { ...older, reason: "", wholeAt: null });
+      writeUpkeep(home, { ...readUpkeep(home), reelKit });
 
       // One that will not do reads as null, and the rest of the record as it was.
       const kept = readUpkeep(home);
@@ -116,7 +134,14 @@ describe("upkeep's record and its note", () => {
         { at: "yesterday" },
         { at: "2026-12-05T13:30:00Z" },
         { build: 0 },
-        { build: "5" }
+        { build: "5" },
+        { reason: "full" },
+        { reason: "Room" },
+        { reason: 3 },
+        { reason: null },
+        { wholeAt: "yesterday" },
+        { wholeAt: "2026-12-05T12:00:00Z" },
+        { wholeAt: 5 }
       ]) {
         mkdirSync(dirname(upkeepFile(home)), { recursive: true });
         writeFileSync(upkeepFile(home), `${JSON.stringify({ ...kept, reelKit: { ...reelKit, ...bad } })}\n`);

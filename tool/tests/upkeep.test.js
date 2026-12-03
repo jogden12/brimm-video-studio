@@ -17,13 +17,12 @@ import { kindOf } from "../setup/checks.js";
 import { writeSetUp } from "../set-up.js";
 import { writeSettings } from "../settings.js";
 import { runLockFile, takeRunLock } from "../run-lock.js";
-import { readUpkeep, upkeepNoteFile, writeUpkeep } from "../upkeep-record.js";
+import { REEL_KIT_TRIES, readUpkeep, upkeepNoteFile, writeUpkeep } from "../upkeep-record.js";
 import {
   CHORE_END_MS,
   FINISH_STALL_MS,
   REEL_KIT_HELD_MS,
   REEL_KIT_RETRY_MS,
-  REEL_KIT_TRIES,
   afterReelKit,
   engineEnv,
   engineFinish,
@@ -1093,12 +1092,12 @@ describe("Reel Kit's quiet chore", () => {
     assert.equal(REEL_KIT_RETRY_MS, 3600000);
     assert.equal(REEL_KIT_HELD_MS, 86400000);
     assert.equal(REEL_KIT_TRIES, 3);
-    let answer = { state: "failed", stage: "models", done: 6, total: 11, code: null };
+    let answer = { state: "failed", stage: "models", reason: "failing", done: 6, total: 11, code: null };
     let w = world({ reelKit: async () => answer });
     try {
       await run(w);
-      assert.deepEqual(readUpkeep(w.home).reelKit, { stage: "models", state: "failed", done: 6, total: 11, failures: 1, at: at(NOW), build: 5 });
-      assert.deepEqual(w.out.told, ["Reel Kit: models failed"]);
+      assert.deepEqual(readUpkeep(w.home).reelKit, { stage: "models", state: "failed", reason: "failing", done: 6, total: 11, failures: 1, at: at(NOW), build: 5, wholeAt: null });
+      assert.deepEqual(w.out.told, ["Reel Kit: models failed (failing)"]);
       // Within the hour it waits; once the hour is up it is tried again.
       await run(w, { now: () => NOW + HOUR - 1 });
       assert.equal(w.calls.reelKit.length, 1);
@@ -1107,15 +1106,15 @@ describe("Reel Kit's quiet chore", () => {
       assert.equal(readUpkeep(w.home).reelKit.failures, 2);
       await run(w, { now: () => NOW + 2 * HOUR });
       assert.equal(w.calls.reelKit.length, 3);
-      assert.deepEqual(readUpkeep(w.home).reelKit, { stage: "models", state: "failed", done: 6, total: 11, failures: 3, at: at(NOW + 2 * HOUR), build: 5 });
+      assert.deepEqual(readUpkeep(w.home).reelKit, { stage: "models", state: "failed", reason: "failing", done: 6, total: 11, failures: 3, at: at(NOW + 2 * HOUR), build: 5, wholeAt: null });
       // Three in a row: held for a day from the last.
       for (const later of [3 * HOUR + 1, 12 * HOUR, 2 * HOUR + REEL_KIT_HELD_MS - 1]) await run(w, { now: () => NOW + later });
       assert.equal(w.calls.reelKit.length, 3);
       // A day after the last it is tried again, and a stage set up sets the failures back to 0.
-      answer = { state: "done", stage: "models", done: 7, total: 11, code: null };
+      answer = { state: "done", stage: "models", reason: "", done: 7, total: 11, code: null };
       await run(w, { now: () => NOW + 2 * HOUR + REEL_KIT_HELD_MS });
       assert.equal(w.calls.reelKit.length, 4);
-      assert.deepEqual(readUpkeep(w.home).reelKit, { stage: "models", state: "done", done: 7, total: 11, failures: 0, at: at(NOW + 2 * HOUR + REEL_KIT_HELD_MS), build: 5 });
+      assert.deepEqual(readUpkeep(w.home).reelKit, { stage: "models", state: "done", reason: "", done: 7, total: 11, failures: 0, at: at(NOW + 2 * HOUR + REEL_KIT_HELD_MS), build: 5, wholeAt: null });
       // A stage set up is followed by the next at the next quiet run.
       await run(w, { now: () => NOW + 2 * HOUR + REEL_KIT_HELD_MS + 900000 });
       assert.equal(w.calls.reelKit.length, 5);
@@ -1125,10 +1124,10 @@ describe("Reel Kit's quiet chore", () => {
     }
 
     // A download that failed: upkeep's log says curl's code.
-    w = world({ reelKit: async () => ({ state: "failed", stage: "models", done: 6, total: 11, code: 22 }) });
+    w = world({ reelKit: async () => ({ state: "failed", stage: "models", reason: "failing", done: 6, total: 11, code: 22 }) });
     try {
       await run(w);
-      assert.deepEqual(w.out.told, ["Reel Kit: models failed (curl 22)"]);
+      assert.deepEqual(w.out.told, ["Reel Kit: models failed (failing, curl 22)"]);
       assert.equal(readUpkeep(w.home).reelKit.failures, 1);
     } finally {
       w.cleanup();
@@ -1136,10 +1135,10 @@ describe("Reel Kit's quiet chore", () => {
 
     // Stale: what came down is not what the pin names, which only a new build's pin moves. It is not fetched again on this build,
     // however long it waits; the next build, once it is finished, is looked at at once.
-    w = world({ reelKit: async () => ({ state: "stale", stage: "models", done: 6, total: 11, code: null }) });
+    w = world({ reelKit: async () => ({ state: "stale", stage: "models", reason: "", done: 6, total: 11, code: null }) });
     try {
       await run(w);
-      assert.deepEqual(readUpkeep(w.home).reelKit, { stage: "models", state: "stale", done: 6, total: 11, failures: 0, at: at(NOW), build: 5 });
+      assert.deepEqual(readUpkeep(w.home).reelKit, { stage: "models", state: "stale", reason: "", done: 6, total: 11, failures: 0, at: at(NOW), build: 5, wholeAt: null });
       assert.deepEqual(w.out.told, ["Reel Kit: models stale"]);
       for (const later of [HOUR, REEL_KIT_HELD_MS + 1, 30 * REEL_KIT_HELD_MS]) await run(w, { now: () => NOW + later });
       assert.equal(w.calls.reelKit.length, 1);
@@ -1161,9 +1160,83 @@ describe("Reel Kit's quiet chore", () => {
     // A time the clock has since gone back from by more than the limit is old, as the finish's and the look's are.
     assert.equal(reelKitDue(fresh, B5, NOW - REEL_KIT_HELD_MS - 1), true);
     for (const state of ["done", "skipped", "waiting"]) assert.equal(reelKitDue({ ...fresh, state }, B5, NOW), true, state);
-    assert.deepEqual(afterReelKit({ ...fresh, state: "failed", failures: 2 }, { state: "failed", stage: "gsap", done: 5, total: 11, code: 6 }, B5, NOW), { stage: "gsap", state: "failed", done: 5, total: 11, failures: 3, at: at(NOW), build: 5 });
-    assert.deepEqual(afterReelKit(null, { state: "failed", stage: "", done: 0, total: 0, code: null }, B5, NOW), { stage: "", state: "failed", done: 0, total: 0, failures: 1, at: at(NOW), build: 5 });
-    assert.deepEqual(afterReelKit({ ...fresh, failures: 2 }, { state: "waiting", stage: "models", done: 6, total: 11, code: null }, B5, NOW), { stage: "models", state: "waiting", done: 6, total: 11, failures: 0, at: at(NOW), build: 5 });
+    assert.deepEqual(afterReelKit({ ...fresh, state: "failed", failures: 2 }, { state: "failed", stage: "gsap", reason: "failing", done: 5, total: 11, code: 6 }, B5, NOW), { stage: "gsap", state: "failed", reason: "failing", done: 5, total: 11, failures: 3, at: at(NOW), build: 5, wholeAt: null });
+    assert.deepEqual(afterReelKit(null, { state: "failed", stage: "", reason: "failing", done: 0, total: 0, code: null }, B5, NOW), { stage: "", state: "failed", reason: "failing", done: 0, total: 0, failures: 1, at: at(NOW), build: 5, wholeAt: null });
+    assert.deepEqual(afterReelKit({ ...fresh, failures: 2 }, { state: "waiting", stage: "models", reason: "slice", done: 6, total: 11, code: null }, B5, NOW), { stage: "models", state: "waiting", reason: "slice", done: 6, total: 11, failures: 0, at: at(NOW), build: 5, wholeAt: null });
+  });
+
+  it("afterReelKit keeps how far it got across answers that did not look, the failures in a row across those that made no try, and when it was whole", () => {
+    const B5 = { ...INSTALLED };
+    /** The chore's answer: its state and reason, and the stage, how far, and a download's code when they are given. */
+    const answer = (state, reason, stage = "", done = 0, total = 0, code = null) => ({ state, stage, reason, done, total, code });
+    const prev = { stage: "models", state: "failed", reason: "failing", done: 6, total: 11, failures: 2, at: at(NOW - HOUR), build: 5, wholeAt: null };
+    // Each row: the answer, then the record's done, total and failures after it.
+    const rows = [
+      // Answers that did not look keep how far it got, and made no try: busy, updating, and a zip Dropbox has not brought down whole.
+      [answer("skipped", "busy"), 6, 11, 2],
+      [answer("skipped", "updating"), 6, 11, 2],
+      [answer("waiting", "notYet"), 6, 11, 2],
+      // No zip (the switch off), and a zip or kit that will not do: their own 0 and 0, so that she hears Reel Kit isn't set up, never
+      // that it is being set up. A skip is no try; a refusal is a failure.
+      [answer("skipped", "noKit"), 0, 0, 2],
+      [answer("failed", "refused"), 0, 0, 3],
+      // A stage that failed is one more in a row; a wait for room made no try; a slice or a stop went on, and so did the rest.
+      [answer("failed", "failing", "models", 6, 11, 22), 6, 11, 3],
+      [answer("waiting", "room", "models", 6, 11), 6, 11, 2],
+      [answer("waiting", "slice", "models", 6, 11), 6, 11, 0],
+      [answer("waiting", "stopped", "models", 6, 11), 6, 11, 0],
+      [answer("done", "", "models", 7, 11), 7, 11, 0],
+      [answer("fresh", "", "", 11, 11), 11, 11, 0],
+      [answer("stale", "", "models", 6, 11), 6, 11, 0]
+    ];
+    for (const [got, done, total, failures] of rows) {
+      const label = `${got.state} ${got.reason}`;
+      const wholeAt = got.state === "fresh" ? at(NOW) : null;
+      assert.deepEqual(afterReelKit(prev, got, B5, NOW), { stage: got.stage, state: got.state, reason: got.reason, done, total, failures, at: at(NOW), build: 5, wholeAt }, label);
+    }
+    // With no record before, an answer that did not look has nothing to keep.
+    assert.deepEqual(afterReelKit(null, answer("skipped", "busy"), B5, NOW), { stage: "", state: "skipped", reason: "busy", done: 0, total: 0, failures: 0, at: at(NOW), build: 5, wholeAt: null });
+    // A reason that is not one of the chore's, or none (an older stand-in's), is kept as "".
+    for (const reason of ["full", undefined]) assert.equal(afterReelKit(prev, answer("done", reason, "kit", 1, 11), B5, NOW).reason, "", String(reason));
+
+    // When it was last found whole: the time of an answer that found it so (fresh, or done with every part here), kept by later answers
+    // until one finds a part missing, so that a skip, a wait or a failure with every part here never brings an older install result back.
+    const W = at(NOW - 2 * HOUR);
+    const whole = { stage: "", state: "fresh", reason: "", done: 11, total: 11, failures: 0, at: W, build: 5, wholeAt: W };
+    for (const got of [answer("skipped", "busy"), answer("skipped", "updating"), answer("waiting", "notYet"), answer("skipped", "noKit"), answer("failed", "refused"), answer("failed", "failing", "bin", 11, 11)]) {
+      assert.equal(afterReelKit(whole, got, B5, NOW).wholeAt, W, `${got.state} ${got.reason}`);
+    }
+    for (const got of [answer("fresh", "", "", 11, 11), answer("done", "", "bin", 11, 11), answer("done", "", "cutout", 11, 11)]) {
+      assert.equal(afterReelKit(whole, got, B5, NOW).wholeAt, at(NOW), `${got.state} ${got.stage}`);
+      assert.equal(afterReelKit(null, got, B5, NOW).wholeAt, at(NOW), `${got.state} ${got.stage}`);
+    }
+    for (const got of [answer("done", "", "models", 10, 11), answer("waiting", "room", "cutout", 10, 11), answer("failed", "failing", "final", 9, 11), answer("stale", "", "models", 6, 11)]) {
+      assert.equal(afterReelKit(whole, got, B5, NOW).wholeAt, null, `${got.state} ${got.reason}`);
+    }
+  });
+
+  it("upkeep's log names the chore's reason in its fixed words, with a download's curl code beside it", async () => {
+    const answer = (state, reason, stage = "", done = 0, total = 0, code = null) => ({ state, stage, reason, done, total, code });
+    for (const [got, line] of [
+      [answer("waiting", "room", "bin", 8, 11), "Reel Kit: bin waiting (room)"],
+      [answer("waiting", "slice", "whisper", 7, 11), "Reel Kit: whisper waiting (slice)"],
+      [answer("failed", "failing", "models", 6, 11, 22), "Reel Kit: models failed (failing, curl 22)"],
+      [answer("skipped", "busy"), "Reel Kit: - skipped (busy)"],
+      [answer("skipped", "noKit"), "Reel Kit: - skipped (noKit)"],
+      [answer("waiting", "notYet"), "Reel Kit: - waiting (notYet)"],
+      [answer("failed", "refused"), "Reel Kit: - failed (refused)"],
+      [answer("done", "", "kit", 1, 11), "Reel Kit: kit done"],
+      [answer("fresh", "", "", 11, 11), "Reel Kit: - fresh"]
+    ]) {
+      const w = world({ reelKit: async () => got });
+      try {
+        await run(w);
+        assert.deepEqual(w.out.told, [line]);
+        assert.equal(readUpkeep(w.home).reelKit.reason, got.reason, line);
+      } finally {
+        w.cleanup();
+      }
+    }
   });
 
   it("a whole Reel Kit is not looked at again for a day, unless the build changed", async () => {
@@ -1191,8 +1264,8 @@ describe("Reel Kit's quiet chore", () => {
 
   it("the chore takes the kit from kitInHand, always takes its scratch away, and never throws", async () => {
     const signal = new AbortController().signal;
-    const DONE = { state: "done", stage: "kit", why: "", done: 1, total: 11, code: null };
-    const FAILED = { state: "failed", stage: "", done: 0, total: 0, code: null };
+    const DONE = { state: "done", stage: "kit", why: "", reason: "", done: 1, total: 11, code: null };
+    const FAILED = { state: "failed", stage: "", reason: "failing", done: 0, total: 0, code: null };
     /** A stand-in for reel-kit-install.js: kitInHand answers `hand`, quietStep answers as `step` does, and each call is written down. */
     const kit = (hand, step = async () => DONE) => {
       const seen = { hand: [], step: [], taken: [] };
@@ -1206,24 +1279,29 @@ describe("Reel Kit's quiet chore", () => {
     const programs = { node: "/A/node", npm: "/A/npm", curl: "/usr/bin/curl" };
     const chore = (k, more = {}) => reelKitChore({ home: "/h", root: "/R", tools: "/A", signal, load: k.load, programs, ...more });
 
-    // No zip: skipped, and no stage is asked for.
+    // No zip: skipped, its reason noKit (the switch is off), and no stage is asked for.
     let k = kit({ from: "none" });
-    assert.deepEqual(await chore(k), { state: "skipped", stage: "", done: 0, total: 0, code: null });
+    assert.deepEqual(await chore(k), { state: "skipped", stage: "", reason: "noKit", done: 0, total: 0, code: null });
     assert.deepEqual(k.seen.hand, [{ home: "/h", root: "/R" }]);
     assert.deepEqual([k.seen.step, k.seen.taken], [[], []]);
-    // Still coming down in Dropbox: waiting. Something at the zip's name that will not do: failed.
+    // Still coming down in Dropbox: waiting, its reason notYet. Something at the zip's name that will not do: failed, refused. Any
+    // other answer of kitInHand: failed, failing.
     k = kit({ from: "not-yet" });
-    assert.deepEqual(await chore(k), { state: "waiting", stage: "", done: 0, total: 0, code: null });
+    assert.deepEqual(await chore(k), { state: "waiting", stage: "", reason: "notYet", done: 0, total: 0, code: null });
     assert.equal(k.seen.step.length, 0);
     k = kit({ from: "refused", why: "That zip couldn't be opened." });
+    assert.deepEqual(await chore(k), { ...FAILED, reason: "refused" });
+    assert.equal(k.seen.step.length, 0);
+    k = kit({ from: "maybe" });
     assert.deepEqual(await chore(k), FAILED);
     assert.equal(k.seen.step.length, 0);
 
-    // The shared zip unpacked, or the kit on this Mac: one stage, with the chore's signal, and the scratch taken away after.
+    // The shared zip unpacked, or the kit on this Mac: one stage, with the chore's signal, and the scratch taken away after. quietStep's
+    // reason is passed on, and its `why` is not.
     const drop = { ok: true, kit: "/h/BRIMM Video Work/.toolchain/incoming/0a1b/skills/reel-kit", scratch: "/h/BRIMM Video Work/.toolchain/incoming/0a1b" };
     for (const from of ["shared", "here"]) {
-      k = kit({ from, drop }, async () => ({ ...DONE, state: "failed", stage: "models", why: "A line.", done: 6, code: 22 }));
-      assert.deepEqual(await chore(k), { state: "failed", stage: "models", done: 6, total: 11, code: 22 }, from);
+      k = kit({ from, drop }, async () => ({ ...DONE, state: "failed", stage: "models", why: "A line.", reason: "failing", done: 6, code: 22 }));
+      assert.deepEqual(await chore(k), { state: "failed", stage: "models", reason: "failing", done: 6, total: 11, code: 22 }, from);
       assert.equal(k.seen.step.length, 1, from);
       const [args] = k.seen.step;
       assert.equal(args.home, "/h", from);
@@ -1260,7 +1338,7 @@ describe("Reel Kit's quiet chore", () => {
       mkdirSync(tools, { recursive: true });
       for (const name of ["node", "npm", "ffmpeg", "ffprobe"]) writeFileSync(join(tools, name), "");
       k = kit({ from: "shared", drop });
-      assert.deepEqual(await reelKitChore({ home: join(dir, "home"), root: "/R", tools, signal, load: k.load }), { state: "done", stage: "kit", done: 1, total: 11, code: null });
+      assert.deepEqual(await reelKitChore({ home: join(dir, "home"), root: "/R", tools, signal, load: k.load }), { state: "done", stage: "kit", reason: "", done: 1, total: 11, code: null });
       assert.deepEqual(k.seen.step[0].programs, {
         node: join(tools, "node"),
         npm: join(tools, "npm"),
@@ -1285,7 +1363,7 @@ describe("Reel Kit's quiet chore", () => {
       const started = made.reelKit({ root: w.root });
       assert.equal(chore.running, started);
       // No shared zip in this BRIMM Video: the chore skips, and nothing is set up.
-      assert.deepEqual(await started, { state: "skipped", stage: "", done: 0, total: 0, code: null });
+      assert.deepEqual(await started, { state: "skipped", stage: "", reason: "noKit", done: 0, total: 0, code: null });
     } finally {
       w.cleanup();
     }

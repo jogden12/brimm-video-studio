@@ -378,10 +378,10 @@ export const QUIET_ROOM = 2000000000;
 export const QUIET_FLOOR = 10000000000;
 
 /** What quietStep says, each a fixed line, never a path: why it did nothing, why it waits, or that Reel Kit is whole. A stage that
-    fails says its own line (INSTALL_WHY's). `notYet` is the chore's (upkeep.js), while the shared zip is still coming down. */
+    fails says its own line (INSTALL_WHY's). Each comes with a fixed reason of its own (upkeep-record.js REEL_KIT_REASONS), which is
+    what upkeep's chore keeps: it keeps no line. */
 export const QUIET_WHY = Object.freeze({
   noKit: "There is no Reel Kit in BRIMM Video to set up, so nothing was done.",
-  notYet: "Reel Kit's files are still coming down to this Mac in Dropbox, so nothing was done yet.",
   busy: "Reel Kit is in use on this Mac, so it is set up another time.",
   room: "This Mac has too little room for the next part of Reel Kit, so it waits.",
   slice: "That part of Reel Kit is still coming down, and goes on at the next quiet moment.",
@@ -449,7 +449,8 @@ export const SHARED_KIT = ".reel-kit";
     laptop's upkeep sets that Reel Kit up from it, by itself (kitInHand). */
 export const sharedKitZip = (root, pin = PIN) => join(root, SHARED_KIT, `reel-kit-${pin.version}.zip`);
 
-/** Why what is at the shared zip's name is not taken: never a path. The chore only records that it failed (upkeep.js reelKitChore). */
+/** Why what is at the shared zip's name is not taken: never a path. The chore keeps only that it was refused (its reason "refused",
+    upkeep.js reelKitChore), in upkeep's record and log. */
 const SHARED_WHY = Object.freeze({
   notFile: "What is in BRIMM Video in place of Reel Kit's zip isn't a file, so nothing was set up from it: ask Jason.",
   unread: "Reel Kit's zip in BRIMM Video couldn't be read, so nothing was set up from it: ask Jason."
@@ -520,12 +521,14 @@ export function kitInHand({ home, root, pin = PIN, whole = isWhole, unzip } = {}
 
 /** Sets the pinned Reel Kit up with nobody there, one stage a call (Jason's "By itself, quietly"): upkeep's quiet chore calls it on a
     quiet run that takes no update, with the kit in hand (`drop`: kitInHand's, the kit on this Mac at the pin, or the shared zip as
-    reel-kit-drop.js readDrop read it). Resolves `{ state, stage, why, done, total, code }` and never throws. `state` is "fresh"
-    (Reel Kit is whole, and nothing changed: QUIET_WHY.whole), "done" (`stage` was set up and kept), "skipped" (`why` QUIET_WHY's
-    noKit, busy or updating: nothing was done), "waiting" (room, slice or stopped: `stage` waits), "failed" (installPlan's refusal,
-    or the stage's own line, INSTALL_WHY's) or "stale" (what came down is not what the pin names, which only a new build follows, so
-    the chore does not try it again on this build); `stage` an id of QUIET_ORDER or ""; `done` how many of QUIET_ORDER's `total` are
-    here (both 0 until it has looked); `code` the exit code of a download that failed (curl's), else null.
+    reel-kit-drop.js readDrop read it). Resolves `{ state, stage, why, reason, done, total, code }` and never throws. `state` is
+    "fresh" (Reel Kit is whole, and nothing changed: QUIET_WHY.whole), "done" (`stage` was set up and kept), "skipped" (`why`
+    QUIET_WHY's noKit, busy or updating: nothing was done), "waiting" (room, slice or stopped: `stage` waits), "failed" (installPlan's
+    refusal, or the stage's own line, INSTALL_WHY's) or "stale" (what came down is not what the pin names, which only a new build
+    follows, so the chore does not try it again on this build); `stage` an id of QUIET_ORDER or ""; `reason` the fixed word upkeep's
+    record keeps (upkeep-record.js REEL_KIT_REASONS): a skip's or a wait's own (noKit, busy, updating, room, slice, stopped),
+    "refused" for installPlan's refusal, "failing" for any other failure, and "" for fresh, done and stale; `done` how many of
+    QUIET_ORDER's `total` are here (both 0 until it has looked); `code` the exit code of a download that failed (curl's), else null.
     In order: no kit in hand, or a home that is not a whole path, is skipped; a plan installPlan refuses fails; it takes Reel Kit's
     install lock, then, unless the caller holds it already (`lockHeld`), the Mac's worker lock, either held by another run being
     busy; with both held, an update's live marker is skipped; then what a run killed half way left is put right (recoverAll) and its
@@ -564,7 +567,7 @@ export async function quietStep({ home, drop, programs, pin = PIN, mode = "insta
   let at = "";
   let done = 0;
   let total = 0;
-  const say = (state, why = "", code = null) => ({ state, stage: at, why, done, total, code });
+  const say = (state, reason, why = "", code = null) => ({ state, stage: at, why, reason, done, total, code });
   const held = [];
   let ctx = null;
   let current = null;
@@ -586,18 +589,18 @@ export async function quietStep({ home, drop, programs, pin = PIN, mode = "insta
     return make();
   };
   try {
-    if (typeof home !== "string" || !isAbsolute(home) || !drop?.ok) return say("skipped", QUIET_WHY.noKit);
+    if (typeof home !== "string" || !isAbsolute(home) || !drop?.ok) return say("skipped", "noKit", QUIET_WHY.noKit);
     const plan = installPlan({ home, drop, pin, mode });
-    if (plan.refused) return say("failed", plan.refused);
+    if (plan.refused) return say("failed", "refused", plan.refused);
     // Reel Kit's install lock keeps a chat's install and every job off (idleWhy says Reel Kit is being set up); the worker lock is
     // the Mac's one Reel Kit run.
     for (const lock of lockHeld ? [installLockFile(home)] : [installLockFile(home), workerLockOf(home)]) {
       mkdirSync(dirname(lock), { recursive: true });
       const took = takeEpisodeLock(lock, QUIET_COMMAND, alive);
-      if (!took.taken) return say("skipped", QUIET_WHY.busy);
+      if (!took.taken) return say("skipped", "busy", QUIET_WHY.busy);
       held.push({ lock, text: took.text });
     }
-    if (updatingWhy({ home, now: now() }) !== "") return say("skipped", QUIET_WHY.updating);
+    if (updatingWhy({ home, now: now() }) !== "") return say("skipped", "updating", QUIET_WHY.updating);
     const fetchWith = fetch ?? curlFetch({ curl: programs?.curl, home });
     // `parts`: a stage's whole downloads are kept in their parts until the stage is kept (reel-kit-stages.js fetchChecked).
     ctx = { ...contextOf({ home, drop, pin: plan.pin, programs: withPrograms(programs), run, fetch: fetchWith, signal: stop.signal }), parts: [] };
@@ -615,14 +618,14 @@ export async function quietStep({ home, drop, programs, pin = PIN, mode = "insta
       if (made !== "skipped" || ctx.journal.length > 0) {
         commit(ctx);
         dropParts(ctx);
-        return say("done");
+        return say("done", "");
       }
       try {
         takeAway(ctx, ctx.paths.downloads);
       } catch {
         // Parts that can't be taken away now are taken away at the next whole call.
       }
-      return { ...say("fresh", QUIET_WHY.whole), stage: "" };
+      return { ...say("fresh", "", QUIET_WHY.whole), stage: "" };
     }
 
     at = missing[0];
@@ -633,8 +636,8 @@ export async function quietStep({ home, drop, programs, pin = PIN, mode = "insta
       room = 0;
     }
     // A disk that can't be asked counts as too little room, as Studio Check counts it.
-    if (!(room >= QUIET_FLOOR + QUIET_ROOM)) return say("waiting", QUIET_WHY.room);
-    if (signal?.aborted) return say("waiting", QUIET_WHY.stopped);
+    if (!(room >= QUIET_FLOOR + QUIET_ROOM)) return say("waiting", "room", QUIET_WHY.room);
+    if (signal?.aborted) return say("waiting", "stopped", QUIET_WHY.stopped);
     try {
       keepAwake(process.pid);
     } catch {
@@ -651,14 +654,14 @@ export async function quietStep({ home, drop, programs, pin = PIN, mode = "insta
     commit(ctx);
     dropParts(ctx);
     done += 1;
-    return say("done");
+    return say("done", "");
   } catch (e) {
-    if (!putBack()) return say("failed", INSTALL_WHY.notPutBack, e?.curl ?? null);
-    if (stop.signal.aborted) return say("waiting", timedOut ? QUIET_WHY.slice : QUIET_WHY.stopped);
+    if (!putBack()) return say("failed", "failing", INSTALL_WHY.notPutBack, e?.curl ?? null);
+    if (stop.signal.aborted) return timedOut ? say("waiting", "slice", QUIET_WHY.slice) : say("waiting", "stopped", QUIET_WHY.stopped);
     // A fault before any stage began: in putting right what a killed run left, or before it had the locks.
-    if (!at) return say("failed", ctx ? INSTALL_WHY.notPutBack : INSTALL_WHY.failed("Reel Kit"));
-    if (e?.stale) return say("stale", e.line, e.curl ?? null);
-    return say("failed", e?.line ?? INSTALL_WHY.failed((current ?? stagesOf(at)[0]).words(ctx)), e?.curl ?? null);
+    if (!at) return say("failed", "failing", ctx ? INSTALL_WHY.notPutBack : INSTALL_WHY.failed("Reel Kit"));
+    if (e?.stale) return say("stale", "", e.line, e.curl ?? null);
+    return say("failed", "failing", e?.line ?? INSTALL_WHY.failed((current ?? stagesOf(at)[0]).words(ctx)), e?.curl ?? null);
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener?.("abort", onStop);

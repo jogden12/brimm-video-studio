@@ -92,7 +92,7 @@ import { workFolder } from "./settings.js";
 import { releaseEpisodeLock, runningRun, startDetached, takeEpisodeLock } from "./detached.js";
 import { caffeinate, thisCheckout } from "./filing.js";
 import { findPrograms } from "./unedited.js";
-import { readUpkeep } from "./upkeep-record.js";
+import { REEL_KIT_TRIES, readUpkeep } from "./upkeep-record.js";
 
 /** A version as it is said after "Reel Kit": with its space, or nothing when it isn't known. */
 const v = (version) => (version ? ` ${version}` : "");
@@ -114,6 +114,8 @@ export const INSTALL_SAY = Object.freeze({
   busy: `Reel Kit is working on an edit on this Mac, so nothing was set up. Once it's done (say "how are the Reel Kit edits going?" to follow it), drag the download into this chat again.`,
   beside: (version, inUse) => `Reel Kit ${version} is installed beside ${inUse}. It is used once its pin is merged and its checks pass.`,
   quiet: (version, done, total) => `Reel Kit${v(version)} is being set up on this Mac by itself, a part at a time while the Mac is quiet: ${done} of ${total} parts are done.`,
+  room: (version, done, total) => `Reel Kit${v(version)} is set up part way on this Mac (${done} of ${total} parts) and needs more free room on it to go on: ask Jason.`,
+  stuck: (version, done, total) => `Reel Kit${v(version)} couldn't be set up by itself on this Mac (${done} of ${total} parts are done): ask Jason.`,
   stale: (version) => `Reel Kit${v(version)} waits on this Mac for a newer BRIMM Video Studio: one of the files it needs is no longer the one this version names. Ask Jason.`,
 });
 
@@ -169,20 +171,31 @@ const writeInstallResult = (home, result) => writeWhole(installResultFile(home),
 /** The live run that holds the install's lock, or null. */
 const installRunning = (ctx) => runningRun(ctx.home, "", ctx.alive, installLockFile(ctx.home));
 
-/** What upkeep's quiet chore last came to on this Mac (upkeep-record.js: { stage, state, done, total, … }), or null. */
+/** What upkeep's quiet chore last came to on this Mac (upkeep-record.js: { stage, state, reason, done, total, failures, at, … }), or
+    null. */
 const quietOf = (ctx) => readUpkeep(ctx.home).reelKit;
 /** Whether upkeep's quiet chore is under way: some of Reel Kit's parts set up and some not, and not stale, which waits for a newer
     build and so is not being set up. */
 const underWay = (quiet) => Boolean(quiet) && quiet.state !== "stale" && quiet.total > 0 && quiet.done < quiet.total;
+/** What she hears of upkeep's quiet chore while it is under way, and her edit's line beside it: { say, edit }, or null when it is not
+    under way. While Reel Kit is not ready (`ready`), a chore that waits for more free room, and one whose tries failed REEL_KIT_TRIES
+    times or more in a row, can't go on by itself: each says how far it got and to ask Jason, and an edit is told Reel Kit isn't set
+    up. Any other is being set up, a part at a time, and so is a ready Reel Kit whose cutout is still to come after its own check. */
+function quietLine(quiet, ready) {
+  if (!underWay(quiet)) return null;
+  if (!ready && quiet.state === "waiting" && quiet.reason === "room") return { say: INSTALL_SAY.room(PIN.version, quiet.done, quiet.total), edit: EDIT_SAY.notSetUp };
+  if (!ready && quiet.failures >= REEL_KIT_TRIES) return { say: INSTALL_SAY.stuck(PIN.version, quiet.done, quiet.total), edit: EDIT_SAY.notSetUp };
+  return { say: INSTALL_SAY.quiet(PIN.version, quiet.done, quiet.total), edit: EDIT_SAY.settingUp };
+}
 /** When an install's result was written, in milliseconds: when it ended, or, for one with no end (starting, or at work when it died
     on the way), when it started; NaN when it says neither. */
 const resultAt = (result) => (Number.isFinite(result?.ended) ? result.ended : Number.isFinite(result?.started) ? result.started : NaN);
-/** Whether upkeep's quiet chore found Reel Kit whole (fresh, or a stage done with every part of its total here) after the install's
-    result was written: the chore's word is then the newer, so a chat install that failed, died on the way, or ended without its
-    cutout (CI-6) before the chore set Reel Kit up is not said as if it were still so. A result written after it is said, and so is
-    one with no time, since which came first can't be told. */
-const wholeSince = (quiet, result) =>
-  Boolean(quiet) && (quiet.state === "fresh" || quiet.state === "done") && quiet.total > 0 && quiet.done === quiet.total && Date.parse(quiet.at) > resultAt(result);
+/** Whether upkeep's quiet chore last found Reel Kit whole (its record's wholeAt: fresh, or a stage done with every part of its total
+    here, kept by later answers until one finds a part missing) after the install's result was written: the chore's word is then the
+    newer, so a chat install that failed, died on the way, or ended without its cutout (CI-6) before the chore set Reel Kit up is not
+    said as if it were still so, nor after a later run that did not look, or waited or failed with every part here. A result written
+    after it is said, and so is one with no time, since which came first can't be told. */
+const wholeSince = (quiet, result) => typeof quiet?.wholeAt === "string" && Date.parse(quiet.wholeAt) > resultAt(result);
 
 /** What a test gives in place of this Mac's own. */
 const kitOf = (ctx) => ctx.deps?.reelKit ?? {};
@@ -344,9 +357,10 @@ function sayCredit(ctx, result) {
 
 /** `reelkit status`: the install's state. At work (and at which step), starting, done with its lines (and Reel Kit's credit line, the
     first time it is said), failed with why, or none. Before the install's result, what upkeep's quiet chore came to, since it writes
-    no install result: waiting for a newer build (stale), under way (how many parts of how many are done), or, with Reel Kit ready and
-    no install result, set up; so too with Reel Kit ready and an install result older than the chore's finding it whole (wholeSince),
-    with the credit line of a done one if it was not said yet. Writes nothing but that the credit line was said. */
+    no install result: waiting for a newer build (stale), under way (quietLine: how many parts of how many are done, or, while Reel
+    Kit is not ready, that it needs more free room or couldn't be set up by itself), or, with Reel Kit ready and no install result, set
+    up; so too with Reel Kit ready and an install result older than the chore's last finding it whole (wholeSince), with the credit
+    line of a done one if it was not said yet. Writes nothing but that the credit line was said. */
 export async function statusCommand(ctx) {
   const result = readInstallResult(ctx.home);
   const version = typeof result?.kit === "string" ? result.kit : "";
@@ -359,11 +373,13 @@ export async function statusCommand(ctx) {
     ctx.say(INSTALL_SAY.stale(PIN.version));
     return 0;
   }
-  if (underWay(quiet)) {
-    ctx.say(INSTALL_SAY.quiet(PIN.version, quiet.done, quiet.total));
+  const ready = reelKitReady(ctx.home, { alive: ctx.alive });
+  const line = quietLine(quiet, ready);
+  if (line) {
+    ctx.say(line.say);
     return 0;
   }
-  if ((!result || wholeSince(quiet, result)) && reelKitReady(ctx.home, { alive: ctx.alive })) {
+  if ((!result || wholeSince(quiet, result)) && ready) {
     ctx.say(INSTALL_SAY.done(PIN.version));
     if (result?.state === "done") sayCredit(ctx, result);
     return 0;
@@ -621,10 +637,12 @@ function startWords(words) {
 }
 
 /** "" when this Mac's Reel Kit may run a job (reel-kit-install.js reelKitReady), else her line: being set up (an install runs, or
-    upkeep's quiet chore is under way, which is true between its parts too), or not set up. */
+    upkeep's quiet chore is under way, which is true between its parts too), or not set up, which is also the line while the chore
+    can't go on by itself (quietLine: it waits for more free room, or its tries failed REEL_KIT_TRIES times in a row). */
 function notReady(ctx) {
   if (reelKitReady(ctx.home, { alive: ctx.alive })) return "";
-  return installRunning(ctx) || underWay(quietOf(ctx)) ? EDIT_SAY.settingUp : EDIT_SAY.notSetUp;
+  if (installRunning(ctx)) return EDIT_SAY.settingUp;
+  return quietLine(quietOf(ctx), false)?.edit ?? EDIT_SAY.notSetUp;
 }
 
 /** Start the detached half `reelkit --now <folder> <args…>`: the pid of the run it started, or undefined. */

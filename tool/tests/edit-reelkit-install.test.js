@@ -17,7 +17,8 @@ import { EDIT_SAY, INSTALL_SAY, installLockFile, installResultFile, newPinOf } f
 import { workFolder } from "../settings.js";
 import { takeEpisodeLock } from "../detached.js";
 import { macLock } from "../reel-kit-worker.js";
-import { readUpkeep, writeUpkeep } from "../upkeep-record.js";
+import { REEL_KIT_TRIES, readUpkeep, writeUpkeep } from "../upkeep-record.js";
+import { afterReelKit } from "../upkeep.js";
 import { FOLDER, setup } from "./episodes.js";
 import { episode } from "./phase4.js";
 import { markReady } from "./reel-kit-ready.js";
@@ -372,11 +373,12 @@ describe("reelkit install", () => {
     r = await edit();
     assert.deepEqual([r.code, r.said, t.started], [1, [EDIT_SAY.notSetUp], []]);
 
-    // Whole, and set up by the chore: no install result, and Reel Kit ready.
+    // Whole, and set up by the chore: no install result, and Reel Kit ready. Upkeep's record keeps when the chore found it whole
+    // (wholeAt), as afterReelKit writes it.
     mkdirSync(dirname(venvPython(t.home)), { recursive: true });
     writeFileSync(venvPython(t.home), "#!/bin/sh\n");
     markReady(t.home);
-    record({ state: "fresh", stage: "", done: 11, total: 11 });
+    record({ state: "fresh", stage: "", done: 11, total: 11, wholeAt: "2026-12-05T14:00:00.000Z" });
     assert.deepEqual(await status(), [INSTALL_SAY.done(PIN.version)]);
 
     // A chat's install whose result is older than the chore's finding Reel Kit whole is not said as if it were still so: one that
@@ -385,11 +387,19 @@ describe("reelkit install", () => {
     const whole = Date.parse("2026-12-05T14:00:00.000Z");
     const chat = { version: 1, command: "reelkit install", kit: "1.2.0", started: whole - 7200000, pid: 4242 };
     const left = (result) => writeFileSync(installResultFile(t.home), JSON.stringify({ ...chat, ...result }));
-    left({ state: "failed", ended: whole - 3600000, lines: [INSTALL_WHY.notFetched("Reel Kit's Python"), INSTALL_WHY.leftAsWas], credit: "", leftOver: [] });
+    const failedChat = { state: "failed", ended: whole - 3600000, lines: [INSTALL_WHY.notFetched("Reel Kit's Python"), INSTALL_WHY.leftAsWas], credit: "", leftOver: [] };
+    left(failedChat);
     assert.deepEqual(await status(), [INSTALL_SAY.done(PIN.version)]);
     left({ state: "at work", step: "Reel Kit's Python" });
     assert.deepEqual(await status(), [INSTALL_SAY.done(PIN.version)]);
-    record({ state: "done", stage: "cutout", done: 11, total: 11 });
+    // Nor after a later run that did not look (busy: its record keeps 11 of 11), or whose bin failed with every part here: the record
+    // keeps when the chore last found Reel Kit whole.
+    left(failedChat);
+    for (const later of [{ state: "skipped", reason: "busy", stage: "" }, { state: "failed", reason: "failing", stage: "bin", failures: 1 }]) {
+      record({ ...later, done: 11, total: 11, at: "2026-12-05T15:00:00.000Z", wholeAt: "2026-12-05T14:00:00.000Z" });
+      assert.deepEqual(await status(), [INSTALL_SAY.done(PIN.version)], later.state);
+    }
+    record({ state: "done", stage: "cutout", done: 11, total: 11, wholeAt: "2026-12-05T14:00:00.000Z" });
     left({ state: "done", ended: whole - 3600000, lines: ["Reel Kit's own check: done.", INSTALL_WHY.withoutCutout], credit: "Reel Kit is part of a made-up course.", creditShown: false, leftOver: [] });
     assert.deepEqual(await status(), [INSTALL_SAY.done(PIN.version), "Reel Kit is part of a made-up course."]);
     assert.deepEqual(await status(), [INSTALL_SAY.done(PIN.version)]);
@@ -405,6 +415,92 @@ describe("reelkit install", () => {
     assert.deepEqual([r.code, r.said, t.started], [1, [EDIT_SAY.notSetUp], []]);
 
     for (const line of [INSTALL_SAY.quiet(PIN.version, 4, 11), INSTALL_SAY.stale(PIN.version)]) assert.doesNotMatch(line, PLAIN, line);
+  });
+
+  it("says when the quiet set-up can't go on by itself, and an edit asked meanwhile is told to ask Jason", async () => {
+    // The made-up episode on a Mac whose Reel Kit upkeep's quiet chore is setting up: what she hears comes from upkeep's record, as
+    // upkeep writes it from each of the chore's answers (afterReelKit), a quiet run apart.
+    const { t } = episode({ ...RAW, answer: { ...ANSWERED, seen: "wide, 0:23, no retakes" } });
+    roots.push(t.dir);
+    t.pin = testPin(t);
+    let now = Date.parse("2026-12-05T14:00:00.000Z");
+    const chore = (got) => {
+      now += 900000;
+      const answer = { stage: "", reason: "", done: 0, total: 0, code: null, ...got };
+      writeUpkeep(t.home, { ...readUpkeep(t.home), reelKit: afterReelKit(readUpkeep(t.home).reelKit, answer, { build: 142 }, now) });
+    };
+    const status = async () => {
+      const r = await reelkit(t, ["status"]);
+      assert.equal(r.code, 0);
+      return r.said;
+    };
+    const edit = async () => {
+      const r = await reelkit(t, ["start", FOLDER, "reel", "2", "--mode", "hifi"]);
+      assert.deepEqual(t.started, []);
+      return [r.code, r.said];
+    };
+    const v = PIN.version;
+
+    // Seven parts of eleven set up, then a download cut by its time, then one stopped from outside: it goes on, so it is being set up.
+    chore({ state: "done", stage: "models", done: 7, total: 11 });
+    assert.deepEqual(await status(), [INSTALL_SAY.quiet(v, 7, 11)]);
+    chore({ state: "waiting", reason: "slice", stage: "whisper", done: 7, total: 11 });
+    assert.deepEqual(await status(), [INSTALL_SAY.quiet(v, 7, 11)]);
+    assert.deepEqual(await edit(), [1, [EDIT_SAY.settingUp]]);
+    chore({ state: "waiting", reason: "stopped", stage: "whisper", done: 7, total: 11 });
+    assert.deepEqual(await status(), [INSTALL_SAY.quiet(v, 7, 11)]);
+
+    // Then too little room for the next part: she hears how far it got, that it needs more free room, and to ask Jason; an edit is told
+    // Reel Kit isn't set up, never that it is being set up.
+    chore({ state: "done", stage: "whisper", done: 8, total: 11 });
+    chore({ state: "waiting", reason: "room", stage: "bin", done: 8, total: 11 });
+    assert.deepEqual(await status(), [INSTALL_SAY.room(v, 8, 11)]);
+    assert.deepEqual(await edit(), [1, [EDIT_SAY.notSetUp]]);
+
+    // Room freed, and on it goes; then Reel Kit's own check fails at every try. Under REEL_KIT_TRIES in a row it is still being set up;
+    // at REEL_KIT_TRIES, she hears it couldn't be set up by itself, and to ask Jason, and so does an edit; a run that was busy meanwhile
+    // made no try, and changes neither.
+    chore({ state: "done", stage: "bin", done: 9, total: 11 });
+    assert.deepEqual(await status(), [INSTALL_SAY.quiet(v, 9, 11)]);
+    for (let tries = 1; tries < REEL_KIT_TRIES; tries++) {
+      chore({ state: "failed", reason: "failing", stage: "final", done: 9, total: 11 });
+      assert.deepEqual(await status(), [INSTALL_SAY.quiet(v, 9, 11)], `${tries}`);
+      assert.deepEqual(await edit(), [1, [EDIT_SAY.settingUp]], `${tries}`);
+    }
+    chore({ state: "failed", reason: "failing", stage: "final", done: 9, total: 11 });
+    assert.deepEqual(await status(), [INSTALL_SAY.stuck(v, 9, 11)]);
+    assert.deepEqual(await edit(), [1, [EDIT_SAY.notSetUp]]);
+    chore({ state: "skipped", reason: "busy" });
+    assert.deepEqual(await status(), [INSTALL_SAY.stuck(v, 9, 11)]);
+
+    // A run that was busy keeps how far it got, and says it is being set up.
+    chore({ state: "done", stage: "final", done: 10, total: 11 });
+    chore({ state: "skipped", reason: "updating" });
+    assert.deepEqual(await status(), [INSTALL_SAY.quiet(v, 10, 11)]);
+
+    // Jason takes the zip away (the switch off), or puts one there that will not do: she hears Reel Kit isn't set up, and an edit is
+    // told so, never that it is being set up.
+    for (const got of [{ state: "skipped", reason: "noKit" }, { state: "failed", reason: "refused" }]) {
+      chore({ state: "done", stage: "kit", done: 4, total: 11 });
+      assert.deepEqual(await status(), [INSTALL_SAY.quiet(v, 4, 11)], got.reason);
+      chore(got);
+      assert.deepEqual(await status(), [INSTALL_SAY.none], got.reason);
+      assert.deepEqual(await edit(), [1, [EDIT_SAY.notSetUp]], got.reason);
+    }
+
+    // With Reel Kit ready and only the cutout to come after its own check (10 of 11), a wait for room or a cutout that fails at every
+    // try is still being set up: Reel Kit's edits run meanwhile.
+    mkdirSync(dirname(venvPython(t.home)), { recursive: true });
+    writeFileSync(venvPython(t.home), "#!/bin/sh\n");
+    markReady(t.home);
+    chore({ state: "waiting", reason: "room", stage: "cutout", done: 10, total: 11 });
+    assert.deepEqual(await status(), [INSTALL_SAY.quiet(v, 10, 11)]);
+    for (let tries = 0; tries < REEL_KIT_TRIES; tries++) chore({ state: "failed", reason: "failing", stage: "cutout", done: 10, total: 11 });
+    assert.deepEqual(await status(), [INSTALL_SAY.quiet(v, 10, 11)]);
+
+    for (const line of [INSTALL_SAY.room(v, 8, 11), INSTALL_SAY.stuck(v, 9, 11)]) assert.doesNotMatch(line, PLAIN, line);
+    assert.equal(INSTALL_SAY.room("1.2.0", 8, 11), "Reel Kit 1.2.0 is set up part way on this Mac (8 of 11 parts) and needs more free room on it to go on: ask Jason.");
+    assert.equal(INSTALL_SAY.stuck("1.2.0", 9, 11), "Reel Kit 1.2.0 couldn't be set up by itself on this Mac (9 of 11 parts are done): ask Jason.");
   });
 
   it("never names a path or a command for her to type", async () => {

@@ -30,6 +30,8 @@ import {
   FINISH_HELD_MS,
   FINISH_TRIES,
   RECORDED,
+  REEL_KIT_REASONS,
+  REEL_KIT_TRIES,
   UPKEEP_LOOK_MS,
   UPKEEP_NOTE_FRESH_MS,
   readNote,
@@ -206,11 +208,17 @@ const loadRun = () => Promise.all([import("./setup/checks.js"), import("./health
 /** How long a failed stage of Reel Kit's quiet set-up waits before the chore tries again: an hour. */
 export const REEL_KIT_RETRY_MS = 3600000;
 
-/** How long the chore waits after REEL_KIT_TRIES failed stages in a row, and after it found Reel Kit whole on this build: a day. */
+/** How long the chore waits after REEL_KIT_TRIES failed tries in a row (upkeep-record.js), and after it found Reel Kit whole on this
+    build: a day. */
 export const REEL_KIT_HELD_MS = 86400000;
 
-/** How many failed stages in a row hold the chore for REEL_KIT_HELD_MS. */
-export const REEL_KIT_TRIES = 3;
+/** The reasons of an answer that did not look, so that how far it got is not known from it: Reel Kit in use, the app being updated, or
+    the shared zip not yet down whole. afterReelKit keeps the record's done and total for them. */
+const NOT_LOOKED = ["busy", "updating", "notYet"];
+
+/** The reasons of an answer that made no try: those that did not look, a wait for room, and no zip at all. afterReelKit keeps the
+    record's failures in a row for them. */
+const NO_TRY = [...NOT_LOOKED, "room", "noKit"];
 
 /** The longest the program's ending waits for Reel Kit's chore to stop, once SIGTERM or SIGHUP came: ten seconds, well inside the
     twenty launchd waits before it kills. */
@@ -229,11 +237,12 @@ async function appPrograms(home, tools) {
  * Reel Kit's quiet chore: one stage of the pinned Reel Kit set up with nobody there (reel-kit-install.js quietStep), from the kit in
  * hand (kitInHand: the kit already on this Mac at the pin, or the shared zip in BRIMM Video, `root`, unpacked into a folder of this
  * Mac's own). The zip being there is the switch: Jason's yes to put it there is his yes to set that Reel Kit up on every laptop, by
- * itself, and without it nothing is set up, whatever is on the Mac. Gives { state, stage, done, total, code } and never throws: no
- * zip is "skipped" (stage "", done and total 0, code null), a zip Dropbox has not brought down whole "waiting", something there that
- * will not do "failed", and otherwise quietStep's own answer, without its `why` (upkeep's log has the stage and the state, and her chat
- * how far it has got). The folder a zip was unpacked into is taken away after the stage, whatever it came to, since quietStep never
- * takes it. A module that cannot be loaded, or any throw, is "failed".
+ * itself, and without it nothing is set up, whatever is on the Mac. Gives { state, stage, reason, done, total, code } and never throws:
+ * no zip is "skipped" with the reason "noKit" (stage "", done and total 0, code null), a zip Dropbox has not brought down whole
+ * "waiting" with "notYet", something there that will not do "failed" with "refused", and otherwise quietStep's own answer, its reason
+ * with it and without its `why` (upkeep's record and log keep the stage, the state and the reason, a fixed word, and her chat says how
+ * far it has got). The folder a zip was unpacked into is taken away after the stage, whatever it came to, since quietStep never takes
+ * it. A module that cannot be loaded, any other answer of kitInHand, or any throw, is "failed" with "failing".
  * It holds no lock of its own, and never upkeep's one-run lock: that lock is Studio Check's and a finish's, and a stage may take
  * twenty minutes. quietStep takes Reel Kit's install lock and the Mac's worker lock for its stage, and lets both go before it
  * answers: those are what keep a chat's install, a Reel Kit edit and the update window's install off it, and launchd starts no
@@ -242,21 +251,22 @@ async function appPrograms(home, tools) {
  * given.
  */
 export async function reelKitChore({ home, root, tools, signal, load = () => import("./reel-kit-install.js"), programs }) {
-  const nothing = (state) => ({ state, stage: "", done: 0, total: 0, code: null });
+  const nothing = (state, reason) => ({ state, stage: "", reason, done: 0, total: 0, code: null });
   try {
     const kit = await load();
     const hand = kit.kitInHand({ home, root });
-    if (hand?.from === "none") return nothing("skipped");
-    if (hand?.from === "not-yet") return nothing("waiting");
-    if (hand?.from !== "here" && hand?.from !== "shared") return nothing("failed");
+    if (hand?.from === "none") return nothing("skipped", "noKit");
+    if (hand?.from === "not-yet") return nothing("waiting", "notYet");
+    if (hand?.from === "refused") return nothing("failed", "refused");
+    if (hand?.from !== "here" && hand?.from !== "shared") return nothing("failed", "failing");
     try {
       const got = await kit.quietStep({ home, drop: hand.drop, programs: programs ?? (await appPrograms(home, tools)), signal });
-      return { state: got.state, stage: got.stage, done: got.done, total: got.total, code: got.code };
+      return { state: got.state, stage: got.stage, reason: got.reason ?? "", done: got.done, total: got.total, code: got.code };
     } finally {
       kit.takeAwayScratch(home, hand.drop);
     }
   } catch {
-    return nothing("failed");
+    return nothing("failed", "failing");
   }
 }
 
@@ -361,11 +371,34 @@ export function reelKitDue(reelKit, build, now) {
   return !(reelKit.state === "failed" && reelKit.failures >= REEL_KIT_TRIES && within(reelKit.at, REEL_KIT_HELD_MS, now));
 }
 
-/** Upkeep's record of Reel Kit once the chore answered `got` on `build` at `now`: its stage, state and how far it has got, its failed
-    stages in a row (one more than the record before, `reelKit`, had, for a failure, else 0), when, and on which build. Pure. */
+/** Upkeep's record of Reel Kit once the chore answered `got` on `build` at `now`, the record before being `reelKit` (or null): the
+    answer's stage, state and reason (a reason not of REEL_KIT_REASONS is ""); how far it has got, the record's for an answer that did
+    not look (NOT_LOOKED), else the answer's own, so that no zip, or one that will not do, says 0 of 0 and she hears Reel Kit isn't set
+    up; its failed tries in a row, one more for a failure, the record's for an answer that made no try (NO_TRY: a skip, or a wait for
+    room, is no try), else 0; when, and on which build; and `wholeAt`, the time of the last answer that found Reel Kit whole (fresh, or
+    done with every part here), kept by later answers until one finds a part missing (done below total), so that a skip, a wait or a
+    failure with every part here never brings an older install result back (reel-kit-commands.js wholeSince). Pure. */
 export function afterReelKit(reelKit, got, build, now) {
-  return { stage: got.stage, state: got.state, done: got.done, total: got.total, failures: got.state === "failed" ? (reelKit?.failures ?? 0) + 1 : 0, at: new Date(now).toISOString(), build: build.build };
+  const at = new Date(now).toISOString();
+  const reason = REEL_KIT_REASONS.includes(got.reason) ? got.reason : "";
+  const kept = NOT_LOOKED.includes(reason) && reelKit;
+  const done = kept ? reelKit.done : got.done;
+  const total = kept ? reelKit.total : got.total;
+  const before = reelKit?.failures ?? 0;
+  const failures = got.state === "failed" ? before + 1 : NO_TRY.includes(reason) ? before : 0;
+  const whole = (got.state === "fresh" || got.state === "done") && got.total > 0 && got.done === got.total;
+  const missing = got.total > 0 && got.done < got.total;
+  const wholeAt = whole ? at : missing ? null : (reelKit?.wholeAt ?? null);
+  return { stage: got.stage, state: got.state, reason, done, total, failures, at, build: build.build, wholeAt };
 }
+
+/** Upkeep's log line of the chore's answer `got`, kept as `record`: its stage ("-" for none) and state, then, in brackets, its reason
+    and a failed download's curl code, when it has either: "Reel Kit: bin waiting (room)", "Reel Kit: models failed (failing, curl 22)".
+    Fixed words, never a path. */
+const reelKitLine = (got, record) => {
+  const more = [record.reason, typeof got.code === "number" ? `curl ${got.code}` : ""].filter(Boolean);
+  return `Reel Kit: ${got.stage || "-"} ${got.state}${more.length ? ` (${more.join(", ")})` : ""}`;
+};
 
 /** The run, without its line: the `next` it ends with, by design sections 5 and 6. `found` keeps what the run learned of the
     settings, for the line. */
@@ -454,9 +487,10 @@ async function decide(deps, found) {
   if (!choreDue) return "none";
   const got = await deps.reelKit({ root: found.settings?.root });
   const after = readUpkeep(home);
-  writeUpkeep(home, { ...after, reelKit: afterReelKit(after.reelKit, got, build, now()) });
-  // Upkeep's log says what the stage came to, and a download's curl code when one failed (CI-5).
-  deps.tell(`Reel Kit: ${got.stage || "-"} ${got.state}${typeof got.code === "number" ? ` (curl ${got.code})` : ""}`);
+  const kept = afterReelKit(after.reelKit, got, build, now());
+  writeUpkeep(home, { ...after, reelKit: kept });
+  // Upkeep's log says what the stage came to and why, and a download's curl code when one failed (CI-5).
+  deps.tell(reelKitLine(got, kept));
   return "none";
 }
 

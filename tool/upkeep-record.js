@@ -39,6 +39,17 @@ export const RECORDED = ["none", "needs-person", "download", "timeout"];
     imports only node's own modules and settings.js. */
 const REEL_KIT_STATES = ["fresh", "done", "skipped", "waiting", "failed", "stale"];
 
+/** The reasons the chore's answer carries (upkeep.js reelKitChore, reel-kit-install.js quietStep), each a fixed word, which its record
+    keeps and upkeep's log names: "room" (it waits for more free room), "slice" (a part was cut by its time and goes on), "stopped"
+    (stopped from outside), "busy" and "updating" (skipped: Reel Kit in use, or the app being updated), "noKit" (no zip in BRIMM Video:
+    the switch is off), "notYet" (Dropbox has not brought the zip down whole), "refused" (a zip, or a kit, that will not do), "failing"
+    (a part failed), and "" for an answer that needs none (fresh, done, stale). */
+export const REEL_KIT_REASONS = ["", "room", "slice", "stopped", "busy", "updating", "noKit", "notYet", "refused", "failing"];
+
+/** How many of Reel Kit's failed tries in a row hold its chore for a day (upkeep.js reelKitDue), and after which `reelkit status` says
+    it couldn't be set up by itself. Here, so that reel-kit-commands.js reads it without loading upkeep.js. */
+export const REEL_KIT_TRIES = 3;
+
 /** The record when there is none, or it will not do. */
 const empty = () => ({ version: 1, finish: null, outcome: null, looked: null, reelKit: null });
 
@@ -72,13 +83,14 @@ const lookedOf = (looked) => (isObject(looked) && isTime(looked.at) ? { at: look
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
 
 /** What Reel Kit's quiet chore last came to (upkeep.js afterReelKit), as it was written, or null when it will not do: `stage` the id
-    of the stage it was at ("" for none), `state` one of quietStep's, `done` of `total` stages here, `failures` the failed stages in a
-    row, `at` when, and `build` the build that ran it. */
+    of the stage it was at ("" for none), `state` one of quietStep's, `reason` one of REEL_KIT_REASONS, `done` of `total` stages here,
+    `failures` the failed tries in a row, `at` when, `build` the build that ran it, and `wholeAt` when it last found Reel Kit whole
+    (null for not since a part went missing). One written before the record kept a reason or wholeAt reads as "" and null. */
 function reelKitOf(reelKit) {
   if (!isObject(reelKit)) return null;
-  const { stage, state, done, total, failures, at, build } = reelKit;
-  const fits = typeof stage === "string" && /^[a-z]{0,20}$/.test(stage) && REEL_KIT_STATES.includes(state) && isCount(done) && isCount(total) && done <= total && isCount(failures) && isTime(at) && isBuild(build);
-  return fits ? { stage, state, done, total, failures, at, build } : null;
+  const { stage, state, reason = "", done, total, failures, at, build, wholeAt = null } = reelKit;
+  const fits = typeof stage === "string" && /^[a-z]{0,20}$/.test(stage) && REEL_KIT_STATES.includes(state) && REEL_KIT_REASONS.includes(reason) && isCount(done) && isCount(total) && done <= total && isCount(failures) && isTime(at) && isBuild(build) && (wholeAt === null || isTime(wholeAt));
+  return fits ? { stage, state, reason, done, total, failures, at, build, wholeAt } : null;
 }
 
 /** The record: { version: 1, finish, outcome, looked, reelKit }, the empty one (each of the four null) when there is none, it cannot be
