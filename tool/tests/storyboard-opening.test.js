@@ -1306,7 +1306,7 @@ describe("reelkit storyboard", () => {
   });
 
   it("holds the Mac from being quiet for an hour from each showing of a storyboard in the side panel (seam-7)", async () => {
-    const { SHOWN_RECENT, quietWhy, shownNoteFile } = await import("../busy.js");
+    const { SHOWN_RECENT, noteShown, quietWhy, shownNoteFile } = await import("../busy.js");
     const w = edited();
     // No process of this Mac is asked: no background job, and no page up.
     const quietAt = (now) => quietWhy({ home: w.t.home, agentPid: null, alive: () => false, temp: join(w.t.dir, "its temp"), now });
@@ -1320,6 +1320,15 @@ describe("reelkit storyboard", () => {
     assert.equal(shown, w.t.now());
     assert.equal(quietAt(shown + 3599999), SHOWN_RECENT);
     assert.equal(quietAt(shown + 3600000), "");
+    // Shown again, to the page it already has (its first publish gave it its address), fifty minutes later: the hour runs from this
+    // showing.
+    assert.equal(recordUrl(w.t.home, SLUG, URL_1), "");
+    assert.equal(noteShown({ home: w.t.home, now: shown - 3000000 }), true);
+    const again = await reelkit(w, ["storyboard", FOLDER, SLUG]);
+    assert.equal(again.code, 0, again.said.join("\n"));
+    assert.ok(again.said.some((line) => line.includes("goes to its same page")), again.said.join("\n"));
+    assert.equal(Date.parse(JSON.parse(readFileSync(shownNoteFile(w.t.home), "utf8")).at), w.t.now());
+    assert.equal(quietAt(w.t.now() + 3599999), SHOWN_RECENT);
   });
 
   it("says when the local page couldn't be opened, and opens no browser", async () => {
