@@ -94,7 +94,7 @@ import { fileURLToPath } from "node:url";
 
 const TOOL = fileURLToPath(new URL("../../tool/", import.meta.url));
 const from = (name) => import(join(TOOL, name));
-const { HF_ANSWERS, HF_ASK, PIN, binDir, hfCli, hyperframesPins, kitDir, npxAsks, reelKitEnv, reelKitHome, venvPython } = await from("reel-kit.js");
+const { HF_ANSWERS, HF_ASK, PIN, binDir, hfCli, hyperframesPins, kitDir, npxAsks, reelKitBase, reelKitEnv, reelKitHome, venvPython } = await from("reel-kit.js");
 const { answersDirOf, askDirOf, serveHyperframes } = await from("reel-kit-hf.js");
 const { SANDBOX_EXEC, programsOf, renderProfile } = await from("reel-kit-profile.js");
 const { asideDir, freshClaudeTmp, freshTmp, hfProfileFile, macLock, macWorkerFile, processStart, settingsFileOf, stopLeftOver, sweepProject, workerEnv, workerTmp } = await from("reel-kit-worker.js");
@@ -278,7 +278,9 @@ const project = realProject;
 
 const tools = { project, kit: kitDir(home), rkHome: reelKitHome(home), bin: binDir(home) };
 const tmp = workerTmp(home, SLUG);
-const base = { HOME: home, LANG: process.env.LANG, USER: process.env.USER, LOGNAME: process.env.LOGNAME };
+// The worker's base as the job runner makes it (reelKitBase: the Mac user's name, from this shell or the Mac), never one of the harness's
+// own: a base built here gave the worker the USER the product didn't, and so its claude a sign-in the real runs lacked (RK7-11).
+const base = reelKitBase({ home });
 const facts = () => factsOf(home, read.settings, {});
 const env = (claudeTmp) => workerEnv({ home, node, base, tmp, slug: SLUG, claudeTmp });
 const probeFile = join(dirname(settingsFileOf(home, SLUG)), `${SLUG}.probe.json`);
