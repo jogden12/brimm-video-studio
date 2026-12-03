@@ -134,7 +134,9 @@ export const ENDING_SIGNALS = Object.freeze([
  * stranded, since it is synchronous and a handler runs only after it; before the finish or the window; and once the finish's engine
  * has run to its end. launchd's own limit, after which it kills, stays the backstop. A run a signal ends writes no END, so
  * get-studio.sh says from the two Applications folders how far it got; but a swap that ended refused, stranded or failed says its own
- * sentence and writes its END first, as without a signal, and only then ends with the code. It prints nothing.
+ * sentence and writes its END first, as without a signal, and only then ends with the code. A signal that comes after the last safe
+ * point (once the finish's engine has ended and its code was looked at, or once the window's step has begun) is noted and never
+ * heard: the run ends as it would have, with its END and 0. It prints nothing.
  */
 export function holdSignals({ on = (signal, f) => process.on(signal, f), exit = (code) => process.exit(code) } = {}) {
   const hold = { code: null, atOnce: null };
