@@ -234,6 +234,11 @@ ${last}
     script's looks come quick, and the file says how long each was meant to be. */
 const tellingSleep = `#!/bin/zsh -f\nprint -r -- "$*" >> $WORLD/sleeps\nexec /bin/sleep 0.1\n`;
 
+/** Commands of nine characters or fewer, short enough to pass the nine-character limit beside each check's <->, so that only the
+    <-> stops them, each making a file, r, in the working folder: in the subscript of _, which is always set, the form zsh's
+    arithmetic runs; and after a digit, which zsh's arithmetic takes for a bad math expression. */
+const SHORT = ["_[$(>r)]", "7$(>r)"];
+
 let kit;
 
 /**
@@ -242,9 +247,9 @@ let kit;
  * `job.zsh` (`job`, jobWith's by default), the feed (`feed`, or feedOf's of `zips`), and the zips served, `zips` by build (builds 5
  * and 6 by default). The script, `script`, is a copy whose lowest= line says `lowest`. `envOf(env)` is the environment a run is
  * given: the world's, a look at the job every tenth of a second (BRIMM_GET_EVERY 1), with `env` over it, and a name given undefined
- * left out. `run(args, env)` runs the script as a pasted line would, under a umask of 002, which the script must set right:
- * { status, stdout, stderr, pid }. `ranLines()` gives the stand-ins' lines, `ranAny(start)` whether one starts with `start`, and
- * `runFolders()` the names in the install folder that RUN_FOLDER matches.
+ * left out. `run(args, env, cwd)` runs the script as a pasted line would, under a umask of 002, which the script must set right, in
+ * the working folder `cwd` (the test's own unless said): { status, stdout, stderr, pid }. `ranLines()` gives the stand-ins' lines,
+ * `ranAny(start)` whether one starts with `start`, and `runFolders()` the names in the install folder that RUN_FOLDER matches.
  */
 function world({ lowest = 5, job = jobWith(), zips = { 5: kit.zip5, 6: kit.zip6 }, feed, standIns = {}, homeName = "home" } = {}) {
   // The script is read before the world's folder is made, so that a script that is not there leaves no folder behind.
@@ -298,11 +303,12 @@ function world({ lowest = 5, job = jobWith(), zips = { 5: kit.zip5, 6: kit.zip6 
     served,
     script,
     envOf,
-    run: (args, env = {}) =>
+    run: (args, env = {}, cwd) =>
       spawnSync("/bin/sh", ["-c", 'umask 002; exec /bin/zsh -f "$0" "$@"', script, ...args], {
         encoding: "utf8",
         timeout: 90000,
-        env: envOf(env)
+        env: envOf(env),
+        cwd
       }),
     ranLines,
     ranAny: (start) => ranLines().some((line) => line.startsWith(start)),
@@ -568,6 +574,19 @@ describe("get-studio.sh", { skip: notAMac }, () => {
         assert.ok(handedOver(w), hidden("<root>"));
       });
     }
+  });
+
+  it("a copy whose build is a command of nine characters or fewer is passed over too, and makes nothing in the working folder", () => {
+    // Two copies with Studio's identifier, one for each short command, and a working folder of the run's own, made new and empty.
+    assert.ok(SHORT.every((value) => value.length <= 9), SHORT.join(" "));
+    inWorld({}, (w) => {
+      SHORT.forEach((version, at) => makeApp(join(w.apps, `Brimm Short ${at + 1}.app`), { version }));
+      const here = mkdtempSync(join(w.root, "here-"));
+      const r = w.run(LINE, {}, here);
+      assert.deepEqual(readdirSync(here), [], "a command in a copy's build made a file in the working folder");
+      ends(r, 0, wholeRun(5));
+      assert.ok(handedOver(w));
+    });
   });
 
   it("a feed that cannot be read, no proven build, an unknown build, a stranger's url or a number that is not digits change nothing", () => {
@@ -971,6 +990,23 @@ describe("get-studio.sh", { skip: notAMac }, () => {
       assert.equal(sleeps[0], "2.0", sleeps.join(", "));
       assert.ok(sleeps.every((asked) => asked === "2.0" || asked === "1.0"), sleeps.join(", "));
     });
+  });
+
+  it("a command of nine characters or fewer in a test hook is not taken either, and makes nothing in the working folder", () => {
+    // Each short command in all three hooks at once, each run in a working folder of its own, made new and empty: each hook's
+    // default is taken, as sleep's stand-in shows, and the run is whole.
+    assert.ok(SHORT.every((value) => value.length <= 9), SHORT.join(" "));
+    for (const value of SHORT) {
+      inWorld({ standIns: { sleep: tellingSleep } }, (w) => {
+        const here = mkdtempSync(join(w.root, "here-"));
+        const r = w.run(LINE, { BRIMM_GET_LIMIT: value, BRIMM_GET_END_WAIT: value, BRIMM_GET_EVERY: value }, here);
+        assert.deepEqual(readdirSync(here), [], `${value} in the hooks made a file in the working folder`);
+        ends(r, 0, wholeRun(5));
+        const sleeps = readFileSync(join(w.root, "sleeps"), "utf8").split("\n").filter(Boolean);
+        assert.equal(sleeps[0], "2.0", `${value}: ${sleeps.join(", ")}`);
+        assert.ok(sleeps.every((asked) => asked === "2.0" || asked === "1.0"), `${value}: ${sleeps.join(", ")}`);
+      });
+    }
   });
 
   it("any other words say how it is called", () => {
