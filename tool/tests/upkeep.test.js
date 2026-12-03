@@ -1246,6 +1246,21 @@ describe("Reel Kit's quiet chore", () => {
     }
   });
 
+  it("the run's own deps start the chore and keep it where the program's ending waits for it", async () => {
+    const w = world();
+    try {
+      // The run's modules are stand-ins: the chore needs none of them.
+      const chore = { stop: new AbortController(), running: null };
+      const made = await runDeps({ home: w.home, checkout: w.deps.checkout, build: INSTALLED, now: () => NOW, env: {}, load: async () => [{}, {}, {}, {}], chore });
+      const started = made.reelKit({ root: w.root });
+      assert.equal(chore.running, started);
+      // No shared zip in this BRIMM Video: the chore skips, and nothing is set up.
+      assert.deepEqual(await started, { state: "skipped", stage: "", done: 0, total: 0, code: null });
+    } finally {
+      w.cleanup();
+    }
+  });
+
   it("a signal stops Reel Kit's chore and waits for it, ten seconds at most, before it lets the lock go and ends", async () => {
     assert.equal(CHORE_END_MS, 10000);
     const dir = mkdtempSync(join(tmpdir(), "brimm-upkeep-chore-end-"));

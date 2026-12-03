@@ -3,10 +3,10 @@
 // finishes an update the app has yet to finish on this Mac, runs the day's Studio Check, says when a newer build should be taken
 // while the Mac is quiet, and, last, on a quiet run that takes no update, sets up one stage of the pinned Reel Kit by itself, from the
 // shared zip in BRIMM Video (Reel Kit's quiet chore, reelKitChore). The Swift half does only the updater's step, and only when this
-// file's line says so. While an update is under
-// way the Swift half calls this file to keep the update marker (busy.js's), upkeep's note of the build that began it, and the update's
-// outcome in upkeep's record (upkeep-record.js): `begin` when the update begins, `handed` at the hand-over, just before the bundle is
-// swapped, and `ended --code <code>` when the updater's cycle ended with nothing installed. The Swift half writes no file itself.
+// file's line says so. While an update is under way the Swift half calls this file to keep the update marker (busy.js's), upkeep's
+// note of the build that began it, and the update's outcome in upkeep's record (upkeep-record.js): `begin` when the update begins,
+// `handed` at the hand-over, just before the bundle is swapped, and `ended --code <code>` when the updater's cycle ended with nothing
+// installed. The Swift half writes no file itself.
 //
 //   node upkeep.js                    the run: one line, {"next":"none"|"update"|"again","updates":"early"|"proven"}; always 0. Reel
 //                                     Kit's chore says what it came to on a line of its own on stderr, which is upkeep's log

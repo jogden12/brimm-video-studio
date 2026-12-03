@@ -126,8 +126,9 @@ describe("upkeep's record and its note", () => {
         writeFileSync(upkeepFile(home), `${JSON.stringify({ ...kept, reelKit: bad })}\n`);
         assert.equal(readUpkeep(home).reelKit, null, JSON.stringify(bad));
       }
-      // The empty record's is null.
-      assert.equal(EMPTY.reelKit, null);
+      // The empty record's is null: with no record at all, there is no Reel Kit's.
+      rmSync(upkeepFile(home));
+      assert.equal(readUpkeep(home).reelKit, null);
     });
   });
 

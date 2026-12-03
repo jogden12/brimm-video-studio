@@ -477,8 +477,8 @@ export function pinnedDropOf(home, pin = PIN) {
  * switch: Jason's yes to put it there is his yes to set that Reel Kit up on every laptop, a stage at each quiet moment, and with it
  * gone nothing more is set up, whatever is on the Mac. Never throws. One of, in this order:
  * - { from: "none" }: `home` or `root` is not a whole path, BRIMM Video is gone (rootGone), or nothing is at sharedKitZip(root, pin).
- * - { from: "refused", why }: something there that is not a plain file (a folder, a link): never a folder of files, or what a link
- *   leads to.
+ * - { from: "refused", why }: something there that is not a plain file (a folder, a link), or cannot be looked at: never a folder of
+ *   files, or what a link leads to.
  * - { from: "here", drop }: the kit on this Mac at the pin (pinnedDropOf), so the zip is not read again for each stage.
  * - { from: "not-yet" }: Dropbox has not brought the zip down whole (`whole`, dropbox.js isWhole), and nothing of it is read.
  * - Otherwise readDrop unpacks it (with `unzip`, ditto by default) into a folder of this Mac's own,
@@ -520,12 +520,12 @@ export function kitInHand({ home, root, pin = PIN, whole = isWhole, unzip } = {}
 
 /** Sets the pinned Reel Kit up with nobody there, one stage a call (Jason's "By itself, quietly"): upkeep's quiet chore calls it on a
     quiet run that takes no update, with the kit in hand (`drop`: kitInHand's, the kit on this Mac at the pin, or the shared zip as
-    reel-kit-drop.js readDrop read it). Resolves `{ state, stage, why, done, total, code }` and never throws. `state` is "fresh" (Reel Kit is whole, and nothing
-    changed: QUIET_WHY.whole), "done" (`stage` was set up and kept), "skipped" (`why` QUIET_WHY's noKit, busy or updating: nothing was
-    done), "waiting" (room, slice or stopped: `stage` waits), "failed" (installPlan's refusal, or the stage's own line, INSTALL_WHY's)
-    or "stale" (what came down is not what the pin names, which only a new build follows, so the chore does not try it again on this
-    build); `stage` an id of QUIET_ORDER or ""; `done` how many of QUIET_ORDER's `total` are here (both 0 until it has looked); `code`
-    the exit code of a download that failed (curl's), else null.
+    reel-kit-drop.js readDrop read it). Resolves `{ state, stage, why, done, total, code }` and never throws. `state` is "fresh"
+    (Reel Kit is whole, and nothing changed: QUIET_WHY.whole), "done" (`stage` was set up and kept), "skipped" (`why` QUIET_WHY's
+    noKit, busy or updating: nothing was done), "waiting" (room, slice or stopped: `stage` waits), "failed" (installPlan's refusal,
+    or the stage's own line, INSTALL_WHY's) or "stale" (what came down is not what the pin names, which only a new build follows, so
+    the chore does not try it again on this build); `stage` an id of QUIET_ORDER or ""; `done` how many of QUIET_ORDER's `total` are
+    here (both 0 until it has looked); `code` the exit code of a download that failed (curl's), else null.
     In order: no kit in hand, or a home that is not a whole path, is skipped; a plan installPlan refuses fails; it takes Reel Kit's
     install lock, then, unless the caller holds it already (`lockHeld`), the Mac's worker lock, either held by another run being
     busy; with both held, an update's live marker is skipped; then what a run killed half way left is put right (recoverAll) and its
