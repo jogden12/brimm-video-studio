@@ -1165,6 +1165,46 @@ describe("Reel Kit's quiet chore", () => {
     assert.deepEqual(afterReelKit({ ...fresh, failures: 2 }, { state: "waiting", stage: "models", reason: "slice", done: 6, total: 11, code: null }, B5, NOW), { stage: "models", state: "waiting", reason: "slice", done: 6, total: 11, failures: 0, at: at(NOW), build: 5, wholeAt: null });
   });
 
+  it("the failed holds, and a wait for room, hold the chore only on the build that recorded them", async () => {
+    const B6 = { ...INSTALLED, build: 6 };
+    const B7 = { ...INSTALLED, build: 7 };
+    const MINUTE = 60000;
+    // Three failures in a row five minutes ago on build 6: held on build 6, a day from the last; due at once on build 7, which may
+    // carry a new pin or the fix.
+    const thrice = { stage: "final", state: "failed", reason: "failing", done: 9, total: 11, failures: 3, at: at(NOW - 5 * MINUTE), build: 6, wholeAt: null };
+    assert.equal(reelKitDue(thrice, B6, NOW), false);
+    assert.equal(reelKitDue(thrice, B6, NOW + 2 * HOUR), false);
+    assert.equal(reelKitDue(thrice, B6, NOW - 5 * MINUTE + REEL_KIT_HELD_MS), true);
+    assert.equal(reelKitDue(thrice, B7, NOW), true);
+    // One failure: held an hour, on its build only.
+    const once = { ...thrice, failures: 1 };
+    assert.equal(reelKitDue(once, B6, NOW), false);
+    assert.equal(reelKitDue(once, B6, NOW - 5 * MINUTE + REEL_KIT_RETRY_MS), true);
+    assert.equal(reelKitDue(once, B7, NOW), true);
+    // A wait for room ten minutes old: held an hour on its build, so that the look (which hashes about 340 MB) and the zip's unpacking
+    // are not repeated every quiet run; due once the hour is up, or on a new build. A clock gone back by more than the hour makes it old.
+    const room = { stage: "bin", state: "waiting", reason: "room", done: 8, total: 11, failures: 0, at: at(NOW - 10 * MINUTE), build: 6, wholeAt: null };
+    assert.equal(reelKitDue(room, B6, NOW), false);
+    assert.equal(reelKitDue(room, B6, NOW - 10 * MINUTE + REEL_KIT_RETRY_MS - 1), false);
+    assert.equal(reelKitDue(room, B6, NOW - 10 * MINUTE + REEL_KIT_RETRY_MS), true);
+    assert.equal(reelKitDue(room, B7, NOW), true);
+    assert.equal(reelKitDue(room, B6, NOW - 10 * MINUTE - REEL_KIT_RETRY_MS - 1), true);
+    // Every other wait is due at once: a part cut by its time, a stop, the zip still coming down.
+    for (const reason of ["slice", "stopped", "notYet"]) assert.equal(reelKitDue({ ...room, reason }, B6, NOW), true, reason);
+
+    // In the run: a wait for room, then no look for the hour, then the chore again.
+    const w = world({ reelKit: async () => ({ state: "waiting", stage: "bin", reason: "room", done: 8, total: 11, code: null }) });
+    try {
+      await run(w);
+      await run(w, { now: () => NOW + 10 * MINUTE });
+      assert.equal(w.calls.reelKit.length, 1);
+      await run(w, { now: () => NOW + REEL_KIT_RETRY_MS });
+      assert.equal(w.calls.reelKit.length, 2);
+    } finally {
+      w.cleanup();
+    }
+  });
+
   it("afterReelKit keeps how far it got across answers that did not look, the failures in a row across those that made no try, and when it was whole", () => {
     const B5 = { ...INSTALLED };
     /** The chore's answer: its state and reason, and the stage, how far, and a download's code when they are given. */

@@ -357,16 +357,17 @@ export function checkDue(status, build, now, settings) {
 }
 
 /** Whether Reel Kit's quiet chore is due, by what it last came to (`reelKit`, upkeep's record's, or null) and this app's `build`:
-    always, unless it found Reel Kit whole on this build less than REEL_KIT_HELD_MS ago (a whole Reel Kit's look hashes about 340 MB),
-    found a stage stale on this build (a file the host no longer serves as pinned: only a new build's pin moves it, so it is not
-    downloaded again and again), or a stage failed less than REEL_KIT_RETRY_MS ago, or REEL_KIT_TRIES times in a row less than
-    REEL_KIT_HELD_MS ago. Each time counts as `within` counts it: one the clock has since gone back from by more than its limit is old.
-    Pure. */
+    always on another build than the record's, which may carry a new pin or a fix; on the record's build, unless it found Reel Kit
+    whole less than REEL_KIT_HELD_MS ago (a whole Reel Kit's look hashes about 340 MB), found a stage stale (a file the host no longer
+    serves as pinned: only a new build's pin moves it, so it is not downloaded again and again), waited for more free room less than
+    REEL_KIT_RETRY_MS ago (so that the look and the zip's unpacking are not repeated every quiet run), or a try failed less than
+    REEL_KIT_RETRY_MS ago, or REEL_KIT_TRIES times in a row less than REEL_KIT_HELD_MS ago. Each time counts as `within` counts it: one
+    the clock has since gone back from by more than its limit is old. Pure. */
 export function reelKitDue(reelKit, build, now) {
-  if (!reelKit) return true;
-  const thisBuild = reelKit.build === build?.build;
-  if (reelKit.state === "fresh" && thisBuild && within(reelKit.at, REEL_KIT_HELD_MS, now)) return false;
-  if (reelKit.state === "stale" && thisBuild) return false;
+  if (!reelKit || reelKit.build !== build?.build) return true;
+  if (reelKit.state === "fresh" && within(reelKit.at, REEL_KIT_HELD_MS, now)) return false;
+  if (reelKit.state === "stale") return false;
+  if (reelKit.state === "waiting" && reelKit.reason === "room" && within(reelKit.at, REEL_KIT_RETRY_MS, now)) return false;
   if (reelKit.state === "failed" && within(reelKit.at, REEL_KIT_RETRY_MS, now)) return false;
   return !(reelKit.state === "failed" && reelKit.failures >= REEL_KIT_TRIES && within(reelKit.at, REEL_KIT_HELD_MS, now));
 }
