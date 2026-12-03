@@ -315,9 +315,12 @@ export const ODD_SPACE = /[\u00A0\u1680\u2000-\u200B\u2028\u2029\u202F\u205F\u30
     character class, so nothing under a folder so named can be read or written. */
 const BRACKET = /[[\]]/u;
 /** Any `=`. Under autoAllowBashIfSandboxed (F1), Claude Code 2.1.334 auto-allows a sandboxed command only when no word of it holds one
-    (a word starting with `-` aside, and a few it knows: its QLt), and judges any other by its own checks and the allow list, which
-    refuse a copy's `-R` and a source outside the project (F1), so no copy naming such a path could run (R3-1). An `=` after a space
-    or ; & | and before a letter is also one of what it calls too complex, quoted or not (its zsh check "=cmd", too-complex). */
+    (its QLt: a word starting with `-` aside, and a few it knows: `dd`'s operands, a setting it takes for safe, and in a command of
+    `python`, `node` and the like run by bare name a word whose part before the `=` holds a space), and judges any other as with the
+    setting off. The allow list then admits Reel Kit's Python, ffmpeg, ffprobe, HyperFrames' npx and `/bin/cp *`, but Claude Code's own
+    checks refuse a copy with a flag such as `-R` or a source outside the project (F1), and a glob or brace in a path a command writes,
+    so a library card's or effect's copy naming such a path could not run (R3-1). An `=` after a space or ; & | and before a letter is
+    also one of what it calls too complex, quoted or not (its zsh check "=cmd", too-complex). */
 const EQUALS = /=/u;
 /** A number range in `<` `>` (`<1-5>`, `<->`): Claude Code 2.1.334 calls a command holding one too complex, quoted or not (its zsh check
     "<N-M>"), and then only an exact allow rule lets it run, so no command naming such a path could (too-complex). Its third, `~[`,
