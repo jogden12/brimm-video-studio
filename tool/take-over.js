@@ -606,10 +606,11 @@ function earlyWritten(home) {
  * 3. The wait for a free Mac (waitForQuiet), with the lock kept: it has been the holder's since begin.
  * 4. The target found again, and its build settled (settled).
  * 5. The marker written, and the Mac asked once more whether it is free: anything at work sends the swap back to 3, within the half
- *    hour. Then what a stopped run left in the target's folder is mended (mendSwap): a hidden old copy whose put-back is refused
- *    again stops the swap, as does a rename the mend could not make. Then the Mac is judged again (refusals 3 and 4: a step down,
- *    or something else at the target), and the new copy put in place (swapIn), checked against the old copy's requirement when
- *    that names a team. The marker is written before each long step: each copy, check and Trash.
+ *    hour. Then what a stopped run left in each of the two Applications folders is mended (mendSwap): a hidden old copy whose
+ *    put-back is refused again stops the swap, as does a rename the mend could not make. Then the Mac is judged again (refusals 3
+ *    and 4: a step down, or something else at the target, which a copy put back can change), and the new copy put in place
+ *    (swapIn), checked against the old copy's requirement when that names a team. The marker is written before each long step:
+ *    each copy, check and Trash.
  * 6. Every other copy in the two Applications folders goes to the Trash, but the copy in use, and a copy that is the folder the new
  *    copy is now in, however a listing spelt it.
  * 7. --updates early: the setting written on a Mac with settings, and a Mac with none told it waits.
@@ -653,11 +654,19 @@ async function swap(p) {
     if (p.idle() === "" && !upkeepAtWork({ home, now: p.now(), uid: p.uid, run, holder, alive: p.alive })) break;
   }
 
-  const mended = mendSwap({ dir: target.dir, home, fs: p.fs, trash });
+  // What a stopped run left is mended in both Applications folders, not only the target's: a hidden copy is not one the look for
+  // copies finds, so after a strand in one folder the target can be the other.
+  let stuckIn = null;
+  let mendFailed = false;
+  for (const place of placesOf({ home, applications: p.applications })) {
+    const mended = mendSwap({ dir: place.dir, home, fs: p.fs, trash });
+    if (mended === "trashed") say(TAKE_OVER_SAY.trashed(place.words));
+    else if (mended === "stranded") stuckIn ??= place.words;
+    else if (mended === "failed") mendFailed = true;
+  }
   // A hidden old copy whose put-back was refused again: the swap stops, since the same rename to the app's name was just refused.
-  if (mended === "stranded") return stop(TAKE_OVER_SAY.stuck(target.words), "failed");
-  if (mended === "failed") return stop(TAKE_OVER_SAY.swapFailed, "failed");
-  if (mended === "trashed") say(TAKE_OVER_SAY.trashed(target.words));
+  if (stuckIn !== null) return stop(TAKE_OVER_SAY.stuck(stuckIn), "failed");
+  if (mendFailed) return stop(TAKE_OVER_SAY.swapFailed, "failed");
   const mac = macNow(p);
   const refused = refusals({ home, checkout: p.checkout, build: p.build, kind: mac.kind, copies: mac.copies, applications: p.applications, writable: p.writable, readInfo: p.readInfo, run });
   if (refused) return stop(refused.say, refused.code);

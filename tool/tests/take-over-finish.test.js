@@ -593,6 +593,57 @@ describe("take-over.js swap", () => {
     });
   });
 
+  // A hidden copy is not one the look for copies finds, so after a strand in the home's own Applications folder the target can be
+  // Applications. Both folders are mended before the target is judged again, so that no hidden copy is left behind for good.
+  it("mends both Applications folders before the target is judged again", async () => {
+    // A strand in the home's own folder, whose copy the settings name, and a copy set aside there: the hidden copy goes back, and is
+    // the one replaced, where it is; the one set aside goes to the Trash.
+    await withWorld({ record: true }, async (w) => {
+      rmSync(w.old, { recursive: true });
+      const own = join(w.home, "Applications");
+      w.made(own, OLD_NAME, { build: 4 });
+      w.made(own, oldAside(2), { build: 2 });
+      w.name(join(own, APP_FILE));
+      const { code, lines, ran } = await w.go(SWAP);
+      assert.equal(code, 0);
+      assert.deepEqual(lines, [SAY.putting, SAY.trashed(OWN), SAY.finishing, SAY.installed("1.0.5", 5), "END installed"]);
+      assert.deepEqual(readdirSync(own), [APP_FILE], "the hidden copy went back, and was then replaced");
+      assert.equal(buildIn(join(own, APP_FILE)), "5");
+      assert.deepEqual(readdirSync(w.apps), [], "nothing was put in Applications");
+      assert.deepEqual(inTrash(w).map(({ build }) => build).sort(), ["2", "4"]);
+      assert.deepEqual(w.finished, [{ given: { app: join(own, APP_FILE) }, lock: false }]);
+      assert.ok(onlyLooked(ran));
+    });
+    // A hidden copy beside a copy in its place, in the home's own folder, while the settings name the copy in Applications: it goes
+    // to the Trash, and the swap goes on in Applications.
+    await withWorld({ record: true }, async (w) => {
+      const own = join(w.home, "Applications");
+      w.made(own, OLD_NAME, { build: 3 });
+      w.made(own, APP_FILE, { build: 4 });
+      const { code, lines } = await w.go(SWAP);
+      assert.equal(code, 0);
+      assert.deepEqual(lines, [SAY.trashed(OWN), SAY.putting, SAY.trashed("Applications"), SAY.trashed(OWN), SAY.finishing, SAY.installed("1.0.5", 5), "END installed"]);
+      assert.deepEqual(readdirSync(own), []);
+      assert.deepEqual(readdirSync(w.apps), [APP_FILE]);
+      assert.equal(buildIn(join(w.apps, APP_FILE)), "5");
+      assert.deepEqual(inTrash(w).map(({ build }) => build).sort(), ["3", "4", "4"]);
+    });
+    // A strand in the home's own folder whose put-back is refused again: the swap stops, and says which folder the copy is hidden in.
+    await withWorld({ record: true }, async (w) => {
+      rmSync(w.old, { recursive: true });
+      const own = join(w.home, "Applications");
+      w.made(own, OLD_NAME, { build: 4 });
+      w.name(join(own, APP_FILE));
+      w.fail.set(keyOf("rename", OLD_NAME, APP_FILE), "EPERM");
+      const { code, lines } = await w.go(SWAP);
+      assert.equal(code, 0);
+      assert.deepEqual(lines, [SAY.stuck(OWN), "END failed"]);
+      assert.deepEqual(readdirSync(own), [OLD_NAME]);
+      assert.deepEqual(readdirSync(w.apps), []);
+      unchanged(w, null, "stuck in the home's own folder");
+    });
+  });
+
   it("a finish that fails keeps the new copy and its jobs loaded, and says to open the app once", async () => {
     await withWorld({ finishAnswer: { code: "root" } }, async (w) => {
       const { code, lines, ran } = await w.go(SWAP);
