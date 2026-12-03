@@ -69,7 +69,7 @@ It stops at the first step that fails and says which:
 2. **The tests**, in that worktree. All must pass.
 3. **The vendored programs**, against `vendor-built.pin.json`, and the GPL source zip the licences name must be on the update host.
 4. **The number**: the feed's newest build plus one. The releases folder's appcast must be the live feed, byte for byte. A version must be one a Mac's status can carry: three numbers, with `-alpha.N`, `-beta.N` or `-rc.N` allowed. The build must be at least `get-studio.sh`'s `lowest`, the first build the pasted line installs, or the release stops and says to set it.
-5. **Build and sign**, with `build-app.sh --sign`.
+5. **Build and sign**, with `build-app.sh --sign`. What it says is kept in the run's folder, `build-said.txt`, and shown only up to its "Version …, build …." line: never its "Signed as" line, which names the signing identity, nor its by-hand notarizing, which step 6 does. A failure shows its last lines, without that line, and says where the rest is kept.
 6. **Notarize, staple, zip again.** The submission's id is kept in the run's folder, so a run whose wait ran out waits on that id next time and does not submit again. A rejection prints Apple's log.
 7. **The zip's checks.** A copy unzipped and marked as a download must pass `codesign --verify --deep --strict`, `stapler validate`, `spctl` (Notarized Developer ID), `syspolicy_check distribution` and `gktool scan`, and hold as many files and links as the app that was built. The team its signature names is read for the lines to paste, and a signature that names none fails the step.
 8. **The appcast**, with `release.sh`. Every release is tagged for the early Macs.

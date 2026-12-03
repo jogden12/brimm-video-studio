@@ -58,6 +58,12 @@ const LOG_NOT_FETCHED = "Apple's log could not be fetched.";
 const checkFailed = (check) => `The zip's app did not pass ${check}.`;
 /** The made-up identity that signed the copy, as spctl's stand-in names it: never printed by a run. */
 const SIGNER = "Developer ID Application: Made Up (ABCDE12345)";
+/** The made-up identity build-app.sh's stand-in says it signed with, as the real one's "Signed as" line does: never printed by a run. */
+const BUILD_SIGNER = "Developer ID Application: Test Person (TEAMTEST01)";
+/** What build-app.sh says after its Version line with --sign, as its stand-in says it: by-hand notarizing, which a release does itself. */
+const NOT_NOTARIZED = "Not notarized yet. That sends the app to Apple, so it is a by-hand step, on Jason's yes. The commands:";
+/** What a run says when step 5's build-app.sh fails: where its whole words are kept. */
+const buildKept = (run) => `What build-app.sh said is in ${run}/build-said.txt.`;
 /** What a run says when spctl refuses the zip's app: where spctl's own words are kept, never the words. */
 const spctlKept = (run) => `What spctl said is in ${run}/spctl.txt.`;
 const otherCommit = (run, kept) => `${run} is a release of ${kept} that Apple has been asked about. Remove ${run} to release another commit as ${VERSION}.`;
@@ -217,21 +223,30 @@ function madeIn(root, { promoted, lowest }) {
   writeFileSync(getStudio, getStudioText.replace(/^lowest=\d+$/m, `lowest=${lowest}`));
   mkdirSync(join(tool, "tests"));
   // build-app.sh's stand-in, committed in place of the real one: it writes its line into $RAN, makes a small app in --out, with a file
-  // in each of its folders and one link, and zips it beside as build-app.sh does.
+  // in each of its folders and one link, and zips it beside as build-app.sh does. It says what build-app.sh --sign says: its Made
+  // lines, its Version line, "Signed as" and the identity (BUILD_SIGNER), and the by-hand notarizing (NOT_NOTARIZED). With BUILD_FAILS
+  // set it says a warning on stderr, its Signed as line and a failure, and ends with 1.
   writeFileSync(
     join(tool, "studio-app", "build-app.sh"),
     `#!/bin/sh
 echo "build-app.sh $*" >> "$RAN"
-out= version=
+out= version= build=
 while [ $# -gt 0 ]; do
   case $1 in
     --out) out=$2; shift 2 ;;
     --version) version=$2; shift 2 ;;
+    --build) build=$2; shift 2 ;;
     *) shift ;;
   esac
 done
 app="$out/${APP}"
 zip="$out/BRIMM-Video-Studio-$version.zip"
+if [ -n "\${BUILD_FAILS:-}" ]; then
+  echo "a made-up warning" >&2
+  echo "Signed as ${BUILD_SIGNER}."
+  echo "codesign could not sign the app."
+  exit 1
+fi
 rm -rf "$app" "$zip"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" || exit 1
 echo "a made-up Info.plist" > "$app/Contents/Info.plist"
@@ -239,6 +254,14 @@ echo "a made-up program" > "$app/Contents/MacOS/BRIMM Video Studio"
 echo "x" > "$app/Contents/Resources/x.txt"
 ln -s x.txt "$app/Contents/Resources/link"
 ditto -c -k --norsrc --noextattr --keepParent "$app" "$zip"
+echo "Made $app"
+echo "Made $zip"
+echo "At commit a made-up commit"
+echo "Version $version, build $build."
+echo "Signed as ${BUILD_SIGNER}."
+echo ""
+echo "${NOT_NOTARIZED}"
+echo "  xcrun notarytool submit \\"$zip\\" --keychain-profile \\"BRIMM notary\\" --wait"
 `,
   );
   // release.sh's stand-in, committed in place of the real one: it writes its line into $RAN, keeps the appcast as appcast.xml.before,
@@ -574,6 +597,9 @@ export {
   LOG_NOT_FETCHED,
   checkFailed,
   SIGNER,
+  BUILD_SIGNER,
+  NOT_NOTARIZED,
+  buildKept,
   spctlKept,
   otherCommit,
   worktreeStuck,

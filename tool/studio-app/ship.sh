@@ -536,10 +536,29 @@ kept_for_this_zip() {
     stop_at 6 "$file was kept for another zip than the one in $out, so this run neither waits on Apple nor sends anything again. Remove $run and run the same command again."
 }
 
-# 5. Build and sign, unless Apple has already been asked about this run's zip.
+# 5. Build and sign, unless Apple has already been asked about this run's zip. What build-app.sh says, on stdout and stderr, is kept in
+# the run's folder, as release.sh's is: with --sign it says "Signed as" and the signing identity's full name, which is never printed,
+# and then how to notarize by hand, which step 6 does. So only its words up to and including its Version line are shown; a failure
+# shows its last lines, any that names the identity taken out, and says where the rest is kept.
+built_said=$run/build-said.txt
+# Whether the line $1 names the signing identity: build-app.sh's Signed as line, or any line holding an identity's full name.
+names_identity() { [[ $1 == "Signed as "* || $1 == *"Developer ID Application:"* ]] }
 if [[ ! -e $notary_id && ! -e $notarized ]]; then
-  limited 5 zsh $here/build-app.sh --out "$out" --version "$version" --build "$next" --vendor "$vendor" --sparkle "$sparkle" --sign ||
+  if limited_all_into 5 $built_said zsh $here/build-app.sh --out "$out" --version "$version" --build "$next" --vendor "$vendor" \
+    --sparkle "$sparkle" --sign; then
+    for line in "${(@f)$(<$built_said)}"; do
+      names_identity "$line" || say "$line"
+      [[ $line == "Version "*", build "*. ]] && break
+    done
+  else
+    # Its last 40 lines: zsh gives nothing for a slice that starts before the first, so the start is worked out.
+    built_lines=("${(@f)$(<$built_said)}")
+    for line in "${(@)built_lines[$(( ${#built_lines} > 40 ? ${#built_lines} - 39 : 1 )),-1]}"; do
+      names_identity "$line" || say "$line"
+    done
+    say "What build-app.sh said is in $built_said."
     stop "$(stopped 5)"
+  fi
 fi
 
 # 6. Notarize: send the zip to Apple once, and on a later run wait on that same submission rather than send it again.
