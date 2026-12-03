@@ -316,7 +316,7 @@ export async function waitForMac(lock, command, { alive, startOf = processStart,
 
 /** The environment the worker runs in: Reel Kit's own (reel-kit.js reelKitEnv: offline, REEL_KIT_HOME, its tools/bin first), with the
     user's name from `base`, the run's temporary folder (`tmp`), Claude Code's own temp folder (`claudeTmp`: the run's short one,
-    freshClaudeTmp; without one, RK21's harness, which was written before it, the run's temp folder as before) and zsh for its commands,
+    freshClaudeTmp, which RK21's harness makes too; without one, the run's temp folder) and zsh for its commands,
     and the two folders its npx asks Studio for HyperFrames through (reel-kit.js HF_ASK, HF_ANSWERS; reel-kit-hf.js). Nothing of the
     chat it was started from. */
 export function workerEnv({ home, node, base, tmp, slug, claudeTmp }) {
