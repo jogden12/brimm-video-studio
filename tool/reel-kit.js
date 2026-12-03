@@ -13,6 +13,7 @@
 // Pure but for reading: its own pin file, and the folder folderFingerprint is given. It writes nothing and runs nothing.
 import { closeSync, lstatSync, openSync, readFileSync, readSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { userInfo } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { workFolder } from "./settings.js";
 import { quiet } from "./hyperframes.js";
@@ -192,6 +193,30 @@ export function entryKind(path, rel) {
   if (kind.isDirectory()) return "folder";
   if (kind.isFile()) return "file";
   throw oddInside(rel);
+}
+
+/** The base the environments of runJob (the worker's, reel-kit-worker.js workerEnv, and those of the HyperFrames calls and the
+    cutout Studio runs for it) and of the final render (renderReelKit) are made from: `home`, Studio's own, as HOME, and the Mac
+    user's name as USER and LOGNAME, each from the run's own environment (`env`) or, where that has none or an empty one, from the
+    Mac (`who`, os.userInfo); left out when neither can say it. Nothing else of `env`. The worker's claude finds its sign-in by USER:
+    Claude Code 2.1.335 looks it up in the Keychain by the account `process.env.USER || os.userInfo().username`, and its own fallback
+    found nothing without USER (RK7's first edit stopped "Not logged in", RK7-11). It finds it only when `home` is the real home, too:
+    a made-up one (BRIMM_VIDEO_HOME) leaves the login keychain out of its search. reelKitEnv takes HOME alone from this base, and
+    gives its own LANG. */
+export function reelKitBase({ home, env = process.env, who = userInfo }) {
+  let mac = "";
+  try {
+    mac = who().username;
+  } catch {
+    // Neither can say it, then.
+  }
+  const named = (value) => (typeof value === "string" && value !== "" ? value : typeof mac === "string" ? mac : "");
+  const base = { HOME: home };
+  for (const name of ["USER", "LOGNAME"]) {
+    const value = named(env[name]);
+    if (value !== "") base[name] = value;
+  }
+  return base;
 }
 
 /** The environment every Reel Kit command Studio starts is run in: a list, not what Studio inherited. `PATH` is Reel Kit's tools/bin

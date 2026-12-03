@@ -23,7 +23,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { catchStops, endBy, reelKitWorkerLockOf as macLock, processStart, releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
 import { thisCheckout } from "./filing.js";
-import { HF_ANSWERS, HF_ASK, binDir, cutoutHome, hfCli, hyperframesPins, kitDir, npxAsks, reelKitEnv, reelKitHome } from "./reel-kit.js";
+import { HF_ANSWERS, HF_ASK, binDir, cutoutHome, hfCli, hyperframesPins, kitDir, npxAsks, reelKitBase, reelKitEnv, reelKitHome } from "./reel-kit.js";
 import { compositionFingerprint, readCapped, readState, scaffold, writeStateHere } from "./reel-kit-project.js";
 import { UNPINNED, pinned, readStateHere, unpinned } from "./reel-kit-state.js";
 import { factsOf } from "./settings.js";
@@ -322,10 +322,10 @@ export async function waitForMac(lock, command, { alive, startOf = processStart,
 // --- The job ---
 
 /** The environment the worker runs in: Reel Kit's own (reel-kit.js reelKitEnv: offline, REEL_KIT_HOME, its tools/bin first), with the
-    user's name from `base`, the run's temporary folder (`tmp`), Claude Code's own temp folder (`claudeTmp`: the run's short one,
+    user's name from `base` (reel-kit.js reelKitBase: claude finds its sign-in by USER, RK7-11), the run's temporary folder (`tmp`), Claude Code's own temp folder (`claudeTmp`: the run's short one,
     freshClaudeTmp, which RK21's harness makes too; without one, the run's temp folder) and zsh for its commands,
-    and the two folders its npx asks Studio for HyperFrames through (reel-kit.js HF_ASK, HF_ANSWERS; reel-kit-hf.js). Nothing of the
-    chat it was started from. */
+    and the two folders its npx asks Studio for HyperFrames through (reel-kit.js HF_ASK, HF_ANSWERS; reel-kit-hf.js). Nothing else of
+    the chat it was started from: only the Mac user's name (USER, LOGNAME). */
 export function workerEnv({ home, node, base, tmp, slug, claudeTmp }) {
   const named = Object.fromEntries(["USER", "LOGNAME"].filter((k) => typeof base[k] === "string" && base[k] !== "").map((k) => [k, base[k]]));
   return {
@@ -708,7 +708,9 @@ async function workIn(ctx, { dir, job, notes, from, resume }, deps, made) {
   let record = null;
   // Studio serves the worker's HyperFrames requests from before it starts until it has ended (stopped in the `finally` below). When that
   // can't be set up (its answers' folder can't be made), no worker is started: without it every HyperFrames call would wait unanswered.
-  const base = ctx.base ?? { HOME: home };
+  // The Mac user's name from this run's own environment (her chat's, which the detached half inherits less CLAUDECODE: detached.js
+  // spawnDetached), else the Mac's: claude finds its sign-in by it (RK7-11).
+  const base = reelKitBase({ home, env: ctx.deps?.env || process.env });
   const env = workerEnv({ home, node, base, tmp, slug, claudeTmp });
   // The cutout (cutout.py's background removal) runs only on a Mac whose cutout is set up as the pin has it, under a profile of its own
   // written beside the run's, and with the cutout's home as HOME, where HyperFrames finds its model and onnxruntime-node. Otherwise
@@ -986,7 +988,7 @@ async function workIn(ctx, { dir, job, notes, from, resume }, deps, made) {
     `deps`: `claude` (the program; findPrograms' by default), `scaffold` and `scaffoldDeps`, `inLock` (a made project's last look, inside
     the lock: "" or why the job is not run), `alive`, `startOf` (processStart), `wait` (ms
     to a promise), `every` (how often, in ms, the lock and the status file are looked at), `waitMost` (MAC_WAIT_MS), `limit`, `grace`, `facts` (settings.js factsOf of
-    ctx.settings by default), `log`, `run` (spawnSync: `lsof` and `ps`, for what holds the project open), `started`, called with the `claude` pid once it runs (a test's, to throw there), `cutoutReady` (reel-kit-install.js cutoutReady by default: whether this Mac's cutout is set up; a test's), `claudeTmp` (freshClaudeTmp by default: makes the run's folder for Claude Code's temp files, given this Mac's facts; a test's, in its made-up home), `signals` (process: where SIGTERM, SIGINT and SIGHUP are caught while its worker runs, LEFT-1a) and `endBy` (detached.js endBy: how this run ends by such a signal once all is let go of; a test's). `sandboxExec`, the program Studio runs the worker's HyperFrames calls through: always given (her chat's detached half gives macOS's own, reel-kit-commands.js jobDeps), and a job with none is a throw before anything is marked (reel-kit-profile.js sandboxProgram). `ctx`: `home`, `settings` (this Mac's: BRIMM Video's place for the sandbox), `checkout`, `node`, `base`. */
+    ctx.settings by default), `log`, `run` (spawnSync: `lsof` and `ps`, for what holds the project open), `started`, called with the `claude` pid once it runs (a test's, to throw there), `cutoutReady` (reel-kit-install.js cutoutReady by default: whether this Mac's cutout is set up; a test's), `claudeTmp` (freshClaudeTmp by default: makes the run's folder for Claude Code's temp files, given this Mac's facts; a test's, in its made-up home), `signals` (process: where SIGTERM, SIGINT and SIGHUP are caught while its worker runs, LEFT-1a) and `endBy` (detached.js endBy: how this run ends by such a signal once all is let go of; a test's). `sandboxExec`, the program Studio runs the worker's HyperFrames calls through: always given (her chat's detached half gives macOS's own, reel-kit-commands.js jobDeps), and a job with none is a throw before anything is marked (reel-kit-profile.js sandboxProgram). `ctx`: `home`, `settings` (this Mac's: BRIMM Video's place for the sandbox), `checkout`, `node`, `deps` (its `env`, else process.env: the run's own environment, where the Mac user's name comes from, reel-kit.js reelKitBase; RK7-11). */
 export async function runJob(ctx, spec, deps = {}) {
   const stopped = { by: "" };
   try {

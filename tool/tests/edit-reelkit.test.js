@@ -8,6 +8,7 @@ import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { userInfo } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HELP, editMain } from "../edit.js";
@@ -913,5 +914,50 @@ describe("a run her chat started, its number another process's by now (seam-1)",
     const half = await reelkit(w, ["--now", FOLDER, "render", slugOf(2)], { reelKit: { render, waitMost: 60 } });
     assert.equal(half.code, 1);
     assert.equal(seen[0].waitMost, 60);
+  });
+});
+
+describe("the worker's sign-in (RK7-11)", () => {
+  /** A program for runJob to start as `claude` that keeps, in its log, what it was started with: { program, runs }. */
+  function loggedClaude(w) {
+    const log = join(w.t.dir, `claude-${Math.random().toString(36).slice(2)}.log`);
+    const program = join(w.t.dir, `claude-${Math.random().toString(36).slice(2)}`);
+    writeFileSync(program, `#!/bin/sh\nCLAUDE_WORKER_STANDIN='' CLAUDE_WORKER_LOG='${log}' exec '${process.execPath}' '${STAND_IN}' "$@"\n`);
+    chmodSync(program, 0o755);
+    return { program, runs: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []) };
+  }
+
+  it("starts the worker with the Mac user's name from the run's own environment, or the Mac's word for it, and nothing else of it", async () => {
+    // RK7's first real edit (3 Dec): the worker stopped at intake, "Not logged in · Please run /login". The detached half gave claude no
+    // USER: runJob took its base from ctx.base, which nothing but a test set, and claude 2.1.335 looks its sign-in up in the Keychain
+    // by the account `process.env.USER || os.userInfo().username`, which found none without USER. RK21's harness gave the worker USER
+    // itself, so the real-worker check passed.
+    const me = userInfo().username;
+    const cases = [
+      [{ USER: "sallie", LOGNAME: "sallie", HOME: "/elsewhere", LANG: "C", OTHER: "x", CLAUDE_CODE_SESSION_ID: "s1" }, "sallie", "sallie"],
+      [{}, me, me],
+      [{ USER: "", LOGNAME: "" }, me, me],
+      [{ USER: "sallie" }, "sallie", me]
+    ];
+    for (const [env, user, logname] of cases) {
+      const w = world();
+      assert.equal((await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "lofi"])).code, 0);
+      const [words] = startedWords(w);
+      const scaffold = async (ctx, make) => {
+        mkdirSync(join(w.dirOf(1), "work"), { recursive: true });
+        writeState(w.dirOf(1), { slug: slugOf(1), key: make.key, mode: make.mode, version: 1, title: make.title, name: nameOf(1) });
+        return { dir: w.dirOf(1), slug: slugOf(1), name: nameOf(1), version: 1, from: FROM, workingCopy: COPY };
+      };
+      w.live.clear();
+      const claude = loggedClaude(w);
+      const ran = await reelkit(w, words, { env, reelKit: { scaffold, claude: claude.program, run, every: 20, wait: (ms) => new Promise((done) => setTimeout(done, Math.min(ms, 20))) } });
+      assert.equal(ran.code, 0, ran.said.join("\n"));
+      const [one] = claude.runs();
+      assert.deepEqual([one.env.USER, one.env.LOGNAME], [user, logname], JSON.stringify(env));
+      // Only the name: HOME is Studio's home and LANG Reel Kit's own, and nothing else of the run's environment reaches the worker.
+      assert.equal(one.env.HOME, w.t.home);
+      assert.equal(one.env.LANG, "en_US.UTF-8", JSON.stringify(env));
+      assert.ok(!("OTHER" in one.env) && !("CLAUDE_CODE_SESSION_ID" in one.env), JSON.stringify(Object.keys(one.env)));
+    }
   });
 });

@@ -6,7 +6,7 @@ import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PIN, binDir, hfCli, kitDir, npxShim, reelKitHome, venvPython } from "../reel-kit.js";
@@ -90,7 +90,7 @@ const at = args.indexOf("--settings");
 let settings = null;
 try { settings = JSON.parse(readFileSync(args[at + 1], "utf8")); } catch {}
 const prompt = readFileSync(0, "utf8");
-const env = { TMPDIR: process.env.TMPDIR, CLAUDE_CODE_TMPDIR: process.env.CLAUDE_CODE_TMPDIR };
+const env = { TMPDIR: process.env.TMPDIR, CLAUDE_CODE_TMPDIR: process.env.CLAUDE_CODE_TMPDIR, USER: process.env.USER, LOGNAME: process.env.LOGNAME, LANG: process.env.LANG };
 appendFileSync(${JSON.stringify(claudeLog)}, JSON.stringify({ args, settings, prompt, cwd: process.cwd(), env }) + "\\n");
 process.stdout.write("stand-in claude ran\\n");
 `);
@@ -918,5 +918,20 @@ describe("RK21's harness: worker and probe give claude the worker's short temp f
     const shared = join(realpathSync("/tmp"), `claude-${process.getuid()}`);
     assert.ok(listed.includes(`Claude Code's temp:     ${shared}/r…   (one for each worker or probe run, made fresh, taken away when it ends)`), listed);
     assert.doesNotMatch(listed, /claude's own temp files/);
+  });
+});
+
+describe("RK21's harness gives the worker the job runner's own base (RK7-11)", () => {
+  it("makes it as the product does: the Mac user's name from its environment, or the Mac's word for it, and Reel Kit's own LANG", () => {
+    // The harness once built the worker's base itself, with USER, LOGNAME and the shell's LANG, so its worker's claude found its sign-in
+    // while the real runs, which gave no USER, could not (RK7's first edit: "Not logged in"). Now both are reel-kit.js reelKitBase's.
+    const me = userInfo().username;
+    for (const [more, user, logname] of [[{ USER: "sallie", LOGNAME: "sallie" }, "sallie", "sallie"], [{ USER: "", LOGNAME: "" }, me, me]]) {
+      const w = world();
+      const ran = run(["worker", w.project], { ...w.env, ...more, LANG: "C" }, "hello\n");
+      assert.equal(ran.status, 0, ran.stderr);
+      const [one] = w.claudeRuns();
+      assert.deepEqual([one.env.USER, one.env.LOGNAME, one.env.LANG], [user, logname, "en_US.UTF-8"], JSON.stringify(more));
+    }
   });
 });

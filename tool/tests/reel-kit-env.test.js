@@ -6,12 +6,41 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpath
 import { spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HF_ANSWERS, HF_ASK, reelKitEnv, npxShim, reelKitHome, PIN } from "../reel-kit.js";
+import { HF_ANSWERS, HF_ASK, reelKitBase, reelKitEnv, npxShim, reelKitHome, PIN } from "../reel-kit.js";
 
 const HOME = "/Users/someone";
 const base = { HOME, LANG: "en_GB.UTF-8", ANTHROPIC_API_KEY: "k", ANTHROPIC_BASE_URL: "u", CLAUDE_CODE_SESSION_ID: "s", CODEX_THREAD_ID: "t", HTTPS_PROXY: "p", http_proxy: "p", ALL_PROXY: "p" };
 const env = () => reelKitEnv({ home: HOME, node: "/opt/node/bin/node", base });
 const V = PIN.hyperframes.version;
+
+describe("reelKitBase (RK7-11)", () => {
+  // What the worker's and the final render's environments are made from: Studio's home, and the Mac user's name, by which claude looks
+  // its sign-in up in the Keychain (USER; RK7's first edit stopped "Not logged in" without it). The name comes from the run's own
+  // environment, else the Mac's word for it.
+  const who = () => ({ username: "macuser" });
+  it("takes USER and LOGNAME from the run's environment, and nothing else of it", () => {
+    const env = { USER: "sallie", LOGNAME: "sallie", HOME: "/elsewhere", LANG: "C", ANTHROPIC_API_KEY: "k", CLAUDE_CODE_SESSION_ID: "s" };
+    assert.deepEqual(reelKitBase({ home: HOME, env, who }), { HOME, USER: "sallie", LOGNAME: "sallie" });
+  });
+  it("gives the Mac's word for the user where the run's environment has none, or an empty one", () => {
+    assert.deepEqual(reelKitBase({ home: HOME, env: {}, who }), { HOME, USER: "macuser", LOGNAME: "macuser" });
+    assert.deepEqual(reelKitBase({ home: HOME, env: { USER: "", LOGNAME: "" }, who }), { HOME, USER: "macuser", LOGNAME: "macuser" });
+    assert.deepEqual(reelKitBase({ home: HOME, env: { USER: "sallie" }, who }), { HOME, USER: "sallie", LOGNAME: "macuser" });
+  });
+  it("leaves the name out when neither can say it", () => {
+    const none = () => {
+      throw new Error("no such user");
+    };
+    assert.deepEqual(reelKitBase({ home: HOME, env: {}, who: none }), { HOME });
+    assert.deepEqual(reelKitBase({ home: HOME, env: {}, who: () => ({ username: "" }) }), { HOME });
+  });
+  it("reads this process's environment and this Mac's user by default", () => {
+    const got = reelKitBase({ home: HOME });
+    assert.equal(got.HOME, HOME);
+    assert.equal(typeof got.USER, "string");
+    assert.notEqual(got.USER, "");
+  });
+});
 
 describe("reelKitEnv", () => {
   it("always sets REEL_KIT_HOME to BRIMM Video Work's .reel-kit", () => {

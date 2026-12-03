@@ -36,7 +36,7 @@ import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { plainName } from "./app.js";
 import { catchStops, endBy, releaseEpisodeLock } from "./detached.js";
 import { thisCheckout } from "./filing.js";
-import { HF_ANSWERS, HF_ASK, binDir, hfCli, hyperframesPins, kitDir, reelKitEnv, reelKitHome, venvPython } from "./reel-kit.js";
+import { HF_ANSWERS, HF_ASK, binDir, hfCli, hyperframesPins, kitDir, reelKitBase, reelKitEnv, reelKitHome, venvPython } from "./reel-kit.js";
 import { reelKitReady } from "./reel-kit-install.js";
 import { changedInApp, compositionFingerprint, readCapped, readState, writeStateHere } from "./reel-kit-project.js";
 import { pinned, readStateHere, unpinned } from "./reel-kit-state.js";
@@ -518,7 +518,8 @@ function othersHolding(dir, run) {
     its limit runs on: a test's, to start it only once its stand-in is ready), `facts` (settings.js factsOf of ctx.settings by default), `node` (Studio's), `log`,
     `copy` (copyProject; a test's, to change the copy between the steps), `signals` (process: where SIGTERM, SIGINT and SIGHUP are caught
     while it renders, LEFT-1a) and `endBy` (detached.js endBy: how this run ends by such a signal once all is let go of; a test's).
-    `ctx`: `home`, `settings`, `checkout`, `node`, `base`, `now`. */
+    `ctx`: `home`, `settings`, `checkout`, `node`, `deps` (its `env`, else process.env: the run's own environment, reel-kit.js reelKitBase;
+    RK7-11), `now`. */
 export async function renderReelKit(ctx, target, deps = {}) {
   const stopped = { by: "" };
   try {
@@ -686,8 +687,9 @@ async function renderOnce(ctx, { dir, entry }, deps, stopped) {
     writeWhole(hfProfile, profiles.hf);
     // Reel Kit's own environment, and the variables no file of the copy may set for HyperFrames (reel-kit.js hyperframesPins: its `.env`
     // loader adds only what is not there already): HyperFrames' own, Studio's alone. The Python's adds the two folders its npx asks
-    // Studio through, as the worker's does: so the npx starts nothing itself.
-    const studioEnv = { ...reelKitEnv({ home, node, base: ctx.base ?? { HOME: home } }), ...hyperframesPins(home), TMPDIR: tmp };
+    // Studio through, as the worker's does: so the npx starts nothing itself. Made from the same base as the worker's (reelKitBase,
+    // RK7-11), of which reelKitEnv takes HOME alone: no caller hands one in.
+    const studioEnv = { ...reelKitEnv({ home, node, base: reelKitBase({ home, env: ctx.deps?.env || process.env }) }), ...hyperframesPins(home), TMPDIR: tmp };
     const answers = answersDirOf(reelKitHome(home), `${slug}.render`);
     const env = { ...studioEnv, [HF_ASK]: askDirOf(tmp), [HF_ANSWERS]: answers };
     // Studio serves the Python's HyperFrames calls while it runs, judged by the table's entry for this render alone (`final`, its own

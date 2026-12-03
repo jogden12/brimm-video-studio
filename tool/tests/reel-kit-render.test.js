@@ -98,7 +98,7 @@ function world({ scenario = "" } = {}) {
   const outside = join(home, "Outside");
   mkdirSync(outside);
   const entry = { key: "reel 2", name: NAME, maker: "reel-kit", mode: "hifi", version: 1, state: "made" };
-  const ctx = { home, checkout: CHECKOUT, node: process.execPath, base: { HOME: home, LANG: "en_US.UTF-8" }, settings: { root: join(home, "Dropbox", "BRIMM Video"), machine: "Mac Studio" }, now: () => Date.UTC(2026, 10, 23, 15, 4, 5) };
+  const ctx = { home, checkout: CHECKOUT, node: process.execPath, settings: { root: join(home, "Dropbox", "BRIMM Video"), machine: "Mac Studio" }, now: () => Date.UTC(2026, 10, 23, 15, 4, 5) };
   // lsof finds what `held(n)` says holds the project open at its n-th look (none by default); ps is the real one.
   let held = () => [];
   let looks = 0;
@@ -182,7 +182,10 @@ describe("the headless render", () => {
   it("runs its Python with no network at all, and its HyperFrames calls through Studio, under the loopback profile, in the copy's public/", async () => {
     const w = world();
     const lines = [];
-    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, log: (line) => lines.push(line) });
+    // Neither a base a caller hands in nor the run's own environment (`deps.env`) reaches the render's (RK7-11): it is made from
+    // reel-kit.js reelKitBase's base, as the worker's is, of which reelKitEnv takes HOME alone.
+    const runEnv = { LANG: "C", USER: "someone", LOGNAME: "someone", HOME: join(w.home, "elsewhere") };
+    const r = await renderReelKit({ ...w.ctx, base: { HOME: w.home, LANG: "C" }, deps: { env: runEnv } }, { dir: w.dir, entry: w.entry }, { ...w.deps, log: (line) => lines.push(line) });
     assert.equal(r.ok, true, r.why);
     assert.equal(readFileSync(r.file, "utf8"), "A MADE-UP RENDER", "HyperFrames, run by Studio, made the render");
     // The render's own temp folder, made for it alone: the copy's.
@@ -218,7 +221,7 @@ describe("the headless render", () => {
     const own = ["__CF_USER_TEXT_ENCODING", "PWD", "OLDPWD", "SHLVL", "_", "SANDBOX_EXEC_LOG"];
     for (const one of ran) {
       const given = Object.fromEntries(Object.entries(one.env).filter(([name]) => !own.includes(name)));
-      assert.deepEqual(given, { ...reelKitEnv({ home: w.home, node: process.execPath, base: w.ctx.base }), ...hyperframesPins(w.home), TMPDIR: tmp });
+      assert.deepEqual(given, { ...reelKitEnv({ home: w.home, node: process.execPath, base: { HOME: w.home } }), ...hyperframesPins(w.home), TMPDIR: tmp });
     }
     // The answers go with the render, and so does the Mac's record of it.
     assert.ok(!existsSync(answers), "the answers' folder is taken away");
