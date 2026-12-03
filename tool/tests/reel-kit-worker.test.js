@@ -15,7 +15,7 @@ import { basename, dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HF_ANSWERS, HF_ASK, PIN, binDir, cutoutHome, hfCli, hfDir, hyperframesPins, kitDir, npxShim, reelKitEnv, reelKitHome, venvPython } from "../reel-kit.js";
 import { answersDirOf, askDirOf } from "../reel-kit-hf.js";
-import { CHROME_NEEDS, cutoutProfile, renderProfile } from "../reel-kit-profile.js";
+import { CHROME_NEEDS, cutoutProfile, pageProfile, renderProfile } from "../reel-kit-profile.js";
 import { isRunning as isRunningPid } from "../run.js";
 import { markReady, standInClaudeTmp } from "./reel-kit-ready.js";
 import { compositionFingerprint, projectFolderOf, readState, writeState } from "../reel-kit-project.js";
@@ -764,7 +764,8 @@ describe("the worker's tools", () => {
       filesystem: {
         allowWrite: [real(w.project), real(tmp)],
         denyWrite: [...both(w.project).flatMap((root) => [root, join(root, "public")]), ...both(tmp)].flatMap((dir) => OWN_NAMES.flatMap((name) => cased(name).map((spelt) => join(dir, spelt)))),
-        denyRead: [...both(w.home), ...gatedPlaces(facts).flatMap((place) => bothSpellings(place.path)), ...[CHECKOUT, join(AS, "BRIMM Video", "reel-kit-worker"), studioFolder(w.home)].flatMap(both)],
+        denyRead: [...both(w.home), ...gatedPlaces(facts).flatMap((place) => bothSpellings(place.path)), ...[CHECKOUT, join(AS, "BRIMM Video", "reel-kit-worker"), studioFolder(w.home)].flatMap(both),
+          ...["/private/var/folders", "/Volumes", "/Users/Shared"].flatMap(bothSpellings)],
         allowRead: [
           real(w.project), real(tmp), real(w.kit), real(hfDir(w.home)), real(join(w.home, ".cache", "hyperframes", "chrome")),
           ...[".venv", ".venv-mp", "tools", "models", "vendor", "style", "fx", "cards", "hf"].map((name) => real(join(w.rkHome, name))),
@@ -801,6 +802,28 @@ describe("the worker's tools", () => {
       for (const spelling of both(place)) assert.ok(denied.includes(spelling), spelling);
     }
     assert.ok(!JSON.stringify(settings.sandbox.network).includes("Port"), "no proxy: nothing reaches the network");
+  });
+
+  it("keeps a worker's command out of what every user may read outside the home, in its own sandbox alone (worker-reads-outside-home)", () => {
+    // Jason closed it, 2 December (decision B): macOS's per-user temp and cache folders, other disks, and the folder every user shares.
+    const w = world();
+    const facts = factsOf(w.home, settingsOf(w.home), { tmp: "/private/tmp", uid: 501 });
+    const tmp = workerTmp(w.home, SLUG);
+    const box = tools.workerSandbox({ checkout: CHECKOUT, ...w.ctx, facts, tmp }).filesystem;
+    const places = ["/private/var/folders", "/System/Volumes/Data/private/var/folders", "/Volumes", "/System/Volumes/Data/Volumes", "/Users/Shared", "/System/Volumes/Data/Users/Shared"];
+    for (const place of places) assert.ok(box.denyRead.includes(place), place);
+    // The render's, the cutout's and the page's sandbox-exec profiles are built from the same lists, and are not part of it: none denies one.
+    const programs = [realpathSync(process.execPath)];
+    const texts = {
+      render: renderProfile({ checkout: CHECKOUT, project: w.project, kit: w.kit, rkHome: w.rkHome, facts, tmp, programs }),
+      cutout: cutoutProfile({ checkout: CHECKOUT, project: w.project, kit: w.kit, rkHome: w.rkHome, facts, tmp, cutout: join(w.rkHome, "tools", "cutout"), programs }),
+      page: pageProfile({ checkout: CHECKOUT, kit: w.kit, rkHome: w.rkHome, facts, storyboard: realpathSync(join(w.project, "storyboard")), programs, port: 8123 })
+    };
+    for (const [name, text] of Object.entries(texts)) {
+      const denials = text.split("\n").filter((line) => line.startsWith("(deny file-read*")).join("\n");
+      assert.ok(denials.includes(`(subpath ${JSON.stringify(placeReal(w.home))})`), `${name} denies the home`);
+      for (const place of places) assert.ok(!denials.includes(`(subpath ${JSON.stringify(place)})`), `${name}: ${place}`);
+    }
   });
 
   it("answers through the real hook, the helper agents' calls too, and fails closed", async () => {

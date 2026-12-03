@@ -966,6 +966,11 @@ export function hfDecision(request, ctx) {
     faster-whisper model. Never its trials/ (a key lives there) or another run's tmp/. */
 const HOME_READS = Object.freeze([".venv", ".venv-mp", "tools", "models", "vendor", "style", "fx", "cards", "hf"]);
 
+/** What every user may read outside the home and no command of the worker's needs: macOS's per-user temp and cache folders, other
+    disks, and the folder every user shares (worker-reads-outside-home; Jason closed it, 2 December). Only the worker's own sandbox
+    denies them: the profiles built from its lists leave them out (reel-kit-profile.js). */
+export const OUTSIDE_HOME_READS = Object.freeze(["/private/var/folders", "/Volumes", "/Users/Shared"]);
+
 /** Claude Code's OS sandbox around every command the worker or its helpers run: on, or the run does not start (failIfUnavailable), with no
     command let out of it (allowUnsandboxedCommands false, so `dangerouslyDisableSandbox` does nothing; the hook refuses it too), and
     Studio's guard hook and this sandbox as the gate for every command in it (autoAllowBashIfSandboxed true, Jason's A1, F1: with it
@@ -979,7 +984,7 @@ const HOME_READS = Object.freeze([".venv", ".venv-mp", "tools", "models", "vendo
     lies in it, where her chat's commands are kept from reading it (places.js gatedPlaces). Reads are an allowlist inside the home: the whole home is denied (both spellings, and
     Claude Code's own home when BRIMM_VIDEO_HOME gives Studio another), with the gated places (places.js gatedPlaces, for this Mac's
     `facts`: settings.js factsOf), the checkout, the worker settings' folder and her folder, as her folder's open lock has them (studio.js
-    openSettingsOf); and only these are let back in, as the open lock's allowRead carves out of its denyRead: the project, the run's temp
+    openSettingsOf), and outside the home OUTSIDE_HOME_READS; and only these are let back in, as the open lock's allowRead carves out of its denyRead: the project, the run's temp
     folder (and `claudeTmp`), the kit, Reel Kit's own HyperFrames, HyperFrames' Chrome (~/.cache/hyperframes/chrome alone: its history/ holds every
     HyperFrames project on the Mac; fonts/ and background-removal/ were not needed in RK21's first run), REEL_KIT_HOME's HOME_READS and the places
     Bash itself needs (places.js bashNeeds), but for the shared temp folder's subfolder for the project when `claudeTmp` is given: Claude
@@ -1011,7 +1016,7 @@ export function workerSandbox({ checkout, project, kit, rkHome, facts, tmp, clau
     filesystem: {
       allowWrite: [placeOf(project), ...temps.map(placeOf)],
       denyWrite: ownWrites,
-      denyRead: [...homes.flatMap(both), ...gatedPlaces(facts).flatMap((place) => bothSpellings(place.path)), ...own.flatMap(both)],
+      denyRead: [...homes.flatMap(both), ...gatedPlaces(facts).flatMap((place) => bothSpellings(place.path)), ...own.flatMap(both), ...OUTSIDE_HOME_READS.flatMap(bothSpellings)],
       allowRead: [
         placeOf(project), ...temps.map(placeOf), placeOf(kit), placeOf(hfDir(facts.home)), placeOf(join(facts.home, ".cache", "hyperframes", "chrome")),
         ...HOME_READS.map((name) => placeOf(join(rkHome, name))), ...needs

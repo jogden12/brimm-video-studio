@@ -9,7 +9,7 @@ import { readdirSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { bashNeeds, bothSpellings, realOf as placeOf } from "./places.js";
 import { binDir, cutoutLayout, hfDir } from "./reel-kit.js";
-import { OWN_NAMES, workerSandbox } from "./reel-kit-worker-tools.js";
+import { OUTSIDE_HOME_READS, OWN_NAMES, workerSandbox } from "./reel-kit-worker-tools.js";
 
 /** macOS's own sandbox program. */
 export const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
@@ -90,6 +90,14 @@ function stringOf(text) {
 }
 const unique = (list) => [...new Set(list)];
 const filter = (kind, paths) => unique(paths).map((path) => `(${kind} ${quoted(path)})`).join(" ");
+/** The worker's sandbox's file lists (reel-kit-worker-tools.js workerSandbox), as a profile takes them: without the places outside
+    the home that its commands alone are kept from (OUTSIDE_HOME_READS, Jason's decision B). A profile denies them by default all the
+    same; denied here, they would also take back a program it reads where it is installed. */
+function boxOf(given) {
+  const box = workerSandbox(given).filesystem;
+  const outside = new Set(OUTSIDE_HOME_READS.flatMap(bothSpellings));
+  return { ...box, denyRead: box.denyRead.filter((path) => !outside.has(path)) };
+}
 /** Every folder above `path`, up to and with /. */
 function above(path) {
   const all = [];
@@ -133,7 +141,7 @@ function above(path) {
       `chrome` is false: the final render's own Python (Reel Kit's render.py, which imports the edit.py the worker wrote) runs with no
       network at all, as the worker's own sandbox does, and asks Studio for its HyperFrames calls (reel-kit-render.js). */
 export function renderProfile({ checkout, project, kit, rkHome, facts, tmp, programs = [], readOnly = [], chrome = true }) {
-  const box = workerSandbox({ checkout, project, kit, rkHome, facts, tmp }).filesystem;
+  const box = boxOf({ checkout, project, kit, rkHome, facts, tmp });
   const claudeOwn = new Set(bashNeeds({ ...facts, folder: project }));
   const reads = unique([...box.allowRead.filter((path) => !claudeOwn.has(path)), ...readOnly.map(placeOf)].flatMap(bothSpellings));
   const writes = unique(box.allowWrite.flatMap(bothSpellings));
@@ -212,7 +220,7 @@ export function renderProfile({ checkout, project, kit, rkHome, facts, tmp, prog
     - the network denied, last. */
 export function cutoutProfile({ checkout, project, kit, rkHome, facts, tmp, cutout, programs = [] }) {
   if (typeof cutout !== "string" || !isAbsolute(cutout)) throw new Error(`cutoutProfile: ${JSON.stringify(cutout)} is not a whole path the profile can hold`);
-  const box = workerSandbox({ checkout, project, kit, rkHome, facts, tmp }).filesystem;
+  const box = boxOf({ checkout, project, kit, rkHome, facts, tmp });
   const { model, runtime } = cutoutLayout(cutout);
   const writes = unique(box.allowWrite.flatMap(bothSpellings));
   const reads = unique([...box.allowWrite, placeOf(hfDir(facts.home)), placeOf(runtime)].flatMap(bothSpellings));
@@ -362,7 +370,7 @@ export function pageProfile({ checkout, kit, rkHome, facts, storyboard, programs
   // (reel-kit-page.js pageStart), and a link put at that path since would otherwise be followed, and the folder it leads to (her
   // whole home, say) written into the profile as the page's to read. A path that is not its own real path is refused.
   if (placeOf(storyboard) !== storyboard) throw new Error("pageProfile: the storyboard folder is given by its own real path, and what is at that path now is not it");
-  const box = workerSandbox({ checkout, project: dirname(storyboard), kit, rkHome, facts, tmp: join(rkHome, "tmp", "storyboard-page") }).filesystem;
+  const box = boxOf({ checkout, project: dirname(storyboard), kit, rkHome, facts, tmp: join(rkHome, "tmp", "storyboard-page") });
   const places = unique(bothSpellings(storyboard));
   const reads = unique([...places, ...[join(kit, "storyboard"), join(rkHome, ".venv"), join(rkHome, "tools", "python")].map(placeOf).flatMap(bothSpellings)]);
   const run = unique(programs.filter((p) => typeof p === "string" && isAbsolute(p)));
