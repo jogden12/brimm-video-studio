@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PIN, cutoutHome, cutoutLayout, kitDir } from "../reel-kit.js";
-import { CUTOUT_MS, CUTOUT_WHY, cutoutDownloadBytes, cutoutReady, installUnfinishedFile, runCaptured, setUpCutout, workerLockOf } from "../reel-kit-install.js";
+import { CUTOUT_MS, CUTOUT_WHY, REFRESH_WHY, cutoutDownloadBytes, cutoutReady, installUnfinishedFile, runCaptured, setUpCutout, workerLockOf } from "../reel-kit-install.js";
 import { takeEpisodeLock } from "../detached.js";
 
 const NODE = process.execPath;
@@ -212,5 +212,18 @@ describe("setUpCutout: the cutout set up with no one there", () => {
 
     for (const home of [undefined, "", "relative/home"]) assert.deepEqual(await setUpCutout(home), { state: "skipped", why: CUTOUT_WHY.noKit });
     for (const line of Object.values(CUTOUT_WHY)) assert.ok(typeof line === "string" && !line.includes("\n") && !line.includes("/") && line.length < 200, line);
+  });
+
+  it("says that an install left half way is set right by itself on a laptop, by upkeep's quiet chore, and by the install run again from a chat on any Mac, as the update's refresh says it", () => {
+    // The Mac Studio runs no upkeep, so there only a chat's install sets it right; a laptop's chore does so by itself while the shared
+    // zip is in BRIMM Video (reel-kit-quiet.test.js: "sets right a Reel Kit install a chat's install left half way").
+    for (const line of [CUTOUT_WHY.unfinished, REFRESH_WHY.unfinished]) {
+      assert.match(line, /^A Reel Kit install was left half way: /);
+      assert.match(line, /\ba laptop sets that right by itself while Reel Kit's zip is in BRIMM Video\b/);
+      assert.match(line, /\bany Mac does when Reel Kit's install is run again from a chat\.$/);
+      assert.doesNotMatch(line, /\bonly\b/);
+      assert.ok(!line.includes("\n") && !line.includes("/") && line.length < 200, line);
+    }
+    assert.equal(CUTOUT_WHY.unfinished, REFRESH_WHY.unfinished);
   });
 });

@@ -1142,3 +1142,47 @@ describe("upkeep's chore with Reel Kit's own quietStep and worker: what a dead R
     assert.ok(noLocks(w));
   });
 });
+
+describe("upkeep's chore with Reel Kit's own quietStep: a Reel Kit install a chat's install left half way is set right on a laptop by itself", () => {
+  it("sets right a Reel Kit install a chat's install left half way: takes the killed install's locks, puts back what it set aside, takes the mark away, then sets up a part a run until Reel Kit is whole", async () => {
+    const w = world();
+    await upTo(w, "kit");
+    const real = await import("../reel-kit-install.js");
+    // The chore's own module, with this world's kit in hand and its test pin, which installPlan takes only on a dev Mac.
+    const load = async () => ({
+      ...real,
+      kitInHand: () => ({ from: "here", drop: w.drop }),
+      quietStep: (args) => real.quietStep({ ...args, pin: w.pin, mode: "dev", fetch: w.fetch, free: () => 1e15, keepAwake: () => {} })
+    });
+    const logged = [];
+    const chore = () => reelKitChore({ home: w.home, root: w.root, tools: join(w.root, "tools"), load, programs: w.programs, log: (line) => logged.push(line) });
+
+    // What a chat's install killed in its python stage's swap leaves: Reel Kit's install lock and the Mac's worker lock, both held by
+    // a process no longer running; its half-way mark; and the Python in use set aside as .old, nothing in its place.
+    const dead = JSON.stringify({ pid: 2147483646, command: "reelkit install", nonce: "an-install-that-was-killed" });
+    for (const lock of [installLockFile(w.home), workerLockOf(w.home)]) {
+      mkdirSync(dirname(lock), { recursive: true });
+      writeFileSync(lock, dead);
+    }
+    mkdirSync(dirname(installUnfinishedFile(w.home)), { recursive: true });
+    writeFileSync(installUnfinishedFile(w.home), "1.2.0\n");
+    const p = pathsOf(w.home, w.pin, "1.2.0");
+    mkdirSync(`${p.pythonDir}.old`, { recursive: true });
+    writeFileSync(join(`${p.pythonDir}.old`, "made-by"), "the Python in use\n");
+    assert.equal(reelKitReady(w.home, { alive: () => false }), false);
+
+    // The next quiet run: the locks taken over, the one set aside put back and the mark taken away before its stage, which makes
+    // Python again as the pin has it; both locks let go.
+    assert.deepEqual(await chore(), { state: "done", stage: "python", reason: "", done: 2, total: TOTAL, code: null, credit: "" });
+    assert.ok(!existsSync(installUnfinishedFile(w.home)));
+    assert.ok(!existsSync(`${p.pythonDir}.old`));
+    assert.ok(!existsSync(join(p.pythonDir, "made-by")));
+    assert.ok(noLocks(w));
+    // Then a part a run, until Reel Kit is whole and ready for a job.
+    for (const id of QUIET_ORDER.slice(2)) assert.equal((await chore()).stage, id);
+    assert.equal((await chore()).state, "fresh");
+    assert.ok(reelKitReady(w.home, { alive: () => false }));
+    assert.deepEqual(logged, []);
+    assert.ok(noLocks(w));
+  });
+});
