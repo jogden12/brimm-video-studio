@@ -164,22 +164,24 @@ Read Reel Kit's mode file (`KIT/modes/HIFI.md`, `LOFI.md` or `SHOWCASE.md`, by `
   `PROJECT/work/`, then read the pictures.
 
 ### cut (Reel Kit's step 2)
-As Reel Kit's step 2: the first transcript (`words.py`), the pauses (`"BIN/ffmpeg" -protocol_whitelist file,pipe -i "PROJECT/source/clip.mp4" -af
-silencedetect=noise=-35dB:d=0.25 -f null -`, with the whitelist first), `KEEP`, `FRAMES`, `SHOTS`, `HOLD`, `PROMPT` and `FIXES`,
-then `cut.py --plan`, `cut.py` and `words.py` again. Copy `assets/aroll.mp4` to `public/clean.mp4` with `/bin/cp`. Run the
-cutout (`cutout.py`) once, in the foreground, when anything goes behind the head. Here it runs on the CPU, 7 to 13 seconds for each
-second of the cut. It prints "cutout: loading the model" every 30 seconds until it ends, whatever frame it is on: that is no fault,
-and says nothing of how far it has got. When it fails it says only "remove-background failed (see …/work/cutout.log)" and ends 1,
-never 126: Studio's line (a refusal, or the cutout not set up on this Mac) and what HyperFrames said are in
-`PROJECT/work/cutout.log`, written once it has ended (it is empty while it runs). Read it, and give its last line in the line you end
-with. If it is moved to the background, go on to beats, and before build look for `PROJECT/public/subject.webm`, which `cutout.py`
-writes last. A cutout that is refused, that fails, or whose
-`subject.webm` is still not there when the rest of build is done stops nothing: never run it again in this job, take everything
-behind the head out of `edit.py`, and build the edit without it. Put one line in `NEEDS`, on `p01`, word for word: "Nothing is
-behind your head in this edit: cutting you out of the picture isn't set up on this Mac yet. Ask Jason; there's nothing to send."
-when `PROJECT/work/cutout.log` ends with Studio's line that the cutout isn't set up on this Mac, else "Nothing is behind your head
-in this edit: cutting you out of the picture didn't finish on this Mac. Ask Jason; there's nothing to send.". Take it out of a later
-version made with the cutout.
+As Reel Kit's step 2: the first transcript (`words.py`), the pauses (`"BIN/ffmpeg" -protocol_whitelist file,pipe -i
+"PROJECT/source/clip.mp4" -af silencedetect=noise=-35dB:d=0.25 -f null -`, with the whitelist first), `KEEP`, `FRAMES`, `SHOTS`,
+`HOLD`, `PROMPT` and `FIXES`, then `cut.py --plan`, `cut.py` and `words.py` again. Copy `assets/aroll.mp4` to `public/clean.mp4`
+with `/bin/cp`. Run the cutout (`cutout.py`) once, in the foreground, when anything goes behind the head. Here it runs on the CPU,
+7 to 13 seconds for each second of the cut. It prints "cutout: loading the model" every 30 seconds until it ends, whatever frame
+it is on: that is no fault, and says nothing of how far it has got. When it fails it says only "remove-background failed (see
+…/work/cutout.log)" and ends 1, never 126: Studio's line (a refusal, or the cutout not set up on this Mac) and what HyperFrames
+said are in `PROJECT/work/cutout.log`, written once it has ended (it is empty while it runs). Read it, and give its last line in
+the line you end with. If it is moved to the background, go on to beats, and before build look for `PROJECT/public/subject.webm`,
+which `cutout.py` writes last. A cutout that is refused, that fails, or whose `subject.webm` is still not there when the rest of
+build is done stops nothing: never run it again in this job, take out of `edit.py` everything that needs the matte
+(`public/subject.webm`): everything behind the head, the room (`plate.py`, `plate_finish.py`), and every effect whose supply
+column in `KIT/fx/LIBRARY.md` or whose README asks for the matte or `subject.webm`, or whose own script uses `fxlib.alpha`,
+`fxlib.rgba` or `fxlib.scene`; and build the edit without them. Put one line in `NEEDS`, on `p01`, word for word: "Nothing in this
+edit goes behind you or needs you cut out of the picture: cutting you out isn't set up on this Mac yet. Ask Jason; there's nothing
+to send." when `PROJECT/work/cutout.log` ends with Studio's line that the cutout isn't set up on this Mac, else "Nothing in this
+edit goes behind you or needs you cut out of the picture: cutting you out didn't finish on this Mac. Ask Jason; there's nothing to
+send.". Take it out of a later version made with the cutout.
 
 ### beats (Reel Kit's step 3)
 As Reel Kit's step 3, with these changes:
@@ -191,6 +193,8 @@ As Reel Kit's step 3, with these changes:
   background: 5 seconds of the empty room from the same spot, camera untouched (walk out of frame and let it record), or a photo from
   exactly there." Nothing after it: there is no "generate it" offer. A phone take held in the hand can't carry these: pick another
   effect.
+- While `PROJECT/public/subject.webm` is not there (the cutout is still running, or can't be made), pick nothing that needs the
+  matte: not the room, and no effect the cut step says needs it.
 - The beat map: never pick an effect that **Effects with a script of their own** above keeps out.
 - If the footage, the brand and the title don't line up, say so with the storyboard; never invent missing content.
 
@@ -224,8 +228,9 @@ As Reel Kit's step 3, with these changes:
 - Review every still at full size. A fix goes to a new helper agent, given the card's or effect's folder, the same brief and the
   fix, or you make it yourself: a helper that has reported can't be carried on. With no helper agents, build each yourself from the
   same brief.
-- Layered effects (the room, tracks, depth) as Reel Kit's step 4, with the room only from the take (`EMPTY`), a clip of it she gave
-  (`EMPTY_CLIP`), or her photo (`plate_finish.py --fill`). Never a generated background. Each effect's own script runs as
+- Layered effects (the room, tracks, depth) as Reel Kit's step 4, only once `PROJECT/public/subject.webm` is there and none of them
+  without it, with the room only from the take (`EMPTY`), a clip of it she gave (`EMPTY_CLIP`), or her photo (`plate_finish.py
+  --fill`). Never a generated background. Each effect's own script runs as
   **Effects with a script of their own** above says, and only the ones it lists.
 - Then `build.py "PROJECT" --stills`.
 

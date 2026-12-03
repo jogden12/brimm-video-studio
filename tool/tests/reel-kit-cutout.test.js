@@ -279,14 +279,15 @@ describe("what the worker is told of the cutout", () => {
     const cut = text.slice(text.indexOf("### cut (Reel Kit's step 2)"), text.indexOf("### beats (Reel Kit's step 3)"));
     assert.ok(cut.startsWith("### cut"), cut);
     assert.doesNotMatch(cut, /refused step/);
-    assert.match(cut, /A cutout that is refused, that fails, or whose `subject\.webm` is still not there when the rest of build is done stops nothing: never run it again in this job, take everything behind the head out of `edit\.py`, and build the edit without it\./);
+    assert.match(cut, /A cutout that is refused, that fails, or whose `subject\.webm` is still not there when the rest of build is done stops nothing: never run it again in this job, take out of `edit\.py` everything that needs the matte \(`public\/subject\.webm`\): everything behind the head, /);
     // Her one line: at the top of the storyboard ("What I need from you") and in `reelkit status`, word for word, which one by what
     // work/cutout.log ends with; and gone again once a version has the cutout.
     assert.deepEqual(Object.keys(CUTOUT_LEFT_OUT).sort(), ["missing", "unfinished"]);
     const rule = `Put one line in \`NEEDS\`, on \`p01\`, word for word: "${CUTOUT_LEFT_OUT.missing}" when \`PROJECT/work/cutout.log\` ends with Studio's line that the cutout isn't set up on this Mac, else "${CUTOUT_LEFT_OUT.unfinished}". Take it out of a later version made with the cutout.`;
     assert.ok(cut.includes(rule), cut);
     for (const line of Object.values(CUTOUT_LEFT_OUT)) {
-      assert.match(line, /^Nothing is behind your head in this edit: /);
+      // True of every mode: hi-fi's type and lo-fi's artifacts behind the head, and showcase's room and the effects that need the matte.
+      assert.match(line, /^Nothing in this edit goes behind you or needs you cut out of the picture: cutting you out /);
       assert.match(line, / Ask Jason; there's nothing to send\.$/);
       assert.ok(!line.includes("\n") && line.length < 200, line);
       assert.doesNotMatch(line, /carry on/i);
@@ -295,6 +296,18 @@ describe("what the worker is told of the cutout", () => {
     assert.match(CUTOUT_LEFT_OUT.unfinished, /didn't finish/);
     // The rule for a Reel Kit script stopped by a HyperFrames failure, which cutout.py is, says the cutout is the one that stops nothing.
     assert.match(text, /report the failure in your status file and stop, as for a refused step\. The cutout alone stops nothing: the cut step says how to go on without it\./);
+  });
+
+  it("in a showcase edit also leaves out the room and every effect that needs the matte, and picks none of them until it is there (cutout-serve-1)", () => {
+    // The coordinating session's call under Jason's "Go on without it": without subject.webm, plate.py stops ("needs the speaker's
+    // matte first"), and the effects that read the matte fail, so a showcase edit could still stop, at build, at every carry on.
+    const step = (from, to) => text.slice(text.indexOf(from), text.indexOf(to));
+    const cut = step("### cut (Reel Kit's step 2)", "### beats (Reel Kit's step 3)");
+    const beats = step("### beats (Reel Kit's step 3)", "### build (Reel Kit's step 4, then its build)");
+    const build = step("### build (Reel Kit's step 4, then its build)", "### sound (Reel Kit's step 5)");
+    assert.ok(cut.includes("take out of `edit.py` everything that needs the matte (`public/subject.webm`): everything behind the head, the room (`plate.py`, `plate_finish.py`), and every effect whose supply column in `KIT/fx/LIBRARY.md` or whose README asks for the matte or `subject.webm`, or whose own script uses `fxlib.alpha`, `fxlib.rgba` or `fxlib.scene`; and build the edit without them."), cut);
+    assert.ok(beats.includes("While `PROJECT/public/subject.webm` is not there (the cutout is still running, or can't be made), pick nothing that needs the matte: not the room, and no effect the cut step says needs it."), beats);
+    assert.ok(build.includes("Layered effects (the room, tracks, depth) as Reel Kit's step 4, only once `PROJECT/public/subject.webm` is there and none of them without it,"), build);
   });
 
   it("says it prints only \"loading the model\" until it ends, and that its failure and Studio's line are in work/cutout.log (cutout-serve-3, RK7-9)", () => {
