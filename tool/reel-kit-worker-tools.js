@@ -985,7 +985,8 @@ export const OUTSIDE_HOME_READS = Object.freeze(["/private/var/folders", "/Volum
 
 /** Claude Code's OS sandbox around every command the worker or its helpers run: on, or the run does not start (failIfUnavailable), with no
     command let out of it (allowUnsandboxedCommands false, so `dangerouslyDisableSandbox` does nothing; the hook refuses it too), and
-    Studio's guard hook and this sandbox as the gate for every command in it no word of which holds an `=` (autoAllowBashIfSandboxed
+    Studio's guard hook and this sandbox as the gate for every command in it no word of which holds an `=`, once Claude Code's own
+    too-complex checks pass it (ODD_SPACE, RANGE: they refuse a command unless an exact allow rule names it) (autoAllowBashIfSandboxed
     true, Jason's A1, F1: with it false, Claude Code 2.1.334's own cp checks refuse every flag and every source outside the project
     before the allow list, as they still do for a command with such a word, so the names Studio makes hold no `=`, R3-1); no
     network at all (every domain denied, and no proxy port, so nothing is let through one); writes only in the project, the run's own
