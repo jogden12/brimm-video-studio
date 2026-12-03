@@ -79,7 +79,7 @@ import { SANDBOX_EXEC } from "./reel-kit-profile.js";
 import { PAGE_URL, pageStart } from "./reel-kit-page.js";
 import { clearAnswers, processesNow, stopCall } from "./reel-kit-hf.js";
 import { pinned, unpinned } from "./reel-kit-state.js";
-import { localPageFile, localPageNow, macStarted } from "./busy.js";
+import { localPageFile, localPageNow, macStarted, noteShown } from "./busy.js";
 import { CUTOUT_LEFT_OUT } from "./reel-kit-worker-tools.js";
 import { JOBS, dequeue, enqueue, macLock, markOpened, noteOwnFile, processStart, queuedOf, runJob, statusOf, stopLeftOver, stoppedLine, sweepProject, wasOpened } from "./reel-kit-worker.js";
 import { RENDER_SAY, renderReelKit, renderWhy, renderedChanged, renderingBy } from "./reel-kit-render.js";
@@ -951,6 +951,9 @@ async function storyboardCommand(ctx, words, h) {
   }
   const page = pageOf(ctx.home, edit.slug);
   if (!page) return refuse(ctx, STORYBOARD_SAY.unread);
+  // Shown: the Mac is not quiet for the hour after (seam-7), as Studio can't see the side panel. A note that can't be written leaves
+  // the chat's ten minutes alone to hold it.
+  noteShown({ home: ctx.home, now: ctx.now() });
   ctx.say(publishLine(page));
   ctx.say((page.url ? STORYBOARD_SAY.again : STORYBOARD_SAY.first)(editSaid(edit.key, edit.mode, edit.version)));
   return 0;
@@ -1042,6 +1045,8 @@ async function localPage(ctx, edit) {
         text = "";
       }
       if (text.split("\n").some((line) => line.startsWith(up))) {
+        // Shown: the hour after holds the Mac from being quiet too, beside the page itself while it is up (seam-7).
+        noteShown({ home: ctx.home, now: ctx.now() });
         (kit.open ?? ((url) => spawnSync("/usr/bin/open", [url], { encoding: "utf8", timeout: 10000 })))(LOCAL_URL);
         ctx.say(STORYBOARD_SAY.local);
         ctx.say(STORYBOARD_SAY.localHow);

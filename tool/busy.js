@@ -7,13 +7,14 @@
 // no new work starts. idleWhy never looks at it: the marker stops work from starting, and idleWhy says whether work is still going.
 // It keeps the note of a chat's last command too, `chat-used.json` beside the marker, which edit.js writes at the start of every
 // command a chat runs. quietWhy says whether the Mac is quiet, which upkeep asks before it takes an update: nothing is at work
-// (idleWhy), no Reel Kit storyboard page of Studio's is up on this Mac (seam-7: an update would end it while she reads it), and no
-// chat has used Studio in the last ten minutes. A note or a record that cannot be read is not quiet.
+// (idleWhy), no Reel Kit storyboard page of Studio's is up on this Mac and none was shown in the last hour (seam-7: an update would
+// end a page while she reads it), and no chat has used Studio in the last ten minutes. A note or a record that cannot be read is not
+// quiet.
 // A line names a command at most, and never an episode's folder: its name can carry a client's name.
 import { spawnSync } from "node:child_process";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { processStart, runningRun, lockOf, reelKitInstallLockOf, reelKitWorkerLockOf, whenReadyLockOf, workCopyLockOf } from "./detached.js";
 import { homeRefusal, studioHome } from "./home.js";
 import { isMain } from "./is-main.js";
@@ -154,15 +155,13 @@ export const CHAT_UNTOLD = "Whether a chat is using BRIMM Video Studio could not
 /** The note of a chat's last command: chat-used.json, in the folder settings.json is in. Its whole text is one time. */
 export const chatNoteFile = (home) => join(dirname(settingsFile(home)), "chat-used.json");
 
-/** Writes the note of a chat's last command with the time `now` (a number of ms): to a temp file beside it, then renamed into place.
-    The support folder is made when it is not there. False when the note could not be written. Never throws. */
-export function noteChat(options = {}) {
+/** Writes a note (the chat's, or a storyboard's showing) holding the one time `now` (a number of ms) at `file`: to a temp file beside it,
+    then renamed into place. The support folder is made when it is not there. False when the note could not be written. Never throws. */
+function writeNote(file, now) {
   let temp = "";
   try {
-    const { home = studioHome(), now = Date.now() } = options;
-    const file = chatNoteFile(home);
     mkdirSync(dirname(file), { recursive: true });
-    temp = join(dirname(file), `.chat-used.json.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`);
+    temp = join(dirname(file), `.${basename(file)}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`);
     writeFileSync(temp, `${JSON.stringify({ at: new Date(now).toISOString() })}\n`);
     renameSync(temp, file);
     return true;
@@ -174,6 +173,63 @@ export function noteChat(options = {}) {
     }
     return false;
   }
+}
+
+/** Writes the note of a chat's last command with the time `now` (a number of ms), as writeNote does. False when the note could not
+    be written. Never throws. */
+export function noteChat(options = {}) {
+  try {
+    const { home = studioHome(), now = Date.now() } = options;
+    return writeNote(chatNoteFile(home), now);
+  } catch (e) {
+    return false;
+  }
+}
+
+/** How long a storyboard shown by `reelkit storyboard` keeps the Mac from being quiet: an hour from its last showing (seam-7, the
+    coordinating session's call on Jason's behalf, 2026-12-02, his to change). Studio can't see the side-panel page, and a long read
+    with comments can pass half an hour; an update that waits an hour costs nothing. */
+export const SHOWN_QUIET_MS = 3600000;
+
+/** What is said while a storyboard was shown within SHOWN_QUIET_MS. */
+export const SHOWN_RECENT = "A Reel Kit storyboard was shown on this Mac in the last hour.";
+
+/** What is said when the note of the last showing could not be read: that counts as not quiet. */
+export const SHOWN_UNTOLD = "Whether a Reel Kit storyboard was shown on this Mac in the last hour could not be told.";
+
+/** The note of the last showing of a storyboard, beside the chat's: storyboard-shown.json. Its whole text is one time. */
+export const shownNoteFile = (home) => join(dirname(settingsFile(home)), "storyboard-shown.json");
+
+/** Writes the note of a storyboard's showing (`reelkit storyboard`, in the side panel or on the local page) with the time `now`, as
+    writeNote does: each showing starts the hour again. False when the note could not be written. Never throws. */
+export function noteShown(options = {}) {
+  try {
+    const { home = studioHome(), now = Date.now() } = options;
+    return writeNote(shownNoteFile(home), now);
+  } catch (e) {
+    return false;
+  }
+}
+
+/** What the note at `file` says against `now`: `recent` while its time is less than `ms` before `now` and not more than `ms` after it
+    (a clock put back holds nothing), "" when it is older or not there, and `untold` when it is there and cannot be read, is not JSON,
+    or holds no time that parses. */
+function noteWhy(file, now, ms, recent, untold) {
+  let text;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (e) {
+    return notThere(e) ? "" : untold;
+  }
+  let held;
+  try {
+    held = JSON.parse(text)?.at;
+  } catch (e) {
+    return untold;
+  }
+  const at = typeof held === "string" ? Date.parse(held) : NaN;
+  if (Number.isNaN(at)) return untold;
+  return now - at < ms && at - now <= ms ? recent : "";
 }
 
 /** The record of the local storyboard page Studio started last on this Mac (reel-kit-commands.js writes it as it starts one, and
@@ -273,9 +329,10 @@ export function localPageNow(options = {}) {
 }
 
 /** Why the Mac is not quiet, in one line, or "" when it is: idleWhy's line when something is at work; else PAGE_OPEN while a Reel Kit
-    storyboard page of Studio's is up (localPageNow), PAGE_UNTOLD when that can't be told; else CHAT_RECENT when a chat's note is less
-    than CHAT_QUIET_MS before `now` and not more than CHAT_QUIET_MS after it; CHAT_UNTOLD when the note is there and cannot be read,
-    is not JSON, or holds no time that parses. No note is quiet. `options` are idleWhy's (its `alive` asked of the page's process
+    storyboard page of Studio's is up (localPageNow), PAGE_UNTOLD when that can't be told; else SHOWN_RECENT for an hour from the last
+    showing of a storyboard (noteShown), SHOWN_UNTOLD when its note can't be read; else CHAT_RECENT when a chat's note is less than
+    CHAT_QUIET_MS before `now` and not more than CHAT_QUIET_MS after it; CHAT_UNTOLD when the note is there and cannot be read, is
+    not JSON, or holds no time that parses. No note is quiet. `options` are idleWhy's (its `alive` asked of the page's process
     too), `now`, and a test's `startOf` and `bootedAt` for the page. Never throws. */
 export function quietWhy(options = {}) {
   try {
@@ -291,22 +348,11 @@ export function quietWhy(options = {}) {
     }
     if (page === "it") return PAGE_OPEN;
     if (page !== "none") return PAGE_UNTOLD;
-    let text;
-    try {
-      text = readFileSync(chatNoteFile(home), "utf8");
-    } catch (e) {
-      if (notThere(e)) return "";
-      return CHAT_UNTOLD;
-    }
-    let held;
-    try {
-      held = JSON.parse(text)?.at;
-    } catch (e) {
-      return CHAT_UNTOLD;
-    }
-    const at = typeof held === "string" ? Date.parse(held) : NaN;
-    if (Number.isNaN(at)) return CHAT_UNTOLD;
-    return now - at < CHAT_QUIET_MS && at - now <= CHAT_QUIET_MS ? CHAT_RECENT : "";
+    // A storyboard shown in the last hour, in the side panel Studio can't see or on the local page; the chat's ten minutes still
+    // hold on top of it, so whichever ends later wins.
+    const shown = noteWhy(shownNoteFile(home), now, SHOWN_QUIET_MS, SHOWN_RECENT, SHOWN_UNTOLD);
+    if (shown) return shown;
+    return noteWhy(chatNoteFile(home), now, CHAT_QUIET_MS, CHAT_RECENT, CHAT_UNTOLD);
   } catch (e) {
     // idleWhy never throws (a work check that fails says CANNOT_TELL), so what fails here is the note's part: the home, or the note
     // itself. Anything that fails counts as not quiet, and is said as the note that could not be read.

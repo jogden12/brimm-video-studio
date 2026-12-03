@@ -1290,6 +1290,9 @@ describe("reelkit storyboard", () => {
     const page = JSON.parse(readFileSync(join(w.t.home, "Library", "Application Support", "BRIMM Video", "storyboard-local.json"), "utf8")).pid;
     try {
       assert.equal(quiet(), PAGE_OPEN);
+      // Its showing is noted too, for the hour after it (the test's clock, long past by this Mac's own).
+      const { shownNoteFile } = await import("../busy.js");
+      assert.equal(Date.parse(JSON.parse(readFileSync(shownNoteFile(w.t.home), "utf8")).at), w.t.now());
       process.kill(-page, "SIGKILL");
       await waitFor(() => !running(page));
       assert.ok(["", CHAT_RECENT].includes(quiet()));
@@ -1300,6 +1303,23 @@ describe("reelkit storyboard", () => {
         // gone already
       }
     }
+  });
+
+  it("holds the Mac from being quiet for an hour from each showing of a storyboard in the side panel (seam-7)", async () => {
+    const { SHOWN_RECENT, quietWhy, shownNoteFile } = await import("../busy.js");
+    const w = edited();
+    // No process of this Mac is asked: no background job, and no page up.
+    const quietAt = (now) => quietWhy({ home: w.t.home, agentPid: null, alive: () => false, temp: join(w.t.dir, "its temp"), now });
+    // One it does not show (an edit it does not know) holds nothing.
+    const refused = await reelkit(w, ["storyboard", FOLDER, "3fa9c1-reel-9-v1"]);
+    assert.deepEqual([refused.code, refused.said], [1, [EDIT_SAY.noSuchEdit]]);
+    assert.ok(!existsSync(shownNoteFile(w.t.home)));
+    const r = await reelkit(w, ["storyboard", FOLDER, SLUG]);
+    assert.equal(r.code, 0, r.said.join("\n"));
+    const shown = Date.parse(JSON.parse(readFileSync(shownNoteFile(w.t.home), "utf8")).at);
+    assert.equal(shown, w.t.now());
+    assert.equal(quietAt(shown + 3599999), SHOWN_RECENT);
+    assert.equal(quietAt(shown + 3600000), "");
   });
 
   it("says when the local page couldn't be opened, and opens no browser", async () => {

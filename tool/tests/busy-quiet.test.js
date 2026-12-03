@@ -134,12 +134,59 @@ describe("quiet", () => {
     });
   });
 
-  it("a note that cannot be written gives false and throws nothing", () => {
+  it("a storyboard shown in the last hour is not quiet, and each showing starts the hour again (seam-7)", async () => {
+    // The coordinating session's call on Jason's behalf (2 Dec), his to change: Studio can't see the side-panel page, and a long read
+    // with comments can pass half an hour, so `reelkit storyboard` holds the Mac for an hour from its last showing.
+    const { SHOWN_QUIET_MS, SHOWN_RECENT, SHOWN_UNTOLD, noteShown, shownNoteFile } = await import("../busy.js");
+    assert.equal(SHOWN_QUIET_MS, 3600000);
+    assert.equal(SHOWN_RECENT, "A Reel Kit storyboard was shown on this Mac in the last hour.");
+    assert.equal(SHOWN_UNTOLD, "Whether a Reel Kit storyboard was shown on this Mac in the last hour could not be told.");
+    withHome((home) => {
+      assert.equal(shownNoteFile(home), join(dirname(settingsFile(home)), "storyboard-shown.json"));
+      assert.equal(quietOn(home), "");
+      assert.equal(noteShown({ home, now: NOW - 3599999 }), true);
+      assert.equal(readFileSync(shownNoteFile(home), "utf8"), `{"at":"${new Date(NOW - 3599999).toISOString()}"}\n`);
+      assert.deepEqual(readdirSync(dirname(shownNoteFile(home))), ["storyboard-shown.json"]);
+      assert.equal(quietOn(home), SHOWN_RECENT);
+      assert.equal(noteShown({ home, now: NOW - 3600000 }), true);
+      assert.equal(quietOn(home), "");
+      // Shown again: the hour starts again.
+      assert.equal(noteShown({ home, now: NOW - 60000 }), true);
+      assert.equal(quietOn(home), SHOWN_RECENT);
+      // A clock put back: a showing from more than an hour ahead holds nothing.
+      assert.equal(noteShown({ home, now: NOW + 3600001 }), true);
+      assert.equal(quietOn(home), "");
+      // The chat's ten minutes still hold on top of it: whichever ends later wins.
+      assert.equal(noteShown({ home, now: NOW - 3600000 }), true);
+      assert.equal(noteChat({ home, now: NOW - 60000 }), true);
+      assert.equal(quietOn(home), CHAT_RECENT);
+      assert.equal(noteShown({ home, now: NOW - 1000 }), true);
+      assert.equal(noteChat({ home, now: NOW - 600000 }), true);
+      assert.equal(quietOn(home), SHOWN_RECENT);
+      rmSync(chatNoteFile(home));
+      // A note that can't be read is not quiet.
+      for (const text of ["{", '{"at":"never"}', "[]"]) {
+        writeFileSync(shownNoteFile(home), text);
+        assert.equal(quietOn(home), SHOWN_UNTOLD, text);
+      }
+      // What is at work comes first.
+      assert.equal(noteShown({ home, now: NOW }), true);
+      const file = lockFile("/Volumes/Work/Drop", runsFolder(home));
+      mkdirSync(runsFolder(home), { recursive: true });
+      writeFileSync(file, "4321");
+      utimesSync(file, new Date(NOW), new Date(NOW));
+      assert.equal(quietOn(home, { alive: () => true }), "An import is at work: it holds its lock (process 4321).");
+    });
+  });
+
+  it("a note that cannot be written gives false and throws nothing", async () => {
+    const { noteShown } = await import("../busy.js");
     withHome((home) => {
       const support = dirname(settingsFile(home));
       mkdirSync(dirname(support), { recursive: true });
       writeFileSync(support, "a file where the support folder would be");
       assert.equal(noteChat({ home, now: NOW }), false);
+      assert.equal(noteShown({ home, now: NOW }), false);
     });
   });
 });
