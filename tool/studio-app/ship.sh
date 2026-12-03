@@ -788,9 +788,10 @@ record_by_hand() {
 }
 print -r -- "$record_line" > $run/record-line.txt ||
   undo_at 9 "record-line.txt could not be written in $run, so the appcast was not put. The releases folder is as it was before this run."
-putting_back=0
-# A signal from here on says how to record the build by hand, as a time-out after the put does.
+# A signal from here on says how to record the build by hand, as a time-out after the put does. The note is set before putting_back
+# is cleared, so that a signal between the two lines is never left with neither.
 timeout_note="$not_recorded"$'\n'"$record_line"
+putting_back=0
 # A signal that comes from here until cf has started says so too, though nothing was put: the words hedge ("may be live"), and the
 # release session's ruling (review3 B1) leaves it so. README's stopped-run paragraph says that when the live feed still offers the
 # build before, the releases folder is put back by hand from appcast.kept.xml and releases-before.txt, as after a stop no trap sees.
