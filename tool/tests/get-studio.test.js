@@ -14,7 +14,7 @@ import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -173,7 +173,8 @@ print -u2 -r -- "\${SPCTL_SAYS:-source=Notarized Developer ID}"
   // there; and ends with 113 otherwise. bootstrap ends with 5 when $BOOTSTRAP_FAILS is set; else it makes job-loaded, writes
   // $SPAWN_LOOKS, when it is set, into spawn-left, copies the job file to $WORLD/job.plist and its mode to $WORLD/job-mode, and starts
   // $WORLD/job.zsh in the background with the job file's ProgramArguments, its output going to the job's log as launchd's would,
-  // writing its process number into job-pid and adding it to $WORLD/jobs. bootout takes job-loaded away.
+  // writing its process number into job-pid and adding it to $WORLD/jobs, beside the time it started as the Mac's own ps says it in
+  // the C locale (none when it has ended already). bootout takes job-loaded away.
   launchctl: `#!/bin/zsh -f
 print -r -- "launchctl $*" >> $RAN
 case $1 in
@@ -206,7 +207,7 @@ case $1 in
     err=$(plutil -extract StandardErrorPath raw -o - -- "$file")
     /bin/zsh -f $WORLD/job.zsh "\${args[@]}" < /dev/null >> "$out" 2>> "$err" &!
     print -r -- $! > $WORLD/job-pid
-    print -r -- $! >> $WORLD/jobs
+    print -r -- "$! $(LC_ALL=C /bin/ps -o lstart= -p $! 2>/dev/null)" >> $WORLD/jobs
     exit 0 ;;
   bootout)
     rm -f -- $WORLD/job-loaded
@@ -239,6 +240,32 @@ const tellingSleep = `#!/bin/zsh -f\nprint -r -- "$*" >> $WORLD/sleeps\nexec /bi
     arithmetic runs; and after a digit, which zsh's arithmetic takes for a bad math expression. */
 const SHORT = ["_[$(>r)]", "7$(>r)"];
 
+/** When each process of `pids` started, from one listing of the Mac's own ps: by pid, as a string, for each that it lists, the
+    spaces in the start time made single. A pid it does not list has ended. ps words the time in the C locale here, as it does in the
+    launchctl stand-in's bootstrap: another locale words it otherwise. */
+function startsOf(pids) {
+  const starts = new Map();
+  if (pids.length === 0) return starts;
+  const listed = spawnSync("/bin/ps", ["-o", "pid=,lstart=", "-p", pids.join(",")], { encoding: "utf8", env: { LC_ALL: "C" } });
+  for (const line of (listed.stdout ?? "").split("\n")) {
+    const [, pid, start] = line.match(/^\s*([1-9]\d*)\s+(\S.*\S)\s*$/) ?? [];
+    if (pid) starts.set(pid, start.replace(/\s+/g, " "));
+  }
+  return starts;
+}
+
+/** Whether, within `ms` milliseconds (a look every 50), ps lists `pid` no longer, or, given `start` (as startsOf has it), no longer
+    with that start time. */
+function goneWithin(pid, ms, start) {
+  const until = Date.now() + ms;
+  for (;;) {
+    const now = startsOf([pid]).get(String(pid));
+    if (now === undefined || (start !== undefined && now !== start)) return true;
+    if (Date.now() >= until) return false;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  }
+}
+
 let kit;
 
 /**
@@ -250,6 +277,8 @@ let kit;
  * left out. `run(args, env, cwd)` runs the script as a pasted line would, under a umask of 002, which the script must set right, in
  * the working folder `cwd` (the test's own unless said): { status, stdout, stderr, pid }. `ranLines()` gives the stand-ins' lines,
  * `ranAny(start)` whether one starts with `start`, and `runFolders()` the names in the install folder that RUN_FOLDER matches.
+ * `cleanup({ kill })` first stops each job the launchctl stand-in started that is still running, by `kill` (process.kill unless a
+ * test gives a stand-in).
  */
 function world({ lowest = 5, job = jobWith(), zips = { 5: kit.zip5, 6: kit.zip6 }, feed, standIns = {}, homeName = "home" } = {}) {
   // The script is read before the world's folder is made, so that a script that is not there leaves no folder behind.
@@ -313,13 +342,22 @@ function world({ lowest = 5, job = jobWith(), zips = { 5: kit.zip5, 6: kit.zip6 
     ranLines,
     ranAny: (start) => ranLines().some((line) => line.startsWith(start)),
     runFolders: () => (existsSync(install) ? readdirSync(install).filter((name) => RUN_FOLDER.test(name)).sort() : []),
-    cleanup() {
+    cleanup({ kill = (pid, signal) => process.kill(pid, signal) } = {}) {
+      // A job the launchctl stand-in started is stopped only while it is still that job (gotchas.md, "A pid or a process group's
+      // number is only good at the moment it is read"): its pid, a positive whole number, listed by one ps with the start time recorded
+      // beside it at bootstrap. One gone by its bootstrap recorded none, and one ended since is not listed: neither is signalled.
       const jobs = join(root, "jobs");
-      for (const pid of existsSync(jobs) ? readFileSync(jobs, "utf8").split("\n").filter(Boolean) : []) {
+      const recorded = new Map();
+      for (const line of existsSync(jobs) ? readFileSync(jobs, "utf8").split("\n") : []) {
+        const [, pid, start] = line.match(/^([1-9]\d*) (\S.*\S)\s*$/) ?? [];
+        if (pid) recorded.set(pid, start.replace(/\s+/g, " "));
+      }
+      for (const [pid, start] of startsOf([...recorded.keys()])) {
+        if (start !== recorded.get(pid)) continue;
         try {
-          process.kill(Number(pid), "SIGKILL");
+          kill(Number(pid), "SIGKILL");
         } catch {
-          // It has ended already.
+          // It ended between the listing and the signal.
         }
       }
       rmSync(root, { recursive: true, force: true });
@@ -936,14 +974,23 @@ describe("get-studio.sh", { skip: notAMac }, () => {
   });
 
   it("a limit that passes leaves the job running", () => {
-    inWorld({ job: jobWith({ last: "exec sleep 5" }) }, (w) => {
+    const w = world({ job: jobWith({ last: "exec sleep 5" }) });
+    let job;
+    try {
       // Two seconds, not one: a look every tenth of a second could find a limit of one second passed before the job's first line.
       const r = w.run(LINE, { BRIMM_GET_LIMIT: "2", JOB_SAYS: TAKE_OVER_SAY.putting });
       ends(r, 1, [SAY.downloading(5), SAY.handing, TAKE_OVER_SAY.putting, SAY.still]);
       assert.equal(w.ranAny("launchctl bootout "), false);
       assert.equal(existsSync(join(w.install, JOB_FILE)), true);
       assert.equal(w.runFolders().length, 1);
-    });
+      const pid = readFileSync(join(w.root, "job-pid"), "utf8").trim();
+      job = { pid, start: startsOf([pid]).get(pid) };
+      assert.ok(job.start, `the job, ${pid}, runs on after the script`);
+    } finally {
+      w.cleanup();
+    }
+    // The world's cleanup stops it: its pid is gone within two seconds, though its sleep had three or more to go.
+    assert.ok(goneWithin(job.pid, 2000, job.start), `the job, ${job.pid}, is gone after the world's cleanup`);
   });
 
   it("a job still running after its END is left loaded, with its folder", () => {
@@ -954,6 +1001,42 @@ describe("get-studio.sh", { skip: notAMac }, () => {
       assert.equal(existsSync(join(w.install, JOB_FILE)), true);
       assert.equal(w.runFolders().length, 1);
     });
+  });
+
+  it("the world's cleanup stops a job only while one ps lists its pid with the start time recorded at bootstrap", () => {
+    // A whole run's job ends before the script does, so the pid the launchctl stand-in recorded for it is one that has ended. Lines
+    // are added as if more jobs had been started: three processes of the test's own, `reused` with a start time not its own (its pid
+    // taken again since), `unrecorded` with none (a job gone by its bootstrap) and `running` with its own; then numbers that are not
+    // positive whole numbers. The cleanup is given a stand-in kill, so that nothing is signalled for real: it asks for `running` alone.
+    const w = world();
+    const own = [];
+    try {
+      ends(w.run(LINE), 0, wholeRun(5));
+      const jobs = join(w.root, "jobs");
+      const recorded = readFileSync(jobs, "utf8");
+      const job = recorded.split(/\s/)[0];
+      assert.ok(goneWithin(job, 10000), `the run's job, ${job}, has ended`);
+      const sleeper = () => {
+        const child = spawn("/bin/sleep", ["60"], { stdio: "ignore" });
+        own.push(child);
+        return String(child.pid);
+      };
+      const [reused, unrecorded, running] = [sleeper(), sleeper(), sleeper()];
+      const starts = startsOf([reused, unrecorded, running]);
+      assert.equal(starts.size, 3, "ps lists the test's own three processes");
+      const started = starts.get(running);
+      const added = [`${reused} Mon Jan  1 00:00:00 2001`, unrecorded, `${running} ${started}`];
+      for (const number of ["0", "-1", `-${running}`, `0${running}`, `+${running}`, `${running}.0`, "x"]) added.push(`${number} ${started}`);
+      appendFileSync(jobs, added.map((line) => `${line}\n`).join(""));
+      const asked = [];
+      w.cleanup({ kill: (pid, signal) => asked.push([pid, signal]) });
+      assert.deepEqual(asked, [[Number(running), "SIGKILL"]]);
+      // The stand-in recorded the job's start time beside its pid, as the Mac's own ps says it.
+      assert.match(recorded, /^[1-9]\d* [A-Z][a-z]{2} [A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d \d{4} *\n$/, recorded);
+    } finally {
+      for (const child of own) child.kill("SIGKILL");
+      rmSync(w.root, { recursive: true, force: true });
+    }
   });
 
   it("looks at the job every BRIMM_GET_EVERY tenths of a second, two seconds unless that is a number above 0", () => {
