@@ -174,6 +174,15 @@ const quietOf = (ctx) => readUpkeep(ctx.home).reelKit;
 /** Whether upkeep's quiet chore is under way: some of Reel Kit's parts set up and some not, and not stale, which waits for a newer
     build and so is not being set up. */
 const underWay = (quiet) => Boolean(quiet) && quiet.state !== "stale" && quiet.total > 0 && quiet.done < quiet.total;
+/** When an install's result was written, in milliseconds: when it ended, or, for one with no end (starting, or at work when it died
+    on the way), when it started; NaN when it says neither. */
+const resultAt = (result) => (Number.isFinite(result?.ended) ? result.ended : Number.isFinite(result?.started) ? result.started : NaN);
+/** Whether upkeep's quiet chore found Reel Kit whole (fresh, or a stage done with every part of its total here) after the install's
+    result was written: the chore's word is then the newer, so a chat install that failed, died on the way, or ended without its
+    cutout (CI-6) before the chore set Reel Kit up is not said as if it were still so. A result written after it is said, and so is
+    one with no time, since which came first can't be told. */
+const wholeSince = (quiet, result) =>
+  Boolean(quiet) && (quiet.state === "fresh" || quiet.state === "done") && quiet.total > 0 && quiet.done === quiet.total && Date.parse(quiet.at) > resultAt(result);
 
 /** What a test gives in place of this Mac's own. */
 const kitOf = (ctx) => ctx.deps?.reelKit ?? {};
@@ -322,10 +331,22 @@ export async function installNow(ctx, words, help) {
   }
 }
 
+/** Reel Kit's credit line, from an install whose check ended READY, said the first time only: the result notes that it was said. */
+function sayCredit(ctx, result) {
+  if (typeof result.credit !== "string" || result.credit === "" || result.creditShown) return;
+  ctx.say(result.credit);
+  try {
+    writeInstallResult(ctx.home, { ...result, creditShown: true });
+  } catch {
+    // Said again next time, then.
+  }
+}
+
 /** `reelkit status`: the install's state. At work (and at which step), starting, done with its lines (and Reel Kit's credit line, the
     first time it is said), failed with why, or none. Before the install's result, what upkeep's quiet chore came to, since it writes
     no install result: waiting for a newer build (stale), under way (how many parts of how many are done), or, with Reel Kit ready and
-    no install result, set up. Writes nothing but that the credit line was said. */
+    no install result, set up; so too with Reel Kit ready and an install result older than the chore's finding it whole (wholeSince),
+    with the credit line of a done one if it was not said yet. Writes nothing but that the credit line was said. */
 export async function statusCommand(ctx) {
   const result = readInstallResult(ctx.home);
   const version = typeof result?.kit === "string" ? result.kit : "";
@@ -342,8 +363,9 @@ export async function statusCommand(ctx) {
     ctx.say(INSTALL_SAY.quiet(PIN.version, quiet.done, quiet.total));
     return 0;
   }
-  if (!result && reelKitReady(ctx.home, { alive: ctx.alive })) {
+  if ((!result || wholeSince(quiet, result)) && reelKitReady(ctx.home, { alive: ctx.alive })) {
     ctx.say(INSTALL_SAY.done(PIN.version));
+    if (result?.state === "done") sayCredit(ctx, result);
     return 0;
   }
   if (!result) {
@@ -365,14 +387,7 @@ export async function statusCommand(ctx) {
     ctx.say(INSTALL_SAY.done(version));
     for (const line of lines) ctx.say(line);
     if (Array.isArray(result.leftOver) && result.leftOver.length) ctx.say(INSTALL_SAY.leftOver);
-    if (typeof result.credit === "string" && result.credit !== "" && !result.creditShown) {
-      ctx.say(result.credit);
-      try {
-        writeInstallResult(ctx.home, { ...result, creditShown: true });
-      } catch {
-        // Said again next time, then.
-      }
-    }
+    sayCredit(ctx, result);
     return 0;
   }
   if (result.state === "failed") {

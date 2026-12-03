@@ -379,6 +379,24 @@ describe("reelkit install", () => {
     record({ state: "fresh", stage: "", done: 11, total: 11 });
     assert.deepEqual(await status(), [INSTALL_SAY.done(PIN.version)]);
 
+    // A chat's install whose result is older than the chore's finding Reel Kit whole is not said as if it were still so: one that
+    // failed on a download, one that died while at work, and one that ended without its cutout (CI-6) before the chore set the
+    // cutout up, whose credit line is still said once. A result written after the chore's finding is said as before.
+    const whole = Date.parse("2026-12-05T14:00:00.000Z");
+    const chat = { version: 1, command: "reelkit install", kit: "1.2.0", started: whole - 7200000, pid: 4242 };
+    const left = (result) => writeFileSync(installResultFile(t.home), JSON.stringify({ ...chat, ...result }));
+    left({ state: "failed", ended: whole - 3600000, lines: [INSTALL_WHY.notFetched("Reel Kit's Python"), INSTALL_WHY.leftAsWas], credit: "", leftOver: [] });
+    assert.deepEqual(await status(), [INSTALL_SAY.done(PIN.version)]);
+    left({ state: "at work", step: "Reel Kit's Python" });
+    assert.deepEqual(await status(), [INSTALL_SAY.done(PIN.version)]);
+    record({ state: "done", stage: "cutout", done: 11, total: 11 });
+    left({ state: "done", ended: whole - 3600000, lines: ["Reel Kit's own check: done.", INSTALL_WHY.withoutCutout], credit: "Reel Kit is part of a made-up course.", creditShown: false, leftOver: [] });
+    assert.deepEqual(await status(), [INSTALL_SAY.done(PIN.version), "Reel Kit is part of a made-up course."]);
+    assert.deepEqual(await status(), [INSTALL_SAY.done(PIN.version)]);
+    left({ state: "failed", ended: whole + 3600000, lines: [INSTALL_SAY.busy], credit: "", leftOver: [] });
+    assert.deepEqual(await status(), [INSTALL_SAY.failed("1.2.0"), INSTALL_SAY.busy]);
+    rmSync(installResultFile(t.home));
+
     // No zip in BRIMM Video (nothing to set up: a total of 0), and Reel Kit not ready: as before.
     rmSync(venvPython(t.home));
     record({ state: "skipped", stage: "", done: 0, total: 0 });
