@@ -15,12 +15,16 @@
 // kitInHand gives the chore its kit: the one already on this Mac at the pin, or the shared zip in BRIMM Video, unpacked into a folder
 // of this Mac's own; the zip being there at all is the switch.
 //
-// Nothing here reaches the network by itself, and the one program started by itself is `/bin/cp -c`: on a Mac, a runner that keeps
-// its downloads' parts (quietStep, setUpCutout) clones each kept part into its place with it, started by reel-kit-stages.js placed
-// (dropbox.js cloneFile) and not through `run`. Every other program is given in `programs` (absolute paths: Studio's node, npm,
-// ffmpeg and ffprobe from findPrograms, curl, /bin/sh, tar, and ditto as `unzip`), `run` starts them and `fetch` downloads, by
-// default curlFetch's `curl -q -fsSL --proto =https --proto-redir =https` with its limits, through setup/install.js runProgram. Tests
-// give stand-ins for all of these.
+// Nothing here reaches the network by itself. Outside `run` it starts four fixed programs by their full paths, with fixed words:
+// on a Mac `/bin/cp -c`, with which a runner that keeps its downloads' parts (quietStep, setUpCutout) clones each kept part into its
+// place (reel-kit-stages.js placed, dropbox.js cloneFile); `/usr/bin/caffeinate`, which keeps the Mac awake while quietStep works
+// (filing.js caffeinate); and, for kitInHand, `/usr/bin/ditto`, which unpacks the shared zip (reel-kit-drop.js readDrop's default
+// unzip), and `/usr/bin/stat`, which reads the flags of a zip whose blocks don't cover its size, to tell a Dropbox file that is only
+// online (dropbox.js isWhole). Every other program is given in `programs` (absolute paths: Studio's node, npm, ffmpeg and ffprobe
+// from findPrograms, curl, /bin/sh, tar, and ditto as `unzip`), `run` starts them and `fetch` downloads, by default curlFetch's
+// `curl -q -fsSL --proto =https --proto-redir =https` with its limits, through setup/install.js runProgram. Tests give stand-ins for
+// `programs`, `run` and `fetch`; each of the four can be given one too (placed's `ctx.clone`, quietStep's `keepAwake`, kitInHand's
+// `unzip` and `whole`).
 import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { updatingWhy } from "./busy.js";
