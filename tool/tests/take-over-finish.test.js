@@ -15,13 +15,13 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, re
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
-import { UPDATING_HOLD_MS, markUpdating, updatingFile } from "../busy.js";
+import { UPDATING_HOLD_MS, markUpdating, updatingFile, updatingWhy } from "../busy.js";
 import { runLockFile } from "../run-lock.js";
 import { setUpFile } from "../set-up.js";
 import { readSettings, settingsFile, updatesOf, writeSettings } from "../settings.js";
 import { APP_FILE, BUNDLE_ID, TRASH_STAGE, installRoot, resultFile } from "../take-over-copies.js";
 import { NEW_NAME, OLD_NAME, oldAside } from "../take-over-swap.js";
-import { MARK_EVERY_MS, SETTLE_MS, TAKE_OVER_EVERY_MS, TAKE_OVER_LIMIT_MS, TAKE_OVER_SAY as SAY, UPKEEP_LABEL, finishAt, finishOf, takeOverMain } from "../take-over.js";
+import { COPY_CHILD_MS, MARK_EVERY_MS, SETTLE_MS, TAKE_OVER_EVERY_MS, TAKE_OVER_LIMIT_MS, TAKE_OVER_SAY as SAY, UPKEEP_LABEL, finishAt, finishOf, takeOverMain } from "../take-over.js";
 import { removeNote, upkeepNoteFile, writeNote } from "../upkeep-record.js";
 
 /** The made-up clock's start. */
@@ -934,6 +934,40 @@ describe("take-over.js swap", () => {
       assert.deepEqual(readdirSync(w.apps), [APP_FILE], "no hidden copy, staging folder or other copy is left");
       assert.equal(buildIn(join(w.apps, APP_FILE)), "5");
       assert.deepEqual(readdirSync(join(w.home, "Applications")), []);
+    });
+  });
+
+  // The copy blocks node (spawnSync), so the marker is written only as it starts: its limit is what keeps the marker live through it,
+  // the whole of a copy that runs to the limit and is ended then (review 2, take-over-1).
+  it("the copy's limit ends it while the marker written as it started is still live", () => {
+    assert.equal(typeof COPY_CHILD_MS, "number");
+    assert.ok(COPY_CHILD_MS < UPDATING_HOLD_MS, `the copy may run ${COPY_CHILD_MS} ms, past the marker's ${UPDATING_HOLD_MS}`);
+    // The real copy is ditto with that limit, ended by KILL at once, so nothing is added to it.
+    const text = readFileSync(new URL("../take-over.js", import.meta.url), "utf8");
+    assert.match(text, /spawnSync\("\/usr\/bin\/ditto", \[from, to\], \{[^}]*timeout: COPY_CHILD_MS, killSignal: "SIGKILL" \}\)/);
+  });
+
+  it("a copy that runs to its limit keeps the marker live throughout, and fails safe", async () => {
+    await withWorld({}, async (w) => {
+      const live = [];
+      w.copy = (from, to) => {
+        w.log.push({ kind: "copy", from, to, at: w.t });
+        cpSync(from, to, { recursive: true });
+        // A copy that is still running when its limit is up: each second of the clock until then, the import, edit.js and a chat read
+        // the marker as live.
+        const began = w.t;
+        for (let at = began; at <= began + COPY_CHILD_MS; at += 1000) {
+          w.t = at;
+          if (updatingWhy({ home: w.home, now: w.t }) === "") live.push(at - began);
+        }
+        return false;
+      };
+      const { code, lines } = await w.go(SWAP);
+      assert.equal(code, 0);
+      assert.deepEqual(live, [], `the marker lapsed during the copy, ${live[0]} ms after it began`);
+      assert.deepEqual(lines, [SAY.putting, SAY.swapFailed, "END failed"]);
+      assert.deepEqual(readdirSync(w.apps), [APP_FILE], "the part copy is removed and the old copy is left in place");
+      assert.equal(buildIn(join(w.apps, APP_FILE)), "4");
     });
   });
 

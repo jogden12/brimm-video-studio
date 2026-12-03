@@ -62,9 +62,11 @@ export const MARK_EVERY_MS = 30000;
 /** How far apart the swap's two looks at the target's build are, after the other copies have quit: thirty seconds. */
 export const SETTLE_MS = 30000;
 
-/** How long the copy of the new copy into an Applications folder may take before it is stopped: ten minutes. A copy cut short is
-    removed, and the old copy stays in place. */
-const COPY_CHILD_MS = 600000;
+/** How long the copy of the new copy into an Applications folder may take before it is stopped: a hundred seconds. A copy cut short
+    is removed, and the old copy stays in place. The copy blocks node (spawnSync, in swapIn's synchronous call), so the update marker
+    is written only as it starts; this limit, below the two minutes the marker is live for (busy.js's UPDATING_HOLD_MS), with KILL at
+    once, is what keeps the marker live through the whole copy. Release 1's bundle copied in half a second on the Mac Studio. */
+export const COPY_CHILD_MS = 100000;
 
 /** The codes the result file's last line ends with, END <code>. get-studio.sh ends with 0 for installed, window and newer, and with
     1 for the rest. */
@@ -647,7 +649,8 @@ async function swap(p) {
     endUpdating({ home, kick });
     return swapEnded(p, sentence, code);
   };
-  // Each long step writes the marker first, so that it never lapses in the middle of the swap.
+  // Each long step writes the marker first, so that it never lapses in the middle of the swap: each such step is well under the two
+  // minutes the marker is live for, the copy too, which COPY_CHILD_MS ends before then.
   const marked =
     (f) =>
     (...args) => {
