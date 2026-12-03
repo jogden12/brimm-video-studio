@@ -909,4 +909,41 @@ describe("take-over.js may and begin", () => {
       assert.equal(w.hold.code, null);
     });
   });
+
+  // may is synchronous, so a signal that comes during it is handled only once it has returned: the hold it set must still end the
+  // run then, with its code, so that the Swift half starts no later phase (review5 TO-5).
+  it("a signal during may ends the run at once with its code, whatever may said", async () => {
+    for (const [signal, code] of ENDING_SIGNALS) {
+      for (const dev of [false, true]) {
+        await withWorld({}, async (w) => {
+          if (dev) writeSettings(w.home, { mode: "dev" });
+          const s = holdOf(w);
+          const { said } = await w.go(["may", "--holder", "4242"]);
+          assert.deepEqual(said, [dev ? '{"next":"end"}' : '{"next":"begin"}']);
+          assert.throws(() => s.handlers[signal](), { message: `exit ${code}` }, `${signal} after may${dev ? " refused" : ""}`);
+          assert.deepEqual(s.exits, [code]);
+          assert.equal(existsSync(updatingFile(w.home)), false, "no marker");
+          assert.equal(existsSync(runLockFile(w.home)), false, "no lock");
+        });
+      }
+    }
+  });
+
+  it("the first signal's code is the one kept, whatever comes after it", async () => {
+    // Only noted (no phase lets the handlers end the run): a later signal never changes the code.
+    const handlers = {};
+    const hold = holdSignals({ on: (signal, f) => (handlers[signal] = f), exit: () => assert.fail("nothing ends the run at once") });
+    handlers.SIGTERM();
+    handlers.SIGINT();
+    handlers.SIGHUP();
+    assert.equal(hold.code, 143);
+    // Ending the run at once, after one was noted: the code is the first's.
+    const exits = [];
+    const later = holdSignals({ on: (signal, f) => (handlers[signal] = f), exit: (code) => exits.push(code) });
+    handlers.SIGHUP();
+    later.atOnce = () => {};
+    handlers.SIGINT();
+    assert.deepEqual(exits, [129]);
+    assert.equal(later.code, 129);
+  });
 });

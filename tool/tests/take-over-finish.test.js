@@ -962,6 +962,9 @@ describe("take-over.js swap", () => {
   it("the copy's limit ends it while the marker written as it started is still live", () => {
     assert.equal(typeof COPY_CHILD_MS, "number");
     assert.ok(COPY_CHILD_MS < UPDATING_HOLD_MS, `the copy may run ${COPY_CHILD_MS} ms, past the marker's ${UPDATING_HOLD_MS}`);
+    // A hundred seconds, as its comment says: twenty seconds under the marker's two minutes leave room for the mark before it, the
+    // copy's start and its KILL, where a limit a moment under the two minutes would not (review5 TO-5).
+    assert.equal(COPY_CHILD_MS, 100000);
     // The real copy is ditto with that limit, ended by KILL at once, so nothing is added to it.
     const text = readFileSync(new URL("../take-over.js", import.meta.url), "utf8");
     assert.match(text, /run\("\/usr\/bin\/ditto", \[from, to\], \{[^}]*timeout: COPY_CHILD_MS, killSignal: "SIGKILL" \}\)/);
