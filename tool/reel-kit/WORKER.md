@@ -223,9 +223,9 @@ As Reel Kit's step 3, with these changes:
   them) in `PROJECT/cards/<id>/`, an effect's frames in its own folder under `PROJECT/work/`. Read, Glob and Grep are your tools for
   finding and reading files (`path` is the folder's whole path and the pattern is relative to it): Bash has no `find`, `grep` or
   `ls`. There is no `mkdir`: your folder is made by `/bin/cp -R` of the library card or effect, or by your first Write into it.
-  Pass a `timeout` of 600000 with every `"PY"` command and every render. A command "moved to the background" may run on after you
-  report, until it ends or Claude Code stops it: never run it again, and say in your report which one did not finish. No web, no
-  generators, no other agents, never render the video."
+  Pass a `timeout` of 600000 with every `"PY"` command and every render. A command "moved to the background" is ended when you
+  report: never run it again, and say in your report which one did not finish. No web, no generators, no other agents,
+  never render the video."
   Give the places spelled as the job below spells them, with no `PATH=` prefix.
 - Review every still at full size. A fix goes to a new helper agent, given the card's or effect's folder, the same brief and the
   fix, or you make it yourself: a helper that has reported can't be carried on. With no helper agents, build each yourself from the
