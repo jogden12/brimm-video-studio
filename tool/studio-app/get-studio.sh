@@ -381,13 +381,14 @@ if (( newest )); then
   exit 0
 fi
 
-# 8. The download, into a run folder of this run's own, made new: one already there is another run's, and is left as it is. Once
-# this run has made it, the exit trap removes it until the copy has passed its assessment (own_run).
+# 8. The download, into a run folder of this run's own, made new: one already there is another run's, and is left as it is. A run
+# folder that cannot be made says, as step 3 does, that the install folder could not be made ready. Once this run has made it, the
+# exit trap removes it until the copy has passed its assessment (own_run).
 say "Downloading BRIMM Video Studio, build $n."
 dir=$root/$n-$$-$RANDOM
 download=$dir/download.zip
 app=$dir/$app_file
-mkdir -- "$dir" 2>/dev/null || stop "$not_whole"
+mkdir -- "$dir" 2>/dev/null || stop "$not_ready"
 own_run=1
 curl -q -fsS --proto '=https' --connect-timeout 60 --speed-limit 1024 --speed-time 120 --max-time 1800 -o "$download" "$url" || drop_run "$not_whole"
 size=$(stat -f %z -- "$download" 2>/dev/null)

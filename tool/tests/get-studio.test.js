@@ -754,6 +754,20 @@ describe("get-studio.sh", { skip: notAMac }, () => {
     }
   });
 
+  it("a run folder that cannot be made says the install folder could not be made ready, and nothing is downloaded or loaded", () => {
+    // mkdir's stand-in refuses this run's folder, as on a full disk, in mkdir's own words, which the script sends away; it makes the
+    // install folder and the lock as mkdir does.
+    const mkdir = `#!/bin/zsh -f\nif [[ $argv[-1] == */install/<->-<->-<-> ]]; then print -u2 -r -- "mkdir: $argv[-1]: No space left on device"; exit 1; fi\nexec /bin/mkdir "$@"\n`;
+    inWorld({ standIns: { mkdir } }, (w) => {
+      const r = w.run(LINE);
+      ends(r, 1, [SAY.downloading(5), SAY.notReady]);
+      assert.equal(zipFetched(w), false);
+      assert.equal(handedOver(w), false);
+      // What the stop leaves: the install folder, with nothing in it. No run folder was made, the feed goes, and the lock is let go.
+      assert.deepEqual(leftIn(w), []);
+    });
+  });
+
   it("a job counts as ended only once launchd says it is not running and has run: one about to start is never booted out", () => {
     // At step 4: a job loaded and about to start (state = spawn scheduled, runs = 0), or loaded and not yet run (not running,
     // runs = 0), is an install under way, as one running is.
