@@ -102,7 +102,13 @@ function makeKit() {
     assert.equal(made.status, 0, made.stderr);
     return zip;
   };
-  return { zip5: zipOf("5", { version: "5" }), zip6: zipOf("6", { version: "6" }), zipOf, cleanup: () => rmSync(root, { recursive: true, force: true }) };
+  const cleanup = () => rmSync(root, { recursive: true, force: true });
+  try {
+    return { zip5: zipOf("5", { version: "5" }), zip6: zipOf("6", { version: "6" }), zipOf, cleanup };
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
 }
 
 /** The feed of builds 1 to 6, each from `betaFrom` on tagged beta, as ship.sh's tests have it, with the length of each build in
@@ -223,6 +229,9 @@ let kit;
  * the install folder that RUN_FOLDER matches.
  */
 function world({ lowest = 5, job = jobWith(), zips = { 5: kit.zip5, 6: kit.zip6 }, feed } = {}) {
+  // The script is read before the world's folder is made, so that a script that is not there leaves no folder behind.
+  const text = scriptText();
+  assert.match(text, /^lowest=\d+$/m, "the script's lowest= line");
   const root = realpathSync(mkdtempSync(join(tmpdir(), "get-studio-")));
   const home = join(root, "home");
   const apps = join(root, "apps");
@@ -233,8 +242,6 @@ function world({ lowest = 5, job = jobWith(), zips = { 5: kit.zip5, 6: kit.zip6 
   for (const [build, zip] of Object.entries(zips)) copyFileSync(zip, join(served, `BRIMM-Video-Studio-1.0.${build}.zip`));
   const feedFile = join(root, "feed.xml");
   writeFileSync(feedFile, feed ?? feedOf(zips));
-  const text = scriptText();
-  assert.match(text, /^lowest=\d+$/m, "the script's lowest= line");
   const script = join(root, "get-studio.sh");
   writeFileSync(script, text.replace(/^lowest=\d+$/m, `lowest=${lowest}`));
   writeFileSync(join(root, "job.zsh"), job);
