@@ -50,6 +50,9 @@ repo=${here:h:h}
 source $here/common.zsh
 
 feed=https://updates.thebrimminsights.com/appcast.xml
+# The last line of a release that ends well, said by the copy that was started, whatever commit was released, and of a promotion: each
+# changed the releases folder, whose copy kept with the Mac Studio's backups is refreshed after every change to it.
+backup_now="Refresh the releases folder's backup now."
 
 # The ten steps: each one's name and its limit in seconds.
 names=() limit=()
@@ -405,6 +408,7 @@ if [[ -n $promote ]]; then
   }
   timeout_note=
   say "Build $n is promoted: every Mac on the proven channel is offered it now."
+  say "$backup_now"
   exit 0
 fi
 
@@ -482,6 +486,7 @@ if [[ -z $in_worktree ]]; then
     soft_limit=1
     limited 10 git -C "$repo" worktree remove --force "$run/source" ||
       say "The release is published and recorded, but its worktree in $run/source could not be taken away. Remove it with git worktree remove --force when nothing is using it."
+    say "$backup_now"
   fi
   exit $code
 fi

@@ -112,6 +112,8 @@ const cfEndedRelease = (code) => `cf ended with ${code}, but the live feed is th
 const PUT_TIMED_OUT = "The put of appcast.xml ran out of time, so the live feed is read back to see whether it landed.";
 const worktreeChanged = (run) => `The worktree in ${run} has changes of its own and could not be taken away. Remove ${run}/source and run the same command again.`;
 const lockTaken = (releases, pid) => `An earlier run left its lock in ${releases}, and its process ${pid} has ended, so this run takes the lock over.`;
+/** The last line of a release that ends well, and of a promotion: the releases folder changed, so its backup is refreshed. */
+const BACKUP = "Refresh the releases folder's backup now.";
 const done = (v, n) => `Published BRIMM Video Studio ${v}, build ${n}, to the early Macs. To promote it: zsh tool/studio-app/ship.sh --promote ${n}`;
 const MADE = (releases) => `Made ${releases}/appcast.xml for BRIMM Video Studio ${VERSION}, build 5, tagged for the early Macs.`;
 const BY_HAND = "Publishing is a by-hand step, on Jason's yes. In this order, each only when the line before it answered:";
@@ -706,6 +708,7 @@ export {
   worktreeChanged,
   lockTaken,
   done,
+  BACKUP,
   MADE,
   BY_HAND,
   PROMOTED,

@@ -22,6 +22,7 @@ import {
   pasted,
   appcastTo,
   done,
+  BACKUP,
   worktreeLeft,
   linesOf,
   lastTwo,
@@ -61,7 +62,7 @@ describe("ship.sh", { skip: notAMac }, () => {
       inWorld((w) => {
         const r = w.ship(["--version", VERSION, ...args], more);
         assert.equal(r.status, 0, said(r));
-        assert.deepEqual(lastTwo(r), [done(VERSION, 5), worktreeLeft(w.run)]);
+        assert.deepEqual(linesOf(r.stdout).slice(-3), [done(VERSION, 5), worktreeLeft(w.run), BACKUP]);
         assert.equal(w.shipped().releases[0].build, 5);
       });
     }

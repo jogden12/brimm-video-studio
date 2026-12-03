@@ -25,6 +25,7 @@ import {
   sourceMissing,
   NOT_SAME_FEED,
   done,
+  BACKUP,
   appcastTo,
   linesOf,
   lastTwo,
@@ -74,7 +75,7 @@ describe("ship.sh", { skip: notAMac }, () => {
     inWorld((w) => {
       const r = w.ship(["--version", VERSION, "--builds", join(w.root, "builds [1]")]);
       assert.equal(r.status, 0, said(r));
-      assert.equal(linesOf(r.stdout).at(-1), done(VERSION, 5));
+      assert.deepEqual(linesOf(r.stdout).slice(-2), [done(VERSION, 5), BACKUP]);
     }));
 
   it("a releases folder that disagrees with the live feed stops at step 4", () =>
