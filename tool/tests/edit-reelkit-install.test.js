@@ -664,6 +664,65 @@ describe("reelkit install", () => {
     assert.doesNotMatch(INSTALL_SAY.stuck("1.2.0", 0, 0), PLAIN);
   });
 
+  it("says a ready Reel Kit is set up when only its cutout waits for a newer Studio, and a chat install newer than a stale record in its own words", async () => {
+    const { t } = episode({ ...RAW, answer: { ...ANSWERED, seen: "wide, 0:23, no retakes" } });
+    roots.push(t.dir);
+    t.pin = testPin(t);
+    // Upkeep's record as upkeep writes it from each of the chore's answers (afterReelKit), an hour apart, on one build.
+    const HOUR = 3600000;
+    let now = Date.parse("2026-12-05T14:00:00.000Z");
+    const chore = (got) => {
+      now += HOUR;
+      const answer = { stage: "", reason: "", done: 0, total: 0, code: null, credit: "", ...got };
+      writeUpkeep(t.home, { ...readUpkeep(t.home), reelKit: afterReelKit(readUpkeep(t.home).reelKit, answer, { build: 142 }, now) });
+    };
+    const status = async () => {
+      const r = await reelkit(t, ["status"]);
+      assert.equal(r.code, 0);
+      return r.said;
+    };
+    const ready = () => {
+      mkdirSync(dirname(venvPython(t.home)), { recursive: true });
+      writeFileSync(venvPython(t.home), "#!/bin/sh\n");
+      markReady(t.home);
+    };
+    const CREDIT = "Reel Kit is part of a made-up course.";
+    const v = PIN.version;
+
+    // (a) Reel Kit ready; the final stage done at 10 of 11 with its credit line, then the cutout stale at 10 of 11 (the host serves other
+    // bytes): the chore holds for the rest of the build. She hears that Reel Kit is set up, that only its cutout waits for a newer
+    // Studio, and the record's credit line once; never that Reel Kit waits for a newer Studio and to ask Jason.
+    ready();
+    chore({ state: "done", stage: "final", done: 10, total: 11, credit: CREDIT });
+    chore({ state: "stale", stage: "cutout", done: 10, total: 11 });
+    assert.deepEqual([readUpkeep(t.home).reelKit.state, readUpkeep(t.home).reelKit.credit], ["stale", CREDIT]);
+    assert.deepEqual(await status(), [INSTALL_SAY.done(v), INSTALL_SAY.cutoutStale, CREDIT]);
+    assert.deepEqual(await status(), [INSTALL_SAY.done(v), INSTALL_SAY.cutoutStale]);
+
+    // Not ready, a stage before the cutout stale, and no install result: as before, it waits for a newer Studio.
+    rmSync(venvPython(t.home));
+    chore({ state: "stale", stage: "models", done: 6, total: 11 });
+    assert.deepEqual(await status(), [INSTALL_SAY.stale(v)]);
+
+    // (b) Then a chat install, newer than the stale record, ended done: what it says, not the record's.
+    const chat = { version: 1, command: "reelkit install", kit: "1.2.0", started: now + HOUR / 2, ended: now + HOUR, pid: 4242, credit: "", creditShown: true, leftOver: [] };
+    const left = (result) => writeFileSync(installResultFile(t.home), JSON.stringify({ ...chat, ...result }));
+    ready();
+    left({ state: "done", lines: ["Reel Kit's own check: done."] });
+    assert.deepEqual(await status(), [INSTALL_SAY.done("1.2.0"), "Reel Kit's own check: done."]);
+    // (b') One that ended done without its cutout: this build's chore does not run again, so she hears that only the cutout waits for a
+    // newer Studio, never that it is set up later, by itself.
+    left({ state: "done", lines: ["Reel Kit's own check: done.", INSTALL_WHY.withoutCutout] });
+    assert.deepEqual(await status(), [INSTALL_SAY.done("1.2.0"), "Reel Kit's own check: done.", INSTALL_SAY.cutoutStale]);
+    // An install result older than the stale record, with Reel Kit not ready, is not said over it.
+    rmSync(venvPython(t.home));
+    left({ state: "failed", started: now - 2 * HOUR, ended: now - HOUR, lines: [INSTALL_WHY.leftAsWas] });
+    assert.deepEqual(await status(), [INSTALL_SAY.stale(v)]);
+
+    assert.equal(INSTALL_SAY.cutoutStale, "Only Reel Kit's cutout waits for a newer BRIMM Video Studio, so Reel Kit works without it for now.");
+    assert.doesNotMatch(INSTALL_SAY.cutoutStale, PLAIN);
+  });
+
   it("says a chat install that ended after the quiet set-up's last record in its own words, not the record's", async () => {
     const { t } = episode({ ...RAW, answer: { ...ANSWERED, seen: "wide, 0:23, no retakes" } });
     roots.push(t.dir);
