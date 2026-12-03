@@ -46,7 +46,8 @@ function somethingAt(path) {
   }
 }
 
-/** The file calls the swap and the mend make. A test gives its own. */
+/** The file calls the swap and the mend make, each as node's own of its name but `exists`, which is somethingAt. A test gives its
+    own, whole: swapIn calls `exists`, `mkdir`, `rename` and `rm`; mendSwap `exists`, `rename`, `rm`, `rmdir` and `list`. */
 const NODE_FS = { exists: somethingAt, mkdir: mkdirSync, rename: renameSync, rm: rmSync, rmdir: rmdirSync, list: readdirSync };
 
 /** Whether `fs.exists` says something is at `path`; false when it throws. Whether a copy is at the app's file is asked of the path
@@ -69,8 +70,8 @@ function renamed(fs, from, to) {
   }
 }
 
-/** Removes the swap's own NEW_NAME at `path`, a folder whole. Nothing is there to remove when it is not there; one that cannot be
-    removed stays for the next run's mendSwap. */
+/** Removes the swap's own NEW_NAME at `path`, a folder whole, when it is there. One that cannot be removed stays for the next
+    run's mendSwap. */
 function removeNew(fs, path) {
   try {
     fs.rm(path, { recursive: true, force: true });
