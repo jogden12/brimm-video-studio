@@ -20,6 +20,8 @@
 // An old copy the Trash refuses is set aside under a numbered hidden name, oldAside(n), so that OLD_NAME is free for the next swap,
 // whose rename aside would otherwise fail on it every time; hidden, so that nobody opens it by chance; and numbered, so that more
 // than one can wait. Each run's mendSwap tries the Trash for them again.
+// The mend works only on folders at the hidden names. A link at one, which could lead out of the two Applications folders, is left
+// where it is: never looked into, renamed or Trashed.
 import { lstatSync, mkdirSync, readdirSync, renameSync, rmSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import { APP_FILE, TRASH_STAGE, trashCopy } from "./take-over-copies.js";
@@ -51,15 +53,35 @@ function somethingAt(path) {
   }
 }
 
-/** The file calls the swap and the mend make, each as node's own of its name but `exists`, which is somethingAt. A test gives its
-    own, whole: swapIn calls `exists`, `mkdir`, `rename` and `rm`; mendSwap `exists`, `rename`, `rm`, `rmdir` and `list`. */
-const NODE_FS = { exists: somethingAt, mkdir: mkdirSync, rename: renameSync, rm: rmSync, rmdir: rmdirSync, list: readdirSync };
+/** Whether a folder is at `path` itself, and not a link to one: the link itself is looked at, never followed. */
+function plainFolder(path) {
+  try {
+    return lstatSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** The file calls the swap and the mend make: node's own of each name (`list` is readdirSync), but `exists`, which is somethingAt,
+    and `folder`, which is plainFolder. A test gives its own, whole: swapIn calls `exists`, `mkdir`, `rename` and `rm`; mendSwap
+    `exists`, `folder`, `rename`, `rm`, `rmdir` and `list`. */
+const NODE_FS = { exists: somethingAt, folder: plainFolder, mkdir: mkdirSync, rename: renameSync, rm: rmSync, rmdir: rmdirSync, list: readdirSync };
 
 /** Whether `fs.exists` says something is at `path`; false when it throws. Whether a copy is at the app's file is asked of the path
     itself, never of a listed name, since on a Mac's usual disk a copy named in other letters is the same folder. */
 function there(fs, path) {
   try {
     return Boolean(fs.exists(path));
+  } catch {
+    return false;
+  }
+}
+
+/** Whether `fs.folder` says a folder is at `path` itself, and not a link to one; false when it throws. The mend works only on what
+    is a folder at its hidden names: a link there, which could lead out of the two Applications folders, is left as it is. */
+function folderAt(fs, path) {
+  try {
+    return fs.folder(path) === true;
   } catch {
     return false;
   }
@@ -143,6 +165,8 @@ function setAside(fs, dir, path) {
        renamed to the first free oldAside(n) ("kept"), so that the swap's own name is free again.
     5. Each oldAside(n) that `fs.list(dir)` names goes to the Trash under the app's own name; one the Trash refuses stays, hidden,
        for the next run.
+    Only a folder at TRASH_STAGE, OLD_NAME or an oldAside(n) is worked on (`fs.folder`): a link at any of them, which could lead out
+    of the two Applications folders, is left where it is, never looked into, renamed or Trashed.
     "stranded" comes first, whatever else failed. Else a rename refused in 1 or 4 gives "failed", and what it would have moved stays
     as it was; else the outcome of 3 or 4, else "". `fs` and `trash` are a test's stand-ins: by default the real files and trashCopy,
     which runs Apple's own trash program. It never throws. */
@@ -153,7 +177,7 @@ export function mendSwap({ dir, home, fs = NODE_FS, trash = trashCopy } = {}) {
     let outcome = "";
     const app = join(dir, APP_FILE);
     const stage = join(dir, TRASH_STAGE);
-    if (there(fs, stage)) {
+    if (folderAt(fs, stage)) {
       const staged = join(stage, APP_FILE);
       if (there(fs, staged) && !setAside(fs, dir, staged)) refused = true;
       try {
@@ -165,7 +189,7 @@ export function mendSwap({ dir, home, fs = NODE_FS, trash = trashCopy } = {}) {
     const made = join(dir, NEW_NAME);
     if (there(fs, made)) removeNew(fs, made);
     const old = join(dir, OLD_NAME);
-    if (there(fs, old)) {
+    if (folderAt(fs, old)) {
       if (!there(fs, app)) {
         if (renamed(fs, old, app)) stranded = true;
         else outcome = "put-back";
@@ -180,7 +204,10 @@ export function mendSwap({ dir, home, fs = NODE_FS, trash = trashCopy } = {}) {
       // Nothing set aside is tried this run.
     }
     const listed = new Set(Array.isArray(names) ? names : []);
-    for (let n = 2; n <= 99; n++) if (listed.has(oldAside(n))) intoTrash(trash, join(dir, oldAside(n)), home);
+    for (let n = 2; n <= 99; n++) {
+      const aside = join(dir, oldAside(n));
+      if (listed.has(oldAside(n)) && folderAt(fs, aside)) intoTrash(trash, aside, home);
+    }
     if (stranded) return "stranded";
     return refused ? "failed" : outcome;
   } catch {

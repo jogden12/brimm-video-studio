@@ -14,12 +14,20 @@ import { NEW_NAME, OLD_NAME, mendSwap, oldAside, swapIn } from "../take-over-swa
 /** An error with `code`, as fs throws one. */
 const failing = (code) => Object.assign(new Error(code), { code });
 
-/** Node's own file calls, in the shape the swap takes them. `exists` looks at a link itself, as lstat does. */
+/** Node's own file calls, in the shape the swap takes them. `exists` looks at a link itself, as lstat does, and `folder` says
+    whether a folder is there itself, and not a link to one. */
 const NODE_FS = {
   exists: (path) => {
     try {
       lstatSync(path);
       return true;
+    } catch {
+      return false;
+    }
+  },
+  folder: (path) => {
+    try {
+      return lstatSync(path).isDirectory();
     } catch {
       return false;
     }
@@ -559,6 +567,80 @@ describe("the next run's mend", () => {
       assert.deepEqual(inTrash(w), [APP_FILE, "BRIMM Video Studio 2.app"].sort());
       assert.equal(buildIn(join(w.home, ".Trash", APP_FILE)), "4");
       assert.equal(buildIn(join(w.home, ".Trash", "BRIMM Video Studio 2.app")), "2");
+    });
+  });
+
+  it("a link at a hidden name is left where it is, and nothing is moved or Trashed through it", () => {
+    // Each link leads out of the Applications folder, to Downloads, which holds a copy of Studio, or to that copy itself. A copy
+    // anywhere but the two Applications folders is never moved or named, and a link is never followed.
+    const away = (w) => join(w.root, "Downloads");
+    const asItWas = (w, why) => {
+      assert.deepEqual(readdirSync(away(w)), [APP_FILE], `${why}: Downloads as it was`);
+      assert.equal(buildIn(join(away(w), APP_FILE)), "7", `${why}: the copy in Downloads as it was`);
+      assert.deepEqual(inTrash(w), [], `${why}: nothing in the Trash`);
+      assert.deepEqual(w.ran, [], `${why}: the Trash was never asked`);
+    };
+    const isLink = (path) => lstatSync(path).isSymbolicLink();
+    const cases = [
+      {
+        // The Trash's staging folder a link to Downloads: never looked into, so the copy there is never set aside into Applications.
+        name: "TRASH_STAGE",
+        set: (w) => {
+          symlinkSync(away(w), w.at(TRASH_STAGE));
+          w.made(w.at(APP_FILE), 5);
+        },
+        held: [TRASH_STAGE, APP_FILE]
+      },
+      {
+        // OLD_NAME a link with nothing at the app's name: never renamed to the app's name.
+        name: "OLD_NAME alone",
+        set: (w) => symlinkSync(join(away(w), APP_FILE), w.at(OLD_NAME)),
+        held: [OLD_NAME]
+      },
+      {
+        // OLD_NAME a link beside a copy at the app's name: never Trashed, nor set aside.
+        name: "OLD_NAME beside a copy",
+        set: (w) => {
+          symlinkSync(join(away(w), APP_FILE), w.at(OLD_NAME));
+          w.made(w.at(APP_FILE), 5);
+        },
+        held: [OLD_NAME, APP_FILE]
+      },
+      {
+        // A hidden name a copy set aside would have: never Trashed.
+        name: "oldAside(2)",
+        set: (w) => {
+          symlinkSync(join(away(w), APP_FILE), w.at(oldAside(2)));
+          w.made(w.at(APP_FILE), 5);
+        },
+        held: [oldAside(2), APP_FILE]
+      }
+    ];
+    for (const c of cases) {
+      withWorld((w) => {
+        w.made(join(away(w), APP_FILE), 7);
+        c.set(w);
+        assert.equal(w.mend(), "", c.name);
+        assert.deepEqual(renames(w), [], `${c.name}: nothing renamed`);
+        assert.deepEqual(inDir(w), [...c.held].sort(), c.name);
+        assert.ok(isLink(w.at(c.held[0])), `${c.name}: the link is where it was`);
+        asItWas(w, c.name);
+      });
+    }
+    withWorld((w) => {
+      // All of them at once, with the module's own file calls, beside a copy set aside under a plain hidden name: the links stay as
+      // they are, and so does that copy, since the Trash's staging name is taken by a link and the Trash is never reached.
+      w.made(join(away(w), APP_FILE), 7);
+      symlinkSync(away(w), w.at(TRASH_STAGE));
+      symlinkSync(join(away(w), APP_FILE), w.at(OLD_NAME));
+      symlinkSync(join(away(w), APP_FILE), w.at(oldAside(2)));
+      w.made(w.at(oldAside(3)), 3);
+      w.made(w.at(APP_FILE), 5);
+      assert.equal(mendSwap({ dir: w.dir, home: w.home, trash: w.trash }), "");
+      assert.deepEqual(inDir(w), [TRASH_STAGE, OLD_NAME, oldAside(2), oldAside(3), APP_FILE].sort());
+      for (const name of [TRASH_STAGE, OLD_NAME, oldAside(2)]) assert.ok(isLink(w.at(name)), name);
+      assert.equal(buildIn(w.at(oldAside(3))), "3");
+      asItWas(w, "all at once");
     });
   });
 });

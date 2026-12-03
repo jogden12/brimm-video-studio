@@ -64,12 +64,20 @@ const failing = (code) => Object.assign(new Error(code), { code });
     "rename BRIMM Video Studio.app → .BRIMM Video Studio.app.old". */
 const keyOf = (name, ...paths) => `${name} ${paths.map((path) => basename(path)).join(" → ")}`;
 
-/** Node's own file calls, in the shape the swap and the mend take them. `exists` looks at a link itself, as lstat does. */
+/** Node's own file calls, in the shape the swap and the mend take them. `exists` looks at a link itself, as lstat does, and `folder`
+    says whether a folder is there itself, and not a link to one. */
 const NODE_FS = {
   exists: (path) => {
     try {
       lstatSync(path);
       return true;
+    } catch {
+      return false;
+    }
+  },
+  folder: (path) => {
+    try {
+      return lstatSync(path).isDirectory();
     } catch {
       return false;
     }
@@ -642,6 +650,31 @@ describe("take-over.js swap", () => {
       assert.deepEqual(readdirSync(w.apps), []);
       unchanged(w, null, "stuck in the home's own folder");
     });
+  });
+
+  it("a link at a hidden name in either Applications folder is left as it is, and nothing outside them moves", async () => {
+    // Links to Downloads, which holds a copy of Studio: the Trash's staging name in the home's own folder leads to the folder, and a
+    // hidden name a copy set aside would have, in Applications, to the copy. Neither is followed: the swap goes on as it would.
+    for (const record of [true, false]) {
+      await withWorld({ record }, async (w) => {
+        const downloads = join(w.home, "Downloads");
+        const away = w.made(downloads, APP_FILE, { build: 7 });
+        const text = readFileSync(join(away, "Contents", "Info.plist"), "utf8");
+        const stage = join(w.home, "Applications", TRASH_STAGE);
+        const aside = join(w.apps, oldAside(2));
+        symlinkSync(downloads, stage);
+        symlinkSync(away, aside);
+        const { code, lines } = await w.go(SWAP);
+        assert.equal(code, 0);
+        assert.deepEqual(lines, [SAY.putting, SAY.trashed("Applications"), SAY.finishing, SAY.installed("1.0.5", 5), "END installed"]);
+        assert.deepEqual(readdirSync(downloads), [APP_FILE], "Downloads as it was");
+        assert.equal(readFileSync(join(away, "Contents", "Info.plist"), "utf8"), text, "the copy in Downloads as it was");
+        assert.ok(lstatSync(stage).isSymbolicLink() && lstatSync(aside).isSymbolicLink(), "both links where they were");
+        assert.deepEqual(readdirSync(w.apps).sort(), [oldAside(2), APP_FILE].sort());
+        assert.equal(buildIn(join(w.apps, APP_FILE)), "5");
+        assert.deepEqual(inTrash(w), [{ name: APP_FILE, build: "4" }], "only the copy swapped out is in the Trash");
+      });
+    }
   });
 
   it("a finish that fails keeps the new copy and its jobs loaded, and says to open the app once", async () => {
