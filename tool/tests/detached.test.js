@@ -370,18 +370,35 @@ describe("a runner stopped by a signal (LEFT-1a)", () => {
       process.stdout.write(child.pid + "\\n");
       setInterval(() => {}, 1000);
     `;
+    // A stop that regressed would leave the runner (its piped output and its interval) and its sleep running, and the file waiting
+    // on them for ever: each is ended in a finally, and the runner's end has a deadline of its own, so such a change fails here.
+    const within = (promise, ms, what) => Promise.race([promise, new Promise((done) => setTimeout(() => done(`no ${what} in ${ms} ms`), ms).unref())]);
     for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) {
       const runner = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "inherit"] });
-      const child = await new Promise((done) => {
-        runner.stdout.once("data", (d) => done(Number(String(d).trim())));
-        runner.once("exit", () => done(0));
-      });
-      assert.ok(child > 1 && isRunning(child), "the runner started its child");
-      const ended = new Promise((done) => runner.on("exit", (c, s) => done(s)));
-      runner.kill(signal);
-      assert.equal(await ended, signal, "it ended by the signal, as it would have");
-      for (let i = 0; i < 100 && isRunning(child); i++) await new Promise((r) => setTimeout(r, 20));
-      assert.ok(!isRunning(child), `${signal}: what it started went first`);
+      const exited = new Promise((done) => runner.once("exit", (c, s) => done(s)));
+      let child = 0;
+      try {
+        child = await within(new Promise((done) => {
+          runner.stdout.once("data", (d) => done(Number(String(d).trim())));
+          runner.once("exit", () => done(0));
+        }), 10000, "child");
+        assert.ok(child > 1 && isRunning(child), "the runner started its child");
+        runner.kill(signal);
+        assert.equal(await within(exited, 10000, "end"), signal, "it ended by the signal, as it would have");
+        for (let i = 0; i < 100 && isRunning(child); i++) await new Promise((r) => setTimeout(r, 20));
+        assert.ok(!isRunning(child), `${signal}: what it started went first`);
+      } finally {
+        // Never pid 1 or below: 0 and below would be this run's whole process group.
+        if (Number.isInteger(child) && child > 1) {
+          try {
+            process.kill(-child, "SIGKILL");
+          } catch {
+            // gone already
+          }
+        }
+        runner.kill("SIGKILL");
+        runner.stdout.destroy();
+      }
     }
   });
 });
