@@ -25,9 +25,10 @@ import {
   TAKE_OVER_SAY,
   UPKEEP_LABEL,
   takeOverMain,
-  upkeepAtWork
+  upkeepAtWork,
+  waitForQuiet
 } from "../take-over.js";
-import { upkeepNoteFile, writeNote } from "../upkeep-record.js";
+import { UPKEEP_NOTE_FRESH_MS, upkeepNoteFile, writeNote } from "../upkeep-record.js";
 
 /** The program itself, as the take-over's job runs it. */
 const TAKE_OVER = join(dirname(fileURLToPath(import.meta.url)), "..", "take-over.js");
@@ -463,6 +464,65 @@ describe("take-over.js may and begin", () => {
       assert.ok(w.t >= wrote + 360000, "it goes once the note is five minutes old and upkeep's job has ended");
       assert.equal(readFileSync(runLockFile(w.home), "utf8"), "4242\n");
     });
+  });
+
+  // The swap's own wait (first and letGo both false), whose lock has been the holder's since begin: upkeep's note turns fresh just as
+  // the count of idle answers reaches two and the lock is found to be the holder's. The lock is kept all through, the count starts
+  // again, and the wait ends once upkeep is done.
+  it("in the swap's wait, upkeep's note turning fresh as the lock is taken keeps the lock and starts the count again", async () => {
+    // `gone`: whether upkeep's note is taken away at the next look, as a run that the marker ends at once leaves it, or stays fresh
+    // for its five minutes.
+    for (const gone of [false, true]) {
+      await withWorld({}, async (w) => {
+        writeFileSync(runLockFile(w.home), "4242\n");
+        assert.ok(markUpdating({ home: w.home, now: NOW }));
+        let answers = 0;
+        let wrote = null;
+        let waited = 0;
+        const looks = [];
+        const answer = await waitForQuiet({
+          home: w.home,
+          holder: 4242,
+          until: NOW + TAKE_OVER_LIMIT_MS,
+          now: () => w.t,
+          sleep: async (ms) => {
+            looks.push({ t: w.t, lock: readFileSync(runLockFile(w.home), "utf8"), age: w.t - markedAt(w) });
+            if (gone && wrote !== null) rmSync(upkeepNoteFile(w.home), { force: true });
+            w.t += ms;
+            if (w.t > NOW + TAKE_OVER_LIMIT_MS) throw new Error("The wait went on past the half hour.");
+          },
+          idle: () => {
+            answers += 1;
+            // The second idle answer, at which the count reaches two and the lock is taken: upkeep writes its note just then.
+            if (answers === 2) {
+              noteAt(w, w.t);
+              wrote = w.t;
+            }
+            return "";
+          },
+          alive: (pid) => w.alive(pid, w),
+          uid: 501,
+          run: w.run,
+          first: false,
+          letGo: false,
+          onWait: () => {
+            waited += 1;
+          }
+        });
+        const name = gone ? "a note taken away at once" : "a note fresh for five minutes";
+        assert.equal(answer, "ok", name);
+        assert.equal(wrote, NOW + TAKE_OVER_EVERY_MS, name);
+        const fresh = looks.filter(({ t }) => t >= wrote && t - wrote < (gone ? TAKE_OVER_EVERY_MS : UPKEEP_NOTE_FRESH_MS));
+        assert.ok(fresh.length > (gone ? 0 : 50) && fresh.every(({ lock }) => lock === "4242\n"), `${name}: the lock is kept while upkeep's note is fresh`);
+        assert.ok(looks.every(({ lock }) => lock === "4242\n"), `${name}: the lock is never let go`);
+        assert.equal(answers, 4, `${name}: two idle answers, then two more once upkeep is done, since the count started again`);
+        const done = gone ? wrote + TAKE_OVER_EVERY_MS : wrote + UPKEEP_NOTE_FRESH_MS;
+        assert.equal(w.t, done + TAKE_OVER_EVERY_MS, `${name}: ok at the second idle answer once upkeep is done`);
+        assert.equal(waited, 1, name);
+        assert.ok(looks.every(({ age }) => age >= 0 && age < MARK_EVERY_MS), `${name}: the marker is kept written all through the wait`);
+        assert.equal(readFileSync(runLockFile(w.home), "utf8"), "4242\n", name);
+      });
+    }
   });
 
   it("Reel Kit's chore, upkeep's job with no note and no lock of another's, does not hold the marker back", async () => {
