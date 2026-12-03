@@ -377,7 +377,10 @@ describe("her Reel Kit style pack in Dropbox", () => {
     assert.equal(packFault(her), "");
   });
 
-  it("makes her pack only on the Mac Studio; an installed Mac waits for Dropbox to bring it", () => {
+  it("makes her pack only on the Mac Studio; an installed Mac says it is made there first, and takes it once Dropbox brings it (R2-15)", () => {
+    // Before the Mac Studio has made her pack (RK6) there is none for Dropbox to bring, however long she waits: her words say where it
+    // is made and to ask Jason, never that Dropbox may still be bringing it.
+    assert.equal(NOT_YET, "Your Reel Kit style isn't on this Mac yet: it is made on the Mac Studio first, and Dropbox then brings it here. Ask Jason.");
     const w = world();
     const installed = { mode: "installed" };
     const laptop = join(w.base, "laptop home");

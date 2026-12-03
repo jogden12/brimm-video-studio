@@ -67,8 +67,9 @@ const NO_ROOT = "BRIMM Video's folder in Dropbox is not here (Dropbox may be sig
 const GONE = "Your Reel Kit style folder is no longer in BRIMM Video in Dropbox. It was there before, so Studio will not edit with its starting style in its place: bring the folder back from Dropbox's deleted files, or ask Jason.";
 const NOT_FOLDER = "Reel Kit style in BRIMM Video is not a folder, so Reel Kit's style was left as it was: ask Jason.";
 const NO_PACK = "There is no Reel Kit style folder in BRIMM Video yet, so there is nothing to keep a copy of.";
-/** An installed Mac never makes her pack: the Mac Studio does, and Dropbox brings it over. */
-export const NOT_YET = "Your Reel Kit style isn't on this Mac yet: Dropbox may still be bringing it over. Try again in a few minutes, or ask Jason.";
+/** An installed Mac never makes her pack: the Mac Studio does, and Dropbox brings it over. Before it is made there (RK6) there is none to
+    bring, so her words never say Dropbox may still be bringing it (R2-15). */
+export const NOT_YET = "Your Reel Kit style isn't on this Mac yet: it is made on the Mac Studio first, and Dropbox then brings it here. Ask Jason.";
 const NO_PACK_TO_COMPARE = "There is no Reel Kit style folder in BRIMM Video yet, so there is nothing to compare with the starting style.";
 
 /** A file of her pack as she finds it in Finder, never a path: its own name, and "Reel Kit style's board" when it sits in board/. */
