@@ -1,7 +1,7 @@
-// The cutout set up with no one there (reel-kit-install.js setUpCutout): the install's cutout stage alone, for the update path (the
-// distribution redesign runs the missing pinned stages at the end of an app update, with a time limit, while the Mac is idle) and for
-// anything else that runs with no one at the Mac. It asks nothing and shows nothing, has a time limit, never throws, and leaves the
-// cutout as it was when it fails, times out or is stopped; a part made before is never taken as installed, and the next run finishes.
+// The cutout set up with no one there (reel-kit-install.js setUpCutout): the install's cutout stage alone, a named spare for anything
+// that runs with no one at the Mac (release 2's quiet step sets the cutout up as a stage of its own, not through it). It asks nothing
+// and shows nothing, has a time limit, never throws, and leaves the cutout as it was when it fails, times out or is stopped; a part
+// made before is never taken as installed, and the next run finishes.
 // Nothing real is run or fetched: tar is a small node script run by /bin/sh, and `fetch` serves made-up bytes whose SHA-256 the
 // test's own pin holds. On a Mac, /bin/cp -c clones each part kept into its place (reel-kit-stages.js placed).
 import { describe, it, after } from "node:test";
@@ -120,7 +120,7 @@ describe("setUpCutout: the cutout set up with no one there", () => {
     assert.ok(takeEpisodeLock(workerLockOf(busy.home), "reelkit --now start", () => true).taken);
     assert.deepEqual(await busy.set({ alive: () => true }), { state: "skipped", why: CUTOUT_WHY.busy });
     assert.deepEqual(busy.fetched, []);
-    // The update path may hold the Mac's worker lock itself, and says so: then it runs under that lock, and leaves it held.
+    // A caller may hold the Mac's worker lock itself, and say so: then it runs under that lock, and leaves it held.
     assert.deepEqual(await busy.set({ alive: () => true, lockHeld: true }), { state: "done", why: "" });
     assert.ok(existsSync(workerLockOf(busy.home)), "the caller's lock is the caller's to let go");
   });

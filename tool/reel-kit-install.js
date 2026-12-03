@@ -267,20 +267,26 @@ export const CUTOUT_WHY = Object.freeze({
       Kit job holds the Mac's worker lock (unless `lockHeld`).
     - "done": the cutout stage's own `make` ran (reel-kit-stages.js), and the cutout is now whole where HyperFrames looks.
     - "failed": a download wasn't the pin's or couldn't be had, tar failed, the time limit passed ("timedOut") or `signal` said stop
-      ("stopped"). The cutout is left exactly as it was (none, or the one in use), and nothing half made is left.
+      ("stopped"). The cutout is left exactly as it was (none, or the one in use), and nothing half made is left but the parts of its
+      downloads in `.downloads`, kept for the next run (below).
     It asks nothing and shows nothing: through `run` it runs no program but `tar` (each with nothing to read from: runCaptured); on a
     Mac, reel-kit-stages.js placed starts `/bin/cp -c` itself (dropbox.js cloneFile), which asks nothing, to clone each kept part into
     its place; it fetches nothing but the pin's addresses, opens no window and needs no yes. It downloads cutoutDownloadBytes (the
     model is copied instead when the one in use is already the pin's), and gives up after `timeoutMs` (CUTOUT_MS by default), stopping
-    the download it is in. Each download's part is kept until the cutout is whole, the whole ones too (reel-kit-stages.js
-    fetchChecked), so that the next run fetches nothing it had whole and goes on from the one that was cut. `fetch` and `run` must end
-    when the signal they are given says stop, as curlFetch and runCaptured do.
+    the download it is in. Each download comes down into a part of its own in Reel Kit's `.downloads` (`.downloads/<sha256>.part`,
+    reel-kit-stages.js fetchChecked), kept from one run to the next: one that was cut (a stop, the time limit, a kill or a line that
+    dropped), so that the next run goes on from where it stopped, and a whole one until the cutout is whole, when it is taken away
+    (dropParts), so that the next run fetches nothing it had whole. `fetch` and `run` must end when the signal they are given says
+    stop, as curlFetch and runCaptured do.
     It is safe to stop halfway, or to kill, and to run again: it builds in `tools/cutout.new` and swaps it in last, whole, so a part
     made before is never taken as installed (cutoutReady reads only `tools/cutout`, and checks its model's SHA-256); the next run
     takes away a `.new`, and finds a `.old` (a run killed in its swap) whole or not: put back when the cutout is not whole, taken
     away when it is. It holds the Mac's worker lock while it changes anything (taken as a job takes it, let go at the end), unless
-    the caller holds it already and says so (`lockHeld`). `tar` is the program that unpacks the npm tarballs (/usr/bin/tar); `curl`
-    is the one curlFetch downloads with, when no `fetch` is given; `alive` tells a live run; `pin` is PIN (a test gives its own). */
+    the caller holds it already and says so (`lockHeld`). It stops nothing a dead Reel Kit job left running (render.py, its npx, a
+    `claude`), as a chat's install does since the fix pull request and upkeep's chore does through quietStep's `afterLocks`: a caller
+    that takes this spare up stops those first (reel-kit-worker.js stopLeftOver). `tar` is the program that unpacks the npm tarballs
+    (/usr/bin/tar); `curl` is the one curlFetch downloads with, when no `fetch` is given; `alive` tells a live run; `pin` is PIN (a
+    test gives its own). */
 export async function setUpCutout(home, { pin = PIN, tar = "/usr/bin/tar", curl = "/usr/bin/curl", fetch, run = runCaptured, signal, timeoutMs = CUTOUT_MS, lockHeld = false, alive = isRunning } = {}) {
   const say = (state, why = "") => ({ state, why });
   let held = null;
