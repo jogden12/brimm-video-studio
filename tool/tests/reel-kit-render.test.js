@@ -182,9 +182,10 @@ describe("the headless render", () => {
   it("runs its Python with no network at all, and its HyperFrames calls through Studio, under the loopback profile, in the copy's public/", async () => {
     const w = world();
     const lines = [];
-    // A base a caller hands in is not the render's (RK7-11): its environment is made from Studio's home alone, as the worker's is
-    // (reel-kit.js reelKitBase), whatever ctx holds.
-    const r = await renderReelKit({ ...w.ctx, base: { HOME: w.home, LANG: "C" } }, { dir: w.dir, entry: w.entry }, { ...w.deps, log: (line) => lines.push(line) });
+    // Neither a base a caller hands in nor the run's own environment (`deps.env`) reaches the render's (RK7-11): it is made from
+    // reel-kit.js reelKitBase's base, as the worker's is, of which reelKitEnv takes HOME alone.
+    const runEnv = { LANG: "C", USER: "someone", LOGNAME: "someone", HOME: join(w.home, "elsewhere") };
+    const r = await renderReelKit({ ...w.ctx, base: { HOME: w.home, LANG: "C" }, deps: { env: runEnv } }, { dir: w.dir, entry: w.entry }, { ...w.deps, log: (line) => lines.push(line) });
     assert.equal(r.ok, true, r.why);
     assert.equal(readFileSync(r.file, "utf8"), "A MADE-UP RENDER", "HyperFrames, run by Studio, made the render");
     // The render's own temp folder, made for it alone: the copy's.
