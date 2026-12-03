@@ -487,7 +487,7 @@ function othersHolding(dir, run) {
     - as a courtesy, not a guard, a project that something else holds open (lsof: the HyperFrames app, a Terminal, QuickTime) is not
       rendered, RENDER_SAY.open, each holder named in the log and left running (stopHolders): the app may read files into memory and hold
       none, so the copy is the guard;
-    - the project is copied into a temp folder made new for this render alone (`<slug>.render.<six letters>` beside the worker's temp
+    - the project is copied into a temp folder made new for this render alone (`<slug>.render.<six letters or digits>` beside the worker's temp
       folders, by mkdtemp, so that nothing an earlier render left can know its path: RENDER-1), as `project/` (copyProject:
       APFS clones, without Studio's own names), the copy looked over for Studio's own names (sweepProject: a find refuses it,
       RENDER_SAY.planted, `lastRender.why` "planted"), and the copy's own fingerprint compared with `state.fingerprint`: a copy that is not

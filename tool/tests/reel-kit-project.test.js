@@ -17,7 +17,8 @@ import {
   FINISHED_MAIN, MODES, entryOf, linkProject, modeLeans, modeOf, projectFolderOf, readState, scaffold, slugOf, startWhy, stateFile, titleWhy, versionFor, writeState
 } from "../reel-kit-project.js";
 import { ensureHerPack, herPack } from "../reel-kit-style.js";
-import { dropFolderOf, episodeWork, workFolder } from "../settings.js";
+import { dropFolderOf, episodeWork, machineFault, workFolder } from "../settings.js";
+import { episodeFolderName } from "../names.js";
 import { freeEpisode } from "../free.js";
 import { makeWorkCopy, workCopyDir } from "../workcopy.js";
 import { FOLDER, ID, listAll } from "./episodes.js";
@@ -156,13 +157,22 @@ describe("what Reel Kit refuses", () => {
     assert.equal(ask({ record: RAW, key: "main", mode: "hifi", home: "/nowhere", folder: FOLDER }), WIDE);
   });
 
-  it("refuses an episode whose own folder, named from its dropped file, holds a character no command of the worker's can spell (RK7-4)", () => {
+  it("refuses an episode whose own folder, named from its dropped file, her plan's title or the Mac's name, holds a character no command of the worker's can spell (RK7-4, F-2)", () => {
     const upright = { ...RAW, reels: REELS, answer: { ...ANSWERED, seen: "upright, 0:40" } };
-    const SAY = 'This video\'s file had a "!", a "$", a backtick, a square bracket, an unusual space or an "=" in its name when it was dropped, and Reel Kit can\'t work in the folder made from it: ask Jason.';
-    for (const folder of ["2026-12-02 Stop doing this! (Mac Studio)", "2026-12-02 How I made $10k (Mac Studio)", "2026-12-02 Use `ls` (Mac Studio)", "2026-12-02 Pricing [take 2] (Mac Studio)", "2026-12-02 Pricing\u200Btalk (Mac Studio)", "2026-12-02 Profit =Revenue (Mac Studio)", "2026-12-02 1+1=3 (Mac Studio)", "2026-12-02 x=y (Mac Studio)", "2026-12-02 Top <1-5> tips (Mac Studio)"]) {
+    const SAY = 'Reel Kit can\'t work in this video\'s folder: its name holds a "!", a "$", a backtick, a square bracket, an unusual space or an "=", from the dropped file\'s name, the plan\'s title or the Mac\'s name, and a video\'s folder is never renamed. Ask Jason.';
+    // A planned video's folder is named from her plan's title, whose "=" fileSafe keeps (plan.js, names.js episodeFolderName), and
+    // every folder ends in the Mac's name, which machineFault lets hold a "!", a "$", a backtick, a square bracket or an "=".
+    assert.equal(episodeFolderName([], "2026-12-02", "Price = Value", "Mac Studio"), "2026-12-02 Price = Value (Mac Studio)");
+    assert.equal(machineFault("Studio [2]"), "");
+    for (const folder of ["2026-12-02 Price = Value (Mac Studio)", "2026-12-02 IMG_4821 (Studio [2])", "2026-12-02 IMG_4821 (Studio=2)", "2026-12-02 Stop doing this! (Mac Studio)", "2026-12-02 How I made $10k (Mac Studio)", "2026-12-02 Use `ls` (Mac Studio)", "2026-12-02 Pricing [take 2] (Mac Studio)", "2026-12-02 Pricing\u200Btalk (Mac Studio)", "2026-12-02 Profit =Revenue (Mac Studio)", "2026-12-02 1+1=3 (Mac Studio)", "2026-12-02 x=y (Mac Studio)"]) {
       assert.equal(ask({ record: upright, key: "reel 2", mode: "lofi", folder }), SAY, folder);
       assert.equal(ask({ record: upright, key: "main", mode: "lofi", folder }), SAY, folder);
     }
+    // A "<" or ">" never reaches a folder's name (fileSafe dashes it, machineFault refuses it), so none of the three sources makes a
+    // range such as <1-5>; startWhy still refuses one, in the same words, should a folder ever hold it.
+    assert.equal(episodeFolderName([], "2026-12-02", "Top <1-5> tips", "Mac Studio"), "2026-12-02 Top -1-5- tips (Mac Studio)");
+    assert.notEqual(machineFault("Studio <2>"), "");
+    assert.equal(ask({ record: upright, key: "reel 2", mode: "lofi", folder: "2026-12-02 Top <1-5> tips (Mac Studio)" }), SAY);
     for (const folder of [FOLDER, "2026-12-02 Sallie's take (1) (Mac Studio)", "2026-12-02 Pricing & costs, 50% off; #2 (Mac Studio)", "2026-12-02 Café crème (Mac Studio)"]) {
       assert.equal(ask({ record: upright, key: "reel 2", mode: "lofi", folder }), "", folder);
     }

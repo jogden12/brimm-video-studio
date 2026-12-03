@@ -305,7 +305,7 @@ describe("what the worker is told of the cutout", () => {
     const cut = step("### cut (Reel Kit's step 2)", "### beats (Reel Kit's step 3)");
     const beats = step("### beats (Reel Kit's step 3)", "### build (Reel Kit's step 4, then its build)");
     const build = step("### build (Reel Kit's step 4, then its build)", "### sound (Reel Kit's step 5)");
-    assert.ok(cut.includes("take out of `edit.py` everything that needs the matte (`public/subject.webm`): everything behind the head, the room (`plate.py`, `plate_finish.py`), and every effect whose supply column in `KIT/fx/LIBRARY.md` or whose README asks for the matte or `subject.webm`, or whose own script uses `fxlib.alpha`, `fxlib.rgba` or `fxlib.scene`; and build the edit without them."), cut);
+    assert.ok(cut.includes("take out of `edit.py` everything that needs the matte (`public/subject.webm`): everything behind the head, the room (`plate.py`, `plate_finish.py`), and every effect whose supply column in `KIT/fx/LIBRARY.md` or whose README asks for the matte or `subject.webm`, any of whose files names `subject.webm`, or whose own script uses `fxlib.alpha`, `fxlib.rgba` or `fxlib.scene`; and build the edit without them."), cut);
     assert.ok(beats.includes("While `PROJECT/public/subject.webm` is not there (the cutout is still running, or can't be made), pick nothing that needs the matte: not the room, and no effect the cut step says needs it."), beats);
     assert.ok(build.includes("Layered effects (the room, tracks, depth) as Reel Kit's step 4: the room and every effect the cut step says needs the matte only once `PROJECT/public/subject.webm` is there, and never without it;"), build);
   });
@@ -314,8 +314,19 @@ describe("what the worker is told of the cutout", () => {
     // The kit's pipeline/track.py reads public/clean.mp4 and timeline.json, and pipeline/depth.py a frame or the clip: neither reads
     // subject.webm. blade-slice and predict-keys need track.py and no matte, so the build line must not hold them back with the room.
     const layered = text.slice(text.indexOf("- Layered effects"), text.indexOf("- Then `build.py"));
-    assert.ok(layered.includes("tracks (`track.py`) and depth (`depth.py`) need no matte and run either way."), layered);
+    assert.ok(layered.includes("tracks (the pipeline's `track.py`, not `live-markup`'s own) and depth (`depth.py`) need no matte and run either way."), layered);
     assert.doesNotMatch(layered, /none of them without it/);
+  });
+
+  it("leaves out, with no matte, every effect any of whose files names subject.webm, picture-dive among them (F-1)", () => {
+    // picture-dive's fx.html plays subject.webm four times (its c0 to c3), and neither its LIBRARY.md row nor a README asks for the
+    // matte, and it has no script of its own, so the cut step's other three tests miss it: a showcase edit with no cutout could pick
+    // it, and its render would want a file that isn't there. live-markup's own track.py reads subject.webm unless given --head.
+    const cut = text.slice(text.indexOf("### cut (Reel Kit's step 2)"), text.indexOf("### beats (Reel Kit's step 3)"));
+    assert.match(cut, /every effect whose supply column in `KIT\/fx\/LIBRARY\.md` or whose README asks for the matte or `subject\.webm`, any of whose files names `subject\.webm`, or whose own script uses/);
+    // The build line's tracks are the pipeline's track.py, which reads no matte; live-markup's own is one the cut step bars.
+    const layered = text.slice(text.indexOf("- Layered effects"), text.indexOf("- Then `build.py"));
+    assert.match(layered, /tracks \(the pipeline's `track\.py`, not `live-markup`'s own\)/);
   });
 
   it("says it prints only \"loading the model\" until it ends, and that its failure and Studio's line are in work/cutout.log (cutout-serve-3, RK7-9)", () => {

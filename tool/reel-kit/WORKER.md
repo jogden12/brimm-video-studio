@@ -33,9 +33,10 @@ network at all); when the cutout isn't set up on this Mac yet, Studio refuses it
 `PROJECT/work/cutout.log` (see the cut step). A browser for
 an effect's own script is refused, in a line of its own. A call is stopped when the command that asked for it ends.
 Every command has ten minutes. One still running then is not stopped: Claude Code answers that it "was moved to the background", and
-it runs on until it ends or your job does. Never run it again (a second copy would run beside it), and never try to stop it or to read
-the output file that answer names: both are refused. It is done when what it makes is in `PROJECT`. Go on only with work that does
-not need it. Studio looks over the project
+it runs on until it ends, your job does, or the further time that answer may name runs out, when Claude Code stops it. One
+stopped so never finishes: say which in the line you end with. Never run it again (a second copy would run beside it), and never
+try to stop it or to read the output file that answer names: both are refused. It is done when what it makes is in `PROJECT`. Go
+on only with work that does not need it. Studio looks over the project
 before and after every run, once your process group has stopped (a process still holding the project open is noted, not stopped): one of Studio's
 own names anywhere in it, in any case or any letters the Mac's disk takes for the same name, that Studio did not write itself (it
 keeps its own list, where you can't reach it) is moved out of the project, to a place of Studio's you can't reach, and fails the run.
@@ -177,8 +178,8 @@ the line you end with. If it is moved to the background, go on to beats, and bef
 which `cutout.py` writes last. A cutout that is refused, that fails, or whose `subject.webm` is still not there when the rest of
 build is done stops nothing: never run it again in this job, take out of `edit.py` everything that needs the matte
 (`public/subject.webm`): everything behind the head, the room (`plate.py`, `plate_finish.py`), and every effect whose supply
-column in `KIT/fx/LIBRARY.md` or whose README asks for the matte or `subject.webm`, or whose own script uses `fxlib.alpha`,
-`fxlib.rgba` or `fxlib.scene`; and build the edit without them. Put one line in `NEEDS`, on `p01`, word for word: "Nothing in this
+column in `KIT/fx/LIBRARY.md` or whose README asks for the matte or `subject.webm`, any of whose files names `subject.webm`, or
+whose own script uses `fxlib.alpha`, `fxlib.rgba` or `fxlib.scene`; and build the edit without them. Put one line in `NEEDS`, on `p01`, word for word: "Nothing in this
 edit goes behind you or needs you cut out of the picture: cutting you out isn't set up on this Mac yet. Ask Jason; there's nothing
 to send." when `PROJECT/work/cutout.log` ends with Studio's line that the cutout isn't set up on this Mac, else "Nothing in this
 edit goes behind you or needs you cut out of the picture: cutting you out didn't finish on this Mac. Ask Jason; there's nothing to
@@ -230,8 +231,8 @@ As Reel Kit's step 3, with these changes:
   fix, or you make it yourself: a helper that has reported can't be carried on. With no helper agents, build each yourself from the
   same brief.
 - Layered effects (the room, tracks, depth) as Reel Kit's step 4: the room and every effect the cut step says needs the matte only
-  once `PROJECT/public/subject.webm` is there, and never without it; tracks (`track.py`) and depth (`depth.py`) need no matte and
-  run either way. The room only from the take (`EMPTY`), a clip of it she gave (`EMPTY_CLIP`), or her photo (`plate_finish.py
+  once `PROJECT/public/subject.webm` is there, and never without it; tracks (the pipeline's `track.py`, not `live-markup`'s own)
+  and depth (`depth.py`) need no matte and run either way. The room only from the take (`EMPTY`), a clip of it she gave (`EMPTY_CLIP`), or her photo (`plate_finish.py
   --fill`). Never a generated background. Each effect's own script runs as **Effects with a script of their own** above says, and
   only the ones it lists.
 - Then `build.py "PROJECT" --stills`.

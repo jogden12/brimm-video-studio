@@ -359,8 +359,11 @@ const BAD_TITLE = "The Reel's title can't hold a double quote, a backslash or a 
 const NO_TITLE = "The Reel needs a title for Reel Kit.";
 /** The main video's title is the video's name, which she gives with "call it". */
 const BAD_NAME = 'This video\'s name can\'t hold a double quote, a backslash or a new line for Reel Kit. Say "call it", then the name without them, and ask for the edit again.';
-/** An episode's folder is named from its dropped file (names.js episodeFolderName) and never renamed; every project is made in it. */
-const FOLDER_UNSPELLABLE = 'This video\'s file had a "!", a "$", a backtick, a square bracket, an unusual space or an "=" in its name when it was dropped, and Reel Kit can\'t work in the folder made from it: ask Jason.';
+/** An episode's folder is named from its dropped file, or a planned video's from her plan's title, then the Mac's name (names.js
+    episodeFolderName, whose fileSafe keeps each of these, of the unusual spaces the zero-width one, and machineFault lets a Mac's name hold any of them), and never renamed; every
+    project is made in it. A "<" or ">" never reaches a folder's name (fileSafe dashes it, machineFault refuses it), so a range such as
+    <1-5>, which unspellable also counts, is left out of the words. */
+const FOLDER_UNSPELLABLE = 'Reel Kit can\'t work in this video\'s folder: its name holds a "!", a "$", a backtick, a square bracket, an unusual space or an "=", from the dropped file\'s name, the plan\'s title or the Mac\'s name, and a video\'s folder is never renamed. Ask Jason.';
 
 /** Why a title cannot go to Reel Kit as it is, or "": Reel Kit's new.py writes it into edit.py between double quotes, word for word, so a
     title with a double quote, a backslash or a control character in it would make edit.py one it cannot read. */
