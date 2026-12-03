@@ -177,6 +177,9 @@ const writeInstallResult = (home, result) => writeWhole(installResultFile(home),
 
 /** The live run that holds the install's lock, or null. */
 const installRunning = (ctx) => runningRun(ctx.home, "", ctx.alive, installLockFile(ctx.home));
+/** Whether this Mac's Reel Kit is ready but for `run`, the live run that holds the install's lock (installRunning's): reelKitReady,
+    which counts any live holder of that lock as not ready, asked with that one run set aside. */
+const readyBesides = (ctx, run) => reelKitReady(ctx.home, { alive: (pid) => pid !== run.pid && ctx.alive(pid) });
 
 /** What upkeep's quiet chore last came to on this Mac (upkeep-record.js: { stage, state, reason, done, total, failures, at, … }), or
     null. */
@@ -395,8 +398,9 @@ function sayQuietCredit(ctx, quiet, result, said) {
 
 /** `reelkit status`: the install's state. At work (and at which step), starting, done with its lines (and Reel Kit's credit line, the
     first time it is said), failed with why, or none. While upkeep's quiet chore holds the install's lock for one of its stages
-    (QUIET_COMMAND), how far the chore has got from its record when it is under way, else that the version the pin names is being set
-    up: never the version or step of an install result on disk, which is a chat install's. Before the install's result, what upkeep's
+    (QUIET_COMMAND), how far the chore has got from its record when it is under way; else, with Reel Kit ready but for the chore's own
+    run (readyBesides: its daily look at a whole Reel Kit), that the version the pin names is set up; else that it is being set up:
+    never the version or step of an install result on disk, which is a chat install's. Before the install's result, what upkeep's
     quiet chore came to, since it writes no install result: waiting for a newer build (stale), under way (quietLine: how many parts of
     how many are done, or, while Reel Kit is not ready, that it needs more free room or couldn't be set up by itself), or, with Reel
     Kit ready and no install result, set up; so too with Reel Kit ready and an install result older than the chore's last finding it
@@ -408,7 +412,8 @@ export async function statusCommand(ctx) {
   const quiet = quietOf(ctx);
   const running = installRunning(ctx);
   if (running?.command === QUIET_COMMAND) {
-    ctx.say(underWay(quiet) ? INSTALL_SAY.quiet(PIN.version, quiet.done, quiet.total) : INSTALL_SAY.atWork(PIN.version, ""));
+    if (underWay(quiet)) ctx.say(INSTALL_SAY.quiet(PIN.version, quiet.done, quiet.total));
+    else ctx.say(readyBesides(ctx, running) ? INSTALL_SAY.done(PIN.version) : INSTALL_SAY.atWork(PIN.version, ""));
     return 0;
   }
   if (running) {

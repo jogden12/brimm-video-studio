@@ -626,6 +626,36 @@ describe("reelkit install", () => {
     rmSync(installLockFile(t.home));
   });
 
+  it("says Reel Kit is set up, never that it is being set up, while upkeep's quiet chore looks a ready Reel Kit over under its install lock", async () => {
+    const t = mac();
+    const live = { deps: { alive: () => true } };
+    const status = async () => {
+      const r = await reelkit(t, ["status"], live);
+      assert.equal(r.code, 0);
+      for (const line of r.said) assert.doesNotMatch(line, /being set up/, line);
+      return r.said;
+    };
+    // Reel Kit set up whole, as a whole install leaves it.
+    mkdirSync(dirname(venvPython(t.home)), { recursive: true });
+    writeFileSync(venvPython(t.home), "#!/bin/sh\n");
+    markReady(t.home);
+    // The chore holds the install lock for its daily look at it (the lock is this process's own, which is running).
+    mkdirSync(dirname(installLockFile(t.home)), { recursive: true });
+    assert.ok(takeEpisodeLock(installLockFile(t.home), "reelkit quiet", () => false).taken);
+    // With its record whole, and with no record yet: set up, the version the pin names.
+    const at = "2026-12-05T14:00:00.000Z";
+    const whole = { stage: "", state: "fresh", reason: "", done: 11, total: 11, failures: 0, at, build: 142, wholeAt: at, credit: "" };
+    writeUpkeep(t.home, { ...readUpkeep(t.home), reelKit: whole });
+    assert.deepEqual(await status(), [INSTALL_SAY.done(PIN.version)]);
+    writeUpkeep(t.home, { ...readUpkeep(t.home), reelKit: null });
+    assert.deepEqual(await status(), [INSTALL_SAY.done(PIN.version)]);
+    // With its record under way (the cutout still to come after Reel Kit's own check): how far it has got, as before.
+    writeUpkeep(t.home, { ...readUpkeep(t.home), reelKit: { ...whole, stage: "cutout", state: "done", done: 10, wholeAt: null } });
+    const r = await reelkit(t, ["status"], live);
+    assert.deepEqual(r.said, [INSTALL_SAY.quiet(PIN.version, 10, 11)]);
+    rmSync(installLockFile(t.home));
+  });
+
   it("says Reel Kit's credit line once on a Mac upkeep's quiet chore set up, and marks it in a file of Reel Kit's own", async () => {
     const t = mac();
     const CREDIT = "Reel Kit is part of a made-up course.";
