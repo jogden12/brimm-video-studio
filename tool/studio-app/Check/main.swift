@@ -856,6 +856,12 @@ func checkToAsk(_ args: [String]) -> Never {
     emit(toAsk(running: pidListOf(words[1]), me: pidOf(words[0]), asked: Set(pidListOf(words[2]))))
 }
 
+/// take-over-mark-due <last marked|none> <now>: whether the wait for the other copies writes the marker, both times on the wall clock.
+func checkTakeOverMarkDue(_ args: [String]) -> Never {
+    let words = exactly(2, args, "take-over-mark-due")
+    emit(takeOverMarkDue(lastMarked: ageOf(words[0]), now: secondsOf(words[1])))
+}
+
 // MARK: The commands
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -923,5 +929,6 @@ case "take-over-command": checkTakeOverCommand(rest)
 case "take-over-next": checkTakeOverNext(rest)
 case "quit-act": checkQuitAct(rest)
 case "to-ask": checkToAsk(rest)
+case "take-over-mark-due": checkTakeOverMarkDue(rest)
 default: fail("studio-check does not know the command \"\(command)\".")
 }

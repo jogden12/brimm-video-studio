@@ -840,6 +840,9 @@ describe("the app's sources", () => {
     const begin = body.indexOf('takeOverPhase("begin"');
     const again = body.indexOf("askOthers(", begin);
     assert.ok(again > begin && again < body.indexOf('takeOverPhase("swap"'), "the copies are not asked again in the wait before the swap");
+    // When the wait writes the marker is TakeOver.swift's takeOverMarkDue, which studio-check asks, and not a rule of the program's own.
+    assert.ok(body.includes("takeOverMarkDue(lastMarked:"), "the wait does not ask takeOverMarkDue when to write the marker");
+    assert.ok(!text.includes("updateMarkEvery"), "TakeOverMain.swift codes the marker's rule itself");
   });
 
   // A limit would end take-over.js in the middle of its work, a swap among it, so its runs have none; the marker's short run, which

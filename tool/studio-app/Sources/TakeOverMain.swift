@@ -77,20 +77,19 @@ func runTakeOver(app: String, rest: [String]) -> Int32 {
     guard let marker = updatingCommands(app: app) else { return 1 }
 
     /// How the wait for the other copies ended: "done" once no other copy runs, or "open" once the half hour is up with one still
-    /// running. take-over.js is not running meanwhile, so each turn writes the marker: at the first turn, since when begin last wrote
-    /// it is not known here, and then once updateMarkEvery seconds have passed on the wall clock, forward or back, so that a sleep or
-    /// a clock set back writes it at once. Each turn asks any copy opened since the last, and the next comes checkEvery seconds
-    /// later, the main run loop turned meanwhile. A timer that does nothing keeps a source on it, so a turn waits instead of
-    /// returning at once.
+    /// running. take-over.js is not running meanwhile, so a turn writes the marker when takeOverMarkDue says: at the first turn, and
+    /// then once thirty seconds have passed on the wall clock, forward or back. Each turn asks any copy opened since the last, and the
+    /// next comes checkEvery seconds later, the main run loop turned meanwhile. A timer that does nothing keeps a source on it, so a
+    /// turn waits instead of returning at once.
     func waitForCopies() -> String {
         let keep = Timer(timeInterval: checkEvery, repeats: true) { _ in }
         RunLoop.main.add(keep, forMode: .default)
         defer { keep.invalidate() }
-        var lastMarked: Date?
+        var lastMarked: Double?
         while true {
-            if lastMarked.map({ abs(Date().timeIntervalSince($0)) >= updateMarkEvery }) ?? true {
+            if takeOverMarkDue(lastMarked: lastMarked, now: Date().timeIntervalSince1970) {
                 _ = runToEnd(marker.begin, environment: environment, limit: lookLimit)
-                lastMarked = Date()
+                lastMarked = Date().timeIntervalSince1970
             }
             let running = askOthers(asked: &asked)
             switch quitAct(others: otherCopies(running, me: me), now: Int64(Date().timeIntervalSince1970 * 1000), until: until) {

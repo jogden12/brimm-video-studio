@@ -77,6 +77,20 @@ describe("take-over.js's line, the wait and the copies asked to quit", { skip: n
     assert.equal(ask("quit-act", ["yes", "1764698200000", "1764700000000"]), "wait");
   });
 
+  // While the copies are waited for, no take-over.js runs, so the program writes the update marker itself: at the first turn, since
+  // when begin last wrote it is not known there, and then once thirty seconds have passed on the wall clock, forward or back.
+  it("writes the marker at the wait's first turn, and again once thirty seconds have passed, forward or back", () => {
+    const due = (last, now) => ask("take-over-mark-due", [last, now]);
+    assert.equal(due("none", "1764698200"), true, "the first turn");
+    assert.equal(due("1764698200", "1764698200"), false);
+    assert.equal(due("1764698200", "1764698229.5"), false);
+    assert.equal(due("1764698200", "1764698230"), true, "thirty seconds on");
+    assert.equal(due("1764698200", "1764701800"), true, "an hour on, after a sleep");
+    assert.equal(due("1764698200", "1764698170.5"), false, "a clock set back less than thirty seconds");
+    assert.equal(due("1764698200", "1764698170"), true, "a clock set back thirty seconds");
+    assert.equal(due("1764698200", "1764694600"), true, "a clock set back an hour");
+  });
+
   it("says which copies to ask to quit, each once", () => {
     assert.deepEqual(ask("to-ask", ["10", "10,11,12", "11"]), [12]);
     assert.deepEqual(ask("to-ask", ["10", "12,13", ""]), [12, 13]);

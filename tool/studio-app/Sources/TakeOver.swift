@@ -1,8 +1,8 @@
 // The take-over: the decisions of the windowless program that get-studio.sh starts with --take-over, as a launchd job of its own, so that
 // this copy takes the place of the Mac's older ones. It reads the words it was started with, gives take-over.js each phase's words and
-// reads the one line each phase prints, and decides how long it waits for the app's other copies to quit and which of them it asks.
-// take-over.js, run with this copy's own node, makes every other decision and does all the file work; this file writes none. It imports
-// only Foundation, so studio-check is compiled from it.
+// reads the one line each phase prints, and decides how long it waits for the app's other copies to quit, which of them it asks, and
+// when the wait writes the update marker. take-over.js, run with this copy's own node, makes every other decision and does all the file
+// work; this file writes none. It imports only Foundation, so studio-check is compiled from it.
 import Foundation
 
 /// What the take-over's words ask for: whether the Mac is to take early releases from now on.
@@ -77,6 +77,15 @@ enum QuitAct: Equatable {
 func quitAct(others: Bool, now: Int64, until: Int64) -> QuitAct {
     if !others { return .done }
     return now >= until ? .gaveUp : .wait
+}
+
+/// Whether the wait for the other copies writes the update marker at a turn at `now`, having last written it at `lastMarked` (nil
+/// before its first write), both in seconds on the wall clock. take-over.js is not running meanwhile, so the wait keeps the marker
+/// written: at the first turn, since when begin last wrote it is not known here, and then once updateMarkEvery seconds have passed,
+/// forward or back, so that a sleep or a clock set back writes it at once.
+func takeOverMarkDue(lastMarked: Double?, now: Double) -> Bool {
+    guard let lastMarked else { return true }
+    return abs(now - lastMarked) >= updateMarkEvery
 }
 
 /// The copies to ask to quit at a turn: the process numbers in `running`, in their order, that are neither `me` nor in `asked`, the
