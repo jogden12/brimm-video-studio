@@ -15,14 +15,13 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, re
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
-import { markUpdating, updatingFile } from "../busy.js";
+import { UPDATING_HOLD_MS, markUpdating, updatingFile } from "../busy.js";
 import { runLockFile } from "../run-lock.js";
 import { setUpFile } from "../set-up.js";
 import { readSettings, settingsFile, updatesOf, writeSettings } from "../settings.js";
 import { APP_FILE, BUNDLE_ID, TRASH_STAGE, installRoot, resultFile } from "../take-over-copies.js";
 import { NEW_NAME, OLD_NAME, oldAside } from "../take-over-swap.js";
-import { SETTLE_MS, TAKE_OVER_EVERY_MS, TAKE_OVER_LIMIT_MS, TAKE_OVER_SAY as SAY, UPKEEP_LABEL, finishOf, takeOverMain } from "../take-over.js";
-import { finishWith } from "../upkeep.js";
+import { MARK_EVERY_MS, SETTLE_MS, TAKE_OVER_EVERY_MS, TAKE_OVER_LIMIT_MS, TAKE_OVER_SAY as SAY, UPKEEP_LABEL, finishAt, finishOf, takeOverMain } from "../take-over.js";
 import { removeNote, upkeepNoteFile, writeNote } from "../upkeep-record.js";
 
 /** The made-up clock's start. */
@@ -109,12 +108,15 @@ const markedAt = (w) => (existsSync(updatingFile(w.home)) ? statSync(updatingFil
  * `log` holds, in order, each run call, sleep, idle answer and copy and, when `record` is set, each of the swap's file calls, through
  * `fs`: node's own, but a call whose key (keyOf) is in `fail` throws an error with that code instead. With `record`, `listed` holds
  * each folder the look for copies listed. `lstat`, when a test sets it, is the take-over's own.
- * `finish` records { given, lock } in `finished`, the lock being whether run.lock was there at the call, and answers `finishAnswer`
- * (called with the world when it is a function); `open` records { path, lock, marked } in `opened` and answers `openAnswer`. The
- * clock is `t`; each sleep adds to it, calls `onSleep(w, ms)`, and fails a wait that goes on past an hour. `idle(w)` and
- * `alive(pid, w)` are the idle check and the lock's life check; `kicks` counts kick. `go(argv)` runs takeOverMain and gives { code,
- * said, errors, lines, ran, calls }: what it printed, what it said as an error, the result file's lines ([] with none), and the run
- * calls of that go, as [program, ...args] and as { program, args, options }.
+ * `finish` records { given: { app }, lock } in `finished`, the lock being whether run.lock was there at the call, and answers
+ * `finishAnswer` (called with the world and what the swap gave the finish, its `onEvent` among it, when it is a function); `open`
+ * records { path, lock, marked } in `opened` and answers `openAnswer`. The clock is `t`; each sleep adds to it, calls
+ * `onSleep(w, ms)`, and fails a wait that goes on past an hour. `every(ms, f)` stands in for the take-over's timer: it notes a ticker
+ * in `tickers`, due `ms` after the clock, and gives the function that stops it; `pass(ms)` moves the clock on by `ms`, calling each
+ * live ticker at each time it is due, in order, as the real timer would. `idle(w)` and `alive(pid, w)` are the idle check and the
+ * lock's life check; `kicks` counts kick. `go(argv)` runs takeOverMain and gives { code, said, errors, lines, ran, calls }: what it
+ * printed, what it said as an error, the result file's lines ([] with none), and the run calls of that go, as [program, ...args] and
+ * as { program, args, options }.
  */
 function world(over = {}) {
   const root = mkdtempSync(join(tmpdir(), "take-over-finish-"));
@@ -130,6 +132,7 @@ function world(over = {}) {
     finished: [],
     opened: [],
     listed: [],
+    tickers: [],
     kicks: 0,
     build: BUILD,
     designated: `designated => ${REQUIREMENT}`,
@@ -230,6 +233,24 @@ function world(over = {}) {
     w.listed.push(dir);
     return readdirSync(dir);
   };
+  w.every = (ms, f) => {
+    const ticker = { ms, f, due: w.t + ms, live: true };
+    w.tickers.push(ticker);
+    return () => {
+      ticker.live = false;
+    };
+  };
+  w.pass = (ms) => {
+    const end = w.t + ms;
+    for (;;) {
+      const next = w.tickers.filter((ticker) => ticker.live && ticker.due <= end).sort((a, b) => a.due - b.due)[0];
+      if (!next) break;
+      w.t = next.due;
+      next.due += next.ms;
+      next.f();
+    }
+    w.t = end;
+  };
   w.go = async (argv) => {
     if (!existsSync(w.ownApp)) w.made(w.runFolder, APP_FILE, { build: 5 });
     const from = w.calls.length;
@@ -261,9 +282,10 @@ function world(over = {}) {
       },
       copy: (from, to) => w.copy(from, to),
       finish: async (given) => {
-        w.finished.push({ given, lock: existsSync(runLockFile(w.home)) });
-        return typeof w.finishAnswer === "function" ? w.finishAnswer(w) : w.finishAnswer;
+        w.finished.push({ given: { app: given.app }, lock: existsSync(runLockFile(w.home)) });
+        return typeof w.finishAnswer === "function" ? w.finishAnswer(w, given) : w.finishAnswer;
       },
+      every: (ms, f) => w.every(ms, f),
       open: (path) => {
         w.opened.push({ path, lock: existsSync(runLockFile(w.home)), marked: existsSync(updatingFile(w.home)) });
         return w.openAnswer;
@@ -565,6 +587,80 @@ describe("take-over.js swap", () => {
     });
   });
 
+  // The finish is the take-over's longest part: the copy's deep codesign check and three stages run before the engine's installer, and
+  // the import and a chat's commands start once the marker is two minutes old. So the marker is written as the finish starts and every
+  // thirty seconds while it runs, until the engine says its installer runs: the engine then takes the marker away itself, and the
+  // installer starts the import's job, which a marker written after would hold back.
+  it("keeps the marker written through the finish until the engine's installer runs, and never after", async () => {
+    await withWorld({}, async (w) => {
+      const heard = [];
+      let began = null;
+      let atInstaller = null;
+      let after = null;
+      w.finishAnswer = (w, { onEvent }) => {
+        began = w.t;
+        const send = (event) => {
+          heard.push({ event, at: w.t, age: w.t - markedAt(w) });
+          onEvent?.(event);
+        };
+        send({ event: "step", id: "update" });
+        // The copy's check and the three stages, each taking a while: well past the marker's two minutes in all.
+        for (const part of ["check", "model", "hyperframes", "chrome"]) {
+          w.pass(40000);
+          send({ event: "progress", part, state: "running" });
+          w.pass(7000);
+          send({ event: "progress", part, state: "done" });
+        }
+        send({ event: "progress", part: "installer", state: "running" });
+        atInstaller = markedAt(w);
+        // The installer: two minutes more, with no write.
+        w.pass(120000);
+        after = markedAt(w);
+        send({ event: "progress", part: "installer", state: "done" });
+        send({ event: "done", outcome: "updated", summary: "" });
+        return { outcome: "updated" };
+      };
+      const { code, lines } = await w.go(SWAP);
+      assert.equal(code, 0);
+      assert.deepEqual(lines, [SAY.putting, SAY.trashed("Applications"), SAY.finishing, SAY.installed("1.0.5", 5), "END installed"]);
+      const installer = heard.findIndex(({ event }) => event.part === "installer" && event.state === "running");
+      assert.ok(installer > 0 && heard.length === installer + 3, JSON.stringify(heard));
+      const until = heard.slice(0, installer + 1);
+      assert.ok(heard[installer].at - began > UPDATING_HOLD_MS, "the installer ran well past the marker's two minutes after the finish began");
+      assert.ok(until.every(({ age }) => age >= 0 && age <= MARK_EVERY_MS), `the marker is at most thirty seconds old at each event up to the installer's: ${JSON.stringify(until.map(({ age }) => age))}`);
+      assert.equal(after, atInstaller, "the marker is not written once the installer runs");
+      assert.equal(existsSync(updatingFile(w.home)), false, "the swap's closing endUpdating takes it away");
+      assert.equal(w.kicks, 1, "and asks the import's job to look, once");
+      assert.deepEqual(w.tickers.filter((ticker) => ticker.live), [], "no timer is left running");
+    });
+    // A finish that ends with an error before its installer, and one that throws part way: the timer is stopped in every case, the
+    // marker is written no more, and the closing endUpdating takes it away.
+    for (const how of ["error", "throws"]) {
+      await withWorld({}, async (w) => {
+        const ages = [];
+        w.finishAnswer = (w, { onEvent }) => {
+          for (let n = 0; n < 6; n++) {
+            w.pass(25000);
+            ages.push(w.t - markedAt(w));
+            onEvent?.({ event: "progress", part: "model", state: "running", done: n });
+          }
+          if (how === "throws") throw new Error("the engine could not be started");
+          return { code: "root" };
+        };
+        const { code, lines } = await w.go(SWAP);
+        assert.equal(code, 0, how);
+        assert.deepEqual(lines, [SAY.putting, SAY.trashed("Applications"), SAY.finishing, SAY.unfinished("1.0.5", 5, "Applications"), "END unfinished"], how);
+        assert.ok(ages.every((age) => age >= 0 && age <= MARK_EVERY_MS), `${how}: ${JSON.stringify(ages)}`);
+        assert.equal(w.tickers.length, 1, `${how}: one timer, for the finish`);
+        assert.deepEqual(w.tickers.filter((ticker) => ticker.live), [], `${how}: the timer is stopped`);
+        assert.equal(existsSync(updatingFile(w.home)), false, how);
+        w.pass(120000);
+        assert.equal(existsSync(updatingFile(w.home)), false, `${how}: nothing writes the marker after the swap's end`);
+        assert.equal(w.kicks, 1, how);
+      });
+    }
+  });
+
   it("a copy that stayed open, a Mac busy again, or a build that will not settle changes nothing", async () => {
     // A copy that did not quit within the half hour.
     await withWorld({}, async (w) => {
@@ -830,17 +926,31 @@ describe("take-over.js swap", () => {
       app,
       tools: join(resources, "node", "bin")
     });
-    // finishWith, given them as the take-over's own finish gives them, starts that node with that engine, names the copy, and asks
-    // for no --from-upkeep: upkeep is not running, so the installer may load its job again. No process is started here.
+    // finishAt, the take-over's own finish, starts that node with that engine, names the copy, and asks for no --from-upkeep: upkeep
+    // is not running, so the installer may load its job again. The engine's environment is made from scratch, and each event the
+    // engine prints is handed to onEvent, in order. No process is started here.
     const started = [];
+    const events = [
+      { event: "step", id: "update" },
+      { event: "progress", part: "installer", state: "running" },
+      { event: "done", outcome: "updated", summary: "" }
+    ];
     const spawn = (node, args, options) => {
-      started.push({ node, args, stdio: options.stdio });
-      return fakeChild([{ event: "progress", part: "installer", state: "running" }, { event: "done", outcome: "updated", summary: "" }]);
+      started.push({ node, args, env: options.env, stdio: options.stdio });
+      return fakeChild(events);
     };
-    assert.deepEqual(await finishWith({ ...paths, env: { HOME: "/nowhere" }, spawn, fromUpkeep: false }), { outcome: "updated" });
+    const heard = [];
+    const env = { HOME: "/nowhere", USER: "studio", NODE_OPTIONS: "--require /nowhere/hook.js", BRIMM_VIDEO_HOME: "/nowhere/else" };
+    assert.deepEqual(await finishAt(app, { env, spawn, onEvent: (event) => heard.push(event) }), { outcome: "updated" });
     assert.deepEqual(started, [
-      { node: paths.node, args: [paths.engine, "--run", "update", "--app", app, "--tools", paths.tools, "--protocol", "1"], stdio: ["pipe", "pipe", "inherit"] }
+      {
+        node: paths.node,
+        args: [paths.engine, "--run", "update", "--app", app, "--tools", paths.tools, "--protocol", "1"],
+        env: { HOME: "/nowhere", LANG: "en_US.UTF-8", PATH: `${paths.tools}:/usr/bin:/bin:/usr/sbin:/sbin`, USER: "studio" },
+        stdio: ["pipe", "pipe", "inherit"]
+      }
     ]);
+    assert.deepEqual(heard, events);
   });
 
   it("never Trashes the copy just put in place, or the copy in use before the finish, whatever letters a folder is named in", async () => {

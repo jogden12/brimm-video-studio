@@ -23,8 +23,9 @@
 // signing requirement, and renamed into its place (take-over-swap.js), and every other copy in the two Applications folders goes to
 // the Trash. On a Mac's usual disk a copy listed in other letters is the very folder the new copy is now in, so a copy is compared
 // with it by device and inode, never by name, before it goes. On a Mac set up from the app the finish follows, run with the copy
-// now in Applications, and its installer reloads both jobs. The copy the settings name keeps its place until that finish ends well,
-// since the jobs run its program until then. Any other Mac gets the new copy's window, to set it up.
+// now in Applications, and its installer reloads both jobs; the marker is kept written while the finish runs, until the engine says
+// its installer runs. The copy the settings name keeps its place until that finish ends well, since the jobs run its program until
+// then. Any other Mac gets the new copy's window, to set it up.
 // The install folder's copies are removed only here, by BRIMM's own code, and never by get-studio.sh (Jason's ruling of 15:45):
 // get-studio.sh runs as Terminal's child, and since macOS 13 Gatekeeper checks a notarized app at its first start and then guards
 // its bundle from other teams' code. So every phase that writes its END removes its own run folder as its last act, since nothing
@@ -417,6 +418,14 @@ export function finishOf(app) {
   return { node: join(tools, "node"), engine: join(app, "Contents", "Resources", "Studio", "tool", "setup", "engine.js"), app, tools };
 }
 
+/** The take-over's finish, with the copy at `app` (finishOf): finishWith run in the engine's own environment, made from `env`
+    (engineEnv), with no --from-upkeep, since upkeep is not running, so that the installer reloads both jobs. `onEvent` hears each
+    event the engine prints, and `spawn` is a test's stand-in, node's own unless given. A promise of finishWith's answer. */
+export function finishAt(app, { env, spawn, onEvent } = {}) {
+  const paths = finishOf(app);
+  return finishWith({ ...paths, env: engineEnv(env, paths.tools), spawn, fromUpkeep: false, onEvent });
+}
+
 /** Studio's copies in the two Applications folders now, the running copy left out. `list` is a test's look at a folder, else node's
     own. */
 const copiesOf = (p) => findCopies({ home: p.home, applications: p.applications, me: p.ownApp, run: p.run, list: p.list, readInfo: p.readInfo });
@@ -535,6 +544,47 @@ async function settled(p) {
     once even its rename back was refused, in TRASH_STAGE, which the next run's mendSwap sets aside. */
 const trashedOr = (out, place) => (out?.trashed === true ? TAKE_OVER_SAY.trashed(place) : TAKE_OVER_SAY.left(place));
 
+/** Whether `event`, one the engine printed, says its installer runs: { event: "progress", part: "installer", state: "running" }. The
+    engine sends it just before it takes the marker away itself and runs its installer. */
+const installerRuns = (event) => event?.event === "progress" && event.part === "installer" && event.state === "running";
+
+/** The finish of the copy at `app` (`p.finish`), with the update marker kept written while it runs: by `mark` as it starts, and
+    every MARK_EVERY_MS (`p.every`) until the engine says its installer runs (installerRuns), and in every case once the finish has
+    ended. Before its installer the engine checks the copy and runs its stages, which can take minutes, and the import, edit.js's
+    commands and a chat's Reel Kit install start once the marker is two minutes old. After that event the engine takes the marker
+    away itself, and its installer starts the import's job, which a marker written then would hold back until the swap's closing
+    endUpdating asks the job to look again; idleWhy never reads the marker, so such a write never makes the installer wait. Gives
+    finishWith's answer, or null when the finish throws. */
+async function finishMarked(p, app, mark) {
+  mark();
+  let stop = p.every(MARK_EVERY_MS, mark);
+  const stopMarking = () => {
+    if (stop === null) return;
+    const ending = stop;
+    stop = null;
+    ending();
+  };
+  try {
+    return await p.finish({
+      app,
+      onEvent: (event) => {
+        if (installerRuns(event)) stopMarking();
+      }
+    });
+  } catch {
+    return null;
+  } finally {
+    stopMarking();
+  }
+}
+
+/** Calls `f` every `ms` milliseconds, on node's own timer, until the function it gives is called: the swap's `every`, unless a test
+    gives its own. */
+function repeatEvery(ms, f) {
+  const timer = setInterval(f, ms);
+  return () => clearInterval(timer);
+}
+
 /** Whether the setting for early releases could be written: true once it is, false when the settings cannot be written. */
 function earlyWritten(home) {
   try {
@@ -561,9 +611,10 @@ function earlyWritten(home) {
  * 6. Every other copy in the two Applications folders goes to the Trash, but the copy in use, and a copy that is the folder the new
  *    copy is now in, however a listing spelt it.
  * 7. --updates early: the setting written on a Mac with settings, and a Mac with none told it waits.
- * 8. On a Mac set up from the app, the finish, run with the copy now in Applications, whose installer reloads both jobs. The copy in
- *    use, when it was elsewhere in the two Applications folders, goes to the Trash only once the finish ends well, since the jobs
- *    run its program until then. A copy the settings name anywhere else is never looked at, moved or named.
+ * 8. On a Mac set up from the app, the finish, run with the copy now in Applications, whose installer reloads both jobs. The marker
+ *    is written as it starts and every MARK_EVERY_MS while it runs, until the engine says its installer runs (finishMarked). The
+ *    copy in use, when it was elsewhere in the two Applications folders, goes to the Trash only once the finish ends well, since the
+ *    jobs run its program until then. A copy the settings name anywhere else is never looked at, moved or named.
  * 9. On any other Mac, the new copy's window, to set the Mac up.
  * Nothing boots a job out or loads one. It gives 0 once its END was written, and 1 otherwise.
  */
@@ -647,12 +698,7 @@ async function swap(p) {
   if (kind.kind === "installed") {
     releaseRunLock({ home, pid: holder });
     say(TAKE_OVER_SAY.finishing);
-    let got = null;
-    try {
-      got = await p.finish({ app: target.path });
-    } catch {
-      got = null;
-    }
+    const got = await finishMarked(p, target.path, mark);
     const updated = got?.outcome === "updated";
     // The copy in use, once the finish has ended well: when it is not the copy now in place, and is still a folder of Studio's.
     if (updated && named !== null && oneFolder(named, target.path, lstat) === false && whatIsAt(named) === "folder" && idOf(p.readInfo, named) === BUNDLE_ID) {
@@ -680,9 +726,10 @@ async function swap(p) {
  * `build`, buildOf's for it; `applications`, the system's Applications folder; `uid`; `now()`; `sleep(ms)`, a promise; `run`,
  * which answers plutil, codesign, launchctl and /usr/bin/trash as spawnSync does; `readInfo`, plutil through `run` unless given;
  * `idle()`, idleWhy's line; `alive(pid)`, the one-run lock's life check; `writable(dir)`; `kick()`, which asks the import's job to
- * look; for the swap, `copy(from, to)`, true once the whole copy is at `to`, `finish({ app })`, a promise of finishWith's answer,
- * and `open(path)`, true once the copy at `path` was opened; and `say` and `sayError`. A test may give `fs`, the swap's file calls
- * (take-over-swap.js's), `lstat`, and `list`, the look at an Applications folder: node's own unless given.
+ * look; for the swap, `copy(from, to)`, true once the whole copy is at `to`, `finish({ app, onEvent })`, a promise of finishWith's
+ * answer, `onEvent` hearing each event the engine prints, and `open(path)`, true once the copy at `path` was opened; and `say` and
+ * `sayError`. A test may give `fs`, the swap's file calls (take-over-swap.js's), `lstat`, `list`, the look at an Applications
+ * folder, and `every(ms, f)`, which calls `f` every `ms` until the function it gives is called: node's own unless given.
  */
 export async function takeOverMain(argv, deps) {
   const words = wordsOf(argv);
@@ -697,6 +744,7 @@ export async function takeOverMain(argv, deps) {
     until: words.until,
     early: words.early,
     readInfo: deps.readInfo ?? ((app) => infoOf(app, { run: deps.run })),
+    every: deps.every ?? repeatEvery,
     file: resultFile(deps.home),
     ownApp: resolve(deps.checkout, "..", "..", "..")
   };
@@ -739,10 +787,7 @@ if (isMain(import.meta.url)) {
       copy: (from, to) => spawnSync("/usr/bin/ditto", [from, to], { stdio: ["ignore", "ignore", "inherit"], timeout: COPY_CHILD_MS, killSignal: "SIGKILL" }).status === 0,
       // The finish, with the copy now in Applications: its own node and engine, and no --from-upkeep, since upkeep is not running, so
       // that the installer reloads both jobs.
-      finish: ({ app }) => {
-        const paths = finishOf(app);
-        return finishWith({ ...paths, env: engineEnv(process.env, paths.tools), fromUpkeep: false });
-      },
+      finish: ({ app, onEvent }) => finishAt(app, { env: process.env, onEvent }),
       open: (path) => spawnSync("/usr/bin/open", [path], { stdio: "ignore", timeout: 30000 }).status === 0,
       say: (line) => process.stdout.write(`${line}\n`),
       sayError: (line) => process.stderr.write(`${line}\n`)
