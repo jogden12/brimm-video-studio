@@ -17,6 +17,14 @@
 // running while another holds the one-run lock, which is its finish (whose engine holds the lock) or its Studio Check. Upkeep's job
 // with neither is Reel Kit's chore, or a run that only looks, and is not waited for here: the marker ends upkeep's next run at once,
 // and the chore's own line shows in idleWhy, which the wait for an idle Mac asks, until it ends.
+// The swap comes once the other copies have quit. It waits for a free Mac again, with the lock kept, and lets the target's build
+// settle: an update the window held lands as it quits, so the build is read every thirty seconds until two reads agree, and the
+// step down is judged after. Then the new copy is copied in beside the old one under a hidden name, checked against the old one's
+// signing requirement, and renamed into its place (take-over-swap.js), and every other copy in the two Applications folders goes to
+// the Trash. On a Mac's usual disk a copy listed in other letters is the very folder the new copy is now in, so a copy is compared
+// with it by device and inode, never by name, before it goes. On a Mac set up from the app the finish follows, run with the copy
+// now in Applications, and its installer reloads both jobs. The copy the settings name keeps its place until that finish ends well,
+// since the jobs run its program until then. Any other Mac gets the new copy's window, to set it up.
 // The install folder's copies are removed only here, by BRIMM's own code, and never by get-studio.sh (Jason's ruling of 15:45):
 // get-studio.sh runs as Terminal's child, and since macOS 13 Gatekeeper checks a notarized app at its first start and then guards
 // its bundle from other teams' code. So every phase that writes its END removes its own run folder as its last act, since nothing
@@ -32,8 +40,11 @@ import { AGENT_LABEL, KICK_TIMEOUT_MS, endUpdating, idleWhy, markUpdating, pidFr
 import { studioHome } from "./home.js";
 import { isMain } from "./is-main.js";
 import { holderAlive, releaseRunLock, runLockHolder, takeRunLock } from "./run-lock.js";
+import { writeSettings } from "./settings.js";
 import { kindOf } from "./setup/checks.js";
-import { BUNDLE_ID, RUN_FOLDER, findCopies, infoOf, installRoot, ownRunFolder, resultFile, stepDown, targetOf } from "./take-over-copies.js";
+import { BUNDLE_ID, RUN_FOLDER, findCopies, infoOf, installRoot, ownRunFolder, placesOf, resultFile, stepDown, targetOf, trashCopy } from "./take-over-copies.js";
+import { mendSwap, swapIn } from "./take-over-swap.js";
+import { engineEnv, finishWith } from "./upkeep.js";
 import { UPKEEP_NOTE_FRESH_MS, readNote } from "./upkeep-record.js";
 
 /** The longest the take-over waits, for a free Mac and for the app's other copies to quit, in all, from the start of begin: half an
@@ -49,6 +60,10 @@ export const MARK_EVERY_MS = 30000;
 
 /** How far apart the swap's two looks at the target's build are, after the other copies have quit: thirty seconds. */
 export const SETTLE_MS = 30000;
+
+/** How long the copy of the new copy into an Applications folder may take before it is stopped: ten minutes. A copy cut short is
+    removed, and the old copy stays in place. */
+const COPY_CHILD_MS = 600000;
 
 /** The codes the result file's last line ends with, END <code>. get-studio.sh ends with 0 for installed, window and newer, and with
     1 for the rest. */
@@ -100,20 +115,22 @@ const OWN_HOME_ONLY = "The take-over works only on this Mac's own home, so nothi
 /** This file's own checkout: the folder that holds tool/. In the take-over it is the new copy's Studio folder, in its run folder. */
 const OWN_CHECKOUT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-/** Adds `line` to the result file `file` as one line, in one write, making the install folder first when it is not there. Never
-    throws: a line that cannot be written is not said. */
+/** Adds `line` to the result file `file` as one line, in one write, making the install folder first when it is not there, and gives
+    whether it was written. Never throws: a line that cannot be written is not said. */
 export function sayTo(file, line) {
   try {
     mkdirSync(dirname(file), { recursive: true });
     appendFileSync(file, `${line}\n`);
+    return true;
   } catch {
     // Not said: get-studio.sh tells the person what it could not hear.
+    return false;
   }
 }
 
-/** Adds the result file's last line, END <code>, as sayTo does. Never throws. */
+/** Adds the result file's last line, END <code>, as sayTo does, and gives whether it was written. Never throws. */
 export function endTo(file, code) {
-  sayTo(file, `END ${code}`);
+  return sayTo(file, `END ${code}`);
 }
 
 /** The starts of the stdout line of `codesign -d -r-` that holds a copy's designated requirement: an older codesign prints one it
@@ -254,6 +271,22 @@ function idOf(readInfo, path) {
   }
 }
 
+/** Refusals 1 and 2 (see refusals), as { say, code }, or null: settings that cannot be read (`kind` is kindOf's), a development
+    Mac, and a running copy (`build`, buildOf's) that is not installed or cannot read its own build file. */
+function settingsOrBuild(kind, build) {
+  if (kind?.kind === "unusable") return { say: TAKE_OVER_SAY.settings, code: "failed" };
+  if (kind?.kind === "dev") return { say: TAKE_OVER_SAY.dev, code: "dev" };
+  if (!isInstalled(build) || build.broken) return { say: TAKE_OVER_SAY.broken, code: "failed" };
+  return null;
+}
+
+/** The copy in use on a Mac set up from the app (`kind`, kindOf's, installed): the app that holds the checkout the settings name,
+    whose program the launch agents start. Null for any other kind. It is a path only: nothing there is looked at. */
+function inUseOf(kind) {
+  const named = kind?.kind === "installed" ? kind.settings?.checkout : null;
+  return typeof named === "string" ? resolve(named, "..", "..", "..") : null;
+}
+
 /**
  * Why the take-over may not go on, as { say, code }, the sentence for the result file and its END code; or null when it may. In
  * order: 1. settings that cannot be read (`kind` is kindOf's), or a development Mac. 2. A running copy (`build`, buildOf's) that is
@@ -267,14 +300,11 @@ function idOf(readInfo, path) {
  * It reads only, and changes nothing.
  */
 export function refusals({ home, checkout, build, kind, copies, applications, writable, readInfo, run, continuity = false }) {
-  if (kind?.kind === "unusable") return { say: TAKE_OVER_SAY.settings, code: "failed" };
-  if (kind?.kind === "dev") return { say: TAKE_OVER_SAY.dev, code: "dev" };
-  if (!isInstalled(build) || build.broken) return { say: TAKE_OVER_SAY.broken, code: "failed" };
+  const first = settingsOrBuild(kind, build);
+  if (first) return first;
   const have = stepDown([...copies, { build: kind?.setUpBy ?? null }], build.build);
   if (have) return { say: TAKE_OVER_SAY.newer(have, build.build), code: "newer" };
-  const named = kind?.kind === "installed" ? kind.settings?.checkout : null;
-  const inUse = typeof named === "string" ? resolve(named, "..", "..", "..") : null;
-  const target = targetOf({ home, applications, copies, writable, inUse });
+  const target = targetOf({ home, applications, copies, writable, inUse: inUseOf(kind) });
   const there = whatIsAt(target.path);
   if (there === "other" || (there === "folder" && idOf(readInfo, target.path) !== BUNDLE_ID)) return { say: TAKE_OVER_SAY.notStudio(target.words), code: "failed" };
   if (continuity && there === "folder") {
@@ -286,17 +316,33 @@ export function refusals({ home, checkout, build, kind, copies, applications, wr
   return null;
 }
 
-/** The phase and its words, { phase, holder, early }, from the command's words: `may` or `begin`, then `--holder <pid>`, a whole
-    number above 1, and nothing more or exactly `--updates early`, which the line for an early Mac carries to every phase and only
-    the swap acts on. Null for anything else. */
+/** The three phases, in the order the Swift half runs them. */
+const PHASES = ["may", "begin", "swap"];
+
+/** The phase and its words, { phase, holder, quit, until, early }, from the command's words: `may`, `begin` or `swap`, then
+    `--holder <pid>`, a whole number above 1; for the swap only, then `--quit done` or `--quit open`, how the wait for the other
+    copies ended, and `--until <ms>`, when the half hour that began in begin is up, a whole number of milliseconds written plainly
+    (null for may and begin); and last nothing more or exactly `--updates early`, which the line for an early Mac carries to every
+    phase and only the swap acts on. Null for anything else. */
 function wordsOf(argv) {
   if (!Array.isArray(argv)) return null;
   const [phase, flag, pid, ...rest] = argv;
-  if ((phase !== "may" && phase !== "begin") || flag !== "--holder" || typeof pid !== "string" || !/^[1-9]\d*$/.test(pid)) return null;
+  if (!PHASES.includes(phase) || flag !== "--holder" || typeof pid !== "string" || !/^[1-9]\d*$/.test(pid)) return null;
   const holder = Number(pid);
   if (!Number.isSafeInteger(holder) || holder < 2) return null;
-  if (rest.length === 0) return { phase, holder, early: false };
-  return rest.length === 2 && rest[0] === "--updates" && rest[1] === "early" ? { phase, holder, early: true } : null;
+  let quit = null;
+  let until = null;
+  let last = rest;
+  if (phase === "swap") {
+    const [quitFlag, how, untilFlag, ms, ...after] = rest;
+    if (quitFlag !== "--quit" || (how !== "done" && how !== "open") || untilFlag !== "--until") return null;
+    if (typeof ms !== "string" || !/^(0|[1-9]\d*)$/.test(ms) || !Number.isSafeInteger(Number(ms))) return null;
+    quit = how;
+    until = Number(ms);
+    last = after;
+  }
+  if (last.length === 0) return { phase, holder, quit, until, early: false };
+  return last.length === 2 && last[0] === "--updates" && last[1] === "early" ? { phase, holder, quit, until, early: true } : null;
 }
 
 /** The real path of `path`, or null when it does not resolve. */
@@ -346,17 +392,34 @@ function removeOwnFolder({ home, checkout }) {
 }
 
 /** A phase's end: `sentence` and END `code` in the result file, the Swift half told that the take-over has ended, and, as the last
-    act, the running copy's own run folder removed, since nothing after it needs that copy. Gives 0, the phase's status. */
-function ended(p, sentence, code) {
+    act, the running copy's own run folder removed, since nothing after it needs that copy. Gives whether END was written. */
+function closing(p, sentence, code) {
   sayTo(p.file, sentence);
-  endTo(p.file, code);
+  const written = endTo(p.file, code);
   p.say(JSON.stringify({ next: "end" }));
   removeOwnFolder(p);
+  return written;
+}
+
+/** may's or begin's end (closing). Gives 0, the phase's status, whether or not END was written. */
+function ended(p, sentence, code) {
+  closing(p, sentence, code);
   return 0;
 }
 
-/** Studio's copies in the two Applications folders now, the running copy left out. */
-const copiesOf = (p) => findCopies({ home: p.home, applications: p.applications, me: p.ownApp, run: p.run, readInfo: p.readInfo });
+/** The swap's end (closing). Gives its status: 0 when END was written, else 1, which the Swift half ends with in turn. */
+const swapEnded = (p, sentence, code) => (closing(p, sentence, code) ? 0 : 1);
+
+/** What the finish starts, for the copy at `app`: that copy's own node, its engine, `app`, and the folder of its tools, as finishWith
+    takes them. */
+export function finishOf(app) {
+  const tools = join(app, "Contents", "Resources", "node", "bin");
+  return { node: join(tools, "node"), engine: join(app, "Contents", "Resources", "Studio", "tool", "setup", "engine.js"), app, tools };
+}
+
+/** Studio's copies in the two Applications folders now, the running copy left out. `list` is a test's look at a folder, else node's
+    own. */
+const copiesOf = (p) => findCopies({ home: p.home, applications: p.applications, me: p.ownApp, run: p.run, list: p.list, readInfo: p.readInfo });
 
 /** The refusals as the Mac is now: its settings read and its copies found afresh. */
 const refusedNow = (p, continuity) =>
@@ -411,14 +474,215 @@ async function begin(p) {
   return 0;
 }
 
+/** Whether `a` and `b` are the same folder, as `lstat` (a test's, else node's) sees them: true when their device and inode are the
+    same, false when both are there and they differ, and null when either cannot be looked at. A Mac's usual disk does not tell
+    capitals from small letters, so two paths spelt otherwise can be one folder, and only the disk can say. A link is looked at
+    itself, never followed. */
+function oneFolder(a, b, lstat) {
+  try {
+    const one = lstat(a, { bigint: true });
+    const other = lstat(b, { bigint: true });
+    return one.dev === other.dev && one.ino === other.ino;
+  } catch {
+    return null;
+  }
+}
+
+/** The words of the Applications folder that holds `path` itself, or undefined when neither does. Only the path is looked at. */
+const placeOf = (p, path) => placesOf({ home: p.home, applications: p.applications }).find((place) => resolve(dirname(path)) === resolve(place.dir))?.words;
+
+/** The Mac as it is now: kindOf's kind, Studio's copies in the two Applications folders, the copy in use (inUseOf) and the target,
+    by begin's rule (targetOf). */
+function macNow(p) {
+  const kind = kindOf({ home: p.home, checkout: p.checkout });
+  const copies = copiesOf(p);
+  const inUse = inUseOf(kind);
+  return { kind, copies, inUse, target: targetOf({ home: p.home, applications: p.applications, copies, writable: p.writable, inUse }) };
+}
+
+/** The build of the copy at `path`, as its Info.plist gives it: 0 when nothing is there, when it is not a folder (a link is never
+    read through), or when its build cannot be read. */
+function buildAt(p, path) {
+  if (whatIsAt(path) !== "folder") return 0;
+  try {
+    return p.readInfo(path)?.build ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** The target found again, by begin's rule, once its build has settled: read at once and again every SETTLE_MS, the marker written
+    at each read, until two reads in a row agree. An update the window held lands as the window quits, and a copy part written reads
+    otherwise from one look to the next. Null when `until` came first. */
+async function settled(p) {
+  const { target } = macNow(p);
+  const read = () => {
+    const build = buildAt(p, target.path);
+    markUpdating({ home: p.home, now: p.now() });
+    return build;
+  };
+  let last = read();
+  for (;;) {
+    if (p.now() >= p.until) return null;
+    await p.sleep(SETTLE_MS);
+    const build = read();
+    if (build === last) return target;
+    last = build;
+  }
+}
+
+/** The sentence for a copy sent to the Trash from `place`, given trashCopy's answer: trashed, or left, when it is where it was or,
+    once even its rename back was refused, in TRASH_STAGE, which the next run's mendSwap sets aside. */
+const trashedOr = (out, place) => (out?.trashed === true ? TAKE_OVER_SAY.trashed(place) : TAKE_OVER_SAY.left(place));
+
+/** Whether the setting for early releases could be written: true once it is, false when the settings cannot be written. */
+function earlyWritten(home) {
+  try {
+    writeSettings(home, { updates: "early" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * The take-over's command, `argv` its words, as a promise of its status: 0 for a phase that ran, whatever it came to, and 2, with
- * the usage line through `sayError` and nothing done, for any other words. Each phase prints one line through `say`, the only line
- * on stdout, for the Swift half: {"next":"begin"}, {"next":"end"} or {"next":"swap","until":<ms>}. `deps`: `home`; `checkout`, the
- * running copy's Studio folder; `build`, buildOf's for it; `applications`, the system's Applications folder; `uid`; `now()`;
- * `sleep(ms)`, a promise; `run`, which answers plutil, codesign, launchctl and /usr/bin/trash as spawnSync does; `readInfo`, plutil
- * through `run` unless given; `idle()`, idleWhy's line; `alive(pid)`, the one-run lock's life check; `writable(dir)`; `kick()`,
- * which asks the import's job to look; `say` and `sayError`.
+ * swap, once the Swift half's wait for the app's other copies ended (`quit`): "done" when they quit, "open" when one was still open
+ * at `until`, the end of the half hour that began in begin. Every ending lets the lock go and takes the marker away, as begin's do,
+ * and asks the import's job to look; the finish and the window let the lock go before them, since the finish's engine takes the lock
+ * itself. In order:
+ * 1. The settings and the build, judged again (refusals 1 and 2).
+ * 2. A copy that stayed open: nothing is changed.
+ * 3. The wait for a free Mac (waitForQuiet), with the lock kept: it has been the holder's since begin.
+ * 4. The target found again, and its build settled (settled).
+ * 5. The marker written, and the Mac asked once more whether it is free: anything at work sends the swap back to 3, within the half
+ *    hour. Then what a stopped run left in the target's folder is mended (mendSwap), the Mac judged again (refusals 3 and 4: a step
+ *    down, or something else at the target), and the new copy put in place (swapIn), checked against the old copy's requirement
+ *    when that names a team. The marker is written before each long step: each copy, check and Trash.
+ * 6. Every other copy in the two Applications folders goes to the Trash, but the copy in use, and a copy that is the folder the new
+ *    copy is now in, however a listing spelt it.
+ * 7. --updates early: the setting written on a Mac with settings, and a Mac with none told it waits.
+ * 8. On a Mac set up from the app, the finish, run with the copy now in Applications, whose installer reloads both jobs. The copy in
+ *    use, when it was elsewhere in the two Applications folders, goes to the Trash only once the finish ends well, since the jobs
+ *    run its program until then. A copy the settings name anywhere else is never looked at, moved or named.
+ * 9. On any other Mac, the new copy's window, to set the Mac up.
+ * Nothing boots a job out or loads one. It gives 0 once its END was written, and 1 otherwise.
+ */
+async function swap(p) {
+  const { home, holder, kick, run } = p;
+  const lstat = p.lstat ?? lstatSync;
+  const say = (line) => sayTo(p.file, line);
+  const mark = () => markUpdating({ home, now: p.now() });
+  const stop = (sentence, code) => {
+    releaseRunLock({ home, pid: holder });
+    endUpdating({ home, kick });
+    return swapEnded(p, sentence, code);
+  };
+  // Each long step writes the marker first, so that it never lapses in the middle of the swap.
+  const marked =
+    (f) =>
+    (...args) => {
+      mark();
+      return f(...args);
+    };
+  const trash = marked((path, options) => trashCopy(path, { ...options, run }));
+
+  const first = settingsOrBuild(kindOf({ home, checkout: p.checkout }), p.build);
+  if (first) return stop(first.say, first.code);
+  if (p.quit === "open") return stop(TAKE_OVER_SAY.open, "open");
+
+  let target;
+  for (;;) {
+    const quiet = await waitForQuiet({ home, holder, until: p.until, now: p.now, sleep: p.sleep, idle: p.idle, alive: p.alive, uid: p.uid, run, first: false, letGo: false });
+    if (quiet !== "ok") return stop(TAKE_OVER_SAY.busy, "busy");
+    target = await settled(p);
+    if (target === null) return stop(TAKE_OVER_SAY.busy, "busy");
+    mark();
+    if (p.idle() === "" && !upkeepAtWork({ home, now: p.now(), uid: p.uid, run, holder, alive: p.alive })) break;
+  }
+
+  const mended = mendSwap({ dir: target.dir, home, fs: p.fs, trash });
+  if (mended === "failed") return stop(TAKE_OVER_SAY.swapFailed, "failed");
+  if (mended === "trashed") say(TAKE_OVER_SAY.trashed(target.words));
+  const mac = macNow(p);
+  const refused = refusals({ home, checkout: p.checkout, build: p.build, kind: mac.kind, copies: mac.copies, applications: p.applications, writable: p.writable, readInfo: p.readInfo, run });
+  if (refused) return stop(refused.say, refused.code);
+  const { kind, copies, inUse } = mac;
+  target = mac.target;
+
+  say(TAKE_OVER_SAY.putting);
+  mark();
+  const shown = whatIsAt(target.path) === "folder" ? designatedOf(target.path, { run }) : null;
+  const designated = shown?.includes("subject.OU") ? shown : null;
+  const swapped = swapIn({
+    from: p.ownApp,
+    dir: target.dir,
+    home,
+    copy: marked(p.copy),
+    verify: marked((app) => satisfies(app, designated, { run })),
+    trash,
+    fs: p.fs
+  });
+  if (swapped.state === "refused") return stop(swapped.code === "EACCES" ? TAKE_OVER_SAY.locked(target.words) : TAKE_OVER_SAY.refused, "refused");
+  if (swapped.state === "stranded") return stop(TAKE_OVER_SAY.stranded(target.words), "failed");
+  if (swapped.state !== "done") return stop(TAKE_OVER_SAY.swapFailed, "failed");
+  if (swapped.old === "trashed") say(TAKE_OVER_SAY.trashed(target.words));
+  else if (swapped.old === "left") say(TAKE_OVER_SAY.hidden(target.words));
+
+  // Every other copy goes to the Trash, but the copy now in place and the copy in use, when it is in one of the two Applications
+  // folders (it is kept until the finish has ended well). Both are told by device and inode, never by name, so that neither goes
+  // however a listing spelt it, and a copy that cannot be looked at, or is gone, stays.
+  const named = inUse !== null && placeOf(p, inUse) !== undefined ? inUse : null;
+  for (const copy of copies) {
+    if (oneFolder(copy.path, target.path, lstat) !== false) continue;
+    if (named !== null && oneFolder(copy.path, named, lstat) === true) continue;
+    say(trashedOr(trash(copy.path, { home }), copy.place));
+  }
+
+  if (p.early) {
+    if (kind.kind === "installed" || kind.kind === "takeover") say(earlyWritten(home) ? TAKE_OVER_SAY.early : TAKE_OVER_SAY.earlyNot);
+    else if (kind.kind === "fresh") say(TAKE_OVER_SAY.earlyLater);
+  }
+
+  const { version, build } = p.build;
+  if (kind.kind === "installed") {
+    releaseRunLock({ home, pid: holder });
+    say(TAKE_OVER_SAY.finishing);
+    let got = null;
+    try {
+      got = await p.finish({ app: target.path });
+    } catch {
+      got = null;
+    }
+    const updated = got?.outcome === "updated";
+    // The copy in use, once the finish has ended well: when it is not the copy now in place, and is still a folder of Studio's.
+    if (updated && named !== null && oneFolder(named, target.path, lstat) === false && whatIsAt(named) === "folder" && idOf(p.readInfo, named) === BUNDLE_ID) {
+      say(trashedOr(trash(named, { home }), placeOf(p, named)));
+    }
+    endUpdating({ home, kick });
+    return updated ? swapEnded(p, TAKE_OVER_SAY.installed(version, build), "installed") : swapEnded(p, TAKE_OVER_SAY.unfinished(version, build, target.words), "unfinished");
+  }
+  releaseRunLock({ home, pid: holder });
+  endUpdating({ home, kick });
+  let opened = false;
+  try {
+    opened = p.open(target.path) === true;
+  } catch {
+    opened = false;
+  }
+  return swapEnded(p, opened ? TAKE_OVER_SAY.window(version, build, target.words) : TAKE_OVER_SAY.windowShut(version, build, target.words), "window");
+}
+
+/**
+ * The take-over's command, `argv` its words, as a promise of its status: 0 for may or begin, whatever it came to, and for a swap
+ * whose END was written; 1 for a swap whose END could not be written; and 2, with the usage line through `sayError` and nothing
+ * done, for any other words. Each phase prints one line through `say`, the only line on stdout, for the Swift half:
+ * {"next":"begin"}, {"next":"end"} or {"next":"swap","until":<ms>}. `deps`: `home`; `checkout`, the running copy's Studio folder;
+ * `build`, buildOf's for it; `applications`, the system's Applications folder; `uid`; `now()`; `sleep(ms)`, a promise; `run`,
+ * which answers plutil, codesign, launchctl and /usr/bin/trash as spawnSync does; `readInfo`, plutil through `run` unless given;
+ * `idle()`, idleWhy's line; `alive(pid)`, the one-run lock's life check; `writable(dir)`; `kick()`, which asks the import's job to
+ * look; for the swap, `copy(from, to)`, true once the whole copy is at `to`, `finish({ app })`, a promise of finishWith's answer,
+ * and `open(path)`, true once the copy at `path` was opened; and `say` and `sayError`. A test may give `fs`, the swap's file calls
+ * (take-over-swap.js's), `lstat`, and `list`, the look at an Applications folder: node's own unless given.
  */
 export async function takeOverMain(argv, deps) {
   const words = wordsOf(argv);
@@ -429,12 +693,16 @@ export async function takeOverMain(argv, deps) {
   const p = {
     ...deps,
     holder: words.holder,
+    quit: words.quit,
+    until: words.until,
     early: words.early,
     readInfo: deps.readInfo ?? ((app) => infoOf(app, { run: deps.run })),
     file: resultFile(deps.home),
     ownApp: resolve(deps.checkout, "..", "..", "..")
   };
-  return words.phase === "may" ? may(p) : begin(p);
+  if (words.phase === "may") return may(p);
+  if (words.phase === "begin") return begin(p);
+  return swap(p);
 }
 
 if (isMain(import.meta.url)) {
@@ -466,6 +734,16 @@ if (isMain(import.meta.url)) {
       // busy.js's kickstart of the import's job (its isMain block), which busy.js does not export, as upkeep.js makes it: it may hold
       // this command KICK_TIMEOUT_MS at most, and how it ends is not minded.
       kick: () => spawnSync("/bin/launchctl", ["kickstart", `gui/${uid}/${AGENT_LABEL}`], { stdio: "ignore", timeout: KICK_TIMEOUT_MS }),
+      // Apple's own copy, which keeps a bundle whole: its links, its extended attributes and its signature. Its stdout is not this
+      // program's, which carries only the line for the Swift half; its stderr goes to the job's log.
+      copy: (from, to) => spawnSync("/usr/bin/ditto", [from, to], { stdio: ["ignore", "ignore", "inherit"], timeout: COPY_CHILD_MS, killSignal: "SIGKILL" }).status === 0,
+      // The finish, with the copy now in Applications: its own node and engine, and no --from-upkeep, since upkeep is not running, so
+      // that the installer reloads both jobs.
+      finish: ({ app }) => {
+        const paths = finishOf(app);
+        return finishWith({ ...paths, env: engineEnv(process.env, paths.tools), fromUpkeep: false });
+      },
+      open: (path) => spawnSync("/usr/bin/open", [path], { stdio: "ignore", timeout: 30000 }).status === 0,
       say: (line) => process.stdout.write(`${line}\n`),
       sayError: (line) => process.stderr.write(`${line}\n`)
     });

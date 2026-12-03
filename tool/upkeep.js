@@ -65,8 +65,10 @@ export function engineEnv(base, tools) {
 export const FINISH_STALL_MS = 1800000;
 
 /**
- * Runs the engine's update with no window: `node engine --run update --app <app> --tools <tools> --protocol 1 --from-upkeep`. Its
- * stdin is a pipe that nothing is written to, since the engine reads stdin closing as a cancel. It is ended once the engine has
+ * Runs the engine's update with no window: `node engine --run update --app <app> --tools <tools> --protocol 1 --from-upkeep`, or,
+ * with `fromUpkeep` false (the take-over's finish, which upkeep does not run), the same without --from-upkeep, so that the installer
+ * reloads upkeep's job as well as the import's. Its stdin is a pipe that nothing is written to, since the engine reads stdin closing
+ * as a cancel. It is ended once the engine has
  * exited, or sooner in one case: until the engine's installer itself is about to run (its progress event { part: "installer", state:
  * "running" }, which the engine sends once its installer may run), a finish that has sent no event that changes something (a new
  * step, a part's state, or a bar's done) for FINISH_STALL_MS has its input ended, which the engine takes as a cancel, and it gives
@@ -78,7 +80,7 @@ export const FINISH_STALL_MS = 1800000;
  * unless the engine went on regardless (its installer could already run) and ended with an error or an outcome other than cancelled.
  * Never rejects.
  */
-export function finishWith({ node, engine, app, tools, env, spawn: start = spawn }) {
+export function finishWith({ node, engine, app, tools, env, spawn: start = spawn, fromUpkeep = true }) {
   return new Promise((done) => {
     let answer = null;
     let rest = "";
@@ -148,7 +150,8 @@ export function finishWith({ node, engine, app, tools, env, spawn: start = spawn
       if (changes(event) || !limited) watch();
     };
     try {
-      child = start(node, [engine, "--run", "update", "--app", app, "--tools", tools, "--protocol", "1", "--from-upkeep"], { env, stdio: ["pipe", "pipe", "inherit"] });
+      const args = [engine, "--run", "update", "--app", app, "--tools", tools, "--protocol", "1", ...(fromUpkeep ? ["--from-upkeep"] : [])];
+      child = start(node, args, { env, stdio: ["pipe", "pipe", "inherit"] });
     } catch (e) {
       settle();
       return;

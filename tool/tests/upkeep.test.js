@@ -657,6 +657,10 @@ describe("upkeep's run", () => {
       const argv = JSON.parse(readFileSync(argvFile, "utf8"));
       assert.deepEqual(argv, ["--run", "update", "--app", "/A/BRIMM Video Studio.app", "--tools", "/A/tools", "--protocol", "1", "--from-upkeep"]);
 
+      // The take-over's finish: upkeep is not running, so no --from-upkeep, and the installer reloads both jobs.
+      assert.deepEqual(await finishWith({ node: process.execPath, engine, app: "/A/BRIMM Video Studio.app", tools: "/A/tools", env, fromUpkeep: false }), { outcome: "updated" });
+      assert.deepEqual(JSON.parse(readFileSync(argvFile, "utf8")), ["--run", "update", "--app", "/A/BRIMM Video Studio.app", "--tools", "/A/tools", "--protocol", "1"]);
+
       const failing = join(dir, "failing.mjs");
       writeFileSync(failing, [
         'process.stdout.write(JSON.stringify({ event: "done", outcome: "updated" }) + "\\n");',
