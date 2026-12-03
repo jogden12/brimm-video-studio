@@ -154,11 +154,18 @@ describe("the swap", () => {
       assert.equal(buildIn(w.at(APP_FILE)), "5");
     });
     withWorld((w) => {
-      // A part copy a stopped run left at NEW_NAME is removed first, so that the new copy is never mixed into it.
+      // A part copy a stopped run left at NEW_NAME is removed first, and so is the swap's own look at the folder, so that the copy
+      // starts where nothing is and the new copy is never mixed into anything.
       w.made(w.at(APP_FILE), 4);
       w.made(w.at(NEW_NAME), 3);
       writeFileSync(join(w.at(NEW_NAME), "Contents", "left over"), "");
-      assert.deepEqual(w.swap(), { state: "done", old: "trashed" });
+      const found = [];
+      const copy = (from, to) => {
+        found.push(existsSync(to));
+        return w.copy(from, to);
+      };
+      assert.deepEqual(w.swap({ copy }), { state: "done", old: "trashed" });
+      assert.deepEqual(found, [false], "nothing is at NEW_NAME when the copy starts");
       assert.deepEqual(readdirSync(join(w.at(APP_FILE), "Contents")), ["Info.plist"]);
       assert.equal(buildIn(w.at(APP_FILE)), "5");
     });
@@ -207,6 +214,20 @@ describe("the swap", () => {
         assert.equal(buildIn(w.at(APP_FILE)), "4", why);
         assert.deepEqual(inTrash(w), [], why);
       };
+      // An account that may not change the folder (EACCES: a standard account, with Studio in /Applications), or a folder macOS
+      // guards (EPERM), is refused with its code when the swap first makes its own NEW_NAME there, and nothing is copied, since the
+      // copy answers only true or false. Any other error there fails.
+      for (const [code, answer] of [["EACCES", { state: "refused", code: "EACCES" }], ["EPERM", { state: "refused", code: "EPERM" }], ["EIO", { state: "failed" }]]) {
+        w.fail.clear();
+        w.fail.set(keyOf("mkdir", NEW_NAME), code);
+        w.calls.length = 0;
+        assert.deepEqual(w.swap(), answer, code);
+        assert.deepEqual(callsOf(w, "copy"), [], code);
+        assert.deepEqual(callsOf(w, "verify"), [], code);
+        assert.deepEqual(renames(w), [], code);
+        asItWas(`the folder, ${code}`);
+      }
+      w.fail.clear();
       // A copy cut short, as on a full disk: part of it is written, and the copy answers false. One that throws, or answers
       // anything but true, is the same.
       const short = (from, to) => {
@@ -220,7 +241,8 @@ describe("the swap", () => {
         assert.deepEqual(w.swap({ copy }), { state: "failed" });
         asItWas(`copy ${copy.name}`);
       }
-      // The rename aside: refused by macOS (EPERM), refused for this account (EACCES), or failing in another way.
+      // The rename aside: refused by macOS (EPERM), refused for this account (EACCES, which on a usual Mac only an unusual ACL on
+      // the copy gives here, once the swap has made its own name in the folder), or failing in another way.
       for (const [code, answer] of [["EPERM", { state: "refused", code: "EPERM" }], ["EACCES", { state: "refused", code: "EACCES" }], ["ENOENT", { state: "failed" }]]) {
         w.fail.clear();
         w.fail.set(keyOf("rename", APP_FILE, OLD_NAME), code);

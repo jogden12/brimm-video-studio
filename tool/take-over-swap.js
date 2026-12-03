@@ -6,6 +6,10 @@
 // place. Only then come two renames in the one folder, each done at once by the disk: the old copy aside to OLD_NAME, then the new
 // one over. So the Mac is without a copy in place only between those two renames, or, when the rename over fails and putting the
 // old copy back is refused too, until the line is pasted again, since the next run's mendSwap puts it back.
+// Before the copy, the swap makes its own NEW_NAME in the folder and removes it again. The copy answers only true or false, and a
+// copy into a folder this account may not change fails like any other. So an account that may not change the folder (a standard
+// account, with Studio in /Applications) is refused there with EACCES, and a folder macOS guards with EPERM, before anything is
+// copied, and the take-over says the sentence that gives the way through rather than that the swap failed.
 // The temporary names never end in .app, but for the one move into the Trash. A folder whose name ends in .app is taken for an app,
 // as Mover.swift's hidden ".moving" copy knows: macOS may register it and open it in Studio's place, and the take-over's own look
 // for copies (take-over-copies.js) would count it as one. A copy goes to the Trash under the app's own name, from TRASH_STAGE, so
@@ -60,13 +64,16 @@ function there(fs, path) {
   }
 }
 
+/** The code of a file call's error, or `none` when it has none. */
+const codeOf = (e, none) => (typeof e?.code === "string" && e.code ? e.code : none);
+
 /** Renames `from` to `to`: "" once it is done, else the error's code ("ERENAME" when it has none). */
 function renamed(fs, from, to) {
   try {
     fs.rename(from, to);
     return "";
   } catch (e) {
-    return typeof e?.code === "string" && e.code ? e.code : "ERENAME";
+    return codeOf(e, "ERENAME");
   }
 }
 
@@ -78,6 +85,18 @@ function removeNew(fs, path) {
   } catch {
     // It stays: the next run's mendSwap removes it.
   }
+}
+
+/** Makes the swap's own NEW_NAME at `path`, an empty folder, and removes it again, to learn whether this account may change the
+    folder before anything is copied into it: "" when it could, else the error's code ("EMKDIR" when it has none). */
+function tryFolder(fs, path) {
+  try {
+    fs.mkdir(path);
+  } catch (e) {
+    return codeOf(e, "EMKDIR");
+  }
+  removeNew(fs, path);
+  return "";
 }
 
 /** Whether `f(...args)` answers true: false for any other answer, and when it throws. */
@@ -167,8 +186,10 @@ export function mendSwap({ dir, home, fs = NODE_FS, trash = trashCopy } = {}) {
 
 /** Puts the copy at `from` in place at APP_FILE in `dir`, and gives { state: "done", old: "none" | "trashed" | "left" },
     { state: "refused", code } (`code` EPERM or EACCES), { state: "failed" } or { state: "stranded" }. In order:
-    1. `dir` is made when it is not there (a new Mac's own Applications folder), and `copy(from, NEW_NAME)` copies the new copy in
-       (true once it is whole). A folder that cannot be made, or a copy that fails: NEW_NAME removed, "failed".
+    1. `dir` is made when it is not there (a new Mac's own Applications folder). NEW_NAME is made there and removed again, to learn
+       whether this account may change the folder: refused (EPERM, EACCES), "refused" with that code, and nothing is copied; any
+       other error, "failed". Then `copy(from, NEW_NAME)` copies the new copy in (true once it is whole). A folder that cannot be
+       made, or a copy that fails: NEW_NAME removed, "failed".
     2. `verify(NEW_NAME)` checks it (true when it may be put in place). Anything else: NEW_NAME removed, "failed", so that a short
        copy or a full disk never puts a damaged copy in place.
     3. A copy at APP_FILE is renamed aside to OLD_NAME. Refused (EPERM, EACCES): NEW_NAME removed, "refused" with that code; any
@@ -201,6 +222,8 @@ export function swapIn({ from, dir, home, copy, verify, fs = NODE_FS, trash = tr
     return failed();
   }
   removeNew(fs, made);
+  const code = tryFolder(fs, made);
+  if (code) return REFUSED.has(code) ? { state: "refused", code } : failed();
   if (!yes(copy, from, made)) return failed();
   if (!yes(verify, made)) return failed();
   const had = there(fs, app);
