@@ -229,6 +229,10 @@ done
 ${last}
 `;
 
+/** A stand-in for sleep that writes what it is asked into $WORLD/sleeps and sleeps a tenth of a second whatever that is: the
+    script's looks come quick, and the file says how long each was meant to be. */
+const tellingSleep = `#!/bin/zsh -f\nprint -r -- "$*" >> $WORLD/sleeps\nexec /bin/sleep 0.1\n`;
+
 let kit;
 
 /**
@@ -519,7 +523,7 @@ describe("get-studio.sh", { skip: notAMac }, () => {
     });
   });
 
-  it("a newer copy in Applications stops before the download", () => {
+  it("a newer copy in Applications stops before the download, and one whose build is not a number is passed over, its command never run", () => {
     inWorld({}, (w) => {
       makeApp(join(w.apps, APP), { version: "7" });
       const r = w.run(LINE);
@@ -541,6 +545,17 @@ describe("get-studio.sh", { skip: notAMac }, () => {
       ends(r, 0, [TAKE_OVER_SAY.newer(8, 5)]);
       assert.equal(zipFetched(w), false);
     });
+    // A copy with Studio's identifier whose build holds a command: in the subscript of an array that is always set, the form zsh's
+    // arithmetic runs, or after a digit. Its build is not a number, so it is passed over, and the line goes on to the hand-over.
+    for (const hidden of [(root) => `path[$(touch ${root}/ran-it)]`, (root) => `7$(touch ${root}/ran-it)`]) {
+      inWorld({}, (w) => {
+        makeApp(join(w.apps, "Brimm Other.app"), { version: hidden(w.root) });
+        const r = w.run(LINE);
+        assert.equal(existsSync(join(w.root, "ran-it")), false, `the command in ${hidden("<root>")} ran`);
+        ends(r, 0, wholeRun(5));
+        assert.ok(handedOver(w), hidden("<root>"));
+      });
+    }
   });
 
   it("a feed that cannot be read, no proven build, an unknown build, a stranger's url or a number that is not digits change nothing", () => {
@@ -880,17 +895,15 @@ describe("get-studio.sh", { skip: notAMac }, () => {
   });
 
   it("looks at the job every BRIMM_GET_EVERY tenths of a second, two seconds unless that is a number above 0", () => {
-    // sleep's stand-in writes what it is asked into $WORLD/sleeps, and sleeps a tenth of a second whatever that is. The take-over's
-    // stand-in sleeps by /bin/sleep, so the file holds only the script's: its looks for the job's lines, then, after the END line, its
-    // looks for the job's end, twice as often (a second by default).
-    const sleep = `#!/bin/zsh -f\nprint -r -- "$*" >> $WORLD/sleeps\nexec /bin/sleep 0.1\n`;
+    // The take-over's stand-in sleeps by /bin/sleep, so sleep's stand-in writes only the script's sleeps: its looks for the job's
+    // lines, then, after the END line, its looks for the job's end, twice as often (a second by default).
     for (const [every, look, end] of [
       [undefined, "2.0", "1.0"],
       ["15", "1.5", "0.8"],
       ["0", "2.0", "1.0"],
       ["1.5", "2.0", "1.0"]
     ]) {
-      inWorld({ standIns: { sleep }, job: jobWith({ last: "/bin/sleep 0.3" }) }, (w) => {
+      inWorld({ standIns: { sleep: tellingSleep }, job: jobWith({ last: "/bin/sleep 0.3" }) }, (w) => {
         const r = w.run(LINE, { BRIMM_GET_EVERY: every, JOB_SAYS: "END installed" });
         ends(r, 0, [SAY.downloading(5), SAY.handing]);
         const sleeps = readFileSync(join(w.root, "sleeps"), "utf8").split("\n").filter(Boolean);
@@ -900,6 +913,21 @@ describe("get-studio.sh", { skip: notAMac }, () => {
         assert.ok(sleeps.every((asked) => asked === look || asked === end), why);
       });
     }
+  });
+
+  it("a command hidden in a test hook never runs: the hook is not taken, and its default is", () => {
+    // BRIMM_GET_LIMIT and BRIMM_GET_EVERY hold a command in the subscript of an array that is always set, the form zsh's arithmetic
+    // runs, and BRIMM_GET_END_WAIT one after a digit. sleep's stand-in keeps the looks quick, and says each was meant to be the
+    // default's two seconds, then one after the END line.
+    inWorld({ standIns: { sleep: tellingSleep } }, (w) => {
+      const subscript = `path[$(touch ${w.root}/ran-it)]`;
+      const r = w.run(LINE, { BRIMM_GET_LIMIT: subscript, BRIMM_GET_END_WAIT: `7$(touch ${w.root}/ran-it)`, BRIMM_GET_EVERY: subscript });
+      assert.equal(existsSync(join(w.root, "ran-it")), false, "a command hidden in a hook ran");
+      ends(r, 0, wholeRun(5));
+      const sleeps = readFileSync(join(w.root, "sleeps"), "utf8").split("\n").filter(Boolean);
+      assert.equal(sleeps[0], "2.0", sleeps.join(", "));
+      assert.ok(sleeps.every((asked) => asked === "2.0" || asked === "1.0"), sleeps.join(", "));
+    });
   });
 
   it("any other words say how it is called", () => {
@@ -945,6 +973,319 @@ function functionsOf(text) {
     found.set(head[1], text.slice(head.index + head[0].length, at));
   }
   return found;
+}
+
+/** The programs the script may run, as the plan's Global Constraints list them. */
+const PROGRAMS = ["curl", "ditto", "codesign", "spctl", "plutil", "launchctl", "shasum", "stat", "id", "uname", "mkdir", "rm", "sleep"];
+/** The zsh builtins it may use: none that runs a program or code it is handed (eval, exec, command, builtin, source, ., noglob), or
+    that changes what a command's name finds (alias, hash, enable, disable, autoload). */
+const BUILTINS = [":", "break", "cd", "continue", "echo", "emulate", "exit", "export", "false", "getopts", "integer", "kill", "let", "local", "print", "printf", "pwd", "read", "readonly", "return", "set", "setopt", "shift", "test", "trap", "true", "typeset", "umask", "unset", "unsetopt", "wait", "zmodload"];
+
+/**
+ * What the zsh text `text` runs, read as zsh reads it: `words`, the command word of each simple command, in the order they stand,
+ * wherever one stands (in a list or a pipeline, after !, in a brace group, a subshell or a function's body, in the branches of if,
+ * while, until, for and case, in a command substitution, be it in a word, in double quotes, in ${…}, in [[ … ]] or in arithmetic,
+ * and in trap's code), the assignments and redirections before it passed over, and both a precommand modifier, such as exec, and
+ * the word after it; and `functions`, the names of the functions it defines. What it cannot read throws: a backquote, a
+ * here-document, a process substitution, select, repeat, foreach, coproc, for's short form with ( … ), trap's code in any quotes
+ * but plain '…' or "…", and a text that ends inside something it opened.
+ */
+function commandsOf(text) {
+  const words = [];
+  const functions = [];
+  let i = 0;
+  const fail = (what) => {
+    throw new Error(`${what}, at ${JSON.stringify(text.slice(i, i + 40))}`);
+  };
+  const ahead = (start) => text.startsWith(start, i);
+  // Whether a word that reaches `at` ends there.
+  const endsAt = (at) => at >= text.length || " \t\n;&|()<>".includes(text[at]);
+  // zsh's <->, <1-9> and the like: a glob of numbers, not a redirection.
+  const numbersAt = (at) => /^<\d*-\d*>/.exec(text.slice(at, at + 40));
+  const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=/;
+  const FUNCTION = /^\(\s*\)/;
+  // What a word at i is: where a command starts; an argument; or after a command that takes none (]], )), fi, done, esac, } or a
+  // subshell's closing ), where zsh takes only a reserved word.
+  const COMMAND = "command";
+  const ARGUMENT = "argument";
+  const ENDED = "ended";
+
+  // Blanks, a backslash and new line, and a comment: a # where a word starts, to the end of its line.
+  function blanks() {
+    for (;;) {
+      if (text[i] === " " || text[i] === "\t") i++;
+      else if (ahead("\\\n")) i += 2;
+      else if (text[i] === "#" && (i === 0 || " \t\n;&|".includes(text[i - 1]))) while (i < text.length && text[i] !== "\n") i++;
+      else return;
+    }
+  }
+  function lines() {
+    for (blanks(); text[i] === "\n"; blanks()) i++;
+  }
+  // A part of a word at i that quotes or expands: a backslash and the character after it, '…', "…", or a $ and what follows it.
+  // Returns whether there was one. In "…" (`quoted`), ' and " are not quotes, nor $'.
+  function part(quoted = false) {
+    const c = text[i];
+    if (c === "`") fail("a backquote");
+    if (c === "\\") i += 2;
+    else if (c === "'" && !quoted) single();
+    else if (c === '"' && !quoted) double();
+    else if (c === "$") dollar(quoted);
+    else return false;
+    return true;
+  }
+  function single() {
+    const close = text.indexOf("'", i + 1);
+    if (close < 0) fail("a ' never closed");
+    i = close + 1;
+  }
+  function ansi() {
+    for (i += 2; text[i] !== "'"; i += text[i] === "\\" ? 2 : 1) if (i >= text.length) fail("a $' never closed");
+    i++;
+  }
+  function double() {
+    for (i++; text[i] !== '"'; ) {
+      if (i >= text.length) fail('a " never closed');
+      if (!part(true)) i++;
+    }
+    i++;
+  }
+  function dollar(quoted) {
+    if (ahead("$((")) arithmetic(3);
+    else if (ahead("$(")) {
+      i += 2;
+      list(true);
+      i++;
+    } else if (ahead("${")) {
+      for (i += 2; text[i] !== "}"; ) {
+        if (i >= text.length) fail("a ${ never closed");
+        if (!part()) i++;
+      }
+      i++;
+    } else if (ahead("$'") && !quoted) ansi();
+    else i++;
+  }
+  // From (( or $(( to the )) that closes it, `skip` the length of its opening: its words are not commands, but the command
+  // substitutions in them are read.
+  function arithmetic(skip) {
+    i += skip;
+    for (let depth = 0; ; ) {
+      if (i >= text.length) fail("arithmetic never closed");
+      if (part()) continue;
+      const c = text[i++];
+      if (c === "(") depth++;
+      else if (c === ")" && depth > 0) depth--;
+      else if (c === ")") {
+        if (text[i] !== ")") fail("arithmetic closed by one )");
+        i++;
+        return;
+      }
+    }
+  }
+  // From after [[ to the ]] that closes it, a ]] that is a word of its own: its words are not commands, but the command
+  // substitutions in them are read.
+  function conditional() {
+    for (;;) {
+      lines();
+      if (i >= text.length) fail("a [[ never closed");
+      if (ahead("]]") && endsAt(i + 2)) {
+        i += 2;
+        return;
+      }
+      while (i < text.length && !" \t\n".includes(text[i])) if (!part()) i++;
+    }
+  }
+  // A word at i, its quotes and expansions read; returns its text. A ( in it opens an array's values after name= or name+=, ends
+  // it before (), a function's name, and otherwise is a glob's group or qualifiers, read to the ) that closes it.
+  function word() {
+    const start = i;
+    if (ahead("=(")) fail("a process substitution");
+    while (i < text.length) {
+      if (part()) continue;
+      const numbers = text[i] === "<" && numbersAt(i);
+      if (numbers) i += numbers[0].length;
+      else if (text[i] === "(" && ASSIGNMENT.exec(text.slice(start, i))?.[0] === text.slice(start, i)) values();
+      else if (text[i] === "(" && i > start && FUNCTION.test(text.slice(i))) break;
+      else if (text[i] === "(") group();
+      else if (endsAt(i)) break;
+      else i++;
+    }
+    return text.slice(start, i);
+  }
+  function values() {
+    for (i++; ; ) {
+      lines();
+      if (text[i] === ")") {
+        i++;
+        return;
+      }
+      if (i >= text.length || word() === "") fail("an array never closed");
+    }
+  }
+  function group() {
+    let depth = 0;
+    do {
+      if (i >= text.length) fail("a ( never closed");
+      if (part()) continue;
+      if (text[i] === "(") depth++;
+      else if (text[i] === ")") depth--;
+      i++;
+    } while (depth > 0);
+  }
+  // A redirection at i: its operator, and the word it names.
+  function redirection() {
+    const op = /^\d*(&>>|&>|<<<|<<-|<<|<>|<&|>>\||>>!|>>&|>>|>&\||>&!|>&|>\||>!|>|<)/.exec(text.slice(i, i + 16));
+    if (!op) fail("a redirection it cannot read");
+    if (op[1] === "<<" || op[1] === "<<-") fail("a here-document");
+    i += op[0].length;
+    blanks();
+    if (text[i] === "(") fail("a process substitution");
+    if (word() === "") fail("a redirection that names nothing");
+  }
+  // A case's next pattern, after its in or a ;;, through the ) that ends it, after which a command starts; or its esac.
+  function pattern(open) {
+    lines();
+    if (ahead("esac") && endsAt(i + 4)) {
+      i += 4;
+      open.pop();
+      return ENDED;
+    }
+    if (text[i] === "(") i++;
+    for (let depth = 0; ; ) {
+      if (i >= text.length) fail("a case's pattern never closed");
+      if (part()) continue;
+      const c = text[i++];
+      if (c === "(") depth++;
+      else if (c === ")" && depth > 0) depth--;
+      else if (c === ")") return COMMAND;
+    }
+  }
+  // After for: arithmetic's three parts, or the names and the words after in, to the ; or new line before its body.
+  function forHead() {
+    blanks();
+    if (ahead("((")) return arithmetic(2);
+    for (; i < text.length && !"\n;".includes(text[i]); blanks()) if (text[i] === "(" || word() === "") fail("a for it cannot read");
+  }
+  // trap's first word: its code, quoted '…' or "…", read as the text's own; the name of a function or a command, a command word;
+  // or nothing, for - or a flag.
+  function trapCode() {
+    blanks();
+    const code = word();
+    if (/^'[^']*'$/.test(code) || /^"[^"$\\`]*"$/.test(code)) {
+      const inner = commandsOf(code.slice(1, -1));
+      words.push(...inner.words);
+      functions.push(...inner.functions);
+    } else if (/['"$\\]/.test(code)) fail("trap's code in quotes it cannot read");
+    else if (code !== "" && !code.startsWith("-")) words.push(code);
+  }
+  // The word at i where a command starts: a reserved word, with what it opens; an assignment; a function's name; or a command word.
+  // Returns what may stand after it.
+  function commandAt(open) {
+    const w = word();
+    if (w === "") fail("a command it cannot read");
+    if (["if", "then", "elif", "else", "while", "until", "do", "!", "{", "time"].includes(w)) return COMMAND;
+    if (["fi", "done", "}"].includes(w)) return ENDED;
+    if (w === "esac") {
+      if (open.pop() !== "case") fail("an esac outside a case");
+      return ENDED;
+    }
+    if (w === "[[") {
+      conditional();
+      return ENDED;
+    }
+    if (w === "for") {
+      forHead();
+      return COMMAND;
+    }
+    if (w === "case") {
+      blanks();
+      if (word() === "") fail("a case with no word");
+      lines();
+      if (!(ahead("in") && endsAt(i + 2))) fail("a case with no in");
+      i += 2;
+      open.push("case");
+      return pattern(open);
+    }
+    if (["select", "repeat", "foreach", "coproc"].includes(w)) fail(`${w}, which is not read here`);
+    if (w === "function") {
+      blanks();
+      const name = word();
+      if (name === "") fail("a function with no name");
+      functions.push(name);
+      blanks();
+      if (FUNCTION.test(text.slice(i))) i = text.indexOf(")", i) + 1;
+      return COMMAND;
+    }
+    if (ASSIGNMENT.test(w)) return COMMAND;
+    blanks();
+    if (FUNCTION.test(text.slice(i))) {
+      functions.push(w);
+      i = text.indexOf(")", i) + 1;
+      return COMMAND;
+    }
+    words.push(w);
+    if (["exec", "command", "builtin", "noglob", "nocorrect", "-"].includes(w)) return COMMAND;
+    if (w === "trap") trapCode();
+    return ARGUMENT;
+  }
+  // Commands from i, to the ) that closes the command substitution they are in (`inner`), which is left for the caller, or to the
+  // text's end.
+  function list(inner = false) {
+    const open = []; // what is open in it since: "(" for a subshell, "case" for a case
+    let now = COMMAND; // what a word at i is
+    for (;;) {
+      blanks();
+      if (i >= text.length) {
+        if (inner || open.length) fail("a text that ends inside something it opened");
+        return;
+      }
+      const c = text[i];
+      if (c === "\n") {
+        i++;
+        now = COMMAND;
+      } else if (ahead(";;") || ahead(";&") || ahead(";|")) {
+        if (open.at(-1) !== "case") fail("a ;; outside a case");
+        i += 2;
+        now = pattern(open);
+      } else if (ahead("&>")) redirection();
+      else if (["&&", "||", "|&", "&!", "&|"].some((op) => ahead(op))) {
+        i += 2;
+        now = COMMAND;
+      } else if (";&|".includes(c)) {
+        i++;
+        now = COMMAND;
+      } else if (c === ")") {
+        if (open.at(-1) !== "(") {
+          if (inner && !open.length) return;
+          fail("a ) that closes nothing");
+        }
+        open.pop();
+        i++;
+        now = ENDED;
+      } else if (c === ">" || (c === "<" && !numbersAt(i)) || /^\d+[<>]/.test(text.slice(i, i + 16))) redirection();
+      else if (now === ARGUMENT) {
+        // A } of its own closes a brace group here too, as zsh reads it.
+        const w = word();
+        if (w === "") fail("a word it cannot read");
+        if (w === "}") now = ENDED;
+      } else if (now === ENDED) {
+        // zsh takes a reserved word here, such as then after ]], or the { of while's short form after )), and no other word.
+        const at = i;
+        const next = word();
+        i = at;
+        if (!["then", "elif", "else", "fi", "do", "done", "esac", "{", "}"].includes(next)) fail("a word where zsh takes none");
+        now = commandAt(open);
+      } else if (ahead("((")) {
+        arithmetic(2);
+        now = ENDED;
+      } else if (c === "(") {
+        open.push("(");
+        i++;
+      } else now = commandAt(open);
+    }
+  }
+  list();
+  return { words, functions };
 }
 
 describe("get-studio.sh's text", () => {
@@ -997,5 +1338,53 @@ describe("get-studio.sh's text", () => {
     assert.ok(made >= 0 && assessed > made && cleared > assessed && cleared < boot, "own_run is put back to 0 after the assessment, before the bootstrap");
     const handed = at(/\bhanded_over=1\b/);
     assert.ok(handed.length === 1 && handed[0] > boot, "handed_over is set once, after the bootstrap");
+  });
+
+  it("runs only the programs the plan allows and zsh's own builtins, wherever a command stands", () => {
+    // The reader first, on a text with a command in each place one can stand: it finds each, p1 to p65, and the builtins, and none of
+    // the sed that stands where no command does (an argument, a comment, a pattern, a quote).
+    const sample = [
+      "#!/bin/zsh -f",
+      "# p0 sed: a comment",
+      "p1 sed -n",
+      "p2; p3 && p4 || p5 | p6 |& p7 & p8 &! p9 &| p10",
+      "! p11 sed",
+      "if p12; then p13; elif p14; then p15; else p16; fi",
+      "while p17; do p18; done; until p19; do p20; done",
+      'for x in $(p21) "$(p22 sed)" ${y:-$(p23)}; do p24; done',
+      "for (( i = $(p25); i < 2; i++ )); do p26; done",
+      "for x y in a b c d; p27",
+      "case $(p28) in (a|b) p29 ;; c) p30 ;& *) p31 ;| esac",
+      "f() { p32 sed }",
+      "function g { p33; }",
+      "{ p34 } 2>/dev/null; ( p35 sed ); (p36)",
+      "X=1 Y=$(p37) Z[1]+=2 p38 sed",
+      "2>/dev/null p39 >/dev/null; >x p40 <y",
+      '[[ $(p41) == "$(p42)" && -n ${z:-$(p43)} && $w == *[[:space:]]sed ]] && p44',
+      "(( $(p45) > 1 )) || p46",
+      `w=$(( $(p47) + (1) )) v=( $(p48) "two" sed ) p49 $'it\\'s sed' "sed $(p50 "$(p51)") sed" 'sed $(sed)'`,
+      "trap 'p52; p53' INT; trap p54 EXIT; trap - HUP",
+      "exec p55; noglob p56; command p57",
+      'print $# ${#y} "${y#"# sed"}"; p58 <-> 2>&1 >>z &>/dev/null',
+      "x=$(<f) p59",
+      "until [[ $(p60) ]] do p61; done; while (( 0 )) { p62 }",
+      "if [[ $(p63) ]] { p64 sed } else { p65 }",
+      ""
+    ].join("\n");
+    const numbered = Array.from({ length: 51 }, (_, n) => `p${n + 1}`);
+    assert.deepEqual(commandsOf(sample), {
+      words: [...numbered, "trap", "p52", "p53", "trap", "p54", "trap", "exec", "p55", "noglob", "p56", "command", "p57", "print", "p58", "p59", "p60", "p61", "p62", "p63", "p64", "p65"],
+      functions: ["f", "g"]
+    });
+    // What it cannot read, or zsh would not take, throws, so that a script it cannot read never passes.
+    for (const unread of ["a `sed`", "cat <<END\nsed\nEND\n", "diff <(sed) x", "repeat 3 sed", "a $(sed", "for x (a b) sed", 'trap "$x" INT', "[[ a ]] sed"]) {
+      assert.throws(() => commandsOf(unread), Error, JSON.stringify(unread));
+    }
+    // Then the script: every command word in it is a program the plan allows, a builtin that runs nothing it is handed, or one of its
+    // own functions; and each of those programs and functions is run somewhere, so the reader saw every place a command stands in it.
+    const { words, functions } = commandsOf(scriptText());
+    const allowed = new Set([...PROGRAMS, ...BUILTINS, ...functions]);
+    assert.deepEqual([...new Set(words)].filter((name) => !allowed.has(name)), []);
+    for (const name of [...PROGRAMS, ...functions]) assert.ok(words.includes(name), name);
   });
 });
