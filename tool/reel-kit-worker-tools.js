@@ -346,7 +346,7 @@ export const spellableName = (name) => tamed(String(name).replace(everyOf(ODD_SP
     character the guard refuses in a quoted word a dash, every `=` (EQUALS) a dash, and what Claude Code calls too complex (RANGE, and
     the `~` of a `~[`) a dash. A bracket stays, as do `?`, `*` and a brace: with autoAllowBashIfSandboxed true (F1), Claude Code checks
     no path of a sandboxed `/bin/cp` itself while no word of it holds an `=` (with the setting false, or with an `=`, 2.1.334 refuses a
-    glob character or a brace in any path a copy writes, VWC-1), and the guard and the sandbox judge where a copy lands. */
+    glob character or a brace in any path of the copy, its source as well, VWC-1), and the guard and the sandbox judge where a copy lands. */
 export const plainFromYouName = (name) => tamed(String(name).replace(everyOf(ODD_SPACE), " ").replace(everyOf(NOT_QUOTED), "-")).replace(/~(?=\[)/gu, "-");
 
 /** The words of a command, `[{ text, quoted }]`, when it is one program and its words and nothing a shell would act on; null otherwise.
