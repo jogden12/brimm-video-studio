@@ -246,6 +246,32 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     assert.deepEqual(leftovers(workFolder(w.home)), []);
   });
 
+  it("counts the models stale only when every source of a model served other bytes than the pin's: one that can't be reached is tried again", async () => {
+    const w = world();
+    await upTo(w, "gsap");
+    const pose = w.pin.models.find((m) => m.sources.length > 1);
+    const urls = pose.sources.map((s) => s.url);
+    const what = "Reel Kit's tracking and depth models";
+    // Each of that model's sources answers as `codes` says: 0 with other bytes than the pin's, or curl's code for no answer (7).
+    const serving = (codes) => (url, dest, options) => {
+      const i = urls.indexOf(url);
+      if (i < 0) return w.fetch(url, dest, options);
+      if (codes[i] === 0) writeFileSync(dest, "not the model the pin names");
+      return Promise.resolve({ code: codes[i] });
+    };
+    // Every source serves other bytes: the host serves something else, which only a new build follows (stale).
+    assert.deepEqual(await step(w, { fetch: serving(urls.map(() => 0)) }), { state: "stale", stage: "models", why: INSTALL_WHY.notPinned(what), reason: "", credit: "", done: 6, total: TOTAL, code: 0 });
+    // One serves other bytes and another can't be reached, in either order: that one may answer later, so the stage failed, with
+    // the code of the download that could not be had, and is tried again.
+    for (const codes of [urls.map((_, i) => (i === 0 ? 0 : 7)), urls.map((_, i) => (i === 0 ? 7 : 0))]) {
+      assert.deepEqual(await step(w, { fetch: serving(codes) }), { state: "failed", stage: "models", why: INSTALL_WHY.notFetched(what), reason: "failing", credit: "", done: 6, total: TOTAL, code: 7 }, JSON.stringify(codes));
+    }
+    // Tried again once the source answers: the models are set up.
+    assert.deepEqual(await step(w), { state: "done", stage: "models", why: "", reason: "", credit: "", done: 7, total: TOTAL, code: null });
+    assert.equal(sha(readFileSync(join(reelKitHome(w.home), "models", pose.name))), pose.sources[0].sha256);
+    assert.deepEqual(leftovers(workFolder(w.home)), []);
+  });
+
   it("a stage cut after a whole download keeps that download's part too, and the next call fetches only the rest", async () => {
     const w = world();
     await upTo(w, "models");
