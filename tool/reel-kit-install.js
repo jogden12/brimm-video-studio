@@ -259,8 +259,8 @@ export const CUTOUT_WHY = Object.freeze({
   notPutBack: "Reel Kit's cutout couldn't be set up, nor put back whole: run Reel Kit's install from a chat."
 });
 
-/** The cutout's own stage, run alone with no one there: for the update path (the distribution redesign runs the missing pinned stages
-    at the end of each app update, while the Mac is idle) and anything else that runs unattended. Resolves `{ state, why }` and never
+/** The cutout's own stage, run alone with no one there: a named spare for anything that runs unattended (release 2's quiet step sets
+    the cutout up as a stage of its own, not through this; the review of the fix pull request, F6). Resolves `{ state, why }` and never
     throws:
     - "fresh": the cutout is already set up as the pin has it (cutoutReady), and nothing was left half made.
     - "skipped" (`why` one of CUTOUT_WHY's lines): no Reel Kit kit on this Mac; an install is running or was left half way; or a Reel

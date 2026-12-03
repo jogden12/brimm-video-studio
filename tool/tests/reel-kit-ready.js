@@ -6,6 +6,7 @@ import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PIN, binDir, hfCli, kitDir, npxShim, reelKitHome } from "../reel-kit.js";
+import { freshClaudeTmp } from "../reel-kit-worker.js";
 
 export function markReady(home) {
   mkdirSync(join(kitDir(home), "pipeline"), { recursive: true });
@@ -38,6 +39,16 @@ export function standInSandbox(home) {
   }
   return program;
 }
+
+/** A stand-in for where a job makes the worker's short folder for Claude Code's temp files (reel-kit-worker.js freshClaudeTmp), given as
+    `claudeTmp` in runJob's deps (ctx.deps.reelKit on the commands path): made by freshClaudeTmp itself, but in a folder of the made-up
+    home in place of the Mac's own temp folder (settings.js factsOf: /private/tmp), which no test writes in. A test's folder is longer
+    than the Mac's, so what it makes is not held to the bytes Claude Code keeps (CLAUDE_TMP_MOST): the tests of that limit give none. */
+export const standInClaudeTmp = (home) => (facts) => {
+  const tmp = join(home, "cc");
+  mkdirSync(tmp, { recursive: true });
+  return freshClaudeTmp({ tmp, uid: facts.uid }, Infinity);
+};
 
 /** A stand-in for Reel Kit's own HyperFrames program, where an install puts it (reel-kit.js hfCli), for the final render's tests: no
     test runs the real one. It is run as Studio's broker runs it, `<node> <it> <words…>` under the stand-in sandbox, and writes each run

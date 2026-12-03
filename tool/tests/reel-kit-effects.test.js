@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PIN, binDir, kitDir, reelKitHome, venvPython } from "../reel-kit.js";
 import { workFolder } from "../settings.js";
-import { EFFECTS_OUT, EFFECT_REFUSALS, EFFECT_SCRIPTS, REFUSED, STYLE_WORK, WORKER_TOOLS, hfDecision, workerDecision } from "../reel-kit-worker-tools.js";
+import { EFFECTS_OUT, EFFECT_REFUSALS, EFFECT_SCRIPTS, EFFECT_WITHOUT, REFUSED, STYLE_WORK, WORKER_TOOLS, hfDecision, workerDecision } from "../reel-kit-worker-tools.js";
 
 const CHECKOUT = fileURLToPath(new URL("../../", import.meta.url)).replace(/\/$/, "");
 const homes = [];
@@ -57,7 +57,7 @@ function world() {
   writeFileSync(join(project, "from-you", "walkthrough.mov"), "HER SCREEN");
   const effects = ["blade-slice", "orbit-ring", "orbit-ring-2", "word-stamp", "eyedropper-grade", "video-card", "file-drop", "room-doors", "voice-note",
     "double-exposure", "head-stack", "kinetic-hook-front-2", "banknote", "press-front", "press-front-2", "page-scroll", "icon-strike", "search-suggest",
-    "layer-explode", "p03", "Blade-Slice", "blade-slicer", "video-card-2"];
+    "layer-explode", "layer-explode-2", "p03", "Blade-Slice", "blade-slicer", "video-card-2"];
   for (const id of effects) {
     mkdirSync(join(project, "fx", id), { recursive: true });
     for (const script of ["gen.py", "mkmask.py", "make_grain.py", "energy.py", "facts.py", "search.py", "inkscreen.py", "capture.py", "icons.py", "prerender.py",
@@ -103,8 +103,11 @@ describe("which effects' own scripts the worker runs", () => {
     for (const id of Object.keys(EFFECTS_OUT)) assert.ok(!Object.hasOwn(EFFECT_SCRIPTS, id), id);
     const names = [...Object.keys(EFFECT_SCRIPTS), ...Object.keys(EFFECTS_OUT)];
     for (const a of names) for (const b of names) assert.ok(a === b || !b.startsWith(`${a}-`), `${a} starts ${b}`);
-    assert.deepEqual(Object.keys(EFFECT_REFUSALS).sort(), ["browser", "name", "web"]);
-    for (const why of ["browser", "web", "name"]) assert.match(EFFECT_REFUSALS[why], /^Studio's Reel Kit worker /, why);
+    assert.deepEqual(Object.keys(EFFECT_REFUSALS).sort(), ["browser", "capture", "id", "name", "web"]);
+    for (const why of ["browser", "web", "name", "id", "capture"]) assert.match(EFFECT_REFUSALS[why], /^Studio's Reel Kit worker /, why);
+    // Two that stay out run without their script, and their lines say so (E5).
+    assert.deepEqual(Object.keys(EFFECT_WITHOUT).sort(), ["icon-strike", "page-scroll"]);
+    for (const id of Object.keys(EFFECT_WITHOUT)) assert.ok(Object.hasOwn(EFFECTS_OUT, id), id);
     assert.ok(Object.isFrozen(EFFECT_SCRIPTS) && Object.isFrozen(EFFECTS_OUT) && Object.isFrozen(EFFECT_REFUSALS));
   });
 
@@ -138,27 +141,72 @@ describe("which effects' own scripts the worker runs", () => {
     }
   });
 
+  it("gives layer-explode's scripts only their folder's own name as id, or none, and refuses another in a line of its own (E2)", () => {
+    // Its scripts keep their passes in work/fx/<id>/passes/, and Studio serves a pass only in a folder named after layer-explode: an id
+    // that is not the folder's name failed three passes later, with no reason shown (prerender.py sends the refusal to DEVNULL).
+    const w = world();
+    const { project } = w;
+    for (const command of [
+      run(w, "layer-explode", "prerender.py", q(project), "le1", "--passes", "24"),
+      run(w, "layer-explode", "prerender.py", q(project), "--passes", "24", "le1"),
+      run(w, "layer-explode", "calib.py", q(project), "layer-explode-2"),
+      run(w, "layer-explode", "layers.py", q(project), "rack-focus"),
+      run(w, "layer-explode", "gen.py", q(project), q("layer-explode-2")),
+      run(w, "layer-explode-2", "gen.py", q(project), "layer-explode")
+    ]) {
+      const said = bash(w, command);
+      assert.deepEqual([said.decision, said.reason], ["deny", EFFECT_REFUSALS.id], command);
+    }
+    assert.match(EFFECT_REFUSALS.id, /the same <id> both times/);
+    for (const command of [
+      run(w, "layer-explode", "prerender.py", q(project), q("layer-explode"), "--passes", "8"),
+      run(w, "layer-explode", "prerender.py", q(project), "--passes=8", "--keep", "--nolut"),
+      run(w, "layer-explode", "calib.py", "--workers", "3", q(project)),
+      run(w, "layer-explode", "calib.py", q(project), "layer-explode", "--workers", "3"),
+      run(w, "layer-explode-2", "gen.py", q(project), "layer-explode-2"),
+      run(w, "layer-explode-2", "layers.py", q(project))
+    ]) assert.equal(answer(w, command), "pass", command);
+  });
+
   it("refuses the four that stay out, each in its own line, whatever folder they were copied into", () => {
     const w = world();
     const { project } = w;
     const out = [
-      [run(w, "press-front", "gen.py", q(project)), "browser"],
-      [run(w, "press-front-2", "gen.py", q(project)), "browser"],
-      [run(w, "page-scroll", "capture.py", q(join(project, "storyboard", "index.html"))), "browser"],
-      [run(w, "icon-strike", "icons.py", q(join(project, "fx", "icon-strike")), "Notion"), "web"],
-      [run(w, "search-suggest", "gen.py", q(project)), "web"],
+      [run(w, "press-front", "gen.py", q(project)), EFFECT_REFUSALS.browser],
+      [run(w, "press-front-2", "gen.py", q(project)), EFFECT_REFUSALS.browser],
+      [run(w, "page-scroll", "capture.py", q(join(project, "storyboard", "index.html"))), EFFECT_WITHOUT["page-scroll"]],
+      [run(w, "icon-strike", "icons.py", q(join(project, "fx", "icon-strike")), "Notion"), EFFECT_WITHOUT["icon-strike"]],
+      [run(w, "search-suggest", "gen.py", q(project)), EFFECT_REFUSALS.web],
       // room-doors runs, but never its capture of a page: argparse takes any start of --capture for it.
-      [run(w, "room-doors", "gen.py", q(project), "--capture"), "browser"],
-      [run(w, "room-doors", "gen.py", q(project), "--capture=page"), "browser"],
-      [run(w, "room-doors", "gen.py", q(project), "--cap"), "browser"],
-      [run(w, "room-doors", "gen.py", q(project), "--c"), "browser"],
-      [run(w, "room-doors", "gen.py", "--captu", q(project)), "browser"]
+      [run(w, "room-doors", "gen.py", q(project), "--capture"), EFFECT_REFUSALS.capture],
+      [run(w, "room-doors", "gen.py", q(project), "--capture=page"), EFFECT_REFUSALS.capture],
+      [run(w, "room-doors", "gen.py", q(project), "--cap"), EFFECT_REFUSALS.capture],
+      [run(w, "room-doors", "gen.py", q(project), "--c"), EFFECT_REFUSALS.capture],
+      [run(w, "room-doors", "gen.py", "--captu", q(project)), EFFECT_REFUSALS.capture],
+      // No script of the kit's takes a bare - or --, or an empty word: each is refused with --capture (E7).
+      [run(w, "room-doors", "gen.py", q(project), "-"), EFFECT_REFUSALS.capture],
+      [run(w, "room-doors", "gen.py", q(project), "--"), EFFECT_REFUSALS.capture],
+      [run(w, "room-doors", "gen.py", q(project), '""'), EFFECT_REFUSALS.capture],
+      [run(w, "blade-slice", "gen.py", "--", q(project)), EFFECT_REFUSALS.capture]
     ];
-    for (const [command, why] of out) {
+    for (const [command, line] of out) {
       const said = bash(w, command);
       assert.equal(said.decision, "deny", command);
-      assert.equal(said.reason, EFFECT_REFUSALS[why], command);
+      assert.equal(said.reason, line, command);
     }
+  });
+
+  it("tells a refused --capture that the script runs without it, and page-scroll's and icon-strike's scripts that the effect runs without them (E5)", () => {
+    // The browser line said "Pick another effect", though room-doors runs without --capture, and page-scroll and icon-strike without
+    // their scripts, as WORKER.md says; it was also the line for --c after any effect's script.
+    const w = world();
+    const { project } = w;
+    assert.equal(bash(w, run(w, "blade-slice", "gen.py", q(project), "--c")).reason, EFFECT_REFUSALS.capture);
+    assert.match(EFFECT_REFUSALS.capture, /room-doors' gen\.py runs without it: put page\.png in its folder, from an image she gave, or use its placeholder\./);
+    assert.match(EFFECT_WITHOUT["page-scroll"], /The effect runs without it: its placeholder, or tiles cut with "BIN\/ffmpeg" from a tall image she gave\./);
+    assert.match(EFFECT_WITHOUT["icon-strike"], /The effect runs without it, on its placeholder tiles or icons she gave\./);
+    for (const line of [EFFECT_REFUSALS.capture, ...Object.values(EFFECT_WITHOUT)]) assert.doesNotMatch(line, /Pick another effect/);
+    assert.match(EFFECT_REFUSALS.browser, /Pick another effect/);
   });
 
   it("refuses a script anywhere but directly in an effect's folder named after the library, and one not spelled as itself", () => {
@@ -338,6 +386,25 @@ describe("layer-explode's film passes are Studio's to render, and nothing wider"
     }
   });
 
+  it("serves a pass's own new output however it is spelled: through a link, with // or /./, or a / at its end (E7)", () => {
+    // newFolder judges the output by its real path, and nothing may be there: each of these is the pass's own o<k>, so each is served,
+    // and HyperFrames stages it beside the path as spelled, which is the same real folder.
+    const { project, at, ask } = passes();
+    symlinkSync(at("layer-explode"), join(project, "work", "le-passes"));
+    const p0 = at("layer-explode", "p0");
+    for (const [output, what] of [
+      [join(project, "work", "le-passes", "o0"), "through a link"],
+      [`${at("layer-explode")}//o0`, "with //"],
+      [`${at("layer-explode")}/./o0`, "with /./"],
+      [`${at("layer-explode", "o0")}/`, "with a / at its end"]
+    ]) {
+      const said = ask(p0, PASS(output));
+      assert.equal(said.decision, "run", `${what}: ${said.why}`);
+    }
+    // And through a link, another pass's output is still refused.
+    assert.deepEqual([ask(p0, PASS(join(project, "work", "le-passes", "o1"))).why], ["output"]);
+  });
+
   it("serves the pass shape nowhere else, and in a pass's folder nothing but it", () => {
     const { project, at, ask, ...w } = passes();
     const p0 = at("layer-explode", "p0");
@@ -359,7 +426,11 @@ describe("layer-explode's film passes are Studio's to render, and nothing wider"
       [join(project, "cards", "c1"), join(project, "cards", "c1", "c1.mp4")],
       [join(project, "work", "sandbox", "s1", "clip"), join(project, "work", "sandbox", "s1", "clips", "x.mp4")],
       [join(project, "public"), join(project, "public", "frames")]
-    ]) assert.equal(ask(cwd, ["render", "--format", "png-sequence", "-o", output]).decision, "refuse", cwd);
+    ]) {
+      // The format is served in a pass's folder alone: asked for anywhere else, the folder is what is wrong, not the words (E2).
+      const said = ask(cwd, ["render", "--format", "png-sequence", "-o", output]);
+      assert.deepEqual([said.decision, said.why], ["refuse", "folder"], cwd);
+    }
     // Folders that are not a layer-explode pass: another effect's name, a name that only begins like it, p00 and p100, deeper or
     // shallower, another tree, and a pass folder that is a link to the video's public/.
     symlinkSync(join(project, "public"), at("layer-explode", "p2"));

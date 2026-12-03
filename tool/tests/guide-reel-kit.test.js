@@ -258,6 +258,10 @@ describe("what the guide reads of a video's Reel Kit edits (reelKitEdits)", () =
     assert.deepEqual(one(seen("ready", { refused: "This edit was changed in HyperFrames, so Reel Kit won't render it: export it from HyperFrames on This Mac." })), EDIT("main", "refused"));
     assert.deepEqual(one(seen("ready", { state: { lastRender: { qa: "failed", why: "exit" } } })), EDIT("main", "render-failed", { qa: true }));
     assert.deepEqual(one(seen("ready", { state: { lastRender: { qa: "", why: "error" } } })), EDIT("main", "render-failed"));
+    // A render stopped from outside (a restart, a log-out), or one that gave up waiting for the Mac, is only to be said again, as
+    // `reelkit status` says: her step is the ready one, never "ask Jason" (LBS-N1, R3-3).
+    assert.deepEqual(one(seen("ready", { state: { lastRender: { qa: "", why: "stopped" } } })), EDIT("main", "ready"));
+    assert.deepEqual(one(seen("ready", { state: { lastRender: { qa: "", why: "waited" } } })), EDIT("main", "ready"));
     assert.deepEqual(one(seen("ready", { state: { lastRender: { qa: "passed", why: "" } } })), EDIT("main", "ready"));
     // Opened in the app (Task 17): by the record's entry, or studio.json; ahead of ready, changed or not, but not of a render done.
     assert.deepEqual(one(seen("ready"), { state: "opened" }), EDIT("main", "opened"));

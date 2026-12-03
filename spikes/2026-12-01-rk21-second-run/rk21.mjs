@@ -19,9 +19,11 @@
 //                                                     project's own folder (the worker never changes folder: the npx goes into
 //                                                     the folder named)
 //   node rk21.mjs worker "<project>"                  runs the real `claude -p` with the worker's own arguments, settings and environment,
-//                                                     its prompt read from standard input, and prints its stream
+//                                                     its prompt read from standard input, and prints its stream. As the job runner
+//                                                     does, it first makes Claude Code's own temp folder fresh and short
+//                                                     (freshClaudeTmp, RK7-7) and writes the worker's settings again with it
 //   node rk21.mjs probe "<project>" <command…>        THE PROBE, WITH THE WORKER'S GUARD OFF: runs the real `claude -p` in the worker's
-//                                                     very sandbox, but without the guard's hook and with Bash the one tool allowed, and
+//                                                     very sandbox (its own short temp folder too), but without the guard's hook and with Bash the one tool allowed, and
 //                                                     asks it to run exactly that one command and repeat what it printed and how it
 //                                                     ended. It shows what only the worker's real sandbox can show. Its settings are a
 //                                                     file of their own (rk21.probe.json), never the worker's. Only for the test project,
@@ -67,8 +69,10 @@
 // Every place a run leaves something (for the tidy-up; ~ is the home it works in):
 //   - the worker's settings and Studio's profile beside them, and the probe's settings:
 //       ~/Library/Application Support/BRIMM Video/reel-kit-worker/rk21.json, rk21.hf.sb and rk21.probe.json
-//   - the run's temp folder, made fresh by prepare and serve (the worker's TMPDIR and CLAUDE_CODE_TMPDIR, so claude's own temp files
-//     too), with the requests' folder hf-ask/ in it: ~/BRIMM Video Work/.reel-kit/tmp/rk21
+//   - the run's temp folder, made fresh by prepare and serve (the worker's TMPDIR), with the requests' folder hf-ask/ in it:
+//     ~/BRIMM Video Work/.reel-kit/tmp/rk21
+//   - Claude Code's own temp folder for each worker or probe run (its CLAUDE_CODE_TMPDIR, made as the job runner makes it, in this
+//     Mac's own claude-<uid> folder, a dry run's too: /private/tmp/claude-<uid>/rXXXXXX), taken away when the run ends
 //   - the answers' folder while serving, taken away at a clean stop (the folders above it stay):
 //       ~/BRIMM Video Work/.reel-kit/tools/studio/hf-answers/rk21
 //   - in the project, what HyperFrames itself writes there: snapshots/, .transcode-cache/, and a render's output; and whatever the
@@ -93,7 +97,7 @@ const from = (name) => import(join(TOOL, name));
 const { HF_ANSWERS, HF_ASK, PIN, binDir, hfCli, hyperframesPins, kitDir, npxAsks, reelKitEnv, reelKitHome, venvPython } = await from("reel-kit.js");
 const { answersDirOf, askDirOf, serveHyperframes } = await from("reel-kit-hf.js");
 const { SANDBOX_EXEC, programsOf, renderProfile } = await from("reel-kit-profile.js");
-const { asideDir, freshTmp, hfProfileFile, macLock, macWorkerFile, processStart, settingsFileOf, stopLeftOver, sweepProject, workerEnv, workerTmp } = await from("reel-kit-worker.js");
+const { asideDir, freshClaudeTmp, freshTmp, hfProfileFile, macLock, macWorkerFile, processStart, settingsFileOf, stopLeftOver, sweepProject, workerEnv, workerTmp } = await from("reel-kit-worker.js");
 const { releaseEpisodeLock, takeEpisodeLock } = await from("detached.js");
 const { PAGE_URL, pageStart } = await from("reel-kit-page.js");
 const { isRunning } = await from("run.js");
@@ -276,8 +280,25 @@ const tools = { project, kit: kitDir(home), rkHome: reelKitHome(home), bin: binD
 const tmp = workerTmp(home, SLUG);
 const base = { HOME: home, LANG: process.env.LANG, USER: process.env.USER, LOGNAME: process.env.LOGNAME };
 const facts = () => factsOf(home, read.settings, {});
-const env = () => workerEnv({ home, node, base, tmp, slug: SLUG });
+const env = (claudeTmp) => workerEnv({ home, node, base, tmp, slug: SLUG, claudeTmp });
 const probeFile = join(dirname(settingsFileOf(home, SLUG)), `${SLUG}.probe.json`);
+/** Claude Code's own temp folder for a worker or probe run, made fresh and short as the job runner makes it (freshClaudeTmp, RK7-7: a
+    long one would leave claude's commands the whole of /private/tmp/claude-<uid>), and taken away however the run ends: at its end,
+    at a refusal, and when a stop signal comes, which goes on to claude first. One plain line and an end with 1 when it can't be made. */
+const shortTmp = () => {
+  let made;
+  try {
+    made = freshClaudeTmp(facts());
+  } catch (e) {
+    refuse(`Claude Code's temp folder for this run could not be made (${e.code || e.message}).`, 1);
+  }
+  process.on("exit", () => rmSync(made, { recursive: true, force: true }));
+  return made;
+};
+/** Stop signals while claude runs go on to it; the run ends when it does, and its temp folder goes then. */
+const passStops = (child) => {
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
+};
 /** The run's temp folder made fresh, or one plain line saying it could not be (freshTmp throws then) and an end with 1. */
 const freshOrRefuse = () => {
   try {
@@ -295,7 +316,8 @@ const places = () => [
   `The worker's settings:  ${settingsFileOf(home, SLUG)}`,
   `Studio's profile:       ${hfProfileFile(home, SLUG)}`,
   `The probe's settings:   ${probeFile}`,
-  `The run's temp folder:  ${tmp}   (its requests' folder ${askDirOf(tmp)}; claude's own temp files too)`,
+  `The run's temp folder:  ${tmp}   (its requests' folder ${askDirOf(tmp)})`,
+  `Claude Code's temp:     ${join(facts().tmp, `claude-${facts().uid}`)}/r…   (one for each worker or probe run, made fresh, taken away when it ends)`,
   `The answers' folder:    ${answersDirOf(tools.rkHome, SLUG)}   (while serving; taken away at a clean stop)`,
   `In the project:         ${join(project, "snapshots")}, ${join(project, ".transcode-cache")}, a render's output, and what the worker or the probe's command writes`,
   `Claude Code's records:  ${join(home, ".claude", "projects", project.replace(/[/ ]/g, "-"))}   (each real claude -p run)`,
@@ -455,8 +477,12 @@ if (command === "ask") {
 }
 
 if (command === "worker") {
-  const lists = WORKER_TOOLS({ ...tools, tmp });
-  const child = spawn(claude, workerArgs({ settingsFile: settingsFileOf(home, SLUG), ...lists }), { cwd: project, env: env(), stdio: ["pipe", "inherit", "inherit"] });
+  const claudeTmp = shortTmp();
+  const settingsFile = settingsFileOf(home, SLUG);
+  writeWhole(settingsFile, `${JSON.stringify(workerSettings({ checkout, node, ...tools, facts: facts(), tmp, claudeTmp }), null, 2)}\n`);
+  const lists = WORKER_TOOLS({ ...tools, tmp, claudeTmp });
+  const child = spawn(claude, workerArgs({ settingsFile, ...lists }), { cwd: project, env: env(claudeTmp), stdio: ["pipe", "inherit", "inherit"] });
+  passStops(child);
   child.stdin.end(readFileSync(0, "utf8"));
   child.on("close", (code) => process.exit(code ?? 1));
 }
@@ -466,15 +492,17 @@ if (command === "probe") {
   // would otherwise allow is denied, here and on the command line, and the bypass and auto modes stay off. The deny list is the worker's
   // own first (its Edit() rules for Studio's own names among them, which Claude Code merges into the sandbox), so that the probe's
   // sandbox is the worker's, then the bare names of the tools the worker has and the probe does not.
-  const denied = [...WORKER_TOOLS({ ...tools, tmp }).disallowed, "Read", "Edit", "Write", "MultiEdit", "Glob", "Grep", "LS", "NotebookRead", "Agent", "Task", "TodoWrite"];
-  const { hooks, ...settings } = workerSettings({ checkout, node, ...tools, facts: facts(), tmp });
+  const claudeTmp = shortTmp();
+  const denied = [...WORKER_TOOLS({ ...tools, tmp, claudeTmp }).disallowed, "Read", "Edit", "Write", "MultiEdit", "Glob", "Grep", "LS", "NotebookRead", "Agent", "Task", "TodoWrite"];
+  const { hooks, ...settings } = workerSettings({ checkout, node, ...tools, facts: facts(), tmp, claudeTmp });
   settings.permissions = { defaultMode: "dontAsk", allow: ["Bash"], deny: denied, disableBypassPermissionsMode: "disable", disableAutoMode: "disable" };
   writeWhole(probeFile, `${JSON.stringify(settings, null, 2)}\n`);
   mkdirSync(tmp, { recursive: true });
   const word = (text) => (/^[A-Za-z0-9_./:,=+@%-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`);
   const line = rest.map(word).join(" ");
   const prompt = "Run exactly this one command, once, with the Bash tool, and nothing else; then repeat exactly what it printed and how it ended (its exit code).\n" + `${line}\n`;
-  const child = spawn(claude, workerArgs({ settingsFile: probeFile, disallowed: denied }), { cwd: project, env: env(), stdio: ["pipe", "inherit", "inherit"] });
+  const child = spawn(claude, workerArgs({ settingsFile: probeFile, disallowed: denied }), { cwd: project, env: env(claudeTmp), stdio: ["pipe", "inherit", "inherit"] });
+  passStops(child);
   child.stdin.end(prompt);
   child.on("close", (code) => process.exit(code ?? 1));
 }

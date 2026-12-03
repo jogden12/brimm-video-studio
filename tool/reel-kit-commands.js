@@ -64,23 +64,25 @@
 // of renderReelKit) or renderReelKit's own `sandboxExec`.
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { KEPT, NOT_SET_UP as APP_NOT_SET_UP, byReelKit, openOnly } from "./app.js";
 import { picked } from "./app-reel.js";
 import { appVersionLine, noteAppVersion, readAppVersion } from "./app-version.js";
 import { localStamp } from "./episode.js";
 import { PIN as HF_PIN, cliPath } from "./hyperframes.js";
-import { kitDir, npxAsks } from "./reel-kit.js";
+import { kitDir, npxAsks, reelKitHome } from "./reel-kit.js";
 import { studioFolder } from "./studio.js";
 import { pageOf, publishInput, stagePage } from "./storyboard-opening.js";
 import { styleCommand, styleNow } from "./reel-kit-style-chat.js";
 import { MODES, appWhy, changedInApp, entryOf, modeLeans, modeOf as modeNamed, projectFolderOf, readCapped, readState, reelKitNotes, scaffold, slugOf, startWhy, writeState } from "./reel-kit-project.js";
 import { SANDBOX_EXEC } from "./reel-kit-profile.js";
 import { PAGE_URL, pageStart } from "./reel-kit-page.js";
-import { processesNow, stopCall } from "./reel-kit-hf.js";
+import { clearAnswers, processesNow, stopCall } from "./reel-kit-hf.js";
 import { pinned, unpinned } from "./reel-kit-state.js";
-import { JOBS, dequeue, enqueue, macLock, markOpened, noteOwnFile, processStart, queuedOf, runJob, statusOf, stoppedLine, sweepProject, wasOpened } from "./reel-kit-worker.js";
+import { localPageFile, localPageNow, macStarted, noteShown } from "./busy.js";
+import { CUTOUT_LEFT_OUT } from "./reel-kit-worker-tools.js";
+import { JOBS, dequeue, enqueue, macLock, markOpened, noteOwnFile, processStart, queuedOf, runJob, statusOf, stopLeftOver, stoppedLine, sweepProject, wasOpened } from "./reel-kit-worker.js";
 import { RENDER_SAY, renderReelKit, renderWhy, renderedChanged, renderingBy } from "./reel-kit-render.js";
 import { ownFacts, writeWhole as writeFileWhole } from "./reel-kit-worker-own.js";
 import { appOf, episodeWork, exportsWords, factsOf } from "./settings.js";
@@ -329,6 +331,14 @@ export async function installNow(ctx, words, help) {
       return 1;
     }
     mac = held.text;
+    // A job or a render whose runner died may still be at work on what this changes: stopped first, by the Mac's record, as the next job
+    // stops it, and the answers dead runners left taken away (LEFT-1a).
+    await stopLeftOver(ctx.home, { alive: ctx.alive, startOf: processStart, grace: 5000, wait: (ms) => new Promise((r) => setTimeout(r, ms)), log: (line) => ctx.say(line) });
+    try {
+      clearAnswers(reelKitHome(ctx.home));
+    } catch {
+      // The next job takes them away.
+    }
     writeInstallResult(ctx.home, { ...base, state: "at work", step: "" });
     const progress = ({ words: step, state }) => {
       if (state !== "running") return;
@@ -501,6 +511,7 @@ export const EDIT_SAY = Object.freeze({
   unread: "what it is at can't be read: ask Jason.",
   notHere: "its project isn't on this Mac.",
   didNotStart: (why) => `its Reel Kit edit didn't start. ${why}`,
+  waited: "It waited hours for this Mac while another Reel Kit job held it: say it again.",
   dropIt: "Drop it in the folder that just opened.",
   busyFolder: "It is being made right now, so the folder for it wasn't opened: once it waits for you, say \"how are the Reel Kit edits going?\" again and that folder opens.",
   pageStillUp: "Your storyboard is still open on this Mac and couldn't be closed, so nothing was started: ask Jason.",
@@ -534,6 +545,8 @@ export const EDIT_SAY = Object.freeze({
   rendered: "it is rendered.",
   renderFailed: "it is built, but its last render didn't pass Reel Kit's own checks, so nothing was kept as an export: ask Jason.",
   renderBroke: "it is built, but its last render didn't finish, so nothing was kept as an export: ask Jason.",
+  renderStopped: "it is built, but its last render was stopped before it finished (the Mac restarted or logged out, or its run was stopped), so nothing was kept as an export: say \"render\" again.",
+  renderWaited: "it is built, but its last render waited hours for this Mac while another Reel Kit job held it, so it didn't render: say \"render\" again.",
   renderUnrecorded: "it is built, and its last render finished, but its record couldn't be written, so nothing was kept as an export: ask Jason.",
   renderOdd: "it is built, but its last render didn't come out as Reel Kit makes one, so nothing was kept as an export: ask Jason.",
   renderPlanted: "it is built, but something that isn't Reel Kit's was found in its project, so it wasn't rendered: ask Jason.",
@@ -701,13 +714,15 @@ function notReady(ctx) {
 /** Start the detached half `reelkit --now <folder> <args…>`: the pid of the run it started, or undefined. */
 const startJob = (ctx, found, args) => startDetached(ctx, { command: "reelkit", folder: found.name, args });
 
-/** Mark the project `dir` queued for `job` by the run `pid` her chat just started, before her chat is answered, so that a second ask is
-    refused while it waits: the run takes the mark for its own (runJob). A pid that is not one marks nothing. */
+/** Mark the project `dir` queued for `job` by the run `pid` her chat just started, with its start (`runner`: a number is used again,
+    seam-1; none when `ps` can't say it, and an earlier run's taken away), before her chat is answered, so that a second ask is refused
+    while it waits: the run takes the mark for its own (runJob). A pid that is not one marks nothing. */
 function markQueued(ctx, dir, job, pid, step) {
   if (!Number.isInteger(pid)) return;
   try {
     const state = readState(dir) ?? {};
-    writeState(dir, { ...state, state: "queued", job, step: step ?? state.step, pid, why: "", queuedAt: new Date(ctx.now()).toISOString() });
+    const start = (kitOf(ctx).startOf ?? processStart)(pid);
+    writeState(dir, { ...state, state: "queued", job, step: step ?? state.step, pid, runner: typeof start === "string" ? { pid, start } : undefined, why: "", queuedAt: new Date(ctx.now()).toISOString() });
   } catch {
     // The run marks it itself as it starts.
   }
@@ -736,15 +751,20 @@ async function startCommand(ctx, words, h) {
     ctx.say(unready);
     return 1;
   }
-  // Each part is put in the queue before its run is started (under this run's pid, then the run's own), so that a queue that can't be
-  // changed starts nothing, and a run that could not be started is taken out of it again.
+  // Each part is put in the queue before its run is started (under this run's pid, then the run's own, each with its start: a number is
+  // used again, seam-1), so that a queue that can't be changed starts nothing, and a run that could not be started is taken out of it again.
+  const startOf = kitOf(ctx).startOf ?? processStart;
+  const runnerOf = (pid) => {
+    const start = startOf(pid);
+    return typeof start === "string" ? { pid, start } : undefined;
+  };
   let started = 0;
   for (const key of asked.keys) {
     clearStart(ctx.home, found.name, key);
     const id = randomUUID();
-    const entry = { id, episode: record.id, key, version: null, mode, job: "edit", at: new Date(ctx.now()).toISOString(), pid: process.pid };
+    const entry = { id, episode: record.id, key, version: null, mode, job: "edit", at: new Date(ctx.now()).toISOString(), pid: process.pid, runner: runnerOf(process.pid) };
     try {
-      enqueue(ctx.home, entry, ctx.alive);
+      enqueue(ctx.home, entry, ctx.alive, startOf);
     } catch {
       ctx.say(EDIT_SAY.noQueue(key));
       continue;
@@ -752,7 +772,7 @@ async function startCommand(ctx, words, h) {
     const pid = startJob(ctx, found, ["start", key, mode, id]);
     if (!Number.isInteger(pid)) {
       try {
-        dequeue(ctx.home, id, ctx.alive);
+        dequeue(ctx.home, id, ctx.alive, startOf);
       } catch {
         // Its entry goes with this run, which is not running for long.
       }
@@ -760,7 +780,7 @@ async function startCommand(ctx, words, h) {
       continue;
     }
     try {
-      enqueue(ctx.home, { ...entry, pid }, ctx.alive);
+      enqueue(ctx.home, { ...entry, pid, runner: runnerOf(pid) }, ctx.alive, startOf);
     } catch {
       // The run takes the entry for its own as it starts (runJob, by its id); until then this run's pid holds it.
     }
@@ -819,6 +839,8 @@ function stateLine(status, state = null, dir = null) {
     if (last?.why === "record") return EDIT_SAY.renderUnrecorded;
     if (last?.why === "odd") return EDIT_SAY.renderOdd;
     if (last?.why === "planted") return EDIT_SAY.renderPlanted;
+    if (last?.why === "waited") return EDIT_SAY.renderWaited;
+    if (last?.why === "stopped") return EDIT_SAY.renderStopped;
     if (last && typeof last.why === "string" && last.why !== "") return EDIT_SAY.renderBroke;
     return EDIT_SAY.ready;
   }
@@ -833,7 +855,7 @@ async function editStatus(ctx, words, h) {
   const got = h.episodeFor(ctx, words, { newerEnds: 1 });
   if (!got.found) return got.code;
   const { found, record } = got;
-  const waiting = queuedOf(ctx.home, record.id, ctx.alive);
+  const waiting = queuedOf(ctx.home, record.id, ctx.alive, kitOf(ctx).startOf ?? processStart);
   const edits = editsOf(ctx, found, record);
   const unstarted = startResults(ctx.home, found.name, record).filter((r) => !waiting.some((j) => j.key === r.key));
   if (!waiting.length && !edits.length && !unstarted.length) {
@@ -852,7 +874,8 @@ async function editStatus(ctx, words, h) {
     const needs = (status?.needs ?? []).filter((n) => n && typeof n.text === "string" && typeof n.beat === "string");
     if (!needs.length) continue;
     for (const need of needs) ctx.say(`  ${need.beat}: ${need.text}`);
-    ctx.say(openFromYou(ctx, edit.dir, status));
+    // The worker's line for an edit made without the cutout asks her for nothing to send (cutout-serve-1): no folder for it alone.
+    if (needs.some((need) => !Object.values(CUTOUT_LEFT_OUT).includes(need.text))) ctx.say(openFromYou(ctx, edit.dir, status));
   }
   return 0;
 }
@@ -1042,6 +1065,9 @@ async function storyboardCommand(ctx, words, h) {
   }
   const page = pageOf(ctx.home, edit.slug);
   if (!page) return refuse(ctx, STORYBOARD_SAY.unread);
+  // Shown: the Mac is not quiet for the hour after (seam-7), as Studio can't see the side panel. A note that can't be written leaves
+  // the chat's ten minutes alone to hold it.
+  noteShown({ home: ctx.home, now: ctx.now() });
   ctx.say(publishLine(page));
   ctx.say((page.url ? STORYBOARD_SAY.again : STORYBOARD_SAY.first)(editSaid(edit.key, edit.mode, edit.version)));
   return 0;
@@ -1049,7 +1075,8 @@ async function storyboardCommand(ctx, words, h) {
 
 /** The local page's port, address and record: one at a time on this Mac. */
 const LOCAL_URL = PAGE_URL;
-const localFile = (home) => join(home, "Library", "Application Support", "BRIMM Video", "storyboard-local.json");
+// The record is busy.js's to name and read: the quiet check reads it too (seam-7).
+const localFile = localPageFile;
 const localLog = (home) => join(home, "Library", "Application Support", "BRIMM Video", "storyboard-local.log");
 /** The sandbox-exec profile the local page runs in (reel-kit-profile.js pageProfile), written whole before each start, in Studio's own
     place, out of any worker's reach. */
@@ -1132,6 +1159,8 @@ async function localPage(ctx, edit) {
         text = "";
       }
       if (text.split("\n").some((line) => line.startsWith(up))) {
+        // Shown: the hour after holds the Mac from being quiet too, beside the page itself while it is up (seam-7).
+        noteShown({ home: ctx.home, now: ctx.now() });
         (kit.open ?? ((url) => spawnSync("/usr/bin/open", [url], { encoding: "utf8", timeout: 10000 })))(LOCAL_URL);
         ctx.say(STORYBOARD_SAY.local);
         ctx.say(STORYBOARD_SAY.localHow);
@@ -1152,20 +1181,6 @@ const localLock = (home) => join(home, "Library", "Application Support", "BRIMM 
     so that a test can let another command run whole in that moment. Null outside a test. */
 export const localHooks = { beforeLock: null };
 
-/** Whether the process `pid`, which the local page's lock names, is still the run that took it: it is alive, and it did not start
-    after the lock was taken (the lock's own time). A number is used again: a run that died while it held the lock would
-    otherwise hold it for as long as whatever got its number lives, and her go, the one way an edit is built, would be told to
-    wait for ever. What can't be read (its start, the lock's time) counts as holding still. */
-const holdsLocal = (ctx, lock) => (pid) => {
-  if (!ctx.alive(pid)) return false;
-  try {
-    const began = Date.parse((kitOf(ctx).startOf ?? processStart)(pid) ?? "");
-    return !(Number.isFinite(began) && began > statSync(lock).mtimeMs);
-  } catch {
-    return true;
-  }
-};
-
 /** Run `fn` while this run holds the Mac's lock for the local page, and give what it gives; or, while another run holds it, say so
     in her words (EDIT_SAY.pageBusy) and give 1, having run nothing. When the lock can't be made at all (its folder or its file can't
     be written: no other run is in the way, and saying it again won't help), say that in a line of its own that sends her to Jason
@@ -1173,14 +1188,16 @@ const holdsLocal = (ctx, lock) => (pid) => {
     way at once: a local page's start (the page before it closed, the new one started and recorded), her go, and a revise (each
     closes its edit's page, then starts its job and marks it queued). Without it, two starts at one moment left a page that no
     record names, and a go beside a start left a page serving the folder its job writes. A lock a run that died left is taken
-    over (detached.js takeEpisodeLock), also when its number is another process's by now (holdsLocal). */
+    over (detached.js takeEpisodeLock), also when its number is another process's by now (detached.js holdsLock: a number is used
+    again, and a run that died holding the lock would otherwise hold it for as long as whatever got its number lives, and her go, the
+    one way an edit is built, would be told to wait for ever). */
 async function underLocalLock(ctx, fn) {
   if (localHooks.beforeLock) await localHooks.beforeLock();
   const lock = localLock(ctx.home);
   let held;
   try {
     mkdirSync(dirname(lock), { recursive: true });
-    held = takeEpisodeLock(lock, "reelkit storyboard local", holdsLocal(ctx, lock));
+    held = takeEpisodeLock(lock, "reelkit storyboard local", ctx.alive, { startOf: kitOf(ctx).startOf ?? processStart });
   } catch {
     return refuse(ctx, EDIT_SAY.pageNoLock);
   }
@@ -1192,63 +1209,14 @@ async function underLocalLock(ctx, fn) {
   }
 }
 
-/** When this Mac last started, in milliseconds, from what `sysctl -n kern.boottime` prints (`{ sec = 1764650000, usec = 0 } Tue Dec
-    2 …`); null for anything else. */
-export function bootTimeOf(text) {
-  const found = /^\{ sec = (\d+), usec = (\d+) \}/.exec(typeof text === "string" ? text : "");
-  return found ? Number(found[1]) * 1000 + Math.floor(Number(found[2]) / 1000) : null;
-}
+/** When this Mac last started, from what `sysctl -n kern.boottime` prints: busy.js's, which reads the page's record too. */
+export { bootTimeOf } from "./busy.js";
 
-/** When this Mac last started (bootTimeOf), or null when it can't be read. */
-function macStarted() {
-  try {
-    const ran = spawnSync("/usr/sbin/sysctl", ["-n", "kern.boottime"], { encoding: "utf8", timeout: 5000, env: { LC_ALL: "C" } });
-    return ran.status === 0 ? bootTimeOf(ran.stdout) : null;
-  } catch {
-    return null;
-  }
-}
-
-/** What this Mac's record says of its local page, against the processes now. With `dir`, of the page that serves that edit.
-    - { state: "none" }: no page is up. There is no record, or it names another edit's page, or its process has gone, or that number
-      is surely another process now (another start). Or the record can't be read, or holds no start, and was written before this
-      Mac last started (`bootedAt`, a test's, or the system's own: macStarted): no page started before then can be up now. That is
-      the record a Mac that lost its power just after writing it may be left with, and without this it would hold up her go, every
-      revise and every new page until someone took it away by hand. Only the record's own time is trusted for this, and only for a
-      record that can be told no other way: a record that can be read is judged by its process, as below.
-    - { state: "it", pid, start }: the page is up, and surely that process still (its pid and its start).
-    - { state: "unknown" }: a page may be up, and it can't be told: the record is there and can't be read, or it holds no start,
-      and was written since this Mac last started, or when that was can't be read; or the start of its process can't be read now. */
+/** What this Mac's record says of its local page, against the processes now: busy.js localPageNow, by which the quiet check reads it
+    too (seam-7), with this run's `alive`, `startOf` and the kit's `bootedAt` (a test's) or the system's own. With `dir`, of the page
+    that serves that edit. { state: "none" }, { state: "it", pid, start } or { state: "unknown" }, as localPageNow says. */
 function localNow(ctx, startOf, dir) {
-  let at;
-  try {
-    at = lstatSync(localFile(ctx.home));
-  } catch (e) {
-    return { state: e.code === "ENOENT" ? "none" : "unknown" };
-  }
-  // Whether the record was written before this Mac last started (false when that can't be read): then it names nothing that is up.
-  const beforeStart = () => {
-    let started = null;
-    try {
-      started = (kitOf(ctx).bootedAt ?? macStarted)();
-    } catch {
-      started = null;
-    }
-    return Number.isFinite(started) && at.mtimeMs < started;
-  };
-  let left;
-  try {
-    left = JSON.parse(readCapped(localFile(ctx.home), 64 * 1024) ?? "null");
-  } catch {
-    left = null;
-  }
-  if (!left || typeof left !== "object" || !Number.isInteger(left.pid) || left.pid <= 1) return { state: beforeStart() ? "none" : "unknown" };
-  if (dir !== undefined && left.dir !== dir) return { state: "none" };
-  if (!ctx.alive(left.pid)) return { state: "none" };
-  if (typeof left.start !== "string") return { state: beforeStart() ? "none" : "unknown" };
-  const now = startOf(left.pid);
-  if (typeof now !== "string") return { state: "unknown" };
-  return now === left.start ? { state: "it", pid: left.pid, start: left.start } : { state: "none" };
+  return localPageNow({ home: ctx.home, alive: ctx.alive, startOf, bootedAt: kitOf(ctx).bootedAt ?? macStarted, dir });
 }
 
 /** Close the local page this Mac started last, when it is surely that process still (localNow): nothing else is ever signalled. With
@@ -1327,7 +1295,7 @@ async function renderNow(ctx, { found, record }, [slug, ...more], h) {
   }
   const kit = kitOf(ctx);
   const render = kit.render ?? renderReelKit;
-  const given = Object.fromEntries(["run", "startOf", "wait", "every", "limit", "grace", "facts"].filter((k) => kit[k] !== undefined).map((k) => [k, kit[k]]));
+  const given = Object.fromEntries(["run", "startOf", "wait", "every", "waitMost", "limit", "grace", "facts"].filter((k) => kit[k] !== undefined).map((k) => [k, kit[k]]));
   // The sandbox program is always handed on: macOS's own on a Mac, a test's stand-in in a test (renderReelKit takes none by default).
   const ended = await render(ctx, { dir: edit.dir, entry: edit.entry }, { alive: ctx.alive, log: (line) => ctx.say(line), sandboxExec: kit.sandboxExec ?? SANDBOX_EXEC, ...given });
   ctx.say(`Reel Kit's render of ${slug} ${ended.ok ? "is done" : "made nothing to keep"}.${ended.why ? ` ${ended.why}` : ""}`);
@@ -1478,7 +1446,7 @@ async function appCommand(ctx, words, h) {
 /** What runJob is given, from a test's stand-ins (ctx.deps.reelKit) where it gives them, and the run's log. */
 function jobDeps(ctx, more = {}) {
   const kit = kitOf(ctx);
-  const given = Object.fromEntries(["claude", "startOf", "wait", "every", "limit", "grace", "facts", "run", "scaffoldDeps"].filter((k) => kit[k] !== undefined).map((k) => [k, kit[k]]));
+  const given = Object.fromEntries(["claude", "startOf", "wait", "every", "waitMost", "limit", "grace", "facts", "run", "scaffoldDeps", "claudeTmp"].filter((k) => kit[k] !== undefined).map((k) => [k, kit[k]]));
   // The sandbox program is always handed on: macOS's own on a Mac, a test's stand-in in a test (runJob takes none by default).
   return { alive: ctx.alive, log: (line) => ctx.say(line), sandboxExec: kit.sandboxExec ?? SANDBOX_EXEC, ...given, ...more };
 }
@@ -1530,7 +1498,7 @@ async function startNow(ctx, { found, record }, [key, mode, id, ...more], h) {
   const ended = await runJob(ctx, { job: "edit", episode: record.id, key, version: null, mode, queued: id, make: { found, record, key, mode, title } }, jobDeps(ctx, { scaffold: made }));
   if (ended.dir === null) {
     try {
-      writeFileWhole(startResultFile(ctx.home, found.name, key), `${JSON.stringify({ key, why: startWhyOf(ended.why), at: new Date(ctx.now()).toISOString() })}\n`);
+      writeFileWhole(startResultFile(ctx.home, found.name, key), `${JSON.stringify({ key, why: ended.why === "waited" ? EDIT_SAY.waited : startWhyOf(ended.why), at: new Date(ctx.now()).toISOString() })}\n`);
     } catch {
       // Said in the log alone, then.
     }

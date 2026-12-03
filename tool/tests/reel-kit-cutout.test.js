@@ -100,19 +100,22 @@ describe("the table admits exactly cutout.py's own call", () => {
       return [said.decision, said.why];
     };
     const assets = (w) => join(w.project, "assets");
+    // cutout.py's own call, in the edit's own folder, with the cut's files not as they must be: a word and a line of its own (M6), never
+    // "only as cutout.py asks for it", which it was. No assets/ at all: cut.py has not run yet.
+    assert.deepEqual(refusedFor((w) => rmSync(assets(w), { recursive: true })), ["refuse", "cutoutFiles"]);
     // assets/ a link: out of the project, or to another folder in it.
-    assert.deepEqual(refusedFor((w) => (rmSync(assets(w), { recursive: true }), symlinkSync(w.outside, assets(w)))), ["refuse", "cutout"]);
-    assert.deepEqual(refusedFor((w) => (rmSync(assets(w), { recursive: true }), symlinkSync(join(w.project, "public"), assets(w)))), ["refuse", "cutout"]);
+    assert.deepEqual(refusedFor((w) => (rmSync(assets(w), { recursive: true }), symlinkSync(w.outside, assets(w)))), ["refuse", "cutoutFiles"]);
+    assert.deepEqual(refusedFor((w) => (rmSync(assets(w), { recursive: true }), symlinkSync(join(w.project, "public"), assets(w)))), ["refuse", "cutoutFiles"]);
     // aroll.mp4 a link to her file, a folder, or not there.
-    assert.deepEqual(refusedFor((w) => (rmSync(join(assets(w), "aroll.mp4")), symlinkSync(join(w.outside, "her.mp4"), join(assets(w), "aroll.mp4")))), ["refuse", "cutout"]);
-    assert.deepEqual(refusedFor((w) => (rmSync(join(assets(w), "aroll.mp4")), mkdirSync(join(assets(w), "aroll.mp4")))), ["refuse", "cutout"]);
-    assert.deepEqual(refusedFor((w) => rmSync(join(assets(w), "aroll.mp4"))), ["refuse", "cutout"]);
+    assert.deepEqual(refusedFor((w) => (rmSync(join(assets(w), "aroll.mp4")), symlinkSync(join(w.outside, "her.mp4"), join(assets(w), "aroll.mp4")))), ["refuse", "cutoutFiles"]);
+    assert.deepEqual(refusedFor((w) => (rmSync(join(assets(w), "aroll.mp4")), mkdirSync(join(assets(w), "aroll.mp4")))), ["refuse", "cutoutFiles"]);
+    assert.deepEqual(refusedFor((w) => rmSync(join(assets(w), "aroll.mp4"))), ["refuse", "cutoutFiles"]);
     // A hard link is a plain file to a sandbox: aroll.mp4 with a second name (her file's) is not the edit's own picture.
-    assert.deepEqual(refusedFor((w) => (rmSync(join(assets(w), "aroll.mp4")), linkSync(join(w.outside, "her.mp4"), join(assets(w), "aroll.mp4")))), ["refuse", "cutout"]);
+    assert.deepEqual(refusedFor((w) => (rmSync(join(assets(w), "aroll.mp4")), linkSync(join(w.outside, "her.mp4"), join(assets(w), "aroll.mp4")))), ["refuse", "cutoutFiles"]);
     // subject.webm a link (HyperFrames renames its output over the name, so a link there would be replaced, but nothing is run through
     // one) or a folder.
-    assert.deepEqual(refusedFor((w) => symlinkSync(join(w.outside, "her.mp4"), join(assets(w), "subject.webm"))), ["refuse", "cutout"]);
-    assert.deepEqual(refusedFor((w) => mkdirSync(join(assets(w), "subject.webm"))), ["refuse", "cutout"]);
+    assert.deepEqual(refusedFor((w) => symlinkSync(join(w.outside, "her.mp4"), join(assets(w), "subject.webm"))), ["refuse", "cutoutFiles"]);
+    assert.deepEqual(refusedFor((w) => mkdirSync(join(assets(w), "subject.webm"))), ["refuse", "cutoutFiles"]);
     // The project itself reached by a link is judged by its real path, as every call is: it is the project, and runs.
     const w = world();
     const link = join(w.home, "a-link");
@@ -126,12 +129,15 @@ describe("the table admits exactly cutout.py's own call", () => {
     assert.equal(hooked(w, join(w.project, "public"), [...CUTOUT_WORDS]), "deny");
   });
 
-  it("says why in one plain line each: any other background removal, and a Mac whose cutout isn't set up", () => {
+  it("says why in one plain line each: any other background removal, cutout.py's own before the cut is there, and a Mac whose cutout isn't set up", () => {
     assert.match(hfRefusal("cutout"), /^Studio's Reel Kit worker [^\n]+cutout\.py/);
     assert.match(hfRefusal("cutoutMissing"), /^Studio's Reel Kit worker [^\n]+set up/);
     assert.match(hfRefusal("cutoutMissing"), /install/);
-    for (const line of [hfRefusal("cutout"), hfRefusal("cutoutMissing")]) assert.ok(!line.includes("\n") && line.length < 220, line);
-    assert.notEqual(hfRefusal("cutout"), hfRefusal("cutoutMissing"));
+    assert.match(hfRefusal("cutoutFiles"), /^Studio's Reel Kit worker makes the cutout only from the cut in assets\/: aroll\.mp4 a plain file of its own \(run cut\.py first\)/);
+    const lines = [hfRefusal("cutout"), hfRefusal("cutoutMissing"), hfRefusal("cutoutFiles")];
+    for (const line of lines) assert.ok(!line.includes("\n") && line.length < 220, line);
+    assert.equal(new Set(lines).size, 3);
+    assert.match(hfSaid(["remove-background", "S3CRET"], "cutoutFiles"), /^remove-background, the cut is not there yet, or its files are not plain ones$/);
     assert.match(hfSaid(["remove-background", "S3CRET"], "cutoutMissing"), /^remove-background, .*set up/);
     assert.doesNotMatch(hfSaid(["remove-background", "S3CRET"], "cutout"), /S3CRET/);
   });
@@ -169,6 +175,13 @@ describe("the cutout's profile", () => {
     assert.equal(lines[1], "(deny default)");
   });
 
+  it("reads no preference domain of hers (RENDER-3)", () => {
+    // `(allow user-preference-read)` let it read any of her preference domains through cfprefsd (the 2 December review: the same 96,830
+    // bytes of Finder's as under the render's profiles, with the cutout's home as HOME). HyperFrames' background removal is node,
+    // onnxruntime and ffmpeg: none of them needs one. cfprefsd's two services stay named, and answer nothing without the line.
+    assert.ok(!cutoutProfile(given).split("\n").includes("(allow user-preference-read)"));
+  });
+
   it("reads exactly the model and onnxruntime-node of the cutout's home, and none of the rest of it", () => {
     const text = cutoutProfile(given);
     const reads = placesOf(text, "(allow file-read* ");
@@ -184,7 +197,7 @@ describe("the cutout's profile", () => {
     }
   });
 
-  it("runs only the programs it is given, one inside REEL_KIT_HOME by itself, and denies every gated place after them", () => {
+  it("reads only the programs it is given, one inside REEL_KIT_HOME by itself, and denies every gated place after them", () => {
     const text = cutoutProfile(given);
     const reads = placesOf(text, "(allow file-read* ");
     assert.ok(reads.subpath.includes("/opt/homebrew/Cellar/node/26.11.1"), "Studio's node, by the folder it is installed in");
@@ -199,6 +212,17 @@ describe("the cutout's profile", () => {
     const programs = lines.findIndex((line) => line.startsWith("(allow file-read* ") && line.includes(NODE.split("/bin/")[0]));
     const homeDeny = lines.findIndex((line) => line.startsWith("(deny file-read* ") && line.includes(`(subpath "${FIXED}")`));
     assert.ok(homeDeny > 0 && programs > homeDeny, "the home is denied, then the programs read back");
+  });
+
+  it("starts only the programs it is given, each by its real path: no other program on the Mac (cutout-serve-5)", () => {
+    // A bare `(allow process-exec)` let the code under it start any program on the Mac, one it could not even read among them
+    // (/usr/bin/defaults, /usr/bin/security, a script in the project): reading a program is not what starting it needs. HyperFrames'
+    // background removal starts ffmpeg and ffprobe, no shell; sandbox-exec starts Studio's node. As the local page's profile names its
+    // Python.
+    const lines = cutoutProfile(given).split("\n").filter((line) => /^\((allow|deny) process-exec/.test(line));
+    assert.deepEqual(lines, [`(allow process-exec (literal "${NODE}") (literal "${OWN_FFMPEG}") (literal "${rkHome}/tools/ffmpeg-9.0.2/ffprobe"))`]);
+    // Given none, it starts none: not even a bare line to fall back on.
+    assert.ok(!cutoutProfile({ ...given, programs: [] }).split("\n").some((line) => /process-exec/.test(line)));
   });
 
   it("writes only the project and the run's temp folder, never Studio's own names there, and never takes either away", () => {
@@ -235,14 +259,72 @@ describe("the cutout's profile", () => {
 describe("what the worker is told of the cutout", () => {
   const text = readFileSync(new URL("../reel-kit/WORKER.md", import.meta.url), "utf8").replace(/\s+/g, " ");
 
-  it("no longer says the cutout is refused, and gives cutout.py the whole ten minutes a command may have", () => {
+  it("no longer says the cutout is refused, and runs cutout.py once, in the foreground, with the ten minutes every command has", () => {
     assert.doesNotMatch(text, /can't make the cutout yet|For now Studio refuses the background removal/);
-    assert.match(text, /pass a `timeout` of 600000 with (`[^`]+`, )+`cutout\.py`/);
+    assert.match(text, /Every command has ten minutes/);
+    assert.match(text, /Run the cutout \(`cutout\.py`\) once, in the foreground, when anything goes behind the head/);
   });
 
-  it("says what a refusal of the cutout means, and what to do when it is stopped for time", () => {
+  it("says what a refusal of the cutout means, how long it takes here, and what to do when it is moved to the background (RK7-1)", () => {
     assert.match(text, /cutout isn't set up on this Mac/);
-    assert.match(text, /about 7 seconds for each second/);
-    assert.match(text, /refused or stopped for time is a refused step/);
+    assert.match(text, /Here it runs on the CPU, 7 to 13 seconds for each second of the cut/);
+    assert.match(text, /If it is moved to the background, go on to beats, and before build look for `PROJECT\/public\/subject\.webm`, which `cutout\.py` writes last/);
+  });
+
+  it("goes on with nothing behind the head when the cutout can't be made, and says so on the storyboard in one line (cutout-serve-1)", async () => {
+    // Jason's call (2 Dec): "Go on without it". A cutout that was refused (a Mac where it isn't set up), failed, or wasn't there by the
+    // end of build was a refused step: the edit stopped at cut, her line said "carry on", and each carry on met it again. Nobody was
+    // told why.
+    const { CUTOUT_LEFT_OUT } = await import("../reel-kit-worker-tools.js");
+    const cut = text.slice(text.indexOf("### cut (Reel Kit's step 2)"), text.indexOf("### beats (Reel Kit's step 3)"));
+    assert.ok(cut.startsWith("### cut"), cut);
+    assert.doesNotMatch(cut, /refused step/);
+    assert.match(cut, /A cutout that is refused, that fails, or whose `subject\.webm` is still not there when the rest of build is done stops nothing: never run it again in this job, take out of `edit\.py` everything that needs the matte \(`public\/subject\.webm`\): everything behind the head, /);
+    // Her one line: at the top of the storyboard ("What I need from you") and in `reelkit status`, word for word, which one by what
+    // work/cutout.log ends with; and gone again once a version has the cutout.
+    assert.deepEqual(Object.keys(CUTOUT_LEFT_OUT).sort(), ["missing", "unfinished"]);
+    const rule = `Put one line in \`NEEDS\`, on \`p01\`, word for word: "${CUTOUT_LEFT_OUT.missing}" when \`PROJECT/work/cutout.log\` ends with Studio's line that the cutout isn't set up on this Mac, else "${CUTOUT_LEFT_OUT.unfinished}". Take it out of a later version made with the cutout.`;
+    assert.ok(cut.includes(rule), cut);
+    for (const line of Object.values(CUTOUT_LEFT_OUT)) {
+      // True of every mode: hi-fi's type and lo-fi's artifacts behind the head, and showcase's room and the effects that need the matte.
+      assert.match(line, /^Nothing in this edit goes behind you or needs you cut out of the picture: cutting you out /);
+      assert.match(line, / Ask Jason; there's nothing to send\.$/);
+      assert.ok(!line.includes("\n") && line.length < 200, line);
+      assert.doesNotMatch(line, /carry on/i);
+    }
+    assert.match(CUTOUT_LEFT_OUT.missing, /isn't set up on this Mac/);
+    assert.match(CUTOUT_LEFT_OUT.unfinished, /didn't finish/);
+    // The rule for a Reel Kit script stopped by a HyperFrames failure, which cutout.py is, says the cutout is the one that stops nothing.
+    assert.match(text, /report the failure in your status file and stop, as for a refused step\. The cutout alone stops nothing: the cut step says how to go on without it\./);
+  });
+
+  it("in a showcase edit also leaves out the room and every effect that needs the matte, and picks none of them until it is there (cutout-serve-1)", () => {
+    // The coordinating session's call under Jason's "Go on without it": without subject.webm, plate.py stops ("needs the speaker's
+    // matte first"), and the effects that read the matte fail, so a showcase edit could still stop, at build, at every carry on.
+    const step = (from, to) => text.slice(text.indexOf(from), text.indexOf(to));
+    const cut = step("### cut (Reel Kit's step 2)", "### beats (Reel Kit's step 3)");
+    const beats = step("### beats (Reel Kit's step 3)", "### build (Reel Kit's step 4, then its build)");
+    const build = step("### build (Reel Kit's step 4, then its build)", "### sound (Reel Kit's step 5)");
+    assert.ok(cut.includes("take out of `edit.py` everything that needs the matte (`public/subject.webm`): everything behind the head, the room (`plate.py`, `plate_finish.py`), and every effect whose supply column in `KIT/fx/LIBRARY.md` or whose README asks for the matte or `subject.webm`, or whose own script uses `fxlib.alpha`, `fxlib.rgba` or `fxlib.scene`; and build the edit without them."), cut);
+    assert.ok(beats.includes("While `PROJECT/public/subject.webm` is not there (the cutout is still running, or can't be made), pick nothing that needs the matte: not the room, and no effect the cut step says needs it."), beats);
+    assert.ok(build.includes("Layered effects (the room, tracks, depth) as Reel Kit's step 4: the room and every effect the cut step says needs the matte only once `PROJECT/public/subject.webm` is there, and never without it;"), build);
+  });
+
+  it("in a showcase edit runs tracks and depth whether or not the matte is there (cutout-serve-1, R3-6)", () => {
+    // The kit's pipeline/track.py reads public/clean.mp4 and timeline.json, and pipeline/depth.py a frame or the clip: neither reads
+    // subject.webm. blade-slice and predict-keys need track.py and no matte, so the build line must not hold them back with the room.
+    const layered = text.slice(text.indexOf("- Layered effects"), text.indexOf("- Then `build.py"));
+    assert.ok(layered.includes("tracks (`track.py`) and depth (`depth.py`) need no matte and run either way."), layered);
+    assert.doesNotMatch(layered, /none of them without it/);
+  });
+
+  it("says it prints only \"loading the model\" until it ends, and that its failure and Studio's line are in work/cutout.log (cutout-serve-3, RK7-9)", () => {
+    // Studio's npx hands HyperFrames' output over only once a call has ended, so cutout.py, which reads its progress from its log as it
+    // is written, prints its first line every 30 seconds to the end; and on any failure it ends 1 with its own words, never 126 or
+    // Studio's line, which only the log holds.
+    assert.match(text, /It prints "cutout: loading the model" every 30 seconds until it ends, whatever frame it is on: that is no fault, and says nothing of how far it has got\./);
+    assert.match(text, /When it fails it says only "remove-background failed \(see …\/work\/cutout\.log\)" and ends 1, never 126: Studio's line \(a refusal, or the cutout not set up on this Mac\) and what HyperFrames said are in `PROJECT\/work\/cutout\.log`, written once it has ended \(it is empty while it runs\)\. Read it, and give its last line in the line you end with\./);
+    // Where WORKER.md first speaks of Studio's line for the cutout, it says where that line is.
+    assert.match(text, /when the cutout isn't set up on this Mac yet, Studio refuses it in a line that says so, which `cutout\.py` keeps in `PROJECT\/work\/cutout\.log` \(see the cut step\)\./);
   });
 });

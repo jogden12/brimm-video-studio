@@ -17,7 +17,7 @@ import { appVersionFile } from "../app-version.js";
 import { NOT_FOR_SESSION } from "../gate.js";
 import { projectFiles } from "../project.js";
 import { kitDir, venvPython } from "../reel-kit.js";
-import { markReady, standInSandbox } from "./reel-kit-ready.js";
+import { markReady, standInClaudeTmp, standInSandbox } from "./reel-kit-ready.js";
 import { EDIT_SAY, notesFile } from "../reel-kit-commands.js";
 import { REEL_KIT_LINE, compositionFingerprint, entryOf, readState, writeState } from "../reel-kit-project.js";
 import { RENDER_SAY, renderWhy } from "../reel-kit-render.js";
@@ -75,7 +75,7 @@ function world({ record = {}, state = {}, open = "opened", app = "writes", plist
   writeFileSync(venvPython(t.home), "#!/bin/sh\n");
   markReady(t.home);
   // The stand-in for sandbox-exec, which every call on this Mac is given (reelkit lays a test's own stand-ins over it).
-  t.ctx.deps.reelKit = { sandboxExec: standInSandbox(t.home) };
+  t.ctx.deps.reelKit = { sandboxExec: standInSandbox(t.home), claudeTmp: standInClaudeTmp(t.home) };
   const live = new Set();
   let next = 50000;
   t.ctx.deps.start = (cmd, args) => {
@@ -355,7 +355,7 @@ describe("the app's own writes in public/", () => {
     assert.deepEqual(hfRuns(w).length, 2);
     // A job of the worker's is refused for an opened project before anything is marked, looked at or run.
     const before = readFileSync(join(w.dir, "studio.json"), "utf8");
-    const ended = await runJob(w.t.ctx, { dir: w.dir, job: "revise", notes: [{ beat: "p02", text: "Shorter." }] }, { claude: claudeOf(w), run, alive: w.t.ctx.deps.alive, sandboxExec: w.t.ctx.deps.reelKit.sandboxExec, every: 20, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))) });
+    const ended = await runJob(w.t.ctx, { dir: w.dir, job: "revise", notes: [{ beat: "p02", text: "Shorter." }] }, { claude: claudeOf(w), run, alive: w.t.ctx.deps.alive, sandboxExec: w.t.ctx.deps.reelKit.sandboxExec, claudeTmp: w.t.ctx.deps.reelKit.claudeTmp, every: 20, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))) });
     assert.deepEqual([ended.state, ended.why], ["ready", "opened"]);
     assert.equal(readFileSync(join(w.dir, "studio.json"), "utf8"), before);
     assert.ok(existsSync(join(w.dir, "public", ".claude", "settings.local.json")));

@@ -155,7 +155,6 @@ describe("the one table for HyperFrames: the hook's and Studio's own, exactly th
       [card, [...CARD, "c1.mp4", "--docker"]], [card, [...CARD, "c1.mp4", "--composition", "other.html"]], [card, [...CARD, "c1.mp4", "-c", "other.html"]],
       [card, [...CARD, "c1.mp4", "--variables-file", "v.json"]], [card, [...CARD, "c1.mp4", "--batch", "b.json"]], [card, [...CARD, "c1.mp4", "--frames-cache-dir", "x"]],
       [card, [...CARD, "c1.mp4", "--debug"]], [card, [...CARD, "c1.mp4", "--skill", "x"]], [card, [...CARD, "c1.mp4", "--resume"]],
-      [card, ["render", "--format", "png-sequence", "--quiet", "-w", "3", "-o", "frames"]],
       [card, [...CARD, "c1.mp4", "--cloud"]], [card, [...CARD, "c1.mp4", "--publish"]], [card, [...CARD, "c1.mp4", "--upload"]], [card, [...CARD, "c1.mp4", "--provider=lambda"]],
       [card, [...CARD, "c1.mp4", "--url", "https://example.com"]],
       [card, ["render", "-o=c1.mp4"]], [card, ["render", "--output=c1.mp4"]],
@@ -168,6 +167,9 @@ describe("the one table for HyperFrames: the hook's and Studio's own, exactly th
       assert.equal(why(w, at, args), "words", args.join(" "));
       assert.equal(hooked(w, at, args), "deny", `the hook: ${args.join(" ")}`);
     }
+    // The png-sequence format in a card's folder: served in a pass's folder of layer-explode's alone, so the folder is what is wrong (E2).
+    const frames = ["render", "--format", "png-sequence", "--quiet", "-w", "3", "-o", "frames"];
+    assert.deepEqual([said(w, card, frames), why(w, card, frames), hooked(w, card, frames)], ["refuse", "folder", "deny"]);
     // What it does admit beyond the bare shapes: the long names, any order, a card's workers, and --no-end left out.
     for (const [at, args] of [
       [pub, ["snapshot", "--describe", "false", "--at", "0,1.5"]],
@@ -218,10 +220,10 @@ describe("the one table for HyperFrames: the hook's and Studio's own, exactly th
         assert.equal(hooked(w, join(w.project, at), [command]), "deny", command);
       }
     }
-    // cutout.py's own call, in the project's top, with no picture cut there to cut out: refused by the cutout's own line (the shapes the
-    // cutout runs in are tests/reel-kit-cutout.test.js's).
+    // cutout.py's own call, in the project's top, with no picture cut there to cut out: refused in the line for a cut that is not there
+    // yet (M6; the shapes the cutout runs in are tests/reel-kit-cutout.test.js's).
     const cutout = hfDecision({ cwd: w.project, args: ["remove-background", "assets/aroll.mp4", "-o", "assets/subject.webm", "--quality", "best"] }, w.ctx);
-    assert.deepEqual([cutout.decision, cutout.why], ["refuse", "cutout"]);
+    assert.deepEqual([cutout.decision, cutout.why], ["refuse", "cutoutFiles"]);
     assert.match(hfRefusal("cutout"), /cutout/);
     assert.match(hfRefusal("cutout"), /^Studio's Reel Kit worker /);
     const browser = hfDecision({ cwd: join(w.project, "fx", "f1"), args: ["browser", "path"] }, w.ctx);
@@ -561,6 +563,64 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
     }
   });
 
+  it("stops a cutout past a limit of its own, long before any other call's, and answers 124 in Studio's line (cutout-serve-6)", async () => {
+    // A cutout's asker no longer ends at ten minutes (Claude Code 2.1.334 moves its command to the background, where it runs on: RK7-1),
+    // and the asker is whatever pid the request names: Studio's own limit is what stops it.
+    const { CUTOUT_MS, HF_MS } = await import("../reel-kit-hf.js");
+    assert.ok(CUTOUT_MS > 10 * 60 * 1000 && CUTOUT_MS < 15 * 60 * 1000, "a little over the ten minutes a worker's command may ask for");
+    assert.ok(CUTOUT_MS < HF_MS);
+    const s = serving({ cutout: cutoutSetUp, deps: { cutoutLimit: 1500 } });
+    try {
+      cut(s);
+      const pub = join(s.project, "public");
+      writeFileSync(join(s.project, "stand-in-wait"), "");
+      writeFileSync(join(pub, "stand-in-wait"), "");
+      const check = s.request(pub, ["check"]);
+      const id = s.request(s.project, [...CUTOUT_WORDS]);
+      await until(() => s.answered(id));
+      assert.equal(s.answer(id).code, "124");
+      assert.match(s.answer(id).err, /Studio stopped HyperFrames: it ran too long\.\n$/);
+      const pid = await pidOnceIn(s.project, "pid.txt");
+      await until(() => !isRunning(pid));
+      // Every other call keeps the job's limit: the check, started beside it, still runs.
+      assert.ok(!s.answered(check));
+      assert.ok(isRunning(await pidOnceIn(pub, "pid.txt")));
+    } finally {
+      await s.server.stop();
+    }
+  });
+
+  it("runs one cutout at a time: a second waits its turn while one runs, and every other call goes past it (cutout-serve-6)", async () => {
+    // Each is a background removal on every core, about 1.5 GB by HyperFrames' own figure: eight at once (HF_AT_ONCE) would leave the
+    // Mac slow for as long as the job lives.
+    const s = serving({ cutout: cutoutSetUp });
+    const first = asker();
+    try {
+      cut(s);
+      const pub = join(s.project, "public");
+      writeFileSync(join(s.project, "stand-in-wait"), "");
+      s.request(s.project, [...CUTOUT_WORDS], { pid: first.pid });
+      await until(() => existsSync(join(s.project, "pid.txt")));
+      const second = s.request(s.project, [...CUTOUT_WORDS]);
+      const check = s.request(pub, ["check"]);
+      await until(() => s.answered(check));
+      assert.equal(s.answer(check).code, "0", "a check goes past the cutout waiting its turn");
+      await new Promise((r) => setTimeout(r, 200));
+      assert.ok(!s.answered(second));
+      const cutouts = () => s.hfRuns().filter((r) => r.args[0] === "remove-background").length;
+      assert.equal(cutouts(), 1, "the second has not started");
+      // The first's asker ends: the first is stopped, and the second's turn comes.
+      rmSync(join(s.project, "stand-in-wait"));
+      await first.end();
+      await until(() => s.answered(second));
+      assert.equal(s.answer(second).code, "0");
+      assert.equal(cutouts(), 2);
+    } finally {
+      await first.end();
+      await s.server.stop();
+    }
+  });
+
   it("judges the cutout again when its turn comes: a picture swapped for a link to hers by then is not cut out", async () => {
     const s = serving({ cutout: cutoutSetUp, deps: { atOnce: 1 } });
     const first = asker();
@@ -579,7 +639,7 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
       await first.end();
       await until(() => s.answered(waiting));
       assert.equal(s.answer(waiting).code, "126");
-      assert.equal(s.answer(waiting).err, `${hfRefusal("cutout")}\n`);
+      assert.equal(s.answer(waiting).err, `${hfRefusal("cutoutFiles")}\n`);
       assert.equal(s.hfRuns().length, 1);
     } finally {
       await first.end();
