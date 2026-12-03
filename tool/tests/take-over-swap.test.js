@@ -288,6 +288,9 @@ describe("the swap", () => {
       assert.deepEqual(inDir(w), [OLD_NAME]);
       assert.equal(buildIn(w.at(OLD_NAME)), "4");
       assert.deepEqual(inTrash(w), []);
+      // A mend whose put-back is refused again says the copy is still stranded, not that a rename failed.
+      assert.equal(w.mend(), "stranded");
+      assert.deepEqual(inDir(w), [OLD_NAME]);
       // The next run's mend puts it back.
       w.fail.clear();
       assert.equal(w.mend(), "put-back");
@@ -368,12 +371,30 @@ describe("the next run's mend", () => {
       assert.deepEqual(w.ran, []);
     });
     withWorld((w) => {
-      // Its rename refused: the old copy stays as it was.
+      // Its put-back refused: "stranded", and the old copy stays as it was, hidden, with nothing at the app's name.
       w.made(w.at(OLD_NAME), 4);
       w.fail.set(keyOf("rename", OLD_NAME, APP_FILE), "EPERM");
-      assert.equal(w.mend(), "failed");
+      assert.equal(w.mend(), "stranded");
       assert.deepEqual(inDir(w), [OLD_NAME]);
       assert.equal(buildIn(w.at(OLD_NAME)), "4");
+      assert.deepEqual(w.ran, []);
+      // A staged copy whose set-aside is refused as well: "stranded" still, which says more than "failed" would.
+      w.made(join(w.dir, TRASH_STAGE, APP_FILE), 3);
+      w.fail.set(keyOf("rename", APP_FILE, oldAside(2)), "EPERM");
+      assert.equal(w.mend(), "stranded");
+      assert.deepEqual(inDir(w), [TRASH_STAGE, OLD_NAME].sort());
+      assert.equal(buildIn(join(w.dir, TRASH_STAGE, APP_FILE)), "3");
+      assert.equal(buildIn(w.at(OLD_NAME)), "4");
+    });
+    withWorld((w) => {
+      // A stranded copy beside a copy set aside: the one set aside still goes to the Trash.
+      w.made(w.at(OLD_NAME), 4);
+      w.made(w.at(oldAside(2)), 2);
+      w.fail.set(keyOf("rename", OLD_NAME, APP_FILE), "EPERM");
+      assert.equal(w.mend(), "stranded");
+      assert.deepEqual(inDir(w), [OLD_NAME]);
+      assert.deepEqual(inTrash(w), [APP_FILE]);
+      assert.equal(buildIn(join(w.home, ".Trash", APP_FILE)), "2");
     });
     withWorld((w) => {
       // The old copy aside beside the new one, as a stop before the Trash leaves it: to the Trash, under the app's own name.

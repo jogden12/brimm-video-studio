@@ -573,6 +573,26 @@ describe("take-over.js swap", () => {
     });
   });
 
+  // The next paste after a strand: the mend tries to put the hidden copy back, and macOS refuses that rename again. The swap does not
+  // go on into the empty place, since the same rename to the app's name was just refused, and its sentence says where the old copy
+  // is, rather than that it was left as it was.
+  it("an old copy left hidden whose put-back is refused again stops the swap, and says where it is", async () => {
+    await withWorld({ record: true }, async (w) => {
+      renameSync(w.old, join(w.apps, OLD_NAME));
+      w.fail.set(keyOf("rename", OLD_NAME, APP_FILE), "EPERM");
+      const { code, said, lines, ran } = await w.go(SWAP);
+      assert.equal(code, 0);
+      assert.deepEqual(said, ENDED);
+      assert.deepEqual(lines, [SAY.stuck("Applications"), "END failed"]);
+      assert.ok(lines.every((line) => !line.includes("left as it was")), lines.join("\n"));
+      assert.deepEqual(readdirSync(w.apps), [OLD_NAME], "the old copy, still hidden, alone");
+      assert.equal(buildIn(join(w.apps, OLD_NAME)), "4");
+      assert.deepEqual(w.log.filter((e) => e.kind === "copy"), [], "nothing is copied");
+      assert.ok(onlyLooked(ran), launchctl(ran).join("\n"));
+      unchanged(w, null, "stuck");
+    });
+  });
+
   it("a finish that fails keeps the new copy and its jobs loaded, and says to open the app once", async () => {
     await withWorld({ finishAnswer: { code: "root" } }, async (w) => {
       const { code, lines, ran } = await w.go(SWAP);

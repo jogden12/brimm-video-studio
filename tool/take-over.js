@@ -100,6 +100,7 @@ export const TAKE_OVER_SAY = Object.freeze({
   left: (place) => `An older copy in ${place} could not be put in the Trash, and was left where it was.`,
   hidden: (place) => `The older copy could not be put in the Trash, so it was left hidden in ${place}.`,
   stranded: (place) => `The new copy could not be put in place, and the old one could not be put back, so it is hidden in ${place}. Paste the line again, which puts it back.`,
+  stuck: (place) => `The older copy of BRIMM Video Studio is hidden in ${place}, and this Mac did not let it be put back, so nothing was changed. Ask Jason.`,
   early: "This Mac now takes early releases.",
   earlyNot: "This Mac's updates setting could not be written, so it stays as it was.",
   earlyLater: "This Mac has no settings yet, so it takes proven releases until it is set up."
@@ -605,9 +606,10 @@ function earlyWritten(home) {
  * 3. The wait for a free Mac (waitForQuiet), with the lock kept: it has been the holder's since begin.
  * 4. The target found again, and its build settled (settled).
  * 5. The marker written, and the Mac asked once more whether it is free: anything at work sends the swap back to 3, within the half
- *    hour. Then what a stopped run left in the target's folder is mended (mendSwap), the Mac judged again (refusals 3 and 4: a step
- *    down, or something else at the target), and the new copy put in place (swapIn), checked against the old copy's requirement
- *    when that names a team. The marker is written before each long step: each copy, check and Trash.
+ *    hour. Then what a stopped run left in the target's folder is mended (mendSwap): a hidden old copy whose put-back is refused
+ *    again stops the swap, as does a rename the mend could not make. Then the Mac is judged again (refusals 3 and 4: a step down,
+ *    or something else at the target), and the new copy put in place (swapIn), checked against the old copy's requirement when
+ *    that names a team. The marker is written before each long step: each copy, check and Trash.
  * 6. Every other copy in the two Applications folders goes to the Trash, but the copy in use, and a copy that is the folder the new
  *    copy is now in, however a listing spelt it.
  * 7. --updates early: the setting written on a Mac with settings, and a Mac with none told it waits.
@@ -652,6 +654,8 @@ async function swap(p) {
   }
 
   const mended = mendSwap({ dir: target.dir, home, fs: p.fs, trash });
+  // A hidden old copy whose put-back was refused again: the swap stops, since the same rename to the app's name was just refused.
+  if (mended === "stranded") return stop(TAKE_OVER_SAY.stuck(target.words), "failed");
   if (mended === "failed") return stop(TAKE_OVER_SAY.swapFailed, "failed");
   if (mended === "trashed") say(TAKE_OVER_SAY.trashed(target.words));
   const mac = macNow(p);

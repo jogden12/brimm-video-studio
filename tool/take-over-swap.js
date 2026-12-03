@@ -5,7 +5,8 @@
 // signature against the requirement of the copy it replaces) then proves it whole and Studio's own while the old copy is still in
 // place. Only then come two renames in the one folder, each done at once by the disk: the old copy aside to OLD_NAME, then the new
 // one over. So the Mac is without a copy in place only between those two renames, or, when the rename over fails and putting the
-// old copy back is refused too, until the line is pasted again, since the next run's mendSwap puts it back.
+// old copy back is refused too, until the line is pasted again, since the next run's mendSwap puts it back; when even that is
+// refused, the take-over stops there and says where the old copy is hidden.
 // Before the copy, the swap makes its own NEW_NAME in the folder and removes it again. The copy answers only true or false, and a
 // copy into a folder this account may not change fails like any other. So an account that may not change the folder (a standard
 // account, with Studio in /Applications) is refused there with EACCES, and a folder macOS guards with EPERM, before anything is
@@ -132,21 +133,23 @@ function setAside(fs, dir, path) {
   return false;
 }
 
-/** Mends what a stopped run left in `dir`, the folder a swap is about to work in, and gives "", "put-back", "trashed", "kept" or
+/** Mends what a stopped run left in `dir`, an Applications folder, and gives "", "put-back", "trashed", "kept", "stranded" or
     "failed". In order:
     1. A copy a stop left in TRASH_STAGE is renamed to the first free oldAside(n), and the folder, then empty, is removed.
     2. A NEW_NAME, only ever the swap's own, is removed whole.
-    3. An OLD_NAME with nothing at APP_FILE beside it is renamed back to APP_FILE ("put-back").
+    3. An OLD_NAME with nothing at APP_FILE beside it is renamed back to APP_FILE ("put-back"). When that rename fails, the old copy
+       stays hidden at OLD_NAME with nothing at APP_FILE ("stranded").
     4. An OLD_NAME beside a copy at APP_FILE goes to the Trash under the app's own name ("trashed"), or, when the Trash fails, is
        renamed to the first free oldAside(n) ("kept"), so that the swap's own name is free again.
     5. Each oldAside(n) that `fs.list(dir)` names goes to the Trash under the app's own name; one the Trash refuses stays, hidden,
        for the next run.
-    A rename refused in 1, 3 or 4 gives "failed", and what it would have moved stays as it was; else the outcome of 3 or 4, else "".
-    `fs` and `trash` are a test's stand-ins: by default the real files and trashCopy, which runs Apple's own trash program. It
-    never throws. */
+    "stranded" comes first, whatever else failed. Else a rename refused in 1 or 4 gives "failed", and what it would have moved stays
+    as it was; else the outcome of 3 or 4, else "". `fs` and `trash` are a test's stand-ins: by default the real files and trashCopy,
+    which runs Apple's own trash program. It never throws. */
 export function mendSwap({ dir, home, fs = NODE_FS, trash = trashCopy } = {}) {
   try {
     let refused = false;
+    let stranded = false;
     let outcome = "";
     const app = join(dir, APP_FILE);
     const stage = join(dir, TRASH_STAGE);
@@ -164,7 +167,7 @@ export function mendSwap({ dir, home, fs = NODE_FS, trash = trashCopy } = {}) {
     const old = join(dir, OLD_NAME);
     if (there(fs, old)) {
       if (!there(fs, app)) {
-        if (renamed(fs, old, app)) refused = true;
+        if (renamed(fs, old, app)) stranded = true;
         else outcome = "put-back";
       } else if (intoTrash(trash, old, home)) outcome = "trashed";
       else if (setAside(fs, dir, old)) outcome = "kept";
@@ -178,6 +181,7 @@ export function mendSwap({ dir, home, fs = NODE_FS, trash = trashCopy } = {}) {
     }
     const listed = new Set(Array.isArray(names) ? names : []);
     for (let n = 2; n <= 99; n++) if (listed.has(oldAside(n))) intoTrash(trash, join(dir, oldAside(n)), home);
+    if (stranded) return "stranded";
     return refused ? "failed" : outcome;
   } catch {
     return "failed";

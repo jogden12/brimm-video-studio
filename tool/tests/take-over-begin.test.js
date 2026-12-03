@@ -219,6 +219,7 @@ describe("take-over.js may and begin", () => {
       left: "An older copy in Applications could not be put in the Trash, and was left where it was.",
       hidden: "The older copy could not be put in the Trash, so it was left hidden in Applications.",
       stranded: "The new copy could not be put in place, and the old one could not be put back, so it is hidden in Applications. Paste the line again, which puts it back.",
+      stuck: "The older copy of BRIMM Video Studio is hidden in Applications, and this Mac did not let it be put back, so nothing was changed. Ask Jason.",
       early: "This Mac now takes early releases.",
       earlyNot: "This Mac's updates setting could not be written, so it stays as it was.",
       earlyLater: "This Mac has no settings yet, so it takes proven releases until it is set up."
@@ -236,7 +237,8 @@ describe("take-over.js may and begin", () => {
       trashed: say.trashed("Applications"),
       left: say.left("Applications"),
       hidden: say.hidden("Applications"),
-      stranded: say.stranded("Applications")
+      stranded: say.stranded("Applications"),
+      stuck: say.stuck("Applications")
     };
     assert.deepEqual(given, said);
     for (const [key, sentence] of Object.entries(given)) assert.doesNotMatch(sentence, /\bnode\b|Terminal|engine|Sparkle|\//, key);
