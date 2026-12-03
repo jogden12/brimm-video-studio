@@ -63,6 +63,7 @@ place_dirs=("${BRIMM_GET_APPLICATIONS:-/Applications}" "$HOME/Applications")
 place_words=("Applications" "your own Applications folder")
 already="BRIMM Video Studio is already being installed on this Mac. Wait for it to finish, then paste the line again."
 not_whole="The download did not come whole, so nothing was changed. Paste the line again."
+not_ready="BRIMM Video Studio's install folder on this Mac could not be made ready, so nothing was changed. Ask Jason."
 
 say() { print -r -- "$@" }
 
@@ -273,21 +274,22 @@ if [[ -e $settings ]]; then
 fi
 
 # 3. The install folder, and this script's own lock in it, so that two lines pasted at once never run together. A lock that is not
-# held is removed and made again, once. From here on the exit trap (tidy) lets it go.
+# held is removed and made again, once. From here on the exit trap (tidy) lets it go. An install folder or a lock that cannot be
+# made, or a lock that cannot take this run's number, says so in a sentence of its own.
 root="$HOME/Library/Application Support/BRIMM Video/install"
 lock=$root/get-studio.lock
-mkdir -p -- "$root" 2>/dev/null || stop "$not_whole"
+mkdir -p -- "$root" 2>/dev/null || stop "$not_ready"
 if ! mkdir -- "$lock" 2>/dev/null; then
   lock_held && stop "$already"
   rm -rf -- "$lock" 2>/dev/null
   if ! mkdir -- "$lock" 2>/dev/null; then
     [[ -d $lock ]] && stop "$already"
-    stop "$not_whole"
+    stop "$not_ready"
   fi
 fi
 if ! { print -r -- $$ > "$lock/pid" } 2>/dev/null; then
   rm -rf -- "$lock"
-  stop "$not_whole"
+  stop "$not_ready"
 fi
 own_run=0 handed_over=0
 trap tidy EXIT

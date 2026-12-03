@@ -47,6 +47,7 @@ const SAY = {
   downloading: (n) => `Downloading BRIMM Video Studio, build ${n}.`,
   notTheOne: "The download is not the one this line names, so nothing was changed.",
   notWhole: "The download did not come whole, so nothing was changed. Paste the line again.",
+  notReady: "BRIMM Video Studio's install folder on this Mac could not be made ready, so nothing was changed. Ask Jason.",
   untrusted: (what) => `The download is not a BRIMM Video Studio this line trusts (${what}), so nothing was changed.`,
   handing: "Handing over to the new copy.",
   notStarted: "macOS did not start the new copy, so nothing was changed.",
@@ -660,6 +661,45 @@ describe("get-studio.sh", { skip: notAMac }, () => {
       assert.ok(fresh[0].startsWith("5-"), fresh[0]);
       for (const name of ["4-1-1", "5-1-1"]) assert.equal(readFileSync(join(w.install, name, "left.txt"), "utf8"), "left by an earlier run\n");
     });
+  });
+
+  it("an install folder that cannot be made ready says so, and nothing is downloaded or loaded", () => {
+    // The install folder cannot be made (a file stands where its parent goes); its lock cannot be made (the folder cannot be
+    // written); or the lock's process number cannot be written (mkdir's stand-in makes the lock a folder that cannot be written).
+    const mkdir = `#!/bin/zsh -f\nif [[ $argv[-1] == */get-studio.lock ]]; then exec /bin/mkdir -m 0555 "$@"; fi\nexec /bin/mkdir "$@"\n`;
+    const support = (w) => join(w.home, "Library", "Application Support");
+    for (const [why, options, make] of [
+      [
+        "the install folder",
+        {},
+        (w) => {
+          mkdirSync(support(w), { recursive: true });
+          writeFileSync(join(support(w), "BRIMM Video"), "a file, not a folder\n");
+        }
+      ],
+      [
+        "its lock",
+        {},
+        (w) => {
+          mkdirSync(w.install, { recursive: true });
+          chmodSync(w.install, 0o555);
+        }
+      ],
+      ["the lock's process number", { standIns: { mkdir } }, () => {}]
+    ]) {
+      inWorld(options, (w) => {
+        make(w);
+        try {
+          const r = w.run(LINE);
+          ends(r, 1, [SAY.notReady]);
+          assert.equal(w.ranAny("curl "), false, why);
+          assert.equal(w.ranAny("launchctl "), false, why);
+          assert.equal(existsSync(join(w.install, "get-studio.lock")), false, why);
+        } finally {
+          if (existsSync(w.install)) chmodSync(w.install, 0o755);
+        }
+      });
+    }
   });
 
   it("a job counts as ended only once launchd says it is not running and has run: one about to start is never booted out", () => {
