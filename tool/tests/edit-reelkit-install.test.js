@@ -616,7 +616,7 @@ describe("reelkit install", () => {
     const reelKit = { stage: "models", state: "done", reason: "", done: 6, total: 11, failures: 0, at, build: 142, wholeAt: null, credit: "" };
     writeUpkeep(t.home, { ...readUpkeep(t.home), reelKit });
     assert.deepEqual(await status(), [INSTALL_SAY.quiet(PIN.version, 6, 11)]);
-    // With its record whole (it is looking Reel Kit over, or setting its programs right): at work, the version the pin names.
+    // With its record whole and Reel Kit not ready (this Mac has none): at work, the version the pin names.
     writeUpkeep(t.home, { ...readUpkeep(t.home), reelKit: { ...reelKit, stage: "", state: "fresh", done: 11, wholeAt: at } });
     assert.deepEqual(await status(), [INSTALL_SAY.atWork(PIN.version, "")]);
     // A chat install's own run keeps its result's version and step.

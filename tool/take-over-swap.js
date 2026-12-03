@@ -20,8 +20,9 @@
 // An old copy the Trash refuses is set aside under a numbered hidden name, oldAside(n), so that OLD_NAME is free for the next swap,
 // whose rename aside would otherwise fail on it every time; hidden, so that nobody opens it by chance; and numbered, so that more
 // than one can wait. Each run's mendSwap tries the Trash for them again.
-// The mend works only on folders at the hidden names. A link at one, which could lead out of the two Applications folders, is left
-// where it is: never looked into, renamed or Trashed.
+// The mend works only on folders at the old copy's hidden names and at TRASH_STAGE. A link at one of those, which could lead out of
+// the two Applications folders, is left where it is: never looked into, renamed or Trashed. Whatever is at NEW_NAME, a link
+// included, is removed: the link itself, never what it leads to.
 import { lstatSync, mkdirSync, readdirSync, renameSync, rmSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import { APP_FILE, TRASH_STAGE, trashCopy } from "./take-over-copies.js";
