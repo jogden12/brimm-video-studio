@@ -180,19 +180,22 @@ const quietOf = (ctx) => readUpkeep(ctx.home).reelKit;
 /** Whether upkeep's quiet chore is under way: some of Reel Kit's parts set up and some not, and not stale, which waits for a newer
     build and so is not being set up. */
 const underWay = (quiet) => Boolean(quiet) && quiet.state !== "stale" && quiet.total > 0 && quiet.done < quiet.total;
+/** When an install's result was written, in milliseconds: when it ended, or, for one with no end (starting, or at work when it died
+    on the way), when it started; NaN when it says neither. */
+const resultAt = (result) => (Number.isFinite(result?.ended) ? result.ended : Number.isFinite(result?.started) ? result.started : NaN);
 /** What she hears of upkeep's quiet chore while it is under way, and her edit's line beside it: { say, edit }, or null when it is not
-    under way. While Reel Kit is not ready (`ready`), a chore that waits for more free room, and one whose tries failed REEL_KIT_TRIES
-    times or more in a row, can't go on by itself: each says how far it got and to ask Jason, and an edit is told Reel Kit isn't set
-    up. Any other is being set up, a part at a time, and so is a ready Reel Kit whose cutout is still to come after its own check. */
-function quietLine(quiet, ready) {
+    under way, or when an install's `result` was written after the chore's record (or has no time, so that which came first can't be
+    told): a chat install that ended since is said in its own words, until the chore writes again. While Reel Kit is not ready
+    (`ready`), a chore that waits for more free room, and one whose tries failed REEL_KIT_TRIES times or more in a row, can't go on by
+    itself: each says how far it got and to ask Jason, and an edit is told Reel Kit isn't set up. Any other is being set up, a part at
+    a time, and so is a ready Reel Kit whose cutout is still to come after its own check. */
+function quietLine(quiet, result, ready) {
   if (!underWay(quiet)) return null;
+  if (result && !(Date.parse(quiet.at) > resultAt(result))) return null;
   if (!ready && quiet.state === "waiting" && quiet.reason === "room") return { say: INSTALL_SAY.room(PIN.version, quiet.done, quiet.total), edit: EDIT_SAY.notSetUp };
   if (!ready && quiet.failures >= REEL_KIT_TRIES) return { say: INSTALL_SAY.stuck(PIN.version, quiet.done, quiet.total), edit: EDIT_SAY.notSetUp };
   return { say: INSTALL_SAY.quiet(PIN.version, quiet.done, quiet.total), edit: EDIT_SAY.settingUp };
 }
-/** When an install's result was written, in milliseconds: when it ended, or, for one with no end (starting, or at work when it died
-    on the way), when it started; NaN when it says neither. */
-const resultAt = (result) => (Number.isFinite(result?.ended) ? result.ended : Number.isFinite(result?.started) ? result.started : NaN);
 /** Whether upkeep's quiet chore last found Reel Kit whole (its record's wholeAt: fresh, or a stage done with every part of its total
     here, kept by later answers until one finds a part missing) after the install's result was written: the chore's word is then the
     newer, so a chat install that failed, died on the way, or ended without its cutout (CI-6) before the chore set Reel Kit up is not
@@ -405,7 +408,7 @@ export async function statusCommand(ctx) {
     return 0;
   }
   const ready = reelKitReady(ctx.home, { alive: ctx.alive });
-  const line = quietLine(quiet, ready);
+  const line = quietLine(quiet, result, ready);
   if (line) {
     ctx.say(line.say);
     return 0;
@@ -670,11 +673,12 @@ function startWords(words) {
 
 /** "" when this Mac's Reel Kit may run a job (reel-kit-install.js reelKitReady), else her line: being set up (an install runs, or
     upkeep's quiet chore is under way, which is true between its parts too), or not set up, which is also the line while the chore
-    can't go on by itself (quietLine: it waits for more free room, or its tries failed REEL_KIT_TRIES times in a row). */
+    can't go on by itself (quietLine: it waits for more free room, or its tries failed REEL_KIT_TRIES times in a row), and once a chat
+    install's result is newer than the chore's record, as `reelkit status` then says that result's words. */
 function notReady(ctx) {
   if (reelKitReady(ctx.home, { alive: ctx.alive })) return "";
   if (installRunning(ctx)) return EDIT_SAY.settingUp;
-  return quietLine(quietOf(ctx), false)?.edit ?? EDIT_SAY.notSetUp;
+  return quietLine(quietOf(ctx), readInstallResult(ctx.home), false)?.edit ?? EDIT_SAY.notSetUp;
 }
 
 /** Start the detached half `reelkit --now <folder> <args…>`: the pid of the run it started, or undefined. */

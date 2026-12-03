@@ -503,6 +503,53 @@ describe("reelkit install", () => {
     assert.equal(INSTALL_SAY.stuck("1.2.0", 9, 11), "Reel Kit 1.2.0 couldn't be set up by itself on this Mac (9 of 11 parts are done): ask Jason.");
   });
 
+  it("says a chat install that ended after the quiet set-up's last record in its own words, not the record's", async () => {
+    const { t } = episode({ ...RAW, answer: { ...ANSWERED, seen: "wide, 0:23, no retakes" } });
+    roots.push(t.dir);
+    t.pin = testPin(t);
+    const T1 = Date.parse("2026-12-05T14:00:00.000Z");
+    const HOUR = 3600000;
+    const record = (reelKit) => writeUpkeep(t.home, { ...readUpkeep(t.home), reelKit: { stage: "models", state: "done", reason: "", done: 6, total: 11, failures: 0, at: new Date(T1).toISOString(), build: 142, wholeAt: null, credit: "", ...reelKit } });
+    const status = async () => {
+      const r = await reelkit(t, ["status"]);
+      assert.equal(r.code, 0);
+      return r.said;
+    };
+    const chat = { version: 1, command: "reelkit install", kit: "1.2.0", started: T1 + HOUR / 2, pid: 4242, credit: "", creditShown: true, leftOver: [] };
+    const left = (result) => writeFileSync(installResultFile(t.home), JSON.stringify({ ...chat, ...result }));
+
+    // The chore's record at T1: six of eleven parts, under way.
+    record({});
+    assert.deepEqual(await status(), [INSTALL_SAY.quiet(PIN.version, 6, 11)]);
+    // A chat install set Reel Kit up whole at T2, after it: its own words, not that it is being set up, until the chore writes again.
+    mkdirSync(dirname(venvPython(t.home)), { recursive: true });
+    writeFileSync(venvPython(t.home), "#!/bin/sh\n");
+    markReady(t.home);
+    left({ state: "done", ended: T1 + HOUR, lines: ["Reel Kit's own check: done."] });
+    assert.deepEqual(await status(), [INSTALL_SAY.done("1.2.0"), "Reel Kit's own check: done."]);
+    // A record written after the install's result is the newer, and is said.
+    record({ at: new Date(T1 + 2 * HOUR).toISOString(), stage: "cutout", state: "waiting", reason: "slice", done: 10 });
+    assert.deepEqual(await status(), [INSTALL_SAY.quiet(PIN.version, 10, 11)]);
+
+    // So too for a record that can't go on by itself: a wait for room at T1, then a chat install that failed at T2 is said in its own
+    // words, and an edit is told Reel Kit isn't set up.
+    rmSync(venvPython(t.home));
+    record({ state: "waiting", reason: "room", stage: "bin", done: 8 });
+    left({ state: "failed", ended: T1 + HOUR, lines: [INSTALL_WHY.notFetched("Reel Kit's Python"), INSTALL_WHY.leftAsWas] });
+    assert.deepEqual(await status(), [INSTALL_SAY.failed("1.2.0"), INSTALL_WHY.notFetched("Reel Kit's Python"), INSTALL_WHY.leftAsWas]);
+    let r = await reelkit(t, ["start", FOLDER, "reel", "2", "--mode", "hifi"]);
+    assert.deepEqual([r.code, r.said, t.started], [1, [EDIT_SAY.notSetUp], []]);
+    // And for one that was going on: the failed install is what she hears, so an edit is told Reel Kit isn't set up, as status's words
+    // ask her to drag the download in again, never that it is being set up.
+    record({});
+    assert.deepEqual(await status(), [INSTALL_SAY.failed("1.2.0"), INSTALL_WHY.notFetched("Reel Kit's Python"), INSTALL_WHY.leftAsWas]);
+    r = await reelkit(t, ["start", FOLDER, "reel", "2", "--mode", "hifi"]);
+    assert.deepEqual([r.code, r.said, t.started], [1, [EDIT_SAY.notSetUp], []]);
+    // A result with no time can't be put before or after the record: it is said, as wholeSince says one.
+    left({ state: "failed", ended: undefined, started: undefined, lines: [INSTALL_SAY.busy] });
+    assert.deepEqual(await status(), [INSTALL_SAY.failed("1.2.0"), INSTALL_SAY.busy]);
+  });
+
   it("says Reel Kit's credit line once on a Mac upkeep's quiet chore set up, and marks it in a file of Reel Kit's own", async () => {
     const t = mac();
     const CREDIT = "Reel Kit is part of a made-up course.";
