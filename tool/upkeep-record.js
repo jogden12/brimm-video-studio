@@ -82,15 +82,20 @@ const lookedOf = (looked) => (isObject(looked) && isTime(looked.at) ? { at: look
 /** Whether `value` is a whole number, 0 or above. */
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
 
+/** Whether `value` is a credit line Reel Kit's record keeps: text of one line, 500 characters at most, with no control character. */
+export const isCreditLine = (value) => typeof value === "string" && value.length <= 500 && !/[\u0000-\u001f\u007f]/.test(value);
+
 /** What Reel Kit's quiet chore last came to (upkeep.js afterReelKit), as it was written, or null when it will not do: `stage` the id
     of the stage it was at ("" for none), `state` one of quietStep's, `reason` one of REEL_KIT_REASONS, `done` of `total` stages here,
-    `failures` the failed tries in a row, `at` when, `build` the build that ran it, and `wholeAt` when it last found Reel Kit whole
-    (null for not since a part went missing). One written before the record kept a reason or wholeAt reads as "" and null. */
+    `failures` the failed tries in a row, `at` when, `build` the build that ran it, `wholeAt` when it last found Reel Kit whole (null
+    for not since a part went missing), and `credit` Reel Kit's credit line from the last of its own checks that ended READY ("" for
+    none yet), which `reelkit status` says once. One written before the record kept a reason, wholeAt or a credit line reads as "",
+    null and "". */
 function reelKitOf(reelKit) {
   if (!isObject(reelKit)) return null;
-  const { stage, state, reason = "", done, total, failures, at, build, wholeAt = null } = reelKit;
-  const fits = typeof stage === "string" && /^[a-z]{0,20}$/.test(stage) && REEL_KIT_STATES.includes(state) && REEL_KIT_REASONS.includes(reason) && isCount(done) && isCount(total) && done <= total && isCount(failures) && isTime(at) && isBuild(build) && (wholeAt === null || isTime(wholeAt));
-  return fits ? { stage, state, reason, done, total, failures, at, build, wholeAt } : null;
+  const { stage, state, reason = "", done, total, failures, at, build, wholeAt = null, credit = "" } = reelKit;
+  const fits = typeof stage === "string" && /^[a-z]{0,20}$/.test(stage) && REEL_KIT_STATES.includes(state) && REEL_KIT_REASONS.includes(reason) && isCount(done) && isCount(total) && done <= total && isCount(failures) && isTime(at) && isBuild(build) && (wholeAt === null || isTime(wholeAt)) && isCreditLine(credit);
+  return fits ? { stage, state, reason, done, total, failures, at, build, wholeAt, credit } : null;
 }
 
 /** The record: { version: 1, finish, outcome, looked, reelKit }, the empty one (each of the four null) when there is none, it cannot be

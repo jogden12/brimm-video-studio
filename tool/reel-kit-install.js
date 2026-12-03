@@ -521,14 +521,16 @@ export function kitInHand({ home, root, pin = PIN, whole = isWhole, unzip } = {}
 
 /** Sets the pinned Reel Kit up with nobody there, one stage a call (Jason's "By itself, quietly"): upkeep's quiet chore calls it on a
     quiet run that takes no update, with the kit in hand (`drop`: kitInHand's, the kit on this Mac at the pin, or the shared zip as
-    reel-kit-drop.js readDrop read it). Resolves `{ state, stage, why, reason, done, total, code }` and never throws. `state` is
+    reel-kit-drop.js readDrop read it). Resolves `{ state, stage, why, reason, done, total, code, credit }` and never throws. `state` is
     "fresh" (Reel Kit is whole, and nothing changed: QUIET_WHY.whole), "done" (`stage` was set up and kept), "skipped" (`why`
     QUIET_WHY's noKit, busy or updating: nothing was done), "waiting" (room, slice or stopped: `stage` waits), "failed" (installPlan's
     refusal, or the stage's own line, INSTALL_WHY's) or "stale" (what came down is not what the pin names, which only a new build
     follows, so the chore does not try it again on this build); `stage` an id of QUIET_ORDER or ""; `reason` the fixed word upkeep's
     record keeps (upkeep-record.js REEL_KIT_REASONS): a skip's or a wait's own (noKit, busy, updating, room, slice, stopped),
     "refused" for installPlan's refusal, "failing" for any other failure, and "" for fresh, done and stale; `done` how many of
-    QUIET_ORDER's `total` are here (both 0 until it has looked); `code` the exit code of a download that failed (curl's), else null.
+    QUIET_ORDER's `total` are here (both 0 until it has looked); `code` the exit code of a download that failed (curl's), else null;
+    `credit` Reel Kit's credit line from a `final` stage that was kept, its check having ended READY (as runInstall's `credit`), else
+    "", for upkeep's record to keep and `reelkit status` to say once.
     In order: no kit in hand, or a home that is not a whole path, is skipped; a plan installPlan refuses fails; it takes Reel Kit's
     install lock, then, unless the caller holds it already (`lockHeld`), the Mac's worker lock, either held by another run being
     busy; with both held, an update's live marker is skipped; then what a run killed half way left is put right (recoverAll) and its
@@ -567,7 +569,9 @@ export async function quietStep({ home, drop, programs, pin = PIN, mode = "insta
   let at = "";
   let done = 0;
   let total = 0;
-  const say = (state, reason, why = "", code = null) => ({ state, stage: at, why, reason, done, total, code });
+  const say = (state, reason, why = "", code = null) => ({ state, stage: at, why, reason, done, total, code, credit: "" });
+  // Reel Kit's credit line, from the check of a `final` stage: given with its answer only once the stage is kept.
+  let credit = "";
   const held = [];
   let ctx = null;
   let current = null;
@@ -648,13 +652,14 @@ export async function quietStep({ home, drop, programs, pin = PIN, mode = "insta
       if (checked && QUIET_ORDER.indexOf(at) < QUIET_ORDER.indexOf("final")) setAside(ctx, ctx.paths.setupVersion);
       for (const stage of stagesOf(at)) {
         current = stage;
-        await stage.make(ctx);
+        const made = await stage.make(ctx);
+        if (typeof made?.credit === "string" && made.credit !== "") credit = made.credit;
       }
     });
     commit(ctx);
     dropParts(ctx);
     done += 1;
-    return say("done", "");
+    return { ...say("done", ""), credit };
   } catch (e) {
     if (!putBack()) return say("failed", "failing", INSTALL_WHY.notPutBack, e?.curl ?? null);
     if (stop.signal.aborted) return timedOut ? say("waiting", "slice", QUIET_WHY.slice) : say("waiting", "stopped", QUIET_WHY.stopped);

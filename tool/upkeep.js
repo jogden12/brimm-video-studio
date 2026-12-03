@@ -34,6 +34,7 @@ import {
   REEL_KIT_TRIES,
   UPKEEP_LOOK_MS,
   UPKEEP_NOTE_FRESH_MS,
+  isCreditLine,
   readNote,
   readUpkeep,
   removeNote,
@@ -237,12 +238,13 @@ async function appPrograms(home, tools) {
  * Reel Kit's quiet chore: one stage of the pinned Reel Kit set up with nobody there (reel-kit-install.js quietStep), from the kit in
  * hand (kitInHand: the kit already on this Mac at the pin, or the shared zip in BRIMM Video, `root`, unpacked into a folder of this
  * Mac's own). The zip being there is the switch: Jason's yes to put it there is his yes to set that Reel Kit up on every laptop, by
- * itself, and without it nothing is set up, whatever is on the Mac. Gives { state, stage, reason, done, total, code } and never throws:
- * no zip is "skipped" with the reason "noKit" (stage "", done and total 0, code null), a zip Dropbox has not brought down whole
- * "waiting" with "notYet", something there that will not do "failed" with "refused", and otherwise quietStep's own answer, its reason
- * with it and without its `why` (upkeep's record and log keep the stage, the state and the reason, a fixed word, and her chat says how
- * far it has got). The folder a zip was unpacked into is taken away after the stage, whatever it came to, since quietStep never takes
- * it. A module that cannot be loaded, any other answer of kitInHand, or any throw, is "failed" with "failing".
+ * itself, and without it nothing is set up, whatever is on the Mac. Gives { state, stage, reason, done, total, code, credit } and never
+ * throws: no zip is "skipped" with the reason "noKit" (stage "", done and total 0, code null, credit ""), a zip Dropbox has not brought
+ * down whole "waiting" with "notYet", something there that will not do "failed" with "refused", and otherwise quietStep's own answer,
+ * its reason and Reel Kit's credit line (from a final stage whose check ended READY, else "") with it, and without its `why` (upkeep's
+ * record and log keep the stage, the state and the reason, a fixed word, and her chat says how far it has got). The folder a zip was
+ * unpacked into is taken away after the stage, whatever it came to, since quietStep never takes it. A module that cannot be loaded,
+ * any other answer of kitInHand, or any throw, is "failed" with "failing".
  * It holds no lock of its own, and never upkeep's one-run lock: that lock is Studio Check's and a finish's, and a stage may take
  * twenty minutes. quietStep takes Reel Kit's install lock and the Mac's worker lock for its stage, and lets both go before it
  * answers: those are what keep a chat's install, a Reel Kit edit and the update window's install off it, and launchd starts no
@@ -251,7 +253,7 @@ async function appPrograms(home, tools) {
  * given.
  */
 export async function reelKitChore({ home, root, tools, signal, load = () => import("./reel-kit-install.js"), programs }) {
-  const nothing = (state, reason) => ({ state, stage: "", reason, done: 0, total: 0, code: null });
+  const nothing = (state, reason) => ({ state, stage: "", reason, done: 0, total: 0, code: null, credit: "" });
   try {
     const kit = await load();
     const hand = kit.kitInHand({ home, root });
@@ -261,7 +263,7 @@ export async function reelKitChore({ home, root, tools, signal, load = () => imp
     if (hand?.from !== "here" && hand?.from !== "shared") return nothing("failed", "failing");
     try {
       const got = await kit.quietStep({ home, drop: hand.drop, programs: programs ?? (await appPrograms(home, tools)), signal });
-      return { state: got.state, stage: got.stage, reason: got.reason ?? "", done: got.done, total: got.total, code: got.code };
+      return { state: got.state, stage: got.stage, reason: got.reason ?? "", done: got.done, total: got.total, code: got.code, credit: typeof got.credit === "string" ? got.credit : "" };
     } finally {
       kit.takeAwayScratch(home, hand.drop);
     }
@@ -376,9 +378,12 @@ export function reelKitDue(reelKit, build, now) {
     answer's stage, state and reason (a reason not of REEL_KIT_REASONS is ""); how far it has got, the record's for an answer that did
     not look (NOT_LOOKED), else the answer's own, so that no zip, or one that will not do, says 0 of 0 and she hears Reel Kit isn't set
     up; its failed tries in a row, one more for a failure, the record's for an answer that made no try (NO_TRY: a skip, or a wait for
-    room, is no try), else 0; when, and on which build; and `wholeAt`, the time of the last answer that found Reel Kit whole (fresh, or
+    room, is no try), else 0; when, and on which build; `wholeAt`, the time of the last answer that found Reel Kit whole (fresh, or
     done with every part here), kept by later answers until one finds a part missing (done below total), so that a skip, a wait or a
-    failure with every part here never brings an older install result back (reel-kit-commands.js wholeSince). Pure. */
+    failure with every part here never brings an older install result back (reel-kit-commands.js wholeSince); and `credit`, Reel Kit's
+    credit line from the answer of a final stage whose check ended READY, kept by later answers with none (or one the record will not
+    keep: upkeep-record.js isCreditLine) until another comes, so that `reelkit status` says it once (it marks that it said it in a file
+    of Reel Kit's own: only upkeep writes this record). Pure. */
 export function afterReelKit(reelKit, got, build, now) {
   const at = new Date(now).toISOString();
   const reason = REEL_KIT_REASONS.includes(got.reason) ? got.reason : "";
@@ -390,7 +395,8 @@ export function afterReelKit(reelKit, got, build, now) {
   const whole = (got.state === "fresh" || got.state === "done") && got.total > 0 && got.done === got.total;
   const missing = got.total > 0 && got.done < got.total;
   const wholeAt = whole ? at : missing ? null : (reelKit?.wholeAt ?? null);
-  return { stage: got.stage, state: got.state, reason, done, total, failures, at, build: build.build, wholeAt };
+  const credit = got.credit !== "" && isCreditLine(got.credit) ? got.credit : (reelKit?.credit ?? "");
+  return { stage: got.stage, state: got.state, reason, done, total, failures, at, build: build.build, wholeAt, credit };
 }
 
 /** Upkeep's log line of the chore's answer `got`, kept as `record`: its stage ("-" for none) and state, then, in brackets, its reason

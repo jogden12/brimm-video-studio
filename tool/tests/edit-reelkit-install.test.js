@@ -13,11 +13,11 @@ import { COMMAND_NAMES, HELP, editMain } from "../edit.js";
 import { UNSCOPED, gateFor } from "../gate.js";
 import { PIN, binDir, folderFingerprint, kitDir, npxShim, pinFrom, reelKitHome, venvPython } from "../reel-kit.js";
 import { INSTALL_WHY, STEP_IDS } from "../reel-kit-install.js";
-import { EDIT_SAY, INSTALL_SAY, installLockFile, installResultFile, newPinOf } from "../reel-kit-commands.js";
+import { EDIT_SAY, INSTALL_SAY, creditMarkFile, installLockFile, installResultFile, newPinOf } from "../reel-kit-commands.js";
 import { workFolder } from "../settings.js";
 import { takeEpisodeLock } from "../detached.js";
 import { macLock } from "../reel-kit-worker.js";
-import { REEL_KIT_TRIES, readUpkeep, writeUpkeep } from "../upkeep-record.js";
+import { REEL_KIT_TRIES, readUpkeep, upkeepFile, writeUpkeep } from "../upkeep-record.js";
 import { afterReelKit } from "../upkeep.js";
 import { FOLDER, setup } from "./episodes.js";
 import { episode } from "./phase4.js";
@@ -501,6 +501,48 @@ describe("reelkit install", () => {
     for (const line of [INSTALL_SAY.room(v, 8, 11), INSTALL_SAY.stuck(v, 9, 11)]) assert.doesNotMatch(line, PLAIN, line);
     assert.equal(INSTALL_SAY.room("1.2.0", 8, 11), "Reel Kit 1.2.0 is set up part way on this Mac (8 of 11 parts) and needs more free room on it to go on: ask Jason.");
     assert.equal(INSTALL_SAY.stuck("1.2.0", 9, 11), "Reel Kit 1.2.0 couldn't be set up by itself on this Mac (9 of 11 parts are done): ask Jason.");
+  });
+
+  it("says Reel Kit's credit line once on a Mac upkeep's quiet chore set up, and marks it in a file of Reel Kit's own", async () => {
+    const t = mac();
+    const CREDIT = "Reel Kit is part of a made-up course.";
+    const status = async () => {
+      const r = await reelkit(t, ["status"]);
+      assert.equal(r.code, 0);
+      return r.said;
+    };
+    // Set up by the chore: no install result, Reel Kit ready, and upkeep's record, whose final stage's check ended READY with Reel
+    // Kit's credit line, then the cutout.
+    mkdirSync(dirname(venvPython(t.home)), { recursive: true });
+    writeFileSync(venvPython(t.home), "#!/bin/sh\n");
+    markReady(t.home);
+    const at = "2026-12-05T14:00:00.000Z";
+    const reelKit = { stage: "cutout", state: "done", reason: "", done: 11, total: 11, failures: 0, at, build: 142, wholeAt: at, credit: CREDIT };
+    writeUpkeep(t.home, { ...readUpkeep(t.home), reelKit });
+    const record = readFileSync(upkeepFile(t.home), "utf8");
+    // The first status says it is set up, then the credit line; the second only that it is set up.
+    assert.deepEqual(await status(), [INSTALL_SAY.done(PIN.version), CREDIT]);
+    assert.deepEqual(await status(), [INSTALL_SAY.done(PIN.version)]);
+    // The mark is Reel Kit's own, beside the install result; upkeep's record, which only upkeep writes, is as it was.
+    assert.equal(dirname(creditMarkFile(t.home)), dirname(installResultFile(t.home)));
+    assert.deepEqual(JSON.parse(readFileSync(creditMarkFile(t.home), "utf8")), { version: 1, said: CREDIT });
+    assert.equal(readFileSync(upkeepFile(t.home), "utf8"), record);
+    // A later check's other line is said once too.
+    writeUpkeep(t.home, { ...readUpkeep(t.home), reelKit: { ...reelKit, credit: "Reel Kit is part of another course." } });
+    assert.deepEqual(await status(), [INSTALL_SAY.done(PIN.version), "Reel Kit is part of another course."]);
+    assert.deepEqual(await status(), [INSTALL_SAY.done(PIN.version)]);
+
+    // A chat install's done result older than the chore's finding Reel Kit whole, with the same line, not yet said: it is said once, not
+    // twice. One whose line was shown already is not said again.
+    writeUpkeep(t.home, { ...readUpkeep(t.home), reelKit });
+    rmSync(creditMarkFile(t.home));
+    const done = { version: 1, command: "reelkit install", state: "done", kit: "1.2.0", started: Date.parse(at) - 7200000, ended: Date.parse(at) - 3600000, lines: ["Reel Kit's own check: done."], credit: CREDIT, creditShown: false, leftOver: [] };
+    writeFileSync(installResultFile(t.home), JSON.stringify(done));
+    assert.deepEqual(await status(), [INSTALL_SAY.done(PIN.version), CREDIT]);
+    assert.deepEqual(await status(), [INSTALL_SAY.done(PIN.version)]);
+    rmSync(creditMarkFile(t.home));
+    writeFileSync(installResultFile(t.home), JSON.stringify({ ...done, creditShown: true }));
+    assert.deepEqual(await status(), [INSTALL_SAY.done(PIN.version)]);
   });
 
   it("never names a path or a command for her to type", async () => {

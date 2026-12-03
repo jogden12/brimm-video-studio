@@ -128,6 +128,9 @@ const INSTALL = "reelkit install";
 export { installLockFile };
 /** The result an install leaves, which `reelkit status` reads. */
 export const installResultFile = (home) => join(home, "Library", "Application Support", "BRIMM Video", "reel-kit-install.result.json");
+/** Reel Kit's own mark, beside the install result, of the credit line `reelkit status` last said from upkeep's record (which only
+    upkeep writes): { "version": 1, "said": "<the line>" }. */
+export const creditMarkFile = (home) => join(home, "Library", "Application Support", "BRIMM Video", "reel-kit-credit.json");
 /** Where a dev Mac writes the pin of a version it installed beside the one in use, for Jason's pull request. */
 export const newPinFile = (home, version) => join(workFolder(home), ".toolchain", `reel-kit-${version}.pin.json`);
 
@@ -344,12 +347,39 @@ export async function installNow(ctx, words, help) {
   }
 }
 
-/** Reel Kit's credit line, from an install whose check ended READY, said the first time only: the result notes that it was said. */
+/** Reel Kit's credit line, from an install whose check ended READY, said the first time only: the result notes that it was said. The
+    line said now, or "". */
 function sayCredit(ctx, result) {
-  if (typeof result.credit !== "string" || result.credit === "" || result.creditShown) return;
+  if (typeof result.credit !== "string" || result.credit === "" || result.creditShown) return "";
   ctx.say(result.credit);
   try {
     writeInstallResult(ctx.home, { ...result, creditShown: true });
+  } catch {
+    // Said again next time, then.
+  }
+  return result.credit;
+}
+
+/** The credit line Reel Kit's own mark says was said (creditMarkFile), or "". */
+function creditSaid(home) {
+  try {
+    const mark = JSON.parse(readFileSync(creditMarkFile(home), "utf8"));
+    return mark?.version === 1 && typeof mark.said === "string" ? mark.said : "";
+  } catch {
+    return "";
+  }
+}
+
+/** Reel Kit's credit line from upkeep's record (`quiet`: the chore's, from a final stage whose check ended READY), said once, after
+    Reel Kit is said to be set up from that record: Reel Kit's own mark (creditMarkFile) notes the line once it is said, and upkeep's
+    record is left as only upkeep writes it. A line the mark holds is not said again; nor is one said just now (`said`, a chat install's
+    own), or one its result shows was said already, which is only marked. */
+function sayQuietCredit(ctx, quiet, result, said) {
+  const credit = quiet?.credit;
+  if (typeof credit !== "string" || credit === "" || creditSaid(ctx.home) === credit) return;
+  if (credit !== said && !(result?.credit === credit && result.creditShown === true)) ctx.say(credit);
+  try {
+    writeWhole(creditMarkFile(ctx.home), `${JSON.stringify({ version: 1, said: credit })}\n`);
   } catch {
     // Said again next time, then.
   }
@@ -360,7 +390,8 @@ function sayCredit(ctx, result) {
     no install result: waiting for a newer build (stale), under way (quietLine: how many parts of how many are done, or, while Reel
     Kit is not ready, that it needs more free room or couldn't be set up by itself), or, with Reel Kit ready and no install result, set
     up; so too with Reel Kit ready and an install result older than the chore's last finding it whole (wholeSince), with the credit
-    line of a done one if it was not said yet. Writes nothing but that the credit line was said. */
+    line of a done one if it was not said yet, and then the chore's own (sayQuietCredit), once. Writes nothing but that a credit line
+    was said: in the install's result, or in Reel Kit's own mark (creditMarkFile). */
 export async function statusCommand(ctx) {
   const result = readInstallResult(ctx.home);
   const version = typeof result?.kit === "string" ? result.kit : "";
@@ -381,7 +412,8 @@ export async function statusCommand(ctx) {
   }
   if ((!result || wholeSince(quiet, result)) && ready) {
     ctx.say(INSTALL_SAY.done(PIN.version));
-    if (result?.state === "done") sayCredit(ctx, result);
+    const said = result?.state === "done" ? sayCredit(ctx, result) : "";
+    sayQuietCredit(ctx, quiet, result, said);
     return 0;
   }
   if (!result) {

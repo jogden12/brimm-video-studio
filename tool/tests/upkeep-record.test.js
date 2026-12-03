@@ -87,7 +87,7 @@ describe("upkeep's record and its note", () => {
 
   it("keeps Reel Kit's record through every other write, and reads one that will not do as null", () => {
     withHome((home) => {
-      const reelKit = { stage: "models", state: "failed", reason: "failing", done: 6, total: 11, failures: 2, at: "2026-12-05T13:30:00.000Z", build: 5, wholeAt: null };
+      const reelKit = { stage: "models", state: "failed", reason: "failing", done: 6, total: 11, failures: 2, at: "2026-12-05T13:30:00.000Z", build: 5, wholeAt: null, credit: "Reel Kit is part of a made-up course." };
       assert.equal(writeUpkeep(home, { ...readUpkeep(home), reelKit }), true);
       assert.deepEqual(readUpkeep(home).reelKit, reelKit);
       // Each other write spreads the record it read, as upkeep's run, `ended` and a finish do: Reel Kit's is kept, field for field.
@@ -113,11 +113,15 @@ describe("upkeep's record and its note", () => {
         writeUpkeep(home, { ...readUpkeep(home), reelKit: one });
         assert.deepEqual(readUpkeep(home).reelKit, one, reason);
       }
-      // One written before the chore kept a reason or that time reads as one with neither: reason "" and wholeAt null.
-      const older = Object.fromEntries(Object.entries(reelKit).filter(([key]) => key !== "reason" && key !== "wholeAt"));
+      // So does a record with no credit line yet ("").
+      writeUpkeep(home, { ...readUpkeep(home), reelKit: { ...reelKit, credit: "" } });
+      assert.deepEqual(readUpkeep(home).reelKit, { ...reelKit, credit: "" });
+      // One written before the chore kept a reason, that time or a credit line reads as one with none: reason "", wholeAt null and
+      // credit "".
+      const older = Object.fromEntries(Object.entries(reelKit).filter(([key]) => key !== "reason" && key !== "wholeAt" && key !== "credit"));
       mkdirSync(dirname(upkeepFile(home)), { recursive: true });
       writeFileSync(upkeepFile(home), `${JSON.stringify({ ...readUpkeep(home), reelKit: older })}\n`);
-      assert.deepEqual(readUpkeep(home).reelKit, { ...older, reason: "", wholeAt: null });
+      assert.deepEqual(readUpkeep(home).reelKit, { ...older, reason: "", wholeAt: null, credit: "" });
       writeUpkeep(home, { ...readUpkeep(home), reelKit });
 
       // One that will not do reads as null, and the rest of the record as it was.
@@ -141,7 +145,11 @@ describe("upkeep's record and its note", () => {
         { reason: null },
         { wholeAt: "yesterday" },
         { wholeAt: "2026-12-05T12:00:00Z" },
-        { wholeAt: 5 }
+        { wholeAt: 5 },
+        { credit: 7 },
+        { credit: null },
+        { credit: "a\nline" },
+        { credit: "x".repeat(501) }
       ]) {
         mkdirSync(dirname(upkeepFile(home)), { recursive: true });
         writeFileSync(upkeepFile(home), `${JSON.stringify({ ...kept, reelKit: { ...reelKit, ...bad } })}\n`);

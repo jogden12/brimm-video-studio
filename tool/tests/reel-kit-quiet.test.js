@@ -18,7 +18,7 @@ import {
   INSTALL_WHY, QUIET_FLOOR, QUIET_ORDER, QUIET_ROOM, QUIET_STEP_MS, QUIET_WHY, SHARED_KIT, cutoutReady, installLockFile, installPlan, installUnfinishedFile,
   kitInHand, pinnedDropOf, quietStep, reelKitReady, runCaptured, sharedKitZip, takeAwayScratch, workerLockOf
 } from "../reel-kit-install.js";
-import { NODE, leftovers, sha, world } from "./reel-kit-world.js";
+import { CREDIT, NODE, leftovers, sha, world } from "./reel-kit-world.js";
 
 const TOTAL = 11;
 
@@ -93,7 +93,7 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
   it("with no kit in hand it does nothing", async () => {
     const w = world();
     const r = recorded(w);
-    const nothing = { state: "skipped", stage: "", why: QUIET_WHY.noKit, reason: "noKit", done: 0, total: 0, code: null };
+    const nothing = { state: "skipped", stage: "", why: QUIET_WHY.noKit, reason: "noKit", credit: "", done: 0, total: 0, code: null };
     for (const drop of [null, undefined, { ok: false, why: "That isn't Reel Kit." }]) assert.deepEqual(await step(w, { drop, run: r.run, fetch: r.fetch }), nothing);
     // A home that is not a whole path is no Mac's: nothing is made in the folder it was run from.
     for (const home of [undefined, "", "relative/home"]) assert.deepEqual(await step(w, { home, run: r.run, fetch: r.fetch }), nothing);
@@ -108,7 +108,7 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     const w = world();
     const r = recorded(w);
     const got = await step(w, { drop: { ...w.drop, fingerprint: `sha256-${"2".repeat(64)}` }, run: r.run, fetch: r.fetch });
-    assert.deepEqual(got, { state: "failed", stage: "", why: INSTALL_WHY.sameVersion("1.2.0"), reason: "refused", done: 0, total: 0, code: null });
+    assert.deepEqual(got, { state: "failed", stage: "", why: INSTALL_WHY.sameVersion("1.2.0"), reason: "refused", credit: "", done: 0, total: 0, code: null });
     // An installed Mac, the default, takes only the fingerprint Studio pins: never a test's.
     const installed = await quietStep({ home: w.home, drop: w.drop, programs: w.programs, pin: w.pin, run: r.run, fetch: r.fetch, free: () => 1e15, keepAwake: () => {} });
     assert.equal(installed.state, "failed");
@@ -126,14 +126,14 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     const made = madeBy(w);
     for (const [i, id] of QUIET_ORDER.entries()) {
       const got = await step(w);
-      assert.deepEqual(got, { state: "done", stage: id, why: "", reason: "", done: i + 1, total: TOTAL, code: null });
+      assert.deepEqual(got, { state: "done", stage: id, why: "", reason: "", credit: id === "final" ? CREDIT : "", done: i + 1, total: TOTAL, code: null });
       for (const earlier of QUIET_ORDER.slice(0, i + 1)) for (const path of made[earlier]) assert.ok(existsSync(path), `after ${id}, ${earlier}'s ${path}`);
       assert.deepEqual(leftovers(workFolder(w.home)), [], `after ${id}`);
       assert.ok(noLocks(w), `after ${id}`);
       // Reel Kit reads as set up only once its own check has written .setup-version: never half way.
       assert.equal(reelKitReady(w.home), QUIET_ORDER.indexOf("final") <= i, `after ${id}`);
     }
-    assert.deepEqual(await step(w), { state: "fresh", stage: "", why: QUIET_WHY.whole, reason: "", done: TOTAL, total: TOTAL, code: null });
+    assert.deepEqual(await step(w), { state: "fresh", stage: "", why: QUIET_WHY.whole, reason: "", credit: "", done: TOTAL, total: TOTAL, code: null });
     // As a whole install leaves it: every step but Chrome's and the check is here already.
     const plan = installPlan({ home: w.home, drop: w.drop, pin: w.pin, mode: "dev" });
     assert.deepEqual(plan.steps.filter((s) => s.needed).map((s) => s.id), ["chrome", "check"]);
@@ -148,12 +148,12 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     assert.deepEqual(linesOf(hfLog), []);
     assert.deepEqual(w.setupRuns(), []);
     assert.ok(!existsSync(setupVersion));
-    assert.deepEqual(await step(w), { state: "done", stage: "final", why: "", reason: "", done: 10, total: TOTAL, code: null });
+    assert.deepEqual(await step(w), { state: "done", stage: "final", why: "", reason: "", credit: CREDIT, done: 10, total: TOTAL, code: null });
     // Chrome's stage first (browser ensure), then setup.sh --check, whose render test runs HyperFrames through Studio's npx.
     assert.deepEqual(linesOf(hfLog).map((line) => JSON.parse(line).args), [["browser", "ensure"], ["--version"]]);
     assert.deepEqual(w.setupRuns(), ["--check"]);
     assert.equal(readFileSync(setupVersion, "utf8"), "1.2.0\n");
-    assert.deepEqual(await step(w), { state: "done", stage: "cutout", why: "", reason: "", done: TOTAL, total: TOTAL, code: null });
+    assert.deepEqual(await step(w), { state: "done", stage: "cutout", why: "", reason: "", credit: "", done: TOTAL, total: TOTAL, code: null });
     assert.equal(linesOf(hfLog).length, 2);
     assert.deepEqual(w.setupRuns(), ["--check"]);
   });
@@ -179,21 +179,21 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     };
     // Its download fails: the stage is undone and .setup-version put back, so the Reel Kit that was checked stays in use.
     const what = INSTALL_WHY.notFetched("Reel Kit's tracking and depth models");
-    assert.deepEqual(await step(w, { pin: next, fetch: serving(7) }), { state: "failed", stage: "models", why: what, reason: "failing", done: 9, total: TOTAL, code: 7 });
+    assert.deepEqual(await step(w, { pin: next, fetch: serving(7) }), { state: "failed", stage: "models", why: what, reason: "failing", credit: "", done: 9, total: TOTAL, code: 7 });
     assert.deepEqual(seen, [{ setupVersion: false, ready: false }]);
     assert.equal(readFileSync(setupVersion, "utf8"), "1.2.0\n");
     assert.equal(reelKitReady(w.home), true);
     assert.deepEqual(leftovers(workFolder(w.home)), []);
     // It comes down: the stage is kept, and .setup-version stays away until Reel Kit's own check has run on what changed.
-    assert.deepEqual(await step(w, { pin: next, fetch: serving(0) }), { state: "done", stage: "models", why: "", reason: "", done: 10, total: TOTAL, code: null });
+    assert.deepEqual(await step(w, { pin: next, fetch: serving(0) }), { state: "done", stage: "models", why: "", reason: "", credit: "", done: 10, total: TOTAL, code: null });
     assert.ok(!existsSync(setupVersion));
     assert.equal(reelKitReady(w.home), false);
     assert.deepEqual(w.setupRuns(), ["--check"]);
-    assert.deepEqual(await step(w, { pin: next }), { state: "done", stage: "final", why: "", reason: "", done: TOTAL, total: TOTAL, code: null });
+    assert.deepEqual(await step(w, { pin: next }), { state: "done", stage: "final", why: "", reason: "", credit: CREDIT, done: TOTAL, total: TOTAL, code: null });
     assert.deepEqual(w.setupRuns(), ["--check", "--check"]);
     assert.equal(readFileSync(setupVersion, "utf8"), "1.2.0\n");
     assert.equal(reelKitReady(w.home), true);
-    assert.deepEqual(await step(w, { pin: next }), { state: "fresh", stage: "", why: QUIET_WHY.whole, reason: "", done: TOTAL, total: TOTAL, code: null });
+    assert.deepEqual(await step(w, { pin: next }), { state: "fresh", stage: "", why: QUIET_WHY.whole, reason: "", credit: "", done: TOTAL, total: TOTAL, code: null });
     assert.deepEqual(leftovers(workFolder(w.home)), []);
   });
 
@@ -210,14 +210,14 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     assert.equal(next.version, w.pin.version);
     const serving = (url, dest, options) => (url === next.ffmpeg.ffmpeg.url ? (writeFileSync(dest, zip), Promise.resolve({ code: 0 })) : w.fetch(url, dest, options));
     // bin's own look sees Reel Kit's ffmpeg is not the pin's: bin is made again, and .setup-version stays away until the check has run.
-    assert.deepEqual(await step(w, { pin: next, fetch: serving }), { state: "done", stage: "bin", why: "", reason: "", done: 10, total: TOTAL, code: null });
+    assert.deepEqual(await step(w, { pin: next, fetch: serving }), { state: "done", stage: "bin", why: "", reason: "", credit: "", done: 10, total: TOTAL, code: null });
     assert.ok(!existsSync(setupVersion));
     assert.equal(reelKitReady(w.home), false);
     assert.deepEqual(w.setupRuns(), ["--check"]);
-    assert.deepEqual(await step(w, { pin: next, fetch: serving }), { state: "done", stage: "final", why: "", reason: "", done: TOTAL, total: TOTAL, code: null });
+    assert.deepEqual(await step(w, { pin: next, fetch: serving }), { state: "done", stage: "final", why: "", reason: "", credit: CREDIT, done: TOTAL, total: TOTAL, code: null });
     assert.deepEqual(w.setupRuns(), ["--check", "--check"]);
     assert.equal(reelKitReady(w.home), true);
-    assert.deepEqual(await step(w, { pin: next, fetch: serving }), { state: "fresh", stage: "", why: QUIET_WHY.whole, reason: "", done: TOTAL, total: TOTAL, code: null });
+    assert.deepEqual(await step(w, { pin: next, fetch: serving }), { state: "fresh", stage: "", why: QUIET_WHY.whole, reason: "", credit: "", done: TOTAL, total: TOTAL, code: null });
     assert.deepEqual(leftovers(workFolder(w.home)), []);
   });
 
@@ -230,14 +230,14 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     const [first, second, third, fourth] = w.pin.models;
     const broken = (url, dest, options) => (third.sources.some((s) => s.url === url) ? Promise.resolve({ code: 6 }) : w.fetch(url, dest, options));
     const failed = await step(w, { fetch: broken });
-    assert.deepEqual(failed, { state: "failed", stage: "models", why: INSTALL_WHY.notFetched("Reel Kit's tracking and depth models"), reason: "failing", done: 6, total: TOTAL, code: 6 });
+    assert.deepEqual(failed, { state: "failed", stage: "models", why: INSTALL_WHY.notFetched("Reel Kit's tracking and depth models"), reason: "failing", credit: "", done: 6, total: TOTAL, code: 6 });
     for (const id of ["kit", "python", "venv", "mp", "hyperframes", "gsap"]) for (const path of made[id]) assert.ok(existsSync(path), `${id}'s ${path}`);
     for (const path of made.models) assert.ok(!existsSync(path) && !existsSync(`${path}.new`), path);
     assert.deepEqual(leftovers(workFolder(w.home)), partsOf(w, [first, second].map((m) => m.sources[0].sha256)));
     for (const m of [first, second]) assert.equal(sha(readFileSync(partOf(w, m.sources[0].sha256))), m.sources[0].sha256, m.name);
     assert.ok(noLocks(w));
     const fetched = w.fetched.length;
-    assert.deepEqual(await step(w), { state: "done", stage: "models", why: "", reason: "", done: 7, total: TOTAL, code: null });
+    assert.deepEqual(await step(w), { state: "done", stage: "models", why: "", reason: "", credit: "", done: 7, total: TOTAL, code: null });
     for (const path of made.models) assert.ok(existsSync(path), path);
     for (const [i, m] of w.pin.models.entries()) assert.equal(sha(readFileSync(made.models[i])), m.sources[0].sha256, m.name);
     // Only what had not come down was fetched again: the two kept took their places from their parts, and the host was not asked.
@@ -259,7 +259,7 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
       writeFileSync(dest, half);
       return new Promise((done) => options.signal.addEventListener("abort", () => done({ code: null }), { once: true }));
     };
-    assert.deepEqual(await step(w, { fetch: cut, timeoutMs: 50 }), { state: "waiting", stage: "whisper", why: QUIET_WHY.slice, reason: "slice", done: 7, total: TOTAL, code: null });
+    assert.deepEqual(await step(w, { fetch: cut, timeoutMs: 50 }), { state: "waiting", stage: "whisper", why: QUIET_WHY.slice, reason: "slice", credit: "", done: 7, total: TOTAL, code: null });
     const whisper = pathsOf(w.home, w.pin, "1.2.0").whisper;
     assert.ok(!existsSync(whisper) && !existsSync(`${whisper}.new`));
     assert.deepEqual(leftovers(workFolder(w.home)), partsOf(w, [config.sha256, model.sha256]));
@@ -268,7 +268,7 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     // The next call asks the host nothing for the whole one, and goes on from the cut one.
     const asked = [];
     const rest = (url, dest, options = {}) => (asked.push(url), isModel(url) ? goesOn(bytes)(url, dest, options) : w.fetch(url, dest, options));
-    assert.deepEqual(await step(w, { fetch: rest }), { state: "done", stage: "whisper", why: "", reason: "", done: 8, total: TOTAL, code: null });
+    assert.deepEqual(await step(w, { fetch: rest }), { state: "done", stage: "whisper", why: "", reason: "", credit: "", done: 8, total: TOTAL, code: null });
     assert.deepEqual(asked, w.pin.whisper.files.slice(1).map((f) => `https://huggingface.co/${w.pin.whisper.repo}/resolve/${w.pin.whisper.revision}/${f.path}`));
     for (const f of w.pin.whisper.files) assert.equal(sha(readFileSync(join(whisper, "blobs", f.sha256))), f.sha256, f.path);
     assert.deepEqual(leftovers(workFolder(w.home)), []);
@@ -282,11 +282,11 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
       writeFileSync(dest, tarball.subarray(0, 5));
       return new Promise((done) => options.signal.addEventListener("abort", () => done({ code: null }), { once: true }));
     };
-    assert.deepEqual(await step(w, { fetch: slow, timeoutMs: 50 }), { state: "waiting", stage: "cutout", why: QUIET_WHY.slice, reason: "slice", done: 10, total: TOTAL, code: null });
+    assert.deepEqual(await step(w, { fetch: slow, timeoutMs: 50 }), { state: "waiting", stage: "cutout", why: QUIET_WHY.slice, reason: "slice", credit: "", done: 10, total: TOTAL, code: null });
     assert.deepEqual(leftovers(workFolder(w.home)), partsOf(w, [w.pin.cutout.model.sha256, node.sha256]));
     const again = [];
     const on = (url, dest, options = {}) => (again.push(url), url === node.url ? goesOn(tarball)(url, dest, options) : w.fetch(url, dest, options));
-    assert.deepEqual(await step(w, { fetch: on }), { state: "done", stage: "cutout", why: "", reason: "", done: TOTAL, total: TOTAL, code: null });
+    assert.deepEqual(await step(w, { fetch: on }), { state: "done", stage: "cutout", why: "", reason: "", credit: "", done: TOTAL, total: TOTAL, code: null });
     assert.deepEqual(again, w.pin.cutout.packages.map((p) => p.url));
     assert.equal(cutoutReady(w.home, w.pin), true);
     assert.deepEqual(leftovers(workFolder(w.home)), []);
@@ -305,7 +305,7 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     const look = () => ({ mark: existsSync(installUnfinishedFile(w.home)), putBack: existsSync(join(p.pythonDir, "made-by")), aside: existsSync(`${p.pythonDir}.old`) });
     const fetch = (url, dest, options) => (seen.push(look()), w.fetch(url, dest, options));
     const run = (program, args, options) => (seen.push(look()), runCaptured(program, args, options));
-    assert.deepEqual(await step(w, { fetch, run }), { state: "done", stage: "python", why: "", reason: "", done: 2, total: TOTAL, code: null });
+    assert.deepEqual(await step(w, { fetch, run }), { state: "done", stage: "python", why: "", reason: "", credit: "", done: 2, total: TOTAL, code: null });
     // The one set aside was put back before the stage ran, and the mark was taken away.
     assert.deepEqual(seen[0], { mark: false, putBack: true, aside: false });
     assert.ok(!existsSync(installUnfinishedFile(w.home)));
@@ -349,7 +349,7 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     const w = world();
     const r = recorded(w);
     mkdirSync(dirname(workerLockOf(w.home)), { recursive: true });
-    const busy = { state: "skipped", stage: "", why: QUIET_WHY.busy, reason: "busy", done: 0, total: 0, code: null };
+    const busy = { state: "skipped", stage: "", why: QUIET_WHY.busy, reason: "busy", credit: "", done: 0, total: 0, code: null };
     const job = takeEpisodeLock(workerLockOf(w.home), "reelkit --now start", () => true);
     assert.ok(job.taken);
     assert.deepEqual(await step(w, { run: r.run, fetch: r.fetch }), busy);
@@ -372,7 +372,7 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     const r = recorded(w);
     const asked = [];
     const low = await step(w, { free: (at) => (asked.push(at), QUIET_FLOOR + QUIET_ROOM - 1), run: r.run, fetch: r.fetch });
-    assert.deepEqual(low, { state: "waiting", stage: "kit", why: QUIET_WHY.room, reason: "room", done: 0, total: TOTAL, code: null });
+    assert.deepEqual(low, { state: "waiting", stage: "kit", why: QUIET_WHY.room, reason: "room", credit: "", done: 0, total: TOTAL, code: null });
     assert.deepEqual(asked, [w.home]);
     // A disk that cannot be asked counts as too little room, as Studio Check counts it.
     const untold = await step(w, { free: () => { throw new Error("statfs failed"); }, run: r.run, fetch: r.fetch });
@@ -401,7 +401,7 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     };
     const began = Date.now();
     const got = await step(w, { fetch: cut, timeoutMs: 50 });
-    assert.deepEqual(got, { state: "waiting", stage: "whisper", why: QUIET_WHY.slice, reason: "slice", done: 7, total: TOTAL, code: null });
+    assert.deepEqual(got, { state: "waiting", stage: "whisper", why: QUIET_WHY.slice, reason: "slice", credit: "", done: 7, total: TOTAL, code: null });
     assert.ok(Date.now() - began < 5000, "it gave up at its time limit");
     assert.deepEqual(asked.map((a) => [a.dest, a.resume]), [[part, true]]);
     assert.deepEqual(readFileSync(part), half);
@@ -416,7 +416,7 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
       appendFileSync(dest, bytes.subarray(readFileSync(dest).length));
       return Promise.resolve({ code: 0 });
     };
-    assert.deepEqual(await step(w, { fetch: rest }), { state: "done", stage: "whisper", why: "", reason: "", done: 8, total: TOTAL, code: null });
+    assert.deepEqual(await step(w, { fetch: rest }), { state: "done", stage: "whisper", why: "", reason: "", credit: "", done: 8, total: TOTAL, code: null });
     assert.deepEqual(resumed[0], { url: resumed[0].url, resume: true, had: half.length });
     assert.ok(isFirst(resumed[0].url));
     for (const f of w.pin.whisper.files) assert.equal(sha(readFileSync(join(whisper, "blobs", f.sha256))), f.sha256, f.path);
@@ -432,16 +432,16 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     const what = "Reel Kit's Python installer";
     const serving = (text, code) => (url, dest, options) => (url === uv.url ? (writeFileSync(dest, text), Promise.resolve({ code })) : w.fetch(url, dest, options));
     // Whole, by curl's word, and not the pin's: the host serves something else now, which only a new build can follow.
-    assert.deepEqual(await step(w, { fetch: serving("not uv at all", 0) }), { state: "stale", stage: "python", why: INSTALL_WHY.notPinned(what), reason: "", done: 1, total: TOTAL, code: 0 });
+    assert.deepEqual(await step(w, { fetch: serving("not uv at all", 0) }), { state: "stale", stage: "python", why: INSTALL_WHY.notPinned(what), reason: "", credit: "", done: 1, total: TOTAL, code: 0 });
     assert.ok(!existsSync(part));
     // A range the host refuses: the part is taken away, and the next try starts from nothing.
-    assert.deepEqual(await step(w, { fetch: serving("a made-up", 33) }), { state: "failed", stage: "python", why: INSTALL_WHY.notFetched(what), reason: "failing", done: 1, total: TOTAL, code: 33 });
+    assert.deepEqual(await step(w, { fetch: serving("a made-up", 33) }), { state: "failed", stage: "python", why: INSTALL_WHY.notFetched(what), reason: "failing", credit: "", done: 1, total: TOTAL, code: 33 });
     assert.ok(!existsSync(part));
     // Any other fault keeps what came, for the next call to go on from.
-    assert.deepEqual(await step(w, { fetch: serving("a made-up", 56) }), { state: "failed", stage: "python", why: INSTALL_WHY.notFetched(what), reason: "failing", done: 1, total: TOTAL, code: 56 });
+    assert.deepEqual(await step(w, { fetch: serving("a made-up", 56) }), { state: "failed", stage: "python", why: INSTALL_WHY.notFetched(what), reason: "failing", credit: "", done: 1, total: TOTAL, code: 56 });
     assert.equal(readFileSync(part, "utf8"), "a made-up");
     // One that ends 22 with the whole of the pin's bytes there (a host answering a range past its end with 416) is taken.
-    assert.deepEqual(await step(w, { fetch: serving("a made-up uv tarball", 22) }), { state: "done", stage: "python", why: "", reason: "", done: 2, total: TOTAL, code: null });
+    assert.deepEqual(await step(w, { fetch: serving("a made-up uv tarball", 22) }), { state: "done", stage: "python", why: "", reason: "", credit: "", done: 2, total: TOTAL, code: null });
     assert.ok(!existsSync(part));
     assert.deepEqual(leftovers(workFolder(w.home)), []);
   });
@@ -466,13 +466,13 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     // again, from nothing, in the same call.
     const right = Buffer.from("a made-up uv tarball");
     const mended = await corrupt(right);
-    assert.deepEqual(mended.got, { state: "done", stage: "python", why: "", reason: "", done: 2, total: TOTAL, code: null });
+    assert.deepEqual(mended.got, { state: "done", stage: "python", why: "", reason: "", credit: "", done: 2, total: TOTAL, code: null });
     assert.deepEqual(mended.asked, [{ resume: true, had: Math.floor(right.length / 2) }, { resume: true, had: 0 }]);
     assert.ok(!existsSync(mended.part));
     assert.deepEqual(leftovers(workFolder(mended.w.home)), []);
     // A host that serves something else now: what comes down from nothing is not the pin's either, and only that is stale.
     const other = await corrupt(Buffer.from("something else at uv's address"));
-    assert.deepEqual(other.got, { state: "stale", stage: "python", why: INSTALL_WHY.notPinned("Reel Kit's Python installer"), reason: "", done: 1, total: TOTAL, code: 0 });
+    assert.deepEqual(other.got, { state: "stale", stage: "python", why: INSTALL_WHY.notPinned("Reel Kit's Python installer"), reason: "", credit: "", done: 1, total: TOTAL, code: 0 });
     assert.deepEqual(other.asked.map((a) => a.had), [15, 0]);
     assert.ok(!existsSync(other.part));
 
@@ -492,7 +492,7 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
       tries.push({ bytes: options.bytes, had });
       return had >= model.bytes ? Promise.resolve({ code: 22 }) : goesOn(bytes)(url, dest, options);
     };
-    assert.deepEqual(await step(c, { fetch: refuses }), { state: "done", stage: "cutout", why: "", reason: "", done: TOTAL, total: TOTAL, code: null });
+    assert.deepEqual(await step(c, { fetch: refuses }), { state: "done", stage: "cutout", why: "", reason: "", credit: "", done: TOTAL, total: TOTAL, code: null });
     assert.deepEqual(tries, [{ bytes: model.bytes, had: model.bytes }, { bytes: model.bytes, had: 0 }]);
     assert.equal(cutoutReady(c.home, c.pin), true);
     assert.deepEqual(leftovers(workFolder(c.home)), []);
@@ -505,7 +505,7 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     mkdirSync(join(kit, "pipeline", "__pycache__"));
     writeFileSync(join(kit, "pipeline", "__pycache__", "common.cpython-312.pyc"), "bytecode Reel Kit's check left\n");
     const folder = statSync(kit).ino;
-    assert.deepEqual(await step(w), { state: "done", stage: "python", why: "", reason: "", done: 2, total: TOTAL, code: null });
+    assert.deepEqual(await step(w), { state: "done", stage: "python", why: "", reason: "", credit: "", done: 2, total: TOTAL, code: null });
     assert.equal(statSync(kit).ino, folder, "the kit was not copied again");
     // A pinned file that changed is not the kit, and the kit is made again.
     writeFileSync(join(kit, "pipeline", "common.py"), "# changed after it was set up\n");
@@ -522,13 +522,13 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     // It looks at the marker with both its locks held.
     const held = [];
     const now = (at) => () => (held.push(existsSync(installLockFile(w.home)) && existsSync(workerLockOf(w.home))), at);
-    assert.deepEqual(await step(w, { now: now(NOW + 1000), run: r.run, fetch: r.fetch }), { state: "skipped", stage: "", why: QUIET_WHY.updating, reason: "updating", done: 0, total: 0, code: null });
+    assert.deepEqual(await step(w, { now: now(NOW + 1000), run: r.run, fetch: r.fetch }), { state: "skipped", stage: "", why: QUIET_WHY.updating, reason: "updating", credit: "", done: 0, total: 0, code: null });
     assert.deepEqual(held, [true]);
     assert.deepEqual(r.calls, []);
     assert.ok(noLocks(w));
     assert.ok(!existsSync(kitDir(w.home, "1.2.0")));
     // A marker three minutes old has lapsed: the stage runs.
-    assert.deepEqual(await step(w, { now: now(NOW + 180000) }), { state: "done", stage: "kit", why: "", reason: "", done: 1, total: TOTAL, code: null });
+    assert.deepEqual(await step(w, { now: now(NOW + 180000) }), { state: "done", stage: "kit", why: "", reason: "", credit: "", done: 1, total: TOTAL, code: null });
   });
 
   it("with every stage here, sets tools/bin right by the bin stage's own make, and changes nothing when it is right", async () => {
@@ -545,7 +545,7 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     symlinkSync(older, join(bin, "node"));
     writeFileSync(join(bin, "npx"), npxShim({ node: older, ...hf }));
     assert.equal(installPlan({ home: w.home, drop: w.drop, pin: w.pin, mode: "dev" }).steps.find((s) => s.id === "bin").needed, false);
-    assert.deepEqual(await step(w), { state: "done", stage: "bin", why: "", reason: "", done: TOTAL, total: TOTAL, code: null });
+    assert.deepEqual(await step(w), { state: "done", stage: "bin", why: "", reason: "", credit: "", done: TOTAL, total: TOTAL, code: null });
     assert.equal(readlinkSync(join(bin, "node")), NODE);
     assert.equal(readFileSync(join(bin, "npx"), "utf8"), npxShim({ node: NODE, ...hf }));
     assert.deepEqual(leftovers(workFolder(w.home)), []);
@@ -556,7 +556,7 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     writeFileSync(partOf(w, "0".repeat(64)), "a part no stage needs");
     const runs = [];
     const run = (program, args, options) => (runs.push(args.join(" ")), runCaptured(program, args, options));
-    assert.deepEqual(await step(w, { run }), { state: "fresh", stage: "", why: QUIET_WHY.whole, reason: "", done: TOTAL, total: TOTAL, code: null });
+    assert.deepEqual(await step(w, { run }), { state: "fresh", stage: "", why: QUIET_WHY.whole, reason: "", credit: "", done: TOTAL, total: TOTAL, code: null });
     assert.deepEqual(runs, ["-hide_banner -encoders"]);
     assert.deepEqual(binOf(w), before);
     assert.ok(!existsSync(join(reelKitHome(w.home), ".downloads")));
@@ -583,7 +583,7 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     stop.abort();
     const got = await going;
     assert.ok(noLocks(w), "both locks are let go before it answers");
-    assert.deepEqual(got, { state: "waiting", stage: "models", why: QUIET_WHY.stopped, reason: "stopped", done: 6, total: TOTAL, code: null });
+    assert.deepEqual(got, { state: "waiting", stage: "models", why: QUIET_WHY.stopped, reason: "stopped", credit: "", done: 6, total: TOTAL, code: null });
     for (const path of made.models) assert.ok(!existsSync(path) && !existsSync(`${path}.new`), path);
     assert.equal(readFileSync(part, "utf8"), "model face_lan");
     // The first model, which came down whole and was swapped in, is undone with the stage, and its part is kept whole.
@@ -597,7 +597,7 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     const already = new AbortController();
     already.abort();
     const none = await step(w, { signal: already.signal, run: r.run, fetch: r.fetch, keepAwake: (pid) => awake.push(pid) });
-    assert.deepEqual(none, { state: "waiting", stage: "models", why: QUIET_WHY.stopped, reason: "stopped", done: 6, total: TOTAL, code: null });
+    assert.deepEqual(none, { state: "waiting", stage: "models", why: QUIET_WHY.stopped, reason: "stopped", credit: "", done: 6, total: TOTAL, code: null });
     assert.deepEqual([r.calls, awake], [[], []]);
     assert.ok(noLocks(w));
   });
@@ -811,9 +811,9 @@ describe("the shared zip: Reel Kit's switch, and the kit in hand for upkeep's ch
     try {
       // As upkeep's chore calls it, on an installed Mac, which takes only the fingerprint Studio pins; and on a dev Mac, by the test's pin.
       const installed = await quietStep({ home: w.home, drop: got.drop, programs: w.programs, run: r.run, fetch: r.fetch, free: () => 1e15, keepAwake: () => {} });
-      assert.deepEqual(installed, { state: "failed", stage: "", why: INSTALL_WHY.untested, reason: "refused", done: 0, total: 0, code: null });
+      assert.deepEqual(installed, { state: "failed", stage: "", why: INSTALL_WHY.untested, reason: "refused", credit: "", done: 0, total: 0, code: null });
       const dev = await step(w, { drop: got.drop, run: r.run, fetch: r.fetch });
-      assert.deepEqual(dev, { state: "failed", stage: "", why: INSTALL_WHY.sameVersion("1.2.0"), reason: "refused", done: 0, total: 0, code: null });
+      assert.deepEqual(dev, { state: "failed", stage: "", why: INSTALL_WHY.sameVersion("1.2.0"), reason: "refused", credit: "", done: 0, total: 0, code: null });
     } finally {
       takeAwayScratch(w.home, got.drop);
     }
