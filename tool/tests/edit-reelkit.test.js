@@ -929,8 +929,9 @@ describe("the worker's sign-in (RK7-11)", () => {
 
   it("starts the worker with the Mac user's name from the run's own environment, or the Mac's word for it, and nothing else of it", async () => {
     // RK7's first real edit (3 Dec): the worker stopped at intake, "Not logged in · Please run /login". The detached half gave claude no
-    // USER: runJob took its base from ctx.base, which nothing but a test set, and claude 2.1.335 names its Keychain sign-in by USER
-    // (`process.env.USER || …`; with no USER it found none). RK21's harness gave the worker USER itself, so the real-worker check passed.
+    // USER: runJob took its base from ctx.base, which nothing but a test set, and claude 2.1.335 looks its sign-in up in the Keychain
+    // by the account `process.env.USER || os.userInfo().username`, which found none without USER. RK21's harness gave the worker USER
+    // itself, so the real-worker check passed.
     const me = userInfo().username;
     const cases = [
       [{ USER: "sallie", LOGNAME: "sallie", HOME: "/elsewhere", LANG: "C", OTHER: "x", CLAUDE_CODE_SESSION_ID: "s1" }, "sallie", "sallie"],

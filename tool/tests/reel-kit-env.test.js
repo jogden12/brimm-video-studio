@@ -14,8 +14,9 @@ const env = () => reelKitEnv({ home: HOME, node: "/opt/node/bin/node", base });
 const V = PIN.hyperframes.version;
 
 describe("reelKitBase (RK7-11)", () => {
-  // What every Reel Kit environment is made from: Studio's home, and the Mac user's name, which claude names its Keychain sign-in by
-  // (USER; RK7's first edit stopped "Not logged in" without it). The name comes from the run's own environment, else the Mac's word for it.
+  // What the worker's and the final render's environments are made from: Studio's home, and the Mac user's name, by which claude looks
+  // its sign-in up in the Keychain (USER; RK7's first edit stopped "Not logged in" without it). The name comes from the run's own
+  // environment, else the Mac's word for it.
   const who = () => ({ username: "macuser" });
   it("takes USER and LOGNAME from the run's environment, and nothing else of it", () => {
     const env = { USER: "sallie", LOGNAME: "sallie", HOME: "/elsewhere", LANG: "C", ANTHROPIC_API_KEY: "k", CLAUDE_CODE_SESSION_ID: "s" };
