@@ -86,7 +86,7 @@ import { ownFacts, writeWhole as writeFileWhole } from "./reel-kit-worker-own.js
 import { appOf, episodeWork, exportsWords, factsOf } from "./settings.js";
 import { PIN, pinFrom } from "./reel-kit.js";
 import { readDrop } from "./reel-kit-drop.js";
-import { installLockFile, installPlan, reelKitReady, runInstall, takeAwayScratch } from "./reel-kit-install.js";
+import { QUIET_COMMAND, installLockFile, installPlan, reelKitReady, runInstall, takeAwayScratch } from "./reel-kit-install.js";
 import { isInstalled } from "./build.js";
 import { workFolder } from "./settings.js";
 import { releaseEpisodeLock, runningRun, startDetached, takeEpisodeLock } from "./detached.js";
@@ -389,20 +389,27 @@ function sayQuietCredit(ctx, quiet, result, said) {
 }
 
 /** `reelkit status`: the install's state. At work (and at which step), starting, done with its lines (and Reel Kit's credit line, the
-    first time it is said), failed with why, or none. Before the install's result, what upkeep's quiet chore came to, since it writes
-    no install result: waiting for a newer build (stale), under way (quietLine: how many parts of how many are done, or, while Reel
-    Kit is not ready, that it needs more free room or couldn't be set up by itself), or, with Reel Kit ready and no install result, set
-    up; so too with Reel Kit ready and an install result older than the chore's last finding it whole (wholeSince), with the credit
-    line of a done one if it was not said yet, and then the chore's own (sayQuietCredit), once. Writes nothing but that a credit line
-    was said: in the install's result, or in Reel Kit's own mark (creditMarkFile). */
+    first time it is said), failed with why, or none. While upkeep's quiet chore holds the install's lock for one of its stages
+    (QUIET_COMMAND), how far the chore has got from its record when it is under way, else that the version the pin names is being set
+    up: never the version or step of an install result on disk, which is a chat install's. Before the install's result, what upkeep's
+    quiet chore came to, since it writes no install result: waiting for a newer build (stale), under way (quietLine: how many parts of
+    how many are done, or, while Reel Kit is not ready, that it needs more free room or couldn't be set up by itself), or, with Reel
+    Kit ready and no install result, set up; so too with Reel Kit ready and an install result older than the chore's last finding it
+    whole (wholeSince), with the credit line of a done one if it was not said yet, and then the chore's own (sayQuietCredit), once.
+    Writes nothing but that a credit line was said: in the install's result, or in Reel Kit's own mark (creditMarkFile). */
 export async function statusCommand(ctx) {
   const result = readInstallResult(ctx.home);
   const version = typeof result?.kit === "string" ? result.kit : "";
-  if (installRunning(ctx)) {
+  const quiet = quietOf(ctx);
+  const running = installRunning(ctx);
+  if (running?.command === QUIET_COMMAND) {
+    ctx.say(underWay(quiet) ? INSTALL_SAY.quiet(PIN.version, quiet.done, quiet.total) : INSTALL_SAY.atWork(PIN.version, ""));
+    return 0;
+  }
+  if (running) {
     ctx.say(INSTALL_SAY.atWork(version, result?.state === "at work" && typeof result.step === "string" ? result.step : ""));
     return 0;
   }
-  const quiet = quietOf(ctx);
   if (quiet?.state === "stale") {
     ctx.say(INSTALL_SAY.stale(PIN.version));
     return 0;

@@ -550,6 +550,38 @@ describe("reelkit install", () => {
     assert.deepEqual(await status(), [INSTALL_SAY.failed("1.2.0"), INSTALL_SAY.busy]);
   });
 
+  it("says, while upkeep's quiet chore holds Reel Kit's install lock, how far the chore has got, never an old chat install's version or step", async () => {
+    const t = mac();
+    const live = { deps: { alive: () => true } };
+    const status = async () => {
+      const r = await reelkit(t, ["status"], live);
+      assert.equal(r.code, 0);
+      return r.said;
+    };
+    // A chat install of another version, killed at its models step long ago, left its result at work.
+    const step = "Reel Kit's tracking and depth models";
+    mkdirSync(dirname(installResultFile(t.home)), { recursive: true });
+    writeFileSync(installResultFile(t.home), JSON.stringify({ version: 1, command: "reelkit install", state: "at work", step, kit: "1.1.0", started: Date.parse("2026-12-01T10:00:00.000Z"), pid: 4242 }));
+    // The chore holds the install lock for one of its stages (the lock is this process's own, which is running).
+    const held = takeEpisodeLock(installLockFile(t.home), "reelkit quiet", () => false);
+    assert.ok(held.taken);
+    // Before its first record: Reel Kit at work, the version the pin names, and no step.
+    assert.deepEqual(await status(), [INSTALL_SAY.atWork(PIN.version, "")]);
+    // With its record under way: how far it has got.
+    const at = "2026-12-05T14:00:00.000Z";
+    const reelKit = { stage: "models", state: "done", reason: "", done: 6, total: 11, failures: 0, at, build: 142, wholeAt: null, credit: "" };
+    writeUpkeep(t.home, { ...readUpkeep(t.home), reelKit });
+    assert.deepEqual(await status(), [INSTALL_SAY.quiet(PIN.version, 6, 11)]);
+    // With its record whole (it is looking Reel Kit over, or setting its programs right): at work, the version the pin names.
+    writeUpkeep(t.home, { ...readUpkeep(t.home), reelKit: { ...reelKit, stage: "", state: "fresh", done: 11, wholeAt: at } });
+    assert.deepEqual(await status(), [INSTALL_SAY.atWork(PIN.version, "")]);
+    // A chat install's own run keeps its result's version and step.
+    rmSync(installLockFile(t.home));
+    assert.ok(takeEpisodeLock(installLockFile(t.home), "reelkit install", () => false).taken);
+    assert.deepEqual(await status(), [INSTALL_SAY.atWork("1.1.0", step)]);
+    rmSync(installLockFile(t.home));
+  });
+
   it("says Reel Kit's credit line once on a Mac upkeep's quiet chore set up, and marks it in a file of Reel Kit's own", async () => {
     const t = mac();
     const CREDIT = "Reel Kit is part of a made-up course.";

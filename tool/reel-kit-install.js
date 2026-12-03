@@ -390,8 +390,8 @@ export const QUIET_WHY = Object.freeze({
   stopped: "Setting Reel Kit up was stopped part way, and goes on at the next quiet moment."
 });
 
-/** The command quietStep's locks name. */
-const QUIET_COMMAND = "reelkit quiet";
+/** The command quietStep's locks name, by which `reelkit status` tells the chore's hold on Reel Kit's install lock from a chat install's. */
+export const QUIET_COMMAND = "reelkit quiet";
 
 /** The bytes free to this account on the disk that holds `path`, as health.js reads them. */
 const freeOf = (path) => {
