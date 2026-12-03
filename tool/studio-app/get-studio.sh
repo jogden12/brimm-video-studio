@@ -361,7 +361,7 @@ fi
 
 # 7. No step down: the copies in the two Applications folders, each a folder whose name ends in .app and holds "brimm" in any case,
 # as the take-over finds them, whose Info.plist names Studio's bundle identifier. Which places already hold build n at
-# BRIMM Video Studio.app is kept for the end, and which hold a copy of Studio there for the checks.
+# BRIMM Video Studio.app is kept for the end, and which hold a copy of Studio there for the checks and the end.
 newest=0 had_n=(0 0) studio_at=(0 0)
 for i in 1 2; do
   for copy in "${place_dirs[i]}"/*.app(N/); do
@@ -442,8 +442,8 @@ fi
 handed_over=1
 
 # 11. The take-over's lines, as they come, a look every two seconds (BRIMM_GET_EVERY), until its END line. A job that has ended, or
-# is gone, and wrote no END stopped part way: what the two Applications folders hold now says how far it got. One about to start is
-# looked at again. The limit passing leaves it running.
+# is gone, and wrote no END stopped part way: what the two Applications folders hold now says how far it got, and on a Mac that had
+# no copy and still has none, that nothing was changed. One about to start is looked at again. The limit passing leaves it running.
 seen=0 ended=0 code=""
 limit=${BRIMM_GET_LIMIT:-7200}
 [[ $limit == <-> && ${#limit} -le 9 ]] || limit=7200
@@ -464,12 +464,17 @@ while true; do
         found="The install stopped part way, and the older copy of BRIMM Video Studio is hidden in ${place}. Paste the line again, which puts it back."
       fi
     done
+    there=0
     for i in 1 2; do
       place=${place_words[i]}
+      [[ -e "${place_dirs[i]}/$app_file" || -L "${place_dirs[i]}/$app_file" ]] && there=1
       if [[ -z $found ]] && (( ! had_n[i] )) && build_n_at "${place_dirs[i]}/$app_file"; then
         found="BRIMM Video Studio, build ${n}, is in ${place}, but the install stopped before it was finished on this Mac. Open BRIMM Video Studio once, and it finishes."
       fi
     done
+    if [[ -z $found ]] && (( ! studio_at[1] && ! studio_at[2] && ! there )); then
+      found="The install stopped before BRIMM Video Studio was put on this Mac, so nothing was changed. Paste the line again."
+    fi
     [[ -n $found ]] || found="The install ended without saying how. Open BRIMM Video Studio to see how this Mac stands."
     say "$found"
     launchctl bootout "gui/$uid/$label" >/dev/null 2>&1

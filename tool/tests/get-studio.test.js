@@ -54,6 +54,7 @@ const SAY = {
   hidden: (place) => `The install stopped part way, and the older copy of BRIMM Video Studio is hidden in ${place}. Paste the line again, which puts it back.`,
   stopped: (n, place) => `BRIMM Video Studio, build ${n}, is in ${place}, but the install stopped before it was finished on this Mac. Open BRIMM Video Studio once, and it finishes.`,
   unsaid: "The install ended without saying how. Open BRIMM Video Studio to see how this Mac stands.",
+  notPut: "The install stopped before BRIMM Video Studio was put on this Mac, so nothing was changed. Paste the line again.",
   still: "BRIMM Video Studio is still being installed, and goes on by itself. This window can be closed."
 };
 /** The requirement the line's team gives the new copy, as the script hands it to codesign. */
@@ -824,13 +825,20 @@ describe("get-studio.sh", { skip: notAMac }, () => {
 
   it("a job that ends without END says what Applications now holds", () => {
     const app = `"$BRIMM_GET_APPLICATIONS/${APP}"`;
-    for (const [first, say] of [
-      [`mv -- ${app} "$BRIMM_GET_APPLICATIONS/.${APP}.old"`, SAY.hidden("Applications")],
-      [`plutil -replace CFBundleVersion -string 5 -- ${app.slice(0, -1)}/Contents/Info.plist"`, SAY.stopped(5, "Applications")],
-      ["", SAY.unsaid]
+    // Each case: what the job does before it stops, what the script then says, and the build of the copy in Applications before the
+    // run, if there is one.
+    for (const [first, say, before] of [
+      [`mv -- ${app} "$BRIMM_GET_APPLICATIONS/.${APP}.old"`, SAY.hidden("Applications"), "4"],
+      [`plutil -replace CFBundleVersion -string 5 -- ${app.slice(0, -1)}/Contents/Info.plist"`, SAY.stopped(5, "Applications"), "4"],
+      ["", SAY.unsaid, "4"],
+      // The copy that was there is gone, and none is in its place: something was changed.
+      [`rm -rf -- ${app}`, SAY.unsaid, "4"],
+      // A Mac with no copy, which has none still; and one with something in the person's own Applications folder now.
+      ["", SAY.notPut, undefined],
+      [`mkdir -p -- "$HOME/Applications/${APP}"`, SAY.unsaid, undefined]
     ]) {
       inWorld({ job: jobWith({ first }) }, (w) => {
-        makeApp(join(w.apps, APP), { version: "4" });
+        if (before) makeApp(join(w.apps, APP), { version: before });
         const r = w.run(LINE, { JOB_SAYS: TAKE_OVER_SAY.putting });
         ends(r, 1, [SAY.downloading(5), SAY.handing, TAKE_OVER_SAY.putting, say]);
         const lines = w.ranLines();
