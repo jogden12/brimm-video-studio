@@ -111,6 +111,8 @@ describe("the words a person reads", () => {
         assert.doesNotMatch(sentence, NOT_SAID, `${name}.${key}: ${sentence}`);
       }
     }
+    // A ready Reel Kit with one part, or only its cutout, waiting for a newer BRIMM Video Studio is said in fixed words too.
+    for (const key of ["cutoutStale", "partStale"]) assert.equal(typeof INSTALL_SAY[key], "string", `INSTALL_SAY.${key}`);
     const shared = sharedWhy();
     assert.deepEqual(shared.map(([key]) => key), ["notFile", "unread"]);
     for (const [key, sentence] of shared) assert.doesNotMatch(sentence, NOT_SAID, `SHARED_WHY.${key}: ${sentence}`);

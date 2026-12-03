@@ -129,6 +129,9 @@ export const INSTALL_SAY = Object.freeze({
   stale: (version) => `Reel Kit${v(version)} waits on this Mac for a newer BRIMM Video Studio: one of the files it needs is no longer the one this version names. Ask Jason.`,
   // Said after `done` while Reel Kit is ready and only its cutout is stale, which this build's chore no longer tries: its edits run.
   cutoutStale: "Only Reel Kit's cutout waits for a newer BRIMM Video Studio, so Reel Kit works without it for now.",
+  // Said after `done` in the same way while Reel Kit is ready and another part is stale, as when the chore finds a model wrong on a Mac
+  // that reelKitReady calls ready: its edits run with Reel Kit as it is.
+  partStale: "One part of Reel Kit waits for a newer BRIMM Video Studio, and Reel Kit works as it is for now.",
 });
 
 /** How long a start may wait for its detached half to take the lock before `status` says it stopped. */
@@ -426,7 +429,8 @@ function sayQuietCredit(ctx, quiet, result, said) {
     never the version or step of an install result on disk, which is a chat install's. Before the install's result, what upkeep's
     quiet chore came to, since it writes no install result: waiting for a newer build (stale, while no install result is newer than
     it; with Reel Kit ready and only its cutout stale, set up, that only the cutout waits for a newer build, and the chore's credit
-    line once; a newer done result's line that its cutout is set up later, by itself, is said as that wait), under way (quietLine:
+    line once; with Reel Kit ready and another part stale, set up, that one part waits for a newer build, and the credit line once;
+    a newer done result's line that its cutout is set up later, by itself, is said as that wait), under way (quietLine:
     how many parts of how many are done, or, while Reel Kit is not ready, that it needs more free room or couldn't be set up by
     itself), or, with Reel
     Kit ready and no install result, set up; so too with Reel Kit ready and an install result older than the chore's last finding it
@@ -448,11 +452,12 @@ export async function statusCommand(ctx) {
   }
   const ready = reelKitReady(ctx.home, { alive: ctx.alive });
   // A stale record holds the chore for the rest of the build (upkeep.js reelKitDue), so nothing writes over it. An install result
-  // written since is said in its own words, below; a ready Reel Kit whose cutout alone is stale is set up, with the record's credit once.
+  // written since is said in its own words, below; a ready Reel Kit whose cutout, or another part, is stale is set up, with what
+  // waits for a newer build and the record's credit once.
   if (quiet?.state === "stale" && !resultSince(quiet, result)) {
-    if (ready && quiet.stage === "cutout") {
+    if (ready) {
       ctx.say(INSTALL_SAY.done(PIN.version));
-      ctx.say(INSTALL_SAY.cutoutStale);
+      ctx.say(quiet.stage === "cutout" ? INSTALL_SAY.cutoutStale : INSTALL_SAY.partStale);
       const said = result?.state === "done" ? sayCredit(ctx, result) : "";
       sayQuietCredit(ctx, quiet, result, said);
     } else ctx.say(INSTALL_SAY.stale(PIN.version));

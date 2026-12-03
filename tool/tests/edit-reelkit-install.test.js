@@ -735,6 +735,44 @@ describe("reelkit install", () => {
     assert.doesNotMatch(INSTALL_SAY.cutoutStale, PLAIN);
   });
 
+  it("says a ready Reel Kit is set up when a part other than its cutout waits for a newer Studio, and the record's credit once", async () => {
+    const { t } = episode({ ...RAW, answer: { ...ANSWERED, seen: "wide, 0:23, no retakes" } });
+    roots.push(t.dir);
+    t.pin = testPin(t);
+    // Upkeep's record as upkeep writes it from each of the chore's answers (afterReelKit), an hour apart, on one build.
+    const HOUR = 3600000;
+    let now = Date.parse("2026-12-05T14:00:00.000Z");
+    const chore = (got) => {
+      now += HOUR;
+      const answer = { stage: "", reason: "", done: 0, total: 0, code: null, credit: "", ...got };
+      writeUpkeep(t.home, { ...readUpkeep(t.home), reelKit: afterReelKit(readUpkeep(t.home).reelKit, answer, { build: 142 }, now) });
+    };
+    const status = async () => {
+      const r = await reelkit(t, ["status"]);
+      assert.equal(r.code, 0);
+      return r.said;
+    };
+    const CREDIT = "Reel Kit is part of a made-up course.";
+    const v = PIN.version;
+    // Reel Kit ready (reelKitReady); the final stage done with its credit line, then the models stale, as quietMissing finds a model
+    // wrong on a Mac that reelKitReady calls ready. She hears that Reel Kit is set up, that one part waits for a newer Studio, and the
+    // record's credit line once; never that Reel Kit waits for a newer Studio and to ask Jason.
+    mkdirSync(dirname(venvPython(t.home)), { recursive: true });
+    writeFileSync(venvPython(t.home), "#!/bin/sh\n");
+    markReady(t.home);
+    chore({ state: "done", stage: "final", done: 11, total: 11, credit: CREDIT });
+    chore({ state: "stale", stage: "models", done: 10, total: 11 });
+    assert.equal(readUpkeep(t.home).reelKit.state, "stale");
+    assert.deepEqual(await status(), [INSTALL_SAY.done(v), INSTALL_SAY.partStale, CREDIT]);
+    assert.deepEqual(await status(), [INSTALL_SAY.done(v), INSTALL_SAY.partStale]);
+    // Not ready, the same stage stale: as before, it waits for a newer Studio.
+    rmSync(venvPython(t.home));
+    assert.deepEqual(await status(), [INSTALL_SAY.stale(v)]);
+
+    assert.equal(INSTALL_SAY.partStale, "One part of Reel Kit waits for a newer BRIMM Video Studio, and Reel Kit works as it is for now.");
+    assert.doesNotMatch(INSTALL_SAY.partStale, PLAIN);
+  });
+
   it("says a chat install that ended after the quiet set-up's last record in its own words, not the record's", async () => {
     const { t } = episode({ ...RAW, answer: { ...ANSWERED, seen: "wide, 0:23, no retakes" } });
     roots.push(t.dir);
