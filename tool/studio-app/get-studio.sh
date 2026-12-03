@@ -77,8 +77,10 @@ stop() {
   exit 1
 }
 
+# The words the line was given are not ones this script takes: the person is told, in plain words and naming no path, to paste the
+# whole line again.
 usage() {
-  say "Say: /bin/zsh -f get-studio.sh --team <team> [--build <n> --zip <sha256>] [--updates early]"
+  say "The line's words are not right: copy the whole line again from Jason's message."
   exit 2
 }
 

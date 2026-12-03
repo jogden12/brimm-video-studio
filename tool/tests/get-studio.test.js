@@ -37,7 +37,7 @@ const JOB_FILE = `${LABEL}.plist`;
 const LINE = ["--team", TEAM];
 /** What the script says, word for word. */
 const SAY = {
-  usage: "Say: /bin/zsh -f get-studio.sh --team <team> [--build <n> --zip <sha256>] [--updates early]",
+  usage: "The line's words are not right: copy the whole line again from Jason's message.",
   already: "BRIMM Video Studio is already being installed on this Mac. Wait for it to finish, then paste the line again.",
   host: "The update host could not be reached, so nothing was changed. Check this Mac's internet connection, then paste the line again.",
   cannot: (n) => `Build ${n} of BRIMM Video Studio cannot install itself from this line, so nothing was changed.`,

@@ -99,9 +99,6 @@ function getStudioSentences(text) {
   return out;
 }
 
-/** The sentence of get-studio.sh that names a path today, and is reported, not changed here (group B owns the script): its usage line,
-    printed when the pasted line's words are not ones it takes, names zsh by its path. */
-const KNOWN = ["Say: /bin/zsh -f get-studio.sh --team <team> [--build <n> --zip <sha256>] [--updates early]"];
 
 describe("the words a person reads", () => {
   it("never name node, Terminal, an engine, Sparkle or a path in Reel Kit's quiet set-up and install tables", () => {
@@ -136,8 +133,10 @@ describe("the words a person reads", () => {
       assert.ok(said.some(([, text]) => text === sentence), sentence);
     }
     assert.ok(said.length >= 25, `${said.length} sentences`);
+    // The script holds no exception: its usage line too says in plain words what to do, naming no path.
+    assert.ok(said.some(([, text]) => text === "The line's words are not right: copy the whole line again from Jason's message."), "the usage line");
     const breaking = said.filter(([, sentence]) => NOT_SAID.test(sentence)).map(([, sentence]) => sentence);
-    assert.deepEqual(breaking, KNOWN);
+    assert.deepEqual(breaking, []);
   });
 
   it("finds a sentence that names one, in say, stop and a sentence kept to say later, with the variables taken out", () => {
