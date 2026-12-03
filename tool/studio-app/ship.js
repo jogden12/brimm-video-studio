@@ -271,6 +271,8 @@ const NO_TEAM = "The app's team could not be read from its signature.";
 const NO_LOWEST = "get-studio.sh names no lowest build.";
 /** What a pasted line says when the script it fetched is not the one it names. */
 const NOT_THE_ONE = "This installer is not the one the line names, so it was not run. Ask Jason for the newest line.";
+/** What a pasted line says when the script cannot be fetched: get-studio.sh's own sentence for a host it cannot reach. */
+const HOST = "The update host could not be reached, so nothing was changed. Check this Mac's internet connection, then paste the line again.";
 
 /** The address on the update host of the get-studio.sh whose SHA-256 is `sha256`. Each script is at an address named by its own
     SHA-256, so that no put ever replaces a script a line already names. */
@@ -296,11 +298,13 @@ export function lowestOf(text) {
   return found ? Number(found[1]) : null;
 }
 
-/** The line to paste into Terminal, on one line. It fetches the get-studio.sh whose SHA-256 is `sha256` into a temporary file, runs it
-    with /bin/zsh -f only when the file's SHA-256 is that one, and otherwise says it was not run, then removes the file either way. The
-    script is given the team `team`; `build` with its zip's SHA-256 `zip`, when they are given; and early updates, when `updates` is
-    "early". Its curl starts curl -q, so that no ~/.curlrc is read, and takes '=https' in quotes, since zsh takes a bare =https for the
-    path of a command named https. Throws for anything else. */
+/** The line to paste into Terminal, on one line. It fetches the get-studio.sh whose SHA-256 is `sha256` into a temporary file, giving
+    the host a minute to answer and two in all; runs it with /bin/zsh -f only when the file's SHA-256 is that one, and otherwise says it
+    was not run; says the script's own sentence for a host it cannot reach when the fetch fails; and removes the file whatever happens.
+    The script is given the team `team`; `build` with its zip's SHA-256 `zip`, when they are given; and early updates, when `updates`
+    is "early". Its curl starts curl -q, so that no ~/.curlrc is read, and takes '=https' in quotes, since zsh takes a bare =https for
+    the path of a command named https. It holds no !, which the zsh a person pastes into takes for its history. Throws for anything
+    else. */
 export function pastedLine({ sha256, team, build = null, zip = null, updates = null }) {
   if (typeof sha256 !== "string" || !SHA256.test(sha256)) throw new Error("The script's SHA-256 is not 64 lower-case hexadecimal characters.");
   if (typeof team !== "string" || !TEAM.test(team)) throw new Error("The team is not ten capital letters or digits.");
@@ -309,7 +313,7 @@ export function pastedLine({ sha256, team, build = null, zip = null, updates = n
   if (zip !== null && (typeof zip !== "string" || !SHA256.test(zip))) throw new Error("The zip's SHA-256 is not 64 lower-case hexadecimal characters.");
   if (updates !== null && updates !== "early") throw new Error("Only early may be given as the updates.");
   const more = `${build === null ? "" : ` --build ${build} --zip ${zip}`}${updates === "early" ? " --updates early" : ""}`;
-  return `f=$(mktemp -t get-studio) && curl -q -fsS --proto '=https' -o "$f" ${getStudioUrl(sha256)} && if echo "${sha256}  $f" | shasum -a 256 -c --status -; then /bin/zsh -f "$f" --team ${team}${more}; else echo "${NOT_THE_ONE}"; fi; rm -f "$f"`;
+  return `f=$(mktemp -t get-studio) && if curl -q -fsS --proto '=https' --connect-timeout 60 --max-time 120 -o "$f" ${getStudioUrl(sha256)}; then if echo "${sha256}  $f" | shasum -a 256 -c --status -; then /bin/zsh -f "$f" --team ${team}${more}; else echo "${NOT_THE_ONE}"; fi; else echo "${HOST}"; fi; rm -f "$f"`;
 }
 
 // MARK: The promotion's edit

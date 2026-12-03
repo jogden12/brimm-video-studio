@@ -61,6 +61,8 @@ const GET_STUDIO = join(TOOL, "studio-app", "get-studio.sh");
 const notAMac = process.platform !== "darwin" || !existsSync("/bin/zsh") ? "the line is pasted into a Mac's zsh" : false;
 /** What a pasted line says when the script it fetched is not the one it names. */
 const NOT_THE_ONE = "This installer is not the one the line names, so it was not run. Ask Jason for the newest line.";
+/** What a pasted line says when the script cannot be fetched: get-studio.sh's own sentence for a host it cannot reach. */
+const HOST = "The update host could not be reached, so nothing was changed. Check this Mac's internet connection, then paste the line again.";
 /** `text` written so that a RegExp matches it as it is. */
 const literally = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const SIG = `${"QUJD".repeat(21)}QU==`;
@@ -531,15 +533,20 @@ describe("ship.js", () => {
     const proven = pastedLine({ sha256: sha, team: "TEAMTEST01" });
     assert.equal(
       proven,
-      `f=$(mktemp -t get-studio) && curl -q -fsS --proto '=https' -o "$f" ${url} && if echo "${sha}  $f" | shasum -a 256 -c --status -; then /bin/zsh -f "$f" --team TEAMTEST01; else echo "${NOT_THE_ONE}"; fi; rm -f "$f"`,
+      `f=$(mktemp -t get-studio) && if curl -q -fsS --proto '=https' --connect-timeout 60 --max-time 120 -o "$f" ${url}; then if echo "${sha}  $f" | shasum -a 256 -c --status -; then /bin/zsh -f "$f" --team TEAMTEST01; else echo "${NOT_THE_ONE}"; fi; else echo "${HOST}"; fi; rm -f "$f"`,
     );
     assert.ok(proven.includes("curl -q -fsS --proto '=https'"), proven);
     assert.ok(proven.includes('/bin/zsh -f "$f"'), proven);
     // zsh takes a bare =https for the path of a command named https.
     assert.ok(!proven.includes(" =https"), proven);
     assert.ok(!/[\r\n]/.test(proven), "one line");
+    // An ! would be history's in the zsh a person pastes into.
+    assert.ok(!proven.includes("!"), proven);
+    // The sentence for a host it cannot reach is get-studio.sh's own, word for word.
+    assert.ok(readFileSync(GET_STUDIO, "utf8").includes(`"${HOST}"`), HOST);
     const early = pastedLine({ sha256: sha, team: "TEAMTEST01", build: 6, zip, updates: "early" });
-    assert.ok(early.endsWith(`--team TEAMTEST01 --build 6 --zip ${zip} --updates early; else echo "${NOT_THE_ONE}"; fi; rm -f "$f"`), early);
+    assert.ok(early.endsWith(`--team TEAMTEST01 --build 6 --zip ${zip} --updates early; else echo "${NOT_THE_ONE}"; fi; else echo "${HOST}"; fi; rm -f "$f"`), early);
+    assert.ok(!early.includes("!"), early);
     assert.equal(early, proven.replace("--team TEAMTEST01;", `--team TEAMTEST01 --build 6 --zip ${zip} --updates early;`));
     assert.equal(pastedLine({ sha256: sha, team: "TEAMTEST01", build: 6, zip }), proven.replace("--team TEAMTEST01;", `--team TEAMTEST01 --build 6 --zip ${zip};`));
     assert.equal(pastedLine({ sha256: sha, team: "TEAMTEST01", updates: "early" }), proven.replace("--team TEAMTEST01;", "--team TEAMTEST01 --updates early;"));
@@ -627,7 +634,8 @@ describe("ship.js", () => {
         return { ...r, ran: readFileSync(ran, "utf8").split("\n").filter(Boolean) };
       };
       /** The line curl's stand-in wrote for the line of `sha256`: the temp file made in this test's folder, and the script's address. */
-      const fetched = (sha256) => new RegExp(`^curl -q -fsS --proto =https -o ${literally(tmp)}/get-studio\\.[A-Za-z0-9]{8} ${literally(getStudioUrl(sha256))}$`);
+      const fetched = (sha256) =>
+        new RegExp(`^curl -q -fsS --proto =https --connect-timeout 60 --max-time 120 -o ${literally(tmp)}/get-studio\\.[A-Za-z0-9]{8} ${literally(getStudioUrl(sha256))}$`);
 
       const good = paste(real);
       assert.equal(good.status, 0, `${good.stdout}${good.stderr}`);
@@ -644,9 +652,11 @@ describe("ship.js", () => {
       assert.match(bad.ran[1], fetched(other));
       assert.deepEqual(readdirSync(tmp), [], "the temp file is gone");
 
-      // A download that fails runs nothing and says nothing of its own; its temp file goes too.
+      // A download that fails runs nothing, and says get-studio.sh's own sentence for a host it cannot reach; its temp file goes too.
       const failed = paste(real, { CURL_FAILS: "1" });
-      assert.equal(failed.stdout, "", `${failed.stdout}${failed.stderr}`);
+      assert.equal(failed.stdout, `${HOST}\n`, `${failed.stdout}${failed.stderr}`);
+      assert.ok(!failed.stdout.includes("ran"), failed.stdout);
+      assert.match(failed.ran[1], fetched(real));
       assert.deepEqual(readdirSync(tmp), [], "the temp file is gone");
     });
   });
