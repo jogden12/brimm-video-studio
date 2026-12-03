@@ -142,13 +142,13 @@ function sizeOf(path) {
 
 /** Gives a whole part, with the pin's SHA-256, its place at `dest`. When the runner keeps the parts of a stage until the stage is kept
     (`ctx.parts`: quietStep's and setUpCutout's), the part keeps its own name, and its place is a clone of it, made by dropbox.js's
-    cloneFile (`/bin/cp -c`, which calls clonefile(2), so no more room is used; Node's COPYFILE_FICLONE made a full copy on the Mac
-    Studio, as dropbox.js's head comment says) once onSameDisk says the part and the place's folder are on one disk: across disks cp -c
-    copies byte for byte. A clone is a file of its own, not a second name for the part: brimm-video makes no hard link here (rule K1,
-    tests/no-hard-link.test.js). The part is noted in `ctx.parts` for the runner to take away once the stage is kept: a stage cut or
-    failed after it takes its place away with the rest of what it built, and the next try finds the part whole and asks the host
-    nothing. Otherwise, on two disks, or when the clone fails, the part itself takes the place, and is not noted. `ctx.clone` and
-    `ctx.sameDisk` are cloneFile and onSameDisk unless a test gives others. */
+    cloneFile (`/bin/cp -c`, which calls clonefile(2), so no more room is used on one APFS disk, and a disk that cannot clone gets a
+    full copy; Node's COPYFILE_FICLONE made a full copy on the Mac Studio, as dropbox.js's head comment says) once onSameDisk says the
+    part and the place's folder are on one disk: across disks cp -c copies byte for byte. A clone is a file of its own, not a second
+    name for the part: brimm-video makes no hard link here (rule K1, tests/no-hard-link.test.js). The part is noted in `ctx.parts` for
+    the runner to take away once the stage is kept: a stage cut or failed after it takes its place away with the rest of what it built,
+    and the next try finds the part whole and asks the host nothing. Otherwise, on two disks, or when the clone fails, the part itself
+    takes the place, and is not noted. `ctx.clone` and `ctx.sameDisk` are cloneFile and onSameDisk unless a test gives others. */
 export function placed(ctx, part, dest) {
   if (Array.isArray(ctx.parts)) {
     const { clone = cloneFile, sameDisk = onSameDisk } = ctx;
