@@ -1382,6 +1382,42 @@ describe("Reel Kit's quiet chore", () => {
     assert.deepEqual(afterReelKit(null, early, B5, NOW), { stage: "", state: "failed", reason: "failing", done: 0, total: 0, failures: 1, at: at(NOW), build: 5, wholeAt: null, credit: "" });
   });
 
+  it("a failure before the chore looked holds the chore an hour, and three in a row a day, as a failure after the look does", () => {
+    const B5 = { ...INSTALLED };
+    const early = { state: "failed", stage: "", reason: "failing", done: 0, total: 0, code: null, credit: "" };
+    const looked = { state: "failed", stage: "models", reason: "failing", done: 6, total: 12, code: 22, credit: "" };
+    // Upkeep's record before: five of twelve parts here, none here (no record), or no zip (0 of 0).
+    const before = [
+      { stage: "mp", state: "done", reason: "", done: 5, total: 12, failures: 0, at: at(NOW - HOUR), build: 5, wholeAt: null, credit: "" },
+      null,
+      { stage: "", state: "skipped", reason: "noKit", done: 0, total: 0, failures: 0, at: at(NOW - HOUR), build: 5, wholeAt: null, credit: "" }
+    ];
+    for (const got of [early, looked]) {
+      for (const first of before) {
+        const name = `${got.stage || "before the look"} after ${first ? `${first.state} ${first.done} of ${first.total}` : "no record"}`;
+        // Each failure is the chore's answer on a run it was due on, as upkeep runs it: the record afterReelKit makes, then reelKitDue.
+        let record = first;
+        let t = NOW;
+        for (let tries = 1; tries <= REEL_KIT_TRIES; tries++) {
+          assert.equal(reelKitDue(record, B5, t), true, `${name}: due before try ${tries}`);
+          record = afterReelKit(record, got, B5, t);
+          assert.deepEqual([record.state, record.failures], ["failed", tries], `${name}: try ${tries}`);
+          if (tries < REEL_KIT_TRIES) {
+            // Under REEL_KIT_TRIES in a row: held an hour from the failure, then due.
+            assert.equal(reelKitDue(record, B5, t + 15 * 60000), false, `${name}: a quiet run later, try ${tries}`);
+            assert.equal(reelKitDue(record, B5, t + REEL_KIT_RETRY_MS - 1), false, `${name}: try ${tries}`);
+            assert.equal(reelKitDue(record, B5, t + REEL_KIT_RETRY_MS), true, `${name}: try ${tries}`);
+            t += REEL_KIT_RETRY_MS;
+          }
+        }
+        // At REEL_KIT_TRIES in a row: held a day from the last, on this build, then due; a new build is due at once.
+        for (const later of [15 * 60000, REEL_KIT_RETRY_MS, 6 * HOUR, REEL_KIT_HELD_MS - 1]) assert.equal(reelKitDue(record, B5, t + later), false, `${name}: ${later} ms after the third`);
+        assert.equal(reelKitDue(record, B5, t + REEL_KIT_HELD_MS), true, `${name}: a day after the third`);
+        assert.equal(reelKitDue(record, { ...INSTALLED, build: 6 }, t + 15 * 60000), true, `${name}: a new build`);
+      }
+    }
+  });
+
   it("afterReelKit keeps Reel Kit's credit line from the stage whose check ended READY, until another one comes", () => {
     const B5 = { ...INSTALLED };
     const CREDIT = "Reel Kit is part of a made-up course.";
