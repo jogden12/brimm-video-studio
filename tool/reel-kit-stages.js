@@ -147,8 +147,11 @@ function sizeOf(path) {
     part and the place's folder are on one disk: across disks cp -c copies byte for byte. A clone is a file of its own, not a second
     name for the part: brimm-video makes no hard link here (rule K1, tests/no-hard-link.test.js). The part is noted in `ctx.parts` for
     the runner to take away once the stage is kept: a stage cut or failed after it takes its place away with the rest of what it built,
-    and the next try finds the part whole and asks the host nothing. Otherwise, on two disks, or when the clone fails, the part itself
-    takes the place, and is not noted. `ctx.clone` and `ctx.sameDisk` are cloneFile and onSameDisk unless a test gives others. */
+    and the next try finds the part whole and asks the host nothing. Otherwise (onSameDisk saying two disks, or a clone that fails)
+    the part itself is renamed into the place and is not noted, as by a runner that keeps no parts. No rename crosses disks: on two
+    disks it is refused (EXDEV) and placed throws, so the stage fails and the part stays where it was. `.downloads` and every place
+    are under BRIMM Video Work, so they share a disk unless a folder in it leads to another. `ctx.clone` and `ctx.sameDisk` are
+    cloneFile and onSameDisk unless a test gives others. */
 export function placed(ctx, part, dest) {
   if (Array.isArray(ctx.parts)) {
     const { clone = cloneFile, sameDisk = onSameDisk } = ctx;

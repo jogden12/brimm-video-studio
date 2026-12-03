@@ -736,11 +736,12 @@ describe("placed: a whole part given its place by a clone, never by a hard link 
     assert.equal(readFileSync(part, "utf8"), "a whole download");
   });
 
-  it("on two disks, or when the clone fails, renames the part itself into place and notes nothing", () => {
+  it("when onSameDisk says two disks, or the clone fails, renames the part itself into place and notes nothing", () => {
     const w = world();
     // Each case's stand-ins, in ctx as the runner's own are, writing down each call in `calls`.
     const cases = [
-      // cp -c copies byte for byte across disks, and the clone is there to take no more room: it is never asked for.
+      // cp -c copies byte for byte across disks, and the clone is there to take no more room: it is never asked for. Each rename
+      // here is on one disk, as every test's is: a real one across disks is refused (EXDEV), and placed throws.
       ["two disks", (calls) => ({ sameDisk: (...args) => (calls.push(["sameDisk", ...args]), false), clone: (...args) => calls.push(["clone", ...args]) })],
       ["a disk that can't be told", (calls) => ({ sameDisk: (...args) => { calls.push(["sameDisk", ...args]); throw new Error("no such folder"); }, clone: (...args) => calls.push(["clone", ...args]) })],
       ["a clone that fails", (calls) => ({ clone: (...args) => { calls.push(["clone", ...args]); throw new Error("cp: clonefile failed"); } })],
