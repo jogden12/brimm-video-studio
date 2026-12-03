@@ -15,6 +15,8 @@
 #   --sparkle     Sparkle's pinned archive (by default ~/Library/Caches/brimm-studio-app/sparkle/Sparkle-2.10.1.tar.xz).
 #   --step-limit  gives step <step> (1 to 10, or 11 for a promotion) a limit of <seconds> in place of its own; it may be said more
 #                 than once.
+# Step 4 holds the release to get-studio.sh's lowest build, and step 9 puts get-studio.sh at the address its SHA-256 names, before the
+# appcast, when it is not there already. The run prints the lines to paste just before its last.
 # A published build is promoted to the proven Macs with:
 #   zsh tool/studio-app/ship.sh --promote <build> [--now] [--without-canary] [--lock-checked] [--print] [--releases <folder>]
 #                               [--builds <folder>] [--step-limit 11=<seconds>]
@@ -483,6 +485,11 @@ rm -f "$run/live.xml"
 # A feed that could not be fetched leaves no live.xml, and ship.js says so.
 limited 4 curl -sf --max-time 120 -o "$run/live.xml" $feed || rm -f "$run/live.xml"
 next=$(node $here/ship.js next "$releases/appcast.xml" "$run/live.xml" "$version") || stop_at 4 "${next:-The next build number could not be worked out: what ship.js said is above.}"
+# The pasted line never downloads or starts a build below get-studio.sh's lowest, so a release never prints a line that would refuse
+# its own build.
+lowest=$(node $here/ship.js lowest $repo/tool/studio-app/get-studio.sh) || stop_at 4 "$lowest"
+(( next >= lowest )) ||
+  stop_at 4 "get-studio.sh names build $lowest as the first that can install itself, above this release's build $next. Set its lowest to $next, then run this again."
 # Every release and promotion that ended well leaves the two the same bytes; a promotion whose put landed unrecorded leaves them not.
 [[ $(sha256_of "$run/live.xml") == $(sha256_of "$releases/appcast.xml") ]] ||
   stop_at 4 "The releases folder's appcast is not the live feed, though they agree on the newest build. They must be the same before a release: when a promotion did not finish, run it again with zsh tool/studio-app/ship.sh --promote <its build>; otherwise find out why first."
@@ -566,6 +573,9 @@ limited 7 ditto -x -k "$zip" "$check" || stop "$(stopped 7)"
 limited 7 xattr -w com.apple.quarantine "0081;00000000;Safari;" "$copy" || stop "$(stopped 7)"
 check_failed() { stop_at 7 "The zip's app did not pass $1." }
 limited 7 codesign --verify --deep --strict "$copy" || check_failed "codesign --verify --deep --strict"
+# The team that signed it, which the lines to paste carry: codesign -dv says it on stderr.
+limited 7 codesign -dv --verbose=2 "$copy" 2> $run/signed.txt
+team=$(node $here/ship.js team $run/signed.txt) || check_failed "the team of its signature"
 limited 7 xcrun stapler validate "$copy" || check_failed "stapler validate"
 limited_all_into 7 $run/spctl.txt spctl -a -t exec -vv "$copy"
 spctl_code=$?
@@ -656,6 +666,22 @@ for line in "${(@f)$(<$run/enclosures.txt)}"; do
   [[ $(sha256_of "$down/$file") == $(sha256_of "$releases/$file") ]] ||
     undo_at 9 "$file came back from the update host different from the one put. The appcast was not put, and the releases folder is as it was before this run."
 done
+# get-studio.sh, which the lines to paste fetch, at the address its own SHA-256 names, so that no put ever replaces a script a line
+# already names: a run that stops after this put leaves every line handed out before as it was. It is put and read back, as the files
+# are, unless the update host has it already; a different copy at that address, which a run that stopped could leave, is put again.
+script=$repo/tool/studio-app/get-studio.sh
+script_sha=$(sha256_of "$script")
+script_not_put="get-studio.sh could not be put on the update host. The appcast was not put, and the releases folder is as it was before this run."
+script_url=$(node $here/ship.js get-studio-url $script_sha) || undo_at 9 "$script_not_put"
+rm -f "$run/get-studio-host.sh"
+if limited 9 curl -sf --max-time 120 -o "$run/get-studio-host.sh" "$script_url" && [[ $(sha256_of "$run/get-studio-host.sh") == "$script_sha" ]]; then
+  say "get-studio.sh on the update host is this release's already."
+else
+  limited 9 cf r2 objects put get-studio/$script_sha.sh --bucket-name $bucket --file "$script" --content-type text/plain || undo_at 9 "$script_not_put"
+  limited 9 curl -sf --max-time 120 -o "$down/get-studio.sh" "$script_url" || undo_at 9 "$script_not_put"
+  [[ $(sha256_of "$down/get-studio.sh") == "$script_sha" ]] ||
+    undo_at 9 "get-studio.sh came back from the update host different from the one put. The appcast was not put, and the releases folder is as it was before this run."
+fi
 moved="The live feed changed while this release was made, so the appcast was not put. The releases folder is as it was before this run."
 rm -f "$run/live-again.xml"
 limited 9 curl -sf --max-time 120 -o "$run/live-again.xml" $feed ||
@@ -707,5 +733,11 @@ timeout_note="$record_failed"$'\n'"$record_line"
 limited 10 node $here/ship.js record "$shipped_file" "$next" "$version" "$in_worktree" "${zip:t}" "$zip_sha" "$published" ||
   record_by_hand "$record_failed" 10
 timeout_note=
+# The lines to paste, each the line ship.js makes for the get-studio.sh put above and the app's team: the proven Macs' line, which
+# takes the newest promoted build, and the early line for Jason's MacBook, which takes this build, checked against its zip's SHA-256.
+say "The line that installs it on a new Mac, or over an older copy, once it is promoted:"
+node $here/ship.js pasted-line $script_sha $team
+say "The line for Jason's MacBook, which takes build $next now and sets it to early:"
+node $here/ship.js pasted-line $script_sha $team $next $zip_sha early
 say "Published BRIMM Video Studio $version, build $next, to the early Macs. To promote it: zsh tool/studio-app/ship.sh --promote $next"
 exit 0

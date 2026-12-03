@@ -1,10 +1,12 @@
-// The release's and the promotion's decisions: tool/studio-app/ship.js (Phase 1, Task 9). None of this needs a Mac: it never starts zsh.
+// The release's and the promotion's decisions: tool/studio-app/ship.js (Phase 1, Task 9), and the lines to paste that run get-studio.sh
+// (Phase 5, Task 8). None of this needs a Mac but the test that runs a pasted line in zsh, which skips itself anywhere else and says why.
 // The appcasts here are written as generate_appcast writes them, one element a line with twelve spaces before it, so that the promotion's
 // edit is tried on the layout it meets. The command line is run with this Node, on files in a temporary folder made for each test.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,11 +24,13 @@ import {
   SHIPPED_FILE,
   emptyShipped,
   feedsDiffer,
+  getStudioUrl,
   lastPromoted,
   launchWordsMissing,
   launchWordsSentence,
   lockChanged,
   lockPathsIn,
+  lowestOf,
   nextBuild,
   notaryAnswer,
   noBase,
@@ -35,12 +39,14 @@ import {
   notShipped,
   notTagged,
   onlyTagRemoved,
+  pastedLine,
   promotedAlready,
   promotedAppcast,
   promotionFault,
   readShipped,
   releaseOf,
   shippedFault,
+  teamOf,
   tooSoon,
   twoItems,
   withPromotion,
@@ -51,6 +57,12 @@ import {
 const TOOL = fileURLToPath(new URL("..", import.meta.url));
 const SHIP_JS = join(TOOL, "studio-app", "ship.js");
 const CORE_SWIFT = join(TOOL, "studio-app", "Sources", "Core.swift");
+const GET_STUDIO = join(TOOL, "studio-app", "get-studio.sh");
+const notAMac = process.platform !== "darwin" || !existsSync("/bin/zsh") ? "the line is pasted into a Mac's zsh" : false;
+/** What a pasted line says when the script it fetched is not the one it names. */
+const NOT_THE_ONE = "This installer is not the one the line names, so it was not run. Ask Jason for the newest line.";
+/** `text` written so that a RegExp matches it as it is. */
+const literally = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const SIG = `${"QUJD".repeat(21)}QU==`;
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const SHA = "a".repeat(64);
@@ -275,7 +287,7 @@ describe("ship.js", () => {
     assert.deepEqual(launchWordsMissing(real, ["--agent", "--later"]), ["--later"]);
     assert.equal(
       launchWordsSentence(["--agent"]),
-      "That commit's app does not know --agent, which the laptops' launch agents start it with, so it would open its window instead. Release a newer commit.",
+      "That commit's app does not know --agent, which Studio's own jobs on each Mac start it with, so those jobs would not do their work. Release a newer commit.",
     );
   });
 
@@ -463,6 +475,179 @@ describe("ship.js", () => {
       writeFileSync(live, appcast(B5, B4, B3));
       for (const version of ["1.1.0-beta", "1.0.1-rc1", "1.0.0-RC.1"]) assert.equal(ship("next", local, live, version).status, 2, version);
       for (const version of ["1.0.6", "1.0.6-beta.4"]) assert.equal(ship("next", local, live, version).status, 0, version);
+    });
+  });
+
+  it("reads the team from codesign's words, and the lowest build from get-studio.sh", () => {
+    // codesign -dv --verbose=2 says the signature's facts on stderr, one a line, the team among them.
+    const signed = "Executable=/x/BRIMM Video Studio.app/Contents/MacOS/BRIMM Video Studio\nIdentifier=com.thebrimm.video-studio\nTeamIdentifier=TEAMTEST01\n";
+    assert.equal(teamOf(signed), "TEAMTEST01");
+    assert.equal(teamOf("Executable=x\r\nTeamIdentifier=TEAMTEST01\r\n"), "TEAMTEST01");
+    for (const text of ["TeamIdentifier=not set", "", "TeamIdentifier=teamtest01\n", "TeamIdentifier=TEAMTEST012\n", " TeamIdentifier=TEAMTEST01\n", "TeamIdentifier=TEAMTEST01 \n"]) {
+      assert.equal(teamOf(text), null, JSON.stringify(text));
+    }
+    assert.equal(lowestOf("x\nlowest=6\n"), 6);
+    assert.equal(lowestOf("x\r\nlowest=123456789\r\n"), 123456789);
+    for (const text of ["lowest=06", "lowest=0\n", "lowest=1234567890\n", "lowest=\n", "lowest=6 \n", "  lowest=6\n", "# lowest=6\n", ""]) {
+      assert.equal(lowestOf(text), null, JSON.stringify(text));
+    }
+    // zsh takes the last of two, so two such lines name no one lowest build.
+    assert.equal(lowestOf("lowest=6\nlowest=7\n"), null);
+    const lowest = lowestOf(readFileSync(GET_STUDIO, "utf8"));
+    assert.equal(typeof lowest, "number");
+
+    inFolder("studio-ship-team-", (root) => {
+      const file = join(root, "signed.txt");
+      writeFileSync(file, signed);
+      const team = ship("team", file);
+      assert.equal(team.status, 0, `${team.stdout}${team.stderr}`);
+      assert.equal(team.stdout, "TEAMTEST01\n");
+      writeFileSync(file, "TeamIdentifier=not set\n");
+      for (const unread of [file, join(root, "none.txt")]) {
+        const r = ship("team", unread);
+        assert.equal(r.status, 1, `${r.stdout}${r.stderr}`);
+        assert.equal(r.stdout, "The app's team could not be read from its signature.\n");
+      }
+      const read = ship("lowest", GET_STUDIO);
+      assert.equal(read.status, 0, `${read.stdout}${read.stderr}`);
+      assert.equal(read.stdout, `${lowest}\n`);
+      const script = join(root, "get-studio.sh");
+      writeFileSync(script, "#!/bin/zsh -f\nlowest=06\n");
+      for (const unread of [script, join(root, "none.sh")]) {
+        const r = ship("lowest", unread);
+        assert.equal(r.status, 1, `${r.stdout}${r.stderr}`);
+        assert.equal(r.stdout, "get-studio.sh names no lowest build.\n");
+      }
+      assert.equal(ship("team").status, 2);
+      assert.equal(ship("lowest", script, script).status, 2);
+    });
+  });
+
+  it("makes the lines to paste, carrying the script's SHA-256 in its address and its check, the team, and for a named build its zip's SHA-256", () => {
+    const sha = "a".repeat(64);
+    const zip = "b".repeat(64);
+    const url = `https://updates.thebrimminsights.com/get-studio/${sha}.sh`;
+    assert.equal(getStudioUrl(sha), url);
+    const proven = pastedLine({ sha256: sha, team: "TEAMTEST01" });
+    assert.equal(
+      proven,
+      `f=$(mktemp -t get-studio) && curl -q -fsS --proto '=https' -o "$f" ${url} && if echo "${sha}  $f" | shasum -a 256 -c --status -; then /bin/zsh -f "$f" --team TEAMTEST01; else echo "${NOT_THE_ONE}"; fi; rm -f "$f"`,
+    );
+    assert.ok(proven.includes("curl -q -fsS --proto '=https'"), proven);
+    assert.ok(proven.includes('/bin/zsh -f "$f"'), proven);
+    // zsh takes a bare =https for the path of a command named https.
+    assert.ok(!proven.includes(" =https"), proven);
+    assert.ok(!/[\r\n]/.test(proven), "one line");
+    const early = pastedLine({ sha256: sha, team: "TEAMTEST01", build: 6, zip, updates: "early" });
+    assert.ok(early.endsWith(`--team TEAMTEST01 --build 6 --zip ${zip} --updates early; else echo "${NOT_THE_ONE}"; fi; rm -f "$f"`), early);
+    assert.equal(early, proven.replace("--team TEAMTEST01;", `--team TEAMTEST01 --build 6 --zip ${zip} --updates early;`));
+    assert.equal(pastedLine({ sha256: sha, team: "TEAMTEST01", build: 6, zip }), proven.replace("--team TEAMTEST01;", `--team TEAMTEST01 --build 6 --zip ${zip};`));
+    assert.equal(pastedLine({ sha256: sha, team: "TEAMTEST01", updates: "early" }), proven.replace("--team TEAMTEST01;", "--team TEAMTEST01 --updates early;"));
+    assert.equal(pastedLine({ sha256: sha, team: "TEAMTEST01", build: null, zip: null, updates: null }), proven);
+    for (const bad of [
+      { sha256: "A".repeat(64), team: "TEAMTEST01" },
+      { sha256: "a".repeat(63), team: "TEAMTEST01" },
+      { sha256: `${sha} `, team: "TEAMTEST01" },
+      { team: "TEAMTEST01" },
+      { sha256: sha, team: "teamtest01" },
+      { sha256: sha, team: "TEAMTEST1" },
+      { sha256: sha, team: "TEAMTEST01; rm" },
+      { sha256: sha },
+      { sha256: sha, team: "TEAMTEST01", build: 6 },
+      { sha256: sha, team: "TEAMTEST01", zip },
+      { sha256: sha, team: "TEAMTEST01", build: 0, zip },
+      { sha256: sha, team: "TEAMTEST01", build: -6, zip },
+      { sha256: sha, team: "TEAMTEST01", build: 1.5, zip },
+      { sha256: sha, team: "TEAMTEST01", build: "6", zip },
+      { sha256: sha, team: "TEAMTEST01", build: 6, zip: "B".repeat(64) },
+      { sha256: sha, team: "TEAMTEST01", build: 6, zip: "b".repeat(65) },
+      { sha256: sha, team: "TEAMTEST01", updates: "proven" },
+      { sha256: sha, team: "TEAMTEST01", updates: "" },
+    ]) {
+      assert.throws(() => pastedLine(bad), JSON.stringify(bad));
+    }
+
+    const at = ship("get-studio-url", sha);
+    assert.equal(at.status, 0, `${at.stdout}${at.stderr}`);
+    assert.equal(at.stdout, `${url}\n`);
+    for (const args of [["A".repeat(64)], ["a".repeat(63)], []]) assert.equal(ship("get-studio-url", ...args).status, 2, args.join(" "));
+    const line = ship("pasted-line", sha, "TEAMTEST01");
+    assert.equal(line.status, 0, `${line.stdout}${line.stderr}`);
+    assert.equal(line.stdout, `${proven}\n`);
+    const earlyLine = ship("pasted-line", sha, "TEAMTEST01", "6", zip, "early");
+    assert.equal(earlyLine.status, 0, `${earlyLine.stdout}${earlyLine.stderr}`);
+    assert.equal(earlyLine.stdout, `${early}\n`);
+    assert.equal(ship("pasted-line", sha, "TEAMTEST01", "6", zip).stdout, `${pastedLine({ sha256: sha, team: "TEAMTEST01", build: 6, zip })}\n`);
+    for (const args of [
+      [sha],
+      [sha, "teamtest01"],
+      [sha, "TEAMTEST01", "6"],
+      [sha, "TEAMTEST01", "0", zip],
+      [sha, "TEAMTEST01", "six", zip],
+      [sha, "TEAMTEST01", "6", "B".repeat(64)],
+      [sha, "TEAMTEST01", "6", zip, "proven"],
+      [sha, "TEAMTEST01", "6", zip, "early", "more"],
+    ]) {
+      const r = ship("pasted-line", ...args);
+      assert.equal(r.status, 2, args.join(" "));
+      assert.equal(r.stdout, "", args.join(" "));
+    }
+  });
+
+  it("a script whose SHA-256 is not the line's is not run", { skip: notAMac }, () => {
+    inFolder("studio-ship-line-", (root) => {
+      const bin = join(root, "bin");
+      const tmp = join(root, "tmp");
+      const home = join(root, "home");
+      for (const folder of [bin, tmp, home]) mkdirSync(folder);
+      // The script the made-up host serves: it says that it ran, and with what.
+      const served = join(root, "served.sh");
+      writeFileSync(served, 'print -r -- "ran $*"\n');
+      const real = createHash("sha256").update(readFileSync(served)).digest("hex");
+      const ran = join(root, "ran");
+      // curl copies the served script to its -o file, or fails as for a host that cannot be reached when CURL_FAILS is set. mktemp makes
+      // its file in this test's own folder: macOS's own makes it in the account's temporary folder, whatever TMPDIR says.
+      const standIns = {
+        curl: `#!/bin/sh\necho "curl $*" >> "$RAN"\n[ -z "\${CURL_FAILS:-}" ] || exit 22\nout=\nwhile [ $# -gt 0 ]; do\n  case $1 in\n    -o) out=$2; shift 2 ;;\n    *) shift ;;\n  esac\ndone\ncp "$SERVED" "$out"\n`,
+        mktemp: `#!/bin/sh\necho "mktemp $*" >> "$RAN"\n[ "$1" = -t ] && [ -n "$2" ] || exit 1\nexec /usr/bin/mktemp "$TMPDIR/$2.XXXXXXXX"\n`,
+      };
+      for (const [name, body] of Object.entries(standIns)) {
+        writeFileSync(join(bin, name), body);
+        chmodSync(join(bin, name), 0o755);
+      }
+      /** Runs the line for `sha256` in zsh, as Terminal would: { status, stdout, stderr, ran }. */
+      const paste = (sha256, more = {}) => {
+        writeFileSync(ran, "");
+        const r = spawnSync("/bin/zsh", ["-c", pastedLine({ sha256, team: "TEAMTEST01" })], {
+          cwd: root,
+          encoding: "utf8",
+          env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, TMPDIR: tmp, RAN: ran, SERVED: served, ...more },
+          timeout: 20000,
+        });
+        return { ...r, ran: readFileSync(ran, "utf8").split("\n").filter(Boolean) };
+      };
+      /** The line curl's stand-in wrote for the line of `sha256`: the temp file made in this test's folder, and the script's address. */
+      const fetched = (sha256) => new RegExp(`^curl -q -fsS --proto =https -o ${literally(tmp)}/get-studio\\.[A-Za-z0-9]{8} ${literally(getStudioUrl(sha256))}$`);
+
+      const good = paste(real);
+      assert.equal(good.status, 0, `${good.stdout}${good.stderr}`);
+      assert.equal(good.stdout, "ran --team TEAMTEST01\n", `${good.stdout}${good.stderr}`);
+      assert.equal(good.ran[0], "mktemp -t get-studio");
+      assert.match(good.ran[1], fetched(real));
+      assert.deepEqual(readdirSync(tmp), [], "the temp file is gone");
+
+      const other = "c".repeat(64);
+      const bad = paste(other);
+      assert.equal(bad.status, 0, `${bad.stdout}${bad.stderr}`);
+      assert.equal(bad.stdout, `${NOT_THE_ONE}\n`, `${bad.stdout}${bad.stderr}`);
+      assert.ok(!bad.stdout.includes("ran"), bad.stdout);
+      assert.match(bad.ran[1], fetched(other));
+      assert.deepEqual(readdirSync(tmp), [], "the temp file is gone");
+
+      // A download that fails runs nothing and says nothing of its own; its temp file goes too.
+      const failed = paste(real, { CURL_FAILS: "1" });
+      assert.equal(failed.stdout, "", `${failed.stdout}${failed.stderr}`);
+      assert.deepEqual(readdirSync(tmp), [], "the temp file is gone");
     });
   });
 });

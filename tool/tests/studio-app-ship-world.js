@@ -8,7 +8,8 @@
 // beta, and its releases folder holds shipped.json, as shipWorld's comment says. Stand-ins come first on PATH: git does nothing for a fetch but write its line into the `ran`
 // file, and hands everything else to the real git, inside the world's own repository; curl copies a file out of the made-up bucket.
 // The repository's build-app.sh is a stand-in that makes a small app and its zip, and its release.sh one that writes the appcast of
-// builds 1 to 5; cf copies a file into the made-up bucket; xcrun's notarytool and stapler, codesign, spctl,
+// builds 1 to 5; its get-studio.sh is a copy of this checkout's whose lowest= line says 1, or the world's `lowest`. cf copies a file
+// into the made-up bucket; xcrun's notarytool and stapler, codesign (whose -dv says the team TEAMTEST01), spctl,
 // syspolicy_check and gktool are stand-ins on PATH that write their lines into `ran` and say what the real ones would.
 // The repository's one test, tool/tests/ok.test.js, writes its line into `ran` too, naming the commit it was run from. Nothing is
 // fetched, built, signed, sent to Apple or published. The environment is built from nothing, so that this test runner's own
@@ -131,7 +132,9 @@ const COPIED = [
   "is-main.js",
   "build.js",
   "update-check.js",
-  ...["ship.sh", "ship.js", "release.js", "vendor.js", "vendor.pin.json", "common.zsh", "sparkle.js", "sparkle.pin.json", "Sources/Core.swift"].map((p) => `studio-app/${p}`),
+  ...["ship.sh", "ship.js", "release.js", "vendor.js", "vendor.pin.json", "common.zsh", "sparkle.js", "sparkle.pin.json", "Sources/Core.swift", "get-studio.sh"].map(
+    (p) => `studio-app/${p}`,
+  ),
 ];
 
 /** One item as generate_appcast writes it: one element a line, twelve spaces before each, tagged beta when `beta`. */
@@ -175,11 +178,11 @@ function standIn(bin, name, body) {
     which refs/remotes/origin/main names. `commit(message, change)` makes one more commit on top, and `setMain(c)` moves origin/main.
     With `promoted`, the world is one for a promotion: its releases folder's appcast, like the bucket's, holds builds 1 to 5 with only
     build 5 tagged beta, and its shipped.json holds build 4 (the first commit, promoted) and build 5 (origin/main's commit, published two
-    days before the tests began, not promoted). */
-function shipWorld({ promoted = false } = {}) {
+    days before the tests began, not promoted). Its get-studio.sh's lowest= line says `lowest`, 1 unless a test says otherwise. */
+function shipWorld({ promoted = false, lowest = 1 } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "studio-ship-")));
   try {
-    return madeIn(root, { promoted });
+    return madeIn(root, { promoted, lowest });
   } catch (e) {
     rmSync(root, { recursive: true, force: true });
     throw e;
@@ -187,7 +190,7 @@ function shipWorld({ promoted = false } = {}) {
 }
 
 /** shipWorld's world, made in the folder `root`. */
-function madeIn(root, { promoted }) {
+function madeIn(root, { promoted, lowest }) {
   const repo = join(root, "repo");
   const bin = join(root, "bin");
   const home = join(root, "home");
@@ -201,6 +204,11 @@ function madeIn(root, { promoted }) {
     mkdirSync(dirname(join(tool, path)), { recursive: true });
     copyFileSync(join(TOOL, path), join(tool, path));
   }
+  // get-studio.sh's lowest= line says the world's lowest build, which a release of build 5 is above unless a test says otherwise.
+  const getStudio = join(tool, "studio-app", "get-studio.sh");
+  const getStudioText = readFileSync(getStudio, "utf8");
+  assert.match(getStudioText, /^lowest=\d+$/m, "get-studio.sh's lowest= line");
+  writeFileSync(getStudio, getStudioText.replace(/^lowest=\d+$/m, `lowest=${lowest}`));
   mkdirSync(join(tool, "tests"));
   // build-app.sh's stand-in, committed in place of the real one: it writes its line into $RAN, makes a small app in --out, with a file
   // in each of its folders and one link, and zips it beside as build-app.sh does.
@@ -372,9 +380,10 @@ esac
 exit 1
 `,
   );
-  // codesign, syspolicy_check and gktool pass unless their FAIL_ variable is set; spctl says what SPCTL_SAYS says, on stderr.
+  // codesign, syspolicy_check and gktool pass unless their FAIL_ variable is set; spctl says what SPCTL_SAYS says, on stderr. codesign,
+  // given -dv, says the signature's team on stderr as the real one does: TEAMTEST01, or what TEAM_SAYS says.
+  standIn(bin, "codesign", `echo "codesign $*" >> "$RAN"\n[ "$1" = -dv ] && echo "TeamIdentifier=\${TEAM_SAYS:-TEAMTEST01}" >&2\n[ -z "\${FAIL_CODESIGN:-}" ]\n`);
   for (const [name, fail] of [
-    ["codesign", "FAIL_CODESIGN"],
     ["syspolicy_check", "FAIL_SYSPOLICY_CHECK"],
     ["gktool", "FAIL_GKTOOL"],
   ]) {
