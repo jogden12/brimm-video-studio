@@ -212,24 +212,45 @@ export function noteShown(options = {}) {
 }
 
 /** What the note at `file` says against `now`: `recent` while its time is less than `ms` before `now` and not more than `ms` after it
-    (a clock put back holds nothing), "" when it is older or not there, and `untold` when it is there and cannot be read, is not JSON,
-    or holds no time that parses. */
-function noteWhy(file, now, ms, recent, untold) {
+    (a clock put back holds nothing), "" when it is older or not there. A note that is there and cannot be read, is not JSON, or holds
+    no time that parses is judged by its file's own time instead (shown-note-stuck): `untold` while that is within `ms` of `now` in the
+    same way, or when the file's time can't be read either; "" when it is older, or when the file was written before this Mac last
+    started (`bootedAt`, as localPageNow judges a record it can't read; when that can't be read, the time alone is the rule). A Mac
+    that loses its power just after a note is written may be left with an empty one, and without this it would never be quiet again
+    until the next note. */
+function noteWhy(file, now, ms, recent, untold, bootedAt) {
+  const within = (at) => now - at < ms && at - now <= ms;
+  const byFileTime = () => {
+    let written;
+    try {
+      written = statSync(file).mtimeMs;
+    } catch (e) {
+      return notThere(e) ? "" : untold;
+    }
+    let started = null;
+    try {
+      started = bootedAt();
+    } catch {
+      started = null;
+    }
+    if (Number.isFinite(started) && written < started) return "";
+    return within(written) ? untold : "";
+  };
   let text;
   try {
     text = readFileSync(file, "utf8");
   } catch (e) {
-    return notThere(e) ? "" : untold;
+    return notThere(e) ? "" : byFileTime();
   }
   let held;
   try {
     held = JSON.parse(text)?.at;
   } catch (e) {
-    return untold;
+    return byFileTime();
   }
   const at = typeof held === "string" ? Date.parse(held) : NaN;
-  if (Number.isNaN(at)) return untold;
-  return now - at < ms && at - now <= ms ? recent : "";
+  if (Number.isNaN(at)) return byFileTime();
+  return within(at) ? recent : "";
 }
 
 /** The record of the local storyboard page Studio started last on this Mac (reel-kit-commands.js writes it as it starts one, and
@@ -330,10 +351,11 @@ export function localPageNow(options = {}) {
 
 /** Why the Mac is not quiet, in one line, or "" when it is: idleWhy's line when something is at work; else PAGE_OPEN while a Reel Kit
     storyboard page of Studio's is up (localPageNow), PAGE_UNTOLD when that can't be told; else SHOWN_RECENT for an hour from the last
-    showing of a storyboard (noteShown), SHOWN_UNTOLD when its note can't be read; else CHAT_RECENT when a chat's note is less than
-    CHAT_QUIET_MS before `now` and not more than CHAT_QUIET_MS after it; CHAT_UNTOLD when the note is there and cannot be read, is
-    not JSON, or holds no time that parses. No note is quiet. `options` are idleWhy's (its `alive` asked of the page's process
-    too), `now`, and a test's `startOf` and `bootedAt` for the page. Never throws. */
+    showing of a storyboard (noteShown); else CHAT_RECENT when a chat's note is less than CHAT_QUIET_MS before `now` and not more
+    than CHAT_QUIET_MS after it. A note that is there and cannot be read, is not JSON, or holds no time that parses says SHOWN_UNTOLD
+    or CHAT_UNTOLD for as long by its file's own time, since this Mac last started (noteWhy). No note is quiet. `options` are
+    idleWhy's (its `alive` asked of the page's process too), `now`, and a test's `startOf` for the page and `bootedAt` for the page
+    and the notes. Never throws. */
 export function quietWhy(options = {}) {
   try {
     const idle = idleWhy(options);
@@ -350,9 +372,10 @@ export function quietWhy(options = {}) {
     if (page !== "none") return PAGE_UNTOLD;
     // A storyboard shown in the last hour, in the side panel Studio can't see or on the local page; the chat's ten minutes still
     // hold on top of it, so whichever ends later wins.
-    const shown = noteWhy(shownNoteFile(home), now, SHOWN_QUIET_MS, SHOWN_RECENT, SHOWN_UNTOLD);
+    const bootedAt = options.bootedAt ?? macStarted;
+    const shown = noteWhy(shownNoteFile(home), now, SHOWN_QUIET_MS, SHOWN_RECENT, SHOWN_UNTOLD, bootedAt);
     if (shown) return shown;
-    return noteWhy(chatNoteFile(home), now, CHAT_QUIET_MS, CHAT_RECENT, CHAT_UNTOLD);
+    return noteWhy(chatNoteFile(home), now, CHAT_QUIET_MS, CHAT_RECENT, CHAT_UNTOLD, bootedAt);
   } catch (e) {
     // idleWhy never throws (a work check that fails says CANNOT_TELL), so what fails here is the note's part: the home, or the note
     // itself. Anything that fails counts as not quiet, and is said as the note that could not be read.

@@ -47,7 +47,7 @@ describe("quiet", () => {
     });
   });
 
-  it("quiet is idle and no chat for ten minutes, and a note that cannot be read is not quiet", () => {
+  it("quiet is idle and no chat for ten minutes, and a note that cannot be read is not quiet for ten minutes from its file's time", () => {
     withHome((home) => {
       assert.equal(quietOn(home), "");
       assert.equal(noteChat({ home, now: NOW - 599999 }), true);
@@ -57,13 +57,23 @@ describe("quiet", () => {
       // A clock put back: a note from more than ten minutes ahead is not a chat at work.
       assert.equal(noteChat({ home, now: NOW + 600001 }), true);
       assert.equal(quietOn(home), "");
+      // A note that can't be read is judged by its file's own time (shown-note-stuck): not quiet within ten minutes of it, as a note
+      // that can be read, and nothing once it is older, or when it was written before the Mac last started.
+      const booted = { bootedAt: () => NOW - 86400000 };
+      const fileAt = (ms) => utimesSync(chatNoteFile(home), new Date(ms), new Date(ms));
       writeFileSync(chatNoteFile(home), "{");
-      assert.equal(quietOn(home), CHAT_UNTOLD);
+      fileAt(NOW - 599999);
+      assert.equal(quietOn(home, booted), CHAT_UNTOLD);
+      fileAt(NOW - 600000);
+      assert.equal(quietOn(home, booted), "");
       writeFileSync(chatNoteFile(home), '{"at":"soon"}\n');
-      assert.equal(quietOn(home), CHAT_UNTOLD);
+      fileAt(NOW - 60000);
+      assert.equal(quietOn(home, booted), CHAT_UNTOLD);
+      assert.equal(quietOn(home, { bootedAt: () => NOW - 30000 }), "");
       rmSync(chatNoteFile(home));
       mkdirSync(chatNoteFile(home));
-      assert.equal(quietOn(home), CHAT_UNTOLD);
+      fileAt(NOW);
+      assert.equal(quietOn(home, booted), CHAT_UNTOLD);
     });
   });
 
@@ -164,10 +174,28 @@ describe("quiet", () => {
       assert.equal(noteChat({ home, now: NOW - 600000 }), true);
       assert.equal(quietOn(home), SHOWN_RECENT);
       rmSync(chatNoteFile(home));
-      // A note that can't be read is not quiet.
-      for (const text of ["{", '{"at":"never"}', "[]"]) {
+      // A note that can't be read (cut short or left empty by a power cut, or not a note) is judged by its file's own time
+      // (shown-note-stuck): not quiet within the hour of it, as a note that can be read, and nothing once it is older, or when it was
+      // written before the Mac last started (bootedAt, as localPageNow judges a record it can't read). When that start can't be read,
+      // the hour alone is the rule.
+      const booted = { bootedAt: () => NOW - 86400000 };
+      const fileAt = (ms) => utimesSync(shownNoteFile(home), new Date(ms), new Date(ms));
+      for (const text of ["{", '{"at":"never"}', "[]", ""]) {
         writeFileSync(shownNoteFile(home), text);
-        assert.equal(quietOn(home), SHOWN_UNTOLD, text);
+        fileAt(NOW - 3599999);
+        assert.equal(quietOn(home, booted), SHOWN_UNTOLD, text);
+        fileAt(NOW - 3600000);
+        assert.equal(quietOn(home, booted), "", text);
+        fileAt(NOW + 3600001);
+        assert.equal(quietOn(home, booted), "", text);
+        fileAt(NOW - 60000);
+        assert.equal(quietOn(home, booted), SHOWN_UNTOLD, text);
+        assert.equal(quietOn(home, { bootedAt: () => NOW - 30000 }), "", text);
+        assert.equal(quietOn(home, { bootedAt: () => null }), SHOWN_UNTOLD, text);
+        const unreadable = () => {
+          throw new Error("kern.boottime could not be read");
+        };
+        assert.equal(quietOn(home, { bootedAt: unreadable }), SHOWN_UNTOLD, text);
       }
       // What is at work comes first.
       assert.equal(noteShown({ home, now: NOW }), true);
