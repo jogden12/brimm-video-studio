@@ -34,8 +34,37 @@ const TITLE = "Pricing, plainly";
 const LOOPBACK = ['(allow network-bind (local ip "localhost:*"))', '(allow network-inbound (local ip "localhost:*"))', '(allow network-outbound (remote ip "localhost:*"))'];
 
 const homes = [];
-after(() => {
+/** What a test of this file left running: every process whose command line names one of its made-up homes, by either spelling. */
+const leftOver = () => {
+  const spelt = homes.flatMap((home) => {
+    try {
+      return [home, realpathSync(home)];
+    } catch {
+      return [home];
+    }
+  });
+  const ps = spawnSync("ps", ["-A", "-o", "pid=", "-o", "args="], { encoding: "utf8" });
+  return String(ps.stdout ?? "").split("\n").map((line) => line.trim().match(/^(\d+)\s+(.*)$/u)).filter(Boolean)
+    .filter(([, pid, args]) => Number(pid) !== process.pid && spelt.some((home) => args.includes(home)))
+    .map(([, pid, args]) => ({ pid: Number(pid), args }));
+};
+// A test that leaves a process running fails the file, and the process is ended (LEFT-1c): a render left in flight by a test once ran
+// for hours. What is still ending is given two seconds.
+after(async () => {
+  let left = leftOver();
+  for (let i = 0; i < 100 && left.length; i++) {
+    await new Promise((r) => setTimeout(r, 20));
+    left = leftOver();
+  }
+  for (const { pid } of left) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // gone already
+    }
+  }
   for (const home of homes) rmSync(home, { recursive: true, force: true });
+  assert.deepEqual(left, [], "every process a test started has ended");
 });
 
 /** A Mac with Reel Kit in place and one finalized edit. `scenario` is baked into the Python that runs the stand-in. */
@@ -78,7 +107,8 @@ function world({ scenario = "" } = {}) {
     const pids = held(looks++, args);
     return { status: pids.length ? 0 : 1, stdout: pids.map((pid) => `${pid}\n`).join(""), stderr: "" };
   };
-  const deps = { sandboxExec, run, every: 10, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 10))), log: () => {} };
+  // A limit of its own (LEFT-1c): a stand-in that hangs ends with its test, never after the product's three hours.
+  const deps = { sandboxExec, run, every: 10, limit: 120000, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 10))), log: () => {} };
   const runs = (path) => (existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
   const hold = (fn) => {
     held = fn;
