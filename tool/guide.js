@@ -456,6 +456,9 @@ const kitFact = (key, state, more = {}) => ({ key, state, step: "", usage: false
     would refuse it, renderWhy, "" when it would not, and whether Studio's own mark says it opened the project in the app, reel-kit-worker.js
     wasOpened). An edit opened in the app (its entry's state, or a time it opened, or Studio's mark) is `opened` from ready on, but a render done
     is rendered. */
+/** The ends of a last render that leave an edit ready to render again (reel-kit-render.js: "stopped" by a signal, "waited" for the Mac too long). */
+const RENDER_AGAIN = new Set(["stopped", "waited"]);
+
 function kitState(key, entry, seen) {
   const status = seen && typeof seen === "object" ? seen.status : null;
   if (seen && seen.rendering === true) return kitFact(key, "rendering");
@@ -466,7 +469,8 @@ function kitState(key, entry, seen) {
     if (opened) return kitFact(key, "opened");
     if (typeof seen.refused === "string" && seen.refused !== "") return kitFact(key, "refused");
     const last = seen.state && typeof seen.state === "object" ? seen.state.lastRender : null;
-    if (last && typeof last === "object" && typeof last.why === "string" && last.why !== "") return kitFact(key, "render-failed", { qa: last.qa === "failed" });
+    // A render stopped from outside, or one that gave up waiting for the Mac, is only to be said again, as `reelkit status` says (R3-3).
+    if (last && typeof last === "object" && typeof last.why === "string" && last.why !== "" && !RENDER_AGAIN.has(last.why)) return kitFact(key, "render-failed", { qa: last.qa === "failed" });
     return kitFact(key, "ready");
   }
   // Rendered, then changed in the app (edit.js gives why a render would refuse it, as for a ready one): the app's, to export there.
