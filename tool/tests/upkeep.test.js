@@ -698,6 +698,36 @@ describe("upkeep's run", () => {
     }
   });
 
+  it("finishWith hands onEvent each event it reads, in order, and an onEvent that throws changes nothing", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "brimm-upkeep-events-"));
+    try {
+      const engine = join(dir, "engine.mjs");
+      const events = [
+        { event: "step", id: "install", n: 1, of: 2, title: "Install", body: [] },
+        { event: "progress", part: "model", label: "x", done: 1, total: 2, state: "running" },
+        { event: "progress", part: "installer", label: "x", done: 0, total: null, state: "running" },
+        { event: "done", outcome: "updated", summary: "" }
+      ];
+      writeFileSync(engine, [
+        "process.stdin.resume();",
+        `process.stdout.write(${JSON.stringify(`not json\n${events.map((event) => JSON.stringify(event)).join("\n")}\n`)}, () => process.exit(0));`,
+        ""
+      ].join("\n"));
+      const env = { PATH: process.env.PATH ?? "/usr/bin:/bin" };
+      const heard = [];
+      const answer = await finishWith({ node: process.execPath, engine, app: "/A/BRIMM Video Studio.app", tools: "/A/tools", env, fromUpkeep: false, onEvent: (event) => heard.push(event) });
+      assert.deepEqual(answer, { outcome: "updated" });
+      // Only the protocol's events, each once, in the order the engine sent them: a line that is not JSON is none.
+      assert.deepEqual(heard, events);
+      const failing = () => {
+        throw new Error("a listener that fails");
+      };
+      assert.deepEqual(await finishWith({ node: process.execPath, engine, app: "/A/BRIMM Video Studio.app", tools: "/A/tools", env, onEvent: failing }), { outcome: "updated" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("a finish that changes nothing for FINISH_STALL_MS before its installer runs is ended as a cancel and records timeout; once the installer runs it is waited for", async () => {
     assert.equal(FINISH_STALL_MS, 1800000);
     const dir = mkdtempSync(join(tmpdir(), "brimm-upkeep-stall-"));

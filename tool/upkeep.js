@@ -81,9 +81,10 @@ export const FINISH_STALL_MS = 1800000;
  * its stderr goes where upkeep's does. Gives { outcome } of the last `done` event or { code } of the last `error` event, whichever
  * came last, and { code: "engine" } when neither came or the engine could not be started; after the limit ran out, { code: "timeout" }
  * unless the engine went on regardless (its installer could already run) and ended with an error or an outcome other than cancelled.
- * Never rejects.
+ * `onEvent`, when given, hears each of those events as it is read, before the finish acts on it (the take-over's finish stops
+ * writing its marker at the installer's), and a throw from it changes nothing. Never rejects.
  */
-export function finishWith({ node, engine, app, tools, env, spawn: start = spawn, fromUpkeep = true }) {
+export function finishWith({ node, engine, app, tools, env, spawn: start = spawn, fromUpkeep = true, onEvent = null }) {
   return new Promise((done) => {
     let answer = null;
     let rest = "";
@@ -147,6 +148,13 @@ export function finishWith({ node, engine, app, tools, env, spawn: start = spawn
         return;
       }
       if (event === null || typeof event !== "object" || typeof event.event !== "string") return;
+      if (typeof onEvent === "function") {
+        try {
+          onEvent(event);
+        } catch (e) {
+          // A listener's fault is not the finish's.
+        }
+      }
       if (event.event === "progress" && event.part === "installer" && event.state === "running") limited = false;
       if (event.event === "done" && typeof event.outcome === "string") answer = { outcome: event.outcome };
       else if (event.event === "error" && typeof event.code === "string") answer = { code: event.code };
