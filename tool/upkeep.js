@@ -257,6 +257,11 @@ async function loadReelKitWorker() {
   return { stopLeftOver, clearAnswers, reelKitHome };
 }
 
+/** The code upkeep's log names for a stop of what a dead Reel Kit job left that failed, or a worker that could not be loaded (`e`, what
+    was thrown): its `code` when that is a string of capital letters, digits and underscores, 40 at most, with a capital letter among
+    them (EPERM, ERR_MODULE_NOT_FOUND), else "no code". Never its message, a path or a process number, which digits alone could be. */
+const stopCodeOf = (e) => (typeof e?.code === "string" && /^[A-Z0-9_]{1,40}$/.test(e.code) && /[A-Z]/.test(e.code) ? e.code : "no code");
+
 /**
  * Reel Kit's quiet chore: one stage of the pinned Reel Kit set up with nobody there (reel-kit-install.js quietStep), from the kit in
  * hand (kitInHand: the kit already on this Mac at the pin, or the shared zip in BRIMM Video, `root`, unpacked into a folder of this
@@ -276,8 +281,10 @@ async function loadReelKitWorker() {
  * running (render.py, its npx, a `claude`: reel-kit-worker.js stopLeftOver) and takes away the HyperFrames answers dead runners left
  * (clearAnswers), as a chat's install does since the Reel Kit fix pull request (#83), with what that install passes them, so that no
  * stage swaps tools/bin or the kit under them; what stopLeftOver says goes to upkeep's log. A stop that fails, or a worker that
- * cannot be loaded, throws, and quietStep then sets nothing up and answers "failed" with "failing", as a chat's install sets nothing
- * up when its stop fails; answers that can't be taken away are left to the next job, as that install leaves them.
+ * cannot be loaded, is said in one line of upkeep's log, "Reel Kit: could not stop what a dead job left (EPERM)", by the error's code
+ * alone or "no code" (stopCodeOf), never its message, a path or a process number, and thrown on, and quietStep then sets nothing up
+ * and answers "failed" with "failing", as a chat's install sets nothing up when its stop fails; answers that can't be taken away are
+ * left to the next job, as that install leaves them, and say nothing.
  * `load` gives reel-kit-install.js and `loadWorker` what the hook calls of Reel Kit's worker (loadReelKitWorker), each loaded only
  * for the chore, the worker only once the hook runs, so that begin, handed and ended stay quick; `signal` stops the stage;
  * `programs` are the app's (appPrograms) unless given; and `log` writes a line to upkeep's log, stderr.
@@ -285,10 +292,21 @@ async function loadReelKitWorker() {
 export async function reelKitChore({ home, root, tools, signal, load = () => import("./reel-kit-install.js"), loadWorker = loadReelKitWorker, programs, log = (line) => process.stderr.write(`${line}\n`) }) {
   const nothing = (state, reason) => ({ state, stage: "", reason, done: 0, total: 0, code: null, credit: "" });
   // quietStep's hook, with what a chat's install (reel-kit-commands.js installNow) passes stopLeftOver and clearAnswers. A stop that
-  // throws is thrown on, and a worker that can't be loaded too: quietStep then fails with nothing of Reel Kit touched.
+  // throws, and a worker that can't be loaded, is said in one line of upkeep's log by its code alone (stopCodeOf), then thrown on:
+  // quietStep then fails with nothing of Reel Kit touched.
   const afterLocks = async () => {
-    const worker = await loadWorker();
-    await worker.stopLeftOver(home, { alive: isRunning, startOf: processStart, grace: 5000, wait: (ms) => new Promise((done) => setTimeout(done, ms)), log });
+    let worker;
+    try {
+      worker = await loadWorker();
+      await worker.stopLeftOver(home, { alive: isRunning, startOf: processStart, grace: 5000, wait: (ms) => new Promise((done) => setTimeout(done, ms)), log });
+    } catch (e) {
+      try {
+        log(`Reel Kit: could not stop what a dead job left (${stopCodeOf(e)})`);
+      } catch {
+        // A log that can't be written changes nothing of what is thrown on.
+      }
+      throw e;
+    }
     try {
       worker.clearAnswers(worker.reelKitHome(home));
     } catch {

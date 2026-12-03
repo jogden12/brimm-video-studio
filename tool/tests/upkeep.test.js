@@ -1640,6 +1640,111 @@ describe("Reel Kit's quiet chore", () => {
     assert.deepEqual(caught, []);
   });
 
+  // The chore with stand-ins, for what upkeep's log says of a stop that failed: quietStep's stand-in calls the hook, as quietStep does
+  // once it holds its locks, and when it throws sets nothing up; Reel Kit's worker's stand-ins stop and take away nothing real.
+  const stopHarness = () => {
+    const drop = { ok: true, kit: "/h/BRIMM Video Work/.toolchain/incoming/0a1b/skills/reel-kit", scratch: "/h/BRIMM Video Work/.toolchain/incoming/0a1b" };
+    const caught = [];
+    const logged = [];
+    const load = async () => ({
+      kitInHand: () => ({ from: "shared", drop }),
+      quietStep: async (args) => {
+        try {
+          await args.afterLocks();
+        } catch (e) {
+          caught.push(e);
+          return { state: "failed", stage: "", why: "A line.", reason: "failing", done: 0, total: 0, code: null, credit: "" };
+        }
+        return { state: "done", stage: "kit", why: "", reason: "", done: 1, total: 11, code: null, credit: "" };
+      },
+      takeAwayScratch: () => {}
+    });
+    return {
+      caught,
+      logged,
+      worker: (stopLeftOver, clearAnswers = () => {}) => async () => ({ stopLeftOver, clearAnswers, reelKitHome }),
+      throwing: (e) => async () => {
+        throw e;
+      },
+      chore: (loadWorker, log = (line) => logged.push(line)) => reelKitChore({ home: "/h", root: "/R", tools: "/A", load, loadWorker, programs: { curl: "/usr/bin/curl" }, log }),
+      afresh: () => {
+        logged.length = 0;
+        caught.length = 0;
+      },
+      FAILED: { state: "failed", stage: "", reason: "failing", done: 0, total: 0, code: null, credit: "" },
+      LINE: (code) => `Reel Kit: could not stop what a dead job left (${code})`
+    };
+  };
+
+  it("a stop of what a dead Reel Kit job left that fails is said in upkeep's log in one line, by its code alone, never its message, a path or a process number, and thrown on", async () => {
+    const { caught, logged, worker, throwing, chore, afresh, FAILED, LINE } = stopHarness();
+    // A stop this Mac refused, its message naming a made-up path and process: one line, with its code alone, and the error thrown on,
+    // so that the chore's answer is still failed, failing.
+    const refused = { code: "EPERM", message: "kill EPERM: /Users/someone/Made Up Folder/render.py (process 4242)" };
+    assert.deepEqual(await chore(worker(throwing(refused))), FAILED);
+    assert.deepEqual(logged, [LINE("EPERM")]);
+    assert.ok(!logged.join("\n").includes("/"));
+    assert.ok(!logged.join("\n").includes("4242"));
+    assert.deepEqual(caught, [refused]);
+    // A stop that throws at once is said the same way.
+    afresh();
+    const busy = Object.assign(new Error("a stop that failed at /Made/Up/place"), { code: "EBUSY" });
+    assert.deepEqual(await chore(worker(() => {
+      throw busy;
+    })), FAILED);
+    assert.deepEqual([logged, caught], [[LINE("EBUSY")], [busy]]);
+  });
+
+  it("Reel Kit's worker that can't be loaded is said in upkeep's log in one line, by its code, and thrown on", async () => {
+    const { caught, logged, chore, afresh, FAILED, LINE } = stopHarness();
+    // By a load that rejects, or throws at once.
+    const missing = () => Object.assign(new Error("Cannot find module '/Made/Up/reel-kit-worker.js'"), { code: "ERR_MODULE_NOT_FOUND" });
+    const unloadable = [() => Promise.reject(missing()), () => {
+      throw missing();
+    }];
+    for (const loadWorker of unloadable) {
+      afresh();
+      assert.deepEqual(await chore(loadWorker), FAILED);
+      assert.deepEqual(logged, [LINE("ERR_MODULE_NOT_FOUND")]);
+      assert.ok(!logged.join("\n").includes("/"));
+      assert.deepEqual([caught.length, caught[0].code], [1, "ERR_MODULE_NOT_FOUND"]);
+    }
+  });
+
+  it("upkeep's log names a failed stop's code only when it is capital letters, digits and underscores, 40 at most, and else says no code", async () => {
+    const { caught, logged, worker, throwing, chore, afresh, FAILED, LINE } = stopHarness();
+    // A code with any other character, longer than 40, empty, with no capital letter (digits alone could be a process number) or not
+    // a string, and a throw with no code at all: "no code", and still the error thrown on.
+    const others = ["eperm", "E-PERM", "E/PERM", "E PERM", "EPERM\n", "É", `E${"X".repeat(40)}`, "", "4242", "_123", 4242, ["EPERM"], null].map((code) => ({ code, message: "/Made/Up/path" }));
+    for (const thrown of [...others, new Error("/Made/Up/path"), { message: "no code" }, "EPERM", null, undefined, 4242]) {
+      afresh();
+      assert.deepEqual(await chore(worker(throwing(thrown))), FAILED);
+      assert.deepEqual(logged, [LINE("no code")], `${JSON.stringify(thrown?.code ?? thrown)}`);
+      assert.deepEqual(caught, [thrown]);
+    }
+    // Such a code is said as it is.
+    for (const code of ["E2BIG", "ERR_INVALID_ARG_TYPE", `E${"X".repeat(39)}`]) {
+      afresh();
+      assert.deepEqual(await chore(worker(throwing({ code, message: "/Made/Up" }))), FAILED);
+      assert.deepEqual(logged, [LINE(code)], code);
+    }
+  });
+
+  it("a stop that ends well says nothing more in upkeep's log, answers that can't be taken away stay ignored and say nothing, and a log that can't be written changes nothing of what is thrown on", async () => {
+    const { caught, logged, worker, throwing, chore, afresh, FAILED } = stopHarness();
+    const done = { state: "done", stage: "kit", reason: "", done: 1, total: 11, code: null, credit: "" };
+    assert.deepEqual(await chore(worker(async () => {}, () => {
+      throw Object.assign(new Error("/Made/Up"), { code: "EACCES" });
+    })), done);
+    assert.deepEqual([logged, caught], [[], []]);
+    afresh();
+    const refused = { code: "EPERM", message: "/Made/Up" };
+    assert.deepEqual(await chore(worker(throwing(refused)), () => {
+      throw new Error("a log that failed");
+    }), FAILED);
+    assert.deepEqual(caught, [refused]);
+  });
+
   it("the run's own deps start the chore and keep it where the program's ending waits for it", async () => {
     const w = world();
     try {

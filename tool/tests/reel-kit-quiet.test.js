@@ -1129,6 +1129,9 @@ describe("upkeep's chore with Reel Kit's own quietStep and worker: what a dead R
     assert.ok(!existsSync(kitDir(w.home, "1.2.0")));
     assert.ok(existsSync(record));
     assert.ok(existsSync(join(answers, "1", "out")));
+    // Upkeep's log says why in one line, by the error's code alone.
+    assert.deepEqual(logged, ["Reel Kit: could not stop what a dead job left (EPERM)"]);
+    logged.length = 0;
 
     // Reel Kit's own worker, by the chore's own loader: the record read, nothing it names running, so nothing stopped and nothing said,
     // the record taken away, the answers taken away, then the stage.
