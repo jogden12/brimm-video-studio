@@ -11,7 +11,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -23,6 +23,7 @@ import { APP_FILE, BUNDLE_ID, TRASH_STAGE, installRoot, resultFile } from "../ta
 import { NEW_NAME, OLD_NAME, oldAside } from "../take-over-swap.js";
 import { SETTLE_MS, TAKE_OVER_EVERY_MS, TAKE_OVER_LIMIT_MS, TAKE_OVER_SAY as SAY, UPKEEP_LABEL, finishOf, takeOverMain } from "../take-over.js";
 import { finishWith } from "../upkeep.js";
+import { removeNote, upkeepNoteFile, writeNote } from "../upkeep-record.js";
 
 /** The made-up clock's start. */
 const NOW = Date.parse("2026-12-02T15:00:00.000Z");
@@ -659,6 +660,25 @@ describe("take-over.js swap", () => {
       const lastSleep = w.log.findLastIndex((e) => e.kind === "sleep");
       const firstMove = w.log.findIndex((e) => e.kind === "copy" || (e.kind === "fs" && e.name === "rename"));
       assert.ok(firstMove > lastLook && firstMove > lastSleep, "no copy and no rename before the second wait and settle, and the look after it");
+      assert.equal(buildIn(join(w.apps, APP_FILE)), "5");
+    });
+    // Upkeep's update starts during the settle: its note is written as it begins, its job runs for a minute, and then its note is
+    // gone. The swap copies nothing until it has ended.
+    await withWorld({}, async (w) => {
+      let wrote = null;
+      w.onSleep = (w, ms) => {
+        if (ms === SETTLE_MS && wrote === null) {
+          assert.ok(writeNote(w.home, 4));
+          utimesSync(upkeepNoteFile(w.home), new Date(w.t), new Date(w.t));
+          wrote = w.t;
+        } else if (wrote !== null && w.t >= wrote + 60000) removeNote(w.home);
+      };
+      w.jobRuns = (w) => wrote !== null && w.t < wrote + 60000;
+      const { code, lines } = await w.go(SWAP);
+      assert.equal(code, 0);
+      assert.deepEqual(lines, [SAY.putting, SAY.trashed("Applications"), SAY.finishing, SAY.installed("1.0.5", 5), "END installed"]);
+      const copied = w.log.find((e) => e.kind === "copy");
+      assert.ok(wrote !== null && copied.at >= wrote + 60000, `the copy waits for upkeep's update to end: ${copied.at - wrote} ms after its note`);
       assert.equal(buildIn(join(w.apps, APP_FILE)), "5");
     });
   });
