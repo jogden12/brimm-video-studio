@@ -93,7 +93,7 @@ import { isInstalled } from "./build.js";
 import { workFolder } from "./settings.js";
 import { releaseEpisodeLock, runningRun, startDetached, takeEpisodeLock } from "./detached.js";
 import { caffeinate, thisCheckout } from "./filing.js";
-import { findPrograms } from "./unedited.js";
+import { banner, findPrograms } from "./unedited.js";
 import { REEL_KIT_TRIES, readUpkeep } from "./upkeep-record.js";
 
 /** A version as it is said after "Reel Kit": with its space, or nothing when it isn't known. */
@@ -520,6 +520,10 @@ const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 const listed = (items) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 /** How an edit is named in what she reads: its part, its mode and its version. */
 const editSaid = (key, mode, version) => `${partSaid(key)} (${MODE_SAID[mode] ?? "Reel Kit"}${Number.isInteger(version) ? `, version ${version}` : ""})`;
+/** A part as it is named inside a sentence, by its key. */
+const partLower = (key) => (key === "main" ? "the main video" : `Reel ${key.slice(5)}`);
+/** What a banner about an edit that ended badly asks her to say. */
+const SEE_WHY = `Say "how are the Reel Kit edits going?" to see why.`;
 /** The phrase she says to follow her edits. */
 const FOLLOW = `Say "how are the Reel Kit edits going?" to follow them.`;
 
@@ -587,6 +591,9 @@ export const EDIT_SAY = Object.freeze({
   appFound: "Something in its project wasn't Reel Kit's or Studio's, so it was set aside and nothing was opened: ask Jason.",
   appNotes: "Its notes for HyperFrames couldn't be written, so it wasn't opened: ask Jason.",
   appRendering: `It is being rendered right now, so it wasn't opened in HyperFrames: say it again once it is rendered. Say "how are the Reel Kit edits going?" to follow it.`,
+  endedEdit: (key, title) => `Reel Kit couldn't finish its edit of ${partLower(key)} of "${title}". ${SEE_WHY}`,
+  endedRender: (key, title) => `Reel Kit couldn't render ${partLower(key)} of "${title}". ${SEE_WHY}`,
+  endedSomewhere: "A Reel Kit edit on this Mac couldn't be finished: ask Jason.",
   openedNoChange: (name) => `${name} was opened in HyperFrames, so Reel Kit won't change it: further Reel Kit changes go into a new edit of the same part, and this one stays as it is.`
 });
 
@@ -1330,6 +1337,7 @@ async function renderNow(ctx, { found, record }, [slug, ...more], h) {
   // The sandbox program is always handed on: macOS's own on a Mac, a test's stand-in in a test (renderReelKit takes none by default).
   const ended = await render(ctx, { dir: edit.dir, entry: edit.entry }, { alive: ctx.alive, log: (line) => ctx.say(line), sandboxExec: kit.sandboxExec ?? SANDBOX_EXEC, ...given });
   ctx.say(`Reel Kit's render of ${slug} ${ended.ok ? "is done" : "made nothing to keep"}.${ended.why ? ` ${ended.why}` : ""}`);
+  if (renderEndedBadly(ended)) tellEnded(ctx, h, found.name, edit.key, EDIT_SAY.endedRender);
   return ended.ok ? 0 : 1;
 }
 
@@ -1535,6 +1543,7 @@ async function startNow(ctx, { found, record }, [key, mode, id, ...more], h) {
     }
   }
   ctx.say(`Reel Kit's edit of ${key} ended ${ended.state}${ended.why ? ` (${ended.why})` : ""}.`);
+  if (editEndedBadly(ended)) tellEnded(ctx, h, found.name, key, EDIT_SAY.endedEdit);
   return ended.state === "storyboard" ? 0 : 1;
 }
 
@@ -1588,7 +1597,31 @@ async function editNow(ctx, { found, record }, job, [slug, ...more], h) {
   };
   const ended = await runJob(ctx, spec, jobDeps(ctx, { inLock }));
   ctx.say(`Reel Kit's ${job} of ${slug} ended ${ended.state}${ended.why ? ` (${ended.why})` : ""}.`);
+  if (editEndedBadly(ended)) tellEnded(ctx, h, found.name, edit.key, EDIT_SAY.endedEdit);
   return ["storyboard", "ready"].includes(ended.state) ? 0 : 1;
+}
+
+/** The ends of an edit's job where this run never took the job, so nothing of it ended badly: another run has it (`running`), it is the
+    HyperFrames app's (`opened`), or a resume found another job (`job`). */
+const NOT_ITS_END = Object.freeze(["running", "opened", "job"]);
+/** Whether an edit job's end (runJob's) is one she is told of: failed or stopped, other than NOT_ITS_END. A run stopped by a signal never
+    gets here (runJob ends the process by that signal first). */
+const editEndedBadly = (ended) => (ended.state === "failed" || ended.state === "stopped") && !NOT_ITS_END.includes(ended.why);
+/** Whether a render's end is one she is told of: it kept nothing, other than for another render of it at work. */
+const renderEndedBadly = (ended) => !ended.ok && ended.why !== RENDER_SAY.busy;
+
+/** Tell her, in one banner on this Mac (ctx.deps.notify, else unedited.js banner, which a failure to show changes nothing of), that the
+    detached half's job of `key` ended badly: `line(key, title)`, the video named by its own name as the record holds it now, found again
+    through the gate; when the gate refuses it by now, or it has no name, the banner names no video. Nothing leaves the Mac, and a
+    session never gets a Reel Kit edit. */
+function tellEnded(ctx, h, folder, key, line) {
+  try {
+    const again = h.episodeFor({ ...ctx, say: () => {} }, [folder], { newerEnds: 1 });
+    const title = again.found && typeof again.record?.name?.text === "string" ? again.record.name.text.trim() : "";
+    (ctx.deps?.notify || banner)(title ? line(key, title) : EDIT_SAY.endedSomewhere);
+  } catch {
+    // A banner is a courtesy: `reelkit status` and the guide say it all the same.
+  }
 }
 
 /** The jobs the detached half runs. */
