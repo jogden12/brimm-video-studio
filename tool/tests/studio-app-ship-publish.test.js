@@ -1,15 +1,18 @@
 // Steps 8 to 10 of tool/studio-app/ship.sh (Phase 1, Task 12): a whole release in order, each file put and read back before the
 // appcast, the releases folder put back when publishing stops before the appcast is put, a live feed that moved or cannot be read
-// again, the releases folder's lock, and release.sh that fails.
+// again, the releases folder's lock, and release.sh that fails. And get-studio.sh (Phase 5, Task 8): a release held to its lowest
+// build at step 4, the team read from the app's signature at step 7, the script put before the appcast at the address its SHA-256
+// names when it is not there already, and the lines to paste said just before the run's last.
 // The made-up world these tests share with the other studio-app-ship test files is in studio-app-ship-world.js, whose head comment says
 // what it holds. The tests need a Mac (zsh); anywhere else they skip themselves and say why.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { RELEASES_URL } from "../studio-app/release.js";
-import { feedsDiffer } from "../studio-app/ship.js";
+import { feedsDiffer, pastedLine } from "../studio-app/ship.js";
 import {
   notAMac,
   VERSION,
@@ -18,6 +21,7 @@ import {
   APP,
   ZIP,
   sha256Of,
+  checkFailed,
   putFailed,
   cameBack,
   FEED_MOVED,
@@ -28,6 +32,7 @@ import {
   APPCAST_NOT_PUT,
   lockTaken,
   done,
+  BACKUP,
   MADE,
   BY_HAND,
   FEED_UNREAD,
@@ -41,24 +46,46 @@ import {
   inWorld,
 } from "./studio-app-ship-world.js";
 
+/** The made-up repository's get-studio.sh, which main's commit holds as it is. */
+const scriptOf = (w) => join(w.tool, "studio-app", "get-studio.sh");
+/** The put of the made-up repository's get-studio.sh, from the run's worktree, at the address its SHA-256 names. */
+const scriptPut = (w) =>
+  `cf r2 objects put get-studio/${sha256Of(scriptOf(w))}.sh --bucket-name brimm-studio-updates --file ${w.run}/source/tool/studio-app/get-studio.sh --content-type text/plain`;
+const zipPut = (w) => `cf r2 objects put releases/${ZIP} --bucket-name brimm-studio-updates --file ${w.releases}/${ZIP} --content-type application/zip`;
+const appcastPut = (w) => `cf r2 objects put appcast.xml --bucket-name brimm-studio-updates --file ${w.releases}/appcast.xml --content-type application/xml`;
+const ALREADY_THERE = "get-studio.sh on the update host is this release's already.";
+const belowLowest = (lowest, n) =>
+  `get-studio.sh names build ${lowest} as the first that can install itself, above this release's build ${n}. Set its lowest to ${n}, then run this again.`;
+/** The four lines a release says just before its last: the proven line, then the early line for build 5, of the team `team`. */
+const linesToPaste = (w, team = "TEAMTEST01") => {
+  const sha256 = sha256Of(scriptOf(w));
+  return [
+    "The line that installs it on a new Mac, or over an older copy, once it is promoted:",
+    pastedLine({ sha256, team }),
+    "The line for Jason's MacBook, which takes build 5 now and sets it to early:",
+    pastedLine({ sha256, team, build: 5, zip: sha256Of(join(w.run, "out", ZIP)), updates: "early" }),
+  ];
+};
+
 describe("ship.sh", { skip: notAMac }, () => {
   it("a release, in order, from a worktree of its own", () =>
     inWorld((w) => {
       const r = w.ship(["--version", VERSION]);
       assert.equal(r.status, 0, said(r));
-      assert.equal(linesOf(r.stdout).at(-1), done(VERSION, 5));
+      assert.deepEqual(linesOf(r.stdout).slice(-2), [done(VERSION, 5), BACKUP]);
       const out = join(w.run, "out");
-      const zipPut = `cf r2 objects put releases/${ZIP} --bucket-name brimm-studio-updates --file ${w.releases}/${ZIP} --content-type application/zip`;
-      const appcastPut = `cf r2 objects put appcast.xml --bucket-name brimm-studio-updates --file ${w.releases}/appcast.xml --content-type application/xml`;
       const ran = linesOf(w.ranText());
       let at = ran.findIndex((l) => l.startsWith("gktool scan"));
       assert.ok(at > 0, said(r) + w.ranText());
-      for (const line of [`release.sh --app ${out}/${APP} --releases ${w.releases} --sparkle ${w.sparkle}`, zipPut, appcastPut]) {
+      for (const line of [`release.sh --app ${out}/${APP} --releases ${w.releases} --sparkle ${w.sparkle}`, zipPut(w), scriptPut(w), appcastPut(w)]) {
         const found = ran.findIndex((l, i) => i > at && l === line);
         assert.ok(found > at, `${line} is run, after the line before it\n${said(r)}${w.ranText()}`);
         at = found;
       }
-      assert.equal(ran.filter((l) => l.startsWith("cf ")).at(-1), appcastPut, w.ranText());
+      assert.deepEqual(cfLines(w), [zipPut(w), scriptPut(w), appcastPut(w)]);
+      assert.deepEqual(readFileSync(join(w.bucket, "get-studio", `${sha256Of(scriptOf(w))}.sh`)), readFileSync(scriptOf(w)));
+      // The lines to paste, then the run's last.
+      assert.deepEqual(linesOf(r.stdout).slice(-6), [...linesToPaste(w), done(VERSION, 5), BACKUP]);
       assert.ok(!ran.some((l) => l.includes("--any-commit") || l.includes("--first-release")), w.ranText());
       assert.ok(linesOf(r.stdout).includes(MADE(w.releases)), said(r));
       assert.ok(!r.stdout.includes(BY_HAND), said(r));
@@ -100,9 +127,101 @@ describe("ship.sh", { skip: notAMac }, () => {
       assert.deepEqual(cfLines(w), [
         put(`releases/${ZIP}`, `${w.releases}/${ZIP}`, "application/zip"),
         put(`releases/${delta}`, `${w.releases}/${delta}`, "application/octet-stream"),
+        put(`get-studio/${sha256Of(scriptOf(w))}.sh`, `${w.run}/source/tool/studio-app/get-studio.sh`, "text/plain"),
         put("appcast.xml", `${w.releases}/appcast.xml`, "application/xml"),
       ]);
       assert.deepEqual(readFileSync(join(w.bucket, "releases", delta)), readFileSync(join(w.releases, delta)));
+    }));
+
+  it("get-studio.sh already on the host as this release has it is not put again", () =>
+    inWorld((w) => {
+      mkdirSync(join(w.bucket, "get-studio"));
+      copyFileSync(scriptOf(w), join(w.bucket, "get-studio", `${sha256Of(scriptOf(w))}.sh`));
+      // The team the lines carry is the one codesign says the app's signature is of.
+      const r = w.ship(["--version", VERSION], { TEAM_SAYS: "TEAMTEST02" });
+      assert.equal(r.status, 0, said(r));
+      assert.ok(linesOf(r.stdout).includes(ALREADY_THERE), said(r));
+      assert.deepEqual(cfLines(w), [zipPut(w), appcastPut(w)]);
+      assert.deepEqual(readFileSync(join(w.bucket, "get-studio", `${sha256Of(scriptOf(w))}.sh`)), readFileSync(scriptOf(w)));
+      assert.deepEqual(linesOf(r.stdout).slice(-6), [...linesToPaste(w, "TEAMTEST02"), done(VERSION, 5), BACKUP]);
+    }));
+
+  it("a get-studio.sh that comes back different stops before the appcast is put, and the next run puts it again", () => {
+    for (const [more, sentence] of [
+      [{ CF_CORRUPT: ".sh" }, cameBack("get-studio.sh")],
+      [{ CF_FAIL: ".sh" }, putFailed("get-studio.sh")],
+    ]) {
+      inWorld((w) => {
+        const before = folderOf(w.releases);
+        const live = readFileSync(join(w.bucket, "appcast.xml"));
+        const r = w.ship(["--version", VERSION], more);
+        assert.equal(r.status, 1, said(r));
+        assert.deepEqual(lastTwo(r), [sentence, stopped(9)]);
+        assert.deepEqual(cfLines(w), [zipPut(w), scriptPut(w)]);
+        assert.deepEqual(readFileSync(join(w.bucket, "appcast.xml")), live);
+        assert.deepEqual(folderOf(w.releases), before);
+        assert.equal(existsSync(join(w.releases, "shipped.json")), false);
+        assert.ok(!r.stdout.includes(ALREADY_THERE), said(r));
+        if (!more.CF_CORRUPT) return;
+        // The next run finds the bad copy at that address, its SHA-256 different, and puts the script again.
+        const address = join(w.bucket, "get-studio", `${sha256Of(scriptOf(w))}.sh`);
+        assert.notDeepEqual(readFileSync(address), readFileSync(scriptOf(w)));
+        w.clearRan();
+        const again = w.ship(["--version", VERSION]);
+        assert.equal(again.status, 0, said(again));
+        assert.ok(!again.stdout.includes(ALREADY_THERE), said(again));
+        assert.deepEqual(cfLines(w), [zipPut(w), scriptPut(w), appcastPut(w)]);
+        assert.deepEqual(readFileSync(address), readFileSync(scriptOf(w)));
+        assert.deepEqual(linesOf(again.stdout).slice(-2), [done(VERSION, 5), BACKUP]);
+      });
+    }
+  });
+
+  it("a run that stops after the script is put leaves the scripts already on the host as they were", () =>
+    inWorld((w) => {
+      const other = "#!/bin/zsh -f\n# The get-studio.sh an earlier line names.\n";
+      const otherSha = createHash("sha256").update(other).digest("hex");
+      mkdirSync(join(w.bucket, "get-studio"));
+      writeFileSync(join(w.bucket, "get-studio", `${otherSha}.sh`), other);
+      const before = folderOf(w.releases);
+      const r = w.ship(["--version", VERSION], { CF_MOVE_FEED: w.movedFeed });
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(lastTwo(r), [FEED_MOVED, stopped(9)]);
+      assert.deepEqual(cfLines(w), [zipPut(w), scriptPut(w)]);
+      assert.equal(readFileSync(join(w.bucket, "get-studio", `${otherSha}.sh`), "utf8"), other);
+      assert.deepEqual(readdirSync(join(w.bucket, "get-studio")).sort(), [`${otherSha}.sh`, `${sha256Of(scriptOf(w))}.sh`].sort());
+      assert.deepEqual(folderOf(w.releases), before);
+    }));
+
+  it("a release below get-studio.sh's lowest, or one get-studio.sh names no lowest for, stops at step 4", () => {
+    for (const [lowest, sentence] of [
+      [9, belowLowest(9, 5)],
+      ["06", "get-studio.sh names no lowest build."],
+    ]) {
+      inWorld(
+        (w) => {
+          const before = folderOf(w.releases);
+          const r = w.ship(["--version", VERSION]);
+          assert.equal(r.status, 1, said(r));
+          assert.deepEqual(lastTwo(r), [sentence, stopped(4)]);
+          assert.ok(!w.ranText().includes("build-app.sh"), w.ranText());
+          assert.deepEqual(cfLines(w), []);
+          assert.equal(existsSync(join(w.run, "build.txt")), false);
+          assert.deepEqual(folderOf(w.releases), before);
+        },
+        { lowest },
+      );
+    }
+  });
+
+  it("an app whose signature names no team stops at step 7, before anything is put", () =>
+    inWorld((w) => {
+      const r = w.ship(["--version", VERSION], { TEAM_SAYS: "not set" });
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(lastTwo(r), [checkFailed("the team of its signature"), stopped(7)]);
+      assert.ok(linesOf(w.ranText()).includes(`codesign -dv --verbose=2 ${join(w.run, "check", APP)}`), w.ranText());
+      assert.ok(!w.ranText().includes("release.sh"), w.ranText());
+      assert.deepEqual(cfLines(w), []);
     }));
 
   it("a file that comes back different stops before the appcast is put, and the releases folder is put back", () => {
@@ -189,7 +308,7 @@ describe("ship.sh", { skip: notAMac }, () => {
       const again = w.ship(["--version", VERSION]);
       assert.equal(again.status, 0, said(again));
       assert.ok(linesOf(again.stdout).includes(lockTaken(w.releases, ended)), said(again));
-      assert.equal(linesOf(again.stdout).at(-1), done(VERSION, 5));
+      assert.deepEqual(linesOf(again.stdout).slice(-2), [done(VERSION, 5), BACKUP]);
       assert.throws(() => lstatSync(lock), "the lock is let go when the run ends");
     }));
 
@@ -208,7 +327,7 @@ describe("ship.sh", { skip: notAMac }, () => {
       const again = w.ship(["--version", VERSION]);
       assert.ok(!again.stdout.includes(feedsDiffer(5, 4)) && !again.stdout.includes(stopped(4)), said(again));
       assert.equal(again.status, 0, said(again));
-      assert.equal(linesOf(again.stdout).at(-1), done(VERSION, 5));
+      assert.deepEqual(linesOf(again.stdout).slice(-2), [done(VERSION, 5), BACKUP]);
     }));
 
   it("a put back whose list of the folder's names is empty removes nothing", () =>
@@ -233,7 +352,7 @@ describe("ship.sh", { skip: notAMac }, () => {
       assert.ok(!r.stdout.includes("ship.js record"), "a put that failed put nothing live, so there is nothing to record");
       const again = w.ship(["--version", VERSION]);
       assert.equal(again.status, 0, said(again));
-      assert.equal(linesOf(again.stdout).at(-1), done(VERSION, 5));
+      assert.deepEqual(linesOf(again.stdout).slice(-2), [done(VERSION, 5), BACKUP]);
       assert.equal(w.shipped().releases[0].build, 5);
     }));
 });

@@ -1,5 +1,5 @@
-// The shell's pure decisions: the engine's lines, the engine's and the background job's command lines, the app's paths, and which
-// screen comes next. It imports only Foundation, so studio-check is compiled from it and node's tests ask it each answer.
+// The shell's pure decisions: the engine's lines and the one line a script of the tool prints, the command lines of the engine, the
+// background job and the tool's scripts, the app's paths, and which screen comes next. It imports only Foundation, so studio-check is compiled from it and node's tests ask it each answer.
 import Foundation
 
 // MARK: The shell's fixed names
@@ -57,6 +57,14 @@ struct LineSplitter {
     }
 }
 
+/// The one line a script of Studio's tool folder prints for the app, in its stdout `out`: the last line that is not blank, read as
+/// a JSON object. Nil for anything else, such as a log line last or a line that is not an object.
+func lastJSONObject(_ out: String) -> [String: Any]? {
+    let lines = out.split(separator: "\n", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+    guard let line = lines.last(where: { !$0.isEmpty }) else { return nil }
+    return (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any]
+}
+
 // MARK: Command lines
 
 /// The engine runs the shell starts. `update` is a repair that a copy runs when it finds the Mac was set up by another build.
@@ -88,6 +96,14 @@ func engineCommand(run: Run, app: String) -> Command? {
         ])
 }
 
+/// The command line of `script`, a script of Studio's tool folder, from inside the app: the app's node with the app's
+/// tool/`script` and then `arguments`. Nil where the engine's own command line is nil, for an app that is not absolute or holds a
+/// colon.
+func toolCommand(app: String, script: String, arguments: [String]) -> Command? {
+    guard engineCommand(run: .status, app: app) != nil else { return nil }
+    return Command(program: joined(toolsFolder(app: app), "node"), arguments: [joined(studioFolder(app: app), "tool", script)] + arguments)
+}
+
 /// The environment the engine and the background job are given, built from scratch so that nothing stray, such as NODE_OPTIONS,
 /// reaches node.
 func childEnvironment(from: [String: String], home: String, app: String) -> [String: String] {
@@ -98,20 +114,24 @@ func childEnvironment(from: [String: String], home: String, app: String) -> [Str
     return made
 }
 
-/// How the app was started: as the background job, when its first argument is `--agent`; as upkeep, when it is `--upkeep`; to end
-/// at once, when it is any other word that starts with two dashes; or as the window.
+/// How the app was started: as the background job, when its first argument is `--agent`; as upkeep, when it is `--upkeep`; as the
+/// take-over, when it is `--take-over`, the words after it being the take-over's own; to end at once, when it is any other word that
+/// starts with two dashes; or as the window.
 enum Launch: Equatable {
     case agent([String])
     case upkeep
+    case takeOver([String])
     case end
     case window
 }
 
-/// What the app's arguments, its own program's name left out, ask for. macOS's own words, such as `-psn_…` and `-NS…`, start with
-/// one dash, so they open the window.
+/// What the app's arguments, its own program's name left out, ask for. The three words launchd's jobs start the app with, `--agent`,
+/// `--upkeep` and `--take-over`, are each written out in quotes in this function, where ship.js looks for them before a release.
+/// macOS's own words, such as `-psn_…` and `-NS…`, start with one dash, so they open the window.
 func launchOf(_ arguments: [String]) -> Launch {
     if arguments.first == "--agent" { return .agent(Array(arguments.dropFirst())) }
     if arguments.first == "--upkeep" { return .upkeep }
+    if arguments.first == "--take-over" { return .takeOver(Array(arguments.dropFirst())) }
     guard let first = arguments.first, first.hasPrefix("--") else { return .window }
     return .end
 }

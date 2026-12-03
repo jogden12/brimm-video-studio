@@ -1,5 +1,6 @@
 // What the Mac Studio reads of the installed Macs: the list of Macs in fleet.json in the releases folder, each Mac's Studio Check
-// status file in BRIMM Video's .studio-status, the releases of shipped.json and the items of the live appcast. It judges them here
+// status file in BRIMM Video's .studio-status, the releases of shipped.json and the items of the live appcast, and the lowest build of
+// the get-studio.sh beside this file, below which a build is never promoted (Decided 30). It judges them here
 // with pure functions, which take what has already been read and checked and touch no file, clock or network; readStatuses and
 // command, at the end, do the reading, through what they are given. Whatever it prints holds no text taken from a file but the
 // names listed in fleet.json and the values of a status that passed statusFault. A status file is read only for a Mac on the list,
@@ -16,7 +17,7 @@ import { isMain } from "../is-main.js";
 import { machineFault, readSettings, statusFileName, studioStatusFolder } from "../settings.js";
 import { APPCAST_MAX_CHARS, appcastItems, newestFor, USER_AGENT } from "../update-check.js";
 import { FEED } from "./build-info.js";
-import { readShipped } from "./ship.js";
+import { lowestOf, readShipped } from "./ship.js";
 
 /** A Mac is quiet when it has sent no report for 3 days. */
 export const QUIET_MS = 259200000;
@@ -66,17 +67,22 @@ export function proves(status, release) {
   return "";
 }
 
-/** Which published build promotion is for, and what it waits for: null when no release still unpromoted is in the feed; else the
-    highest such build, with waits holding "canary" when no Mac listed as early has a status that proves it, then "day" when it was
-    published less than a day ago, from the hour that day is up, and ready when it waits for nothing. */
-export function promoteOf({ list, statuses, items, shipped, now }) {
+/** Which published build promotion is for, and what it waits for: null when no release still unpromoted is in the feed, or when the
+    highest such build is below `lowest`, get-studio.sh's lowest build, since a build that cannot install itself from the pasted line
+    is never promoted (Decided 30); else that build, with waits holding "lowest" when `lowest` is null (not known), "canary" when no
+    Mac listed as early has a status that proves it, then "day" when it was published less than a day ago, from the hour that day is
+    up, and ready when it waits for nothing. */
+export function promoteOf({ list, statuses, items, shipped, now, lowest }) {
   const inFeed = new Set(items.map((item) => item.build));
   const open = shipped.filter((release) => release.promoted === null && inFeed.has(release.build));
   if (open.length === 0) return null;
   const release = open.reduce((high, each) => (each.build > high.build ? each : high));
+  const known = Number.isSafeInteger(lowest);
+  if (known && release.build < lowest) return null;
   const published = Date.parse(release.published);
   const proved = list.macs.some((mac) => mac.updates === "early" && entryOf(statuses, mac.machine)?.status && proves(entryOf(statuses, mac.machine).status, release) === "");
   const waits = [];
+  if (!known) waits.push("lowest");
   if (!proved) waits.push("canary");
   if (now - published < PROMOTE_WAIT_MS) waits.push("day");
   return { build: release.build, ready: waits.length === 0, waits, from: hourOf(published + PROMOTE_WAIT_MS) };
@@ -123,9 +129,9 @@ export function standing({ mac, entry, items, shipped, waiting, now }) {
   };
 }
 
-/** Every listed Mac's standing, in the list's order, and what promotion waits for. */
-export function report({ list, statuses, items, shipped, now }) {
-  const promote = promoteOf({ list, statuses, items, shipped, now });
+/** Every listed Mac's standing, in the list's order, and what promotion waits for (`lowest` is promoteOf's). */
+export function report({ list, statuses, items, shipped, now, lowest }) {
+  const promote = promoteOf({ list, statuses, items, shipped, now, lowest });
   const waiting = promote && promote.waits.includes("canary") ? promote.build : null;
   const macs = list.macs.map((mac) => standing({ mac, entry: entryOf(statuses, mac.machine) ?? null, items, shipped, waiting, now }));
   return { macs, promote };
@@ -147,7 +153,11 @@ function lineOf(mac) {
   return (mac.since === null ? `${machine}: quiet, no status file.` : `${machine}: quiet since ${mac.since}.`) + then;
 }
 
-const WAIT_WORDS = { canary: () => "an early Mac's report", day: (from) => `the day after it was published (from ${from})` };
+const WAIT_WORDS = {
+  lowest: () => "get-studio.sh to name the first build that can install itself",
+  canary: () => "an early Mac's report",
+  day: (from) => `the day after it was published (from ${from})`
+};
 
 /** The lines Jason reads: the feed's line first when it could not be read, then one line per Mac in the list's order, then the
     promotion's line when there is one. When shipped.json could not be used (`shippedFault`), its line takes promotion's place,
@@ -294,7 +304,18 @@ function canaryAnswer(list, statuses, release) {
   return { text: `No early Mac has reported build ${n} yet.\n`, status: 1 };
 }
 
-/** The command: { text, status } or { fault }. `deps` gives the home, the time and the ways files and the feed are read. */
+/** The lowest build of the get-studio.sh in fleet.js's own folder (ship.js's lowestOf), or null when it cannot be read or names
+    none. */
+function ownLowest() {
+  try {
+    return lowestOf(readFileSync(new URL("./get-studio.sh", import.meta.url), "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/** The command: { text, status } or { fault }. `deps` gives the home, the time and the ways files and the feed are read, and may give
+    `lowest`, get-studio.sh's lowest build, which is else read from the get-studio.sh beside this file. */
 export async function command(argv, deps = {}) {
   const words = wordsOf(argv);
   if (words === null) return { fault: USAGE };
@@ -336,7 +357,7 @@ export async function command(argv, deps = {}) {
   const shipped = ledger.shipped?.releases ?? [];
   const shippedFault = ledger.fault ?? null;
   const { items, feedRead } = await itemsOf(values["--appcast"], read);
-  const made = report({ list, statuses, items, shipped, now: read.now });
+  const made = report({ list, statuses, items, shipped, now: read.now, lowest: deps.lowest !== undefined ? deps.lowest : ownLowest() });
   const text = json ? `${JSON.stringify({ feedRead, shippedFault, ...made })}\n` : `${linesOf(made, { feedRead, shippedFault }).join("\n")}\n`;
   return { text, status: 0 };
 }

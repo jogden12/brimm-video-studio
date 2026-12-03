@@ -22,7 +22,17 @@ let notStopped = "BRIMM Video Studio could not stop its background job. Open it 
 /// until the program has ended, so the app never calls it on the main thread. The app's Uninstall and its move, and studio-check, all
 /// use it. With a `limit`, in seconds, a program still running when it is up is sent TERM, and KILL three seconds later if it is
 /// running still, so its status is then 143 or 137.
-func runToEnd(_ command: Command, environment: [String: String], limit: Double? = nil) -> (status: Int32, out: String, err: String) {
+///
+/// With `passingOn`, for the long node runs of upkeep's and the take-over's programs, the signals launchd sends are passed on to the
+/// program as the agent passes them (SignalPasser): a child of Foundation's Process sits in a process group of its own, so launchd's
+/// TERM at a log-out or a boot-out would otherwise reach this program alone, and node would be left running without its handler.
+/// A run a signal came to ends this program once the child has ended, since the job was told to end: the child's error is first
+/// written to this program's own (the job's log), as both callers write it, and the program then ends with the child's status, as the
+/// agent does, so that nothing after the run is started. A signal that comes to a run whose child could not be started acts as it
+/// would have with no passing on. The uninstall, the move, Studio Check and the short runs with a limit pass nothing on: each is
+/// short, or the window's, and a signal ends the program at once, as before.
+func runToEnd(_ command: Command, environment: [String: String], limit: Double? = nil, passingOn: Bool = false) -> (status: Int32, out: String, err: String) {
+    let passer = passingOn ? SignalPasser() : nil
     let child = Process()
     child.executableURL = URL(fileURLWithPath: command.program)
     child.arguments = command.arguments
@@ -35,8 +45,10 @@ func runToEnd(_ command: Command, environment: [String: String], limit: Double? 
     do {
         try child.run()
     } catch {
+        if let first = passer?.end().first { raise(first) }
         return (status: 127, out: "", err: "")
     }
+    passer?.started(child)
     if let limit {
         let id = child.processIdentifier
         DispatchQueue.global().asyncAfter(deadline: .now() + limit) {
@@ -58,6 +70,10 @@ func runToEnd(_ command: Command, environment: [String: String], limit: Double? 
     group.wait()
     child.waitUntilExit()
     let status = child.terminationReason == .uncaughtSignal ? 128 + child.terminationStatus : child.terminationStatus
+    if let passer, !passer.end().isEmpty {
+        if !errors.isEmpty { try? FileHandle.standardError.write(contentsOf: errors) }
+        exit(status)
+    }
     return (status: status, out: String(decoding: output, as: UTF8.self), err: String(decoding: errors, as: UTF8.self))
 }
 

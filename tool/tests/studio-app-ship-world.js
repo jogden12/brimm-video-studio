@@ -8,14 +8,15 @@
 // beta, and its releases folder holds shipped.json, as shipWorld's comment says. Stand-ins come first on PATH: git does nothing for a fetch but write its line into the `ran`
 // file, and hands everything else to the real git, inside the world's own repository; curl copies a file out of the made-up bucket.
 // The repository's build-app.sh is a stand-in that makes a small app and its zip, and its release.sh one that writes the appcast of
-// builds 1 to 5; cf copies a file into the made-up bucket; xcrun's notarytool and stapler, codesign, spctl,
+// builds 1 to 5; its get-studio.sh is a copy of this checkout's whose lowest= line says 1, or the world's `lowest`. cf copies a file
+// into the made-up bucket; xcrun's notarytool and stapler, codesign (whose -dv says the team TEAMTEST01), spctl,
 // syspolicy_check and gktool are stand-ins on PATH that write their lines into `ran` and say what the real ones would.
 // The repository's one test, tool/tests/ok.test.js, writes its line into `ran` too, naming the commit it was run from. Nothing is
 // fetched, built, signed, sent to Apple or published. The environment is built from nothing, so that this test runner's own
 // NODE_TEST_CONTEXT never reaches the `node --test` of step 2. The tests need a Mac (zsh); anywhere else they skip themselves and say
 // why, with the reason notAMac gives. Not a test: node --test runs only *.test.js.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -45,6 +46,8 @@ const timedOut = (n) =>
   `Step ${n}, ${STEPS[n - 1]}, ran out of time. A question may be waiting on the Mac Studio's screen, such as macOS asking whether a program may use the keychain. Nothing more was done.`;
 const NOT_ON_MAIN = "That commit is not on origin/main, so it is not released. Merge it first.";
 const NO_SHIP_THERE = "That commit has no ship.sh of its own, so this one does not release it.";
+/** What step 1 says when the copy of ship.sh that was started is not origin/main's, its ship.js judged by its git blob. */
+const NOT_MAIN_COPY = "The ship.sh that was started is not origin/main's (its ship.js differs), so nothing was built: start ship.sh from a copy at origin/main.";
 const TESTS_FAILED = "The tests did not all pass in a clean copy of that commit, so nothing was built.";
 const NOTARY_ID = "aaaaaaaa-1111-2222-3333-444444444444";
 const notaryWaiting = (n) => `Apple has not finished with build ${n} yet. Run the same command again later: it waits on the same submission and sends nothing again.`;
@@ -53,6 +56,16 @@ const runZipChanged = (run, file) =>
   `${run}/${file} was kept for another zip than the one in ${run}/out, so this run neither waits on Apple nor sends anything again. Remove ${run} and run the same command again.`;
 const LOG_NOT_FETCHED = "Apple's log could not be fetched.";
 const checkFailed = (check) => `The zip's app did not pass ${check}.`;
+/** The made-up identity that signed the copy, as spctl's stand-in names it: never printed by a run. */
+const SIGNER = "Developer ID Application: Made Up (ABCDE12345)";
+/** The made-up identity build-app.sh's stand-in says it signed with, as the real one's "Signed as" line does: never printed by a run. */
+const BUILD_SIGNER = "Developer ID Application: Test Person (TEAMTEST01)";
+/** What build-app.sh says after its Version line with --sign, as its stand-in says it: by-hand notarizing, which a release does itself. */
+const NOT_NOTARIZED = "Not notarized yet. That sends the app to Apple, so it is a by-hand step, on Jason's yes. The commands:";
+/** What a run says when step 5's build-app.sh fails: where its whole words are kept. */
+const buildKept = (run) => `What build-app.sh said is in ${run}/build-said.txt.`;
+/** What a run says when spctl refuses the zip's app: where spctl's own words are kept, never the words. */
+const spctlKept = (run) => `What spctl said is in ${run}/spctl.txt.`;
 const otherCommit = (run, kept) => `${run} is a release of ${kept} that Apple has been asked about. Remove ${run} to release another commit as ${VERSION}.`;
 const worktreeStuck = (run, c) => `The worktree in ${run} is not at ${c} and could not be taken away. Remove ${run}/source and run the same command again.`;
 const worktreeNotAt = (run, c) => `The worktree in ${run} is not at ${c}, so nothing was tested or built. Remove ${run}/source and run the same command again.`;
@@ -79,6 +92,11 @@ const recordCommand = (w) =>
 /** Runs a command line a run gave, from the world's repository, as a person pasting it would. */
 const pasted = (w, line) => spawnSync("/bin/sh", ["-c", line], { cwd: w.repo, encoding: "utf8", env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` } });
 const NOT_PUT_BACK = "The releases folder could not be put back as it was before this run. Look at it, and at the live feed, before anything else.";
+/** What a run stopped by a signal while it changed the releases folder says once it has put the folder back. */
+const SIGNAL_PUT_BACK = "The run was stopped, so the releases folder was put back as it was before this run.";
+/** What a run again says when the live feed holds build `n` of a release an earlier run of it published, which shipped.json lacks. */
+const liveUnrecorded = (n) =>
+  `Build ${n} is on the live feed from an earlier run of this release that stopped before its record, and shipped.json does not record it, so the release is not run again. Record it by hand, then check the live feed:`;
 const noItemHere = (n) => `The appcast holds no item for build ${n}, so nothing was put. The releases folder is as it was before this run.`;
 const lockHeld = (releases, pid, what) =>
   `Another release or promotion is using ${releases} (process ${pid}), so ${what}. Its lock is ${releases}/.ship-lock, which may be removed by hand when no release or promotion is running.`;
@@ -94,6 +112,8 @@ const cfEndedRelease = (code) => `cf ended with ${code}, but the live feed is th
 const PUT_TIMED_OUT = "The put of appcast.xml ran out of time, so the live feed is read back to see whether it landed.";
 const worktreeChanged = (run) => `The worktree in ${run} has changes of its own and could not be taken away. Remove ${run}/source and run the same command again.`;
 const lockTaken = (releases, pid) => `An earlier run left its lock in ${releases}, and its process ${pid} has ended, so this run takes the lock over.`;
+/** The last line of a release that ends well, and of a promotion: the releases folder changed, so its backup is refreshed. */
+const BACKUP = "Refresh the releases folder's backup now.";
 const done = (v, n) => `Published BRIMM Video Studio ${v}, build ${n}, to the early Macs. To promote it: zsh tool/studio-app/ship.sh --promote ${n}`;
 const MADE = (releases) => `Made ${releases}/appcast.xml for BRIMM Video Studio ${VERSION}, build 5, tagged for the early Macs.`;
 const BY_HAND = "Publishing is a by-hand step, on Jason's yes. In this order, each only when the line before it answered:";
@@ -131,7 +151,9 @@ const COPIED = [
   "is-main.js",
   "build.js",
   "update-check.js",
-  ...["ship.sh", "ship.js", "release.js", "vendor.js", "vendor.pin.json", "common.zsh", "sparkle.js", "sparkle.pin.json", "Sources/Core.swift"].map((p) => `studio-app/${p}`),
+  ...["ship.sh", "ship.js", "release.js", "vendor.js", "vendor.pin.json", "common.zsh", "sparkle.js", "sparkle.pin.json", "Sources/Core.swift", "get-studio.sh"].map(
+    (p) => `studio-app/${p}`,
+  ),
 ];
 
 /** One item as generate_appcast writes it: one element a line, twelve spaces before each, tagged beta when `beta`. */
@@ -175,11 +197,11 @@ function standIn(bin, name, body) {
     which refs/remotes/origin/main names. `commit(message, change)` makes one more commit on top, and `setMain(c)` moves origin/main.
     With `promoted`, the world is one for a promotion: its releases folder's appcast, like the bucket's, holds builds 1 to 5 with only
     build 5 tagged beta, and its shipped.json holds build 4 (the first commit, promoted) and build 5 (origin/main's commit, published two
-    days before the tests began, not promoted). */
-function shipWorld({ promoted = false } = {}) {
+    days before the tests began, not promoted). Its get-studio.sh's lowest= line says `lowest`, 1 unless a test says otherwise. */
+function shipWorld({ promoted = false, lowest = 1 } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "studio-ship-")));
   try {
-    return madeIn(root, { promoted });
+    return madeIn(root, { promoted, lowest });
   } catch (e) {
     rmSync(root, { recursive: true, force: true });
     throw e;
@@ -187,7 +209,7 @@ function shipWorld({ promoted = false } = {}) {
 }
 
 /** shipWorld's world, made in the folder `root`. */
-function madeIn(root, { promoted }) {
+function madeIn(root, { promoted, lowest }) {
   const repo = join(root, "repo");
   const bin = join(root, "bin");
   const home = join(root, "home");
@@ -201,23 +223,37 @@ function madeIn(root, { promoted }) {
     mkdirSync(dirname(join(tool, path)), { recursive: true });
     copyFileSync(join(TOOL, path), join(tool, path));
   }
+  // get-studio.sh's lowest= line says the world's lowest build, which a release of build 5 is above unless a test says otherwise.
+  const getStudio = join(tool, "studio-app", "get-studio.sh");
+  const getStudioText = readFileSync(getStudio, "utf8");
+  assert.match(getStudioText, /^lowest=\d+$/m, "get-studio.sh's lowest= line");
+  writeFileSync(getStudio, getStudioText.replace(/^lowest=\d+$/m, `lowest=${lowest}`));
   mkdirSync(join(tool, "tests"));
   // build-app.sh's stand-in, committed in place of the real one: it writes its line into $RAN, makes a small app in --out, with a file
-  // in each of its folders and one link, and zips it beside as build-app.sh does.
+  // in each of its folders and one link, and zips it beside as build-app.sh does. It says what build-app.sh --sign says: its Made
+  // lines, its Version line, "Signed as" and the identity (BUILD_SIGNER), and the by-hand notarizing (NOT_NOTARIZED). With BUILD_FAILS
+  // set it says a warning on stderr, its Signed as line and a failure, and ends with 1.
   writeFileSync(
     join(tool, "studio-app", "build-app.sh"),
     `#!/bin/sh
 echo "build-app.sh $*" >> "$RAN"
-out= version=
+out= version= build=
 while [ $# -gt 0 ]; do
   case $1 in
     --out) out=$2; shift 2 ;;
     --version) version=$2; shift 2 ;;
+    --build) build=$2; shift 2 ;;
     *) shift ;;
   esac
 done
 app="$out/${APP}"
 zip="$out/BRIMM-Video-Studio-$version.zip"
+if [ -n "\${BUILD_FAILS:-}" ]; then
+  echo "a made-up warning" >&2
+  echo "Signed as ${BUILD_SIGNER}."
+  echo "codesign could not sign the app."
+  exit 1
+fi
 rm -rf "$app" "$zip"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" || exit 1
 echo "a made-up Info.plist" > "$app/Contents/Info.plist"
@@ -225,6 +261,14 @@ echo "a made-up program" > "$app/Contents/MacOS/BRIMM Video Studio"
 echo "x" > "$app/Contents/Resources/x.txt"
 ln -s x.txt "$app/Contents/Resources/link"
 ditto -c -k --norsrc --noextattr --keepParent "$app" "$zip"
+echo "Made $app"
+echo "Made $zip"
+echo "At commit a made-up commit"
+echo "Version $version, build $build."
+echo "Signed as ${BUILD_SIGNER}."
+echo ""
+echo "${NOT_NOTARIZED}"
+echo "  xcrun notarytool submit \\"$zip\\" --keychain-profile \\"BRIMM notary\\" --wait"
 `,
   );
   // release.sh's stand-in, committed in place of the real one: it writes its line into $RAN, keeps the appcast as appcast.xml.before,
@@ -372,15 +416,27 @@ esac
 exit 1
 `,
   );
-  // codesign, syspolicy_check and gktool pass unless their FAIL_ variable is set; spctl says what SPCTL_SAYS says, on stderr.
+  // codesign, syspolicy_check and gktool pass unless their FAIL_ variable is set. spctl says on stderr, as the real one given -vv does,
+  // that the copy is accepted, what SPCTL_SAYS says, and the identity that signed it (`origin=` and SIGNER); with SPCTL_REFUSES set, it
+  // says the copy is rejected and ends with 3. codesign, given -dv, says the signature's team on stderr as the real one does:
+  // TEAMTEST01, or what TEAM_SAYS says.
+  standIn(bin, "codesign", `echo "codesign $*" >> "$RAN"\n[ "$1" = -dv ] && echo "TeamIdentifier=\${TEAM_SAYS:-TEAMTEST01}" >&2\n[ -z "\${FAIL_CODESIGN:-}" ]\n`);
   for (const [name, fail] of [
-    ["codesign", "FAIL_CODESIGN"],
     ["syspolicy_check", "FAIL_SYSPOLICY_CHECK"],
     ["gktool", "FAIL_GKTOOL"],
   ]) {
     standIn(bin, name, `echo "${name} $*" >> "$RAN"\n[ -z "\${${fail}:-}" ]\n`);
   }
-  standIn(bin, "spctl", `echo "spctl $*" >> "$RAN"\necho "$5: accepted" >&2\necho "\${SPCTL_SAYS:-source=Notarized Developer ID}" >&2\n`);
+  standIn(
+    bin,
+    "spctl",
+    `echo "spctl $*" >> "$RAN"
+if [ -n "\${SPCTL_REFUSES:-}" ]; then echo "$5: rejected" >&2; else echo "$5: accepted" >&2; fi
+echo "\${SPCTL_SAYS:-source=Notarized Developer ID}" >&2
+echo "origin=${SIGNER}" >&2
+[ -z "\${SPCTL_REFUSES:-}" ] || exit 3
+`,
+  );
   // cf r2 objects put <key> … --file <file> … copies the file to $BUCKET/<key>. It writes other bytes there in its place when the key
   // ends with $CF_CORRUPT, and ends with 1 when it ends with $CF_FAIL. When the key ends with $CF_FAIL_AFTER it copies the file and then
   // ends with 1, and when it ends with $CF_SLEEPS it copies the file and then sleeps, as a cf whose object landed before it failed. With CF_MOVE_FEED set, putting the zip also copies that file over
@@ -456,6 +512,59 @@ exit 0
       cwd: root,
       timeout,
     });
+  /** Runs ship.sh as `ship` does, but in a process group of its own and without waiting: once the file `ready` is there, it sends
+      `signal` to the whole group, as Control-C does, or a background task's stop. A stand-in in a process group of its own (limited's)
+      is not sent it, but with SIGKILL each stand-in that sleeps is ended too, as a power loss would end it. Resolves to { status, signal, stdout, stderr }; a run that has not ended 240 seconds after it began is killed. */
+  const shipSignalled = (args, more, ready, signal) =>
+    new Promise((resolve, reject) => {
+      const child = spawn("/bin/zsh", [shipSh, "--builds", builds, "--releases", releases, "--vendor", vendor, "--sparkle", sparkle, ...args], {
+        env: env(more),
+        cwd: root,
+        detached: true,
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.setEncoding("utf8").on("data", (text) => (stdout += text));
+      child.stderr.setEncoding("utf8").on("data", (text) => (stderr += text));
+      const began = Date.now();
+      const send = (what) => {
+        try {
+          process.kill(-child.pid, what);
+        } catch {
+          // The group has ended already.
+        }
+      };
+      const look = setInterval(() => {
+        if (existsSync(ready)) {
+          clearInterval(look);
+          send(signal);
+          // A killed run's stand-ins in groups of their own would hold its output open as long as they sleep.
+          if (signal === "SIGKILL") endSleepers();
+        } else if (Date.now() - began > 240000) {
+          clearInterval(look);
+          send("SIGKILL");
+        }
+      }, 50);
+      child.on("error", (error) => {
+        clearInterval(look);
+        reject(error);
+      });
+      child.on("close", (status, killedBy) => {
+        clearInterval(look);
+        resolve({ status, signal: killedBy, stdout, stderr });
+      });
+    });
+  /** Ends each stand-in that sleeps, now, and forgets it. */
+  const endSleepers = () => {
+    for (const pid of existsSync(sleepers) ? linesOf(readFileSync(sleepers, "utf8")) : []) {
+      try {
+        process.kill(Number(pid), "SIGKILL");
+      } catch {
+        // It has ended already.
+      }
+    }
+    rmSync(sleepers, { force: true });
+  };
   /** When the stand-in that sleeps began, in milliseconds, or null when none did. */
   const sleepStarted = () => (existsSync(`${sleepers}.started`) ? Number(readFileSync(`${sleepers}.started`, "utf8")) * 1000 : null);
   return {
@@ -478,6 +587,9 @@ exit 0
     setMain,
     reseal,
     ship,
+    shipSignalled,
+    sleepers,
+    endSleepers,
     shippedFile,
     promoted4,
     writeShipped,
@@ -528,6 +640,16 @@ function inWorld(test, options) {
   }
 }
 
+/** Runs the async `test` in a new world, made with shipWorld's `options`, removed after it. */
+async function inWorldAsync(test, options) {
+  const w = shipWorld(options);
+  try {
+    await test(w);
+  } finally {
+    w.cleanup();
+  }
+}
+
 export {
   TOOL,
   VENDOR_JS,
@@ -539,6 +661,7 @@ export {
   timedOut,
   NOT_ON_MAIN,
   NO_SHIP_THERE,
+  NOT_MAIN_COPY,
   TESTS_FAILED,
   NOTARY_ID,
   notaryWaiting,
@@ -546,6 +669,11 @@ export {
   runZipChanged,
   LOG_NOT_FETCHED,
   checkFailed,
+  SIGNER,
+  BUILD_SIGNER,
+  NOT_NOTARIZED,
+  buildKept,
+  spctlKept,
   otherCommit,
   worktreeStuck,
   worktreeNotAt,
@@ -565,6 +693,8 @@ export {
   recordCommand,
   pasted,
   NOT_PUT_BACK,
+  SIGNAL_PUT_BACK,
+  liveUnrecorded,
   noItemHere,
   lockHeld,
   lockNotTaken,
@@ -578,6 +708,7 @@ export {
   worktreeChanged,
   lockTaken,
   done,
+  BACKUP,
   MADE,
   BY_HAND,
   PROMOTED,
@@ -614,4 +745,5 @@ export {
   folderOf,
   changeAByte,
   inWorld,
+  inWorldAsync,
 };

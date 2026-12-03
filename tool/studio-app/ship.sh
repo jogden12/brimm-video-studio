@@ -7,7 +7,8 @@
 #                               [--vendor <folder>] [--sparkle <archive>] [--step-limit <step>=<seconds>]…
 #   --version     the release's version, like 1.0.5. The run's folder is <builds>/release-<version>.
 #   --commit      releases that commit of origin/main's history in place of origin/main itself, which is how a bad release is undone.
-#                 The commit must have a ship.sh of its own, and its app must know the laptops' launch words.
+#                 The commit must have a ship.sh of its own, and its app must know the laptops' launch words. Whatever the commit,
+#                 the copy started must be origin/main's: step 1 checks its ship.js against origin/main's.
 #   --print       says the ten steps and does nothing: it reads no file, starts no program and makes no folder.
 #   --builds      where each run's folder is kept (by default ~/BRIMM Video Work/App builds).
 #   --releases    the releases folder kept from one release to the next (by default ~/BRIMM Video Work/App releases).
@@ -15,6 +16,8 @@
 #   --sparkle     Sparkle's pinned archive (by default ~/Library/Caches/brimm-studio-app/sparkle/Sparkle-2.10.1.tar.xz).
 #   --step-limit  gives step <step> (1 to 10, or 11 for a promotion) a limit of <seconds> in place of its own; it may be said more
 #                 than once.
+# Step 4 holds the release to get-studio.sh's lowest build, and step 9 puts get-studio.sh at the address its SHA-256 names, before the
+# appcast, when it is not there already. The run prints the lines to paste just before its last.
 # A published build is promoted to the proven Macs with:
 #   zsh tool/studio-app/ship.sh --promote <build> [--now] [--without-canary] [--lock-checked] [--print] [--releases <folder>]
 #                               [--builds <folder>] [--step-limit 11=<seconds>]
@@ -47,6 +50,9 @@ repo=${here:h:h}
 source $here/common.zsh
 
 feed=https://updates.thebrimminsights.com/appcast.xml
+# The last line of a release that ends well, said by the copy that was started, whatever commit was released, and of a promotion: each
+# changed the releases folder, whose copy kept with the Mac Studio's backups is refreshed after every change to it.
+backup_now="Refresh the releases folder's backup now."
 
 # The ten steps: each one's name and its limit in seconds.
 names=() limit=()
@@ -214,13 +220,40 @@ let_go() {
   [[ $(readlink "$lock" 2>/dev/null) == "$$" ]] && rm -f -- "$lock"
 }
 
+# Ends the run stopped by a signal (Control-C, or TERM when its background task is stopped) at step $2, with $1, as a time-out there
+# would: while the releases folder is being changed (steps 8 and 9, putting_back set), it puts the folder back first and says so, or
+# that it could not; once the appcast is put, it says how to record the build by hand (timeout_note), a promotion's too, and the step
+# it stopped at, as a time-out does at every step. Further INT and TERM are ignored
+# from here, so that nothing stops the putting back half way. put_back sets putting_back to 0 as it starts, so it never runs twice. A
+# stop no trap sees (SIGKILL, power loss, and the SIGKILL that follows a stopped background task's TERM about a second and a half later,
+# which may cut the putting back short: so a running release's task is never stopped, tool/studio-app/README.md) leaves the run's folder holding appcast.kept.xml and releases-before.txt, from which the
+# documents say how to put the releases folder back, and a run again of the same command gives the record command when the live feed
+# holds this run's build and shipped.json does not.
+signalled() {
+  trap '' INT TERM
+  local code=$1 at=$2
+  if (( ${putting_back:-0} )); then
+    if put_back; then
+      say "The run was stopped, so the releases folder was put back as it was before this run."
+    else
+      say "$not_put_back"
+    fi
+    say "$(stopped $at)"
+  elif [[ -n ${timeout_note:-} ]]; then
+    say "$timeout_note"
+    say "$(stopped $at)"
+  fi
+  exit $code
+}
+
 # Runs one external command, held to step $1's limit, and gives its exit code. When the limit runs out it stops the command and the
 # run, saying that a question may be waiting. The watchdog writes nothing to the run's stdout and keeps no sleep holding it, so a caller
 # never waits out the limit after the command has ended. The command is started in a process group of its own (perl's setpgrp, since
 # zsh has no job control without a terminal), and the limit stops the whole group: node --test's runner starts a process for each test
 # file, and a build script's codesign may be the one waiting on the keychain, and any of them left running would keep the run's stdout
-# open, so that a caller reading it through a pipe would wait as long as the question did. Should the run itself be stopped (Control-C),
-# the group is stopped with it.
+# open, so that a caller reading it through a pipe would wait as long as the question did. Should the run itself be stopped (Control-C,
+# or TERM when its background task is stopped), the group is stopped with it, and the run ends as signalled says; a stopped task's
+# SIGKILL, which follows its TERM, is a stop no trap sees (signalled's comment).
 limited() {
   setopt local_options local_traps
   local step=$1; shift
@@ -231,8 +264,9 @@ limited() {
     sleep ${limit[$step]} & nap=$!; wait $nap
     : > $run/timed-out; kill -TERM -- -$pid 2>/dev/null || kill -TERM $pid 2>/dev/null } >/dev/null 2>&1 </dev/null &
   local dog=$!
-  trap "kill -TERM -- -$pid $dog 2>/dev/null; exit 130" INT
-  trap "kill -TERM -- -$pid $dog 2>/dev/null; exit 143" TERM
+  # The command's group is stopped and waited for before signalled puts anything back, so that nothing of it writes there afterwards.
+  trap "kill -TERM -- -$pid $dog 2>/dev/null; wait $pid 2>/dev/null; signalled 130 $step" INT
+  trap "kill -TERM -- -$pid $dog 2>/dev/null; wait $pid 2>/dev/null; signalled 143 $step" TERM
   wait $pid; local code=$?
   kill -TERM $dog 2>/dev/null; wait $dog 2>/dev/null
   if [[ -e $run/timed-out ]]; then
@@ -377,6 +411,7 @@ if [[ -n $promote ]]; then
   }
   timeout_note=
   say "Build $n is promoted: every Mac on the proven channel is offered it now."
+  say "$backup_now"
   exit 0
 fi
 
@@ -398,6 +433,13 @@ if [[ -z $in_worktree ]]; then
   fi
 
   limited 1 git -C "$repo" fetch origin main || stop "$(stopped 1)"
+  # Step 1 judges the commit's launch words by this copy's ship.js, so this copy must be origin/main's: an older one (a live checkout
+  # not yet pulled) would let through a commit whose app does not know the words the newest one requires, --commit's older commit
+  # among them. Its ship.js is judged by its git blob against origin/main's, whatever commit is released.
+  started_js=$(git -C "$repo" hash-object -- "$here/ship.js" 2>/dev/null) &&
+    main_js=$(git -C "$repo" rev-parse --verify -q "refs/remotes/origin/main:tool/studio-app/ship.js" 2>/dev/null) &&
+    [[ -n $started_js && $started_js == "$main_js" ]] ||
+    stop_at 1 "The ship.sh that was started is not origin/main's (its ship.js differs), so nothing was built: start ship.sh from a copy at origin/main."
   if [[ -n $kept ]]; then
     c=$kept
   elif [[ -n $commit ]]; then
@@ -447,6 +489,7 @@ if [[ -z $in_worktree ]]; then
     soft_limit=1
     limited 10 git -C "$repo" worktree remove --force "$run/source" ||
       say "The release is published and recorded, but its worktree in $run/source could not be taken away. Remove it with git worktree remove --force when nothing is using it."
+    say "$backup_now"
   fi
   exit $code
 fi
@@ -482,7 +525,24 @@ fi
 rm -f "$run/live.xml"
 # A feed that could not be fetched leaves no live.xml, and ship.js says so.
 limited 4 curl -sf --max-time 120 -o "$run/live.xml" $feed || rm -f "$run/live.xml"
+# A run of this release stopped after its appcast was put and before its record, where no trap could say how to record it (SIGKILL,
+# power loss), left its build on the live feed, unrecorded, and the record command in its folder (record-line.txt): a run again says
+# that command, in place of the feed's refusal of a version it has.
+if [[ -s $run/record-line.txt && -f $run/build.txt && -f $run/live.xml ]]; then
+  begun=$(<$run/build.txt)
+  if [[ $begun =~ '^[1-9][0-9]*$' && $(node $here/release.js newest "$run/live.xml" 2>/dev/null) == "$begun" &&
+    $(node $here/ship.js release "$releases/shipped.json" "$begun" 2>/dev/null) == "Build $begun is not in shipped.json"* ]]; then
+    say "Build $begun is on the live feed from an earlier run of this release that stopped before its record, and shipped.json does not record it, so the release is not run again. Record it by hand, then check the live feed:"
+    say "$(<$run/record-line.txt)"
+    stop "$(stopped 4)"
+  fi
+fi
 next=$(node $here/ship.js next "$releases/appcast.xml" "$run/live.xml" "$version") || stop_at 4 "${next:-The next build number could not be worked out: what ship.js said is above.}"
+# The pasted line never downloads or starts a build below get-studio.sh's lowest, so a release never prints a line that would refuse
+# its own build.
+lowest=$(node $here/ship.js lowest $repo/tool/studio-app/get-studio.sh) || stop_at 4 "$lowest"
+(( next >= lowest )) ||
+  stop_at 4 "get-studio.sh names build $lowest as the first that can install itself, above this release's build $next. Set its lowest to $next, then run this again."
 # Every release and promotion that ended well leaves the two the same bytes; a promotion whose put landed unrecorded leaves them not.
 [[ $(sha256_of "$run/live.xml") == $(sha256_of "$releases/appcast.xml") ]] ||
   stop_at 4 "The releases folder's appcast is not the live feed, though they agree on the newest build. They must be the same before a release: when a promotion did not finish, run it again with zsh tool/studio-app/ship.sh --promote <its build>; otherwise find out why first."
@@ -521,10 +581,29 @@ kept_for_this_zip() {
     stop_at 6 "$file was kept for another zip than the one in $out, so this run neither waits on Apple nor sends anything again. Remove $run and run the same command again."
 }
 
-# 5. Build and sign, unless Apple has already been asked about this run's zip.
+# 5. Build and sign, unless Apple has already been asked about this run's zip. What build-app.sh says, on stdout and stderr, is kept in
+# the run's folder, as release.sh's is: with --sign it says "Signed as" and the signing identity's full name, which is never printed,
+# and then how to notarize by hand, which step 6 does. So only its words up to and including its Version line are shown; a failure
+# shows its last lines, any that names the identity taken out, and says where the rest is kept.
+built_said=$run/build-said.txt
+# Whether the line $1 names the signing identity: build-app.sh's Signed as line, or any line holding an identity's full name.
+names_identity() { [[ $1 == "Signed as "* || $1 == *"Developer ID Application:"* ]] }
 if [[ ! -e $notary_id && ! -e $notarized ]]; then
-  limited 5 zsh $here/build-app.sh --out "$out" --version "$version" --build "$next" --vendor "$vendor" --sparkle "$sparkle" --sign ||
+  if limited_all_into 5 $built_said zsh $here/build-app.sh --out "$out" --version "$version" --build "$next" --vendor "$vendor" \
+    --sparkle "$sparkle" --sign; then
+    for line in "${(@f)$(<$built_said)}"; do
+      names_identity "$line" || say "$line"
+      [[ $line == "Version "*", build "*. ]] && break
+    done
+  else
+    # Its last 40 lines: zsh gives nothing for a slice that starts before the first, so the start is worked out.
+    built_lines=("${(@f)$(<$built_said)}")
+    for line in "${(@)built_lines[$(( ${#built_lines} > 40 ? ${#built_lines} - 39 : 1 )),-1]}"; do
+      names_identity "$line" || say "$line"
+    done
+    say "What build-app.sh said is in $built_said."
     stop "$(stopped 5)"
+  fi
 fi
 
 # 6. Notarize: send the zip to Apple once, and on a later run wait on that same submission rather than send it again.
@@ -566,12 +645,16 @@ limited 7 ditto -x -k "$zip" "$check" || stop "$(stopped 7)"
 limited 7 xattr -w com.apple.quarantine "0081;00000000;Safari;" "$copy" || stop "$(stopped 7)"
 check_failed() { stop_at 7 "The zip's app did not pass $1." }
 limited 7 codesign --verify --deep --strict "$copy" || check_failed "codesign --verify --deep --strict"
+# The team that signed it, which the lines to paste carry: codesign -dv says it on stderr.
+limited 7 codesign -dv --verbose=2 "$copy" 2> $run/signed.txt
+team=$(node $here/ship.js team $run/signed.txt) || check_failed "the team of its signature"
 limited 7 xcrun stapler validate "$copy" || check_failed "stapler validate"
 limited_all_into 7 $run/spctl.txt spctl -a -t exec -vv "$copy"
 spctl_code=$?
 spctl_said=$(<$run/spctl.txt)
 if (( spctl_code != 0 )) || [[ $spctl_said != *"source=Notarized Developer ID"* ]]; then
-  say "$spctl_said"
+  # spctl's own lines name the identity that signed the app (origin=), which is never printed: only where they are kept is said.
+  say "What spctl said is in $run/spctl.txt."
   check_failed "spctl, which must say Notarized Developer ID"
 fi
 limited 7 syspolicy_check distribution "$copy" || check_failed "syspolicy_check distribution"
@@ -596,8 +679,11 @@ before_names=$run/releases-before.txt
 # Puts the releases folder back as it was before step 8: the kept appcast over appcast.xml, and every name the folder did not hold then
 # taken away, release.sh's unfinished-release.txt and appcast.xml.before among them, so that the next run's step 4 finds the folder and
 # the live feed agreeing. It ends with 1 when it could not. A list of names that cannot be read, is empty or does not name appcast.xml
-# cannot be trusted, so then it changes nothing at all, since every name it does not hold would be taken away.
+# cannot be trusted, so then it changes nothing at all, since every name it does not hold would be taken away. INT and TERM are ignored
+# while it works, so that a signal never leaves the folder put back half way; putting_back is 0 from its start, so it never runs twice.
 put_back() {
+  setopt local_options local_traps
+  trap '' INT TERM
   local -a kept_names
   local entry said
   putting_back=0
@@ -621,6 +707,11 @@ undo_at() {
 # how to publish by hand, which step 9 does, so that is not shown.
 cp "$releases/appcast.xml" "$kept_appcast" || stop_at 8 "appcast.xml could not be kept in $run, so release.sh was not run."
 print -rl -- $releases/*(DN:t) > $before_names || stop_at 8 "The releases folder's names could not be kept in $run, so release.sh was not run."
+# From here a signal that comes between two commands ends the run as one that comes while a command runs does (signalled): limited's
+# own traps stand in for these while it runs, and put them back as it returns. step_at says which step the run is at.
+step_at=8
+trap 'signalled 130 $step_at' INT
+trap 'signalled 143 $step_at' TERM
 putting_back=1
 if limited_into 8 $run/release-said.txt zsh $here/release.sh --app "$app" --releases "$releases" --sparkle "$sparkle"; then
   for line in "${(@f)$(<$run/release-said.txt)}"; do
@@ -634,6 +725,7 @@ fi
 
 # 9. Publish: each of the build's files is put and read back, and only when each came back the same, and the live feed is still what
 # step 4 read, is the appcast put, last.
+step_at=9
 bucket=brimm-studio-updates
 down=$run/down
 rm -rf "$down" && mkdir -p "$down" || undo_at 9 "$down could not be emptied, so nothing was put. The releases folder is as it was before this run."
@@ -656,6 +748,22 @@ for line in "${(@f)$(<$run/enclosures.txt)}"; do
   [[ $(sha256_of "$down/$file") == $(sha256_of "$releases/$file") ]] ||
     undo_at 9 "$file came back from the update host different from the one put. The appcast was not put, and the releases folder is as it was before this run."
 done
+# get-studio.sh, which the lines to paste fetch, at the address its own SHA-256 names, so that no put ever replaces a script a line
+# already names: a run that stops after this put leaves every line handed out before as it was. It is put and read back, as the files
+# are, unless the update host has it already; a different copy at that address, which a run that stopped could leave, is put again.
+script=$repo/tool/studio-app/get-studio.sh
+script_sha=$(sha256_of "$script")
+script_not_put="get-studio.sh could not be put on the update host. The appcast was not put, and the releases folder is as it was before this run."
+script_url=$(node $here/ship.js get-studio-url $script_sha) || undo_at 9 "$script_not_put"
+rm -f "$run/get-studio-host.sh"
+if limited 9 curl -sf --max-time 120 -o "$run/get-studio-host.sh" "$script_url" && [[ $(sha256_of "$run/get-studio-host.sh") == "$script_sha" ]]; then
+  say "get-studio.sh on the update host is this release's already."
+else
+  limited 9 cf r2 objects put get-studio/$script_sha.sh --bucket-name $bucket --file "$script" --content-type text/plain || undo_at 9 "$script_not_put"
+  limited 9 curl -sf --max-time 120 -o "$down/get-studio.sh" "$script_url" || undo_at 9 "$script_not_put"
+  [[ $(sha256_of "$down/get-studio.sh") == "$script_sha" ]] ||
+    undo_at 9 "get-studio.sh came back from the update host different from the one put. The appcast was not put, and the releases folder is as it was before this run."
+fi
 moved="The live feed changed while this release was made, so the appcast was not put. The releases folder is as it was before this run."
 rm -f "$run/live-again.xml"
 limited 9 curl -sf --max-time 120 -o "$run/live-again.xml" $feed ||
@@ -665,8 +773,8 @@ was=$(node $here/release.js newest "$run/live.xml") && now_newest=$(node $here/r
 # The whole feed must be as step 4 read it, not only its newest build: a promotion changes a tag and nothing else.
 [[ $(sha256_of "$run/live.xml") == $(sha256_of "$run/live-again.xml") ]] || undo_at 9 "$moved"
 # The appcast is put, and the put is judged by the live feed read back, whatever cf ended with. A failure from here on says how to
-# record the build by hand: the whole command step 10 would run, ready to paste, with the time the appcast was put.
-putting_back=0
+# record the build by hand: the whole command step 10 would run, ready to paste, with the time the appcast was put. That command is
+# written to the run's folder before the put, so that a run again after a stop no trap saw (SIGKILL, power loss) can say it at step 4.
 appcast_failed="appcast.xml could not be put, or came back different. Look at the live feed before anything else: the releases folder keeps this release's appcast."
 shipped_file=$releases/shipped.json
 zip_sha=$(sha256_of "$zip")
@@ -680,13 +788,21 @@ record_by_hand() {
   [[ -n ${3:-} ]] && say "$3"
   stop "$(stopped $2)"
 }
+print -r -- "$record_line" > $run/record-line.txt ||
+  undo_at 9 "record-line.txt could not be written in $run, so the appcast was not put. The releases folder is as it was before this run."
+# A signal from here on says how to record the build by hand, as a time-out after the put does. The note is set before putting_back
+# is cleared, so that a signal between the two lines is never left with neither.
+timeout_note="$not_recorded"$'\n'"$record_line"
+putting_back=0
+# A signal that comes from here until cf has started says so too, though nothing was put: the words hedge ("may be live"), and the
+# release session's ruling (review3 B1) leaves it so. README's stopped-run paragraph says that when the live feed still offers the
+# build before, the releases folder is put back by hand from appcast.kept.xml and releases-before.txt, as after a stop no trap sees.
 # The put is held with soft_limit, so that one that runs out of time after the object landed still goes on to the read back.
 soft_limit=1
 limited 9 cf r2 objects put appcast.xml --bucket-name $bucket --file "$releases/appcast.xml" --content-type application/xml
 put_code=$?
 soft_limit=0
 [[ -e $run/timed-out ]] && say "The put of appcast.xml ran out of time, so the live feed is read back to see whether it landed."
-timeout_note="$not_recorded"$'\n'"$record_line"
 rm -f "$down/appcast.xml"
 limited 9 curl -sf --max-time 600 -o "$down/appcast.xml" $feed || record_by_hand "$not_recorded" 9 "$appcast_failed"
 live_now=$(sha256_of "$down/appcast.xml")
@@ -702,10 +818,17 @@ fi
 
 # 10. The record. The copy that started this one takes the worktree away once this ends with 0. A record that fails leaves a build
 # that is live but cannot be promoted, and that the next run counts on from, so the run says how to record it by hand.
+step_at=10
 record_failed="Build $next is published, but shipped.json does not record it, so it cannot be promoted yet. Record it by hand, then check the live feed:"
 timeout_note="$record_failed"$'\n'"$record_line"
 limited 10 node $here/ship.js record "$shipped_file" "$next" "$version" "$in_worktree" "${zip:t}" "$zip_sha" "$published" ||
   record_by_hand "$record_failed" 10
 timeout_note=
+# The lines to paste, each the line ship.js makes for the get-studio.sh put above and the app's team: the proven Macs' line, which
+# takes the newest promoted build, and the early line for Jason's MacBook, which takes this build, checked against its zip's SHA-256.
+say "The line that installs it on a new Mac, or over an older copy, once it is promoted:"
+node $here/ship.js pasted-line $script_sha $team
+say "The line for Jason's MacBook, which takes build $next now and sets it to early:"
+node $here/ship.js pasted-line $script_sha $team $next $zip_sha early
 say "Published BRIMM Video Studio $version, build $next, to the early Macs. To promote it: zsh tool/studio-app/ship.sh --promote $next"
 exit 0

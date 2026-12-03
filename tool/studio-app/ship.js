@@ -14,12 +14,20 @@
 //                                                                       none means fleet.js was not asked, which only without-canary
 //                                                                       allows: without that flag it counts as not proved. The changed
 //                                                                       file holds git diff --no-renames --name-only's lines, or - when
-//                                                                       no build was promoted before
+//                                                                       no build was promoted before. A build below the lowest of the
+//                                                                       get-studio.sh beside this file is never promoted, and one
+//                                                                       that names no lowest holds every build back
 //   node ship.js promote <appcast> <build> <out>                        writes the appcast with that build's beta tag taken off to <out>
 //   node ship.js promoted <shipped.json> <build> <at> [flag]…           records the promotion in shipped.json
 //   node ship.js launch-words <Core.swift>                              ends with 0, or with 1 when the app does not know the launch words
 //   node ship.js notary <json file>                                     the submission's id and status from notarytool's answer, a tab
 //                                                                       between; lines of progress before the answer are passed over
+//   node ship.js team <file>                                            the team of the app's signature, from what codesign -dv said
+//   node ship.js lowest <get-studio.sh>                                 the first build that can install itself, as get-studio.sh names it
+//   node ship.js get-studio-url <sha256>                                the address on the update host of the get-studio.sh of that SHA-256
+//   node ship.js pasted-line <sha256> <team> [<build> <zip sha256> [early]]
+//                                                                       the line to paste into Terminal that fetches that get-studio.sh,
+//                                                                       checks it and runs it
 // The flags are now, without-canary and lock-checked. Times are UTC with milliseconds, 2026-12-05T14:03:22.000Z.
 // A refusal is said on stdout and ends with 1. A fault in the command is said on stderr and ends with 2.
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -30,8 +38,8 @@ import { FEED_SIGNED, mayFault, newestBuild, zipName } from "./release.js";
 
 /** The file in the releases folder that records each release and its promotion. */
 export const SHIPPED_FILE = "shipped.json";
-/** The words the laptops' launch agents start the app with, which the released commit's app must know. */
-export const LAUNCH_WORDS = ["--agent", "--upkeep"];
+/** The words the laptops' launchd jobs start the app with, get-studio.sh's take-over among them, which the released commit's app must know. */
+export const LAUNCH_WORDS = ["--agent", "--upkeep", "--take-over"];
 /**
  * The lock's files: everything under LOCK_FOLDER, and LOCK_FILES. LOCK_FILES names every module the lock runs that is not under
  * LOCK_FOLDER: tool/studio.js, and each file tool/studio/guard.mjs and tool/studio.js import from a relative path, and what those import,
@@ -109,9 +117,10 @@ export const noBase = (n) =>
 export const feedsDiffer = (local, live) =>
   `The releases folder's appcast says build ${local} is the newest, and the live feed says ${live}. They must agree before a release: find out why first.`;
 export const launchWordsSentence = (words) =>
-  `That commit's app does not know ${words.join(", ")}, which the laptops' launch agents start it with, so it would open its window instead. Release a newer commit.`;
+  `That commit's app does not know ${words.join(", ")}, which Studio's own jobs on each Mac start it with, so those jobs would not do their work. Release a newer commit.`;
 export const noItem = (n) => `The appcast has no item for build ${n}.`;
 export const twoItems = (n) => `The appcast has more than one item for build ${n}.`;
+export const belowLowest = (n, lowest) => `Build ${n} is below build ${lowest}, the first that can install itself from the pasted line, so it is never promoted.`;
 export const notTagged = (n) => `Build ${n}'s item is not tagged beta, so there is nothing to promote.`;
 const taggedTwice = (n) => `Build ${n}'s item is tagged beta more than once, so it was not promoted.`;
 
@@ -252,6 +261,68 @@ export function launchWordsMissing(coreSwift, words = LAUNCH_WORDS) {
   return words.filter((word) => !body.includes(`"${word}"`));
 }
 
+// MARK: get-studio.sh and the lines to paste
+
+/** A team as Apple names one: ten capital letters or digits. */
+const TEAM = /^[A-Z0-9]{10}$/;
+/** The line of what codesign -dv says of a signature that names its team. */
+const TEAM_LINE = /^TeamIdentifier=([A-Z0-9]{10})$/;
+/** get-studio.sh's line that names the first build that can install itself: 1 to 9 digits, the first not 0, as the script's own
+    numbers are. */
+const LOWEST_LINE = /^lowest=([1-9]\d{0,8})$/;
+const NO_TEAM = "The app's team could not be read from its signature.";
+export const NO_LOWEST = "get-studio.sh names no lowest build.";
+/** The get-studio.sh in ship.js's own folder, whose lowest the verdict holds a build to. */
+const OWN_GET_STUDIO = new URL("./get-studio.sh", import.meta.url);
+/** What a pasted line says when the script it fetched is not the one it names. */
+const NOT_THE_ONE = "This installer is not the one the line names, so it was not run. Ask Jason for the newest line.";
+/** What a pasted line says when the script cannot be fetched: get-studio.sh's own sentence for a host it cannot reach. */
+const HOST = "The update host could not be reached, so nothing was changed. Check this Mac's internet connection, then paste the line again.";
+
+/** The address on the update host of the get-studio.sh whose SHA-256 is `sha256`. Each script is at an address named by its own
+    SHA-256, so that no put ever replaces a script a line already names. */
+export const getStudioUrl = (sha256) => `https://updates.thebrimminsights.com/get-studio/${sha256}.sh`;
+
+/** The team of an app's signature, from what codesign -dv --verbose=2 said of it, `text`: the value of the first line
+    TeamIdentifier=<ten capital letters or digits>, or null. An app signed without a team says TeamIdentifier=not set. */
+export function teamOf(text) {
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    const found = TEAM_LINE.exec(line);
+    if (found) return found[1];
+  }
+  return null;
+}
+
+/** The first build that can install itself from a pasted line, as the text `text` of get-studio.sh names it: the number of its one
+    line lowest=<1 to 9 digits, the first not 0>, or null. Two lines that set lowest name none, since zsh would take the last. */
+export function lowestOf(text) {
+  const lines = String(text ?? "")
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith("lowest="));
+  const found = lines.length === 1 ? LOWEST_LINE.exec(lines[0]) : null;
+  return found ? Number(found[1]) : null;
+}
+
+/** The line to paste into Terminal, on one line. It fetches the get-studio.sh whose SHA-256 is `sha256` into a temporary file, giving
+    the host a minute to answer and two in all; runs it with /bin/zsh -f only when the file's SHA-256 is that one, and otherwise says it
+    was not run; says the script's own sentence for a host it cannot reach when the fetch fails; and removes the file with its last command, which
+    the person's shell runs only if it gets there: closing the window, or Control-C during the fetch, leaves the file in this Mac's
+    temporary folder, which macOS clears.
+    The script is given the team `team`; `build` with its zip's SHA-256 `zip`, when they are given; and early updates, when `updates`
+    is "early". Its curl starts curl -q, so that no ~/.curlrc is read, and takes '=https' in quotes, since zsh takes a bare =https for
+    the path of a command named https. It holds no !, which the zsh a person pastes into takes for its history. Throws for anything
+    else. */
+export function pastedLine({ sha256, team, build = null, zip = null, updates = null }) {
+  if (typeof sha256 !== "string" || !SHA256.test(sha256)) throw new Error("The script's SHA-256 is not 64 lower-case hexadecimal characters.");
+  if (typeof team !== "string" || !TEAM.test(team)) throw new Error("The team is not ten capital letters or digits.");
+  if ((build === null) !== (zip === null)) throw new Error("A build is named with its zip's SHA-256, and a zip's SHA-256 with its build.");
+  if (build !== null && !(Number.isSafeInteger(build) && build > 0)) throw new Error("The build is not a whole number above 0.");
+  if (zip !== null && (typeof zip !== "string" || !SHA256.test(zip))) throw new Error("The zip's SHA-256 is not 64 lower-case hexadecimal characters.");
+  if (updates !== null && updates !== "early") throw new Error("Only early may be given as the updates.");
+  const more = `${build === null ? "" : ` --build ${build} --zip ${zip}`}${updates === "early" ? " --updates early" : ""}`;
+  return `f=$(mktemp -t get-studio) && if curl -q -fsS --proto '=https' --connect-timeout 60 --max-time 120 -o "$f" ${getStudioUrl(sha256)}; then if echo "${sha256}  $f" | shasum -a 256 -c --status -; then /bin/zsh -f "$f" --team ${team}${more}; else echo "${NOT_THE_ONE}"; fi; else echo "${HOST}"; fi; rm -f "$f"`;
+}
+
 // MARK: The promotion's edit
 
 /** Each `<item …>…</item>` span of the raw text `xml` whose text holds `<sparkle:version>${build}</sparkle:version>`: { start, end }. */
@@ -321,11 +392,14 @@ export function onlyTagRemoved(before, after, build) {
 
 /** Why build `build` may not be promoted at `now` (milliseconds), in the design's order, or "". `flags` is a subset of FLAGS; `canary` is
     fleet.js's answer, { ok: true } or { ok: false, said }, or null when it was not asked, which only --without-canary allows; `changed`
-    is the list of paths git diff --name-only gave since the last promoted build, or null when no build was promoted before. */
-export function promotionFault({ shipped, build, now, flags, canary, changed }) {
+    is the list of paths git diff --name-only gave since the last promoted build, or null when no build was promoted before; `lowest`
+    is get-studio.sh's lowest build. A build below it cannot install itself from the pasted line, so it is never promoted, whatever
+    the flags (Decided 30: the proven Macs' line would then find no release it may take). */
+export function promotionFault({ shipped, build, now, flags, canary, changed, lowest }) {
   const release = releaseOf(shipped, build);
   if (!release) return notShipped(build);
   if (release.promoted !== null) return promotedAlready(build, release.promoted);
+  if (!(build >= lowest)) return belowLowest(build, lowest);
   if (!flags.includes("without-canary")) {
     if (canary === null) return notProved(build, "");
     if (!canary.ok) return notProved(build, canary.said);
@@ -393,8 +467,24 @@ function buildIn(word) {
 /** Runs the command line `args`: { text, status } to print and end with, or { fault }. */
 function command(args) {
   const [which, ...rest] = args;
-  const counts = { next: [3, 3], record: [7, 7], release: [2, 2], "last-promoted": [1, 1], verdict: [6, 9], promote: [3, 3], promoted: [3, 6], "launch-words": [1, 1], notary: [1, 1] };
-  if (!Object.hasOwn(counts, which ?? "")) return { fault: "The first word is not next, record, release, last-promoted, verdict, promote, promoted, launch-words or notary." };
+  const counts = {
+    next: [3, 3],
+    record: [7, 7],
+    release: [2, 2],
+    "last-promoted": [1, 1],
+    verdict: [6, 9],
+    promote: [3, 3],
+    promoted: [3, 6],
+    "launch-words": [1, 1],
+    notary: [1, 1],
+    team: [1, 1],
+    lowest: [1, 1],
+    "get-studio-url": [1, 1],
+    "pasted-line": [2, 5],
+  };
+  if (!Object.hasOwn(counts, which ?? "")) {
+    return { fault: "The first word is not next, record, release, last-promoted, verdict, promote, promoted, launch-words, notary, team, lowest, get-studio-url or pasted-line." };
+  }
   const [least, most] = counts[which];
   if (rest.length < least || rest.length > most || rest.some((word) => typeof word !== "string")) return { fault: `${which} was not given what it takes.` };
   const said = (refusal) => ({ text: refusal ? `${refusal}\n` : "", status: refusal ? 1 : 0 });
@@ -460,6 +550,31 @@ function command(args) {
       return said("The promoted appcast could not be written.");
     }
     return said("");
+  }
+  if (which === "team" || which === "lowest") {
+    let text = "";
+    try {
+      text = readFileSync(rest[0], "utf8");
+    } catch {
+      // A file that cannot be read names no team and no lowest build, as one that names none does.
+    }
+    const found = which === "team" ? teamOf(text) : lowestOf(text);
+    if (found === null) return said(which === "team" ? NO_TEAM : NO_LOWEST);
+    return { text: `${found}\n`, status: 0 };
+  }
+  if (which === "get-studio-url") {
+    if (!SHA256.test(rest[0])) return { fault: "The SHA-256 is not 64 lower-case hexadecimal characters." };
+    return { text: `${getStudioUrl(rest[0])}\n`, status: 0 };
+  }
+  if (which === "pasted-line") {
+    const [sha256, team, buildWord, zip = null, updates = null] = rest;
+    const build = buildWord === undefined ? null : buildIn(buildWord);
+    if (buildWord !== undefined && build === null) return NOT_A_BUILD;
+    try {
+      return { text: `${pastedLine({ sha256, team, build, zip, updates })}\n`, status: 0 };
+    } catch (e) {
+      return { fault: e.message };
+    }
   }
 
   // The rest read shipped.json.
@@ -527,7 +642,15 @@ function command(args) {
       return said("The list of files changed since the last promoted build cannot be read.");
     }
   }
-  return said(promotionFault({ shipped, build, now: Date.parse(nowWord), flags, canary, changed }));
+  // The lowest of the get-studio.sh beside this ship.js: one that cannot be read, or names none, holds every build back.
+  let lowest = null;
+  try {
+    lowest = lowestOf(readFileSync(OWN_GET_STUDIO, "utf8"));
+  } catch {
+    lowest = null;
+  }
+  if (lowest === null) return said(NO_LOWEST);
+  return said(promotionFault({ shipped, build, now: Date.parse(nowWord), flags, canary, changed, lowest }));
 }
 
 if (isMain(import.meta.url)) {

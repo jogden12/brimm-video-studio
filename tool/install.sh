@@ -485,6 +485,26 @@ $(watch_paths)
 </plist>
 EOF
 }
+# Writes a launch agent's file whole: write_whole <file> <writer> [<word>…] runs the writer with its words into a temp file in BRIMM
+# Video's own folder (made when it is not there), has plutil check it, and only then renames it over <file>. Every finish runs this
+# installer, a take-over's too, and a file written in place by a finish that is stopped part way is left cut off, which launchd will
+# not load at the next log-in: the Mac would be without that job. Both folders are in the home folder, on one disk, so the rename is
+# one step, and the file is the old one or the new one, whole, never half written. A writer or a check that fails, or a rename that is
+# refused (a LaunchAgents folder that cannot be written to), takes the temp file away, leaves <file> as it was, and fails, so the setup
+# ends there, as a failed check has always ended it. The temp file is never in LaunchAgents, whose watcher could count a new file
+# there as a new background item. Its mode is set to 644 before the check, so that the job's file never takes its mode from the
+# umask of whoever runs the installer: launchd will not load a job file that anyone but its owner can write to.
+write_whole() {
+  local file="$1" writer="$2" folder="$HOME/Library/Application Support/BRIMM Video"
+  shift 2
+  local temp="$folder/.${file:t}.$$.new"
+  mkdir -p "$folder"
+  if "$writer" "$@" > "$temp" && chmod 644 "$temp" && plutil -lint "$temp" >/dev/null && mv -f "$temp" "$file"; then
+    return 0
+  fi
+  rm -f "$temp"
+  return 1
+}
 
 # The one-shot launch agent of the check of Claude: unedited.js --check-claude, run once when it is loaded, with the main
 # agent's PATH, into a log of its own. $1 is the node it is run with (or, with --app, the app's own program, agent_program). It watches nothing, and is taken away once it has run.
@@ -1291,13 +1311,12 @@ fi
 
 # The import's agent, and then, with --app, the upkeep agent beside it; without --app any upkeep agent is taken away. With
 # --from-upkeep this run is upkeep's own update, so upkeep's file is written and checked and its job is left loaded as it is.
-agent "$node" > "$AGENT_FILE"
-plutil -lint "$AGENT_FILE" >/dev/null
+# Each of the two files is written whole, by write_whole, and checked before it takes the old one's place.
+write_whole "$AGENT_FILE" agent "$node"
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$AGENT_FILE"
 if [[ -n "$app_exe" ]]; then
-  upkeep_agent > "$UPKEEP_FILE"
-  plutil -lint "$UPKEEP_FILE" >/dev/null
+  write_whole "$UPKEEP_FILE" upkeep_agent
   if [[ -z "$from_upkeep" ]]; then
     launchctl bootout "gui/$(id -u)/$UPKEEP_LABEL" 2>/dev/null || true
     launchctl bootstrap "gui/$(id -u)" "$UPKEEP_FILE"
