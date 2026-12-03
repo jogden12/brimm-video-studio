@@ -800,7 +800,8 @@ async function workIn(ctx, { dir, job, notes, from, resume }, deps, made) {
     const stopAll = () => (child.pid ? killGroup(child.pid, { grace, gone: () => exited, wait }) : Promise.resolve());
     // Stopped from outside (SIGTERM, SIGINT or SIGHUP: detached.js catchStops), its claude, in a session of its own that the runner's
     // end never reaches, is stopped as at its time limit, the job ends stopped at its step as when it is killed, and runJob ends the
-    // runner by that signal once the Mac is let go of (LEFT-1a).
+    // runner by that signal once the Mac is let go of (LEFT-1a). At the SIGTERM claude exits 143 and its own shutdown kills the command
+    // it was running (an ffmpeg ended 137 on the real worker, Claude Code 2.1.335, RK20), so what that command had half made is lost.
     stops = catchStops((signal) => {
       if (deps.stopped) deps.stopped.by = signal;
       log(`Reel Kit's worker for ${slug} was stopped: Studio's run of it was sent ${signal}.`);
