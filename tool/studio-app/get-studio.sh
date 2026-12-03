@@ -445,7 +445,9 @@ handed_over=1
 
 # 11. The take-over's lines, as they come, a look every two seconds (BRIMM_GET_EVERY), until its END line. A job that has ended, or
 # is gone, and wrote no END stopped part way: what the two Applications folders hold now says how far it got, and on a Mac that had
-# no copy and still has none, that nothing was changed. One about to start is looked at again. The limit passing leaves it running.
+# no copy and still has none, that nothing was changed. The older copy is hidden only when its hidden name holds a folder, and not a
+# link: the take-over leaves a link there where it is, and never puts it back. One about to start is looked at again. The limit
+# passing leaves it running.
 seen=0 ended=0 code=""
 limit=${BRIMM_GET_LIMIT:-7200}
 [[ $limit == <-> && ${#limit} -le 9 ]] || limit=7200
@@ -462,7 +464,7 @@ while true; do
     found=""
     for i in 1 2; do
       place=${place_words[i]}
-      if [[ -z $found && -d "${place_dirs[i]}/.$app_file.old" && ! -e "${place_dirs[i]}/$app_file" && ! -L "${place_dirs[i]}/$app_file" ]]; then
+      if [[ -z $found && -d "${place_dirs[i]}/.$app_file.old" && ! -L "${place_dirs[i]}/.$app_file.old" && ! -e "${place_dirs[i]}/$app_file" && ! -L "${place_dirs[i]}/$app_file" ]]; then
         found="The install stopped part way, and the older copy of BRIMM Video Studio is hidden in ${place}. Paste the line again, which puts it back."
       fi
     done

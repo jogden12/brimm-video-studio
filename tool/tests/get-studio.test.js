@@ -14,7 +14,7 @@ import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -860,6 +860,16 @@ describe("get-studio.sh", { skip: notAMac }, () => {
         assert.equal(existsSync(join(w.install, "take-over.log")), true);
       });
     }
+    // A link at the hidden old name, to a folder that holds a copy, and nothing at the app's name: the take-over leaves a link there
+    // where it is, so the line never says that pasting it again puts the older copy back.
+    inWorld({}, (w) => {
+      const elsewhere = join(w.root, "elsewhere", APP);
+      makeApp(elsewhere, { version: "4" });
+      symlinkSync(elsewhere, join(w.apps, `.${APP}.old`));
+      const r = w.run(LINE, { JOB_SAYS: TAKE_OVER_SAY.putting });
+      assert.doesNotMatch(r.stdout, /which puts it back/, said(r));
+      ends(r, 1, [SAY.downloading(5), SAY.handing, TAKE_OVER_SAY.putting, SAY.notPut]);
+    });
   });
 
   it("an END that is not a success ends with 1, and the log stays for failed, unfinished and refused", () => {
