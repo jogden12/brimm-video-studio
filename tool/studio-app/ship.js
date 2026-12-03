@@ -300,7 +300,9 @@ export function lowestOf(text) {
 
 /** The line to paste into Terminal, on one line. It fetches the get-studio.sh whose SHA-256 is `sha256` into a temporary file, giving
     the host a minute to answer and two in all; runs it with /bin/zsh -f only when the file's SHA-256 is that one, and otherwise says it
-    was not run; says the script's own sentence for a host it cannot reach when the fetch fails; and removes the file whatever happens.
+    was not run; says the script's own sentence for a host it cannot reach when the fetch fails; and removes the file with its last command, which
+    the person's shell runs only if it gets there: closing the window, or Control-C during the fetch, leaves the file in this Mac's
+    temporary folder, which macOS clears.
     The script is given the team `team`; `build` with its zip's SHA-256 `zip`, when they are given; and early updates, when `updates`
     is "early". Its curl starts curl -q, so that no ~/.curlrc is read, and takes '=https' in quotes, since zsh takes a bare =https for
     the path of a command named https. It holds no !, which the zsh a person pastes into takes for its history. Throws for anything
