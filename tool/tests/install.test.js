@@ -7,7 +7,7 @@
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { createHash } from "node:crypto";
@@ -442,70 +442,105 @@ describe("the installer's own text", () => {
   });
   // A job's file is written whole, so that a setup stopped part way never leaves one cut off, which launchd would not load at the
   // next log-in. write_whole's lines are run here alone, in zsh, as the installer runs them, with a home folder made for the test and
-  // the Mac's own plutil. Each writer notes, as it starts to write, what LaunchAgents and BRIMM Video's own folder hold.
+  // the Mac's own plutil. Each writer notes, as it starts to write, what LaunchAgents and BRIMM Video's own folder hold, and the inode
+  // of each file in the latter.
+  const jobName = "com.thebrimm.unedited.plist";
+  const jobOld = '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict><key>Label</key><string>com.thebrimm.unedited</string></dict>\n</plist>\n';
+  const jobWriters = [
+    "noted() {",
+    '  local -a agents=( "$HOME"/Library/LaunchAgents/*(DN:t) ) temps=( "$HOME/Library/Application Support/BRIMM Video"/*(DN:t) ) inodes=()',
+    "  local temp",
+    '  for temp in "$HOME/Library/Application Support/BRIMM Video"/*(DN); do inodes+=( "$(stat -f %i "$temp")" ); done',
+    '  print -r -- "$$|${(j:,:)agents}|${(j:,:)temps}|${(j:,:)inodes}" >> "$NOTED"',
+    "}",
+    // A whole plist, made of its words.
+    "whole() {",
+    "  noted",
+    "  print -r -- '<?xml version=\"1.0\" encoding=\"UTF-8\"?>'",
+    "  print -r -- '<plist version=\"1.0\">'",
+    '  print -r -- "<dict><key>Label</key><string>$1</string><key>Words</key><string>$2</string></dict>"',
+    "  print -r -- '</plist>'",
+    "}",
+    // Half a plist, and then a failure.
+    "half() {",
+    "  noted",
+    "  print -r -- '<?xml version=\"1.0\" encoding=\"UTF-8\"?>'",
+    "  print -r -- '<plist version=\"1.0\">'",
+    '  print -r -- "<dict><key>Label</key><string>$1</string>"',
+    "  return 1",
+    "}",
+    // A whole plist, and then a failure.
+    "failing() {",
+    '  whole "$@"',
+    "  return 1",
+    "}",
+    // Text that plutil refuses, and no failure.
+    "refused() {",
+    "  noted",
+    '  print -r -- "Not a property list, for $1."',
+    "}",
+    ""
+  ].join("\n");
+  /** write_whole run alone with `writer` over the old job file, in a home folder of its own, with `umask` and, when `locked`, a
+      LaunchAgents folder that cannot be written to. What it said; what the writer noted (this run's process number, what LaunchAgents
+      and BRIMM Video's own folder held, and the inodes in the latter); the job file's text, inode and mode after, and its inode
+      before; and what both folders hold after. */
+  const writeJob = (writer, { umask = "022", locked = false } = {}) => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "brimm-whole-")));
+    const agents = join(dir, "home", "Library", "LaunchAgents");
+    try {
+      const home = join(dir, "home");
+      // BRIMM Video's own folder is not there yet: write_whole makes it.
+      const folder = join(home, "Library", "Application Support", "BRIMM Video");
+      mkdirSync(agents, { recursive: true });
+      writeFileSync(join(agents, jobName), jobOld);
+      const before = statSync(join(agents, jobName), { bigint: true }).ino;
+      if (locked) chmodSync(agents, 0o555);
+      const script = `set -euo pipefail\numask ${umask}\n${functionOf("write_whole")}${jobWriters}write_whole "$HOME/Library/LaunchAgents/${jobName}" ${writer} com.thebrimm.unedited "two words"\nprint -r -- "went on"\n`;
+      const r = spawnSync("/bin/zsh", ["-c", script], { encoding: "utf8", env: { HOME: home, PATH: "/usr/bin:/bin", NOTED: join(dir, "noted") } });
+      const [pid, during, temps, inodes] = readFileSync(join(dir, "noted"), "utf8").trimEnd().split("|");
+      const after = statSync(join(agents, jobName), { bigint: true });
+      return {
+        r, pid, during, temps, inodes,
+        before: String(before),
+        ino: String(after.ino),
+        mode: Number(after.mode) & 0o777,
+        file: readFileSync(join(agents, jobName), "utf8"),
+        agents: readdirSync(agents),
+        left: readdirSync(folder)
+      };
+    } finally {
+      if (locked) chmodSync(agents, 0o755);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  /** Asserts that write_whole, run as `kept` says, failed and changed nothing: the old file as it was, the very file it was, no temp
+      file left, nothing else in LaunchAgents, and the run ended there, as the setup does. */
+  const keptOld = (kept, why) => {
+    assert.notEqual(kept.r.status, 0, why);
+    assert.equal(kept.r.stdout, "", why);
+    assert.equal(kept.file, jobOld, why);
+    assert.equal(kept.ino, kept.before, `${why}: the old file is the very file it was`);
+    assert.deepEqual([kept.during, kept.temps, kept.agents, kept.left], [jobName, `.${jobName}.${kept.pid}.new`, [jobName], []], why);
+  };
   it("writes a job's file whole: a writer that fails leaves the old file, and nothing is made in LaunchAgents", { skip: notAMac }, () => {
-    const name = "com.thebrimm.unedited.plist";
-    const old = '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict><key>Label</key><string>com.thebrimm.unedited</string></dict>\n</plist>\n';
-    const writers = [
-      "noted() {",
-      '  local -a agents=( "$HOME"/Library/LaunchAgents/*(DN:t) ) temps=( "$HOME/Library/Application Support/BRIMM Video"/*(DN:t) )',
-      '  print -r -- "$$|${(j:,:)agents}|${(j:,:)temps}" >> "$NOTED"',
-      "}",
-      // A whole plist, made of its words.
-      "whole() {",
-      "  noted",
-      "  print -r -- '<?xml version=\"1.0\" encoding=\"UTF-8\"?>'",
-      "  print -r -- '<plist version=\"1.0\">'",
-      '  print -r -- "<dict><key>Label</key><string>$1</string><key>Words</key><string>$2</string></dict>"',
-      "  print -r -- '</plist>'",
-      "}",
-      // Half a plist, and then a failure.
-      "half() {",
-      "  noted",
-      "  print -r -- '<?xml version=\"1.0\" encoding=\"UTF-8\"?>'",
-      "  print -r -- '<plist version=\"1.0\">'",
-      '  print -r -- "<dict><key>Label</key><string>$1</string>"',
-      "  return 1",
-      "}",
-      // Text that plutil refuses, and no failure.
-      "refused() {",
-      "  noted",
-      '  print -r -- "Not a property list, for $1."',
-      "}",
-      ""
-    ].join("\n");
-    const run = (writer) => {
-      const dir = realpathSync(mkdtempSync(join(tmpdir(), "brimm-whole-")));
-      try {
-        const home = join(dir, "home");
-        const agents = join(home, "Library", "LaunchAgents");
-        // BRIMM Video's own folder is not there yet: write_whole makes it.
-        const folder = join(home, "Library", "Application Support", "BRIMM Video");
-        mkdirSync(agents, { recursive: true });
-        writeFileSync(join(agents, name), old);
-        const script = `set -euo pipefail\n${functionOf("write_whole")}${writers}write_whole "$HOME/Library/LaunchAgents/${name}" ${writer} com.thebrimm.unedited "two words"\nprint -r -- "went on"\n`;
-        const r = spawnSync("/bin/zsh", ["-c", script], { encoding: "utf8", env: { HOME: home, PATH: "/usr/bin:/bin", NOTED: join(dir, "noted") } });
-        const [pid, during, temps] = readFileSync(join(dir, "noted"), "utf8").trimEnd().split("|");
-        return { r, pid, during, temps, file: readFileSync(join(agents, name), "utf8"), agents: readdirSync(agents), left: readdirSync(folder) };
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    };
     // A writer that prints a whole plist of its words: the file holds it, and no temp file is left. While it wrote, LaunchAgents held
-    // only the old file, and the temp file was in BRIMM Video's own folder, made for it, named for the job's file and this run.
-    const made = run("whole");
+    // only the old file, and the temp file was in BRIMM Video's own folder, made for it, named for the job's file and this run. The
+    // job's file is now that temp file itself, renamed over the old one, never the old file written again or a copy.
+    const made = writeJob("whole");
     assert.deepEqual([made.r.status, made.r.stdout, made.r.stderr], [0, "went on\n", ""]);
     assert.equal(made.file, '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict><key>Label</key><string>com.thebrimm.unedited</string><key>Words</key><string>two words</string></dict>\n</plist>\n');
-    assert.deepEqual([made.during, made.temps, made.agents, made.left], [name, `.${name}.${made.pid}.new`, [name], []]);
-    // A writer that prints half a plist and fails, or one that prints text plutil refuses: the old file as it was, no temp file left,
-    // nothing else in LaunchAgents, and the run ends there, as the setup does.
-    for (const writer of ["half", "refused"]) {
-      const kept = run(writer);
-      assert.notEqual(kept.r.status, 0, writer);
-      assert.equal(kept.r.stdout, "", writer);
-      assert.equal(kept.file, old, writer);
-      assert.deepEqual([kept.during, kept.temps, kept.agents, kept.left], [name, `.${name}.${kept.pid}.new`, [name], []], writer);
-    }
+    assert.deepEqual([made.during, made.temps, made.agents, made.left], [jobName, `.${jobName}.${made.pid}.new`, [jobName], []]);
+    assert.equal(made.ino, made.inodes, "the job's file is the temp file, renamed into place");
+    assert.notEqual(made.ino, made.before, "the job's file is not the old file written again");
+    // A writer that prints half a plist and fails, one that prints a whole plist and then fails, and one that prints text plutil
+    // refuses: each leaves the old file.
+    for (const writer of ["half", "failing", "refused"]) keptOld(writeJob(writer), writer);
+  });
+  it("a job's file that LaunchAgents will not let be renamed over leaves the old file, and no temp file", {
+    skip: notAMac || (process.getuid() === 0 && "root can write to a folder whatever its mode")
+  }, () => {
+    keptOld(writeJob("whole", { locked: true }), "a refused rename");
   });
   // The line of what macOS answered the import is printed by a real setup only, after the check of Claude, and never fails it.
   it("ends a Mac's real setup with the line access.js says of what macOS answered, outside the check, and never fails on it", { skip: notAMac }, () => {

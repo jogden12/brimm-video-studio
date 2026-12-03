@@ -489,9 +489,10 @@ EOF
 # Video's own folder (made when it is not there), has plutil check it, and only then renames it over <file>. Every finish runs this
 # installer, a take-over's too, and a file written in place by a finish that is stopped part way is left cut off, which launchd will
 # not load at the next log-in: the Mac would be without that job. Both folders are in the home folder, on one disk, so the rename is
-# one step, and the file is the old one or the new one, whole, never half written. A writer or a check that fails takes the temp file
-# away, leaves <file> as it was, and fails, so the setup ends there, as a failed check has always ended it. The temp file is never in
-# LaunchAgents, whose watcher could count a new file there as a new background item.
+# one step, and the file is the old one or the new one, whole, never half written. A writer or a check that fails, or a rename that is
+# refused (a LaunchAgents folder that cannot be written to), takes the temp file away, leaves <file> as it was, and fails, so the setup
+# ends there, as a failed check has always ended it. The temp file is never in LaunchAgents, whose watcher could count a new file
+# there as a new background item.
 write_whole() {
   local file="$1" writer="$2" folder="$HOME/Library/Application Support/BRIMM Video"
   shift 2
