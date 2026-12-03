@@ -7,17 +7,21 @@ import assert from "node:assert/strict";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { COMMAND_NAMES, HELP, editMain } from "../edit.js";
 import { UNSCOPED, gateFor } from "../gate.js";
-import { PIN, binDir, folderFingerprint, kitDir, npxShim, pinFrom, reelKitHome } from "../reel-kit.js";
+import { PIN, binDir, folderFingerprint, kitDir, npxShim, pinFrom, reelKitHome, venvPython } from "../reel-kit.js";
 import { INSTALL_WHY, STEP_IDS } from "../reel-kit-install.js";
-import { INSTALL_SAY, installLockFile, installResultFile, newPinOf } from "../reel-kit-commands.js";
+import { EDIT_SAY, INSTALL_SAY, installLockFile, installResultFile, newPinOf } from "../reel-kit-commands.js";
 import { workFolder } from "../settings.js";
 import { takeEpisodeLock } from "../detached.js";
 import { macLock } from "../reel-kit-worker.js";
-import { setup } from "./episodes.js";
+import { readUpkeep, writeUpkeep } from "../upkeep-record.js";
+import { FOLDER, setup } from "./episodes.js";
+import { episode } from "./phase4.js";
+import { markReady } from "./reel-kit-ready.js";
+import { ANSWERED, RAW } from "./workcopy-world.js";
 
 const FIXTURE_KIT = fileURLToPath(new URL("./fixtures/reel-kit-1.2.0/kit", import.meta.url));
 const NODE = process.execPath;
@@ -336,6 +340,53 @@ describe("reelkit install", () => {
     askingNpx(t);
     const now = await reelkit(t, ["status"]);
     assert.deepEqual(now.said, [INSTALL_SAY.done("1.2.0"), "Reel Kit's own check: done."]);
+  });
+
+  it("says how far the quiet set-up has got, and an edit asked meanwhile is told it is being set up", async () => {
+    // The made-up episode, answered as a raw wide recording, on a Mac whose Reel Kit upkeep's quiet chore is setting up, a part at a
+    // time: the chore writes no install result, only upkeep's record.
+    const { t } = episode({ ...RAW, answer: { ...ANSWERED, seen: "wide, 0:23, no retakes" } });
+    roots.push(t.dir);
+    t.pin = testPin(t);
+    const record = (reelKit) => writeUpkeep(t.home, { ...readUpkeep(t.home), reelKit: { stage: "hyperframes", state: "done", done: 4, total: 11, failures: 0, at: "2026-12-05T14:00:00.000Z", build: 142, ...reelKit } });
+    const status = async () => {
+      const r = await reelkit(t, ["status"]);
+      assert.equal(r.code, 0);
+      return r.said;
+    };
+    const edit = () => reelkit(t, ["start", FOLDER, "reel", "2", "--mode", "hifi"]);
+
+    // No install's lock, Reel Kit not ready, and four of its eleven parts set up: the status says so, and an edit is told it is being
+    // set up, with nothing started.
+    record({});
+    assert.deepEqual(await status(), [INSTALL_SAY.quiet(PIN.version, 4, 11)]);
+    let r = await edit();
+    assert.deepEqual([r.code, r.said, t.started], [1, [EDIT_SAY.settingUp], []]);
+    // A part that failed, to be tried again, is still under way.
+    record({ state: "failed", stage: "models", done: 6 });
+    assert.deepEqual(await status(), [INSTALL_SAY.quiet(PIN.version, 6, 11)]);
+
+    // Stale: a file it needs is no longer the one the pin names, so it waits for a newer build, and is never said to be under way.
+    record({ state: "stale", stage: "models", done: 6, total: 11 });
+    assert.deepEqual(await status(), [INSTALL_SAY.stale(PIN.version)]);
+    r = await edit();
+    assert.deepEqual([r.code, r.said, t.started], [1, [EDIT_SAY.notSetUp], []]);
+
+    // Whole, and set up by the chore: no install result, and Reel Kit ready.
+    mkdirSync(dirname(venvPython(t.home)), { recursive: true });
+    writeFileSync(venvPython(t.home), "#!/bin/sh\n");
+    markReady(t.home);
+    record({ state: "fresh", stage: "", done: 11, total: 11 });
+    assert.deepEqual(await status(), [INSTALL_SAY.done(PIN.version)]);
+
+    // No zip in BRIMM Video (nothing to set up: a total of 0), and Reel Kit not ready: as before.
+    rmSync(venvPython(t.home));
+    record({ state: "skipped", stage: "", done: 0, total: 0 });
+    assert.deepEqual(await status(), [INSTALL_SAY.none]);
+    r = await edit();
+    assert.deepEqual([r.code, r.said, t.started], [1, [EDIT_SAY.notSetUp], []]);
+
+    for (const line of [INSTALL_SAY.quiet(PIN.version, 4, 11), INSTALL_SAY.stale(PIN.version)]) assert.doesNotMatch(line, PLAIN, line);
   });
 
   it("never names a path or a command for her to type", async () => {

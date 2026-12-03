@@ -18,7 +18,22 @@ import { writeSetUp } from "../set-up.js";
 import { writeSettings } from "../settings.js";
 import { runLockFile, takeRunLock } from "../run-lock.js";
 import { readUpkeep, upkeepNoteFile, writeUpkeep } from "../upkeep-record.js";
-import { FINISH_STALL_MS, engineEnv, engineFinish, finishWith, runDeps, upkeepMain } from "../upkeep.js";
+import {
+  CHORE_END_MS,
+  FINISH_STALL_MS,
+  REEL_KIT_HELD_MS,
+  REEL_KIT_RETRY_MS,
+  REEL_KIT_TRIES,
+  afterReelKit,
+  engineEnv,
+  engineFinish,
+  finishWith,
+  letGoOnSignals,
+  reelKitChore,
+  reelKitDue,
+  runDeps,
+  upkeepMain
+} from "../upkeep.js";
 
 const TOOL = join(dirname(fileURLToPath(import.meta.url)), "..");
 const NOW = Date.parse("2026-12-05T14:00:00.000Z");
@@ -27,7 +42,9 @@ const BUSY = "An import is at work: it holds its lock (process 4242).";
 const HOUR = 3600000;
 
 /** A made-up installed Mac. `over` may give `settings` (fields put over the defaults), `setUp` (the build set-up.json is written
-    for, or null for none; 5 when not given) and any of the deps. Gives { home, dir, deps, calls, log, said, errors, kicks, cleanup }. */
+    for, or null for none; 5 when not given) and any of the deps. Gives { home, dir, root, deps, calls, log, said, errors, kicks, told,
+    cleanup }: `told` the lines `tell` wrote, as upkeep's log has them. Reel Kit's chore answers that Reel Kit is whole unless `over`
+    gives its own. */
 function world(over = {}) {
   const dir = mkdtempSync(join(tmpdir(), "brimm-upkeep-"));
   const home = join(dir, "home");
@@ -39,11 +56,11 @@ function world(over = {}) {
   const setUp = over.setUp === undefined ? 5 : over.setUp;
   if (setUp !== null) writeSetUp(home, { ...INSTALLED, build: setUp });
   const log = [];
-  const calls = { kind: 0, holder: 0, idle: 0, quiet: 0, finish: 0, check: 0, status: 0, look: [], takeLock: 0, releaseLock: 0 };
-  const out = { said: [], errors: [], kicks: 0 };
+  const calls = { kind: 0, holder: 0, idle: 0, quiet: 0, finish: 0, check: 0, status: 0, look: [], takeLock: 0, releaseLock: 0, reelKit: [] };
+  const out = { said: [], errors: [], kicks: 0, told: [] };
   const recorded = (name, answer) => (...args) => {
     log.push(name);
-    if (name === "look") calls.look.push(args[0]);
+    if (name === "look" || name === "reelKit") calls[name].push(args[0]);
     else calls[name]++;
     return answer(...args);
   };
@@ -69,9 +86,11 @@ function world(over = {}) {
     })),
     check: recorded("check", over.check ?? (async () => {})),
     status: recorded("status", over.status ?? (() => null)),
-    look: recorded("look", over.look ?? (async () => ({ state: "newest", have: "1.0.0" })))
+    look: recorded("look", over.look ?? (async () => ({ state: "newest", have: "1.0.0" }))),
+    reelKit: recorded("reelKit", over.reelKit ?? (async () => ({ state: "fresh", stage: "", done: 11, total: 11 }))),
+    tell: (line) => out.told.push(line)
   };
-  return { home, dir, deps, calls, log, ...out, out, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+  return { home, dir, root, deps, calls, log, ...out, out, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 /** Runs upkeepMain([], deps) and gives { code, line, said, errors }: `line` the one line it said, parsed. */
@@ -293,7 +312,7 @@ describe("upkeep's run", () => {
       markUpdating({ home: w.home, now: NOW - 10000 });
       assert.deepEqual((await run(w)).line, { next: "none", updates: "proven" });
       assert.deepEqual(w.log, ["kind", "holder"]);
-      assert.deepEqual(readUpkeep(w.home), { version: 1, finish: null, outcome: null, looked: null });
+      assert.deepEqual(readUpkeep(w.home), { version: 1, finish: null, outcome: null, looked: null, reelKit: null });
     } finally {
       w.cleanup();
     }
@@ -847,7 +866,7 @@ describe("upkeep's run", () => {
       const r = await run(w, { kind: made.kind, holder: made.holder, finish: made.finish });
       assert.deepEqual(r.line, { next: "none", updates: "proven" });
       assert.equal(started.length, 0);
-      assert.deepEqual(readUpkeep(w.home), { version: 1, finish: null, outcome: null, looked: null });
+      assert.deepEqual(readUpkeep(w.home), { version: 1, finish: null, outcome: null, looked: null, reelKit: null });
       assert.deepEqual(w.out.errors, []);
     } finally {
       w.cleanup();
@@ -951,9 +970,354 @@ describe("upkeep's run", () => {
       w.cleanup();
     }
     assert.deepEqual({ SIGTERM: process.listenerCount("SIGTERM"), SIGHUP: process.listenerCount("SIGHUP") }, before);
-    // The start installs them for the run, the one command that takes the lock, before its deps are loaded.
+    // The start installs them for the run, the one command that takes the lock, before its deps are loaded, with Reel Kit's chore,
+    // which the handlers stop and wait for and the run's deps start.
     const source = readFileSync(join(TOOL, "upkeep.js"), "utf8");
     const startBlock = source.slice(source.indexOf("if (isMain(import.meta.url)) {"));
-    assert.match(startBlock, /if \(argv\.length === 0\) \{\n\s+letGoOnSignals\(\{ home \}\);\n\s+Object\.assign\(deps, await runDeps\(/);
+    assert.match(startBlock, /if \(argv\.length === 0\) \{\n\s+const chore = \{ stop: new AbortController\(\), running: null \};\n\s+letGoOnSignals\(\{ home, chore \}\);\n\s+Object\.assign\(deps, await runDeps\(\{[^\n]*, chore \}\)\);\n/);
+  });
+});
+
+describe("Reel Kit's quiet chore", () => {
+  const NEWER = async () => ({ state: "newer", version: "1.0.1", have: "1.0.0" });
+  const at = (ms) => new Date(ms).toISOString();
+
+  it("Reel Kit's chore runs one stage, last, only on a quiet run that takes no update", async () => {
+    // A finished Mac whose Studio Check is due, a look that finds nothing newer, and the Mac quiet: the chore is asked once, with BRIMM
+    // Video's folder from the settings, after Studio Check and the look, and the run's line says none.
+    let w = world();
+    try {
+      const r = await run(w);
+      assert.deepEqual(r.line, { next: "none", updates: "proven" });
+      assert.deepEqual(w.calls.reelKit, [{ root: w.root }]);
+      assert.equal(w.log.at(-1), "reelKit");
+      assert.ok(w.log.indexOf("check") < w.log.indexOf("look") && w.log.indexOf("look") < w.log.indexOf("reelKit"), w.log.join(" "));
+      // Quiet is asked once, for the look and the chore both.
+      assert.equal(w.calls.quiet, 1);
+      assert.deepEqual(w.out.told, ["Reel Kit: - fresh"]);
+      assert.deepEqual(w.out.errors, []);
+    } finally {
+      w.cleanup();
+    }
+
+    // A look made in the last three hours: quiet is asked all the same, once, and the chore runs without a look.
+    w = world({ look: NEWER });
+    try {
+      writeUpkeep(w.home, { version: 1, finish: null, outcome: null, looked: { at: at(NOW - HOUR) } });
+      assert.equal((await run(w)).line.next, "none");
+      assert.equal(w.calls.quiet, 1);
+      assert.equal(w.calls.look.length, 0);
+      assert.deepEqual(w.calls.reelKit, [{ root: w.root }]);
+    } finally {
+      w.cleanup();
+    }
+
+    // A look that finds a newer build: the run takes the update, and the chore waits for a run that takes none.
+    w = world({ look: NEWER });
+    try {
+      assert.deepEqual((await run(w)).line, { next: "update", updates: "proven" });
+      assert.equal(w.calls.reelKit.length, 0);
+      assert.deepEqual(w.out.told, []);
+      assert.equal(readUpkeep(w.home).reelKit, null);
+    } finally {
+      w.cleanup();
+    }
+
+    // A Mac that is not quiet: neither the look nor the chore, whether the look is due or not.
+    for (const looked of [null, { at: at(NOW - HOUR) }]) {
+      w = world({ quiet: () => CHAT_RECENT });
+      try {
+        writeUpkeep(w.home, { version: 1, finish: null, outcome: null, looked });
+        assert.equal((await run(w)).line.next, "none");
+        assert.equal(w.calls.quiet, 1, JSON.stringify(looked));
+        assert.equal(w.calls.look.length, 0, JSON.stringify(looked));
+        assert.equal(w.calls.reelKit.length, 0, JSON.stringify(looked));
+      } finally {
+        w.cleanup();
+      }
+    }
+
+    // A run that ends earlier never reaches it: a live marker without upkeep's own note, a fresh note, the one-run lock held, or a
+    // finish that ran. So the chore is never in a finish, nor beside the one-run lock.
+    const earlier = [
+      ["a live marker", {}, (home) => markUpdating({ home, now: NOW - 10000 })],
+      ["a fresh note", {}, (home) => noteAt(home, NOTE_5, 1000)],
+      ["the lock held", { holder: () => 4242 }, () => {}],
+      ["a finish", { setUp: 4 }, () => {}]
+    ];
+    for (const [label, over, make] of earlier) {
+      w = world(over);
+      try {
+        make(w.home);
+        await run(w);
+        assert.equal(w.calls.reelKit.length, 0, label);
+        assert.equal(readUpkeep(w.home).reelKit, null, label);
+        assert.deepEqual(w.out.told, [], label);
+      } finally {
+        w.cleanup();
+      }
+    }
+  });
+
+  it("its outcome is in upkeep's record, and a failed stage waits an hour, then a day after three", async () => {
+    assert.equal(REEL_KIT_RETRY_MS, 3600000);
+    assert.equal(REEL_KIT_HELD_MS, 86400000);
+    assert.equal(REEL_KIT_TRIES, 3);
+    let answer = { state: "failed", stage: "models", done: 6, total: 11, code: null };
+    let w = world({ reelKit: async () => answer });
+    try {
+      await run(w);
+      assert.deepEqual(readUpkeep(w.home).reelKit, { stage: "models", state: "failed", done: 6, total: 11, failures: 1, at: at(NOW), build: 5 });
+      assert.deepEqual(w.out.told, ["Reel Kit: models failed"]);
+      // Within the hour it waits; once the hour is up it is tried again.
+      await run(w, { now: () => NOW + HOUR - 1 });
+      assert.equal(w.calls.reelKit.length, 1);
+      await run(w, { now: () => NOW + HOUR });
+      assert.equal(w.calls.reelKit.length, 2);
+      assert.equal(readUpkeep(w.home).reelKit.failures, 2);
+      await run(w, { now: () => NOW + 2 * HOUR });
+      assert.equal(w.calls.reelKit.length, 3);
+      assert.deepEqual(readUpkeep(w.home).reelKit, { stage: "models", state: "failed", done: 6, total: 11, failures: 3, at: at(NOW + 2 * HOUR), build: 5 });
+      // Three in a row: held for a day from the last.
+      for (const later of [3 * HOUR + 1, 12 * HOUR, 2 * HOUR + REEL_KIT_HELD_MS - 1]) await run(w, { now: () => NOW + later });
+      assert.equal(w.calls.reelKit.length, 3);
+      // A day after the last it is tried again, and a stage set up sets the failures back to 0.
+      answer = { state: "done", stage: "models", done: 7, total: 11, code: null };
+      await run(w, { now: () => NOW + 2 * HOUR + REEL_KIT_HELD_MS });
+      assert.equal(w.calls.reelKit.length, 4);
+      assert.deepEqual(readUpkeep(w.home).reelKit, { stage: "models", state: "done", done: 7, total: 11, failures: 0, at: at(NOW + 2 * HOUR + REEL_KIT_HELD_MS), build: 5 });
+      // A stage set up is followed by the next at the next quiet run.
+      await run(w, { now: () => NOW + 2 * HOUR + REEL_KIT_HELD_MS + 900000 });
+      assert.equal(w.calls.reelKit.length, 5);
+      assert.deepEqual(w.out.told.slice(-2), ["Reel Kit: models done", "Reel Kit: models done"]);
+    } finally {
+      w.cleanup();
+    }
+
+    // A download that failed: upkeep's log says curl's code.
+    w = world({ reelKit: async () => ({ state: "failed", stage: "models", done: 6, total: 11, code: 22 }) });
+    try {
+      await run(w);
+      assert.deepEqual(w.out.told, ["Reel Kit: models failed (curl 22)"]);
+      assert.equal(readUpkeep(w.home).reelKit.failures, 1);
+    } finally {
+      w.cleanup();
+    }
+
+    // Stale: what came down is not what the pin names, which only a new build's pin moves. It is not fetched again on this build,
+    // however long it waits; the next build, once it is finished, is looked at at once.
+    w = world({ reelKit: async () => ({ state: "stale", stage: "models", done: 6, total: 11, code: null }) });
+    try {
+      await run(w);
+      assert.deepEqual(readUpkeep(w.home).reelKit, { stage: "models", state: "stale", done: 6, total: 11, failures: 0, at: at(NOW), build: 5 });
+      assert.deepEqual(w.out.told, ["Reel Kit: models stale"]);
+      for (const later of [HOUR, REEL_KIT_HELD_MS + 1, 30 * REEL_KIT_HELD_MS]) await run(w, { now: () => NOW + later });
+      assert.equal(w.calls.reelKit.length, 1);
+      writeSetUp(w.home, { ...INSTALLED, build: 6 });
+      await run(w, { build: { ...INSTALLED, build: 6 }, now: () => NOW + HOUR });
+      assert.equal(w.calls.reelKit.length, 2);
+      assert.equal(readUpkeep(w.home).reelKit.build, 6);
+    } finally {
+      w.cleanup();
+    }
+
+    // The two rules alone: whether the chore is due by what was last recorded, and the record a chore's answer makes.
+    const B5 = { ...INSTALLED };
+    assert.equal(reelKitDue(null, B5, NOW), true);
+    const fresh = { stage: "", state: "fresh", done: 11, total: 11, failures: 0, at: at(NOW), build: 5 };
+    assert.equal(reelKitDue(fresh, B5, NOW + REEL_KIT_HELD_MS - 1), false);
+    assert.equal(reelKitDue(fresh, B5, NOW + REEL_KIT_HELD_MS), true);
+    assert.equal(reelKitDue(fresh, { ...INSTALLED, build: 6 }, NOW + 1), true);
+    // A time the clock has since gone back from by more than the limit is old, as the finish's and the look's are.
+    assert.equal(reelKitDue(fresh, B5, NOW - REEL_KIT_HELD_MS - 1), true);
+    for (const state of ["done", "skipped", "waiting"]) assert.equal(reelKitDue({ ...fresh, state }, B5, NOW), true, state);
+    assert.deepEqual(afterReelKit({ ...fresh, state: "failed", failures: 2 }, { state: "failed", stage: "gsap", done: 5, total: 11, code: 6 }, B5, NOW), { stage: "gsap", state: "failed", done: 5, total: 11, failures: 3, at: at(NOW), build: 5 });
+    assert.deepEqual(afterReelKit(null, { state: "failed", stage: "", done: 0, total: 0, code: null }, B5, NOW), { stage: "", state: "failed", done: 0, total: 0, failures: 1, at: at(NOW), build: 5 });
+    assert.deepEqual(afterReelKit({ ...fresh, failures: 2 }, { state: "waiting", stage: "models", done: 6, total: 11, code: null }, B5, NOW), { stage: "models", state: "waiting", done: 6, total: 11, failures: 0, at: at(NOW), build: 5 });
+  });
+
+  it("a whole Reel Kit is not looked at again for a day, unless the build changed", async () => {
+    let w = world();
+    try {
+      await run(w);
+      assert.equal(w.calls.reelKit.length, 1);
+      await run(w, { now: () => NOW + 23 * HOUR });
+      assert.equal(w.calls.reelKit.length, 1);
+      await run(w, { now: () => NOW + 25 * HOUR });
+      assert.equal(w.calls.reelKit.length, 2);
+    } finally {
+      w.cleanup();
+    }
+    w = world();
+    try {
+      await run(w);
+      writeSetUp(w.home, { ...INSTALLED, build: 6 });
+      await run(w, { build: { ...INSTALLED, build: 6 }, now: () => NOW + HOUR });
+      assert.equal(w.calls.reelKit.length, 2);
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("the chore takes the kit from kitInHand, always takes its scratch away, and never throws", async () => {
+    const signal = new AbortController().signal;
+    const DONE = { state: "done", stage: "kit", why: "", done: 1, total: 11, code: null };
+    const FAILED = { state: "failed", stage: "", done: 0, total: 0, code: null };
+    /** A stand-in for reel-kit-install.js: kitInHand answers `hand`, quietStep answers as `step` does, and each call is written down. */
+    const kit = (hand, step = async () => DONE) => {
+      const seen = { hand: [], step: [], taken: [] };
+      const module = {
+        kitInHand: (args) => (seen.hand.push(args), hand),
+        quietStep: (args) => (seen.step.push(args), step(args)),
+        takeAwayScratch: (home, drop) => seen.taken.push([home, drop])
+      };
+      return { seen, load: async () => module };
+    };
+    const programs = { node: "/A/node", npm: "/A/npm", curl: "/usr/bin/curl" };
+    const chore = (k, more = {}) => reelKitChore({ home: "/h", root: "/R", tools: "/A", signal, load: k.load, programs, ...more });
+
+    // No zip: skipped, and no stage is asked for.
+    let k = kit({ from: "none" });
+    assert.deepEqual(await chore(k), { state: "skipped", stage: "", done: 0, total: 0, code: null });
+    assert.deepEqual(k.seen.hand, [{ home: "/h", root: "/R" }]);
+    assert.deepEqual([k.seen.step, k.seen.taken], [[], []]);
+    // Still coming down in Dropbox: waiting. Something at the zip's name that will not do: failed.
+    k = kit({ from: "not-yet" });
+    assert.deepEqual(await chore(k), { state: "waiting", stage: "", done: 0, total: 0, code: null });
+    assert.equal(k.seen.step.length, 0);
+    k = kit({ from: "refused", why: "That zip couldn't be opened." });
+    assert.deepEqual(await chore(k), FAILED);
+    assert.equal(k.seen.step.length, 0);
+
+    // The shared zip unpacked, or the kit on this Mac: one stage, with the chore's signal, and the scratch taken away after.
+    const drop = { ok: true, kit: "/h/BRIMM Video Work/.toolchain/incoming/0a1b/skills/reel-kit", scratch: "/h/BRIMM Video Work/.toolchain/incoming/0a1b" };
+    for (const from of ["shared", "here"]) {
+      k = kit({ from, drop }, async () => ({ ...DONE, state: "failed", stage: "models", why: "A line.", done: 6, code: 22 }));
+      assert.deepEqual(await chore(k), { state: "failed", stage: "models", done: 6, total: 11, code: 22 }, from);
+      assert.equal(k.seen.step.length, 1, from);
+      const [args] = k.seen.step;
+      assert.equal(args.home, "/h", from);
+      assert.equal(args.drop, drop, from);
+      assert.equal(args.programs, programs, from);
+      assert.equal(args.signal, signal, from);
+      // It holds no lock of its own: quietStep takes Reel Kit's install lock and the worker lock itself.
+      assert.equal("lockHeld" in args, false, from);
+      assert.deepEqual(k.seen.taken, [["/h", drop]], from);
+    }
+
+    // A stage that throws is a failed one, and the scratch is taken away all the same; a module that cannot be loaded, or a look at
+    // the kit that throws, is a failed one too.
+    k = kit({ from: "shared", drop }, async () => {
+      throw new Error("a fault");
+    });
+    assert.deepEqual(await chore(k), FAILED);
+    assert.deepEqual(k.seen.taken, [["/h", drop]]);
+    assert.deepEqual(await chore(k, { load: () => Promise.reject(new Error("Cannot find module")) }), FAILED);
+    const throwing = {
+      kitInHand: () => {
+        throw new Error("a fault");
+      },
+      quietStep: async () => DONE,
+      takeAwayScratch: () => {}
+    };
+    assert.deepEqual(await chore(k, { load: async () => throwing }), FAILED);
+
+    // By default its programs are the app's: its node and npm, its ffmpeg and ffprobe as findPrograms finds them in the app's tools,
+    // and macOS's own curl, sh, tar and ditto. quietStep has no curl of its own, so the chore always gives one.
+    const dir = mkdtempSync(join(tmpdir(), "brimm-upkeep-tools-"));
+    try {
+      const tools = join(dir, "BRIMM Video Studio.app", "Contents", "Resources", "node", "bin");
+      mkdirSync(tools, { recursive: true });
+      for (const name of ["node", "npm", "ffmpeg", "ffprobe"]) writeFileSync(join(tools, name), "");
+      k = kit({ from: "shared", drop });
+      assert.deepEqual(await reelKitChore({ home: join(dir, "home"), root: "/R", tools, signal, load: k.load }), { state: "done", stage: "kit", done: 1, total: 11, code: null });
+      assert.deepEqual(k.seen.step[0].programs, {
+        node: join(tools, "node"),
+        npm: join(tools, "npm"),
+        ffmpeg: join(tools, "ffmpeg"),
+        ffprobe: join(tools, "ffprobe"),
+        curl: "/usr/bin/curl",
+        sh: "/bin/sh",
+        tar: "/usr/bin/tar",
+        unzip: "/usr/bin/ditto"
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a signal stops Reel Kit's chore and waits for it, ten seconds at most, before it lets the lock go and ends", async () => {
+    assert.equal(CHORE_END_MS, 10000);
+    const dir = mkdtempSync(join(tmpdir(), "brimm-upkeep-chore-end-"));
+    const home = join(dir, "home");
+    /** letGoOnSignals with recorders in place of process.on and process.exit: { handlers, exits }. */
+    const install = (chore, waitMs = 200) => {
+      const handlers = {};
+      const exits = [];
+      letGoOnSignals({ home, chore, on: (signal, f) => (handlers[signal] = f), exit: (code) => exits.push(code), waitMs });
+      return { handlers, exits };
+    };
+    /** Waits until `test()` holds, five seconds at most. */
+    const until = async (test) => {
+      const end = Date.now() + 5000;
+      while (!test()) {
+        assert.ok(Date.now() < end, "waited five seconds");
+        await new Promise((next) => setTimeout(next, 5));
+      }
+    };
+    try {
+      // The chore stops a moment after it is told to, as quietStep lets its locks go: the one-run lock is let go, and the program
+      // ends, only once it has.
+      assert.deepEqual(takeRunLock({ home }), { taken: true });
+      let settle;
+      const chore = { stop: new AbortController(), running: new Promise((done) => (settle = done)) };
+      const one = install(chore);
+      assert.deepEqual(Object.keys(one.handlers).sort(), ["SIGHUP", "SIGTERM"]);
+      one.handlers.SIGTERM();
+      assert.equal(chore.stop.signal.aborted, true);
+      await new Promise((next) => setTimeout(next, 50));
+      assert.deepEqual(one.exits, []);
+      assert.equal(existsSync(runLockFile(home)), true);
+      settle({ state: "waiting", stage: "models", done: 6, total: 11, code: null });
+      await until(() => one.exits.length > 0);
+      assert.deepEqual(one.exits, [143]);
+      assert.equal(existsSync(runLockFile(home)), false);
+
+      // A chore that never ends is waited for `waitMs` at most (CHORE_END_MS in the program), and SIGHUP ends with 129.
+      assert.deepEqual(takeRunLock({ home }), { taken: true });
+      const stuck = { stop: new AbortController(), running: new Promise(() => {}) };
+      const two = install(stuck);
+      const began = Date.now();
+      two.handlers.SIGHUP();
+      assert.equal(stuck.stop.signal.aborted, true);
+      await new Promise((next) => setTimeout(next, 50));
+      assert.deepEqual(two.exits, []);
+      await until(() => two.exits.length > 0);
+      assert.ok(Date.now() - began >= 150, `${Date.now() - began} ms`);
+      assert.deepEqual(two.exits, [129]);
+      assert.equal(existsSync(runLockFile(home)), false);
+
+      // A chore that fails is waited for as one that ends.
+      assert.deepEqual(takeRunLock({ home }), { taken: true });
+      let fail;
+      const failing = { stop: new AbortController(), running: new Promise((done, failed) => (fail = failed)) };
+      const three = install(failing);
+      three.handlers.SIGTERM();
+      fail(new Error("a fault"));
+      await until(() => three.exits.length > 0);
+      assert.deepEqual(three.exits, [143]);
+      assert.equal(existsSync(runLockFile(home)), false);
+
+      // No chore, or one that has not started: it ends at once, as before.
+      for (const none of [null, { stop: new AbortController(), running: null }]) {
+        assert.deepEqual(takeRunLock({ home }), { taken: true });
+        const four = install(none);
+        four.handlers.SIGTERM();
+        assert.deepEqual(four.exits, [143]);
+        assert.equal(existsSync(runLockFile(home)), false);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -1,12 +1,15 @@
 // Upkeep: the second background job (design 5 and 6). The launch agent com.thebrimm.upkeep starts the app's own program with --upkeep
 // every fifteen minutes while the Mac is awake. That program is in two halves. This file is the first, and makes every decision: it
-// finishes an update the app has yet to finish on this Mac, runs the day's Studio Check, and says when a newer build should be taken
-// while the Mac is quiet. The Swift half does only the updater's step, and only when this file's line says so. While an update is under
+// finishes an update the app has yet to finish on this Mac, runs the day's Studio Check, says when a newer build should be taken
+// while the Mac is quiet, and, last, on a quiet run that takes no update, sets up one stage of the pinned Reel Kit by itself, from the
+// shared zip in BRIMM Video (Reel Kit's quiet chore, reelKitChore). The Swift half does only the updater's step, and only when this
+// file's line says so. While an update is under
 // way the Swift half calls this file to keep the update marker (busy.js's), upkeep's note of the build that began it, and the update's
 // outcome in upkeep's record (upkeep-record.js): `begin` when the update begins, `handed` at the hand-over, just before the bundle is
 // swapped, and `ended --code <code>` when the updater's cycle ended with nothing installed. The Swift half writes no file itself.
 //
-//   node upkeep.js                    the run: one line, {"next":"none"|"update"|"again","updates":"early"|"proven"}; always 0
+//   node upkeep.js                    the run: one line, {"next":"none"|"update"|"again","updates":"early"|"proven"}; always 0. Reel
+//                                     Kit's chore says what it came to on a line of its own on stderr, which is upkeep's log
 //   node upkeep.js begin              the marker and the note of this build; 0, or 1 when either could not be written
 //   node upkeep.js handed             the note written again with begin's build, its time the hand-over's; 0, or 1 when it could not be
 //                                     written
@@ -17,7 +20,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildOf, isInstalled } from "./build.js";
 import { AGENT_LABEL, KICK_TIMEOUT_MS, endUpdating, idleWhy, markUpdating, quietWhy, updatingWhy } from "./busy.js";
-import { homeRefusal, studioHome } from "./home.js";
+import { homeRefusal, programHome, studioHome } from "./home.js";
 import { isMain } from "./is-main.js";
 import { releaseRunLock, runLockHolder, takeRunLock } from "./run-lock.js";
 import { unfinished } from "./set-up.js";
@@ -192,13 +195,72 @@ export function engineFinish(env, { node, engine, app, tools, spawn: start }) {
     status's names. */
 const loadRun = () => Promise.all([import("./setup/checks.js"), import("./health.js"), import("./update-check.js"), import("./health-status.js")]);
 
+/** How long a failed stage of Reel Kit's quiet set-up waits before the chore tries again: an hour. */
+export const REEL_KIT_RETRY_MS = 3600000;
+
+/** How long the chore waits after REEL_KIT_TRIES failed stages in a row, and after it found Reel Kit whole on this build: a day. */
+export const REEL_KIT_HELD_MS = 86400000;
+
+/** How many failed stages in a row hold the chore for REEL_KIT_HELD_MS. */
+export const REEL_KIT_TRIES = 3;
+
+/** The longest the program's ending waits for Reel Kit's chore to stop, once SIGTERM or SIGHUP came: ten seconds, well inside the
+    twenty launchd waits before it kills. */
+export const CHORE_END_MS = 10000;
+
+/** The programs a stage of Reel Kit runs, the app's own: its node and npm in its tools (`tools`, the app's node folder), its ffmpeg
+    and ffprobe as findPrograms finds them there (unedited.js, loaded only now), and macOS's own curl, sh, tar and ditto (as `unzip`).
+    quietStep has no curl of its own, so the chore always gives one. */
+async function appPrograms(home, tools) {
+  const { findPrograms } = await import("./unedited.js");
+  const found = findPrograms({ bin: tools, env: { HOME: programHome(home), PATH: "" } });
+  return { node: join(tools, "node"), npm: join(tools, "npm"), ffmpeg: found.ffmpeg, ffprobe: found.ffprobe, curl: "/usr/bin/curl", sh: "/bin/sh", tar: "/usr/bin/tar", unzip: "/usr/bin/ditto" };
+}
+
+/**
+ * Reel Kit's quiet chore: one stage of the pinned Reel Kit set up with nobody there (reel-kit-install.js quietStep), from the kit in
+ * hand (kitInHand: the kit already on this Mac at the pin, or the shared zip in BRIMM Video, `root`, unpacked into a folder of this
+ * Mac's own). The zip being there is the switch: Jason's yes to put it there is his yes to set that Reel Kit up on every laptop, by
+ * itself, and without it nothing is set up, whatever is on the Mac. Gives { state, stage, done, total, code } and never throws: no
+ * zip is "skipped" (stage "", done and total 0, code null), a zip Dropbox has not brought down whole "waiting", something there that
+ * will not do "failed", and otherwise quietStep's own answer, without its `why` (upkeep's log has the stage and the state, and her chat
+ * how far it has got). The folder a zip was unpacked into is taken away after the stage, whatever it came to, since quietStep never
+ * takes it. A module that cannot be loaded, or any throw, is "failed".
+ * It holds no lock of its own, and never upkeep's one-run lock: that lock is Studio Check's and a finish's, and a stage may take
+ * twenty minutes. quietStep takes Reel Kit's install lock and the Mac's worker lock for its stage, and lets both go before it
+ * answers: those are what keep a chat's install, a Reel Kit edit and the update window's install off it, and launchd starts no
+ * second upkeep run while this one works. It writes no marker and no note. `load` gives reel-kit-install.js (loaded only for the
+ * chore, so that begin, handed and ended stay quick), `signal` stops the stage, and `programs` are the app's (appPrograms) unless
+ * given.
+ */
+export async function reelKitChore({ home, root, tools, signal, load = () => import("./reel-kit-install.js"), programs }) {
+  const nothing = (state) => ({ state, stage: "", done: 0, total: 0, code: null });
+  try {
+    const kit = await load();
+    const hand = kit.kitInHand({ home, root });
+    if (hand?.from === "none") return nothing("skipped");
+    if (hand?.from === "not-yet") return nothing("waiting");
+    if (hand?.from !== "here" && hand?.from !== "shared") return nothing("failed");
+    try {
+      const got = await kit.quietStep({ home, drop: hand.drop, programs: programs ?? (await appPrograms(home, tools)), signal });
+      return { state: got.state, stage: got.stage, done: got.done, total: got.total, code: got.code };
+    } finally {
+      kit.takeAwayScratch(home, hand.drop);
+    }
+  } catch {
+    return nothing("failed");
+  }
+}
+
 /**
  * The run's deps beyond the command line's, as upkeepMain takes them, for the copy whose checkout is `checkout`: its app is three
  * folders up, its tools in the app's node folder, and its engine in its own tool/setup. `load` gives the run's modules (loadRun's);
  * one that cannot be loaded is a throw in the run, which still prints its one line, since kind is asked first and throws it. `spawn`
- * starts the engine (node's own when it is not given).
+ * starts the engine (node's own when it is not given). `chore` is the program's own { stop, running } for Reel Kit's chore: `reelKit`
+ * starts the chore with its stop's signal and keeps it in `running`, so that the program's ending stops it and waits for it
+ * (letGoOnSignals). `tell` writes a line to stderr, upkeep's log.
  */
-export async function runDeps({ home, checkout, build, now, env, load = loadRun, spawn: start }) {
+export async function runDeps({ home, checkout, build, now, env, load = loadRun, spawn: start, chore = { stop: new AbortController(), running: null } }) {
   const app = resolve(checkout, "..", "..", "..");
   const tools = join(app, "Contents", "Resources", "node", "bin");
   const node = process.execPath;
@@ -231,7 +293,9 @@ export async function runDeps({ home, checkout, build, now, env, load = loadRun,
         return null;
       }
     },
-    look: ({ updates }) => checkForUpdate({ build, home, now: now(), updates, maxAgeMs: UPKEEP_LOOK_MS })
+    look: ({ updates }) => checkForUpdate({ build, home, now: now(), updates, maxAgeMs: UPKEEP_LOOK_MS }),
+    reelKit: ({ root }) => (chore.running = reelKitChore({ home, root, tools, signal: chore.stop.signal })),
+    tell: (line) => process.stderr.write(`${line}\n`)
   };
 }
 
@@ -272,6 +336,27 @@ export function checkDue(status, build, now, settings) {
   if (status.updates !== updatesOf(settings)) return true;
   const checks = status.checks !== null && typeof status.checks === "object" ? status.checks : {};
   return Object.values(checks).some((value) => value === "skipped:busy");
+}
+
+/** Whether Reel Kit's quiet chore is due, by what it last came to (`reelKit`, upkeep's record's, or null) and this app's `build`:
+    always, unless it found Reel Kit whole on this build less than REEL_KIT_HELD_MS ago (a whole Reel Kit's look hashes about 340 MB),
+    found a stage stale on this build (a file the host no longer serves as pinned: only a new build's pin moves it, so it is not
+    downloaded again and again), or a stage failed less than REEL_KIT_RETRY_MS ago, or REEL_KIT_TRIES times in a row less than
+    REEL_KIT_HELD_MS ago. Each time counts as `within` counts it: one the clock has since gone back from by more than its limit is old.
+    Pure. */
+export function reelKitDue(reelKit, build, now) {
+  if (!reelKit) return true;
+  const thisBuild = reelKit.build === build?.build;
+  if (reelKit.state === "fresh" && thisBuild && within(reelKit.at, REEL_KIT_HELD_MS, now)) return false;
+  if (reelKit.state === "stale" && thisBuild) return false;
+  if (reelKit.state === "failed" && within(reelKit.at, REEL_KIT_RETRY_MS, now)) return false;
+  return !(reelKit.state === "failed" && reelKit.failures >= REEL_KIT_TRIES && within(reelKit.at, REEL_KIT_HELD_MS, now));
+}
+
+/** Upkeep's record of Reel Kit once the chore answered `got` on `build` at `now`: its stage, state and how far it has got, its failed
+    stages in a row (one more than the record before, `reelKit`, had, for a failure, else 0), when, and on which build. Pure. */
+export function afterReelKit(reelKit, got, build, now) {
+  return { stage: got.stage, state: got.state, done: got.done, total: got.total, failures: got.state === "failed" ? (reelKit?.failures ?? 0) + 1 : 0, at: new Date(now).toISOString(), build: build.build };
 }
 
 /** The run, without its line: the `next` it ends with, by design sections 5 and 6. `found` keeps what the run learned of the
@@ -342,26 +427,61 @@ async function decide(deps, found) {
     }
   }
 
-  // The choice to update.
-  const looked = readUpkeep(home).looked;
-  if (looked && within(looked.at, UPKEEP_LOOK_MS, now())) return "none";
+  // The choice to update, then Reel Kit's quiet chore: each wants the Mac quiet, asked once for both. The chore comes last, and only
+  // on a quiet run that takes no update. A stage can take twenty minutes and download hundreds of megabytes with the app's own
+  // programs: on a run that took the update, it would hold the update back by as long, and run those programs while the update swaps
+  // the bundle that holds them; and the finish and Studio Check, which a run that reaches here has done or passed over, are never held
+  // back by it. A run that ended earlier (not installed, the lock held, a fresh note, a live marker without upkeep's note, a finish)
+  // never comes here, so the chore is never in a finish nor beside the one-run lock. A marker that goes up after this run looked is
+  // quietStep's own look, once it holds Reel Kit's locks, so no stage is set up under it either.
+  const record = readUpkeep(home);
+  const lookDue = !(record.looked && within(record.looked.at, UPKEEP_LOOK_MS, now()));
+  const choreDue = reelKitDue(record.reelKit, build, now());
+  if (!lookDue && !choreDue) return "none";
   if (deps.quiet() !== "") return "none";
-  const answer = await deps.look({ updates: updatesOf(found.settings) });
-  return answer?.state === "newer" ? "update" : "none";
+  if (lookDue) {
+    const answer = await deps.look({ updates: updatesOf(found.settings) });
+    if (answer?.state === "newer") return "update";
+  }
+  if (!choreDue) return "none";
+  const got = await deps.reelKit({ root: found.settings?.root });
+  const after = readUpkeep(home);
+  writeUpkeep(home, { ...after, reelKit: afterReelKit(after.reelKit, got, build, now()) });
+  // Upkeep's log says what the stage came to, and a download's curl code when one failed (CI-5).
+  deps.tell(`Reel Kit: ${got.stage || "-"} ${got.state}${typeof got.code === "number" ? ` (curl ${got.code})` : ""}`);
+  return "none";
 }
 
 /** The signals that end upkeep's run from outside (launchd's at a log-out, a restart or a boot-out, and a hang-up), each with the
     code the program then ends with: 128 and the signal's number. */
 const ENDING_SIGNALS = [["SIGTERM", 143], ["SIGHUP", 129]];
 
-/** For the program's own start only, never for a test that calls upkeepMain: when SIGTERM or SIGHUP ends it, the one-run lock is let
-    go if this process holds it (around Studio Check; releaseRunLock takes away only a lock that names this process, so the engine's
-    own lock during a finish is left), and it ends with 143 or 129. It prints nothing: the run never says a second line. */
-export function letGoOnSignals({ home }) {
+/** For the program's own start only, never for a test that calls upkeepMain: when SIGTERM or SIGHUP ends it (`on`, process.on unless
+    given), Reel Kit's chore is told to stop (`chore.stop`) and waited for (`chore.running`), `waitMs` at most (CHORE_END_MS); then
+    the one-run lock is let go if this process holds it (around Studio Check; releaseRunLock takes away only a lock that names this
+    process, so the engine's own lock during a finish is left), and it ends (`exit`, process.exit unless given) with 143 or 129.
+    It waits for the chore because a stage killed half way would leave its curl running, its `.new` behind, and Reel Kit's install
+    lock and the worker lock naming a dead process, whose number, once used again, would read as live; told to stop, quietStep puts
+    back what its stage swapped in, takes away what it was building and lets both locks go before it answers. Ten seconds is well
+    inside launchd's own twenty before it kills. With no chore, or one not started, it ends at once. It prints nothing: the run never
+    says a second line. */
+export function letGoOnSignals({ home, chore = null, on = (signal, f) => process.on(signal, f), exit = (code) => process.exit(code), waitMs = CHORE_END_MS }) {
   for (const [signal, code] of ENDING_SIGNALS) {
-    process.on(signal, () => {
-      releaseRunLock({ home });
-      process.exit(code);
+    on(signal, () => {
+      const end = () => {
+        releaseRunLock({ home });
+        exit(code);
+      };
+      chore?.stop?.abort();
+      if (!chore?.running) return end();
+      let timer = null;
+      const waited = new Promise((done) => {
+        timer = setTimeout(done, waitMs);
+      });
+      Promise.race([Promise.resolve(chore.running).catch(() => {}), waited]).then(() => {
+        clearTimeout(timer);
+        end();
+      });
     });
   }
 }
@@ -386,9 +506,10 @@ async function upkeepRun(deps) {
  * Upkeep's command line: the exit code, or, for the run (no words), a promise of it. `deps` are `home`, Studio's home; `build`, what
  * buildOf gives for the app; `now`, a function that gives the time in ms; `env`, the environment; `kick`, which asks the import's
  * background job to look; and `say` and `sayError`, which print a line to standard output and standard error. The run also takes
- * `checkout`, and `kind`, `holder`, `takeLock`, `releaseLock`, `idle`, `quiet`, `finish`, `check`, `status` and `look`: what this Mac's
- * settings make it, the one-run lock's holder, the lock taken and let go, idleWhy's and quietWhy's lines, the engine's finish, Studio
- * Check, the local status (or null), and checkForUpdate's answer.
+ * `checkout`, and `kind`, `holder`, `takeLock`, `releaseLock`, `idle`, `quiet`, `finish`, `check`, `status`, `look`, `reelKit` and
+ * `tell`: what this Mac's settings make it, the one-run lock's holder, the lock taken and let go, idleWhy's and quietWhy's lines, the
+ * engine's finish, Studio Check, the local status (or null), checkForUpdate's answer, Reel Kit's quiet chore (reelKitChore's answer,
+ * given BRIMM Video's folder), and a line written to upkeep's log.
  */
 export function upkeepMain(argv, deps) {
   if (argv.length === 0) return upkeepRun(deps);
@@ -445,10 +566,12 @@ if (isMain(import.meta.url)) {
     sayError: (line) => process.stderr.write(`${line}\n`)
   };
   // Only the run loads Studio Check, the feed's check and setup's checks: begin, handed and ended stay quick. Only the run takes the
-  // one-run lock, so only the run lets it go when SIGTERM or SIGHUP ends it.
+  // one-run lock, so only the run lets it go when SIGTERM or SIGHUP ends it; and only the run starts Reel Kit's chore, which the
+  // handlers stop and wait for.
   if (argv.length === 0) {
-    letGoOnSignals({ home });
-    Object.assign(deps, await runDeps({ home, checkout, build, now, env: process.env }));
+    const chore = { stop: new AbortController(), running: null };
+    letGoOnSignals({ home, chore });
+    Object.assign(deps, await runDeps({ home, checkout, build, now, env: process.env, chore }));
   }
   process.exitCode = await upkeepMain(argv, deps);
 }

@@ -12,22 +12,26 @@
 // quietStep sets the version in use up with nobody there, for upkeep's quiet chore: one stage a call, each kept once it is made,
 // under Reel Kit's install lock and the Mac's worker lock, so that a Mac that is seldom quiet for long still gets there: a download
 // cut short goes on from its part at the next call, and one that came down whole in a stage that did not end is not fetched again.
+// kitInHand gives the chore its kit: the one already on this Mac at the pin, or the shared zip in BRIMM Video, unpacked into a folder
+// of this Mac's own; the zip being there at all is the switch.
 //
 // Nothing here reaches the network or starts a program by itself: `programs` are given (absolute paths: Studio's node, npm, ffmpeg
 // and ffprobe from findPrograms, curl, /bin/sh, tar, and ditto as `unzip`), `run` starts them and `fetch` downloads, by default
 // curlFetch's `curl -q -fsSL --proto =https --proto-redir =https` with its limits, through setup/install.js runProgram. Tests give
 // stand-ins for all of them.
 import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { updatingWhy } from "./busy.js";
 import { reelKitInstallLockOf as installLockFile, reelKitWorkerLockOf as workerLockOf, releaseEpisodeLock, runningRun, takeEpisodeLock } from "./detached.js";
+import { isWhole } from "./dropbox.js";
 import { caffeinate } from "./filing.js";
-import { PIN, kitDir, pinFrom, reelKitHome, venvPython, npxAsks } from "./reel-kit.js";
+import { PIN, filesUnder, kitDir, manifestFingerprint, pinFrom, reelKitHome, venvPython, npxAsks } from "./reel-kit.js";
+import { readDrop } from "./reel-kit-drop.js";
 import { isRunning } from "./run.js";
 import { runProgram } from "./setup/install.js";
-import { workFolder } from "./settings.js";
+import { rootGone, workFolder } from "./settings.js";
 import { INSTALL_WHY, STAGES, cutoutHeld, fault, ownFfmpegHere, pathsOf } from "./reel-kit-stages.js";
-import { commit, recoverAll, rollBack, takeAway, there } from "./reel-kit-swap.js";
+import { commit, kindOf, recoverAll, rollBack, takeAway, there } from "./reel-kit-swap.js";
 
 export { INSTALL_WHY };
 /** The ids of the steps, in the order they run. */
@@ -437,9 +441,86 @@ function dropParts(ctx) {
   }
 }
 
+/** The folder in BRIMM Video that holds the shared zip of Reel Kit: beside `.studio-status`, a dot folder, so that BRIMM Ops' scan
+    skips it, and outside every drop folder, which alone the import watches. */
+export const SHARED_KIT = ".reel-kit";
+
+/** The shared zip of the pin's Reel Kit in BRIMM Video (`root`): one zip, named by the pin's version. Jason puts it there, and every
+    laptop's upkeep sets that Reel Kit up from it, by itself (kitInHand). */
+export const sharedKitZip = (root, pin = PIN) => join(root, SHARED_KIT, `reel-kit-${pin.version}.zip`);
+
+/** Why what is at the shared zip's name is not taken: never a path. The chore only records that it failed (upkeep.js reelKitChore). */
+const SHARED_WHY = Object.freeze({
+  notFile: "What is in BRIMM Video in place of Reel Kit's zip isn't a file, so nothing was set up from it: ask Jason.",
+  unread: "Reel Kit's zip in BRIMM Video couldn't be read, so nothing was set up from it: ask Jason."
+});
+
+/** The kit already on this Mac at the pin, as a drop quietStep takes: { ok: true, kit, version, fingerprint, hyperframes, gsap, license },
+    or null. Its folder (kitDir, no link) and its licence beside it (a file) are there, and its fingerprint is the pin's, by the kit stage's
+    own look, which leaves out the real `__pycache__` folders Reel Kit's own check leaves; its HyperFrames and GSAP are the pin's. It is
+    not read with readDrop, which refuses a path inside `.toolchain`, where Studio keeps it. Never throws. */
+export function pinnedDropOf(home, pin = PIN) {
+  try {
+    const kit = kitDir(home, pin.version);
+    const license = pathsOf(home, pin, pin.version).license;
+    if (kindOf(kit) !== "folder" || kindOf(license) !== "file") return null;
+    const pycache = (rel) => basename(rel) === "__pycache__" && kindOf(join(kit, rel)) === "folder";
+    if (manifestFingerprint(filesUnder(kit, { skip: pycache })) !== pin.fingerprint) return null;
+    return { ok: true, kit, version: pin.version, fingerprint: pin.fingerprint, hyperframes: pin.hyperframes.version, gsap: pin.gsap.version, license };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The kit upkeep's quiet chore sets Reel Kit up from (upkeep.js reelKitChore), by the shared zip in BRIMM Video (`root`), which is the
+ * switch: Jason's yes to put it there is his yes to set that Reel Kit up on every laptop, a stage at each quiet moment, and with it
+ * gone nothing more is set up, whatever is on the Mac. Never throws. One of, in this order:
+ * - { from: "none" }: `home` or `root` is not a whole path, BRIMM Video is gone (rootGone), or nothing is at sharedKitZip(root, pin).
+ * - { from: "refused", why }: something there that is not a plain file (a folder, a link): never a folder of files, or what a link
+ *   leads to.
+ * - { from: "here", drop }: the kit on this Mac at the pin (pinnedDropOf), so the zip is not read again for each stage.
+ * - { from: "not-yet" }: Dropbox has not brought the zip down whole (`whole`, dropbox.js isWhole), and nothing of it is read.
+ * - Otherwise readDrop unpacks it (with `unzip`, ditto by default) into a folder of this Mac's own,
+ *   `<work folder>/.toolchain/incoming/<random>`, never beside it, and reads it there: its refusal is { from: "refused", why }, that
+ *   folder taken away; else { from: "shared", drop }, `drop.scratch` that folder, for the caller to take away (takeAwayScratch).
+ * Nothing is run from Dropbox, and whether what came down is set up at all is the pin's to say, inside the signed app, through
+ * installPlan: an installed Mac takes only the fingerprint Studio pins.
+ */
+export function kitInHand({ home, root, pin = PIN, whole = isWhole, unzip } = {}) {
+  try {
+    if (typeof home !== "string" || !isAbsolute(home)) return { from: "none" };
+    if (typeof root !== "string" || !isAbsolute(root) || rootGone(root)) return { from: "none" };
+    const zip = sharedKitZip(root, pin);
+    let found;
+    try {
+      found = lstatSync(zip);
+    } catch (e) {
+      return e?.code === "ENOENT" || e?.code === "ENOTDIR" ? { from: "none" } : { from: "refused", why: SHARED_WHY.unread };
+    }
+    if (!found.isFile()) return { from: "refused", why: SHARED_WHY.notFile };
+    const here = pinnedDropOf(home, pin);
+    if (here) return { from: "here", drop: here };
+    if (!whole(zip)) return { from: "not-yet" };
+    let drop;
+    try {
+      drop = readDrop(zip, { home, ...(unzip ? { unzip } : {}) });
+    } catch {
+      return { from: "refused", why: SHARED_WHY.unread };
+    }
+    if (!drop?.ok) {
+      takeAwayScratch(home, drop);
+      return { from: "refused", why: drop?.why || SHARED_WHY.unread };
+    }
+    return { from: "shared", drop };
+  } catch {
+    return { from: "refused", why: SHARED_WHY.unread };
+  }
+}
+
 /** Sets the pinned Reel Kit up with nobody there, one stage a call (Jason's "By itself, quietly"): upkeep's quiet chore calls it on a
-    quiet run that takes no update, with the kit in hand (`drop`: reel-kit-drop.js readDrop, of the kit on this Mac or of the shared
-    zip). Resolves `{ state, stage, why, done, total, code }` and never throws. `state` is "fresh" (Reel Kit is whole, and nothing
+    quiet run that takes no update, with the kit in hand (`drop`: kitInHand's, the kit on this Mac at the pin, or the shared zip as
+    reel-kit-drop.js readDrop read it). Resolves `{ state, stage, why, done, total, code }` and never throws. `state` is "fresh" (Reel Kit is whole, and nothing
     changed: QUIET_WHY.whole), "done" (`stage` was set up and kept), "skipped" (`why` QUIET_WHY's noKit, busy or updating: nothing was
     done), "waiting" (room, slice or stopped: `stage` waits), "failed" (installPlan's refusal, or the stage's own line, INSTALL_WHY's)
     or "stale" (what came down is not what the pin names, which only a new build follows, so the chore does not try it again on this

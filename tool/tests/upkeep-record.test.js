@@ -26,7 +26,7 @@ import { upkeepMain } from "../upkeep.js";
 
 const NOW = Date.parse("2026-12-05T14:00:00.000Z");
 const INSTALLED = { mode: "installed", version: "1.0.0", build: 5, commit: "0123456789abcdef0123456789abcdef01234567", short: "0123456", feed: "https://updates.example.invalid/appcast.xml", channel: "stable", support: "", broken: false };
-const EMPTY = { version: 1, finish: null, outcome: null, looked: null };
+const EMPTY = { version: 1, finish: null, outcome: null, looked: null, reelKit: null };
 const USAGE = "Say: node upkeep.js, or node upkeep.js begin, or node upkeep.js handed, or node upkeep.js ended --code <code>";
 
 /** Runs `fn` with a new home folder, and takes the folder away after. */
@@ -72,10 +72,62 @@ describe("upkeep's record and its note", () => {
 
   it("a record that was written reads back as it was", () => {
     withHome((home) => {
-      const record = { version: 1, finish: { build: 5, failures: 2, unrecorded: false, at: "2026-12-05T13:00:00.000Z" }, outcome: { code: "timeout", build: 5, at: "2026-12-05T12:00:00.000Z" }, looked: { at: "2026-12-05T12:00:00.000Z" } };
+      const record = { version: 1, finish: { build: 5, failures: 2, unrecorded: false, at: "2026-12-05T13:00:00.000Z" }, outcome: { code: "timeout", build: 5, at: "2026-12-05T12:00:00.000Z" }, looked: { at: "2026-12-05T12:00:00.000Z" }, reelKit: null };
       assert.equal(writeUpkeep(home, record), true);
       assert.deepEqual(readUpkeep(home), record);
       assert.equal(readFileSync(upkeepFile(home), "utf8").endsWith("\n"), true);
+    });
+  });
+
+  it("keeps Reel Kit's record through every other write, and reads one that will not do as null", () => {
+    withHome((home) => {
+      const reelKit = { stage: "models", state: "failed", done: 6, total: 11, failures: 2, at: "2026-12-05T13:30:00.000Z", build: 5 };
+      assert.equal(writeUpkeep(home, { ...readUpkeep(home), reelKit }), true);
+      assert.deepEqual(readUpkeep(home).reelKit, reelKit);
+      // Each other write spreads the record it read, as upkeep's run, `ended` and a finish do: Reel Kit's is kept, field for field.
+      const at = new Date(NOW).toISOString();
+      assert.equal(writeUpkeep(home, { ...readUpkeep(home), outcome: { code: "ok", build: 5, at }, looked: { at } }), true);
+      assert.deepEqual(readUpkeep(home), { version: 1, finish: null, outcome: { code: "ok", build: 5, at }, looked: { at }, reelKit });
+      const ended = run(home, ["ended", "--code", "download"]);
+      assert.equal(ended.code, 0);
+      assert.deepEqual(readUpkeep(home).reelKit, reelKit);
+      assert.equal(readUpkeep(home).outcome.code, "download");
+      // The file stays version 1.
+      assert.equal(JSON.parse(readFileSync(upkeepFile(home), "utf8")).version, 1);
+
+      // Each of quietStep's states reads back, a stale one too, and so does a stage of "" (nothing set up yet).
+      for (const state of ["fresh", "done", "skipped", "waiting", "failed", "stale"]) {
+        const one = { ...reelKit, state, stage: state === "skipped" ? "" : "hyperframes" };
+        writeUpkeep(home, { ...readUpkeep(home), reelKit: one });
+        assert.deepEqual(readUpkeep(home).reelKit, one, state);
+      }
+
+      // One that will not do reads as null, and the rest of the record as it was.
+      const kept = readUpkeep(home);
+      for (const bad of [
+        { done: 12, total: 11 },
+        { state: "maybe" },
+        { stage: "Models" },
+        { stage: "a-stage" },
+        { stage: "x".repeat(21) },
+        { done: -1 },
+        { total: 1.5 },
+        { failures: "2" },
+        { at: "yesterday" },
+        { at: "2026-12-05T13:30:00Z" },
+        { build: 0 },
+        { build: "5" }
+      ]) {
+        mkdirSync(dirname(upkeepFile(home)), { recursive: true });
+        writeFileSync(upkeepFile(home), `${JSON.stringify({ ...kept, reelKit: { ...reelKit, ...bad } })}\n`);
+        assert.deepEqual(readUpkeep(home), { ...kept, reelKit: null }, JSON.stringify(bad));
+      }
+      for (const bad of ["fresh", [], 11]) {
+        writeFileSync(upkeepFile(home), `${JSON.stringify({ ...kept, reelKit: bad })}\n`);
+        assert.equal(readUpkeep(home).reelKit, null, JSON.stringify(bad));
+      }
+      // The empty record's is null.
+      assert.equal(EMPTY.reelKit, null);
     });
   });
 

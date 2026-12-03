@@ -4,7 +4,8 @@
 //   reelkit install "<download>" [--yes]   a Reel Kit download she dragged into her chat. Without --yes it says, step by step, what setting it
 //                                          up would do (reel-kit-install.js installPlan), then that nothing is installed until Jason says yes,
 //                                          and writes nothing. With --yes (Jason's yes, in chat) it starts the install detached and returns.
-//   reelkit status                         how that install is going: at work and at which step, done with what it did, or why it stopped.
+//   reelkit status                         how that install is going: at work and at which step, done with what it did, or why it stopped;
+//                                          or how far upkeep's quiet chore, which sets Reel Kit up by itself, has got (upkeep's record).
 //   reelkit --now install "<download>"     the detached half (in no help): it holds a lock of its own for the whole Mac, so two installs never
 //                                          run at once, reads the download again, plans it again and runs it (runInstall), and leaves its
 //                                          result for `reelkit status`. Only Studio starts it: under Claude Code it is refused.
@@ -91,6 +92,7 @@ import { workFolder } from "./settings.js";
 import { releaseEpisodeLock, runningRun, startDetached, takeEpisodeLock } from "./detached.js";
 import { caffeinate, thisCheckout } from "./filing.js";
 import { findPrograms } from "./unedited.js";
+import { readUpkeep } from "./upkeep-record.js";
 
 /** A version as it is said after "Reel Kit": with its space, or nothing when it isn't known. */
 const v = (version) => (version ? ` ${version}` : "");
@@ -111,6 +113,8 @@ export const INSTALL_SAY = Object.freeze({
   none: "Reel Kit hasn't been set up from a download on this Mac.",
   busy: `Reel Kit is working on an edit on this Mac, so nothing was set up. Once it's done (say "how are the Reel Kit edits going?" to follow it), drag the download into this chat again.`,
   beside: (version, inUse) => `Reel Kit ${version} is installed beside ${inUse}. It is used once its pin is merged and its checks pass.`,
+  quiet: (version, done, total) => `Reel Kit${v(version)} is being set up on this Mac by itself, a part at a time while the Mac is quiet: ${done} of ${total} parts are done.`,
+  stale: (version) => `Reel Kit${v(version)} waits on this Mac for a newer BRIMM Video Studio: one of the files it needs is no longer the one this version names. Ask Jason.`,
 });
 
 /** How long a start may wait for its detached half to take the lock before `status` says it stopped. */
@@ -164,6 +168,12 @@ const writeInstallResult = (home, result) => writeWhole(installResultFile(home),
 
 /** The live run that holds the install's lock, or null. */
 const installRunning = (ctx) => runningRun(ctx.home, "", ctx.alive, installLockFile(ctx.home));
+
+/** What upkeep's quiet chore last came to on this Mac (upkeep-record.js: { stage, state, done, total, … }), or null. */
+const quietOf = (ctx) => readUpkeep(ctx.home).reelKit;
+/** Whether upkeep's quiet chore is under way: some of Reel Kit's parts set up and some not, and not stale, which waits for a newer
+    build and so is not being set up. */
+const underWay = (quiet) => Boolean(quiet) && quiet.state !== "stale" && quiet.total > 0 && quiet.done < quiet.total;
 
 /** What a test gives in place of this Mac's own. */
 const kitOf = (ctx) => ctx.deps?.reelKit ?? {};
@@ -313,12 +323,27 @@ export async function installNow(ctx, words, help) {
 }
 
 /** `reelkit status`: the install's state. At work (and at which step), starting, done with its lines (and Reel Kit's credit line, the
-    first time it is said), failed with why, or none. Writes nothing but that the credit line was said. */
+    first time it is said), failed with why, or none. Before the install's result, what upkeep's quiet chore came to, since it writes
+    no install result: waiting for a newer build (stale), under way (how many parts of how many are done), or, with Reel Kit ready and
+    no install result, set up. Writes nothing but that the credit line was said. */
 export async function statusCommand(ctx) {
   const result = readInstallResult(ctx.home);
   const version = typeof result?.kit === "string" ? result.kit : "";
   if (installRunning(ctx)) {
     ctx.say(INSTALL_SAY.atWork(version, result?.state === "at work" && typeof result.step === "string" ? result.step : ""));
+    return 0;
+  }
+  const quiet = quietOf(ctx);
+  if (quiet?.state === "stale") {
+    ctx.say(INSTALL_SAY.stale(PIN.version));
+    return 0;
+  }
+  if (underWay(quiet)) {
+    ctx.say(INSTALL_SAY.quiet(PIN.version, quiet.done, quiet.total));
+    return 0;
+  }
+  if (!result && reelKitReady(ctx.home, { alive: ctx.alive })) {
+    ctx.say(INSTALL_SAY.done(PIN.version));
     return 0;
   }
   if (!result) {
@@ -580,10 +605,11 @@ function startWords(words) {
   return keys && keys.length ? { keys, mode } : null;
 }
 
-/** "" when this Mac's Reel Kit may run a job (reel-kit-install.js reelKitReady), else her line: being set up, or not set up. */
+/** "" when this Mac's Reel Kit may run a job (reel-kit-install.js reelKitReady), else her line: being set up (an install runs, or
+    upkeep's quiet chore is under way, which is true between its parts too), or not set up. */
 function notReady(ctx) {
   if (reelKitReady(ctx.home, { alive: ctx.alive })) return "";
-  return installRunning(ctx) ? EDIT_SAY.settingUp : EDIT_SAY.notSetUp;
+  return installRunning(ctx) || underWay(quietOf(ctx)) ? EDIT_SAY.settingUp : EDIT_SAY.notSetUp;
 }
 
 /** Start the detached half `reelkit --now <folder> <args…>`: the pid of the run it started, or undefined. */

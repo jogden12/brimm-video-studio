@@ -5,17 +5,18 @@
 // tests/reel-kit-world.js, whose programs are stand-ins and whose fetch serves made-up bytes. It runs on Linux too.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { binDir, hfCli, kitDir, npxShim, reelKitHome } from "../reel-kit.js";
+import { PIN, binDir, hfCli, kitDir, npxShim, reelKitHome } from "../reel-kit.js";
 import { workFolder } from "../settings.js";
 import { idleWhy, markUpdating } from "../busy.js";
 import { takeEpisodeLock } from "../detached.js";
 import { FREE_FLOOR } from "../health.js";
 import { pathsOf } from "../reel-kit-stages.js";
+import { DROP_WHY } from "../reel-kit-drop.js";
 import {
-  INSTALL_WHY, QUIET_FLOOR, QUIET_ORDER, QUIET_ROOM, QUIET_STEP_MS, QUIET_WHY, cutoutReady, installLockFile, installPlan, installUnfinishedFile,
-  quietStep, reelKitReady, runCaptured, workerLockOf
+  INSTALL_WHY, QUIET_FLOOR, QUIET_ORDER, QUIET_ROOM, QUIET_STEP_MS, QUIET_WHY, SHARED_KIT, cutoutReady, installLockFile, installPlan, installUnfinishedFile,
+  kitInHand, pinnedDropOf, quietStep, reelKitReady, runCaptured, sharedKitZip, takeAwayScratch, workerLockOf
 } from "../reel-kit-install.js";
 import { NODE, leftovers, sha, world } from "./reel-kit-world.js";
 
@@ -629,5 +630,207 @@ describe("quietStep: Reel Kit set up one stage a call with nobody there", () => 
     events.length = 0;
     assert.equal((await step(w, watched)).state, "fresh");
     assert.deepEqual(events, ["run"]);
+  });
+});
+
+/** A zip's first bytes as readDrop looks at them (a local file header's signature), and nothing more: no test unpacks it, since the
+    unzip stand-in puts the world's made-up download where it was asked to. */
+const ZIPPED = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(60)]);
+
+/** BRIMM Video's folder beside the world `w`'s home, with the shared zip of the pin's version in it unless `zip` is false: { root, zip }. */
+function shared(w, { zip = true } = {}) {
+  const root = join(w.root, "BRIMM Video");
+  mkdirSync(root, { recursive: true });
+  const at = sharedKitZip(root, w.pin);
+  if (zip) {
+    mkdirSync(dirname(at), { recursive: true });
+    writeFileSync(at, ZIPPED);
+  }
+  return { root, zip: at };
+}
+
+/** An unzip as readDrop calls it, (zip, into): it writes each call down and puts the world's made-up download (the plugin folder, with
+    skills/reel-kit and its LICENSE) into `into`; `change`, when given, then changes what it put there. */
+function unzipOf(w, change) {
+  const calls = [];
+  const unzip = (zip, into) => {
+    calls.push([zip, into]);
+    cpSync(join(w.root, "download"), into, { recursive: true });
+    change?.(into);
+  };
+  return { calls, unzip };
+}
+
+/** Everything under a folder, by its path from it: "folder", or a file's SHA-256. */
+function filesOf(dir) {
+  const seen = {};
+  const walk = (at, rel) => {
+    for (const name of readdirSync(at).sort()) {
+      const path = join(at, name);
+      const relPath = rel ? `${rel}/${name}` : name;
+      if (lstatSync(path).isDirectory()) {
+        seen[relPath] = "folder";
+        walk(path, relPath);
+      } else seen[relPath] = sha(readFileSync(path));
+    }
+  };
+  walk(dir, "");
+  return seen;
+}
+
+describe("the shared zip: Reel Kit's switch, and the kit in hand for upkeep's chore", () => {
+  it("names the shared zip by the pin's version, in BRIMM Video's .reel-kit folder", () => {
+    const w = world();
+    assert.equal(SHARED_KIT, ".reel-kit");
+    assert.equal(sharedKitZip("/R", w.pin), join("/R", ".reel-kit", `reel-kit-${w.pin.version}.zip`));
+    assert.equal(sharedKitZip("/R"), join("/R", ".reel-kit", `reel-kit-${PIN.version}.zip`));
+    assert.equal(sharedKitZip("/R", { ...w.pin, version: "1.3.0" }), join("/R", ".reel-kit", "reel-kit-1.3.0.zip"));
+  });
+
+  it("the zip is the switch: none there, not a file, or not yet whole changes nothing", async () => {
+    const w = world();
+    const { root, zip } = shared(w, { zip: false });
+    const seen = [];
+    const whole = (path) => (seen.push(path), false);
+    const { calls, unzip } = unzipOf(w);
+    const hand = (more = {}) => kitInHand({ home: w.home, root, pin: w.pin, whole, unzip, ...more });
+    // No .reel-kit folder, then nothing at the zip's name in it: none.
+    assert.deepEqual(hand(), { from: "none" });
+    mkdirSync(dirname(zip));
+    assert.deepEqual(hand(), { from: "none" });
+    // A BRIMM Video that is gone, a file, or not a whole path; a home that is not one: none.
+    writeFileSync(join(w.root, "a file"), "");
+    for (const gone of [join(w.root, "gone"), join(w.root, "a file"), "BRIMM Video", "", undefined]) assert.deepEqual(hand({ root: gone }), { from: "none" }, String(gone));
+    writeFileSync(zip, ZIPPED);
+    for (const home of ["relative/home", undefined]) assert.deepEqual(hand({ home }), { from: "none" }, String(home));
+    rmSync(zip);
+
+    // Something at the zip's name that is not a plain file, a folder of files or a link: refused, in one line with no path.
+    mkdirSync(join(zip, "skills", "reel-kit"), { recursive: true });
+    writeFileSync(join(zip, "skills", "reel-kit", "SKILL.md"), "---\nname: reel-kit\n---\n");
+    let got = hand();
+    assert.equal(got.from, "refused");
+    assert.match(got.why, /\S/);
+    assert.doesNotMatch(got.why, /\//);
+    rmSync(zip, { recursive: true });
+    writeFileSync(join(w.root, "elsewhere.zip"), ZIPPED);
+    symlinkSync(join(w.root, "elsewhere.zip"), zip);
+    got = hand();
+    assert.equal(got.from, "refused");
+    assert.doesNotMatch(got.why, /\//);
+    rmSync(zip);
+    assert.deepEqual([seen, calls], [[], []]);
+
+    // A zip Dropbox has not brought down whole: not yet, and nothing of it is unpacked or read.
+    writeFileSync(zip, ZIPPED);
+    assert.deepEqual(hand(), { from: "not-yet" });
+    assert.deepEqual(seen, [zip]);
+    assert.deepEqual(calls, []);
+
+    // The kit set up on this Mac at the pin, and the zip taken away: the switch is off, whatever is on this Mac.
+    await upTo(w, "kit");
+    rmSync(zip);
+    assert.deepEqual(hand(), { from: "none" });
+    assert.deepEqual(calls, []);
+    assert.ok(!existsSync(join(workFolder(w.home), ".toolchain", "incoming")));
+  });
+
+  it("a kit already on this Mac at the pin is used, and the zip is not read", async () => {
+    const w = world();
+    const { root } = shared(w);
+    await upTo(w, "kit");
+    const seen = [];
+    const whole = (path) => (seen.push(path), true);
+    const { calls, unzip } = unzipOf(w);
+    const hand = () => kitInHand({ home: w.home, root, pin: w.pin, whole, unzip });
+    const here = { ok: true, kit: kitDir(w.home, "1.2.0"), version: "1.2.0", fingerprint: w.pin.fingerprint, hyperframes: w.pin.hyperframes.version, gsap: w.pin.gsap.version, license: pathsOf(w.home, w.pin, "1.2.0").license };
+    assert.deepEqual(hand(), { from: "here", drop: here });
+    assert.deepEqual(pinnedDropOf(w.home, w.pin), here);
+    assert.deepEqual([seen, calls], [[], []]);
+    // The kit stage's own look takes it as here.
+    assert.equal(installPlan({ home: w.home, drop: here, pin: w.pin, mode: "dev" }).steps.find((s) => s.id === "kit").needed, false);
+    // Reel Kit's own check leaves __pycache__ folders in the kit: they change nothing, as in the kit stage's own look.
+    mkdirSync(join(here.kit, "pipeline", "__pycache__"));
+    writeFileSync(join(here.kit, "pipeline", "__pycache__", "common.cpython-312.pyc"), "bytecode the check's Python wrote");
+    assert.deepEqual(hand(), { from: "here", drop: here });
+    assert.deepEqual([seen, calls], [[], []]);
+    // A kit with no licence beside it is not here.
+    const licence = readFileSync(here.license);
+    rmSync(here.license);
+    assert.equal(pinnedDropOf(w.home, w.pin), null);
+    writeFileSync(here.license, licence);
+    assert.deepEqual(pinnedDropOf(w.home, w.pin), here);
+    // No kit at this pin's version, or none on this Mac at all: nothing here.
+    assert.equal(pinnedDropOf(w.home, { ...w.pin, version: "1.3.0" }), null);
+    assert.equal(pinnedDropOf(join(w.root, "another home"), w.pin), null);
+    // A kit with a file that is not the pin's: the zip is unpacked and read in its place.
+    appendFileSync(join(here.kit, "SKILL.md"), "\nchanged\n");
+    assert.equal(pinnedDropOf(w.home, w.pin), null);
+    const got = hand();
+    assert.equal(got.from, "shared");
+    assert.equal(got.drop.fingerprint, w.pin.fingerprint);
+    assert.equal(seen.length, 1);
+    assert.equal(calls.length, 1);
+    takeAwayScratch(w.home, got.drop);
+  });
+
+  it("unpacks the zip into a folder of this Mac's own, never beside it, and reads it there", () => {
+    const w = world();
+    const { root, zip } = shared(w);
+    const before = filesOf(root);
+    const { calls, unzip } = unzipOf(w);
+    const got = kitInHand({ home: w.home, root, pin: w.pin, whole: () => true, unzip });
+    assert.equal(got.from, "shared");
+    assert.equal(calls.length, 1);
+    const [from, into] = calls[0];
+    assert.equal(from, zip);
+    assert.ok(into.startsWith(`${join(workFolder(w.home), ".toolchain", "incoming")}/`), into);
+    assert.ok(!into.startsWith(root), into);
+    assert.equal(got.drop.ok, true);
+    assert.equal(got.drop.scratch, into);
+    assert.equal(got.drop.kit, join(into, "skills", "reel-kit"));
+    assert.equal(got.drop.version, "1.2.0");
+    assert.equal(got.drop.fingerprint, w.pin.fingerprint);
+    // BRIMM Video is as it was: nothing is written beside the zip, nor anywhere in it.
+    assert.deepEqual(filesOf(root), before);
+    // The scratch is the caller's to take away, as the chore does after its stage.
+    takeAwayScratch(w.home, got.drop);
+    assert.ok(!existsSync(into));
+  });
+
+  it("a zip whose kit is not the pin's is refused, and nothing is set up", async () => {
+    const w = world();
+    const { root } = shared(w);
+    const r = recorded(w);
+    // One file of the unpacked kit is not the pinned one's.
+    const { unzip } = unzipOf(w, (into) => appendFileSync(join(into, "skills", "reel-kit", "fx", "LIBRARY.md"), "\nchanged\n"));
+    const got = kitInHand({ home: w.home, root, pin: w.pin, whole: () => true, unzip });
+    assert.equal(got.from, "shared");
+    assert.notEqual(got.drop.fingerprint, w.pin.fingerprint);
+    try {
+      // As upkeep's chore calls it, on an installed Mac, which takes only the fingerprint Studio pins; and on a dev Mac, by the test's pin.
+      const installed = await quietStep({ home: w.home, drop: got.drop, programs: w.programs, run: r.run, fetch: r.fetch, free: () => 1e15, keepAwake: () => {} });
+      assert.deepEqual(installed, { state: "failed", stage: "", why: INSTALL_WHY.untested, done: 0, total: 0, code: null });
+      const dev = await step(w, { drop: got.drop, run: r.run, fetch: r.fetch });
+      assert.deepEqual(dev, { state: "failed", stage: "", why: INSTALL_WHY.sameVersion("1.2.0"), done: 0, total: 0, code: null });
+    } finally {
+      takeAwayScratch(w.home, got.drop);
+    }
+    assert.deepEqual(r.calls, []);
+    assert.ok(!existsSync(kitDir(w.home, "1.2.0")));
+    assert.ok(noLocks(w));
+    assert.ok(!existsSync(got.drop.scratch));
+
+    // A zip that can't be opened, or that holds no Reel Kit: refused in readDrop's own line, and what it was unpacked into taken away.
+    const cases = [
+      [DROP_WHY.unzip, () => {
+        throw new Error("ditto could not unpack the zip");
+      }],
+      [DROP_WHY.noSkill, () => {}]
+    ];
+    for (const [why, bad] of cases) {
+      assert.deepEqual(kitInHand({ home: w.home, root, pin: w.pin, whole: () => true, unzip: bad }), { from: "refused", why });
+      assert.deepEqual(readdirSync(join(workFolder(w.home), ".toolchain", "incoming")), [], why);
+    }
   });
 });
