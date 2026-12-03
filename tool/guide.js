@@ -428,8 +428,9 @@ function reelsStep(reels, checking, rendered = new Set()) {
 
 /** The states of a Reel Kit edit as the guide reads them (reelKitEdits): the worker's (reel-kit-worker.js statusOf: queued, working, stopped,
     storyboard, ready, failed), Studio's render (`rendering` while it runs, `rendered` once done, and of a ready one `refused` where the render's own
-    check refuses it, reel-kit-render.js renderWhy, and `render-failed` where its last render kept nothing), `opened` once the app has opened it
-    (Task 17), and `unread` where none can be read. */
+    check refuses it, reel-kit-render.js renderWhy, and `render-failed` where its last render kept nothing, but for one stopped from outside or
+    that gave up waiting for the Mac, which is ready again, RENDER_AGAIN), `opened` once the app has opened it (Task 17), and `unread` where none
+    can be read. */
 export const REEL_KIT_STATES = Object.freeze(["queued", "working", "rendering", "stopped", "storyboard", "ready", "opened", "refused", "render-failed", "rendered", "failed", "unread"]);
 /** What the record's list of projects says of a Reel Kit edit, and of one kept for an earlier kind: reel-kit-project.js MAKER and app.js KEPT,
     which a test holds these to. They are said here, not imported, so that guide.js, which app.js imports, imports neither app.js nor Reel Kit's
@@ -451,14 +452,15 @@ const partOrder = (key) => (key === "main" ? 0 : Number(key.slice(5)));
     render that failed whether Reel Kit's own checks failed it (`qa`). */
 const kitFact = (key, state, more = {}) => ({ key, state, step: "", usage: false, qa: false, ...more });
 
+/** The ends of a last render that leave an edit ready to render again (reel-kit-render.js: "stopped" by a signal, "waited" for the Mac too long).
+    Its other ends of a ready edit ("qa", "time", "error", "planted", "odd", "record") are render-failed; "own" fails the edit itself. */
+const RENDER_AGAIN = new Set(["stopped", "waited"]);
+
 /** The state of the edit `entry` (its record's entry) from what was seen of it (`seen`: { status, state, rendering, refused, opened }, the worker's
     statusOf of its folder, its studio.json as read, whether a run renders it now, reel-kit-render.js renderingBy, for a ready one why a render
     would refuse it, renderWhy, "" when it would not, and whether Studio's own mark says it opened the project in the app, reel-kit-worker.js
     wasOpened). An edit opened in the app (its entry's state, or a time it opened, or Studio's mark) is `opened` from ready on, but a render done
     is rendered. */
-/** The ends of a last render that leave an edit ready to render again (reel-kit-render.js: "stopped" by a signal, "waited" for the Mac too long). */
-const RENDER_AGAIN = new Set(["stopped", "waited"]);
-
 function kitState(key, entry, seen) {
   const status = seen && typeof seen === "object" ? seen.status : null;
   if (seen && seen.rendering === true) return kitFact(key, "rendering");
