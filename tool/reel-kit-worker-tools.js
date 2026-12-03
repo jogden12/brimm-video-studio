@@ -2,7 +2,7 @@
 //
 // The worker is Studio's first headless Claude Code run with tools, so it is held four ways, each on its own (gotchas, "Claude Code's
 // sandbox is not a secret store: test each layer"): the permission lists (the allow and deny lists in its settings file, and `--disallowedTools`
-// on the command line: never `--allowedTools`, so a settings file Claude Code passes over leaves nothing allowed), the mode that refuses anything not on them without asking (`dontAsk`; but Claude Code itself allows a sandboxed Bash command none of whose words holds an `=`, after its deny rules: `autoAllowBashIfSandboxed`, Jason's A1), a PreToolUse hook,
+// on the command line: never `--allowedTools`, so a settings file Claude Code passes over leaves nothing allowed), the mode that refuses anything not on them without asking (`dontAsk`; but Claude Code itself allows a sandboxed Bash command none of whose words holds an `=`, after its deny rules, unless it calls the command too complex: `autoAllowBashIfSandboxed`, Jason's A1; ODD_SPACE, RANGE), a PreToolUse hook,
 // tool/reel-kit/worker-guard.mjs, that answers every call by `workerDecision`, and Claude Code's own OS sandbox around every command
 // (workerSandbox): no network, writes only in the project, the run's temp folder and its folder for Claude Code's temp files (claudeTmp),
 // no reads of the gated places or, outside the home, of OUTSIDE_HOME_READS. The sandbox is the
@@ -11,7 +11,7 @@
 // and nothing is let out of it: the worker's npx asks Studio, and Studio runs every HyperFrames call itself, under its own profile and
 // by this same table (hfDecision below; reel-kit-hf.js). The lists and the hook's table both come from WORKER_TOOLS, so they cannot drift; the hook is the stricter of
 // the two, as it judges every path by its real path. It never says "allow": a call it lets pass is still the lists' to allow, or, for a
-// sandboxed Bash command with no `=` word, Claude Code's own (A1).
+// sandboxed Bash command with no `=` word that Claude Code does not call too complex (ODD_SPACE, RANGE), Claude Code's own (A1).
 //
 // What it allows, and nothing else:
 //   - Read, Glob and Grep inside the project folder and the kit (KIT, read only); Write and Edit inside the project, but never Studio's own
@@ -886,7 +886,8 @@ function allows(input, ctx) {
 }
 
 /** The hook's answer to a tool call: `{ decision: "pass" }` when the table allows it (the hook then says nothing, and the permission lists,
-    which allow the same, decide, or for a sandboxed Bash command none of whose words holds an `=` Claude Code allows it itself, A1),
+    which allow the same, decide, or for a sandboxed Bash command none of whose words holds an `=` Claude Code allows it itself unless it calls the command
+    too complex, A1, ODD_SPACE, RANGE),
     or `{ decision: "deny", reason }`. `ctx` is `{ project, kit, rkHome, bin }`, as WORKER_TOOLS takes it.
     Anything it cannot judge is refused. */
 export function workerDecision(input, ctx) {
@@ -1042,7 +1043,8 @@ export function workerSandbox({ checkout, project, kit, rkHome, facts, tmp, clau
 /** The worker's settings file, as Studio writes it outside the project (reel-kit-worker.js settingsFileOf), where the worker cannot rewrite
     it: the PreToolUse hook in exec form (no shell: each path one argument as it is), blocking the call when it cannot run (onFailure, as her
     folder's guard: studio.js settingsOf); the permission lists of WORKER_TOOLS in the mode that refuses anything not on them without asking
-    (but a sandboxed Bash command none of whose words holds an `=`, which Claude Code allows itself after the deny rules, A1);
+    (but a sandboxed Bash command none of whose words holds an `=`, which Claude Code allows itself after the deny rules unless it calls
+    the command too complex, A1, ODD_SPACE, RANGE);
     the bypass and auto modes off; Claude Code's /feedback and its transcript-share survey off; the helper agents on the worker's model;
     memory, dreams and skills' shell off; hooks said to be on; and every command in Claude Code's sandbox (workerSandbox). Only keys Claude Code knows: in `-p` a settings file that fails its check is
     passed over without a word; the allow rules are only here (workerArgs gives only the deny list's bare tool names), so nothing is allowed then. */
