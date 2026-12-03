@@ -21,7 +21,7 @@ import { setUpFile } from "../set-up.js";
 import { readSettings, settingsFile, updatesOf, writeSettings } from "../settings.js";
 import { APP_FILE, BUNDLE_ID, TRASH_STAGE, installRoot, resultFile } from "../take-over-copies.js";
 import { NEW_NAME, OLD_NAME, oldAside } from "../take-over-swap.js";
-import { COPY_CHILD_MS, MARK_EVERY_MS, SETTLE_MS, TAKE_OVER_EVERY_MS, TAKE_OVER_LIMIT_MS, TAKE_OVER_SAY as SAY, UPKEEP_LABEL, finishAt, finishOf, holdSignals, takeOverMain } from "../take-over.js";
+import { COPY_CHILD_MS, COPY_TIMED_OUT, MARK_EVERY_MS, SETTLE_MS, TAKE_OVER_EVERY_MS, TAKE_OVER_LIMIT_MS, TAKE_OVER_SAY as SAY, UPKEEP_LABEL, dittoCopy, finishAt, finishOf, holdSignals, takeOverMain } from "../take-over.js";
 import { removeNote, upkeepNoteFile, writeNote } from "../upkeep-record.js";
 
 /** The made-up clock's start. */
@@ -964,7 +964,43 @@ describe("take-over.js swap", () => {
     assert.ok(COPY_CHILD_MS < UPDATING_HOLD_MS, `the copy may run ${COPY_CHILD_MS} ms, past the marker's ${UPDATING_HOLD_MS}`);
     // The real copy is ditto with that limit, ended by KILL at once, so nothing is added to it.
     const text = readFileSync(new URL("../take-over.js", import.meta.url), "utf8");
-    assert.match(text, /spawnSync\("\/usr\/bin\/ditto", \[from, to\], \{[^}]*timeout: COPY_CHILD_MS, killSignal: "SIGKILL" \}\)/);
+    assert.match(text, /run\("\/usr\/bin\/ditto", \[from, to\], \{[^}]*timeout: COPY_CHILD_MS, killSignal: "SIGKILL" \}\)/);
+    const start = text.slice(text.indexOf("if (isMain(import.meta.url)) {"));
+    assert.match(start, /\n\s+copy: \(from, to\) => dittoCopy\(from, to\),\n/, "the program's own start copies with it");
+  });
+
+  // A copy cut off at its limit says so in the job's log, in fixed words with no path, so that a failed swap leaves a trace of why
+  // (review5 TO-3).
+  it("a copy stopped at its limit writes one line saying so, and any other ending writes none", () => {
+    const calls = [];
+    const errors = [];
+    let answer;
+    const run = (program, args, options) => {
+      calls.push({ program, args, options });
+      return answer;
+    };
+    const copy = () => dittoCopy("/from/New.app", "/to/.New.app.new", { run, sayError: (line) => errors.push(line) });
+    answer = { status: null, signal: "SIGKILL", error: Object.assign(new Error("spawnSync /usr/bin/ditto ETIMEDOUT"), { code: "ETIMEDOUT" }) };
+    assert.equal(copy(), false);
+    assert.deepEqual(errors, [COPY_TIMED_OUT], "one line, for the copy stopped at its limit");
+    assert.deepEqual(calls[0], {
+      program: "/usr/bin/ditto",
+      args: ["/from/New.app", "/to/.New.app.new"],
+      options: { stdio: ["ignore", "ignore", "inherit"], timeout: COPY_CHILD_MS, killSignal: "SIGKILL" }
+    });
+    assert.doesNotMatch(COPY_TIMED_OUT, /\/|ditto|node/i, "fixed words, with no path or program in them");
+    assert.ok(!COPY_TIMED_OUT.includes("\n"), "one line");
+    for (const [name, other] of [
+      ["ended well", { status: 0 }],
+      ["failed", { status: 1 }],
+      ["killed otherwise", { status: null, signal: "SIGKILL" }],
+      ["never started", { status: null, error: Object.assign(new Error("spawnSync /usr/bin/ditto ENOENT"), { code: "ENOENT" }) }]
+    ]) {
+      errors.length = 0;
+      answer = other;
+      assert.equal(copy(), name === "ended well", name);
+      assert.deepEqual(errors, [], `${name}: no line`);
+    }
   });
 
   it("a copy that runs to its limit keeps the marker live throughout, and fails safe", async () => {

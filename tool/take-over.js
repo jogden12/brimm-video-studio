@@ -75,6 +75,20 @@ export const SETTLE_MS = 30000;
     once, is what keeps the marker live through the whole copy. Release 1's bundle copied in half a second on the Mac Studio. */
 export const COPY_CHILD_MS = 100000;
 
+/** The one line the copy writes to stderr, the job's log, when it ran to COPY_CHILD_MS and was stopped: fixed words, with no path,
+    so that a swap that failed so leaves a trace of why. */
+export const COPY_TIMED_OUT = "The copy of the new copy into Applications ran past its limit and was stopped.";
+
+/** The swap's copy of the new copy at `from` to `to`, with Apple's own ditto, which keeps a bundle whole: its links, its extended
+    attributes and its signature. Its stdout is not this program's, which carries only the line for the Swift half; its stderr goes
+    to the job's log. It may run COPY_CHILD_MS, and is then ended by KILL at once, and COPY_TIMED_OUT written through `sayError`
+    (stderr unless given). `run` is spawnSync unless given. True once ditto ended well. */
+export function dittoCopy(from, to, { run = spawnSync, sayError = (line) => process.stderr.write(`${line}\n`) } = {}) {
+  const ran = run("/usr/bin/ditto", [from, to], { stdio: ["ignore", "ignore", "inherit"], timeout: COPY_CHILD_MS, killSignal: "SIGKILL" });
+  if (ran?.error?.code === "ETIMEDOUT") sayError(COPY_TIMED_OUT);
+  return ran?.status === 0;
+}
+
 /** The codes the result file's last line ends with, END <code>. get-studio.sh ends with 0 for installed, window and newer, and with
     1 for the rest. */
 export const END_CODES = Object.freeze(["installed", "window", "newer", "busy", "open", "refused", "dev", "failed", "unfinished"]);
@@ -922,9 +936,8 @@ if (isMain(import.meta.url)) {
       // busy.js's kickstart of the import's job (its isMain block), which busy.js does not export, as upkeep.js makes it: it may hold
       // this command KICK_TIMEOUT_MS at most, and how it ends is not minded.
       kick: () => spawnSync("/bin/launchctl", ["kickstart", `gui/${uid}/${AGENT_LABEL}`], { stdio: "ignore", timeout: KICK_TIMEOUT_MS }),
-      // Apple's own copy, which keeps a bundle whole: its links, its extended attributes and its signature. Its stdout is not this
-      // program's, which carries only the line for the Swift half; its stderr goes to the job's log.
-      copy: (from, to) => spawnSync("/usr/bin/ditto", [from, to], { stdio: ["ignore", "ignore", "inherit"], timeout: COPY_CHILD_MS, killSignal: "SIGKILL" }).status === 0,
+      // Apple's own copy (dittoCopy), which says in the job's log when it ran past its limit.
+      copy: (from, to) => dittoCopy(from, to),
       // The finish, with the copy now in Applications: its own node and engine, and no --from-upkeep, since upkeep is not running, so
       // that the installer reloads both jobs.
       finish: ({ app, onEvent }) => finishAt(app, { env: process.env, onEvent }),
