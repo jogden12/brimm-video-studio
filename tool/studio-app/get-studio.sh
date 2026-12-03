@@ -393,8 +393,9 @@ size=$(stat -f %z -- "$download" 2>/dev/null)
 [[ $size == <-> && $size == "$length" ]] || drop_run "$not_whole"
 if [[ -n $zip ]]; then
   # From standard input, which shasum names "-": a file named in its line is escaped, its line starting with a backslash, when the
-  # name holds a backslash or a new line, as a home folder's name may.
-  sum=$(shasum -a 256 < "$download" 2>/dev/null)
+  # name holds a backslash or a new line, as a home folder's name may. The braces send zsh's own words away too, were the file not
+  # to open, as the script's other reads do: a 2>/dev/null after the < would come too late, since zsh opens the file first.
+  { sum=$(shasum -a 256 < "$download") } 2>/dev/null
   [[ ${sum[1,64]} == "$zip" ]] || drop_run "The download is not the one this line names, so nothing was changed."
 fi
 ditto -x -k "$download" "$dir" >/dev/null 2>&1 || drop_run "$not_whole"

@@ -444,6 +444,17 @@ describe("get-studio.sh", { skip: notAMac }, () => {
     });
   });
 
+  it("a download gone before its SHA-256 is taken stops there, and zsh's own words for a file it cannot open never reach the window", () => {
+    // stat's stand-in answers for the download as the real stat does, then takes it away, so that the hash finds no file to open.
+    const stat = `#!/bin/zsh -f\nsaid=$(/usr/bin/stat "$@") || exit\n[[ $argv[-1] == */download.zip ]] && /bin/rm -f -- "$argv[-1]"\nprint -r -- "$said"\n`;
+    inWorld({ standIns: { stat } }, (w) => {
+      const r = w.run([...LINE, "--build", "6", "--zip", sha256Of(kit.zip6)]);
+      ends(r, 1, [SAY.downloading(6), SAY.notTheOne]);
+      assert.equal(handedOver(w), false);
+      assert.deepEqual(leftIn(w), []);
+    });
+  });
+
   it("a development Mac, or settings that cannot be judged, are refused before anything is made, loaded or downloaded", () => {
     for (const [text, say] of [
       ['{"version":1,"machine":"Studio Test","mode":"dev"}\n', TAKE_OVER_SAY.dev],
@@ -1346,6 +1357,12 @@ describe("get-studio.sh's text", () => {
     assert.ok(made >= 0 && assessed > made && cleared > assessed && cleared < boot, "own_run is put back to 0 after the assessment, before the bootstrap");
     const handed = at(/\bhanded_over=1\b/);
     assert.ok(handed.length === 1 && handed[0] > boot, "handed_over is set once, after the bootstrap");
+  });
+
+  it("hashes the zip from standard input, in braces that send zsh's own words for a file it cannot open away with shasum's", () => {
+    // A 2>/dev/null after the < would come too late: zsh opens the file first, and says it cannot, with its path, on the window.
+    const hashing = codeOf(scriptText()).filter((line) => /\bshasum\b/.test(line)).map((line) => line.trim());
+    assert.deepEqual(hashing, ['{ sum=$(shasum -a 256 < "$download") } 2>/dev/null']);
   });
 
   it("runs only the programs the plan allows and zsh's own builtins, wherever a command stands", () => {
