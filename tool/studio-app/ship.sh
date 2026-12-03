@@ -225,7 +225,8 @@ let_go() {
 # that it could not; once the appcast is put, it says how to record the build by hand (timeout_note), a promotion's too, and the step
 # it stopped at, as a time-out does at every step. Further INT and TERM are ignored
 # from here, so that nothing stops the putting back half way. put_back sets putting_back to 0 as it starts, so it never runs twice. A
-# stop no trap sees (SIGKILL, power loss) leaves the run's folder holding appcast.kept.xml and releases-before.txt, from which the
+# stop no trap sees (SIGKILL, power loss, and the SIGKILL that follows a stopped background task's TERM about a second and a half later,
+# which may cut the putting back short: so a running release's task is never stopped, tool/studio-app/README.md) leaves the run's folder holding appcast.kept.xml and releases-before.txt, from which the
 # documents say how to put the releases folder back, and a run again of the same command gives the record command when the live feed
 # holds this run's build and shipped.json does not.
 signalled() {
@@ -251,7 +252,8 @@ signalled() {
 # zsh has no job control without a terminal), and the limit stops the whole group: node --test's runner starts a process for each test
 # file, and a build script's codesign may be the one waiting on the keychain, and any of them left running would keep the run's stdout
 # open, so that a caller reading it through a pipe would wait as long as the question did. Should the run itself be stopped (Control-C,
-# or TERM when its background task is stopped), the group is stopped with it, and the run ends as signalled says.
+# or TERM when its background task is stopped), the group is stopped with it, and the run ends as signalled says; a stopped task's
+# SIGKILL, which follows its TERM, is a stop no trap sees (signalled's comment).
 limited() {
   setopt local_options local_traps
   local step=$1; shift
