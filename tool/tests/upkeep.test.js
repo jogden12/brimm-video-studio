@@ -1382,6 +1382,42 @@ describe("Reel Kit's quiet chore", () => {
     assert.deepEqual(afterReelKit(null, early, B5, NOW), { stage: "", state: "failed", reason: "failing", done: 0, total: 0, failures: 1, at: at(NOW), build: 5, wholeAt: null, credit: "" });
   });
 
+  it("a failure before the chore looked holds the chore an hour, and three in a row a day, as a failure after the look does", () => {
+    const B5 = { ...INSTALLED };
+    const early = { state: "failed", stage: "", reason: "failing", done: 0, total: 0, code: null, credit: "" };
+    const looked = { state: "failed", stage: "models", reason: "failing", done: 6, total: 12, code: 22, credit: "" };
+    // Upkeep's record before: five of twelve parts here, none here (no record), or no zip (0 of 0).
+    const before = [
+      { stage: "mp", state: "done", reason: "", done: 5, total: 12, failures: 0, at: at(NOW - HOUR), build: 5, wholeAt: null, credit: "" },
+      null,
+      { stage: "", state: "skipped", reason: "noKit", done: 0, total: 0, failures: 0, at: at(NOW - HOUR), build: 5, wholeAt: null, credit: "" }
+    ];
+    for (const got of [early, looked]) {
+      for (const first of before) {
+        const name = `${got.stage || "before the look"} after ${first ? `${first.state} ${first.done} of ${first.total}` : "no record"}`;
+        // Each failure is the chore's answer on a run it was due on, as upkeep runs it: the record afterReelKit makes, then reelKitDue.
+        let record = first;
+        let t = NOW;
+        for (let tries = 1; tries <= REEL_KIT_TRIES; tries++) {
+          assert.equal(reelKitDue(record, B5, t), true, `${name}: due before try ${tries}`);
+          record = afterReelKit(record, got, B5, t);
+          assert.deepEqual([record.state, record.failures], ["failed", tries], `${name}: try ${tries}`);
+          if (tries < REEL_KIT_TRIES) {
+            // Under REEL_KIT_TRIES in a row: held an hour from the failure, then due.
+            assert.equal(reelKitDue(record, B5, t + 15 * 60000), false, `${name}: a quiet run later, try ${tries}`);
+            assert.equal(reelKitDue(record, B5, t + REEL_KIT_RETRY_MS - 1), false, `${name}: try ${tries}`);
+            assert.equal(reelKitDue(record, B5, t + REEL_KIT_RETRY_MS), true, `${name}: try ${tries}`);
+            t += REEL_KIT_RETRY_MS;
+          }
+        }
+        // At REEL_KIT_TRIES in a row: held a day from the last, on this build, then due; a new build is due at once.
+        for (const later of [15 * 60000, REEL_KIT_RETRY_MS, 6 * HOUR, REEL_KIT_HELD_MS - 1]) assert.equal(reelKitDue(record, B5, t + later), false, `${name}: ${later} ms after the third`);
+        assert.equal(reelKitDue(record, B5, t + REEL_KIT_HELD_MS), true, `${name}: a day after the third`);
+        assert.equal(reelKitDue(record, { ...INSTALLED, build: 6 }, t + 15 * 60000), true, `${name}: a new build`);
+      }
+    }
+  });
+
   it("afterReelKit keeps Reel Kit's credit line from the stage whose check ended READY, until another one comes", () => {
     const B5 = { ...INSTALLED };
     const CREDIT = "Reel Kit is part of a made-up course.";
@@ -1452,6 +1488,7 @@ describe("Reel Kit's quiet chore", () => {
     const kit = (hand, step = async () => DONE) => {
       const seen = { hand: [], step: [], taken: [] };
       const module = {
+        sharedKitZip: (root) => join(root, ".reel-kit", "reel-kit-9.9.9.zip"),
         kitInHand: (args) => (seen.hand.push(args), hand),
         quietStep: (args) => (seen.step.push(args), step(args)),
         takeAwayScratch: (home, drop) => seen.taken.push([home, drop])
@@ -1466,11 +1503,20 @@ describe("Reel Kit's quiet chore", () => {
     assert.deepEqual(await chore(k), { state: "skipped", stage: "", reason: "noKit", done: 0, total: 0, code: null, credit: "" });
     assert.deepEqual(k.seen.hand, [{ home: "/h", root: "/R" }]);
     assert.deepEqual([k.seen.step, k.seen.taken], [[], []]);
-    // Still coming down in Dropbox: waiting, its reason notYet. Something at the zip's name that will not do: failed, refused. Any
-    // other answer of kitInHand: failed, failing.
-    k = kit({ from: "not-yet" });
-    assert.deepEqual(await chore(k), { state: "waiting", stage: "", reason: "notYet", done: 0, total: 0, code: null, credit: "" });
-    assert.equal(k.seen.step.length, 0);
+    // Still coming down in Dropbox: waiting, its reason notYet, once the chore has asked Dropbox for it (Decided 28), here in a home of
+    // this test's own, through a stand-in read, so that nothing is written outside the test's temporary folder. Something at the zip's
+    // name that will not do: failed, refused. Any other answer of kitInHand: failed, failing.
+    const asked = mkdtempSync(join(tmpdir(), "brimm-upkeep-asked-"));
+    try {
+      const reads = [];
+      k = kit({ from: "not-yet" });
+      const more = { home: join(asked, "home"), readThrough: async (path) => reads.push(path), now: () => NOW, log: () => {} };
+      assert.deepEqual(await chore(k, more), { state: "waiting", stage: "", reason: "notYet", done: 0, total: 0, code: null, credit: "" });
+      assert.equal(k.seen.step.length, 0);
+      assert.deepEqual(reads, [join("/R", ".reel-kit", "reel-kit-9.9.9.zip")]);
+    } finally {
+      rmSync(asked, { recursive: true, force: true });
+    }
     k = kit({ from: "refused", why: "That zip couldn't be opened." });
     assert.deepEqual(await chore(k), { ...FAILED, reason: "refused" });
     assert.equal(k.seen.step.length, 0);
@@ -1562,6 +1608,7 @@ describe("Reel Kit's quiet chore", () => {
     // A stand-in for reel-kit-install.js whose quietStep, once it holds its locks, calls the hook, then sets its stage up; or skips.
     const kit = (hand, { skip = false } = {}) => ({
       load: async () => ({
+        sharedKitZip: (root) => join(root, ".reel-kit", "reel-kit-9.9.9.zip"),
         kitInHand: () => hand,
         quietStep: async (args) => {
           if (skip) return { state: "skipped", stage: "", why: "", reason: "busy", done: 0, total: 0, code: null, credit: "" };
@@ -1573,10 +1620,18 @@ describe("Reel Kit's quiet chore", () => {
         takeAwayScratch: () => order.push(["scratch"])
       })
     });
-    const chore = (k) => reelKitChore({ home: "/h", root: "/R", tools: "/A", signal, load: k.load, loadWorker, programs: { curl: "/usr/bin/curl" }, log: (line) => logged.push(line) });
+    const chore = (k, more = {}) => reelKitChore({ home: "/h", root: "/R", tools: "/A", signal, load: k.load, loadWorker, programs: { curl: "/usr/bin/curl" }, log: (line) => logged.push(line), ...more });
 
-    // No stage asked for, or a stage that skips: Reel Kit's worker is not even loaded, and nothing is stopped.
-    for (const hand of [{ from: "none" }, { from: "not-yet" }, { from: "refused", why: "That zip couldn't be opened." }]) await chore(kit(hand));
+    // No stage asked for, or a stage that skips: Reel Kit's worker is not even loaded, and nothing is stopped. The zip still coming down
+    // is asked for in a home of this test's own, through a stand-in read, so that nothing is written outside the test's temporary folder.
+    const asked = mkdtempSync(join(tmpdir(), "brimm-upkeep-asked-"));
+    try {
+      await chore(kit({ from: "none" }));
+      await chore(kit({ from: "not-yet" }), { home: join(asked, "home"), readThrough: async () => {}, now: () => NOW, log: () => {} });
+      await chore(kit({ from: "refused", why: "That zip couldn't be opened." }));
+    } finally {
+      rmSync(asked, { recursive: true, force: true });
+    }
     await chore(kit({ from: "shared", drop }, { skip: true }));
     assert.equal(loads, 0);
     assert.deepEqual(order, [["scratch"]]);
@@ -1918,7 +1973,8 @@ describe("Reel Kit's chore asks Dropbox for the kit's zip, at most once a day (D
     assert.equal(reelKitAskedFile("/Users/s"), join("/Users/s", "Library", "Application Support", "BRIMM Video", "reel-kit-asked.json"));
     // The read is held to a stage's own time at most (quietStep's QUIET_STEP_MS).
     assert.ok(REEL_KIT_ASK_MS > 0 && REEL_KIT_ASK_MS <= QUIET_STEP_MS, `${REEL_KIT_ASK_MS}`);
-    // dropbox.js is loaded only for the chore, so that begin, handed and ended stay quick.
+    // upkeep.js reaches dropbox.js's readThrough by readThroughOf, which a test can stand in for, not by an import of its own (dropbox.js
+    // is loaded anyway, through settings.js, so this keeps no load time down).
     assert.doesNotMatch(readFileSync(join(TOOL, "upkeep.js"), "utf8"), /^import [^\n]* from "\.\/dropbox\.js";$/m);
   });
 

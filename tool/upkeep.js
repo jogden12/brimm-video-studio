@@ -302,7 +302,8 @@ function writeAsked(home, now) {
   }
 }
 
-/** Studio's own read-through (dropbox.js readThrough), loaded only when the chore asks, so that begin, handed and ended stay quick. */
+/** Studio's own read-through (dropbox.js readThrough), the chore's `readThrough` unless a test gives another. dropbox.js is already
+    loaded through settings.js, which imports it, so the import() keeps no load time down: the indirection is there for tests. */
 const readThroughOf = async (path, options) => (await import("./dropbox.js")).readThrough(path, options);
 
 /** A spawn for the read-through that ties its reader to the chore's `signal`, so that upkeep's ending stops it as it stops a stage
@@ -399,7 +400,8 @@ const stopCodeOf = (e) => (typeof e?.code === "string" && /^[A-Z0-9_]{1,40}$/.te
  * `load` gives reel-kit-install.js and `loadWorker` what the hook calls of Reel Kit's worker (loadReelKitWorker), each loaded only
  * for the chore, the worker only once the hook runs, so that begin, handed and ended stay quick; `signal` stops the stage;
  * `programs` are the app's (appPrograms) unless given; `log` writes a line to upkeep's log, stderr; and `readThrough` (dropbox.js's,
- * loaded only when the chore asks), `spawn` (node's) and `now` (the note's clock, Date.now) are for tests to give others.
+ * readThroughOf: dropbox.js is already loaded through settings.js), `spawn` (node's) and `now` (the note's clock, Date.now) are for
+ * tests to give others.
  */
 export async function reelKitChore({
   home,
