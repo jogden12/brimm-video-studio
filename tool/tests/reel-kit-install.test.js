@@ -1,177 +1,20 @@
 // The install of a pinned Reel Kit beside Studio's toolchain (reel-kit-install.js; plan Task 5). Nothing real is run or fetched:
 // every program is a stand-in (uv is tests/stand-ins/uv.mjs; npm, tar, unzip, ffmpeg, ffprobe and curl are small node scripts made
 // here, each run by a /bin/sh line), the kit's setup.sh is a stand-in that only answers --check, and `fetch` serves made-up bytes
-// whose SHA-256 the test's own pin holds. Only the test's node and /bin/sh run.
-import { describe, it, after } from "node:test";
+// whose SHA-256 the test's own pin holds. Only the test's node and /bin/sh run, and on a Mac /bin/cp -c, which clones a part that
+// setUpCutout keeps into its place (reel-kit-stages.js placed). The made-up Mac's world is tests/reel-kit-world.js.
+import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
-import { tmpdir } from "node:os";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PIN, binDir, cutoutHome, cutoutLayout, folderFingerprint, hfDir, kitDir, npxShim, hfCli, reelKitHome } from "../reel-kit.js";
 import { PIN as HF_PIN } from "../hyperframes.js";
 import { workFolder } from "../settings.js";
-import { INSTALL_WHY, STEP_IDS, curlFetch, cutoutReady, installLockFile, installPlan, installUnfinishedFile, reelKitReady, runInstall, takeAwayScratch } from "../reel-kit-install.js";
+import { CUTOUT_WHY, INSTALL_WHY, STEP_IDS, curlFetch, cutoutReady, installLockFile, installPlan, installUnfinishedFile, reelKitReady, runInstall, setUpCutout, takeAwayScratch } from "../reel-kit-install.js";
+import { CREDIT, NODE, leftovers, sha, standIn, world } from "./reel-kit-world.js";
 
 const TOOL = fileURLToPath(new URL("..", import.meta.url));
-const FIXTURE_KIT = fileURLToPath(new URL("./fixtures/reel-kit-1.2.0/kit", import.meta.url));
-const UV_STAND_IN = fileURLToPath(new URL("./stand-ins/uv.mjs", import.meta.url));
-const NODE = process.execPath;
-const q = (text) => `'${String(text).replace(/'/g, "'\\''")}'`;
-const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
-const CREDIT = "Reel Kit is part of a made-up course, for this test.";
-const roots = [];
-after(() => {
-  for (const root of roots) rmSync(root, { recursive: true, force: true });
-});
-
-/** A stand-in program: `<name>.mjs` holding `source`, run by a /bin/sh script `<name>` with this test's node. */
-function standIn(dir, name, source) {
-  writeFileSync(join(dir, `${name}.mjs`), source);
-  writeFileSync(join(dir, name), `#!/bin/sh\nexec ${q(NODE)} ${q(join(dir, `${name}.mjs`))} "$@"\n`);
-  chmodSync(join(dir, name), 0o755);
-  return join(dir, name);
-}
-
-/** Reel Kit's setup.sh as a stand-in: it writes how it was run to the log in HOME, answers only --check, runs its "render test"
-    through the npx it finds on PATH (Studio's, in tools/bin), and ends READY unless HOME holds setup-not-ready. When HOME holds
-    setup-leaves-pycache it leaves pipeline/__pycache__ in its kit, as the real check's Python does when it imports the pipeline. */
-const setupSh = (hfVersion) => `#!/bin/sh
-echo "$*" >> "$HOME/setup-stand-in.log"
-[ "$1" = "--check" ] || { echo "setup stand-in: run without --check"; exit 3; }
-v=$(npx -y hyperframes@${hfVersion} --version) || { echo "NOT READY: npx did not run HyperFrames"; exit 1; }
-echo "STATUS hyperfrm  OK      hyperframes $v"
-if [ -f "$HOME/setup-leaves-pycache" ]; then
-  cache="$(dirname "$0")/../pipeline/__pycache__"
-  mkdir -p "$cache" && echo "bytecode the check's Python wrote" > "$cache/common.cpython-312.pyc"
-fi
-if [ -f "$HOME/setup-not-ready" ]; then echo "STATUS venv      MISSING"; echo "NOT READY: apply the fixes above, then run setup again"; exit 1; fi
-echo "${CREDIT}"
-echo "READY"
-`;
-
-/** A pinned HyperFrames as a stand-in, put in place by the npm stand-in: --version (its own, from the folder npm put it in) and
-    browser ensure, each written to HOME's log with the program's own path. */
-const HF_SOURCE = `import { appendFileSync, readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-const args = process.argv.slice(2);
-const cli = fileURLToPath(import.meta.url);
-appendFileSync(process.env.HOME + "/hf-stand-in.log", JSON.stringify({ args, cli, offline: ["HF_HUB_OFFLINE", "PIP_NO_INDEX", "UV_OFFLINE"].filter((k) => k in process.env) }) + "\\n");
-if (args[0] === "--version") { console.log(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version); process.exit(0); }
-if (args[0] === "browser" && args[1] === "ensure") process.exit(0);
-process.exit(2);
-`;
-
-/** A Mac's world for one install: a home, a dropped kit (the fixture kit with a stand-in setup.sh, and its LICENSE beside it), a
-    pin whose every download is one `fetch` serves, and the stand-in programs. */
-function world({ vp9 = true, gsapVersion = PIN.gsap.version, integrity = PIN.hyperframes.integrity, hfVersion = PIN.hyperframes.version, bad = {} } = {}) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "rk-install-")));
-  roots.push(root);
-  const home = join(root, "home");
-  mkdirSync(home);
-  const bin = join(root, "stand-ins");
-  mkdirSync(bin);
-  const log = join(bin, "uv.log");
-
-  const download = join(root, "download");
-  const kit = join(download, "skills", "reel-kit");
-  cpSync(FIXTURE_KIT, kit, { recursive: true });
-  writeFileSync(join(kit, "setup", "setup.sh"), setupSh(hfVersion));
-  writeFileSync(join(download, "LICENSE"), "A made-up licence.\n");
-  const drop = { ok: true, kit, version: "1.2.0", fingerprint: folderFingerprint(kit), hyperframes: hfVersion, gsap: gsapVersion, requirementsSha: "0".repeat(64), license: join(download, "LICENSE") };
-
-  const served = new Map();
-  const serve = (url, text) => {
-    served.set(url, Buffer.from(text));
-    return sha(Buffer.from(text));
-  };
-  // The test's pin of the version in use: the made-up kit is the pinned one, and every download is one fetch serves.
-  const pin = JSON.parse(JSON.stringify(PIN));
-  pin.fingerprint = drop.fingerprint;
-  pin.hyperframes.version = hfVersion;
-  pin.uv.sha256 = serve(pin.uv.url, "a made-up uv tarball");
-  pin.gsap = gsapVersion === HF_PIN.gsap.version
-    ? { ...pin.gsap, version: gsapVersion }
-    : { ...pin.gsap, version: gsapVersion, sha256: serve(pin.gsap.url, `/*!\n * GSAP ${gsapVersion}\n * made up\n */\n`) };
-  pin.models = pin.models.map((m) => ({ ...m, sources: m.sources.map((s, i) => ({ url: s.url, sha256: serve(s.url, `model ${m.name} from source ${i}`) })) }));
-  const resolveUrl = (path) => `https://huggingface.co/${pin.whisper.repo}/resolve/${pin.whisper.revision}/${path}`;
-  pin.whisper.files = pin.whisper.files.map((f) => ({ path: f.path, sha256: serve(resolveUrl(f.path), `whisper ${f.path}`) }));
-  pin.ffmpeg.ffmpeg.sha256 = serve(pin.ffmpeg.ffmpeg.url, "a made-up ffmpeg zip");
-  pin.ffmpeg.ffprobe.sha256 = serve(pin.ffmpeg.ffprobe.url, "a made-up ffprobe zip");
-  // The cutout: a made-up model, and each npm tarball made up too, its text naming the package (the tar stand-in unpacks it by that).
-  pin.cutout.model = { ...pin.cutout.model, bytes: "a made-up cutout model".length, sha256: serve(pin.cutout.model.url, "a made-up cutout model") };
-  pin.cutout.packages = pin.cutout.packages.map((p) => ({ ...p, sha256: serve(p.url, `npm tarball ${p.name} ${p.version}`) }));
-  const fetched = [];
-  const fetch = async (url, dest) => {
-    fetched.push(url);
-    if (!served.has(url)) return { code: 22 };
-    writeFileSync(dest, bad[url] ?? served.get(url));
-    return { code: 0 };
-  };
-
-  // uv comes out of the pinned tarball: the tar stand-in puts there a small script that runs uv.mjs with the log baked in.
-  const uvWrapper = `#!/bin/sh\nUV_STAND_IN_LOG=${q(log)} exec ${q(NODE)} ${q(UV_STAND_IN)} "$@"\n`;
-  const triple = basename(pin.uv.url).replace(/\.tar\.gz$/, "");
-  const programs = {
-    node: NODE,
-    sh: "/bin/sh",
-    npm: standIn(bin, "npm", `import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-const args = process.argv.slice(2);
-appendFileSync(${JSON.stringify(join(bin, "npm.log"))}, JSON.stringify(args) + "\\n");
-const prefix = args[args.indexOf("--prefix") + 1];
-const pkg = join(prefix, "node_modules", "hyperframes");
-mkdirSync(join(pkg, "bin"), { recursive: true });
-writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "hyperframes", version: args.at(-1).replace("hyperframes@", "") }));
-writeFileSync(join(prefix, "package-lock.json"), JSON.stringify({ packages: { "node_modules/hyperframes": { integrity: ${JSON.stringify(integrity)} } } }));
-writeFileSync(join(pkg, "bin", "hyperframes.mjs"), ${JSON.stringify(HF_SOURCE)});
-`),
-    tar: standIn(bin, "tar", `import { appendFileSync, chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-const args = process.argv.slice(2);
-appendFileSync(${JSON.stringify(join(bin, "tar.log"))}, JSON.stringify(args) + "\\n");
-if (args[0] !== "-xzf") process.exit(2);
-// An npm tarball, as its text names it ("npm tarball <name> <version>"): its package/ folder, with what onnxruntime-node holds.
-const npm = /^npm tarball (\\S+) (\\S+)$/.exec(readFileSync(args[1], "utf8"));
-if (npm) {
-  const pkg = join(args[args.indexOf("-C") + 1], "package");
-  mkdirSync(join(pkg, "dist"), { recursive: true });
-  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: npm[1], version: npm[2], main: "dist/index.js" }));
-  writeFileSync(join(pkg, "dist", "index.js"), "module.exports = {};\\n");
-  process.exit(0);
-}
-const into = join(args[args.indexOf("-C") + 1], ${JSON.stringify(triple)});
-mkdirSync(into, { recursive: true });
-writeFileSync(join(into, "uv"), ${JSON.stringify(uvWrapper)});
-chmodSync(join(into, "uv"), 0o755);
-`),
-    unzip: standIn(bin, "unzip", `import { appendFileSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
-const args = process.argv.slice(2);
-appendFileSync(${JSON.stringify(join(bin, "unzip.log"))}, JSON.stringify(args) + "\\n");
-if (args[0] !== "-x" || args[1] !== "-k") process.exit(2);
-writeFileSync(join(args[3], basename(args[2], ".zip")), "#!/bin/sh\\necho Reel Kit's ffmpeg\\n");
-`),
-    ffmpeg: standIn(bin, "ffmpeg", `console.log("Encoders:\\n V....D libx264  H.264${vp9 ? "\\n V....D libvpx-vp9  libvpx VP9" : ""}");\n`),
-    ffprobe: standIn(bin, "ffprobe", "process.exit(0);\n"),
-    curl: standIn(bin, "curl", `import { appendFileSync, writeFileSync } from "node:fs";
-const args = process.argv.slice(2);
-appendFileSync(${JSON.stringify(join(bin, "curl.log"))}, JSON.stringify(args) + "\\n");
-writeFileSync(args[args.indexOf("-o") + 1], "curl got " + args.at(-1));
-`)
-  };
-  const lines = (file) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : []);
-  return {
-    root, home, drop, pin, fetch, fetched, programs, bin,
-    uvRuns: () => lines(log).map((line) => JSON.parse(line)),
-    setupRuns: () => lines(join(home, "setup-stand-in.log")),
-    npmRuns: () => lines(join(bin, "npm.log")),
-    tarRuns: () => lines(join(bin, "tar.log")).map((line) => JSON.parse(line)),
-    scenario: (value) => writeFileSync(join(bin, "uv-stand-in.json"), JSON.stringify(value)),
-    install: (plan, more = {}) => runInstall({ home, drop, plan: plan ?? installPlan({ home, drop, pin, mode: "dev" }), programs, fetch, ...more })
-  };
-}
 
 /** Everything under a folder, by its relative path: a file's SHA-256, a link's target, or "folder". */
 function snapshot(dir) {
@@ -190,27 +33,6 @@ function snapshot(dir) {
   };
   walk(dir, "");
   return seen;
-}
-
-/** Every name under a folder, relative, that ends .new or .old: what a stage left half made. */
-function leftovers(dir) {
-  const found = [];
-  const walk = (at, rel) => {
-    let names = [];
-    try {
-      names = readdirSync(at);
-    } catch {
-      return;
-    }
-    for (const name of names) {
-      const path = join(at, name);
-      const relPath = rel ? `${rel}/${name}` : name;
-      if (/\.(new|old|part)$/.test(name)) found.push(relPath);
-      if (lstatSync(path).isDirectory()) walk(path, relPath);
-    }
-  };
-  walk(dir, "");
-  return found;
 }
 
 describe("installPlan", () => {
@@ -425,6 +247,20 @@ describe("runInstall", () => {
     assert.deepEqual(leftovers(workFolder(m.home)), []);
   });
 
+  it("takes a whole part a quiet run left without asking the host, and leaves no part behind", async () => {
+    const w = world();
+    // What upkeep's chore keeps when a stage stops after uv's tarball came down whole: its part, with the pin's SHA-256.
+    const part = join(reelKitHome(w.home), ".downloads", `${w.pin.uv.sha256}.part`);
+    mkdirSync(dirname(part), { recursive: true });
+    writeFileSync(part, "a made-up uv tarball");
+    const done = await w.install();
+    assert.equal(done.ok, true, done.lines.join("\n"));
+    assert.ok(!w.fetched.includes(w.pin.uv.url), w.fetched.join("\n"));
+    assert.ok(statSync(join(reelKitHome(w.home), "tools", "uv", "uv")).isFile());
+    assert.ok(!existsSync(part));
+    assert.deepEqual(leftovers(workFolder(w.home)), []);
+  });
+
   it("refuses npm's HyperFrames when its integrity is not the pin's", async () => {
     const w = world({ integrity: `sha512-${"A".repeat(86)}==` });
     const done = await w.install();
@@ -631,9 +467,11 @@ describe("runInstall", () => {
     next.cutout.packages[0] = { ...node, version: "1.21.2", url, sha256: sha(Buffer.from("npm tarball onnxruntime-node 1.21.2")) };
     const fetch = async (at, dest) => (at === url ? (writeFileSync(dest, "not the tarball"), { code: 0 }) : w.fetch(at, dest));
     const done = await runInstall({ home: w.home, drop: w.drop, plan: installPlan({ home: w.home, drop: w.drop, pin: next, mode: "dev" }), programs: w.programs, fetch });
-    assert.equal(done.ok, false);
+    // A cutout that fails alone no longer undoes the install (CI-6): the rest is kept, and the cutout in use stays as it was.
+    assert.equal(done.ok, true, done.lines.join("\n"));
     assert.ok(done.lines.includes(INSTALL_WHY.notPinned("Reel Kit's cutout model")), done.lines.join("\n"));
-    assert.ok(done.lines.includes(INSTALL_WHY.leftAsWas), done.lines.join("\n"));
+    assert.ok(done.lines.includes(INSTALL_WHY.withoutCutout), done.lines.join("\n"));
+    assert.ok(!done.lines.includes(INSTALL_WHY.leftAsWas), done.lines.join("\n"));
     assert.deepEqual(snapshot(cutoutHome(w.home)), before);
     assert.deepEqual(leftovers(workFolder(w.home)), []);
   });
@@ -669,10 +507,120 @@ describe("runInstall", () => {
     w.pin.cutout.packages[0] = { ...node, sha256: sha(Buffer.from(text)) };
     const fetch = async (at, dest) => (at === node.url ? (writeFileSync(dest, text), { code: 0 }) : w.fetch(at, dest));
     const done = await runInstall({ home: w.home, drop: w.drop, plan: installPlan({ home: w.home, drop: w.drop, pin: w.pin, mode: "dev" }), programs: w.programs, fetch });
-    assert.equal(done.ok, false);
-    assert.ok(done.lines.includes(INSTALL_WHY.failed("Reel Kit's cutout model")), done.lines.join("\n"));
+    assert.equal(done.ok, true, done.lines.join("\n"));
+    const at = done.lines.indexOf(INSTALL_WHY.failed("Reel Kit's cutout model"));
+    assert.ok(at >= 0, done.lines.join("\n"));
+    assert.equal(done.lines[at + 1], INSTALL_WHY.withoutCutout);
     assert.ok(!existsSync(cutoutHome(w.home)));
     assert.deepEqual(leftovers(workFolder(w.home)), []);
+  });
+
+  it("a first install whose cutout alone fails keeps everything else, ends set up without it, and says so", async () => {
+    const w = world();
+    const cutoutFails = async (url, dest) => (url === w.pin.cutout.model.url ? { code: 7 } : w.fetch(url, dest));
+    const done = await w.install(undefined, { fetch: cutoutFails });
+    assert.equal(done.ok, true, done.lines.join("\n"));
+    assert.equal(INSTALL_WHY.withoutCutout, "Reel Kit's cutout couldn't be set up, so Reel Kit works without it for now; it is set up later, by itself, while the Mac is quiet.");
+    const at = done.lines.indexOf(INSTALL_WHY.notFetched("Reel Kit's cutout model"));
+    assert.ok(at >= 0, done.lines.join("\n"));
+    assert.equal(done.lines[at + 1], INSTALL_WHY.withoutCutout);
+    // The programs and the check ran after it, and Reel Kit is set up.
+    assert.ok(done.lines.includes("The programs Reel Kit runs: done."), done.lines.join("\n"));
+    assert.ok(done.lines.includes("Reel Kit's own check: done."), done.lines.join("\n"));
+    assert.equal(done.credit, CREDIT);
+    const rkh = reelKitHome(w.home);
+    assert.equal(readFileSync(join(rkh, ".setup-version"), "utf8"), "1.2.0\n");
+    assert.equal(folderFingerprint(kitDir(w.home, "1.2.0")), w.drop.fingerprint);
+    for (const path of [join(rkh, "tools", "uv", "uv"), join(rkh, "tools", "python"), join(rkh, ".venv", "bin", "python"), join(rkh, ".venv-mp", "bin", "python"), hfCli(w.home), join(rkh, "vendor", "gsap.min.js"),
+      ...w.pin.models.map((m) => join(rkh, "models", m.name)), join(rkh, "hf", "hub", "models--Systran--faster-whisper-medium", "refs", "main"), join(binDir(w.home), "npx")]) assert.ok(existsSync(path), path);
+    assert.equal(reelKitReady(w.home), true);
+    assert.ok(!existsSync(cutoutHome(w.home)) && !existsSync(`${cutoutHome(w.home)}.new`));
+    assert.equal(cutoutReady(w.home, w.pin), false);
+    assert.deepEqual(leftovers(workFolder(w.home)), []);
+    assert.ok(!existsSync(installUnfinishedFile(w.home)));
+
+    // The models failing instead undoes the whole install, as before.
+    const m = world();
+    const models = new Set(m.pin.models.flatMap((model) => model.sources.map((s) => s.url)));
+    const failed = await m.install(undefined, { fetch: async (url, dest) => (models.has(url) ? { code: 7 } : m.fetch(url, dest)) });
+    assert.equal(failed.ok, false);
+    assert.ok(failed.lines.includes(INSTALL_WHY.notFetched("Reel Kit's tracking and depth models")), failed.lines.join("\n"));
+    assert.ok(failed.lines.includes(INSTALL_WHY.leftAsWas), failed.lines.join("\n"));
+    assert.ok(!failed.lines.includes(INSTALL_WHY.withoutCutout), failed.lines.join("\n"));
+    assert.ok(!existsSync(kitDir(m.home, "1.2.0")));
+    assert.ok(!existsSync(join(reelKitHome(m.home), "tools", "python")));
+    assert.ok(!existsSync(join(reelKitHome(m.home), ".setup-version")));
+    assert.deepEqual(leftovers(workFolder(m.home)), []);
+  });
+
+  it("a whole install takes away the parts of downloads it no longer needs, but the cutout's when the cutout alone failed", async () => {
+    // A model's first source cut part way: its part is kept as any cut download's is, and the model's second source is taken. Once
+    // the install is whole, nothing needs that part: it goes, and .downloads with it.
+    const w = world();
+    const pose = w.pin.models.find((m) => m.sources.length > 1);
+    const cut = (urls, fetch) => async (url, dest, options) => (urls.includes(url) ? (writeFileSync(dest, "the first bytes"), { code: 28 }) : fetch(url, dest, options));
+    const done = await w.install(undefined, { fetch: cut([pose.sources[0].url], w.fetch) });
+    assert.equal(done.ok, true, done.lines.join("\n"));
+    assert.ok(w.fetched.includes(pose.sources[1].url), w.fetched.join("\n"));
+    assert.equal(existsSync(join(reelKitHome(w.home), ".downloads")), false);
+    assert.deepEqual(leftovers(workFolder(w.home)), []);
+
+    // The cutout's model cut part way too, beside a part of one of its packages a quiet run left: the cutout alone fails (CI-6), and
+    // the cutout's parts stay, for upkeep's quiet chore to go on from; the model's cut part goes.
+    const c = world();
+    const downloads = join(reelKitHome(c.home), ".downloads");
+    const [node] = c.pin.cutout.packages;
+    mkdirSync(downloads, { recursive: true });
+    writeFileSync(join(downloads, `${node.sha256}.part`), "the first bytes of a tarball");
+    const cpose = c.pin.models.find((m) => m.sources.length > 1);
+    const ci6 = await c.install(undefined, { fetch: cut([cpose.sources[0].url, c.pin.cutout.model.url], c.fetch) });
+    assert.equal(ci6.ok, true, ci6.lines.join("\n"));
+    assert.equal(ci6.lines[ci6.lines.indexOf(INSTALL_WHY.notFetched("Reel Kit's cutout model")) + 1], INSTALL_WHY.withoutCutout, ci6.lines.join("\n"));
+    assert.deepEqual(readdirSync(downloads).sort(), [`${c.pin.cutout.model.sha256}.part`, `${node.sha256}.part`].sort());
+    assert.equal(readFileSync(join(downloads, `${c.pin.cutout.model.sha256}.part`), "utf8"), "the first bytes");
+    assert.equal(readFileSync(join(downloads, `${node.sha256}.part`), "utf8"), "the first bytes of a tarball");
+
+    // An install beside the version in use (a dev Mac's next version) leaves .downloads as it is: its parts are the version in use's.
+    const next = JSON.parse(JSON.stringify(c.pin));
+    next.version = "1.3.0";
+    const besideDrop = { ...c.drop, version: "1.3.0" };
+    const plan = installPlan({ home: c.home, drop: besideDrop, pin: c.pin, next, mode: "dev" });
+    assert.equal(plan.beside, true, plan.refused);
+    const beside = await runInstall({ home: c.home, drop: besideDrop, plan, programs: c.programs, fetch: c.fetch });
+    assert.equal(beside.ok, true, beside.lines.join("\n"));
+    assert.deepEqual(readdirSync(downloads).sort(), [`${c.pin.cutout.model.sha256}.part`, `${node.sha256}.part`].sort());
+  });
+
+  it("a tar that fails says it could not unpack, not to check the internet", async () => {
+    // uv's tar ends 1.
+    const w = world();
+    const tar = standIn(w.bin, "tar-fails", "process.exit(1);\n");
+    const done = await w.install(undefined, { programs: { ...w.programs, tar } });
+    assert.equal(done.ok, false);
+    const words = "Python 3.12 for Reel Kit";
+    assert.equal(INSTALL_WHY.unpacked(words), "Python 3.12 for Reel Kit couldn't be unpacked on this Mac. Check that it has room, then try again.");
+    assert.ok(done.lines.includes(INSTALL_WHY.unpacked(words)), done.lines.join("\n"));
+    assert.ok(!done.lines.includes(INSTALL_WHY.failed(words)), done.lines.join("\n"));
+    assert.ok(!done.lines.some((line) => /internet/.test(line)), done.lines.join("\n"));
+    assert.deepEqual(leftovers(workFolder(w.home)), []);
+
+    // The cutout's packages' tar, and the unpacking of Reel Kit's own ffmpeg, say it the same way.
+    const c = world();
+    const npmTar = standIn(c.bin, "tar-fails-npm", `import { readFileSync } from "node:fs";
+const args = process.argv.slice(2);
+if (/^npm tarball /.test(readFileSync(args[1], "utf8"))) process.exit(1);
+const { spawnSync } = await import("node:child_process");
+process.exit(spawnSync(${JSON.stringify(c.programs.tar)}, args, { stdio: "inherit" }).status ?? 1);
+`);
+    const cut = await c.install(undefined, { programs: { ...c.programs, tar: npmTar } });
+    assert.equal(cut.ok, true, cut.lines.join("\n"));
+    assert.equal(cut.lines[cut.lines.indexOf(INSTALL_WHY.unpacked("Reel Kit's cutout model")) + 1], INSTALL_WHY.withoutCutout, cut.lines.join("\n"));
+    const f = world({ vp9: false });
+    const unzip = standIn(f.bin, "unzip-fails", "process.exit(1);\n");
+    const own = await f.install(undefined, { programs: { ...f.programs, unzip } });
+    assert.equal(own.ok, false);
+    assert.ok(own.lines.includes(INSTALL_WHY.unpacked("The programs Reel Kit runs")), own.lines.join("\n"));
+    assert.ok(!own.lines.includes(INSTALL_WHY.failed("The programs Reel Kit runs")), own.lines.join("\n"));
   });
 
   it("removes the drop's scratch folder when it ends, only inside the toolchain's incoming", async () => {
@@ -869,14 +817,54 @@ describe("reelKitReady: whether jobs may run on this Mac's Reel Kit", () => {
 });
 
 describe("curlFetch", () => {
-  it("fetches with curl -fsSL over https alone, redirects too, -o <dest> <url>, and nothing else", async () => {
+  it("fetches with curl -q -fsSL over https alone, redirects too, with a stall limit, a size limit when the pin gives one, resuming when asked", async () => {
     const w = world();
     const dest = join(w.root, "got");
     const fetch = curlFetch({ curl: w.programs.curl, home: w.home });
-    const r = await fetch("https://example.invalid/a", dest);
+    const url = "https://example.invalid/a";
+    const r = await fetch(url, dest);
     assert.equal(r.code, 0);
-    assert.deepEqual(JSON.parse(readFileSync(join(w.bin, "curl.log"), "utf8")), ["-fsSL", "--proto", "=https", "--proto-redir", "=https", "-o", dest, "https://example.invalid/a"]);
     assert.equal(readFileSync(dest, "utf8"), "curl got https://example.invalid/a");
     assert.equal(dirname(dest), w.root);
+    assert.equal((await fetch(url, dest, { bytes: 22 })).code, 0);
+    assert.equal((await fetch(url, dest, { resume: true })).code, 0);
+    assert.equal((await fetch(url, dest, { bytes: 22, resume: true, signal: new AbortController().signal })).code, 0);
+    // -q first, so that no ~/.curlrc is read; a download moving less than 1 KB a second for two minutes ends; a file larger than the
+    // pin says is refused; and -C - goes on from what is there.
+    const plain = ["-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "60", "--speed-limit", "1024", "--speed-time", "120"];
+    const runs = readFileSync(join(w.bin, "curl.log"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    assert.deepEqual(runs, [
+      [...plain, "-o", dest, url],
+      [...plain, "--max-filesize", "22", "-o", dest, url],
+      [...plain, "-C", "-", "-o", dest, url],
+      [...plain, "--max-filesize", "22", "-C", "-", "-o", dest, url]
+    ]);
+  });
+});
+
+describe("setUpCutout: the cutout's whole downloads kept until the cutout is whole", () => {
+  it("keeps the part of a download that came down whole when its time limit cuts the next, and the next run fetches only the rest", async () => {
+    const w = world();
+    const done = await w.install();
+    assert.equal(done.ok, true, done.lines.join("\n"));
+    // A Mac with no cutout: its model comes down whole, then the time limit ends onnxruntime-node's download part way.
+    rmSync(cutoutHome(w.home), { recursive: true });
+    const [node] = w.pin.cutout.packages;
+    const tarball = Buffer.from(`npm tarball ${node.name} ${node.version}`);
+    const slow = (url, dest, options = {}) => {
+      if (url !== node.url) return w.fetch(url, dest, options);
+      writeFileSync(dest, tarball.subarray(0, 5));
+      return new Promise((ended) => options.signal.addEventListener("abort", () => ended({ code: null }), { once: true }));
+    };
+    assert.deepEqual(await setUpCutout(w.home, { pin: w.pin, tar: w.programs.tar, fetch: slow, timeoutMs: 300 }), { state: "failed", why: CUTOUT_WHY.timedOut });
+    const partOf = (sha256) => join(reelKitHome(w.home), ".downloads", `${sha256}.part`);
+    assert.equal(sha(readFileSync(partOf(w.pin.cutout.model.sha256))), w.pin.cutout.model.sha256);
+    // The next run asks the host nothing for the model, and leaves no part once the cutout is whole.
+    const asked = [];
+    const rest = (url, dest, options) => (asked.push(url), w.fetch(url, dest, options));
+    assert.deepEqual(await setUpCutout(w.home, { pin: w.pin, tar: w.programs.tar, fetch: rest }), { state: "done", why: "" });
+    assert.deepEqual(asked, w.pin.cutout.packages.map((p) => p.url));
+    assert.equal(cutoutReady(w.home, w.pin), true);
+    assert.deepEqual(leftovers(workFolder(w.home)), []);
   });
 });

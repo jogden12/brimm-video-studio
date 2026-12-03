@@ -1,9 +1,9 @@
-// The cutout set up with no one there (reel-kit-install.js setUpCutout): the install's cutout stage alone, for the update path (the
-// distribution redesign runs the missing pinned stages at the end of an app update, with a time limit, while the Mac is idle) and for
-// anything else that runs with no one at the Mac. It asks nothing and shows nothing, has a time limit, never throws, and leaves the
-// cutout as it was when it fails, times out or is stopped; a part made before is never taken as installed, and the next run finishes.
+// The cutout set up with no one there (reel-kit-install.js setUpCutout): the install's cutout stage alone, a named spare for anything
+// that runs with no one at the Mac (release 2's quiet step sets the cutout up as a stage of its own, not through it). It asks nothing
+// and shows nothing, has a time limit, never throws, and leaves the cutout as it was when it fails, times out or is stopped; a part
+// made before is never taken as installed, and the next run finishes.
 // Nothing real is run or fetched: tar is a small node script run by /bin/sh, and `fetch` serves made-up bytes whose SHA-256 the
-// test's own pin holds.
+// test's own pin holds. On a Mac, /bin/cp -c clones each part kept into its place (reel-kit-stages.js placed).
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PIN, cutoutHome, cutoutLayout, kitDir } from "../reel-kit.js";
-import { CUTOUT_MS, CUTOUT_WHY, cutoutDownloadBytes, cutoutReady, installUnfinishedFile, runCaptured, setUpCutout, workerLockOf } from "../reel-kit-install.js";
+import { CUTOUT_MS, CUTOUT_WHY, REFRESH_WHY, cutoutDownloadBytes, cutoutReady, installUnfinishedFile, runCaptured, setUpCutout, workerLockOf } from "../reel-kit-install.js";
 import { takeEpisodeLock } from "../detached.js";
 
 const NODE = process.execPath;
@@ -84,12 +84,13 @@ describe("setUpCutout: the cutout set up with no one there", () => {
     assert.equal(cutoutDownloadBytes(w.pin), w.pin.cutout.model.bytes + w.pin.cutout.packages.reduce((n, p) => n + p.bytes, 0));
   });
 
-  it("sets the cutout up, runs nothing but the pinned tar, fetches nothing but the pin's addresses, and lets the Mac's worker lock go", async () => {
+  it("sets the cutout up, runs no program through `run` but the pinned tar, fetches nothing but the pin's addresses, and lets the Mac's worker lock go", async () => {
     const w = world();
     assert.deepEqual(await w.set(), { state: "done", why: "" });
     assert.equal(cutoutReady(w.home, w.pin), true);
     assert.deepEqual(w.fetched, [w.pin.cutout.model.url, ...w.pin.cutout.packages.map((p) => p.url)]);
-    // Asks nothing and shows nothing: no program but tar, each run with nothing to read from (runCaptured gives none), and no window.
+    // Asks nothing and shows nothing: no program run through `run` but tar, each with nothing to read from (runCaptured gives none),
+    // and no window. (On a Mac, placed starts /bin/cp -c itself, not through `run`, to clone each kept part: the head comment.)
     assert.deepEqual([...new Set(w.ran.map((r) => r.program))], [w.tar]);
     assert.ok(w.ran.every((r) => r.args[0] === "-xzf"));
     assert.deepEqual(w.leftovers(), []);
@@ -119,7 +120,7 @@ describe("setUpCutout: the cutout set up with no one there", () => {
     assert.ok(takeEpisodeLock(workerLockOf(busy.home), "reelkit --now start", () => true).taken);
     assert.deepEqual(await busy.set({ alive: () => true }), { state: "skipped", why: CUTOUT_WHY.busy });
     assert.deepEqual(busy.fetched, []);
-    // The update path may hold the Mac's worker lock itself, and says so: then it runs under that lock, and leaves it held.
+    // A caller may hold the Mac's worker lock itself, and say so: then it runs under that lock, and leaves it held.
     assert.deepEqual(await busy.set({ alive: () => true, lockHeld: true }), { state: "done", why: "" });
     assert.ok(existsSync(workerLockOf(busy.home)), "the caller's lock is the caller's to let go");
   });
@@ -211,5 +212,18 @@ describe("setUpCutout: the cutout set up with no one there", () => {
 
     for (const home of [undefined, "", "relative/home"]) assert.deepEqual(await setUpCutout(home), { state: "skipped", why: CUTOUT_WHY.noKit });
     for (const line of Object.values(CUTOUT_WHY)) assert.ok(typeof line === "string" && !line.includes("\n") && !line.includes("/") && line.length < 200, line);
+  });
+
+  it("says that an install left half way is set right by itself on a laptop, by upkeep's quiet chore, and by the install run again from a chat on any Mac, as the update's refresh says it", () => {
+    // The Mac Studio runs no upkeep, so there only a chat's install sets it right; a laptop's chore does so by itself while the shared
+    // zip is in BRIMM Video (reel-kit-quiet.test.js: "sets right a Reel Kit install a chat's install left half way").
+    for (const line of [CUTOUT_WHY.unfinished, REFRESH_WHY.unfinished]) {
+      assert.match(line, /^A Reel Kit install was left half way: /);
+      assert.match(line, /\ba laptop sets that right by itself while Reel Kit's zip is in BRIMM Video\b/);
+      assert.match(line, /\bany Mac does when Reel Kit's install is run again from a chat\.$/);
+      assert.doesNotMatch(line, /\bonly\b/);
+      assert.ok(!line.includes("\n") && !line.includes("/") && line.length < 200, line);
+    }
+    assert.equal(CUTOUT_WHY.unfinished, REFRESH_WHY.unfinished);
   });
 });

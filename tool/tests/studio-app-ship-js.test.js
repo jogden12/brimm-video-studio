@@ -1,10 +1,12 @@
-// The release's and the promotion's decisions: tool/studio-app/ship.js (Phase 1, Task 9). None of this needs a Mac: it never starts zsh.
+// The release's and the promotion's decisions: tool/studio-app/ship.js (Phase 1, Task 9), and the lines to paste that run get-studio.sh
+// (Phase 5, Task 8). None of this needs a Mac but the test that runs a pasted line in zsh, which skips itself anywhere else and says why.
 // The appcasts here are written as generate_appcast writes them, one element a line with twelve spaces before it, so that the promotion's
 // edit is tried on the layout it meets. The command line is run with this Node, on files in a temporary folder made for each test.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,15 +20,19 @@ import {
   LOCK_FILES,
   LOCK_FOLDER,
   NO_LIVE,
+  NO_LOWEST,
   PROMOTE_WAIT_MS,
   SHIPPED_FILE,
+  belowLowest,
   emptyShipped,
   feedsDiffer,
+  getStudioUrl,
   lastPromoted,
   launchWordsMissing,
   launchWordsSentence,
   lockChanged,
   lockPathsIn,
+  lowestOf,
   nextBuild,
   notaryAnswer,
   noBase,
@@ -35,12 +41,14 @@ import {
   notShipped,
   notTagged,
   onlyTagRemoved,
+  pastedLine,
   promotedAlready,
   promotedAppcast,
   promotionFault,
   readShipped,
   releaseOf,
   shippedFault,
+  teamOf,
   tooSoon,
   twoItems,
   withPromotion,
@@ -51,6 +59,14 @@ import {
 const TOOL = fileURLToPath(new URL("..", import.meta.url));
 const SHIP_JS = join(TOOL, "studio-app", "ship.js");
 const CORE_SWIFT = join(TOOL, "studio-app", "Sources", "Core.swift");
+const GET_STUDIO = join(TOOL, "studio-app", "get-studio.sh");
+const notAMac = process.platform !== "darwin" || !existsSync("/bin/zsh") ? "the line is pasted into a Mac's zsh" : false;
+/** What a pasted line says when the script it fetched is not the one it names. */
+const NOT_THE_ONE = "This installer is not the one the line names, so it was not run. Ask Jason for the newest line.";
+/** What a pasted line says when the script cannot be fetched: get-studio.sh's own sentence for a host it cannot reach. */
+const HOST = "The update host could not be reached, so nothing was changed. Check this Mac's internet connection, then paste the line again.";
+/** `text` written so that a RegExp matches it as it is. */
+const literally = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const SIG = `${"QUJD".repeat(21)}QU==`;
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const SHA = "a".repeat(64);
@@ -97,6 +113,15 @@ function inFolder(prefix, run) {
   }
 }
 const ship = (...args) => spawnSync(process.execPath, [SHIP_JS, ...args], { encoding: "utf8", timeout: 20000 });
+/** A copy of ship.js, with what it imports, in `root`'s own tool folder, beside a stand-in get-studio.sh that holds only `text`, as
+    its verdict reads the get-studio.sh in its own folder: a runner of that copy, as `ship` is of this checkout's. */
+function shipBeside(root, text) {
+  const tool = join(root, "tool");
+  mkdirSync(join(tool, "studio-app"), { recursive: true });
+  for (const file of ["build.js", "is-main.js", "update-check.js", "studio-app/ship.js", "studio-app/release.js"]) copyFileSync(join(TOOL, file), join(tool, file));
+  writeFileSync(join(tool, "studio-app", "get-studio.sh"), text);
+  return (...args) => spawnSync(process.execPath, [join(tool, "studio-app", "ship.js"), ...args], { encoding: "utf8", timeout: 20000 });
+}
 
 const ROOT = join(TOOL, "..");
 /** The lock's own programs, from which the chain of what the lock runs is walked: the guard, and studio.js. */
@@ -126,7 +151,7 @@ function lockChain() {
 describe("ship.js", () => {
   it("names what the phase fixes", () => {
     assert.equal(SHIPPED_FILE, "shipped.json");
-    assert.deepEqual(LAUNCH_WORDS, ["--agent", "--upkeep"]);
+    assert.deepEqual(LAUNCH_WORDS, ["--agent", "--upkeep", "--take-over"]);
     assert.equal(LOCK_FOLDER, "tool/studio/");
     assert.deepEqual(LOCK_FILES, [
       "tool/build.js",
@@ -256,7 +281,7 @@ describe("ship.js", () => {
 
   it("launchWordsMissing reads launchOf in Core.swift", () => {
     const real = readFileSync(CORE_SWIFT, "utf8");
-    assert.deepEqual(LAUNCH_WORDS, ["--agent", "--upkeep"]);
+    assert.deepEqual(LAUNCH_WORDS, ["--agent", "--upkeep", "--take-over"]);
     assert.deepEqual(launchWordsMissing(real), []);
     const start = real.indexOf("func launchOf(");
     const end = real.indexOf("\n}\n", start);
@@ -266,13 +291,16 @@ describe("ship.js", () => {
     const unkept = real.slice(0, start) + real.slice(start, end).replaceAll('"--upkeep"', '"--upkeeps"') + real.slice(end);
     assert.notEqual(unkept, real);
     assert.deepEqual(launchWordsMissing(unkept), ["--upkeep"]);
+    const untaken = real.slice(0, start) + real.slice(start, end).replaceAll('"--take-over"', '"--take-overs"') + real.slice(end);
+    assert.notEqual(untaken, real);
+    assert.deepEqual(launchWordsMissing(untaken), ["--take-over"]);
     const commented = '// The job starts with "--agent".\nfunc launchOf(_ arguments: [String]) -> Launch {\n    return .window\n}\n\nlet word = 1\n';
-    assert.deepEqual(launchWordsMissing(commented), ["--agent", "--upkeep"]);
-    assert.deepEqual(launchWordsMissing("let nothing = 1\n"), ["--agent", "--upkeep"]);
+    assert.deepEqual(launchWordsMissing(commented), ["--agent", "--upkeep", "--take-over"]);
+    assert.deepEqual(launchWordsMissing("let nothing = 1\n"), ["--agent", "--upkeep", "--take-over"]);
     assert.deepEqual(launchWordsMissing(real, ["--agent", "--later"]), ["--later"]);
     assert.equal(
       launchWordsSentence(["--agent"]),
-      "That commit's app does not know --agent, which the laptops' launch agents start it with, so it would open its window instead. Release a newer commit.",
+      "That commit's app does not know --agent, which Studio's own jobs on each Mac start it with, so those jobs would not do their work. Release a newer commit.",
     );
   });
 
@@ -322,11 +350,18 @@ describe("ship.js", () => {
     const ok = { ok: true };
     const at = "2026-12-06T15:00:00.000Z";
     const promoted = withPromotion(shipped, 5, { at, flags: [] }).shipped;
-    const asked = (over) => promotionFault({ shipped, build: 5, now: day, flags: [], canary: ok, changed: [], ...over });
+    const asked = (over) => promotionFault({ shipped, build: 5, now: day, flags: [], canary: ok, changed: [], lowest: 1, ...over });
     assert.equal(asked({ build: 6 }), notShipped(6));
     assert.equal(notShipped(6), "Build 6 is not in shipped.json, so ship.sh did not publish it.");
     assert.equal(asked({ shipped: promoted }), promotedAlready(5, at));
     assert.equal(promotedAlready(5, at), `Build 5 was promoted already, at ${at}.`);
+    // A build below get-studio.sh's lowest cannot install itself from the pasted line, so it is never promoted, whatever the flags
+    // (Decided 30, review5 SH-4). The lowest itself may be.
+    assert.equal(asked({ shipped: promoted, lowest: 6 }), promotedAlready(5, at));
+    assert.equal(asked({ lowest: 6 }), belowLowest(5, 6));
+    assert.equal(asked({ lowest: 6, canary: null, changed: null, now: day - 1, flags: ["now", "without-canary", "lock-checked"] }), belowLowest(5, 6));
+    assert.equal(belowLowest(5, 6), "Build 5 is below build 6, the first that can install itself from the pasted line, so it is never promoted.");
+    assert.equal(asked({ lowest: 5 }), "");
     assert.equal(asked({ canary: null }), notProved(5, ""));
     assert.equal(notProved(5, ""), "No early Mac has proved build 5 yet: fleet.js gave no reason.");
     assert.equal(asked({ canary: { ok: false, said: "Jason's MacBook has not reported build 5.\n" } }), notProved(5, "Jason's MacBook has not reported build 5."));
@@ -348,6 +383,32 @@ describe("ship.js", () => {
     assert.equal(asked({ flags: ["lock-checked"], changed: null }), "");
     assert.equal(asked({ canary: null, flags: ["without-canary"], now: day - 1 }), tooSoon(5, 23));
     assert.equal(asked({ canary: null, flags: ["without-canary", "now"], now: day - 1, changed: [] }), "");
+  });
+
+  it("the verdict holds a build to the lowest of the get-studio.sh beside it: the world's, a stand-in's, or none it can read", () => {
+    inFolder("studio-ship-lowest-", (root) => {
+      const shipped = join(root, SHIPPED_FILE);
+      writeShipped(shipped, EXAMPLE);
+      const day = new Date(Date.parse(PUBLISHED) + PROMOTE_WAIT_MS).toISOString();
+      const all = ["ok", "-", "-", "now", "lock-checked"];
+      // The world's: this checkout's get-studio.sh, whose lowest is above build 5 (Decided 30: build 5 is never promoted).
+      const world = lowestOf(readFileSync(GET_STUDIO, "utf8"));
+      assert.ok(world > 5, `get-studio.sh's lowest is ${world}`);
+      const refused = ship("verdict", shipped, "5", day, ...all);
+      assert.equal(refused.status, 1);
+      assert.equal(refused.stdout, `${belowLowest(5, world)}\n`);
+      // A stand-in's: build 5 at its lowest may be promoted, and below it may not.
+      const atFive = shipBeside(join(root, "five"), "#!/bin/zsh -f\nlowest=5\n");
+      assert.equal(atFive("verdict", shipped, "5", day, ...all).status, 0);
+      const atSix = shipBeside(join(root, "six"), "lowest=6\n");
+      assert.deepEqual([atSix("verdict", shipped, "5", day, ...all).status, atSix("verdict", shipped, "5", day, ...all).stdout], [1, `${belowLowest(5, 6)}\n`]);
+      // One that names no lowest, or names it twice, holds every build back.
+      for (const [name, text] of [["none", "#!/bin/zsh -f\n"], ["twice", "lowest=1\nlowest=1\n"]]) {
+        const got = shipBeside(join(root, name), text)("verdict", shipped, "5", day, ...all);
+        assert.deepEqual([got.status, got.stdout], [1, `${NO_LOWEST}\n`], name);
+      }
+      assert.equal(NO_LOWEST, "get-studio.sh names no lowest build.");
+    });
   });
 
   it("the command line does the same, and refuses a faulty call with 2", () => {
@@ -386,26 +447,28 @@ describe("ship.js", () => {
       assert.equal(none.stdout, "");
 
       const day = new Date(Date.parse(PUBLISHED) + PROMOTE_WAIT_MS).toISOString();
+      // The verdicts of build 5 are a stand-in get-studio.sh's, whose lowest is 1; the world's is in the test before this one.
+      const besideOne = shipBeside(join(root, "beside"), "lowest=1\n");
       const said = join(root, "said.txt");
       const changed = join(root, "changed.txt");
       writeFileSync(said, "Jason's MacBook has not reported build 5.\n");
       writeFileSync(changed, "tool/edit.js\ntool/settings.js\n");
-      const notYet = ship("verdict", shipped, "5", day, "no", said, changed);
+      const notYet = besideOne("verdict", shipped, "5", day, "no", said, changed);
       assert.equal(notYet.status, 1);
       assert.equal(notYet.stdout, `${notProved(5, "Jason's MacBook has not reported build 5.")}\n`);
-      const unsaid = ship("verdict", shipped, "5", day, "no", join(root, "no-said.txt"), changed);
+      const unsaid = besideOne("verdict", shipped, "5", day, "no", join(root, "no-said.txt"), changed);
       assert.equal(unsaid.status, 1);
       assert.equal(unsaid.stdout, "What fleet.js said cannot be read.\n");
-      const lock = ship("verdict", shipped, "5", day, "ok", "-", changed);
+      const lock = besideOne("verdict", shipped, "5", day, "ok", "-", changed);
       assert.equal(lock.status, 1);
       assert.equal(lock.stdout, `${lockChanged(5, ["tool/settings.js"])}\n`);
-      const noBaseYet = ship("verdict", shipped, "5", day, "ok", "-", "-");
+      const noBaseYet = besideOne("verdict", shipped, "5", day, "ok", "-", "-");
       assert.equal(noBaseYet.status, 1);
       assert.equal(noBaseYet.stdout, `${noBase(5)}\n`);
-      const checked = ship("verdict", shipped, "5", day, "ok", "-", changed, "lock-checked");
+      const checked = besideOne("verdict", shipped, "5", day, "ok", "-", changed, "lock-checked");
       assert.equal(checked.status, 0, `${checked.stdout}${checked.stderr}`);
       assert.equal(checked.stdout, "");
-      const fleetless = ship("verdict", shipped, "5", day, "none", "-", "-", "without-canary", "lock-checked");
+      const fleetless = besideOne("verdict", shipped, "5", day, "none", "-", "-", "without-canary", "lock-checked");
       assert.equal(fleetless.status, 0, `${fleetless.stdout}${fleetless.stderr}`);
 
       const out = join(root, "promoted.xml");
@@ -431,7 +494,7 @@ describe("ship.js", () => {
       writeFileSync(oldCore, "func launchOf(_ arguments: [String]) -> Launch {\n    return .window\n}\n");
       const old = ship("launch-words", oldCore);
       assert.equal(old.status, 1);
-      assert.equal(old.stdout, `${launchWordsSentence(["--agent", "--upkeep"])}\n`);
+      assert.equal(old.stdout, `${launchWordsSentence(["--agent", "--upkeep", "--take-over"])}\n`);
       const unread = ship("launch-words", join(root, "no-Core.swift"));
       assert.equal(unread.status, 1);
       assert.equal(unread.stdout, "That commit's Core.swift could not be read, so whether its app knows the launch words is not known.\n");
@@ -460,6 +523,187 @@ describe("ship.js", () => {
       writeFileSync(live, appcast(B5, B4, B3));
       for (const version of ["1.1.0-beta", "1.0.1-rc1", "1.0.0-RC.1"]) assert.equal(ship("next", local, live, version).status, 2, version);
       for (const version of ["1.0.6", "1.0.6-beta.4"]) assert.equal(ship("next", local, live, version).status, 0, version);
+    });
+  });
+
+  it("reads the team from codesign's words, and the lowest build from get-studio.sh", () => {
+    // codesign -dv --verbose=2 says the signature's facts on stderr, one a line, the team among them.
+    const signed = "Executable=/x/BRIMM Video Studio.app/Contents/MacOS/BRIMM Video Studio\nIdentifier=com.thebrimm.video-studio\nTeamIdentifier=TEAMTEST01\n";
+    assert.equal(teamOf(signed), "TEAMTEST01");
+    assert.equal(teamOf("Executable=x\r\nTeamIdentifier=TEAMTEST01\r\n"), "TEAMTEST01");
+    for (const text of ["TeamIdentifier=not set", "", "TeamIdentifier=teamtest01\n", "TeamIdentifier=TEAMTEST012\n", " TeamIdentifier=TEAMTEST01\n", "TeamIdentifier=TEAMTEST01 \n"]) {
+      assert.equal(teamOf(text), null, JSON.stringify(text));
+    }
+    assert.equal(lowestOf("x\nlowest=6\n"), 6);
+    assert.equal(lowestOf("x\r\nlowest=123456789\r\n"), 123456789);
+    for (const text of ["lowest=06", "lowest=0\n", "lowest=1234567890\n", "lowest=\n", "lowest=6 \n", "  lowest=6\n", "# lowest=6\n", ""]) {
+      assert.equal(lowestOf(text), null, JSON.stringify(text));
+    }
+    // zsh takes the last of two, so two such lines name no one lowest build.
+    assert.equal(lowestOf("lowest=6\nlowest=7\n"), null);
+    const lowest = lowestOf(readFileSync(GET_STUDIO, "utf8"));
+    assert.equal(typeof lowest, "number");
+
+    inFolder("studio-ship-team-", (root) => {
+      const file = join(root, "signed.txt");
+      writeFileSync(file, signed);
+      const team = ship("team", file);
+      assert.equal(team.status, 0, `${team.stdout}${team.stderr}`);
+      assert.equal(team.stdout, "TEAMTEST01\n");
+      writeFileSync(file, "TeamIdentifier=not set\n");
+      for (const unread of [file, join(root, "none.txt")]) {
+        const r = ship("team", unread);
+        assert.equal(r.status, 1, `${r.stdout}${r.stderr}`);
+        assert.equal(r.stdout, "The app's team could not be read from its signature.\n");
+      }
+      const read = ship("lowest", GET_STUDIO);
+      assert.equal(read.status, 0, `${read.stdout}${read.stderr}`);
+      assert.equal(read.stdout, `${lowest}\n`);
+      const script = join(root, "get-studio.sh");
+      writeFileSync(script, "#!/bin/zsh -f\nlowest=06\n");
+      for (const unread of [script, join(root, "none.sh")]) {
+        const r = ship("lowest", unread);
+        assert.equal(r.status, 1, `${r.stdout}${r.stderr}`);
+        assert.equal(r.stdout, "get-studio.sh names no lowest build.\n");
+      }
+      assert.equal(ship("team").status, 2);
+      assert.equal(ship("lowest", script, script).status, 2);
+    });
+  });
+
+  it("makes the lines to paste, carrying the script's SHA-256 in its address and its check, the team, and for a named build its zip's SHA-256", () => {
+    const sha = "a".repeat(64);
+    const zip = "b".repeat(64);
+    const url = `https://updates.thebrimminsights.com/get-studio/${sha}.sh`;
+    assert.equal(getStudioUrl(sha), url);
+    const proven = pastedLine({ sha256: sha, team: "TEAMTEST01" });
+    assert.equal(
+      proven,
+      `f=$(mktemp -t get-studio) && if curl -q -fsS --proto '=https' --connect-timeout 60 --max-time 120 -o "$f" ${url}; then if echo "${sha}  $f" | shasum -a 256 -c --status -; then /bin/zsh -f "$f" --team TEAMTEST01; else echo "${NOT_THE_ONE}"; fi; else echo "${HOST}"; fi; rm -f "$f"`,
+    );
+    assert.ok(proven.includes("curl -q -fsS --proto '=https'"), proven);
+    assert.ok(proven.includes('/bin/zsh -f "$f"'), proven);
+    // zsh takes a bare =https for the path of a command named https.
+    assert.ok(!proven.includes(" =https"), proven);
+    assert.ok(!/[\r\n]/.test(proven), "one line");
+    // An ! would be history's in the zsh a person pastes into.
+    assert.ok(!proven.includes("!"), proven);
+    // The sentence for a host it cannot reach is get-studio.sh's own, word for word.
+    assert.ok(readFileSync(GET_STUDIO, "utf8").includes(`"${HOST}"`), HOST);
+    const early = pastedLine({ sha256: sha, team: "TEAMTEST01", build: 6, zip, updates: "early" });
+    assert.ok(early.endsWith(`--team TEAMTEST01 --build 6 --zip ${zip} --updates early; else echo "${NOT_THE_ONE}"; fi; else echo "${HOST}"; fi; rm -f "$f"`), early);
+    assert.ok(!early.includes("!"), early);
+    assert.equal(early, proven.replace("--team TEAMTEST01;", `--team TEAMTEST01 --build 6 --zip ${zip} --updates early;`));
+    assert.equal(pastedLine({ sha256: sha, team: "TEAMTEST01", build: 6, zip }), proven.replace("--team TEAMTEST01;", `--team TEAMTEST01 --build 6 --zip ${zip};`));
+    assert.equal(pastedLine({ sha256: sha, team: "TEAMTEST01", updates: "early" }), proven.replace("--team TEAMTEST01;", "--team TEAMTEST01 --updates early;"));
+    assert.equal(pastedLine({ sha256: sha, team: "TEAMTEST01", build: null, zip: null, updates: null }), proven);
+    for (const bad of [
+      { sha256: "A".repeat(64), team: "TEAMTEST01" },
+      { sha256: "a".repeat(63), team: "TEAMTEST01" },
+      { sha256: `${sha} `, team: "TEAMTEST01" },
+      { team: "TEAMTEST01" },
+      { sha256: sha, team: "teamtest01" },
+      { sha256: sha, team: "TEAMTEST1" },
+      { sha256: sha, team: "TEAMTEST01; rm" },
+      { sha256: sha },
+      { sha256: sha, team: "TEAMTEST01", build: 6 },
+      { sha256: sha, team: "TEAMTEST01", zip },
+      { sha256: sha, team: "TEAMTEST01", build: 0, zip },
+      { sha256: sha, team: "TEAMTEST01", build: -6, zip },
+      { sha256: sha, team: "TEAMTEST01", build: 1.5, zip },
+      { sha256: sha, team: "TEAMTEST01", build: "6", zip },
+      { sha256: sha, team: "TEAMTEST01", build: 6, zip: "B".repeat(64) },
+      { sha256: sha, team: "TEAMTEST01", build: 6, zip: "b".repeat(65) },
+      { sha256: sha, team: "TEAMTEST01", updates: "proven" },
+      { sha256: sha, team: "TEAMTEST01", updates: "" },
+    ]) {
+      assert.throws(() => pastedLine(bad), JSON.stringify(bad));
+    }
+
+    const at = ship("get-studio-url", sha);
+    assert.equal(at.status, 0, `${at.stdout}${at.stderr}`);
+    assert.equal(at.stdout, `${url}\n`);
+    for (const args of [["A".repeat(64)], ["a".repeat(63)], []]) assert.equal(ship("get-studio-url", ...args).status, 2, args.join(" "));
+    const line = ship("pasted-line", sha, "TEAMTEST01");
+    assert.equal(line.status, 0, `${line.stdout}${line.stderr}`);
+    assert.equal(line.stdout, `${proven}\n`);
+    const earlyLine = ship("pasted-line", sha, "TEAMTEST01", "6", zip, "early");
+    assert.equal(earlyLine.status, 0, `${earlyLine.stdout}${earlyLine.stderr}`);
+    assert.equal(earlyLine.stdout, `${early}\n`);
+    assert.equal(ship("pasted-line", sha, "TEAMTEST01", "6", zip).stdout, `${pastedLine({ sha256: sha, team: "TEAMTEST01", build: 6, zip })}\n`);
+    for (const args of [
+      [sha],
+      [sha, "teamtest01"],
+      [sha, "TEAMTEST01", "6"],
+      [sha, "TEAMTEST01", "0", zip],
+      [sha, "TEAMTEST01", "six", zip],
+      [sha, "TEAMTEST01", "6", "B".repeat(64)],
+      [sha, "TEAMTEST01", "6", zip, "proven"],
+      [sha, "TEAMTEST01", "6", zip, "early", "more"],
+    ]) {
+      const r = ship("pasted-line", ...args);
+      assert.equal(r.status, 2, args.join(" "));
+      assert.equal(r.stdout, "", args.join(" "));
+    }
+  });
+
+  it("a script whose SHA-256 is not the line's is not run", { skip: notAMac }, () => {
+    inFolder("studio-ship-line-", (root) => {
+      const bin = join(root, "bin");
+      const tmp = join(root, "tmp");
+      const home = join(root, "home");
+      for (const folder of [bin, tmp, home]) mkdirSync(folder);
+      // The script the made-up host serves: it says that it ran, and with what.
+      const served = join(root, "served.sh");
+      writeFileSync(served, 'print -r -- "ran $*"\n');
+      const real = createHash("sha256").update(readFileSync(served)).digest("hex");
+      const ran = join(root, "ran");
+      // curl copies the served script to its -o file, or fails as for a host that cannot be reached when CURL_FAILS is set. mktemp makes
+      // its file in this test's own folder: macOS's own makes it in the account's temporary folder, whatever TMPDIR says.
+      const standIns = {
+        curl: `#!/bin/sh\necho "curl $*" >> "$RAN"\n[ -z "\${CURL_FAILS:-}" ] || exit 22\nout=\nwhile [ $# -gt 0 ]; do\n  case $1 in\n    -o) out=$2; shift 2 ;;\n    *) shift ;;\n  esac\ndone\ncp "$SERVED" "$out"\n`,
+        mktemp: `#!/bin/sh\necho "mktemp $*" >> "$RAN"\n[ "$1" = -t ] && [ -n "$2" ] || exit 1\nexec /usr/bin/mktemp "$TMPDIR/$2.XXXXXXXX"\n`,
+      };
+      for (const [name, body] of Object.entries(standIns)) {
+        writeFileSync(join(bin, name), body);
+        chmodSync(join(bin, name), 0o755);
+      }
+      /** Runs the line for `sha256` in zsh, as Terminal would: { status, stdout, stderr, ran }. */
+      const paste = (sha256, more = {}) => {
+        writeFileSync(ran, "");
+        const r = spawnSync("/bin/zsh", ["-c", pastedLine({ sha256, team: "TEAMTEST01" })], {
+          cwd: root,
+          encoding: "utf8",
+          env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, TMPDIR: tmp, RAN: ran, SERVED: served, ...more },
+          timeout: 20000,
+        });
+        return { ...r, ran: readFileSync(ran, "utf8").split("\n").filter(Boolean) };
+      };
+      /** The line curl's stand-in wrote for the line of `sha256`: the temp file made in this test's folder, and the script's address. */
+      const fetched = (sha256) =>
+        new RegExp(`^curl -q -fsS --proto =https --connect-timeout 60 --max-time 120 -o ${literally(tmp)}/get-studio\\.[A-Za-z0-9]{8} ${literally(getStudioUrl(sha256))}$`);
+
+      const good = paste(real);
+      assert.equal(good.status, 0, `${good.stdout}${good.stderr}`);
+      assert.equal(good.stdout, "ran --team TEAMTEST01\n", `${good.stdout}${good.stderr}`);
+      assert.equal(good.ran[0], "mktemp -t get-studio");
+      assert.match(good.ran[1], fetched(real));
+      assert.deepEqual(readdirSync(tmp), [], "the temp file is gone");
+
+      const other = "c".repeat(64);
+      const bad = paste(other);
+      assert.equal(bad.status, 0, `${bad.stdout}${bad.stderr}`);
+      assert.equal(bad.stdout, `${NOT_THE_ONE}\n`, `${bad.stdout}${bad.stderr}`);
+      assert.ok(!bad.stdout.includes("ran"), bad.stdout);
+      assert.match(bad.ran[1], fetched(other));
+      assert.deepEqual(readdirSync(tmp), [], "the temp file is gone");
+
+      // A download that fails runs nothing, and says get-studio.sh's own sentence for a host it cannot reach; its temp file goes too.
+      const failed = paste(real, { CURL_FAILS: "1" });
+      assert.equal(failed.stdout, `${HOST}\n`, `${failed.stdout}${failed.stderr}`);
+      assert.ok(!failed.stdout.includes("ran"), failed.stdout);
+      assert.match(failed.ran[1], fetched(real));
+      assert.deepEqual(readdirSync(tmp), [], "the temp file is gone");
     });
   });
 });

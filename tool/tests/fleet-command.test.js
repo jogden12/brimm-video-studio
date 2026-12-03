@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { CHECKS } from "../health-status.js";
 import { settingsFile, writeSettings } from "../settings.js";
 import { command, STATUS_MAX_BYTES } from "../studio-app/fleet.js";
-import { shippedFault } from "../studio-app/ship.js";
+import { lowestOf, shippedFault } from "../studio-app/ship.js";
 
 const NOW = Date.UTC(2026, 11, 8, 12);
 const LIST = { version: 1, macs: [{ machine: "Jason's MacBook", updates: "early" }, { machine: "Sallie's laptop", updates: "proven" }] };
@@ -64,6 +64,22 @@ beforeEach(() => {
 });
 
 describe("fleet.js's report", () => {
+  it("holds promotion to the lowest of the get-studio.sh beside it, the world's unless a stand-in's is given", async () => {
+    const args = ["--json", "--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")];
+    const later = { ...deps, now: NOW + 2 * 3600000 };
+    // The world's lowest is build 6: build 6, proved and a day old, is ready.
+    const world = lowestOf(readFileSync(join(TOOL_CHECKOUT, "tool", "studio-app", "get-studio.sh"), "utf8"));
+    assert.equal(world, 6, "get-studio.sh's lowest");
+    assert.deepEqual(JSON.parse((await command(args, later)).text).promote, { build: 6, ready: true, waits: [], from: "2026-12-08T13" });
+    // Build 5 unpromoted, the only build open: below the world's lowest it is never promoted (Decided 30), so there is no line for it.
+    writeFileSync(join(rel, "shipped.json"), JSON.stringify({ version: 1, releases: [{ ...SHIPPED[0], promoted: null }] }));
+    const five = await command(args.slice(1), later);
+    assert.equal(five.text, ["Jason's MacBook: healthy, build 6.", "Sallie's laptop: healthy, build 5."].join("\n") + "\n");
+    assert.equal(JSON.parse((await command(args, later)).text).promote, null);
+    // A stand-in's lowest of 5 lets fleet.js speak of it.
+    assert.equal(JSON.parse((await command(args, { ...later, lowest: 5 })).text).promote.build, 5);
+    assert.ok(!read.some((p) => p.endsWith("get-studio.sh")), "get-studio.sh is not read through the reads of the releases and status files");
+  });
   it("prints the lines, and --json the same report", async () => {
     const r = await command(["--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")], deps);
     assert.equal(r.status, 0);

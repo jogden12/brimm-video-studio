@@ -17,6 +17,11 @@ import {
   runZipChanged,
   LOG_NOT_FETCHED,
   checkFailed,
+  SIGNER,
+  BUILD_SIGNER,
+  NOT_NOTARIZED,
+  buildKept,
+  spctlKept,
   otherCommit,
   worktreeStuck,
   worktreeNotAt,
@@ -233,6 +238,51 @@ describe("ship.sh", { skip: notAMac }, () => {
         const r = w.ship(["--version", VERSION], more);
         assert.equal(r.status, 1, `${check}: ${said(r)}`);
         assert.deepEqual(lastTwo(r), [checkFailed(check), stopped(7)], said(r));
+      });
+    }
+  });
+
+  it("build-app.sh's words are shown up to its Version line: never its Signed as line, which names the identity, nor its by-hand notarizing", () =>
+    inWorld((w) => {
+      const r = w.ship(["--version", VERSION]);
+      assert.equal(r.status, 0, said(r));
+      const lines = linesOf(r.stdout);
+      const version = lines.indexOf(`Version ${VERSION}, build 5.`);
+      assert.ok(version > 0, said(r));
+      assert.equal(lines[version - 3], `Made ${join(w.run, "out", APP)}`, said(r));
+      assert.ok(!said(r).includes("Developer ID Application"), said(r));
+      assert.ok(!said(r).includes("Signed as"), said(r));
+      assert.ok(!said(r).includes(NOT_NOTARIZED), said(r));
+      // The run's folder keeps all of it.
+      const kept = readFileSync(join(w.run, "build-said.txt"), "utf8");
+      assert.ok(kept.includes(`Signed as ${BUILD_SIGNER}.\n`), kept);
+      assert.ok(kept.includes(`${NOT_NOTARIZED}\n`), kept);
+    }));
+
+  it("a build-app.sh that fails shows its last lines without its Signed as line, says where its words are kept, and stops at step 5", () =>
+    inWorld((w) => {
+      const r = w.ship(["--version", VERSION], { BUILD_FAILS: "1" });
+      assert.equal(r.status, 1, said(r));
+      assert.ok(!said(r).includes("Developer ID Application"), said(r));
+      assert.ok(!said(r).includes("Signed as"), said(r));
+      assert.deepEqual(linesOf(r.stdout).slice(-4), ["a made-up warning", "codesign could not sign the app.", buildKept(w.run), stopped(5)], said(r));
+      assert.ok(readFileSync(join(w.run, "build-said.txt"), "utf8").includes(`Signed as ${BUILD_SIGNER}.\n`));
+    }));
+
+  it("spctl's own words, which name the identity that signed the app, are never printed: a refusal says where they are kept", () => {
+    // spctl refuses the copy and ends with 3, as the real one does, or accepts it from another source than Notarized Developer ID;
+    // either way its words on stderr end with the origin= line that names the made-up signer.
+    for (const more of [{ SPCTL_REFUSES: "1", SPCTL_SAYS: "source=Unnotarized Developer ID" }, { SPCTL_SAYS: "source=Developer ID" }]) {
+      inWorld((w) => {
+        const r = w.ship(["--version", VERSION], more);
+        const why = `${JSON.stringify(more)}\n${said(r)}`;
+        assert.equal(r.status, 1, why);
+        assert.ok(!said(r).includes("Developer ID Application"), why);
+        assert.ok(!said(r).includes("ABCDE12345"), why);
+        assert.deepEqual(linesOf(r.stdout).slice(-3), [spctlKept(w.run), checkFailed("spctl, which must say Notarized Developer ID"), stopped(7)], why);
+        // The file the sentence names holds spctl's words, the signer among them, and the run stopped at spctl: no check after it ran.
+        assert.ok(readFileSync(join(w.run, "spctl.txt"), "utf8").includes(`origin=${SIGNER}\n`), why);
+        assert.ok(!linesOf(w.ranText()).some((l) => l.startsWith("syspolicy_check ")), w.ranText());
       });
     }
   });

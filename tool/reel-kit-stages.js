@@ -6,7 +6,10 @@
 // `.old` (the journal remembers it) until the whole install has passed Reel Kit's own check, and put back if anything after it fails.
 // A venv can't be moved once it is made unless uv made it relocatable, so both venvs are made with `uv venv --relocatable`. Every
 // download is checked against its pinned SHA-256 (npm's HyperFrames against its pinned integrity) and taken away when it is not the
-// pin's. Nothing here reaches the network by itself: the runner's `fetch` and `run` do, and only for what the pin names.
+// pin's. Each comes down into a part of its own, `.downloads/<sha256>.part`, kept from one run to the next, so that a download that
+// was cut goes on from where it stopped; it is given its place only once its SHA-256 is the pin's. A runner with nobody there
+// (quietStep, setUpCutout) keeps a whole part too, until what it is for is kept, so that a run cut after it never fetches it again.
+// Nothing here reaches the network by itself: the runner's `fetch` and `run` do, and only for what the pin names.
 //
 // What is made, all in the work folder (never in Dropbox): KIT, `.toolchain/reel-kit-<version>/`, and its licence beside it,
 // `.toolchain/reel-kit-<version>.LICENSE` (so the kit's fingerprint is the drop's); Reel Kit's own HyperFrames in
@@ -14,11 +17,13 @@
 // Studio's stamp), `.venv/` and `.venv-mp/` (each with `reel-kit.pth` and Studio's stamp), `vendor/gsap.min.js`, `models/<name>`,
 // `hf/hub/models--Systran--faster-whisper-medium/` (Hugging Face's cache layout), `tools/cutout/` (the cutout's model and onnxruntime-node,
 // laid out as HyperFrames looks for them under a home: reel-kit.js cutoutLayout), `tools/ffmpeg-<version>/` (only when Studio's ffmpeg
-// has no libvpx-vp9), `tools/bin/` (links, and the `npx` file) and `.setup-version`, which only a check that ends READY writes.
+// has no libvpx-vp9), `tools/bin/` (links, and the `npx` file), `.setup-version`, which only a check that ends READY writes, and
+// `.downloads/` (the parts of downloads not yet whole).
 import { chmodSync, closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readlinkSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cloneFile, onSameDisk } from "./dropbox.js";
 import { binDir, cutoutHome, cutoutLayout, filesUnder, folderFingerprint, hfCli, hfDir, kitDir, leftover, manifestFingerprint, npxShim, reelKitEnv, reelKitHome } from "./reel-kit.js";
 import { PIN as HF_PIN } from "./hyperframes.js";
 import { sha256Of } from "./setup/install.js";
@@ -44,18 +49,23 @@ export const INSTALL_WHY = Object.freeze({
   notPinned: (what) => `What came down for ${what} isn't what Studio expects, so it wasn't kept.`,
   notFetched: (what) => `${what} couldn't be downloaded. Check this Mac's internet connection, then try again.`,
   failed: (words) => `${words} couldn't be set up. Check this Mac's internet connection, then try again.`,
+  // A tar or ditto that ends other than 0 says it in place of failed's line, which blames the internet (CI-5).
+  unpacked: (words) => `${words} couldn't be unpacked on this Mac. Check that it has room, then try again.`,
   hyperframesWrong: "What came down for Reel Kit's HyperFrames isn't the pinned one, so it wasn't kept: ask Jason.",
   kitChanged: "That Reel Kit changed while it was being copied, so it wasn't kept. Drag it into this chat again.",
   notReady: "Reel Kit's own check didn't say it's ready.",
   lockWrong: "Studio's list of Reel Kit's Python packages isn't as its pin says: ask Jason.",
   studioGsapWrong: "Studio's own GSAP isn't as its pin says: ask Jason.",
   leftAsWas: "The Reel Kit in use was left as it was.",
+  // A first install whose cutout alone fails keeps everything else (Jason's decision, CI-6).
+  withoutCutout: "Reel Kit's cutout couldn't be set up, so Reel Kit works without it for now; it is set up later, by itself, while the Mac is quiet.",
   notPutBack: "Not all of it could be put back as it was: ask Jason.",
   stopped: "Setting up Reel Kit was stopped.",
 });
 
-/** A stage's stop: `line` is what she reads. */
-export const fault = (line) => Object.assign(new Error(line), { code: "reel-kit-install", line });
+/** A stage's stop: `line` is what she reads. `more` is what a caller may act on: `curl`, the exit code of a download that failed, and
+    `stale: true` when what came down is not what the pin names (a host that no longer serves it so, which only a new build follows). */
+export const fault = (line, more = {}) => Object.assign(new Error(line), { code: "reel-kit-install", line, ...more });
 const stopped = () => fault(INSTALL_WHY.stopped);
 
 /** Where each piece goes, for a home, a pin and the version being installed. */
@@ -66,6 +76,7 @@ export function pathsOf(home, pin, version) {
     work: workFolder(home),
     rkh,
     tools,
+    downloads: join(rkh, ".downloads"),
     kit: kitDir(home, version),
     license: join(workFolder(home), ".toolchain", `reel-kit-${version}.LICENSE`),
     uvDir: join(tools, "uv"),
@@ -120,21 +131,90 @@ const readJson = (path) => {
 const stamped = (dir, want) => kindOf(dir) === "folder" && JSON.stringify(readJson(join(dir, STAMP))) === JSON.stringify(want);
 const stamp = (dir, value) => writeFileSync(join(dir, STAMP), `${JSON.stringify(value)}\n`);
 
-/** Downloads `url` to `dest` with the runner's fetch and keeps it only when its SHA-256 is `sha256`; else takes it away and stops. */
-async function fetchChecked(ctx, { url, sha256, dest, what }) {
+/** A file's size in bytes, or 0 when there is no file. */
+function sizeOf(path) {
+  try {
+    return kindOf(path) === "file" ? statSync(path).size : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** Gives a whole part, with the pin's SHA-256, its place at `dest`. When the runner keeps the parts of a stage until the stage is kept
+    (`ctx.parts`: quietStep's and setUpCutout's), the part keeps its own name, and its place is a clone of it, made by dropbox.js's
+    cloneFile (`/bin/cp -c`, which calls clonefile(2), so no more room is used on one APFS disk, and a disk that cannot clone gets a
+    full copy; Node's COPYFILE_FICLONE made a full copy on the Mac Studio, as dropbox.js's head comment says) once onSameDisk says the
+    part and the place's folder are on one disk: across disks cp -c copies byte for byte. A clone is a file of its own, not a second
+    name for the part: brimm-video makes no hard link here (rule K1, tests/no-hard-link.test.js). The part is noted in `ctx.parts` for
+    the runner to take away once the stage is kept: a stage cut or failed after it takes its place away with the rest of what it built,
+    and the next try finds the part whole and asks the host nothing. Otherwise (onSameDisk saying two disks, or a clone that fails)
+    the part itself is renamed into the place and is not noted, as by a runner that keeps no parts. No rename crosses disks: on two
+    disks it is refused (EXDEV) and placed throws, so the stage fails and the part stays where it was. `.downloads` and every place
+    are under BRIMM Video Work, so they share a disk unless a folder in it leads to another. `ctx.clone` and `ctx.sameDisk` are
+    cloneFile and onSameDisk unless a test gives others. */
+export function placed(ctx, part, dest) {
+  if (Array.isArray(ctx.parts)) {
+    const { clone = cloneFile, sameDisk = onSameDisk } = ctx;
+    try {
+      if (sameDisk(part, dirname(dest))) {
+        clone(part, dest);
+        ctx.parts.push(part);
+        return;
+      }
+    } catch {
+      // A clone that can't be made: the part itself takes the place, over whatever a clone that failed part way left there, as for a
+      // runner that keeps no parts.
+    }
+  }
+  renameSync(part, dest);
+}
+
+/** Downloads `url` with the runner's fetch into its part, `<downloads>/<sha256>.part`, which is kept from one call to the next: the
+    fetch is asked to go on from what the part holds (`resume`) and, when the pin gives a size (`bytes`), to refuse a larger file. The
+    part is given its place at `dest` only when its SHA-256 is `sha256` (placed). A part already whole with it, one a stage that did not
+    end kept, is given its place without asking the host. A stop keeps the part, for the next call to go on from. A fetch that ends 0
+    with another SHA-256 takes the part away (notPinned, and stale: the host serves something else); one that ends 33, a range the
+    host refuses, takes it away too, so that the next try starts again from nothing; any other fault keeps it, unless it is already
+    whole with the pin's SHA-256 (a host answering a range past its end with 416), and then it is taken. But a fetch that went on
+    from bytes a part already held may have been misled by them (a part a crash left half written, or one of a file the host has
+    changed since): when what it leaves is not the pin's, and it ended 0 or the part is as long as the pin says or longer (no good
+    beginning of the file), the part is taken away and the file fetched once more from nothing, in the same call. So only what comes
+    down from nothing is called stale. Each fault carries the fetch's exit code (`curl`). Whatever else is at the part's name (a
+    folder, a link) is taken away first, never followed. */
+async function fetchChecked(ctx, { url, sha256, dest, what, bytes }) {
   takeAway(ctx, dest);
-  const got = await ctx.fetch(url, dest, { signal: ctx.signal });
-  if (ctx.signal?.aborted) {
-    takeAway(ctx, dest);
-    throw stopped();
-  }
-  if (got?.code !== 0 || kindOf(dest) !== "file") {
-    takeAway(ctx, dest);
-    throw fault(INSTALL_WHY.notFetched(what));
-  }
-  if ((await sha256Of(dest)) !== sha256) {
-    takeAway(ctx, dest);
-    throw fault(INSTALL_WHY.notPinned(what));
+  mkdirSync(ctx.paths.downloads, { recursive: true });
+  const part = join(ctx.paths.downloads, `${sha256}.part`);
+  if (kindOf(part) !== "" && kindOf(part) !== "file") takeAway(ctx, part);
+  const pinned = async () => kindOf(part) === "file" && (await sha256Of(part)) === sha256;
+  if (await pinned()) return placed(ctx, part, dest);
+  // Whether this fetch goes on from bytes the part already holds.
+  let went = sizeOf(part) > 0;
+  for (;;) {
+    const got = await ctx.fetch(url, part, { signal: ctx.signal, resume: true, bytes });
+    if (ctx.signal?.aborted) throw stopped();
+    const code = got?.code ?? null;
+    if (code === 0) {
+      if (await pinned()) return placed(ctx, part, dest);
+      const came = kindOf(part) === "file";
+      takeAway(ctx, part);
+      if (came && went) {
+        went = false;
+        continue;
+      }
+      throw came ? fault(INSTALL_WHY.notPinned(what), { curl: 0, stale: true }) : fault(INSTALL_WHY.notFetched(what), { curl: 0 });
+    }
+    if (code === 33) {
+      takeAway(ctx, part);
+      throw fault(INSTALL_WHY.notFetched(what), { curl: 33 });
+    }
+    if (await pinned()) return placed(ctx, part, dest);
+    if (went && bytes && sizeOf(part) >= bytes) {
+      takeAway(ctx, part);
+      went = false;
+      continue;
+    }
+    throw fault(INSTALL_WHY.notFetched(what), { curl: code });
   }
 }
 
@@ -164,6 +244,20 @@ const interpreterOf = (ctx) => {
   return typeof rel === "string" && rel !== "" && !rel.startsWith("..") ? join(ctx.paths.pythonDir, rel) : "";
 };
 
+/** Whether the kit in the folder `dir` has the fingerprint `fingerprint`, by the kit stage's own look, which upkeep's chore shares to
+    find the kit already on this Mac (reel-kit-install.js pinnedDropOf). Reel Kit's own check imports its Python, which leaves
+    __pycache__ folders in the kit; only this look leaves them out (C11), and only real folders by that name, never a link. The
+    fingerprint itself keeps them, since it checks a download against its pin and a .pyc can be loaded without its .py. False when the
+    kit can't be read whole. Never throws. */
+export function kitMatches(dir, fingerprint) {
+  const pycache = (rel) => basename(rel) === "__pycache__" && kindOf(join(dir, rel)) === "folder";
+  try {
+    return manifestFingerprint(filesUnder(dir, { skip: pycache })) === fingerprint;
+  } catch {
+    return false;
+  }
+}
+
 const kit = {
   id: "kit",
   words: (ctx) => `Reel Kit ${ctx.version}'s files`,
@@ -171,14 +265,7 @@ const kit = {
   here(ctx) {
     if (kindOf(ctx.paths.kit) !== "folder" || kindOf(ctx.paths.license) !== "file" || kindOf(ctx.drop.license) !== "file") return false;
     if (!readFileSync(ctx.paths.license).equals(readFileSync(ctx.drop.license))) return false;
-    // Reel Kit's own check imports its Python, which leaves __pycache__ folders in the kit; only this look leaves them out (C11). The
-    // fingerprint itself keeps them, since it checks a download against its pin and a .pyc can be loaded without its .py.
-    const pycache = (rel) => basename(rel) === "__pycache__" && kindOf(join(ctx.paths.kit, rel)) === "folder";
-    try {
-      return manifestFingerprint(filesUnder(ctx.paths.kit, { skip: pycache })) === ctx.drop.fingerprint;
-    } catch {
-      return false;
-    }
+    return kitMatches(ctx.paths.kit, ctx.drop.fingerprint);
   },
   async make(ctx) {
     const made = fresh(ctx, ctx.paths.kit, { folder: false });
@@ -222,7 +309,8 @@ const python = {
     await fetchChecked(ctx, { url: ctx.pin.uv.url, sha256: ctx.pin.uv.sha256, dest: archive, what });
     const unpacked = basename(ctx.pin.uv.url).replace(/\.tar\.gz$/, "");
     const untar = await run(ctx, ctx.programs.tar, ["-xzf", archive, "-C", uvNew], plainEnv(ctx));
-    if (untar.code !== 0 || kindOf(join(uvNew, unpacked, "uv")) !== "file") throw fault(INSTALL_WHY.failed(this.words(ctx)));
+    if (untar.code !== 0) throw fault(INSTALL_WHY.unpacked(this.words(ctx)));
+    if (kindOf(join(uvNew, unpacked, "uv")) !== "file") throw fault(INSTALL_WHY.failed(this.words(ctx)));
     renameSync(join(uvNew, unpacked, "uv"), join(uvNew, "uv"));
     takeAway(ctx, join(uvNew, unpacked));
     takeAway(ctx, archive);
@@ -294,7 +382,7 @@ const hyperframes = {
     }
     if (!hyperframesHeld(made, ctx.pin)) {
       takeAway(ctx, made);
-      throw fault(INSTALL_WHY.hyperframesWrong);
+      throw fault(INSTALL_WHY.hyperframesWrong, { stale: true });
     }
     swapIn(ctx, made, ctx.paths.hf);
   },
@@ -337,7 +425,7 @@ const gsap = {
     }
     if (!gsapGood(made, ctx.pin)) {
       takeAway(ctx, made);
-      throw fault(INSTALL_WHY.notPinned(this.words(ctx)));
+      throw fault(INSTALL_WHY.notPinned(this.words(ctx)), { stale: true });
     }
     swapIn(ctx, made, ctx.paths.gsap);
   },
@@ -359,9 +447,12 @@ const models = {
       if (modelHere(ctx, m)) continue;
       const target = join(ctx.paths.models, m.name);
       const made = fresh(ctx, target, { folder: false });
-      // Each source in its order, as models.py tries them: the first that downloads and matches its SHA-256 is kept.
+      // Each source in its order, as models.py tries them: the first that downloads and matches its SHA-256 is kept. Only when
+      // every source served something else is it stale (CI-5); one that could not be reached may answer on a later try, so then it
+      // is notFetched, with that download's exit code.
       let kept = false;
-      let wrong = false;
+      let wrong = 0;
+      let curl = null;
       for (const source of m.sources) {
         try {
           await fetchChecked(ctx, { url: source.url, sha256: source.sha256, dest: made, what });
@@ -369,10 +460,11 @@ const models = {
           break;
         } catch (e) {
           if (e.line === INSTALL_WHY.stopped) throw e;
-          wrong ||= e.line === INSTALL_WHY.notPinned(what);
+          if (e.stale) wrong += 1;
+          else curl = e.curl ?? null;
         }
       }
-      if (!kept) throw fault(wrong ? INSTALL_WHY.notPinned(what) : INSTALL_WHY.notFetched(what));
+      if (!kept) throw wrong === m.sources.length ? fault(INSTALL_WHY.notPinned(what), { curl: 0, stale: true }) : fault(INSTALL_WHY.notFetched(what), { curl });
       swapIn(ctx, made, target);
     }
   },
@@ -404,11 +496,9 @@ const whisper = {
       if (kindOf(blob) !== "file") {
         // A blob the model in use already holds, with its SHA-256, is copied rather than downloaded again.
         const held = join(ctx.paths.whisper, "blobs", f.sha256);
+        // Any other comes down into its kept part and is given its place only once its SHA-256 is the pin's (fetchChecked).
         if (kindOf(held) === "file" && (await sha256Of(held)) === f.sha256) copyFileSync(held, blob);
-        else {
-          await fetchChecked(ctx, { url: `https://huggingface.co/${repo}/resolve/${revision}/${f.path}`, sha256: f.sha256, dest: `${blob}.part`, what: this.words() });
-          renameSync(`${blob}.part`, blob);
-        }
+        else await fetchChecked(ctx, { url: `https://huggingface.co/${repo}/resolve/${revision}/${f.path}`, sha256: f.sha256, dest: blob, what: this.words() });
       }
       const link = join(made, "snapshots", revision, f.path);
       mkdirSync(dirname(link), { recursive: true });
@@ -458,16 +548,17 @@ const cutout = {
     mkdirSync(modules, { recursive: true });
     const held = cutoutLayout(ctx.paths.cutout, ctx.pin).model;
     if (kindOf(ctx.paths.cutout) === "folder" && kindOf(held) === "file" && (await sha256Of(held)) === pinned.sha256) copyFileSync(held, model);
-    else await fetchChecked(ctx, { url: pinned.url, sha256: pinned.sha256, dest: model, what: words });
+    else await fetchChecked(ctx, { url: pinned.url, sha256: pinned.sha256, dest: model, what: words, bytes: pinned.bytes });
     for (const p of packages) {
       const archive = join(made, `${p.name}-${p.version}.tgz`);
-      await fetchChecked(ctx, { url: p.url, sha256: p.sha256, dest: archive, what: words });
+      await fetchChecked(ctx, { url: p.url, sha256: p.sha256, dest: archive, what: words, bytes: p.bytes });
       const into = join(made, `${p.name}.unpacked`);
       mkdirSync(into);
       const untar = await run(ctx, ctx.programs.tar, ["-xzf", archive, "-C", into], plainEnv(ctx));
+      if (untar.code !== 0) throw fault(INSTALL_WHY.unpacked(words));
       const pkg = join(into, "package");
       const manifest = readJson(join(pkg, "package.json"));
-      if (untar.code !== 0 || kindOf(pkg) !== "folder" || manifest?.name !== p.name || manifest?.version !== p.version) throw fault(INSTALL_WHY.failed(words));
+      if (kindOf(pkg) !== "folder" || manifest?.name !== p.name || manifest?.version !== p.version) throw fault(INSTALL_WHY.failed(words));
       renameSync(pkg, join(modules, p.name));
       takeAway(ctx, into);
       takeAway(ctx, archive);
@@ -507,7 +598,7 @@ async function ownFfmpeg(ctx, words) {
     const got = await run(ctx, ctx.programs.unzip, ["-x", "-k", zip, made], plainEnv(ctx));
     if (got.code !== 0 || kindOf(join(made, name)) !== "file") {
       takeAway(ctx, made);
-      throw fault(INSTALL_WHY.failed(words));
+      throw fault(got.code !== 0 ? INSTALL_WHY.unpacked(words) : INSTALL_WHY.failed(words));
     }
     chmodSync(join(made, name), 0o755);
     takeAway(ctx, zip);
@@ -521,8 +612,10 @@ const bin = {
   id: "bin",
   words: () => "The programs Reel Kit runs",
   targets: (ctx) => [ctx.paths.bin, ctx.paths.ffmpeg],
-  // Planning knows no programs: tools/bin is here already when each link leads to a file and its npx serves the pin. A run asks
-  // Studio's ffmpeg about its encoders and compares every link exactly (make says "skipped" when they are all as they should be).
+  // Planning knows no programs: tools/bin is here already when each link leads to a file and its npx serves the pin, and, when it
+  // leads to Reel Kit's own ffmpeg, that ffmpeg is the pin's (so a pin that changes only it, within Reel Kit's version, makes bin
+  // again, and Reel Kit's own check runs again on it). A run asks Studio's ffmpeg about its encoders and compares every link exactly
+  // (make says "skipped" when they are all as they should be).
   here(ctx) {
     if (ctx.programs) return false;
     const leadsTo = (name) => {
@@ -533,6 +626,10 @@ const bin = {
       }
     };
     const want = Object.fromEntries(LINKS.map((name) => [name, leadsTo(name)]));
+    const own = ["ffmpeg", "ffprobe"];
+    if (own.some((name) => want[name].startsWith(join(ctx.paths.tools, "ffmpeg-")))) {
+      if (!ownFfmpegHere(ctx) || !own.every((name) => want[name] === join(ctx.paths.ffmpeg, name))) return false;
+    }
     return want.python3 === interpreterOf(ctx) && binHolds(ctx, want, want.node);
   },
   async make(ctx) {

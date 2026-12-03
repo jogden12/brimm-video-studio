@@ -3,7 +3,9 @@
 // starts upkeep's updater, keeps the marker written, and hands the update over to be installed when the program ends. It is a plain
 // program with a run loop and no application object; AppKit is imported only to see the app's other running copies. Every decision
 // is asked of Upkeep.swift and Updates.swift, and every file is written by busy.js and upkeep.js, but for the note's time, which an
-// install under way sets so the run after the swap reads the note as fresh. Each function gives the program's status and ends nothing.
+// install under way sets so the run after the swap reads the note as fresh. Each function gives the program's status, which main.swift
+// ends the program with, and none ends it here; but a run of the plain upkeep.js that a signal came to is ended in runToEnd (in
+// Uninstall.swift), once node has ended, with node's status, so that the windowless update is never started.
 import AppKit
 import Foundation
 
@@ -16,12 +18,15 @@ private func modifiedAge(_ path: String) -> Double? {
 /// Upkeep's run: the plain upkeep.js, whose line says what comes next. Its stderr is passed on to upkeep's log. Nothing gives 0,
 /// another run soon gives 75, and an update goes on to the windowless update. Where upkeep.js could not be run or its line will not
 /// do, noLineNext decides from the note's age, read then. The plain upkeep.js has no time limit, since it may carry the engine's whole
-/// update and Studio Check; a limit would end node, and an engine whose input closes takes it as a cancel.
+/// update and Studio Check; a limit would end node, and an engine whose input closes takes it as a cancel. The signals launchd sends
+/// are passed on to it (runToEnd's passingOn), so that its own handler stops Reel Kit's chore and lets the locks go; a run so told
+/// ends the program with node's status, and the windowless update is never started. Nothing boots out or signals this job from
+/// inside its own update: the installer, given --from-upkeep, leaves it loaded as it is.
 func runUpkeep(app: String) -> Int32 {
     let home = FileManager.default.homeDirectoryForCurrentUser.path
     let line = upkeepLine(
         app: app,
-        run: { command in runToEnd(command, environment: ProcessInfo.processInfo.environment) },
+        run: { command in runToEnd(command, environment: ProcessInfo.processInfo.environment, passingOn: true) },
         unread: { noLineNext(noteAge: modifiedAge(upkeepNoteFile(home: home))) })
     if !line.err.isEmpty { try? FileHandle.standardError.write(contentsOf: Data(line.err.utf8)) }
     switch line.next {

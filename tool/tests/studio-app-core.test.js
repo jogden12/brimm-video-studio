@@ -87,6 +87,8 @@ describe("the engine's command line and environment", { skip: noChecker }, () =>
     assert.deepEqual(ask("launch", ["--watch", "/a", "--agent"]), { end: true });
     assert.deepEqual(ask("launch", ["--upkeep"]), { upkeep: true });
     assert.deepEqual(ask("launch", ["--upkeep", "x"]), { upkeep: true });
+    assert.deepEqual(ask("launch", ["--take-over"]), { takeOver: [] });
+    assert.deepEqual(ask("launch", ["--take-over", "--updates", "early"]), { takeOver: ["--updates", "early"] });
     for (const first of ["--maintain", "--", "--Agent"]) assert.deepEqual(ask("launch", [first]), { end: true }, first);
     for (const first of ["-psn_0_12345", "-NSDocumentRevisionsDebugMode", "x"]) assert.deepEqual(ask("launch", [first, "YES"]), { window: true }, first);
     assert.deepEqual(ask("agent-command", [APP, "--check-claude", "--until", "5"]), {

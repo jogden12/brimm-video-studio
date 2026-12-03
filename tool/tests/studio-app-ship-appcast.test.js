@@ -23,6 +23,7 @@ import {
   cfEndedRelease,
   PUT_TIMED_OUT,
   done,
+  BACKUP,
   linesOf,
   said,
   inWorld,
@@ -35,7 +36,7 @@ describe("ship.sh", { skip: notAMac }, () => {
       assert.equal(r.status, 0, said(r));
       const lines = linesOf(r.stdout);
       assert.ok(lines.includes(cfEndedRelease(1)), said(r));
-      assert.equal(lines.at(-1), done(VERSION, 5));
+      assert.deepEqual(lines.slice(-2), [done(VERSION, 5), BACKUP]);
       assert.equal(w.shipped().releases[0].build, 5);
       assert.deepEqual(readFileSync(join(w.bucket, "appcast.xml")), readFileSync(join(w.releases, "appcast.xml")));
     }));
@@ -48,7 +49,7 @@ describe("ship.sh", { skip: notAMac }, () => {
       const timed = lines.indexOf(PUT_TIMED_OUT);
       assert.ok(timed >= 0, said(r));
       assert.equal(lines[timed + 1], cfEndedRelease(124), said(r));
-      assert.equal(lines.at(-1), done(VERSION, 5));
+      assert.deepEqual(lines.slice(-2), [done(VERSION, 5), BACKUP]);
       assert.equal(w.shipped().releases[0].build, 5);
     }));
 

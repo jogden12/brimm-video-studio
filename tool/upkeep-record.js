@@ -1,11 +1,12 @@
 // Upkeep's record and its note, in Studio's support folder beside settings.json (design 5 and 6). The record, upkeep.json, keeps what
 // upkeep's last finish and last update came to: how many times a finish of one build failed, the code an update ended with, and when
-// upkeep's updater last ended with nothing installed (looked). It holds no highest build: highest-build.json does that. The note,
-// upkeep-note.json, says which build began an update that is under way. It is written when the update begins and once more at the
-// hand-over, and its file's time is the time of that write; the Swift half also sets that time, with nothing written, when the
-// updater says it is installing now. A fresh note means the bundle is about to be swapped, so the window stays shut and upkeep
-// waits. Both files are written to a temp name beside them and renamed into place, as writeSetUp does. This file imports only node's
-// own modules and settings.js, so that health.js can import it without a cycle.
+// upkeep's updater last ended with nothing installed (looked); and what Reel Kit's quiet chore last came to (reelKit), which
+// `reelkit status` reads. It holds no highest build: highest-build.json does that. The note, upkeep-note.json, says which build
+// began an update that is under way. It is written when the update begins and once more at the hand-over, and its file's time is the
+// time of that write; the Swift half also sets that time, with nothing written, when the updater says it is installing now. A fresh
+// note means the bundle is about to be swapped, so the window stays shut and upkeep waits. Both files are written to a temp name
+// beside them and renamed into place, as writeSetUp does. This file imports only node's own modules and settings.js, so that
+// health.js can import it without a cycle.
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { settingsFile } from "./settings.js";
@@ -34,8 +35,23 @@ export const ENDED_CODES = ["none", "needs-person", "download", "timeout", "busy
 /** The codes of ENDED_CODES whose outcome is recorded; `busy` and `window` record nothing. */
 export const RECORDED = ["none", "needs-person", "download", "timeout"];
 
+/** The states Reel Kit's quiet set-up answers (reel-kit-install.js quietStep), which its record keeps. Named here, since this file
+    imports only node's own modules and settings.js. */
+const REEL_KIT_STATES = ["fresh", "done", "skipped", "waiting", "failed", "stale"];
+
+/** The reasons the chore's answer carries (upkeep.js reelKitChore, reel-kit-install.js quietStep), each a fixed word, which its record
+    keeps and upkeep's log names: "room" (it waits for more free room), "slice" (a part was cut by its time and goes on), "stopped"
+    (stopped from outside), "busy" and "updating" (skipped: Reel Kit in use, or the app being updated), "noKit" (no zip in BRIMM Video:
+    the switch is off), "notYet" (Dropbox has not brought the zip down whole), "refused" (a zip, or a kit, that will not do), "failing"
+    (a part failed), and "" for an answer that needs none (fresh, done, stale). */
+export const REEL_KIT_REASONS = ["", "room", "slice", "stopped", "busy", "updating", "noKit", "notYet", "refused", "failing"];
+
+/** How many of Reel Kit's failed tries in a row on one build hold its chore for a day (upkeep.js reelKitDue), and after which
+    `reelkit status` says it couldn't be set up by itself. Here, so that reel-kit-commands.js reads it without loading upkeep.js. */
+export const REEL_KIT_TRIES = 3;
+
 /** The record when there is none, or it will not do. */
-const empty = () => ({ version: 1, finish: null, outcome: null, looked: null });
+const empty = () => ({ version: 1, finish: null, outcome: null, looked: null, reelKit: null });
 
 /** Whether `value` is an object that is not an array. */
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -63,13 +79,32 @@ function outcomeOf(outcome) {
 /** The record's looked as it was written, or null when it will not do. */
 const lookedOf = (looked) => (isObject(looked) && isTime(looked.at) ? { at: looked.at } : null);
 
-/** The record: { version: 1, finish, outcome, looked }, the empty one (each of the three null) when there is none, it cannot be read,
-    or it is not an object of version 1. A field that will not do reads as null. Never throws. */
+/** Whether `value` is a whole number, 0 or above. */
+const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
+
+/** Whether `value` is a credit line Reel Kit's record keeps: text of one line, 500 characters at most, with no control character. */
+export const isCreditLine = (value) => typeof value === "string" && value.length <= 500 && !/[\u0000-\u001f\u007f]/.test(value);
+
+/** What Reel Kit's quiet chore last came to (upkeep.js afterReelKit), as it was written, or null when it will not do: `stage` the id
+    of the stage it was at ("" for none), `state` one of quietStep's, `reason` one of REEL_KIT_REASONS, `done` of `total` stages here,
+    `failures` the failed tries in a row on that build, `at` when, `build` the build that ran it, `wholeAt` when it last found Reel
+    Kit whole (null for not since a part went missing), and `credit` Reel Kit's credit line from the last of its own checks that ended
+    READY ("" for none yet), which `reelkit status` says once. One written before the record kept a reason, wholeAt or a credit line
+    reads as "", null and "". */
+function reelKitOf(reelKit) {
+  if (!isObject(reelKit)) return null;
+  const { stage, state, reason = "", done, total, failures, at, build, wholeAt = null, credit = "" } = reelKit;
+  const fits = typeof stage === "string" && /^[a-z]{0,20}$/.test(stage) && REEL_KIT_STATES.includes(state) && REEL_KIT_REASONS.includes(reason) && isCount(done) && isCount(total) && done <= total && isCount(failures) && isTime(at) && isBuild(build) && (wholeAt === null || isTime(wholeAt)) && isCreditLine(credit);
+  return fits ? { stage, state, reason, done, total, failures, at, build, wholeAt, credit } : null;
+}
+
+/** The record: { version: 1, finish, outcome, looked, reelKit }, the empty one (each of the four null) when there is none, it cannot be
+    read, or it is not an object of version 1. A field that will not do reads as null. Never throws. */
 export function readUpkeep(home) {
   try {
     const record = JSON.parse(readFileSync(upkeepFile(home), "utf8"));
     if (!isObject(record) || record.version !== 1) return empty();
-    return { version: 1, finish: finishOf(record.finish), outcome: outcomeOf(record.outcome), looked: lookedOf(record.looked) };
+    return { version: 1, finish: finishOf(record.finish), outcome: outcomeOf(record.outcome), looked: lookedOf(record.looked), reelKit: reelKitOf(record.reelKit) };
   } catch (e) {
     return empty();
   }
@@ -95,11 +130,12 @@ function writeWhole(file, text) {
   }
 }
 
-/** Writes the record, on one line ended by a line feed. False when it could not be written. Never throws. */
+/** Writes the record, on one line ended by a line feed. It stays version 1: a write that spreads what readUpkeep gave keeps each field
+    it does not change, Reel Kit's among them. False when it could not be written. Never throws. */
 export function writeUpkeep(home, record) {
   try {
-    const { finish = null, outcome = null, looked = null } = record ?? {};
-    return writeWhole(upkeepFile(home), `${JSON.stringify({ version: 1, finish, outcome, looked })}\n`);
+    const { finish = null, outcome = null, looked = null, reelKit = null } = record ?? {};
+    return writeWhole(upkeepFile(home), `${JSON.stringify({ version: 1, finish, outcome, looked, reelKit })}\n`);
   } catch (e) {
     return false;
   }
