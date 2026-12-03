@@ -31,8 +31,9 @@
 //     its output read through a pipe and kept only from its end, and a fault in handling one request refuses that one alone.
 //   - Nothing a call starts outlives it: it leads a process group of its own, and what it started in groups of their own (puppeteer
 //     starts Chrome so) is found under it and stopped with it, SIGTERM first, so that HyperFrames closes its browser, then SIGKILL. A
-//     call is stopped when the command that asked for it has gone (its job ended, or the helper agent that ran it reported: Claude
-//     Code 2.1.334 moves a command past its ten minutes to the background, where it runs on, rather than ending it), when it has run
+//     call is stopped when the command that asked for it has gone (its job ended, the helper agent that ran it reported, or Claude
+//     Code stopped it: 2.1.334 moves a command past its ten minutes to the background, where it runs on, rather than ending it, and
+//     2.1.335 stops a command of the worker's own ten minutes after that move, RK20), when it has run
 //     as long as the job may (the cutout, sooner: CUTOUT_MS, and one at a time), and when the server stops, which the runner awaits
 //     before it looks the project over.
 //

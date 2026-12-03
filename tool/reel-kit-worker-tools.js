@@ -2,14 +2,16 @@
 //
 // The worker is Studio's first headless Claude Code run with tools, so it is held four ways, each on its own (gotchas, "Claude Code's
 // sandbox is not a secret store: test each layer"): the permission lists (the allow and deny lists in its settings file, and `--disallowedTools`
-// on the command line: never `--allowedTools`, so a settings file Claude Code passes over leaves nothing allowed), the mode that refuses anything not on them without asking (`dontAsk`), a PreToolUse hook,
+// on the command line: never `--allowedTools`, so a settings file Claude Code passes over leaves nothing allowed), the mode that refuses anything not on them without asking (`dontAsk`; but Claude Code itself allows a sandboxed Bash command none of whose words holds an `=`, after its deny rules, unless it calls the command too complex: `autoAllowBashIfSandboxed`, Jason's A1; ODD_SPACE, RANGE), a PreToolUse hook,
 // tool/reel-kit/worker-guard.mjs, that answers every call by `workerDecision`, and Claude Code's own OS sandbox around every command
-// (workerSandbox): no network, writes only in the project and the run's temp folder, no reads of the gated places. The sandbox is the
+// (workerSandbox): no network, writes only in the project, the run's temp folder and its folder for Claude Code's temp files (claudeTmp),
+// no reads of the gated places or, outside the home, of OUTSIDE_HOME_READS. The sandbox is the
 // real limit: every pipeline script runs the project's edit.py, which the worker writes, so a script the hook lets run can do whatever
 // Python can. The hook is a guardrail on top. HyperFrames' headless Chrome can't run inside this sandbox (RK21's first run, 2026-11-24),
 // and nothing is let out of it: the worker's npx asks Studio, and Studio runs every HyperFrames call itself, under its own profile and
 // by this same table (hfDecision below; reel-kit-hf.js). The lists and the hook's table both come from WORKER_TOOLS, so they cannot drift; the hook is the stricter of
-// the two, as it judges every path by its real path. It never says "allow": a call it lets pass is still the lists' to allow.
+// the two, as it judges every path by its real path. It never says "allow": a call it lets pass is still the lists' to allow, or, for a
+// sandboxed Bash command with no `=` word that Claude Code does not call too complex (ODD_SPACE, RANGE), Claude Code's own (A1).
 //
 // What it allows, and nothing else:
 //   - Read, Glob and Grep inside the project folder and the kit (KIT, read only); Write and Edit inside the project, but never Studio's own
@@ -141,7 +143,12 @@ const cases = (name) => [...new Set([name, name.toLowerCase(), name.toUpperCase(
     inside a folder moved, so both writable places are covered: nothing can make the names in the temp folder to move them in whole. A
     link or a move these rules miss, and a name spelled in letters the Mac's disk folds into one of these (foldName: the rules name
     three spellings of each, never every one), is what Studio's look over the project before and after each run is for
-    (reel-kit-worker-own.js sweepOwn: what Studio did not write under these names is set aside, out of the project). */
+    (reel-kit-worker-own.js sweepOwn: what Studio did not write under these names is set aside, out of the project). On the real worker
+    (Claude Code 2.1.335, RK20) these rules, as Claude Code matched them, refused even `public/Studio.JSON`, a spelling they don't name,
+    at the Write tool's own check before the hook ran: Claude Code took the change of case for a name they hold. So the hook's refusal of
+    these names and its folding were not reached there. No change of case reaches them; a Write to a name only the hook takes for one of
+    Studio's (`.env.local`) would, and so would a Bash copy onto any of them (copyAnswer), which the hook judges before Claude Code's
+    rules (RK20: the `cards/c=02` copy passed the hook, then Claude Code refused it). */
 const ownEditRules = (...roots) => roots.filter(Boolean).flatMap((path) => bothSpellings(placeOf(path)))
   .flatMap((root) => OWN_NAMES.flatMap((name) => cases(name).map((spelt) => `Edit(/${root}/**/${spelt})`)));
 /** The copy program, by its whole path: one source, one destination, `-R` or no flag. */
@@ -308,20 +315,24 @@ const BARE = /^[A-Za-z0-9_./:,+@%-][A-Za-z0-9_./:,=+@%-]*$/;
 /** What is never inside a double-quoted word: what a shell acts on there, a quote, or a control character. */
 export const NOT_QUOTED = /["$`\\!\p{Cc}]/u;
 /** Every space but the plain one, with the zero-width space: Claude Code 2.1.334 tests each whole command for one before anything else
-    and refuses it ("Contains Unicode whitespace"), whatever the rules allow. macOS puts a narrow no-break space before AM or PM in
+    and calls it too complex ("Contains Unicode whitespace"), so that only an exact allow rule lets it run, as for RANGE. macOS puts a narrow no-break space before AM or PM in
     every screenshot's own name. */
 export const ODD_SPACE = /[\u00A0\u1680\u2000-\u200B\u2028\u2029\u202F\u205F\u3000\uFEFF]/u;
 /** A square bracket: Claude Code's sandbox takes a path holding one for a glob, and its Read, Edit and Write rules read one as a
     character class, so nothing under a folder so named can be read or written. */
 const BRACKET = /[[\]]/u;
 /** Any `=`. Under autoAllowBashIfSandboxed (F1), Claude Code 2.1.334 auto-allows a sandboxed command only when no word of it holds one
-    (a word starting with `-` aside, and a few it knows: its QLt), and judges any other by its own checks and the allow list, which
-    refuse a copy's `-R` and a source outside the project (F1), so no copy naming such a path could run (R3-1). An `=` after a space
-    or ; & | and before a letter is also one of what it calls too complex, quoted or not (its zsh check "=cmd", too-complex). */
+    (its QLt: a word starting with `-` aside, and a few it knows: `dd`'s operands, a setting it takes for safe, and in a command of
+    python, python3, node, bun, deno, ruby or perl run by that bare name, a word after it whose part before the `=` holds a blank (a
+    space, tab or new line) between two other characters), and judges any other as with the setting off. The worker runs Python by
+    its whole path, so that last one never applies to it. The allow list then admits Reel Kit's Python, ffmpeg, ffprobe, HyperFrames' npx and `/bin/cp *`, but Claude Code's own
+    checks refuse a copy with a flag such as `-R` or a source outside the project (F1), or a glob or brace in any path of it (a copy's
+    source counts as written too; it checks only the paths of commands such as cp, mv and rm), so a library card's or effect's copy naming such a path could not run (R3-1). An `=` at the start of a command or after a space or ; & |,
+    before a letter or `_`, is also one of what it calls too complex, quoted or not (its zsh check "=cmd", too-complex). */
 const EQUALS = /=/u;
 /** A number range in `<` `>` (`<1-5>`, `<->`): Claude Code 2.1.334 calls a command holding one too complex, quoted or not (its zsh check
-    "<N-M>"), and then only an exact allow rule lets it run, so no command naming such a path could (too-complex). Its third, `~[`,
-    holds a square bracket. */
+    "<N-M>"), and then only an exact allow rule lets it run, so no command naming such a path could (too-complex). The other of those
+    zsh checks, `~[`, holds a square bracket (BRACKET), and the "=cmd" one an `=` (EQUALS). */
 const RANGE = /<(\d*-\d*)>/u;
 const everyOf = (...kinds) => new RegExp(kinds.map((kind) => kind.source).join("|"), "gu");
 /** `name` with each `=` a dash, then the `<` `>` of each RANGE: as dashes leave neither again. */
@@ -340,7 +351,7 @@ export const spellableName = (name) => tamed(String(name).replace(everyOf(ODD_SP
     character the guard refuses in a quoted word a dash, every `=` (EQUALS) a dash, and what Claude Code calls too complex (RANGE, and
     the `~` of a `~[`) a dash. A bracket stays, as do `?`, `*` and a brace: with autoAllowBashIfSandboxed true (F1), Claude Code checks
     no path of a sandboxed `/bin/cp` itself while no word of it holds an `=` (with the setting false, or with an `=`, 2.1.334 refuses a
-    glob character or a brace in any path a copy writes, VWC-1), and the guard and the sandbox judge where a copy lands. */
+    glob character or a brace in any path of the copy, its source as well, VWC-1), and the guard and the sandbox judge where a copy lands. */
 export const plainFromYouName = (name) => tamed(String(name).replace(everyOf(ODD_SPACE), " ").replace(everyOf(NOT_QUOTED), "-")).replace(/~(?=\[)/gu, "-");
 
 /** The words of a command, `[{ text, quoted }]`, when it is one program and its words and nothing a shell would act on; null otherwise.
@@ -880,7 +891,9 @@ function allows(input, ctx) {
 }
 
 /** The hook's answer to a tool call: `{ decision: "pass" }` when the table allows it (the hook then says nothing, and the permission lists,
-    which allow the same, decide), or `{ decision: "deny", reason }`. `ctx` is `{ project, kit, rkHome, bin }`, as WORKER_TOOLS takes it.
+    which allow the same, decide, or for a sandboxed Bash command none of whose words holds an `=` Claude Code allows it itself unless it calls the command
+    too complex, A1, ODD_SPACE, RANGE),
+    or `{ decision: "deny", reason }`. `ctx` is `{ project, kit, rkHome, bin }`, as WORKER_TOOLS takes it.
     Anything it cannot judge is refused. */
 export function workerDecision(input, ctx) {
   try {
@@ -977,7 +990,8 @@ export const OUTSIDE_HOME_READS = Object.freeze(["/private/var/folders", "/Volum
 
 /** Claude Code's OS sandbox around every command the worker or its helpers run: on, or the run does not start (failIfUnavailable), with no
     command let out of it (allowUnsandboxedCommands false, so `dangerouslyDisableSandbox` does nothing; the hook refuses it too), and
-    Studio's guard hook and this sandbox as the gate for every command in it no word of which holds an `=` (autoAllowBashIfSandboxed
+    Studio's guard hook and this sandbox as the gate for every command in it no word of which holds an `=`, once Claude Code's own
+    too-complex checks pass it (ODD_SPACE, RANGE: they refuse a command unless an exact allow rule names it) (autoAllowBashIfSandboxed
     true, Jason's A1, F1: with it false, Claude Code 2.1.334's own cp checks refuse every flag and every source outside the project
     before the allow list, as they still do for a command with such a word, so the names Studio makes hold no `=`, R3-1); no
     network at all (every domain denied, and no proxy port, so nothing is let through one); writes only in the project, the run's own
@@ -1034,7 +1048,9 @@ export function workerSandbox({ checkout, project, kit, rkHome, facts, tmp, clau
 
 /** The worker's settings file, as Studio writes it outside the project (reel-kit-worker.js settingsFileOf), where the worker cannot rewrite
     it: the PreToolUse hook in exec form (no shell: each path one argument as it is), blocking the call when it cannot run (onFailure, as her
-    folder's guard: studio.js settingsOf); the permission lists of WORKER_TOOLS in the mode that refuses anything not on them without asking;
+    folder's guard: studio.js settingsOf); the permission lists of WORKER_TOOLS in the mode that refuses anything not on them without asking
+    (but a sandboxed Bash command none of whose words holds an `=`, which Claude Code allows itself after the deny rules unless it calls
+    the command too complex, A1, ODD_SPACE, RANGE);
     the bypass and auto modes off; Claude Code's /feedback and its transcript-share survey off; the helper agents on the worker's model;
     memory, dreams and skills' shell off; hooks said to be on; and every command in Claude Code's sandbox (workerSandbox). Only keys Claude Code knows: in `-p` a settings file that fails its check is
     passed over without a word; the allow rules are only here (workerArgs gives only the deny list's bare tool names), so nothing is allowed then. */

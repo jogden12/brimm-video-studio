@@ -77,7 +77,7 @@ const STATUS_NAME = "worker-status.json";
 /** The worker's own status file in its project: { step, needs: [{ beat, text }] }. */
 export const workerStatusFile = (dir) => join(dir, "work", STATUS_NAME);
 /** Her notes for a revise, kept with the job so that a resume sends them again: [{ beat, text, at }]. Beside the worker's settings, out of
-    its reach (its sandbox writes only in the project and its temp folder), so that what a resume says are her notes are hers. */
+    its reach (its sandbox writes only in the project, its temp folder and its folder for Claude Code's temp files), so that what a resume says are her notes are hers. */
 export const jobNotesFile = (home, slug) => join(appSupport(home), "reel-kit-worker", `${settingsSlug(slug)}.notes.json`);
 /** The list of Studio's own names Studio itself wrote in the project `slug` (reel-kit-worker-own.js), { files: [{ path, dev, ino, size,
     ctimeMs, sha256 }] }, written whole: beside the worker's settings and her notes, out of its reach, so that the worker can add nothing
@@ -800,7 +800,8 @@ async function workIn(ctx, { dir, job, notes, from, resume }, deps, made) {
     const stopAll = () => (child.pid ? killGroup(child.pid, { grace, gone: () => exited, wait }) : Promise.resolve());
     // Stopped from outside (SIGTERM, SIGINT or SIGHUP: detached.js catchStops), its claude, in a session of its own that the runner's
     // end never reaches, is stopped as at its time limit, the job ends stopped at its step as when it is killed, and runJob ends the
-    // runner by that signal once the Mac is let go of (LEFT-1a).
+    // runner by that signal once the Mac is let go of (LEFT-1a). At the SIGTERM claude exits 143 and its own shutdown kills the command
+    // it was running (an ffmpeg ended 137 on the real worker, Claude Code 2.1.335, RK20), so what that command had half made is lost.
     stops = catchStops((signal) => {
       if (deps.stopped) deps.stopped.by = signal;
       log(`Reel Kit's worker for ${slug} was stopped: Studio's run of it was sent ${signal}.`);
