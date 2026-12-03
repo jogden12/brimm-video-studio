@@ -2983,17 +2983,19 @@ describe("a worker command's time limit (RK7-1, E1)", () => {
     assert.ok(!("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS" in run.env) && !("BASH_MAX_TIMEOUT_MS" in run.env));
   });
 
-  it("tells the worker and its helpers what Claude Code does with a command at its limit", () => {
+  it("tells the worker and its helpers what Claude Code does with a command at its limit (RW-1)", () => {
     const text = readFileSync(join(CHECKOUT, "tool", "reel-kit", "WORKER.md"), "utf8");
     const flat = text.replace(/\s+/g, " ");
-    assert.match(flat, /Every command has ten minutes\. One still running then is not stopped: Claude Code answers that it "was moved to the background", and it runs on until it ends or your job does\./);
+    // Claude Code 2.1.335 stops a command ten minutes after it moved it to the background, as its answer says (RK20, RW-1).
+    assert.match(flat, /Every command has ten minutes\. One still running then is not stopped: Claude Code answers that it "was moved to the background", and it runs on until it ends, your job does, or the further time that answer may name runs out, when Claude Code stops it\. One stopped so never finishes: say which in the line you end with\./);
     assert.match(flat, /Never run it again \(a second copy would run beside it\), and never try to stop it or to read the output file that answer names: both are refused\. It is done when what it makes is in `PROJECT`\. Go on only with work that does not need it\./);
     // No list of commands that get the ten minutes: every command has them.
     assert.doesNotMatch(flat, /give a long command its time/);
     // A helper agent can't read WORKER.md: its limits, word for word in its prompt, say the same.
     const from = text.indexOf('"Work only inside PROJECT.');
     const limits = text.slice(from, text.indexOf('never render the video."', from) + 'never render the video."'.length).replace(/\s+/g, " ");
-    assert.match(limits, /A command "moved to the background" is ended when you report: never run it again, and say in your report which one did not finish\./);
+    assert.match(limits, /A command "moved to the background" may run on after you report, until it ends or Claude Code stops it: never run it again, and say in your report which one did not finish\./);
+    assert.doesNotMatch(limits, /is ended when you report/);
   });
 });
 

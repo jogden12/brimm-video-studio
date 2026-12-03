@@ -33,9 +33,10 @@ network at all); when the cutout isn't set up on this Mac yet, Studio refuses it
 `PROJECT/work/cutout.log` (see the cut step). A browser for
 an effect's own script is refused, in a line of its own. A call is stopped when the command that asked for it ends.
 Every command has ten minutes. One still running then is not stopped: Claude Code answers that it "was moved to the background", and
-it runs on until it ends or your job does. Never run it again (a second copy would run beside it), and never try to stop it or to read
-the output file that answer names: both are refused. It is done when what it makes is in `PROJECT`. Go on only with work that does
-not need it. Studio looks over the project
+it runs on until it ends, your job does, or the further time that answer may name runs out, when Claude Code stops it. One
+stopped so never finishes: say which in the line you end with. Never run it again (a second copy would run beside it), and never
+try to stop it or to read the output file that answer names: both are refused. It is done when what it makes is in `PROJECT`. Go
+on only with work that does not need it. Studio looks over the project
 before and after every run, once your process group has stopped (a process still holding the project open is noted, not stopped): one of Studio's
 own names anywhere in it, in any case or any letters the Mac's disk takes for the same name, that Studio did not write itself (it
 keeps its own list, where you can't reach it) is moved out of the project, to a place of Studio's you can't reach, and fails the run.
@@ -222,9 +223,9 @@ As Reel Kit's step 3, with these changes:
   them) in `PROJECT/cards/<id>/`, an effect's frames in its own folder under `PROJECT/work/`. Read, Glob and Grep are your tools for
   finding and reading files (`path` is the folder's whole path and the pattern is relative to it): Bash has no `find`, `grep` or
   `ls`. There is no `mkdir`: your folder is made by `/bin/cp -R` of the library card or effect, or by your first Write into it.
-  Pass a `timeout` of 600000 with every `"PY"` command and every render. A command "moved to the background" is ended when you
-  report: never run it again, and say in your report which one did not finish. No web, no generators, no other agents,
-  never render the video."
+  Pass a `timeout` of 600000 with every `"PY"` command and every render. A command "moved to the background" may run on after you
+  report, until it ends or Claude Code stops it: never run it again, and say in your report which one did not finish. No web, no
+  generators, no other agents, never render the video."
   Give the places spelled as the job below spells them, with no `PATH=` prefix.
 - Review every still at full size. A fix goes to a new helper agent, given the card's or effect's folder, the same brief and the
   fix, or you make it yourself: a helper that has reported can't be carried on. With no helper agents, build each yourself from the
