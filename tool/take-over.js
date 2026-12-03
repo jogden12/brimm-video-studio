@@ -26,10 +26,10 @@
 // now in Applications, and its installer reloads both jobs; the marker is kept written while the finish runs, until the engine says
 // its installer runs. The copy the settings name keeps its place until that finish ends well, since the jobs run its program until
 // then. Any other Mac gets the new copy's window, to set it up.
-// The install folder's copies are removed only here, by BRIMM's own code, and never by get-studio.sh (Jason's ruling of 15:45):
-// get-studio.sh runs as Terminal's child, and since macOS 13 Gatekeeper checks a notarized app at its first start and then guards
-// its bundle from other teams' code. So every phase that writes its END removes its own run folder as its last act, since nothing
-// after it needs that copy, and begin removes every earlier run's.
+// The install folder's copies are removed only here, by BRIMM's own code, and never by get-studio.sh once it has handed over (Jason's
+// ruling of 15:45): get-studio.sh runs as Terminal's child, and since macOS 13 Gatekeeper checks a notarized app at its first start
+// and then guards its bundle from other teams' code. So every phase that writes its END removes its own run folder as its last act,
+// since nothing after it needs that copy, and begin removes every earlier run's.
 // What the person reads goes to the result file, take-over.txt: one sentence a line, and END <code> last, which get-studio.sh prints
 // as it comes. stdout carries only the one line the Swift half reads, and the usage line goes to stderr.
 import { spawnSync } from "node:child_process";
