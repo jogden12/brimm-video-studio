@@ -14,8 +14,9 @@ export const RENDER_PER_SECOND = 10;
 /** The minutes a render of `seconds` of video takes, unrounded. */
 export const renderMinutes = (seconds) => (RENDER_PER_SECOND * seconds) / 60;
 
-/** The cutout's seconds for each second of video: RK7's 7.6 minutes for 44 seconds, on the CPU. */
-export const CUTOUT_PER_SECOND = 10;
+/** The cutout's seconds for each second of video: about 12, as RK7 measured it on the CPU (7.6 minutes; Jason, 4 Dec 2026). Counted
+    on the whole part's length, which the cut only shortens. */
+export const CUTOUT_PER_SECOND = 12;
 
 /** Each mode's fixed minutes, its seconds for each second of video (the cutout aside), whether a real run timed it, and each step's
     share of the time without the cutout (the cutout falls in the cut step). */

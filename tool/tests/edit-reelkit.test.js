@@ -1186,7 +1186,7 @@ describe("the time an edit takes (RK7, 4 Dec 2026)", () => {
 
   it("says the first edit's time and what is left, in place of Reel Kit's own guess", async () => {
     const said = await lines(atWork({ minutes: 5, minutesLeft: 20 }));
-    assert.deepEqual(said, ["Reel 2 (hi-fi, version 1): being made, at build.", "Reel 2 is about 10 seconds long, so the first edit will take about 10 minutes: about 5 minutes left."]);
+    assert.deepEqual(said, ["Reel 2 (hi-fi, version 1): being made, at build.", "Reel 2 is about 10 seconds long, so the first edit will take about 10 minutes: about 6 minutes left."]);
   });
 
   it("says it's taking longer than usual once a step runs past its share", async () => {
@@ -1196,7 +1196,7 @@ describe("the time an edit takes (RK7, 4 Dec 2026)", () => {
 
   it("marks a mode not yet timed as a rough guess", async () => {
     const said = await lines(atWork({ mode: "showcase", minutes: 6 }));
-    assert.deepEqual(said, ["Reel 2 (showcase, version 1): being made, at build.", "Reel 2 is about 10 seconds long, so the first edit will take about 15 minutes (a rough guess until a showcase edit has been timed): about 9 minutes left."]);
+    assert.deepEqual(said, ["Reel 2 (showcase, version 1): being made, at build.", "Reel 2 is about 10 seconds long, so the first edit will take about 15 minutes (a rough guess until a showcase edit has been timed): about 10 minutes left."]);
   });
 
   it("leaves the cutout out once the cut step is over without it", async () => {
