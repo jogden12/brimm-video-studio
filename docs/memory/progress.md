@@ -2,11 +2,12 @@
 
 Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cutout, effects, C11 and RK21 sections only, and the final render's follow-up), and their merges and release 1 that evening, at main 2d81651, and the review's fix pull request after it (merged as #83 on 3 December) and its follow-up's branch; the release 2 section, and #83's merge, were brought up to date on 2026-12-03, and so was the #85 section (its merge, and release 2's taking it in), and the worker's sign-in section (RK7-11) was added, and later its merge (#86); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
-## 2026-12-03: a failed Reel Kit edit reaches Sallie in a banner, on the branch `claude/distracted-hopper-891e9f` (not merged)
+## 2026-12-03: a failed Reel Kit edit reaches Sallie in a banner, PR #88 (`claude/distracted-hopper-891e9f`), merged on 3 December on Jason's yes
 
 - **What:** the gap #86 left for Jason: a Reel Kit job that ends badly was silent to her. Options laid out in this session (a banner; her next Studio command saying it first; `reelkit start` waiting for intake); Jason picked the banner ("Banner (option 1)") and approved the design ("Approve, build it"). Design: `docs/superpowers/specs/2026-12-03-reel-kit-failure-banner-design.md`; plan beside it in `plans/`.
 - **Built:** `reel-kit-commands.js` `tellEnded`, called by `startNow`, `editNow` and `renderNow` after their end line: an edit job ending failed or stopped (not `running`, `opened` or `job`), or a render keeping nothing (not `RENDER_SAY.busy`), shows one banner, `EDIT_SAY.endedEdit` or `endedRender`, with the part and the video's name as the gate finds it at the end; `endedSomewhere`, naming no video, once the gate refuses it. Guide words unchanged; nothing leaves the Mac. Eight tests in `edit-reelkit.test.js`, seen failing first; a probe over the whole suite found no test reaching the real banner.
 - **Left out:** her style job ending badly; option 2 (her next command saying it), which can go on top later. A banner is hidden while Script Editor's notifications are off on her Mac.
+- **Known edge (the coordinator's re-check, clean otherwise):** a `runJob` that throws, rather than returning `failed`, posts no banner, as it already wrote no end line. Not yet seen on a Mac: a by-hand check that she sees one belongs with RK7 on the Reel Kit By-Hand page.
 
 ## 2026-12-03: the worker's sign-in (RK7-11), on the branch `claude/worker-signin` (not pushed then), merged as #86 (`eb9cc4a`) on 3 December on Jason's yes
 
