@@ -8,7 +8,8 @@ Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cu
 - Jason's call, 4 Dec: no automatic second render. A flagged render is kept as any other, and its seconds go in `lastRender.frames`. `reelkit status`, the render's end line and its banner tell her the moments to watch, and she may render a flagged edit again as its next version. A render the check can't read is kept, and the log says so ("Keep it").
 - Results: frames 1 and 4 of RK7's ce2211 render, and nothing in the 7b1319 render or in Reel Kit's 83 shipped mp4s.
 - Likely cause, from reading HyperFrames 0.8.139 (not proven): on a Mac, parallel capture tabs share one Chrome after a calibration seek to the last frame. `--workers 1` avoids it at 2 to 5 times the capture time, and 0.8.208 gives each worker its own Chrome. Nothing was changed. Notes are in the side-session folder, `render-stray-frames.md`.
-- Open: Jason's yes to the three new lines Sallie reads (`RENDER_SAY.frames`, `EDIT_SAY.renderFrames`, `EDIT_SAY.renderedFramesEdit`), and his yes to merge.
+- Jason approved the three new lines Sallie reads (`RENDER_SAY.frames`, `EDIT_SAY.renderFrames`, `EDIT_SAY.renderedFramesEdit`) as written, 4 Dec.
+- Open: his yes to merge.
 
 ## 2026-12-04: the cutout on CoreML, on `claude/cutout-coreml`, PR open, not merged
 
