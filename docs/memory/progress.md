@@ -2,6 +2,11 @@
 
 Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cutout, effects, C11 and RK21 sections only, and the final render's follow-up), and their merges and release 1 that evening, at main 2d81651, and the review's fix pull request after it (merged as #83 on 3 December) and its follow-up's branch; the release 2 section, and #83's merge, were brought up to date on 2026-12-03, and so was the #85 section (its merge, and release 2's taking it in), and the worker's sign-in section (RK7-11) was added, and later its merge (#86); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
+## 2026-12-04: the cutout on CoreML, on `claude/cutout-coreml`, PR open, not merged
+
+- `cutoutProfile` takes `userTemp` (`userTempOf`: `getconf DARWIN_USER_TEMP_DIR`) and then allows only what CoreML needs (decisions.md "The cutout runs on CoreML"); the worker passes it; `reel-kit-hf.js` clears that cutout's `onnxruntime-*-<pid>-*` leavings when it ends. About 5 s per second of footage against 13 on the CPU.
+- Next: Jason's yes to merge; then a real hi-fi run on the Mac Studio, reading `work/cutout.log` for "Loading model on CoreML" with no "falling back". PR #93's limit (grows with footage) was weighed against the CPU rate: it still holds, with room.
+
 ## 2026-12-04: a Reel Kit edit's time, said before it starts and while it is made, on `claude/admiring-antonelli-68cd91`, PR open, not merged
 
 - `reelkit start` without `--yes` says each mode's time and queues nothing; her skill asks Hi-fi / Lo-fi / Showcase / Not now; `reelkit status` says the first edit's time and what is left, or that it is taking longer than usual (`tool/reel-kit-estimate.js`; decisions.md "Reel Kit: how long an edit takes").

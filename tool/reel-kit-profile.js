@@ -5,6 +5,7 @@
 // written from the very rules of the worker's Claude Code sandbox (reel-kit-worker-tools.js workerSandbox), so the two layers hold the
 // same places, plus what RK21's first run found HyperFrames' Chrome needs (CHROME_NEEDS), and nothing wider. Kept apart from the render
 // so that the worker's runner reads it with no import cycle.
+import { execFileSync } from "node:child_process";
 import { readdirSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { bashNeeds, bothSpellings, realOf as placeOf } from "./places.js";
@@ -217,9 +218,13 @@ export function renderProfile({ checkout, project, kit, rkHome, facts, tmp, prog
       tools/, nor the kit, Reel Kit's Pythons, models, styles, libraries or Chrome;
     - no `.env` anywhere (ENV_FILE);
     - writes of the project and `tmp` alone, never Studio's own names there at any depth, neither taken away or renamed (as the render's);
+    - given `userTemp`, this Mac's per-user temp folder (userTempOf), what onnxruntime's CoreML needs and nothing more (coremlNeeds:
+      its own compiled models there, its compiler's working folder, read extensions for those models, the Neural Engine's service),
+      each before the .env deny and every deny of a write; given none (null), none of it, and the cutout runs on the CPU;
     - the network denied, last. */
-export function cutoutProfile({ checkout, project, kit, rkHome, facts, tmp, cutout, programs = [] }) {
+export function cutoutProfile({ checkout, project, kit, rkHome, facts, tmp, cutout, programs = [], userTemp = null }) {
   if (typeof cutout !== "string" || !isAbsolute(cutout)) throw new Error(`cutoutProfile: ${JSON.stringify(cutout)} is not a whole path the profile can hold`);
+  const coreml = userTemp === null || userTemp === undefined ? null : coremlNeeds(userTemp);
   const box = boxOf({ checkout, project, kit, rkHome, facts, tmp });
   const { model, runtime } = cutoutLayout(cutout);
   const writes = unique(box.allowWrite.flatMap(bothSpellings));
@@ -258,12 +263,14 @@ export function cutoutProfile({ checkout, project, kit, rkHome, facts, tmp, cuto
     "(allow iokit-open)",
     "(allow file-ioctl)",
     `(allow mach-lookup ${MACH_SERVICES.map((name) => `(global-name ${JSON.stringify(name)})`).join(" ")})`,
+    ...(coreml ? [coreml.mach] : []),
     `(allow file-read* (literal "/") ${filter("subpath", SYSTEM_READS)})`,
     `(deny file-read* ${filter("subpath", box.denyRead)})`,
     ...(installed.length ? [`(allow file-read* ${installed.map(({ kind, path }) => `(${kind} ${quoted(path)})`).join(" ")})`] : []),
     ...(installed.length && gated.length ? [`(deny file-read* ${filter("subpath", gated)})`] : []),
     `(allow file-read-metadata ${filter("literal", looks)})`,
     `(allow file-read* ${filter("subpath", reads)} ${filter("literal", files)})`,
+    ...(coreml ? coreml.files : []),
     `(deny file-read* (regex ${stringOf(ENV_FILE)}))`,
     `(allow file-write* ${filter("subpath", writes)})`,
     `(allow file-write-data ${filter("literal", DEVICE_WRITES)})`,
@@ -273,6 +280,50 @@ export function cutoutProfile({ checkout, project, kit, rkHome, facts, tmp, cuto
     "(deny network*)"
   ];
   return `${lines.join("\n")}\n`;
+}
+
+/** A per-user temp folder as macOS makes one, by its real path: `/private/var/folders/<two letters>/<a long name>/T`. */
+const USER_TEMP = /^\/private\/var\/folders\/[A-Za-z0-9_+-]+\/[A-Za-z0-9_+-]+\/T$/;
+
+/** What onnxruntime's CoreML needs of the cutout's profile to run HyperFrames' background removal on the Neural Engine, for this Mac's
+    per-user temp folder `userTemp` (userTempOf), as scratch runs under macOS's own sandbox-exec found it on the Mac Studio (4 Dec 2026,
+    HyperFrames 0.8.139 and its onnxruntime-node 1.21.1, a made-up 1080x1920 clip at 30 frames a second). Each of the four is needed:
+    without the first two CoreML falls back to the CPU; without either of the last two it runs, at a third of a frame a second.
+    - reads and writes in that folder of onnxruntime's compiled models alone, by its own name (`onnxruntime-<uuid>-<pid>-<n>.model`,
+      `.mlmodel` and the `.mlmodelc` folder): onnxruntime puts them there whatever TMPDIR says (NSTemporaryDirectory ignores it), and
+      HyperFrames gives it no other place (it passes CoreML no options);
+    - a look at the folder's TemporaryItems, and reads and writes of CoreML's compiler's own working folder in it (`NSIRD_node_<random>`,
+      node being the program's name), never the rest of TemporaryItems;
+    - read extensions issued for onnxruntime's compiled models alone, by which CoreML hands each to the Neural Engine's service;
+    - that service, `com.apple.appleneuralengine`, by name.
+    `{ mach, files }`: the Mach line, and the file lines, which go before the .env deny and every deny of a write, so that none of them
+    opens a .env or a gated place. Throws for a folder that is not a per-user temp folder. */
+function coremlNeeds(userTemp) {
+  if (typeof userTemp !== "string" || !USER_TEMP.test(userTemp)) throw new Error(`cutoutProfile: ${JSON.stringify(userTemp)} is not a per-user temp folder as macOS makes one`);
+  const under = (tail) => bothSpellings(userTemp).map((dir) => `(regex ${stringOf(`^${literally(dir)}/${tail}(/.*)?$`)})`).join(" ");
+  const models = under("onnxruntime-[^/]*");
+  return {
+    mach: '(allow mach-lookup (global-name "com.apple.appleneuralengine"))',
+    files: [
+      `(allow file-read* file-write* ${models})`,
+      `(allow file-read-metadata ${filter("literal", bothSpellings(join(userTemp, "TemporaryItems")))})`,
+      `(allow file-read* file-write* ${under("TemporaryItems/NSIRD_node_[^/]*")})`,
+      `(allow file-issue-extension (require-all (extension-class "com.apple.app-sandbox.read") (require-any ${models})))`
+    ]
+  };
+}
+
+/** This Mac's per-user temp folder, where onnxruntime's CoreML writes its compiled model (coremlNeeds): what `getconf
+    DARWIN_USER_TEMP_DIR` says, by its real path, without the last slash. Null when getconf fails or says something that isn't such a
+    folder: the cutout's profile is then as it was, and the cutout runs on the CPU. `run` (execFileSync's text) and `real` (realpathSync)
+    are a test's. */
+export function userTempOf({ run = (program, args) => execFileSync(program, args, { encoding: "utf8", timeout: 5000 }), real = realpathSync } = {}) {
+  try {
+    const dir = real(String(run("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"])).trim().replace(/\/+$/, ""));
+    return USER_TEMP.test(dir) ? dir : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The real paths of the programs the cutout runs: Studio's node (`node`), and the ffmpeg and ffprobe Reel Kit's tools/bin leads to

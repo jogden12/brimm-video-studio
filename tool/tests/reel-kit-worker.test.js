@@ -1812,7 +1812,8 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
     writeFileSync(join(w.project, "assets", "aroll.mp4"), "the J-cut picture");
     const claude = standIn(w, "hf", asks([{ cwd: ".", args: [...tools.CUTOUT_WORDS] }, { cwd: "public", args: ["check"] }]));
     const asked = [];
-    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { cutoutReady: (home) => (asked.push(home), true) }));
+    const userTemp = "/private/var/folders/ab/cd123/T";
+    const end = await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, { cutoutReady: (home) => (asked.push(home), true), userTemp: () => userTemp }));
     assert.equal(end.state, "storyboard", JSON.stringify(end));
     assert.deepEqual(asked, [w.home]);
     const [run] = claude.runs();
@@ -1825,7 +1826,9 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
     const tmp = workerTmp(w.home, SLUG);
     const facts = factsOf(w.home, settingsOf(w.home), {});
     const programs = [process.execPath, join(w.bin, "ffmpeg"), join(w.bin, "ffprobe")].map((p) => realpathSync(p));
-    assert.equal(readFileSync(profile, "utf8"), cutoutProfile({ checkout: CHECKOUT, ...w.ctx, facts, tmp, cutout: cutoutHome(w.home), programs }));
+    // With this Mac's per-user temp folder, where onnxruntime's CoreML writes its compiled model (RK7: the cutout on the Neural Engine).
+    assert.equal(readFileSync(profile, "utf8"), cutoutProfile({ checkout: CHECKOUT, ...w.ctx, facts, tmp, cutout: cutoutHome(w.home), programs, userTemp }));
+    assert.match(readFileSync(profile, "utf8"), /com\.apple\.appleneuralengine/);
     // The cutout's environment is the run's, but for its HOME: the cutout's home, where HyperFrames finds the model and onnxruntime-node.
     const own = ["__CF_USER_TEXT_ENCODING", "PWD", "OLDPWD", "SHLVL", "_", "SANDBOX_EXEC_LOG"];
     const envOf = (one) => Object.fromEntries(Object.entries(one.env).filter(([name]) => !own.includes(name)));

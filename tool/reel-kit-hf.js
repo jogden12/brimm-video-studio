@@ -227,6 +227,32 @@ export function noteGroups(rows, pid, under, most = UNDER_MOST) {
   return { changed, full };
 }
 
+/** Clear, from this Mac's per-user temp folder `dir`, what onnxruntime's CoreML left there for the cutout whose node had the pid `pid`:
+    each compiled model by onnxruntime's own name with that pid in it (`onnxruntime-<uuid>-<pid>-<n>.model.mlmodel` and its `.mlmodelc`
+    folder; reel-kit-profile.js coremlNeeds lets the cutout write them). onnxruntime clears them itself when it ends well; a cutout
+    stopped past its limit leaves them. Nothing else there is touched, a link among those names is taken away as a link, and any
+    trouble is passed over: the folder is macOS's own, which empties itself in time. The names cleared. */
+export function clearCoreml(dir, pid) {
+  if (typeof dir !== "string" || dir === "" || !Number.isInteger(pid) || pid <= 0) return [];
+  const ours = new RegExp(`^onnxruntime-[0-9A-Fa-f-]+-${pid}-[0-9A-Fa-f]+\\.model\\.mlmodelc?$`);
+  let names = [];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const cleared = [];
+  for (const name of names.filter((n) => ours.test(n))) {
+    try {
+      rmSync(join(dir, name), { recursive: true, force: true });
+      cleared.push(name);
+    } catch {
+      // passed over
+    }
+  }
+  return cleared;
+}
+
 /** SIGKILL what a call that has ended may have left running: its own group, and the groups noted under it while it ran (its
     browser, when the call died with no clean-up of its own). The call itself ended a moment ago, perhaps longer, and a number is
     used again: by the listing `rows`, its own group is signalled only while no other process has its number (stillThat), and a
@@ -344,9 +370,10 @@ export async function stopLeft(entries, { grace, alive, wait, run = spawnSync, k
     - `profile`, the file of Studio's sandbox-exec profile for this run's project (written by the runner, out of the worker's reach),
       `node` and `cli` (Studio's node and the pinned HyperFrames program), `env` (the whole environment of every run: Studio's own,
       never the two folders, nothing from a request), and `tools` (`{ project, kit, rkHome, bin }`, what the table judges by);
-    - `cutout`, `{ profile, env }` when this Mac's cutout is set up (reel-kit-install.js cutoutReady), null when it is not: the profile
-      file and the whole environment cutout.py's background removal runs with, in place of `profile` and `env` (the table says which
-      call that is: hfDecision's `cutout`). With none, that call is refused in its own line ("cutoutMissing");
+    - `cutout`, `{ profile, env, userTemp }` when this Mac's cutout is set up (reel-kit-install.js cutoutReady), null when it is not:
+      the profile file and the whole environment cutout.py's background removal runs with, in place of `profile` and `env` (the table
+      says which call that is: hfDecision's `cutout`), and this Mac's per-user temp folder, where its CoreML writes (null when not
+      known: clearCoreml clears that call's leavings there once it ends). With none, that call is refused in its own line ("cutoutMissing");
     - `name`, what the log calls the run; `log`; `running`, called with the list `[{ pid, start }]` of the calls now running, each
       leading a process group of its own, whenever it changes (the runner keeps it in the Mac's worker record, where the next job finds
       it, to stop what a dead runner left); `startOf` (the worker's processStart); `alive` (whether a pid still runs);
@@ -481,6 +508,8 @@ export function serveHyperframes({
         // browser, when the call died with no clean-up of its own): each only while it is surely still that, by one listing
         // (killLeft). By now the call itself has ended, perhaps `settle` ms ago.
         killLeft(processesNow(run), call.pid, call.start, call.under, kill);
+        // And what CoreML left of the cutout's compiled model, when it was stopped before it could clear it (clearCoreml).
+        if (call.isCutout && typeof cutout?.userTemp === "string") clearCoreml(cutout.userTemp, call.pid);
         if (!stopped && !call.cancelled) {
           if (failed !== null) {
             refuse(id, "Studio couldn't start HyperFrames.");

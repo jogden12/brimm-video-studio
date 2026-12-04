@@ -34,7 +34,7 @@ import { appsOwn, killGroup, noteOwn, rootOf, stopHolders, sweepOwn, writeWhole 
 export { killGroup };
 import { WORKER_TOOLS, plainFromYouName, styleWrapperOf, workerArgs, workerSettings } from "./reel-kit-worker-tools.js";
 import { answersDirOf, askDirOf, clearAnswers, serveHyperframes, stopLeft } from "./reel-kit-hf.js";
-import { cutoutProfile, cutoutProgramsOf, programsOf, renderProfile, sandboxProgram } from "./reel-kit-profile.js";
+import { cutoutProfile, cutoutProgramsOf, programsOf, renderProfile, sandboxProgram, userTempOf } from "./reel-kit-profile.js";
 import { cutoutReady } from "./reel-kit-install.js";
 import { isRunning } from "./run.js";
 import { findPrograms } from "./unedited.js";
@@ -721,8 +721,11 @@ async function workIn(ctx, { dir, job, notes, from, resume }, deps, made) {
   let cutout = null;
   if ((deps.cutoutReady ?? cutoutReady)(home)) {
     const file = hfCutoutProfileFile(home, slug);
-    writeWhole(file, cutoutProfile({ checkout: ctx.checkout ?? thisCheckout(), ...tools, facts, tmp, cutout: cutoutHome(home), programs: cutoutProgramsOf(home, node) }));
-    cutout = { profile: file, env: { ...reelKitEnv({ home, node, base: { ...base, HOME: cutoutHome(home) } }), ...hyperframesPins(home), TMPDIR: tmp } };
+    // With this Mac's per-user temp folder, where onnxruntime's CoreML writes its compiled model, so that the cutout runs on the Neural
+    // Engine (reel-kit-profile.js coremlNeeds); without it, on the CPU as before.
+    const userTemp = (deps.userTemp ?? userTempOf)();
+    writeWhole(file, cutoutProfile({ checkout: ctx.checkout ?? thisCheckout(), ...tools, facts, tmp, cutout: cutoutHome(home), programs: cutoutProgramsOf(home, node), userTemp }));
+    cutout = { profile: file, userTemp, env: { ...reelKitEnv({ home, node, base: { ...base, HOME: cutoutHome(home) } }), ...hyperframesPins(home), TMPDIR: tmp } };
   }
   let hf;
   try {
@@ -991,7 +994,7 @@ async function workIn(ctx, { dir, job, notes, from, resume }, deps, made) {
     `deps`: `claude` (the program; findPrograms' by default), `scaffold` and `scaffoldDeps`, `inLock` (a made project's last look, inside
     the lock: "" or why the job is not run), `alive`, `startOf` (processStart), `wait` (ms
     to a promise), `every` (how often, in ms, the lock and the status file are looked at), `waitMost` (MAC_WAIT_MS), `limit`, `grace`, `facts` (settings.js factsOf of
-    ctx.settings by default), `log`, `run` (spawnSync: `lsof` and `ps`, for what holds the project open), `started`, called with the `claude` pid once it runs (a test's, to throw there), `cutoutReady` (reel-kit-install.js cutoutReady by default: whether this Mac's cutout is set up; a test's), `claudeTmp` (freshClaudeTmp by default: makes the run's folder for Claude Code's temp files, given this Mac's facts; a test's, in its made-up home), `signals` (process: where SIGTERM, SIGINT and SIGHUP are caught while its worker runs, LEFT-1a) and `endBy` (detached.js endBy: how this run ends by such a signal once all is let go of; a test's). `sandboxExec`, the program Studio runs the worker's HyperFrames calls through: always given (her chat's detached half gives macOS's own, reel-kit-commands.js jobDeps), and a job with none is a throw before anything is marked (reel-kit-profile.js sandboxProgram). `ctx`: `home`, `settings` (this Mac's: BRIMM Video's place for the sandbox), `checkout`, `node`, `deps` (its `env`, else process.env: the run's own environment, where the Mac user's name comes from, reel-kit.js reelKitBase; RK7-11). */
+    ctx.settings by default), `log`, `run` (spawnSync: `lsof` and `ps`, for what holds the project open), `started`, called with the `claude` pid once it runs (a test's, to throw there), `cutoutReady` (reel-kit-install.js cutoutReady by default: whether this Mac's cutout is set up; a test's), `userTemp` (reel-kit-profile.js userTempOf by default: this Mac's per-user temp folder, for the cutout's CoreML; a test's), `claudeTmp` (freshClaudeTmp by default: makes the run's folder for Claude Code's temp files, given this Mac's facts; a test's, in its made-up home), `signals` (process: where SIGTERM, SIGINT and SIGHUP are caught while its worker runs, LEFT-1a) and `endBy` (detached.js endBy: how this run ends by such a signal once all is let go of; a test's). `sandboxExec`, the program Studio runs the worker's HyperFrames calls through: always given (her chat's detached half gives macOS's own, reel-kit-commands.js jobDeps), and a job with none is a throw before anything is marked (reel-kit-profile.js sandboxProgram). `ctx`: `home`, `settings` (this Mac's: BRIMM Video's place for the sandbox), `checkout`, `node`, `deps` (its `env`, else process.env: the run's own environment, where the Mac user's name comes from, reel-kit.js reelKitBase; RK7-11). */
 export async function runJob(ctx, spec, deps = {}) {
   const stopped = { by: "" };
   try {
@@ -1119,7 +1122,7 @@ async function runOnce(ctx, spec, deps, stopped) {
       if (!isObject(made) || typeof made.dir !== "string") return { state: "failed", why: made?.why ?? "not made", step: "", dir: null };
       dir = made.dir;
     }
-    const ended = await work(ctx, { dir, job, notes: spec.notes ?? [], from, resume: spec.resume }, { claude, log, every, limit, grace, wait, alive, startOf, facts, run, started: deps.started, sandboxExec: deps.sandboxExec, cutoutReady: deps.cutoutReady, claudeTmp: deps.claudeTmp, runner, signals: deps.signals, stopped });
+    const ended = await work(ctx, { dir, job, notes: spec.notes ?? [], from, resume: spec.resume }, { claude, log, every, limit, grace, wait, alive, startOf, facts, run, started: deps.started, sandboxExec: deps.sandboxExec, cutoutReady: deps.cutoutReady, userTemp: deps.userTemp, claudeTmp: deps.claudeTmp, runner, signals: deps.signals, stopped });
     return { ...ended, dir, ...(made ? { made } : {}) };
   } finally {
     releaseEpisodeLock(lock, took.text);

@@ -355,6 +355,14 @@ if (here("stand-in-orphan")) {
   browser.unref();
   writeFileSync("orphan.txt", String(browser.pid));
 }
+if (here("stand-in-onnx")) {
+  // Leaves what onnxruntime's CoreML leaves in macOS's per-user temp folder when it is stopped before it can clear it: its compiled
+  // model by its own name, with the pid of the node sandbox-exec runs (here, the stand-in sandbox-exec's).
+  const at = process.env.STAND_IN_USER_TEMP + "/onnxruntime-58285FA9-F9DF-4A0C-9468-9021817990E6-" + process.ppid + "-000010FE7023EC77.model";
+  writeFileSync(at + ".mlmodel", "a compiled part");
+  mkdirSync(at + ".mlmodelc", { recursive: true });
+  writeFileSync(at + ".mlmodelc/coremldata.bin", "a compiled part");
+}
 if (here("stand-in-fail")) process.exit(7);
 if (here("stand-in-child")) {
   // Ends at once and well, leaving a child in its own group that holds nothing of its output open.
@@ -544,6 +552,35 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
       assert.equal(envOf("remove-background").HOME, cutoutHome(s.home));
       assert.deepEqual(envOf("check"), s.env);
       assert.equal(s.hfRuns().find((r) => r.args[0] === "remove-background").cwd, realpathSync(s.project));
+    } finally {
+      await s.server.stop();
+    }
+  });
+
+  it("clears what onnxruntime's CoreML left in macOS's per-user temp folder once the cutout ends, and nothing else there", async () => {
+    // RK7, the cutout on the Neural Engine: the cutout's profile lets onnxruntime write its compiled model there by its own name, with
+    // its pid in it. It clears its own when it ends well; a cutout stopped past its limit leaves them, so Studio clears that call's.
+    let userTemp = null;
+    const s = serving({
+      cutout: (w) => {
+        userTemp = join(w.home, "var-folders", "T");
+        mkdirSync(userTemp, { recursive: true });
+        const set = cutoutSetUp(w);
+        return { ...set, userTemp, env: { ...set.env, STAND_IN_USER_TEMP: userTemp } };
+      },
+      deps: { name: SLUG }
+    });
+    try {
+      cut(s);
+      writeFileSync(join(s.project, "stand-in-onnx"), "");
+      // Another process's model (another pid), and a file of someone else's: neither is Studio's to clear.
+      const others = [`onnxruntime-11111111-2222-3333-4444-555555555555-999999-0000000000000001.model.mlmodel`, "other.txt", "onnxruntime-notes.txt"];
+      for (const name of others) writeFileSync(join(userTemp, name), "not ours");
+      const id = s.request(s.project, [...CUTOUT_WORDS]);
+      await until(() => s.answered(id));
+      assert.equal(s.answer(id).code, "0");
+      await until(() => readdirSync(userTemp).sort().join("|") === [...others].sort().join("|"));
+      assert.deepEqual(readdirSync(userTemp).sort(), [...others].sort());
     } finally {
       await s.server.stop();
     }
