@@ -961,3 +961,121 @@ describe("the worker's sign-in (RK7-11)", () => {
     }
   });
 });
+
+describe("a Reel Kit job that ends badly says so in a banner (the silent failure after RK7)", () => {
+  /** A `claude` that ends at once, as the real one did for RK7 ("Not logged in"), with no step done. */
+  function notSignedIn(w) {
+    const program = join(w.t.dir, `claude-out-${Math.random().toString(36).slice(2)}`);
+    writeFileSync(program, "#!/bin/sh\necho 'Not logged in · Please run /login' >&2\nexit 1\n");
+    chmodSync(program, 0o755);
+    return program;
+  }
+  /** A scaffold that makes Reel `make.key`'s project as Reel Kit's new.py would. */
+  const scaffoldOf = (w, n) => async (ctx, make) => {
+    mkdirSync(join(w.dirOf(n), "work"), { recursive: true });
+    writeState(w.dirOf(n), { slug: slugOf(n), key: make.key, mode: make.mode, version: 1, title: make.title, name: nameOf(n) });
+    return { dir: w.dirOf(n), slug: slugOf(n), name: nameOf(n), version: 1, from: FROM, workingCopy: COPY };
+  };
+  const quick = { every: 20, wait: (ms) => new Promise((done) => setTimeout(done, Math.min(ms, 20))) };
+  /** The video's own name, as she gave it. */
+  const titleOf = (w) => reread(w.found).name.text;
+
+  it("says it in her words, with no path, code or command", () => {
+    assert.equal(EDIT_SAY.endedEdit("reel 2", "Pricing"), `Reel Kit couldn't finish its edit of Reel 2 of "Pricing". Say "how are the Reel Kit edits going?" to see why.`);
+    assert.equal(EDIT_SAY.endedEdit("main", "Pricing"), `Reel Kit couldn't finish its edit of the main video of "Pricing". Say "how are the Reel Kit edits going?" to see why.`);
+    assert.equal(EDIT_SAY.endedRender("reel 2", "Pricing"), `Reel Kit couldn't render Reel 2 of "Pricing". Say "how are the Reel Kit edits going?" to see why.`);
+    assert.equal(EDIT_SAY.endedSomewhere, "A Reel Kit edit on this Mac couldn't be finished: ask Jason.");
+    for (const line of [EDIT_SAY.endedEdit("reel 2", "x"), EDIT_SAY.endedRender("main", "x"), EDIT_SAY.endedSomewhere]) assert.doesNotMatch(line, PLAIN, line);
+  });
+
+  it("posts one banner when a start fails at its first step, as RK7 did", async () => {
+    const w = world();
+    assert.equal((await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "hifi"])).code, 0);
+    assert.deepEqual(w.t.notices, [], "her chat's half posts nothing");
+    const [words] = startedWords(w);
+    w.live.clear();
+    const ran = await reelkit(w, words, { reelKit: { scaffold: scaffoldOf(w, 2), claude: notSignedIn(w), run, ...quick } });
+    assert.equal(ran.code, 1, ran.said.join("\n"));
+    assert.equal(readState(w.dirOf(2)).state, "failed");
+    assert.deepEqual(w.t.notices, [EDIT_SAY.endedEdit("reel 2", titleOf(w))]);
+  });
+
+  it("posts one when a start made no project", async () => {
+    const w = world();
+    assert.equal((await reelkit(w, ["start", FOLDER, "main", "--mode", "hifi"], {})).code, 1, "a wide main video is no edit");
+    assert.equal((await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "hifi"])).code, 0);
+    const [words] = startedWords(w);
+    w.live.clear();
+    const ran = await reelkit(w, words, { reelKit: { scaffold: async () => ({ why: "Reel Kit could not start this edit: ask Jason." }), claude: claudeOf(w), run } });
+    assert.equal(ran.code, 1);
+    assert.deepEqual(w.t.notices, [EDIT_SAY.endedEdit("reel 1", titleOf(w))]);
+  });
+
+  it("posts nothing when a start ends at its storyboard", async () => {
+    const w = world();
+    assert.equal((await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "lofi"])).code, 0);
+    const [words] = startedWords(w);
+    w.live.clear();
+    const ran = await reelkit(w, words, { reelKit: { scaffold: scaffoldOf(w, 1), claude: claudeOf(w), run, ...quick } });
+    assert.equal(ran.code, 0, ran.said.join("\n"));
+    assert.deepEqual(w.t.notices, []);
+  });
+
+  it("posts one when changes stop on a usage limit, and none when they reach the storyboard", async () => {
+    const w = world({ edits: [{ n: 2, state: { state: "storyboard", step: "storyboard" } }] });
+    await reelkit(w, ["note", FOLDER, slugOf(2), "p02", "Shorter."]);
+    assert.equal((await reelkit(w, ["revise", FOLDER, slugOf(2)])).code, 0);
+    const words = startedWords(w).at(-1);
+    w.live.clear();
+    const ran = await reelkit(w, words, { reelKit: { claude: claudeOf(w, "usage-limit"), run, ...quick } });
+    assert.equal(ran.code, 1, ran.said.join("\n"));
+    assert.equal(readState(w.dirOf(2)).state, "stopped");
+    assert.deepEqual(w.t.notices, [EDIT_SAY.endedEdit("reel 2", titleOf(w))]);
+    // Carried on, it reaches its storyboard: nothing more is posted.
+    w.t.notices.length = 0;
+    assert.equal((await reelkit(w, ["resume", FOLDER, slugOf(2)])).code, 0);
+    w.live.clear();
+    const again = await reelkit(w, startedWords(w).at(-1), { reelKit: { claude: claudeOf(w), run, ...quick } });
+    assert.equal(again.code, 0, again.said.join("\n"));
+    assert.deepEqual(w.t.notices, []);
+  });
+
+  it("posts nothing when another run has the job already", async () => {
+    const w = world({ edits: [{ n: 2, state: { state: "working", job: "revise", step: "cut", pid: 50999 } }] });
+    w.live.add(50999);
+    const ran = await reelkit(w, ["--now", FOLDER, "resume", slugOf(2)], { reelKit: { claude: claudeOf(w), run, ...quick } });
+    assert.equal(ran.code, 1, ran.said.join("\n"));
+    assert.equal(readState(w.dirOf(2)).state, "working");
+    assert.deepEqual(w.t.notices, []);
+  });
+
+  it("names no video when the gate refuses it by the end", async () => {
+    const w = world();
+    assert.equal((await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "hifi"])).code, 0);
+    const [words] = startedWords(w);
+    w.live.clear();
+    // Corrected to a session while its project was being made.
+    const scaffold = async () => {
+      const now = reread(w.found);
+      writeFileSync(recordFile(w.found.folder, now.rev + 1), recordText({ ...now, rev: now.rev + 1, kind: "session", answer: { ...ANSWERED, private: "yes" }, label: "Session, 2026-10-20", session: SESSION_MARK }));
+      return { why: "Reel Kit could not start this edit: ask Jason." };
+    };
+    const ran = await reelkit(w, words, { reelKit: { scaffold, claude: claudeOf(w), run } });
+    assert.equal(ran.code, 1);
+    assert.deepEqual(w.t.notices, [EDIT_SAY.endedSomewhere]);
+  });
+
+  it("posts one when a render keeps nothing, and none when it renders or another render of it runs", async () => {
+    const w = world({ edits: [{ n: 2 }] });
+    const dir = w.dirOf(2);
+    writeState(dir, { ...readState(dir), state: "ready", job: "finalize", step: "ready", approved: { at: "2026-11-23T10:00:00.000Z" } });
+    const endingAs = (ended) => async () => ended;
+    const words = ["--now", FOLDER, "render", slugOf(2)];
+    assert.equal((await reelkit(w, words, { reelKit: { render: endingAs({ ok: true, file: join(dir, "renders", "x.mp4"), why: "" }) } })).code, 0);
+    assert.deepEqual(w.t.notices, []);
+    assert.equal((await reelkit(w, words, { reelKit: { render: endingAs({ ok: false, file: null, why: RENDER_SAY.busy }) } })).code, 1);
+    assert.deepEqual(w.t.notices, []);
+    assert.equal((await reelkit(w, words, { reelKit: { render: endingAs({ ok: false, file: null, why: RENDER_SAY.failed }) } })).code, 1);
+    assert.deepEqual(w.t.notices, [EDIT_SAY.endedRender("reel 2", titleOf(w))]);
+  });
+});
