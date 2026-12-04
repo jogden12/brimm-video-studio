@@ -157,7 +157,7 @@ describe("starting an edit", () => {
     assert.deepEqual([again.code, again.said], [1, ["Reel 2 has a Reel Kit edit waiting or being made already."]]);
     assert.equal(w.t.started.length, 2);
     const status = await reelkit(w, ["status", FOLDER]);
-    assert.deepEqual(status.said, ["Reel 1 (lo-fi): waiting for its turn. Once it starts, it will take about 5 minutes.", "Reel 2 (lo-fi): waiting for its turn. Once it starts, it will take about 10 minutes."]);
+    assert.deepEqual(status.said, ["Reel 1 (lo-fi): waiting for its turn. Once it starts, it will take about 5 minutes.", "Reel 2 (lo-fi): waiting for its turn. Once it starts, it will take about 5 minutes."]);
 
     // The detached halves, run here: one worker at a time on this Mac, each project made inside the queued job, and its entry written.
     const made = [];
@@ -182,7 +182,7 @@ describe("starting an edit", () => {
     assert.deepEqual(queuedOf(w.t.home, ID, w.t.ctx.deps.alive).map((j) => j.key), ["reel 2"], "one entry per job");
     const meanwhile = await reelkit(w, ["status", FOLDER]);
     assert.equal(meanwhile.said.length, 3, meanwhile.said.join("\n"));
-    assert.equal(meanwhile.said[0], "Reel 2 (lo-fi): waiting for its turn. Once it starts, it will take about 10 minutes.");
+    assert.equal(meanwhile.said[0], "Reel 2 (lo-fi): waiting for its turn. Once it starts, it will take about 5 minutes.");
     assert.match(meanwhile.said[1], /^Reel 1 \(lo-fi, version 1\): being made, at (intake|cut|beats|build|sound|storyboard)\.$/);
     assert.match(meanwhile.said[2], /^Reel 1 is about 5 seconds long, so the first edit (will take about 5 minutes \(a rough guess until a lo-fi edit has been timed\)(: about \d+ minutes? left)?|usually takes about 5 minutes \(a rough guess until a lo-fi edit has been timed\)\. It's taking longer than usual: there's no need to do anything)\.$/);
 
@@ -919,7 +919,7 @@ describe("a run her chat started, its number another process's by now (seam-1)",
     assert.equal(r.code, 0, r.said.join("\n"));
     const [job] = JSON.parse(readFileSync(queueFile(w.t.home), "utf8")).jobs;
     assert.deepEqual([job.pid, job.runner], [50000, { pid: 50000, start: THEN }]);
-    assert.deepEqual((await reelkit(w, ["status", FOLDER], startedThen)).said, ["Reel 2 (lo-fi): waiting for its turn. Once it starts, it will take about 10 minutes."]);
+    assert.deepEqual((await reelkit(w, ["status", FOLDER], startedThen)).said, ["Reel 2 (lo-fi): waiting for its turn. Once it starts, it will take about 5 minutes."]);
     // Its number another process's by now: nothing waits, and the part may be asked for again.
     assert.deepEqual((await reelkit(w, ["status", FOLDER], reusedNow)).said, [EDIT_SAY.none]);
     const again = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "lo-fi", "--yes"], reusedNow);
@@ -1163,7 +1163,7 @@ describe("the time an edit takes (RK7, 4 Dec 2026)", () => {
     const r = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "hifi"]);
     assert.equal(r.code, 0, r.said.join("\n"));
     assert.deepEqual(r.said, [
-      `Reel 2 is about 10 seconds long. A hi-fi edit will take about 10 minutes; lo-fi about 10 and showcase about 15. ${ROUGH}`,
+      `Reel 2 is about 10 seconds long. A hi-fi edit will take about 10 minutes; lo-fi about 5 and showcase about 15. ${ROUGH}`,
       ONE_AT_A_TIME
     ]);
     for (const line of r.said) assert.doesNotMatch(line, PLAIN, line);
@@ -1177,7 +1177,7 @@ describe("the time an edit takes (RK7, 4 Dec 2026)", () => {
     const r = await reelkit(w, ["start", FOLDER, "reel", "1", "reel", "2", "--mode", "lofi"]);
     assert.deepEqual(r.said, [
       `Reel 1 is about 5 seconds long. A lo-fi edit will take about 5 minutes; hi-fi about 10 and showcase about 15. ${ROUGH}`,
-      `Reel 2 is about 10 seconds long. A lo-fi edit will take about 10 minutes; hi-fi about 10 and showcase about 15. ${ROUGH}`,
+      `Reel 2 is about 10 seconds long. A lo-fi edit will take about 5 minutes; hi-fi about 10 and showcase about 15. ${ROUGH}`,
       ONE_AT_A_TIME
     ]);
     assert.deepEqual(w.t.started, []);
@@ -1188,7 +1188,7 @@ describe("the time an edit takes (RK7, 4 Dec 2026)", () => {
     assert.equal((await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "lofi", "--yes"])).code, 0);
     const r = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "showcase"]);
     assert.deepEqual(r.said, [
-      `Reel 2 is about 10 seconds long. A showcase edit will take about 15 minutes; hi-fi about 10 and lo-fi about 10. ${ROUGH}`,
+      `Reel 2 is about 10 seconds long. A showcase edit will take about 15 minutes; hi-fi about 10 and lo-fi about 5. ${ROUGH}`,
       EDIT_SAY.macBusy,
       ONE_AT_A_TIME
     ]);
@@ -1207,7 +1207,7 @@ describe("the time an edit takes (RK7, 4 Dec 2026)", () => {
   it("says a long edit in hours (review of #91, finding 3)", async () => {
     const w = withReel2({ from: 0, to: 360 });
     const r = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "hifi"]);
-    assert.equal(r.said[0], `Reel 2 is about 6 minutes long. A hi-fi edit will take about 1 and a half hours; lo-fi about 1 and a half hours and showcase about 2 and a half hours. ${ROUGH}`);
+    assert.equal(r.said[0], `Reel 2 is about 6 minutes long. A hi-fi edit will take about 1 hour; lo-fi about 1 hour and showcase about 2 hours. ${ROUGH}`);
   });
 
   it("says the Mac is busy when a Reel Kit job holds it with nothing in the queue (a guard, review of #91, finding 6: true before it too)", async () => {
@@ -1250,7 +1250,7 @@ describe("the time an edit takes (RK7, 4 Dec 2026)", () => {
 
   it("says the first edit's time and what is left, in place of Reel Kit's own guess", async () => {
     const said = await lines(atWork({ minutes: 5, minutesLeft: 20 }));
-    assert.deepEqual(said, ["Reel 2 (hi-fi, version 1): being made, at build.", "Reel 2 is about 10 seconds long, so the first edit will take about 10 minutes: about 6 minutes left."]);
+    assert.deepEqual(said, ["Reel 2 (hi-fi, version 1): being made, at build.", "Reel 2 is about 10 seconds long, so the first edit will take about 10 minutes: about 5 minutes left."]);
   });
 
   it("says it's taking longer than usual once a step runs past its share", async () => {
@@ -1260,7 +1260,7 @@ describe("the time an edit takes (RK7, 4 Dec 2026)", () => {
 
   it("marks a mode not yet timed as a rough guess", async () => {
     const said = await lines(atWork({ mode: "showcase", minutes: 6 }));
-    assert.deepEqual(said, ["Reel 2 (showcase, version 1): being made, at build.", "Reel 2 is about 10 seconds long, so the first edit will take about 15 minutes (a rough guess until a showcase edit has been timed): about 10 minutes left."]);
+    assert.deepEqual(said, ["Reel 2 (showcase, version 1): being made, at build.", "Reel 2 is about 10 seconds long, so the first edit will take about 15 minutes (a rough guess until a showcase edit has been timed): about 9 minutes left."]);
   });
 
   it("leaves the cutout out once the cut step is over without it", async () => {
@@ -1268,7 +1268,7 @@ describe("the time an edit takes (RK7, 4 Dec 2026)", () => {
     const said = await lines(atWork({ minutes: 7.5, cutout: false }));
     assert.match(said[1], /It's taking longer than usual/);
     const ran = await lines(atWork({ minutes: 7.5 }));
-    assert.match(ran[1], /about 3 minutes left/, "with the cutout run, 7.5 minutes in is on time");
+    assert.match(ran[1], /about 2 minutes left/, "with the cutout run, 7.5 minutes in is on time");
   });
 
   it("counts the time left from the step a carry on began at (review of #91, finding 4)", async () => {

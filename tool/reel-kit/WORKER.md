@@ -169,8 +169,8 @@ Read Reel Kit's mode file (`KIT/modes/HIFI.md`, `LOFI.md` or `SHOWCASE.md`, by `
 As Reel Kit's step 2: the first transcript (`words.py`), the pauses (`"BIN/ffmpeg" -protocol_whitelist file,pipe -i
 "PROJECT/source/clip.mp4" -af silencedetect=noise=-35dB:d=0.25 -f null -`, with the whitelist first), `KEEP`, `FRAMES`, `SHOTS`,
 `HOLD`, `PROMPT` and `FIXES`, then `cut.py --plan`, `cut.py` and `words.py` again. Copy `assets/aroll.mp4` to `public/clean.mp4`
-with `/bin/cp`. Run the cutout (`cutout.py`) once, in the foreground, when anything goes behind the head. Here it runs on the CPU,
-7 to 13 seconds for each second of the cut. It prints "cutout: loading the model" every 30 seconds until it ends, whatever frame
+with `/bin/cp`. Run the cutout (`cutout.py`) once, in the foreground, when anything goes behind the head. Here it runs on the Neural
+Engine, about 5 seconds for each second of the cut, or on the CPU, up to 13, when CoreML can't start. It prints "cutout: loading the model" every 30 seconds until it ends, whatever frame
 it is on: that is no fault, and says nothing of how far it has got. When it fails it says only "remove-background failed (see
 …/work/cutout.log)" and ends 1, never 126: Studio's line (a refusal, or the cutout not set up on this Mac) and what HyperFrames
 said are in `PROJECT/work/cutout.log`, written once it has ended (it is empty while it runs). Read it, and give its last line in
