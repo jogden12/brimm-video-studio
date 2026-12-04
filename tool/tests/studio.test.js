@@ -1874,6 +1874,15 @@ describe("her skill learns Reel Kit, in both locks (plan Task 16)", () => {
     }
     assert.equal(kitOf(SKILLS["SKILL-open.md"]), kitOf(SKILLS["SKILL.md"]), "the section is the same in both locks");
   });
+  it("asks before an edit starts whether to cut retakes and mistakes, and adds --cut-retakes only for her yes (Jason, 4 Dec 2026)", () => {
+    for (const [name, text] of Object.entries(SKILLS)) {
+      const rules = rulesOf(text, '"Make a Reel Kit edit"');
+      const ask = rules.find((rule) => rule.includes('"Cut out retakes and mistakes too?"'));
+      assert.ok(ask && ask.includes("No, keep every take") && ask.includes("Yes, cut them") && ask.includes("on the same card"), name);
+      assert.ok(rules.some((rule) => rule.includes("`--cut-retakes` only for her Yes, cut them")), name);
+    }
+  });
+
   it("tells her chat to read a staged page before it publishes it", () => {
     for (const [name, text] of Object.entries(SKILLS)) {
       const rules = rulesOf(text, '"Show me the storyboard"');

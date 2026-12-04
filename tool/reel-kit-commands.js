@@ -560,6 +560,8 @@ export const EDIT_SAY = Object.freeze({
   renderedNew: (key) => `It is rendered: further Reel Kit changes go into a new edit of the same part. Say "make a Reel Kit edit of ${key === "main" ? "the main video" : `Reel ${key.slice(5)}`}".`,
   settingUp: `Reel Kit is being set up on this Mac, so nothing of it runs until that is done. Say "how is the Reel Kit setup going?" to follow it.`,
   queued: (key, mode) => `${partSaid(key)} is in the queue for a ${MODE_SAID[mode]} Reel Kit edit.`,
+  takesKept: "Every take stays in, as you filmed it; only the pauses are trimmed.",
+  takesCut: "Retakes and mistakes are cut: only the last clean take of each line stays.",
   steps: `This Mac makes one Reel Kit edit at a time. Each goes through ${listed(JOBS.edit)}, then waits for you at its storyboard.`,
   leans: (lean, mode) => (lean === mode ? `${capital(MODE_SAID[lean])} suits this kind of video.` : `This kind of video leans to ${MODE_SAID[lean]}; this is ${MODE_SAID[mode]}, as you said.`),
   follow: FOLLOW,
@@ -846,12 +848,13 @@ function keysOf(words) {
 /** The words of `start` after its episode: its parts and its mode word (`--mode <word>`, which may be left out: it is asked). */
 function startWords(all) {
   const yes = all.includes("--yes");
-  const words = all.filter((w) => w !== "--yes");
+  const cutRetakes = all.includes("--cut-retakes");
+  const words = all.filter((w) => w !== "--yes" && w !== "--cut-retakes");
   const at = words.indexOf("--mode");
   const mode = at < 0 ? undefined : words[at + 1];
   if (at >= 0 && (mode === undefined || words.indexOf("--mode", at + 1) >= 0)) return null;
   const keys = keysOf(at < 0 ? words : [...words.slice(0, at), ...words.slice(at + 2)]);
-  return keys && keys.length ? { keys, mode, yes } : null;
+  return keys && keys.length ? { keys, mode, yes, cutRetakes } : null;
 }
 
 /** "" when this Mac's Reel Kit may run a job (reel-kit-install.js reelKitReady), else her line: being set up (an install runs, or
@@ -865,6 +868,9 @@ function notReady(ctx) {
 }
 
 /** Start the detached half `reelkit --now <folder> <args…>`: the pid of the run it started, or undefined. */
+/** The detached start's word for her ask to cut retakes and mistakes (`--cut-retakes`). */
+const CUT_RETAKES = "cut-retakes";
+
 const startJob = (ctx, found, args) => startDetached(ctx, { command: "reelkit", folder: found.name, args });
 
 /** Mark the project `dir` queued for `job` by the run `pid` her chat just started, with its start (`runner`: a number is used again,
@@ -933,7 +939,7 @@ async function startCommand(ctx, words, h) {
       ctx.say(EDIT_SAY.noQueue(key));
       continue;
     }
-    const pid = startJob(ctx, found, ["start", key, mode, id]);
+    const pid = startJob(ctx, found, ["start", key, mode, id, ...(asked.cutRetakes ? [CUT_RETAKES] : [])]);
     if (!Number.isInteger(pid)) {
       try {
         dequeue(ctx.home, id, ctx.alive, startOf);
@@ -952,6 +958,7 @@ async function startCommand(ctx, words, h) {
     ctx.say(EDIT_SAY.queued(key, mode));
   }
   if (!started) return 1;
+  ctx.say(asked.cutRetakes ? EDIT_SAY.takesCut : EDIT_SAY.takesKept);
   const lean = modeLeans(record);
   if (lean) ctx.say(EDIT_SAY.leans(lean, mode));
   ctx.say(EDIT_SAY.steps);
@@ -1650,6 +1657,8 @@ const startWhyOf = (why) => (typeof why === "string" && /[.?!]$/.test(why) ? why
 /** The detached half's `start <key> <mode> <queue id>`: the queued job of a new edit, its project made inside the Mac's worker lock and its
     entry written into the record there (entryOf, with what the record checks a project by: `from` and `workingCopy`). */
 async function startNow(ctx, { found, record }, [key, mode, id, ...more], h) {
+  const cutRetakes = more.length === 1 && more[0] === CUT_RETAKES;
+  if (cutRetakes) more = [];
   if (more.length || !/^(?:main|reel [1-9]\d*)$/.test(String(key)) || !MODES.includes(mode) || typeof id !== "string" || id === "") {
     ctx.say(h.help);
     return 2;
@@ -1675,6 +1684,12 @@ async function startNow(ctx, { found, record }, [key, mode, id, ...more], h) {
     if (why) return { why };
     const done = await make(c, { ...spec, found: again.found, record: again.record, ...(key === "main" ? { title: again.record.name?.text } : { title: reelNow?.title }) }, deps);
     if (!done || typeof done.dir !== "string") return done;
+    // Her choice of takes is recorded on the edit, so that every later job of it (a carry on, her notes, her go) keeps it.
+    try {
+      writeState(done.dir, { ...(readState(done.dir) ?? {}), takes: cutRetakes ? "cut" : "keep" });
+    } catch {
+      return { why: EDIT_SAY.notWritten };
+    }
     // The record is read again: another job's entry may have been written while this one waited.
     const fresh = h.episodeFor(ctx, [found.name], { newerEnds: 1 });
     if (!fresh.found) return { why: EDIT_SAY.notWritten };

@@ -409,10 +409,12 @@ export const HELP = `The command line for episodes on this Mac. Claude runs it f
                                         one in use, and writes its pin for Jason's pull request (reel-kit-commands.js)
   node edit.js reelkit status           how Reel Kit's setup on this Mac is going: at which step, done and what it did, or
                                         why it stopped
-  node edit.js reelkit start "<episode>" main|reel <n> [reel <n> …] --mode hifi|lofi|showcase [--yes]
+  node edit.js reelkit start "<episode>" main|reel <n> [reel <n> …] --mode hifi|lofi|showcase [--cut-retakes] [--yes]
                                         how long each part's edit takes in each mode, starting nothing; with --yes (her
                                         pick), a Reel Kit edit of each part, in the mode she picked (asked when not given),
-                                        each queued and made one at a time on this Mac, detached, up to its storyboard
+                                        each queued and made one at a time on this Mac, detached, up to its storyboard;
+                                        every take kept, only the pauses trimmed, unless --cut-retakes (her ask) keeps
+                                        only the last clean take of each line
   node edit.js reelkit wait "<episode>"
                                         waits, in the background, for its Reel Kit edits being made, built or rendered to
                                         end, then says each one's line, as status does; at most three hours

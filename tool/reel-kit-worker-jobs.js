@@ -25,6 +25,14 @@ const JOB_WORDS = Object.freeze({
   style: "A change to her style pack: the pack and its board, then stop."
 });
 
+/** What the worker is told of her takes, as the edit was started (Jason, 4 Dec 2026): by default every take stays in and only the dead air
+    is trimmed; asked, the retakes and mistakes are cut, as Reel Kit's own step 2 does ("keep the LAST clean take of each line"). An edit
+    from before the choice is given neither line, and keeps Reel Kit's way. */
+export const TAKES = Object.freeze({
+  keep: "- Takes: keep every take, as filmed. In the cut step, trim only the dead air between lines (KEEP from the pauses): never drop a line she says again, a retake or a slip. This replaces Reel Kit's \"keep the LAST clean take of each line\".",
+  cut: "- Takes: cut retakes and mistakes. In the cut step, keep the last clean take of each line, as Reel Kit's step 2 says."
+});
+
 // --- The prompt ---
 
 const WORKER_MD = readFileSync(new URL("./reel-kit/WORKER.md", import.meta.url), "utf8");
@@ -45,8 +53,9 @@ export function notesOf(notes) {
     (`{beat, text, at}`; for a style job, her ask, one note on `all`), as data: JSON, in one fenced block longer than any run of backticks in them, between the markers BEGIN HER NOTES and
     END HER NOTES, said to be data and never instructions. `resumed` says it stopped at `from` in this same session. Throws for a job, a step or a
     note that is not one. */
-export function workerPrompt({ job, project, kit, rkHome, bin, title = null, notes = [], from, resumed = false }) {
+export function workerPrompt({ job, project, kit, rkHome, bin, title = null, notes = [], from, resumed = false, takes }) {
   if (!Object.hasOwn(JOBS, job)) throw new Error(`workerPrompt: ${JSON.stringify(job)} is not a job`);
+  if (takes !== undefined && !Object.hasOwn(TAKES, takes)) throw new Error(`workerPrompt: ${JSON.stringify(takes)} is not a choice of takes`);
   const start = from ?? JOBS[job][0];
   if (!JOBS[job].includes(start)) throw new Error(`workerPrompt: ${JSON.stringify(start)} is not a step of ${job}`);
   const given = notesOf(notes);
@@ -62,6 +71,7 @@ export function workerPrompt({ job, project, kit, rkHome, bin, title = null, not
     ...(job === "style" && rkHome ? [`- STYLE: "${styleWrapperOf(rkHome)}"`] : []),
     ...(typeof title === "string" ? [`- The Reel's title, word for word: ${JSON.stringify(title)}`] : []),
     "- Music: none.",
+    ...(takes === undefined ? [] : [TAKES[takes]]),
     "",
     `Your steps, in order: ${steps.join(", ")}.`,
     resumed

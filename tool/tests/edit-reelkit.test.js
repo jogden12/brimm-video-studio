@@ -141,6 +141,7 @@ describe("starting an edit", () => {
     assert.deepEqual(r.said, [
       "Reel 1 is in the queue for a lo-fi Reel Kit edit.",
       "Reel 2 is in the queue for a lo-fi Reel Kit edit.",
+      EDIT_SAY.takesKept,
       "This kind of video leans to hi-fi; this is lo-fi, as you said.",
       "This Mac makes one Reel Kit edit at a time. Each goes through intake, cut, beats, build, sound and storyboard, then waits for you at its storyboard.",
       `Say "how are the Reel Kit edits going?" to follow them.`
@@ -1456,5 +1457,49 @@ describe("after her go: built, then asked to render (Jason, 4 Dec 2026)", () => 
     w.change = (n) => n === 3 && writeState(w.dirOf(2), { ...readState(w.dirOf(2)), state: "rendered", rendering: undefined });
     const r = await reelkit(w, ["wait", FOLDER]);
     assert.deepEqual([w.looks, r.said], [3, [`${SAID}: ${EDIT_SAY.rendered}`]]);
+  });
+});
+
+describe("keeping every take, or cutting retakes and mistakes (Jason, 4 Dec 2026)", () => {
+  const quick = { every: 20, wait: (ms) => new Promise((done) => setTimeout(done, Math.min(ms, 20))) };
+  const scaffoldOf = (w, n) => async (ctx, make) => {
+    mkdirSync(join(w.dirOf(n), "work"), { recursive: true });
+    writeState(w.dirOf(n), { slug: slugOf(n), key: make.key, mode: make.mode, version: 1, title: make.title, name: nameOf(n) });
+    return { dir: w.dirOf(n), slug: slugOf(n), name: nameOf(n), version: 1, from: FROM, workingCopy: COPY };
+  };
+  const made = async (w, words) => {
+    w.live.clear();
+    const ran = await reelkit(w, words, { reelKit: { scaffold: scaffoldOf(w, 1), claude: claudeOf(w), run, ...quick } });
+    assert.equal(ran.code, 0, ran.said.join("\n"));
+    return readState(w.dirOf(1));
+  };
+
+  it("keeps every take unless she asks for retakes and mistakes to be cut, and says which", async () => {
+    const w = world();
+    const r = await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "lofi", "--yes"]);
+    assert.deepEqual([r.code, r.said.slice(0, 2)], [0, ["Reel 1 is in the queue for a lo-fi Reel Kit edit.", EDIT_SAY.takesKept]]);
+    const [words] = startedWords(w);
+    assert.ok(!words.includes("cut-retakes"));
+    assert.equal((await made(w, words)).takes, "keep");
+  });
+
+  it("cuts retakes and mistakes when she asks, and records it on the edit", async () => {
+    const w = world();
+    const r = await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "lofi", "--cut-retakes", "--yes"]);
+    assert.deepEqual([r.code, r.said.slice(0, 2)], [0, ["Reel 1 is in the queue for a lo-fi Reel Kit edit.", EDIT_SAY.takesCut]]);
+    const [words] = startedWords(w);
+    assert.equal(words.at(-1), "cut-retakes");
+    assert.equal((await made(w, words)).takes, "cut");
+  });
+
+  it("says her lines in her words", () => {
+    assert.equal(EDIT_SAY.takesKept, "Every take stays in, as you filmed it; only the pauses are trimmed.");
+    assert.equal(EDIT_SAY.takesCut, "Retakes and mistakes are cut: only the last clean take of each line stays.");
+  });
+
+  it("starts nothing for a start without a yes, whatever it asks of takes", async () => {
+    const w = world();
+    const r = await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "lofi", "--cut-retakes"]);
+    assert.deepEqual([r.code, w.t.started], [0, []]);
   });
 });

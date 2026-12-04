@@ -27,7 +27,7 @@ import { bashNeeds, bothSpellings, gatedPlaces, realOf as placeReal } from "../p
 import { ENVIRONMENT, studioFolder } from "../studio.js";
 import { CLAUDE_MODEL } from "../unedited.js";
 import {
-  CLAUDE_TMP_MOST, JOBS, MAC_WAIT_MS, OWN_NAMES, WORKER_MODEL, WORKER_TOOLS, claudeTmpOf, enqueue, freshClaudeTmp, freshTmp, jobNotesFile, macLock, queuedOf, readWorkerStatus, workerStatusFile as statusFileOf, macWorkerFile, noteOwnFile, ownFile, processStart, queueFile, queuedFor, runJob, settingsFileOf, statusOf, stopLeftOver, stoppedLine, usageLimited, waitForMac,
+  CLAUDE_TMP_MOST, JOBS, MAC_WAIT_MS, TAKES, OWN_NAMES, WORKER_MODEL, WORKER_TOOLS, claudeTmpOf, enqueue, freshClaudeTmp, freshTmp, jobNotesFile, macLock, queuedOf, readWorkerStatus, workerStatusFile as statusFileOf, macWorkerFile, noteOwnFile, ownFile, processStart, queueFile, queuedFor, runJob, settingsFileOf, statusOf, stopLeftOver, stoppedLine, usageLimited, waitForMac,
   WORKER_OFFERED, workerArgs, workerDecision, workerEnv, workerPrompt, workerSettings, workerStatusFile, workerTmp, hfProfileFile, hfCutoutProfileFile
 } from "../reel-kit-worker.js";
 import { takeEpisodeLock } from "../detached.js";
@@ -909,6 +909,23 @@ describe("the worker's jobs", () => {
     assert.throws(() => workerPrompt({ job: "revise", ...w.ctx, title, notes: [{ beat: "p01", text: 4 }], from: "beats" }));
     assert.throws(() => workerPrompt({ job: "edit", ...w.ctx, title, notes: [], from: "render" }));
   });
+
+  it("tells the worker to keep every take, or to cut retakes and mistakes, as the edit was started (Jason, 4 Dec 2026)", () => {
+    const w = world();
+    const title = "Pricing, plainly";
+    const keep = workerPrompt({ job: "edit", ...w.ctx, title, notes: [], from: "intake", takes: "keep" });
+    const cut = workerPrompt({ job: "edit", ...w.ctx, title, notes: [], from: "intake", takes: "cut" });
+    assert.ok(keep.includes(TAKES.keep), "keeps every take");
+    assert.ok(!keep.includes(TAKES.cut));
+    assert.ok(cut.includes(TAKES.cut), "cuts retakes and mistakes");
+    assert.match(TAKES.keep, /every take/);
+    assert.match(TAKES.keep, /dead air/);
+    assert.match(TAKES.cut, /last clean take of each line/);
+    // An edit from before the choice keeps what it was made with: Reel Kit's own last clean take, and no line of Studio's.
+    const before = workerPrompt({ job: "revise", ...w.ctx, title, notes: [], from: "beats" });
+    assert.ok(!before.includes(TAKES.keep) && !before.includes(TAKES.cut));
+    assert.throws(() => workerPrompt({ job: "edit", ...w.ctx, title, notes: [], from: "intake", takes: "some" }));
+  });
 });
 
 describe("the worker's status", () => {
@@ -995,6 +1012,22 @@ describe("the worker's status", () => {
     // The step it carried on at is kept, for her chat's time left (review of #91, finding 4); a first run keeps none.
     assert.equal(readState(w.project).resumedAt, "cut");
     assert.equal(stopped.resumedAt, undefined);
+  });
+
+  it("keeps the edit's choice of takes through a carry on and her notes (Jason, 4 Dec 2026)", async () => {
+    const w = world();
+    writeState(w.project, { ...readState(w.project), takes: "keep" });
+    const first = standIn(w, "usage-limit");
+    assert.equal((await runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, first))).why, "usage");
+    assert.ok(first.runs()[0].prompt.includes(TAKES.keep));
+    const again = standIn(w);
+    assert.equal((await runJob(ctxOf(w), { dir: w.project, job: "edit", resume: true }, depsOf(w, again))).state, "storyboard");
+    assert.ok(again.runs()[0].prompt.includes(TAKES.keep), "a carry on keeps it");
+    const notes = [{ beat: "p04", text: "Slower, please.", at: "2026-11-23T10:00:00Z" }];
+    const revised = standIn(w);
+    await runJob(ctxOf(w), { dir: w.project, job: "revise", notes }, depsOf(w, revised));
+    assert.ok(revised.runs()[0].prompt.includes(TAKES.keep), "changes after her notes keep it");
+    assert.equal(readState(w.project).takes, "keep");
   });
 
   it("resumes only the job that stopped, and a revise with her notes again", async () => {

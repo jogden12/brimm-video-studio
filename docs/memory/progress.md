@@ -4,6 +4,7 @@ Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cu
 
 ## 2026-12-04: after her go, built then asked to render; and the review of #91 put right, on `claude/reel-kit-render-ask`, PR #93, not merged
 
+- Every take kept by default; `--cut-retakes`, from her answer to "Cut out retakes and mistakes too?", keeps the last clean take of each line, recorded on the edit (`takes`).
 - Go builds and says she'll be asked; `reelkit wait` covers the build and the render; banners when built and when rendered; render status says waiting or rendering with the time left; her skill asks "It's built. Render it now?" and "It's rendered. Hand it off now?" (decisions.md, "After her go"). Not yet seen in her chat on a Mac.
 
 - The open lock allows a background `reelkit wait` (and no other background reelkit); a new project is marked queued by its run before its queue entry goes, and the wait tells only of an edit at least as new as the one it began for ("its Reel Kit edit didn't start" otherwise).

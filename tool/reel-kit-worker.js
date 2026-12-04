@@ -40,7 +40,7 @@ import { isRunning } from "./run.js";
 import { findPrograms } from "./unedited.js";
 
 export { OWN_NAMES, WORKER_MODEL, WORKER_OFFERED, WORKER_TOOLS, workerArgs, workerDecision, workerSettings } from "./reel-kit-worker-tools.js";
-export { JOBS, JOB_ENDS, startFault, usageLimited, workerPrompt } from "./reel-kit-worker-jobs.js";
+export { JOBS, JOB_ENDS, TAKES, startFault, usageLimited, workerPrompt } from "./reel-kit-worker-jobs.js";
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
@@ -705,7 +705,9 @@ async function workIn(ctx, { dir, job, notes, from, resume }, deps, made) {
   const carryOn = resume && typeof before.session === "string" ? before.session : null;
   let session = carryOn ?? randomUUID();
   const args = workerArgs({ settingsFile, ...lists, ...(carryOn ? { resume: carryOn } : { session }) });
-  const prompt = workerPrompt({ job, ...tools, title: typeof before.title === "string" ? before.title : null, notes: given, from, resumed: Boolean(resume) });
+  // The edit's choice of takes, recorded when it was started, goes with every job of it: a carry on and her notes keep it.
+  const takes = before.takes === "keep" || before.takes === "cut" ? before.takes : undefined;
+  const prompt = workerPrompt({ job, ...tools, title: typeof before.title === "string" ? before.title : null, notes: given, from, resumed: Boolean(resume), takes });
 
   /** What the Mac's worker record says of this run's claude, once it runs. */
   let record = null;
