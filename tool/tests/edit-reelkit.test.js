@@ -1410,8 +1410,9 @@ describe("after her go: built, then asked to render (Jason, 4 Dec 2026)", () => 
     utimesSync(macLock(w.t.home), began / 1000, began / 1000);
     const [line] = await status();
     assert.match(line, /^Reel 2 \(lo-fi, version 1\): it is being rendered: about [12] minutes? left\.$/);
-    const long = Date.now() - 5 * 60000;
-    utimesSync(macLock(w.t.home), long / 1000, long / 1000);
+    // Five minutes on by her chat's clock, the lock as it was: a lock dated before the Mac started counts as none, and a test machine
+    // may have started a minute ago.
+    w.t.ctx.deps.now = () => Date.now() + 5 * 60000;
     assert.deepEqual(await status(), [`${SAID}: ${EDIT_SAY.renderingLate}`]);
   });
 
