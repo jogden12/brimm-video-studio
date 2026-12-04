@@ -91,7 +91,8 @@ import { localPageFile, localPageNow, macStarted, noteShown } from "./busy.js";
 import { CUTOUT_LEFT_OUT } from "./reel-kit-worker-tools.js";
 import { MODEL, aboutMinutes, editMinutes, lengthSaid, leftSaid, progressOf, renderMinutes, secondsOf, timeSaid, timed } from "./reel-kit-estimate.js";
 import { JOBS, dequeue, enqueue, macLock, markOpened, noteOwnFile, processStart, queuedAll, queuedOf, runJob, statusOf, stopLeftOver, stoppedLine, sweepProject, wasOpened } from "./reel-kit-worker.js";
-import { RENDER_SAY, renderReelKit, renderWhy, renderedChanged, renderingBy } from "./reel-kit-render.js";
+import { RENDER_SAY, flaggedRender, flaggedSeconds, renderReelKit, renderWhy, renderedChanged, renderingBy } from "./reel-kit-render.js";
+import { momentsSaid } from "./reel-kit-frames.js";
 import { ownFacts, writeWhole as writeFileWhole } from "./reel-kit-worker-own.js";
 import { appOf, episodeWork, exportsWords, factsOf } from "./settings.js";
 import { PIN, pinFrom } from "./reel-kit.js";
@@ -557,6 +558,31 @@ const WAIT_LOOK_MS = 15000;
 const FOLLOW = `Say "how are the Reel Kit edits going?" to follow them.`;
 
 /** What her edit words say, in her words: never a path, a flag or the name of a command. */
+/** What went wrong in a render again of a rendered edit, by its lastRender's `why` (renderAgainFailed). */
+const AGAIN_FAILED = Object.freeze({
+  qa: "didn't pass Reel Kit's own checks",
+  stopped: "was stopped before it finished (the Mac restarted or logged out, or its run was stopped)",
+  waited: "waited hours for this Mac while another Reel Kit job held it",
+  odd: "didn't come out as Reel Kit makes one",
+  planted: "found something in its project that isn't Reel Kit's",
+  record: "finished, but its record couldn't be written",
+  error: "didn't finish",
+});
+
+/** The render again of a rendered edit (studio.json `state`) that failed after the render it kept: its lastRender has a `why` (or
+    failed QA) and is later than the newest of `renders`. The key for renderAgainFailed, or "" when its last try is the render kept. */
+function failedAgain(state) {
+  const last = state?.lastRender;
+  if (last === null || typeof last !== "object") return "";
+  const why = last.qa === "failed" ? "qa" : typeof last.why === "string" ? last.why : "";
+  if (why === "") return "";
+  const kept = Array.isArray(state.renders) ? state.renders.at(-1) : null;
+  const at = Date.parse(last.at);
+  const keptAt = Date.parse(kept?.at);
+  if (Number.isFinite(at) && Number.isFinite(keptAt) && at <= keptAt) return "";
+  return why;
+}
+
 export const EDIT_SAY = Object.freeze({
   notSetUp: "Reel Kit isn't set up on this Mac yet: ask Jason.",
   renderedNew: (key) => `It is rendered: further Reel Kit changes go into a new edit of the same part. Say "make a Reel Kit edit of ${key === "main" ? "the main video" : `Reel ${key.slice(5)}`}".`,
@@ -627,6 +653,14 @@ export const EDIT_SAY = Object.freeze({
   renderUnrecorded: "it is built, and its last render finished, but its record couldn't be written, so nothing was kept as an export: ask Jason.",
   renderOdd: "it is built, but its last render didn't come out as Reel Kit makes one, so nothing was kept as an export: ask Jason.",
   renderPlanted: "it is built, but something that isn't Reel Kit's was found in its project, so it wasn't rendered: ask Jason.",
+  /** A rendered edit whose render again then failed (`why`: qa, stopped, waited, odd, planted, record, or anything else): what went wrong,
+      that the earlier render is still the one kept, its flagged moments (`seconds`) when it has any, and what to do. */
+  renderAgainFailed: (why, seconds = []) => {
+    const what = AGAIN_FAILED[why] ?? AGAIN_FAILED.error;
+    const moments = momentsSaid(seconds);
+    return `it is rendered, but rendering it again ${what}, so nothing new was kept: the earlier render is still the one there${moments ? `, and it may have a flash of the wrong picture at ${moments}` : ""}. ${why === "stopped" || why === "waited" ? 'Say "render" again.' : "Ask Jason."}`;
+  },
+  renderFrames: (seconds) => `it is rendered, but there may be a flash of the wrong picture at ${momentsSaid(seconds)}: watch it there, and if you see a flash, ask to render it again.`,
   appNotBuilt: `It isn't built yet, so it can't open in HyperFrames: say "go" when its storyboard is right.`,
   appNoCommandLine: "HyperFrames' command line isn't on this Mac yet: ask Jason.",
   appOdd: "Its project isn't as Reel Kit left it, so it wasn't opened in HyperFrames: ask Jason.",
@@ -642,6 +676,7 @@ export const EDIT_SAY = Object.freeze({
   builtSomewhere: `A Reel Kit edit on this Mac is built: ${RENDER_IT}`,
   renderedEdit: (key, mode, title) => `Your ${MODE_SAID[mode] ?? "Reel Kit"} edit of ${partLower(key)} of "${title}" is rendered: ${HAND_IT}`,
   renderedSomewhere: `A Reel Kit edit on this Mac is rendered: ${HAND_IT}`,
+  renderedFramesEdit: (key, mode, title, seconds) => `Your ${MODE_SAID[mode] ?? "Reel Kit"} edit of ${partLower(key)} of "${title}" is rendered, but there may be a flash of the wrong picture at ${momentsSaid(seconds)}: watch it there before you hand it off.`,
   stillMade: `It's still being made after ${WAIT_MOST_MS / 3600000} hours. Say "how are the Reel Kit edits going?" to see where it is.`,
   nothingMade: "No Reel Kit edit of this video is being made just now.",
   stillRendering: `It's still being rendered after ${WAIT_MOST_MS / 3600000} hours. Ask how it's going later: say "how are the Reel Kit edits going?".`,
@@ -1088,7 +1123,14 @@ function stateLine(status, state = null, dir = null) {
     if (last && typeof last.why === "string" && last.why !== "") return EDIT_SAY.renderBroke;
     return EDIT_SAY.ready;
   }
-  if (status.state === "rendered") return (dir === null ? "" : renderedChanged(dir, state)) || EDIT_SAY.rendered;
+  if (status.state === "rendered") {
+    const changed = dir === null ? "" : renderedChanged(dir, state);
+    if (changed) return changed;
+    // A render again that failed is said as one, never as a new render (review of 0b74e0f6): the kept render's moments with it.
+    const failed = failedAgain(state);
+    if (failed) return EDIT_SAY.renderAgainFailed(failed, flaggedSeconds(state));
+    return flaggedRender(state) ? EDIT_SAY.renderFrames(flaggedSeconds(state)) : EDIT_SAY.rendered;
+  }
   if (status.state === "failed") return EDIT_SAY.failed;
   return EDIT_SAY.unread;
 }
@@ -1582,9 +1624,12 @@ async function renderNow(ctx, { found, record }, [slug, ...more], h) {
   const given = Object.fromEntries(["run", "startOf", "wait", "every", "waitMost", "limit", "grace", "facts"].filter((k) => kit[k] !== undefined).map((k) => [k, kit[k]]));
   // The sandbox program is always handed on: macOS's own on a Mac, a test's stand-in in a test (renderReelKit takes none by default).
   const ended = await render(ctx, { dir: edit.dir, entry: edit.entry }, { alive: ctx.alive, log: (line) => ctx.say(line), sandboxExec: kit.sandboxExec ?? SANDBOX_EXEC, ...given });
-  ctx.say(`Reel Kit's render of ${slug} ${ended.ok ? "is done" : "made nothing to keep"}.${ended.why ? ` ${ended.why}` : ""}`);
+  // A render kept with moments Studio's look flagged says them, at its end and in its banner (Jason, 4 Dec 2026).
+  const flagged = ended.ok && Array.isArray(ended.frames) && ended.frames.length ? ended.frames : null;
+  const why = flagged ? RENDER_SAY.frames(flagged) : ended.why;
+  ctx.say(`Reel Kit's render of ${slug} ${ended.ok ? "is done" : "made nothing to keep"}.${why ? ` ${why}` : ""}`);
   if (renderEndedBadly(ended)) tellEnded(ctx, h, found.name, edit.key, EDIT_SAY.endedRender);
-  if (ended.ok) tellEnded(ctx, h, found.name, edit.key, (k, title) => EDIT_SAY.renderedEdit(k, edit.mode, title), EDIT_SAY.renderedSomewhere);
+  if (ended.ok) tellEnded(ctx, h, found.name, edit.key, (k, title) => (flagged ? EDIT_SAY.renderedFramesEdit(k, edit.mode, title, flagged) : EDIT_SAY.renderedEdit(k, edit.mode, title)), EDIT_SAY.renderedSomewhere);
   return ended.ok ? 0 : 1;
 }
 
