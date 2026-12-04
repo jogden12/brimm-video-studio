@@ -558,6 +558,31 @@ const WAIT_LOOK_MS = 15000;
 const FOLLOW = `Say "how are the Reel Kit edits going?" to follow them.`;
 
 /** What her edit words say, in her words: never a path, a flag or the name of a command. */
+/** What went wrong in a render again of a rendered edit, by its lastRender's `why` (renderAgainFailed). */
+const AGAIN_FAILED = Object.freeze({
+  qa: "didn't pass Reel Kit's own checks",
+  stopped: "was stopped before it finished (the Mac restarted or logged out, or its run was stopped)",
+  waited: "waited hours for this Mac while another Reel Kit job held it",
+  odd: "didn't come out as Reel Kit makes one",
+  planted: "found something in its project that isn't Reel Kit's",
+  record: "finished, but its record couldn't be written",
+  error: "didn't finish",
+});
+
+/** The render again of a rendered edit (studio.json `state`) that failed after the render it kept: its lastRender has a `why` (or
+    failed QA) and is later than the newest of `renders`. The key for renderAgainFailed, or "" when its last try is the render kept. */
+function failedAgain(state) {
+  const last = state?.lastRender;
+  if (last === null || typeof last !== "object") return "";
+  const why = last.qa === "failed" ? "qa" : typeof last.why === "string" ? last.why : "";
+  if (why === "") return "";
+  const kept = Array.isArray(state.renders) ? state.renders.at(-1) : null;
+  const at = Date.parse(last.at);
+  const keptAt = Date.parse(kept?.at);
+  if (Number.isFinite(at) && Number.isFinite(keptAt) && at <= keptAt) return "";
+  return why;
+}
+
 export const EDIT_SAY = Object.freeze({
   notSetUp: "Reel Kit isn't set up on this Mac yet: ask Jason.",
   renderedNew: (key) => `It is rendered: further Reel Kit changes go into a new edit of the same part. Say "make a Reel Kit edit of ${key === "main" ? "the main video" : `Reel ${key.slice(5)}`}".`,
@@ -628,6 +653,13 @@ export const EDIT_SAY = Object.freeze({
   renderUnrecorded: "it is built, and its last render finished, but its record couldn't be written, so nothing was kept as an export: ask Jason.",
   renderOdd: "it is built, but its last render didn't come out as Reel Kit makes one, so nothing was kept as an export: ask Jason.",
   renderPlanted: "it is built, but something that isn't Reel Kit's was found in its project, so it wasn't rendered: ask Jason.",
+  /** A rendered edit whose render again then failed (`why`: qa, stopped, waited, odd, planted, record, or anything else): what went wrong,
+      that the earlier render is still the one kept, its flagged moments (`seconds`) when it has any, and what to do. */
+  renderAgainFailed: (why, seconds = []) => {
+    const what = AGAIN_FAILED[why] ?? AGAIN_FAILED.error;
+    const moments = momentsSaid(seconds);
+    return `it is rendered, but rendering it again ${what}, so nothing new was kept: the earlier render is still the one there${moments ? `, and it may have a flash of the wrong picture at ${moments}` : ""}. ${why === "stopped" || why === "waited" ? 'Say "render" again.' : "Ask Jason."}`;
+  },
   renderFrames: (seconds) => `it is rendered, but there may be a flash of the wrong picture at ${momentsSaid(seconds)}: watch it there, and if you see a flash, ask to render it again.`,
   appNotBuilt: `It isn't built yet, so it can't open in HyperFrames: say "go" when its storyboard is right.`,
   appNoCommandLine: "HyperFrames' command line isn't on this Mac yet: ask Jason.",
@@ -1091,7 +1123,14 @@ function stateLine(status, state = null, dir = null) {
     if (last && typeof last.why === "string" && last.why !== "") return EDIT_SAY.renderBroke;
     return EDIT_SAY.ready;
   }
-  if (status.state === "rendered") return (dir === null ? "" : renderedChanged(dir, state)) || (flaggedRender(state) ? EDIT_SAY.renderFrames(flaggedSeconds(state)) : EDIT_SAY.rendered);
+  if (status.state === "rendered") {
+    const changed = dir === null ? "" : renderedChanged(dir, state);
+    if (changed) return changed;
+    // A render again that failed is said as one, never as a new render (review of 0b74e0f6): the kept render's moments with it.
+    const failed = failedAgain(state);
+    if (failed) return EDIT_SAY.renderAgainFailed(failed, flaggedSeconds(state));
+    return flaggedRender(state) ? EDIT_SAY.renderFrames(flaggedSeconds(state)) : EDIT_SAY.rendered;
+  }
   if (status.state === "failed") return EDIT_SAY.failed;
   return EDIT_SAY.unread;
 }

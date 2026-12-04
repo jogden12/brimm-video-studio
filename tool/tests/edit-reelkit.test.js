@@ -899,9 +899,26 @@ describe("her render (plan Task 14)", () => {
     assert.match(EDIT_SAY.renderUnrecorded, /render(ed)? (finished|was made)/i);
     // A rendered edit whose render Studio's look flagged (4 Dec 2026, Jason: kept, and hers to check) says the moments to watch.
     writeState(dir, { ...readState(dir), state: "rendered", renders: [{ ...KEPT, frames: [0.033, 0.133, 82.4] }] });
-    // A render again that then failed (lastRender written anew, without them) leaves the kept render's moments as they were.
-    writeState(dir, { ...readState(dir), lastRender: { at: "2026-11-23T11:00:00.000Z", qa: "", why: "waited" } });
+    writeState(dir, { ...readState(dir), lastRender: { at: KEPT.at, qa: "passed", why: "", frames: [0.033, 0.133, 82.4] } });
     assert.deepEqual((await reelkit(w, ["status", FOLDER])).said, [`${SAID}: ${EDIT_SAY.renderFrames([0.033, 0.133, 82.4])}`]);
+    // A render again that then failed (lastRender written anew, later than the kept render) says that it failed and why, never as if it
+    // were a new flagged render, and still names the kept render's moments (review of 0b74e0f6).
+    const tries = [[{ qa: "failed", why: "qa" }, "qa"], [{ qa: "", why: "stopped" }, "stopped"], [{ qa: "", why: "waited" }, "waited"],
+      [{ qa: "passed", why: "odd" }, "odd"], [{ qa: "", why: "planted" }, "planted"], [{ qa: "passed", why: "record" }, "record"], [{ qa: "", why: "error" }, "error"]];
+    for (const [last, why] of tries) {
+      writeState(dir, { ...readState(dir), lastRender: { at: "2026-11-23T11:00:00.000Z", ...last } });
+      assert.deepEqual((await reelkit(w, ["status", FOLDER])).said, [`${SAID}: ${EDIT_SAY.renderAgainFailed(why, [0.033, 0.133, 82.4])}`], why);
+    }
+    // A failure older than the render kept is not this edit's news.
+    writeState(dir, { ...readState(dir), lastRender: { at: "2026-11-23T09:00:00.000Z", qa: "", why: "stopped" } });
+    assert.deepEqual((await reelkit(w, ["status", FOLDER])).said, [`${SAID}: ${EDIT_SAY.renderFrames([0.033, 0.133, 82.4])}`]);
+    // Her words (need Jason's yes): what failed, that the earlier render is still the one kept, its moments, and what to do.
+    assert.equal(EDIT_SAY.renderAgainFailed("qa", [0.033, 82.4]), "it is rendered, but rendering it again didn't pass Reel Kit's own checks, so nothing new was kept: the earlier render is still the one there, and it may have a flash of the wrong picture at 0:00 and 1:22. Ask Jason.");
+    assert.equal(EDIT_SAY.renderAgainFailed("stopped", []), "it is rendered, but rendering it again was stopped before it finished (the Mac restarted or logged out, or its run was stopped), so nothing new was kept: the earlier render is still the one there. Say \"render\" again.");
+    assert.equal(EDIT_SAY.renderAgainFailed("waited", [0.033]), "it is rendered, but rendering it again waited hours for this Mac while another Reel Kit job held it, so nothing new was kept: the earlier render is still the one there, and it may have a flash of the wrong picture at 0:00. Say \"render\" again.");
+    for (const why of ["odd", "planted", "record", "error"]) assert.match(EDIT_SAY.renderAgainFailed(why, []), /^it is rendered, but rendering it again .+, so nothing new was kept: the earlier render is still the one there\. Ask Jason\.$/, why);
+    // The plain rendered line once a render is kept again.
+    writeState(dir, { ...readState(dir), lastRender: { at: KEPT.at, qa: "passed", why: "", frames: [] } });
     assert.equal(EDIT_SAY.renderFrames([0.033, 82.4]), "it is rendered, but there may be a flash of the wrong picture at 0:00 and 1:22: watch it there, and if you see a flash, ask to render it again.");
     writeState(dir, { ...readState(dir), renders: [{ ...KEPT, frames: [] }] });
     assert.deepEqual((await reelkit(w, ["status", FOLDER])).said, [`${SAID}: ${EDIT_SAY.rendered}`]);
@@ -1637,6 +1654,17 @@ describe("the wait follows the edit she acted on, not only the part's newest (re
     w.change = (n) => n === 3 && writeState(w.dirOf(2), { ...readState(w.dirOf(2)), state: "rendered", rendering: undefined });
     const r = await reelkit(w, ["wait", FOLDER, slugOf(2)]);
     assert.deepEqual([w.looks, r.said], [3, [`Reel 2 (lo-fi, version 1): ${EDIT_SAY.rendered}`]]);
+  });
+
+  it("waits through a render again of a flagged edit that failed, and says it failed, with the kept render's moments", async () => {
+    const w = twoVersions();
+    built(w.dirOf(2));
+    const kept = { ...KEPT, name: `${slugOf(2)}-v1`, file: `renders/${slugOf(2)}-v1.mp4`, frames: [0.033, 82.4] };
+    writeState(w.dirOf(2), { ...readState(w.dirOf(2)), state: "rendered", renders: [kept], lastRender: { at: kept.at, qa: "passed", why: "", frames: kept.frames } });
+    assert.equal((await reelkit(w, ["render", FOLDER, slugOf(2)])).code, 0);
+    w.change = (n) => n === 3 && writeState(w.dirOf(2), { ...readState(w.dirOf(2)), rendering: undefined, lastRender: { at: "2026-11-23T12:00:00.000Z", name: `${slugOf(2)}-v2`, qa: "failed", why: "qa" } });
+    const r = await reelkit(w, ["wait", FOLDER, slugOf(2)]);
+    assert.deepEqual([w.looks, r.said], [3, [`Reel 2 (lo-fi, version 1): ${EDIT_SAY.renderAgainFailed("qa", [0.033, 82.4])}`]]);
   });
 
   it("says at once when that edit isn't being made, and refuses an edit it doesn't know", async () => {

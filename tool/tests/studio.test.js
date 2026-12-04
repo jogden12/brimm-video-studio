@@ -1895,11 +1895,11 @@ describe("her skill learns Reel Kit, in both locks (plan Task 16)", () => {
       const render = rulesOf(text, '"Render it"').join(" ");
       for (const words of [
         '`reelkit wait "<episode>" <edit>` in the background again',
-        '"It\'s rendered. Hand it off now?", with Hand it off (the "Hand it off" row) and Not now',
+        'Else "It\'s rendered. Hand it off now?", with Hand it off and Not now',
         // A render kept with moments to watch (Jason, 4 Dec 2026): the wait's own line, and a way to render it again.
         "Rendered: say the wait's own line for it",
         'When that line names moments to watch, ask on one `AskUserQuestion` "Did you see a flash of the wrong picture there?", with Yes, render it again (the "Render it" row), No, hand it off (the "Hand it off" row) and Not now',
-        "A failed render: its line, no question",
+        "Its line says nothing, or nothing new, was kept: a failed render, no question, moments or not",
         "Still being rendered after three hours: its line, no question"
       ]) assert.ok(render.includes(words), `${name}: ${words}`);
       const goRow = rowSaying(text, "Go");
