@@ -13,8 +13,8 @@
 //     nothing else lets them through, and the open lock's settings no longer deny them, so this guard alone decides.
 //
 // A page is staged by Studio (stagePage), never by her chat: Reel Kit's storyboard folder (or its style board) copied into her folder,
-// `Storyboards/<slug>/v<n>/`, as the Artifact tool takes files only under the chat's working folder. Only index.html and the files its
-// files.json names are copied, each a regular file reached by no link, and each copy's size, identity (device and inode) and SHA-256 go
+// `Storyboards/<slug>/v<n>/`, as the Artifact tool takes files only under the chat's working folder. Only index.html, the files its
+// files.json names and, on a storyboard, the worker's copy of the cut (cut.mp4, RK7) are copied, the page's notes cleaned of markup, each a regular file reached by no link, and each copy's size, identity (device and inode) and SHA-256 go
 // into the registry, `~/Library/Application Support/BRIMM Video/storyboards.json`, which a sandboxed command can't write (a gated place in
 // both locks). The guard reads it the safe way, and any trouble reading it refuses. At each publish it looks again at every file of the
 // one page named, so a file swapped for a link, edited, or replaced after staging is refused.
@@ -378,6 +378,47 @@ export function publishInput(page) {
   };
 }
 
+// --- What Studio changes in a storyboard's page ---
+
+/** The worker's small copy of the cut, with its sound, in a storyboard's folder (WORKER.md's storyboard step): staged with the page when it
+    is there and not older than the page, so she can play the cut the beat times are on (RK7, 4 December). */
+export const CUT_FILE = "cut.mp4";
+/** What the page says above the cut. Words she reads: changed only with Jason's yes. */
+export const CUT_WORDS = Object.freeze({ heading: "The cut so far", note: "The beat times below are on this cut.", link: "Open the cut on its own" });
+
+/** A tag as storyboard.py's html.escape writes one: `&lt;`, a tag's name (or `/` and one), then anything up to the next `&gt;` with no
+    `&lt;` or tag end on the way. A plain less-than in the words (`3 &lt; 5`, `&lt;3`) is never one: no letter follows it. */
+const ESCAPED_TAG = /&lt;\/?[A-Za-z][A-Za-z0-9-]*(?:[\s/](?:(?!&lt;|&gt;)[^<>])*)?&gt;/g;
+
+/** A storyboard's page with every escaped tag taken out of its words, the words between kept: markup the worker wrote into a caption, a
+    title or a note shows on the page as text (RK7: `<span style=…>` around words), and her page never shows it. The page's own markup is
+    left as it is. */
+export const cleanNotes = (html) => String(html).replace(ESCAPED_TAG, "");
+
+/** A storyboard's page with a player for the cut (CUT_FILE) under its header, or at the top of its body when it has none. */
+export function withCut(html) {
+  const block = `<section class="studio-cut" style="margin:24px auto;max-width:420px;text-align:center">` +
+    `<h2>${CUT_WORDS.heading}</h2><p>${CUT_WORDS.note}</p>` +
+    `<video controls playsinline preload="metadata" src="${CUT_FILE}" style="width:100%;max-width:360px;border-radius:12px"></video>` +
+    `<p><a href="${CUT_FILE}" target="_blank" rel="noopener">${CUT_WORDS.link}</a></p></section>`;
+  const page = String(html);
+  const header = page.indexOf("</header>");
+  if (header >= 0) return `${page.slice(0, header + 9)}${block}${page.slice(header + 9)}`;
+  const body = /<body\b[^>]*>/i.exec(page);
+  if (body) return `${page.slice(0, body.index + body[0].length)}${block}${page.slice(body.index + body[0].length)}`;
+  return `${block}${page}`;
+}
+
+/** The modified time of the plain file at `path` reached by no link, in ms, or null. */
+const mtimeOf = (path) => {
+  try {
+    const seen = lstatSync(path);
+    return seen.isFile() ? seen.mtimeMs : null;
+  } catch {
+    return null;
+  }
+};
+
 // --- Staging ---
 
 /** What a staged page's files are: the names its files.json gives, checked; throws for any it may not hold. */
@@ -430,7 +471,9 @@ function ownFolder(parent, name) {
 
 /** Stage the page in the folder `from` (a Reel Kit project's storyboard/, or the style board) in her folder `folder`, as
     `Storyboards/<slug>/v<version>/`, and register it: { stage, file, files, version, reused }. Only index.html and the files its files.json
-    names are copied, each a plain file reached by no link; `files` are their names, index.html left out. A storyboard the same as the one
+    names are copied, each a plain file reached by no link; `files` are their names, index.html left out. On a storyboard, the worker's
+    copy of the cut (CUT_FILE) is copied too when it is there and not older than index.html, and the page gets a player for it (withCut);
+    every page's notes are cleaned of escaped markup (cleanNotes), and a page with nothing to change is staged byte for byte. A storyboard the same as the one
     staged for it (every file's name and hash) is not staged again: its stage is given back (reused). The version is `version` when given,
     else the next after the page's last. The page keeps the URL recorded for it. Throws, staging nothing, for a name files.json may not
     give, a file that is a link or not there, a Storyboards or slug folder that is not her folder's own, or a registry that can't be read.
@@ -465,9 +508,22 @@ export function stagePage(home, folder, { from, slug, version, kind = "storyboar
   if (!noLinkOnTheWay(source, "folder")) throw new Error("stagePage: the storyboard is not a folder reached by no link");
   from = source;
   if (readRegistry(home) === null) throw new Error("stagePage: the registry can't be read");
-  const names = namesOf(from);
+  const listed = namesOf(from);
+  // The worker's copy of the cut (CUT_FILE), on a storyboard alone, when it is there and not older than the page: one left from an earlier
+  // version is never shown for this one. files.json is storyboard.py's, which names only frames/ and fonts/.
+  const pageAt = mtimeOf(join(from, "index.html"));
+  const cutAt = kind === "storyboard" && !listed.includes(CUT_FILE) ? mtimeOf(join(from, CUT_FILE)) : null;
+  const withCutFile = cutAt !== null && pageAt !== null && cutAt >= pageAt;
+  const names = withCutFile ? [...listed, CUT_FILE].sort() : listed;
   let total = 0;
-  const sources = [["index.html", readSource(from, "index.html", PAGE_MOST)], ...names.map((rel) => [rel, readSource(from, rel, FILE_MOST)])];
+  // The page as she sees it: its notes cleaned of markup, and a player for the cut when it has one.
+  // A page with nothing to change is staged byte for byte.
+  const raw = readSource(from, "index.html", PAGE_MOST);
+  const text = raw.toString("utf8");
+  const page = cleanNotes(text);
+  const pageBytes = page === text && !withCutFile ? raw : Buffer.from(withCutFile ? withCut(page) : page, "utf8");
+  if (pageBytes.length > PAGE_MOST) throw new Error("stagePage: the storyboard is larger than a page may be");
+  const sources = [["index.html", pageBytes], ...names.map((rel) => [rel, readSource(from, rel, FILE_MOST)])];
   for (const [, bytes] of sources) total += bytes.length;
   if (total > ALL_MOST) throw new Error("stagePage: the storyboard is larger than a page may be");
   const hashes = sources.map(([rel, bytes]) => [rel, sha256(bytes)]);

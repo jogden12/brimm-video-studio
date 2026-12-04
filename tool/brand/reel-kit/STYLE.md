@@ -15,7 +15,8 @@ or hustle language. The name on screen is Sallie Ogden; the company is The BRIMM
 - Allison (script): one word or two beside a headline, once per video, on a plain ground only, never over footage, never below 40px. Not a kit font, so add it as a hand-built element when wanted.
 
 ## Colour
-- Accent Sand #C1AD97 on dark and footage; #8A7358 on the light ground (Sand fails there). Accent marks emphasis.
+- Accent Sand #C1AD97 on dark grounds and in the Navy caption box; #8A7358 on the light ground (Sand fails there). Accent marks emphasis.
+- Over the picture: white (Smoke) words with a soft shadow, or Navy words on a Smoke box with rounded corners, whatever the colour of the wall. Never Sand, Fog or Light gray words over the picture.
 - Negative and positive have no brand colours. Losses use a lighter navy-hue blue #7FA0C4 (#3F5F86 on light); gains use white (Navy on light). Always pair with an icon or a word ("down", "up"); colour never carries meaning alone.
 - Grounds: light Smoke #F8F7F5, dark Navy #1F2D42. Flat (no grid), 16px corners. Lines 1px, at most three, each a shade from its ground.
 - Secondary palette (blush, rose, forest, moss, sage) lives only in photographs.

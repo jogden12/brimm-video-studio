@@ -198,7 +198,18 @@ As Reel Kit's step 3, with these changes:
 - While `PROJECT/public/subject.webm` is not there (the cutout is still running, or can't be made), pick nothing that needs the
   matte: not the room, and no effect the cut step says needs it.
 - The beat map: never pick an effect that **Effects with a script of their own** above keeps out.
-- If the footage, the brand and the title don't line up, say so with the storyboard; never invent missing content.
+- Never judge what the take is about, or whether it fits the brand, its audience or the title. A take may be about anything (a
+  lifestyle video, a story, a test) and is edited as it is: the pack's words about who the videos are for shape how it looks, never
+  what it may say. `NEEDS` is only for material you can't make this edit without (a clip, a photo, the empty room, a figure she must
+  give); never a line about the take's subject, its message, its audience or its fit with the brand or the title, and never one
+  asking for a different take. Never invent missing content.
+- Words are plain words. Every caption, title, hook, line behind the head, card's words and `NEEDS` line in `edit.py` is plain text:
+  never HTML, a tag, a `style` or any other markup (the storyboard shows them as text, and Studio takes markup out of it). Colour
+  comes only by Reel Kit's own names (`accent`, `ink`, `light`, `negative`, `positive`, `s1`-`s3`), in the kinds that take a `color`,
+  as the mode file says; emphasis only by `*word*`. Over the picture the brand's words are white words with the kit's soft shadow,
+  as the kit draws the hook, the captions' box and `titles`; never a colour of your own on them. Where white words won't read on a
+  pale wall, put the words behind the head with a kind that takes a colour name (`phrase`, `number`) and `color="ink"`, or keep them
+  off the picture (a caption in its box, or a card).
 
 ### build (Reel Kit's step 4, then its build)
 - Hi-fi cards and showcase effects are built by helper agents, all launched at once, as Reel Kit's step 4 says, each a
@@ -243,6 +254,10 @@ Music: none unless the job names a track, and it names none today.
 
 ### storyboard (Reel Kit's step 6: stop here)
 `storyboard.py "PROJECT" --version <n>`, `<n>` one more than the newest version already in `PROJECT/storyboard/` (1 for the first).
+Then, right after `storyboard.py`, every version, make her a small copy of the cut with its sound, which she plays beside the
+storyboard (its beat times are on the cut, not on her clip), exactly so, with a `timeout` of 600000:
+`"BIN/ffmpeg" -protocol_whitelist file,pipe -y -i "PROJECT/public/clean.mp4" -protocol_whitelist file,pipe -i "PROJECT/public/master.wav" -map 0:v:0 -map 1:a:0 -vf scale=360:-2 -c:v libx264 -preset veryfast -crf 30 -pix_fmt yuv420p -c:a aac -b:a 64k -movflags +faststart -shortest "PROJECT/storyboard/cut.mp4"`
+Studio stages it with the page and puts a player on it. If it fails, say so in the line you end with; the storyboard stands without it.
 Never publish it and never serve it: Studio shows it to her. Write your status file with this step, then stop. Nothing renders
 until she says go.
 
