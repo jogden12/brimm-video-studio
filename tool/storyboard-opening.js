@@ -386,14 +386,46 @@ export const CUT_FILE = "cut.mp4";
 /** What the page says above the cut. Words she reads: changed only with Jason's yes. */
 export const CUT_WORDS = Object.freeze({ heading: "The cut so far", note: "The beat times below are on this cut.", link: "Open the cut on its own" });
 
-/** A tag as storyboard.py's html.escape writes one: `&lt;`, a tag's name (or `/` and one), then anything up to the next `&gt;` with no
-    `&lt;` or tag end on the way. A plain less-than in the words (`3 &lt; 5`, `&lt;3`) is never one: no letter follows it. */
-const ESCAPED_TAG = /&lt;\/?[A-Za-z][A-Za-z0-9-]*(?:[\s/](?:(?!&lt;|&gt;)[^<>])*)?&gt;/g;
+/** The inline tags a worker could wrap words in, which storyboard.py's html.escape writes as `&lt;name …&gt;`. */
+const INLINE = "span|font|b|i|em|strong|u|s|mark|small|sub|sup|a|div|p";
+/** Escaped markup, as html.escape writes it, and nothing that reads as words: an inline tag that opens and the closing tag that pairs with
+    it (its words kept), an inline tag with an attribute (`name=&quot;…`) on its own, a closing inline tag right after one, and a `br`. A
+    less-than or greater-than in prose (`x &lt;y and y&gt; z`), or a tag named in words (`the &lt;video&gt; tag`), is left. */
+const PAIRED = new RegExp(`&lt;(${INLINE})((?:\\s+[A-Za-z-]+=&quot;(?:(?!&quot;|&lt;|&gt;).)*&quot;)*)\\s*&gt;((?:(?!&lt;\\/?(?:${INLINE})\\b)[\\s\\S])*?)&lt;\\/\\1&gt;`, "gi");
+const WITH_ATTRIBUTE = new RegExp(`&lt;(?:${INLINE})(?:\\s+[A-Za-z-]+=&quot;(?:(?!&quot;|&lt;|&gt;).)*&quot;)+\\s*\\/?&gt;`, "gi");
+const BREAK = /&lt;br\s*\/?&gt;/gi;
 
-/** A storyboard's page with every escaped tag taken out of its words, the words between kept: markup the worker wrote into a caption, a
+/** A storyboard's page with escaped markup taken out of its words, the words between kept: markup the worker wrote into a caption, a
     title or a note shows on the page as text (RK7: `<span style=…>` around words), and her page never shows it. The page's own markup is
-    left as it is. */
-export const cleanNotes = (html) => String(html).replace(ESCAPED_TAG, "");
+    left as it is, and so are words that only hold a less-than or a greater-than. */
+export function cleanNotes(html) {
+  let out = String(html);
+  for (let i = 0; i < 8; i++) {
+    const next = out.replace(PAIRED, "$3");
+    if (next === out) break;
+    out = next;
+  }
+  return out.replace(WITH_ATTRIBUTE, "").replace(BREAK, "");
+}
+
+/** Whether `bytes` are an mp4 that ffmpeg finished: its top boxes, each read by its size, hold an `ftyp` first and a `moov` (written last,
+    and moved to the front by +faststart: a run stopped before its end has none), and reach the file's end exactly. */
+export function finishedMp4(bytes) {
+  let at = 0;
+  const seen = [];
+  while (at + 8 <= bytes.length && seen.length < 64) {
+    let size = bytes.readUInt32BE(at);
+    const type = bytes.toString("latin1", at + 4, at + 8);
+    if (size === 1) {
+      if (at + 16 > bytes.length) return false;
+      size = Number(bytes.readBigUInt64BE(at + 8));
+    } else if (size === 0) size = bytes.length - at;
+    if (size < 8 || at + size > bytes.length) return false;
+    seen.push(type);
+    at += size;
+  }
+  return at === bytes.length && seen[0] === "ftyp" && seen.includes("moov");
+}
 
 /** A storyboard's page with a player for the cut (CUT_FILE) under its header, or at the top of its body when it has none. */
 export function withCut(html) {
@@ -508,24 +540,38 @@ export function stagePage(home, folder, { from, slug, version, kind = "storyboar
   if (!noLinkOnTheWay(source, "folder")) throw new Error("stagePage: the storyboard is not a folder reached by no link");
   from = source;
   if (readRegistry(home) === null) throw new Error("stagePage: the registry can't be read");
-  const listed = namesOf(from);
-  // The worker's copy of the cut (CUT_FILE), on a storyboard alone, when it is there and not older than the page: one left from an earlier
-  // version is never shown for this one. files.json is storyboard.py's, which names only frames/ and fonts/.
-  const pageAt = mtimeOf(join(from, "index.html"));
-  const cutAt = kind === "storyboard" && !listed.includes(CUT_FILE) ? mtimeOf(join(from, CUT_FILE)) : null;
-  const withCutFile = cutAt !== null && pageAt !== null && cutAt >= pageAt;
-  const names = withCutFile ? [...listed, CUT_FILE].sort() : listed;
-  let total = 0;
-  // The page as she sees it: its notes cleaned of markup, and a player for the cut when it has one.
-  // A page with nothing to change is staged byte for byte.
+  const names = namesOf(from);
+  // The page as she sees it: its notes cleaned of markup, and a player for the cut when it has one. A page with nothing to change is
+  // staged byte for byte.
   const raw = readSource(from, "index.html", PAGE_MOST);
   const text = raw.toString("utf8");
   const page = cleanNotes(text);
-  const pageBytes = page === text && !withCutFile ? raw : Buffer.from(withCutFile ? withCut(page) : page, "utf8");
-  if (pageBytes.length > PAGE_MOST) throw new Error("stagePage: the storyboard is larger than a page may be");
-  const sources = [["index.html", pageBytes], ...names.map((rel) => [rel, readSource(from, rel, FILE_MOST)])];
-  for (const [, bytes] of sources) total += bytes.length;
-  if (total > ALL_MOST) throw new Error("stagePage: the storyboard is larger than a page may be");
+  const files = names.map((rel) => [rel, readSource(from, rel, FILE_MOST)]);
+  const filesTotal = files.reduce((n, [, bytes]) => n + bytes.length, 0);
+  // The worker's copy of the cut (CUT_FILE), on a storyboard alone (files.json is storyboard.py's, which names only frames/ and fonts/):
+  // only when it is there and not older than the page (one left from an earlier version is never shown for this one), a finished mp4
+  // (finishedMp4: a run stopped at its time limit leaves no moov), at most a binary file's size, and within the page's 64 MB with the
+  // rest. Otherwise it is left out, with no player, and the rest is staged.
+  let cut = null;
+  const pageAt = mtimeOf(join(from, "index.html"));
+  const cutAt = kind === "storyboard" && !names.includes(CUT_FILE) ? mtimeOf(join(from, CUT_FILE)) : null;
+  if (cutAt !== null && pageAt !== null && cutAt >= pageAt) {
+    try {
+      cut = readSource(from, CUT_FILE, FILE_MOST);
+    } catch {
+      cut = null;
+    }
+    if (cut !== null && !finishedMp4(cut)) cut = null;
+  }
+  const pageText = cut === null ? page : withCut(page);
+  let pageBytes = page === text && cut === null ? raw : Buffer.from(pageText, "utf8");
+  if (cut !== null && (pageBytes.length > PAGE_MOST || pageBytes.length + filesTotal + cut.length > ALL_MOST)) {
+    cut = null;
+    pageBytes = page === text ? raw : Buffer.from(page, "utf8");
+  }
+  if (pageBytes.length > PAGE_MOST || pageBytes.length + filesTotal > ALL_MOST) throw new Error("stagePage: the storyboard is larger than a page may be");
+  const sources = [["index.html", pageBytes], ...[...files, ...(cut === null ? [] : [[CUT_FILE, cut]])].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))];
+  const staging = sources.slice(1).map(([rel]) => rel);
   const hashes = sources.map(([rel, bytes]) => [rel, sha256(bytes)]);
 
   const named = typeof title === "string" && title.trim() ? title.trim() : "Reel Kit storyboard";
@@ -562,7 +608,7 @@ export function stagePage(home, folder, { from, slug, version, kind = "storyboar
         id: slug, kind, slug, episode: String(episode), version: n, stage, file: join(stage, "index.html"), files,
         title: pageName, description: DESCRIPTION[kind], icon: ICON[kind], url: before?.url ?? null
       };
-      return { registry: { pages: [...now.pages.filter((p) => p.id !== slug), page] }, result: "written", staged: { stage, file: page.file, files: names, version: n, reused: false }, made: stage };
+      return { registry: { pages: [...now.pages.filter((p) => p.id !== slug), page] }, result: "written", staged: { stage, file: page.file, files: staging, version: n, reused: false }, made: stage };
     } catch (e) {
       rmSync(stage, { recursive: true, force: true });
       throw e;

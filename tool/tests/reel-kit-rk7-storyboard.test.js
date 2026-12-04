@@ -55,13 +55,19 @@ describe("no markup in the worker's words (RK7, 3)", () => {
     assert.match(FLAT, /emphasis only by `\*word\*`/);
   });
   it("says what to do over a pale wall, the cause of RK7's inline navy: a kind that takes a colour name, with `ink`", () => {
-    assert.match(FLAT, /white words with the kit's soft shadow/);
-    assert.match(FLAT, /`color="ink"`/);
+    assert.match(FLAT, /a `phrase` or `number` you put over the picture is always given its `color`: `light`, or `ink` on a pale wall, never `accent`/i);
+    // What the kit draws itself is said as the kit draws it: the hook's display line in Sand, never "white".
+    assert.match(FLAT, /The kit draws the hook's display line in Sand with its shadow: leave it so/);
+    assert.doesNotMatch(FLAT, /as the kit draws the hook/);
   });
-  it("gives the pack the brand's own rule for words over the picture, which the shipped STYLE.md had squashed", () => {
-    assert.match(STYLE_MD, /Over the picture: white \(Smoke\) words with a soft shadow, or Navy words on a Smoke box/);
-    assert.match(STYLE_MD, /whatever the colour of the wall/);
-    assert.doesNotMatch(STYLE_MD, /Accent Sand #C1AD97 on dark and footage/);
+  it("gives the pack one rule for words over the picture, which agrees with its Never list and with the kit", () => {
+    const flat = STYLE_MD.replace(/\s+/g, " ");
+    assert.match(flat, /Over the picture: white \(Smoke\) words with a soft shadow; on a pale wall, Navy words instead\./);
+    assert.match(flat, /Sand over the picture only where the kit draws it \(the hook's display line\), never for words coloured by hand/);
+    assert.doesNotMatch(flat, /whatever the colour of the wall/);
+    // The Never line is about grounds (cards, plain backgrounds), not the picture.
+    assert.match(flat, /White, mist or smoke words on a sand, dune, light gray or dew ground; hand-coloured Sand, Fog or Light gray words over a photo/);
+    assert.doesNotMatch(flat, /Accent Sand #C1AD97 on dark and footage/);
   });
 });
 
@@ -69,6 +75,11 @@ describe("Studio takes markup out of a storyboard's notes (RK7, 3)", () => {
   it("leaves the words and takes the escaped tags out", () => {
     assert.equal(cleanNotes(`<li>Hook: “ / ${SPAN}”</li>`), "<li>Hook: “ / RK7 upright test”</li>");
     assert.equal(cleanNotes("<dd>&lt;b&gt;bold&lt;/b&gt; and &lt;br/&gt;&lt;i class=&quot;x&quot;&gt;it&lt;/i&gt;</dd>"), "<dd>bold and it</dd>");
+  });
+  it("keeps prose that holds a less-than and a greater-than, and a tag named in words", () => {
+    for (const words of ["<p>x &lt;y and y&gt; z</p>", "<p>Use the &lt;video&gt; tag</p>", "<p>a &lt;b and c&gt; d</p>", "<p>&lt;a and b&gt;</p>"]) {
+      assert.equal(cleanNotes(words), words);
+    }
   });
   it("keeps the page's own markup and a plain less-than in the words", () => {
     const page = "<!doctype html><title>a &lt; b</title><p class=\"x\">3 &lt; 5 and &lt;3</p>";
@@ -103,6 +114,22 @@ function storyboard(page, { cut = null, cutOlder = false } = {}) {
   return { home, folder, from: sb };
 }
 
+/** An mp4's top boxes as ffmpeg writes them with +faststart: ftyp, then moov, then the media; `finished` false leaves the moov out, as a
+    run stopped before its end leaves it. `size` pads the media to that many bytes. */
+function mp4({ finished = true, size = 64 } = {}) {
+  const box = (type, body) => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(8 + body.length);
+    head.write(type, 4, "latin1");
+    return Buffer.concat([head, body]);
+  };
+  const parts = [box("ftyp", Buffer.from("isom\0\0\x02\0isomiso2avc1mp41", "latin1"))];
+  if (finished) parts.push(box("moov", Buffer.alloc(24)));
+  const used = parts.reduce((n, b) => n + b.length, 0);
+  parts.push(box("mdat", Buffer.alloc(Math.max(0, size - used - 8))));
+  return Buffer.concat(parts);
+}
+
 const PAGE = "<!doctype html><html><body><header class=\"top\"><h1>RK7 upright test</h1></header><main>beats</main></body></html>";
 
 describe("a playable copy of the cut beside the storyboard (RK7, 2)", () => {
@@ -120,24 +147,45 @@ describe("a playable copy of the cut beside the storyboard (RK7, 2)", () => {
     assert.ok(html.indexOf("<video") > html.indexOf("<body class=\"b\">") && html.indexOf("<video") < html.indexOf("<main>"), html);
   });
   it("stages the worker's cut.mp4 with the page, links it, and publishes it among the page's files", () => {
-    const { home, folder, from } = storyboard(PAGE, { cut: "a small mp4" });
+    const { home, folder, from } = storyboard(PAGE, { cut: mp4() });
     const staged = stagePage(home, folder, { from, slug: "7b1319-main-v2", kind: "storyboard", episode: "e", title: "t" });
     assert.ok(staged.files.includes(CUT_FILE), staged.files.join(", "));
-    assert.equal(readFileSync(join(staged.stage, CUT_FILE), "utf8"), "a small mp4");
+    assert.deepEqual(readFileSync(join(staged.stage, CUT_FILE)), mp4());
     assert.match(readFileSync(staged.file, "utf8"), new RegExp(`src="${CUT_FILE}"`));
     const input = publishInput(pageOf(home, "7b1319-main-v2"));
     assert.equal(input.files[CUT_FILE], join(staged.stage, CUT_FILE));
   });
   it("leaves out a cut older than the page (one from an earlier version), and a page with none has no player", () => {
-    for (const given of [{ cut: "an old cut", cutOlder: true }, {}]) {
+    for (const given of [{ cut: mp4(), cutOlder: true }, {}]) {
       const { home, folder, from } = storyboard(PAGE, given);
       const staged = stagePage(home, folder, { from, slug: "7b1319-main-v2", kind: "storyboard", episode: "e", title: "t" });
       assert.ok(!staged.files.includes(CUT_FILE));
       assert.doesNotMatch(readFileSync(staged.file, "utf8"), /<video/);
     }
   });
+  it("leaves out a cut too large for a page, or one whose run stopped before its end, and stages the rest", () => {
+    for (const cut of [mp4({ size: (15 << 20) + 1 }), mp4({ finished: false }), Buffer.from("not an mp4 at all")]) {
+      const { home, folder, from } = storyboard(PAGE, { cut });
+      const staged = stagePage(home, folder, { from, slug: "7b1319-main-v2", kind: "storyboard", episode: "e", title: "t" });
+      assert.ok(!staged.files.includes(CUT_FILE));
+      assert.ok(staged.files.includes("frames/f000.jpg"));
+      assert.doesNotMatch(readFileSync(staged.file, "utf8"), /<video/);
+    }
+  });
+  it("leaves out a cut that would take the page past 64 MB in all", () => {
+    const { home, folder, from } = storyboard(PAGE, { cut: mp4({ size: 14 << 20 }) });
+    const frames = [];
+    for (let i = 1; i <= 4; i++) {
+      writeFileSync(join(from, "frames", `big${i}.jpg`), Buffer.alloc(14 << 20));
+      frames.push(`frames/big${i}.jpg`);
+    }
+    writeFileSync(join(from, "files.json"), JSON.stringify(["frames/f000.jpg", ...frames]));
+    const staged = stagePage(home, folder, { from, slug: "7b1319-main-v2", kind: "storyboard", episode: "e", title: "t" });
+    assert.ok(!staged.files.includes(CUT_FILE));
+    assert.equal(staged.files.length, 5);
+  });
   it("never puts a cut on a style board", () => {
-    const { home, folder, from } = storyboard(PAGE, { cut: "a small mp4" });
+    const { home, folder, from } = storyboard(PAGE, { cut: mp4() });
     const staged = stagePage(home, folder, { from, slug: "style-board", kind: "style-board", title: "t" });
     assert.ok(!staged.files.includes(CUT_FILE));
     assert.doesNotMatch(readFileSync(staged.file, "utf8"), /<video/);

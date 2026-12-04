@@ -1005,6 +1005,22 @@ function markFolderOpened(home, slug, texts) {
   }
 }
 
+/** What is at the project's from-you/, looked at from the project itself (reel-kit-state.js pinned), with no link followed: "folder" (a
+    folder of its own), "none", or "other" (a link, a file, or a project that can't be gone into). */
+function fromYouThere(dir) {
+  try {
+    return pinned(dir, () => {
+      try {
+        return lstatSync("from-you").isDirectory() ? "folder" : "other";
+      } catch (e) {
+        return e.code === "ENOENT" ? "none" : "other";
+      }
+    });
+  } catch {
+    return "other";
+  }
+}
+
 /** Whether the edit whose studio.json says `state` is marked rendering by a run that still runs (her chat's mark, or the render's own), by
     its pid and, when recorded, its start (reel-kit-render.js renderingBy). */
 const renderingNow = (ctx, state) => renderingBy(state, (pid) => Boolean(ctx.alive?.(pid)), kitOf(ctx).startOf ?? processStart);
@@ -1069,10 +1085,19 @@ async function editStatus(ctx, words, h) {
     // The worker's line for an edit made without the cutout asks her for nothing to send (cutout-serve-1): no folder for it alone.
     const wanted = needs.filter((need) => !Object.values(CUTOUT_LEFT_OUT).includes(need.text)).map((need) => need.text);
     if (!wanted.length) continue;
-    // Opened once for each need, then only named (RK7): opened again for a need it hasn't been opened for, or when she asks.
-    if (edit.slug !== "" && folderOpenedFor(ctx.home, edit.slug, wanted)) {
-      ctx.say(EDIT_SAY.openedBefore);
-      continue;
+    // Opened once for each need, then only named (RK7): opened again for a need it hasn't been opened for, or when she asks. Only once
+    // the edit waits for her: while it is queued or made (a revise keeps its needs), openFromYou says so and opens nothing. A folder
+    // named as opened is still the project's own folder, never a link (else it says it couldn't be opened); one taken away is made again.
+    if (!isBusy(status) && edit.slug !== "" && folderOpenedFor(ctx.home, edit.slug, wanted)) {
+      const there = fromYouThere(edit.dir);
+      if (there === "folder") {
+        ctx.say(EDIT_SAY.openedBefore);
+        continue;
+      }
+      if (there === "other") {
+        ctx.say(EDIT_SAY.noFolder);
+        continue;
+      }
     }
     const said = openFromYou(ctx, edit.dir, status);
     if (said === EDIT_SAY.dropIt && edit.slug !== "") markFolderOpened(ctx.home, edit.slug, wanted);

@@ -16,7 +16,7 @@ or hustle language. The name on screen is Sallie Ogden; the company is The BRIMM
 
 ## Colour
 - Accent Sand #C1AD97 on dark grounds and in the Navy caption box; #8A7358 on the light ground (Sand fails there). Accent marks emphasis.
-- Over the picture: white (Smoke) words with a soft shadow, or Navy words on a Smoke box with rounded corners, whatever the colour of the wall. Never Sand, Fog or Light gray words over the picture.
+- Over the picture: white (Smoke) words with a soft shadow; on a pale wall, Navy words instead. Sand over the picture only where the kit draws it (the hook's display line), never for words coloured by hand; never Fog or Light gray words over the picture.
 - Negative and positive have no brand colours. Losses use a lighter navy-hue blue #7FA0C4 (#3F5F86 on light); gains use white (Navy on light). Always pair with an icon or a word ("down", "up"); colour never carries meaning alone.
 - Grounds: light Smoke #F8F7F5, dark Navy #1F2D42. Flat (no grid), 16px corners. Lines 1px, at most three, each a shade from its ground.
 - Secondary palette (blush, rose, forest, moss, sage) lives only in photographs.
@@ -42,5 +42,5 @@ One big word stamped letter by letter behind the head. Transitions: push and rev
 ## Never
 - Whip, spin, bounce, glow, gradient, neon, emoji, hustle language
 - "Sallie Holder"; retired lockups; recoloured, stretched or shadowed logos; more than one logo per view
-- White, mist or smoke words on sand, dune, light gray or dew; sand or gray words over a photo
+- White, mist or smoke words on a sand, dune, light gray or dew ground; hand-coloured Sand, Fog or Light gray words over a photo
 - Allison over a photo, in capitals, or as a sentence

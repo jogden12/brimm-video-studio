@@ -206,10 +206,12 @@ As Reel Kit's step 3, with these changes:
 - Words are plain words. Every caption, title, hook, line behind the head, card's words and `NEEDS` line in `edit.py` is plain text:
   never HTML, a tag, a `style` or any other markup (the storyboard shows them as text, and Studio takes markup out of it). Colour
   comes only by Reel Kit's own names (`accent`, `ink`, `light`, `negative`, `positive`, `s1`-`s3`), in the kinds that take a `color`,
-  as the mode file says; emphasis only by `*word*`. Over the picture the brand's words are white words with the kit's soft shadow,
-  as the kit draws the hook, the captions' box and `titles`; never a colour of your own on them. Where white words won't read on a
-  pale wall, put the words behind the head with a kind that takes a colour name (`phrase`, `number`) and `color="ink"`, or keep them
-  off the picture (a caption in its box, or a card).
+  as the mode file says; emphasis only by `*word*`. Over the picture the brand's words are white with a soft shadow, Navy on a pale
+  wall: the kit draws the hook's plain line and `titles` white, and captions in their Navy box. The kit draws the hook's display line
+  in Sand with its shadow: leave it so, never recolour it. A `phrase` or `number` you put over the picture is always given its
+  `color`: `light`, or `ink` on a pale wall, never `accent` (its default, Sand, which the brand keeps off the picture). Where the
+  hook or `titles` won't read on a pale wall, use a `phrase` with `color="ink"` instead, or keep the words off the picture (a
+  caption in its box, or a card).
 
 ### build (Reel Kit's step 4, then its build)
 - Hi-fi cards and showcase effects are built by helper agents, all launched at once, as Reel Kit's step 4 says, each a

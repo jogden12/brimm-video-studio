@@ -354,6 +354,38 @@ describe("following an edit", () => {
     assert.deepEqual((await reelkit(w, ["folder", FOLDER, "nope"])).said, [EDIT_SAY.noSuchEdit]);
   });
 
+  it("says the folder isn't opened while the edit is queued or being made, even for needs it opened for before (review of #92)", async () => {
+    const room = { beat: "p09", text: "NEEDS: five seconds of the empty room." };
+    const w = world({ edits: [{ n: 1, mode: "lofi", state: { state: "storyboard", step: "storyboard", needs: [room] } }] });
+    assert.equal((await reelkit(w, ["status", FOLDER])).said.at(-1), EDIT_SAY.dropIt);
+    // A revise keeps the needs it had (the worker's resume carries them): while it waits or runs, the folder is neither named as opened nor opened.
+    for (const busy of [{ state: "working", job: "revise", step: "beats", pid: process.pid }, { state: "queued", job: "revise", pid: process.pid }]) {
+      writeState(w.dirOf(1), { ...readState(w.dirOf(1)), ...busy, needs: [room] });
+      const r = await reelkit(w, ["status", FOLDER]);
+      assert.ok(r.said.includes(EDIT_SAY.busyFolder), `${busy.state}: ${r.said.join(" | ")}`);
+      assert.ok(!r.said.includes(EDIT_SAY.openedBefore), busy.state);
+      assert.equal(w.t.opened.length, 1);
+    }
+  });
+
+  it("never names a folder that is a link as opened, whether it opened for those needs before or not (review of #92)", async () => {
+    const room = { beat: "p09", text: "NEEDS: five seconds of the empty room." };
+    const w = world({ edits: [{ n: 1, mode: "lofi", state: { state: "storyboard", step: "storyboard", needs: [room] } }] });
+    assert.equal((await reelkit(w, ["status", FOLDER])).said.at(-1), EDIT_SAY.dropIt);
+    rmSync(join(w.dirOf(1), "from-you"), { recursive: true });
+    symlinkSync(w.t.dir, join(w.dirOf(1), "from-you"));
+    assert.equal((await reelkit(w, ["status", FOLDER])).said.at(-1), EDIT_SAY.noFolder, "a need it opened for");
+    const screen = { beat: "p06", text: "NEEDS: a screen recording of the pricing page, 5 seconds, no cursor." };
+    writeState(w.dirOf(1), { ...readState(w.dirOf(1)), needs: [screen, room] });
+    assert.equal((await reelkit(w, ["status", FOLDER])).said.at(-1), EDIT_SAY.noFolder, "a need it hasn't opened for");
+    assert.equal(w.t.opened.length, 1);
+    // A folder taken away since is made and opened again.
+    rmSync(join(w.dirOf(1), "from-you"));
+    writeState(w.dirOf(1), { ...readState(w.dirOf(1)), needs: [room] });
+    assert.equal((await reelkit(w, ["status", FOLDER])).said.at(-1), EDIT_SAY.dropIt);
+    assert.equal(w.t.opened.length, 2);
+  });
+
   it("prints the cutout's NEEDS line and opens no folder for it alone: there is nothing to send (cutout-serve-1)", async () => {
     const { CUTOUT_LEFT_OUT } = await import("../reel-kit-worker-tools.js");
     const cutout = { beat: "p01", text: CUTOUT_LEFT_OUT.missing };
