@@ -9,7 +9,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1943,6 +1943,42 @@ describe("HyperFrames is Studio's to run for the worker (RK21, option 1)", () =>
         } catch {
           // gone, as it should be
         }
+      }
+    }
+  });
+
+  it("clears what CoreML left in macOS's per-user temp folder for a call a dead runner left, and nothing of a live process (review of #94, 2)", async () => {
+    // A cutout killed with its runner, or during the compile, never reaches the clearing its own end does: the next job's start clears
+    // that call's compiled models by its pid once it is surely gone, and a working folder of CoreML's compiler older than an hour.
+    const w = world();
+    const mine = spawn("/bin/sleep", ["60"], { stdio: "ignore", detached: true });
+    mine.unref();
+    const userTemp = join(w.home, "var-folders", "T");
+    const items = join(userTemp, "TemporaryItems");
+    mkdirSync(items, { recursive: true });
+    const model = (pid, n) => `onnxruntime-58285FA9-F9DF-4A0C-9468-9021817990E${n}-${pid}-000010FE7023EC77.model`;
+    try {
+      writeFileSync(join(userTemp, `${model(900001, 6)}.mlmodel`), "the dead call's");
+      mkdirSync(join(userTemp, `${model(900001, 6)}.mlmodelc`));
+      writeFileSync(join(userTemp, `${model(mine.pid, 7)}.mlmodel`), "a live process's, by a reused number");
+      writeFileSync(join(userTemp, `${model(900002, 8)}.mlmodel`), "no call of the record's");
+      mkdirSync(join(items, "NSIRD_node_old111"));
+      mkdirSync(join(items, "NSIRD_node_new222"));
+      mkdirSync(join(items, "NSIRD_Finder_old333"));
+      const old = new Date(Date.now() - 2 * 3600 * 1000);
+      for (const name of ["NSIRD_node_old111", "NSIRD_Finder_old333"]) utimesSync(join(items, name), old, old);
+      mkdirSync(dirname(macWorkerFile(w.home)), { recursive: true });
+      writeFileSync(macWorkerFile(w.home), JSON.stringify({ pid: 900000, start: "Mon Jan  1 00:00:00 2001", dir: w.project, at: new Date().toISOString(), hf: [{ pid: 900001, start: "Mon Jan  1 00:00:00 2001" }, { pid: mine.pid, start: "Mon Jan  1 00:00:00 2001" }] }));
+      const deps = { alive: isRunningPid, startOf: processStart, grace: 200, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))), userTemp: () => userTemp };
+      await stopLeftOver(w.home, { ...deps, log: () => {} });
+      assert.deepEqual(readdirSync(userTemp).sort(), [`${model(900002, 8)}.mlmodel`, `${model(mine.pid, 7)}.mlmodel`, "TemporaryItems"].sort());
+      assert.deepEqual(readdirSync(items).sort(), ["NSIRD_Finder_old333", "NSIRD_node_new222"]);
+      assert.ok(isRunningPid(mine.pid));
+    } finally {
+      try {
+        process.kill(-mine.pid, "SIGKILL");
+      } catch {
+        // gone
       }
     }
   });

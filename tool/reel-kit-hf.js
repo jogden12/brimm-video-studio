@@ -63,8 +63,9 @@ export const HF_MS = 4 * 3600 * 1000;
     (cutoutLimitFor): Jason settled it on 4 Dec 2026 ("Yes, scale it"), after a 2:06 clip's 86.6-second cut was stopped at these 11
     minutes on the CPU, where RK7's 44 seconds took 7.6. */
 export const CUTOUT_MS = 11 * 60 * 1000;
-/** The cutout's time for each second of its footage, and the time more it is given (cutoutLimitFor). On the CPU (CoreML fails under the
-    sandbox) it takes about 10 to 13 seconds for each second. */
+/** The cutout's time for each second of its footage, and the time more it is given (cutoutLimitFor). On CoreML, which its profile allows
+    since #94, it takes about 5 seconds for each second; on the CPU, where it falls back when CoreML can't start, about 10 to 13. The
+    limit stays the CPU's, the safe ceiling. */
 export const CUTOUT_MS_PER_SECOND = 15 * 1000;
 export const CUTOUT_MS_MORE = 3 * 60 * 1000;
 
@@ -258,30 +259,69 @@ export function noteGroups(rows, pid, under, most = UNDER_MOST) {
   return { changed, full };
 }
 
-/** Clear, from this Mac's per-user temp folder `dir`, what onnxruntime's CoreML left there for the cutout whose node had the pid `pid`:
-    each compiled model by onnxruntime's own name with that pid in it (`onnxruntime-<uuid>-<pid>-<n>.model.mlmodel` and its `.mlmodelc`
-    folder; reel-kit-profile.js coremlNeeds lets the cutout write them). onnxruntime clears them itself when it ends well; a cutout
-    stopped past its limit leaves them. Nothing else there is touched, a link among those names is taken away as a link, and any
-    trouble is passed over: the folder is macOS's own, which empties itself in time. The names cleared. */
-export function clearCoreml(dir, pid) {
-  if (typeof dir !== "string" || dir === "" || !Number.isInteger(pid) || pid <= 0) return [];
-  const ours = new RegExp(`^onnxruntime-[0-9A-Fa-f-]+-${pid}-[0-9A-Fa-f]+\\.model\\.mlmodelc?$`);
-  let names = [];
-  try {
-    names = readdirSync(dir);
-  } catch {
-    return [];
-  }
-  const cleared = [];
-  for (const name of names.filter((n) => ours.test(n))) {
+/** onnxruntime's own name for a compiled part of the model in macOS's per-user temp folder, its pid caught (reel-kit-profile.js
+    ORT_MODEL, the one name the cutout's profile lets it make there); and CoreML's compiler's working folder in its TemporaryItems
+    (NSIRD_NODE). */
+const ORT_NAME = /^onnxruntime-[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}-([0-9]+)-[0-9A-F]{16}\.model\.mlmodelc?$/;
+const NSIRD_NAME = /^NSIRD_node_[A-Za-z0-9]{6}$/;
+/** How old a working folder of CoreML's compiler is before the next job's start takes it for one a dead cutout left: a compile takes
+    seconds. */
+export const COREML_STALE_MS = 3600 * 1000;
+
+/** The names of CoreML's in this Mac's per-user temp folder `dir`: `{ models }` (onnxruntime's, in it) and `{ compiler }` (in its
+    TemporaryItems), each a list of `{ name, at }`; none when either can't be read. */
+export function coremlEntries(dir) {
+  const read = (folder, name) => {
     try {
-      rmSync(join(dir, name), { recursive: true, force: true });
-      cleared.push(name);
+      return readdirSync(folder).filter((n) => name.test(n)).map((n) => ({ name: n, at: join(folder, n) }));
+    } catch {
+      return [];
+    }
+  };
+  if (typeof dir !== "string" || dir === "") return { models: [], compiler: [] };
+  return { models: read(dir, ORT_NAME), compiler: read(join(dir, "TemporaryItems"), NSIRD_NAME) };
+}
+
+/** Take each of `entries` away, a folder with what is in it and a link as a link; any trouble passed over (the folder is macOS's own,
+    which empties itself in time). The names taken away. */
+function takeAway(entries) {
+  const gone = [];
+  for (const { name, at } of entries) {
+    try {
+      rmSync(at, { recursive: true, force: true });
+      gone.push(name);
     } catch {
       // passed over
     }
   }
-  return cleared;
+  return gone;
+}
+
+/** Clear, from this Mac's per-user temp folder `dir`, everything of CoreML's the cutout whose node had the pid `pid` made there (the
+    review of #94): each compiled model by onnxruntime's name with that pid in it, and every compiled model and compiler's working folder
+    that was not there before it started (`before`, coremlEntries then), whoever's name is in it. onnxruntime clears its own when it ends
+    well; a cutout stopped past its limit, or during its compile, leaves them. Nothing else there is touched. The names cleared. */
+export function clearCoreml(dir, { pid, before = null } = {}) {
+  const now = coremlEntries(dir);
+  const had = new Set(before ? [...before.models, ...before.compiler].map(({ at }) => at) : []);
+  const ours = (entry) => (before !== null && !had.has(entry.at)) || (Number.isInteger(pid) && pid > 0 && ORT_NAME.exec(entry.name)?.[1] === String(pid));
+  return takeAway([...now.models.filter(ours), ...now.compiler.filter((entry) => before !== null && !had.has(entry.at))]);
+}
+
+/** Clear, at the next job's start, what CoreML left for calls a dead runner left (reel-kit-worker.js stopLeftOver; the review of #94, 2):
+    each compiled model by onnxruntime's name with one of `pids` in it (each a call's that is surely gone), and each of its compiler's
+    working folders older than COREML_STALE_MS (`now`, a test's), whatever made it. The names cleared. */
+export function clearCoremlLeft(dir, { pids = [], now = Date.now() } = {}) {
+  const gone = new Set(pids.filter((p) => Number.isInteger(p) && p > 0).map(String));
+  const entries = coremlEntries(dir);
+  const stale = entries.compiler.filter(({ at }) => {
+    try {
+      return now - lstatSync(at).mtimeMs > COREML_STALE_MS;
+    } catch {
+      return false;
+    }
+  });
+  return takeAway([...entries.models.filter(({ name }) => gone.has(ORT_NAME.exec(name)?.[1])), ...stale]);
 }
 
 /** SIGKILL what a call that has ended may have left running: its own group, and the groups noted under it while it ran (its
@@ -488,7 +528,7 @@ export function serveHyperframes({
   };
   const refuse = (id, text = HF_REFUSED) => answer(id, { err: `${text}\n`, code: CODE_REFUSED });
   const start = ({ id, cwd, args, asker, isCutout }) => {
-    const call = { id, asker, isCutout, command: args[0], pid: null, start: null, under: new Map(), full: false, exited: false, timedOut: false, cancelled: false, closed: Promise.resolve() };
+    const call = { id, asker, isCutout, command: args[0], pid: null, start: null, under: new Map(), full: false, exited: false, timedOut: false, cancelled: false, coremlBefore: null, closed: Promise.resolve() };
     // Judged again now that its turn has come: the worker's code may have changed the folder since (a card's folder swapped for a link
     // to the video's). Only a request that is still allowed, in the very folder first judged, is run. A small window stays between
     // this look and the start itself; the profile, not the table, is what holds whatever runs.
@@ -505,6 +545,9 @@ export function serveHyperframes({
     }
     // The cutout runs under its own profile and with its own home; it is never put in line without them (look).
     const use = isCutout ? cutout : { profile, env };
+    // What CoreML already has in this Mac's per-user temp folder, so that everything of its the cutout makes there is cleared when it
+    // ends (clearCoreml).
+    if (isCutout && typeof cutout?.userTemp === "string") call.coremlBefore = coremlEntries(cutout.userTemp);
     let child;
     try {
       child = spawn(sandboxExec, ["-f", use.profile, node, cli, ...args], { cwd, env: use.env, stdio: ["ignore", "pipe", "pipe"], detached: true });
@@ -552,7 +595,7 @@ export function serveHyperframes({
         // (killLeft). By now the call itself has ended, perhaps `settle` ms ago.
         killLeft(processesNow(run), call.pid, call.start, call.under, kill);
         // And what CoreML left of the cutout's compiled model, when it was stopped before it could clear it (clearCoreml).
-        if (call.isCutout && typeof cutout?.userTemp === "string") clearCoreml(cutout.userTemp, call.pid);
+        if (call.isCutout && typeof cutout?.userTemp === "string") clearCoreml(cutout.userTemp, { pid: call.pid, before: call.coremlBefore });
         if (!stopped && !call.cancelled) {
           if (failed !== null) {
             refuse(id, "Studio couldn't start HyperFrames.");

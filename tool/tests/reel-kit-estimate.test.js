@@ -2,18 +2,19 @@
 // and the cutout as its own term. Hi-fi's numbers are RK7's (4 Dec 2026); lo-fi's and showcase's are rough until each has a timed run.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { CUTOUT_PER_SECOND, MODEL, aboutMinutes, editMinutes, lengthSaid, leftSaid, progressOf, secondsOf, timeSaid, timed } from "../reel-kit-estimate.js";
+import { CUTOUT_CPU_PER_SECOND, CUTOUT_PER_SECOND, MODEL, aboutMinutes, editMinutes, lengthSaid, leftSaid, progressOf, secondsOf, timeSaid, timed } from "../reel-kit-estimate.js";
 
 describe("the model", () => {
-  it("gives RK7's hi-fi edit of a 44-second clip about 20 minutes, lo-fi about 20 and showcase about 30", () => {
-    assert.equal(aboutMinutes(editMinutes("hifi", 44)), 20);
-    assert.equal(aboutMinutes(editMinutes("lofi", 44)), 20);
-    assert.equal(aboutMinutes(editMinutes("showcase", 44)), 30);
+  it("gives a hi-fi edit of RK7's 44-second clip about 15 minutes with the cutout on CoreML, lo-fi about 15 and showcase about 25", () => {
+    assert.equal(aboutMinutes(editMinutes("hifi", 44)), 15);
+    assert.equal(aboutMinutes(editMinutes("lofi", 44)), 15);
+    assert.equal(aboutMinutes(editMinutes("showcase", 44)), 25);
   });
 
-  it("counts the cutout as its own term, 12 seconds for each second of video, as RK7 measured it (Jason, 4 Dec 2026)", () => {
-    assert.equal(CUTOUT_PER_SECOND, 12);
-    assert.ok(Math.abs(editMinutes("hifi", 60) - editMinutes("hifi", 60, { cutout: false }) - 12) < 1e-9);
+  it("counts the cutout as its own term, 6 seconds for each second of video on CoreML (#94: 5.0 to 5.3 measured), 12 on the CPU as RK7 measured it", () => {
+    assert.equal(CUTOUT_PER_SECOND, 6);
+    assert.equal(CUTOUT_CPU_PER_SECOND, 12);
+    assert.ok(Math.abs(editMinutes("hifi", 60) - editMinutes("hifi", 60, { cutout: false }) - 6) < 1e-9);
   });
 
   it("marks hi-fi alone as timed", () => {
@@ -47,9 +48,10 @@ describe("rounding", () => {
 });
 
 describe("progress", () => {
-  it("gives RK7 at its build step about 8 minutes left, and not late", () => {
-    const p = progressOf({ mode: "hifi", seconds: 44, step: "build", elapsed: 11.75 });
-    assert.deepEqual([aboutMinutes(p.total), leftSaid(p.left), p.late], [20, "about 8 minutes", false]);
+  it("gives RK7 at its build step about 8 minutes left, and not late, its cutout on CoreML", () => {
+    // RK7 reached build at 11.75 minutes with its cutout on the CPU; on CoreML that cutout takes 4.4 minutes less.
+    const p = progressOf({ mode: "hifi", seconds: 44, step: "build", elapsed: 11.75 - 4.4 });
+    assert.deepEqual([aboutMinutes(p.total), leftSaid(p.left), p.late], [15, "about 8 minutes", false]);
   });
 
   it("is late once the time passes the share of the steps up to and including the one it is at", () => {
@@ -57,7 +59,8 @@ describe("progress", () => {
     assert.equal(progressOf({ mode: "hifi", seconds: 44, step: "intake", elapsed: 0.3 }).late, false);
     assert.equal(progressOf({ mode: "hifi", seconds: 44, step: "intake", elapsed: 1 }).late, true);
     // The cut step carries the cutout.
-    assert.equal(progressOf({ mode: "hifi", seconds: 44, step: "cut", elapsed: 9 }).late, false);
+    assert.equal(progressOf({ mode: "hifi", seconds: 44, step: "cut", elapsed: 7 }).late, false);
+    assert.equal(progressOf({ mode: "hifi", seconds: 44, step: "cut", elapsed: 8 }).late, true);
     assert.equal(progressOf({ mode: "hifi", seconds: 44, step: "storyboard", elapsed: 20 }).late, true);
   });
 

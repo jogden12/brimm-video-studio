@@ -284,30 +284,39 @@ export function cutoutProfile({ checkout, project, kit, rkHome, facts, tmp, cuto
 
 /** A per-user temp folder as macOS makes one, by its real path: `/private/var/folders/<two letters>/<a long name>/T`. */
 const USER_TEMP = /^\/private\/var\/folders\/[A-Za-z0-9_+-]+\/[A-Za-z0-9_+-]+\/T$/;
+const hex = (n) => "[0-9A-F]".repeat(n);
+/** onnxruntime's own name for each compiled part of the model, exactly, as a regular expression's text (no anchors): `onnxruntime-`, a
+    UUID in capitals, the pid of the node that made it, 16 hexadecimal digits in capitals, `.model`, then `.mlmodel` (a file) or
+    `.mlmodelc` (a folder, with what is beneath it). Bounded repeats written out, as the profile's language is not known to take `{n}`. */
+export const ORT_MODEL = `onnxruntime-${hex(8)}-${hex(4)}-${hex(4)}-${hex(4)}-${hex(12)}-[0-9]+-${hex(16)}\\.model\\.(mlmodel|mlmodelc(/.*)?)`;
+/** CoreML's compiler's working folder in TemporaryItems, exactly: `NSIRD_node_` and six letters or digits (mkdtemp's), with what is
+    beneath it (the kernel's log of a scratch run named `NSIRD_node_hum1d1`). */
+export const NSIRD_NODE = `NSIRD_node_${"[A-Za-z0-9]".repeat(6)}(/.*)?`;
 
 /** What onnxruntime's CoreML needs of the cutout's profile to run HyperFrames' background removal on the Neural Engine, for this Mac's
     per-user temp folder `userTemp` (userTempOf), as scratch runs under macOS's own sandbox-exec found it on the Mac Studio (4 Dec 2026,
     HyperFrames 0.8.139 and its onnxruntime-node 1.21.1, a made-up 1080x1920 clip at 30 frames a second). Each of the four is needed:
     without the first two CoreML falls back to the CPU; without either of the last two it runs, at a third of a frame a second.
-    - reads and writes in that folder of onnxruntime's compiled models alone, by its own name (`onnxruntime-<uuid>-<pid>-<n>.model`,
-      `.mlmodel` and the `.mlmodelc` folder): onnxruntime puts them there whatever TMPDIR says (NSTemporaryDirectory ignores it), and
+    - reads and writes in that folder of onnxruntime's compiled models alone, by its own name exactly (ORT_MODEL:
+      `onnxruntime-<uuid>-<pid>-<n>.model.mlmodel` and the `.mlmodelc` folder; never another name that starts so, where something could
+      be kept for a later cutout to read: the review of #94): onnxruntime puts them there whatever TMPDIR says (NSTemporaryDirectory ignores it), and
       HyperFrames gives it no other place (it passes CoreML no options);
-    - a look at the folder's TemporaryItems, and reads and writes of CoreML's compiler's own working folder in it (`NSIRD_node_<random>`,
-      node being the program's name), never the rest of TemporaryItems;
+    - a look at the folder's TemporaryItems, and reads and writes of CoreML's compiler's own working folder in it (NSIRD_NODE:
+      `NSIRD_node_` and six letters or digits, node being the program's name), never the rest of TemporaryItems;
     - read extensions issued for onnxruntime's compiled models alone, by which CoreML hands each to the Neural Engine's service;
     - that service, `com.apple.appleneuralengine`, by name.
     `{ mach, files }`: the Mach line, and the file lines, which go before the .env deny and every deny of a write, so that none of them
     opens a .env or a gated place. Throws for a folder that is not a per-user temp folder. */
 function coremlNeeds(userTemp) {
   if (typeof userTemp !== "string" || !USER_TEMP.test(userTemp)) throw new Error(`cutoutProfile: ${JSON.stringify(userTemp)} is not a per-user temp folder as macOS makes one`);
-  const under = (tail) => bothSpellings(userTemp).map((dir) => `(regex ${stringOf(`^${literally(dir)}/${tail}(/.*)?$`)})`).join(" ");
-  const models = under("onnxruntime-[^/]*");
+  const under = (tail) => bothSpellings(userTemp).map((dir) => `(regex ${stringOf(`^${literally(dir)}/${tail}$`)})`).join(" ");
+  const models = under(ORT_MODEL);
   return {
     mach: '(allow mach-lookup (global-name "com.apple.appleneuralengine"))',
     files: [
       `(allow file-read* file-write* ${models})`,
       `(allow file-read-metadata ${filter("literal", bothSpellings(join(userTemp, "TemporaryItems")))})`,
-      `(allow file-read* file-write* ${under("TemporaryItems/NSIRD_node_[^/]*")})`,
+      `(allow file-read* file-write* ${under(`TemporaryItems/${NSIRD_NODE}`)})`,
       `(allow file-issue-extension (require-all (extension-class "com.apple.app-sandbox.read") (require-any ${models})))`
     ]
   };

@@ -33,7 +33,7 @@ import { appsOwn, killGroup, noteOwn, rootOf, stopHolders, sweepOwn, writeWhole 
 /** How a process group is stopped (reel-kit-worker-own.js), named here for the render. */
 export { killGroup };
 import { WORKER_TOOLS, plainFromYouName, styleWrapperOf, workerArgs, workerSettings } from "./reel-kit-worker-tools.js";
-import { answersDirOf, askDirOf, clearAnswers, serveHyperframes, stopLeft } from "./reel-kit-hf.js";
+import { answersDirOf, askDirOf, clearAnswers, clearCoremlLeft, serveHyperframes, stopLeft } from "./reel-kit-hf.js";
 import { cutoutProfile, cutoutProgramsOf, programsOf, renderProfile, sandboxProgram, userTempOf } from "./reel-kit-profile.js";
 import { cutoutReady } from "./reel-kit-install.js";
 import { isRunning } from "./run.js";
@@ -420,8 +420,10 @@ const RECORD_HF_MOST = 1000;
     before it kills). Its own project's studio.json
     then reads stopped at its step (statusOf). A render (reel-kit-render.js) records its own process group there too, and stops one
     left running before it starts. A record that was read is taken away; one that can't be read (not a plain file of its size, not
-    JSON) is left where it is and said in the log: nothing it names was stopped, and the next worker's own record takes its place. */
-export async function stopLeftOver(home, { alive, startOf, grace, wait, log, run = spawnSync }) {
+    JSON) is left where it is and said in the log: nothing it names was stopped, and the next worker's own record takes its place.
+    Then what CoreML left in this Mac's per-user temp folder (`userTemp`, reel-kit-profile.js userTempOf by default; a test's) for a
+    cutout among them, by each number the record names that no process has now (reel-kit-hf.js clearCoremlLeft; the review of #94). */
+export async function stopLeftOver(home, { alive, startOf, grace, wait, log, run = spawnSync, userTemp = userTempOf }) {
   const file = macWorkerFile(home);
   if (!isThere(file)) return;
   let left = null;
@@ -447,6 +449,12 @@ export async function stopLeftOver(home, { alive, startOf, grace, wait, log, run
     entries.push({ pid: call.pid, start: call.start });
   }
   await stopLeft(entries, { grace, alive, wait, run });
+  // A cutout killed with its runner, or during its compile, left CoreML's files: cleared by its number once no process has it, so that
+  // a number another process has taken since is left alone.
+  const named = [left.pid, ...(Array.isArray(left.hf) ? left.hf.filter(isObject).map((call) => call.pid) : [])];
+  const gone = [...new Set(named.filter((pid) => Number.isInteger(pid) && pid > 0 && !alive(pid)))];
+  const dir = userTemp();
+  if (typeof dir === "string") clearCoremlLeft(dir, { pids: gone });
   rmSync(file, { force: true });
 }
 

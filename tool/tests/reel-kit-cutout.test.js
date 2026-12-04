@@ -287,9 +287,21 @@ describe("CoreML under the cutout's profile (RK7: the cutout on the Neural Engin
       `${USER_TEMP}/onnxruntime-58285FA9-F9DF-4A0C-9468-9021817990E6-40642-000010FE7023EC77.model.mlmodel`,
       `${USER_TEMP}/onnxruntime-58285FA9-F9DF-4A0C-9468-9021817990E6-40642-000010FE7023EC77.model.mlmodelc`,
       `${USER_TEMP}/onnxruntime-58285FA9-F9DF-4A0C-9468-9021817990E6-40642-000010FE7023EC77.model.mlmodelc/model.espresso.net`,
-      `${USER_TEMP}/TemporaryItems/NSIRD_node_Ab12Cd`,
-      `${USER_TEMP}/TemporaryItems/NSIRD_node_Ab12Cd/model.mlmodelc/coremldata.bin`
+      `${USER_TEMP}/TemporaryItems/NSIRD_node_hum1d1`,
+      `${USER_TEMP}/TemporaryItems/NSIRD_node_hum1d1/model.mlmodelc/coremldata.bin`
     ]) assert.ok(matches(rw, path), path);
+    // onnxruntime's name exactly, and CoreML's compiler's (`NSIRD_node_` and six letters or digits, as the kernel's log of a scratch run
+    // named it), never a name that merely starts so (review of #94, 1): no stash there outlives a run, for a later cutout to read.
+    const ORT = `${USER_TEMP}/onnxruntime-58285FA9-F9DF-4A0C-9468-9021817990E6-40642-000010FE7023EC77`;
+    for (const path of [
+      `${USER_TEMP}/onnxruntime-stash`, `${USER_TEMP}/onnxruntime-stash/secret.txt`, `${USER_TEMP}/onnxruntime-1.model.mlmodel`,
+      `${USER_TEMP}/onnxruntime-1-2-3.model.mlmodelc`, `${ORT}.model.mlmodel/inside`, `${ORT}.model.mlmodelx`, `${ORT}.model.mlmodel.txt`,
+      `${ORT}`, `${ORT}.mlmodelc`, `${ORT.toLowerCase().replace("/private/var/folders/18/xxz1x8ln1bnfm71c5fblj1dh0000gn/t/", `${USER_TEMP}/`)}.model.mlmodel`,
+      `${USER_TEMP}/onnxruntime-58285FA9-F9DF-4A0C-9468-9021817990E6-4o642-000010FE7023EC77.model.mlmodel`,
+      `${USER_TEMP}/onnxruntime-58285FA9-F9DF-4A0C-9468-9021817990E6-40642-000010FE7023EC7.model.mlmodel`,
+      `${USER_TEMP}/TemporaryItems/NSIRD_node_stash`, `${USER_TEMP}/TemporaryItems/NSIRD_node_hum1d12`, `${USER_TEMP}/TemporaryItems/NSIRD_node_hum1d`,
+      `${USER_TEMP}/TemporaryItems/NSIRD_node_hu-1d1`, `${USER_TEMP}/TemporaryItems/NSIRD_node_`, `${USER_TEMP}/TemporaryItems/NSIRD_nodes_hum1d1`
+    ]) assert.ok(!matches(rw, path), path);
     for (const path of [
       USER_TEMP, `${USER_TEMP}/other.txt`, `${USER_TEMP}/com.apple.siriactionsd/Sbert.mlmodelc`, `${USER_TEMP}/x/onnxruntime-1.model.mlmodel`,
       `${USER_TEMP}/TemporaryItems`, `${USER_TEMP}/TemporaryItems/NSIRD_Finder_x`, `${USER_TEMP}/TemporaryItems/(A Document Being Saved By Pages)`,
@@ -307,8 +319,9 @@ describe("CoreML under the cutout's profile (RK7: the cutout on the Neural Engin
     assert.equal(issue.length, 1, issue.join("\n"));
     assert.match(issue[0], /^\(allow file-issue-extension \(require-all \(extension-class "com\.apple\.app-sandbox\.read"\) \(require-any \(regex ".*"\)\)\)\)$/);
     const handed = regexesOf(text, "(allow file-issue-extension ");
-    assert.ok(matches(handed, `${USER_TEMP}/onnxruntime-1-2-3.model.mlmodelc`));
-    assert.ok(!matches(handed, `${USER_TEMP}/TemporaryItems/NSIRD_node_x`) && !matches(handed, `${FIXED}/BRIMM Video Work/Pricing/x.mp4`) && !matches(handed, project));
+    assert.ok(matches(handed, `${USER_TEMP}/onnxruntime-58285FA9-F9DF-4A0C-9468-9021817990E6-40642-000010FE7023EC77.model.mlmodelc`));
+    assert.ok(!matches(handed, `${USER_TEMP}/onnxruntime-stash`) && !matches(handed, `${USER_TEMP}/onnxruntime-1-2-3.model.mlmodelc`));
+    assert.ok(!matches(handed, `${USER_TEMP}/TemporaryItems/NSIRD_node_hum1d1`) && !matches(handed, `${FIXED}/BRIMM Video Work/Pricing/x.mp4`) && !matches(handed, project));
     assert.ok(text.split("\n").includes('(allow mach-lookup (global-name "com.apple.appleneuralengine"))'));
     assert.ok(!MACH_SERVICES.includes("com.apple.appleneuralengine"), "the render's list is left as it was");
     assert.ok(!renderProfile(given).includes("appleneuralengine") && !renderProfile(given).includes("file-issue-extension"));
@@ -316,12 +329,38 @@ describe("CoreML under the cutout's profile (RK7: the cutout on the Neural Engin
 
   it("puts every gated deny after them, so none of them opens a gated place, and reads no .env there", () => {
     const lines = cutoutProfile(coreml).trim().split("\n");
-    const temp = lines.findIndex((line) => line.includes(literalOf(USER_TEMP)));
-    const lastAllowRead = lines.reduce((last, line, i) => (line.startsWith("(allow file-read") ? i : last), -1);
     const firstWriteDeny = lines.findIndex((line) => line.startsWith("(deny file-write* "));
     const env = lines.findIndex((line) => line.startsWith("(deny file-read* (regex "));
-    assert.ok(temp > 0 && temp < firstWriteDeny && lastAllowRead < env, lines.join("\n"));
+    // Every line of CoreML's, the issue-extension and NSIRD lines among them, before the .env deny and every deny of a write (review of
+    // #94, 4).
+    const ours = lines.map((line, i) => [line, i]).filter(([line]) => line.includes(literalOf(USER_TEMP)) || line.includes(USER_TEMP));
+    assert.equal(ours.length, 4, ours.map(([line]) => line).join("\n"));
+    assert.ok(ours.some(([line]) => line.includes("file-issue-extension")) && ours.some(([line]) => line.includes("NSIRD_node_")));
+    for (const [line, i] of ours) assert.ok(i > 0 && i < firstWriteDeny && i < env, line);
+    const lastAllowRead = lines.reduce((last, line, i) => (line.startsWith("(allow file-read") ? i : last), -1);
+    assert.ok(lastAllowRead < env, lines.join("\n"));
     assert.equal(lines.at(-1), "(deny network*)");
+  });
+
+  it("gives this Mac's temp folder nothing beyond what CoreML needs: no other rule, place or service (review of #94, 4)", () => {
+    const text = cutoutProfile(coreml);
+    const before = cutoutProfile(given).trim().split("\n");
+    const added = text.trim().split("\n").filter((line) => !before.includes(line));
+    const hex = (n) => "[0-9A-F]".repeat(n);
+    const ort = `onnxruntime-${hex(8)}-${hex(4)}-${hex(4)}-${hex(4)}-${hex(12)}-[0-9]+-${hex(16)}\\.model\\.(mlmodel|mlmodelc(/.*)?)`;
+    const regexes = (tail) => [USER_TEMP, `/System/Volumes/Data${USER_TEMP}`].map((dir) => `(regex "^${literalOf(dir)}/${tail.replace(/\\/g, "\\\\")}$")`).join(" ");
+    const models = regexes(ort);
+    assert.deepEqual(added, [
+      '(allow mach-lookup (global-name "com.apple.appleneuralengine"))',
+      `(allow file-read* file-write* ${models})`,
+      `(allow file-read-metadata (literal "${USER_TEMP}/TemporaryItems") (literal "/System/Volumes/Data${USER_TEMP}/TemporaryItems"))`,
+      `(allow file-read* file-write* ${regexes(`TemporaryItems/NSIRD_node_${"[A-Za-z0-9]".repeat(6)}(/.*)?`)})`,
+      `(allow file-issue-extension (require-all (extension-class "com.apple.app-sandbox.read") (require-any ${models})))`
+    ]);
+    // Nothing of the profile before taken away, and no service named by a prefix.
+    const now = text.trim().split("\n");
+    for (const line of before) assert.ok(now.includes(line), line);
+    assert.doesNotMatch(text, /global-name-prefix|subpath "\/private\/var\/folders|subpath "\/System\/Volumes\/Data\/private\/var\/folders/);
   });
 
   it("is today's profile, CPU and all, when this Mac's temp folder isn't known", () => {

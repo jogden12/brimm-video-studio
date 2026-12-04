@@ -363,6 +363,10 @@ if (here("stand-in-onnx")) {
   writeFileSync(at + ".mlmodel", "a compiled part");
   mkdirSync(at + ".mlmodelc", { recursive: true });
   writeFileSync(at + ".mlmodelc/coremldata.bin", "a compiled part");
+  // And what else a cutout could make there under its profile: a model by onnxruntime's name with another pid in it, and CoreML's
+  // compiler's working folder.
+  mkdirSync(process.env.STAND_IN_USER_TEMP + "/onnxruntime-0F2104A0-BD4C-4122-9C02-487F3EF45DDB-424242-0000111116490BF6.model.mlmodelc", { recursive: true });
+  mkdirSync(process.env.STAND_IN_USER_TEMP + "/TemporaryItems/NSIRD_node_abc123/m.mlmodelc", { recursive: true });
 }
 if (here("stand-in-fail")) process.exit(7);
 if (here("stand-in-child")) {
@@ -558,7 +562,7 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
     }
   });
 
-  it("clears what onnxruntime's CoreML left in macOS's per-user temp folder once the cutout ends, and nothing else there", async () => {
+  it("clears every entry of CoreML's the cutout made in macOS's per-user temp folder once it ends, and nothing else there (review of #94)", async () => {
     // RK7, the cutout on the Neural Engine: the cutout's profile lets onnxruntime write its compiled model there by its own name, with
     // its pid in it. It clears its own when it ends well; a cutout stopped past its limit leaves them, so Studio clears that call's.
     let userTemp = null;
@@ -575,13 +579,18 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
       cut(s);
       writeFileSync(join(s.project, "stand-in-onnx"), "");
       // Another process's model (another pid), and a file of someone else's: neither is Studio's to clear.
-      const others = [`onnxruntime-11111111-2222-3333-4444-555555555555-999999-0000000000000001.model.mlmodel`, "other.txt", "onnxruntime-notes.txt"];
-      for (const name of others) writeFileSync(join(userTemp, name), "not ours");
+      const others = [`onnxruntime-11111111-2222-3333-4444-555555555555-999999-0000000000000001.model.mlmodel`, "other.txt", "onnxruntime-notes.txt", "TemporaryItems"];
+      mkdirSync(join(userTemp, "TemporaryItems"), { recursive: true });
+      for (const name of others.filter((n) => n !== "TemporaryItems")) writeFileSync(join(userTemp, name), "not ours");
+      const otherItems = ["NSIRD_node_zzz999", "NSIRD_Finder_aaaaaa"];
+      for (const name of otherItems) mkdirSync(join(userTemp, "TemporaryItems", name));
       const id = s.request(s.project, [...CUTOUT_WORDS]);
       await until(() => s.answered(id));
       assert.equal(s.answer(id).code, "0");
       await until(() => readdirSync(userTemp).sort().join("|") === [...others].sort().join("|"));
       assert.deepEqual(readdirSync(userTemp).sort(), [...others].sort());
+      await until(() => readdirSync(join(userTemp, "TemporaryItems")).length === otherItems.length);
+      assert.deepEqual(readdirSync(join(userTemp, "TemporaryItems")).sort(), [...otherItems].sort());
     } finally {
       await s.server.stop();
     }

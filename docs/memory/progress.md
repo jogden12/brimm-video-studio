@@ -4,8 +4,8 @@ Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cu
 
 ## 2026-12-04: the cutout on CoreML, on `claude/cutout-coreml`, PR open, not merged
 
-- `cutoutProfile` takes `userTemp` (`userTempOf`: `getconf DARWIN_USER_TEMP_DIR`) and then allows only what CoreML needs (decisions.md "The cutout runs on CoreML"); the worker passes it; `reel-kit-hf.js` clears that cutout's `onnxruntime-*-<pid>-*` leavings when it ends. About 5 s per second of footage against 13 on the CPU.
-- Next: Jason's yes to merge; then a real hi-fi run on the Mac Studio, reading `work/cutout.log` for "Loading model on CoreML" with no "falling back". PR #93 (merged) sets the limit at 15 s a second and the estimate at 12 s a second, both from the CPU rate: the limit holds with room; the estimate (`reel-kit-estimate.js`) is left at 12 until a real CoreML run gives its number.
+- `cutoutProfile` takes `userTemp` (`userTempOf`: `getconf DARWIN_USER_TEMP_DIR`) and then allows only what CoreML needs (decisions.md "The cutout runs on CoreML"); the worker passes it; the review of #94 narrowed the rules to CoreML's exact names, and Studio clears what a cutout made there when it ends, or at the next job's start after a dead runner. About 5 s per second of footage against 13 on the CPU.
+- Next: Jason's yes to merge; then a real hi-fi run on the Mac Studio, reading `work/cutout.log` for "Loading model on CoreML" with no "falling back". PR #93 (merged) sets the limit at 15 s a second and the estimate at 12 s a second, both from the CPU rate: the limit holds with room; the estimate now counts the cutout at 6 s a second (her chat's figures fall: RK7's hi-fi 44 s about 15 minutes, was 20); check it against the first real CoreML run.
 
 ## 2026-12-04: after her go, built then asked to render; and the review of #91 put right, on `claude/reel-kit-render-ask`, PR #93, not merged
 

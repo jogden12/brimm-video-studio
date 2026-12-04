@@ -2,7 +2,7 @@
 //
 // Each mode: a fixed part and a part per second of video, with the cutout (HyperFrames' background removal, which runs whenever anything
 // goes behind her head) as its own term. Hi-fi's numbers are RK7's, the first real hi-fi edit (Mac Studio, 4 Dec 2026: a 44-second
-// upright clip, one card, 18.5 minutes from start to storyboard, 7.6 of them the cutout on the CPU). Lo-fi's and showcase's are rough,
+// upright clip, one card, 18.5 minutes from start to storyboard, 7.6 of them the cutout on the CPU, which runs on CoreML since #94). Lo-fi's and showcase's are rough,
 // from what Reel Kit's mode files say each builds (lo-fi: no cards; showcase: 4 to 8 effect agents and much denser sound), until each
 // has a timed run: `timed` says which are measured. docs/memory/decisions.md has the timings and the reasoning.
 
@@ -14,9 +14,12 @@ export const RENDER_PER_SECOND = 10;
 /** The minutes a render of `seconds` of video takes, unrounded. */
 export const renderMinutes = (seconds) => (RENDER_PER_SECOND * seconds) / 60;
 
-/** The cutout's seconds for each second of video: about 12, as RK7 measured it on the CPU (7.6 minutes; Jason, 4 Dec 2026). Counted
-    on the whole part's length, which the cut only shortens. */
-export const CUTOUT_PER_SECOND = 12;
+/** The cutout's seconds for each second of video on CoreML, which its profile allows since #94: 5.0 to 5.3 measured under the profile
+    (Mac Studio, 4 Dec 2026, a 20-second clip), counted as 6. Counted on the whole part's length, which the cut only shortens. */
+export const CUTOUT_PER_SECOND = 6;
+/** The same on the CPU, where the cutout falls back when CoreML can't start: about 12, as RK7 measured it (7.6 minutes; Jason, 4 Dec
+    2026). Not counted in the estimate; the cutout's limit (reel-kit-hf.js CUTOUT_MS_PER_SECOND) is set above it. */
+export const CUTOUT_CPU_PER_SECOND = 12;
 
 /** Each mode's fixed minutes, its seconds for each second of video (the cutout aside), whether a real run timed it, and each step's
     share of the time without the cutout (the cutout falls in the cut step). */
