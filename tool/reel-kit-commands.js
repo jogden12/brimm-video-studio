@@ -21,6 +21,8 @@
 //                                          before this returns, with the pid of the run it started, so that a second ask is refused while
 //                                          the first waits. The project is made inside the queued job (scaffold, under the Mac's worker
 //                                          lock), and the record's entry (entryOf) is written there, once it is made.
+//   reelkit wait "<episode>"               her chat's wait, in the background, for the edits queued or at work to end: then each one's
+//                                          line, as status says it. At most three hours.
 //   reelkit status "<episode>"             each edit's state, its step and the time its first edit takes and has left (Studio's own
 //                                          estimate; the worker's guess for its other jobs), and Reel Kit's NEEDS in its
 //                                          own words, with the edit's from-you/ folder opened in Finder for them once the edit waits for
@@ -542,6 +544,11 @@ const editSaid = (key, mode, version) => `${partSaid(key)} (${MODE_SAID[mode] ??
 const partLower = (key) => (key === "main" ? "the main video" : `Reel ${key.slice(5)}`);
 /** What a banner about an edit that ended badly asks her to say. */
 const SEE_WHY = `Say "how are the Reel Kit edits going?" to see why.`;
+/** What a banner that an edit is ready asks her to say, and where. */
+const SHOW_IT = `say "show me the storyboard" in your BRIMM Video chat to see it.`;
+/** How long `reelkit wait` waits at most, and how often it looks. */
+const WAIT_MOST_MS = 3 * 60 * 60 * 1000;
+const WAIT_LOOK_MS = 15000;
 /** The phrase she says to follow her edits. */
 const FOLLOW = `Say "how are the Reel Kit edits going?" to follow them.`;
 
@@ -617,6 +624,10 @@ export const EDIT_SAY = Object.freeze({
   endedEdit: (key, title) => `Reel Kit couldn't finish its edit of ${partLower(key)} of "${title}". ${SEE_WHY}`,
   endedRender: (key, title) => `Reel Kit couldn't render ${partLower(key)} of "${title}". ${SEE_WHY}`,
   endedSomewhere: "A Reel Kit edit on this Mac couldn't be finished: ask Jason.",
+  readyEdit: (key, mode, title) => `Your ${MODE_SAID[mode] ?? "Reel Kit"} edit of ${partLower(key)} of "${title}" is ready: ${SHOW_IT}`,
+  readySomewhere: `A Reel Kit edit on this Mac is ready: ${SHOW_IT}`,
+  stillMade: `It's still being made after ${WAIT_MOST_MS / 3600000} hours. Say "how are the Reel Kit edits going?" to see where it is.`,
+  nothingMade: "No Reel Kit edit of this video is being made just now.",
   openedNoChange: (name) => `${name} was opened in HyperFrames, so Reel Kit won't change it: further Reel Kit changes go into a new edit of the same part, and this one stays as it is.`
 });
 
@@ -1650,6 +1661,7 @@ async function startNow(ctx, { found, record }, [key, mode, id, ...more], h) {
   }
   ctx.say(`Reel Kit's edit of ${key} ended ${ended.state}${ended.why ? ` (${ended.why})` : ""}.`);
   if (editEndedBadly(ended)) tellEnded(ctx, h, found.name, key, EDIT_SAY.endedEdit);
+  if (ended.state === "storyboard") tellEnded(ctx, h, found.name, key, (k, title) => EDIT_SAY.readyEdit(k, mode, title), EDIT_SAY.readySomewhere);
   return ended.state === "storyboard" ? 0 : 1;
 }
 
@@ -1704,6 +1716,7 @@ async function editNow(ctx, { found, record }, job, [slug, ...more], h) {
   const ended = await runJob(ctx, spec, jobDeps(ctx, { inLock }));
   ctx.say(`Reel Kit's ${job} of ${slug} ended ${ended.state}${ended.why ? ` (${ended.why})` : ""}.`);
   if (editEndedBadly(ended)) tellEnded(ctx, h, found.name, edit.key, EDIT_SAY.endedEdit);
+  if (ended.state === "storyboard") tellEnded(ctx, h, found.name, edit.key, (k, title) => EDIT_SAY.readyEdit(k, edit.mode, title), EDIT_SAY.readySomewhere);
   return ["storyboard", "ready"].includes(ended.state) ? 0 : 1;
 }
 
@@ -1719,15 +1732,81 @@ const renderEndedBadly = (ended) => !ended.ok && ended.why !== RENDER_SAY.busy;
 /** Tell her, in one banner on this Mac (ctx.deps.notify, else unedited.js banner, which a failure to show changes nothing of), that the
     detached half's job of `key` ended badly: `line(key, title)`, the video named by its own name as the record holds it now, found again
     through the gate; when the gate refuses it by now, or it has no name, the banner names no video. Nothing leaves the Mac, and a
-    session never gets a Reel Kit edit. */
-function tellEnded(ctx, h, folder, key, line) {
+    session never gets a Reel Kit edit. A storyboard made is told the same way (Jason, 4 Dec 2026), `unnamed` its line naming no video. */
+function tellEnded(ctx, h, folder, key, line, unnamed = EDIT_SAY.endedSomewhere) {
   try {
     const again = h.episodeFor({ ...ctx, say: () => {} }, [folder], { newerEnds: 1 });
     const title = again.found && typeof again.record?.name?.text === "string" ? again.record.name.text.trim() : "";
-    (ctx.deps?.notify || banner)(title ? line(key, title) : EDIT_SAY.endedSomewhere);
+    (ctx.deps?.notify || banner)(title ? line(key, title) : unnamed);
   } catch {
     // A banner is a courtesy: `reelkit status` and the guide say it all the same.
   }
+}
+
+/** The parts of the episode with a Reel Kit edit queued or at work: those in the queue record whose project is not made yet, and those whose
+    newest edit's status is busy. */
+function busyParts(ctx, found, record) {
+  const keys = new Set(queuedOf(ctx.home, record.id, ctx.alive, kitOf(ctx).startOf ?? processStart).map((j) => j.key));
+  for (const edit of newestEdits(ctx, found, record)) if (isBusy(statusFor(ctx, edit.dir))) keys.add(edit.key);
+  return [...keys];
+}
+
+/** Each part's newest edit (by its version). */
+function newestEdits(ctx, found, record) {
+  const newest = new Map();
+  for (const edit of editsOf(ctx, found, record)) {
+    const had = newest.get(edit.key);
+    if (!had || (Number.isInteger(edit.version) ? edit.version : 0) > (Number.isInteger(had.version) ? had.version : 0)) newest.set(edit.key, edit);
+  }
+  return [...newest.values()];
+}
+
+/** `reelkit wait "<episode>"`: run by her chat in the background after her yes starts an edit (Jason, 4 Dec 2026), so that her chat is told
+    when it ends. The parts with an edit queued or at work now are looked at again every WAIT_LOOK_MS, the episode found again through the
+    gate each time, until none of them is; then each one's line, as `status` says it (with its id for her chat), or, for one whose start
+    made no project, why. After WAIT_MOST_MS it says it is still being made. With nothing being made, it says so at once. Writes nothing. */
+async function waitCommand(ctx, words, h) {
+  const got = h.episodeFor(ctx, words, { newerEnds: 1 });
+  if (!got.found) return got.code;
+  const watched = busyParts(ctx, got.found, got.record);
+  if (!watched.length) {
+    ctx.say(EDIT_SAY.nothingMade);
+    return 0;
+  }
+  const sleep = ctx.deps?.wait || ((ms) => new Promise((done) => setTimeout(done, ms)));
+  const start = ctx.now();
+  let now = got;
+  for (;;) {
+    if (ctx.now() - start >= WAIT_MOST_MS) {
+      ctx.say(EDIT_SAY.stillMade);
+      return 0;
+    }
+    await sleep(WAIT_LOOK_MS);
+    const heard = [];
+    now = h.episodeFor({ ...ctx, say: (line) => heard.push(line) }, [got.found.name], { newerEnds: 1 });
+    if (!now.found) {
+      for (const line of heard) ctx.say(line);
+      return now.code;
+    }
+    const busy = busyParts(ctx, now.found, now.record);
+    if (!watched.some((key) => busy.includes(key))) break;
+  }
+  const { found, record } = now;
+  const edits = newestEdits(ctx, found, record);
+  const unstarted = startResults(ctx.home, found.name, record);
+  for (const key of watched) {
+    const result = unstarted.find((r) => r.key === key);
+    const edit = edits.find((e) => e.key === key);
+    if (result) {
+      ctx.say(`${partSaid(key)}: ${EDIT_SAY.didNotStart(result.why)}`);
+      continue;
+    }
+    if (!edit) continue;
+    const state = edit.dir === null ? null : readState(edit.dir);
+    ctx.say(`${editSaid(edit.key, edit.mode, edit.version)}: ${stateLine(statusFor(ctx, edit.dir), state, edit.dir)}`);
+    if (edit.slug !== "") ctx.say(`${FOR_CLAUDE}${edit.slug}`);
+  }
+  return 0;
 }
 
 /** The jobs the detached half runs. */
@@ -1761,7 +1840,7 @@ export async function reelkitCommand(ctx, rest = [], { help = "", episodeFor, sa
   if (word === "install") return installCommand(ctx, more, help);
   if (word === "status" && more.length === 0) return statusCommand(ctx);
   if (word === "--now" && more[0] === "install") return installNow(ctx, more.slice(1), help);
-  const episodeWords = { start: startCommand, status: editStatus, note: noteCommand, go: goCommand, revise: reviseCommand, resume: resumeCommand, render: renderCommand, storyboard: storyboardCommand, app: appCommand };
+  const episodeWords = { start: startCommand, status: editStatus, note: noteCommand, go: goCommand, revise: reviseCommand, resume: resumeCommand, render: renderCommand, storyboard: storyboardCommand, app: appCommand, wait: waitCommand };
   if (typeof episodeFor === "function" && typeof save === "function") {
     if (word === "--now") return jobNow(ctx, more, h);
     if (Object.hasOwn(episodeWords, word) && more.length && !more[0].startsWith("--")) return episodeWords[word](ctx, more, h);

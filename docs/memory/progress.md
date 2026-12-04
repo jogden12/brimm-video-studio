@@ -5,6 +5,7 @@ Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cu
 ## 2026-12-04: a Reel Kit edit's time, said before it starts and while it is made, on `claude/admiring-antonelli-68cd91`, PR open, not merged
 
 - `reelkit start` without `--yes` says each mode's time and queues nothing; her skill asks Hi-fi / Lo-fi / Showcase / Not now; `reelkit status` says the first edit's time and what is left, or that it is taking longer than usual (`tool/reel-kit-estimate.js`; decisions.md "Reel Kit: how long an edit takes").
+- Also in it: a banner when a storyboard is made, and `reelkit wait "<episode>"`, which her chat runs in the background after her yes, so it tells her the storyboard is ready and offers the next step. Not yet seen in the Claude app's Code tab under her lock; `guide tell` uses the same route there.
 - Next: after the first real lo-fi and showcase runs, read their step times (the worker's session log under `~/.claude/projects/<project path>/<session>.jsonl` has each worker-status write) and replace their rough numbers.
 
 ## 2026-12-03: Reel Kit set up back to back (release 3), on the branch `claude/reel-kit-back-to-back`, PR open, not merged
