@@ -56,12 +56,43 @@ import { isRunning } from "./run.js";
 /** How long one HyperFrames call may run before Studio stops it: as long as a worker's whole job may (the runner gives its own limit).
     A call whose asking command has gone is stopped long before. */
 export const HF_MS = 4 * 3600 * 1000;
-/** How long cutout.py's background removal may run before Studio stops it, answered 124 in Studio's line, which cutout.py turns into a
-    failed step (cutout-serve-6): Studio's own limit, since its asker no longer ends at ten minutes (Claude Code 2.1.334 moves a command
-    past its limit to the background, where it runs on: RK7-1), and the asker is whatever pid the request names. A little over the ten
-    minutes a worker's command may ask for, the cap Jason kept while RK7 measures ("Keep 10, measure first"); the number is his to
-    settle with RK7's measure (the build ledger's "The cutout": long cuts). */
+/** How long cutout.py's background removal may run before Studio stops it when the length of its footage can't be read, answered 124
+    in Studio's line, which cutout.py turns into a failed step (cutout-serve-6): Studio's own limit, since its asker no longer ends at ten
+    minutes (Claude Code 2.1.334 moves a command past its limit to the background, where it runs on: RK7-1), and the asker is whatever
+    pid the request names. A little over the ten minutes a worker's command may ask for. Its limit otherwise grows with the footage
+    (cutoutLimitFor): Jason settled it on 4 Dec 2026 ("Yes, scale it"), after a 2:06 clip's 86.6-second cut was stopped at these 11
+    minutes on the CPU, where RK7's 44 seconds took 7.6. */
 export const CUTOUT_MS = 11 * 60 * 1000;
+/** The cutout's time for each second of its footage, and the time more it is given (cutoutLimitFor). On the CPU (CoreML fails under the
+    sandbox) it takes about 10 to 13 seconds for each second. */
+export const CUTOUT_MS_PER_SECOND = 15 * 1000;
+export const CUTOUT_MS_MORE = 3 * 60 * 1000;
+
+/** How long a cutout of `seconds` of footage may run: 15 seconds for each second and 3 minutes more, never past HF_MS (a worker's
+    whole job, WORKER_MS); CUTOUT_MS when the length is not a length. */
+export function cutoutLimitFor(seconds) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return CUTOUT_MS;
+  return Math.min(HF_MS, Math.round(seconds * CUTOUT_MS_PER_SECOND + CUTOUT_MS_MORE));
+}
+
+/** The length in seconds of the video `file`, by `ffprobe` (Reel Kit's own, in its tools/bin), or null when it can't be read. Studio
+    reads it itself, never what the worker says: only a file of its own (no link is followed), only the file protocol, in ten seconds
+    at most. */
+export function footageSeconds(file, { ffprobe, run = spawnSync } = {}) {
+  try {
+    if (!lstatSync(file).isFile()) return null;
+  } catch {
+    return null;
+  }
+  try {
+    const got = run(ffprobe, ["-v", "error", "-protocol_whitelist", "file", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", file], { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "pipe"] });
+    if (!got || got.error || got.status !== 0) return null;
+    const seconds = Number(String(got.stdout ?? "").trim());
+    return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+  } catch {
+    return null;
+  }
+}
 /** How many HyperFrames calls run at once (each starts a Chrome). Reel Kit launches its card and effect builders together and each asks
     on its own, as they would run side by side without Studio in between, so a call is not kept waiting behind a small number; a command
     past its ten minutes runs on in the background (Claude Code 2.1.334), holding its place as long as it runs. Past this many the rest
@@ -351,8 +382,9 @@ export async function stopLeft(entries, { grace, alive, wait, run = spawnSync, k
       leading a process group of its own, whenever it changes (the runner keeps it in the Mac's worker record, where the next job finds
       it, to stop what a dead runner left); `startOf` (the worker's processStart); `alive` (whether a pid still runs);
     - `sandboxExec`, the sandbox program, always given (reel-kit-profile.js sandboxProgram: a throw when it is not, and when a test
-      gives macOS's own); `every` (ms between looks at the folder), `limit` (HF_MS), `cutoutLimit` (CUTOUT_MS: the cutout's own, never
-      longer than `limit`), `atOnce` (HF_AT_ONCE: the cutout one at a time among them), `most`
+      gives macOS's own); `every` (ms between looks at the folder), `limit` (HF_MS), `cutoutLimit` (CUTOUT_MS: the cutout's own when its
+      footage's length can't be read, never longer than `limit`), `cutoutSeconds` (that length, from the call's folder, by ffprobe:
+      footageSeconds; a test's), `atOnce` (HF_AT_ONCE: the cutout one at a time among them), `most`
       (ASKS_MOST), `grace` and `wait` (how a call is stopped), `settle` (ms a call's output is waited for once it has ended), `track`
       (ms between looks at what runs under each call), `under` (the most groups noted under one call), `run` (spawnSync, for `ps`),
       `kill` (process.kill; a test's, to see what would be signalled), `decide` (hfDecision; a test's), `clock` (a call's time
@@ -374,6 +406,7 @@ export async function stopLeft(entries, { grace, alive, wait, run = spawnSync, k
     the same promise. Nothing a request holds can throw out of a look: a fault refuses that one request. */
 export function serveHyperframes({
   ask, answers, profile, node, cli, env, tools, cutout = null, name = "", sandboxExec, every = 200, limit = HF_MS, cutoutLimit = CUTOUT_MS, atOnce = HF_AT_ONCE, most = ASKS_MOST,
+  cutoutSeconds = (cwd) => (tools?.bin ? footageSeconds(join(cwd, "assets", "aroll.mp4"), { ffprobe: join(tools.bin, "ffprobe") }) : null),
   grace = 5000, settle = 2000, track = 2000, under = UNDER_MOST, wait = (ms) => new Promise((r) => setTimeout(r, ms)), startOf = () => null, alive = isRunning,
   run = spawnSync, kill = (target, signal) => process.kill(target, signal), decide = hfDecision, running = () => {}, log = () => {},
   clock = (ms, fn) => {
@@ -458,8 +491,18 @@ export function serveHyperframes({
     let err = "";
     child.stdout.on("data", (d) => (out = (out + d).slice(-OUT_MOST)));
     child.stderr.on("data", (d) => (err = (err + d).slice(-OUT_MOST)));
-    // The cutout has a limit of its own, as no other call has (cutout-serve-6): its asker no longer ends at ten minutes.
-    const cancelClock = clock(isCutout ? Math.min(limit, cutoutLimit) : limit, () => {
+    // The cutout has a limit of its own, as no other call has (cutout-serve-6): its asker no longer ends at ten minutes. It grows with
+    // the footage this very call is given (the cut, assets/aroll.mp4 in its folder), read by Studio; `cutoutLimit` when it can't be.
+    let own = cutoutLimit;
+    if (isCutout) {
+      try {
+        const seconds = cutoutSeconds(cwd);
+        if (Number.isFinite(seconds) && seconds > 0) own = cutoutLimitFor(seconds);
+      } catch {
+        // The limit it has without a length.
+      }
+    }
+    const cancelClock = clock(isCutout ? Math.min(limit, own) : limit, () => {
       // One that has ended (its output still waited for) is not stopped again: its number may be another process's by now.
       if (call.exited) return;
       call.timedOut = true;

@@ -2,18 +2,18 @@
 // and the cutout as its own term. Hi-fi's numbers are RK7's (4 Dec 2026); lo-fi's and showcase's are rough until each has a timed run.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { CUTOUT_PER_SECOND, MODEL, aboutMinutes, editMinutes, lengthSaid, leftSaid, progressOf, secondsOf, timed } from "../reel-kit-estimate.js";
+import { CUTOUT_PER_SECOND, MODEL, aboutMinutes, editMinutes, lengthSaid, leftSaid, progressOf, secondsOf, timeSaid, timed } from "../reel-kit-estimate.js";
 
 describe("the model", () => {
-  it("gives RK7's hi-fi edit of a 44-second clip about 20 minutes, lo-fi about 15 and showcase about 30", () => {
+  it("gives RK7's hi-fi edit of a 44-second clip about 20 minutes, lo-fi about 20 and showcase about 30", () => {
     assert.equal(aboutMinutes(editMinutes("hifi", 44)), 20);
-    assert.equal(aboutMinutes(editMinutes("lofi", 44)), 15);
+    assert.equal(aboutMinutes(editMinutes("lofi", 44)), 20);
     assert.equal(aboutMinutes(editMinutes("showcase", 44)), 30);
   });
 
-  it("counts the cutout as its own term, 10 seconds for each second of video", () => {
-    assert.equal(CUTOUT_PER_SECOND, 10);
-    assert.ok(Math.abs(editMinutes("hifi", 60) - editMinutes("hifi", 60, { cutout: false }) - 10) < 1e-9);
+  it("counts the cutout as its own term, 12 seconds for each second of video, as RK7 measured it (Jason, 4 Dec 2026)", () => {
+    assert.equal(CUTOUT_PER_SECOND, 12);
+    assert.ok(Math.abs(editMinutes("hifi", 60) - editMinutes("hifi", 60, { cutout: false }) - 12) < 1e-9);
   });
 
   it("marks hi-fi alone as timed", () => {
@@ -47,9 +47,9 @@ describe("rounding", () => {
 });
 
 describe("progress", () => {
-  it("gives RK7 at its build step about 7 minutes left, and not late", () => {
+  it("gives RK7 at its build step about 8 minutes left, and not late", () => {
     const p = progressOf({ mode: "hifi", seconds: 44, step: "build", elapsed: 11.75 });
-    assert.deepEqual([aboutMinutes(p.total), leftSaid(p.left), p.late], [20, "about 7 minutes", false]);
+    assert.deepEqual([aboutMinutes(p.total), leftSaid(p.left), p.late], [20, "about 8 minutes", false]);
   });
 
   it("is late once the time passes the share of the steps up to and including the one it is at", () => {
@@ -58,7 +58,7 @@ describe("progress", () => {
     assert.equal(progressOf({ mode: "hifi", seconds: 44, step: "intake", elapsed: 1 }).late, true);
     // The cut step carries the cutout.
     assert.equal(progressOf({ mode: "hifi", seconds: 44, step: "cut", elapsed: 9 }).late, false);
-    assert.equal(progressOf({ mode: "hifi", seconds: 44, step: "storyboard", elapsed: 19 }).late, true);
+    assert.equal(progressOf({ mode: "hifi", seconds: 44, step: "storyboard", elapsed: 20 }).late, true);
   });
 
   it("leaves the cutout out once it is known not to run", () => {
@@ -82,5 +82,26 @@ describe("a video's length from its record", () => {
     assert.equal(secondsOf(record, "reel 9"), null);
     assert.equal(secondsOf({}, "main"), null);
     assert.equal(secondsOf(null, "main"), null);
+  });
+});
+
+describe("long edits, said in hours (review of #91, finding 3)", () => {
+  it("says an edit under an hour in minutes, and one of an hour or more to the nearest half hour", () => {
+    assert.deepEqual([18.3, 57, 62, 80, 100, 130].map(timeSaid), ["about 20 minutes", "about 55 minutes", "about 1 hour", "about 1 and a half hours", "about 1 and a half hours", "about 2 hours"]);
+  });
+  it("says the time left in hours once it is an hour or more", () => {
+    assert.deepEqual([58, 75, 95].map(leftSaid), ["about 1 hour", "about 1 and a half hours", "about 1 and a half hours"]);
+  });
+});
+
+describe("after a carry on (review of #91, finding 4)", () => {
+  it("counts the time from the step it carried on at, not from the edit's start", () => {
+    // Hi-fi, 44 seconds: 11 minutes without the cutout, 8.8 more with it. Carried on at build: intake, cut (and the cutout) and beats are done.
+    const p = progressOf({ mode: "hifi", seconds: 44, step: "build", elapsed: 1, from: "build" });
+    const base = editMinutes("hifi", 44, { cutout: false });
+    const cutout = (CUTOUT_PER_SECOND * 44) / 60;
+    assert.ok(Math.abs(p.left - (base + cutout - (base * (0.04 + 0.23 + 0.11) + cutout) - 1)) < 1e-9);
+    assert.equal(p.late, false);
+    assert.equal(progressOf({ mode: "hifi", seconds: 44, step: "build", elapsed: 6, from: "build" }).late, true);
   });
 });

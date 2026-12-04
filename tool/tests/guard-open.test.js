@@ -458,6 +458,16 @@ describe("the open guard, III: Bash", () => {
     for (const command of [`${EDIT} guide "Pricing talk" tell --now`, `${EDIT} guide "Pricing talk"`, `${EDIT} guide tell`, `${EDIT} finish "Pricing talk"`]) assert.deepEqual(await bash(command, { run_in_background: true }), ALONE, command);
     assert.equal((await bash(`${EDIT} episodes`, { run_in_background: false })).decision, "allow");
   });
+  it("lets Reel Kit's wait run in the background, and nothing else of reelkit (review of #91, finding 1)", async () => {
+    assert.equal((await bash(`${EDIT} reelkit wait "Pricing talk"`, { run_in_background: true })).decision, "allow");
+    assert.equal((await bash(`${EDIT} reelkit wait Talk`, { run_in_background: true })).decision, "allow");
+    for (const command of [`${EDIT} reelkit wait`, `${EDIT} reelkit "Pricing talk" wait`, `${EDIT} reelkit wait "Pricing talk" --now`, `${EDIT} reelkit status "Pricing talk"`, `${EDIT} reelkit start "Pricing talk" main --mode hifi --yes`, `${EDIT} reelkit --now wait "Pricing talk"`]) assert.deepEqual(await bash(command, { run_in_background: true }), ALONE, command);
+  });
+  it("lets Reel Kit's wait follow one edit in the background, its id one plain word (review of #93, finding 1)", async () => {
+    assert.equal((await bash(`${EDIT} reelkit wait "Pricing talk" 3fa9c1-reel-2-v1`, { run_in_background: true })).decision, "allow");
+    assert.equal((await bash(`${EDIT} reelkit wait Talk 3fa9c1-main-v12`, { run_in_background: true })).decision, "allow");
+    for (const command of [`${EDIT} reelkit wait "Pricing talk" "3fa9c1-reel-2-v1"`, `${EDIT} reelkit wait "Pricing talk" 3fa9c1-reel-2-v1 x`, `${EDIT} reelkit wait "Pricing talk" reel-2`, `${EDIT} reelkit wait "Pricing talk" 3fa9c1-reel-2-v1;ls`, `${EDIT} reelkit wait "Pricing talk" --now`]) assert.deepEqual(await bash(command, { run_in_background: true }), ALONE, command);
+  });
   it("refuses edit.js with no words after it", async () => {
     assert.deepEqual(await bash(EDIT), ALONE);
     assert.deepEqual(await bash(`${EDIT} `), ALONE);

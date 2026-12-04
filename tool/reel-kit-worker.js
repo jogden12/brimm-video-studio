@@ -40,7 +40,7 @@ import { isRunning } from "./run.js";
 import { findPrograms } from "./unedited.js";
 
 export { OWN_NAMES, WORKER_MODEL, WORKER_OFFERED, WORKER_TOOLS, workerArgs, workerDecision, workerSettings } from "./reel-kit-worker-tools.js";
-export { JOBS, JOB_ENDS, startFault, usageLimited, workerPrompt } from "./reel-kit-worker-jobs.js";
+export { JOBS, JOB_ENDS, TAKES, startFault, usageLimited, workerPrompt } from "./reel-kit-worker-jobs.js";
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
@@ -705,7 +705,9 @@ async function workIn(ctx, { dir, job, notes, from, resume }, deps, made) {
   const carryOn = resume && typeof before.session === "string" ? before.session : null;
   let session = carryOn ?? randomUUID();
   const args = workerArgs({ settingsFile, ...lists, ...(carryOn ? { resume: carryOn } : { session }) });
-  const prompt = workerPrompt({ job, ...tools, title: typeof before.title === "string" ? before.title : null, notes: given, from, resumed: Boolean(resume) });
+  // The edit's choice of takes, recorded when it was started, goes with every job of it: a carry on and her notes keep it.
+  const takes = before.takes === "keep" || before.takes === "cut" ? before.takes : undefined;
+  const prompt = workerPrompt({ job, ...tools, title: typeof before.title === "string" ? before.title : null, notes: given, from, resumed: Boolean(resume), takes });
 
   /** What the Mac's worker record says of this run's claude, once it runs. */
   let record = null;
@@ -746,7 +748,8 @@ async function workIn(ctx, { dir, job, notes, from, resume }, deps, made) {
   }
   if (!clearStatus(dir, root)) log(`Reel Kit's work folder in ${slug} is a link, or not a folder of the project's own, so the status file in it was not taken away, and none is read through it.`);
   try {
-    mark({ state: "working", job, step: from, pid: process.pid, runner: deps.runner, why: "", session, needs: resume && Array.isArray(before.needs) ? before.needs : [] });
+    // `resumedAt`: the step a carry on began at, so that her chat counts the time left from there (review of #91, finding 4).
+    mark({ state: "working", job, step: from, pid: process.pid, runner: deps.runner, why: "", session, needs: resume && Array.isArray(before.needs) ? before.needs : [], resumedAt: resume ? from : undefined });
   } catch (e) {
     await hf.stop();
     throw e;
@@ -1111,13 +1114,20 @@ async function runOnce(ctx, spec, deps, stopped) {
     }
     let made = null;
     if (dir === null) {
+      // The new project is marked queued by this run before its queue entry goes, so that it never reads as no job at all between the two
+      // (a `reelkit wait` looking then would end early: review of #91, finding 2).
+      let marked = true;
       try {
         made = await make(ctx, spec.make, scaffoldDeps);
+        if (isObject(made) && typeof made.dir === "string") {
+          dir = made.dir;
+          marked = markHere({ state: "queued", job, step: from, pid: process.pid, runner, why: "", queuedAt: at });
+        }
       } finally {
         changeQueue(home, (jobs) => jobs.filter((j) => j.id !== entry.id), alive, startOf);
       }
       if (!isObject(made) || typeof made.dir !== "string") return { state: "failed", why: made?.why ?? "not made", step: "", dir: null };
-      dir = made.dir;
+      if (!marked) return unsafe(from);
     }
     const ended = await work(ctx, { dir, job, notes: spec.notes ?? [], from, resume: spec.resume }, { claude, log, every, limit, grace, wait, alive, startOf, facts, run, started: deps.started, sandboxExec: deps.sandboxExec, cutoutReady: deps.cutoutReady, claudeTmp: deps.claudeTmp, runner, signals: deps.signals, stopped });
     return { ...ended, dir, ...(made ? { made } : {}) };

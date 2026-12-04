@@ -8,8 +8,15 @@
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
-/** The cutout's minutes for each second of video: RK7's 7.6 minutes for 44 seconds, on the CPU. */
-export const CUTOUT_PER_SECOND = 10;
+/** A render's seconds for each second of video, in every mode: RK7's 7.35 minutes for 44 seconds (the full video and its phone copy). */
+export const RENDER_PER_SECOND = 10;
+
+/** The minutes a render of `seconds` of video takes, unrounded. */
+export const renderMinutes = (seconds) => (RENDER_PER_SECOND * seconds) / 60;
+
+/** The cutout's seconds for each second of video: about 12, as RK7 measured it on the CPU (7.6 minutes; Jason, 4 Dec 2026). Counted
+    on the whole part's length, which the cut only shortens. */
+export const CUTOUT_PER_SECOND = 12;
 
 /** Each mode's fixed minutes, its seconds for each second of video (the cutout aside), whether a real run timed it, and each step's
     share of the time without the cutout (the cutout falls in the cut step). */
@@ -38,9 +45,24 @@ export function editMinutes(mode, seconds, { cutout = true } = {}) {
 /** Minutes as she is told them: to the nearest 5, at least 5. */
 export const aboutMinutes = (minutes) => Math.max(5, Math.round(minutes / 5) * 5);
 
-/** The minutes left as she is told them: whole (at least 1) under 10, else to the nearest 5. */
+/** An hour or more, to the nearest half hour (review of #91, finding 3: a long main video's edit is hours, never "about 150 minutes"). */
+function hoursSaid(minutes) {
+  const halves = Math.round(minutes / 30) / 2;
+  const whole = Math.floor(halves);
+  if (halves === whole) return `about ${whole} hour${whole === 1 ? "" : "s"}`;
+  return `about ${whole} and a half hours`;
+}
+
+/** An edit's time as she is told it: to the nearest 5 minutes (at least 5) under an hour, else in hours to the nearest half hour. */
+export function timeSaid(minutes) {
+  const n = aboutMinutes(minutes);
+  return n < 60 ? `about ${n} minutes` : hoursSaid(minutes);
+}
+
+/** The minutes left as she is told them: whole (at least 1) under 10, else to the nearest 5, and in hours from an hour. */
 export function leftSaid(minutes) {
   const n = minutes < 10 ? Math.max(1, Math.ceil(minutes)) : Math.round(minutes / 5) * 5;
+  if (n >= 60) return hoursSaid(minutes);
   return `about ${n} minute${n === 1 ? "" : "s"}`;
 }
 
@@ -55,17 +77,19 @@ export function lengthSaid(seconds) {
 }
 
 /** Where an edit stands against its estimate: `total` minutes, `left` (never below 0) and `late`, once `elapsed` minutes have passed the
-    share of the steps up to and including `step` (a step it doesn't know is taken as the first). */
-export function progressOf({ mode, seconds, cutout = true, step, elapsed }) {
+    share of the steps up to and including `step` (a step it doesn't know is taken as the first). A run that carried on at the step `from`
+    counts its `elapsed` from there: the steps before it are done (review of #91, finding 4). */
+export function progressOf({ mode, seconds, cutout = true, step, elapsed, from }) {
   const { shares } = modelOf(mode);
   const steps = Object.keys(shares);
   const at = Math.max(0, steps.indexOf(step));
   const base = withoutCutout(mode, seconds);
   const extra = cutout ? cutoutOf(seconds) : 0;
-  const share = steps.slice(0, at + 1).reduce((sum, s) => sum + shares[s], 0);
-  const through = base * share + (at >= steps.indexOf("cut") ? extra : 0);
+  const upTo = (n) => base * steps.slice(0, n).reduce((sum, s) => sum + shares[s], 0) + (n > steps.indexOf("cut") ? extra : 0);
+  const begun = Math.min(at, Math.max(0, steps.indexOf(from)));
+  const done = upTo(begun);
   const total = base + extra;
-  return { total, left: Math.max(0, total - elapsed), late: elapsed > through };
+  return { total, left: Math.max(0, total - done - elapsed), late: elapsed > upTo(at + 1) - done };
 }
 
 /** The seconds of the part `key` of the episode with `record`: the main video's recording, a Reel's end less its start; null when it
