@@ -158,7 +158,7 @@ function bashDecision(command, background, cwd, ctx) {
   const start = editStart(ctx, { quotedOnly: true });
   if (start && new RegExp(`^${start}(?: ${WORD})+$`).test(command)) {
     // In the background: only the waits her chat is told of when they end, guide's tell and Reel Kit's wait (her skill runs both so).
-    if (!background || new RegExp(`^${start} (?:guide ${WORD} tell|reelkit wait ${WORD})$`).test(command)) return allow("BRIMM Video Studio's own command");
+    if (!background || new RegExp(`^${start} (?:guide ${WORD} tell|reelkit wait ${WORD}(?: [0-9a-z]+-(?:main|reel-[1-9][0-9]*)-v[1-9][0-9]*)?)$`).test(command)) return allow("BRIMM Video Studio's own command");
     return deny(RUN_ALONE);
   }
   // The command as written, and its words with quotes and backslashes taken off, as the shell would run them.

@@ -415,9 +415,10 @@ export const HELP = `The command line for episodes on this Mac. Claude runs it f
                                         each queued and made one at a time on this Mac, detached, up to its storyboard;
                                         every take kept, only the pauses trimmed, unless --cut-retakes (her ask) keeps
                                         only the last clean take of each line
-  node edit.js reelkit wait "<episode>"
+  node edit.js reelkit wait "<episode>" [<edit>]
                                         waits, in the background, for its Reel Kit edits being made, built or rendered to
-                                        end, then says each one's line, as status does; at most three hours
+                                        end, or for the one edit named, then says each one's line, as status does; at most
+                                        three hours
   node edit.js reelkit status "<episode>"
                                         each Reel Kit edit of it: where it is, and what Reel Kit needs from her, with the
                                         folder to drop it in opened in Finder

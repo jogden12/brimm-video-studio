@@ -29,7 +29,7 @@ const JOB_WORDS = Object.freeze({
     is trimmed; asked, the retakes and mistakes are cut, as Reel Kit's own step 2 does ("keep the LAST clean take of each line"). An edit
     from before the choice is given neither line, and keeps Reel Kit's way. */
 export const TAKES = Object.freeze({
-  keep: "- Takes: keep every take, as filmed. In the cut step, trim only the dead air between lines (KEEP from the pauses): never drop a line she says again, a retake or a slip. This replaces Reel Kit's \"keep the LAST clean take of each line\".",
+  keep: "- Takes: keep every take, as filmed. In the cut step, trim only the dead air between lines (KEEP from the pauses): never drop a line she says again, a retake or a slip. This replaces \"the last clean take of each line\" wherever Reel Kit says it (its SKILL.md, its mode file, the comment in edit.py, its examples). Her notes still win: when a note of hers asks for a take or a slip to be cut, cut it.",
   cut: "- Takes: cut retakes and mistakes. In the cut step, keep the last clean take of each line, as Reel Kit's step 2 says."
 });
 

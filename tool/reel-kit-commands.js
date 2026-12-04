@@ -641,6 +641,7 @@ export const EDIT_SAY = Object.freeze({
   renderedSomewhere: `A Reel Kit edit on this Mac is rendered: ${HAND_IT}`,
   stillMade: `It's still being made after ${WAIT_MOST_MS / 3600000} hours. Say "how are the Reel Kit edits going?" to see where it is.`,
   nothingMade: "No Reel Kit edit of this video is being made just now.",
+  stillRendering: `It's still being rendered after ${WAIT_MOST_MS / 3600000} hours. Ask how it's going later: say "how are the Reel Kit edits going?".`,
   openedNoChange: (name) => `${name} was opened in HyperFrames, so Reel Kit won't change it: further Reel Kit changes go into a new edit of the same part, and this one stays as it is.`
 });
 
@@ -1835,6 +1836,7 @@ function newestEdits(ctx, found, record) {
     gate each time, until none of them is; then each one's line, as `status` says it (with its id for her chat), or, for one whose start
     made no project, why. After WAIT_MOST_MS it says it is still being made. With nothing being made, it says so at once. Writes nothing. */
 async function waitCommand(ctx, words, h) {
+  if (words.length > 1 && EDIT_ID.test(words.at(-1))) return waitForEdit(ctx, words, h);
   const got = h.episodeFor(ctx, words, { newerEnds: 1 });
   if (!got.found) return got.code;
   const floors = busyFloors(ctx, got.found, got.record);
@@ -1848,7 +1850,8 @@ async function waitCommand(ctx, words, h) {
   let now = got;
   for (;;) {
     if (ctx.now() - start >= WAIT_MOST_MS) {
-      ctx.say(EDIT_SAY.stillMade);
+      const rendering = newestEdits(ctx, now.found, now.record).some((e) => watched.includes(e.key) && e.dir !== null && renderingNow(ctx, readState(e.dir)));
+      ctx.say(rendering ? EDIT_SAY.stillRendering : EDIT_SAY.stillMade);
       return 0;
     }
     await sleep(WAIT_LOOK_MS);
@@ -1879,6 +1882,52 @@ async function waitCommand(ctx, words, h) {
     ctx.say(`${editSaid(edit.key, edit.mode, edit.version)}: ${stateLine(statusFor(ctx, edit.dir), state, edit.dir)}`);
     if (edit.slug !== "") ctx.say(`${FOR_CLAUDE}${edit.slug}`);
   }
+  return 0;
+}
+
+/** An edit's id, as its `For Claude` line gives it (the project's slug): one plain word. */
+const EDIT_ID = /^[0-9a-z]+-(?:main|reel-[1-9][0-9]*)-v[1-9][0-9]*$/;
+
+/** `reelkit wait "<episode>" <edit>`: as `wait`, but for the one edit her chat acted on (her go, her render, her notes), whichever
+    version it is: an older one beside a newer is followed too (review of #93, finding 1). It waits while that edit is queued, at work or
+    marked rendering, then says its line, as `status` does. */
+async function waitForEdit(ctx, words, h) {
+  const [slug] = words.slice(-1);
+  const episode = words.slice(0, -1);
+  const find = (c) => {
+    const got = h.episodeFor(c, episode, { newerEnds: 1 });
+    if (!got.found) return { got };
+    return { got, edit: editsOf(ctx, got.found, got.record).find((e) => e.slug === slug) ?? null };
+  };
+  const busy = (edit) => edit.dir !== null && (isBusy(statusFor(ctx, edit.dir)) || renderingNow(ctx, readState(edit.dir)));
+  const first = find(ctx);
+  if (!first.got.found) return first.got.code;
+  if (!first.edit) return refuse(ctx, EDIT_SAY.noSuchEdit);
+  if (!busy(first.edit)) {
+    ctx.say(EDIT_SAY.nothingMade);
+    return 0;
+  }
+  const sleep = ctx.deps?.wait || ((ms) => new Promise((done) => setTimeout(done, ms)));
+  const start = ctx.now();
+  let edit = first.edit;
+  for (;;) {
+    if (ctx.now() - start >= WAIT_MOST_MS) {
+      ctx.say(edit.dir !== null && renderingNow(ctx, readState(edit.dir)) ? EDIT_SAY.stillRendering : EDIT_SAY.stillMade);
+      return 0;
+    }
+    await sleep(WAIT_LOOK_MS);
+    const heard = [];
+    const again = find({ ...ctx, say: (line) => heard.push(line) });
+    if (!again.got.found) {
+      for (const line of heard) ctx.say(line);
+      return again.got.code;
+    }
+    if (!again.edit) return refuse(ctx, EDIT_SAY.noSuchEdit);
+    edit = again.edit;
+    if (!busy(edit)) break;
+  }
+  ctx.say(`${editSaid(edit.key, edit.mode, edit.version)}: ${stateLine(statusFor(ctx, edit.dir), edit.dir === null ? null : readState(edit.dir), edit.dir)}`);
+  ctx.say(`${FOR_CLAUDE}${edit.slug}`);
   return 0;
 }
 

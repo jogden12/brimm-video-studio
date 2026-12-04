@@ -920,6 +920,9 @@ describe("the worker's jobs", () => {
     assert.ok(cut.includes(TAKES.cut), "cuts retakes and mistakes");
     assert.match(TAKES.keep, /every take/);
     assert.match(TAKES.keep, /dead air/);
+    // It overrides every place Reel Kit says otherwise, and never her notes (review of #93, finding 5).
+    assert.match(TAKES.keep, /wherever Reel Kit says it \(its SKILL\.md, its mode file, the comment in edit\.py, its examples\)/);
+    assert.match(TAKES.keep, /Her notes still win: when a note of hers asks for a take or a slip to be cut, cut it\./);
     assert.match(TAKES.cut, /last clean take of each line/);
     // An edit from before the choice keeps what it was made with: Reel Kit's own last clean take, and no line of Studio's.
     const before = workerPrompt({ job: "revise", ...w.ctx, title, notes: [], from: "beats" });

@@ -1883,6 +1883,30 @@ describe("her skill learns Reel Kit, in both locks (plan Task 16)", () => {
     }
   });
 
+  it("after her go: waits on that edit, asks to render once it is built and to hand off once rendered, and never says go renders (review of #93, finding 2)", () => {
+    for (const [name, text] of Object.entries(SKILLS)) {
+      const go = rulesOf(text, '"Go"').join(" ");
+      for (const words of [
+        'Her "Looks good: render it" counts as go too, said or on Reel Kit\'s own page',
+        '`reelkit wait "<episode>" <edit>` in the background',
+        '"It\'s built. Render it now?", with Render it and Open it in HyperFrames',
+        "Never say that \"go\" renders"
+      ]) assert.ok(go.includes(words), `${name}: ${words}`);
+      const render = rulesOf(text, '"Render it"').join(" ");
+      for (const words of [
+        '`reelkit wait "<episode>" <edit>` in the background again',
+        '"It\'s rendered. Hand it off now?", with Hand it off (the "Hand it off" row) and Not now',
+        "A failed render: its line, no question",
+        "Still being rendered after three hours: its line, no question"
+      ]) assert.ok(render.includes(words), `${name}: ${words}`);
+      const goRow = rowSaying(text, "Go");
+      assert.ok(goRow.includes("it is built, and then she's asked whether to render it") && !goRow.includes("built to render"), name);
+      assert.ok(rowSaying(text, "Render it").includes("The rest is in the rules for this row, below."), name);
+      // Nothing else says her go renders.
+      for (const line of text.split("\n").filter((l) => /built to render|"go" renders|go(?:es)? (?:on )?to render/i.test(l))) assert.ok(line.includes('Never say that "go" renders'), `${name}: ${line.slice(0, 80)}`);
+    }
+  });
+
   it("tells her chat to read a staged page before it publishes it", () => {
     for (const [name, text] of Object.entries(SKILLS)) {
       const rules = rulesOf(text, '"Show me the storyboard"');
