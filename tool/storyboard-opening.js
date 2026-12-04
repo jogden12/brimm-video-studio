@@ -55,8 +55,9 @@ const KINDS = ["storyboard", "style-board"];
 const SLUG = /^[0-9a-z][0-9a-z-]{0,62}$/;
 /** A name of one part of a staged file's path: no dot first, no slash. */
 const PART = /^[A-Za-z0-9_][A-Za-z0-9 _.,+()-]{0,127}$/;
-/** What a page's files may be: pictures, fonts, video and sound, and the page's own styles and scripts. */
-const KEPT_TYPES = new Set(["jpg", "jpeg", "png", "webp", "gif", "avif", "svg", "woff", "woff2", "ttf", "otf", "css", "js", "mp4", "webm", "mp3", "m4a", "wav"]);
+/** What a page's files may be: pictures, fonts, video and sound, the page's own styles and scripts, and plain text, which a font's
+    licence is (the brand's OFL texts travel with its fonts into every Reel Kit storyboard: refusing them refused every page, RK7). */
+const KEPT_TYPES = new Set(["jpg", "jpeg", "png", "webp", "gif", "avif", "svg", "woff", "woff2", "ttf", "otf", "css", "js", "mp4", "webm", "mp3", "m4a", "wav", "txt"]);
 /** The Artifact tool's own limits: a page and each text file 16 MB, a binary file 15 MB, 255 files and 64 MB in one publish. */
 const PAGE_MOST = 16 << 20;
 const FILE_MOST = 15 << 20;
