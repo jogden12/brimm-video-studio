@@ -534,7 +534,7 @@ export function kitInHand({ home, root, pin = PIN, whole = isWhole, unzip } = {}
 }
 
 /** Sets the pinned Reel Kit up with nobody there, one stage a call (Jason's "By itself, quietly"): upkeep's quiet chore calls it on a
-    quiet run that takes no update, with the kit in hand (`drop`: kitInHand's, the kit on this Mac at the pin, or the shared zip as
+    quiet run that takes no update, again and again while the run says go on (release 3, upkeep.js reelKitChore: back to back), with the kit in hand (`drop`: kitInHand's, the kit on this Mac at the pin, or the shared zip as
     reel-kit-drop.js readDrop read it). Resolves `{ state, stage, why, reason, done, total, code, credit }` and never throws. `state` is
     "fresh" (Reel Kit is whole, and nothing changed: QUIET_WHY.whole), "done" (`stage` was set up and kept), "skipped" (`why`
     QUIET_WHY's noKit, busy or updating: nothing was done), "waiting" (room, slice or stopped: `stage` waits), "failed" (installPlan's
