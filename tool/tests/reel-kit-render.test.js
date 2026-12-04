@@ -1482,6 +1482,68 @@ describe("Studio's look at the render's frames (4 Dec 2026)", () => {
     assert.equal(renderRuns(w).length, 1);
   });
 
+  it("gives the look the edit's picture cuts and reframes, from its timeline.json as copied, before the render runs", async () => {
+    const w = world();
+    writeFileSync(join(w.dir, "timeline.json"), JSON.stringify({ fps: 30, picture_cuts: [1.5, 6.1], reframes: [2], shots: [] }));
+    const given = [];
+    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, frames: (file, opts) => (given.push(opts.cuts), CLEAN) });
+    assert.equal(r.ok, true, r.why);
+    assert.deepEqual(given, [[1.5, 6.1, 2]]);
+    // One that is a link, or not the timeline's shape, gives none.
+    const v = world();
+    symlinkSync(join(w.dir, "timeline.json"), join(v.dir, "timeline.json"));
+    const none = [];
+    await renderReelKit(v.ctx, { dir: v.dir, entry: v.entry }, { ...v.deps, frames: (file, opts) => (none.push(opts.cuts), CLEAN) });
+    assert.deepEqual(none, [[]]);
+  });
+
+  it("never takes away anything through a renders folder the render made a link: it keeps nothing, and renders no more", async () => {
+    const w = world({ scenario: "renders-out" });
+    const hers = join(w.home, "her renders");
+    const look = looks([STRAY, CLEAN]);
+    const lines = [];
+    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, frames: look.frames, log: (line) => lines.push(line) });
+    assert.deepEqual(r, { ok: false, file: null, why: RENDER_SAY.oddRender }, lines.join("\n"));
+    assert.equal(renderRuns(w).length, 1);
+    assert.deepEqual(readdirSync(hers).sort(), [`${SLUG}-v1-phone.mp4`, `${SLUG}-v1.mp4`], "what is behind the link is left as it is");
+    assert.equal(readState(w.dir).lastRender.why, "odd");
+    assert.deepEqual(readdirSync(join(w.dir, "renders")), []);
+  });
+
+  it("starts no second render once it was stopped from outside, and says so", async () => {
+    const w = world();
+    const signals = new EventEmitter();
+    const ended = [];
+    const frames = () => {
+      signals.emit("SIGTERM");
+      return STRAY;
+    };
+    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, frames, signals, endBy: (signal) => ended.push(signal) });
+    assert.deepEqual(r, { ok: false, file: null, why: RENDER_SAY.stopped });
+    assert.deepEqual(ended, ["SIGTERM"]);
+    assert.equal(renderRuns(w).length, 1);
+    const state = readState(w.dir);
+    assert.equal(state.state, "ready");
+    assert.equal(state.lastRender.why, "stopped");
+    assert.deepEqual(readdirSync(join(w.dir, "renders")), []);
+    for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) assert.equal(signals.listenerCount(signal), 0, signal);
+  });
+
+  it("gives both renders one time limit between them, so the Mac's lock is never held past a render's", async () => {
+    const w = world();
+    const limits = [];
+    const timer = (ms, fn) => {
+      limits.push(ms);
+      const t = setTimeout(fn, ms);
+      return () => clearTimeout(t);
+    };
+    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, frames: looks([STRAY, CLEAN]).frames, timer, limit: 120000 });
+    assert.equal(r.ok, true, r.why);
+    assert.equal(limits.length, 2);
+    assert.equal(limits[0], 120000);
+    assert.ok(limits[1] < 120000 && limits[1] > 0, String(limits));
+  });
+
   it("by default runs Reel Kit's own ffmpeg on the render, in the Python's sandbox, with nothing of the network", async () => {
     const w = world();
     // Reel Kit's ffmpeg, a stand-in: it says a 30-a-second video and gives five small gray frames, the second a stray, the first time

@@ -234,6 +234,18 @@ function nextRender(dir, slug, state) {
   return all.length ? Math.max(...all) + 1 : 1;
 }
 
+/** The picture cuts and reframes of the edit whose copy is `clone`, in seconds, from its timeline.json (Reel Kit's: `picture_cuts`
+    and `reframes`), read the safe way (readCapped: a plain file, no link, 1 MB at most); none when it isn't there or isn't that. */
+function cutsOf(clone) {
+  try {
+    const t = JSON.parse(readCapped(join(clone, "timeline.json"), 1024 * 1024) ?? "null");
+    if (!isObject(t)) return [];
+    return [...(Array.isArray(t.picture_cuts) ? t.picture_cuts : []), ...(Array.isArray(t.reframes) ? t.reframes : [])].filter((c) => typeof c === "number" && Number.isFinite(c) && c >= 0).slice(0, 10000);
+  } catch {
+    return [];
+  }
+}
+
 /** Whether `path` is a plain file. */
 const plainFile = (path) => {
   try {
@@ -683,6 +695,10 @@ async function renderOnce(ctx, { dir, entry }, deps, stopped) {
       mark({ rendering: undefined });
       return refuse(RENDER_SAY.changed(typeof state.name === "string" && state.name.trim() !== "" ? state.name : "This edit"));
     }
+    // The edit's picture cuts and reframes (its timeline.json, in seconds), read from the copy before anything of the render's runs:
+    // the frame on such a cut may be one Reel Kit shows a layer's absence on, on purpose (post-wall, search-suggest), so the look passes
+    // a flag there (reel-kit-frames.js).
+    const cuts = cutsOf(clone);
     // Two profiles from the same inputs: the Python's, with no network at all, and the one Studio runs its HyperFrames calls in, with
     // what HyperFrames' Chrome needs (CHROME_NEEDS). Both beside the worker's settings, out of the render's reach.
     const profiles = renderProfiles({ checkout: ctx.checkout ?? thisCheckout(), home, copy: clone, dir, tmp, facts: facts ?? factsOf(home, ctx.settings, {}), node });
@@ -709,7 +725,15 @@ async function renderOnce(ctx, { dir, entry }, deps, stopped) {
     // What Studio's look at the render's frames found, each render's (reel-kit-frames.js): kept in lastRender.
     const looked = [];
     const rendered = join(clone, "renders", `${name}.mp4`);
+    // Both renders, when there are two, share one limit, so that the Mac's lock is held no longer than one render may hold it (with
+    // the looks, under MAC_WAIT_MS: a job waiting for the Mac never gives up on a render that is still within its limit).
+    const until = Date.now() + limit;
     for (let round = 1; ; round++) {
+      const left = round === 1 ? limit : until - Date.now();
+      if (left <= 0) {
+        log(`Reel Kit's render ${name} had no time left to be rendered again, so nothing was kept.`);
+        return leave({ lastRender: { ...last, frames: looked, qa: "passed", why: "time" } }, RENDER_SAY.failed);
+      }
       // Studio serves the Python's HyperFrames calls while it runs, judged by the table's entry for this render alone (`final`, its own
       // name: render.py's `check`, and its `render -q delivery` into the copy's own renders/, in the copy's public/), each run under
       // hfProfile. Its own limit is left at the broker's (longer than a render's), so that the render's own limit is the one that
@@ -736,7 +760,7 @@ async function renderOnce(ctx, { dir, entry }, deps, stopped) {
       }
       let ran;
       try {
-        ran = await runRender({ home, dir: clone, name, profile, env, sandboxExec, limit, grace, wait, track, run, settle, timer, startOf, log, hf, served, signals: deps.signals ?? process, stopped });
+        ran = await runRender({ home, dir: clone, name, profile, env, sandboxExec, limit: left, grace, wait, track, run, settle, timer, startOf, log, hf, served, signals: deps.signals ?? process, stopped });
       } finally {
         // runRender stops it before its record goes; here too, in case it threw before its own end ran.
         await hf.stop();
@@ -770,8 +794,21 @@ async function renderOnce(ctx, { dir, entry }, deps, stopped) {
       // Reel Kit's checks passed it. Studio looks at its frames before it is kept (reel-kit-frames.js): a frame of the page at another
       // time, flashed in for one frame (RK7, 4 Dec 2026), which those checks don't catch. A render with any is rendered once more; a
       // second with any is not kept. One that couldn't be looked at is kept, and the log says so.
-      const seen = lookAtFrames(rendered, { ffmpeg: join(binDir(home), "ffmpeg"), wrap: [sandboxExec, "-f", profile], env: studioEnv });
+      // A stop from outside while it looks (or one runRender kept after the render had ended) starts no second render.
+      const stops = catchStops((signal) => {
+        stopped.by = signal;
+      }, deps.signals ?? process);
+      let seen;
+      try {
+        seen = lookAtFrames(rendered, { ffmpeg: join(binDir(home), "ffmpeg"), wrap: [sandboxExec, "-f", profile], env: studioEnv, cuts });
+      } finally {
+        stops.off();
+      }
       looked.push(seen);
+      if (stopped.by) {
+        log(`Reel Kit's render of ${slug} was stopped by ${stopped.by} once it had rendered, so it was not looked at again or kept.`);
+        return leave({ lastRender: { ...last, frames: looked, qa: "passed", why: "stopped" } }, RENDER_SAY.stopped);
+      }
       if (!seen.checked) {
         log(`Reel Kit's render ${name} could not be looked at for stray frames (${seen.why}), so it is kept as Reel Kit's own checks passed it.`);
         break;
@@ -784,10 +821,21 @@ async function renderOnce(ctx, { dir, entry }, deps, stopped) {
       }
       log(`Reel Kit's render ${name} has ${seen.stray.length === 1 ? "a stray frame" : "stray frames"} (at ${at}), so it is rendered again.`);
       // The bad render and its phone copy go before the next, so that nothing of the first can be taken for the second's.
-      for (const file of [rendered, join(clone, "renders", `${name}-phone.mp4`)]) rmSync(file, { force: true });
-      // The first broker's folder for requests, in the render's own temp folder (still the one this run made: looked at above), goes
-      // too, a link there as a link: the next broker makes it new.
-      rmSync(askDirOf(tmp), { recursive: true, force: true });
+      // Taken away by their names in the copy's own renders/, gone into from the copy itself (pinned, by the copy recorded before the
+      // render ran): never through a link the render put at renders/ or at the copy's path. One that isn't so keeps nothing, as
+      // bringBack refuses it, and renders no more.
+      try {
+        pinned(clone, () => {
+          for (const file of [`${name}.mp4`, `${name}-phone.mp4`]) rmSync(file, { force: true });
+        }, { root, into: ["renders"] });
+        // The first broker's folder for requests, in the render's own temp folder, goes too, a link there as a link: the next broker
+        // makes it new.
+        pinned(tmp, () => rmSync(basename(askDirOf(tmp)), { recursive: true, force: true }), { root: tmpRoot });
+      } catch (e) {
+        if (!unpinned(e) && e.code !== "ENOENT") throw e;
+        log(`Reel Kit's render ${name} left its copy's renders folder not as Studio made it (a link, or nothing), so nothing was taken away through it or kept.`);
+        return leave({ lastRender: { ...last, frames: looked, qa: "passed", why: "odd" } }, RENDER_SAY.oddRender);
+      }
     }
     // A job that took the edit while it rendered (its state no longer ready) is left its own: this render is of an edit no longer there.
     if (readState(dir)?.state !== "ready") {

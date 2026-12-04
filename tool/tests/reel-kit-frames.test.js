@@ -72,6 +72,28 @@ describe("strayFrames: the rule", () => {
     assert.equal(FAR_FRAMES, 30);
   });
 
+  it("never takes the first and last frames for copies of each other (both black, or both the bare ground)", () => {
+    const list = [0, ...run(60, shot(40)), ...run(60, shot(120)), 0];
+    assert.deepEqual(strayFrames(frames(list)), []);
+    // A copy far from both ends still counts.
+    list[0] = shot(120);
+    assert.deepEqual(strayFrames(frames(list)), [0]);
+  });
+
+  it("leaves a layer Reel Kit hides for one frame on a picture cut (post-wall, search-suggest: CUTF) alone, and says it passed it", () => {
+    // The wall over the room, the room bare on the cut frame, the wall again on the next framing.
+    const wall = (k) => (k < 20 * FRAME_W ? 230 : shot(40)(k));
+    const list = [...run(30, wall), shot(40), ...run(30, wall)];
+    assert.deepEqual(strayFrames(frames(list)), [30]);
+    assert.deepEqual(strayFrames(frames(list), { cuts: [30] }), []);
+    // A frame off by one from the cut, as a timeline rounds it, passes too; one further away does not.
+    assert.deepEqual(strayFrames(frames(list), { cuts: [29] }), []);
+    assert.deepEqual(strayFrames(frames(list), { cuts: [27] }), [30]);
+    const passed = [];
+    assert.deepEqual(strayFrames(frames(list), { cuts: [31], passed }), []);
+    assert.deepEqual(passed, [30]);
+  });
+
   it("says nothing of a video too short to judge, and reads only whole frames", () => {
     assert.deepEqual(strayFrames(frames([shot(40), 250])), []);
     assert.deepEqual(strayFrames(Buffer.alloc(0)), []);
@@ -100,6 +122,8 @@ describe("checkFrames: the look at a render", { skip: !FFMPEG && "no ffmpeg on t
       const file = video(dir, "render.mp4", 90, "if(eq(N,1)+eq(N,4)+eq(N,70),235,if(lt(N,40),40+X/2,150-X/2))");
       const got = checkFrames(file, { ffmpeg: FFMPEG });
       assert.deepEqual(got, { checked: true, frames: 90, stray: [{ frame: 1, at: 0.033 }, { frame: 4, at: 0.133 }, { frame: 70, at: 2.333 }] });
+      // The edit's picture cuts (timeline.json's, in seconds): a frame flagged on one is passed, and said apart.
+      assert.deepEqual(checkFrames(file, { ffmpeg: FFMPEG, cuts: [70 / 30] }), { checked: true, frames: 90, stray: [{ frame: 1, at: 0.033 }, { frame: 4, at: 0.133 }], onCuts: [{ frame: 70, at: 2.333 }] });
       const clean = video(dir, "clean.mp4", 60, "if(lt(N,30),40+X/2,150-X/2)");
       assert.deepEqual(checkFrames(clean, { ffmpeg: FFMPEG }), { checked: true, frames: 60, stray: [] });
     } finally {

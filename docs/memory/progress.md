@@ -9,6 +9,7 @@ Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cu
 - Results: frames 1 and 4 of RK7's ce2211 render, and nothing in the 7b1319 render or in Reel Kit's 83 shipped mp4s.
 - Likely cause, from reading HyperFrames 0.8.139 (not proven): on a Mac, parallel capture tabs share one Chrome after a calibration seek to the last frame. `--workers 1` avoids it at 2 to 5 times the capture time, and 0.8.208 gives each worker its own Chrome. Nothing was changed. Notes are in the side-session folder, `render-stray-frames.md`.
 - Jason, 4 Dec: both lines Sallie reads (`RENDER_SAY.frames`, `EDIT_SAY.renderFrames`) approved as written ("Approve as written"). A render the check can't read is kept and noted in the log, as built ("Keep it").
+- The review of #95, put right: a flag on one of the edit's picture cuts (timeline.json, read before the render) is passed, since post-wall and search-suggest hide their layer on purpose for that one frame; the first render's files are removed only by name from inside the copy's own `renders/`, pinned, so nothing is removed through a link; both renders share one time limit; a stop during the look starts no second render; the first and last frames are never taken for copies of each other.
 - Open: Jason's yes to merge, and whether to pass `--workers 1`, set `PRODUCER_ENABLE_BROWSER_POOL=false` or move to 0.8.208.
 ## 2026-12-04: the cutout on CoreML, on `claude/cutout-coreml`, PR open, not merged
 

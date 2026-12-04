@@ -24,7 +24,7 @@
 //   - REEL_KIT_STANDIN: the scenario, one or more words: `fail` (the script prints a line on stderr and ends 1) and `qa-fail` (qa.py
 //     fails, so render.py does); and for render.py what a run might leave that is not its own (Task 14, fix round 1): `app-edit` (public/
 //     of the project itself, edit.py's SRC's, changed as the HyperFrames app would, while it renders), `plant` (cards/c1/Claude.md, one of Studio's own names), `renders-link`
-//     (renders/ made a link out of the project before it renders into it), `cli-meta` (a record of its own in public/renders/), `link` (a
+//     (renders/ made a link out of the project before it renders into it), `renders-out` (once rendered and passed, renders/ set aside and a link put there to $HOME/her renders, holding files of the render's names), `cli-meta` (a record of its own in public/renders/), `link` (a
 //     link in public/) and `restate` (the project's own studio.json taken to `queued`, as a job that took the edit would), `deliver` (Reel Kit's two copies
 //     left in the copy's own source/, as a deliver would beside its clip) and `deliver-link` (a link there with such a name), and
 //     `swap-link` (its first act: the copy it was given renamed to a sibling, `<copy> moved`, and a link put in its place to
@@ -231,6 +231,15 @@ const SCRIPTS = {
     rmSync(join(pub, "snapshots"), { recursive: true, force: true });
     const qa = spawnSync(process.execPath, [fileURLToPath(import.meta.url), join(dirname(String(script)), "qa.py"), project, join("renders", `${name}.mp4`), "--phone"], { stdio: "inherit" });
     if (qa.status !== 0) stop("QA failed: fix what it reports, render again. Nothing was delivered.");
+    // Once rendered and passed: renders/ set aside, and a link put in its place to a folder of hers outside the copy and its temp
+    // folder, holding files of the render's own names.
+    if (scenes.has("renders-out")) {
+      const out = join(process.env.HOME, "her renders");
+      mkdirSync(out, { recursive: true });
+      for (const one of [`${name}.mp4`, `${name}-phone.mp4`]) writeFileSync(join(out, one), "HERS");
+      renameSync(join(project, "renders"), join(project, "renders aside"));
+      symlinkSync(out, join(project, "renders"));
+    }
     if (argv.includes("--no-deliver")) return;
     const last = name.split("-").at(-1);
     const ver = last.startsWith("v") ? last : name;
