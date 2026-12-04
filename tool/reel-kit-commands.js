@@ -87,7 +87,7 @@ import { clearAnswers, processesNow, stopCall } from "./reel-kit-hf.js";
 import { pinned, unpinned } from "./reel-kit-state.js";
 import { localPageFile, localPageNow, macStarted, noteShown } from "./busy.js";
 import { CUTOUT_LEFT_OUT } from "./reel-kit-worker-tools.js";
-import { MODEL, aboutMinutes, editMinutes, lengthSaid, leftSaid, progressOf, secondsOf, timed } from "./reel-kit-estimate.js";
+import { MODEL, aboutMinutes, editMinutes, lengthSaid, leftSaid, progressOf, secondsOf, timeSaid, timed } from "./reel-kit-estimate.js";
 import { JOBS, dequeue, enqueue, macLock, markOpened, noteOwnFile, processStart, queuedAll, queuedOf, runJob, statusOf, stopLeftOver, stoppedLine, sweepProject, wasOpened } from "./reel-kit-worker.js";
 import { RENDER_SAY, renderReelKit, renderWhy, renderedChanged, renderingBy } from "./reel-kit-render.js";
 import { ownFacts, writeWhole as writeFileWhole } from "./reel-kit-worker-own.js";
@@ -563,7 +563,7 @@ export const EDIT_SAY = Object.freeze({
   follow: FOLLOW,
   none: "This video has no Reel Kit edits yet.",
   waiting: "waiting for its turn.",
-  waitingFor: (minutes) => `waiting for its turn. Once it starts, it will take about ${minutes} minutes.`,
+  waitingFor: (time) => `waiting for its turn. Once it starts, it will take ${time}.`,
   macBusy: "This Mac is busy with another Reel Kit job just now, so this one starts once that's done.",
   oneAtATime: "This Mac makes one Reel Kit edit at a time, and you can carry on while it works.",
   noLength: (key) => `How long ${partLower(key)} is can't be read, so how long its edit takes can't be said.`,
@@ -747,23 +747,26 @@ function roughModes() {
 
 /** What a start without a yes says of the part `key` of `seconds`: its length, then the first edit's time in `mode`, then in the others. */
 export function startEstimate(key, mode, seconds) {
-  const about = (m) => aboutMinutes(editMinutes(m, seconds));
-  const others = Object.keys(MODEL).filter((m) => m !== mode).map((m) => `${MODE_SAID[m]} about ${about(m)}`);
-  return `${lengthOf(key, seconds)}. A ${MODE_SAID[mode]} edit will take about ${about(mode)} minutes; ${listed(others)}.${roughModes()}`;
+  const minutes = (m) => editMinutes(m, seconds);
+  // The others' minutes go without the word, as her own mode's carries it; an hour or more is said in full (review of #91, finding 3).
+  const short = (m) => (aboutMinutes(minutes(m)) < 60 && aboutMinutes(minutes(mode)) < 60 ? `about ${aboutMinutes(minutes(m))}` : timeSaid(minutes(m)));
+  const others = Object.keys(MODEL).filter((m) => m !== mode).map((m) => `${MODE_SAID[m]} ${short(m)}`);
+  return `${lengthOf(key, seconds)}. A ${MODE_SAID[mode]} edit will take ${timeSaid(minutes(mode))}; ${listed(others)}.${roughModes()}`;
 }
 
 /** What `status` says of a first edit being made, the part `key` of `seconds` in `mode`: its time, and what is left (`progress`, from
     progressOf) or that it is taking longer than usual; only its time when `progress` is null. */
 export function workingEstimate(key, mode, seconds, progress) {
-  const minutes = aboutMinutes(progress ? progress.total : editMinutes(mode, seconds));
-  if (progress?.late) return `${lengthOf(key, seconds)}, so the first edit usually takes about ${minutes} minutes${roughOf(mode)}. It's taking longer than usual: there's no need to do anything.`;
-  return `${lengthOf(key, seconds)}, so the first edit will take about ${minutes} minutes${roughOf(mode)}${progress ? `: ${leftSaid(progress.left)} left` : ""}.`;
+  const time = timeSaid(progress ? progress.total : editMinutes(mode, seconds));
+  if (progress?.late) return `${lengthOf(key, seconds)}, so the first edit usually takes ${time}${roughOf(mode)}. It's taking longer than usual: there's no need to do anything.`;
+  return `${lengthOf(key, seconds)}, so the first edit will take ${time}${roughOf(mode)}${progress ? `: ${leftSaid(progress.left)} left` : ""}.`;
 }
 
-/** The minutes since the edit's worker began, by studio.json (`workerStart`, as ps says a start, else `madeAt`), or null. */
+/** The minutes since the edit's worker began, by studio.json's `workerStart` (as ps says a start), or null: never the project's
+    `madeAt`, which a carry on, or the moments before the worker starts, would count as late (review of #91, finding 4). */
 function elapsedOf(ctx, state) {
-  const at = [state?.workerStart, state?.madeAt].map((t) => (typeof t === "string" ? Date.parse(t) : NaN)).find(Number.isFinite);
-  return at === undefined ? null : Math.max(0, (ctx.now() - at) / 60000);
+  const at = typeof state?.workerStart === "string" ? Date.parse(state.workerStart) : NaN;
+  return Number.isFinite(at) ? Math.max(0, (ctx.now() - at) / 60000) : null;
 }
 
 /** Whether the cutout counts for an edit at `step` in the project `dir`: until the cut step is over, and after it only when its matte is
@@ -786,14 +789,15 @@ function workingLines(ctx, record, edit, status, state) {
   const seconds = secondsOf(record, edit.key);
   if (state?.job !== "edit" || seconds === null || !Object.hasOwn(MODEL, edit.mode)) return [EDIT_SAY.working(status.step, status.minutesLeft)];
   const elapsed = elapsedOf(ctx, state);
-  const progress = elapsed === null ? null : progressOf({ mode: edit.mode, seconds, cutout: cutoutCounts(edit.dir, status.step), step: status.step, elapsed });
+  const from = typeof state.resumedAt === "string" ? state.resumedAt : undefined;
+  const progress = elapsed === null ? null : progressOf({ mode: edit.mode, seconds, cutout: cutoutCounts(edit.dir, status.step), step: status.step, elapsed, from });
   return [EDIT_SAY.beingMade(status.step), workingEstimate(edit.key, edit.mode, seconds, progress)];
 }
 
 /** `status`'s word for an edit waiting for its turn: with its time, when its length can be read. */
 function waitingWord(record, key, mode) {
   const seconds = secondsOf(record, key);
-  return seconds === null || !Object.hasOwn(MODEL, mode) ? EDIT_SAY.waiting : EDIT_SAY.waitingFor(aboutMinutes(editMinutes(mode, seconds)));
+  return seconds === null || !Object.hasOwn(MODEL, mode) ? EDIT_SAY.waiting : EDIT_SAY.waitingFor(timeSaid(editMinutes(mode, seconds)));
 }
 
 /** Where an edit is: the worker's statusOf of its folder, or null. */

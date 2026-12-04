@@ -978,6 +978,7 @@ describe("the worker's status", () => {
     assert.equal(ended.why, "usage");
     const stopped = statusOf(w.project);
     assert.deepEqual([stopped.state, stopped.step, stopped.why], ["stopped", "cut", "usage"]);
+    assert.equal(readState(w.project).resumedAt, undefined);
     const session = readState(w.project).session;
     assert.match(session, /^[0-9a-f-]{36}$/);
     assert.equal(first.runs()[0].args[first.runs()[0].args.indexOf("--session-id") + 1], session);
@@ -991,6 +992,9 @@ describe("the worker's status", () => {
     assert.match(run.prompt, /^Your steps, in order: cut, beats, build, sound, storyboard\.$/m, "from the step it stopped at, never from the start");
     assert.match(run.prompt, /stopped at cut/);
     assert.deepEqual(run.stepsRun, ["cut", "beats", "build", "sound", "storyboard"]);
+    // The step it carried on at is kept, for her chat's time left (review of #91, finding 4); a first run keeps none.
+    assert.equal(readState(w.project).resumedAt, "cut");
+    assert.equal(stopped.resumedAt, undefined);
   });
 
   it("resumes only the job that stopped, and a revise with her notes again", async () => {

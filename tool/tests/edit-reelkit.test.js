@@ -1129,6 +1129,30 @@ describe("the time an edit takes (RK7, 4 Dec 2026)", () => {
     assert.equal(w.t.started.length, 1);
   });
 
+  /** A world whose Reel 2 runs `from` to `to`. */
+  function withReel2({ from, to }) {
+    const w = world();
+    const now = reread(w.found);
+    const reels = now.reels.map((r) => (r.n === 2 ? { ...r, from, to } : r));
+    writeFileSync(recordFile(w.found.folder, now.rev + 1), recordText({ ...now, rev: now.rev + 1, reels }));
+    return w;
+  }
+
+  it("says a long edit in hours (review of #91, finding 3)", async () => {
+    const w = withReel2({ from: 0, to: 360 });
+    const r = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "hifi"]);
+    assert.equal(r.said[0], `Reel 2 is about 6 minutes long. A hi-fi edit will take about 1 and a half hours; lo-fi about 1 and a half hours and showcase about 2 and a half hours. ${ROUGH}`);
+  });
+
+  it("says the Mac is busy when a Reel Kit job holds it with nothing in the queue (review of #91, finding 6)", async () => {
+    const w = world();
+    w.live.add(4321);
+    mkdirSync(join(macLock(w.t.home), ".."), { recursive: true });
+    writeFileSync(macLock(w.t.home), JSON.stringify({ pid: 4321, command: "reelkit render", nonce: "n" }));
+    const r = await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "lofi"]);
+    assert.deepEqual(r.said.slice(1), [EDIT_SAY.macBusy, ONE_AT_A_TIME]);
+  });
+
   it("refuses without a yes as with one", async () => {
     const w = world();
     const r = await reelkit(w, ["start", FOLDER, "main", "--mode", "lofi"]);
@@ -1145,10 +1169,10 @@ describe("the time an edit takes (RK7, 4 Dec 2026)", () => {
   });
 
   /** A world with Reel 2's first edit at work at `step`, its worker started `minutes` ago. */
-  function atWork({ mode = "hifi", step = "build", minutes = null, job = "edit", minutesLeft, cutout = true } = {}) {
+  function atWork({ mode = "hifi", step = "build", minutes = null, job = "edit", minutesLeft, cutout = true, extra = {} } = {}) {
     const started = Date.parse("2026-12-04T09:43:30");
     const workerStart = "Fri Dec  4 09:43:30 2026";
-    const w = world({ edits: [{ n: 2, mode, state: { state: "working", job, step, pid: process.pid, ...(minutes === null ? {} : { workerStart }), ...(minutesLeft ? { minutesLeft } : {}) } }] });
+    const w = world({ edits: [{ n: 2, mode, state: { state: "working", job, step, pid: process.pid, ...(minutes === null ? {} : { workerStart }), ...(minutesLeft ? { minutesLeft } : {}), ...extra } }] });
     if (minutes !== null) w.t.ctx.deps.now = () => started + minutes * 60000;
     if (cutout) {
       mkdirSync(join(w.dirOf(2), "assets"), { recursive: true });
@@ -1179,6 +1203,18 @@ describe("the time an edit takes (RK7, 4 Dec 2026)", () => {
     assert.match(said[1], /It's taking longer than usual/);
     const ran = await lines(atWork({ minutes: 7.5 }));
     assert.match(ran[1], /about 3 minutes left/, "with the cutout run, 7.5 minutes in is on time");
+  });
+
+  it("counts the time left from the step a carry on began at (review of #91, finding 4)", async () => {
+    // Hi-fi, 10 seconds: about 10.3 minutes in all, 5 of them before build. Counted from the start, 1 minute in would leave about 10.
+    const said = await lines(atWork({ minutes: 1, extra: { resumedAt: "build" } }));
+    assert.equal(said[1], "Reel 2 is about 10 seconds long, so the first edit will take about 10 minutes: about 5 minutes left.");
+  });
+
+  it("says only the time, never late, before its worker's start is known, however long ago it was made (review of #91, finding 4)", async () => {
+    const w = atWork({ extra: { madeAt: "2026-12-04T06:00:00-05:00" } });
+    w.t.ctx.deps.now = () => Date.parse("2026-12-04T12:00:00-05:00");
+    assert.deepEqual(await lines(w), ["Reel 2 (hi-fi, version 1): being made, at build.", "Reel 2 is about 10 seconds long, so the first edit will take about 10 minutes."]);
   });
 
   it("keeps Reel Kit's own guess for changes after her notes", async () => {

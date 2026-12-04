@@ -746,7 +746,8 @@ async function workIn(ctx, { dir, job, notes, from, resume }, deps, made) {
   }
   if (!clearStatus(dir, root)) log(`Reel Kit's work folder in ${slug} is a link, or not a folder of the project's own, so the status file in it was not taken away, and none is read through it.`);
   try {
-    mark({ state: "working", job, step: from, pid: process.pid, runner: deps.runner, why: "", session, needs: resume && Array.isArray(before.needs) ? before.needs : [] });
+    // `resumedAt`: the step a carry on began at, so that her chat counts the time left from there (review of #91, finding 4).
+    mark({ state: "working", job, step: from, pid: process.pid, runner: deps.runner, why: "", session, needs: resume && Array.isArray(before.needs) ? before.needs : [], resumedAt: resume ? from : undefined });
   } catch (e) {
     await hf.stop();
     throw e;
