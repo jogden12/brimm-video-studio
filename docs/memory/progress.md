@@ -2,6 +2,14 @@
 
 Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cutout, effects, C11 and RK21 sections only, and the final render's follow-up), and their merges and release 1 that evening, at main 2d81651, and the review's fix pull request after it (merged as #83 on 3 December) and its follow-up's branch; the release 2 section, and #83's merge, were brought up to date on 2026-12-03, and so was the #85 section (its merge, and release 2's taking it in), and the worker's sign-in section (RK7-11) was added, and later its merge (#86); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
+## 2026-12-04: stray frames caught before a Reel Kit render is kept, on `claude/render-stray-frames`, PR open, not merged
+
+- Each render that passes Reel Kit's QA now gets a frame check (`reel-kit-frames.js`). Reel Kit's ffmpeg runs under the Python's profile and decodes every frame to 32x56 gray. A frame is stray when it differs from both neighbours by more than 12 while they differ from each other by less than 6. An edge frame also has to copy a frame a second away.
+- If stray frames are found, the edit renders once more in the same copy. If they are there again, nothing is kept and the edit stays ready (`lastRender.why` "frames"). Each check's result goes in `lastRender.frames`.
+- Results: frames 1 and 4 of RK7's ce2211 render, and nothing in the 7b1319 render or in Reel Kit's 83 shipped mp4s.
+- Likely cause, from reading HyperFrames 0.8.139 (not proven): on a Mac, parallel capture tabs share one Chrome after a calibration seek to the last frame. `--workers 1` avoids it at 2 to 5 times the capture time, and 0.8.208 gives each worker its own Chrome. Nothing was changed. Notes are in the side-session folder, `render-stray-frames.md`.
+- Open: Jason's yes to the two lines Sallie reads (`RENDER_SAY.frames`, `EDIT_SAY.renderFrames`), and whether to pass `--workers 1`, set `PRODUCER_ENABLE_BROWSER_POOL=false` or move to 0.8.208.
+
 ## 2026-12-04: after her go, built then asked to render; and the review of #91 put right, on `claude/reel-kit-render-ask`, PR #93, not merged
 
 - Every take kept by default; `--cut-retakes`, from her answer to "Cut out retakes and mistakes too?", keeps the last clean take of each line, recorded on the edit (`takes`).

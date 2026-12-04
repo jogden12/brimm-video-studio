@@ -889,6 +889,11 @@ describe("her render (plan Task 14)", () => {
     assert.notEqual(EDIT_SAY.renderOdd, EDIT_SAY.renderBroke);
     for (const line of [EDIT_SAY.renderFailed, EDIT_SAY.renderBroke, EDIT_SAY.renderUnrecorded, EDIT_SAY.renderOdd]) assert.match(line, /nothing was kept as an export/, line);
     assert.match(EDIT_SAY.renderUnrecorded, /render(ed)? (finished|was made)/i);
+    // A render Studio's look found stray frames in twice (4 Dec 2026) has its own line, and the edit stays ready.
+    writeState(dir, { ...readState(dir), lastRender: { at: "2026-11-23T10:00:00.000Z", qa: "passed", why: "frames", frames: [] } });
+    assert.deepEqual((await reelkit(w, ["status", FOLDER])).said, [`${SAID}: ${EDIT_SAY.renderFrames}`]);
+    assert.notEqual(EDIT_SAY.renderFrames, EDIT_SAY.renderBroke);
+    assert.match(EDIT_SAY.renderFrames, /^it is built, but its last render .*nothing was kept as an export: ask Jason\.$/);
   });
 
   it("fix round 3: says plainly that a render was refused for something found in its project before it ran", async () => {

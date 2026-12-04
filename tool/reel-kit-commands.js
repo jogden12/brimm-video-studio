@@ -627,6 +627,7 @@ export const EDIT_SAY = Object.freeze({
   renderUnrecorded: "it is built, and its last render finished, but its record couldn't be written, so nothing was kept as an export: ask Jason.",
   renderOdd: "it is built, but its last render didn't come out as Reel Kit makes one, so nothing was kept as an export: ask Jason.",
   renderPlanted: "it is built, but something that isn't Reel Kit's was found in its project, so it wasn't rendered: ask Jason.",
+  renderFrames: "it is built, but its last render flashed a wrong picture for a moment, and did again when it was made a second time, so nothing was kept as an export: ask Jason.",
   appNotBuilt: `It isn't built yet, so it can't open in HyperFrames: say "go" when its storyboard is right.`,
   appNoCommandLine: "HyperFrames' command line isn't on this Mac yet: ask Jason.",
   appOdd: "Its project isn't as Reel Kit left it, so it wasn't opened in HyperFrames: ask Jason.",
@@ -1083,6 +1084,7 @@ function stateLine(status, state = null, dir = null) {
     if (last?.why === "record") return EDIT_SAY.renderUnrecorded;
     if (last?.why === "odd") return EDIT_SAY.renderOdd;
     if (last?.why === "planted") return EDIT_SAY.renderPlanted;
+    if (last?.why === "frames") return EDIT_SAY.renderFrames;
     if (last?.why === "waited") return EDIT_SAY.renderWaited;
     if (last?.why === "stopped") return EDIT_SAY.renderStopped;
     if (last && typeof last.why === "string" && last.why !== "") return EDIT_SAY.renderBroke;
