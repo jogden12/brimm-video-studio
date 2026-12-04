@@ -65,7 +65,9 @@ function world(over = {}) {
   const out = { said: [], errors: [], kicks: 0, told: [] };
   const recorded = (name, answer) => (...args) => {
     log.push(name);
-    if (name === "look" || name === "reelKit") calls[name].push(args[0]);
+    // The chore is recorded by BRIMM Video's folder alone; the run's onStage, which every call gives, is the back-to-back tests'.
+    if (name === "look") calls[name].push(args[0]);
+    else if (name === "reelKit") calls[name].push({ root: args[0]?.root });
     else calls[name]++;
     return answer(...args);
   };
@@ -1835,8 +1837,16 @@ describe("Reel Kit's quiet chore", () => {
       const tools = join(resolve(w.deps.checkout, "..", "..", ".."), "Contents", "Resources", "node", "bin");
       assert.equal(asked.length, 1);
       assert.equal(asked[0].signal, chore.stop.signal);
-      assert.deepEqual(Object.keys(asked[0]).sort(), ["home", "root", "signal", "tools"]);
+      assert.deepEqual(Object.keys(asked[0]).sort(), ["goOn", "home", "onStage", "root", "signal", "tools"]);
       assert.deepEqual([asked[0].home, asked[0].root, asked[0].tools], [w.home, w.root, tools]);
+      // Back to back: the run's onStage is passed on as given, and its say whether to go on is the run's own (reelKitGoOn), which
+      // says no once the program has been told to stop.
+      const onStage = () => {};
+      made.reelKit({ root: w.root, onStage });
+      assert.equal(asked[1].onStage, onStage);
+      assert.equal(typeof asked[1].goOn, "function");
+      chore.stop.abort();
+      assert.equal(asked[1].goOn(), false);
     } finally {
       w.cleanup();
     }
@@ -2118,6 +2128,37 @@ describe("Reel Kit's chore asks Dropbox for the kit's zip, at most once a day (D
       assert.deepEqual(w.reads, []);
       assert.equal(existsSync(reelKitAskedFile(w.home)), false);
       assert.deepEqual(w.logged, []);
+    } finally {
+      w.cleanup();
+    }
+  });
+});
+
+describe("Reel Kit set up back to back: each stage is written as it comes", () => {
+  it("each stage the chore hands on is written to upkeep's record and log as it comes", async () => {
+    const stage = (name, done) => ({ state: "done", stage: name, reason: "", done, total: 11, code: null, credit: "" });
+    const seenMidway = [];
+    const w = world({
+      reelKit: async ({ onStage }) => {
+        onStage(stage("kit", 1));
+        seenMidway.push(readUpkeep(w.home).reelKit);
+        onStage(stage("python", 2));
+        seenMidway.push(readUpkeep(w.home).reelKit);
+        return stage("venv", 3);
+      }
+    });
+    try {
+      assert.equal((await run(w)).line.next, "none");
+      assert.deepEqual(
+        seenMidway.map((r) => [r?.stage, r?.state, r?.done, r?.total, r?.build]),
+        [
+          ["kit", "done", 1, 11, 5],
+          ["python", "done", 2, 11, 5]
+        ]
+      );
+      const after = readUpkeep(w.home).reelKit;
+      assert.deepEqual([after.stage, after.state, after.done, after.total, after.failures], ["venv", "done", 3, 11, 0]);
+      assert.deepEqual(w.out.told, ["Reel Kit: kit done", "Reel Kit: python done", "Reel Kit: venv done"]);
     } finally {
       w.cleanup();
     }

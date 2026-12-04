@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { COMMAND_NAMES, HELP, editMain } from "../edit.js";
 import { UNSCOPED, gateFor } from "../gate.js";
 import { PIN, binDir, folderFingerprint, kitDir, npxShim, pinFrom, reelKitHome, venvPython } from "../reel-kit.js";
-import { INSTALL_WHY, STEP_IDS } from "../reel-kit-install.js";
+import { INSTALL_WHY, STEP_IDS, sharedKitZip } from "../reel-kit-install.js";
 import { EDIT_SAY, INSTALL_SAY, creditMarkFile, installLockFile, installResultFile, newPinOf } from "../reel-kit-commands.js";
 import { workFolder } from "../settings.js";
 import { takeEpisodeLock } from "../detached.js";
@@ -1021,5 +1021,32 @@ describe("reelkit and the gate", () => {
       const r = await reelkit(t, words);
       assert.deepEqual([r.code, r.said], [2, [HELP]], words.join(" "));
     }
+  });
+});
+
+describe("reelkit status on a Mac whose BRIMM Video holds the kit zip (release 3)", () => {
+  it("says Reel Kit sets itself up, not none, on a Mac whose BRIMM Video holds the kit zip", async () => {
+    const t = mac();
+    const status = async () => (await reelkit(t, ["status"])).said;
+    // No zip in BRIMM Video: as before.
+    assert.deepEqual(await status(), [INSTALL_SAY.none]);
+    // The shared zip there, nothing set up yet, and no record of the chore: it sets itself up while the Mac is quiet.
+    const zip = sharedKitZip(t.root);
+    mkdirSync(dirname(zip), { recursive: true });
+    writeFileSync(zip, "a made-up zip");
+    assert.deepEqual(await status(), [INSTALL_SAY.byItself(PIN.version)]);
+    assert.ok(!INSTALL_SAY.byItself(PIN.version).includes("/"));
+    assert.ok(INSTALL_SAY.byItself(PIN.version).includes(PIN.version));
+    // A record of the chore under way is said as before.
+    writeUpkeep(t.home, { ...readUpkeep(t.home), reelKit: { stage: "venv", state: "done", reason: "", done: 3, total: 11, failures: 0, at: new Date().toISOString(), build: 5, wholeAt: null, credit: "" } });
+    assert.deepEqual(await status(), [INSTALL_SAY.quiet(PIN.version, 3, 11)]);
+    writeUpkeep(t.home, { ...readUpkeep(t.home), reelKit: null });
+    // An install result is said in its own words, as before.
+    writeFileSync(installResultFile(t.home), `${JSON.stringify({ state: "failed", kit: "1.2.0", ended: Date.now(), lines: [INSTALL_SAY.busy], credit: "", leftOver: [] })}\n`);
+    assert.deepEqual(await status(), [INSTALL_SAY.failed("1.2.0"), INSTALL_SAY.busy]);
+    rmSync(installResultFile(t.home));
+    // The zip taken away: none again.
+    rmSync(zip);
+    assert.deepEqual(await status(), [INSTALL_SAY.none]);
   });
 });

@@ -2,6 +2,14 @@
 
 Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cutout, effects, C11 and RK21 sections only, and the final render's follow-up), and their merges and release 1 that evening, at main 2d81651, and the review's fix pull request after it (merged as #83 on 3 December) and its follow-up's branch; the release 2 section, and #83's merge, were brought up to date on 2026-12-03, and so was the #85 section (its merge, and release 2's taking it in), and the worker's sign-in section (RK7-11) was added, and later its merge (#86); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
+## 2026-12-03: Reel Kit set up back to back (release 3), on the branch `claude/reel-kit-back-to-back`, PR open, not merged
+
+- **What:** upkeep's Reel Kit chore sets the stages up back to back in one quiet run, in place of one stage per 15-minute run (about three hours on an idle laptop). Design and plan: `docs/superpowers/specs/2026-12-03-reel-kit-back-to-back-design.md`, `docs/superpowers/plans/2026-12-03-reel-kit-back-to-back.md` (Jason's "Yes, build it", 3 December).
+- **How:** `upkeep.js` `goesOn`, `onMains`, `reelKitGoOn`, `REEL_KIT_RUN_MS` (an hour); `reelKitChore` loops `quietStep` with `goOn` and `onStage`; `decide` writes each stage's record and log line as it comes. A chat, page, update marker, one-run lock holder, battery or a stop ends the run before its next stage.
+- **Also:** `reelkit status` on a Mac whose BRIMM Video holds the kit zip says Reel Kit sets itself up while the Mac is quiet (`INSTALL_SAY.byItself`), not "none".
+- **Next:** Jason's yes to merge; it ships in release 3. Not tried on a Mac yet: a by-hand look at upkeep's log on a laptop on mains (several `Reel Kit:` lines in one run) belongs to release 3's trial.
+- **Found, outside this change:** setup's `installWhenIdle` (`tool/setup/install.js`, five tries 30 s apart) gives up sooner than one 20-minute stage, as before.
+
 ## 2026-12-03: a failed Reel Kit edit reaches Sallie in a banner, PR #88 (`claude/distracted-hopper-891e9f`), merged on 3 December on Jason's yes
 
 - **What:** the gap #86 left for Jason: a Reel Kit job that ends badly was silent to her. Options laid out in this session (a banner; her next Studio command saying it first; `reelkit start` waiting for intake); Jason picked the banner ("Banner (option 1)") and approved the design ("Approve, build it"). Design: `docs/superpowers/specs/2026-12-03-reel-kit-failure-banner-design.md`; plan beside it in `plans/`.
