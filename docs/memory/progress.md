@@ -2,6 +2,11 @@
 
 Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cutout, effects, C11 and RK21 sections only, and the final render's follow-up), and their merges and release 1 that evening, at main 2d81651, and the review's fix pull request after it (merged as #83 on 3 December) and its follow-up's branch; the release 2 section, and #83's merge, were brought up to date on 2026-12-03, and so was the #85 section (its merge, and release 2's taking it in), and the worker's sign-in section (RK7-11) was added, and later its merge (#86); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
+## 2026-12-04: the cutout on CoreML, on `claude/cutout-coreml`, PR open, not merged
+
+- `cutoutProfile` takes `userTemp` (`userTempOf`: `getconf DARWIN_USER_TEMP_DIR`) and then allows only what CoreML needs (decisions.md "The cutout runs on CoreML"); the worker passes it; the review of #94 narrowed the rules to CoreML's exact names, and Studio clears what a cutout made there when it ends, or at the next job's start after a dead runner. About 5 s per second of footage against 13 on the CPU.
+- Next: Jason's yes to merge; then a real hi-fi run on the Mac Studio, reading `work/cutout.log` for "Loading model on CoreML" with no "falling back". PR #93 (merged) sets the limit at 15 s a second and the estimate at 12 s a second, both from the CPU rate: the limit holds with room; the estimate now counts the cutout at 6 s a second (her chat's figures fall: RK7's hi-fi 44 s about 15 minutes, was 20); check it against the first real CoreML run.
+
 ## 2026-12-04: after her go, built then asked to render; and the review of #91 put right, on `claude/reel-kit-render-ask`, PR #93, not merged
 
 - Every take kept by default; `--cut-retakes`, from her answer to "Cut out retakes and mistakes too?", keeps the last clean take of each line, recorded on the edit (`takes`).
