@@ -1257,3 +1257,61 @@ describe("telling her when the storyboard is ready (Jason, 4 Dec 2026)", () => {
     assert.doesNotMatch(EDIT_SAY.nothingMade, PLAIN);
   });
 });
+
+describe("the wait never ends early, nor tells of an older version (review of #91, finding 2)", () => {
+  const quick = { every: 20, wait: (ms) => new Promise((done) => setTimeout(done, Math.min(ms, 20))) };
+  const scaffoldOf = (w, n) => async (ctx, make) => {
+    mkdirSync(join(w.dirOf(n), "work"), { recursive: true });
+    writeState(w.dirOf(n), { slug: slugOf(n), key: make.key, mode: make.mode, version: 1, title: make.title, name: nameOf(n), madeAt: "2026-12-04T10:00:00-05:00" });
+    return { dir: w.dirOf(n), slug: slugOf(n), name: nameOf(n), version: 1, from: FROM, workingCopy: COPY };
+  };
+
+  it("marks a new project queued before its queue entry goes", async () => {
+    const w = world();
+    assert.equal((await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "lofi", "--yes"])).code, 0);
+    const [words] = startedWords(w);
+    w.live.clear();
+    let made = false;
+    const seen = [];
+    const scaffold = scaffoldOf(w, 1);
+    const alive = w.t.ctx.deps.alive;
+    w.t.ctx.deps.alive = (pid) => {
+      if (made && queuedOf(w.t.home, ID, () => true).length && !seen.length) seen.push(readState(w.dirOf(1))?.state);
+      return alive(pid);
+    };
+    const ran = await reelkit(w, words, { reelKit: { scaffold: async (...a) => { const r = await scaffold(...a); made = true; return r; }, claude: claudeOf(w), run, ...quick } });
+    assert.equal(ran.code, 0, ran.said.join("\n"));
+    assert.deepEqual(seen, ["queued"], "a look while the entry goes finds it queued");
+  });
+
+  /** A world whose wait calls `change` on each look. */
+  function waiting(edits) {
+    const w = world({ edits });
+    let clock = Date.parse("2026-12-04T10:00:30-05:00");
+    w.t.ctx.deps.now = () => clock;
+    w.looks = 0;
+    w.change = () => {};
+    w.t.ctx.deps.wait = async (ms) => {
+      clock += ms;
+      w.looks++;
+      w.change(w.looks);
+    };
+    return w;
+  }
+
+  it("waits on a project its run has marked queued, with no queue entry left, and tells of it once it is made", async () => {
+    const w = waiting([{ n: 2, mode: "hifi", state: { state: "queued", step: "intake", pid: 7001 } }]);
+    w.live.add(7001);
+    w.change = (n) => n === 2 && writeState(w.dirOf(2), { ...readState(w.dirOf(2)), state: "storyboard", step: "storyboard" });
+    const r = await reelkit(w, ["wait", FOLDER]);
+    assert.deepEqual([w.looks, r.said], [2, [`Reel 2 (hi-fi, version 1): ${EDIT_SAY.storyboard}`]]);
+  });
+
+  it("never tells of the part's earlier edit when the new one didn't start", async () => {
+    const w = waiting([{ n: 2, mode: "lofi", state: { state: "storyboard", step: "storyboard" } }]);
+    assert.equal((await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "lofi", "--yes"])).code, 0);
+    w.change = (n) => n === 2 && w.live.clear();
+    const r = await reelkit(w, ["wait", FOLDER]);
+    assert.deepEqual([r.said, r.forClaude], [[`Reel 2: ${EDIT_SAY.noStart}`], []]);
+  });
+});

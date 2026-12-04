@@ -1111,13 +1111,20 @@ async function runOnce(ctx, spec, deps, stopped) {
     }
     let made = null;
     if (dir === null) {
+      // The new project is marked queued by this run before its queue entry goes, so that it never reads as no job at all between the two
+      // (a `reelkit wait` looking then would end early: review of #91, finding 2).
+      let marked = true;
       try {
         made = await make(ctx, spec.make, scaffoldDeps);
+        if (isObject(made) && typeof made.dir === "string") {
+          dir = made.dir;
+          marked = markHere({ state: "queued", job, step: from, pid: process.pid, runner, why: "", queuedAt: at });
+        }
       } finally {
         changeQueue(home, (jobs) => jobs.filter((j) => j.id !== entry.id), alive, startOf);
       }
       if (!isObject(made) || typeof made.dir !== "string") return { state: "failed", why: made?.why ?? "not made", step: "", dir: null };
-      dir = made.dir;
+      if (!marked) return unsafe(from);
     }
     const ended = await work(ctx, { dir, job, notes: spec.notes ?? [], from, resume: spec.resume }, { claude, log, every, limit, grace, wait, alive, startOf, facts, run, started: deps.started, sandboxExec: deps.sandboxExec, cutoutReady: deps.cutoutReady, claudeTmp: deps.claudeTmp, runner, signals: deps.signals, stopped });
     return { ...ended, dir, ...(made ? { made } : {}) };

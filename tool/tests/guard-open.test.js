@@ -458,6 +458,11 @@ describe("the open guard, III: Bash", () => {
     for (const command of [`${EDIT} guide "Pricing talk" tell --now`, `${EDIT} guide "Pricing talk"`, `${EDIT} guide tell`, `${EDIT} finish "Pricing talk"`]) assert.deepEqual(await bash(command, { run_in_background: true }), ALONE, command);
     assert.equal((await bash(`${EDIT} episodes`, { run_in_background: false })).decision, "allow");
   });
+  it("lets Reel Kit's wait run in the background, and nothing else of reelkit (review of #91, finding 1)", async () => {
+    assert.equal((await bash(`${EDIT} reelkit wait "Pricing talk"`, { run_in_background: true })).decision, "allow");
+    assert.equal((await bash(`${EDIT} reelkit wait Talk`, { run_in_background: true })).decision, "allow");
+    for (const command of [`${EDIT} reelkit wait`, `${EDIT} reelkit "Pricing talk" wait`, `${EDIT} reelkit wait "Pricing talk" --now`, `${EDIT} reelkit status "Pricing talk"`, `${EDIT} reelkit start "Pricing talk" main --mode hifi --yes`, `${EDIT} reelkit --now wait "Pricing talk"`]) assert.deepEqual(await bash(command, { run_in_background: true }), ALONE, command);
+  });
   it("refuses edit.js with no words after it", async () => {
     assert.deepEqual(await bash(EDIT), ALONE);
     assert.deepEqual(await bash(`${EDIT} `), ALONE);

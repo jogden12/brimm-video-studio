@@ -576,6 +576,7 @@ export const EDIT_SAY = Object.freeze({
   unread: "what it is at can't be read: ask Jason.",
   notHere: "its project isn't on this Mac.",
   didNotStart: (why) => `its Reel Kit edit didn't start. ${why}`,
+  noStart: "its Reel Kit edit didn't start: say it again, or ask Jason.",
   waited: "It waited hours for this Mac while another Reel Kit job held it: say it again.",
   dropIt: "Drop it in the folder that just opened.",
   busyFolder: "It is being made right now, so the folder for it wasn't opened: once it waits for you, say \"how are the Reel Kit edits going?\" again and that folder opens.",
@@ -1746,9 +1747,23 @@ function tellEnded(ctx, h, folder, key, line, unnamed = EDIT_SAY.endedSomewhere)
 /** The parts of the episode with a Reel Kit edit queued or at work: those in the queue record whose project is not made yet, and those whose
     newest edit's status is busy. */
 function busyParts(ctx, found, record) {
-  const keys = new Set(queuedOf(ctx.home, record.id, ctx.alive, kitOf(ctx).startOf ?? processStart).map((j) => j.key));
-  for (const edit of newestEdits(ctx, found, record)) if (isBusy(statusFor(ctx, edit.dir))) keys.add(edit.key);
-  return [...keys];
+  return [...busyFloors(ctx, found, record).keys()];
+}
+
+/** The parts with an edit queued or at work now, each with the lowest version that edit can be: a part in the queue with no project yet
+    is a version after its newest (or the version its entry names), one at work is its newest. A wait tells only of an edit at least that
+    new, never the part's earlier one (review of #91, finding 2). */
+function busyFloors(ctx, found, record) {
+  const versionOf = (edit) => (edit && Number.isInteger(edit.version) ? edit.version : 0);
+  const newest = new Map(newestEdits(ctx, found, record).map((edit) => [edit.key, edit]));
+  const floors = new Map();
+  for (const j of queuedOf(ctx.home, record.id, ctx.alive, kitOf(ctx).startOf ?? processStart)) {
+    floors.set(j.key, Number.isInteger(j.version) ? j.version : versionOf(newest.get(j.key)) + 1);
+  }
+  for (const edit of newest.values()) {
+    if (isBusy(statusFor(ctx, edit.dir))) floors.set(edit.key, Math.min(floors.get(edit.key) ?? Infinity, versionOf(edit)));
+  }
+  return floors;
 }
 
 /** Each part's newest edit (by its version). */
@@ -1768,7 +1783,8 @@ function newestEdits(ctx, found, record) {
 async function waitCommand(ctx, words, h) {
   const got = h.episodeFor(ctx, words, { newerEnds: 1 });
   if (!got.found) return got.code;
-  const watched = busyParts(ctx, got.found, got.record);
+  const floors = busyFloors(ctx, got.found, got.record);
+  const watched = [...floors.keys()];
   if (!watched.length) {
     ctx.say(EDIT_SAY.nothingMade);
     return 0;
@@ -1801,7 +1817,10 @@ async function waitCommand(ctx, words, h) {
       ctx.say(`${partSaid(key)}: ${EDIT_SAY.didNotStart(result.why)}`);
       continue;
     }
-    if (!edit) continue;
+    if (!edit || (Number.isInteger(edit.version) ? edit.version : 0) < floors.get(key)) {
+      ctx.say(`${partSaid(key)}: ${EDIT_SAY.noStart}`);
+      continue;
+    }
     const state = edit.dir === null ? null : readState(edit.dir);
     ctx.say(`${editSaid(edit.key, edit.mode, edit.version)}: ${stateLine(statusFor(ctx, edit.dir), state, edit.dir)}`);
     if (edit.slug !== "") ctx.say(`${FOR_CLAUDE}${edit.slug}`);
