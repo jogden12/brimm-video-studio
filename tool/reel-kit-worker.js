@@ -288,6 +288,9 @@ export function dequeue(home, id, alive = isRunning, startOf = processStart) {
   changeQueue(home, (jobs) => jobs.filter((j) => j.id !== id), alive, startOf);
 }
 
+/** Every queued job on this Mac whose project is not made yet, oldest first: none whose run is no longer running (queuedBy). */
+export const queuedAll = (home, alive = isRunning, startOf = processStart) => readQueue(home).filter((j) => queuedBy(j, alive, startOf));
+
 /** The queued jobs of the episode `episode` whose projects are not made yet, oldest first: none whose run is no longer running (queuedBy). */
 export const queuedOf = (home, episode, alive = isRunning, startOf = processStart) => readQueue(home).filter((j) => j.episode === episode && queuedBy(j, alive, startOf));
 

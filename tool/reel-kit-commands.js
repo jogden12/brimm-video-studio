@@ -13,13 +13,18 @@
 // And her edits (plan Task 11), each naming an episode, so each goes through the gate (gate.js namesNoEpisode: only `install`, `status`
 // alone and `style` name none) and is refused for every record it holds and every session, cleared or not:
 //
-//   reelkit start "<episode>" main|reel <n> [reel <n> …] --mode <mode>
+//   reelkit start "<episode>" main|reel <n> [reel <n> …] --mode <mode> [--yes]
 //                                          an edit of each part, after startWhy for every one (the mode is always asked when missing, and
-//                                          nothing starts): one detached job per part, each put in the queue record (the worker's enqueue)
+//                                          nothing starts). Without --yes it starts nothing: it says how long each part's first edit takes
+//                                          in each mode (reel-kit-estimate.js), the mode asked for first, for her chat to ask before anything
+//                                          is queued (Jason, 4 Dec 2026). With it: one detached job per part, each put in the queue record (the worker's enqueue)
 //                                          before this returns, with the pid of the run it started, so that a second ask is refused while
 //                                          the first waits. The project is made inside the queued job (scaffold, under the Mac's worker
 //                                          lock), and the record's entry (entryOf) is written there, once it is made.
-//   reelkit status "<episode>"             each edit's state, its step and the worker's guess of the time left, and Reel Kit's NEEDS in its
+//   reelkit wait "<episode>"               her chat's wait, in the background, for the edits queued or at work to end: then each one's
+//                                          line, as status says it. At most three hours.
+//   reelkit status "<episode>"             each edit's state, its step and the time its first edit takes and has left (Studio's own
+//                                          estimate; the worker's guess for its other jobs), and Reel Kit's NEEDS in its
 //                                          own words, with the edit's from-you/ folder opened in Finder for them once the edit waits for
 //                                          her (while it is being made the folder is named, not made or opened).
 //   reelkit note "<episode>" <slug> <beat> "<text>"
@@ -82,7 +87,8 @@ import { clearAnswers, processesNow, stopCall } from "./reel-kit-hf.js";
 import { pinned, unpinned } from "./reel-kit-state.js";
 import { localPageFile, localPageNow, macStarted, noteShown } from "./busy.js";
 import { CUTOUT_LEFT_OUT } from "./reel-kit-worker-tools.js";
-import { JOBS, dequeue, enqueue, macLock, markOpened, noteOwnFile, processStart, queuedOf, runJob, statusOf, stopLeftOver, stoppedLine, sweepProject, wasOpened } from "./reel-kit-worker.js";
+import { MODEL, aboutMinutes, editMinutes, lengthSaid, leftSaid, progressOf, secondsOf, timed } from "./reel-kit-estimate.js";
+import { JOBS, dequeue, enqueue, macLock, markOpened, noteOwnFile, processStart, queuedAll, queuedOf, runJob, statusOf, stopLeftOver, stoppedLine, sweepProject, wasOpened } from "./reel-kit-worker.js";
 import { RENDER_SAY, renderReelKit, renderWhy, renderedChanged, renderingBy } from "./reel-kit-render.js";
 import { ownFacts, writeWhole as writeFileWhole } from "./reel-kit-worker-own.js";
 import { appOf, episodeWork, exportsWords, factsOf } from "./settings.js";
@@ -538,6 +544,11 @@ const editSaid = (key, mode, version) => `${partSaid(key)} (${MODE_SAID[mode] ??
 const partLower = (key) => (key === "main" ? "the main video" : `Reel ${key.slice(5)}`);
 /** What a banner about an edit that ended badly asks her to say. */
 const SEE_WHY = `Say "how are the Reel Kit edits going?" to see why.`;
+/** What a banner that an edit is ready asks her to say, and where. */
+const SHOW_IT = `say "show me the storyboard" in your BRIMM Video chat to see it.`;
+/** How long `reelkit wait` waits at most, and how often it looks. */
+const WAIT_MOST_MS = 3 * 60 * 60 * 1000;
+const WAIT_LOOK_MS = 15000;
 /** The phrase she says to follow her edits. */
 const FOLLOW = `Say "how are the Reel Kit edits going?" to follow them.`;
 
@@ -552,6 +563,11 @@ export const EDIT_SAY = Object.freeze({
   follow: FOLLOW,
   none: "This video has no Reel Kit edits yet.",
   waiting: "waiting for its turn.",
+  waitingFor: (minutes) => `waiting for its turn. Once it starts, it will take about ${minutes} minutes.`,
+  macBusy: "This Mac is busy with another Reel Kit job just now, so this one starts once that's done.",
+  oneAtATime: "This Mac makes one Reel Kit edit at a time, and you can carry on while it works.",
+  noLength: (key) => `How long ${partLower(key)} is can't be read, so how long its edit takes can't be said.`,
+  beingMade: (step) => `being made, at ${step || "its start"}.`,
   working: (step, left) => `being made, at ${step || "its start"}${left ? `: about ${left} minute${left === 1 ? "" : "s"} left, by Reel Kit's own guess` : ""}.`,
   storyboard: `its storyboard is made: say "show me the storyboard" to see it.`,
   pageGo: `its storyboard is made, and you said go on its page: say "go" to have it built.`,
@@ -608,6 +624,10 @@ export const EDIT_SAY = Object.freeze({
   endedEdit: (key, title) => `Reel Kit couldn't finish its edit of ${partLower(key)} of "${title}". ${SEE_WHY}`,
   endedRender: (key, title) => `Reel Kit couldn't render ${partLower(key)} of "${title}". ${SEE_WHY}`,
   endedSomewhere: "A Reel Kit edit on this Mac couldn't be finished: ask Jason.",
+  readyEdit: (key, mode, title) => `Your ${MODE_SAID[mode] ?? "Reel Kit"} edit of ${partLower(key)} of "${title}" is ready: ${SHOW_IT}`,
+  readySomewhere: `A Reel Kit edit on this Mac is ready: ${SHOW_IT}`,
+  stillMade: `It's still being made after ${WAIT_MOST_MS / 3600000} hours. Say "how are the Reel Kit edits going?" to see where it is.`,
+  nothingMade: "No Reel Kit edit of this video is being made just now.",
   openedNoChange: (name) => `${name} was opened in HyperFrames, so Reel Kit won't change it: further Reel Kit changes go into a new edit of the same part, and this one stays as it is.`
 });
 
@@ -711,6 +731,70 @@ function editsOf(ctx, found, record) {
   });
 }
 
+// --- How long an edit takes (reel-kit-estimate.js; Jason, 4 Dec 2026) ---
+
+/** Whose length is said: her video, or the Reel by its number. */
+const lengthOf = (key, seconds) => `${key === "main" ? "Your video" : partSaid(key)} is ${lengthSaid(seconds)} long`;
+/** The words after a time from a mode not yet timed. */
+const roughOf = (mode) => (timed(mode) ? "" : ` (a rough guess until a ${MODE_SAID[mode]} edit has been timed)`);
+/** The modes not yet timed, as one sentence, or "". */
+function roughModes() {
+  const untimed = Object.keys(MODEL).filter((m) => !timed(m)).map((m) => MODE_SAID[m]);
+  if (!untimed.length) return "";
+  return untimed.length === 1 ? ` ${capital(untimed[0])} is a rough guess until one has been timed.` : ` ${capital(listed(untimed))} are rough guesses until an edit of each has been timed.`;
+}
+
+/** What a start without a yes says of the part `key` of `seconds`: its length, then the first edit's time in `mode`, then in the others. */
+export function startEstimate(key, mode, seconds) {
+  const about = (m) => aboutMinutes(editMinutes(m, seconds));
+  const others = Object.keys(MODEL).filter((m) => m !== mode).map((m) => `${MODE_SAID[m]} about ${about(m)}`);
+  return `${lengthOf(key, seconds)}. A ${MODE_SAID[mode]} edit will take about ${about(mode)} minutes; ${listed(others)}.${roughModes()}`;
+}
+
+/** What `status` says of a first edit being made, the part `key` of `seconds` in `mode`: its time, and what is left (`progress`, from
+    progressOf) or that it is taking longer than usual; only its time when `progress` is null. */
+export function workingEstimate(key, mode, seconds, progress) {
+  const minutes = aboutMinutes(progress ? progress.total : editMinutes(mode, seconds));
+  if (progress?.late) return `${lengthOf(key, seconds)}, so the first edit usually takes about ${minutes} minutes${roughOf(mode)}. It's taking longer than usual: there's no need to do anything.`;
+  return `${lengthOf(key, seconds)}, so the first edit will take about ${minutes} minutes${roughOf(mode)}${progress ? `: ${leftSaid(progress.left)} left` : ""}.`;
+}
+
+/** The minutes since the edit's worker began, by studio.json (`workerStart`, as ps says a start, else `madeAt`), or null. */
+function elapsedOf(ctx, state) {
+  const at = [state?.workerStart, state?.madeAt].map((t) => (typeof t === "string" ? Date.parse(t) : NaN)).find(Number.isFinite);
+  return at === undefined ? null : Math.max(0, (ctx.now() - at) / 60000);
+}
+
+/** Whether the cutout counts for an edit at `step` in the project `dir`: until the cut step is over, and after it only when its matte is
+    there (looked at, never followed). */
+function cutoutCounts(dir, step) {
+  if (JOBS.edit.indexOf(step) <= JOBS.edit.indexOf("cut")) return true;
+  return ["assets", "public"].some((place) => {
+    try {
+      lstatSync(join(dir, place, "subject.webm"));
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+
+/** `status`'s line for an edit at work: the step, then, for a first edit whose length can be read, Studio's estimate; for its other jobs
+    the worker's own guess, as before. */
+function workingLines(ctx, record, edit, status, state) {
+  const seconds = secondsOf(record, edit.key);
+  if (state?.job !== "edit" || seconds === null || !Object.hasOwn(MODEL, edit.mode)) return [EDIT_SAY.working(status.step, status.minutesLeft)];
+  const elapsed = elapsedOf(ctx, state);
+  const progress = elapsed === null ? null : progressOf({ mode: edit.mode, seconds, cutout: cutoutCounts(edit.dir, status.step), step: status.step, elapsed });
+  return [EDIT_SAY.beingMade(status.step), workingEstimate(edit.key, edit.mode, seconds, progress)];
+}
+
+/** `status`'s word for an edit waiting for its turn: with its time, when its length can be read. */
+function waitingWord(record, key, mode) {
+  const seconds = secondsOf(record, key);
+  return seconds === null || !Object.hasOwn(MODEL, mode) ? EDIT_SAY.waiting : EDIT_SAY.waitingFor(aboutMinutes(editMinutes(mode, seconds)));
+}
+
 /** Where an edit is: the worker's statusOf of its folder, or null. */
 const statusFor = (ctx, dir) => (dir === null ? null : statusOf(dir, ctx.alive, kitOf(ctx).startOf ?? processStart));
 /** Whether an edit is queued or at work. */
@@ -745,12 +829,14 @@ function keysOf(words) {
 }
 
 /** The words of `start` after its episode: its parts and its mode word (`--mode <word>`, which may be left out: it is asked). */
-function startWords(words) {
+function startWords(all) {
+  const yes = all.includes("--yes");
+  const words = all.filter((w) => w !== "--yes");
   const at = words.indexOf("--mode");
   const mode = at < 0 ? undefined : words[at + 1];
   if (at >= 0 && (mode === undefined || words.indexOf("--mode", at + 1) >= 0)) return null;
   const keys = keysOf(at < 0 ? words : [...words.slice(0, at), ...words.slice(at + 2)]);
-  return keys && keys.length ? { keys, mode } : null;
+  return keys && keys.length ? { keys, mode, yes } : null;
 }
 
 /** "" when this Mac's Reel Kit may run a job (reel-kit-install.js reelKitReady), else her line: being set up (an install runs, or
@@ -802,6 +888,17 @@ async function startCommand(ctx, words, h) {
   if (unready) {
     ctx.say(unready);
     return 1;
+  }
+  // Without her yes nothing is queued: each part's time in each mode, for her chat to ask before it starts (Jason, 4 Dec 2026).
+  if (!asked.yes) {
+    for (const key of asked.keys) {
+      const seconds = secondsOf(record, key);
+      ctx.say(seconds === null ? EDIT_SAY.noLength(key) : startEstimate(key, mode, seconds));
+    }
+    const startOfRun = kitOf(ctx).startOf ?? processStart;
+    if (runningRun(ctx.home, "", ctx.alive, macLock(ctx.home), startOfRun) || queuedAll(ctx.home, ctx.alive, startOfRun).length) ctx.say(EDIT_SAY.macBusy);
+    ctx.say(EDIT_SAY.oneAtATime);
+    return 0;
   }
   // Each part is put in the queue before its run is started (under this run's pid, then the run's own, each with its start: a number is
   // used again, seam-1), so that a queue that can't be changed starts nothing, and a run that could not be started is taken out of it again.
@@ -914,13 +1011,19 @@ async function editStatus(ctx, words, h) {
     ctx.say(EDIT_SAY.none);
     return 0;
   }
-  for (const job of waiting) ctx.say(`${editSaid(job.key, job.mode)}: ${EDIT_SAY.waiting}`);
+  for (const job of waiting) ctx.say(`${editSaid(job.key, job.mode)}: ${waitingWord(record, job.key, job.mode)}`);
   for (const result of unstarted) ctx.say(`${partSaid(result.key)}: ${EDIT_SAY.didNotStart(result.why)}`);
   for (const edit of edits) {
     const status = statusFor(ctx, edit.dir);
     const state = edit.dir === null ? null : readState(edit.dir);
     const shown = status && status.state === "storyboard" ? { ...status, pageGo: wentAhead(edit.dir) } : status;
-    ctx.say(`${editSaid(edit.key, edit.mode, edit.version)}: ${renderingNow(ctx, state) ? EDIT_SAY.renderingNow : stateLine(shown, state, edit.dir)}`);
+    const rendering = renderingNow(ctx, state);
+    const lines = rendering ? [EDIT_SAY.renderingNow]
+      : status?.state === "working" ? workingLines(ctx, record, edit, status, state)
+      : status?.state === "queued" ? [waitingWord(record, edit.key, edit.mode)]
+      : [stateLine(shown, state, edit.dir)];
+    ctx.say(`${editSaid(edit.key, edit.mode, edit.version)}: ${lines[0]}`);
+    for (const line of lines.slice(1)) ctx.say(line);
     // For her chat alone: the edit's id, which every other edit word names it by (her skill's <edit>).
     if (edit.slug !== "") ctx.say(`${FOR_CLAUDE}${edit.slug}`);
     const needs = (status?.needs ?? []).filter((n) => n && typeof n.text === "string" && typeof n.beat === "string");
@@ -1558,6 +1661,7 @@ async function startNow(ctx, { found, record }, [key, mode, id, ...more], h) {
   }
   ctx.say(`Reel Kit's edit of ${key} ended ${ended.state}${ended.why ? ` (${ended.why})` : ""}.`);
   if (editEndedBadly(ended)) tellEnded(ctx, h, found.name, key, EDIT_SAY.endedEdit);
+  if (ended.state === "storyboard") tellEnded(ctx, h, found.name, key, (k, title) => EDIT_SAY.readyEdit(k, mode, title), EDIT_SAY.readySomewhere);
   return ended.state === "storyboard" ? 0 : 1;
 }
 
@@ -1612,6 +1716,7 @@ async function editNow(ctx, { found, record }, job, [slug, ...more], h) {
   const ended = await runJob(ctx, spec, jobDeps(ctx, { inLock }));
   ctx.say(`Reel Kit's ${job} of ${slug} ended ${ended.state}${ended.why ? ` (${ended.why})` : ""}.`);
   if (editEndedBadly(ended)) tellEnded(ctx, h, found.name, edit.key, EDIT_SAY.endedEdit);
+  if (ended.state === "storyboard") tellEnded(ctx, h, found.name, edit.key, (k, title) => EDIT_SAY.readyEdit(k, edit.mode, title), EDIT_SAY.readySomewhere);
   return ["storyboard", "ready"].includes(ended.state) ? 0 : 1;
 }
 
@@ -1627,15 +1732,81 @@ const renderEndedBadly = (ended) => !ended.ok && ended.why !== RENDER_SAY.busy;
 /** Tell her, in one banner on this Mac (ctx.deps.notify, else unedited.js banner, which a failure to show changes nothing of), that the
     detached half's job of `key` ended badly: `line(key, title)`, the video named by its own name as the record holds it now, found again
     through the gate; when the gate refuses it by now, or it has no name, the banner names no video. Nothing leaves the Mac, and a
-    session never gets a Reel Kit edit. */
-function tellEnded(ctx, h, folder, key, line) {
+    session never gets a Reel Kit edit. A storyboard made is told the same way (Jason, 4 Dec 2026), `unnamed` its line naming no video. */
+function tellEnded(ctx, h, folder, key, line, unnamed = EDIT_SAY.endedSomewhere) {
   try {
     const again = h.episodeFor({ ...ctx, say: () => {} }, [folder], { newerEnds: 1 });
     const title = again.found && typeof again.record?.name?.text === "string" ? again.record.name.text.trim() : "";
-    (ctx.deps?.notify || banner)(title ? line(key, title) : EDIT_SAY.endedSomewhere);
+    (ctx.deps?.notify || banner)(title ? line(key, title) : unnamed);
   } catch {
     // A banner is a courtesy: `reelkit status` and the guide say it all the same.
   }
+}
+
+/** The parts of the episode with a Reel Kit edit queued or at work: those in the queue record whose project is not made yet, and those whose
+    newest edit's status is busy. */
+function busyParts(ctx, found, record) {
+  const keys = new Set(queuedOf(ctx.home, record.id, ctx.alive, kitOf(ctx).startOf ?? processStart).map((j) => j.key));
+  for (const edit of newestEdits(ctx, found, record)) if (isBusy(statusFor(ctx, edit.dir))) keys.add(edit.key);
+  return [...keys];
+}
+
+/** Each part's newest edit (by its version). */
+function newestEdits(ctx, found, record) {
+  const newest = new Map();
+  for (const edit of editsOf(ctx, found, record)) {
+    const had = newest.get(edit.key);
+    if (!had || (Number.isInteger(edit.version) ? edit.version : 0) > (Number.isInteger(had.version) ? had.version : 0)) newest.set(edit.key, edit);
+  }
+  return [...newest.values()];
+}
+
+/** `reelkit wait "<episode>"`: run by her chat in the background after her yes starts an edit (Jason, 4 Dec 2026), so that her chat is told
+    when it ends. The parts with an edit queued or at work now are looked at again every WAIT_LOOK_MS, the episode found again through the
+    gate each time, until none of them is; then each one's line, as `status` says it (with its id for her chat), or, for one whose start
+    made no project, why. After WAIT_MOST_MS it says it is still being made. With nothing being made, it says so at once. Writes nothing. */
+async function waitCommand(ctx, words, h) {
+  const got = h.episodeFor(ctx, words, { newerEnds: 1 });
+  if (!got.found) return got.code;
+  const watched = busyParts(ctx, got.found, got.record);
+  if (!watched.length) {
+    ctx.say(EDIT_SAY.nothingMade);
+    return 0;
+  }
+  const sleep = ctx.deps?.wait || ((ms) => new Promise((done) => setTimeout(done, ms)));
+  const start = ctx.now();
+  let now = got;
+  for (;;) {
+    if (ctx.now() - start >= WAIT_MOST_MS) {
+      ctx.say(EDIT_SAY.stillMade);
+      return 0;
+    }
+    await sleep(WAIT_LOOK_MS);
+    const heard = [];
+    now = h.episodeFor({ ...ctx, say: (line) => heard.push(line) }, [got.found.name], { newerEnds: 1 });
+    if (!now.found) {
+      for (const line of heard) ctx.say(line);
+      return now.code;
+    }
+    const busy = busyParts(ctx, now.found, now.record);
+    if (!watched.some((key) => busy.includes(key))) break;
+  }
+  const { found, record } = now;
+  const edits = newestEdits(ctx, found, record);
+  const unstarted = startResults(ctx.home, found.name, record);
+  for (const key of watched) {
+    const result = unstarted.find((r) => r.key === key);
+    const edit = edits.find((e) => e.key === key);
+    if (result) {
+      ctx.say(`${partSaid(key)}: ${EDIT_SAY.didNotStart(result.why)}`);
+      continue;
+    }
+    if (!edit) continue;
+    const state = edit.dir === null ? null : readState(edit.dir);
+    ctx.say(`${editSaid(edit.key, edit.mode, edit.version)}: ${stateLine(statusFor(ctx, edit.dir), state, edit.dir)}`);
+    if (edit.slug !== "") ctx.say(`${FOR_CLAUDE}${edit.slug}`);
+  }
+  return 0;
 }
 
 /** The jobs the detached half runs. */
@@ -1669,7 +1840,7 @@ export async function reelkitCommand(ctx, rest = [], { help = "", episodeFor, sa
   if (word === "install") return installCommand(ctx, more, help);
   if (word === "status" && more.length === 0) return statusCommand(ctx);
   if (word === "--now" && more[0] === "install") return installNow(ctx, more.slice(1), help);
-  const episodeWords = { start: startCommand, status: editStatus, note: noteCommand, go: goCommand, revise: reviseCommand, resume: resumeCommand, render: renderCommand, storyboard: storyboardCommand, app: appCommand };
+  const episodeWords = { start: startCommand, status: editStatus, note: noteCommand, go: goCommand, revise: reviseCommand, resume: resumeCommand, render: renderCommand, storyboard: storyboardCommand, app: appCommand, wait: waitCommand };
   if (typeof episodeFor === "function" && typeof save === "function") {
     if (word === "--now") return jobNow(ctx, more, h);
     if (Object.hasOwn(episodeWords, word) && more.length && !more[0].startsWith("--")) return episodeWords[word](ctx, more, h);

@@ -265,7 +265,7 @@ describe("opening a Reel Kit edit in the app", () => {
     assert.deepEqual([refused.code, refused.said], [1, [EDIT_SAY.openedNoChange(NAME)]]);
     assert.deepEqual(unchanged.t.started, []);
 
-    const start = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "lofi"]);
+    const start = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "lofi", "--yes"]);
     assert.equal(start.code, 0, start.said.join("\n"));
     assert.equal(start.said[0], "Reel 2 is in the queue for a lo-fi Reel Kit edit.");
     const words = w.t.started.map(([, args]) => args.slice(2));
