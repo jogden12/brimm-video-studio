@@ -421,7 +421,9 @@ export const HELP = `The command line for episodes on this Mac. Claude runs it f
                                         three hours
   node edit.js reelkit status "<episode>"
                                         each Reel Kit edit of it: where it is, and what Reel Kit needs from her, with the
-                                        folder to drop it in opened in Finder
+                                        folder to drop it in opened in Finder once for each need
+  node edit.js reelkit folder "<episode>" <edit>
+                                        that folder opened in Finder again, when she asks for it
   node edit.js reelkit note "<episode>" <edit> <beat>|all "<note>"
                                         her note on a beat of an edit's storyboard, or on all of it, as she said it
   node edit.js reelkit go "<episode>" <edit>

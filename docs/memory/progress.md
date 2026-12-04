@@ -13,6 +13,13 @@ Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cu
 - The cutout's limit grows with its footage (15 s for each second and 3 minutes more, never past `HF_MS`; Studio's own ffprobe; 11 minutes when unread), and the estimate counts the cutout at 12 s for each second (Jason, 4 Dec: "Yes, scale it").
 - Still open: the worker's 4-hour limit (`WORKER_MS`) cuts off an edit of a video past about 16 minutes (hi-fi), and the wait gives up at 3 hours; for Jason.
 
+## 2026-12-04: RK7's storyboard fixes, PR #92, merged (251f7159)
+
+- WORKER.md: the worker never judges a take's subject or its fit with the brand (Jason: a lifestyle video may come); NEEDS only for material the edit can't be made without. Words are plain: no HTML or `style`, colour only by Reel Kit's names, `color="ink"` over a pale wall.
+- The cut: right after `storyboard.py` the worker makes `storyboard/cut.mp4` (360 wide, with `master.wav`, about 0.5 MB for RK7's 32 s); `stagePage` stages it when not older than the page and puts a player under the header. It is the a-roll with the mix, without cards or type.
+- `stagePage` cleans escaped markup out of every page's notes. The shipped STYLE.md got the brand's "over the picture" rule; packs already hers keep their own (gotchas).
+- The player's words (CUT_WORDS) and the status line for the folder: approved by Jason on 4 Dec. Open: the kit's hook line is Sand over the picture, which the brand forbids (no colour option in the kit).
+
 ## 2026-12-04: a Reel Kit edit's time, said before it starts and while it is made, PR #91, merged on Jason's yes (6901bb1e)
 
 - `reelkit start` without `--yes` says each mode's time and queues nothing; her skill asks Hi-fi / Lo-fi / Showcase / Not now; `reelkit status` says the first edit's time and what is left, or that it is taking longer than usual (`tool/reel-kit-estimate.js`; decisions.md "Reel Kit: how long an edit takes").

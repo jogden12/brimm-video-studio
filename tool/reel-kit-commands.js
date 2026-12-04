@@ -26,7 +26,9 @@
 //   reelkit status "<episode>"             each edit's state, its step and the time its first edit takes and has left (Studio's own
 //                                          estimate; the worker's guess for its other jobs), and Reel Kit's NEEDS in its
 //                                          own words, with the edit's from-you/ folder opened in Finder for them once the edit waits for
-//                                          her (while it is being made the folder is named, not made or opened).
+//                                          her (while it is being made the folder is named, not made or opened). It opens once for each
+//                                          need it hasn't opened for (fromYouFile, out of the worker's reach); after that it is only named.
+//   reelkit folder "<episode>" <slug>      the edit's from-you/ folder opened in Finder, when she asks for it.
 //   reelkit note "<episode>" <slug> <beat> "<text>"
 //                                          her note on a beat (p<digits>) or on all of it, as she said it, at most 4,000 characters, added to
 //                                          Reel Kit's own <project>/storyboard/notes.json as { beat, text, at }, written whole.
@@ -68,7 +70,7 @@
 // (the pin of the version in use), `unzip` (readDrop's), `programs`, `fetch`, `run` and `keepAwake`; and for a render, `render` (in place
 // of renderReelKit) or renderReelKit's own `sandboxExec`.
 import { spawn, spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { KEPT, NOT_SET_UP as APP_NOT_SET_UP, byReelKit, openOnly } from "./app.js";
@@ -583,6 +585,7 @@ export const EDIT_SAY = Object.freeze({
   noStart: "its Reel Kit edit didn't start: say it again, or ask Jason.",
   waited: "It waited hours for this Mac while another Reel Kit job held it: say it again.",
   dropIt: "Drop it in the folder that just opened.",
+  openedBefore: "Drop it in its folder, which opened for you before: say \"open the folder for it\" to open it again.",
   busyFolder: "It is being made right now, so the folder for it wasn't opened: once it waits for you, say \"how are the Reel Kit edits going?\" again and that folder opens.",
   pageStillUp: "Your storyboard is still open on this Mac and couldn't be closed, so nothing was started: ask Jason.",
   pageBusy: "Your storyboard is being opened or closed on this Mac just now: say that again in a moment.",
@@ -991,6 +994,56 @@ function openFromYou(ctx, dir, status) {
   }
 }
 
+/** Which needs each edit's from-you/ folder was opened for, in Application Support, out of the worker's reach: { opened: { <slug>:
+    [sha256 of a need's text] } }. So `status` opens it once for a need, never on every ask (RK7, 4 December). */
+export const fromYouFile = (home) => join(home, "Library", "Application Support", "BRIMM Video", "reel-kit-from-you.json");
+const needKey = (text) => createHash("sha256").update(String(text)).digest("hex");
+/** The record, { opened: {} } when there is none or it can't be read. */
+function readFromYou(home) {
+  try {
+    const got = JSON.parse(readFileSync(fromYouFile(home), "utf8"));
+    return got !== null && typeof got === "object" && got.opened !== null && typeof got.opened === "object" && !Array.isArray(got.opened) ? got : { opened: {} };
+  } catch {
+    return { opened: {} };
+  }
+}
+/** Whether every one of `texts` is one the folder of the edit `slug` was opened for. */
+const folderOpenedFor = (home, slug, texts) => {
+  const had = readFromYou(home).opened[slug];
+  return Array.isArray(had) && texts.every((text) => had.includes(needKey(text)));
+};
+/** Record that the folder of the edit `slug` was opened for `texts`, written whole; nothing it does can fail `status`. */
+function markFolderOpened(home, slug, texts) {
+  try {
+    const record = readFromYou(home);
+    const had = Array.isArray(record.opened[slug]) ? record.opened[slug] : [];
+    record.opened[slug] = [...new Set([...had, ...texts.map(needKey)])].slice(-200);
+    const file = fromYouFile(home);
+    mkdirSync(dirname(file), { recursive: true });
+    const writing = `${file}.${process.pid}.writing`;
+    writeFileSync(writing, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
+    renameSync(writing, file);
+  } catch {
+    // Opened again at the next ask.
+  }
+}
+
+/** What is at the project's from-you/, looked at from the project itself (reel-kit-state.js pinned), with no link followed: "folder" (a
+    folder of its own), "none", or "other" (a link, a file, or a project that can't be gone into). */
+function fromYouThere(dir) {
+  try {
+    return pinned(dir, () => {
+      try {
+        return lstatSync("from-you").isDirectory() ? "folder" : "other";
+      } catch (e) {
+        return e.code === "ENOENT" ? "none" : "other";
+      }
+    });
+  } catch {
+    return "other";
+  }
+}
+
 /** Whether the edit whose studio.json says `state` is marked rendering by a run that still runs (her chat's mark, or the render's own), by
     its pid and, when recorded, its start (reel-kit-render.js renderingBy). */
 const renderingNow = (ctx, state) => renderingBy(state, (pid) => Boolean(ctx.alive?.(pid)), kitOf(ctx).startOf ?? processStart);
@@ -1072,7 +1125,25 @@ async function editStatus(ctx, words, h) {
     if (!needs.length) continue;
     for (const need of needs) ctx.say(`  ${need.beat}: ${need.text}`);
     // The worker's line for an edit made without the cutout asks her for nothing to send (cutout-serve-1): no folder for it alone.
-    if (needs.some((need) => !Object.values(CUTOUT_LEFT_OUT).includes(need.text))) ctx.say(openFromYou(ctx, edit.dir, status));
+    const wanted = needs.filter((need) => !Object.values(CUTOUT_LEFT_OUT).includes(need.text)).map((need) => need.text);
+    if (!wanted.length) continue;
+    // Opened once for each need, then only named (RK7): opened again for a need it hasn't been opened for, or when she asks. Only once
+    // the edit waits for her: while it is queued or made (a revise keeps its needs), openFromYou says so and opens nothing. A folder
+    // named as opened is still the project's own folder, never a link (else it says it couldn't be opened); one taken away is made again.
+    if (!isBusy(status) && edit.slug !== "" && folderOpenedFor(ctx.home, edit.slug, wanted)) {
+      const there = fromYouThere(edit.dir);
+      if (there === "folder") {
+        ctx.say(EDIT_SAY.openedBefore);
+        continue;
+      }
+      if (there === "other") {
+        ctx.say(EDIT_SAY.noFolder);
+        continue;
+      }
+    }
+    const said = openFromYou(ctx, edit.dir, status);
+    if (said === EDIT_SAY.dropIt && edit.slug !== "") markFolderOpened(ctx.home, edit.slug, wanted);
+    ctx.say(said);
   }
   return 0;
 }
@@ -1087,6 +1158,20 @@ function editFor(ctx, words, h) {
     return { code: 1 };
   }
   return { found: got.found, record: got.record, edit, status: statusFor(ctx, edit.dir) };
+}
+
+/** `reelkit folder "<episode>" <slug>`: the edit's from-you/ folder opened in Finder, when she asks for it, as `status` opens it. */
+async function folderCommand(ctx, words, h) {
+  if (words.length !== 2) {
+    ctx.say(h.help);
+    return 2;
+  }
+  const got = editFor(ctx, words, h);
+  if (got.code !== undefined) return got.code;
+  if (got.status === null) return refuse(ctx, EDIT_SAY.notHere);
+  const said = openFromYou(ctx, got.edit.dir, got.status);
+  ctx.say(said);
+  return said === EDIT_SAY.dropIt ? 0 : 1;
 }
 
 /** `reelkit note "<episode>" <slug> <beat> "<text>"`: her note, as she said it, added to Reel Kit's notes file. */
@@ -1962,7 +2047,7 @@ export async function reelkitCommand(ctx, rest = [], { help = "", episodeFor, sa
   if (word === "install") return installCommand(ctx, more, help);
   if (word === "status" && more.length === 0) return statusCommand(ctx);
   if (word === "--now" && more[0] === "install") return installNow(ctx, more.slice(1), help);
-  const episodeWords = { start: startCommand, status: editStatus, note: noteCommand, go: goCommand, revise: reviseCommand, resume: resumeCommand, render: renderCommand, storyboard: storyboardCommand, app: appCommand, wait: waitCommand };
+  const episodeWords = { start: startCommand, status: editStatus, folder: folderCommand, note: noteCommand, go: goCommand, revise: reviseCommand, resume: resumeCommand, render: renderCommand, storyboard: storyboardCommand, app: appCommand, wait: waitCommand };
   if (typeof episodeFor === "function" && typeof save === "function") {
     if (word === "--now") return jobNow(ctx, more, h);
     if (Object.hasOwn(episodeWords, word) && more.length && !more[0].startsWith("--")) return episodeWords[word](ctx, more, h);
