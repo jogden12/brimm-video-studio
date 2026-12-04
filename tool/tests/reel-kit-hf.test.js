@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { realOf as realOfPlace } from "../places.js";
 import { HF_ANSWERS, HF_ASK, PIN, binDir, cutoutHome, kitDir, reelKitEnv, reelKitHome, venvPython } from "../reel-kit.js";
+import { HF_MS, CUTOUT_MS, cutoutLimitFor, footageSeconds } from "../reel-kit-hf.js";
 import { answersDirOf, askDirOf, clearAnswers, groupsIn, groupsUnder, killLeft, processesNow, readAsk, serveHyperframes, stopCall, stopLeft } from "../reel-kit-hf.js";
 import { processStart } from "../reel-kit-worker.js";
 import { isRunning } from "../run.js";
@@ -624,6 +625,58 @@ describe("Studio serves the worker's HyperFrames requests, outside the worker's 
       assert.ok(isRunning(await pidOnceIn(pub, "pid.txt")));
     } finally {
       await s.server.stop();
+    }
+  });
+
+  it("gives a cutout a limit that grows with its footage, read by Studio's own ffprobe (Jason, 4 Dec 2026: \"Yes, scale it\")", async () => {
+    // 15 seconds for each second of footage, and 3 minutes more, never past HF_MS; 11 minutes when the length can't be read.
+    assert.equal(cutoutLimitFor(86.6), Math.round((86.6 * 15 + 180) * 1000), "the 2:06 clip's 86.6-second cut: about 25 minutes");
+    assert.equal(cutoutLimitFor(44), (44 * 15 + 180) * 1000);
+    assert.equal(cutoutLimitFor(1e6), HF_MS);
+    for (const unknown of [null, 0, -3, NaN, Infinity]) assert.equal(cutoutLimitFor(unknown), CUTOUT_MS, String(unknown));
+    assert.equal(CUTOUT_MS, 11 * 60 * 1000);
+    // The serve sets that limit for the cutout from the footage of its own call, and the job's for every other call.
+    const limits = [];
+    const clock = (ms) => {
+      limits.push(ms);
+      return () => {};
+    };
+    const asked = [];
+    const s = serving({ cutout: cutoutSetUp, deps: { clock, cutoutSeconds: (cwd) => (asked.push(cwd), 86.6) } });
+    try {
+      cut(s);
+      const id = s.request(s.project, [...CUTOUT_WORDS]);
+      await until(() => s.answered(id));
+      assert.deepEqual(asked.map((d) => realpathSync(d)), [realpathSync(s.project)]);
+      assert.deepEqual(limits, [cutoutLimitFor(86.6)]);
+    } finally {
+      await s.server.stop();
+    }
+  });
+
+  it("reads the footage's length with ffprobe from the file itself, never through a link, and says null when it can't", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rk-footage-"));
+    try {
+      const file = join(dir, "aroll.mp4");
+      writeFileSync(file, "the cut");
+      const calls = [];
+      const run = (program, args, options) => (calls.push({ program, args, options }), { status: 0, stdout: "86.600000\n", stderr: "" });
+      assert.equal(footageSeconds(file, { ffprobe: "/kit/bin/ffprobe", run }), 86.6);
+      assert.equal(calls[0].program, "/kit/bin/ffprobe");
+      assert.equal(calls[0].args.at(-1), file);
+      assert.ok(calls[0].args.includes("-protocol_whitelist") && calls[0].args[calls[0].args.indexOf("-protocol_whitelist") + 1] === "file", "nothing but the file is opened");
+      assert.ok(calls[0].options.timeout > 0, "given a time limit");
+      for (const said of [{ status: 1, stdout: "", stderr: "x" }, { status: 0, stdout: "N/A\n", stderr: "" }, { status: 0, stdout: "", stderr: "" }, { error: new Error("ENOENT") }]) {
+        assert.equal(footageSeconds(file, { ffprobe: "/kit/bin/ffprobe", run: () => said }), null, JSON.stringify(said));
+      }
+      const link = join(dir, "link.mp4");
+      symlinkSync(file, link);
+      calls.length = 0;
+      assert.equal(footageSeconds(link, { ffprobe: "/kit/bin/ffprobe", run }), null, "a link is never followed");
+      assert.equal(footageSeconds(join(dir, "gone.mp4"), { ffprobe: "/kit/bin/ffprobe", run }), null);
+      assert.deepEqual(calls, []);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

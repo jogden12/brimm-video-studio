@@ -409,20 +409,26 @@ export const HELP = `The command line for episodes on this Mac. Claude runs it f
                                         one in use, and writes its pin for Jason's pull request (reel-kit-commands.js)
   node edit.js reelkit status           how Reel Kit's setup on this Mac is going: at which step, done and what it did, or
                                         why it stopped
-  node edit.js reelkit start "<episode>" main|reel <n> [reel <n> …] --mode hifi|lofi|showcase [--yes]
+  node edit.js reelkit start "<episode>" main|reel <n> [reel <n> …] --mode hifi|lofi|showcase [--cut-retakes] [--yes]
                                         how long each part's edit takes in each mode, starting nothing; with --yes (her
                                         pick), a Reel Kit edit of each part, in the mode she picked (asked when not given),
-                                        each queued and made one at a time on this Mac, detached, up to its storyboard
-  node edit.js reelkit wait "<episode>"
-                                        waits, in the background, for its Reel Kit edits being made to end, then says
-                                        each one's line, as status does; at most three hours
+                                        each queued and made one at a time on this Mac, detached, up to its storyboard;
+                                        every take kept, only the pauses trimmed, unless --cut-retakes (her ask) keeps
+                                        only the last clean take of each line
+  node edit.js reelkit wait "<episode>" [<edit>]
+                                        waits, in the background, for its Reel Kit edits being made, built or rendered to
+                                        end, or for the one edit named, then says each one's line, as status does; at most
+                                        three hours
   node edit.js reelkit status "<episode>"
                                         each Reel Kit edit of it: where it is, and what Reel Kit needs from her, with the
-                                        folder to drop it in opened in Finder
+                                        folder to drop it in opened in Finder once for each need
+  node edit.js reelkit folder "<episode>" <edit>
+                                        that folder opened in Finder again, when she asks for it
   node edit.js reelkit note "<episode>" <edit> <beat>|all "<note>"
                                         her note on a beat of an edit's storyboard, or on all of it, as she said it
   node edit.js reelkit go "<episode>" <edit>
-                                        her go for an edit's storyboard: it is built to render, detached
+                                        her go for an edit's storyboard: it is built, detached, and then she is asked
+                                        whether to render it
   node edit.js reelkit revise "<episode>" <edit>
                                         an edit's next storyboard, made from her notes since the last one, detached
   node edit.js reelkit resume "<episode>" <edit>

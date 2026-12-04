@@ -205,7 +205,7 @@ describe("opening a Reel Kit edit in the app", () => {
     const status = await reelkit(w, ["status", FOLDER]);
     assert.deepEqual(status.said, ["Reel 2 (lo-fi, version 1): it is built and ready to render."]);
     const render = await reelkit(w, ["render", FOLDER, SLUG]);
-    assert.deepEqual([render.code, render.said], [0, [EDIT_SAY.rendering("Reel 2 (lo-fi, version 1)")]]);
+    assert.deepEqual([render.code, render.said], [0, [EDIT_SAY.rendering("Reel 2 (lo-fi, version 1)"), "Rendering takes about 2 minutes for a video this long."]]);
     assert.deepEqual(w.t.started.map(([, args]) => args.slice(2)), [["--now", FOLDER, "render", SLUG]]);
   });
 

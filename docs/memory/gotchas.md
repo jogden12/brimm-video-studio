@@ -422,3 +422,6 @@ Lessons from the repo's review notes, the 5 Nov team review, the Mac app reviews
 - **Lesson:** A storyboard's files.json lists everything Reel Kit copied into it, the brand's font licences (`fonts/OFL-*.txt`) among them; `stagePage` refused any type outside KEPT_TYPES, and `reelkit storyboard` swallowed the throw into "couldn't be made ready to show: ask Jason". Test staging against a storyboard as the real fonts folder makes it, and say a staging throw's cause somewhere Claude can read.
   - **Why:** RK7's first storyboard never reached the side panel; her chat fell back to the local page after two tries. The tests' storyboard had only `.ttf` and `.jpg`.
   - **Source:** RK7, 4 December. **Times:** 1.
+- **Lesson:** A change to the shipped style pack (`tool/brand/reel-kit/STYLE.md`) never reaches a Mac whose pack is already hers: `syncPack` copies her own pack and never reads the shipped one again. A rule the worker must follow on every Mac goes in `WORKER.md` too.
+  - **Why:** RK7's worker wrapped words in an inline navy `<span style>`: the shipped pack's "Never" line had squashed the brand's "over the picture" rule, so white words over a pale wall looked forbidden. The pack's line was fixed, and the rule put in WORKER.md, which every run reads fresh.
+  - **Source:** RK7, 4 December. **Times:** 1.

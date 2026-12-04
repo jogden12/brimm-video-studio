@@ -7,7 +7,7 @@
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -141,6 +141,7 @@ describe("starting an edit", () => {
     assert.deepEqual(r.said, [
       "Reel 1 is in the queue for a lo-fi Reel Kit edit.",
       "Reel 2 is in the queue for a lo-fi Reel Kit edit.",
+      EDIT_SAY.takesKept,
       "This kind of video leans to hi-fi; this is lo-fi, as you said.",
       "This Mac makes one Reel Kit edit at a time. Each goes through intake, cut, beats, build, sound and storyboard, then waits for you at its storyboard.",
       `Say "how are the Reel Kit edits going?" to follow them.`
@@ -313,18 +314,77 @@ describe("following an edit", () => {
     // The waiting edit's own from-you/ folder, made and opened in Finder: never the drop folder.
     assert.deepEqual(w.t.opened, [["Finder", join(realpathSync(w.dirOf(1)), "from-you")]]);
     assert.ok(lstatSync(join(w.dirOf(1), "from-you")).isDirectory());
-    // A from-you that is a link is not opened: nothing is put through it.
+    // A from-you that is a link is not opened when she asks for it: nothing is put through it.
     rmSync(join(w.dirOf(1), "from-you"), { recursive: true });
     symlinkSync(w.t.dir, join(w.dirOf(1), "from-you"));
-    const again = await reelkit(w, ["status", FOLDER]);
+    const again = await reelkit(w, ["folder", FOLDER, slugOf(1)]);
     assert.equal(again.said.at(-1), "The folder for it couldn't be opened: ask Jason.");
     assert.equal(w.t.opened.length, 1);
     // Nor is one that is a link to nothing (mkdir would not follow it, and it is no folder of the project's own).
     rmSync(join(w.dirOf(1), "from-you"));
     symlinkSync(join(w.t.dir, "none such"), join(w.dirOf(1), "from-you"));
-    assert.equal((await reelkit(w, ["status", FOLDER])).said.at(-1), "The folder for it couldn't be opened: ask Jason.");
+    assert.equal((await reelkit(w, ["folder", FOLDER, slugOf(1)])).said.at(-1), "The folder for it couldn't be opened: ask Jason.");
     assert.ok(!existsSync(join(w.t.dir, "none such")));
     assert.equal(w.t.opened.length, 1);
+  });
+
+  it("opens the folder once for an edit's needs, then only says it, until a new need comes or she asks for it (RK7)", async () => {
+    const room = { beat: "p09", text: "NEEDS: five seconds of the empty room." };
+    const w = world({ edits: [{ n: 1, mode: "lofi", state: { state: "storyboard", step: "storyboard", needs: [room] } }] });
+    const folder = ["Finder", join(realpathSync(w.dirOf(1)), "from-you")];
+    let r = await reelkit(w, ["status", FOLDER]);
+    assert.equal(r.said.at(-1), EDIT_SAY.dropIt);
+    assert.deepEqual(w.t.opened, [folder]);
+    // Every later "how are the Reel Kit edits going?" names the folder and opens nothing.
+    for (let i = 0; i < 2; i++) {
+      r = await reelkit(w, ["status", FOLDER]);
+      assert.deepEqual(r.said.slice(-2), [`  p09: ${room.text}`, EDIT_SAY.openedBefore]);
+      assert.equal(w.t.opened.length, 1);
+    }
+    assert.doesNotMatch(EDIT_SAY.openedBefore, PLAIN);
+    // A need it hasn't opened for opens it again, once.
+    const screen = { beat: "p06", text: "NEEDS: a screen recording of the pricing page, 5 seconds, no cursor." };
+    writeState(w.dirOf(1), { ...readState(w.dirOf(1)), needs: [screen, room] });
+    assert.equal((await reelkit(w, ["status", FOLDER])).said.at(-1), EDIT_SAY.dropIt);
+    assert.equal((await reelkit(w, ["status", FOLDER])).said.at(-1), EDIT_SAY.openedBefore);
+    assert.equal(w.t.opened.length, 2);
+    // She asks for it: it opens, whenever.
+    r = await reelkit(w, ["folder", FOLDER, slugOf(1)]);
+    assert.deepEqual([r.code, r.said], [0, [EDIT_SAY.dropIt]]);
+    assert.deepEqual(w.t.opened, [folder, folder, folder]);
+    assert.deepEqual((await reelkit(w, ["folder", FOLDER, "nope"])).said, [EDIT_SAY.noSuchEdit]);
+  });
+
+  it("says the folder isn't opened while the edit is queued or being made, even for needs it opened for before (review of #92)", async () => {
+    const room = { beat: "p09", text: "NEEDS: five seconds of the empty room." };
+    const w = world({ edits: [{ n: 1, mode: "lofi", state: { state: "storyboard", step: "storyboard", needs: [room] } }] });
+    assert.equal((await reelkit(w, ["status", FOLDER])).said.at(-1), EDIT_SAY.dropIt);
+    // A revise keeps the needs it had (the worker's resume carries them): while it waits or runs, the folder is neither named as opened nor opened.
+    for (const busy of [{ state: "working", job: "revise", step: "beats", pid: process.pid }, { state: "queued", job: "revise", pid: process.pid }]) {
+      writeState(w.dirOf(1), { ...readState(w.dirOf(1)), ...busy, needs: [room] });
+      const r = await reelkit(w, ["status", FOLDER]);
+      assert.ok(r.said.includes(EDIT_SAY.busyFolder), `${busy.state}: ${r.said.join(" | ")}`);
+      assert.ok(!r.said.includes(EDIT_SAY.openedBefore), busy.state);
+      assert.equal(w.t.opened.length, 1);
+    }
+  });
+
+  it("never names a folder that is a link as opened, whether it opened for those needs before or not (review of #92)", async () => {
+    const room = { beat: "p09", text: "NEEDS: five seconds of the empty room." };
+    const w = world({ edits: [{ n: 1, mode: "lofi", state: { state: "storyboard", step: "storyboard", needs: [room] } }] });
+    assert.equal((await reelkit(w, ["status", FOLDER])).said.at(-1), EDIT_SAY.dropIt);
+    rmSync(join(w.dirOf(1), "from-you"), { recursive: true });
+    symlinkSync(w.t.dir, join(w.dirOf(1), "from-you"));
+    assert.equal((await reelkit(w, ["status", FOLDER])).said.at(-1), EDIT_SAY.noFolder, "a need it opened for");
+    const screen = { beat: "p06", text: "NEEDS: a screen recording of the pricing page, 5 seconds, no cursor." };
+    writeState(w.dirOf(1), { ...readState(w.dirOf(1)), needs: [screen, room] });
+    assert.equal((await reelkit(w, ["status", FOLDER])).said.at(-1), EDIT_SAY.noFolder, "a need it hasn't opened for");
+    assert.equal(w.t.opened.length, 1);
+    // A folder taken away since is made and opened again.
+    rmSync(join(w.dirOf(1), "from-you"));
+    writeState(w.dirOf(1), { ...readState(w.dirOf(1)), needs: [room] });
+    assert.equal((await reelkit(w, ["status", FOLDER])).said.at(-1), EDIT_SAY.dropIt);
+    assert.equal(w.t.opened.length, 2);
   });
 
   it("prints the cutout's NEEDS line and opens no folder for it alone: there is nothing to send (cutout-serve-1)", async () => {
@@ -505,7 +565,7 @@ describe("her go", () => {
     assert.deepEqual([readState(w.dirOf(2)).state, readState(w.dirOf(2)).job], ["storyboard", undefined]);
     // Her go: the note, her approval, and finalize started, marked queued at once by the run it started.
     const go = await reelkit(w, ["go", FOLDER, slugOf(2)]);
-    assert.deepEqual([go.code, go.said], [0, [`Approved: Reel 2 (lo-fi, version 1) is being built to render. Say "how are the Reel Kit edits going?" to follow them.`]]);
+    assert.deepEqual([go.code, go.said], [0, ["Approved: Reel 2 (lo-fi, version 1) is being built, which takes a few minutes. Then you'll be asked whether to render it."]]);
     assert.deepEqual(jobs(), ["revise", "resume", "finalize"]);
     const at = new Date(w.t.now()).toISOString();
     assert.deepEqual(JSON.parse(readFileSync(notesFile(w.dirOf(2)), "utf8")).at(-1), { beat: "all", text: "go", at });
@@ -728,7 +788,7 @@ describe("her render (plan Task 14)", () => {
     const off = { reelKit: { renderOff: true } };
     assert.deepEqual((await reelkit(w, ["status", FOLDER], off)).said, [`${SAID}: ${EDIT_SAY.ready}`]);
     const r = await reelkit(w, ["render", FOLDER, slugOf(2)], off);
-    assert.deepEqual([r.code, r.said], [0, [EDIT_SAY.rendering(SAID)]]);
+    assert.deepEqual([r.code, r.said], [0, [EDIT_SAY.rendering(SAID), "Rendering takes about 2 minutes for a video this long."]]);
     assert.deepEqual(startedWords(w), [["--now", FOLDER, "render", slugOf(2)]]);
     // Its detached half runs the render, and hands it no such key.
     const seen = [];
@@ -747,14 +807,14 @@ describe("her render (plan Task 14)", () => {
     const w = world({ edits: [{ n: 2 }] });
     const dir = finalized(w);
     const r = await reelkit(w, ["render", FOLDER, slugOf(2)]);
-    assert.deepEqual([r.code, r.said], [0, [EDIT_SAY.rendering(SAID)]]);
+    assert.deepEqual([r.code, r.said], [0, [EDIT_SAY.rendering(SAID), "Rendering takes about 2 minutes for a video this long."]]);
     for (const line of r.said) assert.doesNotMatch(line, PLAIN, line);
     assert.deepEqual(startedWords(w), [["--now", FOLDER, "render", slugOf(2)]]);
     assert.equal(readState(dir).rendering.pid, 50000);
     assert.equal(readState(dir).state, "ready");
     // A second render waits for the first, and status says where it is.
     assert.deepEqual((await reelkit(w, ["render", FOLDER, slugOf(2)])).said, [EDIT_SAY.renderBusy]);
-    assert.deepEqual((await reelkit(w, ["status", FOLDER])).said, [`${SAID}: ${EDIT_SAY.renderingNow}`]);
+    assert.deepEqual((await reelkit(w, ["status", FOLDER])).said, [`${SAID}: ${EDIT_SAY.renderWaiting}`]);
     assert.equal(startedWords(w).length, 1);
   });
 
@@ -812,7 +872,7 @@ describe("her render (plan Task 14)", () => {
     const later = { reelKit: { startOf: () => "Tue Nov 24 09:00:00 2026" } };
     assert.deepEqual((await reelkit(w, ["status", FOLDER], later)).said, [`${SAID}: ${EDIT_SAY.ready}`]);
     const same = { reelKit: { startOf: () => "Mon Nov 23 10:00:00 2026" } };
-    assert.deepEqual((await reelkit(w, ["status", FOLDER], same)).said, [`${SAID}: ${EDIT_SAY.renderingNow}`]);
+    assert.deepEqual((await reelkit(w, ["status", FOLDER], same)).said, [`${SAID}: ${EDIT_SAY.renderWaiting}`]);
   });
 
   it("fix round 1: says why a ready edit won't render, and the lines of a render that left nothing", async () => {
@@ -1073,14 +1133,15 @@ describe("a Reel Kit job that ends badly says so in a banner (the silent failure
     assert.deepEqual(w.t.notices, [EDIT_SAY.endedSomewhere]);
   });
 
-  it("posts one when a render keeps nothing, and none when it renders or another render of it runs", async () => {
+  it("posts one when a render keeps nothing, one that it is rendered (Jason, 4 Dec 2026), and none when another render of it runs", async () => {
     const w = world({ edits: [{ n: 2 }] });
     const dir = w.dirOf(2);
     writeState(dir, { ...readState(dir), state: "ready", job: "finalize", step: "ready", approved: { at: "2026-11-23T10:00:00.000Z" } });
     const endingAs = (ended) => async () => ended;
     const words = ["--now", FOLDER, "render", slugOf(2)];
     assert.equal((await reelkit(w, words, { reelKit: { render: endingAs({ ok: true, file: join(dir, "renders", "x.mp4"), why: "" }) } })).code, 0);
-    assert.deepEqual(w.t.notices, []);
+    assert.deepEqual(w.t.notices, [EDIT_SAY.renderedEdit("reel 2", "lofi", titleOf(w))]);
+    w.t.notices.length = 0;
     assert.equal((await reelkit(w, words, { reelKit: { render: endingAs({ ok: false, file: null, why: RENDER_SAY.busy }) } })).code, 1);
     assert.deepEqual(w.t.notices, []);
     assert.equal((await reelkit(w, words, { reelKit: { render: endingAs({ ok: false, file: null, why: RENDER_SAY.failed }) } })).code, 1);
@@ -1129,6 +1190,30 @@ describe("the time an edit takes (RK7, 4 Dec 2026)", () => {
     assert.equal(w.t.started.length, 1);
   });
 
+  /** A world whose Reel 2 runs `from` to `to`. */
+  function withReel2({ from, to }) {
+    const w = world();
+    const now = reread(w.found);
+    const reels = now.reels.map((r) => (r.n === 2 ? { ...r, from, to } : r));
+    writeFileSync(recordFile(w.found.folder, now.rev + 1), recordText({ ...now, rev: now.rev + 1, reels }));
+    return w;
+  }
+
+  it("says a long edit in hours (review of #91, finding 3)", async () => {
+    const w = withReel2({ from: 0, to: 360 });
+    const r = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "hifi"]);
+    assert.equal(r.said[0], `Reel 2 is about 6 minutes long. A hi-fi edit will take about 1 and a half hours; lo-fi about 1 and a half hours and showcase about 2 and a half hours. ${ROUGH}`);
+  });
+
+  it("says the Mac is busy when a Reel Kit job holds it with nothing in the queue (a guard, review of #91, finding 6: true before it too)", async () => {
+    const w = world();
+    w.live.add(4321);
+    mkdirSync(join(macLock(w.t.home), ".."), { recursive: true });
+    writeFileSync(macLock(w.t.home), JSON.stringify({ pid: 4321, command: "reelkit render", nonce: "n" }));
+    const r = await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "lofi"]);
+    assert.deepEqual(r.said.slice(1), [EDIT_SAY.macBusy, ONE_AT_A_TIME]);
+  });
+
   it("refuses without a yes as with one", async () => {
     const w = world();
     const r = await reelkit(w, ["start", FOLDER, "main", "--mode", "lofi"]);
@@ -1145,10 +1230,10 @@ describe("the time an edit takes (RK7, 4 Dec 2026)", () => {
   });
 
   /** A world with Reel 2's first edit at work at `step`, its worker started `minutes` ago. */
-  function atWork({ mode = "hifi", step = "build", minutes = null, job = "edit", minutesLeft, cutout = true } = {}) {
+  function atWork({ mode = "hifi", step = "build", minutes = null, job = "edit", minutesLeft, cutout = true, extra = {} } = {}) {
     const started = Date.parse("2026-12-04T09:43:30");
     const workerStart = "Fri Dec  4 09:43:30 2026";
-    const w = world({ edits: [{ n: 2, mode, state: { state: "working", job, step, pid: process.pid, ...(minutes === null ? {} : { workerStart }), ...(minutesLeft ? { minutesLeft } : {}) } }] });
+    const w = world({ edits: [{ n: 2, mode, state: { state: "working", job, step, pid: process.pid, ...(minutes === null ? {} : { workerStart }), ...(minutesLeft ? { minutesLeft } : {}), ...extra } }] });
     if (minutes !== null) w.t.ctx.deps.now = () => started + minutes * 60000;
     if (cutout) {
       mkdirSync(join(w.dirOf(2), "assets"), { recursive: true });
@@ -1160,7 +1245,7 @@ describe("the time an edit takes (RK7, 4 Dec 2026)", () => {
 
   it("says the first edit's time and what is left, in place of Reel Kit's own guess", async () => {
     const said = await lines(atWork({ minutes: 5, minutesLeft: 20 }));
-    assert.deepEqual(said, ["Reel 2 (hi-fi, version 1): being made, at build.", "Reel 2 is about 10 seconds long, so the first edit will take about 10 minutes: about 5 minutes left."]);
+    assert.deepEqual(said, ["Reel 2 (hi-fi, version 1): being made, at build.", "Reel 2 is about 10 seconds long, so the first edit will take about 10 minutes: about 6 minutes left."]);
   });
 
   it("says it's taking longer than usual once a step runs past its share", async () => {
@@ -1170,7 +1255,7 @@ describe("the time an edit takes (RK7, 4 Dec 2026)", () => {
 
   it("marks a mode not yet timed as a rough guess", async () => {
     const said = await lines(atWork({ mode: "showcase", minutes: 6 }));
-    assert.deepEqual(said, ["Reel 2 (showcase, version 1): being made, at build.", "Reel 2 is about 10 seconds long, so the first edit will take about 15 minutes (a rough guess until a showcase edit has been timed): about 9 minutes left."]);
+    assert.deepEqual(said, ["Reel 2 (showcase, version 1): being made, at build.", "Reel 2 is about 10 seconds long, so the first edit will take about 15 minutes (a rough guess until a showcase edit has been timed): about 10 minutes left."]);
   });
 
   it("leaves the cutout out once the cut step is over without it", async () => {
@@ -1179,6 +1264,18 @@ describe("the time an edit takes (RK7, 4 Dec 2026)", () => {
     assert.match(said[1], /It's taking longer than usual/);
     const ran = await lines(atWork({ minutes: 7.5 }));
     assert.match(ran[1], /about 3 minutes left/, "with the cutout run, 7.5 minutes in is on time");
+  });
+
+  it("counts the time left from the step a carry on began at (review of #91, finding 4)", async () => {
+    // Hi-fi, 10 seconds: about 10.3 minutes in all, 5 of them before build. Counted from the start, 1 minute in would leave about 10.
+    const said = await lines(atWork({ minutes: 1, extra: { resumedAt: "build" } }));
+    assert.equal(said[1], "Reel 2 is about 10 seconds long, so the first edit will take about 10 minutes: about 5 minutes left.");
+  });
+
+  it("says only the time, never late, before its worker's start is known, however long ago it was made (review of #91, finding 4)", async () => {
+    const w = atWork({ extra: { madeAt: "2026-12-04T06:00:00-05:00" } });
+    w.t.ctx.deps.now = () => Date.parse("2026-12-04T12:00:00-05:00");
+    assert.deepEqual(await lines(w), ["Reel 2 (hi-fi, version 1): being made, at build.", "Reel 2 is about 10 seconds long, so the first edit will take about 10 minutes."]);
   });
 
   it("keeps Reel Kit's own guess for changes after her notes", async () => {
@@ -1255,5 +1352,288 @@ describe("telling her when the storyboard is ready (Jason, 4 Dec 2026)", () => {
     const r = await reelkit(w, ["wait", FOLDER]);
     assert.deepEqual([r.code, r.said, w.looks], [0, [EDIT_SAY.nothingMade], 0]);
     assert.doesNotMatch(EDIT_SAY.nothingMade, PLAIN);
+  });
+});
+
+describe("the wait never ends early, nor tells of an older version (review of #91, finding 2)", () => {
+  const quick = { every: 20, wait: (ms) => new Promise((done) => setTimeout(done, Math.min(ms, 20))) };
+  const scaffoldOf = (w, n) => async (ctx, make) => {
+    mkdirSync(join(w.dirOf(n), "work"), { recursive: true });
+    writeState(w.dirOf(n), { slug: slugOf(n), key: make.key, mode: make.mode, version: 1, title: make.title, name: nameOf(n), madeAt: "2026-12-04T10:00:00-05:00" });
+    return { dir: w.dirOf(n), slug: slugOf(n), name: nameOf(n), version: 1, from: FROM, workingCopy: COPY };
+  };
+
+  it("marks a new project queued before its queue entry goes", async () => {
+    const w = world();
+    assert.equal((await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "lofi", "--yes"])).code, 0);
+    const [words] = startedWords(w);
+    w.live.clear();
+    let made = false;
+    const seen = [];
+    const scaffold = scaffoldOf(w, 1);
+    const alive = w.t.ctx.deps.alive;
+    w.t.ctx.deps.alive = (pid) => {
+      if (made && queuedOf(w.t.home, ID, () => true).length && !seen.length) seen.push(readState(w.dirOf(1))?.state);
+      return alive(pid);
+    };
+    const ran = await reelkit(w, words, { reelKit: { scaffold: async (...a) => { const r = await scaffold(...a); made = true; return r; }, claude: claudeOf(w), run, ...quick } });
+    assert.equal(ran.code, 0, ran.said.join("\n"));
+    assert.deepEqual(seen, ["queued"], "a look while the entry goes finds it queued");
+  });
+
+  /** A world whose wait calls `change` on each look. */
+  function waiting(edits) {
+    const w = world({ edits });
+    let clock = Date.parse("2026-12-04T10:00:30-05:00");
+    w.t.ctx.deps.now = () => clock;
+    w.looks = 0;
+    w.change = () => {};
+    w.t.ctx.deps.wait = async (ms) => {
+      clock += ms;
+      w.looks++;
+      w.change(w.looks);
+    };
+    return w;
+  }
+
+  it("waits on a project its run has marked queued, with no queue entry left, and tells of it once it is made (a guard for the mark the run now writes)", async () => {
+    const w = waiting([{ n: 2, mode: "hifi", state: { state: "queued", step: "intake", pid: 7001 } }]);
+    w.live.add(7001);
+    w.change = (n) => n === 2 && writeState(w.dirOf(2), { ...readState(w.dirOf(2)), state: "storyboard", step: "storyboard" });
+    const r = await reelkit(w, ["wait", FOLDER]);
+    assert.deepEqual([w.looks, r.said], [2, [`Reel 2 (hi-fi, version 1): ${EDIT_SAY.storyboard}`]]);
+  });
+
+  it("never tells of the part's earlier edit when the new one didn't start", async () => {
+    const w = waiting([{ n: 2, mode: "lofi", state: { state: "storyboard", step: "storyboard" } }]);
+    assert.equal((await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "lofi", "--yes"])).code, 0);
+    w.change = (n) => n === 2 && w.live.clear();
+    const r = await reelkit(w, ["wait", FOLDER]);
+    assert.deepEqual([r.said, r.forClaude], [[`Reel 2: ${EDIT_SAY.noStart}`], []]);
+  });
+});
+
+describe("after her go: built, then asked to render (Jason, 4 Dec 2026)", () => {
+  const quick = { every: 20, wait: (ms) => new Promise((done) => setTimeout(done, Math.min(ms, 20))) };
+  const titleOf = (w) => reread(w.found).name.text;
+  const SAID = "Reel 2 (lo-fi, version 1)";
+  /** Edit 2 as finalize leaves it: built and ready, its fingerprint recorded. */
+  function built(w, more = {}) {
+    const dir = w.dirOf(2);
+    writeFileSync(join(dir, "edit.py"), `TITLE = "Know your costs"\n`);
+    mkdirSync(join(dir, "public"), { recursive: true });
+    writeFileSync(join(dir, "public", "index.html"), "<html>the composition</html>\n");
+    writeState(dir, { ...readState(dir), state: "ready", job: "finalize", step: "ready", approved: { at: "2026-11-23T10:00:00.000Z" }, fingerprint: compositionFingerprint(dir), ...more });
+    return dir;
+  }
+
+  it("says her words, with no path, code or command", () => {
+    assert.equal(EDIT_SAY.approved("The main video (hi-fi, version 2)"), "Approved: The main video (hi-fi, version 2) is being built, which takes a few minutes. Then you'll be asked whether to render it.");
+    assert.equal(EDIT_SAY.builtEdit("main", "hifi", "RK7 upright test"), `Your hi-fi edit of the main video of "RK7 upright test" is built: say "render it" in your BRIMM Video chat to render it.`);
+    assert.equal(EDIT_SAY.renderedEdit("main", "hifi", "RK7 upright test"), `Your hi-fi edit of the main video of "RK7 upright test" is rendered: say "hand it off" in your BRIMM Video chat when you're ready.`);
+    assert.equal(EDIT_SAY.renderWaiting, "it is waiting for its turn to render: this Mac makes one Reel Kit job at a time.");
+    assert.equal(EDIT_SAY.renderingLeft("about 3 minutes"), "it is being rendered: about 3 minutes left.");
+    assert.equal(EDIT_SAY.renderingLate, "it is being rendered. It's taking longer than usual: there's no need to do anything.");
+    for (const line of [EDIT_SAY.builtSomewhere, EDIT_SAY.renderedSomewhere, EDIT_SAY.builtEdit("reel 2", "lofi", "x"), EDIT_SAY.renderedEdit("reel 2", "lofi", "x")]) assert.doesNotMatch(line, PLAIN, line);
+  });
+
+  it("posts a banner when the build after her go is done", async () => {
+    const w = world({ edits: [{ n: 2, state: { state: "storyboard", step: "storyboard" } }] });
+    assert.equal((await reelkit(w, ["go", FOLDER, slugOf(2)])).code, 0);
+    w.live.clear();
+    const ran = await reelkit(w, startedWords(w).at(-1), { reelKit: { claude: claudeOf(w), run, ...quick } });
+    assert.equal(ran.code, 0, ran.said.join("\n"));
+    assert.equal(readState(w.dirOf(2)).state, "ready");
+    assert.deepEqual(w.t.notices, [EDIT_SAY.builtEdit("reel 2", "lofi", titleOf(w))]);
+  });
+
+  it("says how long a render takes, 10 seconds for each second of video", async () => {
+    const w = world({ edits: [{ n: 2 }] });
+    built(w);
+    const r = await reelkit(w, ["render", FOLDER, slugOf(2)]);
+    assert.deepEqual([r.code, r.said], [0, [EDIT_SAY.rendering(SAID), "Rendering takes about 2 minutes for a video this long."]]);
+  });
+
+  it("says whether a render waits for its turn or is at work, with the time left, or that it is taking longer", async () => {
+    const w = world({ edits: [{ n: 2 }] });
+    built(w, { rendering: { pid: 50100, at: "2026-12-04T10:00:00.000Z" } });
+    w.live.add(50100);
+    // The lock is judged by this Mac's own clock.
+    w.t.ctx.deps.now = () => Date.now();
+    const status = async () => (await reelkit(w, ["status", FOLDER])).said;
+    assert.deepEqual(await status(), [`${SAID}: ${EDIT_SAY.renderWaiting}`], "another job holds the Mac, or none yet");
+    mkdirSync(join(macLock(w.t.home), ".."), { recursive: true });
+    writeFileSync(macLock(w.t.home), JSON.stringify({ pid: 50100, command: "reelkit render", nonce: "n" }));
+    // Reel 2 is about 10 seconds long: under 2 minutes to render. The lock was taken when the render began.
+    const began = Date.now() - 20000;
+    utimesSync(macLock(w.t.home), began / 1000, began / 1000);
+    const [line] = await status();
+    assert.match(line, /^Reel 2 \(lo-fi, version 1\): it is being rendered: about [12] minutes? left\.$/);
+    // Five minutes on by her chat's clock, the lock as it was: a lock dated before the Mac started counts as none, and a test machine
+    // may have started a minute ago.
+    w.t.ctx.deps.now = () => Date.now() + 5 * 60000;
+    assert.deepEqual(await status(), [`${SAID}: ${EDIT_SAY.renderingLate}`]);
+  });
+
+  it("posts a banner when it is rendered", async () => {
+    const w = world({ edits: [{ n: 2 }] });
+    const dir = built(w, { rendering: { pid: 50000, at: "2026-11-23T10:00:00.000Z" } });
+    const render = async (ctx, given) => {
+      writeState(given.dir, { ...readState(given.dir), state: "rendered", rendering: undefined });
+      return { ok: true, file: join(given.dir, "renders", `${slugOf(2)}-v1.mp4`), why: "" };
+    };
+    const r = await reelkit(w, ["--now", FOLDER, "render", slugOf(2)], { reelKit: { render } });
+    assert.equal(r.code, 0, r.said.join("\n"));
+    assert.equal(readState(dir).state, "rendered");
+    assert.deepEqual(w.t.notices, [EDIT_SAY.renderedEdit("reel 2", "lofi", titleOf(w))]);
+  });
+
+  /** A wait whose looks each call `change`, the clock moved on by each. */
+  function waited(w) {
+    let clock = w.t.now();
+    w.t.ctx.deps.now = () => clock;
+    w.looks = 0;
+    w.change = () => {};
+    w.t.ctx.deps.wait = async (ms) => {
+      clock += ms;
+      w.looks++;
+      w.change(w.looks);
+    };
+    return w;
+  }
+
+  it("waits through the build after her go, and tells her it is built (a guard: go marks the edit queued, as before)", async () => {
+    const w = waited(world({ edits: [{ n: 2, state: { state: "storyboard", step: "storyboard" } }] }));
+    assert.equal((await reelkit(w, ["go", FOLDER, slugOf(2)])).code, 0);
+    w.change = (n) => n === 2 && built(w);
+    const r = await reelkit(w, ["wait", FOLDER]);
+    assert.deepEqual([w.looks, r.said], [2, [`${SAID}: ${EDIT_SAY.ready}`]]);
+  });
+
+  it("waits through a render, and tells her it is rendered", async () => {
+    const w = waited(world({ edits: [{ n: 2 }] }));
+    built(w);
+    assert.equal((await reelkit(w, ["render", FOLDER, slugOf(2)])).code, 0);
+    w.change = (n) => n === 3 && writeState(w.dirOf(2), { ...readState(w.dirOf(2)), state: "rendered", rendering: undefined });
+    const r = await reelkit(w, ["wait", FOLDER]);
+    assert.deepEqual([w.looks, r.said], [3, [`${SAID}: ${EDIT_SAY.rendered}`]]);
+  });
+});
+
+describe("keeping every take, or cutting retakes and mistakes (Jason, 4 Dec 2026)", () => {
+  const quick = { every: 20, wait: (ms) => new Promise((done) => setTimeout(done, Math.min(ms, 20))) };
+  const scaffoldOf = (w, n) => async (ctx, make) => {
+    mkdirSync(join(w.dirOf(n), "work"), { recursive: true });
+    writeState(w.dirOf(n), { slug: slugOf(n), key: make.key, mode: make.mode, version: 1, title: make.title, name: nameOf(n) });
+    return { dir: w.dirOf(n), slug: slugOf(n), name: nameOf(n), version: 1, from: FROM, workingCopy: COPY };
+  };
+  const made = async (w, words) => {
+    w.live.clear();
+    const ran = await reelkit(w, words, { reelKit: { scaffold: scaffoldOf(w, 1), claude: claudeOf(w), run, ...quick } });
+    assert.equal(ran.code, 0, ran.said.join("\n"));
+    return readState(w.dirOf(1));
+  };
+
+  it("keeps every take unless she asks for retakes and mistakes to be cut, and says which", async () => {
+    const w = world();
+    const r = await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "lofi", "--yes"]);
+    assert.deepEqual([r.code, r.said.slice(0, 2)], [0, ["Reel 1 is in the queue for a lo-fi Reel Kit edit.", EDIT_SAY.takesKept]]);
+    const [words] = startedWords(w);
+    assert.ok(!words.includes("cut-retakes"));
+    assert.equal((await made(w, words)).takes, "keep");
+  });
+
+  it("cuts retakes and mistakes when she asks, and records it on the edit", async () => {
+    const w = world();
+    const r = await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "lofi", "--cut-retakes", "--yes"]);
+    assert.deepEqual([r.code, r.said.slice(0, 2)], [0, ["Reel 1 is in the queue for a lo-fi Reel Kit edit.", EDIT_SAY.takesCut]]);
+    const [words] = startedWords(w);
+    assert.equal(words.at(-1), "cut-retakes");
+    assert.equal((await made(w, words)).takes, "cut");
+  });
+
+  it("says her lines in her words", () => {
+    assert.equal(EDIT_SAY.takesKept, "Every take stays in, as you filmed it; only the pauses are trimmed.");
+    assert.equal(EDIT_SAY.takesCut, "Retakes and mistakes are cut: only the last clean take of each line stays.");
+  });
+
+  it("starts nothing for a start without a yes, whatever it asks of takes", async () => {
+    const w = world();
+    const r = await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "lofi", "--cut-retakes"]);
+    assert.deepEqual([r.code, w.t.started], [0, []]);
+  });
+});
+
+describe("the wait follows the edit she acted on, not only the part's newest (review of #93, finding 1)", () => {
+  const SLUG2 = "3fa9c1-reel-2-v2";
+  const NAME2 = nameOf(2).replace(/v1$/, "v2");
+  /** A world with Reel 2's version 1 at its storyboard, and a version 2 beside it, waiting at its own. */
+  function twoVersions() {
+    const w = world({ edits: [{ n: 2, state: { state: "storyboard", step: "storyboard" } }] });
+    const now = reread(w.found);
+    const second = entryOf({ key: "reel 2", name: NAME2, mode: "lofi", version: 2, at: "2026-11-24T10:00:00-06:00", machine: "Mac Studio", fromSuggestion: 2, from: FROM, workingCopy: COPY });
+    writeFileSync(recordFile(w.found.folder, now.rev + 1), recordText({ ...now, rev: now.rev + 1, app: { ...now.app, projects: [...now.app.projects, second] } }));
+    const dir2 = join(episodeWork(w.t.home, FOLDER), NAME2);
+    mkdirSync(join(dir2, "storyboard"), { recursive: true });
+    writeState(dir2, { slug: SLUG2, key: "reel 2", mode: "lofi", version: 2, title: "Know your costs", name: NAME2, state: "storyboard", step: "storyboard" });
+    let clock = w.t.now();
+    w.t.ctx.deps.now = () => clock;
+    w.looks = 0;
+    w.change = () => {};
+    w.t.ctx.deps.wait = async (ms) => {
+      clock += ms;
+      w.looks++;
+      w.change(w.looks);
+    };
+    return w;
+  }
+  const built = (dir) => {
+    writeFileSync(join(dir, "edit.py"), `TITLE = "Know your costs"\n`);
+    mkdirSync(join(dir, "public"), { recursive: true });
+    writeFileSync(join(dir, "public", "index.html"), "<html>the composition</html>\n");
+    writeState(dir, { ...readState(dir), state: "ready", job: "finalize", step: "ready", approved: { at: "2026-11-23T10:00:00.000Z" }, fingerprint: compositionFingerprint(dir) });
+  };
+
+  it("waits through the build of version 1 after her go on it, and tells of it", async () => {
+    const w = twoVersions();
+    assert.equal((await reelkit(w, ["go", FOLDER, slugOf(2)])).code, 0);
+    w.change = (n) => n === 2 && built(w.dirOf(2));
+    const r = await reelkit(w, ["wait", FOLDER, slugOf(2)]);
+    assert.deepEqual([w.looks, r.said, r.forClaude], [2, [`Reel 2 (lo-fi, version 1): ${EDIT_SAY.ready}`], [`${FOR_CLAUDE}${slugOf(2)}`]]);
+  });
+
+  it("waits through the render of version 1, and tells of it", async () => {
+    const w = twoVersions();
+    built(w.dirOf(2));
+    assert.equal((await reelkit(w, ["render", FOLDER, slugOf(2)])).code, 0);
+    w.change = (n) => n === 3 && writeState(w.dirOf(2), { ...readState(w.dirOf(2)), state: "rendered", rendering: undefined });
+    const r = await reelkit(w, ["wait", FOLDER, slugOf(2)]);
+    assert.deepEqual([w.looks, r.said], [3, [`Reel 2 (lo-fi, version 1): ${EDIT_SAY.rendered}`]]);
+  });
+
+  it("says at once when that edit isn't being made, and refuses an edit it doesn't know", async () => {
+    const w = twoVersions();
+    assert.deepEqual((await reelkit(w, ["wait", FOLDER, slugOf(2)])).said, [EDIT_SAY.nothingMade]);
+    assert.deepEqual((await reelkit(w, ["wait", FOLDER, "3fa9c1-reel-9-v1"])).said, [EDIT_SAY.noSuchEdit]);
+    assert.equal((await reelkit(w, ["wait", FOLDER, slugOf(2), "more"])).code, 1, "no episode of that name");
+  });
+
+  it("says it is still being rendered, not made, when its three hours run out during a render (review of #93, finding 3)", async () => {
+    const w = twoVersions();
+    built(w.dirOf(2));
+    assert.equal((await reelkit(w, ["render", FOLDER, slugOf(2)])).code, 0);
+    assert.deepEqual((await reelkit(w, ["wait", FOLDER, slugOf(2)])).said, [EDIT_SAY.stillRendering]);
+    assert.deepEqual((await reelkit(w, ["wait", FOLDER])).said, [EDIT_SAY.nothingMade], "the part's newest, version 2, isn't being made");
+    // The part's wait says the same of its newest edit, rendering when the three hours run out.
+    const one = world({ edits: [{ n: 2 }] });
+    built(one.dirOf(2));
+    assert.equal((await reelkit(one, ["render", FOLDER, slugOf(2)])).code, 0);
+    let clock = one.t.now();
+    one.t.ctx.deps.now = () => clock;
+    one.t.ctx.deps.wait = async (ms) => {
+      clock += ms;
+    };
+    assert.deepEqual((await reelkit(one, ["wait", FOLDER])).said, [EDIT_SAY.stillRendering]);
+    assert.equal(EDIT_SAY.stillRendering, `It's still being rendered after 3 hours. Ask how it's going later: say "how are the Reel Kit edits going?".`);
   });
 });
