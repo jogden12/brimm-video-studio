@@ -396,7 +396,7 @@ async function loadReelKitWorker() {
 const stopCodeOf = (e) => (typeof e?.code === "string" && /^[A-Z0-9_]{1,40}$/.test(e.code) && /[A-Z]/.test(e.code) ? e.code : "no code");
 
 /**
- * Reel Kit's quiet chore: one stage of the pinned Reel Kit set up with nobody there (reel-kit-install.js quietStep), from the kit in
+ * Reel Kit's quiet chore: the stages of the pinned Reel Kit set up with nobody there (reel-kit-install.js quietStep), back to back, from the kit in
  * hand (kitInHand: the kit already on this Mac at the pin, or the shared zip in BRIMM Video, `root`, unpacked into a folder of this
  * Mac's own). The zip being there is the switch: Jason's yes to put it there is his yes to set that Reel Kit up on every laptop, by
  * itself, and without it nothing is set up, whatever is on the Mac. Gives { state, stage, reason, done, total, code, credit } and never
@@ -426,6 +426,15 @@ const stopCodeOf = (e) => (typeof e?.code === "string" && /^[A-Z0-9_]{1,40}$/.te
  * alone or "no code" (stopCodeOf), never its message, a path or a process number, and thrown on, and quietStep then sets nothing up
  * and answers "failed" with "failing", as a chat's install sets nothing up when its stop fails; answers that can't be taken away are
  * left to the next job, as that install leaves them, and say nothing.
+ * Back to back (release 3, Jason's pick): after an answer that leaves more to set up at once (goesOn: a stage done with parts still
+ * missing, or a download still coming down at its stage's end), the chore asks the run's `goOn()`, and while it says yes hands the
+ * answer to the run's `onStage(got)`, which writes it to upkeep's record and log as the last answer is written, then sets the next
+ * stage up from the same kit in hand, so that the zip is unpacked once a run. Any other answer, a `goOn()` that says no or throws, or
+ * an `onStage` that throws, ends the chore with that answer, which the run writes. Without `goOn` (none given) it sets one stage up,
+ * as before. Each stage takes and lets go Reel Kit's locks itself, as one stage did: held across stages they would keep her chats'
+ * edits and installs off for the whole run, and idleWhy would say Reel Kit is being set up throughout, so that the run-lock's and the
+ * update marker's waiters, which the run's goOn heeds between stages, would wait on it instead. The first stage keeps the Mac awake
+ * with quietStep's own caffeinate, which holds until upkeep's run ends; a later one is given a `keepAwake` that starts none.
  * `load` gives reel-kit-install.js and `loadWorker` what the hook calls of Reel Kit's worker (loadReelKitWorker), each loaded only
  * for the chore, the worker only once the hook runs, so that begin, handed and ended stay quick; `signal` stops the stage;
  * `programs` are the app's (appPrograms) unless given; `log` writes a line to upkeep's log, stderr; and `readThrough` (dropbox.js's,
@@ -443,9 +452,11 @@ export async function reelKitChore({
   log = (line) => process.stderr.write(`${line}\n`),
   readThrough = readThroughOf,
   spawn: start = spawn,
-  now = Date.now
+  now = Date.now,
+  goOn = () => false,
+  onStage = () => {}
 }) {
-  const nothing = (state, reason) => ({ state, stage: "", reason, done: 0, total: 0, code: null, credit: "" });
+  const nothing =(state, reason) => ({ state, stage: "", reason, done: 0, total: 0, code: null, credit: "" });
   // quietStep's hook, with what a chat's install (reel-kit-commands.js installNow) passes stopLeftOver and clearAnswers. A stop that
   // throws, and a worker that can't be loaded, is said in one line of upkeep's log by its code alone (stopCodeOf), then thrown on:
   // quietStep then fails with nothing of Reel Kit touched.
@@ -481,8 +492,22 @@ export async function reelKitChore({
     if (hand?.from === "refused") return nothing("failed", "refused");
     if (hand?.from !== "here" && hand?.from !== "shared") return nothing("failed", "failing");
     try {
-      const got = await kit.quietStep({ home, drop: hand.drop, programs: programs ?? (await appPrograms(home, tools)), signal, afterLocks });
-      return { state: got.state, stage: got.stage, reason: got.reason ?? "", done: got.done, total: got.total, code: got.code, credit: typeof got.credit === "string" ? got.credit : "" };
+      const given = programs ?? (await appPrograms(home, tools));
+      // Back to back: the first stage keeps the Mac awake with quietStep's own caffeinate, which holds until upkeep's run ends, so a
+      // later one starts none of its own.
+      for (let first = true; ; first = false) {
+        const step = await kit.quietStep({ home, drop: hand.drop, programs: given, signal, afterLocks, ...(first ? {} : { keepAwake: () => {} }) });
+        const got = { state: step.state, stage: step.stage, reason: step.reason ?? "", done: step.done, total: step.total, code: step.code, credit: typeof step.credit === "string" ? step.credit : "" };
+        if (!goesOn(got)) return got;
+        // The run's say, then its record of this stage: a go-on or a record that throws ends the chore with this answer, which the run
+        // then writes as its last.
+        try {
+          if (goOn() !== true) return got;
+          onStage(got);
+        } catch {
+          return got;
+        }
+      }
     } finally {
       kit.takeAwayScratch(home, hand.drop);
     }
