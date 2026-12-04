@@ -230,6 +230,27 @@ export function goesOn(got) {
   return got?.state === "waiting" && got.reason === "slice";
 }
 
+/** The run's say, between two of Reel Kit's stages, whether the chore goes on: a function that is true only while upkeep has not been
+    told to stop (`signal`), less than `limitMs` (REEL_KIT_RUN_MS) has passed since `started` on the clock `now()` gives (a clock that
+    has gone back counts as past it), the Mac is quiet (`quiet()`, quietWhy's "": no chat, page, shown storyboard or work), no update is
+    under way or waiting (`updating()`, updatingWhy's "": the take-over and the window's update write the marker while they wait for an
+    idle Mac), no setup, repair, Uninstall or Studio Check holds the one-run lock (`holder()`, runLockHolder's 0: the chore never holds
+    it, so each of those takes it at once and is seen here), and the Mac is on mains (`power()`, onMains). Each is asked in that
+    order, and none after the first no. Every waiter so finds the Mac idle within one stage, QUIET_STEP_MS at most, inside each of
+    their half hours, as with one stage a run. One that throws says no. */
+export function reelKitGoOn({ signal, started, now, quiet, updating, holder, power, limitMs = REEL_KIT_RUN_MS }) {
+  return () => {
+    try {
+      if (signal?.aborted) return false;
+      const spent = now() - started;
+      if (!(spent >= 0 && spent < limitMs)) return false;
+      return quiet() === "" && updating() === "" && holder() === 0 && power() === true;
+    } catch {
+      return false;
+    }
+  };
+}
+
 /** Whether this Mac draws from AC power, as `/usr/bin/pmset -g ps` says on its first line ("Now drawing from 'AC Power'"). A Mac on
     battery, or one whose answer can't be had in five seconds or read, is not: the chore sets a further stage up only on mains, so that
     caffeinate, which holds idle sleep off until upkeep's run ends, keeps no laptop on battery awake for an hour. `run` is spawnSync
@@ -558,7 +579,21 @@ export async function runDeps({ home, checkout, build, now, env, load = loadRun,
       }
     },
     look: ({ updates }) => checkForUpdate({ build, home, now: now(), updates, maxAgeMs: UPKEEP_LOOK_MS }),
-    reelKit: ({ root }) => (chore.running = runChore({ home, root, tools, signal: chore.stop.signal })),
+    // Back to back: the chore goes on from stage to stage while the run's say (reelKitGoOn) is yes, from the chore's start, and hands
+    // each stage it goes on from to the run's onStage.
+    reelKit: ({ root, onStage }) => {
+      const signal = chore.stop.signal;
+      const goOn = reelKitGoOn({
+        signal,
+        started: now(),
+        now,
+        quiet: () => quietWhy({ home, now: now() }),
+        updating: () => updatingWhy({ home, now: now() }),
+        holder: () => runLockHolder({ home }),
+        power: () => onMains()
+      });
+      return (chore.running = runChore({ home, root, tools, signal, onStage, goOn }));
+    },
     tell: (line) => process.stderr.write(`${line}\n`)
   };
 }
@@ -748,11 +783,15 @@ async function decide(deps, found) {
     if (answer?.state === "newer") return "update";
   }
   if (!choreDue) return "none";
-  const got = await deps.reelKit({ root: found.settings?.root });
-  const after = readUpkeep(home);
-  writeUpkeep(home, { ...after, reelKit: afterReelKit(after.reelKit, got, build, now()) });
-  // Upkeep's log says what this answer came to and why, and a download's curl code when one failed (CI-5).
-  deps.tell(reelKitLine(got));
+  // Each answer of the chore is written as it comes: a stage it goes on from, back to back, through onStage, and its last here. The
+  // chore sets stages up for REEL_KIT_RUN_MS at most, and one more stage, QUIET_STEP_MS, may end after it.
+  const recordReelKit = (got) => {
+    const after = readUpkeep(home);
+    writeUpkeep(home, { ...after, reelKit: afterReelKit(after.reelKit, got, build, now()) });
+    // Upkeep's log says what this answer came to and why, and a download's curl code when one failed (CI-5).
+    deps.tell(reelKitLine(got));
+  };
+  recordReelKit(await deps.reelKit({ root: found.settings?.root, onStage: recordReelKit }));
   return "none";
 }
 

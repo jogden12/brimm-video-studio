@@ -6,7 +6,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { REEL_KIT_RUN_MS, goesOn, onMains, reelKitChore } from "../upkeep.js";
+import { CHAT_RECENT, UPDATING, markUpdating, noteChat, quietWhy, updatingWhy } from "../busy.js";
+import { runLockHolder, takeRunLock } from "../run-lock.js";
+import { REEL_KIT_RUN_MS, goesOn, onMains, reelKitChore, reelKitGoOn } from "../upkeep.js";
 
 describe("Reel Kit back to back: which answers go on, and the power", () => {
   it("goesOn: a stage done with parts left, or a slice, goes on; nothing else does", () => {
@@ -177,5 +179,87 @@ describe("Reel Kit back to back: the chore's loop", () => {
     assert.deepEqual(got, { state: "failed", stage: "", reason: "failing", done: 0, total: 0, code: null, credit: "" });
     assert.deepEqual(staged, [DONE1]);
     assert.equal(k.seen.taken, 1);
+  });
+});
+
+describe("Reel Kit back to back: the run's say", () => {
+  const STARTED = Date.parse("2026-12-05T14:00:00.000Z");
+  /** reelKitGoOn with every part good unless `over` gives another. */
+  const goOnWith = (over = {}) =>
+    reelKitGoOn({ signal: new AbortController().signal, started: STARTED, now: () => STARTED + 1000, quiet: () => "", updating: () => "", holder: () => 0, power: () => true, ...over });
+
+  it("reelKitGoOn says go on only while quiet, with no update marker, no run-lock holder, on mains, unstopped and inside the hour", () => {
+    assert.equal(goOnWith()(), true);
+    assert.equal(goOnWith({ now: () => STARTED + REEL_KIT_RUN_MS - 1 })(), true);
+    const stopped = new AbortController();
+    stopped.abort();
+    for (const [name, over] of [
+      ["a chat", { quiet: () => CHAT_RECENT }],
+      ["an update marker", { updating: () => UPDATING }],
+      ["a run-lock holder", { holder: () => 42 }],
+      ["battery", { power: () => false }],
+      ["a stop", { signal: stopped.signal }],
+      ["the hour", { now: () => STARTED + REEL_KIT_RUN_MS }],
+      ["a clock gone back", { now: () => STARTED - 1 }],
+      ["a time that is not one", { now: () => NaN }],
+      [
+        "a quiet that throws",
+        {
+          quiet: () => {
+            throw new Error("a fault");
+          }
+        }
+      ]
+    ]) {
+      assert.equal(goOnWith(over)(), false, name);
+    }
+    // Asked in order, and no further than the first no: battery is not asked about on a Mac that is not quiet.
+    const asked = [];
+    const rec = (name, value) => () => (asked.push(name), value);
+    reelKitGoOn({ signal: null, started: STARTED, now: () => STARTED, quiet: rec("quiet", "busy"), updating: rec("updating", ""), holder: rec("holder", 0), power: rec("power", true) })();
+    assert.deepEqual(asked, ["quiet"]);
+    asked.length = 0;
+    reelKitGoOn({ signal: null, started: STARTED, now: () => STARTED, quiet: rec("quiet", ""), updating: rec("updating", ""), holder: rec("holder", 0), power: rec("power", true) })();
+    assert.deepEqual(asked, ["quiet", "updating", "holder", "power"]);
+  });
+
+  it("a take-over, a setup's lock or a chat that begins during stage 3 stops the chore before stage 4", async () => {
+    for (const [name, act] of [
+      ["a take-over's (or the window's) update marker", (home, now) => markUpdating({ home, now })],
+      ["a setup, repair or Uninstall holding the one-run lock", (home) => takeRunLock({ home, pid: process.ppid })],
+      ["a chat's command", (home, now) => noteChat({ home, now })]
+    ]) {
+      const dir = mkdtempSync(join(tmpdir(), "brimm-back-to-back-"));
+      try {
+        const home = join(dir, "home");
+        const temp = join(dir, "temp");
+        const now = Date.now();
+        const goOn = reelKitGoOn({
+          signal: new AbortController().signal,
+          started: now,
+          now: () => now,
+          // As runDeps asks them, but in this home, with no launchd look and no temp folder but the test's.
+          quiet: () => quietWhy({ home, now, agentPid: null, temp }),
+          updating: () => updatingWhy({ home, now }),
+          holder: () => runLockHolder({ home }),
+          power: () => true
+        });
+        const k = kitOf(
+          [DONE1, answer("done", "python", 2), answer("done", "venv", 3), answer("done", "mp", 4), answer("done", "hyperframes", 5)],
+          (call) => {
+            if (call !== 3) return;
+            const did = act(home, now);
+            assert.ok(did === true || did?.taken === true, name);
+          }
+        );
+        const staged = [];
+        const got = await reelKitChore({ home, root: "/R", tools: "/A", signal: new AbortController().signal, load: k.load, programs, goOn, onStage: (a) => staged.push(a.stage) });
+        assert.equal(k.seen.step.length, 3, name);
+        assert.deepEqual(got, answer("done", "venv", 3), name);
+        assert.deepEqual(staged, ["kit", "python"], name);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
   });
 });
