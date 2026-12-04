@@ -8,7 +8,8 @@ Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cu
 - If stray frames are found, the edit renders once more in the same copy. If they are there again, nothing is kept and the edit stays ready (`lastRender.why` "frames"). Each check's result goes in `lastRender.frames`.
 - Results: frames 1 and 4 of RK7's ce2211 render, and nothing in the 7b1319 render or in Reel Kit's 83 shipped mp4s.
 - Likely cause, from reading HyperFrames 0.8.139 (not proven): on a Mac, parallel capture tabs share one Chrome after a calibration seek to the last frame. `--workers 1` avoids it at 2 to 5 times the capture time, and 0.8.208 gives each worker its own Chrome. Nothing was changed. Notes are in the side-session folder, `render-stray-frames.md`.
-- Open: Jason's yes to the two lines Sallie reads (`RENDER_SAY.frames`, `EDIT_SAY.renderFrames`), and whether to pass `--workers 1`, set `PRODUCER_ENABLE_BROWSER_POOL=false` or move to 0.8.208.
+- Jason, 4 Dec: both lines Sallie reads (`RENDER_SAY.frames`, `EDIT_SAY.renderFrames`) approved as written ("Approve as written"). A render the check can't read is kept and noted in the log, as built ("Keep it").
+- Open: Jason's yes to merge, and whether to pass `--workers 1`, set `PRODUCER_ENABLE_BROWSER_POOL=false` or move to 0.8.208.
 ## 2026-12-04: the cutout on CoreML, on `claude/cutout-coreml`, PR open, not merged
 
 - `cutoutProfile` takes `userTemp` (`userTempOf`: `getconf DARWIN_USER_TEMP_DIR`) and then allows only what CoreML needs (decisions.md "The cutout runs on CoreML"); the worker passes it; the review of #94 narrowed the rules to CoreML's exact names, and Studio clears what a cutout made there when it ends, or at the next job's start after a dead runner. About 5 s per second of footage against 13 on the CPU.
