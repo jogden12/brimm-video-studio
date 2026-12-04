@@ -215,6 +215,35 @@ export const REEL_KIT_RETRY_MS = 3600000;
     build: a day. */
 export const REEL_KIT_HELD_MS = 86400000;
 
+/** How long Reel Kit's chore goes on setting stages up back to back in one upkeep run: an hour, after which no stage begins (release 3,
+    Jason's "back to back"). A stage takes QUIET_STEP_MS (twenty minutes) at most, so a run ends within about eighty minutes: the Mac
+    app runs upkeep.js with no time limit, launchd starts no second run while one works, and the update look (UPKEEP_LOOK_MS, three
+    hours) is made before the chore in the same run, so a long run only puts the next look, finish and Studio Check off, by less than
+    the look's own three hours. */
+export const REEL_KIT_RUN_MS = 3600000;
+
+/** Whether the chore's answer `got` leaves Reel Kit more to set up at once: a stage done with parts still missing, or a download still
+    coming down at the end of its stage's time (a slice: the models' and the transcription model's, the slowest part, go on from their
+    parts). Any other answer ends the chore's run: a failure, a stale file, a wait for room, a stop, a skip, or Reel Kit whole. Pure. */
+export function goesOn(got) {
+  if (got?.state === "done") return Number.isInteger(got.total) && got.total > 0 && Number.isInteger(got.done) && got.done < got.total;
+  return got?.state === "waiting" && got.reason === "slice";
+}
+
+/** Whether this Mac draws from AC power, as `/usr/bin/pmset -g ps` says on its first line ("Now drawing from 'AC Power'"). A Mac on
+    battery, or one whose answer can't be had in five seconds or read, is not: the chore sets a further stage up only on mains, so that
+    caffeinate, which holds idle sleep off until upkeep's run ends, keeps no laptop on battery awake for an hour. `run` is spawnSync
+    unless a test gives another. Never throws. */
+export function onMains({ run = spawnSync } = {}) {
+  try {
+    const ran = run("/usr/bin/pmset", ["-g", "ps"], { encoding: "utf8", timeout: 5000 });
+    if (ran?.status !== 0 || typeof ran.stdout !== "string") return false;
+    return ran.stdout.split("\n")[0].includes("'AC Power'");
+  } catch {
+    return false;
+  }
+}
+
 /** The reasons of an answer that did not look, so that it learned nothing of Reel Kit: Reel Kit in use, the app being updated, or the
     shared zip not yet down whole. afterReelKit gives the record back as it was for them on the record's own build, and keeps its done
     and total on another. */
