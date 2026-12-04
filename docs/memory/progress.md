@@ -2,6 +2,13 @@
 
 Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cutout, effects, C11 and RK21 sections only, and the final render's follow-up), and their merges and release 1 that evening, at main 2d81651, and the review's fix pull request after it (merged as #83 on 3 December) and its follow-up's branch; the release 2 section, and #83's merge, were brought up to date on 2026-12-03, and so was the #85 section (its merge, and release 2's taking it in), and the worker's sign-in section (RK7-11) was added, and later its merge (#86); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
+## 2026-12-04: RK7's storyboard fixes, on `claude/priceless-allen-cf4bc0`, PR open, not merged
+
+- WORKER.md: the worker never judges a take's subject or its fit with the brand (Jason: a lifestyle video may come); NEEDS only for material the edit can't be made without. Words are plain: no HTML or `style`, colour only by Reel Kit's names, `color="ink"` over a pale wall.
+- The cut: right after `storyboard.py` the worker makes `storyboard/cut.mp4` (360 wide, with `master.wav`, about 0.5 MB for RK7's 32 s); `stagePage` stages it when not older than the page and puts a player under the header. It is the a-roll with the mix, without cards or type.
+- `stagePage` cleans escaped markup out of every page's notes. The shipped STYLE.md got the brand's "over the picture" rule; packs already hers keep their own (gotchas).
+- The player's words (CUT_WORDS) and the status line for the folder: approved by Jason on 4 Dec. Open: the kit's hook line is Sand over the picture, which the brand forbids (no colour option in the kit).
+
 ## 2026-12-04: a Reel Kit edit's time, said before it starts and while it is made, on `claude/admiring-antonelli-68cd91`, PR open, not merged
 
 - `reelkit start` without `--yes` says each mode's time and queues nothing; her skill asks Hi-fi / Lo-fi / Showcase / Not now; `reelkit status` says the first edit's time and what is left, or that it is taking longer than usual (`tool/reel-kit-estimate.js`; decisions.md "Reel Kit: how long an edit takes").

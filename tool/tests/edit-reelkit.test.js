@@ -313,18 +313,77 @@ describe("following an edit", () => {
     // The waiting edit's own from-you/ folder, made and opened in Finder: never the drop folder.
     assert.deepEqual(w.t.opened, [["Finder", join(realpathSync(w.dirOf(1)), "from-you")]]);
     assert.ok(lstatSync(join(w.dirOf(1), "from-you")).isDirectory());
-    // A from-you that is a link is not opened: nothing is put through it.
+    // A from-you that is a link is not opened when she asks for it: nothing is put through it.
     rmSync(join(w.dirOf(1), "from-you"), { recursive: true });
     symlinkSync(w.t.dir, join(w.dirOf(1), "from-you"));
-    const again = await reelkit(w, ["status", FOLDER]);
+    const again = await reelkit(w, ["folder", FOLDER, slugOf(1)]);
     assert.equal(again.said.at(-1), "The folder for it couldn't be opened: ask Jason.");
     assert.equal(w.t.opened.length, 1);
     // Nor is one that is a link to nothing (mkdir would not follow it, and it is no folder of the project's own).
     rmSync(join(w.dirOf(1), "from-you"));
     symlinkSync(join(w.t.dir, "none such"), join(w.dirOf(1), "from-you"));
-    assert.equal((await reelkit(w, ["status", FOLDER])).said.at(-1), "The folder for it couldn't be opened: ask Jason.");
+    assert.equal((await reelkit(w, ["folder", FOLDER, slugOf(1)])).said.at(-1), "The folder for it couldn't be opened: ask Jason.");
     assert.ok(!existsSync(join(w.t.dir, "none such")));
     assert.equal(w.t.opened.length, 1);
+  });
+
+  it("opens the folder once for an edit's needs, then only says it, until a new need comes or she asks for it (RK7)", async () => {
+    const room = { beat: "p09", text: "NEEDS: five seconds of the empty room." };
+    const w = world({ edits: [{ n: 1, mode: "lofi", state: { state: "storyboard", step: "storyboard", needs: [room] } }] });
+    const folder = ["Finder", join(realpathSync(w.dirOf(1)), "from-you")];
+    let r = await reelkit(w, ["status", FOLDER]);
+    assert.equal(r.said.at(-1), EDIT_SAY.dropIt);
+    assert.deepEqual(w.t.opened, [folder]);
+    // Every later "how are the Reel Kit edits going?" names the folder and opens nothing.
+    for (let i = 0; i < 2; i++) {
+      r = await reelkit(w, ["status", FOLDER]);
+      assert.deepEqual(r.said.slice(-2), [`  p09: ${room.text}`, EDIT_SAY.openedBefore]);
+      assert.equal(w.t.opened.length, 1);
+    }
+    assert.doesNotMatch(EDIT_SAY.openedBefore, PLAIN);
+    // A need it hasn't opened for opens it again, once.
+    const screen = { beat: "p06", text: "NEEDS: a screen recording of the pricing page, 5 seconds, no cursor." };
+    writeState(w.dirOf(1), { ...readState(w.dirOf(1)), needs: [screen, room] });
+    assert.equal((await reelkit(w, ["status", FOLDER])).said.at(-1), EDIT_SAY.dropIt);
+    assert.equal((await reelkit(w, ["status", FOLDER])).said.at(-1), EDIT_SAY.openedBefore);
+    assert.equal(w.t.opened.length, 2);
+    // She asks for it: it opens, whenever.
+    r = await reelkit(w, ["folder", FOLDER, slugOf(1)]);
+    assert.deepEqual([r.code, r.said], [0, [EDIT_SAY.dropIt]]);
+    assert.deepEqual(w.t.opened, [folder, folder, folder]);
+    assert.deepEqual((await reelkit(w, ["folder", FOLDER, "nope"])).said, [EDIT_SAY.noSuchEdit]);
+  });
+
+  it("says the folder isn't opened while the edit is queued or being made, even for needs it opened for before (review of #92)", async () => {
+    const room = { beat: "p09", text: "NEEDS: five seconds of the empty room." };
+    const w = world({ edits: [{ n: 1, mode: "lofi", state: { state: "storyboard", step: "storyboard", needs: [room] } }] });
+    assert.equal((await reelkit(w, ["status", FOLDER])).said.at(-1), EDIT_SAY.dropIt);
+    // A revise keeps the needs it had (the worker's resume carries them): while it waits or runs, the folder is neither named as opened nor opened.
+    for (const busy of [{ state: "working", job: "revise", step: "beats", pid: process.pid }, { state: "queued", job: "revise", pid: process.pid }]) {
+      writeState(w.dirOf(1), { ...readState(w.dirOf(1)), ...busy, needs: [room] });
+      const r = await reelkit(w, ["status", FOLDER]);
+      assert.ok(r.said.includes(EDIT_SAY.busyFolder), `${busy.state}: ${r.said.join(" | ")}`);
+      assert.ok(!r.said.includes(EDIT_SAY.openedBefore), busy.state);
+      assert.equal(w.t.opened.length, 1);
+    }
+  });
+
+  it("never names a folder that is a link as opened, whether it opened for those needs before or not (review of #92)", async () => {
+    const room = { beat: "p09", text: "NEEDS: five seconds of the empty room." };
+    const w = world({ edits: [{ n: 1, mode: "lofi", state: { state: "storyboard", step: "storyboard", needs: [room] } }] });
+    assert.equal((await reelkit(w, ["status", FOLDER])).said.at(-1), EDIT_SAY.dropIt);
+    rmSync(join(w.dirOf(1), "from-you"), { recursive: true });
+    symlinkSync(w.t.dir, join(w.dirOf(1), "from-you"));
+    assert.equal((await reelkit(w, ["status", FOLDER])).said.at(-1), EDIT_SAY.noFolder, "a need it opened for");
+    const screen = { beat: "p06", text: "NEEDS: a screen recording of the pricing page, 5 seconds, no cursor." };
+    writeState(w.dirOf(1), { ...readState(w.dirOf(1)), needs: [screen, room] });
+    assert.equal((await reelkit(w, ["status", FOLDER])).said.at(-1), EDIT_SAY.noFolder, "a need it hasn't opened for");
+    assert.equal(w.t.opened.length, 1);
+    // A folder taken away since is made and opened again.
+    rmSync(join(w.dirOf(1), "from-you"));
+    writeState(w.dirOf(1), { ...readState(w.dirOf(1)), needs: [room] });
+    assert.equal((await reelkit(w, ["status", FOLDER])).said.at(-1), EDIT_SAY.dropIt);
+    assert.equal(w.t.opened.length, 2);
   });
 
   it("prints the cutout's NEEDS line and opens no folder for it alone: there is nothing to send (cutout-serve-1)", async () => {

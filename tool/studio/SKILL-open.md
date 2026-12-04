@@ -213,7 +213,7 @@ A recording with Sallie on camera can go to Reel Kit after its card, beside the 
 | She says | Run |
 |---|---|
 | "Make a Reel Kit edit" (of the main video, or of Reel 2) | Ask her on one `AskUserQuestion`: "Hi-fi, lo-fi or showcase?", every time; never pick for her. Then `reelkit start "<episode>" main --mode hifi`, with reel 2 for main and lofi or showcase for hifi as she said. The rest, and the mode its kind of video leans to, is in the rules for this row, below. |
-| "How are the Reel Kit edits going?" | `reelkit status "<episode>"`: tell her each line, its time among them, always "about". What Reel Kit needs from her is in its own words: say it as printed, and that she drops it in the folder that opened in Finder |
+| "How are the Reel Kit edits going?" | `reelkit status "<episode>"`: tell her each line, its time among them, always "about". What Reel Kit needs from her is in its own words: say it as printed, and that she drops it in the folder that opened in Finder, now or before. "Open the folder for it": `reelkit folder "<episode>" <edit>` |
 | "Show me the storyboard" | `reelkit storyboard "<episode>" <edit>`. The rest is in the rules for this row, below. |
 | "My notes are in" | Read the comments of the edit's page with ArtifactComments. The rest is in the rules for this row, below. |
 | "Looks good: render it" / "Looks good, render it" / "Go" | First do what "My notes are in" does. Then `reelkit go "<episode>" <edit>`: it is built to render, in the background |
