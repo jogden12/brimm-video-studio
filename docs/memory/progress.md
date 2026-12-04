@@ -12,7 +12,8 @@ Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cu
 - Review 2 (4 Dec): the flagged seconds also go on the kept render's own entry in `renders`, so a later try that fails (waited, stopped, QA, and the rest) no longer erases them; the render is looked at only as a plain file in the copy's own `renders/`, pinned, else `odd`; both skills' "Render it" rule says the wait's line and, when it names moments, asks "Did you see a flash of the wrong picture there?" (Yes, render it again / No, hand it off / Not now).
 - Jason approved those skill words as written, 4 Dec.
 - Review 3 (4 Dec): a render again of a rendered edit that then failed (QA, stopped, waited, odd, planted, record, error; its lastRender later than the kept render) now says so in `status` and `wait` (`EDIT_SAY.renderAgainFailed`): what failed, that the earlier render is still the one kept, its moments, and "Ask Jason" or "Say \"render\" again". The skill's "Render it" rule takes such a line as a failed render, with no question.
-- Open: Jason's yes to the new line and the skill rule's new words, then his yes to merge.
+- Jason approved `EDIT_SAY.renderAgainFailed` as written (every reason, both endings) and the "Render it" rule, 4 Dec. The review of 35ef392e put back the general clause "A failed render … its line, no question", wording he had approved earlier.
+- Open: his yes to merge (the coordinator session merges and pulls).
 
 ## 2026-12-04: the cutout on CoreML, on `claude/cutout-coreml`, PR open, not merged
 
