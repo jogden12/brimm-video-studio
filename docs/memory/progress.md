@@ -7,7 +7,7 @@ Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cu
 - WORKER.md: the worker never judges a take's subject or its fit with the brand (Jason: a lifestyle video may come); NEEDS only for material the edit can't be made without. Words are plain: no HTML or `style`, colour only by Reel Kit's names, `color="ink"` over a pale wall.
 - The cut: right after `storyboard.py` the worker makes `storyboard/cut.mp4` (360 wide, with `master.wav`, about 0.5 MB for RK7's 32 s); `stagePage` stages it when not older than the page and puts a player under the header. It is the a-roll with the mix, without cards or type.
 - `stagePage` cleans escaped markup out of every page's notes. The shipped STYLE.md got the brand's "over the picture" rule; packs already hers keep their own (gotchas).
-- Open: the player's words (CUT_WORDS) wait on Jason's yes; the kit's hook line is Sand over the picture, which the brand forbids (no colour option in the kit).
+- The player's words (CUT_WORDS) and the status line for the folder: approved by Jason on 4 Dec. Open: the kit's hook line is Sand over the picture, which the brand forbids (no colour option in the kit).
 
 ## 2026-12-04: a Reel Kit edit's time, said before it starts and while it is made, on `claude/admiring-antonelli-68cd91`, PR open, not merged
 
