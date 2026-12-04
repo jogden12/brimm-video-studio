@@ -417,3 +417,6 @@ Lessons from the repo's review notes, the 5 Nov team review, the Mac app reviews
 - **Lesson:** zsh doesn't split an unquoted `$v` into words: `env -i $v claude …` with `v="USER=x LOGNAME=x"` sets USER to `x LOGNAME=x`. Use `${=v}` or an array when a probe builds a command's environment.
   - **Why:** A probe of the worker's sign-in read "USER and LOGNAME together fail" until the split was fixed; they work.
   - **Source:** RK7-11's probe, 3 December. **Times:** 1.
+- **Lesson:** A storyboard's files.json lists everything Reel Kit copied into it, the brand's font licences (`fonts/OFL-*.txt`) among them; `stagePage` refused any type outside KEPT_TYPES, and `reelkit storyboard` swallowed the throw into "couldn't be made ready to show: ask Jason". Test staging against a storyboard as the real fonts folder makes it, and say a staging throw's cause somewhere Claude can read.
+  - **Why:** RK7's first storyboard never reached the side panel; her chat fell back to the local page after two tries. The tests' storyboard had only `.ttf` and `.jpg`.
+  - **Source:** RK7, 4 December. **Times:** 1.
