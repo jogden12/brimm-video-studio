@@ -91,7 +91,7 @@ import { localPageFile, localPageNow, macStarted, noteShown } from "./busy.js";
 import { CUTOUT_LEFT_OUT } from "./reel-kit-worker-tools.js";
 import { MODEL, aboutMinutes, editMinutes, lengthSaid, leftSaid, progressOf, renderMinutes, secondsOf, timeSaid, timed } from "./reel-kit-estimate.js";
 import { JOBS, dequeue, enqueue, macLock, markOpened, noteOwnFile, processStart, queuedAll, queuedOf, runJob, statusOf, stopLeftOver, stoppedLine, sweepProject, wasOpened } from "./reel-kit-worker.js";
-import { RENDER_SAY, flaggedRender, renderReelKit, renderWhy, renderedChanged, renderingBy } from "./reel-kit-render.js";
+import { RENDER_SAY, flaggedRender, flaggedSeconds, renderReelKit, renderWhy, renderedChanged, renderingBy } from "./reel-kit-render.js";
 import { momentsSaid } from "./reel-kit-frames.js";
 import { ownFacts, writeWhole as writeFileWhole } from "./reel-kit-worker-own.js";
 import { appOf, episodeWork, exportsWords, factsOf } from "./settings.js";
@@ -1091,7 +1091,7 @@ function stateLine(status, state = null, dir = null) {
     if (last && typeof last.why === "string" && last.why !== "") return EDIT_SAY.renderBroke;
     return EDIT_SAY.ready;
   }
-  if (status.state === "rendered") return (dir === null ? "" : renderedChanged(dir, state)) || (flaggedRender(state) ? EDIT_SAY.renderFrames(state.lastRender.frames) : EDIT_SAY.rendered);
+  if (status.state === "rendered") return (dir === null ? "" : renderedChanged(dir, state)) || (flaggedRender(state) ? EDIT_SAY.renderFrames(flaggedSeconds(state)) : EDIT_SAY.rendered);
   if (status.state === "failed") return EDIT_SAY.failed;
   return EDIT_SAY.unread;
 }

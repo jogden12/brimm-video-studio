@@ -17,7 +17,7 @@ import { binDir, hfCli, hfDir, hyperframesPins, kitDir, reelKitEnv, reelKitHome,
 import { answersDirOf, askDirOf } from "../reel-kit-hf.js";
 import { markReady, standInReelKitHf } from "./reel-kit-ready.js";
 import { compositionFingerprint, projectDirOf, readState, writeState } from "../reel-kit-project.js";
-import { CHROME_NEEDS, MACH_SERVICES, RENDER_SAY, copyProject, renderOutFile, renderProfile, renderReelKit, renderWhy, writeMeta } from "../reel-kit-render.js";
+import { CHROME_NEEDS, MACH_SERVICES, RENDER_SAY, copyProject, flaggedSeconds, renderOutFile, renderProfile, renderReelKit, renderWhy, writeMeta } from "../reel-kit-render.js";
 import { asideDir, macLock, macWorkerFile, noteOwnFile, settingsFileOf } from "../reel-kit-worker.js";
 import { workerSandbox } from "../reel-kit-worker-tools.js";
 import { pinHooks } from "../reel-kit-state.js";
@@ -1451,9 +1451,56 @@ describe("Studio's look at the render's frames (4 Dec 2026; kept and flagged for
     // Clean now: rendered already, as before.
     assert.equal(renderWhy(w.dir, state), RENDER_SAY.rendered);
     // Flagged, but changed in HyperFrames since: the app's, to export there.
-    writeState(w.dir, { ...state, lastRender: { ...state.lastRender, frames: [0.5] } });
+    writeState(w.dir, { ...state, renders: state.renders.map((one) => ({ ...one, frames: [0.5] })) });
+    assert.equal(renderWhy(w.dir, readState(w.dir)), "");
     writeFileSync(join(w.dir, "public", "index.html"), "<html>changed in the app</html>\n");
     assert.equal(renderWhy(w.dir, readState(w.dir)), RENDER_SAY.changed(NAME));
+  });
+
+  it("records the moments on the render it kept, and keeps them there when a render again of a flagged edit fails", async () => {
+    const w = world();
+    await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, frames: looks([STRAY]).frames });
+    assert.deepEqual(readState(w.dir).renders.map((one) => one.frames), [[0.033, 0.133]]);
+    const stillFlagged = (why) => {
+      const state = readState(w.dir);
+      assert.equal(state.state, "rendered", why);
+      assert.equal(state.lastRender.why, why);
+      assert.deepEqual(flaggedSeconds(state), [0.033, 0.133], why);
+      assert.equal(renderWhy(w.dir, state), "", `${why}: she may still render it again`);
+    };
+    // It waited hours for the Mac.
+    const lock = macLock(w.home);
+    writeFileSync(lock, JSON.stringify({ pid: 424242, command: "reelkit edit", nonce: "n" }));
+    const alive = (pid) => pid === 424242 || pid === process.pid;
+    assert.equal((await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, alive, waitMost: 30 })).why, RENDER_SAY.waited);
+    stillFlagged("waited");
+    rmSync(lock, { force: true });
+    // It was stopped from outside while it rendered.
+    const signals = new EventEmitter();
+    const timer = (ms, fn) => {
+      const t = setTimeout(fn, ms);
+      const stop = setTimeout(() => signals.emit("SIGTERM"), 100);
+      return () => (clearTimeout(t), clearTimeout(stop));
+    };
+    const stoppedRun = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, signals, timer, endBy: () => {}, frames: looks([CLEAN]).frames });
+    assert.equal(stoppedRun.why, RENDER_SAY.stopped);
+    stillFlagged("stopped");
+    // Reel Kit's own checks failed it.
+    const py = readFileSync(venvPython(w.home), "utf8");
+    writeFileSync(venvPython(w.home), py.replace("REEL_KIT_STANDIN=''", "REEL_KIT_STANDIN='qa-fail'"));
+    assert.equal((await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, frames: looks([CLEAN]).frames })).why, RENDER_SAY.qaFailed);
+    stillFlagged("qa");
+    assert.equal(readState(w.dir).renders.length, 1, "v1 is still the one kept");
+  });
+
+  it("looks at nothing through a renders folder the render made a link, and keeps nothing", async () => {
+    const w = world({ scenario: "renders-swap" });
+    const look = looks([CLEAN]);
+    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, frames: look.frames });
+    assert.deepEqual(r, { ok: false, file: null, why: RENDER_SAY.oddRender });
+    assert.equal(look.seen.length, 0, "never looked at through the link");
+    assert.equal(readState(w.dir).lastRender.why, "odd");
+    assert.deepEqual(readdirSync(join(w.dir, "renders")), []);
   });
 
   it("keeps a render it could not look at, saying so in the log and the record", async () => {

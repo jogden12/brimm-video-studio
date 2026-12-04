@@ -9,7 +9,8 @@ Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cu
 - Results: frames 1 and 4 of RK7's ce2211 render, and nothing in the 7b1319 render or in Reel Kit's 83 shipped mp4s.
 - Likely cause, from reading HyperFrames 0.8.139 (not proven): on a Mac, parallel capture tabs share one Chrome after a calibration seek to the last frame. `--workers 1` avoids it at 2 to 5 times the capture time, and 0.8.208 gives each worker its own Chrome. Nothing was changed. Notes are in the side-session folder, `render-stray-frames.md`.
 - Jason approved the three new lines Sallie reads (`RENDER_SAY.frames`, `EDIT_SAY.renderFrames`, `EDIT_SAY.renderedFramesEdit`) as written, 4 Dec.
-- Open: his yes to merge.
+- Review 2 (4 Dec): the flagged seconds also go on the kept render's own entry in `renders`, so a later try that fails (waited, stopped, QA, and the rest) no longer erases them; the render is looked at only as a plain file in the copy's own `renders/`, pinned, else `odd`; both skills' "Render it" rule says the wait's line and, when it names moments, asks "Did you see a flash of the wrong picture there?" (Yes, render it again / No, hand it off / Not now).
+- Open: Jason's yes to those skill words, then his yes to merge.
 
 ## 2026-12-04: the cutout on CoreML, on `claude/cutout-coreml`, PR open, not merged
 

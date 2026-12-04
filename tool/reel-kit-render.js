@@ -130,9 +130,15 @@ export function renderWhy(dir, state) {
   return RENDER_SAY.changed(typeof state.name === "string" && state.name.trim() !== "" ? state.name : "This edit");
 }
 
-/** Whether a rendered edit's last render (studio.json `state`) was kept with moments Studio's look flagged (`lastRender.frames`, seconds):
-    she may render it again. */
-export const flaggedRender = (state) => isObject(state?.lastRender) && Array.isArray(state.lastRender.frames) && state.lastRender.frames.length > 0;
+/** The moments (seconds) Studio's look flagged in the render of an edit (studio.json `state`) it kept last: the newest of `renders`, its
+    `frames`, so that a render again that fails (lastRender written anew) leaves them as they were; none when it has none. */
+export function flaggedSeconds(state) {
+  const kept = Array.isArray(state?.renders) ? state.renders.at(-1) : null;
+  return isObject(kept) && Array.isArray(kept.frames) ? kept.frames.filter((s) => typeof s === "number" && Number.isFinite(s) && s >= 0) : [];
+}
+
+/** Whether the render of an edit (studio.json `state`) kept last has moments Studio's look flagged (flaggedSeconds): she may render it again. */
+export const flaggedRender = (state) => flaggedSeconds(state).length > 0;
 
 /** For a rendered edit in `dir` (its studio.json `state`) whose composition is no longer the one finalize recorded (changed in the HyperFrames
     app after its render: reel-kit-project.js changedInApp), RENDER_SAY.changed, which says to export it from HyperFrames on This Mac; else "".
@@ -786,8 +792,20 @@ async function renderOnce(ctx, { dir, entry }, deps, stopped) {
     }
     // Reel Kit's checks passed it. Studio looks at its frames (reel-kit-frames.js) for a frame of the page at another time, flashed in
     // for one frame (RK7, 4 Dec 2026), which those checks don't catch. Whatever it finds, the render is kept as any other (Jason): the
-    // seconds it flagged go into lastRender.frames for her to watch, and a flagged edit she may render again (renderWhy). One that
+    // seconds it flagged go into lastRender.frames and the kept render's own (renders[], so a later failed try leaves them) for her to watch, and a flagged edit she may render again (renderWhy). One that
     // couldn't be looked at is kept too, and the log and lastRender.framesUnread say so.
+    // Looked at only as a plain file straight in the copy's own renders/, a folder and not a link, the copy pinned to the folder Studio
+    // made (root): through anything else, ffmpeg would read what the render pointed it at, and nothing of it is kept.
+    let plain = false;
+    try {
+      plain = pinned(clone, () => renderInProject(clone, rendered), { root });
+    } catch (e) {
+      if (!unpinned(e)) throw e;
+    }
+    if (!plain) {
+      log(`Reel Kit's render ${name} is not a file in its copy's own renders folder, so it was not looked at or kept.`);
+      return leave({ lastRender: { ...last, qa: "passed", why: "odd" } }, RENDER_SAY.oddRender);
+    }
     const seen = lookAtFrames(rendered, { ffmpeg: join(binDir(home), "ffmpeg"), wrap: [sandboxExec, "-f", profile], env: studioEnv, cuts });
     const flagged = seen.checked ? seen.stray.map((one) => one.at) : [];
     const looked = seen.checked ? { frames: flagged } : { framesUnread: String(seen.why ?? "").slice(0, 300) };
@@ -808,7 +826,7 @@ async function renderOnce(ctx, { dir, entry }, deps, stopped) {
       return leave({ lastRender: { ...last, ...looked, qa: "passed", why: "record" } }, RENDER_SAY.unrecorded);
     }
     const phone = join(dir, "renders", `${name}-phone.mp4`);
-    const renders = [...(Array.isArray(state.renders) ? state.renders : []), { name, file: `renders/${name}.mp4`, phone: plainFile(phone) ? `renders/${name}-phone.mp4` : null, at: last.at, fingerprint: state.fingerprint }];
+    const renders = [...(Array.isArray(state.renders) ? state.renders : []), { name, file: `renders/${name}.mp4`, phone: plainFile(phone) ? `renders/${name}-phone.mp4` : null, at: last.at, fingerprint: state.fingerprint, ...looked }];
     mark({ state: "rendered", rendering: undefined, lastRender: { ...last, ...looked, qa: "passed", why: "" }, renders });
     return { ok: true, file: final, why: "", frames: flagged };
   } catch (e) {

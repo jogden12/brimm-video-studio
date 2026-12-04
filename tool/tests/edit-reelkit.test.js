@@ -117,6 +117,9 @@ async function until(test, what) {
   assert.fail(`waited too long for ${what}`);
 }
 
+/** A render kept, as studio.json's renders[] records it (reel-kit-render.js renderReelKit). */
+const KEPT = { name: "abc123-reel-2-v1-v1", file: "renders/abc123-reel-2-v1-v1.mp4", phone: null, at: "2026-11-23T10:00:00.000Z", fingerprint: "f" };
+
 describe("starting an edit", () => {
   it("asks the mode in one line and starts nothing when none is given", async () => {
     const w = world();
@@ -834,7 +837,7 @@ describe("her render (plan Task 14)", () => {
     assert.deepEqual((await reelkit(w, ["render", FOLDER, "abc123-reel-9-v1"])).said, [EDIT_SAY.noSuchEdit]);
     assert.deepEqual(w.t.started, []);
     // Rendered with moments Studio's look flagged (Jason, 4 Dec 2026): hers to render again when she sees a flash.
-    writeState(dir, { ...readState(dir), lastRender: { at: "2026-11-23T10:00:00.000Z", qa: "passed", why: "", frames: [0.033] } });
+    writeState(dir, { ...readState(dir), renders: [{ ...KEPT, frames: [0.033] }] });
     const again = await reelkit(w, ["render", FOLDER, slugOf(2)]);
     assert.equal(again.code, 0, again.said.join("\n"));
     assert.deepEqual(startedWords(w), [["--now", FOLDER, "render", slugOf(2)]]);
@@ -895,10 +898,12 @@ describe("her render (plan Task 14)", () => {
     for (const line of [EDIT_SAY.renderFailed, EDIT_SAY.renderBroke, EDIT_SAY.renderUnrecorded, EDIT_SAY.renderOdd]) assert.match(line, /nothing was kept as an export/, line);
     assert.match(EDIT_SAY.renderUnrecorded, /render(ed)? (finished|was made)/i);
     // A rendered edit whose render Studio's look flagged (4 Dec 2026, Jason: kept, and hers to check) says the moments to watch.
-    writeState(dir, { ...readState(dir), state: "rendered", lastRender: { at: "2026-11-23T10:00:00.000Z", qa: "passed", why: "", frames: [0.033, 0.133, 82.4] } });
+    writeState(dir, { ...readState(dir), state: "rendered", renders: [{ ...KEPT, frames: [0.033, 0.133, 82.4] }] });
+    // A render again that then failed (lastRender written anew, without them) leaves the kept render's moments as they were.
+    writeState(dir, { ...readState(dir), lastRender: { at: "2026-11-23T11:00:00.000Z", qa: "", why: "waited" } });
     assert.deepEqual((await reelkit(w, ["status", FOLDER])).said, [`${SAID}: ${EDIT_SAY.renderFrames([0.033, 0.133, 82.4])}`]);
     assert.equal(EDIT_SAY.renderFrames([0.033, 82.4]), "it is rendered, but there may be a flash of the wrong picture at 0:00 and 1:22: watch it there, and if you see a flash, ask to render it again.");
-    writeState(dir, { ...readState(dir), lastRender: { at: "2026-11-23T10:00:00.000Z", qa: "passed", why: "", frames: [] } });
+    writeState(dir, { ...readState(dir), renders: [{ ...KEPT, frames: [] }] });
     assert.deepEqual((await reelkit(w, ["status", FOLDER])).said, [`${SAID}: ${EDIT_SAY.rendered}`]);
   });
 
