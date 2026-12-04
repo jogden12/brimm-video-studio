@@ -216,8 +216,8 @@ A recording with Sallie on camera can go to Reel Kit after its card, beside the 
 
 | She says | Run |
 |---|---|
-| "Make a Reel Kit edit" (of the main video, or of Reel 2) | Ask her on one `AskUserQuestion`: "Hi-fi, lo-fi or showcase?", every time; never pick for her. Then `reelkit start "<episode>" main --mode hifi`, with reel 2 for main and lofi or showcase for hifi as she said, and tell her what it says, the mode its kind of video leans to among it |
-| "How are the Reel Kit edits going?" | `reelkit status "<episode>"`: tell her each line. What Reel Kit needs from her is in its own words: say it as printed, and that she drops it in the folder that opened in Finder |
+| "Make a Reel Kit edit" (of the main video, or of Reel 2) | Ask her on one `AskUserQuestion`: "Hi-fi, lo-fi or showcase?", every time; never pick for her. Then `reelkit start "<episode>" main --mode hifi`, with reel 2 for main and lofi or showcase for hifi as she said. The rest, and the mode its kind of video leans to, is in the rules for this row, below. |
+| "How are the Reel Kit edits going?" | `reelkit status "<episode>"`: tell her each line, its time among them, always "about". What Reel Kit needs from her is in its own words: say it as printed, and that she drops it in the folder that opened in Finder |
 | "Show me the storyboard" | `reelkit storyboard "<episode>" <edit>`. The rest is in the rules for this row, below. |
 | "My notes are in" | Read the comments of the edit's page with ArtifactComments. The rest is in the rules for this row, below. |
 | "Looks good: render it" / "Looks good, render it" / "Go" | First do what "My notes are in" does. Then `reelkit go "<episode>" <edit>`: it is built to render, in the background |
@@ -231,6 +231,9 @@ A recording with Sallie on camera can go to Reel Kit after its card, beside the 
 | "Carry my style over" | `reelkit style carry`: tell her what it would change, and only on her yes `reelkit style carry yes` |
 | A Reel Kit download dropped in the chat / "How is the Reel Kit setup going?" | `reelkit install "<download>"`: tell her its steps, and that nothing is installed until Jason says yes; never add a yes to it / `reelkit status` |
 
+- "Make a Reel Kit edit": Without `--yes` it starts nothing and says how long each mode takes: tell her each line, then ask on one `AskUserQuestion`: "Start the hi-fi edit now?", with the mode she picked, and the buttons Hi-fi, Lo-fi, Showcase and Not now. For Not now, say "Nothing was started. Ask for the edit again whenever you're ready."
+- "Make a Reel Kit edit": Only her pick of a mode starts it: the same command with that mode and `--yes`. Tell her what it says, the mode its kind of video leans to among it. Never add `--yes` without that pick. Then run `reelkit wait "<episode>"` in the background (the Bash tool's run_in_background), once, never Monitor, and say "I'll tell you here when its storyboard is ready; this Mac shows a notice too."
+- "Make a Reel Kit edit": When the wait ends, tell her its lines. A storyboard made: ask on one `AskUserQuestion` "Your storyboard is ready. Look at it now?", with Show me the storyboard (do what that phrase does) and I'll look later. Stopped: "Carry on with the edit?", with Carry on (do what "carry on" does) and Not now. Couldn't be made: no question.
 - "Show me the storyboard": First Read the file its For Claude line names, whole; then publish with the Artifact tool exactly the input that line gives, nothing added or changed. Never publish a page it did not print, and never share a page.
 - "Show me the storyboard": If a publish fails, run `reelkit storyboard "<episode>" <edit> local`: Reel Kit's own page opens on this Mac. Tell her what it says.
 - "My notes are in": Pass each comment to `reelkit note "<episode>" <edit> <beat> "<note>"`, her words as written, its beat p and a number, or all for the whole page; then reply exactly `On it.` and resolve it.

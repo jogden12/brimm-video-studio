@@ -384,7 +384,7 @@ describe("reelkit install", () => {
       assert.equal(r.code, 0);
       return r.said;
     };
-    const edit = () => reelkit(t, ["start", FOLDER, "reel", "2", "--mode", "hifi"]);
+    const edit = () => reelkit(t, ["start", FOLDER, "reel", "2", "--mode", "hifi", "--yes"]);
 
     // No install's lock, Reel Kit not ready, and four of its eleven parts set up: the status says so, and an edit is told it is being
     // set up, with nothing started.
@@ -465,7 +465,7 @@ describe("reelkit install", () => {
       return r.said;
     };
     const edit = async () => {
-      const r = await reelkit(t, ["start", FOLDER, "reel", "2", "--mode", "hifi"]);
+      const r = await reelkit(t, ["start", FOLDER, "reel", "2", "--mode", "hifi", "--yes"]);
       assert.deepEqual(t.started, []);
       return [r.code, r.said];
     };
@@ -573,7 +573,7 @@ describe("reelkit install", () => {
     chore(failed, 7);
     assert.equal(readUpkeep(t.home).reelKit.failures, 1);
     assert.deepEqual(await status(), [INSTALL_SAY.quiet(PIN.version, 9, 11)]);
-    const r = await reelkit(t, ["start", FOLDER, "reel", "2", "--mode", "hifi"]);
+    const r = await reelkit(t, ["start", FOLDER, "reel", "2", "--mode", "hifi", "--yes"]);
     assert.deepEqual([r.code, r.said, t.started], [1, [EDIT_SAY.settingUp], []]);
   });
 
@@ -594,7 +594,7 @@ describe("reelkit install", () => {
       return r.said;
     };
     const edit = async () => {
-      const r = await reelkit(t, ["start", FOLDER, "reel", "2", "--mode", "hifi"]);
+      const r = await reelkit(t, ["start", FOLDER, "reel", "2", "--mode", "hifi", "--yes"]);
       assert.deepEqual(t.started, []);
       return [r.code, r.said];
     };
@@ -636,7 +636,7 @@ describe("reelkit install", () => {
       return r.said;
     };
     const edit = async () => {
-      const r = await reelkit(t, ["start", FOLDER, "reel", "2", "--mode", "hifi"], { build: INSTALLED });
+      const r = await reelkit(t, ["start", FOLDER, "reel", "2", "--mode", "hifi", "--yes"], { build: INSTALLED });
       assert.deepEqual(t.started, []);
       return [r.code, r.said];
     };
@@ -862,13 +862,13 @@ describe("reelkit install", () => {
     record({ state: "waiting", reason: "room", stage: "bin", done: 8 });
     left({ state: "failed", ended: T1 + HOUR, lines: [INSTALL_WHY.notFetched("Reel Kit's Python"), INSTALL_WHY.leftAsWas] });
     assert.deepEqual(await status(), [INSTALL_SAY.failed("1.2.0"), INSTALL_WHY.notFetched("Reel Kit's Python"), INSTALL_WHY.leftAsWas]);
-    let r = await reelkit(t, ["start", FOLDER, "reel", "2", "--mode", "hifi"]);
+    let r = await reelkit(t, ["start", FOLDER, "reel", "2", "--mode", "hifi", "--yes"]);
     assert.deepEqual([r.code, r.said, t.started], [1, [EDIT_SAY.notSetUp], []]);
     // And for one that was going on: the failed install is what she hears, so an edit is told Reel Kit isn't set up, as status's words
     // ask her to drag the download in again, never that it is being set up.
     record({});
     assert.deepEqual(await status(), [INSTALL_SAY.failed("1.2.0"), INSTALL_WHY.notFetched("Reel Kit's Python"), INSTALL_WHY.leftAsWas]);
-    r = await reelkit(t, ["start", FOLDER, "reel", "2", "--mode", "hifi"]);
+    r = await reelkit(t, ["start", FOLDER, "reel", "2", "--mode", "hifi", "--yes"]);
     assert.deepEqual([r.code, r.said, t.started], [1, [EDIT_SAY.notSetUp], []]);
     // A result with no time can't be put before or after the record: it is said, as wholeSince says one.
     left({ state: "failed", ended: undefined, started: undefined, lines: [INSTALL_SAY.busy] });

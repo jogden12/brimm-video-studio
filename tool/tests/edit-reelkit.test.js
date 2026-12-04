@@ -136,7 +136,7 @@ describe("starting an edit", () => {
 
   it("starts several Reels as queued jobs, one running", async () => {
     const w = world();
-    const r = await reelkit(w, ["start", FOLDER, "reel", "1", "reel", "2", "--mode", "lo-fi"]);
+    const r = await reelkit(w, ["start", FOLDER, "reel", "1", "reel", "2", "--mode", "lo-fi", "--yes"]);
     assert.equal(r.code, 0, r.said.join("\n"));
     assert.deepEqual(r.said, [
       "Reel 1 is in the queue for a lo-fi Reel Kit edit.",
@@ -152,11 +152,11 @@ describe("starting an edit", () => {
     const queued = queuedOf(w.t.home, ID, w.t.ctx.deps.alive);
     assert.deepEqual(queued.map((j) => [j.key, j.mode, j.job, j.pid, j.id]), [["reel 1", "lofi", "edit", 50000, words[0][5]], ["reel 2", "lofi", "edit", 50001, words[1][5]]]);
     // So a second ask for a part waiting is refused at once, and nothing more starts.
-    const again = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "hifi"]);
+    const again = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "hifi", "--yes"]);
     assert.deepEqual([again.code, again.said], [1, ["Reel 2 has a Reel Kit edit waiting or being made already."]]);
     assert.equal(w.t.started.length, 2);
     const status = await reelkit(w, ["status", FOLDER]);
-    assert.deepEqual(status.said, ["Reel 1 (lo-fi): waiting for its turn.", "Reel 2 (lo-fi): waiting for its turn."]);
+    assert.deepEqual(status.said, ["Reel 1 (lo-fi): waiting for its turn. Once it starts, it will take about 5 minutes.", "Reel 2 (lo-fi): waiting for its turn. Once it starts, it will take about 10 minutes."]);
 
     // The detached halves, run here: one worker at a time on this Mac, each project made inside the queued job, and its entry written.
     const made = [];
@@ -180,9 +180,10 @@ describe("starting an edit", () => {
     assert.equal(readState(w.dirOf(2)), null);
     assert.deepEqual(queuedOf(w.t.home, ID, w.t.ctx.deps.alive).map((j) => j.key), ["reel 2"], "one entry per job");
     const meanwhile = await reelkit(w, ["status", FOLDER]);
-    assert.equal(meanwhile.said.length, 2, meanwhile.said.join("\n"));
-    assert.equal(meanwhile.said[0], "Reel 2 (lo-fi): waiting for its turn.");
+    assert.equal(meanwhile.said.length, 3, meanwhile.said.join("\n"));
+    assert.equal(meanwhile.said[0], "Reel 2 (lo-fi): waiting for its turn. Once it starts, it will take about 10 minutes.");
     assert.match(meanwhile.said[1], /^Reel 1 \(lo-fi, version 1\): being made, at (intake|cut|beats|build|sound|storyboard)\.$/);
+    assert.match(meanwhile.said[2], /^Reel 1 is about 5 seconds long, so the first edit (will take about 5 minutes \(a rough guess until a lo-fi edit has been timed\)(: about \d+ minutes? left)?|usually takes about 5 minutes \(a rough guess until a lo-fi edit has been timed\)\. It's taking longer than usual: there's no need to do anything)\.$/);
 
     writeFileSync(join(w.dirOf(1), "work", "go-on"), "");
     const [a, b] = await Promise.all([first, second]);
@@ -202,7 +203,7 @@ describe("starting an edit", () => {
   it("marks the Reel picked as its edit's entry is written, so a reading again or a kind corrected keeps it (final review C4)", async () => {
     const w = world();
     assert.equal(reread(w.found).reels.find((r) => r.n === 1).status, "candidate");
-    assert.equal((await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "lofi"])).code, 0);
+    assert.equal((await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "lofi", "--yes"])).code, 0);
     const [words] = startedWords(w);
     const scaffold = async (ctx, make) => {
       mkdirSync(join(w.dirOf(1), "work"), { recursive: true });
@@ -228,7 +229,7 @@ describe("starting an edit", () => {
     // The main video of an upright recording, titled with a double quote: Reel Kit's new.py can't take it, so nothing is queued. Its title
     // is the video's name, so her line asks for the name again.
     const w = world({ record: { answer: { ...ANSWERED, seen: "upright, 0:40" }, name: { text: 'Pricing: "what" to charge', placeholder: false } } });
-    const r = await reelkit(w, ["start", FOLDER, "main", "--mode", "showcase"]);
+    const r = await reelkit(w, ["start", FOLDER, "main", "--mode", "showcase", "--yes"]);
     assert.deepEqual([r.code, r.said], [1, ['This video\'s name can\'t hold a double quote, a backslash or a new line for Reel Kit. Say "call it", then the name without them, and ask for the edit again.']]);
     assert.deepEqual(w.t.started, []);
     // Held as a session (one of its other versions is a session not cleared): the gate refuses it, in HELD's words, before startWhy.
@@ -238,7 +239,7 @@ describe("starting an edit", () => {
 
   it("says why a start that made no project did not start, until the next start of that part", async () => {
     const w = world();
-    const r = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "hifi"]);
+    const r = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "hifi", "--yes"]);
     assert.equal(r.code, 0);
     const [words] = startedWords(w);
     const ran = await reelkit(w, words, { reelKit: { scaffold: async () => ({ why: "Reel Kit could not start this edit: ask Jason." }), claude: claudeOf(w), run } });
@@ -246,7 +247,7 @@ describe("starting an edit", () => {
     w.live.clear();
     const status = await reelkit(w, ["status", FOLDER]);
     assert.deepEqual(status.said, ["Reel 2: its Reel Kit edit didn't start. Reel Kit could not start this edit: ask Jason."]);
-    await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "hifi"]);
+    await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "hifi", "--yes"]);
     w.live.clear();
     assert.deepEqual((await reelkit(w, ["status", FOLDER])).said, [EDIT_SAY.none]);
   });
@@ -254,7 +255,7 @@ describe("starting an edit", () => {
   it("refuses a start on a Mac without Reel Kit, in one line", async () => {
     const w = world();
     rmSync(venvPython(w.t.home));
-    const r = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "hifi"]);
+    const r = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "hifi", "--yes"]);
     assert.deepEqual([r.code, r.said, w.t.started], [1, ["Reel Kit isn't set up on this Mac yet: ask Jason."], []]);
   });
 });
@@ -264,15 +265,15 @@ describe("final review B1: a start only on Reel Kit set up as the pin says", () 
     const w = world();
     const rkh = reelKitHome(w.t.home);
     writeFileSync(join(rkh, ".setup-version"), "1.1.0\n");
-    let r = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "hifi"]);
+    let r = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "hifi", "--yes"]);
     assert.deepEqual([r.code, r.said, w.t.started], [1, [EDIT_SAY.notSetUp], []], "the check was of the old version");
     markReady(w.t.home);
     writeFileSync(installUnfinishedFile(w.t.home), "1.2.0\n");
-    r = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "hifi"]);
+    r = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "hifi", "--yes"]);
     assert.deepEqual([r.code, r.said, w.t.started], [1, [EDIT_SAY.notSetUp], []], "an install was killed half way");
     rmSync(installUnfinishedFile(w.t.home));
     assert.ok(takeEpisodeLock(installLockFile(w.t.home), "reelkit install", () => false).taken);
-    r = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "hifi"]);
+    r = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "hifi", "--yes"]);
     assert.deepEqual([r.code, r.said, w.t.started], [1, [EDIT_SAY.settingUp], []], "an install runs");
     assert.doesNotMatch(EDIT_SAY.settingUp, /\/|--|reelkit|\.json/);
   });
@@ -298,7 +299,8 @@ describe("following an edit", () => {
     // said instead.
     const place = join(w.dirOf(2), "from-you");
     assert.deepEqual(r.said, [
-      "Reel 2 (hi-fi, version 1): being made, at beats: about 7 minutes left, by Reel Kit's own guess.",
+      "Reel 2 (hi-fi, version 1): being made, at beats.",
+      "Reel 2 is about 10 seconds long, so the first edit will take about 10 minutes.",
       `  p06: ${needs[0].text}`,
       `  p09: ${needs[1].text}`,
       EDIT_SAY.busyFolder,
@@ -493,7 +495,7 @@ describe("her go", () => {
     // Those runs end, and the storyboard waits for her again.
     w.live.clear();
     writeState(w.dirOf(2), { slug: slugOf(2), key: "reel 2", mode: "lofi", version: 1, title: "Know your costs", name: nameOf(2), state: "storyboard", step: "storyboard" });
-    assert.equal((await reelkit(w, ["start", FOLDER, "main", "--mode", "lofi"])).code, 1, "a wide recording's main video is no edit");
+    assert.equal((await reelkit(w, ["start", FOLDER, "main", "--mode", "lofi", "--yes"])).code, 1, "a wide recording's main video is no edit");
     const jobs = () => startedWords(w).map((s) => s[2]);
     assert.deepEqual(jobs(), ["revise", "resume"]);
     // The detached half of finalize, without her go: refused, and the worker never runs.
@@ -616,7 +618,7 @@ describe("fix round 1: the queued job looks at the episode again, inside the Mac
   ]) {
     it(`makes no project when the video was ${what} while its job waited for the Mac`, async () => {
       const w = world();
-      assert.equal((await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "lofi"])).code, 0);
+      assert.equal((await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "lofi", "--yes"])).code, 0);
       const [words] = startedWords(w);
       // Another job holds the Mac: this one waits, its entry in the queue.
       const held = takeEpisodeLock(macLock(w.t.home), "reelkit edit", () => true);
@@ -662,7 +664,7 @@ describe("fix round 1: the queued job looks at the episode again, inside the Mac
 
   it("refuses to open a part in HyperFrames while a Reel Kit job for it waits, in one line", async () => {
     const w = world();
-    await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "lofi"]);
+    await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "lofi", "--yes"]);
     const r = await on(w, "app", FOLDER, "reel", "2");
     assert.deepEqual([r.code, r.said], [1, ["Reel 2 of Pricing: what to charge? has a Reel Kit edit waiting to be made: it opens through Reel Kit, not as a HyperFrames project."]]);
     w.live.clear();
@@ -686,7 +688,7 @@ describe("fix round 1: the queued job looks at the episode again, inside the Mac
       w.t.started.push([cmd, args]);
       return undefined;
     };
-    const r = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "lofi"]);
+    const r = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "lofi", "--yes"]);
     assert.equal(r.code, 1);
     assert.deepEqual(r.said, ["Reel 2 couldn't be started on this Mac: say it again, or ask Jason."]);
     assert.deepEqual(queuedOf(w.t.home, ID, () => true), []);
@@ -697,7 +699,7 @@ describe("fix round 1: the queued job looks at the episode again, inside the Mac
     // The queue's own lock, held by a run that runs: the queue can't be changed.
     mkdirSync(join(queueFile(w.t.home), ".."), { recursive: true });
     writeFileSync(`${queueFile(w.t.home)}.lock`, JSON.stringify({ pid: process.pid, command: "reelkit queue", nonce: "x" }));
-    const r = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "lofi"]);
+    const r = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "lofi", "--yes"]);
     assert.equal(r.code, 1);
     assert.deepEqual(r.said, ["Reel 2 couldn't be put in the queue on this Mac, so it wasn't started: say it again, or ask Jason."]);
     assert.deepEqual(w.t.started, []);
@@ -848,14 +850,14 @@ describe("a run her chat started, its number another process's by now (seam-1)",
 
   it("puts each part in the queue with the start of the run it started, and a part whose run is gone waits no more", async () => {
     const w = world();
-    const r = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "lo-fi"], startedThen);
+    const r = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "lo-fi", "--yes"], startedThen);
     assert.equal(r.code, 0, r.said.join("\n"));
     const [job] = JSON.parse(readFileSync(queueFile(w.t.home), "utf8")).jobs;
     assert.deepEqual([job.pid, job.runner], [50000, { pid: 50000, start: THEN }]);
-    assert.deepEqual((await reelkit(w, ["status", FOLDER], startedThen)).said, ["Reel 2 (lo-fi): waiting for its turn."]);
+    assert.deepEqual((await reelkit(w, ["status", FOLDER], startedThen)).said, ["Reel 2 (lo-fi): waiting for its turn. Once it starts, it will take about 10 minutes."]);
     // Its number another process's by now: nothing waits, and the part may be asked for again.
     assert.deepEqual((await reelkit(w, ["status", FOLDER], reusedNow)).said, [EDIT_SAY.none]);
-    const again = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "lo-fi"], reusedNow);
+    const again = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "lo-fi", "--yes"], reusedNow);
     assert.equal(again.code, 0, again.said.join("\n"));
   });
 
@@ -873,7 +875,7 @@ describe("a run her chat started, its number another process's by now (seam-1)",
 
   it("says a start didn't start when it waited longer than any job holds the Mac, and takes it out of the queue", async () => {
     const w = world();
-    assert.equal((await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "lofi"])).code, 0);
+    assert.equal((await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "lofi", "--yes"])).code, 0);
     const [words] = startedWords(w);
     const held = takeEpisodeLock(macLock(w.t.home), "reelkit edit", () => true);
     assert.ok(held.taken);
@@ -941,7 +943,7 @@ describe("the worker's sign-in (RK7-11)", () => {
     ];
     for (const [env, user, logname] of cases) {
       const w = world();
-      assert.equal((await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "lofi"])).code, 0);
+      assert.equal((await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "lofi", "--yes"])).code, 0);
       const [words] = startedWords(w);
       const scaffold = async (ctx, make) => {
         mkdirSync(join(w.dirOf(1), "work"), { recursive: true });
@@ -990,7 +992,7 @@ describe("a Reel Kit job that ends badly says so in a banner (the silent failure
 
   it("posts one banner when a start fails at its first step, as RK7 did", async () => {
     const w = world();
-    assert.equal((await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "hifi"])).code, 0);
+    assert.equal((await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "hifi", "--yes"])).code, 0);
     assert.deepEqual(w.t.notices, [], "her chat's half posts nothing");
     const [words] = startedWords(w);
     w.live.clear();
@@ -1002,8 +1004,8 @@ describe("a Reel Kit job that ends badly says so in a banner (the silent failure
 
   it("posts one when a start made no project", async () => {
     const w = world();
-    assert.equal((await reelkit(w, ["start", FOLDER, "main", "--mode", "hifi"], {})).code, 1, "a wide main video is no edit");
-    assert.equal((await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "hifi"])).code, 0);
+    assert.equal((await reelkit(w, ["start", FOLDER, "main", "--mode", "hifi", "--yes"], {})).code, 1, "a wide main video is no edit");
+    assert.equal((await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "hifi", "--yes"])).code, 0);
     const [words] = startedWords(w);
     w.live.clear();
     const ran = await reelkit(w, words, { reelKit: { scaffold: async () => ({ why: "Reel Kit could not start this edit: ask Jason." }), claude: claudeOf(w), run } });
@@ -1011,17 +1013,23 @@ describe("a Reel Kit job that ends badly says so in a banner (the silent failure
     assert.deepEqual(w.t.notices, [EDIT_SAY.endedEdit("reel 1", titleOf(w))]);
   });
 
-  it("posts nothing when a start ends at its storyboard", async () => {
+  it("posts one that it is ready when a start ends at its storyboard (Jason, 4 Dec 2026)", async () => {
     const w = world();
-    assert.equal((await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "lofi"])).code, 0);
+    assert.equal((await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "lofi", "--yes"])).code, 0);
     const [words] = startedWords(w);
     w.live.clear();
     const ran = await reelkit(w, words, { reelKit: { scaffold: scaffoldOf(w, 1), claude: claudeOf(w), run, ...quick } });
     assert.equal(ran.code, 0, ran.said.join("\n"));
-    assert.deepEqual(w.t.notices, []);
+    assert.deepEqual(w.t.notices, [EDIT_SAY.readyEdit("reel 1", "lofi", titleOf(w))]);
   });
 
-  it("posts one when changes stop on a usage limit, and none when they reach the storyboard", async () => {
+  it("says it is ready in her words, with no path, code or command", () => {
+    assert.equal(EDIT_SAY.readyEdit("main", "hifi", "RK7 upright test"), `Your hi-fi edit of the main video of "RK7 upright test" is ready: say "show me the storyboard" in your BRIMM Video chat to see it.`);
+    assert.doesNotMatch(EDIT_SAY.readyEdit("reel 2", "showcase", "x"), PLAIN);
+    assert.doesNotMatch(EDIT_SAY.readySomewhere, PLAIN);
+  });
+
+  it("posts one when changes stop on a usage limit, and that it is ready when they reach the storyboard", async () => {
     const w = world({ edits: [{ n: 2, state: { state: "storyboard", step: "storyboard" } }] });
     await reelkit(w, ["note", FOLDER, slugOf(2), "p02", "Shorter."]);
     assert.equal((await reelkit(w, ["revise", FOLDER, slugOf(2)])).code, 0);
@@ -1037,7 +1045,7 @@ describe("a Reel Kit job that ends badly says so in a banner (the silent failure
     w.live.clear();
     const again = await reelkit(w, startedWords(w).at(-1), { reelKit: { claude: claudeOf(w), run, ...quick } });
     assert.equal(again.code, 0, again.said.join("\n"));
-    assert.deepEqual(w.t.notices, []);
+    assert.deepEqual(w.t.notices, [EDIT_SAY.readyEdit("reel 2", "lofi", titleOf(w))], "carried on to its storyboard, it is ready");
   });
 
   it("posts nothing when another run has the job already", async () => {
@@ -1051,7 +1059,7 @@ describe("a Reel Kit job that ends badly says so in a banner (the silent failure
 
   it("names no video when the gate refuses it by the end", async () => {
     const w = world();
-    assert.equal((await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "hifi"])).code, 0);
+    assert.equal((await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "hifi", "--yes"])).code, 0);
     const [words] = startedWords(w);
     w.live.clear();
     // Corrected to a session while its project was being made.
@@ -1077,5 +1085,175 @@ describe("a Reel Kit job that ends badly says so in a banner (the silent failure
     assert.deepEqual(w.t.notices, []);
     assert.equal((await reelkit(w, words, { reelKit: { render: endingAs({ ok: false, file: null, why: RENDER_SAY.failed }) } })).code, 1);
     assert.deepEqual(w.t.notices, [EDIT_SAY.endedRender("reel 2", titleOf(w))]);
+  });
+});
+
+describe("the time an edit takes (RK7, 4 Dec 2026)", () => {
+  const ONE_AT_A_TIME = "This Mac makes one Reel Kit edit at a time, and you can carry on while it works.";
+  const ROUGH = "Lo-fi and showcase are rough guesses until an edit of each has been timed.";
+
+  it("without a yes, says each mode's time for the part and queues nothing", async () => {
+    const w = world();
+    const r = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "hifi"]);
+    assert.equal(r.code, 0, r.said.join("\n"));
+    assert.deepEqual(r.said, [
+      `Reel 2 is about 10 seconds long. A hi-fi edit will take about 10 minutes; lo-fi about 10 and showcase about 15. ${ROUGH}`,
+      ONE_AT_A_TIME
+    ]);
+    for (const line of r.said) assert.doesNotMatch(line, PLAIN, line);
+    assert.deepEqual(w.t.started, []);
+    assert.deepEqual(queuedOf(w.t.home, ID, w.t.ctx.deps.alive), []);
+    assert.deepEqual((await reelkit(w, ["status", FOLDER])).said, [EDIT_SAY.none]);
+  });
+
+  it("puts the mode she chose first, and says each Reel's time when several are asked for", async () => {
+    const w = world();
+    const r = await reelkit(w, ["start", FOLDER, "reel", "1", "reel", "2", "--mode", "lofi"]);
+    assert.deepEqual(r.said, [
+      `Reel 1 is about 5 seconds long. A lo-fi edit will take about 5 minutes; hi-fi about 10 and showcase about 15. ${ROUGH}`,
+      `Reel 2 is about 10 seconds long. A lo-fi edit will take about 10 minutes; hi-fi about 10 and showcase about 15. ${ROUGH}`,
+      ONE_AT_A_TIME
+    ]);
+    assert.deepEqual(w.t.started, []);
+  });
+
+  it("says the Mac is busy when another Reel Kit job waits or runs", async () => {
+    const w = world();
+    assert.equal((await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "lofi", "--yes"])).code, 0);
+    const r = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "showcase"]);
+    assert.deepEqual(r.said, [
+      `Reel 2 is about 10 seconds long. A showcase edit will take about 15 minutes; hi-fi about 10 and lo-fi about 10. ${ROUGH}`,
+      EDIT_SAY.macBusy,
+      ONE_AT_A_TIME
+    ]);
+    assert.equal(w.t.started.length, 1);
+  });
+
+  it("refuses without a yes as with one", async () => {
+    const w = world();
+    const r = await reelkit(w, ["start", FOLDER, "main", "--mode", "lofi"]);
+    assert.equal(r.code, 1, "a wide recording's main video is no edit");
+    assert.ok(!r.said.includes(ONE_AT_A_TIME));
+  });
+
+  it("queues only with a yes, and says today's lines", async () => {
+    const w = world();
+    const r = await reelkit(w, ["start", FOLDER, "reel", "2", "--mode", "hifi", "--yes"]);
+    assert.equal(r.code, 0);
+    assert.equal(r.said[0], "Reel 2 is in the queue for a hi-fi Reel Kit edit.");
+    assert.equal(w.t.started.length, 1);
+  });
+
+  /** A world with Reel 2's first edit at work at `step`, its worker started `minutes` ago. */
+  function atWork({ mode = "hifi", step = "build", minutes = null, job = "edit", minutesLeft, cutout = true } = {}) {
+    const started = Date.parse("2026-12-04T09:43:30");
+    const workerStart = "Fri Dec  4 09:43:30 2026";
+    const w = world({ edits: [{ n: 2, mode, state: { state: "working", job, step, pid: process.pid, ...(minutes === null ? {} : { workerStart }), ...(minutesLeft ? { minutesLeft } : {}) } }] });
+    if (minutes !== null) w.t.ctx.deps.now = () => started + minutes * 60000;
+    if (cutout) {
+      mkdirSync(join(w.dirOf(2), "assets"), { recursive: true });
+      writeFileSync(join(w.dirOf(2), "assets", "subject.webm"), "");
+    }
+    return w;
+  }
+  const lines = async (w) => (await reelkit(w, ["status", FOLDER])).said;
+
+  it("says the first edit's time and what is left, in place of Reel Kit's own guess", async () => {
+    const said = await lines(atWork({ minutes: 5, minutesLeft: 20 }));
+    assert.deepEqual(said, ["Reel 2 (hi-fi, version 1): being made, at build.", "Reel 2 is about 10 seconds long, so the first edit will take about 10 minutes: about 5 minutes left."]);
+  });
+
+  it("says it's taking longer than usual once a step runs past its share", async () => {
+    const said = await lines(atWork({ minutes: 9 }));
+    assert.deepEqual(said, ["Reel 2 (hi-fi, version 1): being made, at build.", "Reel 2 is about 10 seconds long, so the first edit usually takes about 10 minutes. It's taking longer than usual: there's no need to do anything."]);
+  });
+
+  it("marks a mode not yet timed as a rough guess", async () => {
+    const said = await lines(atWork({ mode: "showcase", minutes: 6 }));
+    assert.deepEqual(said, ["Reel 2 (showcase, version 1): being made, at build.", "Reel 2 is about 10 seconds long, so the first edit will take about 15 minutes (a rough guess until a showcase edit has been timed): about 9 minutes left."]);
+  });
+
+  it("leaves the cutout out once the cut step is over without it", async () => {
+    // Hi-fi, 8 seconds without the cutout: about 8.5 minutes, so 7 minutes in at build is past its share.
+    const said = await lines(atWork({ minutes: 7.5, cutout: false }));
+    assert.match(said[1], /It's taking longer than usual/);
+    const ran = await lines(atWork({ minutes: 7.5 }));
+    assert.match(ran[1], /about 3 minutes left/, "with the cutout run, 7.5 minutes in is on time");
+  });
+
+  it("keeps Reel Kit's own guess for changes after her notes", async () => {
+    const said = await lines(atWork({ job: "revise", step: "build", minutesLeft: 7 }));
+    assert.deepEqual(said, ["Reel 2 (hi-fi, version 1): being made, at build: about 7 minutes left, by Reel Kit's own guess."]);
+  });
+});
+
+describe("telling her when the storyboard is ready (Jason, 4 Dec 2026)", () => {
+  /** A world with Reel 2 at work, and a wait that calls `change` on each look, the clock moved on by each. */
+  function waiting({ state = { state: "working", job: "edit", step: "build", pid: process.pid }, mode = "hifi" } = {}) {
+    const w = world({ edits: [{ n: 2, mode, state }] });
+    let clock = Date.parse("2026-12-04T10:00:00");
+    w.t.ctx.deps.now = () => clock;
+    w.looks = 0;
+    w.change = () => {};
+    w.t.ctx.deps.wait = async (ms) => {
+      clock += ms;
+      w.looks++;
+      w.change(w.looks);
+    };
+    return w;
+  }
+  const setState = (w, more) => writeState(w.dirOf(2), { ...readState(w.dirOf(2)), ...more });
+
+  it("waits until the edit's storyboard is made, then says its line and gives her chat its id", async () => {
+    const w = waiting();
+    w.change = (n) => n === 3 && setState(w, { state: "storyboard", step: "storyboard" });
+    const r = await reelkit(w, ["wait", FOLDER]);
+    assert.equal(r.code, 0);
+    assert.equal(w.looks, 3);
+    assert.deepEqual(r.said, [`Reel 2 (hi-fi, version 1): ${EDIT_SAY.storyboard}`]);
+    assert.deepEqual(r.forClaude, [`${FOR_CLAUDE}${slugOf(2)}`]);
+  });
+
+  it("says a stopped edit's line, which tells her how to carry on", async () => {
+    const w = waiting();
+    w.change = () => setState(w, { state: "stopped", step: "build", why: "usage" });
+    const r = await reelkit(w, ["wait", FOLDER]);
+    assert.deepEqual(r.said, [`Reel 2 (hi-fi, version 1): ${stoppedLine({ state: "stopped", step: "build", why: "usage" })}`]);
+  });
+
+  it("says an edit that couldn't be made", async () => {
+    const w = waiting();
+    w.change = () => setState(w, { state: "failed", why: "error" });
+    assert.deepEqual((await reelkit(w, ["wait", FOLDER])).said, [`Reel 2 (hi-fi, version 1): ${EDIT_SAY.failed}`]);
+  });
+
+  it("gives up after 3 hours, and says how to follow it", async () => {
+    const w = waiting();
+    const r = await reelkit(w, ["wait", FOLDER]);
+    assert.deepEqual(r.said, [EDIT_SAY.stillMade]);
+    assert.equal(EDIT_SAY.stillMade, `It's still being made after 3 hours. Say "how are the Reel Kit edits going?" to see where it is.`);
+    assert.ok(w.looks >= 3 * 60 * 4 - 1 && w.looks <= 3 * 60 * 4 + 1, `${w.looks} looks`);
+  });
+
+  it("waits for an edit still in the queue, and says when it didn't start", async () => {
+    const w = waiting({ state: { state: "storyboard", step: "storyboard" } });
+    assert.equal((await reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "lofi", "--yes"])).code, 0);
+    w.change = (n) => {
+      if (n !== 2) return;
+      // Its run ends without a project, and leaves why for status (startResult).
+      w.live.clear();
+      mkdirSync(episodeWork(w.t.home, FOLDER), { recursive: true });
+      writeFileSync(join(episodeWork(w.t.home, FOLDER), "reel-kit-reel-1.start.json"), `${JSON.stringify({ key: "reel 1", why: "Reel Kit could not start this edit: ask Jason.", at: "2026-12-04T10:00:30Z" })}\n`);
+    };
+    const r = await reelkit(w, ["wait", FOLDER]);
+    assert.equal(w.looks, 2);
+    assert.deepEqual(r.said, ["Reel 1: its Reel Kit edit didn't start. Reel Kit could not start this edit: ask Jason."], "only the edit it waited for");
+  });
+
+  it("says so at once when nothing of the video is being made", async () => {
+    const w = waiting({ state: { state: "storyboard", step: "storyboard" } });
+    const r = await reelkit(w, ["wait", FOLDER]);
+    assert.deepEqual([r.code, r.said, w.looks], [0, [EDIT_SAY.nothingMade], 0]);
+    assert.doesNotMatch(EDIT_SAY.nothingMade, PLAIN);
   });
 });
