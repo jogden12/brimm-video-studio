@@ -414,15 +414,16 @@ export const HELP = `The command line for episodes on this Mac. Claude runs it f
                                         pick), a Reel Kit edit of each part, in the mode she picked (asked when not given),
                                         each queued and made one at a time on this Mac, detached, up to its storyboard
   node edit.js reelkit wait "<episode>"
-                                        waits, in the background, for its Reel Kit edits being made to end, then says
-                                        each one's line, as status does; at most three hours
+                                        waits, in the background, for its Reel Kit edits being made, built or rendered to
+                                        end, then says each one's line, as status does; at most three hours
   node edit.js reelkit status "<episode>"
                                         each Reel Kit edit of it: where it is, and what Reel Kit needs from her, with the
                                         folder to drop it in opened in Finder
   node edit.js reelkit note "<episode>" <edit> <beat>|all "<note>"
                                         her note on a beat of an edit's storyboard, or on all of it, as she said it
   node edit.js reelkit go "<episode>" <edit>
-                                        her go for an edit's storyboard: it is built to render, detached
+                                        her go for an edit's storyboard: it is built, detached, and then she is asked
+                                        whether to render it
   node edit.js reelkit revise "<episode>" <edit>
                                         an edit's next storyboard, made from her notes since the last one, detached
   node edit.js reelkit resume "<episode>" <edit>

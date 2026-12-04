@@ -8,6 +8,12 @@
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
+/** A render's seconds for each second of video, in every mode: RK7's 7.35 minutes for 44 seconds (the full video and its phone copy). */
+export const RENDER_PER_SECOND = 10;
+
+/** The minutes a render of `seconds` of video takes, unrounded. */
+export const renderMinutes = (seconds) => (RENDER_PER_SECOND * seconds) / 60;
+
 /** The cutout's seconds for each second of video: RK7's 7.6 minutes for 44 seconds, on the CPU. */
 export const CUTOUT_PER_SECOND = 10;
 
