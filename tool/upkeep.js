@@ -417,9 +417,9 @@ async function loadReelKitWorker() {
 const stopCodeOf = (e) => (typeof e?.code === "string" && /^[A-Z0-9_]{1,40}$/.test(e.code) && /[A-Z]/.test(e.code) ? e.code : "no code");
 
 /**
- * Reel Kit's quiet chore: the stages of the pinned Reel Kit set up with nobody there (reel-kit-install.js quietStep), back to back, from the kit in
- * hand (kitInHand: the kit already on this Mac at the pin, or the shared zip in BRIMM Video, `root`, unpacked into a folder of this
- * Mac's own). The zip being there is the switch: Jason's yes to put it there is his yes to set that Reel Kit up on every laptop, by
+ * Reel Kit's quiet chore: the stages of the pinned Reel Kit set up with nobody there (reel-kit-install.js quietStep), back to back,
+ * from the kit in hand (kitInHand: the kit already on this Mac at the pin, or the shared zip in BRIMM Video, `root`, unpacked into a
+ * folder of this Mac's own). The zip being there is the switch: Jason's yes to put it there is his yes to set that Reel Kit up on every laptop, by
  * itself, and without it nothing is set up, whatever is on the Mac. Gives { state, stage, reason, done, total, code, credit } and never
  * throws: no zip is "skipped" with the reason "noKit" (stage "", done and total 0, code null, credit ""), a zip Dropbox has not brought
  * down whole "waiting" with "notYet", something there that will not do "failed" with "refused", and otherwise quietStep's own answer,
@@ -477,7 +477,7 @@ export async function reelKitChore({
   goOn = () => false,
   onStage = () => {}
 }) {
-  const nothing =(state, reason) => ({ state, stage: "", reason, done: 0, total: 0, code: null, credit: "" });
+  const nothing = (state, reason) => ({ state, stage: "", reason, done: 0, total: 0, code: null, credit: "" });
   // quietStep's hook, with what a chat's install (reel-kit-commands.js installNow) passes stopLeftOver and clearAnswers. A stop that
   // throws, and a worker that can't be loaded, is said in one line of upkeep's log by its code alone (stopCodeOf), then thrown on:
   // quietStep then fails with nothing of Reel Kit touched.
