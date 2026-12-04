@@ -91,7 +91,8 @@ import { localPageFile, localPageNow, macStarted, noteShown } from "./busy.js";
 import { CUTOUT_LEFT_OUT } from "./reel-kit-worker-tools.js";
 import { MODEL, aboutMinutes, editMinutes, lengthSaid, leftSaid, progressOf, renderMinutes, secondsOf, timeSaid, timed } from "./reel-kit-estimate.js";
 import { JOBS, dequeue, enqueue, macLock, markOpened, noteOwnFile, processStart, queuedAll, queuedOf, runJob, statusOf, stopLeftOver, stoppedLine, sweepProject, wasOpened } from "./reel-kit-worker.js";
-import { RENDER_SAY, renderReelKit, renderWhy, renderedChanged, renderingBy } from "./reel-kit-render.js";
+import { RENDER_SAY, flaggedRender, renderReelKit, renderWhy, renderedChanged, renderingBy } from "./reel-kit-render.js";
+import { momentsSaid } from "./reel-kit-frames.js";
 import { ownFacts, writeWhole as writeFileWhole } from "./reel-kit-worker-own.js";
 import { appOf, episodeWork, exportsWords, factsOf } from "./settings.js";
 import { PIN, pinFrom } from "./reel-kit.js";
@@ -627,7 +628,7 @@ export const EDIT_SAY = Object.freeze({
   renderUnrecorded: "it is built, and its last render finished, but its record couldn't be written, so nothing was kept as an export: ask Jason.",
   renderOdd: "it is built, but its last render didn't come out as Reel Kit makes one, so nothing was kept as an export: ask Jason.",
   renderPlanted: "it is built, but something that isn't Reel Kit's was found in its project, so it wasn't rendered: ask Jason.",
-  renderFrames: "it is built, but its last render flashed a wrong picture for a moment, and did again when it was made a second time, so nothing was kept as an export: ask Jason.",
+  renderFrames: (seconds) => `it is rendered, but there may be a flash of the wrong picture at ${momentsSaid(seconds)}: watch it there, and if you see a flash, ask to render it again.`,
   appNotBuilt: `It isn't built yet, so it can't open in HyperFrames: say "go" when its storyboard is right.`,
   appNoCommandLine: "HyperFrames' command line isn't on this Mac yet: ask Jason.",
   appOdd: "Its project isn't as Reel Kit left it, so it wasn't opened in HyperFrames: ask Jason.",
@@ -643,6 +644,7 @@ export const EDIT_SAY = Object.freeze({
   builtSomewhere: `A Reel Kit edit on this Mac is built: ${RENDER_IT}`,
   renderedEdit: (key, mode, title) => `Your ${MODE_SAID[mode] ?? "Reel Kit"} edit of ${partLower(key)} of "${title}" is rendered: ${HAND_IT}`,
   renderedSomewhere: `A Reel Kit edit on this Mac is rendered: ${HAND_IT}`,
+  renderedFramesEdit: (key, mode, title, seconds) => `Your ${MODE_SAID[mode] ?? "Reel Kit"} edit of ${partLower(key)} of "${title}" is rendered, but there may be a flash of the wrong picture at ${momentsSaid(seconds)}: watch it there before you hand it off.`,
   stillMade: `It's still being made after ${WAIT_MOST_MS / 3600000} hours. Say "how are the Reel Kit edits going?" to see where it is.`,
   nothingMade: "No Reel Kit edit of this video is being made just now.",
   stillRendering: `It's still being rendered after ${WAIT_MOST_MS / 3600000} hours. Ask how it's going later: say "how are the Reel Kit edits going?".`,
@@ -1084,13 +1086,12 @@ function stateLine(status, state = null, dir = null) {
     if (last?.why === "record") return EDIT_SAY.renderUnrecorded;
     if (last?.why === "odd") return EDIT_SAY.renderOdd;
     if (last?.why === "planted") return EDIT_SAY.renderPlanted;
-    if (last?.why === "frames") return EDIT_SAY.renderFrames;
     if (last?.why === "waited") return EDIT_SAY.renderWaited;
     if (last?.why === "stopped") return EDIT_SAY.renderStopped;
     if (last && typeof last.why === "string" && last.why !== "") return EDIT_SAY.renderBroke;
     return EDIT_SAY.ready;
   }
-  if (status.state === "rendered") return (dir === null ? "" : renderedChanged(dir, state)) || EDIT_SAY.rendered;
+  if (status.state === "rendered") return (dir === null ? "" : renderedChanged(dir, state)) || (flaggedRender(state) ? EDIT_SAY.renderFrames(state.lastRender.frames) : EDIT_SAY.rendered);
   if (status.state === "failed") return EDIT_SAY.failed;
   return EDIT_SAY.unread;
 }
@@ -1584,9 +1585,12 @@ async function renderNow(ctx, { found, record }, [slug, ...more], h) {
   const given = Object.fromEntries(["run", "startOf", "wait", "every", "waitMost", "limit", "grace", "facts"].filter((k) => kit[k] !== undefined).map((k) => [k, kit[k]]));
   // The sandbox program is always handed on: macOS's own on a Mac, a test's stand-in in a test (renderReelKit takes none by default).
   const ended = await render(ctx, { dir: edit.dir, entry: edit.entry }, { alive: ctx.alive, log: (line) => ctx.say(line), sandboxExec: kit.sandboxExec ?? SANDBOX_EXEC, ...given });
-  ctx.say(`Reel Kit's render of ${slug} ${ended.ok ? "is done" : "made nothing to keep"}.${ended.why ? ` ${ended.why}` : ""}`);
+  // A render kept with moments Studio's look flagged says them, at its end and in its banner (Jason, 4 Dec 2026).
+  const flagged = ended.ok && Array.isArray(ended.frames) && ended.frames.length ? ended.frames : null;
+  const why = flagged ? RENDER_SAY.frames(flagged) : ended.why;
+  ctx.say(`Reel Kit's render of ${slug} ${ended.ok ? "is done" : "made nothing to keep"}.${why ? ` ${why}` : ""}`);
   if (renderEndedBadly(ended)) tellEnded(ctx, h, found.name, edit.key, EDIT_SAY.endedRender);
-  if (ended.ok) tellEnded(ctx, h, found.name, edit.key, (k, title) => EDIT_SAY.renderedEdit(k, edit.mode, title), EDIT_SAY.renderedSomewhere);
+  if (ended.ok) tellEnded(ctx, h, found.name, edit.key, (k, title) => (flagged ? EDIT_SAY.renderedFramesEdit(k, edit.mode, title, flagged) : EDIT_SAY.renderedEdit(k, edit.mode, title)), EDIT_SAY.renderedSomewhere);
   return ended.ok ? 0 : 1;
 }
 

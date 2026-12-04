@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FAR_FRAMES, FRAME_H, FRAME_W, STRAY_APART, STRAY_STILL, checkFrames, strayFrames } from "../reel-kit-frames.js";
+import { FAR_FRAMES, FRAME_H, FRAME_W, STRAY_APART, STRAY_STILL, checkFrames, momentsSaid, strayFrames } from "../reel-kit-frames.js";
 
 const N = FRAME_W * FRAME_H;
 
@@ -163,5 +163,15 @@ describe("checkFrames: the look at a render", { skip: !FFMPEG && "no ffmpeg on t
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("momentsSaid: the seconds she is told to watch", () => {
+  it("says each moment as a player shows it, once, joined in her words", () => {
+    assert.equal(momentsSaid([0.033, 0.133]), "0:00");
+    assert.equal(momentsSaid([0.033, 82.4]), "0:00 and 1:22");
+    assert.equal(momentsSaid([1, 2, 3.5]), "0:01, 0:02 and 0:03");
+    assert.equal(momentsSaid([1, 2, 3, 4, 5, 6, 7]), "0:01, 0:02, 0:03, 0:04, 0:05, and others");
+    assert.equal(momentsSaid([]), "");
   });
 });

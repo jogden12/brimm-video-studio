@@ -1390,90 +1390,86 @@ describe("a render that waits for the Mac (seam-1)", () => {
   });
 });
 
-describe("Studio's look at the render's frames (4 Dec 2026)", () => {
+describe("Studio's look at the render's frames (4 Dec 2026; kept and flagged for her, Jason)", () => {
   const STRAY = { checked: true, frames: 30, stray: [{ frame: 1, at: 0.033 }, { frame: 4, at: 0.133 }] };
   const CLEAN = { checked: true, frames: 30, stray: [] };
-  /** A look that answers `answers` in turn, noting each render it was given and whether it was there then. */
+  /** A look that answers `answers` in turn, noting each render it was given, whether it was there then, and what else it was given. */
   const looks = (answers) => {
     const seen = [];
-    const frames = (file) => {
-      seen.push({ file, there: existsSync(file), inProject: file.startsWith(dirname(dirname(file))) });
+    const frames = (file, opts) => {
+      seen.push({ file, there: existsSync(file), opts });
       return answers[Math.min(seen.length, answers.length) - 1];
     };
     return { seen, frames };
   };
   const renderRuns = (w) => w.reelKitRuns().filter((run) => run.script === "render.py");
 
-  it("looks at the render in its copy before it is kept, and records what it found", async () => {
+  it("looks at the render in its copy before it is kept, and records that it saw nothing", async () => {
     const w = world();
     const look = looks([CLEAN]);
     const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, frames: look.frames });
-    assert.equal(r.ok, true, r.why);
+    assert.deepEqual(r, { ok: true, file: join(w.dir, "renders", `${SLUG}-v1.mp4`), why: "", frames: [] });
     assert.equal(look.seen.length, 1);
     assert.equal(look.seen[0].file, join(cloneOf(w), "renders", `${SLUG}-v1.mp4`), "the render in its copy, before it came back");
     assert.equal(look.seen[0].there, true);
     const state = readState(w.dir);
     assert.equal(state.state, "rendered");
-    assert.deepEqual(state.lastRender.frames, [CLEAN]);
+    assert.deepEqual(state.lastRender.frames, []);
     assert.equal(renderRuns(w).length, 1);
   });
 
-  it("renders once more when the first has stray frames, and keeps the second when it is clean", async () => {
+  it("keeps a render with flagged frames as any other, renders it once only, and records the seconds for her to watch", async () => {
     const w = world();
-    const look = looks([STRAY, CLEAN]);
+    const look = looks([STRAY]);
     const lines = [];
     const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, frames: look.frames, log: (line) => lines.push(line) });
-    assert.equal(r.ok, true, `${r.why}\n${lines.join("\n")}`);
-    assert.equal(r.file, join(w.dir, "renders", `${SLUG}-v1.mp4`), "the second render keeps the first's name");
-    assert.equal(renderRuns(w).length, 2, "render.py ran twice");
-    assert.ok(renderRuns(w).every((run) => run.args.includes("--no-deliver") && run.args.includes(`${SLUG}-v1`)));
-    assert.equal(look.seen.length, 2);
-    assert.ok(look.seen.every((one) => one.there), "each look was at a render that was there");
+    assert.deepEqual(r, { ok: true, file: join(w.dir, "renders", `${SLUG}-v1.mp4`), why: "", frames: [0.033, 0.133] });
+    assert.equal(renderRuns(w).length, 1, "never rendered again by itself");
+    assert.equal(look.seen.length, 1);
     const state = readState(w.dir);
     assert.equal(state.state, "rendered");
-    assert.deepEqual(state.lastRender.frames, [STRAY, CLEAN]);
+    assert.deepEqual(state.lastRender.frames, [0.033, 0.133]);
     assert.equal(state.lastRender.why, "");
     assert.equal(state.renders.length, 1);
     assert.deepEqual(readdirSync(join(w.dir, "renders")).sort(), [`${SLUG}-v1-phone.mp4`, `${SLUG}-v1.mp4`]);
     assert.equal(metas(w).length, 1);
-    assert.ok(lines.some((line) => /stray frames?/.test(line) && line.includes("0.033") && line.includes("0.133") && /again/.test(line)), lines.join("\n"));
+    assert.ok(lines.some((line) => /flash/.test(line) && line.includes("0.033") && line.includes("0.133")), lines.join("\n"));
     assert.deepEqual(renderTmps(w), []);
   });
 
-  it("keeps nothing when the second render has stray frames too, leaves the edit ready, and says so in her words", async () => {
+  it("lets her render a flagged edit again, as the next version, and only a flagged one", async () => {
     const w = world();
-    const look = looks([STRAY, STRAY]);
-    const lines = [];
-    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, frames: look.frames, log: (line) => lines.push(line) });
-    assert.deepEqual(r, { ok: false, file: null, why: RENDER_SAY.frames });
-    assert.equal(renderRuns(w).length, 2, "one render again, and no more");
+    await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, frames: looks([STRAY]).frames });
+    assert.equal(renderWhy(w.dir, readState(w.dir)), "", "flagged: she may render it again");
+    // Later, as she asks again: its record is named for when it began.
+    const again = await renderReelKit({ ...w.ctx, now: () => Date.UTC(2026, 10, 23, 16, 0, 0) }, { dir: w.dir, entry: w.entry }, { ...w.deps, frames: looks([CLEAN]).frames });
+    assert.deepEqual(again, { ok: true, file: join(w.dir, "renders", `${SLUG}-v2.mp4`), why: "", frames: [] });
     const state = readState(w.dir);
-    assert.equal(state.state, "ready", "to render again once Jason has looked");
-    assert.equal(state.rendering, undefined);
-    assert.equal(state.lastRender.why, "frames");
-    assert.equal(state.lastRender.qa, "passed", "Reel Kit's own checks passed it");
-    assert.deepEqual(state.lastRender.frames, [STRAY, STRAY]);
-    assert.equal(state.renders, undefined, "no render recorded");
-    assert.deepEqual(readdirSync(join(w.dir, "renders")), [], "no bad render handed over");
-    assert.deepEqual(metas(w), []);
-    assert.deepEqual(renderTmps(w), []);
-    assert.ok(lines.some((line) => /stray frames/.test(line) && /Jason/.test(line)), lines.join("\n"));
-    assert.match(RENDER_SAY.frames, /nothing was kept as an export: ask Jason\.$/);
-    assert.ok(!/stray|frame \d|ffmpeg|HyperFrames/.test(RENDER_SAY.frames), "no path, no command, no word of the check's own");
+    assert.equal(state.state, "rendered");
+    assert.deepEqual(state.lastRender.frames, []);
+    assert.deepEqual(state.renders.map((one) => one.name), [`${SLUG}-v1`, `${SLUG}-v2`]);
+    // Clean now: rendered already, as before.
+    assert.equal(renderWhy(w.dir, state), RENDER_SAY.rendered);
+    // Flagged, but changed in HyperFrames since: the app's, to export there.
+    writeState(w.dir, { ...state, lastRender: { ...state.lastRender, frames: [0.5] } });
+    writeFileSync(join(w.dir, "public", "index.html"), "<html>changed in the app</html>\n");
+    assert.equal(renderWhy(w.dir, readState(w.dir)), RENDER_SAY.changed(NAME));
   });
 
   it("keeps a render it could not look at, saying so in the log and the record", async () => {
     const w = world();
     const lines = [];
-    const unchecked = { checked: false, why: "ffmpeg could not be run (ENOENT)" };
-    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, frames: () => unchecked, log: (line) => lines.push(line) });
-    assert.equal(r.ok, true, r.why);
-    assert.deepEqual(readState(w.dir).lastRender.frames, [unchecked]);
+    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, frames: () => ({ checked: false, why: "ffmpeg could not be run (ENOENT)" }), log: (line) => lines.push(line) });
+    assert.deepEqual(r, { ok: true, file: join(w.dir, "renders", `${SLUG}-v1.mp4`), why: "", frames: [] });
+    const last = readState(w.dir).lastRender;
+    assert.equal(last.frames, undefined);
+    assert.equal(last.framesUnread, "ffmpeg could not be run (ENOENT)");
+    assert.equal(renderWhy(w.dir, readState(w.dir)), RENDER_SAY.rendered);
     assert.equal(renderRuns(w).length, 1);
     assert.ok(lines.some((line) => /could not be looked at/.test(line) && line.includes("ENOENT")), lines.join("\n"));
   });
 
-  it("does not look when Reel Kit's own checks failed: nothing is rendered again", async () => {
+  it("does not look when Reel Kit's own checks failed", async () => {
     const w = world({ scenario: "qa-fail" });
     const look = looks([STRAY]);
     const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, frames: look.frames });
@@ -1485,80 +1481,34 @@ describe("Studio's look at the render's frames (4 Dec 2026)", () => {
   it("gives the look the edit's picture cuts and reframes, from its timeline.json as copied, before the render runs", async () => {
     const w = world();
     writeFileSync(join(w.dir, "timeline.json"), JSON.stringify({ fps: 30, picture_cuts: [1.5, 6.1], reframes: [2], shots: [] }));
-    const given = [];
-    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, frames: (file, opts) => (given.push(opts.cuts), CLEAN) });
+    const look = looks([CLEAN]);
+    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, frames: look.frames });
     assert.equal(r.ok, true, r.why);
-    assert.deepEqual(given, [[1.5, 6.1, 2]]);
+    assert.deepEqual(look.seen.map((one) => one.opts.cuts), [[1.5, 6.1, 2]]);
     // One that is a link, or not the timeline's shape, gives none.
     const v = world();
     symlinkSync(join(w.dir, "timeline.json"), join(v.dir, "timeline.json"));
-    const none = [];
-    await renderReelKit(v.ctx, { dir: v.dir, entry: v.entry }, { ...v.deps, frames: (file, opts) => (none.push(opts.cuts), CLEAN) });
-    assert.deepEqual(none, [[]]);
+    const none = looks([CLEAN]);
+    await renderReelKit(v.ctx, { dir: v.dir, entry: v.entry }, { ...v.deps, frames: none.frames });
+    assert.deepEqual(none.seen.map((one) => one.opts.cuts), [[]]);
   });
 
-  it("never takes away anything through a renders folder the render made a link: it keeps nothing, and renders no more", async () => {
-    const w = world({ scenario: "renders-out" });
-    const hers = join(w.home, "her renders");
-    const look = looks([STRAY, CLEAN]);
-    const lines = [];
-    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, frames: look.frames, log: (line) => lines.push(line) });
-    assert.deepEqual(r, { ok: false, file: null, why: RENDER_SAY.oddRender }, lines.join("\n"));
-    assert.equal(renderRuns(w).length, 1);
-    assert.deepEqual(readdirSync(hers).sort(), [`${SLUG}-v1-phone.mp4`, `${SLUG}-v1.mp4`], "what is behind the link is left as it is");
-    assert.equal(readState(w.dir).lastRender.why, "odd");
-    assert.deepEqual(readdirSync(join(w.dir, "renders")), []);
-  });
-
-  it("starts no second render once it was stopped from outside, and says so", async () => {
-    const w = world();
-    const signals = new EventEmitter();
-    const ended = [];
-    const frames = () => {
-      signals.emit("SIGTERM");
-      return STRAY;
-    };
-    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, frames, signals, endBy: (signal) => ended.push(signal) });
-    assert.deepEqual(r, { ok: false, file: null, why: RENDER_SAY.stopped });
-    assert.deepEqual(ended, ["SIGTERM"]);
-    assert.equal(renderRuns(w).length, 1);
-    const state = readState(w.dir);
-    assert.equal(state.state, "ready");
-    assert.equal(state.lastRender.why, "stopped");
-    assert.deepEqual(readdirSync(join(w.dir, "renders")), []);
-    for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) assert.equal(signals.listenerCount(signal), 0, signal);
-  });
-
-  it("gives both renders one time limit between them, so the Mac's lock is never held past a render's", async () => {
-    const w = world();
-    const limits = [];
-    const timer = (ms, fn) => {
-      limits.push(ms);
-      const t = setTimeout(fn, ms);
-      return () => clearTimeout(t);
-    };
-    const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, { ...w.deps, frames: looks([STRAY, CLEAN]).frames, timer, limit: 120000 });
-    assert.equal(r.ok, true, r.why);
-    assert.equal(limits.length, 2);
-    assert.equal(limits[0], 120000);
-    assert.ok(limits[1] < 120000 && limits[1] > 0, String(limits));
+  it("says the moments to watch in her words, and nothing of the check's own", () => {
+    assert.equal(RENDER_SAY.frames([0.033, 0.133]), "It is rendered, but there may be a flash of the wrong picture at 0:00: watch it there, and if you see a flash, ask to render it again.");
+    assert.equal(RENDER_SAY.frames([0.033, 82.4]), "It is rendered, but there may be a flash of the wrong picture at 0:00 and 1:22: watch it there, and if you see a flash, ask to render it again.");
+    assert.ok(!/stray|frame|ffmpeg|HyperFrames|Studio/.test(RENDER_SAY.frames([1])));
   });
 
   it("by default runs Reel Kit's own ffmpeg on the render, in the Python's sandbox, with nothing of the network", async () => {
     const w = world();
-    // Reel Kit's ffmpeg, a stand-in: it says a 30-a-second video and gives five small gray frames, the second a stray, the first time
-    // it is run, and five alike after.
-    const count = join(w.home, "ffmpeg-runs");
+    // Reel Kit's ffmpeg, a stand-in: it says a 30-a-second video and gives five small gray frames, the second a stray.
     const ffmpeg = join(binDir(w.home), "ffmpeg");
     mkdirSync(dirname(ffmpeg), { recursive: true });
     const script = join(w.home, "ffmpeg.mjs");
-    writeFileSync(script, `import { appendFileSync, existsSync, readFileSync } from "node:fs";
-const n = existsSync(${JSON.stringify(count)}) ? readFileSync(${JSON.stringify(count)}, "utf8").length : 0;
-appendFileSync(${JSON.stringify(count)}, "x");
-process.stderr.write("  Stream #0:0: Video: h264, yuv420p, 1080x1920, 30 fps, 30 tbr\\n");
+    writeFileSync(script, `process.stderr.write("  Stream #0:0: Video: h264, yuv420p, 1080x1920, 30 fps, 30 tbr\\n");
 const size = 32 * 56;
 const out = Buffer.alloc(size * 5, 40);
-if (n === 0) out.fill(220, size, size * 2);
+out.fill(220, size, size * 2);
 process.stdout.write(out);
 `);
     writeFileSync(ffmpeg, `#!/bin/sh\nexec ${q(process.execPath)} ${q(script)} "$@"\n`);
@@ -1567,13 +1517,11 @@ process.stdout.write(out);
     assert.ok(frames);
     const r = await renderReelKit(w.ctx, { dir: w.dir, entry: w.entry }, deps);
     assert.equal(r.ok, true, r.why);
-    assert.deepEqual(readState(w.dir).lastRender.frames, [{ checked: true, frames: 5, stray: [{ frame: 1, at: 0.033 }] }, { checked: true, frames: 5, stray: [] }]);
+    assert.deepEqual(readState(w.dir).lastRender.frames, [0.033]);
     const looked = w.sandboxRuns().filter((run) => run.args[2] === ffmpeg);
-    assert.equal(looked.length, 2);
+    assert.equal(looked.length, 1);
     const python = w.sandboxRuns().find((run) => run.args[2] === venvPython(w.home));
-    for (const one of looked) {
-      assert.equal(one.profile, python.profile, "the Python's own profile: no network at all");
-      assert.ok(one.args.includes("-nostdin") && one.args.some((a) => a.endsWith(`/renders/${SLUG}-v1.mp4`)), one.args.join(" "));
-    }
+    assert.equal(looked[0].profile, python.profile, "the Python's own profile: no network at all");
+    assert.ok(looked[0].args.includes("-nostdin") && looked[0].args.some((a) => a.endsWith(`/renders/${SLUG}-v1.mp4`)), looked[0].args.join(" "));
   });
 });

@@ -98,3 +98,15 @@ export function checkFrames(file, { ffmpeg, wrap = [], env = process.env, run = 
   const stray = strayFrames(buf, { cuts: cuts.filter((c) => Number.isFinite(c) && c >= 0).map((c) => Math.round(c * fps)), passed }).map(at);
   return { checked: true, frames, stray, ...(passed.length ? { onCuts: passed.map(at) } : {}) };
 }
+
+/** The moments `seconds` (a render's flagged seconds) in her words: each as a player shows it (m:ss, a moment's second, each said once),
+    the first five, joined "a, b and c" (", and others" after the fifth). */
+export function momentsSaid(seconds) {
+  const shown = [...new Set((Array.isArray(seconds) ? seconds : []).filter((s) => Number.isFinite(s) && s >= 0).map((s) => {
+    const whole = Math.floor(s);
+    return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+  }))];
+  const said = shown.slice(0, 5);
+  if (shown.length > 5) return `${said.join(", ")}, and others`;
+  return said.length > 1 ? `${said.slice(0, -1).join(", ")} and ${said.at(-1)}` : (said[0] ?? "");
+}

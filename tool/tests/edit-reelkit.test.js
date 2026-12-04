@@ -833,6 +833,11 @@ describe("her render (plan Task 14)", () => {
     assert.deepEqual((await reelkit(w, ["render", FOLDER, slugOf(2)])).said, [RENDER_SAY.rendered]);
     assert.deepEqual((await reelkit(w, ["render", FOLDER, "abc123-reel-9-v1"])).said, [EDIT_SAY.noSuchEdit]);
     assert.deepEqual(w.t.started, []);
+    // Rendered with moments Studio's look flagged (Jason, 4 Dec 2026): hers to render again when she sees a flash.
+    writeState(dir, { ...readState(dir), lastRender: { at: "2026-11-23T10:00:00.000Z", qa: "passed", why: "", frames: [0.033] } });
+    const again = await reelkit(w, ["render", FOLDER, slugOf(2)]);
+    assert.equal(again.code, 0, again.said.join("\n"));
+    assert.deepEqual(startedWords(w), [["--now", FOLDER, "render", slugOf(2)]]);
   });
 
   it("renders in its detached half, under the Mac's lock, and says how it ended", async () => {
@@ -889,11 +894,12 @@ describe("her render (plan Task 14)", () => {
     assert.notEqual(EDIT_SAY.renderOdd, EDIT_SAY.renderBroke);
     for (const line of [EDIT_SAY.renderFailed, EDIT_SAY.renderBroke, EDIT_SAY.renderUnrecorded, EDIT_SAY.renderOdd]) assert.match(line, /nothing was kept as an export/, line);
     assert.match(EDIT_SAY.renderUnrecorded, /render(ed)? (finished|was made)/i);
-    // A render Studio's look found stray frames in twice (4 Dec 2026) has its own line, and the edit stays ready.
-    writeState(dir, { ...readState(dir), lastRender: { at: "2026-11-23T10:00:00.000Z", qa: "passed", why: "frames", frames: [] } });
-    assert.deepEqual((await reelkit(w, ["status", FOLDER])).said, [`${SAID}: ${EDIT_SAY.renderFrames}`]);
-    assert.notEqual(EDIT_SAY.renderFrames, EDIT_SAY.renderBroke);
-    assert.match(EDIT_SAY.renderFrames, /^it is built, but its last render .*nothing was kept as an export: ask Jason\.$/);
+    // A rendered edit whose render Studio's look flagged (4 Dec 2026, Jason: kept, and hers to check) says the moments to watch.
+    writeState(dir, { ...readState(dir), state: "rendered", lastRender: { at: "2026-11-23T10:00:00.000Z", qa: "passed", why: "", frames: [0.033, 0.133, 82.4] } });
+    assert.deepEqual((await reelkit(w, ["status", FOLDER])).said, [`${SAID}: ${EDIT_SAY.renderFrames([0.033, 0.133, 82.4])}`]);
+    assert.equal(EDIT_SAY.renderFrames([0.033, 82.4]), "it is rendered, but there may be a flash of the wrong picture at 0:00 and 1:22: watch it there, and if you see a flash, ask to render it again.");
+    writeState(dir, { ...readState(dir), lastRender: { at: "2026-11-23T10:00:00.000Z", qa: "passed", why: "", frames: [] } });
+    assert.deepEqual((await reelkit(w, ["status", FOLDER])).said, [`${SAID}: ${EDIT_SAY.rendered}`]);
   });
 
   it("fix round 3: says plainly that a render was refused for something found in its project before it ran", async () => {
@@ -1151,6 +1157,18 @@ describe("a Reel Kit job that ends badly says so in a banner (the silent failure
     assert.deepEqual(w.t.notices, []);
     assert.equal((await reelkit(w, words, { reelKit: { render: endingAs({ ok: false, file: null, why: RENDER_SAY.failed }) } })).code, 1);
     assert.deepEqual(w.t.notices, [EDIT_SAY.endedRender("reel 2", titleOf(w))]);
+  });
+
+  it("tells her the moments to watch when the render it kept was flagged, in its end line and its banner", async () => {
+    const w = world({ edits: [{ n: 2 }] });
+    const dir = w.dirOf(2);
+    writeState(dir, { ...readState(dir), state: "ready", job: "finalize", step: "ready", approved: { at: "2026-11-23T10:00:00.000Z" } });
+    const render = async () => ({ ok: true, file: join(dir, "renders", "x.mp4"), why: "", frames: [0.033, 82.4] });
+    const ran = await reelkit(w, ["--now", FOLDER, "render", slugOf(2)], { reelKit: { render } });
+    assert.equal(ran.code, 0);
+    assert.ok(ran.said.some((line) => line.endsWith(RENDER_SAY.frames([0.033, 82.4]))), ran.said.join("\n"));
+    assert.deepEqual(w.t.notices, [EDIT_SAY.renderedFramesEdit("reel 2", "lofi", titleOf(w), [0.033, 82.4])]);
+    assert.equal(EDIT_SAY.renderedFramesEdit("reel 2", "lofi", "Pricing", [0.033, 82.4]), 'Your lo-fi edit of Reel 2 of "Pricing" is rendered, but there may be a flash of the wrong picture at 0:00 and 1:22: watch it there before you hand it off.');
   });
 });
 

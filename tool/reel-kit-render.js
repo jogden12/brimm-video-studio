@@ -26,8 +26,9 @@
 //     a copy whose own fingerprint is the one finalize recorded; then, when QA passed, the render brought into the project's renders/,
 //     the meta record exports.js reads (writeMeta) and the state `rendered`. A QA that failed keeps nothing as an export, and says so.
 //     Between QA's pass and the render brought back, Studio looks at its frames (reel-kit-frames.js checkFrames, Reel Kit's ffmpeg under
-//     the Python's own profile): a render with stray frames is made once more in the same copy, and one with them again keeps nothing
-//     (`lastRender.why` "frames", RENDER_SAY.frames, the edit left ready); what each look found is kept in `lastRender.frames`.
+//     the Python's own profile, passing the edit's own cuts from its timeline.json): the render is kept whatever it finds (Jason, 4 Dec
+//     2026), the seconds it flagged in `lastRender.frames` (`framesUnread` when it couldn't look) for her to watch, and an edit so
+//     flagged she may render again (renderWhy, flaggedRender), as its next version.
 //     The copy is taken away whole, with anything the render's code left in it (no deliver runs, so no copy is left beside the project's
 //     own source clip, and nothing in the copy is gone into by its path after the render's code had it: V3);
 //   - writeMeta: `<project>/public/renders/<entry name>_<YYYY-MM-DD>_<HH-MM-SS>.meta.json` (Decision 7).
@@ -48,7 +49,7 @@ import { MAC_WAIT_MS, macLock, macWorkerFile, plainOutput, processStart, setting
 import { holdersOf, rootOf, stopHolders, writeWhole } from "./reel-kit-worker-own.js";
 import { CHROME_NEEDS, MACH_SERVICES, SANDBOX_EXEC, programsOf, renderProfile, sandboxProgram } from "./reel-kit-profile.js";
 import { ownName } from "./reel-kit-worker-tools.js";
-import { checkFrames } from "./reel-kit-frames.js";
+import { checkFrames, momentsSaid } from "./reel-kit-frames.js";
 import { isRunning } from "./run.js";
 import { factsOf } from "./settings.js";
 
@@ -87,7 +88,7 @@ export const RENDER_SAY = Object.freeze({
   oddRender: "The render didn't come out as Reel Kit makes one, so nothing was kept as an export: ask Jason.",
   moved: "It was changed while it rendered, so nothing was kept as an export.",
   unrecorded: "The render finished, but its record couldn't be written, so nothing was kept as an export: ask Jason.",
-  frames: "The render flashed a wrong picture for a moment, and did again when it was made a second time, so nothing was kept as an export: ask Jason."
+  frames: (seconds) => `It is rendered, but there may be a flash of the wrong picture at ${momentsSaid(seconds)}: watch it there, and if you see a flash, ask to render it again.`
 });
 
 // --- Whether it may render ---
@@ -107,8 +108,13 @@ export function renderingBy(state, alive = isRunning, startOf = processStart) {
 export function renderWhy(dir, state) {
   if (!isObject(state)) return RENDER_SAY.unread;
   // A rendered edit is rendered already, unless it was changed in the app since: then it is the app's, exported there (renderedChanged).
-  if (state.state === "rendered") return renderedChanged(dir, state) || RENDER_SAY.rendered;
-  if (state.state !== "ready" || typeof state.fingerprint !== "string" || !/^sha256-[0-9a-f]{64}$/.test(state.fingerprint)) return RENDER_SAY.notBuilt;
+  if (state.state === "rendered") {
+    const changed = renderedChanged(dir, state);
+    if (changed) return changed;
+    // Kept, but flagged by Studio's look (a flash of the wrong picture, maybe): hers to watch, and to render again if she sees one.
+    if (!flaggedRender(state)) return RENDER_SAY.rendered;
+  } else if (state.state !== "ready") return RENDER_SAY.notBuilt;
+  if ( typeof state.fingerprint !== "string" || !/^sha256-[0-9a-f]{64}$/.test(state.fingerprint)) return RENDER_SAY.notBuilt;
   try {
     if (!lstatSync(join(dir, "edit.py")).isFile()) return RENDER_SAY.odd;
   } catch {
@@ -123,6 +129,10 @@ export function renderWhy(dir, state) {
   if (now === state.fingerprint) return "";
   return RENDER_SAY.changed(typeof state.name === "string" && state.name.trim() !== "" ? state.name : "This edit");
 }
+
+/** Whether a rendered edit's last render (studio.json `state`) was kept with moments Studio's look flagged (`lastRender.frames`, seconds):
+    she may render it again. */
+export const flaggedRender = (state) => isObject(state?.lastRender) && Array.isArray(state.lastRender.frames) && state.lastRender.frames.length > 0;
 
 /** For a rendered edit in `dir` (its studio.json `state`) whose composition is no longer the one finalize recorded (changed in the HyperFrames
     app after its render: reel-kit-project.js changedInApp), RENDER_SAY.changed, which says to export it from HyperFrames on This Mac; else "".
@@ -713,147 +723,94 @@ async function renderOnce(ctx, { dir, entry }, deps, stopped) {
     const studioEnv = { ...reelKitEnv({ home, node, base: reelKitBase({ home, env: ctx.deps?.env || process.env }) }), ...hyperframesPins(home), TMPDIR: tmp };
     const answers = answersDirOf(reelKitHome(home), `${slug}.render`);
     const env = { ...studioEnv, [HF_ASK]: askDirOf(tmp), [HF_ANSWERS]: answers };
+    const rendered = join(clone, "renders", `${name}.mp4`);
     // Studio serves the Python's HyperFrames calls while it runs, judged by the table's entry for this render alone (`final`, its own
     // name: render.py's `check`, and its `render -q delivery` into the copy's own renders/, in the copy's public/), each run under
     // hfProfile. Its own limit is left at the broker's (longer than a render's), so that the render's own limit is the one that
     // stops a render, and its calls with it. A render it can't be set up for renders nothing.
+    const served = { list: [], rewrite: () => {} };
+    let hf;
+    try {
+      hf = serveHyperframes({
+        ask: askDirOf(tmp), answers, profile: hfProfile, node, cli: hfCli(home), env: studioEnv, name: slug, sandboxExec,
+        tools: { project: clone, kit: kitDir(home), rkHome: reelKitHome(home), bin: binDir(home), final: name },
+        // Whether a call's asker (the npx render.py started) still runs is asked of the Mac itself: the asker is a real process
+        // here, whatever `alive` a caller gives for the lock's holder and a mark's run.
+        grace, wait, settle, run, startOf: (pid) => startOf(pid), alive: isRunning, log,
+        running: (list) => {
+          served.list = list;
+          served.rewrite();
+        }
+      });
+    } catch (e) {
+      log(`Studio could not be set up to run HyperFrames for Reel Kit's render of ${slug}, so nothing was rendered: ${e.code || e.message}.`);
+      mark({ rendering: undefined, lastRender: { at: began.toISOString(), name, qa: "", why: "error" } });
+      return refuse(RENDER_SAY.failed);
+    }
+    let ran;
+    try {
+      ran = await runRender({ home, dir: clone, name, profile, env, sandboxExec, limit, grace, wait, track, run, settle, timer, startOf, log, hf, served, signals: deps.signals ?? process, stopped });
+    } finally {
+      // runRender stops it before its record goes; here too, in case it threw before its own end ran.
+      await hf.stop();
+    }
     const last = { at: began.toISOString(), name };
     const leave = (fields, said) => {
       mark({ rendering: undefined, ...fields });
       return refuse(said);
     };
-    // What Studio's look at the render's frames found, each render's (reel-kit-frames.js): kept in lastRender.
-    const looked = [];
-    const rendered = join(clone, "renders", `${name}.mp4`);
-    // Both renders, when there are two, share one limit, so that the Mac's lock is held no longer than one render may hold it (with
-    // the looks, under MAC_WAIT_MS: a job waiting for the Mac never gives up on a render that is still within its limit).
-    const until = Date.now() + limit;
-    for (let round = 1; ; round++) {
-      const left = round === 1 ? limit : until - Date.now();
-      if (left <= 0) {
-        log(`Reel Kit's render ${name} had no time left to be rendered again, so nothing was kept.`);
-        return leave({ lastRender: { ...last, frames: looked, qa: "passed", why: "time" } }, RENDER_SAY.failed);
-      }
-      // Studio serves the Python's HyperFrames calls while it runs, judged by the table's entry for this render alone (`final`, its own
-      // name: render.py's `check`, and its `render -q delivery` into the copy's own renders/, in the copy's public/), each run under
-      // hfProfile. Its own limit is left at the broker's (longer than a render's), so that the render's own limit is the one that
-      // stops a render, and its calls with it. A render it can't be set up for renders nothing. A render again (stray frames) is
-      // served by a broker of its own.
-      const served = { list: [], rewrite: () => {} };
-      let hf;
-      try {
-        hf = serveHyperframes({
-          ask: askDirOf(tmp), answers, profile: hfProfile, node, cli: hfCli(home), env: studioEnv, name: slug, sandboxExec,
-          tools: { project: clone, kit: kitDir(home), rkHome: reelKitHome(home), bin: binDir(home), final: name },
-          // Whether a call's asker (the npx render.py started) still runs is asked of the Mac itself: the asker is a real process
-          // here, whatever `alive` a caller gives for the lock's holder and a mark's run.
-          grace, wait, settle, run, startOf: (pid) => startOf(pid), alive: isRunning, log,
-          running: (list) => {
-            served.list = list;
-            served.rewrite();
-          }
-        });
-      } catch (e) {
-        log(`Studio could not be set up to run HyperFrames for Reel Kit's render of ${slug}, so nothing was rendered: ${e.code || e.message}.`);
-        mark({ rendering: undefined, lastRender: { at: began.toISOString(), name, qa: "", why: "error", ...(looked.length ? { frames: looked } : {}) } });
-        return refuse(RENDER_SAY.failed);
-      }
-      let ran;
-      try {
-        ran = await runRender({ home, dir: clone, name, profile, env, sandboxExec, limit: left, grace, wait, track, run, settle, timer, startOf, log, hf, served, signals: deps.signals ?? process, stopped });
-      } finally {
-        // runRender stops it before its record goes; here too, in case it threw before its own end ran.
-        await hf.stop();
-      }
-      const lastNow = looked.length ? { ...last, frames: looked } : last;
-      // The render could move its copy away and put a link (or another folder) at its path, so that what follows went wherever that led:
-      // a copy that is no longer the folder recorded is not looked over, swept or brought back from, and fails as the render's own find
-      // does. The project itself is never the render's to write, so its studio.json says so.
-      if (tmpRoot === null || rootOf(tmp) !== tmpRoot || rootOf(clone) === null || rootOf(clone) !== root) {
-        log(`After Reel Kit's render of ${slug}, its copy or its temp folder is no longer the folder Studio made (it was replaced, by a link or another folder), so nothing in it was looked at or brought back.`);
-        return leave({ state: "failed", why: "own", lastRender: { ...lastNow, qa: "", why: "own" } }, RENDER_SAY.own);
-      }
-
-      // What the render left: Studio's own names in its copy fail it. Nothing else in the copy is looked for: it is taken away whole.
-      const planted = sweepProject(home, slug, clone, { said: `After Reel Kit's render of ${slug}`, log, root }).planted;
-      if (planted.length) return leave({ state: "failed", why: "own", lastRender: { ...lastNow, qa: "", why: "own" } }, RENDER_SAY.own);
-      if (ran.code !== 0 || !plainFile(rendered)) {
-        const qa = /QA failed/.test(ran.out);
-        // A stop from outside (a restart, a log-out: catchStops, LEFT-1a) is no broken render: she says it again (LBS-N1).
-        const failed = qa ? "qa" : ran.timedOut ? "time" : stopped.by ? "stopped" : "error";
-        const ended = `ended ${ran.code ?? ran.signal} (${failed})${stopped.by ? `, Studio's run of it stopped by ${stopped.by}` : ""}`;
-        const file = renderOutFile(home, slug);
-        try {
-          writeWhole(file, `Reel Kit's render of ${slug}, begun ${last.at}, ${ended}. The end of what it printed:\n\n${plainOutput(ran.out)}`);
-          log(`Reel Kit's render of ${slug} ${ended}; what it printed is in ${file}.`);
-        } catch (e) {
-          log(`Reel Kit's render of ${slug} ${ended}; what it printed could not be kept: ${e.code || "unwritten"}.`);
-        }
-        return leave({ lastRender: { ...lastNow, qa: qa ? "failed" : "", why: failed } }, qa ? RENDER_SAY.qaFailed : failed === "stopped" ? RENDER_SAY.stopped : RENDER_SAY.failed);
-      }
-      // Reel Kit's checks passed it. Studio looks at its frames before it is kept (reel-kit-frames.js): a frame of the page at another
-      // time, flashed in for one frame (RK7, 4 Dec 2026), which those checks don't catch. A render with any is rendered once more; a
-      // second with any is not kept. One that couldn't be looked at is kept, and the log says so.
-      // A stop from outside while it looks (or one runRender kept after the render had ended) starts no second render.
-      const stops = catchStops((signal) => {
-        stopped.by = signal;
-      }, deps.signals ?? process);
-      let seen;
-      try {
-        seen = lookAtFrames(rendered, { ffmpeg: join(binDir(home), "ffmpeg"), wrap: [sandboxExec, "-f", profile], env: studioEnv, cuts });
-      } finally {
-        stops.off();
-      }
-      looked.push(seen);
-      if (stopped.by) {
-        log(`Reel Kit's render of ${slug} was stopped by ${stopped.by} once it had rendered, so it was not looked at again or kept.`);
-        return leave({ lastRender: { ...last, frames: looked, qa: "passed", why: "stopped" } }, RENDER_SAY.stopped);
-      }
-      if (!seen.checked) {
-        log(`Reel Kit's render ${name} could not be looked at for stray frames (${seen.why}), so it is kept as Reel Kit's own checks passed it.`);
-        break;
-      }
-      if (!seen.stray.length) break;
-      const at = seen.stray.map((one) => `${one.at} s`).join(", ");
-      if (round >= 2) {
-        log(`Reel Kit's render ${name} had stray frames again on its second render (at ${at}), so nothing was kept: Jason looks at it.`);
-        return leave({ lastRender: { ...last, frames: looked, qa: "passed", why: "frames" } }, RENDER_SAY.frames);
-      }
-      log(`Reel Kit's render ${name} has ${seen.stray.length === 1 ? "a stray frame" : "stray frames"} (at ${at}), so it is rendered again.`);
-      // The bad render and its phone copy go before the next, so that nothing of the first can be taken for the second's.
-      // Taken away by their names in the copy's own renders/, gone into from the copy itself (pinned, by the copy recorded before the
-      // render ran): never through a link the render put at renders/ or at the copy's path. One that isn't so keeps nothing, as
-      // bringBack refuses it, and renders no more.
-      try {
-        pinned(clone, () => {
-          for (const file of [`${name}.mp4`, `${name}-phone.mp4`]) rmSync(file, { force: true });
-        }, { root, into: ["renders"] });
-        // The first broker's folder for requests, in the render's own temp folder, goes too, a link there as a link: the next broker
-        // makes it new.
-        pinned(tmp, () => rmSync(basename(askDirOf(tmp)), { recursive: true, force: true }), { root: tmpRoot });
-      } catch (e) {
-        if (!unpinned(e) && e.code !== "ENOENT") throw e;
-        log(`Reel Kit's render ${name} left its copy's renders folder not as Studio made it (a link, or nothing), so nothing was taken away through it or kept.`);
-        return leave({ lastRender: { ...last, frames: looked, qa: "passed", why: "odd" } }, RENDER_SAY.oddRender);
-      }
+    // The render could move its copy away and put a link (or another folder) at its path, so that what follows went wherever that led:
+    // a copy that is no longer the folder recorded is not looked over, swept or brought back from, and fails as the render's own find
+    // does. The project itself is never the render's to write, so its studio.json says so.
+    if (tmpRoot === null || rootOf(tmp) !== tmpRoot || rootOf(clone) === null || rootOf(clone) !== root) {
+      log(`After Reel Kit's render of ${slug}, its copy or its temp folder is no longer the folder Studio made (it was replaced, by a link or another folder), so nothing in it was looked at or brought back.`);
+      return leave({ state: "failed", why: "own", lastRender: { ...last, qa: "", why: "own" } }, RENDER_SAY.own);
     }
+
+    // What the render left: Studio's own names in its copy fail it. Nothing else in the copy is looked for: it is taken away whole.
+    const planted = sweepProject(home, slug, clone, { said: `After Reel Kit's render of ${slug}`, log, root }).planted;
+    if (planted.length) return leave({ state: "failed", why: "own", lastRender: { ...last, qa: "", why: "own" } }, RENDER_SAY.own);
+    if (ran.code !== 0 || !plainFile(rendered)) {
+      const qa = /QA failed/.test(ran.out);
+      // A stop from outside (a restart, a log-out: catchStops, LEFT-1a) is no broken render: she says it again (LBS-N1).
+      const failed = qa ? "qa" : ran.timedOut ? "time" : stopped.by ? "stopped" : "error";
+      const ended = `ended ${ran.code ?? ran.signal} (${failed})${stopped.by ? `, Studio's run of it stopped by ${stopped.by}` : ""}`;
+      const file = renderOutFile(home, slug);
+      try {
+        writeWhole(file, `Reel Kit's render of ${slug}, begun ${last.at}, ${ended}. The end of what it printed:\n\n${plainOutput(ran.out)}`);
+        log(`Reel Kit's render of ${slug} ${ended}; what it printed is in ${file}.`);
+      } catch (e) {
+        log(`Reel Kit's render of ${slug} ${ended}; what it printed could not be kept: ${e.code || "unwritten"}.`);
+      }
+      return leave({ lastRender: { ...last, qa: qa ? "failed" : "", why: failed } }, qa ? RENDER_SAY.qaFailed : failed === "stopped" ? RENDER_SAY.stopped : RENDER_SAY.failed);
+    }
+    // Reel Kit's checks passed it. Studio looks at its frames (reel-kit-frames.js) for a frame of the page at another time, flashed in
+    // for one frame (RK7, 4 Dec 2026), which those checks don't catch. Whatever it finds, the render is kept as any other (Jason): the
+    // seconds it flagged go into lastRender.frames for her to watch, and a flagged edit she may render again (renderWhy). One that
+    // couldn't be looked at is kept too, and the log and lastRender.framesUnread say so.
+    const seen = lookAtFrames(rendered, { ffmpeg: join(binDir(home), "ffmpeg"), wrap: [sandboxExec, "-f", profile], env: studioEnv, cuts });
+    const flagged = seen.checked ? seen.stray.map((one) => one.at) : [];
+    const looked = seen.checked ? { frames: flagged } : { framesUnread: String(seen.why ?? "").slice(0, 300) };
+    if (!seen.checked) log(`Reel Kit's render ${name} could not be looked at for a flash of the wrong picture (${seen.why}), so it is kept as Reel Kit's own checks passed it.`);
+    else if (flagged.length) log(`Reel Kit's render ${name} may have a flash of the wrong picture at ${flagged.map((at) => `${at} s`).join(", ")}: it is kept, and she is told the moments to watch.`);
+    if (seen.checked && seen.onCuts?.length) log(`Reel Kit's render ${name}: the look passed ${seen.onCuts.map((one) => `${one.at} s`).join(", ")}, on the edit's own cuts.`);
     // A job that took the edit while it rendered (its state no longer ready) is left its own: this render is of an edit no longer there.
-    if (readState(dir)?.state !== "ready") {
-      log(`Reel Kit's ${slug} was taken out of ready while it rendered, so its render was not kept as an export.`);
+    if (readState(dir)?.state !== state.state) {
+      log(`Reel Kit's ${slug} was taken out of ${state.state} while it rendered, so its render was not kept as an export.`);
       return leave({}, RENDER_SAY.moved);
     }
     const final = bringBack(clone, dir, name, log);
-    if (final === null) return leave({ lastRender: { ...last, frames: looked, qa: "passed", why: "odd" } }, RENDER_SAY.oddRender);
+    if (final === null) return leave({ lastRender: { ...last, ...looked, qa: "passed", why: "odd" } }, RENDER_SAY.oddRender);
     try {
       writeMeta(dir, { name: entry.name, file: final, at: began });
     } catch (e) {
       log(`Reel Kit's render of ${slug} is made, but its record could not be written: ${e.code || e.message}.`);
-      return leave({ lastRender: { ...last, frames: looked, qa: "passed", why: "record" } }, RENDER_SAY.unrecorded);
+      return leave({ lastRender: { ...last, ...looked, qa: "passed", why: "record" } }, RENDER_SAY.unrecorded);
     }
     const phone = join(dir, "renders", `${name}-phone.mp4`);
     const renders = [...(Array.isArray(state.renders) ? state.renders : []), { name, file: `renders/${name}.mp4`, phone: plainFile(phone) ? `renders/${name}-phone.mp4` : null, at: last.at, fingerprint: state.fingerprint }];
-    mark({ state: "rendered", rendering: undefined, lastRender: { ...last, frames: looked, qa: "passed", why: "" }, renders });
-    return { ok: true, file: final, why: "" };
+    mark({ state: "rendered", rendering: undefined, lastRender: { ...last, ...looked, qa: "passed", why: "" }, renders });
+    return { ok: true, file: final, why: "", frames: flagged };
   } catch (e) {
     log(`Reel Kit's render of ${slug} could not be done: ${e.code || e.message}.`);
     try {
