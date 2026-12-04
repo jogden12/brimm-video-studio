@@ -2,6 +2,11 @@
 
 Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cutout, effects, C11 and RK21 sections only, and the final render's follow-up), and their merges and release 1 that evening, at main 2d81651, and the review's fix pull request after it (merged as #83 on 3 December) and its follow-up's branch; the release 2 section, and #83's merge, were brought up to date on 2026-12-03, and so was the #85 section (its merge, and release 2's taking it in), and the worker's sign-in section (RK7-11) was added, and later its merge (#86); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
+## 2026-12-04: a Reel Kit edit's time, said before it starts and while it is made, on `claude/admiring-antonelli-68cd91`, PR open, not merged
+
+- `reelkit start` without `--yes` says each mode's time and queues nothing; her skill asks Hi-fi / Lo-fi / Showcase / Not now; `reelkit status` says the first edit's time and what is left, or that it is taking longer than usual (`tool/reel-kit-estimate.js`; decisions.md "Reel Kit: how long an edit takes").
+- Next: after the first real lo-fi and showcase runs, read their step times (the worker's session log under `~/.claude/projects/<project path>/<session>.jsonl` has each worker-status write) and replace their rough numbers.
+
 ## 2026-12-03: Reel Kit set up back to back (release 3), on the branch `claude/reel-kit-back-to-back`, PR open, not merged
 
 - **What:** upkeep's Reel Kit chore sets the stages up back to back in one quiet run, in place of one stage per 15-minute run (about three hours on an idle laptop). Design and plan: `docs/superpowers/specs/2026-12-03-reel-kit-back-to-back-design.md`, `docs/superpowers/plans/2026-12-03-reel-kit-back-to-back.md` (Jason's "Yes, build it", 3 December).
