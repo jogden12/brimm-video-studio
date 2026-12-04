@@ -64,7 +64,7 @@
 // of renderReelKit) or renderReelKit's own `sandboxExec`.
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { KEPT, NOT_SET_UP as APP_NOT_SET_UP, byReelKit, openOnly } from "./app.js";
 import { picked } from "./app-reel.js";
@@ -88,7 +88,7 @@ import { ownFacts, writeWhole as writeFileWhole } from "./reel-kit-worker-own.js
 import { appOf, episodeWork, exportsWords, factsOf } from "./settings.js";
 import { PIN, pinFrom } from "./reel-kit.js";
 import { readDrop } from "./reel-kit-drop.js";
-import { INSTALL_WHY, QUIET_COMMAND, installLockFile, installPlan, reelKitReady, runInstall, takeAwayScratch } from "./reel-kit-install.js";
+import { INSTALL_WHY, QUIET_COMMAND, installLockFile, installPlan, reelKitReady, runInstall, sharedKitZip, takeAwayScratch } from "./reel-kit-install.js";
 import { isInstalled } from "./build.js";
 import { workFolder } from "./settings.js";
 import { releaseEpisodeLock, runningRun, startDetached, takeEpisodeLock } from "./detached.js";
@@ -113,6 +113,8 @@ export const INSTALL_SAY = Object.freeze({
   failed: (version) => `Reel Kit${v(version)} wasn't set up.`,
   leftOver: "A few of the old Reel Kit's files couldn't be tidied away: the next setup does it.",
   none: "Reel Kit hasn't been set up from a download on this Mac.",
+  // The kit zip is in BRIMM Video, the switch for upkeep's quiet chore, which sets it up by itself (release 3): no download is asked for.
+  byItself: (version) => `Reel Kit${v(version)} sets itself up on this Mac while it's quiet, so nothing is needed from you.`,
   busy: `Reel Kit is working on an edit on this Mac, so nothing was set up. Once it's done (say "how are the Reel Kit edits going?" to follow it), drag the download into this chat again.`,
   beside: (version, inUse) => `Reel Kit ${version} is installed beside ${inUse}. It is used once its pin is merged and its checks pass.`,
   quiet: (version, done, total) => `Reel Kit${v(version)} is being set up on this Mac by itself, a part at a time while the Mac is quiet: ${done} of ${total} parts are done.`,
@@ -228,6 +230,16 @@ function quietLine(quiet, result, ready, build) {
     said as if it were still so, nor after a later run that did not look, or waited or failed with every part here. A result written
     after it is said, and so is one with no time, since which came first can't be told. */
 const wholeSince = (quiet, result) => typeof quiet?.wholeAt === "string" && Date.parse(quiet.wholeAt) > resultAt(result);
+
+/** Whether BRIMM Video (`ctx.root`) holds the shared zip of the pinned Reel Kit, which upkeep's quiet chore sets up by itself while the
+    Mac is quiet: a file at sharedKitZip's name. A root that is not a whole path, or a look that fails, is no. */
+function kitZipHere(ctx) {
+  try {
+    return typeof ctx.root === "string" && isAbsolute(ctx.root) && statSync(sharedKitZip(ctx.root)).isFile();
+  } catch {
+    return false;
+  }
+}
 
 /** What a test gives in place of this Mac's own. */
 const kitOf = (ctx) => ctx.deps?.reelKit ?? {};
@@ -435,6 +447,8 @@ function sayQuietCredit(ctx, quiet, result, said) {
     itself), or, with Reel
     Kit ready and no install result, set up; so too with Reel Kit ready and an install result older than the chore's last finding it
     whole (wholeSince), with the credit line of a done one if it was not said yet, and then the chore's own (sayQuietCredit), once.
+    With none of these and no install result: while Reel Kit is not ready and BRIMM Video holds the kit zip (kitZipHere), that it sets
+    itself up while the Mac is quiet and nothing is needed from her (release 3), else that it hasn't been set up from a download.
     Writes nothing but that a credit line was said: in the install's result, or in Reel Kit's own mark (creditMarkFile). */
 export async function statusCommand(ctx) {
   const result = readInstallResult(ctx.home);
@@ -477,7 +491,7 @@ export async function statusCommand(ctx) {
     return 0;
   }
   if (!result) {
-    ctx.say(INSTALL_SAY.none);
+    ctx.say(!ready && kitZipHere(ctx) ? INSTALL_SAY.byItself(PIN.version) : INSTALL_SAY.none);
     return 0;
   }
   const lines = Array.isArray(result.lines) ? result.lines.filter((line) => typeof line === "string") : [];
