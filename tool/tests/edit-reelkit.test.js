@@ -917,6 +917,12 @@ describe("her render (plan Task 14)", () => {
     assert.equal(EDIT_SAY.renderAgainFailed("stopped", []), "it is rendered, but rendering it again was stopped before it finished (the Mac restarted or logged out, or its run was stopped), so nothing new was kept: the earlier render is still the one there. Say \"render\" again.");
     assert.equal(EDIT_SAY.renderAgainFailed("waited", [0.033]), "it is rendered, but rendering it again waited hours for this Mac while another Reel Kit job held it, so nothing new was kept: the earlier render is still the one there, and it may have a flash of the wrong picture at 0:00. Say \"render\" again.");
     for (const why of ["odd", "planted", "record", "error"]) assert.match(EDIT_SAY.renderAgainFailed(why, []), /^it is rendered, but rendering it again .+, so nothing new was kept: the earlier render is still the one there\. Ask Jason\.$/, why);
+    // The skill's "Render it" rule asks to hand off only after a line that says it is rendered and isn't a failed render (review of
+    // 35ef392e): each line a render that made nothing leaves says it is built, not rendered, or that nothing new was kept.
+    for (const line of [EDIT_SAY.renderFailed, EDIT_SAY.renderBroke, EDIT_SAY.renderStopped, EDIT_SAY.renderWaited, EDIT_SAY.renderUnrecorded, EDIT_SAY.renderOdd, EDIT_SAY.renderPlanted]) {
+      assert.match(line, /^it is built, /, line);
+    }
+    for (const why of ["qa", "stopped", "waited", "odd", "planted", "record", "error"]) assert.match(EDIT_SAY.renderAgainFailed(why, [1]), /, so nothing new was kept: /, why);
     // The plain rendered line once a render is kept again.
     writeState(dir, { ...readState(dir), lastRender: { at: KEPT.at, qa: "passed", why: "", frames: [] } });
     assert.equal(EDIT_SAY.renderFrames([0.033, 82.4]), "it is rendered, but there may be a flash of the wrong picture at 0:00 and 1:22: watch it there, and if you see a flash, ask to render it again.");
