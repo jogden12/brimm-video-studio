@@ -370,6 +370,15 @@ describe("staging a page", () => {
     }
     assert.equal(registryFile(w.home), join(w.home, "Library", "Application Support", "BRIMM Video", "storyboards.json"));
   });
+  it("stages a font's licence text with its fonts, as every Reel Kit storyboard carries the brand's (4 December, RK7)", () => {
+    const w = lockWorld();
+    const files = [...FILES, "fonts/OFL-allison.txt", "fonts/OFL-josefin-sans.txt"];
+    w.from = storyboardAt(join(w.dir, "with licences"), { files });
+    const staged = w.stage();
+    assert.deepEqual(pageOf(w.home, SLUG).files.map((f) => f.rel), ["index.html", ...[...files].sort()]);
+    assert.equal(readFileSync(join(staged.stage, "fonts", "OFL-allison.txt"), "utf8"), "bytes of fonts/OFL-allison.txt");
+    assert.ok(Object.keys(publishInput(pageOf(w.home, SLUG)).files).includes("fonts/OFL-josefin-sans.txt"));
+  });
   it("refuses a name that climbs, is absolute, starts with a dot or is not a page's file, and a link or a folder in the source, and stages nothing", () => {
     const names = [["../x.jpg"], ["/etc/x.jpg"], ["frames/../../x.jpg"], [".claude/settings.json"], ["CLAUDE.md"], ["frames/.hidden.jpg"], ["a.jpg", "A.jpg"], ["frames"], ["x.html"], ["notes.json"], "not a list", [7]];
     for (const files of names) {
