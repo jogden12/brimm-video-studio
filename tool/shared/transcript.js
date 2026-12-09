@@ -1,6 +1,6 @@
-// Copied from brimm-operations app/src/transcript.js at commit 84a2f61, to be kept in step by hand.
+// Copied from brimm-operations app/src/transcript.js at commit 5e15a4e, to be kept in step by hand.
 // Transcripts: tidying a caption file, judging size, and finding words and times in the text.
-import { norm, seconds, stamp } from "./text.js";
+import { norm, plain, seconds, stamp } from "./text.js";
 
 export const MAX_CHARS = 200000;
 export const MIN_WORDS = 300;
@@ -81,6 +81,9 @@ export const hasStamps = (t) => /^\s*\[?\d{1,2}:\d{2}(?::\d{2})?\]?/m.test(Strin
 /** Words in the transcript, not counting timestamps, in brackets or bare at the start of a line, or bracketed sound tags. */
 export const transcriptWords = (t) => String(t).replace(/\[[^\]]*\]/g, " ").replace(/^[ \t]*\d{1,2}:\d{2}(?::\d{2})?(?=\s|$)/gm, " ").split(/\s+/).filter(Boolean).length;
 
+/** How a clip opens: its first twelve words, with the time at the start of each line left out. */
+export const opensOf = (text) => plain(text).split("\n").map((l) => l.replace(/^\s*\[[\d:]+\]\s*/, "")).join(" ").split(/\s+/).filter(Boolean).slice(0, 12).join(" ");
+
 /** The page's first guess at what the timestamps mean. She can correct it. */
 export function guessStamps(text, source) {
   if (!hasStamps(text)) return "none";
@@ -93,18 +96,28 @@ export function guessStamps(text, source) {
     asked for times that are not there, Claude makes them up, and every one comes back as a warning. */
 export const asWorked = (tr) => (tr && tr.stamps !== "none" && !hasStamps(tr.text) ? { ...tr, stamps: "none" } : tr);
 
-/** Is this transcript the right size to work from? `message` says which way it is wrong, with the size. `min` is the fewest
-    words it may have: an episode's 300 unless the page says it is a short video's. */
+/** The warning for a transcript under the fewest words that work best, `min`: an episode's 300, or a short video's 20. "" when it has
+    as many or more. A short transcript is taken all the same (Jason, 2026-12-09): many of The BRIMM's videos are short. */
+export function shortWarning(words, min = MIN_WORDS) {
+  const n = Number(words) || 0;
+  if (n >= min) return "";
+  return `This transcript is ${n} word${n === 1 ? "" : "s"}. ${min} or more works best for ${min === MIN_WORDS_SHORT ? "a short video" : "an episode"}; Claude will write from what’s there.`;
+}
+
+/** Can this transcript be worked from? Only one with no words at all, or over the size limit, is refused: `message` says why, with the
+    size. One under `min` words (an episode's 300 unless the page says it is a short video's) is taken, with `short` set and `warning`
+    saying so. */
 export function assessTranscript(text, min = MIN_WORDS) {
   const words = transcriptWords(text);
   const chars = String(text).length;
   if (chars > MAX_CHARS) {
-    return { ok: false, problem: "too_long", words, chars, message: `That transcript is ${chars.toLocaleString("en-US")} characters, and the limit is ${MAX_CHARS.toLocaleString("en-US")}, which is about three hours of speech.` };
+    return { ok: false, problem: "too_long", words, chars, short: false, warning: "", message: `That transcript is ${chars.toLocaleString("en-US")} characters, and the limit is ${MAX_CHARS.toLocaleString("en-US")}, which is about three hours of speech.` };
   }
-  if (words < min) {
-    return { ok: false, problem: "too_short", words, chars, message: `That transcript is ${words} words. It needs at least ${min} to work from.` };
+  if (!words) {
+    return { ok: false, problem: "empty", words, chars, short: false, warning: "", message: "That transcript has no words in it." };
   }
-  return { ok: true, problem: "", words, chars, message: "" };
+  const warning = shortWarning(words, min);
+  return { ok: true, problem: "", words, chars, short: !!warning, warning, message: "" };
 }
 
 /** An index of the transcript: its normalized text, and where each timestamped line starts in it. */
