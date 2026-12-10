@@ -79,9 +79,11 @@ export const PROMPTS = freeze([
   prompt("Open it in HyperFrames", "Open it in HyperFrames on your Mac, to edit it there.", ["edit", "hyperframes"], { also: ["Open the Pricing episode in HyperFrames"], when: { notSession: true, app: true } }),
   // Only where a finished video's Reels are exported and not in its hand-off: while a finish runs, `finish … reels` refuses another.
   prompt("Hand off the Reels", "Add the Reels you exported to the hand-off it has.", ["handoff"], { also: ["Add the Reels to the hand-off"], when: { notSession: true, at: ["reels-exported"] }, leads: ["reels-exported"] }),
-  // Never while a finish runs, nor where Reels wait for "Hand off the Reels"; and a raw video at its Reel Kit offer is offered Reel Kit or
-  // HyperFrames, never handing it off as it is (guide.js kitOfferStep), which a tap would run as plain finish.
-  prompt("Hand it off", "Studio checks the video and writes its hand-off for BRIMM Ops.", ["edit", "hyperframes", "handoff", "reel-kit-render"], { also: ["Finish the episode"], when: { notSession: true, notAt: ["finish-running", "reels-exported"], rawNotAt: ["kit-offer"] }, leads: ["exported", kit("opened"), kit("rendered")] }),
+  // Never while a finish runs, nor where Reels wait for "Hand off the Reels". Nor for a raw video before HyperFrames has opened it: at its Reel
+  // Kit offer it is offered Reel Kit or HyperFrames, never handing it off as it is (guide.js kitOfferStep), and at app-off, open-app and
+  // making-copy nothing of it is exported. There a tap is only refused: finish has nothing to hand off (edit.js finishWay "unopened") and says
+  // NEVER_OPENED, or APP_NOT_SET_UP on a Mac without HyperFrames. Once it is opened (in-app) or exported, it is handed off.
+  prompt("Hand it off", "Studio checks the video and writes its hand-off for BRIMM Ops.", ["edit", "hyperframes", "handoff", "reel-kit-render"], { also: ["Finish the episode"], when: { notSession: true, notAt: ["finish-running", "reels-exported"], rawNotAt: ["kit-offer", "app-off", "open-app", "making-copy"] }, leads: ["exported", kit("opened"), kit("rendered")] }),
   prompt("What did I do in HyperFrames?", "What you asked for in HyperFrames, newest first.", ["hyperframes"], { also: ["What have I changed?"], when: { notSession: true, app: true } }),
   prompt("What versions are there?", "The versions HyperFrames kept, to go back to one.", ["hyperframes"], { also: ["Go back to before the music"], when: { notSession: true, app: true } }),
   prompt("Any ideas for graphics?", "Claude's ideas for graphics, with their times.", ["hyperframes"], { when: NOT_SESSION }),

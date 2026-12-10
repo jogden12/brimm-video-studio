@@ -196,10 +196,23 @@ describe("the prompt card", () => {
       assert.ok(seen.length >= 2 && seen.length <= 4, `${stage}: ${seen.length} options`);
     };
     const FINISHED = { ...BASE, kind: "finished" };
-    // A raw video at its Reel Kit offer: the guide offers Reel Kit or HyperFrames, never handing it off as it is (a tap would run plain finish).
+    // A raw video at its Reel Kit offer: the guide offers Reel Kit or HyperFrames, never handing it off as it is (a tap would only be refused:
+    // finish has nothing of it to hand off, edit.js finishWay "unopened", and says NEVER_OPENED, or APP_NOT_SET_UP with the app off).
     without(BASE, "kit-offer", "Hand it off");
     without({ ...BASE, app: false }, "kit-offer", "Hand it off");
     assert.ok(at({ ...BASE, kind: "short video" }, "kit-offer").includes("Hand it off"), "an iPhone clip may be handed off as it is");
+    // Nor on the HyperFrames way before it is opened there (app-off, open-app, making-copy): nothing is exported yet, so a tap is only refused
+    // in the same words. Once it is opened (in-app) or exported, "Hand it off" is the guide's own next word.
+    for (const stage of ["app-off", "open-app", "making-copy"]) {
+      without(BASE, stage, "Hand it off");
+      without({ ...BASE, app: false }, stage, "Hand it off");
+      assert.ok(at({ ...BASE, kind: "short video" }, stage).includes("Hand it off"), `an iPhone clip may be handed off as it is at ${stage}`);
+    }
+    for (const stage of ["in-app", "exported"]) {
+      assert.ok(at(BASE, stage).includes("Hand it off"), `a raw video in HyperFrames is handed off at ${stage}`);
+      assert.ok(at({ ...BASE, app: false }, stage).includes("Hand it off"), `a raw video in HyperFrames is handed off at ${stage}, app off`);
+    }
+    assert.equal(at(BASE, "exported")[0], "Hand it off");
     // "Try it again" only where an import stopped: while it comes in or is imported, retry refuses, and a Zoom download is moved by hand.
     for (const stage of ["arriving", "importing", "zoom"]) without(BASE, stage, "Try it again");
     assert.equal(at(BASE, "retry")[0], "Try it again");
