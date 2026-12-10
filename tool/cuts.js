@@ -122,11 +122,20 @@ export const wordArgs = (given) => [...whisperArgs(given), "-ojf", "-nfa", "-dtw
     the show's prompt, the transcriber writes a restart ("it's- it's") as one clean phrase, and nothing of an "um". */
 export const STUMBLES = "Um, so, uh, I- I think the, the thing is, um, you know, it's- it's really about cash. ";
 
+/** How many tokens whisper.cpp 1.9.5 makes of STUMBLES and the show's prompt together, as it said on 10 December, and one more
+    for the token that marks them. A test holds the two texts, so a change to either is counted again. */
+const PROMPT_TOKENS = 69;
+
 /** The import's word pass: the word pass above, with the hint written with stumbles, read greedily (-bs 1 -bo 1) and carrying
-    nothing it wrote of one stretch into the next (-mc 0). On a recording with retakes this writes down a restart the default
-    reading drops, so that it becomes a phrase of its own and the cut plan can suggest it, in about the same time. The hint alone
-    changed nothing. A finished video's transcript (final-transcript.js) and Studio Check keep wordArgs as it is. */
-export const importWordArgs = (given) => [...wordArgs({ ...given, prompt: STUMBLES + PROMPT }), "-bs", "1", "-bo", "1", "-mc", "0"];
+    nothing it wrote of one stretch into the next. On a recording with retakes this writes down a restart the default reading
+    drops, so that it becomes a phrase of its own and the cut plan can suggest it, in about the same time. The hint alone
+    changed nothing.
+    With -mc 0 whisper.cpp puts nothing at all before a stretch, the prompt too, and writes "The Sallie Ogden Show" as "the
+    Sally Ogden show". So the prompt is put before every stretch (--carry-initial-prompt), and -mc leaves room for the prompt
+    and nothing more: what was written of the stretch before is left out. Tried on the recording of 22 October, this wrote
+    both restarts the greedy reading with -mc 0 wrote, as phrases of their own at the same times, and spelled the show's name.
+    A finished video's transcript (final-transcript.js) and Studio Check keep wordArgs as it is. */
+export const importWordArgs = (given) => [...wordArgs({ ...given, prompt: STUMBLES + PROMPT }), "-bs", "1", "-bo", "1", "-mc", String(PROMPT_TOKENS), "--carry-initial-prompt"];
 
 /** Have ffmpeg say where the pauses are: quieter than `level` dB (-35 unless given) for 0.3 seconds or more. It writes no file.
     `length` is how long the recording goes on from the start of its sound, in seconds. A sound that ends before its picture

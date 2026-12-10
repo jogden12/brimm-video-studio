@@ -16,12 +16,16 @@ describe("what it asks the programs for, before any cutting", () => {
     assert.deepEqual(a.slice(0, whisperArgs(given).length), whisperArgs(given));
     assert.deepEqual(a.slice(whisperArgs(given).length), ["-ojf", "-nfa", "-dtw", "large.v3.turbo"]);
   });
-  it("has the import's word pass read greedily and carry nothing from one stretch to the next, after a hint written with stumbles, so that a restart is written down", () => {
+  it("has the import's word pass read greedily and carry nothing it wrote from one stretch to the next, with a hint written with stumbles before every stretch, so that a restart is written down", () => {
     const given = { model: "/m/model.bin", wav: "/tmp/x.wav", outBase: "/tmp/x" };
     const a = importWordArgs(given);
     assert.equal(STUMBLES, "Um, so, uh, I- I think the, the thing is, um, you know, it's- it's really about cash. ");
-    assert.deepEqual(a, [...wordArgs({ ...given, prompt: STUMBLES + PROMPT }), "-bs", "1", "-bo", "1", "-mc", "0"]);
+    // With -mc 0 whisper.cpp 1.9.5 puts nothing before a stretch, the prompt too. The prompt is put before every stretch
+    // (--carry-initial-prompt), and -mc is its 68 tokens and the one that marks it, so no room is left for what was written.
+    assert.deepEqual(a, [...wordArgs({ ...given, prompt: STUMBLES + PROMPT }), "-bs", "1", "-bo", "1", "-mc", "69", "--carry-initial-prompt"]);
     assert.equal(a[a.indexOf("--prompt") + 1], `${STUMBLES}${PROMPT}`);
+    // The 68 tokens were counted by whisper.cpp 1.9.5 for this text. A change to the hint or to the show's prompt is counted again.
+    assert.equal(STUMBLES + PROMPT, "Um, so, uh, I- I think the, the thing is, um, you know, it's- it's really about cash. The Sallie Ogden Show, with Sallie Ogden, founder of The BRIMM. She talks about the Founder Forum, the CEO Forum and the Next Move Session.");
     // The word pass of a finished video's transcript and of Studio Check stays as it was: the show's prompt alone, and the
     // transcriber's own way of reading.
     const kept = wordArgs(given);
