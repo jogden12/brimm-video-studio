@@ -70,6 +70,14 @@ const ELSEWHERE = {
   open: "If it is none of these, say plainly that this folder can't do that."
 };
 
+/** prompts.md's rule 1, its ending, by the lock: `prompts not` lists "elsewhere", whose line says Studio is only for her videos. The open lock's
+    CLAUDE.md lets Claude help Sallie with anything else, so there rule 1 passes that key over and sends what it covers to CLAUDE.md; the strict
+    lock's rule 1 is left as it was, with nothing added. */
+const PASS_OVER = {
+  strict: "",
+  open: ' Pass over its "elsewhere" key: in this folder, help her with what isn\'t about her videos as CLAUDE.md says.'
+};
+
 /** The folder's settings for Claude Code. The hook runs in exec form, with no shell, so each path is one argument as it is,
     and a hook that cannot run blocks the call (onFailure, Claude Code 2.1.295 or later) rather than letting it through. It
     is given her folder, which reads must stay in. Hooks are said to be on (disableAllHooks false): the mode rests on it. Claude
@@ -249,8 +257,9 @@ export function studioFiles({ checkout, node, folder, lock = "strict", facts }) 
     // The route from a script she has to a plan (PR H4): the skill's rows send Claude to read it, beside SKILL.md. The same file under either lock.
     ".claude/skills/brimm-edit/script.md": filled("script.md", { checkout, node }),
     // Her prompt guide (spec 2026-12-10-prompt-guide-design): help, the guide page and what matches no row. One row of the skill sends
-    // Claude to read it, beside SKILL.md, as script.md is read. The same file under either lock, but rule 3's last sentence (ELSEWHERE).
-    ".claude/skills/brimm-edit/prompts.md": filled("prompts.md", { checkout, node }, { ELSEWHERE: open ? ELSEWHERE.open : ELSEWHERE.strict })
+    // Claude to read it, beside SKILL.md, as script.md is read. The same file under either lock, but rule 1's ending (PASS_OVER) and rule 3's
+    // last sentence (ELSEWHERE).
+    ".claude/skills/brimm-edit/prompts.md": filled("prompts.md", { checkout, node }, open ? { ELSEWHERE: ELSEWHERE.open, PASS_OVER: PASS_OVER.open } : { ELSEWHERE: ELSEWHERE.strict, PASS_OVER: PASS_OVER.strict })
   };
 }
 

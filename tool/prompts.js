@@ -146,7 +146,7 @@ export const NOT_HERE = freeze([
   { key: "opusclip", asks: ["OpusClip"], line: 'OpusClip isn\'t used anymore. Reels are made here: say "Show me the Reels".' },
   { key: "change-studio", asks: ["change Studio itself", "change Studio's settings", "change this Mac's set-up"], line: "That's Jason's to change. Tell him what you'd like." },
   { key: "delete", asks: ["delete a video", "archive a video"], line: "That isn't ready yet. Ask Jason." },
-  // Last: what is on no list, near no prompt and on no route (prompts.md's rule 3 ends here).
+  // Last: what is on no list, near no prompt and on no route (prompts.md's rule 3 ends here under the strict lock; the open lock's rule 1 passes it over).
   { key: "elsewhere", asks: ["anything that isn't about your videos"], line: "Studio is only for your videos. For anything else, ask Jason." }
 ]);
 

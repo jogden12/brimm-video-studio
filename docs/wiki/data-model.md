@@ -231,7 +231,7 @@ What the app writes and Studio reads back:
 
 ## Her folder (`~/BRIMM Video Studio`)
 
-Written by `studio.js` (`node settings.js studio --node <node>`): `CLAUDE.md`, `.claude/settings.json`, `.claude/skills/brimm-edit/SKILL.md`, `script.md` and `prompts.md` (her prompt cards and what matches no row; rule 3's last sentence filled by the lock), empty `Pictures/` and `Scripts/`.
+Written by `studio.js` (`node settings.js studio --node <node>`): `CLAUDE.md`, `.claude/settings.json`, `.claude/skills/brimm-edit/SKILL.md`, `script.md` and `prompts.md` (her prompt cards and what matches no row; rule 1's ending and rule 3's last sentence filled by the lock), empty `Pictures/` and `Scripts/`.
 
 - **Strict lock** (`settingsOf`): only `Bash("<node>" "<checkout>/tool/edit.js" *)` allowed; Edit, Write, NotebookEdit, WebFetch, WebSearch, every MCP tool, Monitor, RemoteTrigger and SendMessage denied; bypass and auto modes disabled; `env` turns off `/feedback` and the survey; a PreToolUse hook on every tool runs `tool/studio/guard.sh`, and a failure blocks.
 - **Open lock** (`openSettingsOf`, only when `lock` is `open` and `OPEN_LOCK_CLAUDE` is named; it is `null`, so every Mac is strict): the sandbox with no network, `~/BRIMM Video Workshop` the one writable place, the never list and gated places denied, auto memory off, the card receipt hook.

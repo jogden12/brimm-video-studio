@@ -4,6 +4,7 @@
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -23,7 +24,7 @@ import { episode } from "./phase4.js";
 import { CHECKOUT, NODE, EDIT, ALLOWED, NODE_CASES, UNQUOTABLE_NODES, UNQUOTABLE_CHECKOUTS, spellingsOf, APP_NODE, OWN, REFUSED as NOT_OWN, NODE_FAULT, CHECKOUT_FAULT, strictStartsOf, tailRefusals } from "./guard-cases.js";
 import { openWorld } from "./open-world.js";
 import { lineOf, rowWithRules, rulesOf, rulesOfRow, withRules } from "./skill-rows.js";
-import { NOT_HERE } from "../prompts.js";
+import { NOT_HERE, notHereLine, notHereList } from "../prompts.js";
 
 const FOLDER = "/Users/sallie/BRIMM Video Studio";
 const bash = (command) => guardDecision({ tool_name: "Bash", tool_input: { command } }, { checkout: CHECKOUT, node: NODE }).decision;
@@ -1548,6 +1549,14 @@ describe("her prompt guide: prompts.md beside the skill, one row for help and wh
     strict: 'If it is none of these, run `prompts not "elsewhere"` and say its line as given, nothing more.',
     open: "If it is none of these, say plainly that this folder can't do that."
   };
+  // Rule 1 ends by the lock too (Task 5): `prompts not` lists "elsewhere", whose line says Studio is only for her videos, which the open lock's
+  // CLAUDE.md does not hold to; so under the open lock rule 1 passes it over. The strict lock's rule 1 is as it was.
+  const PASS_OVER = {
+    strict: "",
+    open: ' Pass over its "elsewhere" key: in this folder, help her with what isn\'t about her videos as CLAUDE.md says.'
+  };
+  // The strict lock's prompts.md, byte for byte as it was before the open lock's rule 1 had its own ending (sha-256 of the file it writes).
+  const STRICT_SHA = "c1636330d8cf994f3ed58052b8926ecd1114b62346116e77041efdb62bc94922";
   const skills = () => ({ strict: strict[SKILL], open: openFiles()[SKILL] });
   // Each rule of prompts.md, as it says it: each is there once.
   const RULES = {
@@ -1573,8 +1582,10 @@ describe("her prompt guide: prompts.md beside the skill, one row for help and wh
     }
     // The same file under either lock, but rule 3's last sentence, which is the lock's own.
     const source = readFileSync(new URL("../studio/prompts.md", import.meta.url), "utf8").split("{{CHECKOUT}}").join(CHECKOUT).split("{{NODE}}").join(NODE);
-    assert.equal(md, source.split("{{ELSEWHERE}}").join(ELSEWHERE.strict));
-    assert.equal(openFiles()[PROMPTS_MD], source.split("{{ELSEWHERE}}").join(ELSEWHERE.open));
+    const fill = (lock) => source.split("{{ELSEWHERE}}").join(ELSEWHERE[lock]).split("{{PASS_OVER}}").join(PASS_OVER[lock]);
+    assert.equal(md, fill("strict"));
+    assert.equal(openFiles()[PROMPTS_MD], fill("open"));
+    assert.equal(createHash("sha256").update(md).digest("hex"), STRICT_SHA, "the strict lock's prompts.md is unchanged");
     const home = mkdtempSync(join(tmpdir(), "brimm-studio-prompts-"));
     const folder = writeStudio(home, { checkout: CHECKOUT, node: NODE });
     assert.equal(readFileSync(join(folder, PROMPTS_MD), "utf8"), md);
@@ -1643,7 +1654,40 @@ describe("her prompt guide: prompts.md beside the skill, one row for help and wh
     assert.ok(s.includes(ELSEWHERE.strict) && !s.includes(ELSEWHERE.open), "strict: the elsewhere sentence, not the open one");
     assert.ok(o.includes(ELSEWHERE.open) && !o.includes(ELSEWHERE.strict), "open: its own sentence, not the elsewhere one");
     assert.ok(s.includes('`prompts not "elsewhere"`'));
-    assert.ok(!o.includes('"elsewhere"'), "the open lock never says Studio is only for her videos");
+    assert.ok(!o.includes('`prompts not "elsewhere"`'), "the open lock never runs the elsewhere line");
+  });
+
+  /** What Claude does with what matches no row, read as it reads prompts.md: rule 1 runs `prompts not` and may say the line of any key that
+      list prints, but those rule 1 passes over (`Pass over its "<key>" key`); any other `prompts not "<key>"` the file runs is said too. The
+      keys whose lines Claude can come to say, and the keys rule 1 passes over. */
+  const linesReached = (text) => {
+    const ruleOne = text.split("\n").find((line) => line.startsWith("1. "));
+    const passed = [...ruleOne.matchAll(/Pass over its "([a-z-]+)" key/g)].map((m) => m[1]);
+    const listed = notHereList().map((line) => line.split(":")[0]);
+    const named = [...text.matchAll(/`prompts not "([a-z-]+)"`/g)].map((m) => m[1]);
+    return { passed, said: new Set([...listed.filter((key) => !passed.includes(key)), ...named]) };
+  };
+
+  it('rule 1 never leads the open lock to the "elsewhere" line: Claude, matching her words to the `prompts not` list, passes it over for CLAUDE.md', () => {
+    const { strict: s, open: o } = mds();
+    // The list `prompts not` prints holds "elsewhere", and its line is the one the open lock's CLAUDE.md doesn't hold to.
+    assert.ok(notHereList().includes("elsewhere: anything that isn't about your videos"), notHereList().join(" | "));
+    assert.equal(notHereLine("elsewhere"), "Studio is only for your videos. For anything else, ask Jason.");
+    const claudeOpen = openFiles()["CLAUDE.md"];
+    assert.ok(claudeOpen.includes("Claude may also help Sallie with anything else"), "the open lock's CLAUDE.md lets Claude help with anything else");
+    // The open lock: every key's line but "elsewhere" is reachable; "elsewhere" is passed over, and what it covers goes to CLAUDE.md.
+    const open = linesReached(o);
+    assert.deepEqual(open.passed, ["elsewhere"]);
+    assert.ok(!open.said.has("elsewhere"), "under the open lock Claude never says that Studio is only for her videos");
+    assert.deepEqual([...open.said].sort(), NOT_HERE.map((n) => n.key).filter((key) => key !== "elsewhere").sort(), "every other line still reached");
+    const ruleOne = o.split("\n").find((line) => line.startsWith("1. "));
+    assert.ok(ruleOne.endsWith(PASS_OVER.open), ruleOne);
+    assert.ok(ruleOne.includes("CLAUDE.md"), "what it passes over goes where the open lock's CLAUDE.md sends it");
+    // The strict lock: rule 1 passes nothing over, and "elsewhere" is said, from rule 1 and from rule 3, as before.
+    const strictly = linesReached(s);
+    assert.deepEqual(strictly.passed, []);
+    assert.deepEqual([...strictly.said].sort(), NOT_HERE.map((n) => n.key).sort());
+    assert.ok(s.split("\n").find((line) => line.startsWith("1. ")).endsWith("say the line it prints as given, nothing more."));
   });
 
   it("prompts.md runs only the forms of prompts edit.js takes, names no other command and no path, in both locks", () => {
