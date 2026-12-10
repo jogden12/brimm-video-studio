@@ -5,6 +5,8 @@
 // hand-off last. Then it writes the record, shows the hand-off in Finder (its bar then leaves the progress panel: she need not wait for
 // what follows), and at least 15 minutes after the last copy checks the copies again; only when they are whole does it delete from
 // Downloads what it took from there.
+// Once the hand-off is shown it checks the joins of the main video's edit against the loudness of its recording (joins.js), and says what
+// it found as a note: the check stops nothing.
 // A part is HyperFrames': its entry in finish.asked.json names a `project`, its video is the export (no export of the edit goes with
 // it), a Dropbox placeholder is brought over, its sound and colour are checked too, and what is removed after the late check is only a
 // file in Downloads that has an export's name for that project (architecture 8.1 and 8.2). A part kept as the last finish made it, in a
@@ -22,9 +24,10 @@ import { buildHandoffV2, handoffFaultV2, onPictureOf, fromSuggestionOf, hundredt
 import { cloneIn, replaceIn, lateCheck, textWriter, cloneFile, readThrough, LATE_CHECK_MS } from "./dropbox.js";
 import { clearChecking, clearProblem, flagProblem, markChecking, problemNotice } from "./finish-check.js";
 import { videoSeconds, measured } from "./finish-time.js";
-import { KEPT as PROJECT_KEPT, wordsIn } from "./app.js";
+import { KEPT as PROJECT_KEPT, plainName, wordsIn } from "./app.js";
 import { colourNote, firstWordsMatch, isExportOf, shapeFault, soundFault } from "./exports.js";
 import { suggestionsFor } from "./suggestions-in-main.js";
+import { checkJoins } from "./joins.js";
 import { REEL_KEY, SAY_AGAIN, heldReelParts, lostReelsWords, missingWords, nextHandoff, noHandoffWords, otherKindWords, unusableWords } from "./finish-reels.js";
 import { respelledHeldReel } from "./spelling.js";
 import { readEpisode, writeEpisode, localStamp, recordFile, heldElsewhere, kindOf, shownName, conflictedCopies, conflictedOf, recordCopies, undone, acceptRev } from "./episode.js";
@@ -1194,6 +1197,15 @@ export async function finishNow(ctx, found, deps = {}) {
     // five and so with no number.
     if (marked || (local && written)) endBar(true);
     else progress.step("Checking the copies");
+
+    // The check of the main video's joins (joins.js, spec 2026-12-10): made once the hand-off is written and shown, so that it delays nothing,
+    // and said as a note, whatever it finds. It is made of a main video taken now from its HyperFrames project, and says nothing when it
+    // cannot be made.
+    const mainNow = parts.find((p) => p.key === "main" && p.app && !p.reused);
+    if (written && !base && mainNow && plainName(mainNow.project)) {
+      const joins = await checkJoins({ dir: join(episodeWork(ctx.home, found.name), mainNow.project), work, run: my.run, tools: my.tools });
+      if (joins) next.push(joins);
+    }
 
     // A video kept on this Mac ends here: its record and hand-off are written, and the launch agent checks the copies 15 minutes later from the pending on
     // this Mac's disk. The agent is asked to run when it is not running; a kick that fails fails nothing.
