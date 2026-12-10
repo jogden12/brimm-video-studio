@@ -83,7 +83,7 @@ describe("the pipeline check's words and limits", () => {
 });
 
 describe("the pipeline check", () => {
-  it("makes a clip and transcribes it with the import's own arguments, each with its time limit", async () => {
+  it("makes a clip and transcribes it with the word pass's arguments, as a finished video's transcript has them, each with its time limit", async () => {
     const w = world();
     assert.equal(await runPipeline(w.given), "ok");
     assert.deepEqual(w.calls.map((c) => c.cmd), ["SAY", "FFMPEG", "FFPROBE", "FFMPEG", "WHISPER"]);
@@ -92,6 +92,7 @@ describe("the pipeline check", () => {
     assert.deepEqual(w.calls[1].args, clipArgs(join(dir, "sound.aiff"), join(dir, "clip.mov")));
     assert.deepEqual(w.calls[2].args, probeArgs(join(dir, "clip.mov"), join(dir, "probe.json")));
     assert.deepEqual(w.calls[3].args, ffmpegArgs(join(dir, "clip.mov"), join(dir, "clip.wav")));
+    // wordArgs as it is, and not the import's word pass (cuts.js importWordArgs), whose hint and greedy reading are for a recording.
     assert.deepEqual(w.calls[4].args, wordArgs({ model: w.model, wav: join(dir, "clip.wav"), outBase: join(dir, "clip") }));
     assert.deepEqual(w.calls.map((c) => c.limit), [30000, 60000, 30000, 60000, 300000]);
     assert.equal(basename(dir).startsWith("brimm-studio-check-"), true);

@@ -153,6 +153,17 @@ async function todaySays(setting) {
 
 /** What today's Mac said, before labels: written once from the code as it was, and read back here. */
 const TODAY_FILE = new URL("./fixtures/today-says.json", import.meta.url);
+/** What has changed in it since, on purpose, while the file itself is left as it was. Since the rough-cut joins (spec
+    2026-12-10) a cut keeps 0.3 seconds of quiet beside the kept words, where it kept 0.2: each Reel candidate takes a tenth of
+    a second more on each side, and its place in the rough cut comes later by what more is kept before it. */
+const SINCE = [
+  ['"The opening", 0:03.', '"The opening", 0:04.'],
+  ['"Know your costs", 0:07.', '"Know your costs", 0:08.'],
+  ["It is 3.971 seconds long", "It is 4.171 seconds long"],
+  ["2. 0:13 to 0:21, 5 seconds. Picked.", "2. 0:13 to 0:21, 6 seconds. Picked."],
+  ["It is 5.204 seconds long", "It is 5.606 seconds long"]
+];
+const changedSince = (says) => JSON.parse(SINCE.reduce((text, [was, now]) => text.split(JSON.stringify(was).slice(1, -1)).join(JSON.stringify(now).slice(1, -1)), JSON.stringify(says)));
 
 describe("today's records, on a Mac whose import is not the light one", () => {
   it("has the words of every command here, so that one added later is pinned too", () => {
@@ -161,7 +172,7 @@ describe("today's records, on a Mac whose import is not the light one", () => {
   it("prints every command's lines as it did before labels, with no import setting and with the full import", async () => {
     // UPDATE_TODAY=1 writes the file again from the code as it is now: only for a change to today's output that is meant.
     if (process.env.UPDATE_TODAY === "1") writeFileSync(TODAY_FILE, JSON.stringify(await todaySays(undefined), null, 2) + "\n");
-    const before = JSON.parse(readFileSync(TODAY_FILE, "utf8"));
+    const before = changedSince(JSON.parse(readFileSync(TODAY_FILE, "utf8")));
     for (const setting of [undefined, "full"]) assert.deepEqual(await todaySays(setting), before, String(setting));
   });
 });

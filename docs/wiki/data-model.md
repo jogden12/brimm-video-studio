@@ -96,7 +96,7 @@ Import status files (`importing.js`): `"<video> (<Mac>) <importId> <n>.json"`, `
 
 ## Transcripts and readings
 
-- From the import, named after the video: `.srt`, `.transcript.txt`, `.words.json` (`[{w, start, end}]` in seconds), `.cut-plan.json` (`phrases`, `ranges` with kinds `keep`, `retake`, `false start`, `cue`), `.cut-plan.txt`, `.rough-cut.srt`, `.rough-cut.transcript.txt`; after a raw video's reading, `.edit-notes.txt`.
+- From the import, named after the video: `.srt`, `.transcript.txt`, `.words.json` (`[{w, start, end}]` in seconds), `.cut-plan.json` (`phrases`, `ranges` with kinds `keep`, `retake`, `false start`, `cue`, `pauses` as ffmpeg heard them, and since 10 December `gaps`, the runs of quiet 20 ms frames the sound showed, `{shift, frames, quiet: [[first, after]]}` (`loudness.js` `gapsOf`), so that a reading made later with no sound file moves its edges into the same gaps), `.cut-plan.txt`, `.rough-cut.srt`, `.rough-cut.transcript.txt`; after a raw video's reading, `.edit-notes.txt`.
 - `reels.json` (`reel-candidates.js`): `{format: "brimm-video reels", version, candidates: [{n, ranges [{start, end, crop?}], title, reason, why, point, phrases}]}`.
 - A session's teachings (`teachings.js`): `<name>.principles.json` (`format: "brimm-video teachings"`: `principles`, `recurringPrinciples`, `reelIdeas`), with `.principles.txt` and `.reel-ideas.txt`. Other speakers' names are taken out (`sessions.js`). Her choices live in the record's `session.decided` and `session.edits`.
 - The reading (`reading.js`): one Claude call, its result in `record.reading` and `record.offers.spellings`; the earlier cut plan is set aside in `history/`.

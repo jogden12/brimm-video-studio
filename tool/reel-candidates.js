@@ -247,7 +247,7 @@ export function reelsText(reels, record, whyNot = "", now = null) {
     list), in Claude's order, so no number ever names two different stretches.
     A fresh candidate that has words of a candidate or a Reel already there is left out, and `ignored` says so: the same words
     would be offered twice, or as two Reels. Two candidates share words when they share a phrase of the plan. Each clip also
-    takes up to a fifth of a second of the pause beside its words, so two neighbouring sentences can overlap by a little
+    takes up to KEPT_SIDE (0.3 s) of the pause beside its words, so two neighbouring sentences can overlap by a little
     silence: that is no overlap. A Reel known only by its record entry (as the clips of an episode imported before reels.json
     was made) is known by its times alone, and then the pause it may hold at each end is left out of the comparison.
     `added` is the fresh candidates kept, with their numbers: the ones whose previews are to be made. `highest` is what

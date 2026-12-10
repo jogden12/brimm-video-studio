@@ -2,8 +2,8 @@
 // to suggest cutting. None of it needs a video, a disk or a program.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { probeArgs, factsOf, createdOf, colourOf, streamsOf, wordArgs, pauseArgs, wordsOf, pausesOf, phrasesOf, cutPlan, cutReason, planText, keptSpans, encodeArgs, roughRate, roughCutArgs, roughCaptions, cutOutputs, clipOutputs, clipFiles, waitingToCut } from "../cuts.js";
-import { whisperArgs, stampedText, captionCount } from "../lib.js";
+import { probeArgs, factsOf, createdOf, colourOf, streamsOf, wordArgs, importWordArgs, STUMBLES, pauseArgs, wordsOf, pausesOf, phrasesOf, cutPlan, cutReason, planText, keptSpans, encodeArgs, roughRate, roughCutArgs, roughCaptions, cutOutputs, clipOutputs, clipFiles, waitingToCut } from "../cuts.js";
+import { whisperArgs, stampedText, captionCount, PROMPT } from "../lib.js";
 import { probed, told, TOLD, PAUSES } from "./fixtures.js";
 
 describe("what it asks the programs for, before any cutting", () => {
@@ -16,6 +16,22 @@ describe("what it asks the programs for, before any cutting", () => {
     assert.deepEqual(a.slice(0, whisperArgs(given).length), whisperArgs(given));
     assert.deepEqual(a.slice(whisperArgs(given).length), ["-ojf", "-nfa", "-dtw", "large.v3.turbo"]);
   });
+  it("has the import's word pass read greedily and carry nothing it wrote from one stretch to the next, with a hint written with stumbles before every stretch, so that a restart is written down", () => {
+    const given = { model: "/m/model.bin", wav: "/tmp/x.wav", outBase: "/tmp/x" };
+    const a = importWordArgs(given);
+    assert.equal(STUMBLES, "Um, so, uh, I- I think the, the thing is, um, you know, it's- it's really about cash. ");
+    // With -mc 0 whisper.cpp 1.9.5 puts nothing before a stretch, the prompt too. The prompt is put before every stretch
+    // (--carry-initial-prompt), and -mc is its 68 tokens and the one that marks it, so no room is left for what was written.
+    assert.deepEqual(a, [...wordArgs({ ...given, prompt: STUMBLES + PROMPT }), "-bs", "1", "-bo", "1", "-mc", "69", "--carry-initial-prompt"]);
+    assert.equal(a[a.indexOf("--prompt") + 1], `${STUMBLES}${PROMPT}`);
+    // The 68 tokens were counted by whisper.cpp 1.9.5 for this text. A change to the hint or to the show's prompt is counted again.
+    assert.equal(STUMBLES + PROMPT, "Um, so, uh, I- I think the, the thing is, um, you know, it's- it's really about cash. The Sallie Ogden Show, with Sallie Ogden, founder of The BRIMM. She talks about the Founder Forum, the CEO Forum and the Next Move Session.");
+    // The word pass of a finished video's transcript and of Studio Check stays as it was: the show's prompt alone, and the
+    // transcriber's own way of reading.
+    const kept = wordArgs(given);
+    assert.equal(kept[kept.indexOf("--prompt") + 1], PROMPT);
+    assert.ok(!kept.includes("-bs") && !kept.includes("-bo") && !kept.includes("-mc"));
+  });
   it("has ffmpeg say where the pauses are: quieter than -35 dB for 0.3 seconds or more", () => {
     assert.deepEqual(pauseArgs("/tmp/x.wav"), ["-nostdin", "-hide_banner", "-nostats", "-i", "/tmp/x.wav", "-af", "silencedetect=noise=-35dB:d=0.3", "-f", "null", "-"]);
   });
@@ -25,6 +41,12 @@ describe("what it asks the programs for, before any cutting", () => {
     assert.equal(a[a.indexOf("-af") + 1], "apad=whole_dur=23.423,silencedetect=noise=-35dB:d=0.3");
     assert.deepEqual([a.slice(0, 5), a.slice(-3)], [pauseArgs("/tmp/x.wav").slice(0, 5), ["-f", "null", "-"]]);
     assert.equal(pauseArgs("/tmp/x.wav", 0)[6], "silencedetect=noise=-35dB:d=0.3");
+  });
+  it("has ffmpeg find the pauses below the recording's own level when it is given one (loudness.js pauseLevel)", () => {
+    assert.equal(pauseArgs("/tmp/x.wav", 0, -45)[6], "silencedetect=noise=-45dB:d=0.3");
+    const a = pauseArgs("/tmp/x.wav", 23.4234, -52);
+    assert.equal(a[a.indexOf("-af") + 1], "apad=whole_dur=23.423,silencedetect=noise=-52dB:d=0.3");
+    assert.deepEqual(pauseArgs("/tmp/x.wav", 0, undefined), pauseArgs("/tmp/x.wav"));
   });
 });
 
@@ -271,24 +293,24 @@ describe("the cut plan for the made-up recording", () => {
   it("is a list of ranges, each kept or cut, with the phrases and the words in it", () => {
     assert.deepEqual(plan.ranges, [
       { start: 0, end: 3.695, keep: false, kind: "retake", why: "said again at 0:06, the later one is kept", phrases: ["p1", "p2"], text: "Welcome to the show. Today we are..." },
-      { start: 3.695, end: 5.87, keep: false, kind: "cue", why: "a spoken cue to start over", phrases: ["p3"], text: "Let me do that again." },
-      { start: 5.87, end: 9.838, keep: true, kind: "keep", why: "", phrases: ["p4", "p5"], text: "Welcome to the show. Today we are going to talk about pricing." },
-      { start: 9.838, end: 13.383, keep: false, kind: "false start", why: "begun again at 0:13", phrases: ["p6"], text: "So the..." },
-      { start: 13.383, end: 21.297, keep: true, kind: "keep", why: "", phrases: ["p7", "p8", "p9"], text: "So the first thing you need to do is know your costs. It is very, very important. Thank you so much, Sallie." },
-      { start: 21.297, end: 23.423, keep: false, kind: "pause", why: "silence after the last words", phrases: [], text: "" }
+      { start: 3.695, end: 5.77, keep: false, kind: "cue", why: "a spoken cue to start over", phrases: ["p3"], text: "Let me do that again." },
+      { start: 5.77, end: 9.938, keep: true, kind: "keep", why: "", phrases: ["p4", "p5"], text: "Welcome to the show. Today we are going to talk about pricing." },
+      { start: 9.938, end: 13.283, keep: false, kind: "false start", why: "begun again at 0:13", phrases: ["p6"], text: "So the..." },
+      { start: 13.283, end: 21.397, keep: true, kind: "keep", why: "", phrases: ["p7", "p8", "p9"], text: "So the first thing you need to do is know your costs. It is very, very important. Thank you so much, Sallie." },
+      { start: 21.397, end: 23.423, keep: false, kind: "pause", why: "silence after the last words", phrases: [], text: "" }
     ]);
   });
   it("covers the whole recording in order, and adds up what is kept and what is cut", () => {
     assert.equal(plan.ranges[0].start, 0);
     assert.equal(plan.ranges[plan.ranges.length - 1].end, 23.423);
     for (let i = 1; i < plan.ranges.length; i++) assert.equal(plan.ranges[i].start, plan.ranges[i - 1].end);
-    assert.deepEqual([plan.kept, plan.cut], [11.882, 11.541]);
+    assert.deepEqual([plan.kept, plan.cut], [12.282, 11.141]);
   });
-  it("places every cut inside a pause, a fifth of a second from the words that are kept", () => {
+  it("places every cut inside a pause, 0.3 seconds from the words that are kept", () => {
     const pauses = pausesOf(PAUSES);
     for (const r of plan.ranges.slice(1)) assert.ok(pauses.some(([a, b]) => r.start >= a && r.start <= b), `${r.start} is not in a pause`);
     // "Welcome to the show", the second time, starts at 6.07, and "pricing." ends at 9.638.
-    assert.deepEqual([plan.ranges[2].start, plan.ranges[2].end], [5.87, 9.838]);
+    assert.deepEqual([plan.ranges[2].start, plan.ranges[2].end], [5.77, 9.938]);
   });
 });
 
@@ -438,32 +460,32 @@ describe("words the transcriber wrote and nobody said", () => {
 });
 
 describe("a pause", () => {
-  it("of a second and a half or more between two kept phrases is shortened to 0.4 seconds, with 0.2 kept on each side", () => {
+  it("of a second and a half or more between two kept phrases is shortened to 0.6 seconds, with 0.3 kept on each side", () => {
     const plan = planOf("One two three.|2 Four five six.");
     assert.deepEqual(plan.ranges.map((r) => [r.start, r.end, r.keep, r.kind, r.why]), [
-      [0, 0.8, true, "keep", ""],
-      [0.8, 2.4, false, "pause", "2.0 seconds of silence, shortened to 0.4"],
-      [2.4, 3.2, true, "keep", ""]
+      [0, 0.9, true, "keep", ""],
+      [0.9, 2.3, false, "pause", "2.0 seconds of silence, shortened to 0.6"],
+      [2.3, 3.2, true, "keep", ""]
     ]);
-    assert.deepEqual([plan.kept, plan.cut], [1.6, 1.6]);
+    assert.deepEqual([plan.kept, plan.cut], [1.8, 1.4]);
     assert.deepEqual(plan.phrases.map((p) => p.keep), [true, true]);
   });
   it("of exactly a second and a half is shortened too", () => {
     const phrases = [{ id: "p1", start: 0, end: 1, text: "One two three.", words: [] }, { id: "p2", start: 2.5, end: 3.5, text: "Four five six.", words: [] }];
-    assert.deepEqual(cutPlan(phrases, { duration: 3.5, pauses: [[1, 2.5]] }).ranges.map((r) => [r.start, r.end, r.keep, r.why]), [[0, 1.2, true, ""], [1.2, 2.3, false, "1.5 seconds of silence, shortened to 0.4"], [2.3, 3.5, true, ""]]);
+    assert.deepEqual(cutPlan(phrases, { duration: 3.5, pauses: [[1, 2.5]] }).ranges.map((r) => [r.start, r.end, r.keep, r.why]), [[0, 1.3, true, ""], [1.3, 2.2, false, "1.5 seconds of silence, shortened to 0.6"], [2.2, 3.5, true, ""]]);
   });
   it("is only what ffmpeg heard as silent: a sound between two pauses that no word was written for is kept, and each pause is shortened on its own", () => {
     // Something is heard from 2.8 to 3.1, between a pause of 2 seconds and one of 3. The transcriber wrote nothing for it.
     const words = [...spoken("One two three.").words, ...spoken("Four five six.", 6.1).words];
     const plan = planned(words, [[0.6, 2.8], [3.1, 6.1]], 6.7);
     assert.deepEqual(plan.ranges.map((r) => [r.start, r.end, r.keep, r.kind, r.why, r.phrases]), [
-      [0, 0.8, true, "keep", "", ["p1"]],
-      [0.8, 2.6, false, "pause", "2.2 seconds of silence, shortened to 0.4", []],
-      [2.6, 3.3, true, "keep", "", []],
-      [3.3, 5.9, false, "pause", "3.0 seconds of silence, shortened to 0.4", []],
-      [5.9, 6.7, true, "keep", "", ["p2"]]
+      [0, 0.9, true, "keep", "", ["p1"]],
+      [0.9, 2.5, false, "pause", "2.2 seconds of silence, shortened to 0.6", []],
+      [2.5, 3.4, true, "keep", "", []],
+      [3.4, 5.8, false, "pause", "3.0 seconds of silence, shortened to 0.6", []],
+      [5.8, 6.7, true, "keep", "", ["p2"]]
     ]);
-    assert.deepEqual([plan.kept, plan.cut], [2.3, 4.4]);
+    assert.deepEqual([plan.kept, plan.cut], [2.7, 4]);
   });
   it("is not shortened for being long when it is two short pauses with a sound between them", () => {
     const words = [...spoken("One two three.").words, ...spoken("Four five six.", 2.9).words];
@@ -475,10 +497,10 @@ describe("a pause", () => {
     const words = [...spoken("One two.", 0.8).words, { w: "Okay.", start: 4.6, end: 5.1 }, ...spoken("Three four.", 5.25).words];
     const plan = planned(words, [[0, 0.8], [1.2, 4.6], [4.9, 5.25]], 5.65);
     assert.deepEqual(plan.ranges.map((r) => [r.start, r.end, r.keep, r.why, r.text]), [
-      [0, 0.6, false, "silence before the first words", ""],
-      [0.6, 1.4, true, "", "One two."],
-      [1.4, 4.4, false, "3.4 seconds of silence, shortened to 0.4", ""],
-      [4.4, 5.65, true, "", "Okay. Three four."]
+      [0, 0.5, false, "silence before the first words", ""],
+      [0.5, 1.5, true, "", "One two."],
+      [1.5, 4.3, false, "3.4 seconds of silence, shortened to 0.6", ""],
+      [4.3, 5.65, true, "", "Okay. Three four."]
     ]);
   });
   it("before the first words is all cut, a sound with no words in it too, but for the usual lead", () => {
@@ -486,75 +508,99 @@ describe("a pause", () => {
     // A door closes from 2 to 2.5, before anybody speaks: that is not speech, and it goes with the silence around it.
     const plan = planned(words, [[0, 2], [2.5, 6], [6.4, 9]], 9);
     assert.deepEqual(plan.ranges.map((r) => [r.start, r.end, r.keep, r.why]), [
-      [0, 5.8, false, "silence before the first words"],
-      [5.8, 6.6, true, ""],
-      [6.6, 9, false, "silence after the last words"]
+      [0, 5.7, false, "silence before the first words"],
+      [5.7, 6.7, true, ""],
+      [6.7, 9, false, "silence after the last words"]
     ]);
     // The recording opens with the sound (a hand over the lens): it is cut with the silence after it.
-    assert.deepEqual(planned(words, [[1, 6]], 6.4).ranges.map((r) => [r.start, r.end, r.keep]), [[0, 5.8, false], [5.8, 6.4, true]]);
+    assert.deepEqual(planned(words, [[1, 6]], 6.4).ranges.map((r) => [r.start, r.end, r.keep]), [[0, 5.7, false], [5.7, 6.4, true]]);
   });
   it("a short sound in the opening, with the silence either side of it, is cut whole, as a hand on the phone before a first word at 5 s", () => {
     const { words } = spoken("Here's the plan.", 5.157);
     const plan = planned(words, [[0, 2.531], [2.587, 5.157]], 9);
     assert.equal(plan.ranges[0].start, 0);
     assert.equal(plan.ranges[0].keep, false);
-    assert.ok(Math.abs(plan.ranges[0].end - 4.957) < 1e-9, `the usual lead before the first phrase, not ${plan.ranges[0].end}`);
+    assert.ok(Math.abs(plan.ranges[0].end - 4.857) < 1e-9, `the usual lead before the first phrase, not ${plan.ranges[0].end}`);
     assert.equal(plan.ranges[1].keep, true);
   });
   it("keeps a longer sound before the first words, 2 seconds of it between two pauses, as it was before: it may be words the transcriber missed", () => {
     const { words } = spoken("One two.", 6);
     const plan = planned(words, [[0, 1], [3, 6], [6.4, 9]], 9);
-    assert.deepEqual(plan.ranges.map((r) => [r.start, r.end, r.keep]), [[0, 0.8, false], [0.8, 3.2, true], [3.2, 5.8, false], [5.8, 6.6, true], [6.6, 9, false]]);
+    assert.deepEqual(plan.ranges.map((r) => [r.start, r.end, r.keep]), [[0, 0.7, false], [0.7, 3.3, true], [3.3, 5.7, false], [5.7, 6.7, true], [6.7, 9, false]]);
   });
   it("after the last words is cut whole when a sound with no words in it there is short (a reach for the phone), and kept when it is long", () => {
     const { words } = spoken("One two.", 2);
     const short = planned(words, [[0, 2], [2.4, 3], [3.1, 6]], 6);
-    assert.deepEqual(short.ranges.map((r) => [r.start, r.end, r.keep, r.why]), [[0, 1.8, false, "silence before the first words"], [1.8, 2.6, true, ""], [2.6, 6, false, "silence after the last words"]]);
+    assert.deepEqual(short.ranges.map((r) => [r.start, r.end, r.keep, r.why]), [[0, 1.7, false, "silence before the first words"], [1.7, 2.7, true, ""], [2.7, 6, false, "silence after the last words"]]);
     const long = planned(words, [[0, 2], [2.4, 3], [5, 6]], 6);
-    assert.deepEqual(long.ranges.map((r) => [r.start, r.end, r.keep]), [[0, 1.8, false], [1.8, 5.2, true], [5.2, 6, false]]);
+    assert.deepEqual(long.ranges.map((r) => [r.start, r.end, r.keep]), [[0, 1.7, false], [1.7, 5.3, true], [5.3, 6, false]]);
   });
   it("is not cut at the start or the end of the recording where none was heard there: the time of a word is no place to cut", () => {
     // Music plays from the start to the end, and the words are timed from 3.2 to 6.2.
     const words = [{ w: "One", start: 3.2, end: 4 }, { w: "two.", start: 4, end: 6.2 }];
     assert.deepEqual(planned(words, [], 12).ranges, [{ start: 0, end: 12, keep: true, kind: "keep", why: "", phrases: ["p1"], text: "One two." }]);
     // A pause before the words and none after them, and the other way round.
-    assert.deepEqual(planned(words, [[0, 3]], 12).ranges.map((r) => [r.start, r.end, r.keep]), [[0, 2.8, false], [2.8, 12, true]]);
-    assert.deepEqual(planned(words, [[6.3, 12]], 12).ranges.map((r) => [r.start, r.end, r.keep]), [[0, 6.5, true], [6.5, 12, false]]);
+    assert.deepEqual(planned(words, [[0, 3]], 12).ranges.map((r) => [r.start, r.end, r.keep]), [[0, 2.7, false], [2.7, 12, true]]);
+    assert.deepEqual(planned(words, [[6.3, 12]], 12).ranges.map((r) => [r.start, r.end, r.keep]), [[0, 6.6, true], [6.6, 12, false]]);
   });
   it("runs to the end of the recording when it never ends", () => {
     const { words } = spoken("One two.");
-    assert.deepEqual(planned(words, [[0.4, Infinity]], 5).ranges.map((r) => [r.start, r.end, r.keep]), [[0, 0.6, true], [0.6, 5, false]]);
+    assert.deepEqual(planned(words, [[0.4, Infinity]], 5).ranges.map((r) => [r.start, r.end, r.keep]), [[0, 0.7, true], [0.7, 5, false]]);
   });
   it("beside a phrase that is cut is cut with it, and so is a sound there that no word was written for", () => {
     // Something is heard from 1.4 to 1.7, between the false start and the words that begin again.
     const words = [...spoken("So the").words, ...spoken("So the first thing is cost.", 2.4).words];
-    assert.deepEqual(planned(words, [[0.4, 1.4], [1.7, 2.4]], 3.6).ranges.map((r) => [r.start, r.end, r.keep, r.kind]), [[0, 2.2, false, "false start"], [2.2, 3.6, true, "keep"]]);
+    assert.deepEqual(planned(words, [[0.4, 1.4], [1.7, 2.4]], 3.6).ranges.map((r) => [r.start, r.end, r.keep, r.kind]), [[0, 2.1, false, "false start"], [2.1, 3.6, true, "keep"]]);
   });
   it("shorter than that is kept whole, and the phrases on both sides of it are one range", () => {
     const plan = planOf("One two three.|1.4 Four five six.");
     assert.deepEqual(plan.ranges, [{ start: 0, end: 2.6, keep: true, kind: "keep", why: "", phrases: ["p1", "p2"], text: "One two three. Four five six." }]);
     assert.deepEqual([plan.kept, plan.cut], [2.6, 0]);
   });
-  it("before the first kept words and after the last is cut, but for 0.2 seconds", () => {
+  it("before the first kept words and after the last is cut, but for 0.3 seconds", () => {
     const { words } = spoken("One two.", 2);
     const plan = planned(words, [[0, 2], [2.4, 6]], 6);
     assert.deepEqual(plan.ranges.map((r) => [r.start, r.end, r.keep, r.kind, r.why]), [
-      [0, 1.8, false, "pause", "silence before the first words"],
-      [1.8, 2.6, true, "keep", ""],
-      [2.6, 6, false, "pause", "silence after the last words"]
+      [0, 1.7, false, "pause", "silence before the first words"],
+      [1.7, 2.7, true, "keep", ""],
+      [2.7, 6, false, "pause", "silence after the last words"]
     ]);
   });
   it("is cut whole when what is cut lies on both sides of it, and belongs to the range before it", () => {
     const plan = planOf("So pricing.|3 Sorry, again.|0.6 So pricing is the first lever.");
-    assert.deepEqual(plan.ranges.map((r) => [r.start, r.end, r.kind, r.phrases]), [[0, 3.4, "retake", ["p1"]], [3.4, 4.2, "cue", ["p2"]], [4.2, 5.6, "keep", ["p3"]]]);
+    assert.deepEqual(plan.ranges.map((r) => [r.start, r.end, r.kind, r.phrases]), [[0, 3.4, "retake", ["p1"]], [3.4, 4.1, "cue", ["p2"]], [4.1, 5.6, "keep", ["p3"]]]);
   });
-  it("too short to keep 0.2 seconds of is kept as far as it goes", () => {
+  it("too short to keep 0.3 seconds of is kept as far as it goes", () => {
     const words = [...spoken("So the").words, ...spoken("So the first thing is cost.", 0.55).words];
     const plan = planned(words, [[0.4, 0.55]], 1.75);
     assert.deepEqual(plan.ranges.map((r) => [r.start, r.end, r.keep]), [[0, 0.4, false], [0.4, 1.75, true]]);
     // The same on the other side: what is kept comes first, then the short pause, then a cue.
     const cued = [...spoken("Pricing comes first.").words, ...spoken("Take two.", 0.75).words];
     assert.deepEqual(planned(cued, [[0.6, 0.75]], 1.15).ranges.map((r) => [r.start, r.end, r.keep]), [[0, 0.75, true], [0.75, 1.15, false]]);
+  });
+});
+
+describe("a cut, with the sound to go by (spec 2026-12-10)", () => {
+  /** The loudness of a made-up sound, 20 ms a frame: speech at -20 dB where `speech` says, quiet at -60 dB elsewhere. */
+  const heard = (seconds, speech) => ({ frames: Array.from({ length: Math.round(seconds / 0.02) }, (_, f) => (speech.some(([a, b]) => f * 0.02 >= a - 1e-9 && f * 0.02 < b - 1e-9) ? -20 : -60)), level: -45, shift: 0 });
+  it("keeps 0.3 seconds of the quiet beside the words as they are heard, where the transcriber's times are a little off", () => {
+    // The words are timed to 0.6 and from 2.6, and are heard to 0.8 and from 2.4.
+    const s = spoken("One two three.|2 Four five six.");
+    const plan = cutPlan(phrasesOf(s.words, s.pauses), { duration: s.duration, pauses: s.pauses, sound: heard(s.duration, [[0, 0.8], [2.4, 3.2]]) });
+    assert.deepEqual(plan.ranges.map((r) => [r.start, r.end, r.keep, r.kind]), [[0, 1.1, true, "keep"], [1.1, 2.1, false, "pause"], [2.1, 3.2, true, "keep"]]);
+    assert.deepEqual([plan.kept, plan.cut], [2.2, 1]);
+  });
+  it("is moved out of the words it would cut into, to the gap between them", () => {
+    // "the" of the false start is drawn out to 0.7: the cut ends there, in the gap before the words that begin again.
+    const s = spoken("So the|0.5 So the first thing is cost.");
+    const sound = heard(s.duration, [[0, 0.7], [0.9, 2.1]]);
+    assert.deepEqual(cutPlan(phrasesOf(s.words, s.pauses), { duration: s.duration, pauses: s.pauses, sound }).ranges.map((r) => [r.start, r.end, r.keep]), [[0, 0.7, false], [0.7, 2.1, true]]);
+  });
+  it("is where the words' times put it when there is no sound to go by", () => {
+    const s = spoken("So the|0.5 So the first thing is cost.");
+    const plain = cutPlan(phrasesOf(s.words, s.pauses), { duration: s.duration, pauses: s.pauses });
+    assert.deepEqual(cutPlan(phrasesOf(s.words, s.pauses), { duration: s.duration, pauses: s.pauses, sound: null }), plain);
+    assert.deepEqual(cutPlan(phrasesOf(s.words, s.pauses), { duration: s.duration, pauses: s.pauses, sound: { frames: [], level: -35, shift: 0 } }), plain);
   });
 });
 
@@ -569,16 +615,16 @@ describe("a cut", () => {
     assert.deepEqual(kinds("Welcome to the show. Today we are, um, where was I?|1 Welcome to the show. Today we are going to talk about pricing."), ["keep", "keep", "keep", "keep"]);
   });
   it("can be made at the very start and the very end of the recording, where there is no pause", () => {
-    assert.deepEqual(planOf("So the|0.5 So the first thing is cost.").ranges.map((r) => [r.start, r.end, r.keep]), [[0, 0.7, false], [0.7, 2.1, true]]);
-    assert.deepEqual(planOf("Pricing comes first.|0.6 Take two.").ranges.map((r) => [r.start, r.end, r.keep, r.kind]), [[0, 0.8, true, "keep"], [0.8, 1.6, false, "cue"]]);
+    assert.deepEqual(planOf("So the|0.5 So the first thing is cost.").ranges.map((r) => [r.start, r.end, r.keep]), [[0, 0.6, false], [0.6, 2.1, true]]);
+    assert.deepEqual(planOf("Pricing comes first.|0.6 Take two.").ranges.map((r) => [r.start, r.end, r.keep, r.kind]), [[0, 0.9, true, "keep"], [0.9, 1.6, false, "cue"]]);
   });
   it("has a range of its own when its reason is its own, though the cut before it is of the same kind", () => {
     const plan = planOf("Welcome to the show today we are|0.5 So pricing|0.5 take two|0.5 Welcome to the show today we talk about hiring and culture and money too.|0.5 So pricing is first.");
     assert.deepEqual(plan.ranges.map((r) => [r.start, r.end, r.kind, r.why, r.phrases]), [
       [0, 1.9, "retake", "said again at 0:03, the later one is kept", ["p1"]],
       [1.9, 2.8, "retake", "said again at 0:07 after a cue to start over, the later one is kept", ["p2"]],
-      [2.8, 3.5, "cue", "a spoken cue to start over", ["p3"]],
-      [3.5, 7.8, "keep", "", ["p4", "p5"]]
+      [2.8, 3.4, "cue", "a spoken cue to start over", ["p3"]],
+      [3.4, 7.8, "keep", "", ["p4", "p5"]]
     ]);
   });
   it("never reaches past the end of the recording, though the last word is timed as ending after it", () => {
@@ -589,7 +635,7 @@ describe("a cut", () => {
   it("leaves every phrase in a range, even one the times leave no length", () => {
     const words = [{ w: "One.", start: 0, end: 0.9 }, { w: "Two.", start: 0.9, end: 2 }];
     const plan = planned(words, [[0, 1.2]], 2);
-    assert.deepEqual(plan.ranges.map((r) => [r.start, r.end, r.keep, r.phrases, r.text]), [[0, 1, false, [], ""], [1, 2, true, ["p1", "p2"], "One. Two."]]);
+    assert.deepEqual(plan.ranges.map((r) => [r.start, r.end, r.keep, r.phrases, r.text]), [[0, 0.9, false, [], ""], [0.9, 2, true, ["p1", "p2"], "One. Two."]]);
   });
   it("of everything leaves a plan that keeps nothing", () => {
     const plan = planOf("Take two.");
@@ -628,7 +674,7 @@ describe("the plan for a person to read", () => {
     assert.equal(cutReason({ kind: "pause", why: "pause of 2.0 seconds: shortened" }), "pause: pause of 2.0 seconds: shortened");
     assert.equal(cutReason({ kind: "claude", why: "" }), "claude: ");
     // Claude cut "It is very, very important.", which the rules kept.
-    const ranges = plan.ranges.flatMap((r) => (r.start === 13.383 ? [
+    const ranges = plan.ranges.flatMap((r) => (r.start === 13.283 ? [
       { ...r, end: 16.53, phrases: ["p7"], text: "So the first thing you need to do is know your costs." },
       { start: 16.53, end: 19.214, keep: false, kind: "claude", why: "Claude: It adds nothing to the line before it.", phrases: ["p8"], text: "It is very, very important." },
       { ...r, start: 19.214, phrases: ["p9"], text: "Thank you so much, Sallie." }
@@ -655,12 +701,12 @@ describe("the rough cut", () => {
   const plan = cutPlan(phrasesOf(wordsOf(TOLD), pausesOf(PAUSES)), { duration: 23.423, pauses: pausesOf(PAUSES) });
   const micro = (spans) => spans.map((s) => [s.start, s.end, s.at].map((t) => Math.round(t * 1e6) / 1e6));
   it("is the kept ranges, each moved to the nearest whole picture so that sound and picture stay together over many cuts", () => {
-    // At 30000/1001 pictures a second, 5.87 seconds is picture 176 and 9.838 is picture 295.
-    assert.deepEqual(micro(keptSpans(plan.ranges, "30000/1001")), [[5.872533, 9.843167, 0], [13.380033, 21.287933, 3.970633]]);
-    assert.deepEqual(micro(keptSpans(plan.ranges, "25")), [[5.88, 9.84, 0], [13.4, 21.28, 3.96]]);
+    // At 30000/1001 pictures a second, 5.77 seconds is picture 173 and 9.938 is picture 298.
+    assert.deepEqual(micro(keptSpans(plan.ranges, "30000/1001")), [[5.772433, 9.943267, 0], [13.279933, 21.388033, 4.170833]]);
+    assert.deepEqual(micro(keptSpans(plan.ranges, "25")), [[5.76, 9.92, 0], [13.28, 21.4, 4.16]]);
   });
   it("is the kept ranges as they are for a file with no picture", () => {
-    assert.deepEqual(micro(keptSpans(plan.ranges, "")), [[5.87, 9.838, 0], [13.383, 21.297, 3.968]]);
+    assert.deepEqual(micro(keptSpans(plan.ranges, "")), [[5.77, 9.938, 0], [13.283, 21.397, 4.168]]);
   });
   it("has no range that rounds away to nothing", () => {
     assert.deepEqual(keptSpans([{ start: 1.001, end: 1.01, keep: true }, { start: 2, end: 3, keep: false }], "25"), []);
@@ -668,8 +714,8 @@ describe("the rough cut", () => {
   it("is made by ffmpeg in one pass: the kept pictures and the kept sound are picked out and their times made to run on", () => {
     assert.deepEqual(roughCutArgs("/in/a b.mov", "/in/a b.rough-cut.mp4.writing", { ranges: plan.ranges, fps: "30000/1001" }), [
       "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", "/in/a b.mov",
-      "-vf", "fps=30000/1001:start_time=0,select='gte(t,5.855850)*lt(t,9.826483)+gte(t,13.363350)*lt(t,21.271250)',setpts=N/FRAME_RATE/TB,scale=-2:'2*trunc(min(1080,ih)/2)',format=yuv420p",
-      "-af", "aresample=async=1:first_pts=0,asetnsamples=n=128:p=0,aselect='gte(t,5.872533)*lt(t,9.843167)+gte(t,13.380033)*lt(t,21.287933)',asetpts=N/SR/TB",
+      "-vf", "fps=30000/1001:start_time=0,select='gte(t,5.755750)*lt(t,9.926583)+gte(t,13.263250)*lt(t,21.371350)',setpts=N/FRAME_RATE/TB,scale=-2:'2*trunc(min(1080,ih)/2)',format=yuv420p",
+      "-af", "aresample=async=1:first_pts=0,asetnsamples=n=128:p=0,aselect='gte(t,5.772433)*lt(t,9.943267)+gte(t,13.279933)*lt(t,21.388033)',asetpts=N/SR/TB",
       "-sn", "-dn", "-c:v", "libx264", "-preset", "medium", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000",
       "-movflags", "+faststart", "-f", "mp4", "/in/a b.rough-cut.mp4.writing"
     ]);
@@ -742,28 +788,28 @@ describe("the captions of the rough cut", () => {
   const srt = roughCaptions(plan.phrases, keptSpans(plan.ranges, "30000/1001"));
   it("are the kept phrases, each at the time it has in the rough cut", () => {
     assert.equal(srt, `1
-00:00:00,197 --> 00:00:01,167
+00:00:00,298 --> 00:00:01,268
 Welcome to the show.
 
 2
-00:00:01,167 --> 00:00:03,765
+00:00:01,268 --> 00:00:03,866
 Today we are going to talk about pricing.
 
 3
-00:00:04,174 --> 00:00:06,921
+00:00:04,474 --> 00:00:07,221
 So the first thing you need to do is know your costs.
 
 4
-00:00:07,837 --> 00:00:09,613
+00:00:08,137 --> 00:00:09,913
 It is very, very important.
 
 5
-00:00:10,005 --> 00:00:11,688
+00:00:10,305 --> 00:00:11,988
 Thank you so much, Sallie.
 `);
   });
   it("read as a transcript of the video as it will be seen, without the retakes", () => {
-    assert.equal(stampedText(srt), "[0:00] Welcome to the show.\n[0:01] Today we are going to talk about pricing.\n[0:04] So the first thing you need to do is know your costs.\n[0:07] It is very, very important.\n[0:10] Thank you so much, Sallie.\n");
+    assert.equal(stampedText(srt), "[0:00] Welcome to the show.\n[0:01] Today we are going to talk about pricing.\n[0:04] So the first thing you need to do is know your costs.\n[0:08] It is very, very important.\n[0:10] Thank you so much, Sallie.\n");
     assert.equal(captionCount(srt), 5);
   });
   it("are lines of 60 characters at most: a longer phrase is more than one caption, each timed by its own words", () => {
@@ -771,15 +817,15 @@ Thank you so much, Sallie.
     const s = spoken(Array.from({ length: 21 }, () => "alpha").join(" "), 1);
     const long = planned(s.words, [[0, 0.92]], s.duration);
     assert.equal(roughCaptions(long.phrases, keptSpans(long.ranges, "25")), `1
-00:00:00,200 --> 00:00:02,280
+00:00:00,280 --> 00:00:02,360
 alpha alpha alpha alpha alpha alpha alpha alpha alpha alpha
 
 2
-00:00:02,280 --> 00:00:04,280
+00:00:02,360 --> 00:00:04,360
 alpha alpha alpha alpha alpha alpha alpha alpha alpha alpha
 
 3
-00:00:04,280 --> 00:00:04,480
+00:00:04,360 --> 00:00:04,560
 alpha
 `);
   });

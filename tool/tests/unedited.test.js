@@ -12,8 +12,9 @@ import { fileURLToPath } from "node:url";
 import { uneditedFile, uneditedFolder, uneditedFolders, doAsked, findPrograms, depsFor, parseArgs, CLAUDE_MODEL, checkClaude, importHold, importHolds, clockAt, askOnce } from "../unedited.js";
 import { lockFile, runProgram } from "../run.js";
 import { stampedText, whisperArgs } from "../lib.js";
-import { wordsOf, pausesOf, phrasesOf, cutPlan, planText, keptSpans, roughCaptions, roughRate } from "../cuts.js";
+import { wordsOf, pausesOf, phrasesOf, cutPlan, planText, keptSpans, roughCaptions, roughRate, importWordArgs } from "../cuts.js";
 import { readNotes, applyDecisions, clipRanges, pausesOfPlan } from "../notes.js";
+import { framesOf, pauseLevel, gapsOf } from "../loudness.js";
 import { probed, told, TOLD, SRT, PAUSES } from "./fixtures.js";
 import { progressFolder, noProgress } from "../progress.js";
 import { seenFile, writeSettings, pendingFolder, importingFolderOf, statusFoldersOf, episodeFilesFolder } from "../settings.js";
@@ -35,6 +36,31 @@ const PLAN = cutPlan(phrasesOf(wordsOf(TOLD), HEARD), { duration: FACTS.duration
 const SPELLED = SRT.replace("Sally", "Sallie");
 const ALL = ["cut-plan.json", "cut-plan.txt", "mov", "rough-cut.srt", "rough-cut.transcript.txt", "srt", "transcript.txt", "words.json"];
 const after = (args, flag) => args[args.indexOf(flag) + 1];
+/** A 16 kHz mono .wav of `seconds`, as ffmpegArgs has ffmpeg write it: quiet at -60 dB in each of `quiet` ([start, end]), and
+    speech at `speech` dB (-30 unless given) elsewhere, a frame of 20 ms at a time. */
+function wavOf(seconds, quiet, speech = -30) {
+  const frames = Math.floor(seconds / 0.02);
+  const samples = Buffer.alloc(frames * 320 * 2);
+  for (let f = 0; f < frames; f++) {
+    const db = quiet.some(([a, b]) => f * 0.02 >= a && (f + 1) * 0.02 <= b) ? -60 : speech;
+    const a = Math.round(32768 * 10 ** (db / 20));
+    for (let i = 0; i < 320; i++) samples.writeInt16LE(i % 2 ? -a : a, (f * 320 + i) * 2);
+  }
+  const head = Buffer.alloc(44);
+  head.write("RIFF", 0);
+  head.writeUInt32LE(36 + samples.length, 4);
+  head.write("WAVEfmt ", 8);
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20);
+  head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(16000, 24);
+  head.writeUInt32LE(32000, 28);
+  head.writeUInt16LE(2, 32);
+  head.writeUInt16LE(16, 34);
+  head.write("data", 36);
+  head.writeUInt32LE(samples.length, 40);
+  return Buffer.concat([head, samples]);
+}
 /** A face box whose middle is `centre` of the way across the picture, as the face finder prints one. */
 const face = (centre) => ({ x: centre - 0.05, y: 0.2, w: 0.1, h: 0.2 });
 /** A reply as Claude is asked to write it, for the made-up recording: a phrase to cut that the rules kept, its notes, a graphic
@@ -131,8 +157,8 @@ function setup(script = {}) {
     if (cmd === "FFMPEG") {
       const filter = args.includes("-af") ? after(args, "-af") : "";
       // Asked where the sound is silent, ffmpeg writes no file and prints what it heard: the long silences, or the pauses.
-      if (filter.includes("silencedetect=noise=-45dB")) return { code: 0, stderr: script.heard || "" };
-      if (filter.includes("silencedetect=noise=-35dB")) {
+      if (filter.includes("silencedetect=noise=-45dB:d=5")) return { code: 0, stderr: script.heard || "" };
+      if (filter.includes(":d=0.3")) {
         // Something nobody foresaw, which the real way of running a program never does: it throws.
         if (script.pauses === "throw") throw new Error("spawn EAGAIN");
         return script.pauses === "fail" ? { code: 1, stderr: "Error while filtering\n" } : { code: 0, stderr: script.pauses === undefined ? PAUSES : script.pauses };
@@ -189,7 +215,8 @@ function setup(script = {}) {
         return { code: 0, stderr: "" };
       }
       if (script.ffmpeg === "fail") return { code: 1, stderr: "moov atom not found\n" };
-      writeFileSync(args[args.length - 1], "RIFF");
+      // The sound, as a few bytes that are no .wav, unless a test gives one to measure (`script.wav`).
+      writeFileSync(args[args.length - 1], script.wav || "RIFF");
       return { code: 0, stderr: "" };
     }
     if (script.whisper === "fail") return { code: 3, stderr: "error: failed to initialize whisper context\n" };
@@ -269,7 +296,7 @@ describe("one unedited video", () => {
   it("gets a transcript, its words, a cut plan and the rough cut's captions beside it, and nothing is left behind", async () => {
     const t = setup();
     const r = await uneditedFile(t.video("talk.mov"), t.deps);
-    assert.deepEqual(r, { ok: true, name: "talk.mov", captions: 5, kept: 11.882, cut: 11.541, folder: "", message: "" });
+    assert.deepEqual(r, { ok: true, name: "talk.mov", captions: 5, kept: 12.282, cut: 11.141, folder: "", message: "" });
     assert.deepEqual(t.names(), ALL.map((ending) => "talk." + ending));
     assert.equal(t.read("talk.mov"), "video");
     assert.deepEqual(readdirSync(t.work), []);
@@ -321,7 +348,7 @@ describe("one unedited video", () => {
     const plan = JSON.parse(t.read("call.cut-plan.json"));
     assert.deepEqual(plan.pauses, [[0, 104.9], [106.7, 110]]);
     // The plan's ranges are what the end of that pause is: the silence after the last words, to the end of the video.
-    assert.deepEqual(plan.ranges.map((x) => [x.start, x.end, x.keep]), [[0, 104.7, false], [104.7, 106.9, true], [106.9, 110, false]]);
+    assert.deepEqual(plan.ranges.map((x) => [x.start, x.end, x.keep]), [[0, 104.6, false], [104.6, 107, true], [107, 110, false]]);
     t.done();
   });
   it("gives a reading made later, on the plan as it is read back from its file, the pauses the import used: Claude keeping what the rules cut gets the same ranges", async () => {
@@ -342,7 +369,7 @@ describe("one unedited video", () => {
   it("gets the cut plan twice: to work from, and to read", async () => {
     const t = setup();
     await uneditedFile(t.video("talk.mov"), t.deps);
-    assert.deepEqual(JSON.parse(t.read("talk.cut-plan.json")), { version: 1, video: "talk.mov", facts: FACTS, phrases: PLAN.phrases, ranges: PLAN.ranges, kept: 11.882, cut: 11.541, pauses: HEARD, by: "rules" });
+    assert.deepEqual(JSON.parse(t.read("talk.cut-plan.json")), { version: 1, video: "talk.mov", facts: FACTS, phrases: PLAN.phrases, ranges: PLAN.ranges, kept: 12.282, cut: 11.141, pauses: HEARD, by: "rules" });
     assert.deepEqual(Object.keys(JSON.parse(t.read("talk.cut-plan.json"))), ["version", "video", "facts", "phrases", "ranges", "kept", "cut", "pauses", "by"]);
     assert.equal(t.read("talk.cut-plan.txt"), planText(PLAN, "The times here are the recording's own, from its start.\nThis plan is the rules' alone: Claude has not read it."));
     assert.deepEqual(t.read("talk.cut-plan.txt").split("\n").slice(2, 4), ["Kept 0:12 of 0:23. Cut 0:11.", "0:00 to 0:03  CUT  retake: said again at 0:06, the later one is kept  |  Welcome to the show. Today we are..."]);
@@ -352,17 +379,17 @@ describe("one unedited video", () => {
     const t = setup();
     await uneditedFile(t.video("talk.mov"), t.deps);
     assert.equal(t.read("talk.rough-cut.srt"), roughCaptions(PLAN.phrases, keptSpans(PLAN.ranges, FACTS.fps)));
-    assert.match(t.read("talk.rough-cut.srt"), /^1\n00:00:00,197 --> 00:00:01,167\nWelcome to the show\.\n\n2\n/);
-    assert.equal(t.read("talk.rough-cut.transcript.txt"), "[0:00] Welcome to the show.\n[0:01] Today we are going to talk about pricing.\n[0:04] So the first thing you need to do is know your costs.\n[0:07] It is very, very important.\n[0:10] Thank you so much, Sallie.\n");
+    assert.match(t.read("talk.rough-cut.srt"), /^1\n00:00:00,298 --> 00:00:01,268\nWelcome to the show\.\n\n2\n/);
+    assert.equal(t.read("talk.rough-cut.transcript.txt"), "[0:00] Welcome to the show.\n[0:01] Today we are going to talk about pricing.\n[0:04] So the first thing you need to do is know your costs.\n[0:08] It is very, very important.\n[0:10] Thank you so much, Sallie.\n");
     t.done();
   });
   it("has its rough cut's captions placed by the pictures the rough cut is made of, when the file gives no frame rate and 30 a second is used", async () => {
     const t = setup({ probed: probed({ picture: { r_frame_rate: "1000/1", avg_frame_rate: "0/0" } }) });
     await uneditedFile(t.video("talk.mov"), t.deps);
     assert.equal(JSON.parse(t.read("talk.cut-plan.json")).facts.fps, "");
-    // The rough cut starts at 5.866667, the nearest whole picture to 5.87, and its first words 0.203 seconds later.
+    // The rough cut starts at 5.766667, the nearest whole picture to 5.77, and its first words 0.303 seconds later.
     assert.equal(t.read("talk.rough-cut.srt"), roughCaptions(PLAN.phrases, keptSpans(PLAN.ranges, "30")));
-    assert.match(t.read("talk.rough-cut.srt"), /^1\n00:00:00,203 --> 00:00:01,173\nWelcome to the show\.\n/);
+    assert.match(t.read("talk.rough-cut.srt"), /^1\n00:00:00,303 --> 00:00:01,273\nWelcome to the show\.\n/);
     t.done();
   });
   it("has each program do its part once, in order, and all of them work from the same sound", async () => {
@@ -377,10 +404,55 @@ describe("one unedited video", () => {
     const wav = sound.args[sound.args.length - 1];
     assert.deepEqual([after(words.args, "-f"), after(words.args, "-m"), after(words.args, "-dtw")], [wav, "/models/model.bin", "large.v3.turbo"]);
     assert.ok(words.args.includes("-osrt") && words.args.includes("-ojf") && words.args.includes("-nfa"));
+    // The word pass is the import's own: greedy, with no context carried, after a hint written with stumbles.
+    assert.deepEqual(words.args, importWordArgs({ model: "/models/model.bin", wav, outBase: after(words.args, "-of") }));
     assert.deepEqual([after(silence.args, "-i"), after(silence.args, "-af")], [wav, "silencedetect=noise=-45dB:d=5"]);
     // The pauses are looked for to the end of the recording, which is 23.423 seconds long.
     assert.deepEqual([after(pauses.args, "-i"), after(pauses.args, "-af")], [wav, "apad=whole_dur=23.423,silencedetect=noise=-35dB:d=0.3"]);
     // And no more: no rough cut, no faces, no upright version.
+    t.done();
+  });
+  it("finds the pauses below the recording's own level, and moves the cut plan's edges into the gaps its sound shows", async () => {
+    // Speech at -30 dB but where ffmpeg hears the pauses, which are quiet at -60 dB. The median frame is -30 dB, so the pauses
+    // are looked for below -42 dB. "So the..." is drawn out to 13.4, into the pause before the words that begin again.
+    const quiet = HEARD.map(([a, b]) => (a === 13.06 ? [13.4, b] : [a, b]));
+    const t = setup({ wav: wavOf(FACTS.duration, quiet) });
+    await uneditedFile(t.video("talk.mov"), t.deps);
+    const asked = t.calls.filter((c) => c.cmd === "FFMPEG" && /:d=0\.3$/.test(after(c.args, "-af")));
+    // The closing words are looked for at -35 dB as before, and the cut plan's pauses at the recording's level.
+    assert.deepEqual(asked.map((c) => after(c.args, "-af")), ["apad=whole_dur=23.423,silencedetect=noise=-35dB:d=0.3", "apad=whole_dur=23.423,silencedetect=noise=-42dB:d=0.3"]);
+    const plan = JSON.parse(t.read("talk.cut-plan.json"));
+    // The false start's cut ends where its last word does, and the kept words start straight after, in the gap.
+    assert.deepEqual(plan.ranges.slice(3, 5).map((r) => [r.start, r.end, r.kind]), [[9.94, 13.4, "false start"], [13.4, 21.4, "keep"]]);
+    assert.deepEqual([plan.kept, plan.cut], [12.18, 11.243]);
+    t.done();
+  });
+  it("keeps in the cut plan the gaps its sound showed, so a reading made later with no sound file moves Claude's changes into them", async () => {
+    const quiet = HEARD.map(([a, b]) => (a === 13.06 ? [13.4, b] : [a, b]));
+    const wav = wavOf(FACTS.duration, quiet);
+    const t = setup({ wav });
+    await uneditedFile(t.video("talk.mov"), t.deps);
+    const plan = JSON.parse(t.read("talk.cut-plan.json"));
+    const frames = framesOf(wav);
+    assert.deepEqual(plan.gaps, gapsOf({ frames, level: pauseLevel(frames), shift: 0 }));
+    assert.deepEqual(Object.keys(plan), ["version", "video", "facts", "phrases", "ranges", "kept", "cut", "pauses", "gaps", "by"]);
+    // Claude cuts the last words. The kept words before them still start in the gap at 13.4, where the rules put them, and not
+    // 0.3 s before the transcriber's time for their first word.
+    const last = plan.phrases.filter((p) => p.keep).pop();
+    const { plan: read } = applyDecisions(plan, [{ id: last.id, keep: false, why: "It is a goodbye." }], pausesOfPlan(plan));
+    assert.ok(read.ranges.some((r) => r.keep && r.start === 13.4), JSON.stringify(read.ranges.map((r) => [r.start, r.end, r.keep])));
+    const { gaps, ...old } = plan;
+    assert.ok(!applyDecisions(old, [{ id: last.id, keep: false, why: "It is a goodbye." }], pausesOfPlan(old)).plan.ranges.some((r) => r.keep && r.start === 13.4));
+    t.done();
+  });
+  it("asks for the pauses once when the recording's level is -35 dB, the closing words' own, and still moves the edges by its sound", async () => {
+    // Speech at -10 dB: the median less 12 dB is above -35 dB, and is held there.
+    const quiet = HEARD.map(([a, b]) => (a === 13.06 ? [13.4, b] : [a, b]));
+    const t = setup({ wav: wavOf(FACTS.duration, quiet, -10) });
+    await uneditedFile(t.video("talk.mov"), t.deps);
+    assert.deepEqual(t.calls.map((c) => c.cmd), ["FFPROBE", "FFMPEG", "WHISPER", "FFMPEG", "FFMPEG"]);
+    assert.equal(after(t.calls[4].args, "-af"), "apad=whole_dur=23.423,silencedetect=noise=-35dB:d=0.3");
+    assert.deepEqual(JSON.parse(t.read("talk.cut-plan.json")).ranges[4].start, 13.4);
     t.done();
   });
   it("has its times put on the video's clock when its sound starts after its picture", async () => {
@@ -389,7 +461,7 @@ describe("one unedited video", () => {
     const plan = JSON.parse(t.read("talk.cut-plan.json"));
     assert.equal(plan.facts.soundStart, 0.5);
     assert.deepEqual(JSON.parse(t.read("talk.words.json")).words[0], { w: "Welcome", start: 0.5, end: 1.9 });
-    assert.deepEqual(plan.ranges.map((r) => r.start), [0, 4.195, 6.37, 10.338, 13.883, 21.797]);
+    assert.deepEqual(plan.ranges.map((r) => r.start), [0, 4.195, 6.27, 10.438, 13.783, 21.897]);
     // The sound is half a second shorter than the recording is long, and the pauses are looked for to the end of the recording.
     assert.equal(after(t.calls[4].args, "-af"), "apad=whole_dur=22.923,silencedetect=noise=-35dB:d=0.3");
     // The captions are the transcript tool's own, and keep the timing of the sound.
@@ -414,7 +486,7 @@ describe("one unedited video", () => {
     assert.deepEqual([r.ok, r.captions], [true, 1]);
     assert.equal(t.read("call.srt"), "1\n00:01:45,000 --> 00:01:46,740\n Hey, Charlie, how are you?\n");
     assert.deepEqual(JSON.parse(t.read("call.words.json")).words.map((w) => w.w), ["Hey,", "Charlie,", "how", "are", "you?"]);
-    assert.deepEqual(JSON.parse(t.read("call.cut-plan.json")).ranges.map((x) => [x.start, x.end, x.keep]), [[0, 104.7, false], [104.7, 106.9, true], [106.9, 110, false]]);
+    assert.deepEqual(JSON.parse(t.read("call.cut-plan.json")).ranges.map((x) => [x.start, x.end, x.keep]), [[0, 104.6, false], [104.6, 107, true], [107, 110, false]]);
     assert.ok(t.logs.includes("call.mp4: left out 1 caption written where nobody speaks."), t.logs.join(" | "));
     t.done();
   });

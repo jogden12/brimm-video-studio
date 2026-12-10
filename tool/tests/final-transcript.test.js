@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { finalTranscript, shortSilenceArgs, spelled, startedAfterSilence, wordsStartedAfterSilence } from "../final-transcript.js";
 import { silenceArgs, stampedText } from "../lib.js";
-import { wordsOf, pauseArgs } from "../cuts.js";
+import { wordsOf, pauseArgs, wordArgs } from "../cuts.js";
 import { SRT, TOLD, told } from "./fixtures.js";
 
 const TOOLS = { ffmpeg: "FFMPEG", whisper: "WHISPER" };
@@ -56,6 +56,13 @@ describe("finalTranscript", () => {
     assert.equal(made.txt, stampedText(made.srt));
     assert.deepEqual(made.words, wordsOf(TOLD));
     assert.equal(made.untimed, "");
+  });
+  it("times the words with the word pass as it was, and not with the import's own arguments (cuts.js importWordArgs)", async () => {
+    const s = stand();
+    const dir = work();
+    await finalTranscript("/v/main.mp4", dir, s.deps);
+    const passes = s.calls.filter((c) => c.cmd === "WHISPER");
+    assert.deepEqual(passes[1].args, wordArgs({ model: "MODEL", wav: join(dir, "sound.wav"), outBase: join(dir, "timed") }));
   });
   it("leaves out a caption written over a long silence, as the transcript tool does", async () => {
     const silence = "[silencedetect @ 0x1] silence_start: 11\n[silencedetect @ 0x1] silence_end: 15 | silence_duration: 4\n";

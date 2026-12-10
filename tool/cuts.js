@@ -3,7 +3,8 @@
 // Nothing here touches a disk or runs a program, so all of it is tested without a video.
 import { basename, dirname, extname, join } from "node:path";
 import { tokens, stamp } from "./shared/text.js";
-import { isMedia, outputsFor, whisperArgs, silences, dropSilent, spellNames } from "./lib.js";
+import { isMedia, outputsFor, whisperArgs, silences, dropSilent, spellNames, PROMPT } from "./lib.js";
+import { DEFAULT_LEVEL, edgesInGaps } from "./loudness.js";
 
 const list = (v) => (Array.isArray(v) ? v : []);
 /** A time in seconds, to the millisecond. */
@@ -117,10 +118,31 @@ export function createdOf(printed) {
     a time for every token. Without -nfa it silently drops -dtw, which is what gives those times. */
 export const wordArgs = (given) => [...whisperArgs(given), "-ojf", "-nfa", "-dtw", "large.v3.turbo"];
 
-/** Have ffmpeg say where the pauses are: quieter than -35 dB for 0.3 seconds or more. It writes no file. `length` is how long
-    the recording goes on from the start of its sound, in seconds. A sound that ends before its picture has silence put after
-    it first, up to that length: there is nothing to hear there, and ffmpeg then says so as it does of any other pause. */
-export const pauseArgs = (wav, length = 0) => ["-nostdin", "-hide_banner", "-nostats", "-i", wav, "-af", `${length > 0 ? `apad=whole_dur=${length.toFixed(3)},` : ""}silencedetect=noise=-35dB:d=0.3`, "-f", "null", "-"];
+/** The hint the import's word pass gives the transcriber before the show's own prompt: a few words said with stumbles. Given only
+    the show's prompt, the transcriber writes a restart ("it's- it's") as one clean phrase, and nothing of an "um". */
+export const STUMBLES = "Um, so, uh, I- I think the, the thing is, um, you know, it's- it's really about cash. ";
+
+/** How many tokens whisper.cpp 1.9.5 makes of STUMBLES and the show's prompt together, as it said on 10 December, and one more
+    for the token that marks them. A test holds the two texts, so a change to either is counted again. */
+const PROMPT_TOKENS = 69;
+
+/** The import's word pass: the word pass above, with the hint written with stumbles, read greedily (-bs 1 -bo 1) and carrying
+    nothing it wrote of one stretch into the next. On a recording with retakes this writes down a restart the default reading
+    drops, so that it becomes a phrase of its own and the cut plan can suggest it, in about the same time. The hint alone
+    changed nothing.
+    With -mc 0 whisper.cpp puts nothing at all before a stretch, the prompt too, and writes "The Sallie Ogden Show" as "the
+    Sally Ogden show". So the prompt is put before every stretch (--carry-initial-prompt), and -mc leaves room for the prompt
+    and nothing more: what was written of the stretch before is left out. Tried on the recording of 22 October, this wrote
+    both restarts the greedy reading with -mc 0 wrote, as phrases of their own at the same times, and spelled the show's name.
+    A finished video's transcript (final-transcript.js) and Studio Check keep wordArgs as it is. */
+export const importWordArgs = (given) => [...wordArgs({ ...given, prompt: STUMBLES + PROMPT }), "-bs", "1", "-bo", "1", "-mc", String(PROMPT_TOKENS), "--carry-initial-prompt"];
+
+/** Have ffmpeg say where the pauses are: quieter than `level` dB (-35 unless given) for 0.3 seconds or more. It writes no file.
+    `length` is how long the recording goes on from the start of its sound, in seconds. A sound that ends before its picture
+    has silence put after it first, up to that length: there is nothing to hear there, and ffmpeg then says so as it does of any
+    other pause. The cut plan gives the recording's own level (loudness.js pauseLevel); the closing words and a Story's parts
+    keep -35 dB. */
+export const pauseArgs = (wav, length = 0, level = DEFAULT_LEVEL) => ["-nostdin", "-hide_banner", "-nostats", "-i", wav, "-af", `${length > 0 ? `apad=whole_dur=${length.toFixed(3)},` : ""}silencedetect=noise=${level}dB:d=0.3`, "-f", "null", "-"];
 
 /** The transcriber's own marks, such as [_BEG_] and [_TT_123], and its tags for a sound that is not speech. */
 const MARK = /^\[[^\]]*\]$/;
@@ -228,9 +250,10 @@ const ASIDE_WORDS = 6;
 const FALSE_START_WORDS = 6;
 /** Nobody says a word in less time than this, taken over a whole phrase. */
 const WORD_SECONDS = 0.1;
-/** A pause this long between kept phrases is shortened, and this much silence is kept on each side of every cut. */
+/** A pause this long between kept phrases is shortened, and this much silence is kept on each side of every cut: a long pause
+    comes to 0.6 seconds. A fifth of a second on each side cut too close to the words (spec 2026-12-10). */
 const LONG_PAUSE = 1.5;
-export const KEPT_SIDE = 0.2;
+export const KEPT_SIDE = 0.3;
 
 function isCue(said) {
   let a = 0;
@@ -345,7 +368,10 @@ export function rangesOf(phrases, duration, pauses) {
 /** The cut plan for a recording, from its phrases: {phrases, ranges, kept, cut}. Each phrase comes back with `keep`, a `kind`
     ("keep", "retake", "false start" or "cue") and `why`, a reason in plain words. The ranges cover the recording from 0 to
     `duration`, each {start, end, keep, kind, why, phrases, text}, and `kept` and `cut` are the seconds of each. `pauses` is
-    where ffmpeg heard silence, the same pauses the phrases were made from.
+    where ffmpeg heard silence, the same pauses the phrases were made from. `sound` is how loud the recording is, as
+    {frames, level, shift} (loudness.js): with it, each edge between a kept range and a cut is moved into the gap between words
+    that the sound shows, as edgesInGaps moves it, KEPT_SIDE of quiet kept beside the kept words. Without it the edges are
+    where the words' times put them.
     The rules are cautious, and what they suggest is for a person to check:
     - A cue is a phrase that only says to start over. It is cut.
     - A false start is a phrase of two to six words that does not end a sentence, and whose words begin the phrase after it.
@@ -360,10 +386,10 @@ export function rangesOf(phrases, duration, pauses) {
     - The phrase before a cue is cut when a phrase within 90 seconds of it begins with all of its words, however few.
     - Nothing is cut for being said again by a cue, or by words that had no time to be said in.
     - A phrase is only ever cut whole, and only at a pause: phrases with no pause between them are cut together or not at all.
-    - A pause of 1.5 seconds or more between kept phrases is shortened to 0.4, and the silence before the first kept words and
+    - A pause of 1.5 seconds or more between kept phrases is shortened to 0.6, and the silence before the first kept words and
       after the last is cut. Only what was heard as silent is cut so: a sound there with no words to it is kept, unless it is short
       (under 1.5 seconds in all) and silence was heard beside it: then it is cut with the silence. */
-export function cutPlan(phrases, { duration, pauses = [] }) {
+export function cutPlan(phrases, { duration, pauses = [], sound = null }) {
   const said = phrases.map((p) => tokens(p.text));
   const cue = said.map(isCue);
   // Everything that is said and is not a cue, as one run of words, and where each phrase starts in it. A cue is left out so
@@ -450,7 +476,7 @@ export function cutPlan(phrases, { duration, pauses = [] }) {
     return `said again at ${keptAt(i)}${v.cued ? " after a cue to start over" : ""}, the later one is kept`;
   };
   const decided = phrases.map((p, i) => (verdict[i] ? { ...p, keep: false, kind: verdict[i].kind, why: why(verdict[i], i) } : { ...p, ...KEPT }));
-  const ranges = rangesOf(decided, duration, pauses);
+  const ranges = edgesInGaps(rangesOf(decided, duration, pauses), sound, KEPT_SIDE);
   const kept = ms(ranges.reduce((sum, r) => sum + (r.keep ? r.end - r.start : 0), 0));
   return { phrases: decided, ranges, kept, cut: ms(duration - kept) };
 }

@@ -167,6 +167,7 @@ describe("ship.js", () => {
       "tool/is-main.js",
       "tool/lib.js",
       "tool/loosened.js",
+      "tool/loudness.js",
       "tool/names.js",
       "tool/never.js",
       "tool/open-lock.js",

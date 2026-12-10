@@ -11,7 +11,7 @@ import { cutPlan, wordsOf, pausesOf, phrasesOf } from "../cuts.js";
 import { COMMANDS, PIN } from "../hyperframes.js";
 import { wordsOnScreen } from "../on-screen.js";
 import { recordingPlacements } from "../on-timeline.js";
-import { assertSafe, cutSuggestions, faceTrack, hyperframesGuidance, indexHtml, projectCues, projectFiles, projectName, reelCrop, reelSuggestions, reelWords, saidWords, transcriptJson, writeProject } from "../project.js";
+import { assertSafe, cutSuggestions, faceTrack, hyperframesGuidance, indexHtml, projectCues, projectFiles, projectName, reelCrop, reelSuggestions, reelWords, saidWords, sharedRules, transcriptJson, writeProject } from "../project.js";
 
 const fixture = (name) => fs.readFileSync(new URL(`./fixtures/hyperframes-0.8.208/init/${name}`, import.meta.url), "utf8");
 const GOLDEN = {
@@ -718,6 +718,28 @@ describe("what the app is given to start from (5.8)", () => {
   });
   it("refuses a cut plan whose words are not the transcript's", () => {
     assert.throws(() => cutSuggestions(PLAN, transcriptJson(WORDS.slice(1), [])), /words/);
+  });
+  it("tells the app's agent the listening test's rules for a join, in every project's notes and in the rules Reel Kit's edits share (spec 2026-12-10)", () => {
+    const RULE = "- **Cutting.** Cut whole phrases, and only in a gap between words, where she is quiet: never in the middle of a word. Keep about a quarter of a second of quiet on each side of a join. Never leave a piece of the recording shorter than half a second between two cuts: cut it with them, or keep more. Fade the sound in and out briefly at each join, over about a hundredth of a second, so that it does not click.";
+    for (const files of [projectFiles(main()), projectFiles(main({ short: true })), projectFiles(reel()), projectFiles(clip())]) {
+      const line = files.get("CLAUDE.md").split("\n").find((l) => l.startsWith("- **Cutting.**"));
+      assert.ok(line.startsWith(RULE), line);
+      assert.equal(files.get("AGENTS.md"), files.get("CLAUDE.md"));
+    }
+    assert.ok(sharedRules().split("\n").includes(RULE));
+  });
+  it("gives each cut the edges the plan moved into the gaps the sound shows, not where the words' times put them (spec 2026-12-10)", () => {
+    // "So the" is a false start, timed to 0.4 and begun again at 0.9. The sound hears "the" drawn out to 0.7, and the words again
+    // from 0.9: the cut ends at 0.7, in the gap, where the words' times alone would end it at 0.6, before "the" is done.
+    const words = [{ w: "So", start: 0, end: 0.2 }, { w: "the", start: 0.2, end: 0.4 }, ...["So", "the", "first", "thing", "is", "cost."].map((w, i) => ({ w, start: Math.round((0.9 + i * 0.2) * 1000) / 1000, end: Math.round((1.1 + i * 0.2) * 1000) / 1000 }))];
+    const pauses = [[0.4, 0.9]];
+    const frames = Array.from({ length: 105 }, (_, f) => (f * 0.02 < 0.7 - 1e-9 || f * 0.02 >= 0.9 - 1e-9 ? -20 : -60));
+    const plain = cutPlan(phrasesOf(words, pauses), { duration: 2.1, pauses });
+    const heard = cutPlan(phrasesOf(words, pauses), { duration: 2.1, pauses, sound: { frames, level: -45, shift: 0 } });
+    const cutsOf = (plan) => cutSuggestions(plan, transcriptJson(words, [])).suggestions.map((s) => [s.from, s.to, s.start, s.end, s.kind]);
+    assert.deepEqual(cutsOf(plain), [["w0", "w1", 0, 0.6, "false start"]]);
+    assert.deepEqual(cutsOf(heard), [["w0", "w1", 0, 0.7, "false start"]]);
+    assert.deepEqual(cutsOf(heard).map(([, , start, end]) => [start, end]), heard.ranges.filter((r) => !r.keep).map((r) => [r.start, r.end]));
   });
   it("brimm/reel-suggestions.json has stretches, ids, title, first and last words, and why", () => {
     assert.deepEqual(reelSuggestions(REELS, transcript), {

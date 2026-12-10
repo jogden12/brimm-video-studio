@@ -9,6 +9,7 @@ import { plain, stamp } from "./shared/text.js";
 import { readAnswer, parseReply, salvageReply } from "./shared/answers.js";
 import { SHOW, HOST } from "./shared/show.js";
 import { rangesOf, KEPT, KEPT_SIDE } from "./cuts.js";
+import { edgesInGaps, soundOfGaps } from "./loudness.js";
 import { REEL_MIN, REEL_MAX, fitReel, storyParts } from "./reframe.js";
 import { graphicCuesAsk, graphicCuesInPlan, graphicCuesInReply } from "./graphic-cues.js";
 import { heardWords } from "./clock.js";
@@ -201,12 +202,12 @@ export function readNotes(reply) {
 /** A time in seconds, to the millisecond. */
 const ms = (t) => Math.round(t * 1000) / 1000;
 
-/** Where a plan itself shows that silence was heard, each as [start, end]: its ranges that were cut as a pause, with the fifth
-    of a second that was kept on each side put back. A plan made before the pauses were kept in it (pausesOfPlan) does not hold
-    the pauses it was made from. These are all of them that making it again needs, wherever the rules kept the phrases on both
-    sides. Beside a phrase the rules cut, the silence was part of that phrase's range, and the plan does not say where it was.
-    The silence the recording starts or ends with comes out a fifth of a second longer than the recording, which changes
-    nothing. */
+/** Where a plan itself shows that silence was heard, each as [start, end]: its ranges that were cut as a pause, with the
+    KEPT_SIDE that was kept on each side put back. A plan from before 10 December kept a fifth of a second where KEPT_SIDE is
+    now 0.3, so its silences come out a tenth of a second wider on each side; made again, it cuts the same pause ranges as
+    before. A plan made before the pauses were kept in it (pausesOfPlan) does not hold the pauses it was made from. These are
+    all of them that making it again needs, wherever the rules kept the phrases on both sides. Beside a phrase the rules cut, the silence was part of that phrase's range, and the plan does not say where it was.
+    The silence the recording starts or ends with comes out KEPT_SIDE longer than the recording, which changes nothing. */
 const silencesIn = (ranges) => ranges.filter((r) => r.kind === "pause").map((r) => [ms(r.start - KEPT_SIDE), ms(r.end + KEPT_SIDE)]);
 
 /** The pauses a plan on disk was made from, as the import wrote them in its `pauses`: each [start, end] in seconds of the video,
@@ -235,7 +236,7 @@ function byTime(words, phrases) {
 }
 
 /** A plan with Claude's decisions applied: {plan, ignored}. The plan given is not changed. The new one is made from its phrases
-    by the code the rules' own plan is made by, so a cut falls in the pauses, a fifth of a second from the words that are kept,
+    by the code the rules' own plan is made by, so a cut falls in the pauses, KEPT_SIDE from the words that are kept,
     a long pause between kept phrases is shortened, and the totals add up. Each decision is {id, keep, why}, taken in turn:
     - A decision for an id the plan does not have is dropped, and so is one that does not say whether to keep the phrase.
     - Phrases with no pause between them are cut or kept together, so a decision for one of them is a decision for all.
@@ -247,7 +248,9 @@ function byTime(words, phrases) {
     `now` are "keep" or "cut". `ignored` names each decision that was dropped and says why, in plain words. When nothing
     changes, the plan given comes back as it is.
     `pauses` is where ffmpeg heard silence, as cutPlan is given it. Give it whenever it is at hand: a plan read back from its
-    file has them in `pauses`, which pausesOfPlan gives. Without it the silences are read back from the plan's own ranges, and
+    file has them in `pauses`, which pausesOfPlan gives. A plan the import made from its sound keeps the gaps between words
+    that the sound showed, in `gaps` (loudness.js gapsOf), and each edge between a kept range and a cut is moved into them as
+    cutPlan moves the rules' own; a plan with none has its edges where the words' times put them. Without it the silences are read back from the plan's own ranges, and
     the new plan is the same wherever Claude only cuts. Where Claude keeps a phrase the rules cut, the silence beside that
     phrase is then kept whole, however long it is: only what was heard as silent is ever cut, and a plan made before the pauses
     were kept in it does not say what was heard there.
@@ -256,7 +259,7 @@ function byTime(words, phrases) {
     - Claude cut the telling that the rules cut an earlier one for. The earlier one stays cut, with the rules' reason, so the
       line may now be said nowhere in what is kept.
     - Claude kept a phrase the rules cut, the pauses were not given, and with them less would be kept: the silence before the
-      first words or after the last, or all but 0.4 seconds of a long pause beside the phrase. It says how many seconds
+      first words or after the last, or all but 0.6 seconds of a long pause beside the phrase. It says how many seconds
       that may be. So a caller that has the pauses and does not give them is told so, change by change. */
 export function applyDecisions(plan, decisions, pauses) {
   const phrases = list(plan.phrases);
@@ -302,7 +305,10 @@ export function applyDecisions(plan, decisions, pauses) {
   // The ranges of a plan cover the recording, so the last one ends where the recording does.
   const duration = plan.ranges[plan.ranges.length - 1].end;
   const silent = pauses || silencesIn(plan.ranges);
-  const ranges = rangesOf(next, duration, silent);
+  // The edges are moved into the gaps the plan's sound showed, as the rules' own plan has them (cutPlan), so an edge Claude did
+  // not touch stays where it was and one Claude made falls in a gap too. What is checked below is reckoned without the move.
+  const unmoved = rangesOf(next, duration, silent);
+  const ranges = edgesInGaps(unmoved, soundOfGaps(plan.gaps), KEPT_SIDE);
   const kept = keptIn(ranges);
   // What there is to check is seen once every decision is taken: a later one may keep the telling an earlier one left cut.
   for (const change of changes) {
@@ -318,7 +324,7 @@ export function applyDecisions(plan, decisions, pauses) {
       // ffmpeg gives them.
       const [first, last] = [mine[0], mine[mine.length - 1]];
       const beside = [[first ? next[first - 1].end : 0, next[first].start], [next[last].end, last + 1 < next.length ? next[last + 1].start : duration]];
-      const more = ms(kept - keptIn(rangesOf(next, duration, [...silent, ...beside].sort((x, y) => x[0] - y[0]))));
+      const more = ms(keptIn(unmoved) - keptIn(rangesOf(next, duration, [...silent, ...beside].sort((x, y) => x[0] - y[0]))));
       if (more > 0) change.check = `The time before and after these words is kept whole, and up to ${more} second${more === 1 ? "" : "s"} of it may be silence: check there by eye.`;
     }
   }
@@ -340,7 +346,7 @@ function storyOf(ranges, pauses) {
   for (const s of spans) {
     for (const [a, b] of pauses) if (b > s.start && a < s.end) quiet.push([ms(s.at + Math.max(a, s.start) - s.start), ms(s.at + Math.min(b, s.end) - s.start)]);
   }
-  // The silence a clip ends with is what is kept after its last words, a fifth of a second at most. Where it starts is no
+  // The silence a clip ends with is what is kept after its last words, KEPT_SIDE at most. Where it starts is no
   // place to cut a Story: the part after the cut would be that silence and nothing else.
   const within = quiet.filter(([, b]) => b < at);
   return storyParts({ start: 0, end: at }, within).map((part) => {
