@@ -269,7 +269,7 @@ describe("one unedited video", () => {
   it("gets a transcript, its words, a cut plan and the rough cut's captions beside it, and nothing is left behind", async () => {
     const t = setup();
     const r = await uneditedFile(t.video("talk.mov"), t.deps);
-    assert.deepEqual(r, { ok: true, name: "talk.mov", captions: 5, kept: 11.882, cut: 11.541, folder: "", message: "" });
+    assert.deepEqual(r, { ok: true, name: "talk.mov", captions: 5, kept: 12.282, cut: 11.141, folder: "", message: "" });
     assert.deepEqual(t.names(), ALL.map((ending) => "talk." + ending));
     assert.equal(t.read("talk.mov"), "video");
     assert.deepEqual(readdirSync(t.work), []);
@@ -321,7 +321,7 @@ describe("one unedited video", () => {
     const plan = JSON.parse(t.read("call.cut-plan.json"));
     assert.deepEqual(plan.pauses, [[0, 104.9], [106.7, 110]]);
     // The plan's ranges are what the end of that pause is: the silence after the last words, to the end of the video.
-    assert.deepEqual(plan.ranges.map((x) => [x.start, x.end, x.keep]), [[0, 104.7, false], [104.7, 106.9, true], [106.9, 110, false]]);
+    assert.deepEqual(plan.ranges.map((x) => [x.start, x.end, x.keep]), [[0, 104.6, false], [104.6, 107, true], [107, 110, false]]);
     t.done();
   });
   it("gives a reading made later, on the plan as it is read back from its file, the pauses the import used: Claude keeping what the rules cut gets the same ranges", async () => {
@@ -342,7 +342,7 @@ describe("one unedited video", () => {
   it("gets the cut plan twice: to work from, and to read", async () => {
     const t = setup();
     await uneditedFile(t.video("talk.mov"), t.deps);
-    assert.deepEqual(JSON.parse(t.read("talk.cut-plan.json")), { version: 1, video: "talk.mov", facts: FACTS, phrases: PLAN.phrases, ranges: PLAN.ranges, kept: 11.882, cut: 11.541, pauses: HEARD, by: "rules" });
+    assert.deepEqual(JSON.parse(t.read("talk.cut-plan.json")), { version: 1, video: "talk.mov", facts: FACTS, phrases: PLAN.phrases, ranges: PLAN.ranges, kept: 12.282, cut: 11.141, pauses: HEARD, by: "rules" });
     assert.deepEqual(Object.keys(JSON.parse(t.read("talk.cut-plan.json"))), ["version", "video", "facts", "phrases", "ranges", "kept", "cut", "pauses", "by"]);
     assert.equal(t.read("talk.cut-plan.txt"), planText(PLAN, "The times here are the recording's own, from its start.\nThis plan is the rules' alone: Claude has not read it."));
     assert.deepEqual(t.read("talk.cut-plan.txt").split("\n").slice(2, 4), ["Kept 0:12 of 0:23. Cut 0:11.", "0:00 to 0:03  CUT  retake: said again at 0:06, the later one is kept  |  Welcome to the show. Today we are..."]);
@@ -352,17 +352,17 @@ describe("one unedited video", () => {
     const t = setup();
     await uneditedFile(t.video("talk.mov"), t.deps);
     assert.equal(t.read("talk.rough-cut.srt"), roughCaptions(PLAN.phrases, keptSpans(PLAN.ranges, FACTS.fps)));
-    assert.match(t.read("talk.rough-cut.srt"), /^1\n00:00:00,197 --> 00:00:01,167\nWelcome to the show\.\n\n2\n/);
-    assert.equal(t.read("talk.rough-cut.transcript.txt"), "[0:00] Welcome to the show.\n[0:01] Today we are going to talk about pricing.\n[0:04] So the first thing you need to do is know your costs.\n[0:07] It is very, very important.\n[0:10] Thank you so much, Sallie.\n");
+    assert.match(t.read("talk.rough-cut.srt"), /^1\n00:00:00,298 --> 00:00:01,268\nWelcome to the show\.\n\n2\n/);
+    assert.equal(t.read("talk.rough-cut.transcript.txt"), "[0:00] Welcome to the show.\n[0:01] Today we are going to talk about pricing.\n[0:04] So the first thing you need to do is know your costs.\n[0:08] It is very, very important.\n[0:10] Thank you so much, Sallie.\n");
     t.done();
   });
   it("has its rough cut's captions placed by the pictures the rough cut is made of, when the file gives no frame rate and 30 a second is used", async () => {
     const t = setup({ probed: probed({ picture: { r_frame_rate: "1000/1", avg_frame_rate: "0/0" } }) });
     await uneditedFile(t.video("talk.mov"), t.deps);
     assert.equal(JSON.parse(t.read("talk.cut-plan.json")).facts.fps, "");
-    // The rough cut starts at 5.866667, the nearest whole picture to 5.87, and its first words 0.203 seconds later.
+    // The rough cut starts at 5.766667, the nearest whole picture to 5.77, and its first words 0.303 seconds later.
     assert.equal(t.read("talk.rough-cut.srt"), roughCaptions(PLAN.phrases, keptSpans(PLAN.ranges, "30")));
-    assert.match(t.read("talk.rough-cut.srt"), /^1\n00:00:00,203 --> 00:00:01,173\nWelcome to the show\.\n/);
+    assert.match(t.read("talk.rough-cut.srt"), /^1\n00:00:00,303 --> 00:00:01,273\nWelcome to the show\.\n/);
     t.done();
   });
   it("has each program do its part once, in order, and all of them work from the same sound", async () => {
@@ -389,7 +389,7 @@ describe("one unedited video", () => {
     const plan = JSON.parse(t.read("talk.cut-plan.json"));
     assert.equal(plan.facts.soundStart, 0.5);
     assert.deepEqual(JSON.parse(t.read("talk.words.json")).words[0], { w: "Welcome", start: 0.5, end: 1.9 });
-    assert.deepEqual(plan.ranges.map((r) => r.start), [0, 4.195, 6.37, 10.338, 13.883, 21.797]);
+    assert.deepEqual(plan.ranges.map((r) => r.start), [0, 4.195, 6.27, 10.438, 13.783, 21.897]);
     // The sound is half a second shorter than the recording is long, and the pauses are looked for to the end of the recording.
     assert.equal(after(t.calls[4].args, "-af"), "apad=whole_dur=22.923,silencedetect=noise=-35dB:d=0.3");
     // The captions are the transcript tool's own, and keep the timing of the sound.
@@ -414,7 +414,7 @@ describe("one unedited video", () => {
     assert.deepEqual([r.ok, r.captions], [true, 1]);
     assert.equal(t.read("call.srt"), "1\n00:01:45,000 --> 00:01:46,740\n Hey, Charlie, how are you?\n");
     assert.deepEqual(JSON.parse(t.read("call.words.json")).words.map((w) => w.w), ["Hey,", "Charlie,", "how", "are", "you?"]);
-    assert.deepEqual(JSON.parse(t.read("call.cut-plan.json")).ranges.map((x) => [x.start, x.end, x.keep]), [[0, 104.7, false], [104.7, 106.9, true], [106.9, 110, false]]);
+    assert.deepEqual(JSON.parse(t.read("call.cut-plan.json")).ranges.map((x) => [x.start, x.end, x.keep]), [[0, 104.6, false], [104.6, 107, true], [107, 110, false]]);
     assert.ok(t.logs.includes("call.mp4: left out 1 caption written where nobody speaks."), t.logs.join(" | "));
     t.done();
   });

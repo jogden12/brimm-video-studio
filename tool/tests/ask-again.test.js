@@ -75,7 +75,7 @@ describe("reels, the list of an episode's Reel candidates (phase 3)", () => {
     const { t, found } = phase3();
     assert.equal(await editMain(["reels", "Pricing"], t.ctx.deps), 0);
     assert.match(t.said(), /^Reel candidates of Pricing talk\.mp4: 2\.$/m);
-    assert.match(t.said(), /^2\. 0:13 to 0:21, 5 seconds\. Picked\.$/m);
+    assert.match(t.said(), /^2\. 0:13 to 0:21, 6 seconds\. Picked\.$/m);
     assert.deepEqual(t.opened, [1, 2].map((n) => ["QuickTime Player", join(found.folder, "previews", `reel-${n}.mp4`)]));
     t.done();
   });

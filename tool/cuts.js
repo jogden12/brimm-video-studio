@@ -4,6 +4,7 @@
 import { basename, dirname, extname, join } from "node:path";
 import { tokens, stamp } from "./shared/text.js";
 import { isMedia, outputsFor, whisperArgs, silences, dropSilent, spellNames } from "./lib.js";
+import { DEFAULT_LEVEL } from "./loudness.js";
 
 const list = (v) => (Array.isArray(v) ? v : []);
 /** A time in seconds, to the millisecond. */
@@ -117,10 +118,12 @@ export function createdOf(printed) {
     a time for every token. Without -nfa it silently drops -dtw, which is what gives those times. */
 export const wordArgs = (given) => [...whisperArgs(given), "-ojf", "-nfa", "-dtw", "large.v3.turbo"];
 
-/** Have ffmpeg say where the pauses are: quieter than -35 dB for 0.3 seconds or more. It writes no file. `length` is how long
-    the recording goes on from the start of its sound, in seconds. A sound that ends before its picture has silence put after
-    it first, up to that length: there is nothing to hear there, and ffmpeg then says so as it does of any other pause. */
-export const pauseArgs = (wav, length = 0) => ["-nostdin", "-hide_banner", "-nostats", "-i", wav, "-af", `${length > 0 ? `apad=whole_dur=${length.toFixed(3)},` : ""}silencedetect=noise=-35dB:d=0.3`, "-f", "null", "-"];
+/** Have ffmpeg say where the pauses are: quieter than `level` dB (-35 unless given) for 0.3 seconds or more. It writes no file.
+    `length` is how long the recording goes on from the start of its sound, in seconds. A sound that ends before its picture
+    has silence put after it first, up to that length: there is nothing to hear there, and ffmpeg then says so as it does of any
+    other pause. The cut plan gives the recording's own level (loudness.js pauseLevel); the closing words and a Story's parts
+    keep -35 dB. */
+export const pauseArgs = (wav, length = 0, level = DEFAULT_LEVEL) => ["-nostdin", "-hide_banner", "-nostats", "-i", wav, "-af", `${length > 0 ? `apad=whole_dur=${length.toFixed(3)},` : ""}silencedetect=noise=${level}dB:d=0.3`, "-f", "null", "-"];
 
 /** The transcriber's own marks, such as [_BEG_] and [_TT_123], and its tags for a sound that is not speech. */
 const MARK = /^\[[^\]]*\]$/;
@@ -228,9 +231,10 @@ const ASIDE_WORDS = 6;
 const FALSE_START_WORDS = 6;
 /** Nobody says a word in less time than this, taken over a whole phrase. */
 const WORD_SECONDS = 0.1;
-/** A pause this long between kept phrases is shortened, and this much silence is kept on each side of every cut. */
+/** A pause this long between kept phrases is shortened, and this much silence is kept on each side of every cut: a long pause
+    comes to 0.6 seconds. A fifth of a second on each side cut too close to the words (spec 2026-12-10). */
 const LONG_PAUSE = 1.5;
-export const KEPT_SIDE = 0.2;
+export const KEPT_SIDE = 0.3;
 
 function isCue(said) {
   let a = 0;
@@ -360,7 +364,7 @@ export function rangesOf(phrases, duration, pauses) {
     - The phrase before a cue is cut when a phrase within 90 seconds of it begins with all of its words, however few.
     - Nothing is cut for being said again by a cue, or by words that had no time to be said in.
     - A phrase is only ever cut whole, and only at a pause: phrases with no pause between them are cut together or not at all.
-    - A pause of 1.5 seconds or more between kept phrases is shortened to 0.4, and the silence before the first kept words and
+    - A pause of 1.5 seconds or more between kept phrases is shortened to 0.6, and the silence before the first kept words and
       after the last is cut. Only what was heard as silent is cut so: a sound there with no words to it is kept, unless it is short
       (under 1.5 seconds in all) and silence was heard beside it: then it is cut with the silence. */
 export function cutPlan(phrases, { duration, pauses = [] }) {

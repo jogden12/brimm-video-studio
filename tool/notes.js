@@ -201,12 +201,12 @@ export function readNotes(reply) {
 /** A time in seconds, to the millisecond. */
 const ms = (t) => Math.round(t * 1000) / 1000;
 
-/** Where a plan itself shows that silence was heard, each as [start, end]: its ranges that were cut as a pause, with the fifth
-    of a second that was kept on each side put back. A plan made before the pauses were kept in it (pausesOfPlan) does not hold
-    the pauses it was made from. These are all of them that making it again needs, wherever the rules kept the phrases on both
-    sides. Beside a phrase the rules cut, the silence was part of that phrase's range, and the plan does not say where it was.
-    The silence the recording starts or ends with comes out a fifth of a second longer than the recording, which changes
-    nothing. */
+/** Where a plan itself shows that silence was heard, each as [start, end]: its ranges that were cut as a pause, with the
+    KEPT_SIDE that was kept on each side put back. A plan from before 10 December kept a fifth of a second where KEPT_SIDE is
+    now 0.3, so its silences come out a tenth of a second wider on each side; made again, it cuts the same pause ranges as
+    before. A plan made before the pauses were kept in it (pausesOfPlan) does not hold the pauses it was made from. These are
+    all of them that making it again needs, wherever the rules kept the phrases on both sides. Beside a phrase the rules cut, the silence was part of that phrase's range, and the plan does not say where it was.
+    The silence the recording starts or ends with comes out KEPT_SIDE longer than the recording, which changes nothing. */
 const silencesIn = (ranges) => ranges.filter((r) => r.kind === "pause").map((r) => [ms(r.start - KEPT_SIDE), ms(r.end + KEPT_SIDE)]);
 
 /** The pauses a plan on disk was made from, as the import wrote them in its `pauses`: each [start, end] in seconds of the video,
@@ -235,7 +235,7 @@ function byTime(words, phrases) {
 }
 
 /** A plan with Claude's decisions applied: {plan, ignored}. The plan given is not changed. The new one is made from its phrases
-    by the code the rules' own plan is made by, so a cut falls in the pauses, a fifth of a second from the words that are kept,
+    by the code the rules' own plan is made by, so a cut falls in the pauses, KEPT_SIDE from the words that are kept,
     a long pause between kept phrases is shortened, and the totals add up. Each decision is {id, keep, why}, taken in turn:
     - A decision for an id the plan does not have is dropped, and so is one that does not say whether to keep the phrase.
     - Phrases with no pause between them are cut or kept together, so a decision for one of them is a decision for all.
@@ -256,7 +256,7 @@ function byTime(words, phrases) {
     - Claude cut the telling that the rules cut an earlier one for. The earlier one stays cut, with the rules' reason, so the
       line may now be said nowhere in what is kept.
     - Claude kept a phrase the rules cut, the pauses were not given, and with them less would be kept: the silence before the
-      first words or after the last, or all but 0.4 seconds of a long pause beside the phrase. It says how many seconds
+      first words or after the last, or all but 0.6 seconds of a long pause beside the phrase. It says how many seconds
       that may be. So a caller that has the pauses and does not give them is told so, change by change. */
 export function applyDecisions(plan, decisions, pauses) {
   const phrases = list(plan.phrases);
@@ -340,7 +340,7 @@ function storyOf(ranges, pauses) {
   for (const s of spans) {
     for (const [a, b] of pauses) if (b > s.start && a < s.end) quiet.push([ms(s.at + Math.max(a, s.start) - s.start), ms(s.at + Math.min(b, s.end) - s.start)]);
   }
-  // The silence a clip ends with is what is kept after its last words, a fifth of a second at most. Where it starts is no
+  // The silence a clip ends with is what is kept after its last words, KEPT_SIDE at most. Where it starts is no
   // place to cut a Story: the part after the cut would be that silence and nothing else.
   const within = quiet.filter(([, b]) => b < at);
   return storyParts({ start: 0, end: at }, within).map((part) => {

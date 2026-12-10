@@ -43,9 +43,9 @@ describe("what BRIMM Video Studio says of a Reel it cannot make on a Mac that is
 describe("the Reel candidates made of Claude's clips", () => {
   it("hold each clip's stretches as the preview and the project take them, each with its crop, its title, why, and its words", () => {
     assert.deepEqual(reelCandidates({ clips: CLIPS, plan: PLAN, facts: FACTS, stills: stillsWith(0.25) }), [{
-      n: 1, start: 13.38, end: 21.287,
-      ranges: [{ start: 13.38, end: 16.516, crop: crop720(118) }, { start: 19.219, end: 21.287, crop: crop720(118) }],
-      seconds: 5.204, fits: { fits: false, why: "It is 5.204 seconds long, and a Reel clip is at least 15 seconds." },
+      n: 1, start: 13.279, end: 21.388,
+      ranges: [{ start: 13.279, end: 16.616, crop: crop720(118) }, { start: 19.119, end: 21.388, crop: crop720(118) }],
+      seconds: 5.606, fits: { fits: false, why: "It is 5.606 seconds long, and a Reel clip is at least 15 seconds." },
       title: "Know your costs", reason: "It makes one point and stands alone.",
       words: "So the first thing you need to do is know your costs. Thank you so much, Sallie.", phrases: ["p7", "p9"],
       preview: null
@@ -120,8 +120,8 @@ describe("the record's Reels, made of the candidates", () => {
   it("are one entry each, a candidate still, with its times, title, why and preview, in the record's own words", () => {
     const [candidate] = reelCandidates({ clips: CLIPS, plan: PLAN, facts: FACTS, stills: stillsWith(0.25) });
     assert.deepEqual(reelEntries([{ ...candidate, preview: "previews/reel-1.mp4" }, { ...candidate, n: 2, preview: null }]), [
-      { n: 1, status: "candidate", from: 13.38, to: 21.287, title: "Know your costs", why: "It makes one point and stands alone.", files: ["previews/reel-1.mp4"], pushed: [] },
-      { n: 2, status: "candidate", from: 13.38, to: 21.287, title: "Know your costs", why: "It makes one point and stands alone.", files: [], pushed: [] }
+      { n: 1, status: "candidate", from: 13.279, to: 21.388, title: "Know your costs", why: "It makes one point and stands alone.", files: ["previews/reel-1.mp4"], pushed: [] },
+      { n: 2, status: "candidate", from: 13.279, to: 21.388, title: "Know your costs", why: "It makes one point and stands alone.", files: [], pushed: [] }
     ]);
   });
 });
@@ -148,10 +148,10 @@ describe("the list of the Reel candidates", () => {
     assert.equal(reelsText(reels, record), [
       "Reel candidates of talk.mov: 2.",
       "",
-      "1. 0:13 to 0:21, 5 seconds. Picked.",
+      "1. 0:13 to 0:21, 6 seconds. Picked.",
       "   On screen: Know your costs",
       "   Why it holds attention: It makes one point and stands alone.",
-      "   It does not fit a Reel. It is 5.204 seconds long, and a Reel clip is at least 15 seconds.",
+      "   It does not fit a Reel. It is 5.606 seconds long, and a Reel clip is at least 15 seconds.",
       "   Preview: previews/reel-1.mp4",
       "",
       "3. 0:13 to 0:21, 32 seconds. A candidate.",
@@ -163,7 +163,7 @@ describe("the list of the Reel candidates", () => {
     ].join("\n"));
   });
   it("says a candidate the record does not know of yet is a candidate", () => {
-    assert.match(reelsText(reels, { reels: [] }), /^1\. 0:13 to 0:21, 5 seconds\. A candidate\.$/m);
+    assert.match(reelsText(reels, { reels: [] }), /^1\. 0:13 to 0:21, 6 seconds\. A candidate\.$/m);
   });
   it("says a short video gets no Reels, and does not offer to ask again", () => {
     assert.equal(reelsText(reelsFile({ video: "talk.mov", by: "import", made, candidates: [], none: "it is a short video" }), { kind: "short video", reels: [] }), "talk.mov is a short video, and a short video gets no Reels.\n");
@@ -408,7 +408,7 @@ describe("the list of the Reel suggestions of a video of the switch (layout 3)",
     const records = [{ reels: [{ n: 1, status: "picked" }] }, { kind: "episode", reels: [] }, { id: "e-20261014-3fa9c1", kind: "episode", spellings: [["Sally", "Sallie"]], reels: [] }, { id: "e-20261014-3fa9c1", kind: "episode", main, reels: [] }, { id: "e-20261014-3fa9c1", kind: "episode", main: { ...main, pushed: [main.pushed[0], { ...rendered, how: "push" }] }, reels: [] }];
     for (const r of records) {
       for (const list of [old, none]) assert.equal(reelsText(list, r, "", clock), reelsText(list, r, ""), JSON.stringify(r));
-      assert.match(reelsText(old, r, "", clock), /^Reel candidates of talk\.mov: 2\.\n\n1\. 0:13 to 0:21, 5 seconds\. /, JSON.stringify(r));
+      assert.match(reelsText(old, r, "", clock), /^Reel candidates of talk\.mov: 2\.\n\n1\. 0:13 to 0:21, 6 seconds\. /, JSON.stringify(r));
       assert.equal(reelsText(none, r, "", clock), 'There are no Reel candidates of talk.mov: Claude was not asked.\nSay "ask Claude again for Reels" to ask again.\n');
     }
     const none_ = reelsFile({ video: "talk.mov", by: "import", made, candidates: [] });
