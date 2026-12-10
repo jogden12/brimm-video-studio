@@ -17,9 +17,10 @@ const SKILL = readFileSync(join(TOOL, "studio", "SKILL.md"), "utf8");
 const STAGES = [...new Set([...[...GUIDE_SOURCE.matchAll(/toDo\("([a-z0-9-]+)"/g)].map((m) => m[1]), "ops", "done", ...REEL_KIT_STATES.map((s) => `reel-kit-${s}`)])];
 const SHARED = ["waiting", "waits-v2", "on-other-mac", "open-elsewhere", "blocked", "conflicted"];
 
-/** Her skill's phrases: each quoted phrase in the first cell of the rows of its three phrase tables, and the leading quoted phrases ("a" / "b")
-    of each bullet of "Guide her" that begins with one. Quotes later in a bullet are answers or lines she reads, and the card's answers live in
-    "The card: what a video is", which is not read. */
+/** Her skill's phrases: each quoted phrase in the first cell of the rows of its three phrase tables, the quoted phrases of the opening line
+    of "Guide her" (those that run `guide`, before its ": run"), and the leading quoted phrases ("a" / "b") of each bullet of "Guide her" that
+    begins with one. Quotes later in a bullet are answers or lines she reads, and the card's answers live in "The card: what a video is",
+    which is not read. */
 function skillPhrases(md) {
   const sections = {};
   let current = null;
@@ -43,6 +44,9 @@ function skillPhrases(md) {
     }
   }
   assert.ok(sections["Guide her"], 'her skill has the section "Guide her"');
+  const opening = sections["Guide her"].find((line) => line.trim() && !line.startsWith("- "));
+  assert.ok(opening && opening.includes(": run `guide`"), '"Guide her" opens with the line that runs guide');
+  phrases.push(...quoted(opening.split(": run")[0]));
   for (const line of sections["Guide her"]) {
     const lead = /^- ((?:"[^"]+"(?: \/ )?)+)/.exec(line);
     if (lead) phrases.push(...quoted(lead[1]));
@@ -163,6 +167,41 @@ describe("the prompt card", () => {
     assert.equal(labels(cardFor({ ...BASE, heldAsSession: true, stage: "held-session" }))[0], "It was a session after all");
     assert.equal(labels(cardFor({ ...SESSION, stage: "session-empty-owed" }))[0], "It was a session after all");
     assert.ok(!labels(cardFor({ ...SESSION, stage: "session-choice" })).includes("It was a session after all"));
+  });
+
+  it('a stage no prompt fits, or one in no step, gets "What\'s next?" and "Show me the guide"', () => {
+    // A session never gets HyperFrames, so no prompt of the HyperFrames step fits one there.
+    assert.deepEqual(labels(cardFor({ ...SESSION, stage: "in-app" })), ["What's next?", GUIDE_OPTION]);
+    assert.deepEqual(labels(cardFor({ ...BASE, stage: "nope" })), ["What's next?", GUIDE_OPTION]);
+    assert.equal(cardFor({ ...BASE, stage: "nope" }).questions[0].options[0].description, PROMPTS.find((p) => p.say === "What's next?").does);
+  });
+
+  it('"What\'s next?", "Where was I?" and "Guide me" are the guide\'s, for a card; "Help" and its wordings ask for the card itself, so are never on one', () => {
+    const p = (say) => PROMPTS.find((x) => x.say === say || x.also.includes(say));
+    for (const say of ["What's next?", "Where was I?", "Guide me"]) {
+      assert.deepEqual(p(say).steps, ["any"], say);
+      assert.equal(p(say).card, true, say);
+      assert.deepEqual(labels(likeCard([say], BASE).card), ["What's next?", "None of these"], say);
+    }
+    for (const say of ["Help", "I'm stuck", "What can I say?"]) {
+      assert.deepEqual(p(say).steps, ["any"], say);
+      assert.equal(p(say).card, false, say);
+      assert.equal(typeof likeCard([say], BASE).why, "string", say);
+    }
+    assert.deepEqual(p(GUIDE_OPTION).steps, ["any"]);
+    assert.equal(p(GUIDE_OPTION).does, "Every prompt, start to finish, and a flowchart.", "the same line as the card's own last option");
+    assert.deepEqual(labels(likeCard([GUIDE_OPTION, "Hand it off"], BASE).card), [GUIDE_OPTION, "Hand it off", "None of these"]);
+  });
+
+  it('a card never offers "Show me the guide" twice, though it is a prompt of the "any time" step', () => {
+    for (const stage of [...STAGES, "nope"]) {
+      for (const facts of [BASE, SESSION, { ...BASE, app: false, kitReady: false, reelNumbers: [] }]) {
+        const seen = labels(cardFor({ ...facts, stage }));
+        assert.equal(seen.filter((l) => l === GUIDE_OPTION).length, 1, `${stage}: ${seen.join(", ")}`);
+        assert.equal(seen.at(-1), GUIDE_OPTION, stage);
+      }
+    }
+    assert.equal(labels(cardFor(null)).filter((l) => l === GUIDE_OPTION).length, 1);
   });
 
   it("a card never offers a session's teachings where this Mac can't read them", () => {

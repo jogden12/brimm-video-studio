@@ -44,7 +44,8 @@ export const STEPS = freeze([
 ]);
 
 /** One prompt. `say` and `also` are her skill's own words for it, exactly; `does` is its one plain line; `steps` the steps it is shown at;
-    `card: false` keeps a prompt whose words only she can fill (a placeholder, an example name or number) off every card; `when` the facts it
+    `card: false` keeps off every card a prompt whose words only she can fill (a placeholder, an example name or number), and "Help", which
+    asks for the card itself; `when` the facts it
     needs: `notSession` (never a client or group session), `app` (HyperFrames on this Mac), `kit` (Reel Kit set up, and the video seen upright
     or in Reel Kit already), `reel` (a Reel of the video's, whose number fills "Reel 2"), `teachings` (a session's teachings can be read on
     this Mac). `leads` names the stages whose guide line names this
@@ -118,7 +119,12 @@ export const PROMPTS = freeze([
   prompt("The HeyGen voice is done", "Make the video from the HeyGen voice you chose.", ["script-voice"], { when: NOT_SESSION }),
   prompt("Sort out the conflict", "Choose which of two copies of a change to keep.", ["any"], { leads: ["conflicted"] }),
   prompt("It's actually raw", "Change what kind of video it is, after you answered.", ["any"], { when: NOT_SESSION }),
-  prompt("Update Studio", "Check for a newer BRIMM Video Studio.", ["any"])
+  prompt("Update Studio", "Check for a newer BRIMM Video Studio.", ["any"]),
+  // The guide's own phrases (her skill's "Guide her" opening line), and a card of a stage no prompt fits.
+  prompt("What's next?", "The next step for your newest video, one step at a time.", ["any"], { also: ["Where was I?", "Guide me"] }),
+  // What asks for the card itself, and the card's own last option, said in her words (her skill's row for prompts.md).
+  prompt("Help", "A card of what you can say now, for your newest video.", ["any"], { also: ["I'm stuck", "What can I say?"], card: false }),
+  prompt("Show me the guide", "Every prompt, start to finish, and a flowchart.", ["any"])
 ]);
 
 /** What Studio never does: `asks` are what each covers, for Claude to match her words to; `line` is said as given, nothing more. */
@@ -131,7 +137,9 @@ export const NOT_HERE = freeze([
   { key: "delete", asks: ["delete a video", "archive a video"], line: "That isn't ready yet. Ask Jason." }
 ]);
 
+// The card's last option is the list's own "Show me the guide", and so is never offered twice.
 const GUIDE = freeze({ label: "Show me the guide", description: "Every prompt, start to finish, and a flowchart." });
+const NEXT = "What's next?";
 const NONE_OF_THESE = freeze({ label: "None of these", description: "Say it another way, or tell me what you'd like to get done." });
 const HEADER = "Prompts";
 const MOST = 3;
@@ -164,13 +172,14 @@ const fits = (facts) => (p) => p.card && offered(p, facts);
 const card = (question, options) => ({ questions: [{ question, header: HEADER, multiSelect: false, options }] });
 
 /** The prompt card for one video: the three prompts first in the list that fit its stage's step and its facts, those its guide line names
-    first, then "Show me the guide". A stage none fits takes the "any time" step's. With no video under way (null), the prompts that start one. */
+    first, then "Show me the guide". A stage none fits, or one in no step, gets "What's next?". With no video under way (null), the prompts
+    that start one. */
 export function cardFor(facts) {
   if (!facts) return card("What would you like to do?", [...START.map((say) => PROMPTS.find((p) => p.say === say)).filter(fits(null)).map((p) => optionOf(p, null)), { ...GUIDE }]);
-  const forStep = (id) => PROMPTS.filter((p) => p.steps.includes(id)).filter(fits(facts));
+  const forStep = (id) => PROMPTS.filter((p) => p.steps.includes(id) && p.say !== GUIDE.label).filter(fits(facts));
   const step = stepOf(facts.stage);
   let chosen = step ? forStep(step.id) : [];
-  if (!chosen.length) chosen = forStep("any");
+  if (!chosen.length) chosen = PROMPTS.filter((p) => p.say === NEXT);
   const leading = chosen.filter((p) => p.leads.includes(facts.stage));
   const ordered = [...leading, ...chosen.filter((p) => !leading.includes(p))].slice(0, MOST);
   return card(`What would you like to do with ${facts.name}?`, [...ordered.map((p) => optionOf(p, facts)), { ...GUIDE }]);
@@ -185,7 +194,7 @@ export function likeCard(says, facts) {
   for (const said of says) {
     const p = PROMPTS.find((x) => x.say === said || x.also.includes(said));
     if (!p) return { why: `"${said}" is not a prompt in the list.` };
-    if (!p.card) return { why: `"${said}" needs her own words, so it never goes on a card.` };
+    if (!p.card) return { why: `"${said}" never goes on a card: it needs her own words, or asks for the card itself.` };
     if (!offered(p, facts)) return { why: `"${said}" can't be done for this video on this Mac.` };
     if (!chosen.includes(p)) chosen.push(p);
   }

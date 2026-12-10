@@ -164,7 +164,7 @@ describe("her folder's settings", () => {
   });
   it("name the checkout in the skill, with its spaces, and leave no {{ }} behind", () => {
     const files = studioFiles({ checkout: CHECKOUT, node: NODE });
-    assert.deepEqual(Object.keys(files).sort(), [".claude/settings.json", ".claude/skills/brimm-edit/SKILL.md", ".claude/skills/brimm-edit/script.md", "CLAUDE.md"]);
+    assert.deepEqual(Object.keys(files).sort(), [".claude/settings.json", ".claude/skills/brimm-edit/SKILL.md", ".claude/skills/brimm-edit/prompts.md", ".claude/skills/brimm-edit/script.md", "CLAUDE.md"]);
     assert.ok(files[".claude/skills/brimm-edit/SKILL.md"].includes(EDIT));
     for (const text of Object.values(files)) assert.ok(!text.includes("{{"), text);
   });
@@ -752,7 +752,7 @@ describe("her skill, and the card she answers what a video is on (spec 2026-10-2
       "`guide drop zoom`", "`guide drop`", "`guide wait`", "`guide ops`", '`guide "<video>"`', '`guide "<video>" show`',
       "held in her drop folder: `guide drop zoom`",
       '"Done?": "Done", "Not yet", "Something\'s different"', '`guide "<video>" done <step>`', '`guide "<video>" finished`',
-      '"I posted it"', '"I\'ve done that"', '"guide me"', '"That one is all done"', '"Forget that one"',
+      '"I posted it"', '"I\'ve done that"', '"Guide me"', '"That one is all done"', '"Forget that one"',
       'tell her to choose "Client or group session" and "Yes"',
       "Claude cannot see or press anything in BRIMM Ops",
       "isn't set up for the guide yet"
@@ -1206,7 +1206,7 @@ describe("writing her folder, when it is there already in another case", () => {
 });
 
 describe("writing her folder", () => {
-  it("writes the files, script.md beside the skill, and Pictures and Scripts, and keeps whatever else is there", () => {
+  it("writes the files, script.md and prompts.md beside the skill, and Pictures and Scripts, and keeps whatever else is there", () => {
     const home = mkdtempSync(join(tmpdir(), "brimm-studio-"));
     const folder = studioFolder(home);
     assert.equal(folder, join(home, "BRIMM Video Studio"));
@@ -1216,7 +1216,7 @@ describe("writing her folder", () => {
     writeFileSync(join(folder, "Scripts", "episode 12.txt"), "her script");
     writeFileSync(join(folder, "notes.txt"), "hers");
     assert.equal(writeStudio(home, { checkout: CHECKOUT, node: NODE }), realpathSync(folder));
-    for (const f of ["CLAUDE.md", ".claude/settings.json", ".claude/skills/brimm-edit/SKILL.md", ".claude/skills/brimm-edit/script.md", "Pictures/chart.png", "Scripts/episode 12.txt", "notes.txt"]) assert.ok(existsSync(join(folder, f)), f);
+    for (const f of ["CLAUDE.md", ".claude/settings.json", ".claude/skills/brimm-edit/SKILL.md", ".claude/skills/brimm-edit/script.md", ".claude/skills/brimm-edit/prompts.md", "Pictures/chart.png", "Scripts/episode 12.txt", "notes.txt"]) assert.ok(existsSync(join(folder, f)), f);
     assert.equal(readFileSync(join(folder, "Scripts", "episode 12.txt"), "utf8"), "her script");
     const files = studioFiles({ checkout: CHECKOUT, node: NODE, folder: realpathSync(folder) });
     for (const [name, text] of Object.entries(files)) assert.equal(readFileSync(join(folder, name), "utf8"), text, name);
@@ -1527,6 +1527,122 @@ describe("a script she has, and the plan made from it: the skill's rows and scri
   });
 });
 
+describe("her prompt guide: prompts.md beside the skill, one row for help and what matches no row, and the CLAUDE lines (spec 2026-12-10-prompt-guide-design)", () => {
+  let w;
+  before(() => {
+    w = openWorld();
+  });
+  after(() => w.done());
+  const strict = studioFiles({ checkout: CHECKOUT, node: NODE });
+  const openFiles = () => studioFiles({ checkout: CHECKOUT, node: NODE, folder: w.folder, lock: "open", facts: w.facts });
+  const SKILL = ".claude/skills/brimm-edit/SKILL.md";
+  const PROMPTS_MD = ".claude/skills/brimm-edit/prompts.md";
+  const ROW_START = '| "Help" / "I\'m stuck" / "What can I say?" / "Show me the guide"';
+  const READ_IT = "Read the file prompts.md in this skill's folder and follow it";
+  const md = strict[PROMPTS_MD] ?? "";
+  const skills = () => ({ strict: strict[SKILL], open: openFiles()[SKILL] });
+  // Each rule of prompts.md, as it says it: each is there once.
+  const RULES = {
+    help: '- "Help", "I\'m stuck", "What can I say?": run `prompts`, and ask the card it prints after `Prompt card:` on one `AskUserQuestion`, word for word.',
+    tapped: "- A prompt she taps is her saying it: do what its row in SKILL.md says.",
+    guide: '- "Show me the guide", tapped or said: run `prompts page`, and say its line as given.',
+    notHere: '1. If it is something Studio never does (run `prompts not` to see the list), run `prompts not "<key>"` with its key, and say the line it prints as given, nothing more.',
+    like: '2. If it is close to one to three prompts, run `prompts like "<say>"` with those prompts (up to three), each exactly as SKILL.md quotes it, and ask the card it prints, word for word.',
+    none: '"None of these", or a prompt it refuses, goes on to 3.',
+    question: "3. Otherwise, ask her in one plain sentence what she's trying to get done.",
+    lane: 'If it is her video\'s next step, or one after it on its way, lead her there one step at a time: run `prompts "<video>"` and ask its card, and after each step run it again for the next.',
+    route: "If it is on another route (a Reel, a plan from a script, a correction), run `prompts like` with that route's first prompts and ask its card.",
+    never: "Never word a card yourself: ask only the cards Studio prints, word for word.",
+    plain: "Never name a command, a path or a client to her: say what was done, in plain words."
+  };
+  /** The forms of `prompts` edit.js takes (its help, Task 3), with her words as placeholders. */
+  const FORMS = [/^prompts$/, /^prompts "<video>"$/, /^prompts like "<say>"$/, /^prompts like$/, /^prompts not$/, /^prompts not "<key>"$/, /^prompts page$/];
+
+  it("writes prompts.md beside the skill in both locks: one file, filled, with nothing left to put in", () => {
+    for (const files of [strict, openFiles()]) {
+      assert.ok(Object.hasOwn(files, PROMPTS_MD), "prompts.md is one of her folder's files");
+      assert.ok(!files[PROMPTS_MD].includes("{{"), files[PROMPTS_MD]);
+    }
+    assert.equal(openFiles()[PROMPTS_MD], md, "the same file under either lock");
+    assert.equal(md, readFileSync(new URL("../studio/prompts.md", import.meta.url), "utf8").split("{{CHECKOUT}}").join(CHECKOUT).split("{{NODE}}").join(NODE));
+    const home = mkdtempSync(join(tmpdir(), "brimm-studio-prompts-"));
+    const folder = writeStudio(home, { checkout: CHECKOUT, node: NODE });
+    assert.equal(readFileSync(join(folder, PROMPTS_MD), "utf8"), md);
+    // A Read of it passes the guard, as a read of script.md beside it does.
+    const read = (file_path) => guardDecision({ tool_name: "Read", tool_input: { file_path }, cwd: folder }, { checkout: CHECKOUT, node: NODE, folder }).decision;
+    for (const path of [PROMPTS_MD, join(folder, PROMPTS_MD)]) assert.equal(read(path), "pass", path);
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  it('has one row sending help, "I\'m stuck", "What can I say?", "Show me the guide" and what matches no row to prompts.md, in both skills', () => {
+    const rows = {};
+    for (const [lock, skill] of Object.entries(skills())) {
+      const table = sectionOf(skill, "## What she says, and what to run");
+      const sending = skill.split("\n").filter((line) => line.includes("prompts.md"));
+      assert.equal(sending.length, 1, `${lock}: one line names prompts.md`);
+      const [row] = sending;
+      assert.ok(table.split("\n").includes(row), `${lock}: the row is in "What she says, and what to run"`);
+      assert.ok(row.startsWith(`${ROW_START}, or anything that matches no row |`), row);
+      assert.ok(row.includes(READ_IT), row);
+      assert.doesNotMatch(row, /`prompts/, "a file's name is not a command, and the row runs none: prompts.md does");
+      assert.ok(row.length < 400, `${lock}: ${row.length} characters`);
+      rows[lock] = row;
+    }
+    assert.equal(rows.open, rows.strict, "the very same row in both locks");
+  });
+
+  it('"Guide her" no longer runs guide for help; "What\'s next?", "Where was I?" and "Guide me" still do', () => {
+    const openings = {};
+    for (const [lock, skill] of Object.entries(skills())) {
+      const guide = sectionOf(skill, "## Guide her");
+      const opening = guide.split("\n").find((line) => line.trim() && !line.startsWith("#") && !line.startsWith("- "));
+      assert.ok(opening.includes(": run `guide`."), opening);
+      for (const words of ['"What\'s next?"', '"Where was I?"', '"Guide me"']) assert.ok(opening.split(": run")[0].includes(words), `${lock}: ${words}`);
+      assert.doesNotMatch(opening, /help/i, opening);
+      assert.doesNotMatch(guide, /for help/, lock);
+      openings[lock] = opening;
+    }
+    assert.equal(openings.open, openings.strict);
+  });
+
+  it("both CLAUDE files send what the folder can't do to the skill's rule, and neither sends her to Jason for it", () => {
+    const claude = { strict: strict["CLAUDE.md"], open: openFiles()["CLAUDE.md"] };
+    assert.ok(claude.strict.split("\n").includes("- For anything this folder cannot do, follow the brimm-edit skill's rule for what matches no row."), claude.strict);
+    assert.ok(claude.open.split("\n").includes("- For anything this folder refuses, follow the brimm-edit skill's rule for what matches no row."), claude.open);
+    for (const [lock, text] of Object.entries(claude)) {
+      assert.ok(!text.includes("suggest she asks Jason"), lock);
+      assert.equal(text.split("rule for what matches no row").length, 2, `${lock}: said once`);
+    }
+  });
+
+  it("prompts.md holds each rule once, in the spec's order for what matches no row", () => {
+    assert.equal(md.split("\n")[0], "# Prompt cards, and what matches no row");
+    for (const [name, rule] of Object.entries(RULES)) assert.equal(md.split(rule).length, 2, `${name}: "${rule}" is there once`);
+    const at = (name) => md.indexOf(RULES[name]);
+    assert.ok(at("notHere") < at("like") && at("like") < at("none") && at("none") < at("question") && at("question") < at("lane") && at("lane") < at("route"), "not here, then a card of what she meant, then one question and a card a step");
+    for (const line of md.split("\n")) assert.ok(line.length < 600, `${line.length} characters`);
+  });
+
+  it("prompts.md runs only the forms of prompts edit.js takes, names no other command and no path", () => {
+    const spans = commandsIn(md);
+    assert.ok(spans.length >= 6, spans.join(" | "));
+    for (const span of spans) {
+      assert.ok(COMMAND_NAMES.includes(span.split(" ")[0]), `prompts.md runs "${span}", which edit.js does not have`);
+      assert.ok(FORMS.some((form) => form.test(span)), `"${span}" is not a form of prompts`);
+    }
+    for (const form of ["prompts", 'prompts "<video>"', 'prompts like "<say>"', "prompts not", 'prompts not "<key>"', "prompts page"]) assert.ok(spans.includes(form), form);
+    assert.ok(HELP.includes('node edit.js prompts ["<video>"] [like "<say>" ["<say>" "<say>"]] | not ["<key>"] | page'), "the forms are edit.js's");
+    assert.doesNotMatch(md, /[/~]|\.js\b|--[a-z]|\{\{/, "no path, no program, no flag");
+  });
+
+  it("keeps both skills under 270 lines and 600 characters a line, with the row in", () => {
+    for (const [lock, skill] of Object.entries(skills())) {
+      assert.ok(skill.split("\n").length < 270, `${lock}: ${skill.split("\n").length} lines`);
+      for (const line of skill.split("\n")) assert.ok(line.length < 600, `${lock}: ${line.length} characters`);
+    }
+  });
+});
+
 describe("her folder's CLAUDE.md and skill under the open lock (design 2026-10-26, section 7)", () => {
   // The open lock's CLAUDE.md and skill are files of their own (studio/CLAUDE-open.md, studio/SKILL-open.md): the strict lock's are
   // kept as they are, so that a Mac with the strict lock, as both are until Jason opens one, keeps today's folder.
@@ -1664,7 +1780,7 @@ describe("her folder's CLAUDE.md and skill under the open lock (design 2026-10-2
     const md = openFiles()["CLAUDE.md"];
     for (const words of ["brimm-edit skill", "graphics, research, writing, other programs", "only through BRIMM Video Studio's commands", "Nothing here posts, sends or publishes anything.",
       "~/BRIMM Video Workshop", "printf", "python3 -c", "node -e", "base64 -d", "never a heredoc", "cat", "Claude's own Write, Edit and Read do not work in the workshop", "When a command's long output is saved to a file, read that file with `cat` or `head`, never with Claude's own Read.", "posted by hand", "never go into a web search, a picture's description, a drawing or the workshop",
-      "Never rate, report or share a chat about a session", "a chat that has a session's teachings is for BRIMM Video Studio only", "Never show her command names, paths or flags.", "suggest she asks Jason"]) assert.ok(md.includes(words), words);
+      "Never rate, report or share a chat about a session", "a chat that has a session's teachings is for BRIMM Video Studio only", "Never show her command names, paths or flags.", "follow the brimm-edit skill's rule for what matches no row"]) assert.ok(md.includes(words), words);
     assert.ok(!md.includes("do not run any other program"), md);
     assert.ok(!md.includes("write a file with Write"), md);
     assert.ok(!md.includes("{{"), md);

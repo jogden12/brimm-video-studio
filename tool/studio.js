@@ -1,6 +1,7 @@
 // Sallie's folder for Claude, ~/BRIMM Video Studio, on this Mac's own disk: her sessions in the Claude app run there. It
 // holds a CLAUDE.md, the folder's settings for Claude Code, the brimm-edit skill (with script.md beside its SKILL.md: the route from a
-// script she has to a plan, PR H4), Pictures/ for her own pictures and Scripts/ for her scripts. The
+// script she has to a plan, PR H4; and prompts.md: her prompt cards and what matches no row), Pictures/ for her own pictures and
+// Scripts/ for her scripts. The
 // settings let her session run brimm-video's edit.js and nothing else: they deny the editing and web tools, turn the Auto
 // and Bypass modes off, and run a guard hook before every tool call, which also keeps reads inside the folder. The hook
 // answers in every mode, which a mode alone does not: a mode picked in the Code tab overrides the folder's default. So the
@@ -237,7 +238,10 @@ export function studioFiles({ checkout, node, folder, lock = "strict", facts }) 
     ".claude/settings.json": JSON.stringify(open ? openSettingsOf({ checkout, node, folder, facts }) : settingsOf({ checkout, node, folder }), null, 2) + "\n",
     ".claude/skills/brimm-edit/SKILL.md": filled(open ? "SKILL-open.md" : "SKILL.md", { checkout, node }),
     // The route from a script she has to a plan (PR H4): the skill's rows send Claude to read it, beside SKILL.md. The same file under either lock.
-    ".claude/skills/brimm-edit/script.md": filled("script.md", { checkout, node })
+    ".claude/skills/brimm-edit/script.md": filled("script.md", { checkout, node }),
+    // Her prompt guide (spec 2026-12-10-prompt-guide-design): help, the guide page and what matches no row. One row of the skill sends
+    // Claude to read it, beside SKILL.md, as script.md is read. The same file under either lock.
+    ".claude/skills/brimm-edit/prompts.md": filled("prompts.md", { checkout, node })
   };
 }
 
