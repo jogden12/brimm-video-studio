@@ -719,6 +719,19 @@ describe("what the app is given to start from (5.8)", () => {
   it("refuses a cut plan whose words are not the transcript's", () => {
     assert.throws(() => cutSuggestions(PLAN, transcriptJson(WORDS.slice(1), [])), /words/);
   });
+  it("gives each cut the edges the plan moved into the gaps the sound shows, not where the words' times put them (spec 2026-12-10)", () => {
+    // "So the" is a false start, timed to 0.4 and begun again at 0.9. The sound hears "the" drawn out to 0.7, and the words again
+    // from 0.9: the cut ends at 0.7, in the gap, where the words' times alone would end it at 0.6, before "the" is done.
+    const words = [{ w: "So", start: 0, end: 0.2 }, { w: "the", start: 0.2, end: 0.4 }, ...["So", "the", "first", "thing", "is", "cost."].map((w, i) => ({ w, start: Math.round((0.9 + i * 0.2) * 1000) / 1000, end: Math.round((1.1 + i * 0.2) * 1000) / 1000 }))];
+    const pauses = [[0.4, 0.9]];
+    const frames = Array.from({ length: 105 }, (_, f) => (f * 0.02 < 0.7 - 1e-9 || f * 0.02 >= 0.9 - 1e-9 ? -20 : -60));
+    const plain = cutPlan(phrasesOf(words, pauses), { duration: 2.1, pauses });
+    const heard = cutPlan(phrasesOf(words, pauses), { duration: 2.1, pauses, sound: { frames, level: -45, shift: 0 } });
+    const cutsOf = (plan) => cutSuggestions(plan, transcriptJson(words, [])).suggestions.map((s) => [s.from, s.to, s.start, s.end, s.kind]);
+    assert.deepEqual(cutsOf(plain), [["w0", "w1", 0, 0.6, "false start"]]);
+    assert.deepEqual(cutsOf(heard), [["w0", "w1", 0, 0.7, "false start"]]);
+    assert.deepEqual(cutsOf(heard).map(([, , start, end]) => [start, end]), heard.ranges.filter((r) => !r.keep).map((r) => [r.start, r.end]));
+  });
   it("brimm/reel-suggestions.json has stretches, ids, title, first and last words, and why", () => {
     assert.deepEqual(reelSuggestions(REELS, transcript), {
       version: 1, clock: "recording",

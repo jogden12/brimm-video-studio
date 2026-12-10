@@ -403,7 +403,8 @@ export const transcriptJson = (words, spellings = []) => {
 /** brimm/cut-suggestions.json (5.8): what the cut plan cuts, as the rules decided and Claude changed them, in time order:
     {n, from, to, start, end, kind, why, by}. There is one suggestion for each cut range of the plan (cuts.js rangesOf), with the
     range's own `start`, `end`, `kind` and `why`: a cut that holds words covers the whole range, never only its words' own times,
-    which a transcriber can stretch over a stretch with no words in it. `from` and `to` are the ids in transcript.json of the first
+    which a transcriber can stretch over a stretch with no words in it. The import moved the edges of the rules' ranges into the gaps
+    between words that the sound shows (cuts.js cutPlan, spec 2026-12-10), so a suggestion starts and ends in a gap. `from` and `to` are the ids in transcript.json of the first
     and last words of the range's phrases that hold words, or null for a cut that holds none (a silence: the opening, a shortened
     pause). The plan's phrases split the episode's words in order (cuts.js phrasesOf), and a word's id is its place in them, so each
     phrase's words are found by counting, never by their times, which two words can share. A plan that does not hold the
