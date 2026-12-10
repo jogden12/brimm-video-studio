@@ -2,6 +2,15 @@
 
 Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cutout, effects, C11 and RK21 sections only, and the final render's follow-up), and their merges and release 1 that evening, at main 2d81651, and the review's fix pull request after it (merged as #83 on 3 December) and its follow-up's branch; the release 2 section, and #83's merge, were brought up to date on 2026-12-03, and so was the #85 section (its merge, and release 2's taking it in), and the worker's sign-in section (RK7-11) was added, and later its merge (#86); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
+## 2026-12-10: Reel Kit offered after intake, on `claude/reel-kit-offer`, PR open, not merged
+
+- Why: Jason's 5 iPhone clips were offered only HyperFrames or "hand it off as it is" after their spellings card; Reel Kit was never named. He asked for raw on-camera episodes too.
+- Built: `guide.js` `kitOffer`/`kitOfferCard`/stage `kit-offer`, printed as `Next card: {…}` under the video by `guide` and after `spell … offers`; edit.js reads `reelKitReady` once a pass (`kitReadyOf`, stand-in `ctx.deps.reelKitReady`). Her skill asks it word for word. Card words approved by Jason as written, 10 Dec.
+- When: Reel Kit set up, version 2, a clip or raw episode seen upright by the import, spellings answered, no Reel Kit edit, HyperFrames not opened, no hand-off. A clip keeps its file's name; a raw episode names first.
+- Jason's call, 10 Dec: a video seen wide (most raw takes) keeps today's words and gets no card, since Reel Kit refuses it as a main video. Deferred minor: the guide pass after a spellings answer has no try/catch.
+- Open: his yes to merge, then the release and her folder's rewrite.
+- Next: the prompt-guide design (Studio's own guide page with a flowchart, one list file, prompt cards, never-list replies), approach 1, approved in outline 10 Dec; no design doc yet.
+
 ## 2026-12-10: rough-cut joins, on `claude/rough-cut-joins`, PR open, not merged
 
 - Why: Jason heard repeated syllables and too much silence cut. A measurement of the 22 October recording and a listening test (artifact "Rough-cut listening test") found the HyperFrames agent's edit kept 0 to 0.16 s of quiet at a join, cut while she spoke at five places, and left seven 0.15 s pieces between cuts. Jason preferred the gentler version at all 7 places. Spec: `docs/superpowers/specs/2026-12-10-rough-cut-joins-design.md`.

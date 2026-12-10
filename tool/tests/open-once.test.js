@@ -616,6 +616,26 @@ describe("opening by itself waits for the spellings card", () => {
     assert.equal(r.said[r.said.length - 1], ALONE);
     t.done();
   });
+  it("S3b on a Mac whose Reel Kit is set up, her answer with the marker prints no Reel Kit card: it opens in HyperFrames, as she asked (spec 2026-12-10)", async () => {
+    const { t } = kept({ answered: false });
+    t.ctx.deps.reelKitReady = () => true;
+    writeSettings(t.home, { handoffVersion: 2 });
+    putMarker(t);
+    const r = await on(t.ctx.deps, "spell", FOLDER, "offers", "none");
+    assert.equal(r.code, 0, r.text);
+    assert.doesNotMatch(r.text, /Next card:/);
+    assert.equal(r.said[r.said.length - 1], ALONE);
+    t.done();
+  });
+  it("S3c on a Mac whose Reel Kit is set up, her answer with no marker prints the Reel Kit card for a video seen upright (spec 2026-12-10)", async () => {
+    const { t } = kept({ answered: false, base: { ...RAW, answer: { ...RAW.answer, seen: "upright, 0:23" } } });
+    t.ctx.deps.reelKitReady = () => true;
+    writeSettings(t.home, { handoffVersion: 2 });
+    const r = await on(t.ctx.deps, "spell", FOLDER, "offers", "none");
+    assert.equal(r.code, 0, r.text);
+    assert.match(r.said[r.said.length - 1], /^Next card: \{"questions":\[\{"question":"What next for /);
+    t.done();
+  });
   it("S4 her answer with no marker starts nothing and adds no line", async () => {
     const { t } = kept({ answered: false });
     const r = await on(t.ctx.deps, "spell", FOLDER, "offers", "none");

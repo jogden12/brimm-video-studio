@@ -637,6 +637,9 @@ function videoNext(facts, notes, now) {
   // A raw video or an iPhone clip with a Reel Kit edit (plan Task 20): its edits' steps, around its main video's own, before the hand-off. A Reel Kit
   // part is never sent to HyperFrames' steps, which `app` refuses for it.
   if (raw || clip) {
+    // Reel Kit offered first, its intake done and nothing picked yet (spec 2026-12-10).
+    const offer = kitOfferStep(facts);
+    if (offer) return offer;
     const kit = kitBeforeHandOff(facts, () => mainStep(facts, raw));
     if (kit) return kit;
     return mainStep(facts, raw);
@@ -669,6 +672,59 @@ function clipStep(facts) {
   if (facts.app) return toDo("clip-next", facts.v2 ? `${edit} Or say "hand it off" to hand it off as it is.` : `${edit} Handing it off as it is waits until this Mac hands off version 2: ask Jason.`);
   return facts.v2 ? toDo("clip-next", 'Say "hand it off" to hand it off as it is.') : toDo("waits-v2", WAITS_V2);
 }
+
+/** Whether an iPhone clip or a raw episode is offered a Reel Kit edit first, its intake done (spec 2026-12-10, reel-kit-offer-after-intake): "clip",
+    "raw", or null. Only on a Mac whose Reel Kit is set up (`kitReady`, edit.js reads reel-kit-install.js reelKitReady) and that hands off version 2,
+    where a rendered edit can be handed off (kitBeforeHandOff). A raw episode counts as on camera: Studio has no check for it, and reel-kit-project.js
+    modeLeans takes a raw video as a sit-down take. Not once a Reel Kit edit of it is asked for, its project opened or exported in HyperFrames, or its
+    video for HyperFrames being made (she has picked HyperFrames); nor while its name is still to come, or anything holds it up. A fact that is
+    absent reads as false. */
+export function kitOffer(facts) {
+  const raw = facts.kind === "raw";
+  const clip = facts.kind === "short video";
+  // Only a video the import saw upright: Reel Kit refuses any other as a main video (reel-kit-project.js startWhy), and a clip keeps its
+  // file's name, which it needs no other for (a raw episode is asked its name first).
+  if (facts.kitReady !== true || facts.v2 !== true || !(raw || clip) || facts.explainer || facts.upright !== true) return null;
+  if (!facts.offersAnswered || facts.handoff || (raw && facts.placeholder) || kitEditsOf(facts).length) return null;
+  if ((facts.project && (facts.project.opened || facts.project.exported)) || facts.copy) return null;
+  if (facts.gated || facts.elsewhere || facts.onOtherMac || facts.finishRunning || facts.checking || facts.lateProblem === true) return null;
+  return raw ? "raw" : "clip";
+}
+
+/** What the offer says, as its hint, by what the video is: the mode the kind of video leans to (modeLeans), said and never chosen. */
+const KIT_LEAN = { clip: "lo-fi suits an iPhone clip", raw: "hi-fi suits a sit-down take" };
+
+/** The step of a video offered a Reel Kit edit first (kitOffer), or null: Reel Kit, then HyperFrames where this Mac's settings have the app on,
+    then, for a clip, handing it off as it is. */
+function kitOfferStep(facts) {
+  const which = kitOffer(facts);
+  if (!which) return null;
+  const kit = `Say "make a Reel Kit edit" for Reel Kit (${KIT_LEAN[which]})`;
+  if (which === "raw") return toDo("kit-offer", facts.app ? `${kit}, or "open it in HyperFrames" to edit it there.` : `${kit}.`);
+  return toDo("kit-offer", facts.app ? `${kit}. Or open it in HyperFrames to edit it, then export it on this Mac and say "hand it off". Or say "hand it off" to hand it off as it is.` : `${kit}, or "hand it off" to hand it off as it is.`);
+}
+
+/** The line her chat asks as it is, on one card: what the guide prints, then the card as JSON. */
+export const NEXT_CARD = "Next card: ";
+
+/** The card for a video offered a Reel Kit edit first (kitOffer), as AskUserQuestion's questions, or null: "What next for <name>?", answered by
+    Make a Reel Kit edit (with the mode its kind leans to beside it), Open it in HyperFrames where the app is on, Hand it off as it is for a clip, and
+    Not now. Her skill asks it word for word. */
+export function kitOfferCard(facts) {
+  const which = kitOffer(facts);
+  if (!which) return null;
+  const lean = KIT_LEAN[which];
+  const options = [
+    { label: "Make a Reel Kit edit", description: `${lean[0].toUpperCase()}${lean.slice(1)}.` },
+    ...(facts.app ? [{ label: "Open it in HyperFrames", description: "" }] : []),
+    ...(which === "clip" ? [{ label: "Hand it off as it is", description: "" }] : []),
+    { label: "Not now", description: "" }
+  ];
+  return { questions: [{ question: `What next for ${facts.name}?`, header: "Next", multiSelect: false, options }] };
+}
+
+/** The card line under a video at the Reel Kit offer, or none. */
+const cardLines = (facts, next) => (!next.done && next.stage === "kit-offer" ? [`${NEXT_CARD}${JSON.stringify(kitOfferCard(facts))}`] : []);
 
 /** Whether a session after all still owes BRIMM Ops its withdrawal: its empty revision is still to be written, or its
     hand-off's next step is the withdrawal. Until then BRIMM Ops keeps the session's words. */
@@ -756,7 +812,7 @@ export function overviewLines({ drop, items, old, unreadable = false, local = fa
     `Your drop folder: ${drop}`,
     ...(unreadable ? [dropUnreadable(drop)] : []),
     ...(access ? [access] : []),
-    ...(under.length ? ["Under way:", ...under.flatMap(({ facts, next, also = [] }) => [`  ${facts.name}: ${next.text}`, ...also.map((line) => `    ${line}`)])] : unreadable || access ? [] : local ? [NOTHING_UNDER_WAY, AIRDROP] : [NOTHING_UNDER_WAY]),
+    ...(under.length ? ["Under way:", ...under.flatMap(({ facts, next, also = [] }) => [`  ${facts.name}: ${next.text}`, ...[...cardLines(facts, next), ...also].map((line) => `    ${line}`)])] : unreadable || access ? [] : local ? [NOTHING_UNDER_WAY, AIRDROP] : [NOTHING_UNDER_WAY]),
     ...(old > 0 ? [`${old} ${old === 1 ? "video" : "videos"} from before the switch ${old === 1 ? "is" : "are"} not guided.`] : [])
   ];
 }
@@ -766,7 +822,7 @@ export function overviewLines({ drop, items, old, unreadable = false, local = fa
 export function videoLines({ facts, next, also = [] }) {
   if (next.done) return [`${facts.name} is done: nothing is left to do for it.`];
   const lines = [`${facts.name}: ${next.text}`];
-  return [...(next.stage === "ops" ? [...lines, `Then: ${next.after || "that is the last step."}`, `Step: ${next.step}`] : lines), ...also];
+  return [...(next.stage === "ops" ? [...lines, `Then: ${next.after || "that is the last step."}`, `Step: ${next.step}`] : lines), ...cardLines(facts, next), ...also];
 }
 
 /** How long `guide wait` waits at most for a change in what the guide says, under the Code tab's two minutes, and how often it

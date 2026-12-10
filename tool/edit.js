@@ -125,7 +125,8 @@ import { NO_RECEIPT, cardOf, expectedAnswers, notSessionCardOf, receiptWhy, sess
 import { isRunning, lastLine, lockFile, runProgram } from "./run.js";
 import { DOWNLOADS_SAY_MS, LOOK_ASKED, LOOK_AT_WORK, UNSEEN_MS, accessLine, blocksDrop, saysInEpisodes, saysInOverview, stepLine, findingOf, lookerOf, placeWordsOf, readAccess, switchFor } from "./access.js";
 import { askDialog } from "./dialog.js";
-import { NOT_SET_UP, OPS_APP, ZOOM_WORDS, WAIT_MS, POLL_MS, dropWords, dropUnreadable, noteAfter, nextFor, ordered, findIn, overviewLines, videoLines, signatureOf, readyIn, roughIn, copyIn, apart, COMING, TELL_MS, TELL_POLL_MS, trailOf, follow, told, stillLine, reelKitEdits } from "./guide.js";
+import { NOT_SET_UP, OPS_APP, ZOOM_WORDS, WAIT_MS, POLL_MS, dropWords, dropUnreadable, noteAfter, nextFor, ordered, findIn, overviewLines, videoLines, signatureOf, readyIn, roughIn, copyIn, apart, COMING, TELL_MS, TELL_POLL_MS, trailOf, follow, told, stillLine, reelKitEdits, kitOfferCard, NEXT_CARD } from "./guide.js";
+import { reelKitReady } from "./reel-kit-install.js";
 import { readGuideNotes, writeGuideNotes } from "./guide-note.js";
 import { NOT_SET_UP as APP_NOT_SET_UP, KEPT as PROJECT_KEPT, byReelKit, projectDirOf, clipFolders, clipTrouble, clearOpensAfterSpellings, copyAtWork, copyIsMade, footageFailed, guidanceOf, isMain as inUse, mainState, markOpensAfterSpellings, opensAfterSpellingsOf, mediaOf, notWholeYet, openByItself, openInApp, plainName, projectOnAnotherMac, waitsForSpellings, whenReadyLockOf } from "./app.js";
 import { VOICEOVER, projectCues } from "./project.js";
@@ -144,7 +145,7 @@ import { footageAsked, footageCards, footageCounts, footageFor, labelOf as partL
 import { afterJoin, joinRun } from "./join.js";
 import { reelkitCommand } from "./reel-kit-commands.js";
 import { processStart, queuedFor, queuedOf, statusOf, wasOpened } from "./reel-kit-worker.js";
-import { projectFolderOf, readState, slugOf } from "./reel-kit-project.js";
+import { projectFolderOf, readState, seenUpright, slugOf } from "./reel-kit-project.js";
 import { renderWhy, renderedChanged, renderingBy } from "./reel-kit-render.js";
 import { footageToUse, footageWithheld, planProject } from "./plan-project.js";
 import { ON_OTHER_MAC, ORIGINALS_FOLDER, fileAt, filePlace, folderAt, keptOnAMac, notWholeHere, onOtherMac, recordingAt, recordingStat, roleOf } from "./where.js";
@@ -4769,6 +4770,12 @@ async function answerOffers(ctx, found, words) {
   const later = recordKind(record) === "raw" ? "Its hand-off is made when it is finished." : isClip(record) && !opensNow ? clipNext(ctx, found, record) : "";
   const code = await saveSpellings(ctx, found, next, done, { set: { offers: { ...record.offers, answered: answer } }, later });
   if (typeof ctx.deps.saved === "function") ctx.deps.saved();
+  // Reel Kit offered first, now that its intake is done (spec 2026-12-10): the card her chat asks, as the guide gives it for this video. Not for a
+  // video kept on this Mac that she asked to open in HyperFrames, which opens by itself now; and the guide is read only where Reel Kit is set up.
+  if (code === 0 && !(keptOnAMac(record) && existsSync(marker)) && kitReadyOf(ctx)) {
+    const item = guideItems(ctx).items.find((i) => i.record && i.record.id === record.id);
+    if (item && !item.next.done && item.next.stage === "kit-offer") ctx.say(`${NEXT_CARD}${JSON.stringify(kitOfferCard(item.facts))}`);
+  }
   if (code === 0 && keptOnAMac(record) && existsSync(marker)) {
     if (mainState(ctx, { found, record }) !== "whole") {
       // A run may still hold its lock, on its way to end; it is given up to 10 s. If it is holding still, that run is the one opening it.
@@ -6775,6 +6782,8 @@ function guideFacts(ctx, e, links, rates, notes, downloads, footageIn) {
     v2,
     app: Boolean(appOf(ctx.settings)),
     placeholder: r.name.placeholder === true,
+    // Whether the import saw it upright, as Reel Kit's main video must be: the Reel Kit offer's (spec 2026-12-10).
+    upright: seenUpright(r) === true,
     explainer: isFromPlan(r) && r.planned.route === "explainer",
     editedInFinalCut: kind === "raw" && everShownInFinalCut(r),
     finishRunning: running === "finish",
@@ -6930,8 +6939,20 @@ const ON_THE_CHECK = "You do not need to wait for it. A spelling and handing it 
     is that page's, or it has none; one whose step is brimm-video's or hers (held as a session, conflicted) stays. A video whose finish only waits for its late check (`facts.checking`) says after the guide's lines
     when Studio checks Dropbox's copies and what it then takes away, and that she need not wait for it (`also`). Her notes, the
     versions of every video and this Mac's measured speeds are read once. */
+/** Whether this Mac's Reel Kit is set up (reel-kit-install.js reelKitReady), for the guide's Reel Kit offer (spec 2026-12-10): a test gives a
+    stand-in, `ctx.deps.reelKitReady`. One that cannot be read is not set up. */
+function kitReadyOf(ctx) {
+  try {
+    return (typeof ctx.deps.reelKitReady === "function" ? ctx.deps.reelKitReady(ctx.home) : reelKitReady(ctx.home, { alive: ctx.alive })) === true;
+  } catch {
+    return false;
+  }
+}
+
 function guideItems(ctx) {
   const notes = readGuideNotes(ctx.home);
+  // Whether Reel Kit is set up here, read once for the pass (spec 2026-12-10, the Reel Kit offer).
+  const kitReady = kitReadyOf(ctx);
   const links = linksOf(ctx.root);
   const rates = readRates(progressFolder(ctx.home));
   // Downloads is listed once for the pass, by the first video that looks in it for an export, and given to every other (exports.js downloadsOnce;
@@ -6958,7 +6979,7 @@ function guideItems(ctx) {
       old += 1;
       continue;
     }
-    const facts = guideFacts(ctx, e, links, rates, notes, downloads, footageIn);
+    const facts = { ...guideFacts(ctx, e, links, rates, notes, downloads, footageIn), kitReady };
     // A plan that has a part which shows a client says, after its step, which are waiting for the client's agreement.
     const waiting = facts.planned && Array.isArray(facts.planned.waiting) ? facts.planned.waiting.map((label) => `${label} shows a client: it stays out until you say "the client agreed".`) : [];
     items.push({ facts, next: nextFor(facts, notes, ctx.now()), folder: e.folder, record: r, also: [...waiting, ...(facts.checking ? [`${checkSentence(facts.checking)} ${ON_THE_CHECK}`] : []), ...(problemOf.has(r.id) ? [ORIGINALS_PROBLEM(facts.name)] : []), ...(listsOriginal(r) && recordingHeld(links, { folder: e.folder, record: r }) ? [ORIGINALS_SESSION(heldName(r))] : [])] });
