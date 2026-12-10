@@ -7,7 +7,8 @@ Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cu
 - Why: Jason's 5 iPhone clips were offered only HyperFrames or "hand it off as it is" after their spellings card; Reel Kit was never named. He asked for raw on-camera episodes too.
 - Built: `guide.js` `kitOffer`/`kitOfferCard`/stage `kit-offer`, printed as `Next card: {…}` under the video by `guide` and after `spell … offers`; edit.js reads `reelKitReady` once a pass (`kitReadyOf`, stand-in `ctx.deps.reelKitReady`). Her skill asks it word for word. Card words approved by Jason as written, 10 Dec.
 - When: Reel Kit set up, version 2, a clip or raw episode seen upright by the import, spellings answered, no Reel Kit edit, HyperFrames not opened, no hand-off. A clip keeps its file's name; a raw episode names first.
-- Open (Jason's call): the final review found Reel Kit refuses a main video not seen upright, so a wide raw take (most of them) gets no card. Offering a Reel Kit edit of a Reel for a wide episode instead is the alternative. Deferred minor: the guide pass after a spellings answer has no try/catch.
+- Jason's call, 10 Dec: a video seen wide (most raw takes) keeps today's words and gets no card, since Reel Kit refuses it as a main video. Deferred minor: the guide pass after a spellings answer has no try/catch.
+- Open: his yes to merge, then the release and her folder's rewrite.
 - Next: the prompt-guide design (Studio's own guide page with a flowchart, one list file, prompt cards, never-list replies), approach 1, approved in outline 10 Dec; no design doc yet.
 
 ## 2026-12-10: rough-cut joins, on `claude/rough-cut-joins`, PR open, not merged
