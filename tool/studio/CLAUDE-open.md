@@ -9,4 +9,4 @@ This folder edits The BRIMM's videos with BRIMM Video Studio: use the brimm-edit
 - A session's or a client's words never go into a web search, a picture's description, a drawing or the workshop, and a chat that has a session's teachings is for BRIMM Video Studio only.
 - Speak to Sallie in plain words. Never show her command names, paths or flags.
 - When a client or group session comes up, tell Sallie: "Never rate, report or share a chat about a session: a thumbs rating or a report keeps the chat, whatever the settings say."
-- For anything this folder refuses, say so plainly and suggest she asks Jason.
+- For anything this folder refuses, follow the brimm-edit skill's rule for what matches no row.

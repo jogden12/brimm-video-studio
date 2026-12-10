@@ -119,6 +119,8 @@ const TODAY_ASKED = {
   ideas: [],
   // The guide, new since the switch: tests/edit-guide.test.js pins its words.
   guide: [],
+  // The prompt guide, new with it (spec 2026-12-10): tests/edit-prompts.test.js pins its words.
+  prompts: [],
   // The app, new with Studio: tests/edit-app.test.js pins its words, and tests/edit-app-history.test.js those of `app … what-happened`
   // and `app … versions`. The walk below runs both for a video waiting for its answer and for a session.
   app: [],
@@ -1285,6 +1287,8 @@ describe("the walk: every command, for a video imported lightly from a file name
     principles: [[label], [label, "keep", "1"], [label, "recurring", "drop", "1"], []],
     ideas: [[label], [label, "edit", "1", "--words", "x"], []],
     guide: [[], [label], [label, "show"], [label, "done", "taken"], [label, "finished"], [label, "tell"], ["drop"], ["drop", "zoom"], ["page"], ["wait"]],
+    // The prompt guide (spec 2026-12-10) finds a video as the guide does, by the names the guide gives it.
+    prompts: [[], [label], [label, "like", "What's waiting?"], ["like", "What's waiting?"], ["not"], ["not", "post"], ["page"]],
     app: [[label], [label, "what-happened"], [label, "versions"], [label, "reel", "1"], [], ["2026"], ["nothing fits this"]],
     refs: [[], ["look", "blue carousel"], ["use", label, "blue carousel"], ["use", label, "blue carousel", "reel", "1"], ["use", "nothing fits this", "blue carousel"], ["use"]],
     plan: [["new", label], ["new", "Why", "--explainer"], [label], [label, "drop"], [label, "set", "--line", "x"], [label, "script"], [label, "agreed", label], [label, "join"], [label, "join", label], ["nothing fits this"], []],

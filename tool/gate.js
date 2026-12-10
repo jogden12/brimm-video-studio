@@ -12,7 +12,7 @@ import { isPlannedRecord, kindOf, shownName } from "./episode.js";
 
 /** The commands that name no episode: their output is built from labels alone, and is not gated here. `reelkit` is not among them: only
     some of its words name no episode (REELKIT_UNSCOPED, namesNoEpisode), and every other word of it names one and is gated. */
-export const UNSCOPED = ["episodes", "status", "behind", "update", "retry", "look", "guide"];
+export const UNSCOPED = ["episodes", "status", "behind", "update", "retry", "look", "guide", "prompts"];
 /** The words of `reelkit` that name no episode (plan Tasks 6, 11 and 13): `install "<download>"` (and its detached half, `--now install`),
     `status` with nothing after it, which says how Reel Kit's own setup on this Mac is going, and `style`, her style pack. Every other word
     of it (`start`, `status "<episode>"`, `note`, `go`, `revise`, `resume`, `storyboard`, and the detached half `--now <folder> …`)

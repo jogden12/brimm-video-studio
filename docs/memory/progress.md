@@ -2,6 +2,10 @@
 
 Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cutout, effects, C11 and RK21 sections only, and the final render's follow-up), and their merges and release 1 that evening, at main 2d81651, and the review's fix pull request after it (merged as #83 on 3 December) and its follow-up's branch; the release 2 section, and #83's merge, were brought up to date on 2026-12-03, and so was the #85 section (its merge, and release 2's taking it in), and the worker's sign-in section (RK7-11) was added, and later its merge (#86); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
+## 2026-12-10: her prompt guide, on `claude/prompt-guide-design`, not merged
+
+- Built (spec `docs/superpowers/specs/2026-12-10-prompt-guide-design.md`): one list (`tool/prompts.js`), prompt cards, the guide page, `prompts.md` beside her skill; every line she reads approved by Jason word for word, 10 Dec (decisions.md). BRIMM Ops' guide change is on brimm-operations branch `claude/studio-prompt-guide-link` (local commit 43b957f) and merges after Studio's release.
+
 ## 2026-12-10: Reel Kit offered after intake, on `claude/reel-kit-offer`, PR open, not merged
 
 - Why: Jason's 5 iPhone clips were offered only HyperFrames or "hand it off as it is" after their spellings card; Reel Kit was never named. He asked for raw on-camera episodes too.

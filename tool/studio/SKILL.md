@@ -67,7 +67,7 @@ Then tell her what `kind` says, in plain words: when Claude reads it, or that a 
 
 ## Guide her
 
-When she says she has a video, or asks what to do, what's next, where she was, or for help, or says "guide me": run `guide`. Say only the one next step it gives, then ask; never read the list out.
+When she says she has a video, or asks what to do, or says "What's next?", "Where was I?" or "Guide me": run `guide`. Say only the one next step it gives, then ask; never read the list out.
 
 - Which first: A video waiting for her answer comes first, whatever she said. Then, when she said she has a new video, that one: say in one line how many others are under way, and that "what's next?" picks them up. When she asked what's next or where she was, the newest under way, and the others in one line.
 - A new video: ask on one `AskUserQuestion`: "Is this video a private session with a client or a group?": "Yes", "No", "It is a Zoom download". Yes: if its file's name holds the client's name, she renames it first. Then, for Yes or No, `guide drop`: tell her her drop folder is open in Finder, in the words it gives, and to drag the video in.
@@ -134,11 +134,11 @@ When she says she has a video, or asks what to do, what's next, where she was, o
 | "Look again" / "I allowed it" (the import could not look) | `look` |
 | "Update Studio" | `update`: tell her what it says, in plain words. BRIMM Video Studio keeps itself up to date, so this is only for when she asks. |
 | "Sort out the conflict" | `resolve "<episode>"`; show her the two sides in plain words; then `resolve "<episode>" --keep A` or `resolve "<episode>" --keep B` as she picks. |
+| "Help" / "I'm stuck" / "What can I say?" / "Show me the guide", or anything that matches no row | Read the file prompts.md in this skill's folder and follow it |
 
 ## More on these rows
 
 Each rule starts with the row it belongs to.
-
 - "What did Claude find?": After the reading, a video finished by your editor: `reels "<video>"` (the Reel suggestions), then the spellings card.
 - "What did Claude find?": After the reading, a video raw with retakes: `show "<video>" notes` (Claude's notes, without its line that says to ask for the ideas for graphics: they follow), `graphic "<video>" ideas` (its ideas for graphics, each shown exactly as printed, with its number and times) and `reels "<video>"`, then the spellings card (its rough cut, version 0, is open in QuickTime Player already).
 - "What did Claude find?": After the reading, an iPhone clip: the spellings card.

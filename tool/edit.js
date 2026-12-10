@@ -73,14 +73,14 @@
 // It never posts, sends or publishes anything.
 import { spawnSync } from "node:child_process";
 import { promises as dns } from "node:dns";
-import { appendFileSync, chmodSync, constants as fsConstants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statfsSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, constants as fsConstants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statfsSync, statSync, writeFileSync } from "node:fs";
 import { homeRefusal, studioHome } from "./home.js";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMain } from "./is-main.js";
 import { stamp, localDay } from "./shared/text.js";
 import { readEpisode, filesProblems, fileProblems, fileProblemWords, undone, writeEpisode, localStamp, acceptRev, shown as shownAt, claimed, heldElsewhere, heldText, conflictedCopies, conflictedOf, conflictedBy, recordFile, recordNumbers, otherNames, RECORD_DIR, isAnswered, isFromPlan, isPart, isPlannedRecord, shownName, currentReading, answerOf, kindOf as recordKind } from "./episode.js";
-import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess } from "./settings.js";
+import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess, settingsFile } from "./settings.js";
 import { MATCHED_SESSION, SESSION as SESSION_COMMANDS, SESSION_TAUGHT, gateFor, namesNoEpisode, heldGateFor, printWhy, noFootageWhy, gated, leftAlone, sessionNotCleared, heldName, gatedName, gatedAsOf, withShortId } from "./gate.js";
 import { isSeenLine, isZoomName, namesOf, sessionLabel, sizeText, spokenMac, unlabelled, withoutNames } from "./kinds.js";
 import { aboutLeft, progressFolder, readRates, reporter } from "./progress.js";
@@ -128,6 +128,8 @@ import { askDialog } from "./dialog.js";
 import { NOT_SET_UP, OPS_APP, ZOOM_WORDS, WAIT_MS, POLL_MS, dropWords, dropUnreadable, noteAfter, nextFor, ordered, findIn, overviewLines, videoLines, signatureOf, readyIn, roughIn, copyIn, apart, COMING, TELL_MS, TELL_POLL_MS, trailOf, follow, told, stillLine, reelKitEdits, kitOfferCard, NEXT_CARD } from "./guide.js";
 import { reelKitReady } from "./reel-kit-install.js";
 import { readGuideNotes, writeGuideNotes } from "./guide-note.js";
+import { cardFor as promptCardFor, likeCard, notHereLine, notHereList } from "./prompts.js";
+import { pageHtml } from "./prompts-page.js";
 import { NOT_SET_UP as APP_NOT_SET_UP, KEPT as PROJECT_KEPT, byReelKit, projectDirOf, clipFolders, clipTrouble, clearOpensAfterSpellings, copyAtWork, copyIsMade, footageFailed, guidanceOf, isMain as inUse, mainState, markOpensAfterSpellings, opensAfterSpellingsOf, mediaOf, notWholeYet, openByItself, openInApp, plainName, projectOnAnotherMac, waitsForSpellings, whenReadyLockOf } from "./app.js";
 import { VOICEOVER, projectCues } from "./project.js";
 import { openVoiceProject, voiceProjectWhy } from "./explainer.js";
@@ -192,6 +194,13 @@ export const HELP = `The command line for episodes on this Mac. Claude runs it f
                                         video for HyperFrames made, its finish's hand-off written, or an import, a reading
                                         or a finish that did not finish), then say it in one line. Her skill runs it in the
                                         background
+  node edit.js prompts ["<video>"] [like "<say>" ["<say>" "<say>"]] | not ["<key>"] | page
+                                        the prompt card for her newest video under way, or the one named (with none under
+                                        way, the card that starts one), printed after "Prompt card: "; with like, a card of
+                                        the one to three prompts she likely meant, each worded as the list words it, or why
+                                        not; with not, the line for something Studio never does, said as given, or alone each
+                                        one's key and asks; with page, the guide page written in this Mac's support folder
+                                        and opened in her browser. Only on a Mac that does the light import, but not and page
   node edit.js kind "<video>" finished|raw|clip|session --private yes|no [--version-of <id>|none] [--not-a-session]
                      [--again] [--clear-session] [--here]
                                         her answer to what a video is: both answers are needed, and they must agree (a
@@ -6726,7 +6735,7 @@ function guideFacts(ctx, e, links, rates, notes, downloads, footageIn) {
     const joinFailed = !hidden && !joining && readResult(ctx.home, e.name, "join")?.ok === false;
     return {
       name: hidden ? listedAs(ctx, e) : withShortId(shownName(r), r), id: r.id, aliases: [r.id, r.id.slice(-6), hidden ? gatedName(gatedRecord(e), e.held) : shownName(r), ...(hidden ? [] : [e.name])],
-      at: Date.parse(r.imported.at), mac: there, drop: null, conflicted: !there && e.read.code === "CONFLICTED", kind: null, waiting: false, heldAsSession: false, elsewhere: false, onOtherMac: Boolean(there), handoff: null, source: null,
+      at: Date.parse(r.imported.at), mac: there, drop: null, conflicted: !there && e.read.code === "CONFLICTED", kind: null, waiting: false, heldAsSession: false, elsewhere: false, onOtherMac: Boolean(there), handoff: null, source: null, reelNumbers: [],
       planned: { route: r.planned.route, voice: r.planned.voice, footage: footageCounts(parts), waiting: parts.filter((part) => waitsForClient(part, r.planned)).map((part) => part.record.label || shownName(part.record)), joining, joinFailed, set: r.planned.set !== null, project: Boolean(r.planned.project) }
     };
   }
@@ -6795,6 +6804,8 @@ function guideFacts(ctx, e, links, rates, notes, downloads, footageIn) {
     copy: way ? guideCopy(ctx, e, r, rates) : null,
     project: way && !handoff && !notes.finished[r.id] ? guideProject(ctx, e, r, downloads) : null,
     reelsExported: looksForReels ? guideReels(ctx, e, r, downloads) : [],
+    // The numbers of its Reels, for the prompt card's "Make Reel 2" (prompts.js): those she has not dropped, and none of a video the gate holds.
+    reelNumbers: hidden ? [] : (Array.isArray(r.reels) ? r.reels : []).filter((reel) => reel && reel.status !== "dropped" && Number.isInteger(reel.n)).map((reel) => reel.n),
     // Its Reel Kit edits (plan Task 20), read where the guide says them: a raw video's or an iPhone clip's before its hand-off, a finished video's
     // Reels after it; nothing of a video the gate holds, one kept on another Mac, or one she has said is finished.
     reelKit: !hidden && !there && !notes.finished[r.id] && (kind === "finished" ? Boolean(handoff) : way !== "" && !handoff) ? guideReelKit(ctx, e, r) : [],
@@ -7180,6 +7191,88 @@ export async function guideCommand(ctx, rest) {
   return 0;
 }
 
+/** What a prompt card is printed after, as the guide's card is after NEXT_CARD: her skill asks the JSON after it word for word. */
+const PROMPT_CARD = "Prompt card: ";
+const PAGE_OPEN = "The guide is open in your browser.";
+const PAGE_NOT_MADE = "The guide page could not be made on this Mac. Say it again. If it says this again, tell Jason.";
+const NO_SUPPORT = "The guide page could not be made on this Mac: tell Jason.";
+const PAGE_NOT_OPENED = "The guide could not be opened in your browser. Say it again. If it says this again, tell Jason.";
+const NOT_A_NOT_HERE = "That is not one of the things Studio never does.";
+
+/** The facts the prompt card reads of a guide item (prompts.js cardFor): its facts, at its stage; a video that is done at BRIMM Ops' last one. */
+const promptFactsOf = (item) => ({ ...item.facts, stage: item.next.done ? "done" : item.next.stage });
+
+/** This Studio's version, as the guide page names it: an installed app's version and build, or a git checkout's commit. */
+const versionWords = (ctx) => (isInstalled(ctx.build) ? `${ctx.build.version} (build ${ctx.build.build})` : `a git checkout at ${String(writerOf(ctx).commit).slice(0, 7)}`);
+
+/** `prompts page`: the guide page (prompts-page.js), written whole in the support folder's guide/ by a temporary file renamed onto index.html, so
+    that a write that fails leaves the last page as it was, and opened in her browser. The support folder holds this Mac's settings: where it is
+    not there, nothing is made, and Jason is asked. Nothing she reads names a path. */
+async function promptsPage(ctx) {
+  const support = dirname(settingsFile(ctx.home));
+  if (!statSync(support, { throwIfNoEntry: false })?.isDirectory()) return refuse(ctx, NO_SUPPORT);
+  const file = join(support, "guide", "index.html");
+  const writing = `${file}.writing`;
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(writing, pageHtml({ version: versionWords(ctx) }));
+    renameSync(writing, file);
+  } catch (e) {
+    rmSync(writing, { force: true });
+    return refuse(ctx, PAGE_NOT_MADE);
+  }
+  const opened = await (ctx.deps.run || runProgram)("/usr/bin/open", [file], { limit: UPDATE_OPEN_MS });
+  if (opened.code !== 0 || opened.outOfTime) return refuse(ctx, PAGE_NOT_OPENED);
+  ctx.say(PAGE_OPEN);
+  return 0;
+}
+
+/** `prompts ["<video>"]`, `prompts ["<video>"] like "<say>"…`, `prompts not ["<key>"]` and `prompts page` (spec 2026-12-10-prompt-guide-design):
+    the prompt card for her newest video under way (the first of the guide's order that is not done), or for the video she names, or with none
+    under way the card that starts one; with `like`, a card of the one to three prompts she likely meant, worded only from the list (prompts.js),
+    or why not; with `not`, the line for something Studio never does, or each one's key and asks; with `page`, the guide page. A card is printed
+    on one line, after PROMPT_CARD. Like `guide`, it is only for a Mac on the light import, but `not` and `page`, which read no video. */
+async function promptsCommand(ctx, rest) {
+  if (rest[0] === "page" && rest.length === 1) return promptsPage(ctx);
+  if (rest[0] === "not" && rest.length <= 2) {
+    if (rest.length === 1) {
+      for (const line of notHereList()) ctx.say(line);
+      return 0;
+    }
+    const line = notHereLine(rest[1]);
+    if (line === null) return refuse(ctx, NOT_A_NOT_HERE);
+    ctx.say(line);
+    return 0;
+  }
+  // The video's words, if any, then the prompts she meant after `like`.
+  const named = rest[0] !== "like" && rest.length > 0 ? rest[0] : null;
+  const after = named === null ? rest : rest.slice(1);
+  const says = after[0] === "like" ? after.slice(1) : null;
+  if (["page", "not"].includes(rest[0]) || (says === null ? after.length > 0 : says.length < 1 || says.length > 3)) {
+    ctx.say(HELP);
+    return 2;
+  }
+  if (!lightImport(ctx.settings)) return refuse(ctx, NOT_SET_UP);
+  const { items } = guideItems(ctx);
+  let facts = null;
+  if (named !== null) {
+    const found = findIn(items, named);
+    if (found.why) return refuse(ctx, found.why);
+    facts = promptFactsOf(found.item);
+  } else {
+    const newest = ordered(items).find((item) => !item.next.done && item.next.stage !== "done");
+    facts = newest ? promptFactsOf(newest) : null;
+  }
+  if (says === null) {
+    ctx.say(`${PROMPT_CARD}${JSON.stringify(promptCardFor(facts))}`);
+    return 0;
+  }
+  const liked = likeCard(says, facts);
+  if (liked.why) return refuse(ctx, liked.why);
+  ctx.say(`${PROMPT_CARD}${JSON.stringify(liked.card)}`);
+  return 0;
+}
+
 /** The project `refs use` copies a picture into: { dir, who } (its folder on this Mac, and how her words name it: "<episode>" or "Reel 2 of
     <episode>"), or { code } when there is none to copy into, having said why, in app's words and in app's order (the gate has asked
     already): a video her editor finished has no main project; an iPhone clip has no Reels; this Mac must be set up for HyperFrames; a
@@ -7352,7 +7445,7 @@ async function joinCommand(ctx, rest) {
 
 /** The commands, by the word a person's request is run with. `read` is a detached run's alone (`kind` and `teachings` start it),
     and so are `workcopy` (`kind` and `app` start it) and `join` (`plan … join` starts it): all three are in no help. */
-const COMMANDS = { episodes: (ctx) => episodes(ctx), guide: guideCommand, kind: kindCommand, leave: leaveCommand, which: whichCommand, read, workcopy, join: joinCommand, open, app, bring, status, retry, look, name, title, reel, reels, ask, finish, show, behind: (ctx) => behind(ctx), update: updateCommand, resolve: resolveConflict, free, spell, graphic, teachings: teachingsCommand, principles, ideas, refs, plan, footage, reelkit: (ctx, rest) => reelkitCommand(ctx, rest, { help: HELP, episodeFor, save }) };
+const COMMANDS = { episodes: (ctx) => episodes(ctx), guide: guideCommand, prompts: promptsCommand, kind: kindCommand, leave: leaveCommand, which: whichCommand, read, workcopy, join: joinCommand, open, app, bring, status, retry, look, name, title, reel, reels, ask, finish, show, behind: (ctx) => behind(ctx), update: updateCommand, resolve: resolveConflict, free, spell, graphic, teachings: teachingsCommand, principles, ideas, refs, plan, footage, reelkit: (ctx, rest) => reelkitCommand(ctx, rest, { help: HELP, episodeFor, save }) };
 /** The commands' names. Sallie's skill runs only these (tests/studio.test.js). */
 export const COMMAND_NAMES = Object.keys(COMMANDS);
 

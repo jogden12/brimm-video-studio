@@ -23,7 +23,7 @@ const OFF = { teachingsOn: false };
 
 describe("the gate's lists", () => {
   it("are the commands the design names, each list holding the one before it", () => {
-    assert.deepEqual(UNSCOPED, ["episodes", "status", "behind", "update", "retry", "look", "guide"]);
+    assert.deepEqual(UNSCOPED, ["episodes", "status", "behind", "update", "retry", "look", "guide", "prompts"]);
     // Of `reelkit`, only these words name no episode (plan Task 11): every other word of it names one and is gated.
     assert.deepEqual(REELKIT_UNSCOPED, ["install", "status", "style"]);
     assert.deepEqual(UNANSWERED, ["kind", "leave", "which", "show", "resolve"]);

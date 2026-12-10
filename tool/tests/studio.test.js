@@ -4,6 +4,7 @@
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -23,6 +24,7 @@ import { episode } from "./phase4.js";
 import { CHECKOUT, NODE, EDIT, ALLOWED, NODE_CASES, UNQUOTABLE_NODES, UNQUOTABLE_CHECKOUTS, spellingsOf, APP_NODE, OWN, REFUSED as NOT_OWN, NODE_FAULT, CHECKOUT_FAULT, strictStartsOf, tailRefusals } from "./guard-cases.js";
 import { openWorld } from "./open-world.js";
 import { lineOf, rowWithRules, rulesOf, rulesOfRow, withRules } from "./skill-rows.js";
+import { NOT_HERE, notHereLine, notHereList } from "../prompts.js";
 
 const FOLDER = "/Users/sallie/BRIMM Video Studio";
 const bash = (command) => guardDecision({ tool_name: "Bash", tool_input: { command } }, { checkout: CHECKOUT, node: NODE }).decision;
@@ -164,7 +166,7 @@ describe("her folder's settings", () => {
   });
   it("name the checkout in the skill, with its spaces, and leave no {{ }} behind", () => {
     const files = studioFiles({ checkout: CHECKOUT, node: NODE });
-    assert.deepEqual(Object.keys(files).sort(), [".claude/settings.json", ".claude/skills/brimm-edit/SKILL.md", ".claude/skills/brimm-edit/script.md", "CLAUDE.md"]);
+    assert.deepEqual(Object.keys(files).sort(), [".claude/settings.json", ".claude/skills/brimm-edit/SKILL.md", ".claude/skills/brimm-edit/prompts.md", ".claude/skills/brimm-edit/script.md", "CLAUDE.md"]);
     assert.ok(files[".claude/skills/brimm-edit/SKILL.md"].includes(EDIT));
     for (const text of Object.values(files)) assert.ok(!text.includes("{{"), text);
   });
@@ -752,7 +754,7 @@ describe("her skill, and the card she answers what a video is on (spec 2026-10-2
       "`guide drop zoom`", "`guide drop`", "`guide wait`", "`guide ops`", '`guide "<video>"`', '`guide "<video>" show`',
       "held in her drop folder: `guide drop zoom`",
       '"Done?": "Done", "Not yet", "Something\'s different"', '`guide "<video>" done <step>`', '`guide "<video>" finished`',
-      '"I posted it"', '"I\'ve done that"', '"guide me"', '"That one is all done"', '"Forget that one"',
+      '"I posted it"', '"I\'ve done that"', '"Guide me"', '"That one is all done"', '"Forget that one"',
       'tell her to choose "Client or group session" and "Yes"',
       "Claude cannot see or press anything in BRIMM Ops",
       "isn't set up for the guide yet"
@@ -1206,7 +1208,7 @@ describe("writing her folder, when it is there already in another case", () => {
 });
 
 describe("writing her folder", () => {
-  it("writes the files, script.md beside the skill, and Pictures and Scripts, and keeps whatever else is there", () => {
+  it("writes the files, script.md and prompts.md beside the skill, and Pictures and Scripts, and keeps whatever else is there", () => {
     const home = mkdtempSync(join(tmpdir(), "brimm-studio-"));
     const folder = studioFolder(home);
     assert.equal(folder, join(home, "BRIMM Video Studio"));
@@ -1216,7 +1218,7 @@ describe("writing her folder", () => {
     writeFileSync(join(folder, "Scripts", "episode 12.txt"), "her script");
     writeFileSync(join(folder, "notes.txt"), "hers");
     assert.equal(writeStudio(home, { checkout: CHECKOUT, node: NODE }), realpathSync(folder));
-    for (const f of ["CLAUDE.md", ".claude/settings.json", ".claude/skills/brimm-edit/SKILL.md", ".claude/skills/brimm-edit/script.md", "Pictures/chart.png", "Scripts/episode 12.txt", "notes.txt"]) assert.ok(existsSync(join(folder, f)), f);
+    for (const f of ["CLAUDE.md", ".claude/settings.json", ".claude/skills/brimm-edit/SKILL.md", ".claude/skills/brimm-edit/script.md", ".claude/skills/brimm-edit/prompts.md", "Pictures/chart.png", "Scripts/episode 12.txt", "notes.txt"]) assert.ok(existsSync(join(folder, f)), f);
     assert.equal(readFileSync(join(folder, "Scripts", "episode 12.txt"), "utf8"), "her script");
     const files = studioFiles({ checkout: CHECKOUT, node: NODE, folder: realpathSync(folder) });
     for (const [name, text] of Object.entries(files)) assert.equal(readFileSync(join(folder, name), "utf8"), text, name);
@@ -1527,6 +1529,189 @@ describe("a script she has, and the plan made from it: the skill's rows and scri
   });
 });
 
+describe("her prompt guide: prompts.md beside the skill, one row for help and what matches no row, and the CLAUDE lines (spec 2026-12-10-prompt-guide-design)", () => {
+  let w;
+  before(() => {
+    w = openWorld();
+  });
+  after(() => w.done());
+  const strict = studioFiles({ checkout: CHECKOUT, node: NODE });
+  const openFiles = () => studioFiles({ checkout: CHECKOUT, node: NODE, folder: w.folder, lock: "open", facts: w.facts });
+  const SKILL = ".claude/skills/brimm-edit/SKILL.md";
+  const PROMPTS_MD = ".claude/skills/brimm-edit/prompts.md";
+  const ROW_START = '| "Help" / "I\'m stuck" / "What can I say?" / "Show me the guide"';
+  const READ_IT = "Read the file prompts.md in this skill's folder and follow it";
+  const md = strict[PROMPTS_MD] ?? "";
+  const mds = () => ({ strict: md, open: openFiles()[PROMPTS_MD] ?? "" });
+  // Rule 3's last sentence is the lock's own (the final review, Important 2): the strict lock sends what is none of these to the "elsewhere"
+  // line; the open lock, whose CLAUDE.md lets Claude help with anything else, says only that this folder can't do it.
+  const ELSEWHERE = {
+    strict: 'If it is none of these, run `prompts not "elsewhere"` and say its line as given, nothing more.',
+    open: "If it is none of these, say plainly that this folder can't do that."
+  };
+  // Rule 1 ends by the lock too (Task 5): `prompts not` lists "elsewhere", whose line says Studio is only for her videos, which the open lock's
+  // CLAUDE.md does not hold to; so under the open lock rule 1 passes it over. The strict lock's rule 1 is as it was.
+  const PASS_OVER = {
+    strict: "",
+    open: ' Pass over its "elsewhere" key: in this folder, help her with what isn\'t about her videos as CLAUDE.md says.'
+  };
+  // The strict lock's prompts.md, byte for byte as it was before the open lock's rule 1 had its own ending (sha-256 of the file it writes).
+  const STRICT_SHA = "c1636330d8cf994f3ed58052b8926ecd1114b62346116e77041efdb62bc94922";
+  const skills = () => ({ strict: strict[SKILL], open: openFiles()[SKILL] });
+  // Each rule of prompts.md, as it says it: each is there once.
+  const RULES = {
+    help: '- "Help", "I\'m stuck", "What can I say?": run `prompts`, and ask the card it prints after `Prompt card:` on one `AskUserQuestion`, word for word.',
+    tapped: "- A prompt she taps is her saying it: do what its row in SKILL.md says.",
+    guide: '- "Show me the guide", tapped or said: run `prompts page`, and say its line as given.',
+    notHere: '1. If it is something Studio never does (run `prompts not` to see the list), run `prompts not "<key>"` with its key, and say the line it prints as given, nothing more.',
+    like: '2. If it is close to one to three prompts, run `prompts like "<say>"` with those prompts (up to three), each exactly as SKILL.md quotes it, and ask the card it prints, word for word.',
+    none: '"None of these", or a prompt it refuses, goes on to 3.',
+    question: "3. Otherwise, ask her in one plain sentence what she's trying to get done.",
+    lane: 'If it is her video\'s next step, or one after it on its way, lead her there one step at a time: run `prompts "<video>"` and ask its card, and after each step run it again for the next.',
+    route: 'If it is on another route (a Reel, a plan from a script, a correction), run `prompts like "<say>"` with that route\'s first prompts and ask its card.',
+    never: "Never word a card yourself: ask only the cards Studio prints, word for word.",
+    plain: "Never name a command, a path or a client to her: say what was done, in plain words."
+  };
+  /** The forms of `prompts` edit.js takes (its help, Task 3), with her words as placeholders; `prompts not` may name one of the list's keys. */
+  const FORMS = [/^prompts$/, /^prompts "<video>"$/, /^prompts like "<say>"$/, /^prompts not$/, /^prompts not "<key>"$/, /^prompts page$/, ...NOT_HERE.map((n) => new RegExp(`^prompts not "${n.key}"$`))];
+
+  it("writes prompts.md beside the skill in both locks: one file, filled, with nothing left to put in", () => {
+    for (const files of [strict, openFiles()]) {
+      assert.ok(Object.hasOwn(files, PROMPTS_MD), "prompts.md is one of her folder's files");
+      assert.ok(!files[PROMPTS_MD].includes("{{"), files[PROMPTS_MD]);
+    }
+    // The same file under either lock, but rule 3's last sentence, which is the lock's own.
+    const source = readFileSync(new URL("../studio/prompts.md", import.meta.url), "utf8").split("{{CHECKOUT}}").join(CHECKOUT).split("{{NODE}}").join(NODE);
+    const fill = (lock) => source.split("{{ELSEWHERE}}").join(ELSEWHERE[lock]).split("{{PASS_OVER}}").join(PASS_OVER[lock]);
+    assert.equal(md, fill("strict"));
+    assert.equal(openFiles()[PROMPTS_MD], fill("open"));
+    assert.equal(createHash("sha256").update(md).digest("hex"), STRICT_SHA, "the strict lock's prompts.md is unchanged");
+    const home = mkdtempSync(join(tmpdir(), "brimm-studio-prompts-"));
+    const folder = writeStudio(home, { checkout: CHECKOUT, node: NODE });
+    assert.equal(readFileSync(join(folder, PROMPTS_MD), "utf8"), md);
+    // A Read of it passes the guard, as a read of script.md beside it does.
+    const read = (file_path) => guardDecision({ tool_name: "Read", tool_input: { file_path }, cwd: folder }, { checkout: CHECKOUT, node: NODE, folder }).decision;
+    for (const path of [PROMPTS_MD, join(folder, PROMPTS_MD)]) assert.equal(read(path), "pass", path);
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  it('has one row sending help, "I\'m stuck", "What can I say?", "Show me the guide" and what matches no row to prompts.md, in both skills', () => {
+    const rows = {};
+    for (const [lock, skill] of Object.entries(skills())) {
+      const table = sectionOf(skill, "## What she says, and what to run");
+      const sending = skill.split("\n").filter((line) => line.includes("prompts.md"));
+      assert.equal(sending.length, 1, `${lock}: one line names prompts.md`);
+      const [row] = sending;
+      assert.ok(table.split("\n").includes(row), `${lock}: the row is in "What she says, and what to run"`);
+      assert.ok(row.startsWith(`${ROW_START}, or anything that matches no row |`), row);
+      assert.ok(row.includes(READ_IT), row);
+      assert.doesNotMatch(row, /`prompts/, "a file's name is not a command, and the row runs none: prompts.md does");
+      assert.ok(row.length < 400, `${lock}: ${row.length} characters`);
+      rows[lock] = row;
+    }
+    assert.equal(rows.open, rows.strict, "the very same row in both locks");
+  });
+
+  it('"Guide her" no longer runs guide for help; "What\'s next?", "Where was I?" and "Guide me" still do', () => {
+    const openings = {};
+    for (const [lock, skill] of Object.entries(skills())) {
+      const guide = sectionOf(skill, "## Guide her");
+      const opening = guide.split("\n").find((line) => line.trim() && !line.startsWith("#") && !line.startsWith("- "));
+      assert.ok(opening.includes(": run `guide`."), opening);
+      for (const words of ['"What\'s next?"', '"Where was I?"', '"Guide me"']) assert.ok(opening.split(": run")[0].includes(words), `${lock}: ${words}`);
+      assert.doesNotMatch(opening, /help/i, opening);
+      assert.doesNotMatch(guide, /for help/, lock);
+      openings[lock] = opening;
+    }
+    assert.equal(openings.open, openings.strict);
+  });
+
+  it("both CLAUDE files send what the folder can't do to the skill's rule, and neither sends her to Jason for it", () => {
+    const claude = { strict: strict["CLAUDE.md"], open: openFiles()["CLAUDE.md"] };
+    assert.ok(claude.strict.split("\n").includes("- For anything this folder cannot do, follow the brimm-edit skill's rule for what matches no row."), claude.strict);
+    assert.ok(claude.open.split("\n").includes("- For anything this folder refuses, follow the brimm-edit skill's rule for what matches no row."), claude.open);
+    for (const [lock, text] of Object.entries(claude)) {
+      assert.ok(!text.includes("suggest she asks Jason"), lock);
+      assert.equal(text.split("rule for what matches no row").length, 2, `${lock}: said once`);
+    }
+  });
+
+  it("prompts.md holds each rule once, in the spec's order for what matches no row, in both locks", () => {
+    for (const [lock, text] of Object.entries(mds())) {
+      assert.equal(text.split("\n")[0], "# Prompt cards, and what matches no row", lock);
+      const rules = { ...RULES, elsewhere: ELSEWHERE[lock] };
+      for (const [name, rule] of Object.entries(rules)) assert.equal(text.split(rule).length, 2, `${lock}: ${name}: "${rule}" is there once`);
+      const at = (name) => text.indexOf(rules[name]);
+      assert.ok(at("notHere") < at("like") && at("like") < at("none") && at("none") < at("question") && at("question") < at("lane") && at("lane") < at("route") && at("route") < at("elsewhere"), `${lock}: not here, then a card of what she meant, then one question and a card a step, then the lock's last sentence`);
+      // Rule 3 ends with the lock's sentence, on the very line.
+      assert.ok(text.split("\n").find((line) => line.startsWith(RULES.question)).endsWith(ELSEWHERE[lock]), lock);
+      for (const line of text.split("\n")) assert.ok(line.length < 600, `${lock}: ${line.length} characters`);
+    }
+  });
+
+  it('rule 3 ends by the lock: the strict lock sends what is none of these to the "elsewhere" line, the open lock only says the folder can\'t do it', () => {
+    const { strict: s, open: o } = mds();
+    assert.ok(s.includes(ELSEWHERE.strict) && !s.includes(ELSEWHERE.open), "strict: the elsewhere sentence, not the open one");
+    assert.ok(o.includes(ELSEWHERE.open) && !o.includes(ELSEWHERE.strict), "open: its own sentence, not the elsewhere one");
+    assert.ok(s.includes('`prompts not "elsewhere"`'));
+    assert.ok(!o.includes('`prompts not "elsewhere"`'), "the open lock never runs the elsewhere line");
+  });
+
+  /** What Claude does with what matches no row, read as it reads prompts.md: rule 1 runs `prompts not` and may say the line of any key that
+      list prints, but those rule 1 passes over (`Pass over its "<key>" key`); any other `prompts not "<key>"` the file runs is said too. The
+      keys whose lines Claude can come to say, and the keys rule 1 passes over. */
+  const linesReached = (text) => {
+    const ruleOne = text.split("\n").find((line) => line.startsWith("1. "));
+    const passed = [...ruleOne.matchAll(/Pass over its "([a-z-]+)" key/g)].map((m) => m[1]);
+    const listed = notHereList().map((line) => line.split(":")[0]);
+    const named = [...text.matchAll(/`prompts not "([a-z-]+)"`/g)].map((m) => m[1]);
+    return { passed, said: new Set([...listed.filter((key) => !passed.includes(key)), ...named]) };
+  };
+
+  it('rule 1 never leads the open lock to the "elsewhere" line: Claude, matching her words to the `prompts not` list, passes it over for CLAUDE.md', () => {
+    const { strict: s, open: o } = mds();
+    // The list `prompts not` prints holds "elsewhere", and its line is the one the open lock's CLAUDE.md doesn't hold to.
+    assert.ok(notHereList().includes("elsewhere: anything that isn't about your videos"), notHereList().join(" | "));
+    assert.equal(notHereLine("elsewhere"), "Studio is only for your videos. For anything else, ask Jason.");
+    const claudeOpen = openFiles()["CLAUDE.md"];
+    assert.ok(claudeOpen.includes("Claude may also help Sallie with anything else"), "the open lock's CLAUDE.md lets Claude help with anything else");
+    // The open lock: every key's line but "elsewhere" is reachable; "elsewhere" is passed over, and what it covers goes to CLAUDE.md.
+    const open = linesReached(o);
+    assert.deepEqual(open.passed, ["elsewhere"]);
+    assert.ok(!open.said.has("elsewhere"), "under the open lock Claude never says that Studio is only for her videos");
+    assert.deepEqual([...open.said].sort(), NOT_HERE.map((n) => n.key).filter((key) => key !== "elsewhere").sort(), "every other line still reached");
+    const ruleOne = o.split("\n").find((line) => line.startsWith("1. "));
+    assert.ok(ruleOne.endsWith(PASS_OVER.open), ruleOne);
+    assert.ok(ruleOne.includes("CLAUDE.md"), "what it passes over goes where the open lock's CLAUDE.md sends it");
+    // The strict lock: rule 1 passes nothing over, and "elsewhere" is said, from rule 1 and from rule 3, as before.
+    const strictly = linesReached(s);
+    assert.deepEqual(strictly.passed, []);
+    assert.deepEqual([...strictly.said].sort(), NOT_HERE.map((n) => n.key).sort());
+    assert.ok(s.split("\n").find((line) => line.startsWith("1. ")).endsWith("say the line it prints as given, nothing more."));
+  });
+
+  it("prompts.md runs only the forms of prompts edit.js takes, names no other command and no path, in both locks", () => {
+    for (const [lock, text] of Object.entries(mds())) {
+      const spans = commandsIn(text);
+      assert.ok(spans.length >= 6, `${lock}: ${spans.join(" | ")}`);
+      for (const span of spans) {
+        assert.ok(COMMAND_NAMES.includes(span.split(" ")[0]), `${lock}: prompts.md runs "${span}", which edit.js does not have`);
+        assert.ok(FORMS.some((form) => form.test(span)), `${lock}: "${span}" is not a form of prompts`);
+      }
+      for (const form of ["prompts", 'prompts "<video>"', 'prompts like "<say>"', "prompts not", 'prompts not "<key>"', "prompts page"]) assert.ok(spans.includes(form), `${lock}: ${form}`);
+      assert.doesNotMatch(text, /[/~]|\.js\b|--[a-z]|\{\{/, `${lock}: no path, no program, no flag`);
+    }
+    assert.ok(HELP.includes('node edit.js prompts ["<video>"] [like "<say>" ["<say>" "<say>"]] | not ["<key>"] | page'), "the forms are edit.js's");
+  });
+
+  it("keeps both skills under 270 lines and 600 characters a line, with the row in", () => {
+    for (const [lock, skill] of Object.entries(skills())) {
+      assert.ok(skill.split("\n").length < 270, `${lock}: ${skill.split("\n").length} lines`);
+      for (const line of skill.split("\n")) assert.ok(line.length < 600, `${lock}: ${line.length} characters`);
+    }
+  });
+});
+
 describe("her folder's CLAUDE.md and skill under the open lock (design 2026-10-26, section 7)", () => {
   // The open lock's CLAUDE.md and skill are files of their own (studio/CLAUDE-open.md, studio/SKILL-open.md): the strict lock's are
   // kept as they are, so that a Mac with the strict lock, as both are until Jason opens one, keeps today's folder.
@@ -1664,7 +1849,7 @@ describe("her folder's CLAUDE.md and skill under the open lock (design 2026-10-2
     const md = openFiles()["CLAUDE.md"];
     for (const words of ["brimm-edit skill", "graphics, research, writing, other programs", "only through BRIMM Video Studio's commands", "Nothing here posts, sends or publishes anything.",
       "~/BRIMM Video Workshop", "printf", "python3 -c", "node -e", "base64 -d", "never a heredoc", "cat", "Claude's own Write, Edit and Read do not work in the workshop", "When a command's long output is saved to a file, read that file with `cat` or `head`, never with Claude's own Read.", "posted by hand", "never go into a web search, a picture's description, a drawing or the workshop",
-      "Never rate, report or share a chat about a session", "a chat that has a session's teachings is for BRIMM Video Studio only", "Never show her command names, paths or flags.", "suggest she asks Jason"]) assert.ok(md.includes(words), words);
+      "Never rate, report or share a chat about a session", "a chat that has a session's teachings is for BRIMM Video Studio only", "Never show her command names, paths or flags.", "follow the brimm-edit skill's rule for what matches no row"]) assert.ok(md.includes(words), words);
     assert.ok(!md.includes("do not run any other program"), md);
     assert.ok(!md.includes("write a file with Write"), md);
     assert.ok(!md.includes("{{"), md);

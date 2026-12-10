@@ -1,6 +1,7 @@
 // Sallie's folder for Claude, ~/BRIMM Video Studio, on this Mac's own disk: her sessions in the Claude app run there. It
 // holds a CLAUDE.md, the folder's settings for Claude Code, the brimm-edit skill (with script.md beside its SKILL.md: the route from a
-// script she has to a plan, PR H4), Pictures/ for her own pictures and Scripts/ for her scripts. The
+// script she has to a plan, PR H4; and prompts.md: her prompt cards and what matches no row), Pictures/ for her own pictures and
+// Scripts/ for her scripts. The
 // settings let her session run brimm-video's edit.js and nothing else: they deny the editing and web tools, turn the Auto
 // and Bypass modes off, and run a guard hook before every tool call, which also keeps reads inside the folder. The hook
 // answers in every mode, which a mode alone does not: a mode picked in the Code tab overrides the folder's default. So the
@@ -57,8 +58,25 @@ export const ENVIRONMENT = data("environment.json");
     flag is outside it and every chat is loosened (R3). */
 export const APP_FLAGS = data("app-flags.json");
 
-/** A template in tool/studio/, with the checkout's path and node's put in. */
-const filled = (name, { checkout, node }) => readFileSync(new URL(`./studio/${name}`, import.meta.url), "utf8").split("{{CHECKOUT}}").join(checkout).split("{{NODE}}").join(node);
+/** A template in tool/studio/, with the checkout's path and node's put in, and any of `more` ({{KEY}} → its text) a lock gives it. */
+const filled = (name, { checkout, node }, more = {}) =>
+  Object.entries(more).reduce((text, [key, value]) => text.split(`{{${key}}}`).join(value), readFileSync(new URL(`./studio/${name}`, import.meta.url), "utf8").split("{{CHECKOUT}}").join(checkout).split("{{NODE}}").join(node));
+
+/** prompts.md's rule 3, its last sentence, by the lock (the final review of the prompt guide, Important 2): the strict lock sends what is none
+    of the rule's cases to the "elsewhere" line ("Studio is only for your videos"); the open lock, whose CLAUDE.md lets Claude help Sallie with
+    anything else, says only that this folder can't do it. */
+const ELSEWHERE = {
+  strict: 'If it is none of these, run `prompts not "elsewhere"` and say its line as given, nothing more.',
+  open: "If it is none of these, say plainly that this folder can't do that."
+};
+
+/** prompts.md's rule 1, its ending, by the lock: `prompts not` lists "elsewhere", whose line says Studio is only for her videos. The open lock's
+    CLAUDE.md lets Claude help Sallie with anything else, so there rule 1 passes that key over and sends what it covers to CLAUDE.md; the strict
+    lock's rule 1 is left as it was, with nothing added. */
+const PASS_OVER = {
+  strict: "",
+  open: ' Pass over its "elsewhere" key: in this folder, help her with what isn\'t about her videos as CLAUDE.md says.'
+};
 
 /** The folder's settings for Claude Code. The hook runs in exec form, with no shell, so each path is one argument as it is,
     and a hook that cannot run blocks the call (onFailure, Claude Code 2.1.295 or later) rather than letting it through. It
@@ -237,7 +255,11 @@ export function studioFiles({ checkout, node, folder, lock = "strict", facts }) 
     ".claude/settings.json": JSON.stringify(open ? openSettingsOf({ checkout, node, folder, facts }) : settingsOf({ checkout, node, folder }), null, 2) + "\n",
     ".claude/skills/brimm-edit/SKILL.md": filled(open ? "SKILL-open.md" : "SKILL.md", { checkout, node }),
     // The route from a script she has to a plan (PR H4): the skill's rows send Claude to read it, beside SKILL.md. The same file under either lock.
-    ".claude/skills/brimm-edit/script.md": filled("script.md", { checkout, node })
+    ".claude/skills/brimm-edit/script.md": filled("script.md", { checkout, node }),
+    // Her prompt guide (spec 2026-12-10-prompt-guide-design): help, the guide page and what matches no row. One row of the skill sends
+    // Claude to read it, beside SKILL.md, as script.md is read. The same file under either lock, but rule 1's ending (PASS_OVER) and rule 3's
+    // last sentence (ELSEWHERE).
+    ".claude/skills/brimm-edit/prompts.md": filled("prompts.md", { checkout, node }, open ? { ELSEWHERE: ELSEWHERE.open, PASS_OVER: PASS_OVER.open } : { ELSEWHERE: ELSEWHERE.strict, PASS_OVER: PASS_OVER.strict })
   };
 }
 
