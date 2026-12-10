@@ -1,0 +1,231 @@
+// Studio's prompt guide (spec 2026-12-10-prompt-guide-design): one list of every prompt Sallie can say in her Studio chat, the steps of the
+// workflow they belong to, what Studio never does, and the cards built from it. The list is tied here to the guide's stages and to her skill,
+// so the cards, the page and the skill can't drift apart. None of it needs a disk but the two sources read: guide.js and her skill.
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { REEL_KIT_STATES } from "../guide.js";
+import { NOT_HERE, PROMPTS, STEPS, cardFor, likeCard, notHereLine, notHereList, offered, stepOf } from "../prompts.js";
+
+const TOOL = join(dirname(fileURLToPath(import.meta.url)), "..");
+const GUIDE_SOURCE = readFileSync(join(TOOL, "guide.js"), "utf8");
+const SKILL = readFileSync(join(TOOL, "studio", "SKILL.md"), "utf8");
+
+// Every stage the guide can return: each toDo("…") of guide.js, BRIMM Ops' steps, done, and each Reel Kit state's.
+const STAGES = [...new Set([...[...GUIDE_SOURCE.matchAll(/toDo\("([a-z0-9-]+)"/g)].map((m) => m[1]), "ops", "done", ...REEL_KIT_STATES.map((s) => `reel-kit-${s}`)])];
+const SHARED = ["waiting", "waits-v2", "on-other-mac", "open-elsewhere", "blocked", "conflicted"];
+
+/** Her skill's phrases: each quoted phrase in the first cell of the rows of its three phrase tables, and the leading quoted phrases ("a" / "b")
+    of each bullet of "Guide her" that begins with one. Quotes later in a bullet are answers or lines she reads, and the card's answers live in
+    "The card: what a video is", which is not read. */
+function skillPhrases(md) {
+  const sections = {};
+  let current = null;
+  for (const line of md.split("\n")) {
+    const heading = /^## (.+)$/.exec(line);
+    if (heading) {
+      current = heading[1];
+      sections[current] = [];
+    } else if (current) sections[current].push(line);
+  }
+  const quoted = (text) => [...text.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  const phrases = [];
+  for (const name of ["What she says, and what to run", "A client or group session", "A Reel Kit edit"]) {
+    assert.ok(sections[name], `her skill has the section "${name}"`);
+    for (const line of sections[name]) {
+      if (!line.startsWith("|") || /^\|\s*-/.test(line) || /^\| She says/.test(line)) continue;
+      phrases.push(...quoted(line.split("|")[1]));
+    }
+  }
+  assert.ok(sections["Guide her"], 'her skill has the section "Guide her"');
+  for (const line of sections["Guide her"]) {
+    const lead = /^- ((?:"[^"]+"(?: \/ )?)+)/.exec(line);
+    if (lead) phrases.push(...quoted(lead[1]));
+  }
+  return new Set(phrases);
+}
+
+const GUIDE_OPTION = "Show me the guide";
+const labels = (card) => card.questions[0].options.map((o) => o.label);
+const BASE = { name: "Dec 10 at 9.14 (3fa9c1)", id: "e-20261210-3fa9c1", aliases: [], at: 0, kind: "raw", session: null, gated: false, heldAsSession: false, app: true, kitReady: true, upright: true, reelKit: [], reelNumbers: [2] };
+const SESSION = { ...BASE, name: "Session 4 (aa11bb)", kind: "session", session: { choice: null, teachingsOn: true, undecided: 0, emptyOwed: false } };
+const stagesOf = (lanes) => STEPS.filter((s) => lanes.includes(s.lane)).flatMap((s) => s.stages);
+
+describe("the list of prompts", () => {
+  it("every stage the guide can return belongs to exactly one step", () => {
+    for (const stage of STAGES) {
+      const steps = STEPS.filter((s) => s.stages.includes(stage));
+      assert.equal(steps.length, 1, `${stage} is in ${steps.map((s) => s.id).join(", ") || "no step"}`);
+      assert.equal(stepOf(stage), steps[0]);
+    }
+    const any = STEPS.find((s) => s.lane === "any");
+    for (const stage of SHARED) assert.ok(any.stages.includes(stage), `${stage} is in the any step`);
+    for (const state of REEL_KIT_STATES) assert.equal(stepOf(`reel-kit-${state}`).lane, "reel-kit");
+    assert.equal(stepOf("nope"), null);
+    assert.deepEqual([...new Set(STEPS.map((s) => s.lane))].sort(), ["any", "main", "reel-kit", "script", "session"]);
+    assert.equal(new Set(STEPS.map((s) => s.id)).size, STEPS.length, "each step's id is its own");
+  });
+
+  it("every step has at least one prompt", () => {
+    for (const step of STEPS) assert.ok(PROMPTS.some((p) => p.steps.includes(step.id)), `${step.id} has a prompt`);
+    for (const p of PROMPTS) for (const id of p.steps) assert.ok(STEPS.some((s) => s.id === id), `${p.say}'s step ${id} is a step`);
+  });
+
+  it("the list and her skill name the same phrases, exactly", () => {
+    const skill = skillPhrases(SKILL);
+    const list = PROMPTS.flatMap((p) => [p.say, ...p.also]);
+    assert.equal(new Set(list).size, list.length, "each phrase is in the list once");
+    for (const phrase of skill) assert.ok(list.includes(phrase), `her skill's "${phrase}" is in the list`);
+    for (const phrase of list) assert.ok(skill.has(phrase), `the list's "${phrase}" is a phrase of her skill`);
+  });
+
+  it("each line she reads is short and plain: no path, no command, no placeholder", () => {
+    for (const p of PROMPTS) {
+      assert.ok(p.does.length > 0 && p.does.length <= 80, `${p.say}: ${p.does.length} characters`);
+      assert.doesNotMatch(p.does, /[`/~<>…]|--|\.js\b/, p.say);
+      assert.equal(typeof p.reelKit, "boolean");
+      assert.equal(typeof p.card, "boolean");
+    }
+    for (const s of STEPS) {
+      assert.ok(s.title.length > 0 && s.line.length > 0 && s.line.length <= 80, `${s.id}: ${s.line.length} characters`);
+      assert.doesNotMatch(s.line, /[`/~<>…]|--|\.js\b/, s.id);
+    }
+  });
+
+  it("a prompt with a placeholder only she can fill is never for a card", () => {
+    for (const p of PROMPTS) if (/[<>…]|Hormozi|Pricing/.test(p.say)) assert.equal(p.card, false, p.say);
+    for (const p of PROMPTS) if (/HyperFrames/.test(p.say) && p.card) assert.equal(p.when.app, true, p.say);
+    for (const p of PROMPTS) if (/Reel \d/.test(p.say) && p.card) assert.equal(p.when.reel, true, p.say);
+    for (const p of PROMPTS) if (p.reelKit) assert.equal(p.when.notSession, true, p.say);
+  });
+});
+
+describe("the prompt card", () => {
+  it("a session's card offers no HyperFrames, no Reel Kit and no Reel", () => {
+    for (const stage of stagesOf(["session", "any"])) {
+      for (const facts of [SESSION, { ...BASE, gated: true }, { ...BASE, heldAsSession: true }]) {
+        for (const label of labels(cardFor({ ...facts, stage }))) assert.doesNotMatch(label, /HyperFrames|Reel Kit|Reel /, `${stage}: ${label}`);
+      }
+    }
+    for (const p of PROMPTS) if (p.card && /HyperFrames|Reel Kit|Reel /.test(p.say)) assert.equal(offered(p, SESSION), false, p.say);
+  });
+
+  it("a card leaves out what the Mac or the video can't do", () => {
+    const all = (facts) => STAGES.flatMap((stage) => labels(cardFor({ ...facts, stage })));
+    assert.ok(all(BASE).some((l) => l.includes("HyperFrames")), "HyperFrames is offered where it can be");
+    assert.ok(all(BASE).some((l) => l.includes("Reel Kit")), "Reel Kit is offered where it can be");
+    assert.ok(all({ ...BASE, kind: "finished" }).includes("Make Reel 2"), "a Reel is offered where the video has one");
+    assert.ok(!all({ ...BASE, app: false }).some((l) => l.includes("HyperFrames")));
+    assert.ok(!all({ ...BASE, kitReady: false }).some((l) => l.includes("Reel Kit")));
+    assert.ok(!all({ ...BASE, upright: false }).some((l) => l.includes("Reel Kit")));
+    assert.ok(!all({ ...BASE, reelNumbers: [] }).some((l) => l.includes("Reel 2")));
+  });
+
+  it("a video already in Reel Kit keeps its Reel Kit prompts, though it was not seen upright", () => {
+    const facts = { ...BASE, kind: "finished", upright: false, reelKit: [{ key: "reel 2", state: "storyboard" }] };
+    assert.ok(labels(cardFor({ ...facts, stage: "reel-kit-storyboard" })).includes("Show me the storyboard"));
+    assert.ok(!labels(cardFor({ ...facts, kitReady: false, stage: "reel-kit-storyboard" })).includes("Show me the storyboard"));
+  });
+
+  it('a card is at most four options, the last "Show me the guide"', () => {
+    for (const stage of STAGES) {
+      for (const facts of [BASE, SESSION, { ...BASE, app: false, kitReady: false, reelNumbers: [] }]) {
+        const card = cardFor({ ...facts, stage });
+        assert.equal(card.questions.length, 1);
+        const q = card.questions[0];
+        assert.equal(q.question, `What would you like to do with ${facts.name}?`);
+        assert.equal(q.multiSelect, false);
+        assert.ok(q.header.length <= 12);
+        assert.ok(q.options.length >= 2 && q.options.length <= 4, `${stage}: ${q.options.length} options`);
+        assert.deepEqual(q.options.at(-1), { label: GUIDE_OPTION, description: "Every prompt, start to finish, and a flowchart." });
+        assert.equal(new Set(labels(card)).size, q.options.length, `${stage}: no option twice`);
+      }
+    }
+    const none = cardFor(null);
+    assert.equal(none.questions[0].question, "What would you like to do?");
+    assert.ok(none.questions[0].options.length >= 2 && none.questions[0].options.length <= 4);
+    assert.equal(labels(none).at(-1), GUIDE_OPTION);
+    for (const label of labels(none)) assert.doesNotMatch(label, /HyperFrames|Reel Kit|Reel /);
+  });
+
+  it("a card takes its stage's prompts in the list's order, the one the guide names first", () => {
+    assert.deepEqual(labels(cardFor({ ...BASE, stage: "kit-offer" })), ["Make a Reel Kit edit", "Open it in HyperFrames", "Hand it off", GUIDE_OPTION]);
+    assert.deepEqual(labels(cardFor({ ...BASE, app: false, stage: "kit-offer" })), ["Make a Reel Kit edit", "Hand it off", GUIDE_OPTION]);
+    assert.equal(labels(cardFor({ ...BASE, stage: "conflicted" }))[0], "Sort out the conflict");
+    assert.equal(labels(cardFor({ ...BASE, stage: "waiting" }))[0], "What's waiting?");
+    assert.equal(labels(cardFor({ ...BASE, stage: "reel-kit-stopped" }))[0], "Carry on with the edit");
+    assert.equal(labels(cardFor({ ...BASE, heldAsSession: true, stage: "held-session" }))[0], "It was a session after all");
+    assert.equal(labels(cardFor({ ...SESSION, stage: "session-empty-owed" }))[0], "It was a session after all");
+    assert.ok(!labels(cardFor({ ...SESSION, stage: "session-choice" })).includes("It was a session after all"));
+  });
+
+  it("a card fills a Reel's number from the video, never offers a card: false prompt, and offers no label with < > or …", () => {
+    const facts = { ...BASE, kind: "finished", reelNumbers: [3, 5] };
+    const every = STAGES.flatMap((stage) => cardFor({ ...facts, stage }).questions[0].options);
+    assert.ok(every.some((o) => o.label === "Make Reel 3"), "the first of its Reels");
+    assert.ok(!every.some((o) => /Reel 2\b/.test(o.label) || /Reel 2\b/.test(o.description)));
+    const unfit = new Set(PROMPTS.filter((p) => !p.card).map((p) => p.say));
+    for (const facts2 of [facts, BASE, SESSION]) {
+      for (const stage of STAGES) {
+        for (const o of cardFor({ ...facts2, stage }).questions[0].options) {
+          assert.ok(!unfit.has(o.label), `${stage}: ${o.label}`);
+          assert.doesNotMatch(o.label, /[<>…]/, `${stage}: ${o.label}`);
+        }
+      }
+    }
+  });
+
+  it("a card's every option but the guide's is a prompt of the list, with its own line", () => {
+    for (const stage of STAGES) {
+      const options = cardFor({ ...BASE, kind: "finished", stage }).questions[0].options.slice(0, -1);
+      for (const o of options) {
+        const p = PROMPTS.find((x) => x.say === o.label || (x.when.reel === true && x.say.replace(/Reel 2\b/, "Reel N") === o.label.replace(/Reel \d+\b/, "Reel N")));
+        assert.ok(p, `${stage}: ${o.label} is in the list`);
+        assert.equal(o.description, p.does);
+      }
+    }
+  });
+});
+
+describe("likeCard", () => {
+  it("likeCard takes only the list's words", () => {
+    const card = likeCard(["Hand it off", "Is it ready?"], BASE).card;
+    assert.equal(card.questions[0].question, "Did you mean one of these?");
+    assert.deepEqual(labels(card), ["Hand it off", "I've dropped it", "None of these"]);
+    assert.equal(card.questions[0].options[0].description, PROMPTS.find((p) => p.say === "Hand it off").does);
+    assert.ok(likeCard(["Hand it off"], null).card);
+    assert.equal(typeof likeCard(["Hand it off now please"], BASE).why, "string");
+    assert.equal(typeof likeCard(["hand it off"], BASE).why, "string", "the list's words exactly");
+    assert.equal(typeof likeCard(["Hand it off", "How far is it?", "Update Studio", "What's waiting?"], BASE).why, "string", "at most three");
+    assert.equal(typeof likeCard([], BASE).why, "string");
+  });
+
+  it("likeCard fills a Reel's number, and refuses what is never for a card or what this video can't do", () => {
+    assert.deepEqual(labels(likeCard(["Open Reel 2 in HyperFrames"], { ...BASE, reelNumbers: [4] }).card), ["Make Reel 4", "None of these"]);
+    assert.equal(typeof likeCard(["Make Reel 2"], { ...BASE, reelNumbers: [] }).why, "string");
+    assert.equal(typeof likeCard(["Make Reel 2"], null).why, "string");
+    assert.equal(typeof likeCard(["Call it …"], BASE).why, "string");
+    assert.equal(typeof likeCard(["Open it in HyperFrames"], SESSION).why, "string");
+    assert.equal(typeof likeCard(["Make a Reel Kit edit"], { ...BASE, kitReady: false }).why, "string");
+  });
+});
+
+describe("what Studio doesn't do", () => {
+  it("notHereLine gives the spec's six lines, word for word", () => {
+    assert.equal(notHereLine("post"), "Studio never posts. Only what you approve in BRIMM Ops goes out, through your scheduler.");
+    assert.equal(notHereLine("ai-sallie"), "The BRIMM doesn't use an AI Sallie for now. Ask Jason if that changes.");
+    assert.equal(notHereLine("session-out"), "A session stays off HeyGen and Higgsfield to keep clients private.");
+    assert.equal(notHereLine("opusclip"), 'OpusClip isn\'t used anymore. Reels are made here: say "Show me the Reels".');
+    assert.equal(notHereLine("change-studio"), "That's Jason's to change. Tell him what you'd like.");
+    assert.equal(notHereLine("delete"), "That isn't ready yet. Ask Jason.");
+    assert.equal(notHereLine("nope"), null);
+    assert.deepEqual(NOT_HERE.map((n) => n.key), ["post", "ai-sallie", "session-out", "opusclip", "change-studio", "delete"]);
+  });
+
+  it("notHereList gives each key and the asks it covers, one line each", () => {
+    assert.deepEqual(notHereList(), NOT_HERE.map((n) => `${n.key}: ${n.asks.join(", ")}`));
+    for (const n of NOT_HERE) assert.ok(n.asks.length > 0, n.key);
+  });
+});
