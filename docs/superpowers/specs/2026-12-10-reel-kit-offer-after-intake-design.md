@@ -30,6 +30,7 @@ All of these hold, else today's words stand unchanged:
 - The video is an iPhone clip or a raw episode, with its spellings answered and no hand-off written.
 - Its main video has no Reel Kit edit, and its HyperFrames project has not been opened.
 - The gate does not hold it as a session, and it is not open on the other Mac.
+- The import saw it upright (added after the final review): Reel Kit refuses any other as a main video, so a wide raw take gets today's words. A clip keeps its file's name, which it needs no other for; a raw episode is asked its name first.
 
 Never for a session, a finished video or an explainer. A script's footage once joined is a raw episode or a short video, so it is included.
 

@@ -682,8 +682,10 @@ function clipStep(facts) {
 export function kitOffer(facts) {
   const raw = facts.kind === "raw";
   const clip = facts.kind === "short video";
-  if (facts.kitReady !== true || facts.v2 !== true || !(raw || clip) || facts.explainer) return null;
-  if (!facts.offersAnswered || facts.handoff || facts.placeholder || kitEditsOf(facts).length) return null;
+  // Only a video the import saw upright: Reel Kit refuses any other as a main video (reel-kit-project.js startWhy), and a clip keeps its
+  // file's name, which it needs no other for (a raw episode is asked its name first).
+  if (facts.kitReady !== true || facts.v2 !== true || !(raw || clip) || facts.explainer || facts.upright !== true) return null;
+  if (!facts.offersAnswered || facts.handoff || (raw && facts.placeholder) || kitEditsOf(facts).length) return null;
   if ((facts.project && (facts.project.opened || facts.project.exported)) || facts.copy) return null;
   if (facts.gated || facts.elsewhere || facts.onOtherMac || facts.finishRunning || facts.checking || facts.lateProblem === true) return null;
   return raw ? "raw" : "clip";

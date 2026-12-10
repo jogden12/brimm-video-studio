@@ -77,7 +77,7 @@ export const FINISHED_MAIN = "It is a finished video, so its main video isn't ed
 
 /** Whether the import saw the recording upright (answer.seen, kinds.js seenLine): true for "upright", false for "wide", and null when the
     record does not say. */
-function seenUpright(record) {
+export function seenUpright(record) {
   const seen = isObject(record.answer) && typeof record.answer.seen === "string" ? record.answer.seen : "";
   return seen.startsWith("upright") ? true : seen.startsWith("wide") ? false : null;
 }

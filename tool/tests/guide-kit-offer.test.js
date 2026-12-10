@@ -7,7 +7,7 @@ import { NEXT_CARD, kitOffer, kitOfferCard, nextFor, overviewLines, videoLines }
 
 const NONE = { version: 1, handoffs: {}, finished: {} };
 const NOW = Date.parse("2026-12-10T12:00:00-05:00");
-const BASE = { name: "Dec 10 at 9.14 (3fa9c1)", id: "e-20261210-3fa9c1", aliases: [], at: 0, mac: "", drop: null, conflicted: false, waiting: false, heldAsSession: false, elsewhere: false, onOtherMac: false, readingsOff: false, reading: "done", readsAt: "", roughAt: "", offersAnswered: true, v2: true, app: true, placeholder: false, editedInFinalCut: false, finishRunning: false, checking: null, lateProblem: false, gated: false, session: null, handoff: null, source: null, project: null, copy: null, reelKit: [], kitReady: true };
+const BASE = { name: "Dec 10 at 9.14 (3fa9c1)", id: "e-20261210-3fa9c1", aliases: [], at: 0, mac: "", drop: null, conflicted: false, waiting: false, heldAsSession: false, elsewhere: false, onOtherMac: false, readingsOff: false, reading: "done", readsAt: "", roughAt: "", offersAnswered: true, v2: true, app: true, placeholder: false, editedInFinalCut: false, finishRunning: false, checking: null, lateProblem: false, gated: false, session: null, handoff: null, source: null, project: null, copy: null, reelKit: [], kitReady: true, upright: true };
 const CLIP = (over = {}) => ({ ...BASE, kind: "short video", way: "clip", ...over });
 const RAW = (over = {}) => ({ ...BASE, kind: "raw", way: "unopened", ...over });
 const next = (facts) => nextFor(facts, NONE, NOW);
@@ -41,7 +41,8 @@ describe("Reel Kit offered after intake", () => {
       ["an explainer", { explainer: true }],
       ["spellings not answered", { offersAnswered: false }],
       ["a hand-off written", { handoff: { id: "e-20261210-3fa9c1", revision: 1, kind: "short video", emptyAt: null, at: NOW - 1000, file: "IMG_1.MOV" } }],
-      ["a name still to give", { placeholder: true }],
+      ["seen wide, which Reel Kit refuses as a main video", { upright: false }],
+      ["no word of how it was seen", { upright: undefined }],
       ["a Reel Kit edit of its main video", { reelKit: [{ key: "main", state: "queued", step: "", usage: false, qa: false }] }],
       ["a Reel Kit edit of a Reel", { reelKit: [{ key: "reel 2", state: "queued", step: "", usage: false, qa: false }] }],
       ["opened in HyperFrames", { way: "hyperframes", project: { opened: true, last: "", exported: false, exportsWords: "" } }],
@@ -63,6 +64,12 @@ describe("Reel Kit offered after intake", () => {
         assert.equal(kitOfferCard(facts), null, why);
       }
     }
+  });
+
+  it("offers it to a clip that keeps its file's name, which a clip needs no name of its own for, but not to a raw episode still to name", () => {
+    assert.equal(next(CLIP({ placeholder: true })).stage, "kit-offer");
+    assert.equal(kitOffer(RAW({ placeholder: true })), null);
+    assert.notEqual(next(RAW({ placeholder: true })).stage, "kit-offer");
   });
 
   it("never offers it to a finished video or a session", () => {

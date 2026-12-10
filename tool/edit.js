@@ -145,7 +145,7 @@ import { footageAsked, footageCards, footageCounts, footageFor, labelOf as partL
 import { afterJoin, joinRun } from "./join.js";
 import { reelkitCommand } from "./reel-kit-commands.js";
 import { processStart, queuedFor, queuedOf, statusOf, wasOpened } from "./reel-kit-worker.js";
-import { projectFolderOf, readState, slugOf } from "./reel-kit-project.js";
+import { projectFolderOf, readState, seenUpright, slugOf } from "./reel-kit-project.js";
 import { renderWhy, renderedChanged, renderingBy } from "./reel-kit-render.js";
 import { footageToUse, footageWithheld, planProject } from "./plan-project.js";
 import { ON_OTHER_MAC, ORIGINALS_FOLDER, fileAt, filePlace, folderAt, keptOnAMac, notWholeHere, onOtherMac, recordingAt, recordingStat, roleOf } from "./where.js";
@@ -6782,6 +6782,8 @@ function guideFacts(ctx, e, links, rates, notes, downloads, footageIn) {
     v2,
     app: Boolean(appOf(ctx.settings)),
     placeholder: r.name.placeholder === true,
+    // Whether the import saw it upright, as Reel Kit's main video must be: the Reel Kit offer's (spec 2026-12-10).
+    upright: seenUpright(r) === true,
     explainer: isFromPlan(r) && r.planned.route === "explainer",
     editedInFinalCut: kind === "raw" && everShownInFinalCut(r),
     finishRunning: running === "finish",

@@ -1336,7 +1336,7 @@ describe("a script she has, and the plan made from it: the skill's rows and scri
   });
   it("has both skills ask the Reel Kit offer's card as the guide prints it, word for word, one video at a time, ahead of any other next step (spec 2026-12-10)", () => {
     const RULE = "When `guide` or a command prints `Next card: {…}` under a video, ask it as given, word for word, one video per card.";
-    const ANSWERS = ['Make a Reel Kit edit: the "Make a Reel Kit edit" row, for its main video.', "Open it in HyperFrames: that row.", 'Hand it off as it is: the "Hand it off" rule.', 'Not now: say nothing was started, and "what\'s next?" brings it back.'];
+    const ANSWERS = ['Make a Reel Kit edit: the "Make a Reel Kit edit" row, for its main video.', "Open it in HyperFrames: that row.", 'Hand it off as it is: `finish "<video>" --as-it-is`.', 'Not now: say nothing was started, and "what\'s next?" brings it back.'];
     for (const [which, skill] of [["strict", strict[SKILL]], ["open", openFiles()[SKILL]]]) {
       const lines = skill.split("\n");
       // On the line of a video waiting for her answer, both being cards asked ahead of any other step, so the skill stays under its length.
@@ -1345,8 +1345,9 @@ describe("a script she has, and the plan made from it: the skill's rows and scri
       assert.equal(lines.filter((line) => line.includes("`Next card: {…}`")).length, 2, which);
       for (const words of ANSWERS) assert.ok(lines[at].includes(words), `${which}: ${words}`);
       assert.ok(at < lines.findIndex((line) => line.startsWith("- Any other next step")), which);
-      const spellings = lines.find((line) => line.startsWith("- The spellings card: For a finished video"));
-      assert.ok(spellings.endsWith("An iPhone clip's answer writes no hand-off: tell her the ways it names to go on, or, when it prints a `Next card: {…}`, ask that card in their place."), `${which}: ${spellings}`);
+      // A clip's spellings answer: the card in place of the two ways, never both asked (final review M2).
+      const clip = lines.find((line) => line.startsWith("- The spellings card: When it names HyperFrames"));
+      assert.ok(clip.endsWith("When it prints a `Next card: {…}`, ask only that card, not these."), `${which}: ${clip}`);
     }
   });
   it("has both skills ask the planned card first and the part card next, as episodes prints them, never worded by Claude, and run footage on her answers (PR H5a)", () => {

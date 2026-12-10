@@ -6,6 +6,7 @@ import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { NEXT_CARD } from "../guide.js";
 import { FOLDER } from "./episodes.js";
+import { ANSWERED } from "./exports-world.js";
 import { depsOf, guideWorld } from "./guide-world.js";
 import { PLAIN, on } from "./workcopy-world.js";
 
@@ -20,8 +21,10 @@ const worlds = [];
 after(() => {
   for (const w of worlds) w.t.done();
 });
-const made = (opts) => {
-  const w = guideWorld({ projects: null, ...opts });
+/** Her answer to its card, the import having seen it upright, as Reel Kit's main video must be (reel-kit-project.js startWhy). */
+const UPRIGHT = { ...ANSWERED, seen: "upright, 0:23" };
+const made = ({ over = {}, ...opts } = {}) => {
+  const w = guideWorld({ projects: null, ...opts, over: { answer: UPRIGHT, ...over } });
   worlds.push(w);
   return w;
 };
@@ -49,6 +52,24 @@ describe("the Reel Kit offer, as `guide` says it", () => {
     assert.equal(r.code, 0, r.text);
     assert.equal(r.said[0], `${NAMED}: Say "open it in HyperFrames" to edit it there.`);
     assert.equal(r.said.some((l) => l.includes(NEXT_CARD)), false);
+  });
+});
+
+describe("the Reel Kit offer, where Reel Kit could start it", () => {
+  it("prints no card for a raw episode the import saw wide, whose main video Reel Kit refuses", async () => {
+    const w = made({ over: { answer: { ...ANSWERED, seen: "wide, 42:10" } } });
+    const r = await on(depsOf(w, ready(true)), "guide", "3fa9c1");
+    assert.equal(r.code, 0, r.text);
+    assert.equal(r.said[0], `${NAMED}: Say "open it in HyperFrames" to edit it there.`);
+    assert.equal(r.said.some((l) => l.includes(NEXT_CARD)), false);
+  });
+
+  it("prints the card for an iPhone clip still called by its file's name, the way every clip comes in", async () => {
+    const w = made({ kind: "short video", over: { name: { text: "IMG_0412", placeholder: true } } });
+    const r = await on(depsOf(w, ready(true)), "guide", "3fa9c1");
+    assert.equal(r.code, 0, r.text);
+    assert.equal(r.said.filter((l) => l.startsWith(NEXT_CARD)).length, 1, r.text);
+    assert.match(r.said.find((l) => l.startsWith(NEXT_CARD)), /What next for IMG_0412/);
   });
 });
 
