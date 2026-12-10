@@ -65,9 +65,18 @@ describe("the prompt guide page", () => {
     const at = (id) => flow.indexOf(`href="#step-${id}"`);
     assert.ok(at("edit") < flow.indexOf('<div class="branches">'), "the split comes after choosing how to edit it");
     for (const name of ["HyperFrames", "Reel Kit", "As it is"]) assert.ok(branches.includes(`<p class="branch-name">${name}</p>`), name);
-    for (const id of ["hyperframes", "reel-kit", "reel-kit-storyboard", "reel-kit-render", "reel-kit-style"]) {
-      assert.ok(at(id) > flow.indexOf('<div class="branches">') && at(id) < at("handoff"), `"${id}" sits in a branch`);
+    const start = flow.indexOf('<div class="branches">');
+    const end = flow.indexOf('<div class="apart-row">');
+    assert.ok(start < end && end < at("handoff"), "the steps that stand apart come after the branches join, before the hand-off");
+    for (const id of ["hyperframes", "reel-kit", "reel-kit-storyboard", "reel-kit-render"]) {
+      assert.ok(at(id) > start && at(id) < end, `"${id}" sits in a branch`);
     }
+    const inBranches = flow.slice(start, end);
+    assert.ok(!inBranches.includes("apart"), "no branch ends in a step that stands apart, so each runs on to the hand-off");
+    assert.equal(count(inBranches, '<span class="rest" aria-hidden="true"></span>'), 3, "each of the three branches runs down to where they join");
+    assert.ok(!PAGE.includes(":has("), "no branch's line is hidden");
+    const apart = flow.slice(end, at("handoff"));
+    assert.match(apart, /<a class="step apart" href="#step-reel-kit-style">Your Reel Kit style<\/a>/, "the style is still a box linking to its section");
   });
 
   it("marks each Reel Kit prompt, and no other", () => {
