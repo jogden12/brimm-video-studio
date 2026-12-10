@@ -58,8 +58,17 @@ export const ENVIRONMENT = data("environment.json");
     flag is outside it and every chat is loosened (R3). */
 export const APP_FLAGS = data("app-flags.json");
 
-/** A template in tool/studio/, with the checkout's path and node's put in. */
-const filled = (name, { checkout, node }) => readFileSync(new URL(`./studio/${name}`, import.meta.url), "utf8").split("{{CHECKOUT}}").join(checkout).split("{{NODE}}").join(node);
+/** A template in tool/studio/, with the checkout's path and node's put in, and any of `more` ({{KEY}} → its text) a lock gives it. */
+const filled = (name, { checkout, node }, more = {}) =>
+  Object.entries(more).reduce((text, [key, value]) => text.split(`{{${key}}}`).join(value), readFileSync(new URL(`./studio/${name}`, import.meta.url), "utf8").split("{{CHECKOUT}}").join(checkout).split("{{NODE}}").join(node));
+
+/** prompts.md's rule 3, its last sentence, by the lock (the final review of the prompt guide, Important 2): the strict lock sends what is none
+    of the rule's cases to the "elsewhere" line ("Studio is only for your videos"); the open lock, whose CLAUDE.md lets Claude help Sallie with
+    anything else, says only that this folder can't do it. */
+const ELSEWHERE = {
+  strict: 'If it is none of these, run `prompts not "elsewhere"` and say its line as given, nothing more.',
+  open: "If it is none of these, say plainly that this folder can't do that."
+};
 
 /** The folder's settings for Claude Code. The hook runs in exec form, with no shell, so each path is one argument as it is,
     and a hook that cannot run blocks the call (onFailure, Claude Code 2.1.295 or later) rather than letting it through. It
@@ -240,8 +249,8 @@ export function studioFiles({ checkout, node, folder, lock = "strict", facts }) 
     // The route from a script she has to a plan (PR H4): the skill's rows send Claude to read it, beside SKILL.md. The same file under either lock.
     ".claude/skills/brimm-edit/script.md": filled("script.md", { checkout, node }),
     // Her prompt guide (spec 2026-12-10-prompt-guide-design): help, the guide page and what matches no row. One row of the skill sends
-    // Claude to read it, beside SKILL.md, as script.md is read. The same file under either lock.
-    ".claude/skills/brimm-edit/prompts.md": filled("prompts.md", { checkout, node })
+    // Claude to read it, beside SKILL.md, as script.md is read. The same file under either lock, but rule 3's last sentence (ELSEWHERE).
+    ".claude/skills/brimm-edit/prompts.md": filled("prompts.md", { checkout, node }, { ELSEWHERE: open ? ELSEWHERE.open : ELSEWHERE.strict })
   };
 }
 

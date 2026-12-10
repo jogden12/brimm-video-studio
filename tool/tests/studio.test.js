@@ -1541,6 +1541,13 @@ describe("her prompt guide: prompts.md beside the skill, one row for help and wh
   const ROW_START = '| "Help" / "I\'m stuck" / "What can I say?" / "Show me the guide"';
   const READ_IT = "Read the file prompts.md in this skill's folder and follow it";
   const md = strict[PROMPTS_MD] ?? "";
+  const mds = () => ({ strict: md, open: openFiles()[PROMPTS_MD] ?? "" });
+  // Rule 3's last sentence is the lock's own (the final review, Important 2): the strict lock sends what is none of these to the "elsewhere"
+  // line; the open lock, whose CLAUDE.md lets Claude help with anything else, says only that this folder can't do it.
+  const ELSEWHERE = {
+    strict: 'If it is none of these, run `prompts not "elsewhere"` and say its line as given, nothing more.',
+    open: "If it is none of these, say plainly that this folder can't do that."
+  };
   const skills = () => ({ strict: strict[SKILL], open: openFiles()[SKILL] });
   // Each rule of prompts.md, as it says it: each is there once.
   const RULES = {
@@ -1553,7 +1560,6 @@ describe("her prompt guide: prompts.md beside the skill, one row for help and wh
     question: "3. Otherwise, ask her in one plain sentence what she's trying to get done.",
     lane: 'If it is her video\'s next step, or one after it on its way, lead her there one step at a time: run `prompts "<video>"` and ask its card, and after each step run it again for the next.',
     route: 'If it is on another route (a Reel, a plan from a script, a correction), run `prompts like "<say>"` with that route\'s first prompts and ask its card.',
-    elsewhere: 'If it is none of these, run `prompts not "elsewhere"` and say its line as given, nothing more.',
     never: "Never word a card yourself: ask only the cards Studio prints, word for word.",
     plain: "Never name a command, a path or a client to her: say what was done, in plain words."
   };
@@ -1565,8 +1571,10 @@ describe("her prompt guide: prompts.md beside the skill, one row for help and wh
       assert.ok(Object.hasOwn(files, PROMPTS_MD), "prompts.md is one of her folder's files");
       assert.ok(!files[PROMPTS_MD].includes("{{"), files[PROMPTS_MD]);
     }
-    assert.equal(openFiles()[PROMPTS_MD], md, "the same file under either lock");
-    assert.equal(md, readFileSync(new URL("../studio/prompts.md", import.meta.url), "utf8").split("{{CHECKOUT}}").join(CHECKOUT).split("{{NODE}}").join(NODE));
+    // The same file under either lock, but rule 3's last sentence, which is the lock's own.
+    const source = readFileSync(new URL("../studio/prompts.md", import.meta.url), "utf8").split("{{CHECKOUT}}").join(CHECKOUT).split("{{NODE}}").join(NODE);
+    assert.equal(md, source.split("{{ELSEWHERE}}").join(ELSEWHERE.strict));
+    assert.equal(openFiles()[PROMPTS_MD], source.split("{{ELSEWHERE}}").join(ELSEWHERE.open));
     const home = mkdtempSync(join(tmpdir(), "brimm-studio-prompts-"));
     const folder = writeStudio(home, { checkout: CHECKOUT, node: NODE });
     assert.equal(readFileSync(join(folder, PROMPTS_MD), "utf8"), md);
@@ -1617,24 +1625,39 @@ describe("her prompt guide: prompts.md beside the skill, one row for help and wh
     }
   });
 
-  it("prompts.md holds each rule once, in the spec's order for what matches no row", () => {
-    assert.equal(md.split("\n")[0], "# Prompt cards, and what matches no row");
-    for (const [name, rule] of Object.entries(RULES)) assert.equal(md.split(rule).length, 2, `${name}: "${rule}" is there once`);
-    const at = (name) => md.indexOf(RULES[name]);
-    assert.ok(at("notHere") < at("like") && at("like") < at("none") && at("none") < at("question") && at("question") < at("lane") && at("lane") < at("route") && at("route") < at("elsewhere"), "not here, then a card of what she meant, then one question and a card a step, then the line for anything else");
-    for (const line of md.split("\n")) assert.ok(line.length < 600, `${line.length} characters`);
+  it("prompts.md holds each rule once, in the spec's order for what matches no row, in both locks", () => {
+    for (const [lock, text] of Object.entries(mds())) {
+      assert.equal(text.split("\n")[0], "# Prompt cards, and what matches no row", lock);
+      const rules = { ...RULES, elsewhere: ELSEWHERE[lock] };
+      for (const [name, rule] of Object.entries(rules)) assert.equal(text.split(rule).length, 2, `${lock}: ${name}: "${rule}" is there once`);
+      const at = (name) => text.indexOf(rules[name]);
+      assert.ok(at("notHere") < at("like") && at("like") < at("none") && at("none") < at("question") && at("question") < at("lane") && at("lane") < at("route") && at("route") < at("elsewhere"), `${lock}: not here, then a card of what she meant, then one question and a card a step, then the lock's last sentence`);
+      // Rule 3 ends with the lock's sentence, on the very line.
+      assert.ok(text.split("\n").find((line) => line.startsWith(RULES.question)).endsWith(ELSEWHERE[lock]), lock);
+      for (const line of text.split("\n")) assert.ok(line.length < 600, `${lock}: ${line.length} characters`);
+    }
   });
 
-  it("prompts.md runs only the forms of prompts edit.js takes, names no other command and no path", () => {
-    const spans = commandsIn(md);
-    assert.ok(spans.length >= 6, spans.join(" | "));
-    for (const span of spans) {
-      assert.ok(COMMAND_NAMES.includes(span.split(" ")[0]), `prompts.md runs "${span}", which edit.js does not have`);
-      assert.ok(FORMS.some((form) => form.test(span)), `"${span}" is not a form of prompts`);
+  it('rule 3 ends by the lock: the strict lock sends what is none of these to the "elsewhere" line, the open lock only says the folder can\'t do it', () => {
+    const { strict: s, open: o } = mds();
+    assert.ok(s.includes(ELSEWHERE.strict) && !s.includes(ELSEWHERE.open), "strict: the elsewhere sentence, not the open one");
+    assert.ok(o.includes(ELSEWHERE.open) && !o.includes(ELSEWHERE.strict), "open: its own sentence, not the elsewhere one");
+    assert.ok(s.includes('`prompts not "elsewhere"`'));
+    assert.ok(!o.includes('"elsewhere"'), "the open lock never says Studio is only for her videos");
+  });
+
+  it("prompts.md runs only the forms of prompts edit.js takes, names no other command and no path, in both locks", () => {
+    for (const [lock, text] of Object.entries(mds())) {
+      const spans = commandsIn(text);
+      assert.ok(spans.length >= 6, `${lock}: ${spans.join(" | ")}`);
+      for (const span of spans) {
+        assert.ok(COMMAND_NAMES.includes(span.split(" ")[0]), `${lock}: prompts.md runs "${span}", which edit.js does not have`);
+        assert.ok(FORMS.some((form) => form.test(span)), `${lock}: "${span}" is not a form of prompts`);
+      }
+      for (const form of ["prompts", 'prompts "<video>"', 'prompts like "<say>"', "prompts not", 'prompts not "<key>"', "prompts page"]) assert.ok(spans.includes(form), `${lock}: ${form}`);
+      assert.doesNotMatch(text, /[/~]|\.js\b|--[a-z]|\{\{/, `${lock}: no path, no program, no flag`);
     }
-    for (const form of ["prompts", 'prompts "<video>"', 'prompts like "<say>"', "prompts not", 'prompts not "<key>"', "prompts page"]) assert.ok(spans.includes(form), form);
     assert.ok(HELP.includes('node edit.js prompts ["<video>"] [like "<say>" ["<say>" "<say>"]] | not ["<key>"] | page'), "the forms are edit.js's");
-    assert.doesNotMatch(md, /[/~]|\.js\b|--[a-z]|\{\{/, "no path, no program, no flag");
   });
 
   it("keeps both skills under 270 lines and 600 characters a line, with the row in", () => {
