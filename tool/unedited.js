@@ -42,7 +42,7 @@ import { localDay, stamp } from "./shared/text.js";
 import { dayFolder, ffmpegArgs, whisperArgs, silenceArgs, silences, dropSilent, spellNames, stampedText, captionCount, settled } from "./lib.js";
 import { runProgram, findTools, lockFile, takeLock, isRunning, lastLine, sizeOnDisk } from "./run.js";
 import { closingFrom, withoutClosingWords } from "./closing.js";
-import { probeArgs, factsOf, wordArgs, pauseArgs, wordsOf, pausesOf, phrasesOf, cutPlan, streamsOf, planText, keptSpans, roughRate, roughCutArgs, roughCaptions, cutOutputs, clipFiles, waitingToCut } from "./cuts.js";
+import { probeArgs, factsOf, importWordArgs, pauseArgs, wordsOf, pausesOf, phrasesOf, cutPlan, streamsOf, planText, keptSpans, roughRate, roughCutArgs, roughCaptions, cutOutputs, clipFiles, waitingToCut } from "./cuts.js";
 import { notesRequest, readNotes, clipRanges, pausesOfPlan } from "./notes.js";
 import { DEFAULT_LEVEL, framesOf, pauseLevel } from "./loudness.js";
 import { stillsArgs } from "./reframe.js";
@@ -760,7 +760,9 @@ async function workOn(file, deps) {
     progress.step("Writing the transcript");
     log(`${shown}: writing the transcript, with a time for every word.`);
     const outBase = join(work, "captions");
-    let b = await run(tools.whisper, wordArgs({ model, wav, outBase }));
+    // The word pass is the import's own (cuts.js importWordArgs): greedy, with nothing carried over, after a hint written with
+    // stumbles, so that a restart is written down and becomes a phrase of its own.
+    let b = await run(tools.whisper, importWordArgs({ model, wav, outBase }));
     // On some recordings the transcriber dies inside its word timing, every time it is tried, and reads the same sound
     // without trouble when it is not asked for the times. The transcript is then written by the transcript tool's own pass,
     // and there is no cut plan.

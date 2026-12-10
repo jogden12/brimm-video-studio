@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { uneditedFile, uneditedFolder, uneditedFolders, doAsked, findPrograms, depsFor, parseArgs, CLAUDE_MODEL, checkClaude, importHold, importHolds, clockAt, askOnce } from "../unedited.js";
 import { lockFile, runProgram } from "../run.js";
 import { stampedText, whisperArgs } from "../lib.js";
-import { wordsOf, pausesOf, phrasesOf, cutPlan, planText, keptSpans, roughCaptions, roughRate } from "../cuts.js";
+import { wordsOf, pausesOf, phrasesOf, cutPlan, planText, keptSpans, roughCaptions, roughRate, importWordArgs } from "../cuts.js";
 import { readNotes, applyDecisions, clipRanges, pausesOfPlan } from "../notes.js";
 import { probed, told, TOLD, SRT, PAUSES } from "./fixtures.js";
 import { progressFolder, noProgress } from "../progress.js";
@@ -403,6 +403,8 @@ describe("one unedited video", () => {
     const wav = sound.args[sound.args.length - 1];
     assert.deepEqual([after(words.args, "-f"), after(words.args, "-m"), after(words.args, "-dtw")], [wav, "/models/model.bin", "large.v3.turbo"]);
     assert.ok(words.args.includes("-osrt") && words.args.includes("-ojf") && words.args.includes("-nfa"));
+    // The word pass is the import's own: greedy, with no context carried, after a hint written with stumbles.
+    assert.deepEqual(words.args, importWordArgs({ model: "/models/model.bin", wav, outBase: after(words.args, "-of") }));
     assert.deepEqual([after(silence.args, "-i"), after(silence.args, "-af")], [wav, "silencedetect=noise=-45dB:d=5"]);
     // The pauses are looked for to the end of the recording, which is 23.423 seconds long.
     assert.deepEqual([after(pauses.args, "-i"), after(pauses.args, "-af")], [wav, "apad=whole_dur=23.423,silencedetect=noise=-35dB:d=0.3"]);

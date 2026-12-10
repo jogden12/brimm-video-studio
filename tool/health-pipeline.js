@@ -1,7 +1,8 @@
 // Studio Check's pipeline check: a four-second clip made on the spot, with speech from `say` or, when that makes no sound, a tone,
-// then probed, its sound taken out and transcribed with the import's own arguments (cuts.js, lib.js) and the import's own way of
-// running a program (run.js). While it works it holds an import's lock in the runs folder, so the Mac reads as busy and no update
-// or repair lands in the middle of it. Everything it makes is in a temporary folder of its own, taken away afterwards with the lock.
+// then probed, its sound taken out and transcribed with the word pass's arguments (cuts.js wordArgs, lib.js; the import's own
+// word pass adds a hint and a greedy reading to them) and the import's own way of running a program (run.js). While it works it
+// holds an import's lock in the runs folder, so the Mac reads as busy and no update or repair lands in the middle of it.
+// Everything it makes is in a temporary folder of its own, taken away afterwards with the lock.
 // Its answer is a code only: "ok", "fail:<code>" or "skipped:busy". It never rejects.
 import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";

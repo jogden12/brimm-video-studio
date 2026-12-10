@@ -3,7 +3,7 @@
 // Nothing here touches a disk or runs a program, so all of it is tested without a video.
 import { basename, dirname, extname, join } from "node:path";
 import { tokens, stamp } from "./shared/text.js";
-import { isMedia, outputsFor, whisperArgs, silences, dropSilent, spellNames } from "./lib.js";
+import { isMedia, outputsFor, whisperArgs, silences, dropSilent, spellNames, PROMPT } from "./lib.js";
 import { DEFAULT_LEVEL, edgesInGaps } from "./loudness.js";
 
 const list = (v) => (Array.isArray(v) ? v : []);
@@ -117,6 +117,16 @@ export function createdOf(printed) {
 /** Have the transcriber write the captions as the transcript tool does and, in the same pass, everything it knows as JSON, with
     a time for every token. Without -nfa it silently drops -dtw, which is what gives those times. */
 export const wordArgs = (given) => [...whisperArgs(given), "-ojf", "-nfa", "-dtw", "large.v3.turbo"];
+
+/** The hint the import's word pass gives the transcriber before the show's own prompt: a few words said with stumbles. Given only
+    the show's prompt, the transcriber writes a restart ("it's- it's") as one clean phrase, and nothing of an "um". */
+export const STUMBLES = "Um, so, uh, I- I think the, the thing is, um, you know, it's- it's really about cash. ";
+
+/** The import's word pass: the word pass above, with the hint written with stumbles, read greedily (-bs 1 -bo 1) and carrying
+    nothing it wrote of one stretch into the next (-mc 0). On a recording with retakes this writes down a restart the default
+    reading drops, so that it becomes a phrase of its own and the cut plan can suggest it, in about the same time. The hint alone
+    changed nothing. A finished video's transcript (final-transcript.js) and Studio Check keep wordArgs as it is. */
+export const importWordArgs = (given) => [...wordArgs({ ...given, prompt: STUMBLES + PROMPT }), "-bs", "1", "-bo", "1", "-mc", "0"];
 
 /** Have ffmpeg say where the pauses are: quieter than `level` dB (-35 unless given) for 0.3 seconds or more. It writes no file.
     `length` is how long the recording goes on from the start of its sound, in seconds. A sound that ends before its picture

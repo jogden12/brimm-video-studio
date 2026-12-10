@@ -2,8 +2,8 @@
 // to suggest cutting. None of it needs a video, a disk or a program.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { probeArgs, factsOf, createdOf, colourOf, streamsOf, wordArgs, pauseArgs, wordsOf, pausesOf, phrasesOf, cutPlan, cutReason, planText, keptSpans, encodeArgs, roughRate, roughCutArgs, roughCaptions, cutOutputs, clipOutputs, clipFiles, waitingToCut } from "../cuts.js";
-import { whisperArgs, stampedText, captionCount } from "../lib.js";
+import { probeArgs, factsOf, createdOf, colourOf, streamsOf, wordArgs, importWordArgs, STUMBLES, pauseArgs, wordsOf, pausesOf, phrasesOf, cutPlan, cutReason, planText, keptSpans, encodeArgs, roughRate, roughCutArgs, roughCaptions, cutOutputs, clipOutputs, clipFiles, waitingToCut } from "../cuts.js";
+import { whisperArgs, stampedText, captionCount, PROMPT } from "../lib.js";
 import { probed, told, TOLD, PAUSES } from "./fixtures.js";
 
 describe("what it asks the programs for, before any cutting", () => {
@@ -15,6 +15,18 @@ describe("what it asks the programs for, before any cutting", () => {
     const a = wordArgs(given);
     assert.deepEqual(a.slice(0, whisperArgs(given).length), whisperArgs(given));
     assert.deepEqual(a.slice(whisperArgs(given).length), ["-ojf", "-nfa", "-dtw", "large.v3.turbo"]);
+  });
+  it("has the import's word pass read greedily and carry nothing from one stretch to the next, after a hint written with stumbles, so that a restart is written down", () => {
+    const given = { model: "/m/model.bin", wav: "/tmp/x.wav", outBase: "/tmp/x" };
+    const a = importWordArgs(given);
+    assert.equal(STUMBLES, "Um, so, uh, I- I think the, the thing is, um, you know, it's- it's really about cash. ");
+    assert.deepEqual(a, [...wordArgs({ ...given, prompt: STUMBLES + PROMPT }), "-bs", "1", "-bo", "1", "-mc", "0"]);
+    assert.equal(a[a.indexOf("--prompt") + 1], `${STUMBLES}${PROMPT}`);
+    // The word pass of a finished video's transcript and of Studio Check stays as it was: the show's prompt alone, and the
+    // transcriber's own way of reading.
+    const kept = wordArgs(given);
+    assert.equal(kept[kept.indexOf("--prompt") + 1], PROMPT);
+    assert.ok(!kept.includes("-bs") && !kept.includes("-bo") && !kept.includes("-mc"));
   });
   it("has ffmpeg say where the pauses are: quieter than -35 dB for 0.3 seconds or more", () => {
     assert.deepEqual(pauseArgs("/tmp/x.wav"), ["-nostdin", "-hide_banner", "-nostats", "-i", "/tmp/x.wav", "-af", "silencedetect=noise=-35dB:d=0.3", "-f", "null", "-"]);
