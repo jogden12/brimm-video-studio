@@ -18,4 +18,4 @@ Added by brimm-video. These rules come before everything above them in this file
   - On an upright Reel, keep words out of the top 14% and the bottom 35% of the frame.
 - **The transcript.** The words and their times are in `transcript.json`, made on this Mac by brimm-video. Use it, and do not transcribe again.
 - **Versions.** When asked what has changed, or to go back, use `npx hyperframes history` (list, show, restore, peek). Describe each change in plain words, with its time in the video.
-- **Cutting.** Cut whole phrases at pauses, never in the middle of a word.
+- **Cutting.** Cut whole phrases, and only in a gap between words, where she is quiet: never in the middle of a word. Keep about a quarter of a second of quiet on each side of a join. Never leave a piece of the recording shorter than half a second between two cuts: cut it with them, or keep more. Fade the sound in and out briefly at each join, over about a hundredth of a second, so that it does not click.

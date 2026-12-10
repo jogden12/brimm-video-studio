@@ -724,7 +724,10 @@ const MAC_RULE = "- **On this Mac only.** Renders and exports are made on this M
 const SHARING_RULE = "- **Sharing.** If asked to share, say that Sallie shares from the app's Share button, and only with \"Only people you invite\". Never set a link to \"Anyone with the link\".";
 /** The commands a project's agent never runs, from the pinned command line's table (5.5). */
 const commandsRule = () => `- **Commands never run here.** Never run these HyperFrames commands, however they are spelled (\`npx hyperframes …\`, \`hyperframes …\`): ${inWords(barredList("denied"))}. Never run \`npm run publish\` either. ${inWords(barredList("edit"))} are Studio's to run, never this project's.`;
-const CUTTING_RULE = "- **Cutting.** Cut whole phrases at pauses, never in the middle of a word.";
+/** The rule for cutting: the listening test of 10 December (spec 2026-12-10, rough-cut joins) chose, at all seven places, joins made in a
+    gap between words, with up to a quarter of a second of quiet kept on each side, no piece of the recording under half a second left
+    between two cuts, and each join faded over 10 ms. The app's agent makes the cuts its own way, so the hand-off checks its joins too. */
+const CUTTING_RULE = "- **Cutting.** Cut whole phrases, and only in a gap between words, where she is quiet: never in the middle of a word. Keep about a quarter of a second of quiet on each side of a join. Never leave a piece of the recording shorter than half a second between two cuts: cut it with them, or keep more. Fade the sound in and out briefly at each join, over about a hundredth of a second, so that it does not click.";
 const DONE_RULE = "- **When she is done.** Export on This Mac. Then she says \"hand it off\" in her Claude chat.";
 
 /** BRIMM's rules for a project (5.4, item 1): A0's brief, the commands denied (5.5), and what each kind of project has. A short
