@@ -129,6 +129,12 @@ describe("joinsNote: what the hand-off says of them", () => {
     const many = Array.from({ length: 11 }, (_, i) => ({ at: 60 * (i + 1) + 30, from: 60 * (i + 1) + 30, to: 60 * (i + 1) + 35, timeline: 60 * (i + 1) }));
     assert.equal(joinsNote({ short: [], speaking: many }), "A check of the main video's edit: 11 joins cut while she is speaking, at 1:00, 2:00, 3:00, 4:00, 5:00, 6:00, 7:00, 8:00 and 3 more in the edit. Listen to them in HyperFrames.");
   });
+  it("names each place once when two faults fall in the same second of the edit, as the two joins either side of a short piece do", () => {
+    const twice = [{ at: 464.54, from: 464.54, to: 467.38, timeline: 449.5 }, { at: 467.53, from: 467.53, to: 472.09, timeline: 449.65 }, { at: 488.46, from: 488.46, to: 495.42, timeline: 466.02 }];
+    assert.equal(joinsNote({ short: [], speaking: twice }), "A check of the main video's edit: 3 joins cut while she is speaking, at 7:29 and 7:46 in the edit. Listen to them in HyperFrames.");
+    const many = Array.from({ length: 20 }, (_, i) => ({ at: 30 * i, from: 30 * i, to: 30 * i + 5, timeline: 30 * i }));
+    assert.equal(joinsNote({ short: [], speaking: many }), "A check of the main video's edit: 20 joins cut while she is speaking, at 0:00, 0:30, 1:00, 1:30, 2:00, 2:30, 3:00, 3:30 and 12 more in the edit. Listen to them in HyperFrames.");
+  });
 });
 
 describe("checkJoins: the check of a project's edit, from its page and its recording", () => {

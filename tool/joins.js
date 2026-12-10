@@ -84,10 +84,12 @@ export function joinFaults(placements, sound) {
   return { short: short.map(({ start, end, timeline }) => ({ start, end, timeline })), speaking };
 }
 
-/** Times as words: "7:46", "7:46 and 9:09", and so on, at most NAMED_MOST of them, then how many more. */
+/** Times as words: "7:46", "7:46 and 9:09", and so on, each m:ss once, at most NAMED_MOST of them, then how many more. */
 function timesText(times) {
-  const shown = times.slice(0, NAMED_MOST).map(stamp);
-  const more = times.length - shown.length;
+  // Two faults in the same second of the edit, as the joins either side of a short piece, are one place to listen to: it is named once.
+  const places = [...new Set(times.map(stamp))];
+  const shown = places.slice(0, NAMED_MOST);
+  const more = places.length - shown.length;
   if (more > 0) return `${shown.join(", ")} and ${more} more`;
   return shown.length > 1 ? `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}` : shown.join("");
 }

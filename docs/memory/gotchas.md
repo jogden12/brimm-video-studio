@@ -428,3 +428,8 @@ Lessons from the repo's review notes, the 5 Nov team review, the Mac app reviews
 - **Lesson:** Passing Reel Kit's QA does not prove a render has no wrong frames. Its "no flash, no wrong frame" check is a person or model reading cut sheets at the cuts, and a headless render never does that. Studio now checks every frame itself (`reel-kit-frames.js`). A frame check must pass Reel Kit's deliberate effects (impact-frame's two-frame strobes) and its previews' edge cuts. A rule that judged the first and last frames on their neighbours alone flagged 4 of Reel Kit's 83 previews, and post-wall and search-suggest hide their layer for exactly a cut frame (CUTF), so a flag on one of the edit's cuts is passed.
   - **Why:** RK7's ce2211 render had the page at 82 s in frames 1 and 4, and both QA and Jason's first viewing missed it until he saw a flash.
   - **Source:** RK7, 4 December. **Times:** 1.
+
+## whisper
+
+- **`-mc 0` turns off the prompt too.** whisper.cpp builds the prompt only when the text context is above 0, so `-mc 0` drops `--prompt`, and with it the show's spellings. To carry nothing over but keep a prompt, give `-mc` just above the prompt's token count and `--carry-initial-prompt` (`cuts.js importWordArgs`).
+- **Clips of an edit must follow the edit's timeline.** A clip built from the recording either side of one cut plays what the next cut removed: the first listening page did, and its labels were wrong.
