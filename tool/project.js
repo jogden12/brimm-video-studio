@@ -726,7 +726,7 @@ const SHARING_RULE = "- **Sharing.** If asked to share, say that Sallie shares f
 const commandsRule = () => `- **Commands never run here.** Never run these HyperFrames commands, however they are spelled (\`npx hyperframes …\`, \`hyperframes …\`): ${inWords(barredList("denied"))}. Never run \`npm run publish\` either. ${inWords(barredList("edit"))} are Studio's to run, never this project's.`;
 /** The rule for cutting: the listening test of 10 December (spec 2026-12-10, rough-cut joins) chose, at all seven places, joins made in a
     gap between words, with up to a quarter of a second of quiet kept on each side, no piece of the recording under half a second left
-    between two cuts, and each join faded over 10 ms. The app's agent makes the cuts its own way, so the hand-off checks its joins too. */
+    between two cuts, and each join faded over 10 ms. The app's agent makes the cuts its own way, so the hand-off checks its joins too (joins.js). */
 const CUTTING_RULE = "- **Cutting.** Cut whole phrases, and only in a gap between words, where she is quiet: never in the middle of a word. Keep about a quarter of a second of quiet on each side of a join. Never leave a piece of the recording shorter than half a second between two cuts: cut it with them, or keep more. Fade the sound in and out briefly at each join, over about a hundredth of a second, so that it does not click.";
 const DONE_RULE = "- **When she is done.** Export on This Mac. Then she says \"hand it off\" in her Claude chat.";
 
