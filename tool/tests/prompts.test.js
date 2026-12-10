@@ -265,7 +265,7 @@ describe("likeCard", () => {
 });
 
 describe("what Studio doesn't do", () => {
-  it("notHereLine gives the spec's six lines, word for word", () => {
+  it("notHereLine gives the spec's six lines, word for word, and the line for anything that isn't about her videos", () => {
     assert.equal(notHereLine("post"), "Studio never posts. Only what you approve in BRIMM Ops goes out, through your scheduler.");
     assert.equal(notHereLine("ai-sallie"), "The BRIMM doesn't use an AI Sallie for now. Ask Jason if that changes.");
     assert.equal(notHereLine("session-out"), "A session stays off HeyGen and Higgsfield to keep clients private.");
@@ -273,7 +273,10 @@ describe("what Studio doesn't do", () => {
     assert.equal(notHereLine("change-studio"), "That's Jason's to change. Tell him what you'd like.");
     assert.equal(notHereLine("delete"), "That isn't ready yet. Ask Jason.");
     assert.equal(notHereLine("nope"), null);
-    assert.deepEqual(NOT_HERE.map((n) => n.key), ["post", "ai-sallie", "session-out", "opusclip", "change-studio", "delete"]);
+    // The seventh, last: what is on no list, near no prompt and on no route ends here (Task 4's review), a draft for Jason's approval.
+    assert.equal(notHereLine("elsewhere"), "Studio is only for your videos. For anything else, ask Jason.");
+    assert.deepEqual(NOT_HERE.find((n) => n.key === "elsewhere").asks, ["anything that isn't about your videos"]);
+    assert.deepEqual(NOT_HERE.map((n) => n.key), ["post", "ai-sallie", "session-out", "opusclip", "change-studio", "delete", "elsewhere"]);
   });
 
   it("notHereList gives each key and the asks it covers, one line each", () => {

@@ -23,6 +23,7 @@ import { episode } from "./phase4.js";
 import { CHECKOUT, NODE, EDIT, ALLOWED, NODE_CASES, UNQUOTABLE_NODES, UNQUOTABLE_CHECKOUTS, spellingsOf, APP_NODE, OWN, REFUSED as NOT_OWN, NODE_FAULT, CHECKOUT_FAULT, strictStartsOf, tailRefusals } from "./guard-cases.js";
 import { openWorld } from "./open-world.js";
 import { lineOf, rowWithRules, rulesOf, rulesOfRow, withRules } from "./skill-rows.js";
+import { NOT_HERE } from "../prompts.js";
 
 const FOLDER = "/Users/sallie/BRIMM Video Studio";
 const bash = (command) => guardDecision({ tool_name: "Bash", tool_input: { command } }, { checkout: CHECKOUT, node: NODE }).decision;
@@ -1551,12 +1552,13 @@ describe("her prompt guide: prompts.md beside the skill, one row for help and wh
     none: '"None of these", or a prompt it refuses, goes on to 3.',
     question: "3. Otherwise, ask her in one plain sentence what she's trying to get done.",
     lane: 'If it is her video\'s next step, or one after it on its way, lead her there one step at a time: run `prompts "<video>"` and ask its card, and after each step run it again for the next.',
-    route: "If it is on another route (a Reel, a plan from a script, a correction), run `prompts like` with that route's first prompts and ask its card.",
+    route: 'If it is on another route (a Reel, a plan from a script, a correction), run `prompts like "<say>"` with that route\'s first prompts and ask its card.',
+    elsewhere: 'If it is none of these, run `prompts not "elsewhere"` and say its line as given, nothing more.',
     never: "Never word a card yourself: ask only the cards Studio prints, word for word.",
     plain: "Never name a command, a path or a client to her: say what was done, in plain words."
   };
-  /** The forms of `prompts` edit.js takes (its help, Task 3), with her words as placeholders. */
-  const FORMS = [/^prompts$/, /^prompts "<video>"$/, /^prompts like "<say>"$/, /^prompts like$/, /^prompts not$/, /^prompts not "<key>"$/, /^prompts page$/];
+  /** The forms of `prompts` edit.js takes (its help, Task 3), with her words as placeholders; `prompts not` may name one of the list's keys. */
+  const FORMS = [/^prompts$/, /^prompts "<video>"$/, /^prompts like "<say>"$/, /^prompts not$/, /^prompts not "<key>"$/, /^prompts page$/, ...NOT_HERE.map((n) => new RegExp(`^prompts not "${n.key}"$`))];
 
   it("writes prompts.md beside the skill in both locks: one file, filled, with nothing left to put in", () => {
     for (const files of [strict, openFiles()]) {
@@ -1619,7 +1621,7 @@ describe("her prompt guide: prompts.md beside the skill, one row for help and wh
     assert.equal(md.split("\n")[0], "# Prompt cards, and what matches no row");
     for (const [name, rule] of Object.entries(RULES)) assert.equal(md.split(rule).length, 2, `${name}: "${rule}" is there once`);
     const at = (name) => md.indexOf(RULES[name]);
-    assert.ok(at("notHere") < at("like") && at("like") < at("none") && at("none") < at("question") && at("question") < at("lane") && at("lane") < at("route"), "not here, then a card of what she meant, then one question and a card a step");
+    assert.ok(at("notHere") < at("like") && at("like") < at("none") && at("none") < at("question") && at("question") < at("lane") && at("lane") < at("route") && at("route") < at("elsewhere"), "not here, then a card of what she meant, then one question and a card a step, then the line for anything else");
     for (const line of md.split("\n")) assert.ok(line.length < 600, `${line.length} characters`);
   });
 
