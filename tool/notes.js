@@ -9,6 +9,7 @@ import { plain, stamp } from "./shared/text.js";
 import { readAnswer, parseReply, salvageReply } from "./shared/answers.js";
 import { SHOW, HOST } from "./shared/show.js";
 import { rangesOf, KEPT, KEPT_SIDE } from "./cuts.js";
+import { edgesInGaps, soundOfGaps } from "./loudness.js";
 import { REEL_MIN, REEL_MAX, fitReel, storyParts } from "./reframe.js";
 import { graphicCuesAsk, graphicCuesInPlan, graphicCuesInReply } from "./graphic-cues.js";
 import { heardWords } from "./clock.js";
@@ -247,7 +248,9 @@ function byTime(words, phrases) {
     `now` are "keep" or "cut". `ignored` names each decision that was dropped and says why, in plain words. When nothing
     changes, the plan given comes back as it is.
     `pauses` is where ffmpeg heard silence, as cutPlan is given it. Give it whenever it is at hand: a plan read back from its
-    file has them in `pauses`, which pausesOfPlan gives. Without it the silences are read back from the plan's own ranges, and
+    file has them in `pauses`, which pausesOfPlan gives. A plan the import made from its sound keeps the gaps between words
+    that the sound showed, in `gaps` (loudness.js gapsOf), and each edge between a kept range and a cut is moved into them as
+    cutPlan moves the rules' own; a plan with none has its edges where the words' times put them. Without it the silences are read back from the plan's own ranges, and
     the new plan is the same wherever Claude only cuts. Where Claude keeps a phrase the rules cut, the silence beside that
     phrase is then kept whole, however long it is: only what was heard as silent is ever cut, and a plan made before the pauses
     were kept in it does not say what was heard there.
@@ -302,7 +305,10 @@ export function applyDecisions(plan, decisions, pauses) {
   // The ranges of a plan cover the recording, so the last one ends where the recording does.
   const duration = plan.ranges[plan.ranges.length - 1].end;
   const silent = pauses || silencesIn(plan.ranges);
-  const ranges = rangesOf(next, duration, silent);
+  // The edges are moved into the gaps the plan's sound showed, as the rules' own plan has them (cutPlan), so an edge Claude did
+  // not touch stays where it was and one Claude made falls in a gap too. What is checked below is reckoned without the move.
+  const unmoved = rangesOf(next, duration, silent);
+  const ranges = edgesInGaps(unmoved, soundOfGaps(plan.gaps), KEPT_SIDE);
   const kept = keptIn(ranges);
   // What there is to check is seen once every decision is taken: a later one may keep the telling an earlier one left cut.
   for (const change of changes) {
@@ -318,7 +324,7 @@ export function applyDecisions(plan, decisions, pauses) {
       // ffmpeg gives them.
       const [first, last] = [mine[0], mine[mine.length - 1]];
       const beside = [[first ? next[first - 1].end : 0, next[first].start], [next[last].end, last + 1 < next.length ? next[last + 1].start : duration]];
-      const more = ms(kept - keptIn(rangesOf(next, duration, [...silent, ...beside].sort((x, y) => x[0] - y[0]))));
+      const more = ms(keptIn(unmoved) - keptIn(rangesOf(next, duration, [...silent, ...beside].sort((x, y) => x[0] - y[0]))));
       if (more > 0) change.check = `The time before and after these words is kept whole, and up to ${more} second${more === 1 ? "" : "s"} of it may be silence: check there by eye.`;
     }
   }

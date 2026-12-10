@@ -151,3 +151,36 @@ export function edgesInGaps(ranges, sound, keep) {
   }
   return ranges.map((r, k) => ({ ...r, start: startOf(k), end: endOf(k) }));
 }
+
+/** What a cut plan keeps of its recording's sound, so that a plan changed later, perhaps on the other Mac with no sound file,
+    has its edges moved into the same gaps between words as the rules' own plan (notes.js applyDecisions): {shift, frames,
+    quiet}, where `shift` is how many seconds after the picture the sound starts, `frames` how many frames there are, and
+    `quiet` each run of quiet frames as [first, after], frames counted from 0. `sound` is {frames, level, shift}, as
+    edgeInGap is given it. With no frames to go by it is null. */
+export function gapsOf(sound) {
+  const frames = sound && Array.isArray(sound.frames) ? sound.frames : [];
+  if (!frames.length) return null;
+  const quiet = [];
+  frames.forEach((db, k) => {
+    if (!(db < sound.level)) return;
+    const last = quiet[quiet.length - 1];
+    if (last && last[1] === k) last[1] = k + 1;
+    else quiet.push([k, k + 1]);
+  });
+  return { shift: sound.shift || 0, frames: frames.length, quiet };
+}
+
+/** The sound that gaps a plan keeps (gapsOf) stand for, as edgeInGap and edgesInGaps are given it: every edge is moved as the
+    sound they were made from moves it. Gaps that are missing or cannot be read give null, and the edges then stay where the
+    words' times put them. */
+export function soundOfGaps(gaps) {
+  if (!gaps || typeof gaps !== "object") return null;
+  const { shift, frames, quiet } = gaps;
+  const whole = (n) => Number.isInteger(n) && n >= 0 && n <= frames;
+  if (!Number.isFinite(shift) || !Number.isInteger(frames) || frames < 1 || !Array.isArray(quiet)) return null;
+  if (!quiet.every((run) => Array.isArray(run) && run.length === 2 && whole(run[0]) && whole(run[1]) && run[0] < run[1])) return null;
+  // A quiet frame is put as far below the level as a frame of speech is above it.
+  const made = new Array(frames).fill(0);
+  for (const [first, after] of quiet) made.fill(-120, first, after);
+  return { frames: made, level: -60, shift };
+}

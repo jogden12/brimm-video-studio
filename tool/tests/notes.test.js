@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { notesRequest, readNotes, applyDecisions, clipRanges, notesText, pausesOfPlan, ASK, objectIn, asked as answered } from "../notes.js";
 import { wordsOf, pausesOf, phrasesOf, cutPlan, planText } from "../cuts.js";
 import { fitReel, storyParts } from "../reframe.js";
+import { gapsOf } from "../loudness.js";
 import { TOLD, PAUSES } from "./fixtures.js";
 import { stamp } from "../shared/text.js";
 
@@ -459,6 +460,35 @@ describe("the pauses a plan on disk keeps", () => {
     const [made] = clipRanges(long.plan, [clip("p2", "p15")], long.pauses).clips;
     assert.deepEqual(clipRanges(back, [clip("p2", "p15")], pausesOfPlan(back)).clips[0], made);
     assert.deepEqual(made.story.map((part) => [part.start, part.end]), [[5.2, 60.5], [60.5, 82.3]]);
+  });
+});
+
+describe("the gaps a plan on disk keeps", () => {
+  // Three phrases with long pauses between them. Her voice is heard 0.2 s past the transcriber's times on each side of each
+  // phrase, as a drawn-out word is: the gaps the sound shows are narrower than the pauses the word times leave.
+  const s = spoken("One two three.|2 Four five six.|2 Seven eight nine.");
+  const duration = 5.8;
+  const heard = [[0, 0.8], [2.4, 3.4], [5.0, 5.8]];
+  const sound = { frames: Array.from({ length: Math.round(duration / 0.02) }, (_, f) => (heard.some(([a, b]) => f * 0.02 >= a - 1e-9 && f * 0.02 < b - 1e-9) ? -20 : -60)), level: -45, shift: 0 };
+  /** The plan as the import writes it and a reading reads it back: with its pauses and the gaps its sound showed. */
+  const plan = JSON.parse(JSON.stringify({ ...cutPlan(phrasesOf(s.words, s.pauses), { duration, pauses: s.pauses, sound }), pauses: s.pauses, gaps: gapsOf(sound) }));
+  const edges = (p) => p.ranges.map((r) => [r.start, r.end, r.keep]);
+  it("are where the rules' own plan put its edges, moved by the sound", () => {
+    assert.deepEqual(edges(plan), [[0, 1.1, true], [1.1, 2.1, false], [2.1, 3.7, true], [3.7, 4.7, false], [4.7, 5.8, true]]);
+  });
+  it("move the edges of a plan Claude changed into the same gaps, so the edges Claude did not touch stay where they were", () => {
+    const { plan: next } = applyDecisions(plan, [{ id: plan.phrases[1].id, keep: false, why: "It is said better later." }], pausesOfPlan(plan));
+    // The edge after the first words and the one before the last are the rules' own: 0.3 s of the quiet kept beside her voice,
+    // not 0.3 s from the transcriber's times, which would keep 0.1 s of it.
+    assert.deepEqual(edges(next), [[0, 1.1, true], [1.1, 4.7, false], [4.7, 5.8, true]]);
+    assert.deepEqual([next.kept, next.cut], [2.2, 3.6]);
+  });
+  it("move a cut Claude makes into the gaps too, and leave the edges where the words put them for a plan with no gaps", () => {
+    const { plan: next } = applyDecisions(plan, [{ id: plan.phrases[2].id, keep: false, why: "It trails off." }], pausesOfPlan(plan));
+    assert.deepEqual(edges(next), [[0, 1.1, true], [1.1, 2.1, false], [2.1, 3.7, true], [3.7, 5.8, false]]);
+    const { gaps, ...old } = plan;
+    const { plan: before } = applyDecisions(old, [{ id: plan.phrases[2].id, keep: false, why: "It trails off." }], pausesOfPlan(old));
+    assert.deepEqual(edges(before), [[0, 0.9, true], [0.9, 2.3, false], [2.3, 3.5, true], [3.5, 5.8, false]]);
   });
 });
 

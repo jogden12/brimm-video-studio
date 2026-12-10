@@ -44,7 +44,7 @@ import { runProgram, findTools, lockFile, takeLock, isRunning, lastLine, sizeOnD
 import { closingFrom, withoutClosingWords } from "./closing.js";
 import { probeArgs, factsOf, importWordArgs, pauseArgs, wordsOf, pausesOf, phrasesOf, cutPlan, streamsOf, planText, keptSpans, roughRate, roughCutArgs, roughCaptions, cutOutputs, clipFiles, waitingToCut } from "./cuts.js";
 import { notesRequest, readNotes, clipRanges, pausesOfPlan } from "./notes.js";
-import { DEFAULT_LEVEL, framesOf, pauseLevel } from "./loudness.js";
+import { DEFAULT_LEVEL, framesOf, pauseLevel, gapsOf } from "./loudness.js";
 import { stillsArgs } from "./reframe.js";
 import { reelCandidates, reelsFile, readReels, mergeCandidates, REELS_FILE } from "./reel-candidates.js";
 import { reporter, progressFolder, noProgress } from "./progress.js";
@@ -257,7 +257,8 @@ const SILENT_STEPS = ["Reading the sound", "Filing"];
 /** The seconds that stretches of a video come to. */
 const secondsIn = (stretches) => stretches.reduce((sum, s) => sum + (s.end - s.start), 0);
 
-/** The words with their times, the pauses ffmpeg heard and the cut plan the rules make, or `why` there is none. `probe` is what
+/** The words with their times, the pauses ffmpeg heard, the gaps between words the sound shows (loudness.js gapsOf, null
+    with no sound to go by) and the cut plan the rules make, or `why` there is none. `probe` is what
     ffprobe ended with, `told` is the file the transcriber wrote its times into, `untimed` says why it wrote none, and `silent`
     is the long silences. `loud` is how loud the sound is, {frames, level} (loudness.js), or null when it could not be read:
     the pauses are found below its level, and the plan's cuts are moved into the gaps between words that its frames show.
@@ -282,7 +283,7 @@ async function planFor({ facts, probe, told, untimed, silent, wav, edge = null, 
   if (heard.code !== 0) return { why: `the pauses could not be found (${lastLine(heard.stderr)})` };
   const pauses = pausesOf(heard.stderr, shift);
   const sound = loud ? { ...loud, shift } : null;
-  return { words, pauses, plan: cutPlan(phrasesOf(words, pauses), { duration: facts.duration, pauses, sound }) };
+  return { words, pauses, gaps: gapsOf(sound), plan: cutPlan(phrasesOf(words, pauses), { duration: facts.duration, pauses, sound }) };
 }
 
 /** How loud the import's .wav is: {frames, level} (loudness.js), or null when it cannot be read as the .wav ffmpegArgs writes. */
@@ -760,8 +761,8 @@ async function workOn(file, deps) {
     progress.step("Writing the transcript");
     log(`${shown}: writing the transcript, with a time for every word.`);
     const outBase = join(work, "captions");
-    // The word pass is the import's own (cuts.js importWordArgs): greedy, with nothing carried over, after a hint written with
-    // stumbles, so that a restart is written down and becomes a phrase of its own.
+    // The word pass is the import's own (cuts.js importWordArgs): greedy, with a hint written with stumbles before every stretch
+    // and nothing it wrote carried over, so that a restart is written down and becomes a phrase of its own.
     let b = await run(tools.whisper, importWordArgs({ model, wav, outBase }));
     // On some recordings the transcriber dies inside its word timing, every time it is tried, and reads the same sound
     // without trouble when it is not asked for the times. The transcript is then written by the transcript tool's own pass,
@@ -817,7 +818,7 @@ async function workOn(file, deps) {
       return `keeps ${stamp(Math.round(made.kept))} of ${stamp(Math.round(facts.duration))} and suggests ${cuts} cut${cuts === 1 ? "" : "s"}`;
     };
     /** The plan `made` as its file holds it (see where it is written, below). */
-    const planJson = (made) => JSON.stringify({ version: 1, video: name, facts, phrases: made.phrases, ranges: made.ranges, kept: made.kept, cut: made.cut, pauses: planned.pauses.map(([start, end]) => [start, Math.min(end, facts.duration)]), by: made.by || "rules", ...(made.changes ? { changes: made.changes } : {}) }, null, 2) + "\n";
+    const planJson = (made) => JSON.stringify({ version: 1, video: name, facts, phrases: made.phrases, ranges: made.ranges, kept: made.kept, cut: made.cut, pauses: planned.pauses.map(([start, end]) => [start, Math.min(end, facts.duration)]), ...(planned.gaps ? { gaps: planned.gaps } : {}), by: made.by || "rules", ...(made.changes ? { changes: made.changes } : {}) }, null, 2) + "\n";
     if (!plan) {
       missing.push(`no cut plan could be made: ${planned.why}`);
       files.text(out.planTxt, `No cut plan could be made for ${name}.\n\nWhy: ${planned.why}.\n\nIts transcript was made, and is beside this note.\n`);
@@ -828,7 +829,9 @@ async function workOn(file, deps) {
       // filed: the next try makes them again. The plan is written after everything made from it: it is what says this video is
       // done. It keeps the pauses ffmpeg heard, which the plan was made from, so that a reading made later, perhaps on the other
       // Mac with no sound file, changes the plan with the same pauses (pausesOfPlan, in notes.js). A pause that never ends lasts to
-      // the end of the video, and is written so: JSON has no time with no end, and nothing changes by it.
+      // the end of the video, and is written so: JSON has no time with no end, and nothing changes by it. It keeps the gaps
+      // between words that the sound showed too, when it could be read, so that the edges of that reading's plan are moved into
+      // the same gaps as the rules' own (applyDecisions).
       log(`${shown}: the cut plan ${sums(plan)}.`);
       try {
         files.text(out.words, JSON.stringify({ video: name, duration: facts.duration, words: planned.words }, null, 2) + "\n");

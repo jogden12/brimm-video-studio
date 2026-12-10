@@ -3,7 +3,7 @@
 // no test needs ffmpeg or a recording.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { FRAME, DEFAULT_LEVEL, framesOf, pauseLevel, edgeInGap, edgesInGaps } from "../loudness.js";
+import { FRAME, DEFAULT_LEVEL, framesOf, pauseLevel, edgeInGap, edgesInGaps, gapsOf, soundOfGaps } from "../loudness.js";
 
 /** A .wav as ffmpegArgs has ffmpeg write it, with each 20 ms frame as loud as `levels` says (dBFS, or null for none at all).
     ffmpeg puts a LIST chunk before the sound, so one is put there unless `list` is false. */
@@ -166,5 +166,28 @@ describe("edgesInGaps: the edges of a plan's cuts moved into gaps", () => {
     assert.deepEqual(edgesInGaps(ranges, null, 0.3), ranges);
     const s = sound("s".repeat(80));
     assert.deepEqual(edgesInGaps(ranges, s, 0.3).map((r) => r.start), [0, 0.45, 0.7, 0.9]);
+  });
+});
+
+describe("gapsOf and soundOfGaps: the gaps a plan keeps, for a plan changed later with no sound file", () => {
+  it("keeps each run of quiet frames, how many frames there are and when the sound starts", () => {
+    assert.deepEqual(gapsOf(sound("..sss...s.", 0.5)), { shift: 0.5, frames: 10, quiet: [[0, 2], [5, 8], [9, 10]] });
+    assert.deepEqual(gapsOf(sound("ssss")), { shift: 0, frames: 4, quiet: [] });
+  });
+  it("gives no gaps with no frames to go by", () => {
+    assert.equal(gapsOf(null), null);
+    assert.equal(gapsOf({ frames: [], level: -45, shift: 0 }), null);
+  });
+  it("gives back a sound that moves every edge as the sound it was made from moves it", () => {
+    const s = sound("s".repeat(10) + ".".repeat(5) + "s".repeat(15) + ".".repeat(30) + "s".repeat(20), 0.1);
+    const again = soundOfGaps(JSON.parse(JSON.stringify(gapsOf(s))));
+    for (const t of [0.3, 0.5, 0.7, 0.95, 1.1, 1.5]) {
+      for (const side of ["start", "end"]) assert.equal(edgeInGap(t, side, again, { keep: 0.3 }), edgeInGap(t, side, s, { keep: 0.3 }), `${side} at ${t}`);
+    }
+  });
+  it("gives no sound for gaps that are missing or cannot be read, so the edges stay where the words put them", () => {
+    for (const bad of [undefined, null, "gaps", { shift: 0, frames: 4 }, { shift: 0, frames: 0, quiet: [] }, { shift: "0", frames: 4, quiet: [] }, { shift: 0, frames: 4, quiet: [[2, 1]] }, { shift: 0, frames: 4, quiet: [[0, 5]] }, { shift: 0, frames: 4, quiet: [[0.5, 2]] }]) {
+      assert.equal(soundOfGaps(bad), null, JSON.stringify(bad));
+    }
   });
 });

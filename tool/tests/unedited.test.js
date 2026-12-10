@@ -14,6 +14,7 @@ import { lockFile, runProgram } from "../run.js";
 import { stampedText, whisperArgs } from "../lib.js";
 import { wordsOf, pausesOf, phrasesOf, cutPlan, planText, keptSpans, roughCaptions, roughRate, importWordArgs } from "../cuts.js";
 import { readNotes, applyDecisions, clipRanges, pausesOfPlan } from "../notes.js";
+import { framesOf, pauseLevel, gapsOf } from "../loudness.js";
 import { probed, told, TOLD, SRT, PAUSES } from "./fixtures.js";
 import { progressFolder, noProgress } from "../progress.js";
 import { seenFile, writeSettings, pendingFolder, importingFolderOf, statusFoldersOf, episodeFilesFolder } from "../settings.js";
@@ -424,6 +425,24 @@ describe("one unedited video", () => {
     // The false start's cut ends where its last word does, and the kept words start straight after, in the gap.
     assert.deepEqual(plan.ranges.slice(3, 5).map((r) => [r.start, r.end, r.kind]), [[9.94, 13.4, "false start"], [13.4, 21.4, "keep"]]);
     assert.deepEqual([plan.kept, plan.cut], [12.18, 11.243]);
+    t.done();
+  });
+  it("keeps in the cut plan the gaps its sound showed, so a reading made later with no sound file moves Claude's changes into them", async () => {
+    const quiet = HEARD.map(([a, b]) => (a === 13.06 ? [13.4, b] : [a, b]));
+    const wav = wavOf(FACTS.duration, quiet);
+    const t = setup({ wav });
+    await uneditedFile(t.video("talk.mov"), t.deps);
+    const plan = JSON.parse(t.read("talk.cut-plan.json"));
+    const frames = framesOf(wav);
+    assert.deepEqual(plan.gaps, gapsOf({ frames, level: pauseLevel(frames), shift: 0 }));
+    assert.deepEqual(Object.keys(plan), ["version", "video", "facts", "phrases", "ranges", "kept", "cut", "pauses", "gaps", "by"]);
+    // Claude cuts the last words. The kept words before them still start in the gap at 13.4, where the rules put them, and not
+    // 0.3 s before the transcriber's time for their first word.
+    const last = plan.phrases.filter((p) => p.keep).pop();
+    const { plan: read } = applyDecisions(plan, [{ id: last.id, keep: false, why: "It is a goodbye." }], pausesOfPlan(plan));
+    assert.ok(read.ranges.some((r) => r.keep && r.start === 13.4), JSON.stringify(read.ranges.map((r) => [r.start, r.end, r.keep])));
+    const { gaps, ...old } = plan;
+    assert.ok(!applyDecisions(old, [{ id: last.id, keep: false, why: "It is a goodbye." }], pausesOfPlan(old)).plan.ranges.some((r) => r.keep && r.start === 13.4));
     t.done();
   });
   it("asks for the pauses once when the recording's level is -35 dB, the closing words' own, and still moves the edges by its sound", async () => {
