@@ -4,7 +4,7 @@
 import { basename, dirname, extname, join } from "node:path";
 import { tokens, stamp } from "./shared/text.js";
 import { isMedia, outputsFor, whisperArgs, silences, dropSilent, spellNames } from "./lib.js";
-import { DEFAULT_LEVEL } from "./loudness.js";
+import { DEFAULT_LEVEL, edgesInGaps } from "./loudness.js";
 
 const list = (v) => (Array.isArray(v) ? v : []);
 /** A time in seconds, to the millisecond. */
@@ -349,7 +349,10 @@ export function rangesOf(phrases, duration, pauses) {
 /** The cut plan for a recording, from its phrases: {phrases, ranges, kept, cut}. Each phrase comes back with `keep`, a `kind`
     ("keep", "retake", "false start" or "cue") and `why`, a reason in plain words. The ranges cover the recording from 0 to
     `duration`, each {start, end, keep, kind, why, phrases, text}, and `kept` and `cut` are the seconds of each. `pauses` is
-    where ffmpeg heard silence, the same pauses the phrases were made from.
+    where ffmpeg heard silence, the same pauses the phrases were made from. `sound` is how loud the recording is, as
+    {frames, level, shift} (loudness.js): with it, each edge between a kept range and a cut is moved into the gap between words
+    that the sound shows, as edgesInGaps moves it, KEPT_SIDE of quiet kept beside the kept words. Without it the edges are
+    where the words' times put them.
     The rules are cautious, and what they suggest is for a person to check:
     - A cue is a phrase that only says to start over. It is cut.
     - A false start is a phrase of two to six words that does not end a sentence, and whose words begin the phrase after it.
@@ -367,7 +370,7 @@ export function rangesOf(phrases, duration, pauses) {
     - A pause of 1.5 seconds or more between kept phrases is shortened to 0.6, and the silence before the first kept words and
       after the last is cut. Only what was heard as silent is cut so: a sound there with no words to it is kept, unless it is short
       (under 1.5 seconds in all) and silence was heard beside it: then it is cut with the silence. */
-export function cutPlan(phrases, { duration, pauses = [] }) {
+export function cutPlan(phrases, { duration, pauses = [], sound = null }) {
   const said = phrases.map((p) => tokens(p.text));
   const cue = said.map(isCue);
   // Everything that is said and is not a cue, as one run of words, and where each phrase starts in it. A cue is left out so
@@ -454,7 +457,7 @@ export function cutPlan(phrases, { duration, pauses = [] }) {
     return `said again at ${keptAt(i)}${v.cued ? " after a cue to start over" : ""}, the later one is kept`;
   };
   const decided = phrases.map((p, i) => (verdict[i] ? { ...p, keep: false, kind: verdict[i].kind, why: why(verdict[i], i) } : { ...p, ...KEPT }));
-  const ranges = rangesOf(decided, duration, pauses);
+  const ranges = edgesInGaps(rangesOf(decided, duration, pauses), sound, KEPT_SIDE);
   const kept = ms(ranges.reduce((sum, r) => sum + (r.keep ? r.end - r.start : 0), 0));
   return { phrases: decided, ranges, kept, cut: ms(duration - kept) };
 }

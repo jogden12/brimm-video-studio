@@ -564,6 +564,30 @@ describe("a pause", () => {
   });
 });
 
+describe("a cut, with the sound to go by (spec 2026-12-10)", () => {
+  /** The loudness of a made-up sound, 20 ms a frame: speech at -20 dB where `speech` says, quiet at -60 dB elsewhere. */
+  const heard = (seconds, speech) => ({ frames: Array.from({ length: Math.round(seconds / 0.02) }, (_, f) => (speech.some(([a, b]) => f * 0.02 >= a - 1e-9 && f * 0.02 < b - 1e-9) ? -20 : -60)), level: -45, shift: 0 });
+  it("keeps 0.3 seconds of the quiet beside the words as they are heard, where the transcriber's times are a little off", () => {
+    // The words are timed to 0.6 and from 2.6, and are heard to 0.8 and from 2.4.
+    const s = spoken("One two three.|2 Four five six.");
+    const plan = cutPlan(phrasesOf(s.words, s.pauses), { duration: s.duration, pauses: s.pauses, sound: heard(s.duration, [[0, 0.8], [2.4, 3.2]]) });
+    assert.deepEqual(plan.ranges.map((r) => [r.start, r.end, r.keep, r.kind]), [[0, 1.1, true, "keep"], [1.1, 2.1, false, "pause"], [2.1, 3.2, true, "keep"]]);
+    assert.deepEqual([plan.kept, plan.cut], [2.2, 1]);
+  });
+  it("is moved out of the words it would cut into, to the gap between them", () => {
+    // "the" of the false start is drawn out to 0.7: the cut ends there, in the gap before the words that begin again.
+    const s = spoken("So the|0.5 So the first thing is cost.");
+    const sound = heard(s.duration, [[0, 0.7], [0.9, 2.1]]);
+    assert.deepEqual(cutPlan(phrasesOf(s.words, s.pauses), { duration: s.duration, pauses: s.pauses, sound }).ranges.map((r) => [r.start, r.end, r.keep]), [[0, 0.7, false], [0.7, 2.1, true]]);
+  });
+  it("is where the words' times put it when there is no sound to go by", () => {
+    const s = spoken("So the|0.5 So the first thing is cost.");
+    const plain = cutPlan(phrasesOf(s.words, s.pauses), { duration: s.duration, pauses: s.pauses });
+    assert.deepEqual(cutPlan(phrasesOf(s.words, s.pauses), { duration: s.duration, pauses: s.pauses, sound: null }), plain);
+    assert.deepEqual(cutPlan(phrasesOf(s.words, s.pauses), { duration: s.duration, pauses: s.pauses, sound: { frames: [], level: -35, shift: 0 } }), plain);
+  });
+});
+
 describe("a cut", () => {
   it("is only ever made at a pause: a phrase that runs straight on into kept words is kept with them", () => {
     // The same words, with and without a pause between the two tellings.
