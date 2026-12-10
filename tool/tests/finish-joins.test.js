@@ -12,8 +12,10 @@ import { reread } from "./episodes.js";
 import { LOWER_THIRD, exportOf, fw, screen } from "./exports-world.js";
 
 const HANDOFF = "Pricing- what to charge-.brimm-ops.json";
-/** The note the made-up edit below gets: its second join ends a piece while she is still speaking, and its fourth piece is 0.15 s long. */
-const NOTE = "A check of the main video's edit: 1 join cuts while she is speaking, at 0:04 of the recording; 1 piece of the recording shorter than half a second is kept between two cuts, at 0:06, and can play as a stray syllable. Listen to them in HyperFrames.";
+/** The note the made-up edit below gets: its second join ends a piece while she is still speaking, and its fourth piece is 0.15 s long.
+    Its times are on the edit's timeline, where she finds them in HyperFrames: the join at 2.8 s, the piece at 4.35 s (4.05 s and 6.5 s of
+    the recording). */
+const NOTE = "A check of the main video's edit: 1 join cuts while she is speaking, at 0:02 in the edit; 1 piece of the recording shorter than half a second is kept between two cuts, at 0:04 in the edit, and can play as a stray syllable. Listen to them in HyperFrames.";
 
 /** A 16 kHz mono .wav, as ffmpegArgs has ffmpeg write it, of 10 seconds spoken at 1 to 2, 3 to 4.1, 5 to 6 and 7 to 8 (-20 dB), and
     quiet at -60 dB elsewhere. */
