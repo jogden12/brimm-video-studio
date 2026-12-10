@@ -46,7 +46,8 @@ export const STEPS = freeze([
 /** One prompt. `say` and `also` are her skill's own words for it, exactly; `does` is its one plain line; `steps` the steps it is shown at;
     `card: false` keeps a prompt whose words only she can fill (a placeholder, an example name or number) off every card; `when` the facts it
     needs: `notSession` (never a client or group session), `app` (HyperFrames on this Mac), `kit` (Reel Kit set up, and the video seen upright
-    or in Reel Kit already), `reel` (a Reel of the video's, whose number fills "Reel 2"). `leads` names the stages whose guide line names this
+    or in Reel Kit already), `reel` (a Reel of the video's, whose number fills "Reel 2"), `teachings` (a session's teachings can be read on
+    this Mac). `leads` names the stages whose guide line names this
     prompt: there it comes first on the card. */
 const prompt = (say, does, steps, more = {}) => ({ say, also: [], does, steps, reelKit: false, card: true, when: {}, leads: [], ...more });
 const NOT_SESSION = { notSession: true };
@@ -93,13 +94,12 @@ export const PROMPTS = freeze([
   prompt("Open this edit in HyperFrames", "Open the built edit in HyperFrames, to change it and export it there.", ["reel-kit-render"], { reelKit: true, also: ["open it in HyperFrames"], when: { notSession: true, kit: true, app: true }, leads: [kit("ready")] }),
   prompt("Show my style", "Your Reel Kit style, and how it differs from the one it came with.", ["reel-kit-style"], { reelKit: true, also: ["How is my style different?"], when: NOT_SESSION }),
   prompt("Change my style: …", "Change your Reel Kit style, in your words.", ["reel-kit-style"], { reelKit: true, card: false, when: NOT_SESSION }),
-  prompt("Yes", "Take your new style, once you've seen its board.", ["reel-kit-style"], { reelKit: true, card: false, when: NOT_SESSION }),
   prompt("Carry on with my style", "Pick up a change to your style that stopped.", ["reel-kit-style"], { reelKit: true, when: NOT_SESSION }),
   prompt("My earlier styles", "Your earlier styles, to go back to one.", ["reel-kit-style"], { reelKit: true, when: NOT_SESSION }),
   prompt("Go back to <name>", "Go back to an earlier style, by its name.", ["reel-kit-style"], { reelKit: true, card: false, when: NOT_SESSION }),
   prompt("Carry my style over", "Bring your style onto Reel Kit's newer version, on your yes.", ["reel-kit-style"], { reelKit: true, when: NOT_SESSION }),
   prompt("How is the Reel Kit setup going?", "How setting up Reel Kit on this Mac is going.", ["reel-kit-style"], { reelKit: true, when: NOT_SESSION }),
-  prompt("Its teachings", "Claude reads its teachings: its principles and Reel ideas.", ["session"], { also: ["Get the teachings of <label>"], leads: ["session-choice"] }),
+  prompt("Its teachings", "Claude reads its teachings: its principles and Reel ideas.", ["session"], { also: ["Get the teachings of <label>"], when: { teachings: true }, leads: ["session-choice"] }),
   prompt("The transcript only", "Keep only its transcript, with no teachings read.", ["session"], { leads: ["session-choice", "session-off"] }),
   prompt("Clear the session mark", "Take the session mark off a video that isn't one.", ["session"], { also: ["It isn't a session", "Take the session mark off"], leads: ["session-mark"] }),
   prompt("It was a session after all", "Mark it a client or group session, after you answered.", ["kind", "session"], { leads: ["held-session", "session-empty-owed"] }),
@@ -148,12 +148,13 @@ const reelOf = (facts) => (facts && Array.isArray(facts.reelNumbers) && Number.i
 
 /** Whether a prompt can be offered for this video: its `when` against the facts. With no video (null), only what needs no video's facts. */
 export function offered(p, facts) {
-  const { notSession, app, kit: needsKit, reel } = p.when;
+  const { notSession, app, kit: needsKit, reel, teachings } = p.when;
   if (!facts) return !app && !needsKit && !reel;
   if (notSession && isSession(facts)) return false;
   if (app && facts.app !== true) return false;
   if (needsKit && !(facts.kitReady === true && (facts.upright === true || inKit(facts)))) return false;
   if (reel && reelOf(facts) === null) return false;
+  if (teachings && facts.session?.teachingsOn === false) return false;
   return true;
 }
 

@@ -30,7 +30,10 @@ function skillPhrases(md) {
       sections[current] = [];
     } else if (current) sections[current].push(line);
   }
-  const quoted = (text) => [...text.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  // A card's own answers are not prompts (the spec): those of "The card: what a video is" are left out with that section, and a bare
+  // "Yes" in a row (the Reel Kit table's "Yes", to its new board) is left out here.
+  const CARD_ANSWERS = new Set(["Yes", "No"]);
+  const quoted = (text) => [...text.matchAll(/"([^"]+)"/g)].map((m) => m[1]).filter((q) => !CARD_ANSWERS.has(q));
   const phrases = [];
   for (const name of ["What she says, and what to run", "A client or group session", "A Reel Kit edit"]) {
     assert.ok(sections[name], `her skill has the section "${name}"`);
@@ -79,6 +82,7 @@ describe("the list of prompts", () => {
     assert.equal(new Set(list).size, list.length, "each phrase is in the list once");
     for (const phrase of skill) assert.ok(list.includes(phrase), `her skill's "${phrase}" is in the list`);
     for (const phrase of list) assert.ok(skill.has(phrase), `the list's "${phrase}" is a phrase of her skill`);
+    assert.ok(!list.includes("Yes") && !list.includes("No"), "a card's own answers are not prompts");
   });
 
   it("each line she reads is short and plain: no path, no command, no placeholder", () => {
@@ -106,10 +110,10 @@ describe("the prompt card", () => {
   it("a session's card offers no HyperFrames, no Reel Kit and no Reel", () => {
     for (const stage of stagesOf(["session", "any"])) {
       for (const facts of [SESSION, { ...BASE, gated: true }, { ...BASE, heldAsSession: true }]) {
-        for (const label of labels(cardFor({ ...facts, stage }))) assert.doesNotMatch(label, /HyperFrames|Reel Kit|Reel /, `${stage}: ${label}`);
+        for (const label of labels(cardFor({ ...facts, stage }))) assert.doesNotMatch(label, /HyperFrames|Reel Kit|Reels?\b/, `${stage}: ${label}`);
       }
     }
-    for (const p of PROMPTS) if (p.card && /HyperFrames|Reel Kit|Reel /.test(p.say)) assert.equal(offered(p, SESSION), false, p.say);
+    for (const p of PROMPTS) if (p.card && /HyperFrames|Reel Kit|Reels?\b/.test(p.say)) assert.equal(offered(p, SESSION), false, p.say);
   });
 
   it("a card leaves out what the Mac or the video can't do", () => {
@@ -147,7 +151,7 @@ describe("the prompt card", () => {
     assert.equal(none.questions[0].question, "What would you like to do?");
     assert.ok(none.questions[0].options.length >= 2 && none.questions[0].options.length <= 4);
     assert.equal(labels(none).at(-1), GUIDE_OPTION);
-    for (const label of labels(none)) assert.doesNotMatch(label, /HyperFrames|Reel Kit|Reel /);
+    for (const label of labels(none)) assert.doesNotMatch(label, /HyperFrames|Reel Kit|Reels?\b/);
   });
 
   it("a card takes its stage's prompts in the list's order, the one the guide names first", () => {
@@ -159,6 +163,15 @@ describe("the prompt card", () => {
     assert.equal(labels(cardFor({ ...BASE, heldAsSession: true, stage: "held-session" }))[0], "It was a session after all");
     assert.equal(labels(cardFor({ ...SESSION, stage: "session-empty-owed" }))[0], "It was a session after all");
     assert.ok(!labels(cardFor({ ...SESSION, stage: "session-choice" })).includes("It was a session after all"));
+  });
+
+  it("a card never offers a session's teachings where this Mac can't read them", () => {
+    const off = { ...SESSION, session: { ...SESSION.session, teachingsOn: false } };
+    for (const stage of stagesOf(["session", "any"])) assert.ok(!labels(cardFor({ ...off, stage })).includes("Its teachings"), stage);
+    assert.equal(labels(cardFor({ ...off, stage: "session-off" }))[0], "The transcript only");
+    assert.equal(labels(cardFor({ ...SESSION, stage: "session-choice" }))[0], "Its teachings");
+    assert.equal(typeof likeCard(["Its teachings"], off).why, "string");
+    assert.ok(likeCard(["Its teachings"], SESSION).card);
   });
 
   it("a card fills a Reel's number from the video, never offers a card: false prompt, and offers no label with < > or …", () => {
