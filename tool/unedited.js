@@ -44,6 +44,7 @@ import { runProgram, findTools, lockFile, takeLock, isRunning, lastLine, sizeOnD
 import { closingFrom, withoutClosingWords } from "./closing.js";
 import { probeArgs, factsOf, wordArgs, pauseArgs, wordsOf, pausesOf, phrasesOf, cutPlan, streamsOf, planText, keptSpans, roughRate, roughCutArgs, roughCaptions, cutOutputs, clipFiles, waitingToCut } from "./cuts.js";
 import { notesRequest, readNotes, clipRanges, pausesOfPlan } from "./notes.js";
+import { DEFAULT_LEVEL, framesOf, pauseLevel } from "./loudness.js";
 import { stillsArgs } from "./reframe.js";
 import { reelCandidates, reelsFile, readReels, mergeCandidates, REELS_FILE } from "./reel-candidates.js";
 import { reporter, progressFolder, noProgress } from "./progress.js";
@@ -258,8 +259,10 @@ const secondsIn = (stretches) => stretches.reduce((sum, s) => sum + (s.end - s.s
 
 /** The words with their times, the pauses ffmpeg heard and the cut plan the rules make, or `why` there is none. `probe` is what
     ffprobe ended with, `told` is the file the transcriber wrote its times into, `untimed` says why it wrote none, and `silent`
-    is the long silences. */
-async function planFor({ facts, probe, told, untimed, silent, wav, edge = null, heard: given = null }, { run, tools }) {
+    is the long silences. `loud` is how loud the sound is, {frames, level} (loudness.js), or null when it could not be read:
+    the pauses are found below its level, and the plan's cuts are moved into the gaps between words that its frames show.
+    `heard` is what ffmpeg said when it was asked for the pauses already, at that level. */
+async function planFor({ facts, probe, told, untimed, silent, wav, edge = null, heard: given = null, loud = null }, { run, tools }) {
   if (!facts) return { why: `the file's length and picture could not be read (${lastLine(probe.stderr)})` };
   if (untimed) return { why: untimed };
   // A file's clock starts with whichever of its picture and its sound comes first. The transcriber and ffmpeg count from the
@@ -274,10 +277,22 @@ async function planFor({ facts, probe, told, untimed, silent, wav, edge = null, 
   if (!words.length) return { why: "the transcriber wrote no times for the words" };
   // Every line of what ffmpeg prints is needed here too. The pauses are looked for to the end of the recording, which may
   // go on after its sound has ended.
-  const heard = given || await run(tools.ffmpeg, pauseArgs(wav, facts.duration - shift), { keep: 1000000 });
+  const level = loud ? loud.level : DEFAULT_LEVEL;
+  const heard = given || await run(tools.ffmpeg, pauseArgs(wav, facts.duration - shift, level), { keep: 1000000 });
   if (heard.code !== 0) return { why: `the pauses could not be found (${lastLine(heard.stderr)})` };
   const pauses = pausesOf(heard.stderr, shift);
-  return { words, pauses, plan: cutPlan(phrasesOf(words, pauses), { duration: facts.duration, pauses }) };
+  const sound = loud ? { ...loud, shift } : null;
+  return { words, pauses, plan: cutPlan(phrasesOf(words, pauses), { duration: facts.duration, pauses, sound }) };
+}
+
+/** How loud the import's .wav is: {frames, level} (loudness.js), or null when it cannot be read as the .wav ffmpegArgs writes. */
+function soundOf(wav) {
+  try {
+    const frames = framesOf(readFileSync(wav));
+    return frames.length ? { frames, level: pauseLevel(frames) } : null;
+  } catch (e) {
+    return null;
+  }
 }
 
 /** Did Claude's reply, as readNotes read it, give nothing at all: no decision, no notes, no graphic cue, no clip, and something
@@ -785,7 +800,11 @@ async function workOn(file, deps) {
     // From here on a step that fails costs the plan or a file made from it, and never the transcript: what was made is kept
     // and filed, and the plan's own text says what is missing.
     progress.step("Making the cut plan");
-    const planned = await planFor({ facts, probe, told: outBase + ".json", untimed, silent, wav, edge: closed.edge, heard: heardPauses }, deps).catch((e) => ({ why: `the work on the plan stopped (${e.message})` }));
+    // How loud the sound is, 20 ms at a time, for the level the plan's pauses are found at and the gaps its cuts are moved
+    // into (spec 2026-12-10). The closing words above keep -35 dB: the quiet the transcriber writes them over can be louder
+    // than the recording's level. So the pauses asked for there are the plan's own only when the level is that too.
+    const loud = soundOf(wav);
+    const planned = await planFor({ facts, probe, told: outBase + ".json", untimed, silent, wav, edge: closed.edge, heard: loud && loud.level !== DEFAULT_LEVEL ? null : heardPauses, loud }, deps).catch((e) => ({ why: `the work on the plan stopped (${e.message})` }));
     // The plan the rules made: the plan of every import is the rules' alone.
     const { plan } = planned;
     // What could not be made, each as the log says it.

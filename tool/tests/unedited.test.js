@@ -35,6 +35,31 @@ const PLAN = cutPlan(phrasesOf(wordsOf(TOLD), HEARD), { duration: FACTS.duration
 const SPELLED = SRT.replace("Sally", "Sallie");
 const ALL = ["cut-plan.json", "cut-plan.txt", "mov", "rough-cut.srt", "rough-cut.transcript.txt", "srt", "transcript.txt", "words.json"];
 const after = (args, flag) => args[args.indexOf(flag) + 1];
+/** A 16 kHz mono .wav of `seconds`, as ffmpegArgs has ffmpeg write it: quiet at -60 dB in each of `quiet` ([start, end]), and
+    speech at `speech` dB (-30 unless given) elsewhere, a frame of 20 ms at a time. */
+function wavOf(seconds, quiet, speech = -30) {
+  const frames = Math.floor(seconds / 0.02);
+  const samples = Buffer.alloc(frames * 320 * 2);
+  for (let f = 0; f < frames; f++) {
+    const db = quiet.some(([a, b]) => f * 0.02 >= a && (f + 1) * 0.02 <= b) ? -60 : speech;
+    const a = Math.round(32768 * 10 ** (db / 20));
+    for (let i = 0; i < 320; i++) samples.writeInt16LE(i % 2 ? -a : a, (f * 320 + i) * 2);
+  }
+  const head = Buffer.alloc(44);
+  head.write("RIFF", 0);
+  head.writeUInt32LE(36 + samples.length, 4);
+  head.write("WAVEfmt ", 8);
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20);
+  head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(16000, 24);
+  head.writeUInt32LE(32000, 28);
+  head.writeUInt16LE(2, 32);
+  head.writeUInt16LE(16, 34);
+  head.write("data", 36);
+  head.writeUInt32LE(samples.length, 40);
+  return Buffer.concat([head, samples]);
+}
 /** A face box whose middle is `centre` of the way across the picture, as the face finder prints one. */
 const face = (centre) => ({ x: centre - 0.05, y: 0.2, w: 0.1, h: 0.2 });
 /** A reply as Claude is asked to write it, for the made-up recording: a phrase to cut that the rules kept, its notes, a graphic
@@ -131,8 +156,8 @@ function setup(script = {}) {
     if (cmd === "FFMPEG") {
       const filter = args.includes("-af") ? after(args, "-af") : "";
       // Asked where the sound is silent, ffmpeg writes no file and prints what it heard: the long silences, or the pauses.
-      if (filter.includes("silencedetect=noise=-45dB")) return { code: 0, stderr: script.heard || "" };
-      if (filter.includes("silencedetect=noise=-35dB")) {
+      if (filter.includes("silencedetect=noise=-45dB:d=5")) return { code: 0, stderr: script.heard || "" };
+      if (filter.includes(":d=0.3")) {
         // Something nobody foresaw, which the real way of running a program never does: it throws.
         if (script.pauses === "throw") throw new Error("spawn EAGAIN");
         return script.pauses === "fail" ? { code: 1, stderr: "Error while filtering\n" } : { code: 0, stderr: script.pauses === undefined ? PAUSES : script.pauses };
@@ -189,7 +214,8 @@ function setup(script = {}) {
         return { code: 0, stderr: "" };
       }
       if (script.ffmpeg === "fail") return { code: 1, stderr: "moov atom not found\n" };
-      writeFileSync(args[args.length - 1], "RIFF");
+      // The sound, as a few bytes that are no .wav, unless a test gives one to measure (`script.wav`).
+      writeFileSync(args[args.length - 1], script.wav || "RIFF");
       return { code: 0, stderr: "" };
     }
     if (script.whisper === "fail") return { code: 3, stderr: "error: failed to initialize whisper context\n" };
@@ -381,6 +407,31 @@ describe("one unedited video", () => {
     // The pauses are looked for to the end of the recording, which is 23.423 seconds long.
     assert.deepEqual([after(pauses.args, "-i"), after(pauses.args, "-af")], [wav, "apad=whole_dur=23.423,silencedetect=noise=-35dB:d=0.3"]);
     // And no more: no rough cut, no faces, no upright version.
+    t.done();
+  });
+  it("finds the pauses below the recording's own level, and moves the cut plan's edges into the gaps its sound shows", async () => {
+    // Speech at -30 dB but where ffmpeg hears the pauses, which are quiet at -60 dB. The median frame is -30 dB, so the pauses
+    // are looked for below -42 dB. "So the..." is drawn out to 13.4, into the pause before the words that begin again.
+    const quiet = HEARD.map(([a, b]) => (a === 13.06 ? [13.4, b] : [a, b]));
+    const t = setup({ wav: wavOf(FACTS.duration, quiet) });
+    await uneditedFile(t.video("talk.mov"), t.deps);
+    const asked = t.calls.filter((c) => c.cmd === "FFMPEG" && /:d=0\.3$/.test(after(c.args, "-af")));
+    // The closing words are looked for at -35 dB as before, and the cut plan's pauses at the recording's level.
+    assert.deepEqual(asked.map((c) => after(c.args, "-af")), ["apad=whole_dur=23.423,silencedetect=noise=-35dB:d=0.3", "apad=whole_dur=23.423,silencedetect=noise=-42dB:d=0.3"]);
+    const plan = JSON.parse(t.read("talk.cut-plan.json"));
+    // The false start's cut ends where its last word does, and the kept words start straight after, in the gap.
+    assert.deepEqual(plan.ranges.slice(3, 5).map((r) => [r.start, r.end, r.kind]), [[9.94, 13.4, "false start"], [13.4, 21.4, "keep"]]);
+    assert.deepEqual([plan.kept, plan.cut], [12.18, 11.243]);
+    t.done();
+  });
+  it("asks for the pauses once when the recording's level is -35 dB, the closing words' own, and still moves the edges by its sound", async () => {
+    // Speech at -10 dB: the median less 12 dB is above -35 dB, and is held there.
+    const quiet = HEARD.map(([a, b]) => (a === 13.06 ? [13.4, b] : [a, b]));
+    const t = setup({ wav: wavOf(FACTS.duration, quiet, -10) });
+    await uneditedFile(t.video("talk.mov"), t.deps);
+    assert.deepEqual(t.calls.map((c) => c.cmd), ["FFPROBE", "FFMPEG", "WHISPER", "FFMPEG", "FFMPEG"]);
+    assert.equal(after(t.calls[4].args, "-af"), "apad=whole_dur=23.423,silencedetect=noise=-35dB:d=0.3");
+    assert.deepEqual(JSON.parse(t.read("talk.cut-plan.json")).ranges[4].start, 13.4);
     t.done();
   });
   it("has its times put on the video's clock when its sound starts after its picture", async () => {
