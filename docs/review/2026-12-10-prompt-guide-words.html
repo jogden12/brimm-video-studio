@@ -1,0 +1,796 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prompt guide: the words</title>
+<meta name="claude:search" content="A review sheet listing every line a person reads in a chat help feature: card questions, step names, prompt descriptions and refusal lines. Each line has a box to write a change, saved as you type, and a button to approve the rest. It looks like a printed proof sheet with marginal notes.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Josefin+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a quiet proof sheet, calm and exact.
+   IDEA: a printer's proof with a margin for corrections.
+   PICTURE: the lines themselves, set large, each with its correction box.
+   COLOUR and TYPE: BRIMM navy on mist and smoke, sand rules; Josefin Sans.
+   LAYOUT: one column, section links on top, a sticky tally with Done. */
+:root{color-scheme:light dark;--bg:light-dark(#F8F7F5,#151d29);--card:light-dark(#FFFFFF,#1F2D42);--ink:light-dark(#1F2D42,#F8F7F5);--quiet:light-dark(#5C6D7E,#CED3D6);--rule:light-dark(#C1AD97,#5C6D7E);--band:light-dark(#E8E3DA,#1a2433);--mark:light-dark(#8A7358,#CEBEAC)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 "Josefin Sans",-apple-system,sans-serif;overflow-x:clip}
+header{background:var(--band);padding:clamp(28px,4vw,56px) max(5vw,16px) 24px}
+h1{font-size:clamp(32px,5vw,46px);line-height:1.05;margin:0 0 10px;text-wrap:balance}
+h2{font-size:26px;line-height:1.15;margin:0 0 6px}
+.lede{max-width:66ch;margin:0}
+nav.scroll{display:flex;gap:18px;overflow-x:auto;padding:14px max(5vw,16px);border-bottom:1px solid var(--rule);background:var(--bg)}
+nav a{flex:none;color:var(--ink);font-weight:600;text-decoration:none;border-bottom:2px solid transparent;padding:6px 0}
+nav a:hover,nav a:focus-visible{border-color:var(--rule)}
+main{max-width:860px;margin:0 auto;padding:8px max(5vw,16px) 120px}
+section{padding-top:36px}
+.note{color:var(--quiet);margin:0 0 14px;max-width:66ch}
+ol{list-style:none;margin:0;padding:0}
+.item{background:var(--card);border-top:1px solid var(--rule);padding:16px 18px}
+.label{margin:0;color:var(--quiet);font-size:14px}
+.words{margin:4px 0 10px;font-size:19px;font-weight:600;overflow-wrap:anywhere}
+.change span{display:block;font-size:13px;color:var(--quiet)}
+textarea{width:100%;font:16px/1.4 inherit;font-family:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--rule);border-radius:6px;padding:10px;resize:vertical;min-height:44px}
+textarea:focus-visible{outline:2px solid var(--mark);outline-offset:1px}
+.item.changed{box-shadow:inset 4px 0 0 var(--mark)}
+.state{margin:4px 0 0;font-size:13px;color:var(--quiet);min-height:1em}
+.bar{position:sticky;bottom:0;background:var(--band);border-top:1px solid var(--rule);padding:12px max(5vw,16px);display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+.bar p{margin:0}
+button{font:600 16px "Josefin Sans",-apple-system,sans-serif;min-height:44px;padding:0 20px;border-radius:6px;border:0;background:var(--ink);color:var(--bg);cursor:pointer}
+button:focus-visible{outline:2px solid var(--mark);outline-offset:2px}
+button:disabled{opacity:.5;cursor:default}
+.offline{background:var(--card);border:1px solid var(--rule);padding:12px 16px;margin:16px 0 0}
+@media (prefers-reduced-motion:no-preference){.item{transition:box-shadow .2s}}
+</style></head><body>
+<header><h1>Prompt guide: the words Sallie reads</h1>
+<p class="lede">Every line on her prompt cards, the guide page and the replies, 134 in all, plus three questions. Write a change only where you want one; it saves as you type. When you've been through them, press Done: every line you left empty is approved as written.</p>
+<p class="offline" id="offline" hidden>Saving isn't available in this view. Open the page on claude.ai, signed in, to save your changes.</p></header>
+<nav class="scroll"><a href="#cards">The cards in her chat</a><a href="#page">Fixed words on the guide page</a><a href="#steps">The steps</a><a href="#prompts">The prompts</a><a href="#not-here">What Studio doesn&#39;t do</a><a href="#questions">Three questions</a></nav>
+<main>
+<section id="cards"><h2>The cards in her chat</h2><p class="note">Fixed words on every prompt card and every “Did you mean” card.</p><ol><li class="item" data-id="card-q">
+<p class="label">Card question</p>
+<p class="words">What would you like to do with &lt;name&gt;?</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="card-q" data-was="What would you like to do with &lt;name&gt;?"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="card-q-none">
+<p class="label">Card question, with no video under way</p>
+<p class="words">What would you like to do?</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="card-q-none" data-was="What would you like to do?"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="like-q">
+<p class="label">“Did you mean” question</p>
+<p class="words">Did you mean one of these?</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="like-q" data-was="Did you mean one of these?"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="guide-label">
+<p class="label">Last option on every card</p>
+<p class="words">Show me the guide</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="guide-label" data-was="Show me the guide"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="guide-desc">
+<p class="label">…its line</p>
+<p class="words">Every prompt, start to finish, and a flowchart.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="guide-desc" data-was="Every prompt, start to finish, and a flowchart."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="none-label">
+<p class="label">Last option on a “Did you mean” card</p>
+<p class="words">None of these</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="none-label" data-was="None of these"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="none-desc">
+<p class="label">…its line</p>
+<p class="words">Say it another way, or tell me what you&#39;d like to get done.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="none-desc" data-was="Say it another way, or tell me what you&#39;d like to get done."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="page-open">
+<p class="label">Said when the guide opens</p>
+<p class="words">The guide is open in your browser.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="page-open" data-was="The guide is open in your browser."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="page-not-made">
+<p class="label">Said when the page can&#39;t be made</p>
+<p class="words">The guide page could not be made on this Mac. Say it again. If it says this again, tell Jason.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="page-not-made" data-was="The guide page could not be made on this Mac. Say it again. If it says this again, tell Jason."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="no-support">
+<p class="label">Said when the Mac isn&#39;t set up for it</p>
+<p class="words">The guide page could not be made on this Mac: tell Jason.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="no-support" data-was="The guide page could not be made on this Mac: tell Jason."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="page-not-opened">
+<p class="label">Said when the browser won&#39;t open it</p>
+<p class="words">The guide could not be opened in your browser. Say it again. If it says this again, tell Jason.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="page-not-opened" data-was="The guide could not be opened in your browser. Say it again. If it says this again, tell Jason."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li></ol></section>
+<section id="page"><h2>Fixed words on the guide page</h2><ol><li class="item" data-id="pg-title">
+<p class="label">Title</p>
+<p class="words">Studio guide</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="pg-title" data-was="Studio guide"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="pg-intro">
+<p class="label">Opening line</p>
+<p class="words">What to say in your Studio chat, step by step. Tap a step to see what you can say there.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="pg-intro" data-was="What to say in your Studio chat, step by step. Tap a step to see what you can say there."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="pg-lane-main">
+<p class="label">Lane name</p>
+<p class="words">Start to finish</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="pg-lane-main" data-was="Start to finish"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="pg-lane-session">
+<p class="label">Lane name</p>
+<p class="words">Client or group sessions</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="pg-lane-session" data-was="Client or group sessions"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="pg-lane-script">
+<p class="label">Lane name</p>
+<p class="words">From a script</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="pg-lane-script" data-was="From a script"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="pg-lane-kit">
+<p class="label">Lane name</p>
+<p class="words">Reel Kit</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="pg-lane-kit" data-was="Reel Kit"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="pg-any-time">
+<p class="label">Label beside the style box</p>
+<p class="words">Reel Kit, any time</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="pg-any-time" data-was="Reel Kit, any time"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="pg-as-it-is">
+<p class="label">Third branch after “Choose how to edit it”</p>
+<p class="words">As it is</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="pg-as-it-is" data-was="As it is"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="pg-no-edit">
+<p class="label">…its box</p>
+<p class="words">No edit</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="pg-no-edit" data-was="No edit"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="pg-also">
+<p class="label">Before a prompt&#39;s other wordings</p>
+<p class="words">Also:</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="pg-also" data-was="Also:"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="pg-back">
+<p class="label">Link under each step</p>
+<p class="words">Back to the flowchart</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="pg-back" data-was="Back to the flowchart"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="pg-not-here">
+<p class="label">Last section&#39;s heading</p>
+<p class="words">What Studio doesn&#39;t do</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="pg-not-here" data-was="What Studio doesn&#39;t do"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li></ol></section>
+<section id="steps"><h2>The steps</h2><p class="note">Each step&#39;s title and line, as the flowchart and the page show them.</p><ol><li class="item" data-id="step-drop-title">
+<p class="label">Step: drop (title)</p>
+<p class="words">Drop it in</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-drop-title" data-was="Drop it in"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-drop-line">
+<p class="label">Step: drop (line)</p>
+<p class="words">Put the video in your drop folder, and Studio brings it in.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-drop-line" data-was="Put the video in your drop folder, and Studio brings it in."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-kind-title">
+<p class="label">Step: kind (title)</p>
+<p class="words">Say what it is</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-kind-title" data-was="Say what it is"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-kind-line">
+<p class="label">Step: kind (line)</p>
+<p class="words">Answer its card: what kind of video it is.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-kind-line" data-was="Answer its card: what kind of video it is."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-read-title">
+<p class="label">Step: read (title)</p>
+<p class="words">Claude reads it</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-read-title" data-was="Claude reads it"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-read-line">
+<p class="label">Step: read (line)</p>
+<p class="words">Claude reads it and makes a rough cut. A notice comes when it&#39;s done.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-read-line" data-was="Claude reads it and makes a rough cut. A notice comes when it&#39;s done."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-spellings-title">
+<p class="label">Step: spellings (title)</p>
+<p class="words">Spellings and name</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-spellings-title" data-was="Spellings and name"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-spellings-line">
+<p class="label">Step: spellings (line)</p>
+<p class="words">Check the names Claude heard, and name a raw episode.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-spellings-line" data-was="Check the names Claude heard, and name a raw episode."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-edit-title">
+<p class="label">Step: edit (title)</p>
+<p class="words">Choose how to edit it</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-edit-title" data-was="Choose how to edit it"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-edit-line">
+<p class="label">Step: edit (line)</p>
+<p class="words">Reel Kit, HyperFrames, or hand it off as it is.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-edit-line" data-was="Reel Kit, HyperFrames, or hand it off as it is."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-hyperframes-title">
+<p class="label">Step: hyperframes (title)</p>
+<p class="words">Edit in HyperFrames</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-hyperframes-title" data-was="Edit in HyperFrames"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-hyperframes-line">
+<p class="label">Step: hyperframes (line)</p>
+<p class="words">Edit it in HyperFrames, then export it on this Mac.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-hyperframes-line" data-was="Edit it in HyperFrames, then export it on this Mac."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-reel-kit-title">
+<p class="label">Step: reel-kit (title)</p>
+<p class="words">A Reel Kit edit</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-reel-kit-title" data-was="A Reel Kit edit"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-reel-kit-line">
+<p class="label">Step: reel-kit (line)</p>
+<p class="words">Reel Kit makes the edit for you. Ask how it&#39;s going.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-reel-kit-line" data-was="Reel Kit makes the edit for you. Ask how it&#39;s going."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-reel-kit-storyboard-title">
+<p class="label">Step: reel-kit-storyboard (title)</p>
+<p class="words">Storyboard and notes</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-reel-kit-storyboard-title" data-was="Storyboard and notes"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-reel-kit-storyboard-line">
+<p class="label">Step: reel-kit-storyboard (line)</p>
+<p class="words">Look at its storyboard, leave your notes, then build it.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-reel-kit-storyboard-line" data-was="Look at its storyboard, leave your notes, then build it."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-reel-kit-render-title">
+<p class="label">Step: reel-kit-render (title)</p>
+<p class="words">Render it</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-reel-kit-render-title" data-was="Render it"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-reel-kit-render-line">
+<p class="label">Step: reel-kit-render (line)</p>
+<p class="words">Render it, or change it in HyperFrames, then hand it off.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-reel-kit-render-line" data-was="Render it, or change it in HyperFrames, then hand it off."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-reel-kit-style-title">
+<p class="label">Step: reel-kit-style (title)</p>
+<p class="words">Your Reel Kit style</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-reel-kit-style-title" data-was="Your Reel Kit style"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-reel-kit-style-line">
+<p class="label">Step: reel-kit-style (line)</p>
+<p class="words">See or change the look Reel Kit gives your edits.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-reel-kit-style-line" data-was="See or change the look Reel Kit gives your edits."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-handoff-title">
+<p class="label">Step: handoff (title)</p>
+<p class="words">Hand it off</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-handoff-title" data-was="Hand it off"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-handoff-line">
+<p class="label">Step: handoff (line)</p>
+<p class="words">Studio checks what you made and writes its hand-off for BRIMM Ops.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-handoff-line" data-was="Studio checks what you made and writes its hand-off for BRIMM Ops."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-ops-title">
+<p class="label">Step: ops (title)</p>
+<p class="words">BRIMM Ops</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-ops-title" data-was="BRIMM Ops"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-ops-line">
+<p class="label">Step: ops (line)</p>
+<p class="words">Its steps in BRIMM Ops, up to posting what you approve.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-ops-line" data-was="Its steps in BRIMM Ops, up to posting what you approve."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-session-title">
+<p class="label">Step: session (title)</p>
+<p class="words">A client or group session</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-session-title" data-was="A client or group session"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-session-line">
+<p class="label">Step: session (line)</p>
+<p class="words">Choose what you want from it: its teachings, or the transcript only.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-session-line" data-was="Choose what you want from it: its teachings, or the transcript only."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-session-decide-title">
+<p class="label">Step: session-decide (title)</p>
+<p class="words">Its principles and Reel ideas</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-session-decide-title" data-was="Its principles and Reel ideas"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-session-decide-line">
+<p class="label">Step: session-decide (line)</p>
+<p class="words">Keep, drop or change each one, then say it&#39;s done.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-session-decide-line" data-was="Keep, drop or change each one, then say it&#39;s done."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-script-plan-title">
+<p class="label">Step: script-plan (title)</p>
+<p class="words">A plan from your script</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-script-plan-title" data-was="A plan from your script"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-script-plan-line">
+<p class="label">Step: script-plan (line)</p>
+<p class="words">Claude makes a plan from your script before you film.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-script-plan-line" data-was="Claude makes a plan from your script before you film."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-script-film-title">
+<p class="label">Step: script-film (title)</p>
+<p class="words">Film it and drop the footage</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-script-film-title" data-was="Film it and drop the footage"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-script-film-line">
+<p class="label">Step: script-film (line)</p>
+<p class="words">Film it to its shot list, then drop the files in your drop folder.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-script-film-line" data-was="Film it to its shot list, then drop the files in your drop folder."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-script-voice-title">
+<p class="label">Step: script-voice (title)</p>
+<p class="words">The HeyGen voice</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-script-voice-title" data-was="The HeyGen voice"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-script-voice-line">
+<p class="label">Step: script-voice (line)</p>
+<p class="words">Choose the HeyGen voice in HyperFrames, then say it&#39;s done.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-script-voice-line" data-was="Choose the HeyGen voice in HyperFrames, then say it&#39;s done."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-any-title">
+<p class="label">Step: any (title)</p>
+<p class="words">Any time</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-any-title" data-was="Any time"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="step-any-line">
+<p class="label">Step: any (line)</p>
+<p class="words">What&#39;s waiting, how far things have got, and corrections.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="step-any-line" data-was="What&#39;s waiting, how far things have got, and corrections."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li></ol></section>
+<section id="prompts"><h2>The prompts</h2><p class="note">What she can say (as her skill words it, so it can&#39;t change here), and the one line about it that she reads on cards and the page. Change only the line, unless a wording is wrong.</p><ol><li class="item" data-id="p-what-s-waiting">
+<p class="label">“What&#39;s waiting?”</p>
+<p class="words">The videos waiting for your answer, each with its card.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-what-s-waiting" data-was="The videos waiting for your answer, each with its card."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-how-far-is-it">
+<p class="label">“How far is it?”</p>
+<p class="words">How far each video has got.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-how-far-is-it" data-was="How far each video has got."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-i-ve-dropped-it">
+<p class="label">“I&#39;ve dropped it” · also “Is it ready?”</p>
+<p class="words">Where your video is, and when it will be ready.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-i-ve-dropped-it" data-was="Where your video is, and when it will be ready."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-tell-me-when-it-s-ready">
+<p class="label">“Tell me when it&#39;s ready” · also “Let me know when Claude has read it”</p>
+<p class="words">I&#39;ll tell you here when Claude has read it.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-tell-me-when-it-s-ready" data-was="I&#39;ll tell you here when Claude has read it."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-try-it-again">
+<p class="label">“Try it again”</p>
+<p class="words">Start its import again, after it stopped.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-try-it-again" data-was="Start its import again, after it stopped."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-look-again">
+<p class="label">“Look again” · also “I allowed it”</p>
+<p class="words">Look in your drop folder again, once you&#39;ve allowed it.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-look-again" data-was="Look in your drop folder again, once you&#39;ve allowed it."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-which-one-is-it">
+<p class="label">“Which one is it?”</p>
+<p class="words">Open the video in QuickTime Player, to see which one it is.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-which-one-is-it" data-was="Open the video in QuickTime Player, to see which one it is."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-what-did-claude-find">
+<p class="label">“What did Claude find?”</p>
+<p class="words">What Claude&#39;s reading made of it, and what comes next.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-what-did-claude-find" data-was="What Claude&#39;s reading made of it, and what comes next."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-show-me-the-spellings">
+<p class="label">“Show me the spellings”</p>
+<p class="words">The names Claude heard, to check how each is spelled.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-show-me-the-spellings" data-was="The names Claude heard, to check how each is spelled."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-call-it">
+<p class="label">“Call it …” · page only (needs her own words)</p>
+<p class="words">Give the episode its name.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-call-it" data-was="Give the episode its name."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-it-s-hormozi-not-hormozy">
+<p class="label">“It&#39;s Hormozi, not Hormozy” · page only (needs her own words)</p>
+<p class="words">Fix how a name is spelled in its words.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-it-s-hormozi-not-hormozy" data-was="Fix how a name is spelled in its words."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-show-me-the-transcript-claude-s-notes-the-cut-plan">
+<p class="label">“Show me the transcript / Claude&#39;s notes / the cut plan” · page only (needs her own words)</p>
+<p class="words">Open a copy to read: the transcript, Claude&#39;s notes or the cut plan.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-show-me-the-transcript-claude-s-notes-the-cut-plan" data-was="Open a copy to read: the transcript, Claude&#39;s notes or the cut plan."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-how-are-the-reel-kit-edits-going">
+<p class="label">“How are the Reel Kit edits going?” · Reel Kit</p>
+<p class="words">How each Reel Kit edit is doing, and what it needs from you.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-how-are-the-reel-kit-edits-going" data-was="How each Reel Kit edit is doing, and what it needs from you."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-carry-on-with-the-edit">
+<p class="label">“Carry on with the edit” · also “Carry on” · Reel Kit</p>
+<p class="words">Pick up a Reel Kit edit that stopped.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-carry-on-with-the-edit" data-was="Pick up a Reel Kit edit that stopped."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-make-a-reel-kit-edit">
+<p class="label">“Make a Reel Kit edit” · Reel Kit</p>
+<p class="words">Reel Kit edits it for you: hi-fi, lo-fi or showcase.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-make-a-reel-kit-edit" data-was="Reel Kit edits it for you: hi-fi, lo-fi or showcase."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-open-it-in-hyperframes">
+<p class="label">“Open it in HyperFrames” · also “Open the Pricing episode in HyperFrames”</p>
+<p class="words">Open it in HyperFrames on your Mac, to edit it there.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-open-it-in-hyperframes" data-was="Open it in HyperFrames on your Mac, to edit it there."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-hand-off-the-reels">
+<p class="label">“Hand off the Reels” · also “Add the Reels to the hand-off”</p>
+<p class="words">Add the Reels you exported to the hand-off it has.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-hand-off-the-reels" data-was="Add the Reels you exported to the hand-off it has."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-hand-it-off">
+<p class="label">“Hand it off” · also “Finish the episode”</p>
+<p class="words">Studio checks the video and writes its hand-off for BRIMM Ops.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-hand-it-off" data-was="Studio checks the video and writes its hand-off for BRIMM Ops."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-what-did-i-do-in-hyperframes">
+<p class="label">“What did I do in HyperFrames?” · also “What have I changed?”</p>
+<p class="words">What you asked for in HyperFrames, newest first.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-what-did-i-do-in-hyperframes" data-was="What you asked for in HyperFrames, newest first."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-what-versions-are-there">
+<p class="label">“What versions are there?” · also “Go back to before the music”</p>
+<p class="words">The versions HyperFrames kept, to go back to one.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-what-versions-are-there" data-was="The versions HyperFrames kept, to go back to one."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-any-ideas-for-graphics">
+<p class="label">“Any ideas for graphics?”</p>
+<p class="words">Claude&#39;s ideas for graphics, with their times.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-any-ideas-for-graphics" data-was="Claude&#39;s ideas for graphics, with their times."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-use-that-title">
+<p class="label">“Use that title” · also “Make the title …”</p>
+<p class="words">Approve the title Claude suggested, or give your own.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-use-that-title" data-was="Approve the title Claude suggested, or give your own."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-open-the-pricing-episode">
+<p class="label">“Open the Pricing episode” · page only (needs her own words)</p>
+<p class="words">Open an episode by its name.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-open-the-pricing-episode" data-was="Open an episode by its name."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-what-s-in-the-reference-folder">
+<p class="label">“What&#39;s in the reference folder?”</p>
+<p class="words">The pictures in your reference folder of post styles.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-what-s-in-the-reference-folder" data-was="The pictures in your reference folder of post styles."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-use-name-from-the-reference-folder-as-a-style-reference">
+<p class="label">“Use &lt;name&gt; from the reference folder as a style reference” · page only (needs her own words)</p>
+<p class="words">Give the graphics the look of a picture from the reference folder.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-use-name-from-the-reference-folder-as-a-style-reference" data-was="Give the graphics the look of a picture from the reference folder."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-i-posted-it">
+<p class="label">“I posted it” · also “I&#39;ve done that”</p>
+<p class="words">Tell me you&#39;ve done a step in BRIMM Ops.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-i-posted-it" data-was="Tell me you&#39;ve done a step in BRIMM Ops."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-show-me-the-reels">
+<p class="label">“Show me the Reels”</p>
+<p class="words">Claude&#39;s suggested Reels, with a preview where there is one.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-show-me-the-reels" data-was="Claude&#39;s suggested Reels, with a preview where there is one."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-make-reel-2">
+<p class="label">“Make Reel 2” · also “Open Reel 2 in HyperFrames”</p>
+<p class="words">Make this Reel a project of its own in HyperFrames.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-make-reel-2" data-was="Make this Reel a project of its own in HyperFrames."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-ask-claude-again-for-reels">
+<p class="label">“Ask Claude again for Reels”</p>
+<p class="words">Claude suggests Reels again.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-ask-claude-again-for-reels" data-was="Claude suggests Reels again."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-reel-2-s-title-is">
+<p class="label">“Reel 2&#39;s title is …” · page only (needs her own words)</p>
+<p class="words">Give a Reel its title.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-reel-2-s-title-is" data-was="Give a Reel its title."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-drop-2">
+<p class="label">“Drop 2” · page only (needs her own words)</p>
+<p class="words">Leave one out by its number: a Reel, or a session&#39;s principle or idea.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-drop-2" data-was="Leave one out by its number: a Reel, or a session&#39;s principle or idea."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-that-one-is-all-done">
+<p class="label">“That one is all done” · also “Forget that one”</p>
+<p class="words">Stop guiding a video.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-that-one-is-all-done" data-was="Stop guiding a video."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-show-me-the-storyboard">
+<p class="label">“Show me the storyboard” · Reel Kit</p>
+<p class="words">The edit&#39;s storyboard, in the side panel, for your notes.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-show-me-the-storyboard" data-was="The edit&#39;s storyboard, in the side panel, for your notes."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-make-the-changes">
+<p class="label">“Make the changes” · Reel Kit</p>
+<p class="words">Make its next storyboard from your notes.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-make-the-changes" data-was="Make its next storyboard from your notes."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-looks-good-render-it">
+<p class="label">“Looks good: render it” · also “Looks good, render it”, “Go” · Reel Kit</p>
+<p class="words">Build it from the storyboard; then you&#39;re asked to render it.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-looks-good-render-it" data-was="Build it from the storyboard; then you&#39;re asked to render it."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-my-notes-are-in">
+<p class="label">“My notes are in” · Reel Kit</p>
+<p class="words">Pass on the notes you left on the storyboard.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-my-notes-are-in" data-was="Pass on the notes you left on the storyboard."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-render-it">
+<p class="label">“Render it” · Reel Kit</p>
+<p class="words">Render the built edit into its video.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-render-it" data-was="Render the built edit into its video."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-open-this-edit-in-hyperframes">
+<p class="label">“Open this edit in HyperFrames” · also “open it in HyperFrames” · Reel Kit</p>
+<p class="words">Open the built edit in HyperFrames, to change it and export it there.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-open-this-edit-in-hyperframes" data-was="Open the built edit in HyperFrames, to change it and export it there."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-show-my-style">
+<p class="label">“Show my style” · also “How is my style different?” · Reel Kit</p>
+<p class="words">Your Reel Kit style, and how it differs from the one it came with.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-show-my-style" data-was="Your Reel Kit style, and how it differs from the one it came with."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-change-my-style">
+<p class="label">“Change my style: …” · page only (needs her own words) · Reel Kit</p>
+<p class="words">Change your Reel Kit style, in your words.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-change-my-style" data-was="Change your Reel Kit style, in your words."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-carry-on-with-my-style">
+<p class="label">“Carry on with my style” · Reel Kit</p>
+<p class="words">Pick up a change to your style that stopped.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-carry-on-with-my-style" data-was="Pick up a change to your style that stopped."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-my-earlier-styles">
+<p class="label">“My earlier styles” · Reel Kit</p>
+<p class="words">Your earlier styles, to go back to one.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-my-earlier-styles" data-was="Your earlier styles, to go back to one."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-go-back-to-name">
+<p class="label">“Go back to &lt;name&gt;” · page only (needs her own words) · Reel Kit</p>
+<p class="words">Go back to an earlier style, by its name.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-go-back-to-name" data-was="Go back to an earlier style, by its name."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-carry-my-style-over">
+<p class="label">“Carry my style over” · Reel Kit</p>
+<p class="words">Bring your style onto Reel Kit&#39;s newer version, on your yes.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-carry-my-style-over" data-was="Bring your style onto Reel Kit&#39;s newer version, on your yes."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-how-is-the-reel-kit-setup-going">
+<p class="label">“How is the Reel Kit setup going?” · Reel Kit</p>
+<p class="words">How setting up Reel Kit on this Mac is going.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-how-is-the-reel-kit-setup-going" data-was="How setting up Reel Kit on this Mac is going."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-its-teachings">
+<p class="label">“Its teachings” · also “Get the teachings of &lt;label&gt;”</p>
+<p class="words">Claude reads its teachings: its principles and Reel ideas.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-its-teachings" data-was="Claude reads its teachings: its principles and Reel ideas."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-the-transcript-only">
+<p class="label">“The transcript only”</p>
+<p class="words">Keep only its transcript, with no teachings read.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-the-transcript-only" data-was="Keep only its transcript, with no teachings read."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-clear-the-session-mark">
+<p class="label">“Clear the session mark” · also “It isn&#39;t a session”, “Take the session mark off”</p>
+<p class="words">Take the session mark off a video that isn&#39;t one.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-clear-the-session-mark" data-was="Take the session mark off a video that isn&#39;t one."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-it-was-a-session-after-all">
+<p class="label">“It was a session after all”</p>
+<p class="words">Mark it a client or group session, after you answered.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-it-was-a-session-after-all" data-was="Mark it a client or group session, after you answered."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-show-me-the-principles">
+<p class="label">“Show me the principles” · also “Show me the Reel ideas”</p>
+<p class="words">Its principles and Reel ideas, to keep, change or drop.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-show-me-the-principles" data-was="Its principles and Reel ideas, to keep, change or drop."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-done">
+<p class="label">“Done”</p>
+<p class="words">Write its hand-off, once every item is decided.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-done" data-was="Write its hand-off, once every item is decided."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-keep-1-and-3">
+<p class="label">“Keep 1 and 3” · page only (needs her own words)</p>
+<p class="words">Keep the principles or ideas you name by number.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-keep-1-and-3" data-was="Keep the principles or ideas you name by number."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-change-3">
+<p class="label">“Change 3” · page only (needs her own words)</p>
+<p class="words">Change a principle or idea, in your words.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-change-3" data-was="Change a principle or idea, in your words."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-the-client-agreed-to-reel-2">
+<p class="label">“The client agreed to Reel 2” · page only (needs her own words)</p>
+<p class="words">Note that the client agreed to a Reel, in a dialog on your Mac.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-the-client-agreed-to-reel-2" data-was="Note that the client agreed to a Reel, in a dialog on your Mac."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-i-have-a-script">
+<p class="label">“I have a script” · also “Make a video from my script”</p>
+<p class="words">Claude makes a plan from your script before you film.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-i-have-a-script" data-was="Claude makes a plan from your script before you film."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-make-an-explainer-from-my-script">
+<p class="label">“Make an explainer from my script”</p>
+<p class="words">Graphics and words on screen, with your voice or a HeyGen one.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-make-an-explainer-from-my-script" data-was="Graphics and words on screen, with your voice or a HeyGen one."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-show-me-the-plan-for-title">
+<p class="label">“Show me the plan for &lt;title&gt;” · also “Drop the plan for &lt;title&gt;” · page only (needs her own words)</p>
+<p class="words">A video&#39;s plan: its cues, its shots and its script.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-show-me-the-plan-for-title" data-was="A video&#39;s plan: its cues, its shots and its script."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-i-want-to-change-the-script">
+<p class="label">“I want to change the script” · also “Show me the script for &lt;title&gt;”</p>
+<p class="words">Open a copy of the script to read; changes come through me.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-i-want-to-change-the-script" data-was="Open a copy of the script to read; changes come through me."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-that-s-all-the-footage-for-title">
+<p class="label">“That&#39;s all the footage for &lt;title&gt;” · page only (needs her own words)</p>
+<p class="words">Make the video from the footage you dropped.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-that-s-all-the-footage-for-title" data-was="Make the video from the footage you dropped."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-that-s-not-footage-for-title">
+<p class="label">“That&#39;s not footage for &lt;title&gt;” · page only (needs her own words)</p>
+<p class="words">Take a video out of a plan&#39;s footage.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-that-s-not-footage-for-title" data-was="Take a video out of a plan&#39;s footage."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-the-client-agreed-to-label">
+<p class="label">“The client agreed to &lt;label&gt;” · page only (needs her own words)</p>
+<p class="words">Note that the client agreed to footage, in a dialog on your Mac.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-the-client-agreed-to-label" data-was="Note that the client agreed to footage, in a dialog on your Mac."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-the-heygen-voice-is-done">
+<p class="label">“The HeyGen voice is done”</p>
+<p class="words">Make the video from the HeyGen voice you chose.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-the-heygen-voice-is-done" data-was="Make the video from the HeyGen voice you chose."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-sort-out-the-conflict">
+<p class="label">“Sort out the conflict”</p>
+<p class="words">Choose which of two copies of a change to keep.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-sort-out-the-conflict" data-was="Choose which of two copies of a change to keep."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-it-s-actually-raw">
+<p class="label">“It&#39;s actually raw”</p>
+<p class="words">Change what kind of video it is, after you answered.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-it-s-actually-raw" data-was="Change what kind of video it is, after you answered."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-update-studio">
+<p class="label">“Update Studio”</p>
+<p class="words">Check for a newer BRIMM Video Studio.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-update-studio" data-was="Check for a newer BRIMM Video Studio."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-what-s-next">
+<p class="label">“What&#39;s next?” · also “Where was I?”, “Guide me”</p>
+<p class="words">The next step for your newest video, one step at a time.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-what-s-next" data-was="The next step for your newest video, one step at a time."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-help">
+<p class="label">“Help” · also “I&#39;m stuck”, “What can I say?” · page only (needs her own words)</p>
+<p class="words">A card of what you can say now, for your newest video.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-help" data-was="A card of what you can say now, for your newest video."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="p-show-me-the-guide">
+<p class="label">“Show me the guide”</p>
+<p class="words">Every prompt, start to finish, and a flowchart.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="p-show-me-the-guide" data-was="Every prompt, start to finish, and a flowchart."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li></ol></section>
+<section id="not-here"><h2>What Studio doesn&#39;t do</h2><p class="note">Said word for word when she asks for one of these. The first six are the approved design&#39;s; the seventh is new: it catches anything that isn&#39;t about her videos.</p><ol><li class="item" data-id="nh-post">
+<p class="label">When she asks: post a video, schedule a post, send a video or a post</p>
+<p class="words">Studio never posts. Only what you approve in BRIMM Ops goes out, through your scheduler.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="nh-post" data-was="Studio never posts. Only what you approve in BRIMM Ops goes out, through your scheduler."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="nh-ai-sallie">
+<p class="label">When she asks: an AI avatar of Sallie, lip-sync, her face or voice made by AI</p>
+<p class="words">The BRIMM doesn&#39;t use an AI Sallie for now. Ask Jason if that changes.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="nh-ai-sallie" data-was="The BRIMM doesn&#39;t use an AI Sallie for now. Ask Jason if that changes."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="nh-session-out">
+<p class="label">When she asks: send a session to HeyGen, send a session to Higgsfield</p>
+<p class="words">A session stays off HeyGen and Higgsfield to keep clients private.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="nh-session-out" data-was="A session stays off HeyGen and Higgsfield to keep clients private."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="nh-opusclip">
+<p class="label">When she asks: OpusClip</p>
+<p class="words">OpusClip isn&#39;t used anymore. Reels are made here: say &quot;Show me the Reels&quot;.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="nh-opusclip" data-was="OpusClip isn&#39;t used anymore. Reels are made here: say &quot;Show me the Reels&quot;."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="nh-change-studio">
+<p class="label">When she asks: change Studio itself, change Studio&#39;s settings, change this Mac&#39;s set-up</p>
+<p class="words">That&#39;s Jason&#39;s to change. Tell him what you&#39;d like.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="nh-change-studio" data-was="That&#39;s Jason&#39;s to change. Tell him what you&#39;d like."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="nh-delete">
+<p class="label">When she asks: delete a video, archive a video</p>
+<p class="words">That isn&#39;t ready yet. Ask Jason.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="nh-delete" data-was="That isn&#39;t ready yet. Ask Jason."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="nh-elsewhere">
+<p class="label">When she asks: anything that isn&#39;t about your videos</p>
+<p class="words">Studio is only for your videos. For anything else, ask Jason.</p>
+<label class="change"><span>Change to (leave empty to keep)</span><textarea rows="1" data-id="nh-elsewhere" data-was="Studio is only for your videos. For anything else, ask Jason."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li></ol></section>
+<section id="questions"><h2>Three questions</h2><p class="note">Your answers go in the boxes.</p><ol><li class="item" data-id="q-examples">
+<p class="label">Examples for placeholders</p>
+<p class="words">The design said a prompt with a placeholder (“Call it &lt;title&gt;”, “It&#39;s Hormozi, not Hormozy”) shows an example on the page. None are there yet, since they&#39;d be words you haven&#39;t approved. Write any you want, one per line as: prompt → example. Leave it empty to show them as they are.</p>
+<label class="change"><span>Your answer</span><textarea rows="1" data-id="q-examples" data-was="The design said a prompt with a placeholder (“Call it &lt;title&gt;”, “It&#39;s Hormozi, not Hormozy”) shows an example on the page. None are there yet, since they&#39;d be words you haven&#39;t approved. Write any you want, one per line as: prompt → example. Leave it empty to show them as they are."></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="q-archive">
+<p class="label">One reply for archiving</p>
+<p class="words">Her skill already answers archiving with “That isn&#39;t ready yet; ask Jason.” The list&#39;s delete line says “That isn&#39;t ready yet. Ask Jason.” Which wording should both use?</p>
+<label class="change"><span>Your answer</span><textarea rows="1" data-id="q-archive" data-was="Her skill already answers archiving with “That isn&#39;t ready yet; ask Jason.” The list&#39;s delete line says “That isn&#39;t ready yet. Ask Jason.” Which wording should both use?"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li><li class="item" data-id="q-elsewhere">
+<p class="label">The catch-all line</p>
+<p class="words">Her chat says the new seventh line straight away when an ask is plainly not about her videos. For an ask that might be about a video, it asks her one question first. Is that right, or should it always ask first?</p>
+<label class="change"><span>Your answer</span><textarea rows="1" data-id="q-elsewhere" data-was="Her chat says the new seventh line straight away when an ask is plainly not about her videos. For an ask that might be about a video, it asks her one question first. Is that right, or should it always ask first?"></textarea></label>
+<p class="state" aria-live="polite"></p>
+</li></ol></section>
+</main>
+<div class="bar"><p id="tally">Nothing changed yet.</p><button id="done" type="button" disabled>Done: approve the rest</button></div>
+<script>
+{
+  const boxes = [...document.querySelectorAll("textarea")];
+  const tally = document.getElementById("tally");
+  const doneBtn = document.getElementById("done");
+  let db = null;
+  const timers = {};
+  const show = () => {
+    const n = boxes.filter((b) => b.value.trim()).length;
+    tally.textContent = n ? n + (n === 1 ? " change or answer saved." : " changes or answers saved.") : "Nothing changed yet.";
+  };
+  const mark = (b) => b.closest(".item").classList.toggle("changed", !!b.value.trim());
+  const save = (b) => {
+    const id = b.dataset.id, st = b.closest(".item").querySelector(".state");
+    if (!db) { st.textContent = "Not saved: saving isn't available here."; return; }
+    clearTimeout(timers[id]);
+    timers[id] = setTimeout(async () => {
+      st.textContent = "Saving…";
+      try {
+        const text = b.value.trim();
+        if (text) await db.doc("changes/" + id).set({ text, was: b.dataset.was, at: new Date().toString() });
+        else await db.doc("changes/" + id).delete();
+        st.textContent = text ? "Saved." : "Kept as written.";
+      } catch (e) { st.textContent = "Not saved. Try again in a moment."; }
+    }, 700);
+  };
+  for (const b of boxes) b.addEventListener("input", () => { mark(b); show(); save(b); });
+  doneBtn.addEventListener("click", async () => {
+    if (!db) return;
+    doneBtn.disabled = true;
+    try {
+      await db.doc("status/review").set({ done: true, at: new Date().toString(), changes: boxes.filter((b) => b.value.trim()).length });
+      doneBtn.textContent = "Done. Tell Claude in chat.";
+    } catch (e) { doneBtn.disabled = false; doneBtn.textContent = "Not saved. Try Done again."; }
+  });
+  const wait = setTimeout(() => { if (!db) document.getElementById("offline").hidden = false; }, 10000);
+  window.claude && window.claude.use && window.claude.use("db").then(async (got) => {
+    if (!got) { clearTimeout(wait); document.getElementById("offline").hidden = false; return; }
+    db = got;
+    try {
+      const snap = await db.collection("changes").get();
+      for (const d of snap.docs) {
+        const b = boxes.find((x) => x.dataset.id === d.id);
+        const v = d.data();
+        if (b && v && typeof v.text === "string") { b.value = v.text; mark(b); }
+      }
+      const st = await db.doc("status/review").get();
+      if (st.exists && st.data().done) doneBtn.textContent = "Done before. Press again after more changes.";
+    } catch (e) {}
+    clearTimeout(wait);
+    doneBtn.disabled = false;
+    show();
+  });
+}
+</script>
+</body></html>
