@@ -12,6 +12,7 @@ import { NOT_HERE, PROMPTS, STEPS, cardFor, likeCard, notHereLine, notHereList, 
 const TOOL = join(dirname(fileURLToPath(import.meta.url)), "..");
 const GUIDE_SOURCE = readFileSync(join(TOOL, "guide.js"), "utf8");
 const SKILL = readFileSync(join(TOOL, "studio", "SKILL.md"), "utf8");
+const SKILL_OPEN = readFileSync(join(TOOL, "studio", "SKILL-open.md"), "utf8");
 
 // Every stage the guide can return: each toDo("…") of guide.js, BRIMM Ops' steps, done, and each Reel Kit state's.
 const STAGES = [...new Set([...[...GUIDE_SOURCE.matchAll(/toDo\("([a-z0-9-]+)"/g)].map((m) => m[1]), "ops", "done", ...REEL_KIT_STATES.map((s) => `reel-kit-${s}`)])];
@@ -59,6 +60,19 @@ const labels = (card) => card.questions[0].options.map((o) => o.label);
 const BASE = { name: "Dec 10 at 9.14 (3fa9c1)", id: "e-20261210-3fa9c1", aliases: [], at: 0, kind: "raw", session: null, gated: false, heldAsSession: false, app: true, kitReady: true, upright: true, reelKit: [], reelNumbers: [2] };
 const SESSION = { ...BASE, name: "Session 4 (aa11bb)", kind: "session", session: { choice: null, teachingsOn: true, undecided: 0, emptyOwed: false } };
 const stagesOf = (lanes) => STEPS.filter((s) => lanes.includes(s.lane)).flatMap((s) => s.stages);
+// Every kind of video a card is built for: raw, a finished video, an iPhone clip, a session (teachings on and off), a video the gate holds as
+// a session or held beside one, and a Mac without HyperFrames, Reel Kit or a Reel.
+const VARIANTS = [
+  BASE,
+  { ...BASE, kind: "finished" },
+  { ...BASE, kind: "short video" },
+  SESSION,
+  { ...SESSION, session: { ...SESSION.session, teachingsOn: false } },
+  { ...BASE, gated: true },
+  { ...BASE, heldAsSession: true },
+  { ...BASE, app: false, kitReady: false, reelNumbers: [] },
+  { ...BASE, kind: "short video", app: false, kitReady: false, upright: false, reelNumbers: [] }
+];
 
 describe("the list of prompts", () => {
   it("every stage the guide can return belongs to exactly one step", () => {
@@ -80,12 +94,14 @@ describe("the list of prompts", () => {
     for (const p of PROMPTS) for (const id of p.steps) assert.ok(STEPS.some((s) => s.id === id), `${p.say}'s step ${id} is a step`);
   });
 
-  it("the list and her skill name the same phrases, exactly", () => {
-    const skill = skillPhrases(SKILL);
+  it("the list and her skill name the same phrases, exactly, in the skill of either lock", () => {
     const list = PROMPTS.flatMap((p) => [p.say, ...p.also]);
     assert.equal(new Set(list).size, list.length, "each phrase is in the list once");
-    for (const phrase of skill) assert.ok(list.includes(phrase), `her skill's "${phrase}" is in the list`);
-    for (const phrase of list) assert.ok(skill.has(phrase), `the list's "${phrase}" is a phrase of her skill`);
+    for (const [lock, md] of Object.entries({ strict: SKILL, open: SKILL_OPEN })) {
+      const skill = skillPhrases(md);
+      for (const phrase of skill) assert.ok(list.includes(phrase), `${lock}: her skill's "${phrase}" is in the list`);
+      for (const phrase of list) assert.ok(skill.has(phrase), `${lock}: the list's "${phrase}" is a phrase of her skill`);
+    }
     assert.ok(!list.includes("Yes") && !list.includes("No"), "a card's own answers are not prompts");
   });
 
@@ -137,9 +153,9 @@ describe("the prompt card", () => {
     assert.ok(!labels(cardFor({ ...facts, kitReady: false, stage: "reel-kit-storyboard" })).includes("Show me the storyboard"));
   });
 
-  it('a card is at most four options, the last "Show me the guide"', () => {
-    for (const stage of STAGES) {
-      for (const facts of [BASE, SESSION, { ...BASE, app: false, kitReady: false, reelNumbers: [] }]) {
+  it('a card is two to four options (AskUserQuestion\'s limit), the last "Show me the guide"', () => {
+    for (const stage of [...STAGES, "nope"]) {
+      for (const facts of VARIANTS) {
         const card = cardFor({ ...facts, stage });
         assert.equal(card.questions.length, 1);
         const q = card.questions[0];
@@ -159,14 +175,70 @@ describe("the prompt card", () => {
   });
 
   it("a card takes its stage's prompts in the list's order, the one the guide names first", () => {
-    assert.deepEqual(labels(cardFor({ ...BASE, stage: "kit-offer" })), ["Make a Reel Kit edit", "Open it in HyperFrames", "Hand it off", GUIDE_OPTION]);
-    assert.deepEqual(labels(cardFor({ ...BASE, app: false, stage: "kit-offer" })), ["Make a Reel Kit edit", "Hand it off", GUIDE_OPTION]);
+    const CLIP = { ...BASE, kind: "short video" };
+    assert.deepEqual(labels(cardFor({ ...CLIP, stage: "kit-offer" })), ["Make a Reel Kit edit", "Open it in HyperFrames", "Hand it off", GUIDE_OPTION]);
+    assert.deepEqual(labels(cardFor({ ...CLIP, app: false, stage: "kit-offer" })), ["Make a Reel Kit edit", "Hand it off", GUIDE_OPTION]);
+    assert.deepEqual(labels(cardFor({ ...BASE, stage: "kit-offer" })), ["Make a Reel Kit edit", "Open it in HyperFrames", GUIDE_OPTION]);
+    assert.deepEqual(labels(cardFor({ ...BASE, app: false, stage: "kit-offer" })), ["Make a Reel Kit edit", GUIDE_OPTION]);
     assert.equal(labels(cardFor({ ...BASE, stage: "conflicted" }))[0], "Sort out the conflict");
     assert.equal(labels(cardFor({ ...BASE, stage: "waiting" }))[0], "What's waiting?");
     assert.equal(labels(cardFor({ ...BASE, stage: "reel-kit-stopped" }))[0], "Carry on with the edit");
     assert.equal(labels(cardFor({ ...BASE, heldAsSession: true, stage: "held-session" }))[0], "It was a session after all");
     assert.equal(labels(cardFor({ ...SESSION, stage: "session-empty-owed" }))[0], "It was a session after all");
     assert.ok(!labels(cardFor({ ...SESSION, stage: "session-choice" })).includes("It was a session after all"));
+  });
+
+  it("a card offers only what its stage can do (the final review's misfits, each read in guide.js)", () => {
+    const at = (facts, stage) => labels(cardFor({ ...facts, stage }));
+    const without = (facts, stage, label) => {
+      const seen = at(facts, stage);
+      assert.ok(!seen.includes(label), `${facts.kind} at ${stage}: ${seen.join(", ")}`);
+      assert.ok(seen.length >= 2 && seen.length <= 4, `${stage}: ${seen.length} options`);
+    };
+    const FINISHED = { ...BASE, kind: "finished" };
+    // A raw video at its Reel Kit offer: the guide offers Reel Kit or HyperFrames, never handing it off as it is (a tap would run plain finish).
+    without(BASE, "kit-offer", "Hand it off");
+    without({ ...BASE, app: false }, "kit-offer", "Hand it off");
+    assert.ok(at({ ...BASE, kind: "short video" }, "kit-offer").includes("Hand it off"), "an iPhone clip may be handed off as it is");
+    // "Try it again" only where an import stopped: while it comes in or is imported, retry refuses, and a Zoom download is moved by hand.
+    for (const stage of ["arriving", "importing", "zoom"]) without(BASE, stage, "Try it again");
+    assert.equal(at(BASE, "retry")[0], "Try it again");
+    // "Look again" only where the import could not look (its row in her skill): not while one comes in, runs, or stopped.
+    for (const stage of ["arriving", "importing", "retry", "zoom"]) without(BASE, stage, "Look again");
+    assert.equal(at(BASE, "blocked")[0], "Look again");
+    // While a finish runs, nothing is handed off again; "Hand off the Reels" only where a finished video's Reels are exported.
+    for (const facts of [BASE, FINISHED, { ...BASE, kind: "short video" }]) {
+      without(facts, "finish-running", "Hand it off");
+      without(facts, "finish-running", "Hand off the Reels");
+      assert.equal(at(facts, "finish-running")[0], "How far is it?");
+    }
+    for (const facts of VARIANTS) {
+      for (const stage of STAGES.filter((s) => s !== "reels-exported")) assert.ok(!at(facts, stage).includes("Hand off the Reels"), `${stage}`);
+    }
+    assert.equal(at(FINISHED, "reels-exported")[0], "Hand off the Reels");
+    without(FINISHED, "reels-exported", "Hand it off");
+    // A reading that failed, or readings off on this Mac: no reading is coming to tell her of.
+    for (const stage of ["reading-failed", "readings-off"]) without(BASE, stage, "Tell me when it's ready");
+    assert.ok(at(BASE, "reading").includes("Tell me when it's ready"));
+    // A video held by a stale session mark is no session: no teachings, no transcript only, nothing read of it to find.
+    const marked = { ...BASE, gated: true };
+    for (const label of ["Its teachings", "The transcript only", "What did Claude find?"]) without(marked, "session-mark", label);
+    assert.equal(at(marked, "session-mark")[0], "Clear the session mark");
+    // A Reel Kit edit is carried on only where it stopped: one that failed, was refused, or can't be read is Jason's.
+    for (const state of REEL_KIT_STATES.filter((s) => s !== "stopped")) without(BASE, `reel-kit-${state}`, "Carry on with the edit");
+    assert.equal(at(BASE, "reel-kit-stopped")[0], "Carry on with the edit");
+  });
+
+  it('"Its teachings" is a client or group session\'s only', () => {
+    const its = PROMPTS.find((p) => p.say === "Its teachings");
+    for (const facts of [BASE, { ...BASE, kind: "finished" }, { ...BASE, kind: "short video" }, { ...BASE, gated: true }, { ...BASE, heldAsSession: true }]) {
+      assert.equal(offered(its, facts), false, `${facts.kind}${facts.gated ? ", gated" : ""}${facts.heldAsSession ? ", held" : ""}`);
+      assert.equal(typeof likeCard(["Its teachings"], facts).why, "string");
+      assert.equal(typeof likeCard(["Get the teachings of <label>"], facts).why, "string");
+      for (const stage of STAGES) assert.ok(!labels(cardFor({ ...facts, stage })).includes("Its teachings"), stage);
+    }
+    assert.equal(offered(its, SESSION), true);
+    assert.ok(likeCard(["Its teachings"], { ...SESSION, stage: "session-choice" }).card);
   });
 
   it('a stage no prompt fits, or one in no step, gets "What\'s next?" and "Show me the guide"', () => {

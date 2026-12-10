@@ -47,9 +47,10 @@ export const STEPS = freeze([
     `card: false` keeps off every card a prompt whose words only she can fill (a placeholder, an example name or number), and "Help", which
     asks for the card itself; `when` the facts it
     needs: `notSession` (never a client or group session), `app` (HyperFrames on this Mac), `kit` (Reel Kit set up, and the video seen upright
-    or in Reel Kit already), `reel` (a Reel of the video's, whose number fills "Reel 2"), `teachings` (a session's teachings can be read on
-    this Mac). `leads` names the stages whose guide line names this
-    prompt: there it comes first on the card. */
+    or in Reel Kit already), `reel` (a Reel of the video's, whose number fills "Reel 2"), `session` (a client or group session itself, not a
+    video the gate holds as one), `teachings` (a session, whose teachings can be read on this Mac), and the stages it fits, as guide.js words
+    them: `at` (only at these), `notAt` (never at these) and `rawNotAt` (never for a raw video at these). `leads` names the stages whose guide
+    line names this prompt: there it comes first on the card. */
 const prompt = (say, does, steps, more = {}) => ({ say, also: [], does, steps, reelKit: false, card: true, when: {}, leads: [], ...more });
 const NOT_SESSION = { notSession: true };
 const KIT = { reelKit: true, when: { notSession: true, kit: true } };
@@ -58,21 +59,29 @@ export const PROMPTS = freeze([
   prompt("What's waiting?", "The videos waiting for your answer, each with its card.", ["kind", "any"], { leads: ["waiting"] }),
   prompt("How far is it?", "How far each video has got.", ["handoff", "any"], { leads: ["finish-running"] }),
   prompt("I've dropped it", "Where your video is, and when it will be ready.", ["drop"], { also: ["Is it ready?"] }),
-  prompt("Tell me when it's ready", "I'll tell you here when Claude has read it.", ["drop", "read"], { also: ["Let me know when Claude has read it"] }),
-  prompt("Try it again", "Start its import again, after it stopped.", ["drop"], { leads: ["retry"] }),
-  prompt("Look again", "Look in your drop folder again, once you've allowed it.", ["drop", "any"], { also: ["I allowed it"], leads: ["blocked"] }),
+  // No reading is coming of a reading that failed, or on a Mac whose readings are off.
+  prompt("Tell me when it's ready", "I'll tell you here when Claude has read it.", ["drop", "read"], { also: ["Let me know when Claude has read it"], when: { notAt: ["reading-failed", "readings-off"] } }),
+  // Only an import that stopped is tried again: while one comes in or runs, retry refuses it, and a Zoom download is moved by hand.
+  prompt("Try it again", "Start its import again, after it stopped.", ["drop"], { when: { at: ["retry"] }, leads: ["retry"] }),
+  // Only where the import could not look (her skill's row; guide.js `blocked`).
+  prompt("Look again", "Look in your drop folder again, once you've allowed it.", ["drop", "any"], { also: ["I allowed it"], when: { at: ["blocked"] }, leads: ["blocked"] }),
   prompt("Which one is it?", "Open the video in QuickTime Player, to see which one it is.", ["kind"]),
-  prompt("What did Claude find?", "What Claude's reading made of it, and what comes next.", ["read", "spellings", "session"], { leads: ["spellings", "session-reading"] }),
+  // Nothing of a video held by a stale session mark is read (guide.js, session-mark).
+  prompt("What did Claude find?", "What Claude's reading made of it, and what comes next.", ["read", "spellings", "session"], { when: { notAt: ["session-mark"] }, leads: ["spellings", "session-reading"] }),
   prompt("Show me the spellings", "The names Claude heard, to check how each is spelled.", ["spellings"], { when: NOT_SESSION }),
   prompt("Call it …", "Give the episode its name.", ["spellings"], { card: false }),
   prompt("It's Hormozi, not Hormozy", "Fix how a name is spelled in its words.", ["spellings"], { card: false }),
   prompt("Show me the transcript / Claude's notes / the cut plan", "Open a copy to read: the transcript, Claude's notes or the cut plan.", ["spellings"], { card: false }),
   prompt("How are the Reel Kit edits going?", "How each Reel Kit edit is doing, and what it needs from you.", ["reel-kit"], KIT),
-  prompt("Carry on with the edit", "Pick up a Reel Kit edit that stopped.", ["reel-kit"], { ...KIT, also: ["Carry on"], leads: [kit("stopped")] }),
+  // Only an edit that stopped is carried on: one that failed, was refused, or can't be read is Jason's (guide.js kitStep).
+  prompt("Carry on with the edit", "Pick up a Reel Kit edit that stopped.", ["reel-kit"], { ...KIT, also: ["Carry on"], when: { ...KIT.when, at: [kit("stopped")] }, leads: [kit("stopped")] }),
   prompt("Make a Reel Kit edit", "Reel Kit edits it for you: hi-fi, lo-fi or showcase.", ["edit", "reel-kit"], KIT),
   prompt("Open it in HyperFrames", "Open it in HyperFrames on your Mac, to edit it there.", ["edit", "hyperframes"], { also: ["Open the Pricing episode in HyperFrames"], when: { notSession: true, app: true } }),
-  prompt("Hand off the Reels", "Add the Reels you exported to the hand-off it has.", ["handoff"], { also: ["Add the Reels to the hand-off"], when: NOT_SESSION, leads: ["reels-exported"] }),
-  prompt("Hand it off", "Studio checks the video and writes its hand-off for BRIMM Ops.", ["edit", "hyperframes", "handoff", "reel-kit-render"], { also: ["Finish the episode"], when: NOT_SESSION, leads: ["exported", kit("opened"), kit("rendered")] }),
+  // Only where a finished video's Reels are exported and not in its hand-off: while a finish runs, `finish … reels` refuses another.
+  prompt("Hand off the Reels", "Add the Reels you exported to the hand-off it has.", ["handoff"], { also: ["Add the Reels to the hand-off"], when: { notSession: true, at: ["reels-exported"] }, leads: ["reels-exported"] }),
+  // Never while a finish runs, nor where Reels wait for "Hand off the Reels"; and a raw video at its Reel Kit offer is offered Reel Kit or
+  // HyperFrames, never handing it off as it is (guide.js kitOfferStep), which a tap would run as plain finish.
+  prompt("Hand it off", "Studio checks the video and writes its hand-off for BRIMM Ops.", ["edit", "hyperframes", "handoff", "reel-kit-render"], { also: ["Finish the episode"], when: { notSession: true, notAt: ["finish-running", "reels-exported"], rawNotAt: ["kit-offer"] }, leads: ["exported", kit("opened"), kit("rendered")] }),
   prompt("What did I do in HyperFrames?", "What you asked for in HyperFrames, newest first.", ["hyperframes"], { also: ["What have I changed?"], when: { notSession: true, app: true } }),
   prompt("What versions are there?", "The versions HyperFrames kept, to go back to one.", ["hyperframes"], { also: ["Go back to before the music"], when: { notSession: true, app: true } }),
   prompt("Any ideas for graphics?", "Claude's ideas for graphics, with their times.", ["hyperframes"], { when: NOT_SESSION }),
@@ -100,8 +109,8 @@ export const PROMPTS = freeze([
   prompt("Go back to <name>", "Go back to an earlier style, by its name.", ["reel-kit-style"], { reelKit: true, card: false, when: NOT_SESSION }),
   prompt("Carry my style over", "Bring your style onto Reel Kit's newer version, on your yes.", ["reel-kit-style"], { reelKit: true, when: NOT_SESSION }),
   prompt("How is the Reel Kit setup going?", "How setting up Reel Kit on this Mac is going.", ["reel-kit-style"], { reelKit: true, when: NOT_SESSION }),
-  prompt("Its teachings", "Claude reads its teachings: its principles and Reel ideas.", ["session"], { also: ["Get the teachings of <label>"], when: { teachings: true }, leads: ["session-choice"] }),
-  prompt("The transcript only", "Keep only its transcript, with no teachings read.", ["session"], { leads: ["session-choice", "session-off"] }),
+  prompt("Its teachings", "Claude reads its teachings: its principles and Reel ideas.", ["session"], { also: ["Get the teachings of <label>"], when: { session: true, teachings: true }, leads: ["session-choice"] }),
+  prompt("The transcript only", "Keep only its transcript, with no teachings read.", ["session"], { when: { session: true }, leads: ["session-choice", "session-off"] }),
   prompt("Clear the session mark", "Take the session mark off a video that isn't one.", ["session"], { also: ["It isn't a session", "Take the session mark off"], leads: ["session-mark"] }),
   prompt("It was a session after all", "Mark it a client or group session, after you answered.", ["kind", "session"], { leads: ["held-session", "session-empty-owed"] }),
   prompt("Show me the principles", "Its principles and Reel ideas, to keep, change or drop.", ["session-decide"], { also: ["Show me the Reel ideas"] }),
@@ -153,14 +162,21 @@ export const stepOf = (stage) => STEPS.find((s) => s.stages.includes(stage)) || 
 
 // A client or group session, or a video the gate holds as one: never HyperFrames, Reel Kit or a Reel.
 const isSession = (facts) => facts.kind === "session" || Boolean(facts.session) || facts.gated === true || facts.heldAsSession === true;
+// A client or group session itself: its teachings and its transcript only are its own, not a video's the gate holds by a stale mark.
+const isOwnSession = (facts) => facts.kind === "session";
 const inKit = (facts) => Array.isArray(facts.reelKit) && facts.reelKit.length > 0;
 const reelOf = (facts) => (facts && Array.isArray(facts.reelNumbers) && Number.isInteger(facts.reelNumbers[0]) ? facts.reelNumbers[0] : null);
 
-/** Whether a prompt can be offered for this video: its `when` against the facts. With no video (null), only what needs no video's facts. */
+/** Whether a prompt can be offered for this video: its `when` against the facts, its stage among them. With no video (null), only what needs
+    no video's facts and fits any stage. */
 export function offered(p, facts) {
-  const { notSession, app, kit: needsKit, reel, teachings } = p.when;
-  if (!facts) return !app && !needsKit && !reel;
+  const { notSession, app, kit: needsKit, reel, session, teachings, at, notAt, rawNotAt } = p.when;
+  if (!facts) return !app && !needsKit && !reel && !session && !teachings && !at;
+  if (at && !at.includes(facts.stage)) return false;
+  if (notAt && notAt.includes(facts.stage)) return false;
+  if (rawNotAt && facts.kind === "raw" && rawNotAt.includes(facts.stage)) return false;
   if (notSession && isSession(facts)) return false;
+  if (session && !isOwnSession(facts)) return false;
   if (app && facts.app !== true) return false;
   if (needsKit && !(facts.kitReady === true && (facts.upright === true || inKit(facts)))) return false;
   if (reel && reelOf(facts) === null) return false;
