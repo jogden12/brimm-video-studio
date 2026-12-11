@@ -8,8 +8,8 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, wr
 import { join } from "node:path";
 import { COMMAND_NAMES, HELP } from "../edit.js";
 import { NO_FIT, NOT_SET_UP } from "../guide.js";
-import { NOT_HERE, cardFor, likeCard, notHereLine, notHereList } from "../prompts.js";
-import { pageHtml } from "../prompts-page.js";
+import { NOT_HERE, STEPS, cardFor, likeCard, notHereLine, notHereList, stepCard } from "../prompts.js";
+import { pageHtml, stepPageHtml } from "../prompts-page.js";
 import { episodeAs } from "./episodes.js";
 import { ANSWERED } from "./exports-world.js";
 import { OFFERS, READ, depsOf, guideWorld } from "./guide-world.js";
@@ -332,5 +332,48 @@ describe("prompts: its forms", () => {
       const r = await on(deps, "prompts", ...words);
       assert.deepEqual({ code: r.code, said: r.said }, { code: 2, said: [HELP] }, words.join(" "));
     }
+  });
+});
+
+describe("prompts how: a how-to question, answered at its step of the guide (Jason, 11 Dec)", () => {
+  const stepFile = (w, id) => join(support(w), "guide", `${id}.html`);
+
+  it("lists each step's id and title, alone", async () => {
+    const w = made();
+    const { deps, asked } = depsFor(w);
+    const r = await on(deps, "prompts", "how");
+    assert.deepEqual({ code: r.code, said: r.said }, { code: 0, said: STEPS.map((s) => `${s.id}: ${s.title}`) });
+    assert.deepEqual(asked, []);
+  });
+
+  it("says the step's line, opens the guide at that step, and prints the step's card", async () => {
+    const w = made();
+    const { deps, asked } = depsFor(w, { build: INSTALLED });
+    const r = await on(deps, "prompts", "how", "drop");
+    const drop = STEPS.find((s) => s.id === "drop");
+    assert.equal(r.code, 0, r.text);
+    assert.equal(r.said.length, 3, r.text);
+    assert.deepEqual(r.said.slice(0, 2), [drop.line, "The guide is open in your browser."]);
+    assert.deepEqual(cardIn(r.said[2]), stepCard("drop"));
+    assert.deepEqual(asked, [["/usr/bin/open", [stepFile(w, "drop")]]]);
+    assert.equal(readFileSync(pageFile(w), "utf8"), pageHtml({ version: "1.1.0 (build 6)" }));
+    assert.equal(readFileSync(stepFile(w, "drop"), "utf8"), stepPageHtml("drop"));
+    assert.deepEqual(readdirSync(join(support(w), "guide")).sort(), ["drop.html", "index.html"], "no temporary file is left");
+    plain(r);
+  });
+
+  it("refuses a step not in the guide, ending 1, and opens nothing", async () => {
+    const w = made();
+    const { deps, asked } = depsFor(w);
+    const r = await on(deps, "prompts", "how", "nope");
+    assert.deepEqual({ code: r.code, said: r.said }, { code: 1, said: ["That is not a step of the guide."] });
+    assert.deepEqual(asked, []);
+  });
+
+  it("is asked wrongly with two steps: the help, ending 2", async () => {
+    const { deps } = depsFor(made());
+    const r = await on(deps, "prompts", "how", "drop", "read");
+    assert.equal(r.code, 2);
+    assert.deepEqual(r.said, [HELP]);
   });
 });

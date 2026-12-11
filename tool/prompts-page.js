@@ -2,6 +2,7 @@
 // the guide". One HTML document built from the one list in prompts.js: a flowchart of the workflow with a box per step, each a link to its
 // section; one section per step with every prompt said there; then what Studio doesn't do. It names the Studio it describes.
 //   pageHtml({ version, list })   the whole document; `list` is { STEPS, PROMPTS, NOT_HERE }, prompts.js's own unless a test gives one
+//   stepPageHtml(id)              a page beside it that opens the guide at one step, for a how-to question
 // Pure: nothing is read or written (edit.js writes and opens it). No script, nothing from the internet, no font loaded: Josefin Sans by name,
 // then the Mac's own sans-serif. Colours from tool/brand/brand.md, each pairing of words and ground one its contrast list allows.
 
@@ -215,6 +216,26 @@ ${steps.map((s) => section(s, prompts)).join("\n")}
 <a class="back" href="#flow">Back to the flowchart</a>
 </section>
 </main>
+</body>
+</html>
+`;
+}
+
+/** A step's page, beside the guide in its folder: it sends the browser on to that step's section of the guide, since `open` on a file keeps no
+    #part of an address. No script and nothing loaded, as the guide; a link for a browser that does not move on by itself. A step not in the
+    guide is refused. */
+export function stepPageHtml(id) {
+  if (!STEPS.some((s) => s.id === id)) throw new Error(`${id} is not a step of the guide.`);
+  const to = `index.html#step-${id}`;
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="refresh" content="0; url=${to}">
+<title>The guide</title>
+</head>
+<body>
+<p><a href="${to}">Open the guide</a></p>
 </body>
 </html>
 `;

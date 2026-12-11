@@ -168,6 +168,8 @@ Ruled after the whole-branch review of Phase 5 (3 December; the coordinator's ru
 
 ## Her prompt guide (Jason, 2026-12-10, `claude/prompt-guide-design`)
 
+- **A how-to question gets its step of the guide, not a new video's first card** (Jason, 2026-12-11, "Yes, build it"): "How do I…?", "What do I do to…?" and "How does … work?" open the guide at that step and show its card. Only "I have a new video" starts the new-video card. The prompt's line, "Start a new video: say whether it's a session, then drop it in.", is his, approved in chat; the card's question and the step's line are the already approved ones.
+
 - **Every line Sallie reads in the prompt guide is approved word for word, with no changes** (Jason, 2026-12-10, on the private review artifact "Prompt guide: the words"): each step's title and line, each prompt's words and `does`, the card questions and the guide option, the "not here" lines, the page's text and edit.js's page lines, as `tool/prompts.js` and the page hold them. No placeholder examples are added to the cards. Why: her chat asks only cards Studio prints, so these are the only words she sees; changing any of them now needs his word again.
 
 ## Reel Kit: offered after intake (Jason, 2026-12-10, PR #98)

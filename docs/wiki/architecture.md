@@ -30,7 +30,7 @@ Studio is `tool/`: about 37,000 lines of plain JavaScript (`"type": "module"`, N
 | `tool/access.js` | CLI | The import's notes on macOS folder access (a node update loses the grant). |
 | `tool/build-helpers.js` | `node build-helpers.js <folder>` | Compiles the Swift helpers as `brimm-<name>`. |
 
-Libraries with no CLI of their own: `studio.js` (her folder: strict lock and open lock), `guide.js` (her one next step per video, as far as BRIMM Ops' steps; reached by `edit.js guide`), `prompts.js` (her prompt guide: every prompt she can say, the workflow's steps, what Studio never does, and the cards built from them; reached by `edit.js prompts`), `prompts-page.js` (the guide page built from that list, which `edit.js prompts page` writes and opens), `run.js`, `build.js` (installed or dev mode), `update-check.js` (reads the Sparkle appcast for this Mac's channel, at most once a day, or every three hours when upkeep asks; sends nothing about the Mac).
+Libraries with no CLI of their own: `studio.js` (her folder: strict lock and open lock), `guide.js` (her one next step per video, as far as BRIMM Ops' steps; reached by `edit.js guide`), `prompts.js` (her prompt guide: every prompt she can say, the workflow's steps, what Studio never does, and the cards built from them; reached by `edit.js prompts`), `prompts-page.js` (the guide page built from that list, which `edit.js prompts page` writes and opens, and `prompts how` opens at a how-to question's step), `run.js`, `build.js` (installed or dev mode), `update-check.js` (reads the Sparkle appcast for this Mac's channel, at most once a day, or every three hours when upkeep asks; sends nothing about the Mac).
 
 ## The pipeline
 
