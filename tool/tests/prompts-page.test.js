@@ -4,7 +4,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { NOT_HERE, PROMPTS, STEPS } from "../prompts.js";
-import { pageHtml } from "../prompts-page.js";
+import { pageHtml, stepPageHtml } from "../prompts-page.js";
 
 const esc = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const PAGE = pageHtml({ version: "1.2.0" });
@@ -141,5 +141,23 @@ describe("the prompt guide page", () => {
     const page = pageHtml({ version: "1", list });
     assert.deepEqual([...page.matchAll(/href="#step-([a-z]+)"/g)].map((m) => m[1]), ["a", "b"]);
     assert.deepEqual([...page.matchAll(/<section id="step-([a-z]+)"/g)].map((m) => m[1]), ["a", "b"]);
+  });
+});
+
+describe("a step's page: the guide opened at one step (a how-to question, 11 Dec)", () => {
+  it("sends the browser to that step's section of the guide, with no script and nothing loaded", () => {
+    for (const step of STEPS) {
+      const html = stepPageHtml(step.id);
+      assert.ok(html.startsWith("<!DOCTYPE html>"), step.id);
+      assert.ok(html.includes(`<meta http-equiv="refresh" content="0; url=index.html#step-${step.id}">`), step.id);
+      assert.ok(html.includes(`<a href="index.html#step-${step.id}">`), step.id);
+      assert.ok(PAGE.includes(`id="step-${step.id}"`), `the guide has the section ${step.id}`);
+      assert.doesNotMatch(html, /<script|https?:|\bsrc=/i, step.id);
+    }
+  });
+
+  it("is refused for a step not in the guide", () => {
+    assert.throws(() => stepPageHtml("nope"));
+    assert.throws(() => stepPageHtml('drop"><script>'));
   });
 });

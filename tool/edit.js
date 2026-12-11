@@ -128,8 +128,8 @@ import { askDialog } from "./dialog.js";
 import { NOT_SET_UP, OPS_APP, ZOOM_WORDS, WAIT_MS, POLL_MS, dropWords, dropUnreadable, noteAfter, nextFor, ordered, findIn, overviewLines, videoLines, signatureOf, readyIn, roughIn, copyIn, apart, COMING, TELL_MS, TELL_POLL_MS, trailOf, follow, told, stillLine, reelKitEdits, kitOfferCard, NEXT_CARD } from "./guide.js";
 import { reelKitReady } from "./reel-kit-install.js";
 import { readGuideNotes, writeGuideNotes } from "./guide-note.js";
-import { cardFor as promptCardFor, likeCard, notHereLine, notHereList } from "./prompts.js";
-import { pageHtml } from "./prompts-page.js";
+import { STEPS as PROMPT_STEPS, cardFor as promptCardFor, likeCard, notHereLine, notHereList, stepCard } from "./prompts.js";
+import { pageHtml, stepPageHtml } from "./prompts-page.js";
 import { NOT_SET_UP as APP_NOT_SET_UP, KEPT as PROJECT_KEPT, byReelKit, projectDirOf, clipFolders, clipTrouble, clearOpensAfterSpellings, copyAtWork, copyIsMade, footageFailed, guidanceOf, isMain as inUse, mainState, markOpensAfterSpellings, opensAfterSpellingsOf, mediaOf, notWholeYet, openByItself, openInApp, plainName, projectOnAnotherMac, waitsForSpellings, whenReadyLockOf } from "./app.js";
 import { VOICEOVER, projectCues } from "./project.js";
 import { openVoiceProject, voiceProjectWhy } from "./explainer.js";
@@ -194,13 +194,15 @@ export const HELP = `The command line for episodes on this Mac. Claude runs it f
                                         video for HyperFrames made, its finish's hand-off written, or an import, a reading
                                         or a finish that did not finish), then say it in one line. Her skill runs it in the
                                         background
-  node edit.js prompts ["<video>"] [like "<say>" ["<say>" "<say>"]] | not ["<key>"] | page
+  node edit.js prompts ["<video>"] [like "<say>" ["<say>" "<say>"]] | not ["<key>"] | page | how ["<step>"]
                                         the prompt card for her newest video under way, or the one named (with none under
                                         way, the card that starts one), printed after "Prompt card: "; with like, a card of
                                         the one to three prompts she likely meant, each worded as the list words it, or why
                                         not; with not, the line for something Studio never does, said as given, or alone each
                                         one's key and asks; with page, the guide page written in this Mac's support folder
-                                        and opened in her browser. Only on a Mac that does the light import, but not and page
+                                        and opened in her browser; with how and a step, for a how-to question, the step's line,
+                                        the guide opened at that step and the step's card, or alone each step and its title.
+                                        Only on a Mac that does the light import, but not, page and how
   node edit.js kind "<video>" finished|raw|clip|session --private yes|no [--version-of <id>|none] [--not-a-session]
                      [--again] [--clear-session] [--here]
                                         her answer to what a video is: both answers are needed, and they must agree (a
@@ -7198,6 +7200,7 @@ const PAGE_NOT_MADE = "The guide page could not be made on this Mac. Say it agai
 const NO_SUPPORT = "The guide page could not be made on this Mac: tell Jason.";
 const PAGE_NOT_OPENED = "The guide could not be opened in your browser. Say it again. If it says this again, tell Jason.";
 const NOT_A_NOT_HERE = "That is not one of the things Studio never does.";
+const NOT_A_STEP = "That is not a step of the guide.";
 
 /** The facts the prompt card reads of a guide item (prompts.js cardFor): its facts, at its stage; a video that is done at BRIMM Ops' last one. */
 const promptFactsOf = (item) => ({ ...item.facts, stage: item.next.done ? "done" : item.next.stage });
@@ -7208,20 +7211,23 @@ const versionWords = (ctx) => (isInstalled(ctx.build) ? `${ctx.build.version} (b
 /** `prompts page`: the guide page (prompts-page.js), written whole in the support folder's guide/ by a temporary file renamed onto index.html, so
     that a write that fails leaves the last page as it was, and opened in her browser. The support folder holds this Mac's settings: where it is
     not there, nothing is made, and Jason is asked. Nothing she reads names a path. */
-async function promptsPage(ctx) {
+async function promptsPage(ctx, step = null) {
   const support = dirname(settingsFile(ctx.home));
   if (!statSync(support, { throwIfNoEntry: false })?.isDirectory()) return refuse(ctx, NO_SUPPORT);
   const file = join(support, "guide", "index.html");
-  const writing = `${file}.writing`;
+  // A how-to question opens the guide at its step: a page beside it sends the browser on to that step's section.
+  const pages = [[file, pageHtml({ version: versionWords(ctx) })], ...(step ? [[join(support, "guide", `${step}.html`), stepPageHtml(step)]] : [])];
   try {
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(writing, pageHtml({ version: versionWords(ctx) }));
-    renameSync(writing, file);
+    for (const [path, html] of pages) {
+      writeFileSync(`${path}.writing`, html);
+      renameSync(`${path}.writing`, path);
+    }
   } catch (e) {
-    rmSync(writing, { force: true });
+    for (const [path] of pages) rmSync(`${path}.writing`, { force: true });
     return refuse(ctx, PAGE_NOT_MADE);
   }
-  const opened = await (ctx.deps.run || runProgram)("/usr/bin/open", [file], { limit: UPDATE_OPEN_MS });
+  const opened = await (ctx.deps.run || runProgram)("/usr/bin/open", [pages.at(-1)[0]], { limit: UPDATE_OPEN_MS });
   if (opened.code !== 0 || opened.outOfTime) return refuse(ctx, PAGE_NOT_OPENED);
   ctx.say(PAGE_OPEN);
   return 0;
@@ -7230,10 +7236,25 @@ async function promptsPage(ctx) {
 /** `prompts ["<video>"]`, `prompts ["<video>"] like "<say>"…`, `prompts not ["<key>"]` and `prompts page` (spec 2026-12-10-prompt-guide-design):
     the prompt card for her newest video under way (the first of the guide's order that is not done), or for the video she names, or with none
     under way the card that starts one; with `like`, a card of the one to three prompts she likely meant, worded only from the list (prompts.js),
-    or why not; with `not`, the line for something Studio never does, or each one's key and asks; with `page`, the guide page. A card is printed
+    or why not; with `not`, the line for something Studio never does, or each one's key and asks; with `page`, the guide page; with `how`, a
+    how-to question's step: its line, the guide opened there and its card, or alone each step's id and title. A card is printed
     on one line, after PROMPT_CARD. Like `guide`, it is only for a Mac on the light import, but `not` and `page`, which read no video. */
 async function promptsCommand(ctx, rest) {
   if (rest[0] === "page" && rest.length === 1) return promptsPage(ctx);
+  // A how-to question (Jason, 11 Dec): the step's line, the guide opened at that step, and the step's card; alone, each step's id and title.
+  if (rest[0] === "how" && rest.length <= 2) {
+    if (rest.length === 1) {
+      for (const s of PROMPT_STEPS) ctx.say(`${s.id}: ${s.title}`);
+      return 0;
+    }
+    const step = PROMPT_STEPS.find((s) => s.id === rest[1]);
+    if (!step) return refuse(ctx, NOT_A_STEP);
+    ctx.say(step.line);
+    const code = await promptsPage(ctx, step.id);
+    if (code !== 0) return code;
+    ctx.say(PROMPT_CARD + JSON.stringify(stepCard(step.id)));
+    return 0;
+  }
   if (rest[0] === "not" && rest.length <= 2) {
     if (rest.length === 1) {
       for (const line of notHereList()) ctx.say(line);
@@ -7248,7 +7269,7 @@ async function promptsCommand(ctx, rest) {
   const named = rest[0] !== "like" && rest.length > 0 ? rest[0] : null;
   const after = named === null ? rest : rest.slice(1);
   const says = after[0] === "like" ? after.slice(1) : null;
-  if (["page", "not"].includes(rest[0]) || (says === null ? after.length > 0 : says.length < 1 || says.length > 3)) {
+  if (["page", "not", "how"].includes(rest[0]) || (says === null ? after.length > 0 : says.length < 1 || says.length > 3)) {
     ctx.say(HELP);
     return 2;
   }

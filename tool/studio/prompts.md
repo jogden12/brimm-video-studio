@@ -1,12 +1,13 @@
 # Prompt cards, and what matches no row
 
-Read this when she asks for help or what she can say, says she's stuck, asks for the guide, or says something no row of SKILL.md takes. Run BRIMM Video Studio's commands as SKILL.md says. Never word a card yourself: ask only the cards Studio prints, word for word. Never name a command, a path or a client to her: say what was done, in plain words.
+Read this when she asks for help or what she can say, says she's stuck, asks for the guide, asks how to do something, or says something no row of SKILL.md takes. Run BRIMM Video Studio's commands as SKILL.md says. Never word a card yourself: ask only the cards Studio prints, word for word. Never name a command, a path or a client to her: say what was done, in plain words.
 
 ## Help, and the guide
 
 - "Help", "I'm stuck", "What can I say?": run `prompts`, and ask the card it prints after `Prompt card:` on one `AskUserQuestion`, word for word.
 - A prompt she taps is her saying it: do what its row in SKILL.md says.
 - "Show me the guide", tapped or said: run `prompts page`, and say its line as given.
+- A question how to do something ("How do I…?", "What do I do to…?", "How does … work?") is not her saying she has a new video: run `prompts how "<step>"` with the step it asks about (`prompts how` lists them), say its first two lines as given, and ask the card it prints, word for word.
 
 ## What matches no row, in this order
 

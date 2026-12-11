@@ -6,6 +6,7 @@
 //   NOT_HERE         what Studio never does: one line on why, then where it is done
 //   cardFor(facts)   the prompt card for one video (edit.js guideItems' facts, with `stage` and `reelNumbers`), or for none (null)
 //   likeCard(says)   a card of the prompts she likely meant, worded only from the list
+//   stepCard(id)     the card for a how-to question about one step, with no video's facts
 // Everything here is pure: nothing is read or written. Every line she reads (a step's line, a prompt's `does`, a "not here" line) is
 // Jason's to approve word for word.
 
@@ -49,7 +50,8 @@ export const STEPS = freeze([
     needs: `notSession` (never a client or group session), `app` (HyperFrames on this Mac), `kit` (Reel Kit set up, and the video seen upright
     or in Reel Kit already), `reel` (a Reel of the video's, whose number fills "Reel 2"), `session` (a client or group session itself, not a
     video the gate holds as one), `teachings` (a session, whose teachings can be read on this Mac), and the stages it fits, as guide.js words
-    them: `at` (only at these), `notAt` (never at these) and `rawNotAt` (never for a raw video at these). `leads` names the stages whose guide
+    them: `at` (only at these), `notAt` (never at these) and `rawNotAt` (never for a raw video at these); `fresh` is for no video at all (one
+    that starts a new video), never on a video's card. `leads` names the stages whose guide
     line names this prompt: there it comes first on the card. */
 const prompt = (say, does, steps, more = {}) => ({ say, also: [], does, steps, reelKit: false, card: true, when: {}, leads: [], ...more });
 const NOT_SESSION = { notSession: true };
@@ -58,6 +60,8 @@ const KIT = { reelKit: true, when: { notSession: true, kit: true } };
 export const PROMPTS = freeze([
   prompt("What's waiting?", "The videos waiting for your answer, each with its card.", ["kind", "any"], { leads: ["waiting"] }),
   prompt("How far is it?", "How far each video has got.", ["handoff", "any"], { leads: ["finish-running"] }),
+  // A new video, before it is dropped (Jason, 11 Dec): only where no video is meant, never on a video's own card.
+  prompt("I have a new video", "Start a new video: say whether it's a session, then drop it in.", ["drop"], { when: { fresh: true } }),
   prompt("I've dropped it", "Where your video is, and when it will be ready.", ["drop"], { also: ["Is it ready?"] }),
   // No reading is coming of a reading that failed, or on a Mac whose readings are off.
   prompt("Tell me when it's ready", "I'll tell you here when Claude has read it.", ["drop", "read"], { also: ["Let me know when Claude has read it"], when: { notAt: ["reading-failed", "readings-off"] } }),
@@ -157,7 +161,7 @@ const NONE_OF_THESE = freeze({ label: "None of these", description: "Say it anot
 const HEADER = "Prompts";
 const MOST = 3;
 // With no video under way: the prompts that start one.
-const START = ["What's waiting?", "I've dropped it", "I have a script"];
+const START = ["I have a new video", "I've dropped it", "I have a script"];
 
 /** The step a stage of the guide belongs to, or null. */
 export const stepOf = (stage) => STEPS.find((s) => s.stages.includes(stage)) || null;
@@ -172,7 +176,8 @@ const reelOf = (facts) => (facts && Array.isArray(facts.reelNumbers) && Number.i
 /** Whether a prompt can be offered for this video: its `when` against the facts, its stage among them. With no video (null), only what needs
     no video's facts and fits any stage. */
 export function offered(p, facts) {
-  const { notSession, app, kit: needsKit, reel, session, teachings, at, notAt, rawNotAt } = p.when;
+  const { notSession, app, kit: needsKit, reel, session, teachings, at, notAt, rawNotAt, fresh } = p.when;
+  if (fresh) return !facts;
   if (!facts) return !app && !needsKit && !reel && !session && !teachings && !at;
   if (at && !at.includes(facts.stage)) return false;
   if (notAt && notAt.includes(facts.stage)) return false;
@@ -203,6 +208,15 @@ export function cardFor(facts) {
   const leading = chosen.filter((p) => p.leads.includes(facts.stage));
   const ordered = [...leading, ...chosen.filter((p) => !leading.includes(p))].slice(0, MOST);
   return card(`What would you like to do with ${facts.name}?`, [...ordered.map((p) => optionOf(p, facts)), { ...GUIDE }]);
+}
+
+/** The card for a how-to question about one step of the guide (`prompts how`): the first three of that step's prompts that need no video's
+    facts, then "Show me the guide"; "What's next?" when none does. Null for a step not in the guide. */
+export function stepCard(id) {
+  if (!STEPS.some((s) => s.id === id)) return null;
+  let chosen = PROMPTS.filter((p) => p.steps.includes(id) && p.say !== GUIDE.label).filter(fits(null));
+  if (!chosen.length) chosen = PROMPTS.filter((p) => p.say === NEXT);
+  return card("What would you like to do?", [...chosen.slice(0, MOST).map((p) => optionOf(p, null)), { ...GUIDE }]);
 }
 
 /** A card of the one to three prompts she likely meant, each named by its words in the list (a `say` or an `also`), worded as the list words

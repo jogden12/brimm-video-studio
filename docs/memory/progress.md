@@ -2,7 +2,12 @@
 
 Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cutout, effects, C11 and RK21 sections only, and the final render's follow-up), and their merges and release 1 that evening, at main 2d81651, and the review's fix pull request after it (merged as #83 on 3 December) and its follow-up's branch; the release 2 section, and #83's merge, were brought up to date on 2026-12-03, and so was the #85 section (its merge, and release 2's taking it in), and the worker's sign-in section (RK7-11) was added, and later its merge (#86); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
-## 2026-12-10: her prompt guide, on `claude/prompt-guide-design`, not merged
+## 2026-12-11: a how-to question gets its step of the guide, on `claude/prompt-guide-howto`, PR open, not merged
+
+- Sallie typed "what do I do to import a video into the process?" and got the private-session card: "Guide her" took "asks what to do" as a new video, and the help rules started only on "Help" and the like. Now a how-to question goes to prompts.md: `prompts how "<step>"` says the step's line, opens the guide at that step (`guide/<step>.html` sends the browser to `index.html#step-<id>`, since `open` keeps no #part) and asks the step's card. The new-video card waits for her words "I have a new video", a new prompt at Drop it in, offered only where no video is meant (`when.fresh`), first on the card with none under way.
+- Needs a release and her folder re-written before she sees it. Live checkout and both laptops are on 1.2.0 build 7 (promoted 11 Dec with all three gates overridden on Jason's word); Sallie's laptop is in fleet.json since 11 Dec.
+
+## 2026-12-10: her prompt guide, merged as #99 (1762e1b3), in release 1.2.0 build 7
 
 - Built (spec `docs/superpowers/specs/2026-12-10-prompt-guide-design.md`): one list (`tool/prompts.js`), prompt cards, the guide page, `prompts.md` beside her skill; every line she reads approved by Jason word for word, 10 Dec (decisions.md). BRIMM Ops' guide change is on brimm-operations branch `claude/studio-prompt-guide-link` (local commit 43b957f) and merges after Studio's release.
 

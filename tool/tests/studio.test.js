@@ -1555,8 +1555,9 @@ describe("her prompt guide: prompts.md beside the skill, one row for help and wh
     strict: "",
     open: ' Pass over its "elsewhere" key: in this folder, help her with what isn\'t about her videos as CLAUDE.md says.'
   };
-  // The strict lock's prompts.md, byte for byte as it was before the open lock's rule 1 had its own ending (sha-256 of the file it writes).
-  const STRICT_SHA = "c1636330d8cf994f3ed58052b8926ecd1114b62346116e77041efdb62bc94922";
+  // The strict lock's prompts.md, byte for byte as it is with the how-to rule (Jason, 11 Dec), and as it was before the open lock's rule 1 had
+  // its own ending (sha-256 of the file it writes).
+  const STRICT_SHA = "c44ff371e16db35b727af524e56d66bdea3f962f2123808340bba27bc9040f2f";
   const skills = () => ({ strict: strict[SKILL], open: openFiles()[SKILL] });
   // Each rule of prompts.md, as it says it: each is there once.
   const RULES = {
@@ -1570,10 +1571,11 @@ describe("her prompt guide: prompts.md beside the skill, one row for help and wh
     lane: 'If it is her video\'s next step, or one after it on its way, lead her there one step at a time: run `prompts "<video>"` and ask its card, and after each step run it again for the next.',
     route: 'If it is on another route (a Reel, a plan from a script, a correction), run `prompts like "<say>"` with that route\'s first prompts and ask its card.',
     never: "Never word a card yourself: ask only the cards Studio prints, word for word.",
-    plain: "Never name a command, a path or a client to her: say what was done, in plain words."
+    plain: "Never name a command, a path or a client to her: say what was done, in plain words.",
+    how: '- A question how to do something ("How do I…?", "What do I do to…?", "How does … work?") is not her saying she has a new video: run `prompts how "<step>"` with the step it asks about (`prompts how` lists them), say its first two lines as given, and ask the card it prints, word for word.'
   };
   /** The forms of `prompts` edit.js takes (its help, Task 3), with her words as placeholders; `prompts not` may name one of the list's keys. */
-  const FORMS = [/^prompts$/, /^prompts "<video>"$/, /^prompts like "<say>"$/, /^prompts not$/, /^prompts not "<key>"$/, /^prompts page$/, ...NOT_HERE.map((n) => new RegExp(`^prompts not "${n.key}"$`))];
+  const FORMS = [/^prompts$/, /^prompts "<video>"$/, /^prompts like "<say>"$/, /^prompts not$/, /^prompts not "<key>"$/, /^prompts page$/, /^prompts how$/, /^prompts how "<step>"$/, ...NOT_HERE.map((n) => new RegExp(`^prompts not "${n.key}"$`))];
 
   it("writes prompts.md beside the skill in both locks: one file, filled, with nothing left to put in", () => {
     for (const files of [strict, openFiles()]) {
@@ -1603,7 +1605,7 @@ describe("her prompt guide: prompts.md beside the skill, one row for help and wh
       assert.equal(sending.length, 1, `${lock}: one line names prompts.md`);
       const [row] = sending;
       assert.ok(table.split("\n").includes(row), `${lock}: the row is in "What she says, and what to run"`);
-      assert.ok(row.startsWith(`${ROW_START}, or anything that matches no row |`), row);
+      assert.ok(row.startsWith(`${ROW_START}, or a question how to do something, or anything that matches no row |`), row);
       assert.ok(row.includes(READ_IT), row);
       assert.doesNotMatch(row, /`prompts/, "a file's name is not a command, and the row runs none: prompts.md does");
       assert.ok(row.length < 400, `${lock}: ${row.length} characters`);
@@ -1620,6 +1622,12 @@ describe("her prompt guide: prompts.md beside the skill, one row for help and wh
       assert.ok(opening.includes(": run `guide`."), opening);
       for (const words of ['"What\'s next?"', '"Where was I?"', '"Guide me"']) assert.ok(opening.split(": run")[0].includes(words), `${lock}: ${words}`);
       assert.doesNotMatch(opening, /help/i, opening);
+      // A how-to question is not her saying she has a video (Jason, 11 Dec): only her own words "I have a new video" start one.
+      assert.ok(opening.startsWith('When she says "I have a new video", or says "What\'s next?"'), opening);
+      assert.doesNotMatch(opening, /asks what to do|she has a video/, opening);
+      const fresh = guide.split("\n").filter((line) => line.includes("Is this video a private session with a client or a group?"));
+      assert.equal(fresh.length, 1, `${lock}: one line asks it`);
+      assert.ok(fresh[0].startsWith('- "I have a new video": ask on one `AskUserQuestion`'), fresh[0]);
       assert.doesNotMatch(guide, /for help/, lock);
       openings[lock] = opening;
     }

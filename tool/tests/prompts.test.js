@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { REEL_KIT_STATES } from "../guide.js";
-import { NOT_HERE, PROMPTS, STEPS, cardFor, likeCard, notHereLine, notHereList, offered, stepOf } from "../prompts.js";
+import { NOT_HERE, PROMPTS, STEPS, cardFor, likeCard, notHereLine, notHereList, offered, stepCard, stepOf } from "../prompts.js";
 
 const TOOL = join(dirname(fileURLToPath(import.meta.url)), "..");
 const GUIDE_SOURCE = readFileSync(join(TOOL, "guide.js"), "utf8");
@@ -367,5 +367,40 @@ describe("what Studio doesn't do", () => {
   it("notHereList gives each key and the asks it covers, one line each", () => {
     assert.deepEqual(notHereList(), NOT_HERE.map((n) => `${n.key}: ${n.asks.join(", ")}`));
     for (const n of NOT_HERE) assert.ok(n.asks.length > 0, n.key);
+  });
+});
+
+describe("a how-to question: a step's card, and the prompt that starts a new video (Jason, 11 Dec)", () => {
+  const NEW = PROMPTS.find((p) => p.say === "I have a new video");
+
+  it('"I have a new video" is in the list at Drop it in, in Jason\'s words, and offered only when no video is meant', () => {
+    assert.ok(NEW, "it is in the list");
+    assert.deepEqual(NEW.steps, ["drop"]);
+    assert.equal(NEW.does, "Start a new video: say whether it's a session, then drop it in.");
+    assert.equal(NEW.card, true);
+    assert.equal(offered(NEW, null), true);
+    for (const v of VARIANTS) for (const stage of STAGES) assert.equal(offered(NEW, { ...v, stage }), false, `${v.kind} at ${stage}`);
+  });
+
+  it("with no video under way, the card starts with it", () => {
+    assert.deepEqual(labels(cardFor(null)), ["I have a new video", "I've dropped it", "I have a script", GUIDE_OPTION]);
+  });
+
+  it("a step's card: up to three of its prompts that need no video, then Show me the guide; Drop it in leads with I have a new video", () => {
+    const drop = stepCard("drop");
+    assert.equal(drop.questions[0].question, "What would you like to do?");
+    assert.equal(drop.questions[0].header, "Prompts");
+    assert.equal(labels(drop)[0], "I have a new video");
+    for (const step of STEPS) {
+      const ls = labels(stepCard(step.id));
+      assert.ok(ls.length >= 2 && ls.length <= 4, `${step.id}: ${ls.join(", ")}`);
+      assert.equal(ls.at(-1), GUIDE_OPTION, step.id);
+      assert.equal(new Set(ls).size, ls.length, `${step.id}: no option twice`);
+      for (const label of ls.slice(0, -1)) {
+        const p = PROMPTS.find((x) => x.say === label);
+        assert.ok(p && p.card && offered(p, null), `${step.id}: ${label} needs no video`);
+      }
+    }
+    assert.equal(stepCard("nope"), null);
   });
 });
