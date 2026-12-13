@@ -4,7 +4,7 @@
 
 **Goal:** While Claude reads a video the guide gives the time left, her chat says one line about every 5 minutes until the video is ready, and "Show me the guide" shows the guide in her side panel.
 
-**Architecture:** Two pull requests. PR A (`claude/reading-progress`, Tasks 1-3): the reading's start is its episode lock's time and its speed is `rates.json`; `guide "<video>" tell` ends every 5 minutes with a progress line and a `For Claude:` line that has her chat run it again. PR B (`claude/guide-side-panel`, from main after A merges, Tasks 4-6): `prompts page` stages the guide as a page of kind `guide` with `storyboard-opening.js` `stagePage`, and prints the exact Artifact publish, as `reelkit storyboard` does.
+**Architecture:** Two pull requests. PR A (`claude/reading-progress`, Tasks 1-3): the reading's start is when its Claude call began (its `read.asking.json` marker) and its speed is `rates.json`, which the reading now keeps (Task 1's rulings A-C, 13 Dec, in the ledger); `guide "<video>" tell` ends every 5 minutes with a progress line and a `For Claude:` line that has her chat run it again. PR B (`claude/guide-side-panel`, from main after A merges, Tasks 4-6): `prompts page` stages the guide as a page of kind `guide` with `storyboard-opening.js` `stagePage`, and prints the exact Artifact publish, as `reelkit storyboard` does.
 
 **Tech Stack:** Plain Node 22 JavaScript in `tool/`, `node:test`, no packages.
 

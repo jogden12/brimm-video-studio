@@ -29,8 +29,9 @@ opens in her browser, away from her chat.
 
 ## Approaches
 
-1. **(Picked) Build on what Studio has.** The reading's start is the start of the process holding the episode's lock
-   (`detached.js` `processStart`); its speed is `rates.json`'s "Asking Claude" and "Making the rough cut" (guide.js `READING_STEPS`,
+1. **(Picked) Build on what Studio has.** The reading's start is when its Claude call began, which the reading
+   records in a marker (`read.asking.json`, ruled 13 Dec, so a wait for the late check is not counted); its speed, which the reading now
+   measures and keeps, is `rates.json`'s "Asking Claude" and "Making the rough cut" (guide.js `READING_STEPS`,
    `roughIn`). `guide tell` gains an interval: it ends after about 5 minutes with a progress line when the video is still on its way,
    and her skill has her chat say it and run `tell` again. The guide page is staged and published to the side panel the way her Reel
    Kit storyboard is (`reel-kit-commands.js` `publishLine`, `storyboard-opening.js` `publishInput`): a `For Claude:` line her chat
@@ -50,5 +51,5 @@ opens in her browser, away from her chat.
 ## Left to the builder
 
 - How `tell`'s interval is passed (a word or a flag) and the progress line's exact wording (for Jason's approval).
-- What "well past its estimate" means (Claude's call: twice the estimate, and at least 5 minutes over).
+- What "well past its estimate" means: the estimate plus 2 minutes or a quarter of it, whichever is longer (ruled 13 Dec, Jason agreed).
 - Where the staged guide page lives and how its page is remembered so it is updated, following the storyboard's way.
