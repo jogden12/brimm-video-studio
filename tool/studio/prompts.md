@@ -7,7 +7,7 @@ Read this when she asks for help or what she can say, says she's stuck, asks for
 - "Help", "I'm stuck", "What can I say?": run `prompts`, and ask the card it prints after `Prompt card:` on one `AskUserQuestion`, word for word.
 - A prompt she taps is her saying it: do what its row in SKILL.md says.
 - "Show me the guide", tapped or said: run `prompts page`; say its first line as given, then Read the file its For Claude line names, whole, and publish with the Artifact tool exactly the input that line gives, nothing added or changed; never share the page. If the publish fails, run `prompts page local` and say its line.
-- A question how to do something ("How do I…?", "What do I do to…?", "How does … work?") is not her saying she has a new video: run `prompts how "<step>"` with the step it asks about (`prompts how` lists them), say its first two lines as given, then publish the page its For Claude line gives as for "Show me the guide", and ask the card it prints, word for word.
+- A question how to do something ("How do I…?", "What do I do to…?", "How does … work?") is not her saying she has a new video: run `prompts how "<step>"` with the step it asks about (`prompts how` lists them), say its first two lines as given, then publish the page its For Claude line gives as for "Show me the guide", and ask the card it prints, word for word. If that publish fails, run `prompts how "<step>" local` with the same step, which opens the guide in her browser at that step, and say its line before the card.
 
 ## What matches no row, in this order
 

@@ -405,7 +405,7 @@ describe("prompts page: the guide, staged in her folder for the side panel (plan
   });
 
   it("leaves no half page when the page can't be written: the last one stays whole, no temporary file is left, and nothing is staged or opened (Focus 5)", async () => {
-    for (const words of [["page"], ["page", "local"]]) {
+    for (const words of [["page"], ["page", "local"], ["how", "drop", "local"]]) {
       const w = made();
       herFolder(w);
       const guide = join(support(w), "guide");
@@ -429,7 +429,7 @@ describe("prompts page: the guide, staged in her folder for the side panel (plan
   });
 
   it("refuses plainly where the support folder is not there, making nothing (Focus 5)", async () => {
-    for (const words of [["page"], ["page", "local"]]) {
+    for (const words of [["page"], ["page", "local"], ["how", "drop", "local"]]) {
       const w = made();
       herFolder(w);
       rmSync(support(w), { recursive: true, force: true });
@@ -493,16 +493,16 @@ describe("prompts page local: the guide in her browser, where her chat could not
 });
 
 describe("prompts: its forms", () => {
-  it("is one of edit.js's commands, with a line in the help that names page local", () => {
+  it("is one of edit.js's commands, with a line in the help that names page local and how's local", () => {
     assert.ok(COMMAND_NAMES.includes("prompts"));
     assert.match(HELP, /^ {2}node edit\.js prompts /m);
-    assert.match(HELP, /^ {2}node edit\.js prompts .*\| page \[local\] \| how \["<step>"\]$/m);
+    assert.match(HELP, /^ {2}node edit\.js prompts .*\| page \[local\] \| how \["<step>" \[local\]\]$/m);
   });
 
   it("prints the help and ends 2 for a form it hasn't got", async () => {
     const w = made();
     const { deps } = depsFor(w);
-    for (const words of [["page", "now"], ["page", "local", "now"], ["page", "Local"], ["how", "drop", "local"], ["3fa9c1", "more"], ["3fa9c1", "like"]]) {
+    for (const words of [["page", "now"], ["page", "local", "now"], ["page", "Local"], ["how", "drop", "Local"], ["how", "drop", "local", "now"], ["3fa9c1", "more"], ["3fa9c1", "like"]]) {
       const r = await on(deps, "prompts", ...words);
       assert.deepEqual({ code: r.code, said: r.said }, { code: 2, said: [HELP] }, words.join(" "));
     }
@@ -576,5 +576,71 @@ describe("prompts how: a how-to question, answered at its step of the guide (Jas
     const r = await on(deps, "prompts", "how", "drop", "read");
     assert.equal(r.code, 2);
     assert.deepEqual(r.said, [HELP]);
+  });
+});
+
+// Where her chat could not publish a how-to question's page, the guide opens in her browser at that step, not at its top (Jason, 11 Dec): the
+// page with that step first, as `prompts page local` opens the whole guide. Its one line is hers; the step's line and card came before.
+describe('prompts how "<step>" local: a how-to question\'s guide in her browser, its step first, where her chat could not publish it', () => {
+  it("writes the guide with that step first and opens it in her browser, saying only its line: no step line, no card, nothing staged", async () => {
+    const w = made();
+    herFolder(w);
+    const { deps, asked } = depsFor(w, { build: INSTALLED });
+    const r = await on(deps, "prompts", "how", "drop", "local");
+    assert.deepEqual({ code: r.code, said: r.said }, { code: 0, said: [OPEN] });
+    assert.deepEqual(asked, [["/usr/bin/open", [pageFile(w)]]]);
+    assert.equal(readFileSync(pageFile(w), "utf8"), pageHtml({ version: "1.1.0 (build 6)", first: "drop" }));
+    assert.deepEqual(readdirSync(join(support(w), "guide")), ["index.html"], "no files.json, and no temporary file");
+    assert.equal(pageOf(w.t.home, "guide"), null);
+    assert.equal(existsSync(join(studioFolder(w.t.home), STORYBOARDS)), false);
+    plain(r);
+    // Each step first when asked about it.
+    for (const step of STEPS) {
+      const each = await on(deps, "prompts", "how", step.id, "local");
+      assert.deepEqual({ code: each.code, said: each.said }, { code: 0, said: [OPEN] }, step.id);
+      assert.equal(readFileSync(pageFile(w), "utf8"), pageHtml({ version: "1.1.0 (build 6)", first: step.id }), step.id);
+    }
+  });
+
+  it("after its page was staged and the publish failed, opens that step's guide in her browser and leaves the staged page as it was", async () => {
+    const w = made();
+    herFolder(w);
+    const { deps, asked } = depsFor(w, { build: INSTALLED });
+    assert.equal((await on(deps, "prompts", "how", "read")).code, 0);
+    const staged = readFileSync(stagedFile(w, 1), "utf8");
+    const r = await on(deps, "prompts", "how", "read", "local");
+    assert.deepEqual({ code: r.code, said: r.said }, { code: 0, said: [OPEN] });
+    assert.deepEqual(asked, [["/usr/bin/open", [pageFile(w)]]]);
+    assert.equal(readFileSync(pageFile(w), "utf8"), pageHtml({ version: "1.1.0 (build 6)", first: "read" }));
+    assert.equal(readFileSync(stagedFile(w, 1), "utf8"), staged);
+    assert.equal(pageOf(w.t.home, "guide").version, 1);
+  });
+
+  it("needs no videos and no folder of hers: it runs on a Mac not set up for the guide", async () => {
+    const w = made();
+    const asked = [];
+    const r = await on({ ...w.t.ctx.deps, build: INSTALLED, run: async (cmd, args) => (asked.push([cmd, args]), { code: 0 }) }, "prompts", "how", "drop", "local");
+    assert.deepEqual({ code: r.code, said: r.said }, { code: 0, said: [OPEN] });
+    assert.deepEqual(asked, [["/usr/bin/open", [pageFile(w)]]]);
+  });
+
+  it("refuses a step not in the guide, ending 1, and writes and opens nothing", async () => {
+    const w = made();
+    herFolder(w);
+    const { deps, asked } = depsFor(w, { build: INSTALLED });
+    const r = await on(deps, "prompts", "how", "nope", "local");
+    assert.deepEqual({ code: r.code, said: r.said }, { code: 1, said: ["That is not a step of the guide."] });
+    assert.deepEqual(asked, []);
+    assert.equal(existsSync(pageFile(w)), false);
+  });
+
+  it("says so plainly when the browser could not be opened, ending 1, with no path in what she reads", async () => {
+    const w = made();
+    for (const ends of [{ code: 1, stderr: `LSOpenURLsWithRole() failed for ${pageFile(w)}` }, { code: 0, outOfTime: true, stderr: "" }]) {
+      const { deps } = depsFor(w, { build: INSTALLED, run: async () => ends });
+      const r = await on(deps, "prompts", "how", "drop", "local");
+      assert.deepEqual({ code: r.code, said: r.said }, { code: 1, said: ["The guide could not be opened in your browser. Say it again. If it says this again, tell Jason."] });
+      plain(r);
+    }
   });
 });

@@ -202,7 +202,7 @@ export const HELP = `The command line for episodes on this Mac. Claude runs it f
                                         left out. A video coming in with no label yet is followed until it has one, up to
                                         60 minutes. The 12th round, and one that reaches 60 minutes with no label, say
                                         instead that it is still on its way after 60 minutes
-  node edit.js prompts ["<video>"] [like "<say>" ["<say>" "<say>"]] | not ["<key>"] | page [local] | how ["<step>"]
+  node edit.js prompts ["<video>"] [like "<say>" ["<say>" "<say>"]] | not ["<key>"] | page [local] | how ["<step>" [local]]
                                         the prompt card for her newest video under way, or the one named (with none under
                                         way, the card that starts one), printed after "Prompt card: "; with like, a card of
                                         the one to three prompts she likely meant, each worded as the list words it, or why
@@ -212,8 +212,9 @@ export const HELP = `The command line for episodes on this Mac. Claude runs it f
                                         with the exact publish to make with the Artifact tool, to the same page each time; with
                                         page local, the guide opened in her browser instead; with how and a step, for a how-to
                                         question, the step's line, the guide staged with that step first and its publish, and
-                                        the step's card, or alone each step and its title. Only on a Mac that does the light
-                                        import, but not, page and how
+                                        the step's card, or alone each step and its title; with how, a step and local, the
+                                        guide opened in her browser with that step first instead. Only on a Mac that does the
+                                        light import, but not, page and how
   node edit.js kind "<video>" finished|raw|clip|session --private yes|no [--version-of <id>|none] [--not-a-session]
                      [--again] [--clear-session] [--here]
                                         her answer to what a video is: both answers are needed, and they must agree (a
@@ -7260,9 +7261,9 @@ const versionWords = (ctx) => (isInstalled(ctx.build) ? `${ctx.build.version} (b
     guide/, with a files.json beside it that names no other file, each by a temporary file renamed onto it, so that a write that fails leaves the
     last page as it was; then staged in her folder as her one guide page (storyboard-opening.js stagePage, kind "guide"), and her line said,
     then the line for her chat with the exact publish to make (publishLine), as a storyboard's is: to the page's own URL once it has one, so
-    that it is the same page each time. Nothing is opened. With `local`, the whole guide written there and opened in her browser, as before:
-    where her chat could not publish it. The support folder holds this Mac's settings: where it is not there, nothing is made, and Jason is
-    asked. Nothing she reads names a path. */
+    that it is the same page each time. Nothing is opened. With `local`, the guide (with `first`, that step's section first) written there
+    alone and opened in her browser, as before: where her chat could not publish it. The support folder holds this Mac's settings: where it is
+    not there, nothing is made, and Jason is asked. Nothing she reads names a path. */
 async function promptsPage(ctx, { first = null, local = false } = {}) {
   const support = dirname(settingsFile(ctx.home));
   if (!statSync(support, { throwIfNoEntry: false })?.isDirectory()) return refuse(ctx, NO_SUPPORT);
@@ -7302,26 +7303,30 @@ async function promptsPage(ctx, { first = null, local = false } = {}) {
   return 0;
 }
 
-/** `prompts ["<video>"]`, `prompts ["<video>"] like "<say>"…`, `prompts not ["<key>"]`, `prompts page [local]` and `prompts how ["<step>"]`
-    (spec 2026-12-10-prompt-guide-design; the side panel, spec 2026-12-13): the prompt card for her newest video under way (the first of the
-    guide's order that is not done), or for the video she names, or with none under way the card that starts one; with `like`, a card of the
-    one to three prompts she likely meant, worded only from the list (prompts.js), or why not; with `not`, the line for something Studio never
-    does, or each one's key and asks; with `page`, the guide page staged for the side panel and its publish for her chat, or with `page local`
-    opened in her browser; with `how`, a how-to question's step: its line, the guide staged with that step first and its publish, and its card,
-    or alone each step's id and title. A card is printed on one line, after PROMPT_CARD. Like `guide`, it is only for a Mac on the light
-    import, but `not`, `page` and `how`, which read no video. */
+/** `prompts ["<video>"]`, `prompts ["<video>"] like "<say>"…`, `prompts not ["<key>"]`, `prompts page [local]` and
+    `prompts how ["<step>" [local]]` (spec 2026-12-10-prompt-guide-design; the side panel, spec 2026-12-13): the prompt card for her newest
+    video under way (the first of the guide's order that is not done), or for the video she names, or with none under way the card that starts
+    one; with `like`, a card of the one to three prompts she likely meant, worded only from the list (prompts.js), or why not; with `not`, the
+    line for something Studio never does, or each one's key and asks; with `page`, the guide page staged for the side panel and its publish for
+    her chat, or with `page local` opened in her browser; with `how`, a how-to question's step: its line, the guide staged with that step first
+    and its publish, and its card, or with `local` the guide opened in her browser with that step first, or alone each step's id and title. A
+    card is printed on one line, after PROMPT_CARD. Like `guide`, it is only for a Mac on the light import, but `not`, `page` and `how`, which
+    read no video. */
 async function promptsCommand(ctx, rest) {
   if (rest[0] === "page" && rest.length === 1) return promptsPage(ctx);
   if (rest[0] === "page" && rest.length === 2 && rest[1] === "local") return promptsPage(ctx, { local: true });
   // A how-to question (Jason, 11 Dec): the step's line, the guide staged with that step first (a page in the side panel opens at its top,
   // 13 Dec), and the step's card; alone, each step's id and title. A step not in the guide is refused before anything is written.
-  if (rest[0] === "how" && rest.length <= 2) {
+  if (rest[0] === "how" && (rest.length <= 2 || (rest.length === 3 && rest[2] === "local"))) {
     if (rest.length === 1) {
       for (const s of PROMPT_STEPS) ctx.say(`${s.id}: ${s.title}`);
       return 0;
     }
     const step = PROMPT_STEPS.find((s) => s.id === rest[1]);
     if (!step) return refuse(ctx, NOT_A_STEP);
+    // Where her chat could not publish the step's page, the guide opened in her browser at that step, not at its top (Jason, 11 Dec): its one
+    // line alone, since the step's line was said before and its card comes after.
+    if (rest.length === 3) return promptsPage(ctx, { first: step.id, local: true });
     ctx.say(step.line);
     const code = await promptsPage(ctx, { first: step.id });
     if (code !== 0) return code;

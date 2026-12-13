@@ -1580,7 +1580,7 @@ describe("her prompt guide: prompts.md beside the skill, one row for help and wh
   };
   // The strict lock's prompts.md, byte for byte as it is with the how-to rule (Jason, 11 Dec) and the guide in the side panel (13 Dec), and as
   // it was before the open lock's rule 1 had its own ending (sha-256 of the file it writes).
-  const STRICT_SHA = "4265d20c100aca352f8169c915e4d800a19a858dc3bbe3f37338fd4d66f127a6";
+  const STRICT_SHA = "62c882ad89f9e09e4464b8e3c549cf1b69e7c936dc40da051152d5e4ee46e12d";
   const skills = () => ({ strict: strict[SKILL], open: openFiles()[SKILL] });
   // Each rule of prompts.md, as it says it: each is there once.
   const RULES = {
@@ -1596,10 +1596,10 @@ describe("her prompt guide: prompts.md beside the skill, one row for help and wh
     route: 'If it is on another route (a Reel, a plan from a script, a correction), run `prompts like "<say>"` with that route\'s first prompts and ask its card.',
     never: "Never word a card yourself: ask only the cards Studio prints, word for word.",
     plain: "Never name a command, a path or a client to her: say what was done, in plain words.",
-    how: '- A question how to do something ("How do I…?", "What do I do to…?", "How does … work?") is not her saying she has a new video: run `prompts how "<step>"` with the step it asks about (`prompts how` lists them), say its first two lines as given, then publish the page its For Claude line gives as for "Show me the guide", and ask the card it prints, word for word.'
+    how: '- A question how to do something ("How do I…?", "What do I do to…?", "How does … work?") is not her saying she has a new video: run `prompts how "<step>"` with the step it asks about (`prompts how` lists them), say its first two lines as given, then publish the page its For Claude line gives as for "Show me the guide", and ask the card it prints, word for word. If that publish fails, run `prompts how "<step>" local` with the same step, which opens the guide in her browser at that step, and say its line before the card.'
   };
   /** The forms of `prompts` edit.js takes (its help, Task 3), with her words as placeholders; `prompts not` may name one of the list's keys. */
-  const FORMS = [/^prompts$/, /^prompts "<video>"$/, /^prompts like "<say>"$/, /^prompts not$/, /^prompts not "<key>"$/, /^prompts page$/, /^prompts page local$/, /^prompts how$/, /^prompts how "<step>"$/, ...NOT_HERE.map((n) => new RegExp(`^prompts not "${n.key}"$`))];
+  const FORMS = [/^prompts$/, /^prompts "<video>"$/, /^prompts like "<say>"$/, /^prompts not$/, /^prompts not "<key>"$/, /^prompts page$/, /^prompts page local$/, /^prompts how$/, /^prompts how "<step>"$/, /^prompts how "<step>" local$/, ...NOT_HERE.map((n) => new RegExp(`^prompts not "${n.key}"$`))];
 
   it("writes prompts.md beside the skill in both locks: one file, filled, with nothing left to put in", () => {
     for (const files of [strict, openFiles()]) {
@@ -1712,8 +1712,10 @@ describe("her prompt guide: prompts.md beside the skill, one row for help and wh
       assert.ok(inOrder(guide, steps), `${lock}: in this order: ${steps.join(" | ")}`);
       const how = lineOf(text, "- A question how to do something");
       assert.equal(how, RULES.how, lock);
-      const order = ['`prompts how "<step>"`', "say its first two lines as given", 'then publish the page its For Claude line gives as for "Show me the guide"', "ask the card it prints, word for word"];
-      assert.ok(inOrder(how, order), `${lock}: its two lines, its page, then its card`);
+      const order = ['`prompts how "<step>"`', "say its first two lines as given", 'then publish the page its For Claude line gives as for "Show me the guide"', "ask the card it prints, word for word", 'If that publish fails, run `prompts how "<step>" local` with the same step', "say its line before the card."];
+      assert.ok(inOrder(how, order), `${lock}: its two lines, its page, then its card, and where the publish fails the guide in her browser at the step`);
+      // Its page, and where her chat could not publish it the guide in her browser, are at the step she asked about (Jason, 11 Dec), not the
+      // whole guide at its top.
       assert.ok(!how.includes("`prompts page"), `${lock}: a how-to question's page is the one prompts how staged, its step first`);
       // Nothing in prompts.md shares a page: every "share" is "never share".
       for (const m of text.matchAll(/share/gi)) assert.match(text.slice(Math.max(0, m.index - 6), m.index), /never $/i, `${lock}: ${text.slice(m.index - 40, m.index + 20)}`);
@@ -1774,10 +1776,10 @@ describe("her prompt guide: prompts.md beside the skill, one row for help and wh
         assert.ok(COMMAND_NAMES.includes(span.split(" ")[0]), `${lock}: prompts.md runs "${span}", which edit.js does not have`);
         assert.ok(FORMS.some((form) => form.test(span)), `${lock}: "${span}" is not a form of prompts`);
       }
-      for (const form of ["prompts", 'prompts "<video>"', 'prompts like "<say>"', "prompts not", 'prompts not "<key>"', "prompts page", "prompts page local"]) assert.ok(spans.includes(form), `${lock}: ${form}`);
+      for (const form of ["prompts", 'prompts "<video>"', 'prompts like "<say>"', "prompts not", 'prompts not "<key>"', "prompts page", "prompts page local", "prompts how", 'prompts how "<step>"', 'prompts how "<step>" local']) assert.ok(spans.includes(form), `${lock}: ${form}`);
       assert.doesNotMatch(text, /[/~]|\.js\b|--[a-z]|\{\{/, `${lock}: no path, no program, no flag`);
     }
-    assert.ok(HELP.includes('node edit.js prompts ["<video>"] [like "<say>" ["<say>" "<say>"]] | not ["<key>"] | page'), "the forms are edit.js's");
+    assert.ok(HELP.includes('node edit.js prompts ["<video>"] [like "<say>" ["<say>" "<say>"]] | not ["<key>"] | page [local] | how ["<step>" [local]]'), "the forms are edit.js's");
   });
 
   it("keeps both skills under 270 lines and 600 characters a line, with the row in", () => {
