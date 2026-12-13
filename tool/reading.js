@@ -24,8 +24,8 @@
 // asked, and again just before the call, the record must still be the answer the run was started for. The log and the result
 // name the episode by its name and id, and never quote Claude's reply or the transcript.
 // While Claude is at work, the run keeps the moment it first asked Claude beside its result (ASKING_FILE), for the guide's time left of
-// it; a reading of a video that ends well keeps how fast Claude's call, and a raw video's rough cut, went among this Mac's rates
-// (keepSpeeds), which the guide's times are made of.
+// it; a reading of a video at least 5 minutes long that ends well keeps how fast Claude's call, and a raw video's rough cut, went among
+// this Mac's rates (keepSpeeds), which the guide's times are made of.
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
 import { requestFor, readReading, reelCuesRequest, reelPhraseLines, readReelCues } from "./readings.js";
@@ -305,16 +305,21 @@ export function askedAt(home, folder, run) {
     work, and counts as taking this much: one reading cannot make the guide's times run away. */
 export const READ_MOST_PER_SECOND = 1;
 
+/** The shortest video, in seconds, whose reading keeps its speeds (keepSpeeds): 5 minutes. Claude's call takes a while to start whatever
+    the video's length, which over a short clip's few seconds counts as far too long for each second; blended with the speed before, each
+    reading counting for half, it would about double the next long video's time. */
+export const READ_SHORTEST_S = 300;
+
 /** The names a reading's steps are kept under among this Mac's rates: the guide's, which its times are made of (guide.js READING_STEPS). */
 const [ASKING_STEP, ROUGH_STEP] = READING_STEPS;
 
 /** Keep the speeds a reading of a video that ended well measured, among this Mac's rates (progress.js addRates, rates.json), each blended with
     the speed this Mac has: for Claude's call that read it, `asked`, and for a raw video's rough cut, `rough` (undefined when it made none),
     the milliseconds each took, for each of the `length` seconds of the video as its record has it (the length the guide's times are made
-    of), at the most READ_MOST_PER_SECOND. Nothing is kept of a video whose length is not known. A file that cannot be written costs the
-    reading nothing. */
+    of), at the most READ_MOST_PER_SECOND. Nothing is kept of a video shorter than READ_SHORTEST_S, or whose length is not known. A file
+    that cannot be written costs the reading nothing. */
 function keepSpeeds(home, { asked, rough }, length) {
-  if (!Number.isFinite(length) || !(length > 0)) return;
+  if (!Number.isFinite(length) || !(length >= READ_SHORTEST_S)) return;
   const per = (ms) => (Number.isFinite(ms) && ms > 0 ? Math.min(ms / 1000 / length, READ_MOST_PER_SECOND) : null);
   const measured = Object.fromEntries([[ASKING_STEP, per(asked)], [ROUGH_STEP, per(rough)]].filter(([, speed]) => speed !== null));
   if (Object.keys(measured).length) addRates(progressFolder(home), measured);
@@ -343,7 +348,7 @@ function keepSpeeds(home, { asked, rough }, length) {
     When Claude cannot be asked, nothing is written either. Otherwise what it read goes in by the rule, with the record; then the
     rough cut opens, the notice is posted and the result is written early, before the late check is waited for. While Claude is at
     work, the run keeps when it first asked Claude (ASKING_FILE), for the guide's time left, and takes it away when it ends; a reading
-    of a video that ends well keeps the speeds of its steps among this Mac's rates (keepSpeeds). */
+    of a video at least READ_SHORTEST_S long that ends well keeps the speeds of its steps among this Mac's rates (keepSpeeds). */
 /** This Mac's build: as the run was given it, or as its own checkout says. A line's words turn on it: an installed Mac is told that a newer
     version reaches it by itself, and a checkout to ask Jason to update it. */
 const buildFor = (ctx, deps) => deps.build ?? ctx.build ?? buildOf(thisCheckout());
