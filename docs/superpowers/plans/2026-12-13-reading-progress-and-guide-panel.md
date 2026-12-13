@@ -60,10 +60,10 @@
 
 **Interfaces:**
 - Consumes: Task 1's facts (the progress line carries the next step's text, which has the time left).
-- Produces: `guide "<video>" tell [<n>]`, n an integer 1 to 12, 1 when left out. `UPDATE_MS = 5 * 60 * 1000`; `TELL_ROUNDS = 12`; `progressLine(item) = \`${facts.name}: Still on its way. ${next.text}\``; the again line `For Claude: still on its way. Run this in the background next: guide <x> tell ${n + 1}`, <x> the video's id, else its label, quoted for zsh (Task 2's Ruling D and quoting ruling, 13 Dec)
+- Produces: `guide "<video>" tell [<n>]`, n an integer 1 to 12, 1 when left out. `UPDATE_MS = 5 * 60 * 1000`; `TELL_ROUNDS = 12`; `progressLine(item) = \`${facts.name}: Still on its way. ${next.text}\``; the again line `For Claude: still on its way. Run this in the background next: guide <x> tell ${n + 1}`, <x> the video's id, else its label, in the quotes her guards accept (Task 2's Ruling D and quoting ruling, 13 Dec)
 
 - [ ] **Step 1: Write the failing tests** (with the existing fake clock and `wait`):
-  - A video still reading after 5 minutes, `tell`: said is exactly `[progressLine, "For Claude: still on its way. Run this in the background next: guide '<id>' tell 2"]`, and the command ends at 5 minutes, not 60.
+  - A video still reading after 5 minutes, `tell`: said is exactly `[progressLine, "For Claude: still on its way. Run this in the background next: guide "<id>" tell 2"]`, and the command ends at 5 minutes, not 60.
   - The same with `tell 3`: its again line ends `tell 4`.
   - The same with `tell 12`: said is `[stillLine(...)]` with `60 minutes`, and no `For Claude:` line.
   - A video that is read 2 minutes in: said is its one done line, as today, no `For Claude:` line.
