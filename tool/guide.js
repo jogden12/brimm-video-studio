@@ -878,13 +878,15 @@ export const signatureOf = (items) =>
 
 /** How long one round of `guide tell` waits at most for a video's next point, in the background, and how many rounds her chat runs at
     most: the round is the number its command ends with (`tell <n>`). A round that ends with the video still on its way says so
-    (progressLine), and has her chat run it again as the next round (AGAIN), so that she hears how it is getting on every 5 minutes;
-    the last says instead that it is still on its way after all of them (stillLine). */
+    (progressLine), and gives her chat the command for the next round (AGAIN), so that she hears how it is getting on every 5 minutes;
+    the last says instead that it is still on its way after all of them (stillLine). A round goes on past UPDATE_MS while the video
+    is known only by the name its size gives it (namedBySize), up to TELL_MS. */
 export const UPDATE_MS = 5 * 60 * 1000;
 export const TELL_ROUNDS = 12;
 
 /** How long the rounds of `guide tell` wait in all, at most, which the last one says it waited (stillLine): TELL_ROUNDS of UPDATE_MS,
-    as a test holds it; and how often a round looks again. */
+    as a test holds it, and as long as a round waits for a file in a drop folder to have a label (namedBySize); and how often a round
+    looks again. */
 export const TELL_MS = 60 * 60 * 1000;
 export const TELL_POLL_MS = 15000;
 
@@ -953,8 +955,9 @@ export function told(was, seen, now) {
   return `${facts.name}: ${next.text}`;
 }
 
-/** What the last round of `guide tell` (TELL_ROUNDS) says of a video still on its way at its end, TELL_MS in all: so, and its next
-    step. It may have moved on meanwhile, from coming in to being imported, or from waiting for its reading to being read. */
+/** What `guide tell` says of a video still on its way after TELL_MS: at the end of its last round (TELL_ROUNDS), or of a round that
+    waited that long for a file in a drop folder to have a label (namedBySize). So, and its next step. It may have moved on meanwhile,
+    from coming in to being imported, or from waiting for its reading to being read. */
 export const stillLine = ({ facts, next }) => `${facts.name}: It is still on its way after ${TELL_MS / 60000} minutes. ${next.text}`;
 
 /** What a round of `guide tell` before the last says of a video still on its way at its end: so, and its next step as the guide says it
@@ -962,6 +965,12 @@ export const stillLine = ({ facts, next }) => `${facts.name}: It is still on its
     usual. AGAIN comes after it. */
 export const progressLine = ({ facts, next }) => `${facts.name}: Still on its way. ${next.text}`;
 
-/** The line for her chat after progressLine, at the end of round `round`: run the same command again, in the background, as the next
-    round. */
-export const AGAIN = (round) => `${FOR_CLAUDE}still on its way. Run the same guide command again in the background, ending tell ${round + 1}.`;
+/** Whether `guide tell` knows a video only by the name its size gives it: a file in a drop folder with no label yet (no `aliases`, as
+    apart reads them), still coming in, or in but not yet taken by the import. That name changes as the file grows, and once the
+    import labels it, so no later round could find the video by it: a round goes on until the video has a label or an id. */
+export const namedBySize = ({ facts }) => Boolean(facts.drop) && !facts.aliases.length;
+
+/** The line for her chat after progressLine, at the end of round `round`: the command it runs next, in the background, as the next
+    round. It names the video as the round last saw it (`seen`) by words the next round finds it by, whatever words found it in this
+    one: its id, or in a drop folder its label, which stays one of its aliases in Episodes. */
+export const AGAIN = (seen, round) => `${FOR_CLAUDE}still on its way. Run this in the background next: guide "${seen.facts.id || seen.facts.name}" tell ${round + 1}`;

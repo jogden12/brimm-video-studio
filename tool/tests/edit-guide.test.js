@@ -681,13 +681,16 @@ describe("guide tell", () => {
     assert.doesNotMatch(r.said.join("\n"), /late check|did not match/);
     t.done();
   });
-  it("gives a video with nothing on its way its next step at once, and never repeats words that fit none", async () => {
+  it("gives a video with nothing on its way its next step at once, in any round, with no line for her chat, and never repeats words that fit none", async () => {
     const t = setup();
     for (const v of Object.values(VIDEOS)) episodeAs(t, v);
-    assert.deepEqual(await on(light(t), "guide", "Video of 20 Oct, 09:00 (Mac Studio)", "tell"), { code: 0, said: ['Video of 20 Oct, 09:00 (Mac Studio) (aaaaaa): It is waiting for your answer. Say "what\'s waiting?" to see its card.'] });
-    assert.deepEqual(await on(light(t), "guide", "Pricing talk", "tell"), { code: 0, said: ['Pricing talk (bbbbbb): Claude has read it. Say "what did Claude find?", then answer the spellings card.'] });
-    assert.deepEqual(await on(light(t), "guide", "Session, 2026-10-19", "tell"), { code: 0, said: ["Session, 2026-10-19 (0c0c0c) is done: nothing is left to do for it."] });
-    assert.deepEqual(await on(light(t), "guide", "Coaching call Jane Doe", "tell"), { code: 1, said: [NO_FIT] });
+    for (const words of [["tell"], ["tell", "5"], ["tell", "12"]]) {
+      const round = words.join(" ");
+      assert.deepEqual(await on(light(t), "guide", "Video of 20 Oct, 09:00 (Mac Studio)", ...words), { code: 0, said: ['Video of 20 Oct, 09:00 (Mac Studio) (aaaaaa): It is waiting for your answer. Say "what\'s waiting?" to see its card.'] }, round);
+      assert.deepEqual(await on(light(t), "guide", "Pricing talk", ...words), { code: 0, said: ['Pricing talk (bbbbbb): Claude has read it. Say "what did Claude find?", then answer the spellings card.'] }, round);
+      assert.deepEqual(await on(light(t), "guide", "Session, 2026-10-19", ...words), { code: 0, said: ["Session, 2026-10-19 (0c0c0c) is done: nothing is left to do for it."] }, round);
+      assert.deepEqual(await on(light(t), "guide", "Coaching call Jane Doe", ...words), { code: 1, said: [NO_FIT] }, round);
+    }
     assert.deepEqual(t.waits, []);
     t.done();
   });
@@ -695,6 +698,7 @@ describe("guide tell", () => {
     const t = setup();
     dropIn(t, "Mac Studio", "Client Jane.mov");
     assert.deepEqual(await on(light(t), "guide", "A video of 5 bytes", "tell", "12"), { code: 0, said: ['A video of 5 bytes: It is still on its way after 60 minutes. It is coming into your drop folder. Wait for the "Ready" notice.'] });
+    // Its 5 minutes, even for a file with no label yet: no round comes after the twelfth, so it needs no name for one.
     assert.deepEqual(t.waits, Array(20).fill(15000));
     const gone = onWait(t, 2, () => rmSync(join(t.root, "Drop", "Mac Studio", "Client Jane.mov")));
     assert.deepEqual(await on(light(t, { wait: gone }), "guide", "A video of 5 bytes", "tell"), { code: 0, said: ['A video of 5 bytes is not under way any more. Say "what\'s next?" to see the ones that are.'] });
@@ -703,14 +707,16 @@ describe("guide tell", () => {
   /** A finished video whose reading has not come in, and is not over: on its way, at Claude's reading. */
   const stillReading = (t) => episodeAs(t, { ...VIDEOS.read, record: { ...VIDEOS.read.record, reading: null } });
   const STILL_READING = 'Pricing talk (bbbbbb): Still on its way. Claude is reading it. A notice comes when it is done; then say "what did Claude find?".';
-  /** The line for her chat that ends a round: run it again, as round `n`. */
-  const RUN_AGAIN = (n) => `For Claude: still on its way. Run the same guide command again in the background, ending tell ${n}.`;
-  it("ends after 5 minutes with a video still on its way: says so with its next step, and has her chat run it again as round 2", async () => {
+  /** The line for her chat that ends a round: the command it runs next, round `n`, for the video named `x`. */
+  const RUN_AGAIN = (x, n) => `For Claude: still on its way. Run this in the background next: guide "${x}" tell ${n}`;
+  const READ_ID = VIDEOS.read.id;
+  it("ends after 5 minutes with a video still on its way: says so with its next step, and has her chat run it again as round 2, by its id", async () => {
     const t = setup();
     stillReading(t);
     for (const words of [["tell"], ["tell", "1"]]) {
       const before = t.waits.length;
-      assert.deepEqual(await on(light(t), "guide", "Pricing talk", ...words), { code: 0, said: [STILL_READING, RUN_AGAIN(2)] }, words.join(" "));
+      // Found by her words, named by its id: words that find it whatever it is called by then.
+      assert.deepEqual(await on(light(t), "guide", "Pricing talk", ...words), { code: 0, said: [STILL_READING, RUN_AGAIN(READ_ID, 2)] }, words.join(" "));
       // Its 5 minutes, a look every 15 seconds: not the 60 minutes of all its rounds.
       assert.deepEqual(t.waits.slice(before), Array(20).fill(15000), words.join(" "));
     }
@@ -720,8 +726,56 @@ describe("guide tell", () => {
     const t = setup();
     stillReading(t);
     for (const n of [3, 11]) {
-      assert.deepEqual(await on(light(t), "guide", "Pricing talk", "tell", String(n)), { code: 0, said: [STILL_READING, RUN_AGAIN(n + 1)] }, String(n));
+      assert.deepEqual(await on(light(t), "guide", "Pricing talk", "tell", String(n)), { code: 0, said: [STILL_READING, RUN_AGAIN(READ_ID, n + 1)] }, String(n));
     }
+    // The command it names finds the video.
+    assert.deepEqual(await on(light(t), "guide", READ_ID, "tell", "4"), { code: 0, said: [STILL_READING, RUN_AGAIN(READ_ID, 5)] });
+    t.done();
+  });
+  const LABEL = "Video of 20 Oct, 09:00 (Mac Studio)";
+  const IMPORTING = `${LABEL}: Still on its way. It is being imported, at reading the sound. Wait for the "Ready" notice.`;
+  /** The import of Client Jane.mov at work, at `bytes`, from now by the guide's clock: the video has its label. */
+  const importStarts = (t, bytes = 5) => statusOf(t, { import: "e1", video: "Client Jane.mov", label: LABEL, bytes, at: new Date(t.now()).toISOString() });
+  it("names a video in a drop folder by its label for the next round, never by the words that found it, and the next round finds it by its label in Episodes too", async () => {
+    const t = setup();
+    dropIn(t, "Mac Studio", "Client Jane.mov");
+    // Found by the name its size gives it; its import starts at the first look, and is still at work at the end of the round.
+    const r = await on(light(t, { wait: onWait(t, 1, () => importStarts(t)) }), "guide", "A video of 5 bytes", "tell");
+    assert.deepEqual(r, { code: 0, said: [IMPORTING, RUN_AGAIN(LABEL, 2)] });
+    assert.deepEqual(t.waits, Array(20).fill(15000));
+    // The command it names finds it while it is still being imported,
+    assert.deepEqual(await on(light(t), "guide", LABEL, "tell", "2"), { code: 0, said: [IMPORTING, RUN_AGAIN(LABEL, 3)] });
+    // and once it is in Episodes, where nothing is on its way: its next step at once.
+    rmSync(join(t.root, "Drop", "Mac Studio", "Client Jane.mov"));
+    episodeAs(t, { ...VIDEOS.waiting, record: { ...VIDEOS.waiting.record, video: { file: "Client Jane.mov", bytes: 5, seconds: 120, recorded: "2026-10-20", recordedFrom: "import" } } });
+    const before = t.waits.length;
+    assert.deepEqual(await on(light(t), "guide", LABEL, "tell", "3"), { code: 0, said: ['Video of 20 Oct, 09:00 (Mac Studio) (aaaaaa): It is waiting for your answer. Say "what\'s waiting?" to see its card.'] });
+    assert.equal(t.waits.length, before);
+    t.done();
+  });
+  it("goes on past 5 minutes with a video coming in that has no label yet, whose name changes as it grows, and ends at the look that sees its label", async () => {
+    const t = setup();
+    dropIn(t, "Mac Studio", "Client Jane.mov");
+    let n = 0;
+    const wait = async (ms) => {
+      await t.ctx.deps.wait(ms);
+      n += 1;
+      if (n === 10) dropIn(t, "Mac Studio", "Client Jane.mov", "the video");
+      if (n === 22) dropIn(t, "Mac Studio", "Client Jane.mov", "the whole video");
+      // In, at 15 bytes, the import takes it 6 minutes 30 seconds in.
+      if (n === 26) importStarts(t, 15);
+    };
+    const r = await on(light(t, { wait }), "guide", "A video of 5 bytes", "tell");
+    assert.deepEqual(r, { code: 0, said: [IMPORTING, RUN_AGAIN(LABEL, 2)] });
+    assert.deepEqual(t.waits, Array(26).fill(15000));
+    t.done();
+  });
+  it("says a video still coming in with no label after 60 minutes is still on its way, by the name it has then, and has her chat run it no more", async () => {
+    const t = setup();
+    dropIn(t, "Mac Studio", "Client Jane.mov");
+    const r = await on(light(t, { wait: onWait(t, 100, () => dropIn(t, "Mac Studio", "Client Jane.mov", "the video")) }), "guide", "A video of 5 bytes", "tell");
+    assert.deepEqual(r, { code: 0, said: ['A video of 9 bytes: It is still on its way after 60 minutes. It is coming into your drop folder. Wait for the "Ready" notice.'] });
+    assert.deepEqual(t.waits, Array(240).fill(15000));
     t.done();
   });
   it("says in its twelfth round that the video is still on its way after 60 minutes, with its next step, and has her chat run it no more", async () => {
@@ -761,10 +815,10 @@ describe("guide tell", () => {
     const CLIP = (how) => `Studio tour (c3c3c3): Still on its way. Claude is reading it, ${how}. A notice comes when it is done; then say "what did Claude find?".`;
     // 0.3 seconds for each of its 2400: 720 seconds. Asked a minute before the round, 6 minutes before its end: about 6 minutes left then.
     asked(60);
-    assert.deepEqual((await on(reading, "guide", "Studio tour", "tell")).said, [CLIP("about 6 minutes left"), RUN_AGAIN(2)]);
+    assert.deepEqual((await on(reading, "guide", "Studio tour", "tell")).said, [CLIP("about 6 minutes left"), RUN_AGAIN("e-20261020-c3c3c3", 2)]);
     // Asked 700 seconds before the round, 1000 before its end: past its 720 by more than a quarter of them.
     asked(700);
-    assert.deepEqual((await on(reading, "guide", "Studio tour", "tell", "4")).said, [CLIP("and it is taking longer than usual"), RUN_AGAIN(5)]);
+    assert.deepEqual((await on(reading, "guide", "Studio tour", "tell", "4")).said, [CLIP("and it is taking longer than usual"), RUN_AGAIN("e-20261020-c3c3c3", 5)]);
     t.done();
   });
   it("gives the help for a round that is not a whole number from 1 to 12, and waits for nothing", async () => {
