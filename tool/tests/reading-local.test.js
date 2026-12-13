@@ -16,6 +16,7 @@ import { readPendings, lateCheckLockOf } from "../filing.js";
 import { wordsOf, pausesOf, phrasesOf, cutPlan, planText, roughCaptions, keptSpans } from "../cuts.js";
 import { LATE_CHECK_MS } from "../dropbox.js";
 import { READ_LOOK_MS } from "../reading.js";
+import { progressFolder, RATES } from "../progress.js";
 import { TOLD, PAUSES, SRT } from "./fixtures.js";
 import { setup, listAll } from "./episodes.js";
 import { rawProbe } from "./phase4.js";
@@ -359,6 +360,19 @@ describe("a session of this Mac, read for its teachings", () => {
     assert.deepEqual(Object.keys(now.files).filter((rel) => rel.startsWith("history/")), []);
     assert.doesNotMatch(JSON.stringify(now), /Price is a message\.\"/);
     assert.deepEqual(listAll(found.folder).filter((rel) => !rel.startsWith("record/")), []);
+    t.done();
+  });
+  it("keeps no speed of its reading among this Mac's rates: a session's is of its teachings, which the guide does not time", async () => {
+    const { t } = sessionMac();
+    const run = t.ctx.deps.run;
+    t.ctx.deps.run = async (cmd, args, asked) => {
+      if (cmd === "CLAUDE" && !args.includes("auth")) await t.ctx.deps.wait(7026);
+      return run(cmd, args, asked);
+    };
+    const r = await on(t.ctx.deps, ...sreadArgs(1));
+    assert.equal(r.code, 0, r.text);
+    assert.ok(t.waits.includes(7026), "Claude's call took its time");
+    assert.equal(existsSync(join(progressFolder(t.home), RATES)), false);
     t.done();
   });
 });

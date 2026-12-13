@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { OPS, OPS_APP, NOT_SET_UP, ZOOM_WORDS, dropWords, dropUnreadable, noteKindOf, opsNext, noteAfter, opsText } from "../guide.js";
 import { AIRDROP, nextFor, ordered, findIn, overviewLines, videoLines, NOTHING_UNDER_WAY, NO_FIT, signatureOf, WAIT_MS, POLL_MS } from "../guide.js";
-import { readyIn, roughIn, readingIn, READING_STEPS, apart, COMING } from "../guide.js";
+import { readyIn, roughIn, readingIn, readingLeftOf, READING_GRACE_S, READING_STEPS, apart, COMING } from "../guide.js";
 import { APP_NOT_SET_UP, COPY_STEP, copyIn } from "../guide.js";
 import { NOT_SET_UP as APP_SAYS } from "../app.js";
 import { TELL_MS, TELL_POLL_MS, trailOf, follow, told, stillLine } from "../guide.js";
@@ -895,6 +895,28 @@ describe("the times the guide gives", () => {
       [rates, 0, "short video"], [rates, 0, "raw"], [rates, undefined, "finished"], [rates, -5, "short video"],
       [{ "Asking Claude": 0 }, 600, "finished"], [{ "Asking Claude": "fast" }, 600, "short video"], [{ "Asking Claude": null }, 600, "finished"]
     ]) assert.equal(readingIn(speeds, seconds, kind), null, JSON.stringify([speeds, seconds, kind]));
+  });
+  it("say a reading is taking longer than usual once it is past its usual time by more than 2 minutes or a quarter of that time, whichever is more, and until then give the time left of it, less than a minute once it is past", () => {
+    assert.equal(READING_GRACE_S, 120);
+    // A reading of 3 minutes: 2 minutes past it is more than a quarter of it. Each side of the line.
+    assert.deepEqual(readingLeftOf(180, 0), { readingLeft: 180, readingOver: false });
+    assert.deepEqual(readingLeftOf(180, 60), { readingLeft: 120, readingOver: false });
+    assert.deepEqual(readingLeftOf(180, 59.6), { readingLeft: 120, readingOver: false });
+    assert.deepEqual(readingLeftOf(180, 180), { readingLeft: 0, readingOver: false });
+    assert.deepEqual(readingLeftOf(180, 300), { readingLeft: 0, readingOver: false });
+    assert.deepEqual(readingLeftOf(180, 301), { readingLeft: null, readingOver: true });
+    // A reading of 1000 seconds: a quarter of it, 250 seconds, is more than 2 minutes.
+    assert.deepEqual(readingLeftOf(1000, 1250), { readingLeft: 0, readingOver: false });
+    assert.deepEqual(readingLeftOf(1000, 1251), { readingLeft: null, readingOver: true });
+    // A reading of 8 minutes, where the two are the same; and one of no time at all, which runs 2 minutes past it.
+    assert.deepEqual(readingLeftOf(480, 600), { readingLeft: 0, readingOver: false });
+    assert.deepEqual(readingLeftOf(480, 601), { readingLeft: null, readingOver: true });
+    assert.deepEqual(readingLeftOf(0, 120), { readingLeft: 0, readingOver: false });
+    assert.deepEqual(readingLeftOf(0, 121), { readingLeft: null, readingOver: true });
+    // No time while either is not known, or how long it has taken is less than none (this Mac's clock was set back).
+    for (const [usual, elapsed] of [[null, 60], [undefined, 60], [Number.NaN, 60], [-1, 60], [180, null], [180, undefined], [180, Number.NaN], [180, -1], [180, Infinity]]) {
+      assert.deepEqual(readingLeftOf(usual, elapsed), { readingLeft: null, readingOver: false }, `${usual}, ${elapsed}`);
+    }
   });
   it("give the working copy's time from the speed progress.js learned for its step, and none while the speed or the length is not known", () => {
     assert.equal(COPY_STEP, "Making the video for HyperFrames");

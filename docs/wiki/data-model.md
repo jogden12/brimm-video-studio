@@ -147,7 +147,7 @@ What the app writes and Studio reads back:
 
 ## Locks, receipts and markers (all on the Mac's disk)
 
-- In an episode's work folder: `episode.lock` (`{pid, command, nonce}`: one detached run per episode) with `<command>.result.json`; `when-ready.lock`, `late-check.lock`, `workcopy.lock`, `answer.lock`; markers `opens-after-spellings.json`, `finish.asked.json`, `finish.checking.json`, `finish.problem.json`, `resolve.shown.json`, `shown/`.
+- In an episode's work folder: `episode.lock` (`{pid, command, nonce}`: one detached run per episode) with `<command>.result.json`; `when-ready.lock`, `late-check.lock`, `workcopy.lock`, `answer.lock`; markers `opens-after-spellings.json`, `finish.asked.json`, `finish.checking.json`, `finish.problem.json`, `read.asking.json` (`{version, nonce, at}`: when a reading's run first asked Claude, after any wait for the import's late check, for the guide's time left; believed only while a `read` run holds `episode.lock` with that nonce, and taken away when the run ends), `resolve.shown.json`, `shown/`.
 - `receipts/receipt-<ms>-<6 hex>.json` (`{at, label, form, answers, offered?}`), written after each card by `studio/receipt.sh`; good for an hour.
 - `held/` (`held.js`, `scan.js`): marks that hold a session's chat, and the scan's state.
 - `busy.js` reads the locks, the launch agent, Reel Kit's install lock ("Reel Kit is being set up", asked first, since an install holds the worker lock too) and its worker lock; it writes only the update marker (`updating.json`), the chat's note (`chat-used.json`) and the note of a storyboard's last showing (`storyboard-shown.json`), beside the settings.

@@ -107,7 +107,7 @@ import { GRAPHIC_CUE_KINDS, SHOT_KINDS, graphicCuesOf, graphicCuesOfPlan, graphi
 import { handoffText, handoffFault } from "./handoff.js";
 import { buildHandoffV2, handoffFaultV2, VERSION_2 } from "./handoff-v2.js";
 import { findPrograms, askAgain, askBlocked, clockAt, facesIn, importHold, keptList, banner } from "./unedited.js";
-import { readEpisodeNow, accountOf, askReelCues, READ_KINDS, READ_HOLD_MS, READ_LOOK_MS, rulesPlanKept } from "./reading.js";
+import { readEpisodeNow, accountOf, askReelCues, askedAt, READ_KINDS, READ_HOLD_MS, READ_LOOK_MS, rulesPlanKept } from "./reading.js";
 import { approve, EDITS } from "./sessions.js";
 import { ITEM_LISTS, CHECK_NAMES, SESSION_LABEL, SESSION_NAME_MOST, accountWhy, teachingsWhy, sessionReading, readTeachings, itemsOf, seenFrom, sessionSeen, herWordsName, isFilesName, isTeachingsName, isTeachingsFile, principleLines, recurringLine, ideaLines, takenLines } from "./teachings.js";
 import { isMedia } from "./lib.js";
@@ -125,7 +125,7 @@ import { NO_RECEIPT, cardOf, expectedAnswers, notSessionCardOf, receiptWhy, sess
 import { isRunning, lastLine, lockFile, runProgram } from "./run.js";
 import { DOWNLOADS_SAY_MS, LOOK_ASKED, LOOK_AT_WORK, UNSEEN_MS, accessLine, blocksDrop, saysInEpisodes, saysInOverview, stepLine, findingOf, lookerOf, placeWordsOf, readAccess, switchFor } from "./access.js";
 import { askDialog } from "./dialog.js";
-import { NOT_SET_UP, OPS_APP, ZOOM_WORDS, WAIT_MS, POLL_MS, dropWords, dropUnreadable, noteAfter, nextFor, ordered, findIn, overviewLines, videoLines, signatureOf, readyIn, roughIn, readingIn, copyIn, apart, COMING, TELL_MS, TELL_POLL_MS, trailOf, follow, told, stillLine, reelKitEdits, kitOfferCard, NEXT_CARD } from "./guide.js";
+import { NOT_SET_UP, OPS_APP, ZOOM_WORDS, WAIT_MS, POLL_MS, dropWords, dropUnreadable, noteAfter, nextFor, ordered, findIn, overviewLines, videoLines, signatureOf, readyIn, roughIn, readingIn, readingLeftOf, copyIn, apart, COMING, TELL_MS, TELL_POLL_MS, trailOf, follow, told, stillLine, reelKitEdits, kitOfferCard, NEXT_CARD } from "./guide.js";
 import { reelKitReady } from "./reel-kit-install.js";
 import { readGuideNotes, writeGuideNotes } from "./guide-note.js";
 import { STEPS as PROMPT_STEPS, cardFor as promptCardFor, likeCard, notHereLine, notHereList, stepCard } from "./prompts.js";
@@ -3993,7 +3993,7 @@ async function read(ctx, rest) {
     notify: ctx.deps.notify || banner, ...(ctx.deps.readAll ? { readAll: ctx.deps.readAll } : {}), ...(ctx.deps.progress ? { progress: ctx.deps.progress } : {}),
     ...ruleOpts(ctx), ...(ctx.deps.commit ? { commit: ctx.deps.commit } : {}), kind, rev
   };
-  const result = await runDetached({ home: ctx.home, folder: found.name, clean: resultClean(ctx), command: "read", alive: ctx.alive, ...(ctx.deps.keepAwake ? { keepAwake: ctx.deps.keepAwake } : {}) }, ({ early }) => readEpisodeNow(ctx, { name: found.name, folder: found.folder, record: found.read.record }, { ...deps, early }));
+  const result = await runDetached({ home: ctx.home, folder: found.name, clean: resultClean(ctx), command: "read", alive: ctx.alive, ...(ctx.deps.keepAwake ? { keepAwake: ctx.deps.keepAwake } : {}) }, ({ early, nonce }) => readEpisodeNow(ctx, { name: found.name, folder: found.folder, record: found.read.record }, { ...deps, early, nonce }));
   if (result.taking || result.running) {
     ctx.say(result.running ? `${result.running} is running for ${calledAs(ctx, found)} already.` : `Another run is taking over the lock of ${calledAs(ctx, found)}; try again in a few seconds.`);
     return 1;
@@ -6587,28 +6587,21 @@ function guideReading(ctx, e, r, kind, run, rates) {
     const rough = roughIn(rates, r.video && r.video.seconds);
     return { reading: "later", readsAt: clockAt(due), roughAt: rough === null ? "" : clockNear(due + rough * 1000) };
   };
-  if (run && run.command === "read") return due === null ? { reading: "running", ...readingTime(ctx, r, kind, run, rates) } : later();
+  if (run && run.command === "read") return due === null ? { reading: "running", ...readingTime(ctx, e, r, kind, run, rates) } : later();
   const result = readResult(ctx.home, e.name, "read");
   const since = Date.parse(kind === "session" ? r.session && r.session.asked : r.answer.at);
   if (result && result.ok === false && result.started >= since) return { reading: "failed" };
   return due === null ? { reading: "none" } : later();
 }
 
-/** How far past its usual time a reading must be, besides twice that time, before it is said to be taking longer than usual: 5 minutes. */
-const READING_OVER_S = 5 * 60;
-
-/** How far Claude's reading of the record `r`, a video of `kind`, has got while the detached run `run` is at it (guide.js VideoFacts):
-    { readingLeft, readingOver }. Its time is counted from when the run took the episode's lock (`run.since`), against the time a
-    reading of such a video takes on this Mac (guide.js readingIn, by its speeds, `rates`): `readingLeft` is the seconds left of
-    that time, never fewer than none, and `readingOver` that the reading has taken more than twice that time and at least
-    READING_OVER_S past it, when no time is left to say (`readingLeft` null). No time (null, false) for a session's reading, while
-    that time or when the run took its lock is not known, or when the lock's time is ahead of this Mac's clock. */
-function readingTime(ctx, r, kind, run, rates) {
-  const usual = readingIn(rates, r.video && r.video.seconds, kind);
-  const elapsed = Number.isFinite(run.since) ? (ctx.now() - run.since) / 1000 : Number.NaN;
-  if (usual === null || !(elapsed >= 0)) return { readingLeft: null, readingOver: false };
-  const over = elapsed > 2 * usual && elapsed - usual >= READING_OVER_S;
-  return { readingLeft: over ? null : Math.max(0, Math.round(usual - elapsed)), readingOver: over };
+/** How far Claude's reading of the episode `e`, whose record `r` is a video of `kind`, has got while the detached run `run` is at it (guide.js
+    VideoFacts): { readingLeft, readingOver }, by guide.js readingLeftOf. Its time is counted from when that run first asked Claude, by the
+    marker the run keeps (reading.js askedAt), not from when it took its lock: a raw reading may wait first for the import's late check, which
+    is no part of it. It is measured against the time a reading of such a video takes on this Mac (guide.js readingIn, by its speeds,
+    `rates`). No time (null, false) for a session's reading, before the run has asked Claude, or while either time is not known. */
+function readingTime(ctx, e, r, kind, run, rates) {
+  const at = askedAt(ctx.home, e.name, run);
+  return readingLeftOf(readingIn(rates, r.video && r.video.seconds, kind), at === null ? Number.NaN : (ctx.now() - at) / 1000);
 }
 
 /** The working copy's run, for the guide (plan PR 10; guide.js VideoFacts `copy`): { left, usual } while this Mac's run makes the video for
