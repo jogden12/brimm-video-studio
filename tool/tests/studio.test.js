@@ -799,7 +799,7 @@ describe("her skill, and the card she answers what a video is on (spec 2026-10-2
       'Then, without asking her, run `guide "<video>" tell` in the background (the Bash tool\'s run_in_background), once per video, never Monitor, and say "I\'ll tell you here when it is done."',
       // A wait that ends with a For Claude line has her chat run the next round (the test below); the one line is of a wait with none.
       "When it ends with no For Claude line, tell her its one line in plain words, and its next step",
-      "For a finish that is that the hand-off is ready, which is shown in Finder, and then its step in BRIMM Ops",
+      "For a finish, its next step is that the hand-off is ready, which is shown in Finder, and then its step in BRIMM Ops",
       "the finish goes on checking Dropbox's copies for a quarter of an hour, which she need not wait for",
       "If it says the finish wrote no hand-off, or that Claude's reading did not finish, tell her so, and offer to run `status` to see why",
       'Making a Reel ("Make Reel 2") is the exception: the guide does not see a Reel\'s video being made, so tell her what it says, and that "how far is it?" says when it is done'
