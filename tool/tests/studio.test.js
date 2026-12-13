@@ -1578,15 +1578,16 @@ describe("her prompt guide: prompts.md beside the skill, one row for help and wh
     strict: "",
     open: ' Pass over its "elsewhere" key: in this folder, help her with what isn\'t about her videos as CLAUDE.md says.'
   };
-  // The strict lock's prompts.md, byte for byte as it is with the how-to rule (Jason, 11 Dec), and as it was before the open lock's rule 1 had
-  // its own ending (sha-256 of the file it writes).
-  const STRICT_SHA = "c44ff371e16db35b727af524e56d66bdea3f962f2123808340bba27bc9040f2f";
+  // The strict lock's prompts.md, byte for byte as it is with the how-to rule (Jason, 11 Dec) and the guide in the side panel (13 Dec), and as
+  // it was before the open lock's rule 1 had its own ending (sha-256 of the file it writes).
+  const STRICT_SHA = "b0b1c1af81ffb61552c57eda74659d2d37f5cc7df0092184966dc34b17c414e4";
   const skills = () => ({ strict: strict[SKILL], open: openFiles()[SKILL] });
   // Each rule of prompts.md, as it says it: each is there once.
   const RULES = {
     help: '- "Help", "I\'m stuck", "What can I say?": run `prompts`, and ask the card it prints after `Prompt card:` on one `AskUserQuestion`, word for word.',
     tapped: "- A prompt she taps is her saying it: do what its row in SKILL.md says.",
-    guide: '- "Show me the guide", tapped or said: run `prompts page`, and say its line as given.',
+    // The guide in her side panel (plan 2026-12-13, Task 6): Studio stages it and prints its line and the exact publish, as for a storyboard.
+    guide: '- "Show me the guide", tapped or said: run `prompts page`; say its first line as given, then read the file its For Claude line names, whole, and publish with the Artifact tool exactly the input that line gives, nothing added or changed; never share the page. If the publish fails, run `prompts page local` and say its line.',
     notHere: '1. If it is something Studio never does (run `prompts not` to see the list), run `prompts not "<key>"` with its key, and say the line it prints as given, nothing more.',
     like: '2. If it is close to one to three prompts, run `prompts like "<say>"` with those prompts (up to three), each exactly as SKILL.md quotes it, and ask the card it prints, word for word.',
     none: '"None of these", or a prompt it refuses, goes on to 3.',
@@ -1595,10 +1596,10 @@ describe("her prompt guide: prompts.md beside the skill, one row for help and wh
     route: 'If it is on another route (a Reel, a plan from a script, a correction), run `prompts like "<say>"` with that route\'s first prompts and ask its card.',
     never: "Never word a card yourself: ask only the cards Studio prints, word for word.",
     plain: "Never name a command, a path or a client to her: say what was done, in plain words.",
-    how: '- A question how to do something ("How do I…?", "What do I do to…?", "How does … work?") is not her saying she has a new video: run `prompts how "<step>"` with the step it asks about (`prompts how` lists them), say its first two lines as given, and ask the card it prints, word for word.'
+    how: '- A question how to do something ("How do I…?", "What do I do to…?", "How does … work?") is not her saying she has a new video: run `prompts how "<step>"` with the step it asks about (`prompts how` lists them), say its first two lines as given, then publish the page its For Claude line gives as for "Show me the guide", and ask the card it prints, word for word.'
   };
   /** The forms of `prompts` edit.js takes (its help, Task 3), with her words as placeholders; `prompts not` may name one of the list's keys. */
-  const FORMS = [/^prompts$/, /^prompts "<video>"$/, /^prompts like "<say>"$/, /^prompts not$/, /^prompts not "<key>"$/, /^prompts page$/, /^prompts how$/, /^prompts how "<step>"$/, ...NOT_HERE.map((n) => new RegExp(`^prompts not "${n.key}"$`))];
+  const FORMS = [/^prompts$/, /^prompts "<video>"$/, /^prompts like "<say>"$/, /^prompts not$/, /^prompts not "<key>"$/, /^prompts page$/, /^prompts page local$/, /^prompts how$/, /^prompts how "<step>"$/, ...NOT_HERE.map((n) => new RegExp(`^prompts not "${n.key}"$`))];
 
   it("writes prompts.md beside the skill in both locks: one file, filled, with nothing left to put in", () => {
     for (const files of [strict, openFiles()]) {
@@ -1667,6 +1668,14 @@ describe("her prompt guide: prompts.md beside the skill, one row for help and wh
     }
   });
 
+  it("both CLAUDE files say, on their sixth line, that the storyboard and the guide are private pages in the side panel, never shared", () => {
+    const LINE = "- Nothing here posts, sends or publishes anything. The finished videos are posted by hand. A recording with Sallie on camera can go to Reel Kit after its card, beside the HyperFrames project. Its storyboard and the guide are private pages in the side panel, never shared.";
+    for (const [lock, text] of Object.entries({ strict: strict["CLAUDE.md"], open: openFiles()["CLAUDE.md"] })) {
+      assert.equal(text.split("\n")[5], LINE, lock);
+      assert.equal(text.split("side panel").length, 2, `${lock}: the side panel is named once`);
+    }
+  });
+
   it("prompts.md holds each rule once, in the spec's order for what matches no row, in both locks", () => {
     for (const [lock, text] of Object.entries(mds())) {
       assert.equal(text.split("\n")[0], "# Prompt cards, and what matches no row", lock);
@@ -1677,6 +1686,42 @@ describe("her prompt guide: prompts.md beside the skill, one row for help and wh
       // Rule 3 ends with the lock's sentence, on the very line.
       assert.ok(text.split("\n").find((line) => line.startsWith(RULES.question)).endsWith(ELSEWHERE[lock]), lock);
       for (const line of text.split("\n")) assert.ok(line.length < 600, `${lock}: ${line.length} characters`);
+    }
+  });
+
+  // The guide in her side panel (plan 2026-12-13, Task 6). `prompts page` says one line for her, then a For Claude line with the exact
+  // publish; `prompts how "<step>"` says its step's line, that same line, the publish and the step's card (edit-prompts.test.js pins both).
+  // Her chat says what is hers, reads the staged page whole and publishes exactly the printed input, as for a storyboard; never shares the
+  // page; and opens the guide in her browser only when the publish fails. A how-to question's page, its step first, is the one its own For
+  // Claude line gives: published the same way, before its card, never by a `prompts page` of its own, which would stage the guide again
+  // without the step first.
+  it("shows the guide in her side panel: its line said, the page read whole and published exactly as printed, never shared, her browser only when that fails", () => {
+    const at = (text, words) => {
+      const i = text.indexOf(words);
+      assert.ok(i >= 0, `"${words}" is not in: ${text}`);
+      return i;
+    };
+    const inOrder = (text, words) => {
+      const places = words.map((w) => at(text, w));
+      return places.every((place, i) => i === 0 || places[i - 1] < place);
+    };
+    for (const [lock, text] of Object.entries(mds())) {
+      const guide = lineOf(text, '- "Show me the guide"');
+      assert.equal(guide, RULES.guide, lock);
+      const steps = ["run `prompts page`;", "say its first line as given", "read the file its For Claude line names, whole", "publish with the Artifact tool exactly the input that line gives, nothing added or changed", "never share the page", "If the publish fails, run `prompts page local` and say its line."];
+      assert.ok(inOrder(guide, steps), `${lock}: in this order: ${steps.join(" | ")}`);
+      const how = lineOf(text, "- A question how to do something");
+      assert.equal(how, RULES.how, lock);
+      const order = ['`prompts how "<step>"`', "say its first two lines as given", 'then publish the page its For Claude line gives as for "Show me the guide"', "ask the card it prints, word for word"];
+      assert.ok(inOrder(how, order), `${lock}: its two lines, its page, then its card`);
+      assert.ok(!how.includes("`prompts page"), `${lock}: a how-to question's page is the one prompts how staged, its step first`);
+      // Nothing in prompts.md shares a page: every "share" is "never share".
+      for (const m of text.matchAll(/share/gi)) assert.match(text.slice(Math.max(0, m.index - 6), m.index), /never $/i, `${lock}: ${text.slice(m.index - 40, m.index + 20)}`);
+    }
+    // The publish is made as a storyboard's is: the skill's storyboard rule says the very words.
+    for (const [lock, skill] of Object.entries(skills())) {
+      const storyboard = rulesOf(skill, '"Show me the storyboard"').find((rule) => rule.includes("For Claude line names, whole"));
+      assert.ok(storyboard && storyboard.includes("publish with the Artifact tool exactly the input that line gives, nothing added or changed"), `${lock}: ${storyboard}`);
     }
   });
 
@@ -1729,7 +1774,7 @@ describe("her prompt guide: prompts.md beside the skill, one row for help and wh
         assert.ok(COMMAND_NAMES.includes(span.split(" ")[0]), `${lock}: prompts.md runs "${span}", which edit.js does not have`);
         assert.ok(FORMS.some((form) => form.test(span)), `${lock}: "${span}" is not a form of prompts`);
       }
-      for (const form of ["prompts", 'prompts "<video>"', 'prompts like "<say>"', "prompts not", 'prompts not "<key>"', "prompts page"]) assert.ok(spans.includes(form), `${lock}: ${form}`);
+      for (const form of ["prompts", 'prompts "<video>"', 'prompts like "<say>"', "prompts not", 'prompts not "<key>"', "prompts page", "prompts page local"]) assert.ok(spans.includes(form), `${lock}: ${form}`);
       assert.doesNotMatch(text, /[/~]|\.js\b|--[a-z]|\{\{/, `${lock}: no path, no program, no flag`);
     }
     assert.ok(HELP.includes('node edit.js prompts ["<video>"] [like "<say>" ["<say>" "<say>"]] | not ["<key>"] | page'), "the forms are edit.js's");
