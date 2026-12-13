@@ -130,7 +130,7 @@ export const feedsDiffer = (local, live) =>
 export const launchWordsSentence = (words) =>
   `That commit's app does not know ${words.join(", ")}, which Studio's own jobs on each Mac start it with, so those jobs would not do their work. Release a newer commit.`;
 export const pageKindsSentence = (kinds) =>
-  `That commit's Studio does not know pages of kind ${kinds.join(", ")}, which each Mac's storyboards.json may hold by now, so on a Mac that holds one it would refuse every storyboard. Release a newer commit, such as a revert that keeps them in storyboard-opening.js's KINDS.`;
+  `That commit's Studio does not know pages of kind ${kinds.join(", ")}, which each Mac's storyboards.json may hold by now, so on a Mac that holds one it would refuse every storyboard. Release a newer commit, such as a revert that keeps ${kinds.join(", ")} in storyboard-opening.js's KINDS.`;
 export const OPENING_UNREAD = "That commit's storyboard-opening.js could not be read, so whether its Studio knows every kind of page a Mac may hold is not known.";
 export const noItem = (n) => `The appcast has no item for build ${n}.`;
 export const twoItems = (n) => `The appcast has more than one item for build ${n}.`;

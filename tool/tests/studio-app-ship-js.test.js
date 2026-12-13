@@ -335,7 +335,7 @@ describe("ship.js", () => {
     assert.deepEqual(pageKindsMissing(real, ["guide", "later"]), ["later"]);
     assert.equal(
       pageKindsSentence(["guide"]),
-      "That commit's Studio does not know pages of kind guide, which each Mac's storyboards.json may hold by now, so on a Mac that holds one it would refuse every storyboard. Release a newer commit, such as a revert that keeps them in storyboard-opening.js's KINDS.",
+      "That commit's Studio does not know pages of kind guide, which each Mac's storyboards.json may hold by now, so on a Mac that holds one it would refuse every storyboard. Release a newer commit, such as a revert that keeps guide in storyboard-opening.js's KINDS.",
     );
     assert.equal(OPENING_UNREAD, "That commit's storyboard-opening.js could not be read, so whether its Studio knows every kind of page a Mac may hold is not known.");
   });
