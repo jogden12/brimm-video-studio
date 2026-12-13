@@ -2151,8 +2151,10 @@ describe("her skill learns Reel Kit, in both locks (plan Task 16)", () => {
       assert.ok(read, name);
       assert.ok(read.indexOf("Read the file") < read.indexOf("publish"), read);
       assert.ok(read.includes("exactly the input that line gives"), read);
-      // The For Claude line reelkit storyboard prints says the same: read its file_path whole, then publish it as given.
-      assert.match(source("reel-kit-commands.js"), /publish it with the Artifact tool exactly as this gives it, after reading its file_path whole/);
+      // The For Claude line reelkit storyboard prints says the same: read its file_path whole, then publish it as given. It is the one
+      // publish line of every staged page (storyboard-opening.js publishLine), which reelkit storyboard prints, as prompts page does.
+      assert.match(source("storyboard-opening.js"), /publish it with the Artifact tool exactly as this gives it, after reading its file_path whole/);
+      assert.match(source("reel-kit-commands.js"), /^import \{[^}]*\bpublishLine\b[^}]*\} from "\.\/storyboard-opening\.js";$/m);
       const local = rules.find((rule) => rule.startsWith("If a publish fails"));
       assert.ok(local && local.includes('`reelkit storyboard "<episode>" <edit> local`'), name);
       // Her style's board goes to the side panel the same way.

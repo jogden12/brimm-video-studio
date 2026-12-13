@@ -80,7 +80,7 @@ import { localStamp } from "./episode.js";
 import { PIN as HF_PIN, cliPath } from "./hyperframes.js";
 import { kitDir, npxAsks, reelKitHome } from "./reel-kit.js";
 import { studioFolder } from "./studio.js";
-import { pageOf, publishInput, stagePage } from "./storyboard-opening.js";
+import { FOR_CLAUDE, pageOf, publishLine, stagePage } from "./storyboard-opening.js";
 import { styleCommand, styleNow } from "./reel-kit-style-chat.js";
 import { MODES, appWhy, changedInApp, entryOf, modeLeans, modeOf as modeNamed, projectFolderOf, readCapped, readState, reelKitNotes, scaffold, slugOf, startWhy, writeState } from "./reel-kit-project.js";
 import { SANDBOX_EXEC } from "./reel-kit-profile.js";
@@ -1358,11 +1358,9 @@ export const STORYBOARD_SAY = Object.freeze({
   localHow: `Leave a note on any beat there, and press "Looks good: render it" when it's right.`,
   localFailed: "Your storyboard couldn't be opened on this Mac: ask Jason.",
 });
-/** How a line for her chat, not for her, starts. */
-export const FOR_CLAUDE = "For Claude: ";
-
-/** The line for her chat that says the exact publish of a staged page (storyboard-opening.js publishInput), after reading its file whole. */
-const publishLine = (page) => `${FOR_CLAUDE}publish it with the Artifact tool exactly as this gives it, after reading its file_path whole: ${JSON.stringify(publishInput(page))}`;
+/** How a line for her chat, not for her, starts: storyboard-opening.js's, given on from here. Its publishLine, the line for her chat that
+    says the exact publish of a staged page, is the one `prompts page` prints too. */
+export { FOR_CLAUDE };
 
 /** The page's title: the edit's own title, as studio.json keeps it, with ": storyboard" after it. */
 const pageTitle = (state) => (typeof state?.title === "string" && state.title.trim() && state.title.length <= 120 ? `${state.title.trim()}: storyboard` : "Reel Kit storyboard");

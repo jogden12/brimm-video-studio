@@ -129,7 +129,8 @@ import { NOT_SET_UP, OPS_APP, ZOOM_WORDS, WAIT_MS, POLL_MS, dropWords, dropUnrea
 import { reelKitReady } from "./reel-kit-install.js";
 import { readGuideNotes, writeGuideNotes } from "./guide-note.js";
 import { STEPS as PROMPT_STEPS, cardFor as promptCardFor, likeCard, notHereLine, notHereList, stepCard } from "./prompts.js";
-import { pageHtml, stepPageHtml } from "./prompts-page.js";
+import { pageHtml } from "./prompts-page.js";
+import { pageOf, publishLine, stagePage } from "./storyboard-opening.js";
 import { NOT_SET_UP as APP_NOT_SET_UP, KEPT as PROJECT_KEPT, byReelKit, projectDirOf, clipFolders, clipTrouble, clearOpensAfterSpellings, copyAtWork, copyIsMade, footageFailed, guidanceOf, isMain as inUse, mainState, markOpensAfterSpellings, opensAfterSpellingsOf, mediaOf, notWholeYet, openByItself, openInApp, plainName, projectOnAnotherMac, waitsForSpellings, whenReadyLockOf } from "./app.js";
 import { VOICEOVER, projectCues } from "./project.js";
 import { openVoiceProject, voiceProjectWhy } from "./explainer.js";
@@ -201,15 +202,18 @@ export const HELP = `The command line for episodes on this Mac. Claude runs it f
                                         left out. A video coming in with no label yet is followed until it has one, up to
                                         60 minutes. The 12th round, and one that reaches 60 minutes with no label, say
                                         instead that it is still on its way after 60 minutes
-  node edit.js prompts ["<video>"] [like "<say>" ["<say>" "<say>"]] | not ["<key>"] | page | how ["<step>"]
+  node edit.js prompts ["<video>"] [like "<say>" ["<say>" "<say>"]] | not ["<key>"] | page [local] | how ["<step>"]
                                         the prompt card for her newest video under way, or the one named (with none under
                                         way, the card that starts one), printed after "Prompt card: "; with like, a card of
                                         the one to three prompts she likely meant, each worded as the list words it, or why
                                         not; with not, the line for something Studio never does, said as given, or alone each
-                                        one's key and asks; with page, the guide page written in this Mac's support folder
-                                        and opened in her browser; with how and a step, for a how-to question, the step's line,
-                                        the guide opened at that step and the step's card, or alone each step and its title.
-                                        Only on a Mac that does the light import, but not, page and how
+                                        one's key and asks; with page, the guide page written in this Mac's support folder and
+                                        staged in her folder for the side panel, as a storyboard is, then a "For Claude:" line
+                                        with the exact publish to make with the Artifact tool, to the same page each time; with
+                                        page local, the guide opened in her browser instead; with how and a step, for a how-to
+                                        question, the step's line, the guide staged with that step first and its publish, and
+                                        the step's card, or alone each step and its title. Only on a Mac that does the light
+                                        import, but not, page and how
   node edit.js kind "<video>" finished|raw|clip|session --private yes|no [--version-of <id>|none] [--not-a-session]
                      [--again] [--clear-session] [--here]
                                         her answer to what a video is: both answers are needed, and they must agree (a
@@ -7235,6 +7239,10 @@ export async function guideCommand(ctx, rest) {
 
 /** What a prompt card is printed after, as the guide's card is after NEXT_CARD: her skill asks the JSON after it word for word. */
 const PROMPT_CARD = "Prompt card: ";
+/** What `prompts page` says once the guide is staged for the side panel, before the line for her chat with its publish (publishLine). */
+const PAGE_READY = "The guide is ready for the side panel.";
+/** Her guide as a page in her folder (storyboard-opening.js stagePage): one page, by its slug, so that it goes to the same page each time. */
+const GUIDE_PAGE = Object.freeze({ slug: "guide", kind: "guide", title: "Your Studio guide" });
 const PAGE_OPEN = "The guide is open in your browser.";
 const PAGE_NOT_MADE = "The guide page could not be made on this Mac. Say it again. If it says this again, tell Jason.";
 const NO_SUPPORT = "The guide page could not be made on this Mac: tell Jason.";
@@ -7248,40 +7256,65 @@ const promptFactsOf = (item) => ({ ...item.facts, stage: item.next.done ? "done"
 /** This Studio's version, as the guide page names it: an installed app's version and build, or a git checkout's commit. */
 const versionWords = (ctx) => (isInstalled(ctx.build) ? `${ctx.build.version} (build ${ctx.build.build})` : `a git checkout at ${String(writerOf(ctx).commit).slice(0, 7)}`);
 
-/** `prompts page`: the guide page (prompts-page.js), written whole in the support folder's guide/ by a temporary file renamed onto index.html, so
-    that a write that fails leaves the last page as it was, and opened in her browser. The support folder holds this Mac's settings: where it is
-    not there, nothing is made, and Jason is asked. Nothing she reads names a path. */
-async function promptsPage(ctx, step = null) {
+/** `prompts page`: the guide page (prompts-page.js; with `first`, a step's id, that step's section first) written whole in the support folder's
+    guide/, with a files.json beside it that names no other file, each by a temporary file renamed onto it, so that a write that fails leaves the
+    last page as it was; then staged in her folder as her one guide page (storyboard-opening.js stagePage, kind "guide"), and her line said,
+    then the line for her chat with the exact publish to make (publishLine), as a storyboard's is: to the page's own URL once it has one, so
+    that it is the same page each time. Nothing is opened. With `local`, the whole guide written there and opened in her browser, as before:
+    where her chat could not publish it. The support folder holds this Mac's settings: where it is not there, nothing is made, and Jason is
+    asked. Nothing she reads names a path. */
+async function promptsPage(ctx, { first = null, local = false } = {}) {
   const support = dirname(settingsFile(ctx.home));
   if (!statSync(support, { throwIfNoEntry: false })?.isDirectory()) return refuse(ctx, NO_SUPPORT);
-  const file = join(support, "guide", "index.html");
-  // A how-to question opens the guide at its step: a page beside it sends the browser on to that step's section.
-  const pages = [[file, pageHtml({ version: versionWords(ctx) })], ...(step ? [[join(support, "guide", `${step}.html`), stepPageHtml(step)]] : [])];
+  const dir = join(support, "guide");
+  const file = join(dir, "index.html");
+  const files = [];
   try {
-    mkdirSync(dirname(file), { recursive: true });
-    for (const [path, html] of pages) {
-      writeFileSync(`${path}.writing`, html);
+    files.push([file, pageHtml({ version: versionWords(ctx), first })]);
+    if (!local) files.push([join(dir, "files.json"), "[]"]);
+    mkdirSync(dir, { recursive: true });
+    for (const [path, text] of files) {
+      writeFileSync(`${path}.writing`, text);
       renameSync(`${path}.writing`, path);
     }
-  } catch (e) {
-    for (const [path] of pages) rmSync(`${path}.writing`, { force: true });
+  } catch {
+    for (const [path] of files) rmSync(`${path}.writing`, { force: true });
     return refuse(ctx, PAGE_NOT_MADE);
   }
-  const opened = await (ctx.deps.run || runProgram)("/usr/bin/open", [pages.at(-1)[0]], { limit: UPDATE_OPEN_MS });
-  if (opened.code !== 0 || opened.outOfTime) return refuse(ctx, PAGE_NOT_OPENED);
-  ctx.say(PAGE_OPEN);
+  if (local) {
+    const opened = await (ctx.deps.run || runProgram)("/usr/bin/open", [file], { limit: UPDATE_OPEN_MS });
+    if (opened.code !== 0 || opened.outOfTime) return refuse(ctx, PAGE_NOT_OPENED);
+    ctx.say(PAGE_OPEN);
+    return 0;
+  }
+  // Staged as a storyboard is, and read back as the registry holds it: its stage, and its URL once her chat's first publish gave it one. A
+  // page that can't be staged (no folder of hers on this Mac, a registry that can't be read or is held too long) is said plainly.
+  let page = null;
+  try {
+    stagePage(ctx.home, studioFolder(ctx.home), { from: dir, ...GUIDE_PAGE });
+    page = pageOf(ctx.home, GUIDE_PAGE.slug);
+  } catch {
+    page = null;
+  }
+  if (!page) return refuse(ctx, PAGE_NOT_MADE);
+  ctx.say(PAGE_READY);
+  ctx.say(publishLine(page));
   return 0;
 }
 
-/** `prompts ["<video>"]`, `prompts ["<video>"] like "<say>"…`, `prompts not ["<key>"]` and `prompts page` (spec 2026-12-10-prompt-guide-design):
-    the prompt card for her newest video under way (the first of the guide's order that is not done), or for the video she names, or with none
-    under way the card that starts one; with `like`, a card of the one to three prompts she likely meant, worded only from the list (prompts.js),
-    or why not; with `not`, the line for something Studio never does, or each one's key and asks; with `page`, the guide page; with `how`, a
-    how-to question's step: its line, the guide opened there and its card, or alone each step's id and title. A card is printed
-    on one line, after PROMPT_CARD. Like `guide`, it is only for a Mac on the light import, but `not` and `page`, which read no video. */
+/** `prompts ["<video>"]`, `prompts ["<video>"] like "<say>"…`, `prompts not ["<key>"]`, `prompts page [local]` and `prompts how ["<step>"]`
+    (spec 2026-12-10-prompt-guide-design; the side panel, spec 2026-12-13): the prompt card for her newest video under way (the first of the
+    guide's order that is not done), or for the video she names, or with none under way the card that starts one; with `like`, a card of the
+    one to three prompts she likely meant, worded only from the list (prompts.js), or why not; with `not`, the line for something Studio never
+    does, or each one's key and asks; with `page`, the guide page staged for the side panel and its publish for her chat, or with `page local`
+    opened in her browser; with `how`, a how-to question's step: its line, the guide staged with that step first and its publish, and its card,
+    or alone each step's id and title. A card is printed on one line, after PROMPT_CARD. Like `guide`, it is only for a Mac on the light
+    import, but `not`, `page` and `how`, which read no video. */
 async function promptsCommand(ctx, rest) {
   if (rest[0] === "page" && rest.length === 1) return promptsPage(ctx);
-  // A how-to question (Jason, 11 Dec): the step's line, the guide opened at that step, and the step's card; alone, each step's id and title.
+  if (rest[0] === "page" && rest.length === 2 && rest[1] === "local") return promptsPage(ctx, { local: true });
+  // A how-to question (Jason, 11 Dec): the step's line, the guide staged with that step first (a page in the side panel opens at its top,
+  // 13 Dec), and the step's card; alone, each step's id and title. A step not in the guide is refused before anything is written.
   if (rest[0] === "how" && rest.length <= 2) {
     if (rest.length === 1) {
       for (const s of PROMPT_STEPS) ctx.say(`${s.id}: ${s.title}`);
@@ -7290,7 +7323,7 @@ async function promptsCommand(ctx, rest) {
     const step = PROMPT_STEPS.find((s) => s.id === rest[1]);
     if (!step) return refuse(ctx, NOT_A_STEP);
     ctx.say(step.line);
-    const code = await promptsPage(ctx, step.id);
+    const code = await promptsPage(ctx, { first: step.id });
     if (code !== 0) return code;
     ctx.say(PROMPT_CARD + JSON.stringify(stepCard(step.id)));
     return 0;
