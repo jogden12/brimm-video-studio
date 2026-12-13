@@ -38,6 +38,7 @@
 - Modify: `tool/detached.js` (`runningRun`), `tool/guide.js` (new `readingIn`, the `reading` stage's text), `tool/edit.js` (`guideReading`)
 - Test: `tool/tests/guide.test.js`, `tool/tests/edit-guide.test.js`
 
+- Superseded in part (rulings A, C and G, 13 Dec): the time counts from the reading's first Claude call (`read.asking.json`), not the lock's mtime; `runningRun` gives no `since`; over is the estimate plus max(2 minutes, a quarter of it); a reading keeps its speeds only from a video of 5 minutes or more. The steps below are as first written.
 **Interfaces:**
 - Produces: `runningRun(...)` gives `{ pid, command, nonce, since }`, `since` the lock file's mtime in ms or null when it can't be read. `readingIn(rates, seconds, kind) -> number|null` in guide.js: a raw video's is `roughIn(rates, seconds)`; a finished video's or a short video's is `Math.round(rates["Asking Claude"] * seconds)`; null for a session, an unknown kind, an unknown speed or length. VideoFacts gain `readingLeft` (seconds, or null) and `readingOver` (boolean) while `reading` is "running".
 

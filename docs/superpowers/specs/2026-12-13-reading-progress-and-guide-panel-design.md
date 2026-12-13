@@ -31,7 +31,7 @@ opens in her browser, away from her chat.
 
 1. **(Picked) Build on what Studio has.** The reading's start is when its Claude call began, which the reading
    records in a marker (`read.asking.json`, ruled 13 Dec, so a wait for the late check is not counted); its speed, which the reading now
-   measures and keeps, is `rates.json`'s "Asking Claude" and "Making the rough cut" (guide.js `READING_STEPS`,
+   measures and keeps (only from a video of 5 minutes or more, ruled 13 Dec), is `rates.json`'s "Asking Claude" and "Making the rough cut" (guide.js `READING_STEPS`,
    `roughIn`). `guide tell` gains an interval: it ends after about 5 minutes with a progress line when the video is still on its way,
    and her skill has her chat say it and run `tell` again. The guide page is staged and published to the side panel the way her Reel
    Kit storyboard is (`reel-kit-commands.js` `publishLine`, `storyboard-opening.js` `publishInput`): a `For Claude:` line her chat
