@@ -2,7 +2,7 @@
 // openApp and run are stand-ins, and nothing opens.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { editMain, HELP } from "../edit.js";
 import { readGuideNotes, writeGuideNotes, guideFile } from "../guide-note.js";
@@ -194,7 +194,7 @@ describe("guide, from the records", () => {
     assert.equal((await on(there, "guide", "Launch talk")).said.at(-1), "Step: taken");
     t.done();
   });
-  it("says when Claude starts reading a raw video, once the import has checked its copies, and when its rough cut is ready, from this Mac's speeds; and no time once Claude is at work", async () => {
+  it("says when Claude starts reading a raw video, once the import has checked its copies, and when its rough cut is ready, from this Mac's speeds; and that Claude is reading it once Claude is at work", async () => {
     const t = setup();
     const found = episodeAs(t, { id: "e-20261020-c2c2c2", name: "2026-10-20 Long talk (Mac Studio)", record: { kind: "raw", answer: ANSWERED, name: { text: "Long talk", placeholder: false }, video: { file: "Long talk.mov", bytes: 5, seconds: 2400, recorded: "2026-10-20", recordedFrom: "import" }, main: MAIN([]), ...imported("10:30") } });
     writePending(t.home, { version: 1, id: found.record.id, name: found.name, folder: found.folder, video: "Long talk.mov", bytes: 5, seconds: 2400, drop: "/drop", work: "/work", entries: [], lastCopy: t.now() - 5 * 60 * 1000, root: t.root, machine: "Mac Studio", planTxt: "x.txt" });
@@ -214,11 +214,13 @@ describe("guide, from the records", () => {
     writeFileSync(lockOf(t.home, found.name), JSON.stringify({ pid: 777, command: "read" }));
     const reading = light(t, { alive: (pid) => pid === 777 });
     assert.deepEqual((await on(reading, "guide", "Long talk")).said, [`${STARTS} ${ROUGH} ${NOTICE}`]);
-    // Only this Mac's own check is left to come (R1c): the reading started at once and keeps it in step, so it is "reading", with no time.
+    // Only this Mac's own check is left to come (R1c): the reading started at once and keeps it in step, so it is "reading". Its run took its
+    // lock by this Mac's own clock, which is ahead of this test's: a lock taken after now gives no time (the time left of a reading at work
+    // is the next test's but one).
     const READING = 'Long talk (c2c2c2): Claude is reading it. A notice comes when it is done; then say "what did Claude find?".';
     removeStatusIn(importingFolder(t.root), "Long talk.mov", "Sallie's laptop", "k3j9x");
     assert.deepEqual((await on(reading, "guide", "Long talk")).said, [READING]);
-    // The check made, Claude is at work: when it began is not kept, so no time.
+    // The check made, Claude is at work: "reading" still.
     rmSync(join(pendingFolder(t.home), `${found.record.id}.json`));
     assert.deepEqual((await on(reading, "guide", "Long talk")).said, [READING]);
     t.done();
@@ -236,6 +238,46 @@ describe("guide, from the records", () => {
     // At 15:00:40 the rough cut is due at 15:17:52: about 15:18. When Claude starts is a due time, said as the clock shows it.
     const later = light(t, { now: () => t.now() + 40000 });
     assert.deepEqual((await on(later, "guide", "Long talk")).said, [`${STARTS} Its rough cut is ready about ${clockAt(t.now() + 18 * 60000)}. ${NOTICE}`]);
+    t.done();
+  });
+  it("gives the time left of Claude's reading at work, from when its run took the lock and this Mac's speed; says when it is taking longer than usual; and no time with no speed, for a lock taken after now, or for a session", async () => {
+    const t = setup();
+    const clip = episodeAs(t, { id: "e-20261020-c3c3c3", name: "2026-10-20 Studio tour (Mac Studio)", record: { kind: "short video", answer: ANSWERED, name: { text: "Studio tour", placeholder: false }, video: { file: "Studio tour.mov", bytes: 5, seconds: 600, recorded: "2026-10-20", recordedFrom: "import" }, ...imported("10:30") } });
+    const raw = episodeAs(t, { id: "e-20261020-c4c4c4", name: "2026-10-20 Long talk (Mac Studio)", record: { kind: "raw", answer: ANSWERED, name: { text: "Long talk", placeholder: false }, video: { file: "Long talk.mov", bytes: 5, seconds: 600, recorded: "2026-10-20", recordedFrom: "import" }, main: MAIN([]), ...imported("10:45") } });
+    const session = episodeAs(t, { ...VIDEOS.session, record: { ...VIDEOS.session.record, session: { ...MARK, teachings: "asked", asked: "2026-10-20T09:00:00-05:00" }, video: { file: "Group call.mov", bytes: 5, seconds: 600, recorded: "2026-10-20", recordedFrom: "import" } } });
+    // Each reading's run holds its episode's lock, taken `ago` seconds before now on this Mac's own clock, which a lock's time is kept by: it is
+    // when the run began. Its number is one no Mac gives a process, so `ps` says no start of it, which counts as holding (detached.js holdsLock).
+    const now = Date.now();
+    const took = (found, ago) => {
+      const lock = lockOf(t.home, found.name);
+      mkdirSync(dirname(lock), { recursive: true });
+      writeFileSync(lock, JSON.stringify({ pid: 999999, command: "read", nonce: "n" }));
+      utimesSync(lock, new Date(now - ago * 1000), new Date(now - ago * 1000));
+    };
+    const reading = light(t, { alive: (pid) => pid === 999999, now: () => now });
+    const CLIP = (left) => `Studio tour (c3c3c3): Claude is reading it${left}. A notice comes when it is done; then say "what did Claude find?".`;
+    took(clip, 60);
+    // No speed measured on this Mac: no time.
+    assert.deepEqual((await on(reading, "guide", "Studio tour")).said, [CLIP("")]);
+    mkdirSync(progressFolder(t.home), { recursive: true });
+    writeFileSync(join(progressFolder(t.home), RATES), JSON.stringify({ "Asking Claude": 0.3, "Making the rough cut": 0.12 }));
+    // An iPhone clip's reading is Claude's call alone: 0.3 seconds for each of its 600, 180 seconds, of which 60 are gone.
+    assert.deepEqual((await on(reading, "guide", "Studio tour")).said, [CLIP(", about 2 minutes left")]);
+    // A raw video's runs to its rough cut: 0.3 and 0.12 seconds for each of its 600, 252 seconds, of which 60 are gone.
+    took(raw, 60);
+    assert.deepEqual((await on(reading, "guide", "Long talk")).said, ['Long talk (c4c4c4): Claude is reading it, about 3 minutes left. A notice comes when it is done; then say "what did Claude find?".']);
+    // Past its 180 seconds, but not yet twice them: no time is left of it.
+    took(clip, 300);
+    assert.deepEqual((await on(reading, "guide", "Studio tour")).said, [CLIP(", less than a minute left")]);
+    // Its run took the lock 600 seconds ago: more than twice the 180, and 420 seconds past it.
+    took(clip, 600);
+    assert.deepEqual((await on(reading, "guide", "Studio tour")).said, [CLIP(", and it is taking longer than usual")]);
+    // A lock whose time is after now (this Mac's clock was set back since it was taken): when the run began is not known, so no time.
+    took(clip, -120);
+    assert.deepEqual((await on(reading, "guide", "Studio tour")).said, [CLIP("")]);
+    // A session's reading is of its teachings, and is not timed: its words are as they were.
+    took(session, 60);
+    assert.deepEqual((await on(reading, "guide", "Session, 2026-10-20")).said, ['Session, 2026-10-20 (dddddd): Claude is reading its teachings. A notice comes when it is done; then say "what did Claude find?".']);
     t.done();
   });
   it("gives a video that was a session after all its withdrawal on Principles first, whatever her note says, and then the session's own step", async () => {

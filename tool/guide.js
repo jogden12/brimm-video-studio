@@ -170,7 +170,10 @@ export function opsText(handoff, step, again, note, local = false) {
       a conflict or a session to settle first, so that its step stays that Mac's even once a hand-off is written; `readingsOff`, when this Mac reads none;
       `local`, when its record keeps its files on a Mac (`local`, Phase 3), so that its hand-off's "taken" step has no "Make online-only" after it (opsText).
     - `reading`: "done", "running", "failed", "later" (at `readsAt`, once the import has checked its copies) or "none". `roughAt`
-      is, for a raw video whose reading waits (`later`), the time its rough cut should be ready, "" when not known.
+      is, for a raw video whose reading waits (`later`), the time its rough cut should be ready, "" when not known. While it is
+      "running", for a video that is not a session: `readingLeft`, the seconds left of Claude's reading (readingIn, counted from when its
+      run took the episode's lock), null when not known or once it is `readingOver`; and `readingOver`, once the reading has taken more
+      than twice its usual time and at least 5 minutes past it, when it is said to be taking longer than usual.
       `offersAnswered`, once the spellings card is answered; `v2`, when this Mac hands off version 2; `app`, when this Mac's settings turn
       the app (HyperFrames) on.
     - For a raw video: `placeholder`, while its name is still to be given; `editedInFinalCut`, when a part of it was shown in Final Cut
@@ -270,6 +273,17 @@ export function roughIn(rates, seconds) {
   const speeds = READING_STEPS.map((step) => rates[step]);
   if (!(seconds > 0) || !speeds.every((s) => Number.isFinite(s) && s > 0)) return null;
   return Math.round(speeds.reduce((sum, s) => sum + s * seconds, 0));
+}
+
+/** Seconds Claude's reading of a video `seconds` long takes, by what it is (`kind`, as the record keeps it) and the speeds this Mac
+    measured (`rates`, progress.js readRates), rounded: a raw video's runs to its rough cut (roughIn); a finished video's and an iPhone
+    clip's ("short video") is its Claude call alone, since neither makes a rough cut. Null for a session, whose reading is of its
+    teachings and is not timed, for a kind not known, and while a speed it needs, or the video's length, is not known. */
+export function readingIn(rates, seconds, kind) {
+  if (kind === "raw") return roughIn(rates, seconds);
+  if (kind !== "finished" && kind !== "short video") return null;
+  const speed = rates[READING_STEPS[0]];
+  return seconds > 0 && Number.isFinite(speed) && speed > 0 ? Math.round(speed * seconds) : null;
 }
 
 /** The step of the working copy's run whose speed progress.js learns, as it learns the reading's (workcopy.js WORK_COPY_STEP, which a
@@ -630,7 +644,9 @@ function videoNext(facts, notes, now) {
     if (facts.readingsOff) return toDo("readings-off", "Readings are off on this Mac: ask Jason.");
     if (facts.reading === "later") return toDo("reading-later", `Claude starts reading it about ${facts.readsAt}, once the import has checked its copies.${facts.roughAt ? ` Its rough cut is ready about ${facts.roughAt}.` : ""} A notice comes when it is done.`);
     if (facts.reading === "failed") return toDo("reading-failed", READING_FAILED);
-    return toDo("reading", 'Claude is reading it. A notice comes when it is done; then say "what did Claude find?".');
+    // While Claude is at it: the time left, or, well past its usual time, that it is taking longer than usual; no time while it is not known.
+    const howFar = facts.reading !== "running" ? "" : facts.readingOver === true ? ", and it is taking longer than usual" : Number.isFinite(facts.readingLeft) ? `, ${aboutLeft(facts.readingLeft)} left` : "";
+    return toDo("reading", `Claude is reading it${howFar}. A notice comes when it is done; then say "what did Claude find?".`);
   }
   if (!facts.offersAnswered) return toDo("spellings", 'Claude has read it. Say "what did Claude find?", then answer the spellings card.');
   if (raw && facts.placeholder) return toDo("name", 'It needs its name before it is finished. Say "call it", then the name.');

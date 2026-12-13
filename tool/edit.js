@@ -125,7 +125,7 @@ import { NO_RECEIPT, cardOf, expectedAnswers, notSessionCardOf, receiptWhy, sess
 import { isRunning, lastLine, lockFile, runProgram } from "./run.js";
 import { DOWNLOADS_SAY_MS, LOOK_ASKED, LOOK_AT_WORK, UNSEEN_MS, accessLine, blocksDrop, saysInEpisodes, saysInOverview, stepLine, findingOf, lookerOf, placeWordsOf, readAccess, switchFor } from "./access.js";
 import { askDialog } from "./dialog.js";
-import { NOT_SET_UP, OPS_APP, ZOOM_WORDS, WAIT_MS, POLL_MS, dropWords, dropUnreadable, noteAfter, nextFor, ordered, findIn, overviewLines, videoLines, signatureOf, readyIn, roughIn, copyIn, apart, COMING, TELL_MS, TELL_POLL_MS, trailOf, follow, told, stillLine, reelKitEdits, kitOfferCard, NEXT_CARD } from "./guide.js";
+import { NOT_SET_UP, OPS_APP, ZOOM_WORDS, WAIT_MS, POLL_MS, dropWords, dropUnreadable, noteAfter, nextFor, ordered, findIn, overviewLines, videoLines, signatureOf, readyIn, roughIn, readingIn, copyIn, apart, COMING, TELL_MS, TELL_POLL_MS, trailOf, follow, told, stillLine, reelKitEdits, kitOfferCard, NEXT_CARD } from "./guide.js";
 import { reelKitReady } from "./reel-kit-install.js";
 import { readGuideNotes, writeGuideNotes } from "./guide-note.js";
 import { STEPS as PROMPT_STEPS, cardFor as promptCardFor, likeCard, notHereLine, notHereList, stepCard } from "./prompts.js";
@@ -6571,15 +6571,15 @@ function guideHandoff(ctx, e, r, links, v2) {
     rounds how long is left. A due time, such as when the late check is made, is said as the clock shows it (clockAt). */
 const clockNear = (ms) => clockAt(Math.round(ms / 60000) * 60000);
 
-/** Where Claude's reading of a video has got, for the guide: { reading, readsAt, roughAt }. "done" once the reading that counts is
-    in the record (currentReading; a session's, sessionReading); "later" for a raw video whose reading waits for the import's late
-    check, also while this Mac's reading of it runs but the check still holds it: Claude starts at the time the check is due
-    (`readsAt`, on this Mac's clock), and its rough cut should be ready about `roughAt` (clockNear), by the speeds this Mac
-    measured (`rates`, guide.js roughIn), "" while one is not known; "running" while this Mac's detached reading is at work on it (`running`, the
-    command runningCommand says), with no time, since when the run began is not kept; "failed" when the reading this Mac last ran
+/** Where Claude's reading of a video has got, for the guide: { reading, readsAt, roughAt } or { reading, readingLeft, readingOver }. "done"
+    once the reading that counts is in the record (currentReading; a session's, sessionReading); "later" for a raw video whose reading waits
+    for the import's late check, also while this Mac's reading of it runs but the check still holds it: Claude starts at the time the check
+    is due (`readsAt`, on this Mac's clock), and its rough cut should be ready about `roughAt` (clockNear), by the speeds this Mac
+    measured (`rates`, guide.js roughIn), "" while one is not known; "running" while this Mac's detached reading is at work on it (`run`, the
+    run that holds the episode's lock, runningRun's), with how far it has got (readingTime); "failed" when the reading this Mac last ran
     of it since her answer (a session's, since its teachings were asked for) did not end well; and "none" otherwise. A result's
     `started` is in milliseconds and the record's times are text: each is read as a time before they are compared. */
-function guideReading(ctx, e, r, kind, running, rates) {
+function guideReading(ctx, e, r, kind, run, rates) {
   if (kind === "session" ? sessionReading(r) : currentReading(r)) return { reading: "done" };
   const due = kind === "raw" ? readingWaitsUntil(ctx, r) : null;
   /** A raw reading that waits for the import's late check: when Claude starts, and when its rough cut should be ready. */
@@ -6587,11 +6587,28 @@ function guideReading(ctx, e, r, kind, running, rates) {
     const rough = roughIn(rates, r.video && r.video.seconds);
     return { reading: "later", readsAt: clockAt(due), roughAt: rough === null ? "" : clockNear(due + rough * 1000) };
   };
-  if (running === "read") return due === null ? { reading: "running" } : later();
+  if (run && run.command === "read") return due === null ? { reading: "running", ...readingTime(ctx, r, kind, run, rates) } : later();
   const result = readResult(ctx.home, e.name, "read");
   const since = Date.parse(kind === "session" ? r.session && r.session.asked : r.answer.at);
   if (result && result.ok === false && result.started >= since) return { reading: "failed" };
   return due === null ? { reading: "none" } : later();
+}
+
+/** How far past its usual time a reading must be, besides twice that time, before it is said to be taking longer than usual: 5 minutes. */
+const READING_OVER_S = 5 * 60;
+
+/** How far Claude's reading of the record `r`, a video of `kind`, has got while the detached run `run` is at it (guide.js VideoFacts):
+    { readingLeft, readingOver }. Its time is counted from when the run took the episode's lock (`run.since`), against the time a
+    reading of such a video takes on this Mac (guide.js readingIn, by its speeds, `rates`): `readingLeft` is the seconds left of
+    that time, never fewer than none, and `readingOver` that the reading has taken more than twice that time and at least
+    READING_OVER_S past it, when no time is left to say (`readingLeft` null). No time (null, false) for a session's reading, while
+    that time or when the run took its lock is not known, or when the lock's time is ahead of this Mac's clock. */
+function readingTime(ctx, r, kind, run, rates) {
+  const usual = readingIn(rates, r.video && r.video.seconds, kind);
+  const elapsed = Number.isFinite(run.since) ? (ctx.now() - run.since) / 1000 : Number.NaN;
+  if (usual === null || !(elapsed >= 0)) return { readingLeft: null, readingOver: false };
+  const over = elapsed > 2 * usual && elapsed - usual >= READING_OVER_S;
+  return { readingLeft: over ? null : Math.max(0, Math.round(usual - elapsed)), readingOver: over };
 }
 
 /** The working copy's run, for the guide (plan PR 10; guide.js VideoFacts `copy`): { left, usual } while this Mac's run makes the video for
@@ -6745,7 +6762,9 @@ function guideFacts(ctx, e, links, rates, notes, downloads, footageIn) {
   const hidden = isGated(e);
   const away = heldElsewhere(r, ctx.machine);
   const v2 = writesV2For(ctx.settings, e.folder, r);
-  const running = runningCommand(ctx.home, e.name, ctx.alive);
+  // The run at work on it on this Mac, which holds its lock (runningRun): its command, and for a reading, when it took the lock (guideReading).
+  const run = runningRun(ctx.home, e.name, ctx.alive);
+  const running = run ? run.command : "";
   const handoff = guideHandoff(ctx, e, r, links, v2);
   // The way `finish` goes for a raw video and an iPhone clip (plan PR 10), so that the guide never sends one where `finish` will not take
   // it. What the HyperFrames way reads of the disk (the video being made, the
@@ -6788,7 +6807,7 @@ function guideFacts(ctx, e, links, rates, notes, downloads, footageIn) {
     keeperFirst: Boolean(there) && keeperFirst(e),
     local: Boolean(r.local),
     readingsOff: ctx.settings.readings === false,
-    ...guideReading(ctx, e, r, kind, running, rates),
+    ...guideReading(ctx, e, r, kind, run, rates),
     offersAnswered: answerOf(r) !== null,
     v2,
     app: Boolean(appOf(ctx.settings)),

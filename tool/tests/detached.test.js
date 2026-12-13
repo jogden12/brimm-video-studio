@@ -4,7 +4,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { tmpdir, uptime } from "node:os";
 import { join } from "node:path";
@@ -146,13 +146,13 @@ describe("a run's nonce", () => {
     let seen = null;
     await runDetached({ ...t.opts, command: "finish" }, async ({ nonce }) => {
       const held = JSON.parse(readFileSync(lockOf(t.home, FOLDER), "utf8"));
-      seen = { nonce, held: held.nonce, run: runningRun(t.home, FOLDER, () => true) };
+      seen = { nonce, held: held.nonce, at: statSync(lockOf(t.home, FOLDER)).mtimeMs, run: runningRun(t.home, FOLDER, () => true) };
       return { ok: true, made: [], failed: [], next: "" };
     });
     assert.equal(typeof seen.nonce, "string");
     assert.notEqual(seen.nonce, "");
     assert.equal(seen.held, seen.nonce);
-    assert.deepEqual(seen.run, { pid: process.pid, command: "finish", nonce: seen.nonce });
+    assert.deepEqual(seen.run, { pid: process.pid, command: "finish", nonce: seen.nonce, since: seen.at });
   });
   it("is another one for each run", async () => {
     const t = setup();
@@ -164,7 +164,25 @@ describe("a run's nonce", () => {
     const t = setup();
     mkdirSync(join(t.home, "BRIMM Video Work", FOLDER), { recursive: true });
     writeFileSync(lockOf(t.home, FOLDER), JSON.stringify({ pid: 4242, command: "finish" }));
-    assert.deepEqual(runningRun(t.home, FOLDER, (pid) => pid === 4242), { pid: 4242, command: "finish", nonce: "" });
+    assert.deepEqual(runningRun(t.home, FOLDER, (pid) => pid === 4242), { pid: 4242, command: "finish", nonce: "", since: statSync(lockOf(t.home, FOLDER)).mtimeMs });
+    t.done();
+  });
+});
+
+describe("when a run took its lock", () => {
+  it("is the lock's time, which the run wrote it at, as runningRun names it; or null when that cannot be read", () => {
+    const t = setup();
+    mkdirSync(join(t.home, "BRIMM Video Work", FOLDER), { recursive: true });
+    const lock = lockOf(t.home, FOLDER);
+    writeFileSync(lock, JSON.stringify({ pid: 4242, command: "read", nonce: "n" }));
+    // Taken half a minute ago, on this Mac's own clock: a lock less than a minute old is held without asking `ps` (holdsLock).
+    const took = Math.floor(Date.now() / 1000) * 1000 - 30000;
+    utimesSync(lock, new Date(took), new Date(took));
+    assert.deepEqual(runningRun(t.home, FOLDER, (pid) => pid === 4242), { pid: 4242, command: "read", nonce: "n", since: took });
+    // The lock is gone by the time its time is read, as a run that ends just then takes it away: its holder was read, and nothing says
+    // it no longer holds it (holdsLock), but its time is not known.
+    const ending = (pid) => (rmSync(lock, { force: true }), pid === 4242);
+    assert.deepEqual(runningRun(t.home, FOLDER, ending), { pid: 4242, command: "read", nonce: "n", since: null });
     t.done();
   });
 });
@@ -267,7 +285,7 @@ describe("a lock whose run died, its number another process's by now (seam-1, CI
       releaseEpisodeLock(lock, took.text);
       // A lock taken by the process at its number, once it ran, is that run's: it is at work, and nothing takes it over.
       writeFileSync(lock, JSON.stringify({ pid: other.pid, command: "bring", nonce: "held" }));
-      assert.deepEqual(runningRun(t.home, FOLDER, isRunning), { pid: other.pid, command: "bring", nonce: "held" });
+      assert.deepEqual(runningRun(t.home, FOLDER, isRunning), { pid: other.pid, command: "bring", nonce: "held", since: statSync(lock).mtimeMs });
       assert.deepEqual(takeEpisodeLock(lock, "bring", isRunning), { running: "bring" });
     } finally {
       other.kill("SIGKILL");

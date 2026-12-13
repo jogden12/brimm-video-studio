@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { OPS, OPS_APP, NOT_SET_UP, ZOOM_WORDS, dropWords, dropUnreadable, noteKindOf, opsNext, noteAfter, opsText } from "../guide.js";
 import { AIRDROP, nextFor, ordered, findIn, overviewLines, videoLines, NOTHING_UNDER_WAY, NO_FIT, signatureOf, WAIT_MS, POLL_MS } from "../guide.js";
-import { readyIn, roughIn, READING_STEPS, apart, COMING } from "../guide.js";
+import { readyIn, roughIn, readingIn, READING_STEPS, apart, COMING } from "../guide.js";
 import { APP_NOT_SET_UP, COPY_STEP, copyIn } from "../guide.js";
 import { NOT_SET_UP as APP_SAYS } from "../app.js";
 import { TELL_MS, TELL_POLL_MS, trailOf, follow, told, stillLine } from "../guide.js";
@@ -202,6 +202,13 @@ const STAGE_ROWS = [
   [{ readingsOff: true, reading: "none" }, "readings-off", "Readings are off on this Mac: ask Jason."],
   [{ reading: "running" }, "reading", 'Claude is reading it. A notice comes when it is done; then say "what did Claude find?".'],
   [{ reading: "none" }, "reading", 'Claude is reading it. A notice comes when it is done; then say "what did Claude find?".'],
+  // While Claude reads it (edit.js guideReading): the time left, from when its run took the episode's lock and this Mac's speed; once it is well
+  // past its usual time, that it is taking longer than usual; and no time while either is not known.
+  [{ reading: "running", readingLeft: 180, readingOver: false }, "reading", 'Claude is reading it, about 3 minutes left. A notice comes when it is done; then say "what did Claude find?".'],
+  [{ reading: "running", readingLeft: 20, readingOver: false }, "reading", 'Claude is reading it, less than a minute left. A notice comes when it is done; then say "what did Claude find?".'],
+  [RAW({ reading: "running", readingLeft: 252, readingOver: false }), "reading", 'Claude is reading it, about 4 minutes left. A notice comes when it is done; then say "what did Claude find?".'],
+  [{ reading: "running", readingLeft: null, readingOver: true }, "reading", 'Claude is reading it, and it is taking longer than usual. A notice comes when it is done; then say "what did Claude find?".'],
+  [{ reading: "running", readingLeft: null, readingOver: false }, "reading", 'Claude is reading it. A notice comes when it is done; then say "what did Claude find?".'],
   [RAW({ reading: "later", readsAt: "10:58" }), "reading-later", "Claude starts reading it about 10:58, once the import has checked its copies. A notice comes when it is done."],
   [RAW({ reading: "later", readsAt: "10:58", roughAt: "11:15" }), "reading-later", "Claude starts reading it about 10:58, once the import has checked its copies. Its rough cut is ready about 11:15. A notice comes when it is done."],
   [{ reading: "failed" }, "reading-failed", 'Claude\'s reading of it did not finish. Say "how far is it?" to see why.'],
@@ -227,6 +234,8 @@ const STAGE_ROWS = [
   [{ ...SESSION(), elsewhere: true, mac: "Mac Studio" }, "open-elsewhere", "It is open on the Mac Studio. Carry on there."],
   [{ ...SESSION({ choice: null }), onOtherMac: true, mac: "Mac Studio" }, "on-other-mac", "It is on the Mac Studio. Carry on there."],
   [{ ...SESSION(), reading: "running" }, "session-reading", 'Claude is reading its teachings. A notice comes when it is done; then say "what did Claude find?".'],
+  // A session's reading is not timed: its words stay as they are, whatever time is given.
+  [{ ...SESSION(), reading: "running", readingLeft: 180, readingOver: false }, "session-reading", 'Claude is reading its teachings. A notice comes when it is done; then say "what did Claude find?".'],
   [{ ...SESSION({ teachingsOn: false }), reading: "none" }, "session-off", OFF],
   [{ ...SESSION(), reading: "failed" }, "reading-failed", 'Claude\'s reading of it did not finish. Say "how far is it?" to see why.'],
   [SESSION({ undecided: 3 }), "session-decide", 'Keep, drop or change each of its principles and Reel ideas. Say "show me the principles".'],
@@ -872,6 +881,20 @@ describe("the times the guide gives", () => {
     assert.equal(roughIn({ "Asking Claude": 0.31 }, 2400), null);
     assert.equal(roughIn({ "Asking Claude": 0.31, "Making the rough cut": 0.12 }, undefined), null);
     assert.equal(roughIn({}, 2400), null);
+  });
+  it("give a reading's time by what the video is: a raw video's with its rough cut, a finished video's and an iPhone clip's Claude's call alone; none for a session, a kind not known, or while a speed or the length is not known", () => {
+    const rates = { "Asking Claude": 0.3, "Making the rough cut": 0.12 };
+    assert.equal(readingIn(rates, 600, "raw"), 252);
+    assert.equal(readingIn(rates, 600, "raw"), roughIn(rates, 600));
+    assert.equal(readingIn(rates, 600, "short video"), 180);
+    assert.equal(readingIn(rates, 600, "finished"), 180);
+    assert.equal(readingIn({ "Asking Claude": 0.3 }, 600, "short video"), 180);
+    for (const [speeds, seconds, kind] of [
+      [rates, 600, "session"], [rates, 600, null], [rates, 600, "film"],
+      [{}, 600, "raw"], [{}, 600, "short video"], [{ "Asking Claude": 0.3 }, 600, "raw"], [{ "Making the rough cut": 0.12 }, 600, "finished"],
+      [rates, 0, "short video"], [rates, 0, "raw"], [rates, undefined, "finished"], [rates, -5, "short video"],
+      [{ "Asking Claude": 0 }, 600, "finished"], [{ "Asking Claude": "fast" }, 600, "short video"], [{ "Asking Claude": null }, 600, "finished"]
+    ]) assert.equal(readingIn(speeds, seconds, kind), null, JSON.stringify([speeds, seconds, kind]));
   });
   it("give the working copy's time from the speed progress.js learned for its step, and none while the speed or the length is not known", () => {
     assert.equal(COPY_STEP, "Making the video for HyperFrames");
