@@ -1580,14 +1580,14 @@ describe("her prompt guide: prompts.md beside the skill, one row for help and wh
   };
   // The strict lock's prompts.md, byte for byte as it is with the how-to rule (Jason, 11 Dec) and the guide in the side panel (13 Dec), and as
   // it was before the open lock's rule 1 had its own ending (sha-256 of the file it writes).
-  const STRICT_SHA = "b0b1c1af81ffb61552c57eda74659d2d37f5cc7df0092184966dc34b17c414e4";
+  const STRICT_SHA = "4265d20c100aca352f8169c915e4d800a19a858dc3bbe3f37338fd4d66f127a6";
   const skills = () => ({ strict: strict[SKILL], open: openFiles()[SKILL] });
   // Each rule of prompts.md, as it says it: each is there once.
   const RULES = {
     help: '- "Help", "I\'m stuck", "What can I say?": run `prompts`, and ask the card it prints after `Prompt card:` on one `AskUserQuestion`, word for word.',
     tapped: "- A prompt she taps is her saying it: do what its row in SKILL.md says.",
     // The guide in her side panel (plan 2026-12-13, Task 6): Studio stages it and prints its line and the exact publish, as for a storyboard.
-    guide: '- "Show me the guide", tapped or said: run `prompts page`; say its first line as given, then read the file its For Claude line names, whole, and publish with the Artifact tool exactly the input that line gives, nothing added or changed; never share the page. If the publish fails, run `prompts page local` and say its line.',
+    guide: '- "Show me the guide", tapped or said: run `prompts page`; say its first line as given, then Read the file its For Claude line names, whole, and publish with the Artifact tool exactly the input that line gives, nothing added or changed; never share the page. If the publish fails, run `prompts page local` and say its line.',
     notHere: '1. If it is something Studio never does (run `prompts not` to see the list), run `prompts not "<key>"` with its key, and say the line it prints as given, nothing more.',
     like: '2. If it is close to one to three prompts, run `prompts like "<say>"` with those prompts (up to three), each exactly as SKILL.md quotes it, and ask the card it prints, word for word.',
     none: '"None of these", or a prompt it refuses, goes on to 3.',
@@ -1708,7 +1708,7 @@ describe("her prompt guide: prompts.md beside the skill, one row for help and wh
     for (const [lock, text] of Object.entries(mds())) {
       const guide = lineOf(text, '- "Show me the guide"');
       assert.equal(guide, RULES.guide, lock);
-      const steps = ["run `prompts page`;", "say its first line as given", "read the file its For Claude line names, whole", "publish with the Artifact tool exactly the input that line gives, nothing added or changed", "never share the page", "If the publish fails, run `prompts page local` and say its line."];
+      const steps = ["run `prompts page`;", "say its first line as given", "Read the file its For Claude line names, whole", "publish with the Artifact tool exactly the input that line gives, nothing added or changed", "never share the page", "If the publish fails, run `prompts page local` and say its line."];
       assert.ok(inOrder(guide, steps), `${lock}: in this order: ${steps.join(" | ")}`);
       const how = lineOf(text, "- A question how to do something");
       assert.equal(how, RULES.how, lock);
