@@ -1,8 +1,9 @@
 // Studio's prompt guide page (spec 2026-12-10-prompt-guide-design, "The page and its flowchart"): the page Sallie's chat opens for "Show me
 // the guide". One HTML document built from the one list in prompts.js: a flowchart of the workflow with a box per step, each a link to its
 // section; one section per step with every prompt said there; then what Studio doesn't do. It names the Studio it describes.
-//   pageHtml({ version, list })   the whole document; `list` is { STEPS, PROMPTS, NOT_HERE }, prompts.js's own unless a test gives one
-//   stepPageHtml(id)              a page beside it that opens the guide at one step, for a how-to question
+//   pageHtml({ version, list, first })   the whole document; `list` is { STEPS, PROMPTS, NOT_HERE }, prompts.js's own unless a test gives one;
+//                                        `first`, a step's id, puts that step's section before the flowchart (a how-to question's step)
+//   stepPageHtml(id)                     a page beside it that opens the guide at one step, for a how-to question
 // Pure: nothing is read or written (edit.js writes and opens it). No script, nothing from the internet, no font loaded: Josefin Sans by name,
 // then the Mac's own sans-serif. Colours from tool/brand/brand.md, each pairing of words and ground one its contrast list allows.
 
@@ -189,16 +190,24 @@ section { margin-top: 2rem; padding-top: 1rem; border-top: 2px solid var(--mist)
 @media print { .flow { break-inside: avoid; } .back { display: none; } }
 `;
 
-/** The whole page, for this Studio's version, from the list (prompts.js's, unless a test gives another). */
-export function pageHtml({ version, list = { STEPS, PROMPTS, NOT_HERE } } = {}) {
+/** What a page with a step first adds to its style, and only such a page: the room between that step's section and the flowchart under it that
+    the intro gives the flowchart on the whole page. */
+const FIRST_CSS = "section + .flow { margin-top: 1.25rem; }\n";
+
+/** The whole page, for this Studio's version, from the list (prompts.js's, unless a test gives another). With `first`, a step's id, that step's
+    section comes under the page's title, before the flowchart, and not again below it: a page in the side panel opens at its top, not partway
+    down. With no `first` (or null), the page is the whole guide as it always was. A `first` that is not a step of the list is refused. */
+export function pageHtml({ version, list = { STEPS, PROMPTS, NOT_HERE }, first = null } = {}) {
   const { STEPS: steps, PROMPTS: prompts, NOT_HERE: notHere } = list;
+  const top = first == null ? null : steps.find((s) => s.id === first);
+  if (first != null && !top) throw new Error(`${JSON.stringify(first)} is not a step of the guide.`);
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Studio guide</title>
-<style>${CSS}</style>
+<style>${CSS}${top ? FIRST_CSS : ""}</style>
 </head>
 <body>
 <main>
@@ -207,9 +216,9 @@ export function pageHtml({ version, list = { STEPS, PROMPTS, NOT_HERE } } = {}) 
 <p class="version">BRIMM Video Studio ${esc(version)}</p>
 <p class="intro">What to say in your Studio chat, step by step. Tap a step to see what you can say there.</p>
 </header>
-${flowchart(steps)}
+${top ? `${section(top, prompts)}\n` : ""}${flowchart(steps)}
 <p class="more"><a href="#not-here">What Studio doesn't do</a></p>
-${steps.map((s) => section(s, prompts)).join("\n")}
+${steps.filter((s) => s !== top).map((s) => section(s, prompts)).join("\n")}
 <section id="not-here">
 <h2>What Studio doesn't do</h2>
 <ul>${notHere.map((n) => `<li>${esc(n.line)}</li>`).join("")}</ul>
