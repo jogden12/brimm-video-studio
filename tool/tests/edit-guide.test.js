@@ -2,7 +2,7 @@
 // openApp and run are stand-ins, and nothing opens.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { editMain, HELP } from "../edit.js";
@@ -771,7 +771,11 @@ describe("guide tell", () => {
     assert.deepEqual(t.waits, Array(26).fill(15000));
     t.done();
   });
-  it("gives her chat a command that zsh reads back as exactly the label, whatever the label holds, and that finds the video in the next round", async () => {
+  /** Each shell that could read her chat's command, without its own start-up files, as far as this computer has it: a Mac has all
+      three, and the Linux that runs the tests on GitHub has no zsh, so its bash and sh read the command there. */
+  const SHELLS = [["/bin/zsh", ["-f", "-c"]], ["/bin/bash", ["-c"]], ["/bin/sh", ["-c"]]].filter(([path]) => existsSync(path));
+  const noShell = SHELLS.length ? false : "there is no /bin/zsh, /bin/bash or /bin/sh here to read the command back with";
+  it("gives her chat a command that each shell here reads back as exactly the label, whatever the label holds, and that finds the video in the next round", { skip: noShell }, async () => {
     const t = setup();
     dropIn(t, "Mac Studio", "Client Jane.mov");
     // A label the import wrote, holding what a shell would read: quotes, a command in $( ) and in backticks, a backslash and a !.
@@ -783,12 +787,16 @@ describe("guide tell", () => {
     const NEXT = "For Claude: still on its way. Run this in the background next: guide ";
     assert.equal(r.said.length, 2, r.said.join("\n"));
     assert.ok(r.said[1].startsWith(NEXT), r.said[1]);
-    // The command as her chat runs it, with printf in place of guide, which prints each word it is given on a line of its own.
-    const words = execFileSync("/bin/zsh", ["-f", "-c", `printf '%s\\n' ${r.said[1].slice(NEXT.length)}`], { encoding: "utf8" }).split("\n").slice(0, -1);
-    assert.deepEqual(words, [ODD, "tell", "2"]);
+    // The command as her chat runs it, read by each shell, with printf in place of guide: printf prints each word it is given on a
+    // line of its own.
+    for (const [shell, flags] of SHELLS) {
+      const read = spawnSync(shell, [...flags, `printf '%s\\n' ${r.said[1].slice(NEXT.length)}`], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
+      assert.equal(read.status, 0, `${shell}: ${read.stderr}`);
+      assert.deepEqual(read.stdout.split("\n").slice(0, -1), [ODD, "tell", "2"], shell);
+    }
     // Those words find it in the next round.
     atWork();
-    assert.deepEqual(await on(light(t), "guide", ...words), { code: 0, said: [r.said[0], r.said[1].replace(/tell 2$/, "tell 3")] });
+    assert.deepEqual(await on(light(t), "guide", ODD, "tell", "2"), { code: 0, said: [r.said[0], r.said[1].replace(/tell 2$/, "tell 3")] });
     t.done();
   });
   it("says a video still coming in with no label after 60 minutes is still on its way, by the name it has then, and has her chat run it no more", async () => {
