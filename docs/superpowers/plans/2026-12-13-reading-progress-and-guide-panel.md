@@ -60,10 +60,10 @@
 
 **Interfaces:**
 - Consumes: Task 1's facts (the progress line carries the next step's text, which has the time left).
-- Produces: `guide "<video>" tell [<n>]`, n an integer 1 to 12, 1 when left out. `UPDATE_MS = 5 * 60 * 1000`; `TELL_ROUNDS = 12`; `progressLine(item) = \`${facts.name}: Still on its way. ${next.text}\``; the again line `For Claude: still on its way. Run the same guide command again in the background, ending tell ${n + 1}.`
+- Produces: `guide "<video>" tell [<n>]`, n an integer 1 to 12, 1 when left out. `UPDATE_MS = 5 * 60 * 1000`; `TELL_ROUNDS = 12`; `progressLine(item) = \`${facts.name}: Still on its way. ${next.text}\``; the again line `For Claude: still on its way. Run this in the background next: guide <x> tell ${n + 1}`, <x> the video's id, else its label, quoted for zsh (Task 2's Ruling D and quoting ruling, 13 Dec)
 
 - [ ] **Step 1: Write the failing tests** (with the existing fake clock and `wait`):
-  - A video still reading after 5 minutes, `tell`: said is exactly `[progressLine, "For Claude: still on its way. Run the same guide command again in the background, ending tell 2."]`, and the command ends at 5 minutes, not 60.
+  - A video still reading after 5 minutes, `tell`: said is exactly `[progressLine, "For Claude: still on its way. Run this in the background next: guide '<id>' tell 2"]`, and the command ends at 5 minutes, not 60.
   - The same with `tell 3`: its again line ends `tell 4`.
   - The same with `tell 12`: said is `[stillLine(...)]` with `60 minutes`, and no `For Claude:` line.
   - A video that is read 2 minutes in: said is its one done line, as today, no `For Claude:` line.
@@ -79,7 +79,7 @@
 - Modify: `tool/studio/SKILL.md`, `tool/studio/SKILL-open.md` (the "Tell me when it's ready" row and the "After a command that starts work in the background" bullets), `README.md` (the `guide` row), `docs/memory/progress.md`, `docs/memory/decisions.md`
 - Test: `tool/tests/studio.test.js`
 
-- [ ] **Step 1: Write the failing test** in `studio.test.js`: in both skills, the line that runs `guide "<video>" tell` in the background also says, in these words: `When it ends with a For Claude line, tell her the line before it in plain words, then run the command again in the background as that line says, without asking; never say the For Claude line.` Both skills under 270 lines.
+- [ ] **Step 1: Write the failing test** in `studio.test.js`: in both skills, the line that runs `guide "<video>" tell` in the background also says, in these words: `When it ends with a For Claude line, tell her the line before it in plain words, then run the command that line gives after "next:", exactly as written, in the background, without asking; never say the For Claude line.` Both skills under 270 lines.
 - [ ] **Step 2: Run it, watch it fail.**
 - [ ] **Step 3: Implement** by changing the existing bullets (no new line; the skill is at 268 lines). Note in decisions.md: Jason approved the design 13 Dec; the 5-minute interval; no time for sessions.
 - [ ] **Step 4: `cd tool && node --test`.** Expected: all pass.
