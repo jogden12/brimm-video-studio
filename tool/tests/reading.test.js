@@ -16,7 +16,7 @@ import { workCopyPaths, workCopyKey } from "../workcopy.js";
 import { editMain } from "../edit.js";
 import { episodeFault, isFromPlan, localStamp, newPlannedEpisode, recordFile, recordText } from "../episode.js";
 import { episodeWork, pendingFolder, writeSettings } from "../settings.js";
-import { readResult, resultFile } from "../detached.js";
+import { lockOf, readResult, resultFile } from "../detached.js";
 import { finishLate, lateCheckLockOf, readPendings, takeLateCheckLock, writePending } from "../filing.js";
 import { wordsOf, pausesOf, phrasesOf, cutPlan, planText, roughCaptions, keptSpans, roughCutArgs, streamsOf } from "../cuts.js";
 import { applyDecisions } from "../notes.js";
@@ -25,7 +25,8 @@ import { requestFor } from "../readings.js";
 import { stretchesOf } from "../reframe.js";
 import { CLAUDE_MODEL, AGAIN_MS } from "../unedited.js";
 import { readReels, reelsFile, REELS_VERSION } from "../reel-candidates.js";
-import { READ_LOOK_MS, READ_HOLD_MS } from "../reading.js";
+import { READ_LOOK_MS, READ_HOLD_MS, ASKING_FILE, READ_MOST_PER_SECOND, askedAt } from "../reading.js";
+import { progressFolder, readRates, RATES } from "../progress.js";
 import { LATE_CHECK_MS, lateCheck } from "../dropbox.js";
 import { removeStatusIn, writeStatusIn } from "../importing.js";
 import { importingFolder } from "../settings.js";
@@ -1400,6 +1401,187 @@ describe("a raw reading starts at once while this Mac's own late check is to com
     const r = await on(t.ctx.deps, ...readArgs("raw"));
     assert.equal(r.code, 0, r.text);
     assert.deepEqual([looks, asks.length], [1, 1]);
+    t.done();
+  });
+});
+
+// --- The guide's time left of a reading (plan 2026-12-13, Task 1) ---
+// While Claude is at work on it, the run keeps the moment it first asked Claude beside its result, with the nonce of the lock it holds, for the
+// guide's time left (edit.js guideReading), and takes it away when it ends. A reading of a video that ends well keeps how fast its steps went among
+// this Mac's rates (progress.js rates.json), under the guide's names for them (guide.js READING_STEPS), which the guide's times are made of: the
+// seconds each took for each second of the video, as long as its record says it is.
+
+/** The marker a reading keeps in the made-up episode's work folder, or null when there is none. */
+const askingOf = (t) => {
+  try {
+    return JSON.parse(readFileSync(join(episodeWork(t.home, FOLDER), ASKING_FILE), "utf8"));
+  } catch (e) {
+    return null;
+  }
+};
+/** Have each call of `cmd` (for Claude Code, a call that asks Claude, not its `auth status`) take `ms` on the test's clock, and note as each
+    begins the marker kept then, the nonce in the episode's lock and the time. Gives back those notes. */
+const timed = (t, cmd, ms) => {
+  const seen = [];
+  const run = t.ctx.deps.run;
+  t.ctx.deps.run = async (c, args, asked) => {
+    if (c === cmd && !args.includes("auth")) {
+      seen.push({ marker: askingOf(t), nonce: JSON.parse(readFileSync(lockOf(t.home, FOLDER), "utf8")).nonce, at: t.now() });
+      if (ms) await t.ctx.deps.wait(ms);
+    }
+    return run(c, args, asked);
+  };
+  return seen;
+};
+/** This Mac's rates, as the progress panel and the guide read them. */
+const ratesOf = (t) => readRates(progressFolder(t.home));
+/** The made-up video's length, as its record has it. */
+const LENGTH = 23.423;
+/** Give the made-up video's record the length `seconds`, as if the import had measured that. */
+const lasting = (found, seconds) => writeFileSync(recordFile(found.folder, 1), recordText({ ...reread(found), video: { ...reread(found).video, seconds } }));
+/** A video long enough for its reading to keep its speeds: 5 minutes. */
+const LONG = 300;
+
+describe("read keeps when it first asked Claude while it is at work, and how fast it read once it read a video well", () => {
+  it("keeps the moment, right before Claude is first asked, with the nonce of the lock its run holds, beside its result, and takes it away when it ends", async () => {
+    const { t } = reading("finished");
+    const seen = timed(t, "CLAUDE", 0);
+    const r = await on(t.ctx.deps, ...readArgs("finished"));
+    assert.equal(r.code, 0, r.text);
+    assert.equal(seen.length, 1);
+    assert.ok(typeof seen[0].nonce === "string" && seen[0].nonce.length > 0, "the run's lock holds a nonce");
+    assert.deepEqual(seen[0].marker, { version: 1, nonce: seen[0].nonce, at: seen[0].at });
+    assert.equal(askingOf(t), null);
+    assert.ok(existsSync(resultFile(t.home, FOLDER, "read")));
+    t.done();
+  });
+  it("keeps it once the wait for the import's late check is over, not when its run began", async () => {
+    const { t, found } = reading("raw");
+    writePending(t.home, { version: 1, id: ID, name: FOLDER, folder: found.folder, video: VIDEO, bytes: 13, seconds: 23.423, drop: "/drop", work: "/work", entries: [], lastCopy: t.now() - 5 * 60 * 1000, root: t.root, machine: "Mac Studio", planTxt: "Pricing talk.cut-plan.txt" });
+    elsewhereAtWork(t);
+    let looks = 0;
+    onWaits(t, READ_LOOK_MS, () => {
+      looks += 1;
+      assert.equal(askingOf(t), null, `look ${looks}: Claude is not asked yet, and no moment is kept`);
+      if (looks === 3) checkMade(t);
+    });
+    const seen = timed(t, "CLAUDE", 0);
+    const r = await on(t.ctx.deps, ...readArgs("raw"));
+    assert.equal(r.code, 0, r.text);
+    assert.equal(looks, 3);
+    assert.deepEqual(seen.map((s) => [s.marker.at, s.at]), [[Date.parse(AT) + 3 * READ_LOOK_MS, Date.parse(AT) + 3 * READ_LOOK_MS]]);
+    t.done();
+  });
+  it("keeps the moment of its first try when Claude is asked a second time", async () => {
+    const { t } = reading("finished");
+    claudeDoing(t, FINISHED_REPLY, [], { first: ERRED });
+    const seen = timed(t, "CLAUDE", 1000);
+    assert.equal((await on(t.ctx.deps, ...readArgs("finished"))).code, 0);
+    assert.equal(seen.length, 2);
+    assert.equal(seen[1].at, seen[0].at + 1000 + AGAIN_MS);
+    assert.deepEqual(seen.map((s) => s.marker.at), [seen[0].at, seen[0].at]);
+    t.done();
+  });
+  it("is believed only while a reading's run holds the lock with the nonce it was kept with (askedAt)", () => {
+    const t = setup();
+    const at = Date.parse(AT);
+    const file = join(episodeWork(t.home, FOLDER), ASKING_FILE);
+    mkdirSync(episodeWork(t.home, FOLDER), { recursive: true });
+    const run = { pid: 1, command: "read", nonce: "n" };
+    assert.equal(askedAt(t.home, FOLDER, run), null, "none kept");
+    writeFileSync(file, JSON.stringify({ version: 1, nonce: "n", at }));
+    assert.equal(askedAt(t.home, FOLDER, run), at);
+    for (const other of [null, { ...run, command: "finish" }, { ...run, nonce: "m" }, { ...run, nonce: "" }]) assert.equal(askedAt(t.home, FOLDER, other), null, JSON.stringify(other));
+    for (const kept of [{ version: 1, nonce: "", at }, { version: 2, nonce: "n", at }, { version: 1, nonce: "n", at: "soon" }, { version: 1, nonce: "n" }, null]) {
+      writeFileSync(file, JSON.stringify(kept));
+      assert.equal(askedAt(t.home, FOLDER, { ...run, nonce: kept && kept.nonce === "" ? "" : "n" }), null, JSON.stringify(kept));
+    }
+    writeFileSync(file, "{ half");
+    assert.equal(askedAt(t.home, FOLDER, run), null, "one that cannot be read");
+    t.done();
+  });
+  it("keeps, once it has read a finished video or an iPhone clip of 5 minutes or more well, the seconds Claude's call took for each second of the video among this Mac's rates", async () => {
+    for (const kind of ["finished", "short video"]) {
+      const { t, found } = reading(kind);
+      lasting(found, LONG);
+      timed(t, "CLAUDE", 90000);
+      const r = await on(t.ctx.deps, ...readArgs(kind));
+      assert.equal(r.code, 0, r.text);
+      assert.deepEqual(ratesOf(t), { "Asking Claude": 90000 / 1000 / LONG }, kind);
+      t.done();
+    }
+  });
+  it("keeps a raw video's rough cut's too, and blends each with the speed this Mac has", async () => {
+    const { t, found } = reading("raw");
+    lasting(found, LONG);
+    mkdirSync(progressFolder(t.home), { recursive: true });
+    writeFileSync(join(progressFolder(t.home), RATES), JSON.stringify({ "Asking Claude": 0.5, "Reading the sound": 0.01 }));
+    timed(t, "CLAUDE", 90000);
+    timed(t, "FFMPEG", 30000);
+    const r = await on(t.ctx.deps, ...readArgs("raw"));
+    assert.equal(r.code, 0, r.text);
+    assert.deepEqual(ratesOf(t), { "Asking Claude": (0.5 + 90000 / 1000 / LONG) / 2, "Reading the sound": 0.01, "Making the rough cut": 30000 / 1000 / LONG });
+    t.done();
+  });
+  it("keeps nothing of a video shorter than 5 minutes, over whose few seconds the time Claude's call takes to start would count as far too long for each second", async () => {
+    const BEFORE = JSON.stringify({ "Asking Claude": 0.5, "Making the rough cut": 0.1, "Reading the sound": 0.01 });
+    for (const [seconds, kept] of [[30, false], [299, false], [300, true]]) {
+      const { t, found } = reading("raw");
+      lasting(found, seconds);
+      mkdirSync(progressFolder(t.home), { recursive: true });
+      writeFileSync(join(progressFolder(t.home), RATES), BEFORE);
+      timed(t, "CLAUDE", 90000);
+      timed(t, "FFMPEG", 30000);
+      const r = await on(t.ctx.deps, ...readArgs("raw"));
+      assert.equal(r.code, 0, r.text);
+      if (kept) assert.deepEqual(ratesOf(t), { "Asking Claude": (0.5 + 90000 / 1000 / seconds) / 2, "Making the rough cut": (0.1 + 30000 / 1000 / seconds) / 2, "Reading the sound": 0.01 }, String(seconds));
+      // Shorter, this Mac's rates are as they were, the file itself not written.
+      else assert.equal(readFileSync(join(progressFolder(t.home), RATES), "utf8"), BEFORE, String(seconds));
+      t.done();
+    }
+  });
+  it("counts a step that took longer than the video is long as taking that long (READ_MOST_PER_SECOND)", async () => {
+    assert.equal(READ_MOST_PER_SECOND, 1);
+    const { t, found } = reading("finished");
+    lasting(found, LONG);
+    timed(t, "CLAUDE", 600000);
+    assert.equal((await on(t.ctx.deps, ...readArgs("finished"))).code, 0);
+    assert.deepEqual(ratesOf(t), { "Asking Claude": 1 });
+    t.done();
+  });
+  it("keeps no speed when it did not end well: Claude could not be asked, or the rough cut could not be made", async () => {
+    {
+      const { t, found } = reading("finished", { ended: ERRED });
+      lasting(found, LONG);
+      timed(t, "CLAUDE", 7026);
+      assert.equal((await on(t.ctx.deps, ...readArgs("finished"))).code, 1);
+      assert.equal(existsSync(join(progressFolder(t.home), RATES)), false);
+      t.done();
+    }
+    {
+      const { t, found } = reading("raw");
+      lasting(found, LONG);
+      timed(t, "CLAUDE", 7026);
+      const run = t.ctx.deps.run;
+      t.ctx.deps.run = async (cmd, args, asked) => {
+        if (cmd !== "FFMPEG") return run(cmd, args, asked);
+        await t.ctx.deps.wait(2342);
+        return { code: 1, stderr: "Conversion failed!" };
+      };
+      assert.equal((await on(t.ctx.deps, ...readArgs("raw"))).code, 1);
+      assert.equal(readResult(t.home, FOLDER, "read").ok, false);
+      assert.equal(existsSync(join(progressFolder(t.home), RATES)), false);
+      t.done();
+    }
+  });
+  it("keeps no speed of a video whose length its record does not know", async () => {
+    const { t, found } = reading("raw");
+    lasting(found, 0);
+    timed(t, "CLAUDE", 7026);
+    timed(t, "FFMPEG", 2342);
+    const r = await on(t.ctx.deps, ...readArgs("raw"));
+    assert.equal(r.code, 0, r.text);
+    assert.equal(existsSync(join(progressFolder(t.home), RATES)), false);
     t.done();
   });
 });

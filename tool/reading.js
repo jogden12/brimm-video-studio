@@ -23,7 +23,10 @@
 // the video, so that no number is given twice under one id. The record keeps what the call did (`reading`). Before anything is
 // asked, and again just before the call, the record must still be the answer the run was started for. The log and the result
 // name the episode by its name and id, and never quote Claude's reply or the transcript.
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+// While Claude is at work, the run keeps the moment it first asked Claude beside its result (ASKING_FILE), for the guide's time left of
+// it; a reading of a video at least 5 minutes long that ends well keeps how fast Claude's call, and a raw video's rough cut, went among
+// this Mac's rates (keepSpeeds), which the guide's times are made of.
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
 import { requestFor, readReading, reelCuesRequest, reelPhraseLines, readReelCues } from "./readings.js";
 import { applyDecisions, clipRanges, notesText, pausesOfPlan } from "./notes.js";
@@ -40,7 +43,8 @@ import { highestNumberOf } from "./finish.js";
 import { episodeWork, runsFolder, readSettings } from "./settings.js";
 import { fileSafe, shortId } from "./names.js";
 import { askOnce, roughCut, intoEpisode, putHere, filesOf, importHold, sameVideo, CLAUDE_MODEL, CLAUDE_TRIES, AGAIN_MS } from "./unedited.js";
-import { noProgress } from "./progress.js";
+import { addRates, noProgress, progressFolder } from "./progress.js";
+import { READING_STEPS } from "./guide.js";
 import { isWhole, readThrough, textWriter, LATE_CHECK_MS } from "./dropbox.js";
 import { lastLine } from "./run.js";
 import { stamp } from "./shared/text.js";
@@ -255,12 +259,79 @@ export function asFiled(folder, record, ctx = null) {
   return size(record.video.file) === record.video.bytes && listed.every(([rel, bytes]) => size(rel) === bytes);
 }
 
+/** The marker a reading keeps in its episode's work folder (settings.js episodeWork), beside its result, while Claude is at work on it, for the
+    guide's time left of it (edit.js guideReading): { version: 1, nonce, at }, `at` the moment its run first asked Claude, in milliseconds on
+    this Mac's clock, after any wait for the import's late check, and `nonce` the one in the lock the run holds (detached.js runDetached). The
+    run takes it away when it ends. A marker left behind by a run that died is not believed (askedAt), and the next reading writes its own. */
+export const ASKING_FILE = "read.asking.json";
+
+const askingFile = (home, folder) => join(episodeWork(home, folder), ASKING_FILE);
+
+/** Keep the moment a reading's run first asked Claude (ASKING_FILE), written whole: under a name of this process's own, then renamed, so that
+    the guide never reads half of it. One that cannot be written costs the reading nothing: the guide gives no time of it. */
+function markAsking(home, folder, { nonce, at }) {
+  const file = askingFile(home, folder);
+  const writing = `${file}.${process.pid}.writing`;
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(writing, `${JSON.stringify({ version: 1, nonce: nonce || "", at })}\n`);
+    renameSync(writing, file);
+  } catch (e) {
+    try {
+      rmSync(writing, { force: true });
+    } catch (e2) {
+      // Left where it is: it is no marker.
+    }
+  }
+}
+
+/** When the reading the detached run `run` (detached.js runningRun's) is at work on, of the episode `folder` on this Mac, first asked Claude,
+    in milliseconds on this Mac's clock, by the marker it keeps (ASKING_FILE); null when `run` is no reading, holds its lock with no nonce,
+    or has kept no marker of its own: one a run before it left is not believed. */
+export function askedAt(home, folder, run) {
+  if (!run || run.command !== "read" || typeof run.nonce !== "string" || run.nonce === "") return null;
+  let marker = null;
+  try {
+    marker = JSON.parse(readFileSync(askingFile(home, folder), "utf8"));
+  } catch (e) {
+    return null;
+  }
+  return isObject(marker) && marker.version === 1 && marker.nonce === run.nonce && Number.isFinite(marker.at) ? marker.at : null;
+}
+
+/** The most seconds a step of a reading is counted as taking for each second of its video, when its speed is kept (keepSpeeds): it takes no
+    longer than the video is long. On the Mac Studio Claude's call takes about 0.3 for each second and the rough cut about 0.1 (finish-time.js
+    MOST_PER_SECOND says the same of a hand-off), so a step that took as long as the video is long was held up by something other than its
+    work, and counts as taking this much: one reading cannot make the guide's times run away. */
+export const READ_MOST_PER_SECOND = 1;
+
+/** The shortest video, in seconds, whose reading keeps its speeds (keepSpeeds): 5 minutes. Claude's call takes a while to start whatever
+    the video's length, which over a short clip's few seconds counts as far too long for each second; blended with the speed before, each
+    reading counting for half, it would about double the next long video's time. */
+export const READ_SHORTEST_S = 300;
+
+/** The names a reading's steps are kept under among this Mac's rates: the guide's, which its times are made of (guide.js READING_STEPS). */
+const [ASKING_STEP, ROUGH_STEP] = READING_STEPS;
+
+/** Keep the speeds a reading of a video that ended well measured, among this Mac's rates (progress.js addRates, rates.json), each blended with
+    the speed this Mac has: for Claude's call that read it, `asked`, and for a raw video's rough cut, `rough` (undefined when it made none),
+    the milliseconds each took, for each of the `length` seconds of the video as its record has it (the length the guide's times are made
+    of), at the most READ_MOST_PER_SECOND. Nothing is kept of a video shorter than READ_SHORTEST_S, or whose length is not known. A file
+    that cannot be written costs the reading nothing. */
+function keepSpeeds(home, { asked, rough }, length) {
+  if (!Number.isFinite(length) || !(length >= READ_SHORTEST_S)) return;
+  const per = (ms) => (Number.isFinite(ms) && ms > 0 ? Math.min(ms / 1000 / length, READ_MOST_PER_SECOND) : null);
+  const measured = Object.fromEntries([[ASKING_STEP, per(asked)], [ROUGH_STEP, per(rough)]].filter(([, speed]) => speed !== null));
+  if (Object.keys(measured).length) addRates(progressFolder(home), measured);
+}
+
 /** Read the episode `found` ({ folder, name, record }, as findEpisode found it) as `deps.kind` (finished, raw, short video), the
     answer of rev `deps.rev`: the detached run's work. Resolves { ok, made, failed, next }, the run's result, in plain words that
     name the episode by its name (shownName) and never quote Claude's reply or the transcript. `ctx` is edit.js's (this Mac's
     settings, home, root, isWhole, openApp, and its deps for the render), and `deps` are the run's: `run` and `tools` (the
     programs, Claude Code among them), `wait`, `now`, `log`, `notify` (the import's notice), `readAll` (how a file is brought over),
-    `early` (runDetached's, for the result once what it read is in), and the rule's options, as askAgain is given them. Nothing
+    `early` (runDetached's, for the result once what it read is in), `nonce` (runDetached's, the one in the lock the run holds, which the
+    marker of when it first asked Claude is kept with: ASKING_FILE), and the rule's options, as askAgain is given them. Nothing
     is asked of Claude, and nothing written, when:
     - this Mac's readings are off, at the start or after a wait for the import (its settings are read again then);
     - the record is not the answer it was started for (notAsAnswered: read already for this answer among them, or for a session,
@@ -275,7 +346,9 @@ export function asFiled(folder, record, ctx = null) {
       it (ownCheckOnly, asFiled): then the reading starts at once and keeps that check in step (late-wait.js keepCheckInStep); or a
       file it reads is not on this Mac and cannot be brought over.
     When Claude cannot be asked, nothing is written either. Otherwise what it read goes in by the rule, with the record; then the
-    rough cut opens, the notice is posted and the result is written early, before the late check is waited for. */
+    rough cut opens, the notice is posted and the result is written early, before the late check is waited for. While Claude is at
+    work, the run keeps when it first asked Claude (ASKING_FILE), for the guide's time left, and takes it away when it ends; a reading
+    of a video at least READ_SHORTEST_S long that ends well keeps the speeds of its steps among this Mac's rates (keepSpeeds). */
 /** This Mac's build: as the run was given it, or as its own checkout says. A line's words turn on it: an installed Mac is told that a newer
     version reaches it by itself, and a checkout to ask Jason to update it. */
 const buildFor = (ctx, deps) => deps.build ?? ctx.build ?? buildOf(thisCheckout());
@@ -401,6 +474,8 @@ export async function readEpisodeNow(ctx, found, deps) {
     log(`${named}: Claude is asked to read it as ${KIND_SAID[kind]}.`);
     let read = null;
     let why = "";
+    // The milliseconds Claude's call that read it took, for this Mac's speeds (keepSpeeds).
+    let asked = null;
     for (let n = 1; n <= CLAUDE_TRIES && !read; n++) {
       if (n > 1) await wait(AGAIN_MS);
       // A session's account is read again before each try after the first: it is checked right before every call.
@@ -410,9 +485,15 @@ export async function readEpisodeNow(ctx, found, deps) {
       const still = again();
       if (still.why) return stop(still.why);
       record = still.record;
+      // The moment Claude is first asked, for the guide's time left (askedAt): after any wait for the import's late check, and not again for a
+      // second try, which is the same reading taking longer.
+      if (n === 1) markAsking(home, found.name, { nonce: deps.nonce, at: now() });
+      const began = now();
       const got = await askOnce(request, join(work, `claude-${n}`), deps, { read: (reply) => readReading(kind, reply, about), nothing: nothingRead, quote: false }).catch((e) => ({ why: `the work stopped (${(e && e.code) || "an error"})` }));
-      if (got.read) read = got.read;
-      else {
+      if (got.read) {
+        read = got.read;
+        asked = now() - began;
+      } else {
         why = got.why;
         log(`${named}: Claude could not be asked (${why})${n < CLAUDE_TRIES ? ". It is asked once more." : "."}`);
       }
@@ -421,9 +502,20 @@ export async function readEpisodeNow(ctx, found, deps) {
     const at = localStamp(new Date(now()));
     log(`${named}: Claude has read it.`);
     if (session) return await writtenSession(ctx, found, deps, { record, read, at, account, work, named, name, log, now, seen });
-    return await written(ctx, found, deps, { kind, record, plan, facts, read, at, account, work, named, name, stem, log, now });
+    const timing = {};
+    const result = await written(ctx, found, deps, { kind, record, plan, facts, read, at, account, work, named, name, stem, log, now, timing });
+    // Only a video's speeds are kept, the guide's times being of a video's reading (a session's is of its teachings, and is not timed), and
+    // only once it read well: a reading that did not is no measure of this Mac.
+    if (result.ok) keepSpeeds(home, { asked, rough: timing.rough }, record.video.seconds);
+    return result;
   } finally {
     rmSync(work, { recursive: true, force: true });
+    // What the marker says is over once the run ends, however it ends.
+    try {
+      rmSync(askingFile(home, found.name), { force: true });
+    } catch (e) {
+      // Not believed once the run has let its lock go (askedAt).
+    }
   }
 }
 
@@ -467,8 +559,9 @@ export async function askReelCues({ ctx, found, record, stretch, work }, deps) {
   }
 }
 
-/** What a reading writes of what Claude read (`read`), by the rule, and the result it ends with: see readEpisodeNow. */
-async function written(ctx, found, deps, { kind, record, plan, facts, read, at, account, work, named, name, stem, log, now }) {
+/** What a reading writes of what Claude read (`read`), by the rule, and the result it ends with: see readEpisodeNow. The milliseconds a raw
+    video's rough cut took, when it made one, go into `timing.rough`, for this Mac's speeds (keepSpeeds). */
+async function written(ctx, found, deps, { kind, record, plan, facts, read, at, account, work, named, name, stem, log, now, timing = {} }) {
   const home = ctx.home;
   const folder = found.folder;
   // The episode's own files are read where the record keeps them: in its video/ folder on this Mac when it is kept here (where.js).
@@ -543,9 +636,13 @@ async function written(ctx, found, deps, { kind, record, plan, facts, read, at, 
     text(`${stem}.cut-plan.txt`, planText(next, readPlanNote(changes, notesFile)));
     // The rough cut, rendered as version 0 into BRIMM Video Work from the plan as Claude read it. No Final Cut file is written, and
     // the record holds no entry for it: it is kept on this Mac, and said only when the reading's files cannot be put in.
+    const began = now();
     const rendered = await renderRough(ctx, found, deps, { record, plan: next, facts, work, named, name, log, now });
     if (rendered.why) failed.push(`The rough cut could not be made: ${sentence(rendered.why)}`);
-    else render = rendered;
+    else {
+      render = rendered;
+      timing.rough = now() - began;
+    }
     // The plan is put in last of the files, as the import writes it last.
     planLast = JSON.stringify(readPlan, null, 2) + "\n";
     made.push("the cut plan as Claude read it", "Claude's notes", ...(render ? ["the rough cut, version 0"] : []));

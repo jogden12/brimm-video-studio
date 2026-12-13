@@ -2,6 +2,7 @@
 // openApp and run are stand-ins, and nothing opens.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { editMain, HELP } from "../edit.js";
@@ -10,12 +11,13 @@ import { NOT_SET_UP, OPS_APP, dropUnreadable, AIRDROP } from "../guide.js";
 import { watched } from "./watched-fs.js";
 import { localStamp, readEpisode, recordFile, recordText } from "../episode.js";
 import { removeStatusIn, writeStatusIn } from "../importing.js";
-import { importingFolder } from "../settings.js";
+import { episodeWork, importingFolder } from "../settings.js";
 import { progressFolder, RATES } from "../progress.js";
 import { clockAt } from "../unedited.js";
 import { writePending, noteSeen } from "../filing.js";
 import { pendingFolder } from "../settings.js";
 import { lockOf, resultFile } from "../detached.js";
+import { ASKING_FILE } from "../reading.js";
 import { setup, episodeAs, otherMac } from "./episodes.js";
 
 async function on(deps, ...argv) {
@@ -59,7 +61,7 @@ const NO_FIT = 'No video under way fits that. Say "what\'s next?" to see the one
 describe("guide on a Mac not on the light import", () => {
   it("says only to ask Jason, for every form, ends with 1, and opens, runs and waits for nothing", async () => {
     const t = setup();
-    for (const words of [[], ["drop"], ["drop", "zoom"], ["ops"], ["wait"], ["X"], ["X", "done", "taken"], ["X", "finished"], ["X", "show"], ["X", "tell"]]) {
+    for (const words of [[], ["drop"], ["drop", "zoom"], ["ops"], ["wait"], ["X"], ["X", "done", "taken"], ["X", "finished"], ["X", "show"], ["X", "tell"], ["X", "tell", "2"]]) {
       assert.deepEqual(await on(t.ctx.deps, "guide", ...words), { code: 1, said: [NOT_SET_UP] }, words.join(" "));
     }
     assert.deepEqual([t.opened, t.calls, t.waits], [[], [], []]);
@@ -194,7 +196,7 @@ describe("guide, from the records", () => {
     assert.equal((await on(there, "guide", "Launch talk")).said.at(-1), "Step: taken");
     t.done();
   });
-  it("says when Claude starts reading a raw video, once the import has checked its copies, and when its rough cut is ready, from this Mac's speeds; and no time once Claude is at work", async () => {
+  it("says when Claude starts reading a raw video, once the import has checked its copies, and when its rough cut is ready, from this Mac's speeds; and that Claude is reading it once Claude is at work", async () => {
     const t = setup();
     const found = episodeAs(t, { id: "e-20261020-c2c2c2", name: "2026-10-20 Long talk (Mac Studio)", record: { kind: "raw", answer: ANSWERED, name: { text: "Long talk", placeholder: false }, video: { file: "Long talk.mov", bytes: 5, seconds: 2400, recorded: "2026-10-20", recordedFrom: "import" }, main: MAIN([]), ...imported("10:30") } });
     writePending(t.home, { version: 1, id: found.record.id, name: found.name, folder: found.folder, video: "Long talk.mov", bytes: 5, seconds: 2400, drop: "/drop", work: "/work", entries: [], lastCopy: t.now() - 5 * 60 * 1000, root: t.root, machine: "Mac Studio", planTxt: "x.txt" });
@@ -214,11 +216,12 @@ describe("guide, from the records", () => {
     writeFileSync(lockOf(t.home, found.name), JSON.stringify({ pid: 777, command: "read" }));
     const reading = light(t, { alive: (pid) => pid === 777 });
     assert.deepEqual((await on(reading, "guide", "Long talk")).said, [`${STARTS} ${ROUGH} ${NOTICE}`]);
-    // Only this Mac's own check is left to come (R1c): the reading started at once and keeps it in step, so it is "reading", with no time.
+    // Only this Mac's own check is left to come (R1c): the reading started at once and keeps it in step, so it is "reading". Its run keeps no
+    // moment it first asked Claude (reading.js ASKING_FILE), so no time is given (the time left of a reading at work is the next test's but one).
     const READING = 'Long talk (c2c2c2): Claude is reading it. A notice comes when it is done; then say "what did Claude find?".';
     removeStatusIn(importingFolder(t.root), "Long talk.mov", "Sallie's laptop", "k3j9x");
     assert.deepEqual((await on(reading, "guide", "Long talk")).said, [READING]);
-    // The check made, Claude is at work: when it began is not kept, so no time.
+    // The check made, Claude is at work: "reading" still.
     rmSync(join(pendingFolder(t.home), `${found.record.id}.json`));
     assert.deepEqual((await on(reading, "guide", "Long talk")).said, [READING]);
     t.done();
@@ -236,6 +239,55 @@ describe("guide, from the records", () => {
     // At 15:00:40 the rough cut is due at 15:17:52: about 15:18. When Claude starts is a due time, said as the clock shows it.
     const later = light(t, { now: () => t.now() + 40000 });
     assert.deepEqual((await on(later, "guide", "Long talk")).said, [`${STARTS} Its rough cut is ready about ${clockAt(t.now() + 18 * 60000)}. ${NOTICE}`]);
+    t.done();
+  });
+  it("gives the time left of Claude's reading at work, from when its run first asked Claude and this Mac's speed; says when it is taking longer than usual; and no time with no speed, before Claude is asked, for a mark another run left, for a time after now, or for a session", async () => {
+    const t = setup();
+    const clip = episodeAs(t, { id: "e-20261020-c3c3c3", name: "2026-10-20 Studio tour (Mac Studio)", record: { kind: "short video", answer: ANSWERED, name: { text: "Studio tour", placeholder: false }, video: { file: "Studio tour.mov", bytes: 5, seconds: 600, recorded: "2026-10-20", recordedFrom: "import" }, ...imported("10:30") } });
+    const raw = episodeAs(t, { id: "e-20261020-c4c4c4", name: "2026-10-20 Long talk (Mac Studio)", record: { kind: "raw", answer: ANSWERED, name: { text: "Long talk", placeholder: false }, video: { file: "Long talk.mov", bytes: 5, seconds: 600, recorded: "2026-10-20", recordedFrom: "import" }, main: MAIN([]), ...imported("10:45") } });
+    const session = episodeAs(t, { ...VIDEOS.session, record: { ...VIDEOS.session.record, session: { ...MARK, teachings: "asked", asked: "2026-10-20T09:00:00-05:00" }, video: { file: "Group call.mov", bytes: 5, seconds: 600, recorded: "2026-10-20", recordedFrom: "import" } } });
+    // Each reading's run holds its episode's lock, taken just now: under a minute old, it holds while its process is alive, however long ago
+    // this Mac started (detached.js holdsLock). Its number is one no Mac gives a process. Beside its result, the run keeps the moment it
+    // first asked Claude (reading.js ASKING_FILE), `ago` seconds before the guide's now, with the nonce of the lock it holds.
+    const now = t.now();
+    const held = (found) => {
+      const lock = lockOf(t.home, found.name);
+      mkdirSync(dirname(lock), { recursive: true });
+      writeFileSync(lock, JSON.stringify({ pid: 999999, command: "read", nonce: "n" }));
+    };
+    const asked = (found, ago, nonce = "n") => {
+      held(found);
+      writeFileSync(join(episodeWork(t.home, found.name), ASKING_FILE), JSON.stringify({ version: 1, nonce, at: now - ago * 1000 }));
+    };
+    const reading = light(t, { alive: (pid) => pid === 999999, now: () => now });
+    const CLIP = (left) => `Studio tour (c3c3c3): Claude is reading it${left}. A notice comes when it is done; then say "what did Claude find?".`;
+    asked(clip, 60);
+    // No speed measured on this Mac: no time.
+    assert.deepEqual((await on(reading, "guide", "Studio tour")).said, [CLIP("")]);
+    mkdirSync(progressFolder(t.home), { recursive: true });
+    writeFileSync(join(progressFolder(t.home), RATES), JSON.stringify({ "Asking Claude": 0.3, "Making the rough cut": 0.12 }));
+    // An iPhone clip's reading is Claude's call alone: 0.3 seconds for each of its 600, 180 seconds, of which 60 are gone.
+    assert.deepEqual((await on(reading, "guide", "Studio tour")).said, [CLIP(", about 2 minutes left")]);
+    // A raw video's runs to its rough cut: 0.3 and 0.12 seconds for each of its 600, 252 seconds, of which 60 are gone.
+    asked(raw, 60);
+    assert.deepEqual((await on(reading, "guide", "Long talk")).said, ['Long talk (c4c4c4): Claude is reading it, about 3 minutes left. A notice comes when it is done; then say "what did Claude find?".']);
+    // Past its 180 seconds by 2 minutes and no more: less than a minute is left of it. A second more, and it is taking longer than usual.
+    asked(clip, 300);
+    assert.deepEqual((await on(reading, "guide", "Studio tour")).said, [CLIP(", less than a minute left")]);
+    asked(clip, 301);
+    assert.deepEqual((await on(reading, "guide", "Studio tour")).said, [CLIP(", and it is taking longer than usual")]);
+    // A mark another run left (it stopped before it could take it away) is not this run's: no time.
+    asked(clip, 60, "an earlier run's");
+    assert.deepEqual((await on(reading, "guide", "Studio tour")).said, [CLIP("")]);
+    // Its run is at work, but has not asked Claude yet: no time.
+    rmSync(join(episodeWork(t.home, clip.name), ASKING_FILE));
+    assert.deepEqual((await on(reading, "guide", "Studio tour")).said, [CLIP("")]);
+    // A moment after now (this Mac's clock was set back since): how long it has taken is not known, so no time.
+    asked(clip, -120);
+    assert.deepEqual((await on(reading, "guide", "Studio tour")).said, [CLIP("")]);
+    // A session's reading is of its teachings, and is not timed: its words are as they were.
+    asked(session, 60);
+    assert.deepEqual((await on(reading, "guide", "Session, 2026-10-20")).said, ['Session, 2026-10-20 (dddddd): Claude is reading its teachings. A notice comes when it is done; then say "what did Claude find?".']);
     t.done();
   });
   it("gives a video that was a session after all its withdrawal on Principles first, whatever her note says, and then the session's own step", async () => {
@@ -630,23 +682,194 @@ describe("guide tell", () => {
     assert.doesNotMatch(r.said.join("\n"), /late check|did not match/);
     t.done();
   });
-  it("gives a video with nothing on its way its next step at once, and never repeats words that fit none", async () => {
+  it("gives a video with nothing on its way its next step at once, in any round, with no line for her chat, and never repeats words that fit none", async () => {
     const t = setup();
     for (const v of Object.values(VIDEOS)) episodeAs(t, v);
-    assert.deepEqual(await on(light(t), "guide", "Video of 20 Oct, 09:00 (Mac Studio)", "tell"), { code: 0, said: ['Video of 20 Oct, 09:00 (Mac Studio) (aaaaaa): It is waiting for your answer. Say "what\'s waiting?" to see its card.'] });
-    assert.deepEqual(await on(light(t), "guide", "Pricing talk", "tell"), { code: 0, said: ['Pricing talk (bbbbbb): Claude has read it. Say "what did Claude find?", then answer the spellings card.'] });
-    assert.deepEqual(await on(light(t), "guide", "Session, 2026-10-19", "tell"), { code: 0, said: ["Session, 2026-10-19 (0c0c0c) is done: nothing is left to do for it."] });
-    assert.deepEqual(await on(light(t), "guide", "Coaching call Jane Doe", "tell"), { code: 1, said: [NO_FIT] });
+    for (const words of [["tell"], ["tell", "5"], ["tell", "12"]]) {
+      const round = words.join(" ");
+      assert.deepEqual(await on(light(t), "guide", "Video of 20 Oct, 09:00 (Mac Studio)", ...words), { code: 0, said: ['Video of 20 Oct, 09:00 (Mac Studio) (aaaaaa): It is waiting for your answer. Say "what\'s waiting?" to see its card.'] }, round);
+      assert.deepEqual(await on(light(t), "guide", "Pricing talk", ...words), { code: 0, said: ['Pricing talk (bbbbbb): Claude has read it. Say "what did Claude find?", then answer the spellings card.'] }, round);
+      assert.deepEqual(await on(light(t), "guide", "Session, 2026-10-19", ...words), { code: 0, said: ["Session, 2026-10-19 (0c0c0c) is done: nothing is left to do for it."] }, round);
+      assert.deepEqual(await on(light(t), "guide", "Coaching call Jane Doe", ...words), { code: 1, said: [NO_FIT] }, round);
+    }
     assert.deepEqual(t.waits, []);
     t.done();
   });
-  it("gives up after 60 minutes with its next step, and says when the video is no longer under way", async () => {
+  it("gives up after 60 minutes, at the end of its twelfth round, with its next step, and says when the video is no longer under way", async () => {
     const t = setup();
     dropIn(t, "Mac Studio", "Client Jane.mov");
-    assert.deepEqual(await on(light(t), "guide", "A video of 5 bytes", "tell"), { code: 0, said: ['A video of 5 bytes: It is still on its way after 60 minutes. It is coming into your drop folder. Wait for the "Ready" notice.'] });
-    assert.deepEqual(t.waits, Array(240).fill(15000));
+    assert.deepEqual(await on(light(t), "guide", "A video of 5 bytes", "tell", "12"), { code: 0, said: ['A video of 5 bytes: It is still on its way after 60 minutes. It is coming into your drop folder. Wait for the "Ready" notice.'] });
+    // Its 5 minutes, even for a file with no label yet: no round comes after the twelfth, so it needs no name for one.
+    assert.deepEqual(t.waits, Array(20).fill(15000));
     const gone = onWait(t, 2, () => rmSync(join(t.root, "Drop", "Mac Studio", "Client Jane.mov")));
     assert.deepEqual(await on(light(t, { wait: gone }), "guide", "A video of 5 bytes", "tell"), { code: 0, said: ['A video of 5 bytes is not under way any more. Say "what\'s next?" to see the ones that are.'] });
+    t.done();
+  });
+  /** A finished video whose reading has not come in, and is not over: on its way, at Claude's reading. */
+  const stillReading = (t) => episodeAs(t, { ...VIDEOS.read, record: { ...VIDEOS.read.record, reading: null } });
+  const STILL_READING = 'Pricing talk (bbbbbb): Still on its way. Claude is reading it. A notice comes when it is done; then say "what did Claude find?".';
+  /** The line for her chat that ends a round: the command it runs next, round `n`, for the video named `x`, in double quotes (`x` holding
+      no ", $, backtick or backslash, as every id and label Studio makes). */
+  const RUN_AGAIN = (x, n) => `For Claude: still on its way. Run this in the background next: guide "${x}" tell ${n}`;
+  const READ_ID = VIDEOS.read.id;
+  it("ends after 5 minutes with a video still on its way: says so with its next step, and has her chat run it again as round 2, by its id", async () => {
+    const t = setup();
+    stillReading(t);
+    for (const words of [["tell"], ["tell", "1"]]) {
+      const before = t.waits.length;
+      // Found by her words, named by its id: words that find it whatever it is called by then.
+      assert.deepEqual(await on(light(t), "guide", "Pricing talk", ...words), { code: 0, said: [STILL_READING, RUN_AGAIN(READ_ID, 2)] }, words.join(" "));
+      // Its 5 minutes, a look every 15 seconds: not the 60 minutes of all its rounds.
+      assert.deepEqual(t.waits.slice(before), Array(20).fill(15000), words.join(" "));
+    }
+    t.done();
+  });
+  it("has her chat run it again as the round after the one it was given, up to the twelfth", async () => {
+    const t = setup();
+    stillReading(t);
+    for (const n of [3, 11]) {
+      assert.deepEqual(await on(light(t), "guide", "Pricing talk", "tell", String(n)), { code: 0, said: [STILL_READING, RUN_AGAIN(READ_ID, n + 1)] }, String(n));
+    }
+    // The command it names finds the video.
+    assert.deepEqual(await on(light(t), "guide", READ_ID, "tell", "4"), { code: 0, said: [STILL_READING, RUN_AGAIN(READ_ID, 5)] });
+    t.done();
+  });
+  const LABEL = "Video of 20 Oct, 09:00 (Mac Studio)";
+  const IMPORTING = `${LABEL}: Still on its way. It is being imported, at reading the sound. Wait for the "Ready" notice.`;
+  /** The import of Client Jane.mov at work, at `bytes`, from now by the guide's clock: the video has its label. */
+  const importStarts = (t, bytes = 5) => statusOf(t, { import: "e1", video: "Client Jane.mov", label: LABEL, bytes, at: new Date(t.now()).toISOString() });
+  it("names a video in a drop folder by its label for the next round, never by the words that found it, and the next round finds it by its label in Episodes too", async () => {
+    const t = setup();
+    dropIn(t, "Mac Studio", "Client Jane.mov");
+    // Found by the name its size gives it; its import starts at the first look, and is still at work at the end of the round.
+    const r = await on(light(t, { wait: onWait(t, 1, () => importStarts(t)) }), "guide", "A video of 5 bytes", "tell");
+    assert.deepEqual(r, { code: 0, said: [IMPORTING, RUN_AGAIN(LABEL, 2)] });
+    assert.deepEqual(t.waits, Array(20).fill(15000));
+    // The command it names finds it while it is still being imported,
+    assert.deepEqual(await on(light(t), "guide", LABEL, "tell", "2"), { code: 0, said: [IMPORTING, RUN_AGAIN(LABEL, 3)] });
+    // and once it is in Episodes, where nothing is on its way: its next step at once.
+    rmSync(join(t.root, "Drop", "Mac Studio", "Client Jane.mov"));
+    episodeAs(t, { ...VIDEOS.waiting, record: { ...VIDEOS.waiting.record, video: { file: "Client Jane.mov", bytes: 5, seconds: 120, recorded: "2026-10-20", recordedFrom: "import" } } });
+    const before = t.waits.length;
+    assert.deepEqual(await on(light(t), "guide", LABEL, "tell", "3"), { code: 0, said: ['Video of 20 Oct, 09:00 (Mac Studio) (aaaaaa): It is waiting for your answer. Say "what\'s waiting?" to see its card.'] });
+    assert.equal(t.waits.length, before);
+    t.done();
+  });
+  it("goes on past 5 minutes with a video coming in that has no label yet, whose name changes as it grows, and ends at the look that sees its label", async () => {
+    const t = setup();
+    dropIn(t, "Mac Studio", "Client Jane.mov");
+    let n = 0;
+    const wait = async (ms) => {
+      await t.ctx.deps.wait(ms);
+      n += 1;
+      if (n === 10) dropIn(t, "Mac Studio", "Client Jane.mov", "the video");
+      if (n === 22) dropIn(t, "Mac Studio", "Client Jane.mov", "the whole video");
+      // In, at 15 bytes, the import takes it 6 minutes 30 seconds in.
+      if (n === 26) importStarts(t, 15);
+    };
+    const r = await on(light(t, { wait }), "guide", "A video of 5 bytes", "tell");
+    assert.deepEqual(r, { code: 0, said: [IMPORTING, RUN_AGAIN(LABEL, 2)] });
+    assert.deepEqual(t.waits, Array(26).fill(15000));
+    t.done();
+  });
+  /** Each shell that could read her chat's command, without its own start-up files, as far as this computer has it: a Mac has all
+      three, and the Linux that runs the tests on GitHub has no zsh, so its bash and sh read the command there. */
+  const SHELLS = [["/bin/zsh", ["-f", "-c"]], ["/bin/bash", ["-c"]], ["/bin/sh", ["-c"]]].filter(([path]) => existsSync(path));
+  const noShell = SHELLS.length ? false : "there is no /bin/zsh, /bin/bash or /bin/sh here to read the command back with";
+  it("gives her chat a command that each shell here reads back as exactly the label, in the quotes her guards take, and that finds the video in the next round", { skip: noShell }, async () => {
+    const NEXT = "For Claude: still on its way. Run this in the background next: guide ";
+    // Labels the import wrote, holding what a shell would read: a ' and a !, in double quotes; and quotes, a command in $( ) and in
+    // backticks, a backslash and a !, with no ', in single quotes.
+    for (const [label, quote] of [[`Video of 13 Dec, 10:40 (Sallie's laptop) !`, '"'], [`The "big" talk $(echo no) \`echo no\` \\ !`, "'"]]) {
+      const t = setup();
+      dropIn(t, "Mac Studio", "Client Jane.mov");
+      // The import at work, its status as fresh as it keeps it (a status 10 minutes old is one that stopped).
+      const atWork = () => statusOf(t, { import: "e1", video: "Client Jane.mov", label, at: new Date(t.now()).toISOString() });
+      atWork();
+      const r = await on(light(t), "guide", label, "tell");
+      assert.equal(r.said.length, 2, r.said.join("\n"));
+      assert.ok(r.said[1].startsWith(`${NEXT}${quote}`), r.said[1]);
+      // The command as her chat runs it, read by each shell, with printf in place of guide: printf prints each word it is given on a
+      // line of its own.
+      for (const [shell, flags] of SHELLS) {
+        const read = spawnSync(shell, [...flags, `printf '%s\\n' ${r.said[1].slice(NEXT.length)}`], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
+        assert.equal(read.status, 0, `${shell}: ${read.stderr}`);
+        assert.deepEqual(read.stdout.split("\n").slice(0, -1), [label, "tell", "2"], `${shell}: ${label}`);
+      }
+      // Those words find it in the next round.
+      atWork();
+      assert.deepEqual(await on(light(t), "guide", label, "tell", "2"), { code: 0, said: [r.said[0], r.said[1].replace(/tell 2$/, "tell 3")] });
+      t.done();
+    }
+  });
+  it("ends a round with only how it is getting on for a label that no quotes her guards take can hold, a ' with a $( ): no line for her chat", async () => {
+    const t = setup();
+    dropIn(t, "Mac Studio", "Client Jane.mov");
+    const ODD = `Sallie's "big" talk $(echo no) \`echo no\` \\ !`;
+    statusOf(t, { import: "e1", video: "Client Jane.mov", label: ODD, at: new Date(t.now()).toISOString() });
+    const r = await on(light(t), "guide", ODD, "tell");
+    assert.deepEqual(r, { code: 0, said: [`${ODD}: Still on its way. It is being imported, at reading the sound. Wait for the "Ready" notice.`] });
+    assert.deepEqual(t.waits, Array(20).fill(15000));
+    t.done();
+  });
+  it("says a video still coming in with no label after 60 minutes is still on its way, by the name it has then, and has her chat run it no more", async () => {
+    const t = setup();
+    dropIn(t, "Mac Studio", "Client Jane.mov");
+    const r = await on(light(t, { wait: onWait(t, 100, () => dropIn(t, "Mac Studio", "Client Jane.mov", "the video")) }), "guide", "A video of 5 bytes", "tell");
+    assert.deepEqual(r, { code: 0, said: ['A video of 9 bytes: It is still on its way after 60 minutes. It is coming into your drop folder. Wait for the "Ready" notice.'] });
+    assert.deepEqual(t.waits, Array(240).fill(15000));
+    t.done();
+  });
+  it("says in its twelfth round that the video is still on its way after 60 minutes, with its next step, and has her chat run it no more", async () => {
+    const t = setup();
+    stillReading(t);
+    const r = await on(light(t), "guide", "Pricing talk", "tell", "12");
+    assert.deepEqual(r, { code: 0, said: ['Pricing talk (bbbbbb): It is still on its way after 60 minutes. Claude is reading it. A notice comes when it is done; then say "what did Claude find?".'] });
+    assert.doesNotMatch(r.said.join("\n"), /For Claude/);
+    assert.deepEqual(t.waits, Array(20).fill(15000));
+    t.done();
+  });
+  it("says only that Claude has read it, as soon as it is seen, in any round: no line of how it is getting on, and none for her chat", async () => {
+    for (const words of [["tell"], ["tell", "5"], ["tell", "12"]]) {
+      const t = setup();
+      const found = stillReading(t);
+      // Read 2 minutes in: the eighth look sees it.
+      const r = await on(light(t, { wait: onWait(t, 8, () => rewrite(found.folder, { reading: READ("finished") })) }), "guide", "Pricing talk", ...words);
+      assert.deepEqual(r, { code: 0, said: ['Pricing talk (bbbbbb): Claude has read it. Say "what did Claude find?", then answer the spellings card.'] }, words.join(" "));
+      assert.deepEqual(t.waits, Array(8).fill(15000), words.join(" "));
+      t.done();
+    }
+  });
+  it("says at the end of a round the time left of Claude's reading at work, as the guide gives it then, or that it is taking longer than usual", async () => {
+    const t = setup();
+    const clip = episodeAs(t, { id: "e-20261020-c3c3c3", name: "2026-10-20 Studio tour (Mac Studio)", record: { kind: "short video", answer: ANSWERED, name: { text: "Studio tour", placeholder: false }, video: { file: "Studio tour.mov", bytes: 5, seconds: 2400, recorded: "2026-10-20", recordedFrom: "import" }, ...imported("10:30") } });
+    mkdirSync(progressFolder(t.home), { recursive: true });
+    writeFileSync(join(progressFolder(t.home), RATES), JSON.stringify({ "Asking Claude": 0.3 }));
+    // Its run holds the episode's lock, written fresh (as in the test of the time left above), and first asked Claude `ago` seconds before
+    // the round starts, by the guide's clock, which the round moves on 5 minutes.
+    const lock = lockOf(t.home, clip.name);
+    mkdirSync(dirname(lock), { recursive: true });
+    const asked = (ago) => {
+      writeFileSync(lock, JSON.stringify({ pid: 999999, command: "read", nonce: "n" }));
+      writeFileSync(join(episodeWork(t.home, clip.name), ASKING_FILE), JSON.stringify({ version: 1, nonce: "n", at: t.now() - ago * 1000 }));
+    };
+    const reading = light(t, { alive: (pid) => pid === 999999 });
+    const CLIP = (how) => `Studio tour (c3c3c3): Still on its way. Claude is reading it, ${how}. A notice comes when it is done; then say "what did Claude find?".`;
+    // 0.3 seconds for each of its 2400: 720 seconds. Asked a minute before the round, 6 minutes before its end: about 6 minutes left then.
+    asked(60);
+    assert.deepEqual((await on(reading, "guide", "Studio tour", "tell")).said, [CLIP("about 6 minutes left"), RUN_AGAIN("e-20261020-c3c3c3", 2)]);
+    // Asked 700 seconds before the round, 1000 before its end: past its 720 by more than a quarter of them.
+    asked(700);
+    assert.deepEqual((await on(reading, "guide", "Studio tour", "tell", "4")).said, [CLIP("and it is taking longer than usual"), RUN_AGAIN("e-20261020-c3c3c3", 5)]);
+    t.done();
+  });
+  it("gives the help for a round that is not a whole number from 1 to 12, and waits for nothing", async () => {
+    const t = setup();
+    stillReading(t);
+    for (const words of [["tell", "0"], ["tell", "13"], ["tell", "x"], ["tell", "1.5"], ["tell", "-1"], ["tell", "2", "3"]]) {
+      assert.deepEqual(await on(light(t), "guide", "Pricing talk", ...words), { code: 2, said: [HELP] }, words.join(" "));
+    }
+    assert.deepEqual(t.waits, []);
     t.done();
   });
 });

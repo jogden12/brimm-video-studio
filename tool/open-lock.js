@@ -42,8 +42,9 @@
 //
 // Step 5 lets edit.js through in one spelling only, the one the sandbox's excluded command takes: this Mac's node in double quotes, the
 // checkout's edit.js in double quotes, and one or more words (studio.js WORD), with nothing before it and nothing after; and not in the
-// background, but for her skill's `guide <label> tell` (R6). Any other command naming edit.js or the checkout's tool folder is
-// refused; any naming a gated place too, as a courtesy, since the sandbox holds it anyway; and any other runs in the sandbox.
+// background, but for her skill's `guide <label> tell [<n>]`, its round 1 to 12 (R6), and Reel Kit's wait. Any other command naming
+// edit.js or the checkout's tool folder is refused; any naming a gated place too, as a courtesy, since the sandbox holds it anyway;
+// and any other runs in the sandbox.
 import { lstatSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { promises as dns } from "node:dns";
@@ -157,8 +158,9 @@ function bashDecision(command, background, cwd, ctx) {
   if (typeof command !== "string") return deny(NOT_NAMED);
   const start = editStart(ctx, { quotedOnly: true });
   if (start && new RegExp(`^${start}(?: ${WORD})+$`).test(command)) {
-    // In the background: only the waits her chat is told of when they end, guide's tell and Reel Kit's wait (her skill runs both so).
-    if (!background || new RegExp(`^${start} (?:guide ${WORD} tell|reelkit wait ${WORD}(?: [0-9a-z]+-(?:main|reel-[1-9][0-9]*)-v[1-9][0-9]*)?)$`).test(command)) return allow("BRIMM Video Studio's own command");
+    // In the background: only the waits her chat is told of when they end, guide's tell, with its round as the line that ends a round
+    // names it, and Reel Kit's wait (her skill runs both so).
+    if (!background || new RegExp(`^${start} (?:guide ${WORD} tell(?: (?:[1-9]|1[0-2]))?|reelkit wait ${WORD}(?: [0-9a-z]+-(?:main|reel-[1-9][0-9]*)-v[1-9][0-9]*)?)$`).test(command)) return allow("BRIMM Video Studio's own command");
     return deny(RUN_ALONE);
   }
   // The command as written, and its words with quotes and backslashes taken off, as the shell would run them.

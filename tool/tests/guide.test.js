@@ -4,11 +4,15 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { OPS, OPS_APP, NOT_SET_UP, ZOOM_WORDS, dropWords, dropUnreadable, noteKindOf, opsNext, noteAfter, opsText } from "../guide.js";
 import { AIRDROP, nextFor, ordered, findIn, overviewLines, videoLines, NOTHING_UNDER_WAY, NO_FIT, signatureOf, WAIT_MS, POLL_MS } from "../guide.js";
-import { readyIn, roughIn, READING_STEPS, apart, COMING } from "../guide.js";
+import { readyIn, roughIn, readingIn, readingLeftOf, READING_GRACE_S, READING_STEPS, apart, COMING } from "../guide.js";
 import { APP_NOT_SET_UP, COPY_STEP, copyIn } from "../guide.js";
 import { NOT_SET_UP as APP_SAYS } from "../app.js";
 import { TELL_MS, TELL_POLL_MS, trailOf, follow, told, stillLine } from "../guide.js";
+import { UPDATE_MS, TELL_ROUNDS, progressLine, AGAIN, FOR_CLAUDE, namedBySize } from "../guide.js";
 import { WORK_COPY_STEP } from "../workcopy.js";
+import { FOR_CLAUDE as KIT_FOR_CLAUDE } from "../reel-kit-commands.js";
+import { guardDecision } from "../studio.js";
+import { CHECKOUT, EDIT, NODE } from "./guard-cases.js";
 
 const AT = "2026-10-25T12:00:00-05:00";
 const LATER = "2026-10-26T09:00:00-05:00";
@@ -202,6 +206,13 @@ const STAGE_ROWS = [
   [{ readingsOff: true, reading: "none" }, "readings-off", "Readings are off on this Mac: ask Jason."],
   [{ reading: "running" }, "reading", 'Claude is reading it. A notice comes when it is done; then say "what did Claude find?".'],
   [{ reading: "none" }, "reading", 'Claude is reading it. A notice comes when it is done; then say "what did Claude find?".'],
+  // While Claude reads it (edit.js guideReading): the time left, from when its run first asked Claude (reading.js askedAt) and this Mac's speed;
+  // once it is well past its usual time, that it is taking longer than usual; and no time while either is not known.
+  [{ reading: "running", readingLeft: 180, readingOver: false }, "reading", 'Claude is reading it, about 3 minutes left. A notice comes when it is done; then say "what did Claude find?".'],
+  [{ reading: "running", readingLeft: 20, readingOver: false }, "reading", 'Claude is reading it, less than a minute left. A notice comes when it is done; then say "what did Claude find?".'],
+  [RAW({ reading: "running", readingLeft: 252, readingOver: false }), "reading", 'Claude is reading it, about 4 minutes left. A notice comes when it is done; then say "what did Claude find?".'],
+  [{ reading: "running", readingLeft: null, readingOver: true }, "reading", 'Claude is reading it, and it is taking longer than usual. A notice comes when it is done; then say "what did Claude find?".'],
+  [{ reading: "running", readingLeft: null, readingOver: false }, "reading", 'Claude is reading it. A notice comes when it is done; then say "what did Claude find?".'],
   [RAW({ reading: "later", readsAt: "10:58" }), "reading-later", "Claude starts reading it about 10:58, once the import has checked its copies. A notice comes when it is done."],
   [RAW({ reading: "later", readsAt: "10:58", roughAt: "11:15" }), "reading-later", "Claude starts reading it about 10:58, once the import has checked its copies. Its rough cut is ready about 11:15. A notice comes when it is done."],
   [{ reading: "failed" }, "reading-failed", 'Claude\'s reading of it did not finish. Say "how far is it?" to see why.'],
@@ -227,6 +238,8 @@ const STAGE_ROWS = [
   [{ ...SESSION(), elsewhere: true, mac: "Mac Studio" }, "open-elsewhere", "It is open on the Mac Studio. Carry on there."],
   [{ ...SESSION({ choice: null }), onOtherMac: true, mac: "Mac Studio" }, "on-other-mac", "It is on the Mac Studio. Carry on there."],
   [{ ...SESSION(), reading: "running" }, "session-reading", 'Claude is reading its teachings. A notice comes when it is done; then say "what did Claude find?".'],
+  // A session's reading is not timed: its words stay as they are, whatever time is given.
+  [{ ...SESSION(), reading: "running", readingLeft: 180, readingOver: false }, "session-reading", 'Claude is reading its teachings. A notice comes when it is done; then say "what did Claude find?".'],
   [{ ...SESSION({ teachingsOn: false }), reading: "none" }, "session-off", OFF],
   [{ ...SESSION(), reading: "failed" }, "reading-failed", 'Claude\'s reading of it did not finish. Say "how far is it?" to see why.'],
   [SESSION({ undecided: 3 }), "session-decide", 'Keep, drop or change each of its principles and Reel ideas. Say "show me the principles".'],
@@ -873,6 +886,42 @@ describe("the times the guide gives", () => {
     assert.equal(roughIn({ "Asking Claude": 0.31, "Making the rough cut": 0.12 }, undefined), null);
     assert.equal(roughIn({}, 2400), null);
   });
+  it("give a reading's time by what the video is: a raw video's with its rough cut, a finished video's and an iPhone clip's Claude's call alone; none for a session, a kind not known, or while a speed or the length is not known", () => {
+    const rates = { "Asking Claude": 0.3, "Making the rough cut": 0.12 };
+    assert.equal(readingIn(rates, 600, "raw"), 252);
+    assert.equal(readingIn(rates, 600, "raw"), roughIn(rates, 600));
+    assert.equal(readingIn(rates, 600, "short video"), 180);
+    assert.equal(readingIn(rates, 600, "finished"), 180);
+    assert.equal(readingIn({ "Asking Claude": 0.3 }, 600, "short video"), 180);
+    for (const [speeds, seconds, kind] of [
+      [rates, 600, "session"], [rates, 600, null], [rates, 600, "film"],
+      [{}, 600, "raw"], [{}, 600, "short video"], [{ "Asking Claude": 0.3 }, 600, "raw"], [{ "Making the rough cut": 0.12 }, 600, "finished"],
+      [rates, 0, "short video"], [rates, 0, "raw"], [rates, undefined, "finished"], [rates, -5, "short video"],
+      [{ "Asking Claude": 0 }, 600, "finished"], [{ "Asking Claude": "fast" }, 600, "short video"], [{ "Asking Claude": null }, 600, "finished"]
+    ]) assert.equal(readingIn(speeds, seconds, kind), null, JSON.stringify([speeds, seconds, kind]));
+  });
+  it("say a reading is taking longer than usual once it is past its usual time by more than 2 minutes or a quarter of that time, whichever is more, and until then give the time left of it, less than a minute once it is past", () => {
+    assert.equal(READING_GRACE_S, 120);
+    // A reading of 3 minutes: 2 minutes past it is more than a quarter of it. Each side of the line.
+    assert.deepEqual(readingLeftOf(180, 0), { readingLeft: 180, readingOver: false });
+    assert.deepEqual(readingLeftOf(180, 60), { readingLeft: 120, readingOver: false });
+    assert.deepEqual(readingLeftOf(180, 59.6), { readingLeft: 120, readingOver: false });
+    assert.deepEqual(readingLeftOf(180, 180), { readingLeft: 0, readingOver: false });
+    assert.deepEqual(readingLeftOf(180, 300), { readingLeft: 0, readingOver: false });
+    assert.deepEqual(readingLeftOf(180, 301), { readingLeft: null, readingOver: true });
+    // A reading of 1000 seconds: a quarter of it, 250 seconds, is more than 2 minutes.
+    assert.deepEqual(readingLeftOf(1000, 1250), { readingLeft: 0, readingOver: false });
+    assert.deepEqual(readingLeftOf(1000, 1251), { readingLeft: null, readingOver: true });
+    // A reading of 8 minutes, where the two are the same; and one of no time at all, which runs 2 minutes past it.
+    assert.deepEqual(readingLeftOf(480, 600), { readingLeft: 0, readingOver: false });
+    assert.deepEqual(readingLeftOf(480, 601), { readingLeft: null, readingOver: true });
+    assert.deepEqual(readingLeftOf(0, 120), { readingLeft: 0, readingOver: false });
+    assert.deepEqual(readingLeftOf(0, 121), { readingLeft: null, readingOver: true });
+    // No time while either is not known, or how long it has taken is less than none (this Mac's clock was set back).
+    for (const [usual, elapsed] of [[null, 60], [undefined, 60], [Number.NaN, 60], [-1, 60], [180, null], [180, undefined], [180, Number.NaN], [180, -1], [180, Infinity]]) {
+      assert.deepEqual(readingLeftOf(usual, elapsed), { readingLeft: null, readingOver: false }, `${usual}, ${elapsed}`);
+    }
+  });
   it("give the working copy's time from the speed progress.js learned for its step, and none while the speed or the length is not known", () => {
     assert.equal(COPY_STEP, "Making the video for HyperFrames");
     assert.equal(COPY_STEP, WORK_COPY_STEP);
@@ -933,8 +982,10 @@ describe("what guide tell says", () => {
   const sessionRead = at({ ...BASE, ...SESSION({ undecided: 2 }) });
   const ops = at({ ...BASE, handoff: OPS_HANDOFF });
   const done = at({ ...BASE, ...SESSION({ choice: "transcript only" }) });
-  it("waits up to 60 minutes, looking every 15 seconds, and follows a video from its drop folder into Episodes by its file, which it never says", () => {
-    assert.deepEqual([TELL_MS, TELL_POLL_MS], [3600000, 15000]);
+  it("waits up to 5 minutes a round and 12 rounds at most, 60 minutes in all, looking every 15 seconds, and follows a video from its drop folder into Episodes by its file, which it never says", () => {
+    assert.deepEqual([UPDATE_MS, TELL_ROUNDS, TELL_MS, TELL_POLL_MS], [300000, 12, 3600000, 15000]);
+    // The 60 minutes its last round says it waited are those of its rounds.
+    assert.equal(TELL_ROUNDS * UPDATE_MS, TELL_MS);
     const ep = at({ ...BASE, id: "e-20261020-aaaaaa", source: JANE, at: 2 });
     const older = at({ ...BASE, id: "e-20261014-bbbbbb", source: JANE, at: 1 });
     const ID = "e-20261020-aaaaaa";
@@ -984,6 +1035,45 @@ describe("what guide tell says", () => {
       [done, done, done, "Pricing talk (3fa9c1) is done: nothing is left to do for it."]
     ]) assert.equal(told(was, seen, now), want, JSON.stringify([was.next.stage, now && now.next.stage]));
     assert.equal(stillLine(arriving), 'A video of 5 bytes: It is still on its way after 60 minutes. It is coming into your drop folder. Wait for the "Ready" notice.');
+  });
+  it("says of a video still on its way at the end of a round that it is, with its next step and any time left that gives; then the line for her chat to run it again as the next round", () => {
+    const timed = at({ ...BASE, reading: "running", readingLeft: 180, readingOver: false });
+    const over = at({ ...BASE, reading: "running", readingLeft: null, readingOver: true });
+    for (const [item, want] of [
+      [arriving, 'A video of 5 bytes: Still on its way. It is coming into your drop folder. Wait for the "Ready" notice.'],
+      [reading, 'Pricing talk (3fa9c1): Still on its way. Claude is reading it. A notice comes when it is done; then say "what did Claude find?".'],
+      [timed, 'Pricing talk (3fa9c1): Still on its way. Claude is reading it, about 3 minutes left. A notice comes when it is done; then say "what did Claude find?".'],
+      [over, 'Pricing talk (3fa9c1): Still on its way. Claude is reading it, and it is taking longer than usual. A notice comes when it is done; then say "what did Claude find?".']
+    ]) assert.equal(progressLine(item), want, item.next.stage);
+    // The command her chat runs next names the video as the round last saw it, by words the next round finds it by, whatever words found
+    // it in this one: its id, or, in a drop folder, its label. Each is one word as her guards take one (studio.js WORD), which a shell
+    // reads back as it is: in double quotes, as every id and label Studio makes can be, the labels of Sallie's laptop among them.
+    assert.equal(AGAIN(reading, 1), 'For Claude: still on its way. Run this in the background next: guide "e-20261020-3fa9c1" tell 2');
+    assert.equal(AGAIN(importing, 11), 'For Claude: still on its way. Run this in the background next: guide "Video of 20 Oct, 15:00 (Mac Studio)" tell 12');
+    const labelled = (name) => at({ ...importing.facts, name, aliases: [name] });
+    const LAPTOP = "Video of 13 Dec, 10:40 (Sallie's laptop)";
+    assert.equal(AGAIN(labelled(LAPTOP), 1), `For Claude: still on its way. Run this in the background next: guide "${LAPTOP}" tell 2`);
+    // A label holding what a shell reads inside double quotes (a ", a $, a backtick or a backslash), and no ': in single quotes.
+    const SHELLY = 'The "big" talk $(echo no) `echo no` \\ !';
+    assert.equal(AGAIN(labelled(SHELLY), 2), `For Claude: still on its way. Run this in the background next: guide '${SHELLY}' tell 3`);
+    // A label neither can hold, with a ' as well, or with a line break: no line for her chat, so the round ends with the line before it.
+    for (const odd of [`Sallie's "big" talk $(echo no) \`echo no\``, "Video of 13 Dec, 10:40\n(Mac Studio)", "Video of 13 Dec, 10:40\r(Mac Studio)"]) {
+      assert.equal(AGAIN(labelled(odd), 2), null, JSON.stringify(odd));
+    }
+    // Her guard lets each command through whole, in the background, as her skill runs it: this Mac's node and edit.js, then its words.
+    for (const item of [reading, labelled(LAPTOP), labelled(SHELLY)]) {
+      const line = AGAIN(item, 1);
+      const command = `${EDIT} ${line.slice(line.indexOf("next: ") + "next: ".length)}`;
+      const asked = { tool_name: "Bash", tool_input: { command, description: "x", run_in_background: true } };
+      assert.deepEqual(guardDecision(asked, { checkout: CHECKOUT, node: NODE }), { decision: "allow", reason: "BRIMM Video Studio's own command" }, command);
+    }
+    // A line for her chat, which her skill tells by how it starts and never says to her, as it tells Reel Kit's.
+    assert.equal(FOR_CLAUDE, KIT_FOR_CLAUDE);
+    assert.ok(AGAIN(reading, 1).startsWith(FOR_CLAUDE));
+  });
+  it("knows a file in a drop folder with no label yet only by a name its size gives it, and any other video by its label or its id", () => {
+    const grown = at({ ...arriving.facts, name: "A video of 9 bytes", source: { ...JANE, bytes: 9 } });
+    assert.deepEqual([arriving, grown, importing, waiting, reading].map(namedBySize), [true, true, false, false, false]);
   });
   it("keeps waiting while a finish copies, and says in one line that its hand-off is ready as soon as it is written, not when its late check has been made", () => {
     const RAW_HANDOFF = { ...OPS_HANDOFF, kind: "raw" };

@@ -797,8 +797,9 @@ describe("her skill, and the card she answers what a video is on (spec 2026-10-2
       "(`finish` once she has said yes, `kind` when Claude reads on, opening an episode in HyperFrames when its video is being made, `ask`)",
       "tell her in plain words how long it takes, as the command says, with its time, and that she can carry on; never send her to the progress panel to watch it",
       'Then, without asking her, run `guide "<video>" tell` in the background (the Bash tool\'s run_in_background), once per video, never Monitor, and say "I\'ll tell you here when it is done."',
-      "When it ends, tell her its one line in plain words, and its next step",
-      "For a finish that is that the hand-off is ready, which is shown in Finder, and then its step in BRIMM Ops",
+      // A wait that ends with a For Claude line has her chat run the next round (the test below); the one line is of a wait with none.
+      "When it ends with no For Claude line, tell her its one line in plain words, and its next step",
+      "For a finish, its next step is that the hand-off is ready, which is shown in Finder, and then its step in BRIMM Ops",
       "the finish goes on checking Dropbox's copies for a quarter of an hour, which she need not wait for",
       "If it says the finish wrote no hand-off, or that Claude's reading did not finish, tell her so, and offer to run `status` to see why",
       'Making a Reel ("Make Reel 2") is the exception: the guide does not see a Reel\'s video being made, so tell her what it says, and that "how far is it?" says when it is done'
@@ -813,6 +814,28 @@ describe("her skill, and the card she answers what a video is on (spec 2026-10-2
     const step = sectionOf(skill, "## In HyperFrames, to hand it off").split("\n").find((line) => line.startsWith("4. "));
     assert.ok(step.includes('Once `--yes` has started it, tell her what it says of when the hand-off will be ready and that she can carry on, and go on as "Guide her" says for work in the background: `guide "<episode>" tell` tells her here when the hand-off is ready, and the finish goes on checking Dropbox\'s copies a quarter of an hour longer, which she need not wait for'), step);
     assert.ok(step.includes("When it says it showed the hand-off in Finder, tell her it waits in BRIMM Ops."), "the old sentence stays");
+  });
+  it("has each line that runs the wait in the background pass on a round's update and run the next round as it is named, in both skills (Jason, 13 December 2026)", () => {
+    // A round of `guide "<video>" tell` waits up to 5 minutes. One that ends with the video still on its way says so, with its next step, then a
+    // "For Claude:" line that names the next round (guide.js progressLine and AGAIN). Each line of the skill that runs the wait in the background
+    // says, in these words, to tell her the line before it and run that command as it is, and that it is the same wait, which "once per video"
+    // does not stop. A wait that ends with no such line is told as its one line, as before. Both skills, with no line added.
+    const AGAIN = 'When it ends with a For Claude line, tell her the line before it in plain words, then run the command that line gives after "next:", exactly as written, in the background, without asking; never say the For Claude line.';
+    const SAME = 'That run is the same wait going on, so "once per video" allows it.';
+    for (const name of ["SKILL.md", "SKILL-open.md"]) {
+      const text = readFileSync(new URL(`../studio/${name}`, import.meta.url), "utf8");
+      const lines = text.split("\n");
+      const runs = lines.filter((line) => line.includes('run `guide "<video>" tell` in the background'));
+      assert.equal(runs.length, 2, `${name}: the line for "Tell me when it's ready" and the one for work in the background`);
+      for (const line of runs) {
+        assert.ok(line.includes(`${AGAIN} ${SAME}`), `${name}: ${line}`);
+        assert.ok(line.indexOf("once per video, never Monitor") < line.indexOf(AGAIN), `${name}: after the rule it makes room in`);
+      }
+      assert.ok(lines.includes("- When it ends with no For Claude line, tell her its one line in plain words; if it says the video is ready, show its card. If it says it is still on its way, offer to wait again."), name);
+      assert.ok(runs[1].endsWith(`${SAME} When it ends with no For Claude line, tell her its one line in plain words, and its next step.`), runs[1]);
+      assert.ok(!text.includes("When it ends, tell her its one line"), `${name}: no line says one line of a wait that ends with two`);
+      assert.ok(lines.length < 270, `${name}: ${lines.length} lines`);
+    }
   });
   it("tells her what to offer at the guide's HyperFrames steps, that the video for HyperFrames posts no notice, and offers HyperFrames for a raw video edited in Final Cut before (plan PR 10, Phase 2)", () => {
     const guide = sectionOf(skill, "## Guide her");
@@ -2016,7 +2039,8 @@ describe("her skill's words for the local working folder, in both locks (Phase 3
       });
       it("says what a finish of a video kept on this Mac does about Dropbox's check, in both places", () => {
         const lines = text.split("\n");
-        const guideAt = lines.findIndex((line) => line.startsWith("- If it says the finish wrote no hand-off"));
+        // The bullet that says it; since 13 December 2026 it opens with a finish's step, which the line before it had no room left for.
+        const guideAt = lines.findIndex((line) => line.startsWith("- ") && line.includes(" If it says the finish wrote no hand-off"));
         assert.ok(guideAt >= 0 && lines[guideAt + 1] === "- A video kept on this Mac: the finish ends at the hand-off, and Studio checks Dropbox's copies by itself about 15 minutes later; nothing she does waits for it, a spelling included.", name);
         const stepAt = lines.findIndex((line) => line.startsWith("4. ") && line.includes("a quarter of an hour longer, which she need not wait for."));
         assert.ok(stepAt >= 0 && lines[stepAt + 1] === "   For a video kept on this Mac, Studio checks them by itself about 15 minutes later, and nothing she does waits for it.", name);

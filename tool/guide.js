@@ -170,7 +170,11 @@ export function opsText(handoff, step, again, note, local = false) {
       a conflict or a session to settle first, so that its step stays that Mac's even once a hand-off is written; `readingsOff`, when this Mac reads none;
       `local`, when its record keeps its files on a Mac (`local`, Phase 3), so that its hand-off's "taken" step has no "Make online-only" after it (opsText).
     - `reading`: "done", "running", "failed", "later" (at `readsAt`, once the import has checked its copies) or "none". `roughAt`
-      is, for a raw video whose reading waits (`later`), the time its rough cut should be ready, "" when not known.
+      is, for a raw video whose reading waits (`later`), the time its rough cut should be ready, "" when not known. While it is
+      "running", for a video that is not a session: `readingLeft`, the seconds left of Claude's reading (readingIn, counted from when its
+      run first asked Claude: reading.js askedAt), null when not known or once it is `readingOver`; and `readingOver`, once the reading has
+      run past its usual time by more than 2 minutes or a quarter of that time, whichever is more (readingLeftOf), when it is said to be
+      taking longer than usual.
       `offersAnswered`, once the spellings card is answered; `v2`, when this Mac hands off version 2; `app`, when this Mac's settings turn
       the app (HyperFrames) on.
     - For a raw video: `placeholder`, while its name is still to be given; `editedInFinalCut`, when a part of it was shown in Final Cut
@@ -270,6 +274,33 @@ export function roughIn(rates, seconds) {
   const speeds = READING_STEPS.map((step) => rates[step]);
   if (!(seconds > 0) || !speeds.every((s) => Number.isFinite(s) && s > 0)) return null;
   return Math.round(speeds.reduce((sum, s) => sum + s * seconds, 0));
+}
+
+/** Seconds Claude's reading of a video `seconds` long takes, by what it is (`kind`, as the record keeps it) and the speeds this Mac
+    measured (`rates`, progress.js readRates), rounded: a raw video's runs to its rough cut (roughIn); a finished video's and an iPhone
+    clip's ("short video") is its Claude call alone, since neither makes a rough cut. Null for a session, whose reading is of its
+    teachings and is not timed, for a kind not known, and while a speed it needs, or the video's length, is not known. */
+export function readingIn(rates, seconds, kind) {
+  if (kind === "raw") return roughIn(rates, seconds);
+  if (kind !== "finished" && kind !== "short video") return null;
+  const speed = rates[READING_STEPS[0]];
+  return seconds > 0 && Number.isFinite(speed) && speed > 0 ? Math.round(speed * seconds) : null;
+}
+
+/** How far past its usual time a reading may run, at the least, before it is said to be taking longer than usual (readingLeftOf): 2 minutes,
+    or a quarter of its usual time when that is more. */
+export const READING_GRACE_S = 2 * 60;
+
+/** How far Claude's reading of a video has got, for the guide (VideoFacts): { readingLeft, readingOver }, from the seconds such a reading takes
+    on this Mac (`usual`, readingIn's) and the seconds since its run first asked Claude (`elapsed`). `readingLeft` is the seconds left of that
+    time, never fewer than none, so that from its end until it is over less than a minute is said to be left (Jason accepted this, 13 December
+    2026). `readingOver` once the reading has run past that time by more than READING_GRACE_S or a quarter of that time, whichever is more:
+    then no time is left to say (`readingLeft` null). No time (null, false) while either is not known, or when `elapsed` is less than none (this
+    Mac's clock was set back since Claude was asked). */
+export function readingLeftOf(usual, elapsed) {
+  if (!Number.isFinite(usual) || usual < 0 || !Number.isFinite(elapsed) || elapsed < 0) return { readingLeft: null, readingOver: false };
+  const over = elapsed > usual + Math.max(READING_GRACE_S, usual / 4);
+  return { readingLeft: over ? null : Math.max(0, Math.round(usual - elapsed)), readingOver: over };
 }
 
 /** The step of the working copy's run whose speed progress.js learns, as it learns the reading's (workcopy.js WORK_COPY_STEP, which a
@@ -630,7 +661,9 @@ function videoNext(facts, notes, now) {
     if (facts.readingsOff) return toDo("readings-off", "Readings are off on this Mac: ask Jason.");
     if (facts.reading === "later") return toDo("reading-later", `Claude starts reading it about ${facts.readsAt}, once the import has checked its copies.${facts.roughAt ? ` Its rough cut is ready about ${facts.roughAt}.` : ""} A notice comes when it is done.`);
     if (facts.reading === "failed") return toDo("reading-failed", READING_FAILED);
-    return toDo("reading", 'Claude is reading it. A notice comes when it is done; then say "what did Claude find?".');
+    // While Claude is at it: the time left, or, well past its usual time, that it is taking longer than usual; no time while it is not known.
+    const howFar = facts.reading !== "running" ? "" : facts.readingOver === true ? ", and it is taking longer than usual" : Number.isFinite(facts.readingLeft) ? `, ${aboutLeft(facts.readingLeft)} left` : "";
+    return toDo("reading", `Claude is reading it${howFar}. A notice comes when it is done; then say "what did Claude find?".`);
   }
   if (!facts.offersAnswered) return toDo("spellings", 'Claude has read it. Say "what did Claude find?", then answer the spellings card.');
   if (raw && facts.placeholder) return toDo("name", 'It needs its name before it is finished. Say "call it", then the name.');
@@ -843,9 +876,25 @@ export const COMING = ["arriving", "importing", "reading-later", "reading", "ses
 export const signatureOf = (items) =>
   JSON.stringify(items.filter(({ next }) => !next.done).map(({ facts, next }) => JSON.stringify([facts.id, next.stage, facts.drop ? facts.drop.step : ""])).sort());
 
-/** How long `guide tell` waits at most for a video's next point, in the background, and how often it looks again in that time. */
+/** How long one round of `guide tell` waits at most for a video's next point, in the background, and how many rounds her chat runs at
+    most: the round is the number its command ends with (`tell <n>`). A round that ends with the video still on its way says so
+    (progressLine), and gives her chat the command for the next round (AGAIN) when the video's name can be quoted as her guards take
+    it, so that she hears how it is getting on every 5 minutes; the last says instead that it is still on its way after all of them
+    (stillLine). A round goes on past UPDATE_MS while the video is known only by the name its size gives it (namedBySize), up to
+    TELL_MS. */
+export const UPDATE_MS = 5 * 60 * 1000;
+export const TELL_ROUNDS = 12;
+
+/** How long the rounds of `guide tell` wait in all, at most, which the last one says it waited (stillLine): TELL_ROUNDS of UPDATE_MS,
+    as a test holds it, and as long as a round waits for a file in a drop folder to have a label (namedBySize); and how often a round
+    looks again. */
 export const TELL_MS = 60 * 60 * 1000;
 export const TELL_POLL_MS = 15000;
+
+/** What a line for her chat starts with, which her skill never says to her: Reel Kit's (reel-kit-commands.js FOR_CLAUDE, which a test
+    holds this to). It is not imported from there: that module leads back to this one (through app.js), and would bring all of Reel
+    Kit's commands into the guide. */
+export const FOR_CLAUDE = "For Claude: ";
 
 /** What `guide tell` follows a video by (Trail), from what is read of it (`facts.source`, never said): the Mac whose drop folder
     it is or was in, and its file's name and size; and its record's id once it has one. In a drop folder, also whether the file
@@ -907,6 +956,31 @@ export function told(was, seen, now) {
   return `${facts.name}: ${next.text}`;
 }
 
-/** What `guide tell` says of a video still on its way after TELL_MS: so, and its next step. It may have moved on meanwhile, from
-    coming in to being imported, or from waiting for its reading to being read. */
+/** What `guide tell` says of a video still on its way after TELL_MS: at the end of its last round (TELL_ROUNDS), or of a round that
+    waited that long for a file in a drop folder to have a label (namedBySize). So, and its next step. It may have moved on meanwhile,
+    from coming in to being imported, or from waiting for its reading to being read. */
 export const stillLine = ({ facts, next }) => `${facts.name}: It is still on its way after ${TELL_MS / 60000} minutes. ${next.text}`;
+
+/** What a round of `guide tell` before the last says of a video still on its way at its end: so, and its next step as the guide says it
+    then, with the time left it gives (an import's, a reading's, the video for HyperFrames'), or that a reading is taking longer than
+    usual. AGAIN comes after it. */
+export const progressLine = ({ facts, next }) => `${facts.name}: Still on its way. ${next.text}`;
+
+/** Whether `guide tell` knows a video only by the name its size gives it: a file in a drop folder with no label yet (no `aliases`, as
+    apart reads them), still coming in, or in but not yet taken by the import. That name changes as the file grows, and once the
+    import labels it, so no later round could find the video by it: a round goes on until the video has a label or an id. */
+export const namedBySize = ({ facts }) => Boolean(facts.drop) && !facts.aliases.length;
+
+/** The line for her chat after progressLine, at the end of round `round`: the command it runs next, in the background, as the next
+    round. It names the video as the round last saw it (`seen`) by words the next round finds it by, whatever words found it in this
+    one: its id, or in a drop folder its label, which stays one of its aliases in Episodes. Her chat runs the line as it is, and a
+    label is the import's, read from a file, so the name is one word as her guards take one (studio.js WORD), which a shell reads back
+    as it is, with nothing in it read as a command: in double quotes when it holds no ", $, backtick, backslash or line break, as
+    every id and label Studio makes can be, those of Sallie's laptop too; else in single quotes when it holds no ' and no line break.
+    A name that neither can hold gets no line (null): the round ends with progressLine alone, which her skill answers as a line with
+    no For Claude line after it. */
+export const AGAIN = (seen, round) => {
+  const name = seen.facts.id || seen.facts.name;
+  const word = !/["$`\\\r\n]/.test(name) ? `"${name}"` : !/['\r\n]/.test(name) ? `'${name}'` : null;
+  return word === null ? null : `${FOR_CLAUDE}still on its way. Run this in the background next: guide ${word} tell ${round + 1}`;
+};

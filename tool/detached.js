@@ -13,7 +13,7 @@ import { episodeWork, settingsFile } from "./settings.js";
 import { caffeinate, thisCheckout } from "./filing.js";
 import { isRunning } from "./run.js";
 
-/** The lock of an episode on this Mac, which a detached run holds while it works: { pid, command }. */
+/** The lock of an episode on this Mac, which a detached run holds while it works: { pid, command, nonce }. */
 export const lockOf = (home, folder) => join(episodeWork(home, folder), "episode.lock");
 
 /** The result a detached command left for an episode on this Mac. */

@@ -107,7 +107,7 @@ import { GRAPHIC_CUE_KINDS, SHOT_KINDS, graphicCuesOf, graphicCuesOfPlan, graphi
 import { handoffText, handoffFault } from "./handoff.js";
 import { buildHandoffV2, handoffFaultV2, VERSION_2 } from "./handoff-v2.js";
 import { findPrograms, askAgain, askBlocked, clockAt, facesIn, importHold, keptList, banner } from "./unedited.js";
-import { readEpisodeNow, accountOf, askReelCues, READ_KINDS, READ_HOLD_MS, READ_LOOK_MS, rulesPlanKept } from "./reading.js";
+import { readEpisodeNow, accountOf, askReelCues, askedAt, READ_KINDS, READ_HOLD_MS, READ_LOOK_MS, rulesPlanKept } from "./reading.js";
 import { approve, EDITS } from "./sessions.js";
 import { ITEM_LISTS, CHECK_NAMES, SESSION_LABEL, SESSION_NAME_MOST, accountWhy, teachingsWhy, sessionReading, readTeachings, itemsOf, seenFrom, sessionSeen, herWordsName, isFilesName, isTeachingsName, isTeachingsFile, principleLines, recurringLine, ideaLines, takenLines } from "./teachings.js";
 import { isMedia } from "./lib.js";
@@ -125,7 +125,7 @@ import { NO_RECEIPT, cardOf, expectedAnswers, notSessionCardOf, receiptWhy, sess
 import { isRunning, lastLine, lockFile, runProgram } from "./run.js";
 import { DOWNLOADS_SAY_MS, LOOK_ASKED, LOOK_AT_WORK, UNSEEN_MS, accessLine, blocksDrop, saysInEpisodes, saysInOverview, stepLine, findingOf, lookerOf, placeWordsOf, readAccess, switchFor } from "./access.js";
 import { askDialog } from "./dialog.js";
-import { NOT_SET_UP, OPS_APP, ZOOM_WORDS, WAIT_MS, POLL_MS, dropWords, dropUnreadable, noteAfter, nextFor, ordered, findIn, overviewLines, videoLines, signatureOf, readyIn, roughIn, copyIn, apart, COMING, TELL_MS, TELL_POLL_MS, trailOf, follow, told, stillLine, reelKitEdits, kitOfferCard, NEXT_CARD } from "./guide.js";
+import { NOT_SET_UP, OPS_APP, ZOOM_WORDS, WAIT_MS, POLL_MS, dropWords, dropUnreadable, noteAfter, nextFor, ordered, findIn, overviewLines, videoLines, signatureOf, readyIn, roughIn, readingIn, readingLeftOf, copyIn, apart, COMING, UPDATE_MS, TELL_ROUNDS, TELL_MS, TELL_POLL_MS, trailOf, follow, told, stillLine, progressLine, AGAIN, namedBySize, reelKitEdits, kitOfferCard, NEXT_CARD } from "./guide.js";
 import { reelKitReady } from "./reel-kit-install.js";
 import { readGuideNotes, writeGuideNotes } from "./guide-note.js";
 import { STEPS as PROMPT_STEPS, cardFor as promptCardFor, likeCard, notHereLine, notHereList, stepCard } from "./prompts.js";
@@ -187,13 +187,20 @@ export const HELP = `The command line for episodes on this Mac. Claude runs it f
                                         BRIMM Ops app, or wait up to 90 seconds for a change in
                                         what the guide says: at once when no video is coming in, being imported, being
                                         read or having its video for HyperFrames made
-  node edit.js guide "<video>" done <step> | finished | show | tell
+  node edit.js guide "<video>" done <step> | finished | show | tell [<n>]
                                         note on this Mac that she did its step in BRIMM Ops (only the step that
                                         comes next), that she is done with the video, or show in Finder what its step needs.
-                                        With tell, wait up to 60 minutes for its next point (ready, read by Claude, its
+                                        With tell, wait up to 5 minutes for its next point (ready, read by Claude, its
                                         video for HyperFrames made, its finish's hand-off written, or an import, a reading
                                         or a finish that did not finish), then say it in one line. Her skill runs it in the
-                                        background
+                                        background. With none in that time, say that it is still on its way, with its next
+                                        step, and a "For Claude:" line with the command to run next, guide "<x>" tell
+                                        <n + 1>: <x> is its id, or its label while it is in a drop folder (in single
+                                        quotes instead if it holds a double quote, a $, a backtick or a backslash, and
+                                        with no such line if it holds a ' as well), and <n> the round, 1 to 12, 1 when
+                                        left out. A video coming in with no label yet is followed until it has one, up to
+                                        60 minutes. The 12th round, and one that reaches 60 minutes with no label, say
+                                        instead that it is still on its way after 60 minutes
   node edit.js prompts ["<video>"] [like "<say>" ["<say>" "<say>"]] | not ["<key>"] | page | how ["<step>"]
                                         the prompt card for her newest video under way, or the one named (with none under
                                         way, the card that starts one), printed after "Prompt card: "; with like, a card of
@@ -3993,7 +4000,7 @@ async function read(ctx, rest) {
     notify: ctx.deps.notify || banner, ...(ctx.deps.readAll ? { readAll: ctx.deps.readAll } : {}), ...(ctx.deps.progress ? { progress: ctx.deps.progress } : {}),
     ...ruleOpts(ctx), ...(ctx.deps.commit ? { commit: ctx.deps.commit } : {}), kind, rev
   };
-  const result = await runDetached({ home: ctx.home, folder: found.name, clean: resultClean(ctx), command: "read", alive: ctx.alive, ...(ctx.deps.keepAwake ? { keepAwake: ctx.deps.keepAwake } : {}) }, ({ early }) => readEpisodeNow(ctx, { name: found.name, folder: found.folder, record: found.read.record }, { ...deps, early }));
+  const result = await runDetached({ home: ctx.home, folder: found.name, clean: resultClean(ctx), command: "read", alive: ctx.alive, ...(ctx.deps.keepAwake ? { keepAwake: ctx.deps.keepAwake } : {}) }, ({ early, nonce }) => readEpisodeNow(ctx, { name: found.name, folder: found.folder, record: found.read.record }, { ...deps, early, nonce }));
   if (result.taking || result.running) {
     ctx.say(result.running ? `${result.running} is running for ${calledAs(ctx, found)} already.` : `Another run is taking over the lock of ${calledAs(ctx, found)}; try again in a few seconds.`);
     return 1;
@@ -6571,15 +6578,15 @@ function guideHandoff(ctx, e, r, links, v2) {
     rounds how long is left. A due time, such as when the late check is made, is said as the clock shows it (clockAt). */
 const clockNear = (ms) => clockAt(Math.round(ms / 60000) * 60000);
 
-/** Where Claude's reading of a video has got, for the guide: { reading, readsAt, roughAt }. "done" once the reading that counts is
-    in the record (currentReading; a session's, sessionReading); "later" for a raw video whose reading waits for the import's late
-    check, also while this Mac's reading of it runs but the check still holds it: Claude starts at the time the check is due
-    (`readsAt`, on this Mac's clock), and its rough cut should be ready about `roughAt` (clockNear), by the speeds this Mac
-    measured (`rates`, guide.js roughIn), "" while one is not known; "running" while this Mac's detached reading is at work on it (`running`, the
-    command runningCommand says), with no time, since when the run began is not kept; "failed" when the reading this Mac last ran
+/** Where Claude's reading of a video has got, for the guide: { reading, readsAt, roughAt } or { reading, readingLeft, readingOver }. "done"
+    once the reading that counts is in the record (currentReading; a session's, sessionReading); "later" for a raw video whose reading waits
+    for the import's late check, also while this Mac's reading of it runs but the check still holds it: Claude starts at the time the check
+    is due (`readsAt`, on this Mac's clock), and its rough cut should be ready about `roughAt` (clockNear), by the speeds this Mac
+    measured (`rates`, guide.js roughIn), "" while one is not known; "running" while this Mac's detached reading is at work on it (`run`, the
+    run that holds the episode's lock, runningRun's), with how far it has got (readingTime); "failed" when the reading this Mac last ran
     of it since her answer (a session's, since its teachings were asked for) did not end well; and "none" otherwise. A result's
     `started` is in milliseconds and the record's times are text: each is read as a time before they are compared. */
-function guideReading(ctx, e, r, kind, running, rates) {
+function guideReading(ctx, e, r, kind, run, rates) {
   if (kind === "session" ? sessionReading(r) : currentReading(r)) return { reading: "done" };
   const due = kind === "raw" ? readingWaitsUntil(ctx, r) : null;
   /** A raw reading that waits for the import's late check: when Claude starts, and when its rough cut should be ready. */
@@ -6587,11 +6594,21 @@ function guideReading(ctx, e, r, kind, running, rates) {
     const rough = roughIn(rates, r.video && r.video.seconds);
     return { reading: "later", readsAt: clockAt(due), roughAt: rough === null ? "" : clockNear(due + rough * 1000) };
   };
-  if (running === "read") return due === null ? { reading: "running" } : later();
+  if (run && run.command === "read") return due === null ? { reading: "running", ...readingTime(ctx, e, r, kind, run, rates) } : later();
   const result = readResult(ctx.home, e.name, "read");
   const since = Date.parse(kind === "session" ? r.session && r.session.asked : r.answer.at);
   if (result && result.ok === false && result.started >= since) return { reading: "failed" };
   return due === null ? { reading: "none" } : later();
+}
+
+/** How far Claude's reading of the episode `e`, whose record `r` is a video of `kind`, has got while the detached run `run` is at it (guide.js
+    VideoFacts): { readingLeft, readingOver }, by guide.js readingLeftOf. Its time is counted from when that run first asked Claude, by the
+    marker the run keeps (reading.js askedAt), not from when it took its lock: a raw reading may wait first for the import's late check, which
+    is no part of it. It is measured against the time a reading of such a video takes on this Mac (guide.js readingIn, by its speeds,
+    `rates`). No time (null, false) for a session's reading, before the run has asked Claude, or while either time is not known. */
+function readingTime(ctx, e, r, kind, run, rates) {
+  const at = askedAt(ctx.home, e.name, run);
+  return readingLeftOf(readingIn(rates, r.video && r.video.seconds, kind), at === null ? Number.NaN : (ctx.now() - at) / 1000);
 }
 
 /** The working copy's run, for the guide (plan PR 10; guide.js VideoFacts `copy`): { left, usual } while this Mac's run makes the video for
@@ -6745,7 +6762,10 @@ function guideFacts(ctx, e, links, rates, notes, downloads, footageIn) {
   const hidden = isGated(e);
   const away = heldElsewhere(r, ctx.machine);
   const v2 = writesV2For(ctx.settings, e.folder, r);
-  const running = runningCommand(ctx.home, e.name, ctx.alive);
+  // The run at work on it on this Mac, which holds its lock (runningRun): its command, and for a reading its nonce, by which the guide finds
+  // when that run first asked Claude (guideReading, reading.js askedAt).
+  const run = runningRun(ctx.home, e.name, ctx.alive);
+  const running = run ? run.command : "";
   const handoff = guideHandoff(ctx, e, r, links, v2);
   // The way `finish` goes for a raw video and an iPhone clip (plan PR 10), so that the guide never sends one where `finish` will not take
   // it. What the HyperFrames way reads of the disk (the video being made, the
@@ -6788,7 +6808,7 @@ function guideFacts(ctx, e, links, rates, notes, downloads, footageIn) {
     keeperFirst: Boolean(there) && keeperFirst(e),
     local: Boolean(r.local),
     readingsOff: ctx.settings.readings === false,
-    ...guideReading(ctx, e, r, kind, running, rates),
+    ...guideReading(ctx, e, r, kind, run, rates),
     offersAnswered: answerOf(r) !== null,
     v2,
     app: Boolean(appOf(ctx.settings)),
@@ -7132,32 +7152,48 @@ async function waitForChange(ctx) {
   return sayOverview(ctx, read);
 }
 
-/** `guide "<video>" tell`: the video's next point (guide.js told), waited for in the background (her skill runs it with the Bash
-    tool's run_in_background), and said in one line when it comes: it is ready, Claude has read it, its hand-off is ready, or its
-    import or its reading did not finish, or its finish wrote no hand-off. What the guide says is read again every TELL_POLL_MS, for
-    up to TELL_MS, following the video from its drop folder into Episodes (follow). A finish it was asked about while it ran is
-    waited for until its hand-off is written, which is when the finish only waits for its late check, and not until that check is
-    made; a finish her last yes started that ended without a hand-off before the first look (`finishFailed`) is said so at once, in place
-    of the step from before it. A video with nothing on its way gets its next step at once, and one still on its way after TELL_MS gets that said, with
-    its next step. Nothing is said before the end, and no notice is posted: the import, the reading and a finish's late check that
-    fails post their own. */
-async function tellWhen(ctx, item) {
+/** `guide "<video>" tell [<n>]`, round `round` (n, 1 when left out): the video's next point (guide.js told), waited for in the
+    background (her skill runs it with the Bash tool's run_in_background), and said in one line when it comes: it is ready, Claude has
+    read it, its hand-off is ready, or its import or its reading did not finish, or its finish wrote no hand-off. What the guide says
+    is read again every TELL_POLL_MS, for up to UPDATE_MS, following the video from its drop folder into Episodes (follow). A finish
+    it was asked about while it ran is waited for until its hand-off is written, which is when the finish only waits for its late
+    check, and not until that check is made; a finish her last yes started that ended without a hand-off before the first look
+    (`finishFailed`) is said so at once, in place of the step from before it. A video with nothing on its way gets its next step at
+    once, in any round. One still on its way after UPDATE_MS gets that said, with its next step as the guide says it then
+    (progressLine), and the command her chat runs next, as the next round (AGAIN, when the video's name can be quoted as her guards
+    take it); in the last round (TELL_ROUNDS) only that it is still on its way after TELL_MS, with its next step (stillLine), so that
+    the rounds end. A round follows the video only while it runs, and each finds it afresh by the words it is given: AGAIN names it
+    by its id, or in a drop folder by its label, whatever words found it.
+    So a round before the last goes on past UPDATE_MS while the video is a file in a drop folder with no label yet (namedBySize), whose
+    name changes as it grows, and ends at the look that sees it with a label or an id; or, still without one after TELL_MS, says only
+    that it is still on its way (stillLine). Nothing is said before the end of a round, and no notice is posted: the import, the
+    reading and a finish's late check that fails post their own. */
+async function tellWhen(ctx, item, round) {
   const wait = sleepOf(ctx);
   const start = ctx.now();
+  const last = round === TELL_ROUNDS;
   let trail = trailOf(item.facts);
   let seen = item;
+  // How long this round waits: UPDATE_MS, or, while there is a next round, TELL_MS for a video known only by the name its size gives it.
+  const limit = () => (!last && namedBySize(seen) ? TELL_MS : UPDATE_MS);
   let line = told(item, item, item);
-  while (line === null && ctx.now() - start < TELL_MS) {
-    await wait(Math.min(TELL_POLL_MS, TELL_MS - (ctx.now() - start)));
+  while (line === null && ctx.now() - start < limit()) {
+    await wait(Math.min(TELL_POLL_MS, limit() - (ctx.now() - start)));
     const found = follow(trail, guideItems(ctx).items);
     line = told(item, seen, found ? found.item : null);
     if (found) ({ trail, item: seen } = found);
   }
-  ctx.say(line ?? stillLine(seen));
+  // A name no quotes her guards take can hold gets no line for her chat (AGAIN is null): the round ends with progressLine alone.
+  const said = line !== null ? [line] : last || namedBySize(seen) ? [stillLine(seen)] : [progressLine(seen), AGAIN(seen, round)].filter((each) => each !== null);
+  for (const each of said) ctx.say(each);
   return 0;
 }
 
-/** `guide ["<video>" [show | finished | tell | done <step>]]`, `guide drop [zoom]`, `guide ops` and `guide wait`: the guide, on a Mac
+/** The round `guide "<video>" tell <n>` names: a whole number from 1 to TELL_ROUNDS, written as AGAIN writes it, or null for any
+    other word. */
+const tellRound = (word) => (/^[1-9][0-9]*$/.test(word) && Number(word) <= TELL_ROUNDS ? Number(word) : null);
+
+/** `guide ["<video>" [show | finished | tell [<n>] | done <step>]]`, `guide drop [zoom]`, `guide ops` and `guide wait`: the guide, on a Mac
     that does the light import. On any other, every form says only to ask Jason (NOT_SET_UP), since there Claude reads every
     video as it lands. With no words, the overview: this Mac's drop folder in Finder's words, each video under way with its one
     next step, and how many videos from before the switch it does not guide. `drop` opens this Mac's drop folder in Finder, and
@@ -7165,8 +7201,10 @@ async function tellWhen(ctx, item) {
     change in what the guide says, then says the overview: at once when no video is coming in, being imported or being read. With a video, by its name, its label or its id, its next step, and for
     a step in BRIMM Ops the one after it; with `show`, what that step needs, in Finder; with `done <step>`, her note that
     she did that step, the one that comes next; with `finished`, her note that she is done with it; with `tell`, its next point,
-    waited for up to 60 minutes and said in one line. Words that fit no video, or more than one, are refused, and never said
-    again: they may hold a client's name. */
+    waited for up to 5 minutes and said in one line, or, with none in that time, that it is still on its way and the command her chat
+    runs next, `guide "<id or label>" tell <n + 1>` (tellWhen; in single quotes for a name that double quotes cannot hold, and none for
+    a name neither can), up to the twelfth. Words that fit no video, or more than one, are refused, and never said again: they may hold
+    a client's name. Words of a form it does not know, a round that is not 1 to 12 among them, get the help. */
 export async function guideCommand(ctx, rest) {
   if (!lightImport(ctx.settings)) return refuse(ctx, NOT_SET_UP);
   const is = (...words) => rest.length === words.length && words.every((word, i) => rest[i] === word);
@@ -7174,8 +7212,10 @@ export async function guideCommand(ctx, rest) {
   if (is("drop", "zoom")) return openFolder(ctx, join(dirname(ctx.root), "BRIMM VIDEO Transfer", "Zoom Video Transfer"), "Zoom Video Transfer", ZOOM_WORDS, "Zoom Video Transfer is not on this Mac: ask Jason.");
   if (is("ops")) return openOps(ctx);
   if (is("wait")) return waitForChange(ctx);
-  // The form, after a video: "" for its next step, "show", "finished", "tell", or "done" with the step.
-  const form = rest.length < 2 ? "" : rest.length === 2 && ["show", "finished", "tell"].includes(rest[1]) ? rest[1] : rest.length === 3 && rest[1] === "done" ? "done" : null;
+  // The round of a "tell": 1 when it names none, null when it names one that is not 1 to 12, or the form is not a "tell".
+  const round = rest[1] !== "tell" ? null : rest.length === 2 ? 1 : rest.length === 3 ? tellRound(rest[2]) : null;
+  // The form, after a video: "" for its next step, "show", "finished", "tell" with its round, or "done" with the step.
+  const form = rest.length < 2 ? "" : round !== null ? "tell" : rest.length === 2 && ["show", "finished"].includes(rest[1]) ? rest[1] : rest.length === 3 && rest[1] === "done" ? "done" : null;
   if (form === null) {
     ctx.say(HELP);
     return 2;
@@ -7188,7 +7228,7 @@ export async function guideCommand(ctx, rest) {
   if (form === "show") return showForStep(ctx, found.item);
   if (form === "done") return noteDone(ctx, found.item, rest[2]);
   if (form === "finished") return noteFinished(ctx, found.item);
-  if (form === "tell") return tellWhen(ctx, found.item);
+  if (form === "tell") return tellWhen(ctx, found.item, round);
   for (const line of videoLines(found.item)) ctx.say(line);
   return 0;
 }
