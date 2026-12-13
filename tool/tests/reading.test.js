@@ -1483,7 +1483,7 @@ describe("read keeps when it first asked Claude while it is at work, and how fas
     const at = Date.parse(AT);
     const file = join(episodeWork(t.home, FOLDER), ASKING_FILE);
     mkdirSync(episodeWork(t.home, FOLDER), { recursive: true });
-    const run = { pid: 1, command: "read", nonce: "n", since: null };
+    const run = { pid: 1, command: "read", nonce: "n" };
     assert.equal(askedAt(t.home, FOLDER, run), null, "none kept");
     writeFileSync(file, JSON.stringify({ version: 1, nonce: "n", at }));
     assert.equal(askedAt(t.home, FOLDER, run), at);

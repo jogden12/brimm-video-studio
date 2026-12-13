@@ -13,8 +13,7 @@ import { episodeWork, settingsFile } from "./settings.js";
 import { caffeinate, thisCheckout } from "./filing.js";
 import { isRunning } from "./run.js";
 
-/** The lock of an episode on this Mac, which a detached run holds while it works: { pid, command, nonce }. Its file's time is when the
-    run took it (runningRun `since`). */
+/** The lock of an episode on this Mac, which a detached run holds while it works: { pid, command, nonce }. */
 export const lockOf = (home, folder) => join(episodeWork(home, folder), "episode.lock");
 
 /** The result a detached command left for an episode on this Mac. */
@@ -79,23 +78,14 @@ export function holdsLock(file, pid, alive, { startOf = processStart, bootedAt =
   return !(Number.isFinite(began) && began > at + CLOCK_MARGIN_MS);
 }
 
-/** The detached run at work on an episode on this Mac, { pid, command, nonce, since }, or null when none is: a lock whose run no longer
-    holds it (holdsLock: no longer running, or its number another process's by now) was left by a run that died, and counts as none. It
-    is the run that holds the episode's lock, or `lock` when one is given: a run with a lock of its own, as the working copy's
+/** The detached run at work on an episode on this Mac, { pid, command, nonce }, or null when none is: a lock whose run no longer holds
+    it (holdsLock: no longer running, or its number another process's by now) was left by a run that died, and counts as none. It is
+    the run that holds the episode's lock, or `lock` when one is given: a run with a lock of its own, as the working copy's
     (workcopy.js), runs beside the episode's. The nonce is the one the run took its lock with, which names that run alone (a process
-    number can be used again): "" for a lock written without one. `since` is when the run took the lock, in milliseconds on this Mac's
-    clock: the lock file's time, since a lock is written once, as it is taken (takeEpisodeLock); null when that cannot be read. `startOf`
-    is a test's. */
+    number can be used again): "" for a lock written without one. `startOf` is a test's. */
 export function runningRun(home, folder, alive = isRunning, lock = lockOf(home, folder), startOf = processStart) {
   const held = holder(home, folder, lock);
-  if (!held || !holdsLock(lock, held.pid, alive, { startOf })) return null;
-  let since = null;
-  try {
-    since = statSync(lock).mtimeMs;
-  } catch {
-    // Gone since its holder was read, as when its run ends just then: when it was taken is not known.
-  }
-  return { pid: held.pid, command: held.command, nonce: typeof held.nonce === "string" ? held.nonce : "", since };
+  return held && holdsLock(lock, held.pid, alive, { startOf }) ? { pid: held.pid, command: held.command, nonce: typeof held.nonce === "string" ? held.nonce : "" } : null;
 }
 
 /** The command a detached run is at for an episode on this Mac, or "" when none is (runningRun), by the episode's lock or `lock`.
