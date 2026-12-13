@@ -194,11 +194,13 @@ export const HELP = `The command line for episodes on this Mac. Claude runs it f
                                         video for HyperFrames made, its finish's hand-off written, or an import, a reading
                                         or a finish that did not finish), then say it in one line. Her skill runs it in the
                                         background. With none in that time, say that it is still on its way, with its next
-                                        step, and a "For Claude:" line with the command to run next, guide '<x>' tell
-                                        <n + 1>: <x> is its id, or its label while it is in a drop folder, and <n> the
-                                        round, 1 to 12, 1 when left out. A video coming in with no label yet is followed
-                                        until it has one, up to 60 minutes. The 12th round, and one that reaches 60
-                                        minutes with no label, say instead that it is still on its way after 60 minutes
+                                        step, and a "For Claude:" line with the command to run next, guide "<x>" tell
+                                        <n + 1>: <x> is its id, or its label while it is in a drop folder (in single
+                                        quotes instead if it holds a double quote, a $, a backtick or a backslash, and
+                                        with no such line if it holds a ' as well), and <n> the round, 1 to 12, 1 when
+                                        left out. A video coming in with no label yet is followed until it has one, up to
+                                        60 minutes. The 12th round, and one that reaches 60 minutes with no label, say
+                                        instead that it is still on its way after 60 minutes
   node edit.js prompts ["<video>"] [like "<say>" ["<say>" "<say>"]] | not ["<key>"] | page | how ["<step>"]
                                         the prompt card for her newest video under way, or the one named (with none under
                                         way, the card that starts one), printed after "Prompt card: "; with like, a card of
@@ -7157,9 +7159,10 @@ async function waitForChange(ctx) {
     check, and not until that check is made; a finish her last yes started that ended without a hand-off before the first look
     (`finishFailed`) is said so at once, in place of the step from before it. A video with nothing on its way gets its next step at
     once, in any round. One still on its way after UPDATE_MS gets that said, with its next step as the guide says it then
-    (progressLine), and the command her chat runs next, as the next round (AGAIN); in the last round (TELL_ROUNDS) only that it is still
-    on its way after TELL_MS, with its next step (stillLine), so that the rounds end. A round follows the video only while it runs, and
-    each finds it afresh by the words it is given: AGAIN names it by its id, or in a drop folder by its label, whatever words found it.
+    (progressLine), and the command her chat runs next, as the next round (AGAIN, when the video's name can be quoted as her guards
+    take it); in the last round (TELL_ROUNDS) only that it is still on its way after TELL_MS, with its next step (stillLine), so that
+    the rounds end. A round follows the video only while it runs, and each finds it afresh by the words it is given: AGAIN names it
+    by its id, or in a drop folder by its label, whatever words found it.
     So a round before the last goes on past UPDATE_MS while the video is a file in a drop folder with no label yet (namedBySize), whose
     name changes as it grows, and ends at the look that sees it with a label or an id; or, still without one after TELL_MS, says only
     that it is still on its way (stillLine). Nothing is said before the end of a round, and no notice is posted: the import, the
@@ -7179,7 +7182,8 @@ async function tellWhen(ctx, item, round) {
     line = told(item, seen, found ? found.item : null);
     if (found) ({ trail, item: seen } = found);
   }
-  const said = line !== null ? [line] : last || namedBySize(seen) ? [stillLine(seen)] : [progressLine(seen), AGAIN(seen, round)];
+  // A name no quotes her guards take can hold gets no line for her chat (AGAIN is null): the round ends with progressLine alone.
+  const said = line !== null ? [line] : last || namedBySize(seen) ? [stillLine(seen)] : [progressLine(seen), AGAIN(seen, round)].filter((each) => each !== null);
   for (const each of said) ctx.say(each);
   return 0;
 }

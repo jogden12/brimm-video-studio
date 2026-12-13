@@ -708,8 +708,9 @@ describe("guide tell", () => {
   /** A finished video whose reading has not come in, and is not over: on its way, at Claude's reading. */
   const stillReading = (t) => episodeAs(t, { ...VIDEOS.read, record: { ...VIDEOS.read.record, reading: null } });
   const STILL_READING = 'Pricing talk (bbbbbb): Still on its way. Claude is reading it. A notice comes when it is done; then say "what did Claude find?".';
-  /** The line for her chat that ends a round: the command it runs next, round `n`, for the video named `x` (with no ' in it). */
-  const RUN_AGAIN = (x, n) => `For Claude: still on its way. Run this in the background next: guide '${x}' tell ${n}`;
+  /** The line for her chat that ends a round: the command it runs next, round `n`, for the video named `x`, in double quotes (`x` holding
+      no ", $, backtick or backslash, as every id and label Studio makes). */
+  const RUN_AGAIN = (x, n) => `For Claude: still on its way. Run this in the background next: guide "${x}" tell ${n}`;
   const READ_ID = VIDEOS.read.id;
   it("ends after 5 minutes with a video still on its way: says so with its next step, and has her chat run it again as round 2, by its id", async () => {
     const t = setup();
@@ -775,28 +776,40 @@ describe("guide tell", () => {
       three, and the Linux that runs the tests on GitHub has no zsh, so its bash and sh read the command there. */
   const SHELLS = [["/bin/zsh", ["-f", "-c"]], ["/bin/bash", ["-c"]], ["/bin/sh", ["-c"]]].filter(([path]) => existsSync(path));
   const noShell = SHELLS.length ? false : "there is no /bin/zsh, /bin/bash or /bin/sh here to read the command back with";
-  it("gives her chat a command that each shell here reads back as exactly the label, whatever the label holds, and that finds the video in the next round", { skip: noShell }, async () => {
+  it("gives her chat a command that each shell here reads back as exactly the label, in the quotes her guards take, and that finds the video in the next round", { skip: noShell }, async () => {
+    const NEXT = "For Claude: still on its way. Run this in the background next: guide ";
+    // Labels the import wrote, holding what a shell would read: a ' and a !, in double quotes; and quotes, a command in $( ) and in
+    // backticks, a backslash and a !, with no ', in single quotes.
+    for (const [label, quote] of [[`Video of 13 Dec, 10:40 (Sallie's laptop) !`, '"'], [`The "big" talk $(echo no) \`echo no\` \\ !`, "'"]]) {
+      const t = setup();
+      dropIn(t, "Mac Studio", "Client Jane.mov");
+      // The import at work, its status as fresh as it keeps it (a status 10 minutes old is one that stopped).
+      const atWork = () => statusOf(t, { import: "e1", video: "Client Jane.mov", label, at: new Date(t.now()).toISOString() });
+      atWork();
+      const r = await on(light(t), "guide", label, "tell");
+      assert.equal(r.said.length, 2, r.said.join("\n"));
+      assert.ok(r.said[1].startsWith(`${NEXT}${quote}`), r.said[1]);
+      // The command as her chat runs it, read by each shell, with printf in place of guide: printf prints each word it is given on a
+      // line of its own.
+      for (const [shell, flags] of SHELLS) {
+        const read = spawnSync(shell, [...flags, `printf '%s\\n' ${r.said[1].slice(NEXT.length)}`], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
+        assert.equal(read.status, 0, `${shell}: ${read.stderr}`);
+        assert.deepEqual(read.stdout.split("\n").slice(0, -1), [label, "tell", "2"], `${shell}: ${label}`);
+      }
+      // Those words find it in the next round.
+      atWork();
+      assert.deepEqual(await on(light(t), "guide", label, "tell", "2"), { code: 0, said: [r.said[0], r.said[1].replace(/tell 2$/, "tell 3")] });
+      t.done();
+    }
+  });
+  it("ends a round with only how it is getting on for a label that no quotes her guards take can hold, a ' with a $( ): no line for her chat", async () => {
     const t = setup();
     dropIn(t, "Mac Studio", "Client Jane.mov");
-    // A label the import wrote, holding what a shell would read: quotes, a command in $( ) and in backticks, a backslash and a !.
     const ODD = `Sallie's "big" talk $(echo no) \`echo no\` \\ !`;
-    // The import at work, its status as fresh as it keeps it (a status 10 minutes old is one that stopped).
-    const atWork = () => statusOf(t, { import: "e1", video: "Client Jane.mov", label: ODD, at: new Date(t.now()).toISOString() });
-    atWork();
+    statusOf(t, { import: "e1", video: "Client Jane.mov", label: ODD, at: new Date(t.now()).toISOString() });
     const r = await on(light(t), "guide", ODD, "tell");
-    const NEXT = "For Claude: still on its way. Run this in the background next: guide ";
-    assert.equal(r.said.length, 2, r.said.join("\n"));
-    assert.ok(r.said[1].startsWith(NEXT), r.said[1]);
-    // The command as her chat runs it, read by each shell, with printf in place of guide: printf prints each word it is given on a
-    // line of its own.
-    for (const [shell, flags] of SHELLS) {
-      const read = spawnSync(shell, [...flags, `printf '%s\\n' ${r.said[1].slice(NEXT.length)}`], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
-      assert.equal(read.status, 0, `${shell}: ${read.stderr}`);
-      assert.deepEqual(read.stdout.split("\n").slice(0, -1), [ODD, "tell", "2"], shell);
-    }
-    // Those words find it in the next round.
-    atWork();
-    assert.deepEqual(await on(light(t), "guide", ODD, "tell", "2"), { code: 0, said: [r.said[0], r.said[1].replace(/tell 2$/, "tell 3")] });
+    assert.deepEqual(r, { code: 0, said: [`${ODD}: Still on its way. It is being imported, at reading the sound. Wait for the "Ready" notice.`] });
+    assert.deepEqual(t.waits, Array(20).fill(15000));
     t.done();
   });
   it("says a video still coming in with no label after 60 minutes is still on its way, by the name it has then, and has her chat run it no more", async () => {

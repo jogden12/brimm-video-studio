@@ -11,6 +11,8 @@ import { TELL_MS, TELL_POLL_MS, trailOf, follow, told, stillLine } from "../guid
 import { UPDATE_MS, TELL_ROUNDS, progressLine, AGAIN, FOR_CLAUDE, namedBySize } from "../guide.js";
 import { WORK_COPY_STEP } from "../workcopy.js";
 import { FOR_CLAUDE as KIT_FOR_CLAUDE } from "../reel-kit-commands.js";
+import { guardDecision } from "../studio.js";
+import { CHECKOUT, EDIT, NODE } from "./guard-cases.js";
 
 const AT = "2026-10-25T12:00:00-05:00";
 const LATER = "2026-10-26T09:00:00-05:00";
@@ -1044,12 +1046,27 @@ describe("what guide tell says", () => {
       [over, 'Pricing talk (3fa9c1): Still on its way. Claude is reading it, and it is taking longer than usual. A notice comes when it is done; then say "what did Claude find?".']
     ]) assert.equal(progressLine(item), want, item.next.stage);
     // The command her chat runs next names the video as the round last saw it, by words the next round finds it by, whatever words found
-    // it in this one: its id, or, in a drop folder, its label. Each is one word for zsh, in single quotes.
-    assert.equal(AGAIN(reading, 1), "For Claude: still on its way. Run this in the background next: guide 'e-20261020-3fa9c1' tell 2");
-    assert.equal(AGAIN(importing, 11), "For Claude: still on its way. Run this in the background next: guide 'Video of 20 Oct, 15:00 (Mac Studio)' tell 12");
-    // Whatever a label holds, nothing in it is read by the shell: each ' in it is written as '\''.
-    const odd = `Sallie's "big" talk $(echo no) \`echo no\``;
-    assert.equal(AGAIN(at({ ...importing.facts, name: odd, aliases: [odd] }), 2), `For Claude: still on its way. Run this in the background next: guide 'Sallie'\\''s "big" talk $(echo no) \`echo no\`' tell 3`);
+    // it in this one: its id, or, in a drop folder, its label. Each is one word as her guards take one (studio.js WORD), which a shell
+    // reads back as it is: in double quotes, as every id and label Studio makes can be, the labels of Sallie's laptop among them.
+    assert.equal(AGAIN(reading, 1), 'For Claude: still on its way. Run this in the background next: guide "e-20261020-3fa9c1" tell 2');
+    assert.equal(AGAIN(importing, 11), 'For Claude: still on its way. Run this in the background next: guide "Video of 20 Oct, 15:00 (Mac Studio)" tell 12');
+    const labelled = (name) => at({ ...importing.facts, name, aliases: [name] });
+    const LAPTOP = "Video of 13 Dec, 10:40 (Sallie's laptop)";
+    assert.equal(AGAIN(labelled(LAPTOP), 1), `For Claude: still on its way. Run this in the background next: guide "${LAPTOP}" tell 2`);
+    // A label holding what a shell reads inside double quotes (a ", a $, a backtick or a backslash), and no ': in single quotes.
+    const SHELLY = 'The "big" talk $(echo no) `echo no` \\ !';
+    assert.equal(AGAIN(labelled(SHELLY), 2), `For Claude: still on its way. Run this in the background next: guide '${SHELLY}' tell 3`);
+    // A label neither can hold, with a ' as well, or with a line break: no line for her chat, so the round ends with the line before it.
+    for (const odd of [`Sallie's "big" talk $(echo no) \`echo no\``, "Video of 13 Dec, 10:40\n(Mac Studio)", "Video of 13 Dec, 10:40\r(Mac Studio)"]) {
+      assert.equal(AGAIN(labelled(odd), 2), null, JSON.stringify(odd));
+    }
+    // Her guard lets each command through whole, in the background, as her skill runs it: this Mac's node and edit.js, then its words.
+    for (const item of [reading, labelled(LAPTOP), labelled(SHELLY)]) {
+      const line = AGAIN(item, 1);
+      const command = `${EDIT} ${line.slice(line.indexOf("next: ") + "next: ".length)}`;
+      const asked = { tool_name: "Bash", tool_input: { command, description: "x", run_in_background: true } };
+      assert.deepEqual(guardDecision(asked, { checkout: CHECKOUT, node: NODE }), { decision: "allow", reason: "BRIMM Video Studio's own command" }, command);
+    }
     // A line for her chat, which her skill tells by how it starts and never says to her, as it tells Reel Kit's.
     assert.equal(FOR_CLAUDE, KIT_FOR_CLAUDE);
     assert.ok(AGAIN(reading, 1).startsWith(FOR_CLAUDE));
