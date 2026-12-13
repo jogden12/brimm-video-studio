@@ -348,7 +348,10 @@ describe("`guide … tell` for a video whose finish is running", () => {
   it("is still on its way after 60 minutes of a finish that has not written its hand-off, and says where to see how far it is", async () => {
     const { w } = await secondFinish();
     let clock = w.t.now();
-    const said = await on(seeing(w, { now: () => clock, wait: async (ms) => { clock += ms; } }), "guide", "3fa9c1", "tell");
+    const deps = seeing(w, { now: () => clock, wait: async (ms) => { clock += ms; } });
+    // Each round of 5 minutes but the last says so, and has her chat run it again; the twelfth, 60 minutes in all, says it is still on its way.
+    assert.deepEqual((await on(deps, "guide", "3fa9c1", "tell")).said, [`${NAMED}: Still on its way. ${FINISH_RUNNING}`, "For Claude: still on its way. Run the same guide command again in the background, ending tell 2."]);
+    const said = await on(deps, "guide", "3fa9c1", "tell", "12");
     assert.deepEqual(said.said, [`${NAMED}: It is still on its way after 60 minutes. ${FINISH_RUNNING}`]);
     w.t.done();
   });

@@ -876,9 +876,22 @@ export const COMING = ["arriving", "importing", "reading-later", "reading", "ses
 export const signatureOf = (items) =>
   JSON.stringify(items.filter(({ next }) => !next.done).map(({ facts, next }) => JSON.stringify([facts.id, next.stage, facts.drop ? facts.drop.step : ""])).sort());
 
-/** How long `guide tell` waits at most for a video's next point, in the background, and how often it looks again in that time. */
+/** How long one round of `guide tell` waits at most for a video's next point, in the background, and how many rounds her chat runs at
+    most: the round is the number its command ends with (`tell <n>`). A round that ends with the video still on its way says so
+    (progressLine), and has her chat run it again as the next round (AGAIN), so that she hears how it is getting on every 5 minutes;
+    the last says instead that it is still on its way after all of them (stillLine). */
+export const UPDATE_MS = 5 * 60 * 1000;
+export const TELL_ROUNDS = 12;
+
+/** How long the rounds of `guide tell` wait in all, at most, which the last one says it waited (stillLine): TELL_ROUNDS of UPDATE_MS,
+    as a test holds it; and how often a round looks again. */
 export const TELL_MS = 60 * 60 * 1000;
 export const TELL_POLL_MS = 15000;
+
+/** What a line for her chat starts with, which her skill never says to her: Reel Kit's (reel-kit-commands.js FOR_CLAUDE, which a test
+    holds this to). It is not imported from there: that module leads back to this one (through app.js), and would bring all of Reel
+    Kit's commands into the guide. */
+export const FOR_CLAUDE = "For Claude: ";
 
 /** What `guide tell` follows a video by (Trail), from what is read of it (`facts.source`, never said): the Mac whose drop folder
     it is or was in, and its file's name and size; and its record's id once it has one. In a drop folder, also whether the file
@@ -940,6 +953,15 @@ export function told(was, seen, now) {
   return `${facts.name}: ${next.text}`;
 }
 
-/** What `guide tell` says of a video still on its way after TELL_MS: so, and its next step. It may have moved on meanwhile, from
-    coming in to being imported, or from waiting for its reading to being read. */
+/** What the last round of `guide tell` (TELL_ROUNDS) says of a video still on its way at its end, TELL_MS in all: so, and its next
+    step. It may have moved on meanwhile, from coming in to being imported, or from waiting for its reading to being read. */
 export const stillLine = ({ facts, next }) => `${facts.name}: It is still on its way after ${TELL_MS / 60000} minutes. ${next.text}`;
+
+/** What a round of `guide tell` before the last says of a video still on its way at its end: so, and its next step as the guide says it
+    then, with the time left it gives (an import's, a reading's, the video for HyperFrames'), or that a reading is taking longer than
+    usual. AGAIN comes after it. */
+export const progressLine = ({ facts, next }) => `${facts.name}: Still on its way. ${next.text}`;
+
+/** The line for her chat after progressLine, at the end of round `round`: run the same command again, in the background, as the next
+    round. */
+export const AGAIN = (round) => `${FOR_CLAUDE}still on its way. Run the same guide command again in the background, ending tell ${round + 1}.`;

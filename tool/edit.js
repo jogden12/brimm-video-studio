@@ -125,7 +125,7 @@ import { NO_RECEIPT, cardOf, expectedAnswers, notSessionCardOf, receiptWhy, sess
 import { isRunning, lastLine, lockFile, runProgram } from "./run.js";
 import { DOWNLOADS_SAY_MS, LOOK_ASKED, LOOK_AT_WORK, UNSEEN_MS, accessLine, blocksDrop, saysInEpisodes, saysInOverview, stepLine, findingOf, lookerOf, placeWordsOf, readAccess, switchFor } from "./access.js";
 import { askDialog } from "./dialog.js";
-import { NOT_SET_UP, OPS_APP, ZOOM_WORDS, WAIT_MS, POLL_MS, dropWords, dropUnreadable, noteAfter, nextFor, ordered, findIn, overviewLines, videoLines, signatureOf, readyIn, roughIn, readingIn, readingLeftOf, copyIn, apart, COMING, TELL_MS, TELL_POLL_MS, trailOf, follow, told, stillLine, reelKitEdits, kitOfferCard, NEXT_CARD } from "./guide.js";
+import { NOT_SET_UP, OPS_APP, ZOOM_WORDS, WAIT_MS, POLL_MS, dropWords, dropUnreadable, noteAfter, nextFor, ordered, findIn, overviewLines, videoLines, signatureOf, readyIn, roughIn, readingIn, readingLeftOf, copyIn, apart, COMING, UPDATE_MS, TELL_ROUNDS, TELL_POLL_MS, trailOf, follow, told, stillLine, progressLine, AGAIN, reelKitEdits, kitOfferCard, NEXT_CARD } from "./guide.js";
 import { reelKitReady } from "./reel-kit-install.js";
 import { readGuideNotes, writeGuideNotes } from "./guide-note.js";
 import { STEPS as PROMPT_STEPS, cardFor as promptCardFor, likeCard, notHereLine, notHereList, stepCard } from "./prompts.js";
@@ -187,13 +187,16 @@ export const HELP = `The command line for episodes on this Mac. Claude runs it f
                                         BRIMM Ops app, or wait up to 90 seconds for a change in
                                         what the guide says: at once when no video is coming in, being imported, being
                                         read or having its video for HyperFrames made
-  node edit.js guide "<video>" done <step> | finished | show | tell
+  node edit.js guide "<video>" done <step> | finished | show | tell [<n>]
                                         note on this Mac that she did its step in BRIMM Ops (only the step that
                                         comes next), that she is done with the video, or show in Finder what its step needs.
-                                        With tell, wait up to 60 minutes for its next point (ready, read by Claude, its
+                                        With tell, wait up to 5 minutes for its next point (ready, read by Claude, its
                                         video for HyperFrames made, its finish's hand-off written, or an import, a reading
                                         or a finish that did not finish), then say it in one line. Her skill runs it in the
-                                        background
+                                        background. With none in that time, say that it is still on its way, with its next
+                                        step, and a "For Claude:" line to run it again, ending tell <n + 1>: <n> is the
+                                        round, 1 to 12, and 1 when left out. The 12th says instead that it is still on its
+                                        way after 60 minutes
   node edit.js prompts ["<video>"] [like "<say>" ["<say>" "<say>"]] | not ["<key>"] | page | how ["<step>"]
                                         the prompt card for her newest video under way, or the one named (with none under
                                         way, the card that starts one), printed after "Prompt card: "; with like, a card of
@@ -7144,32 +7147,40 @@ async function waitForChange(ctx) {
   return sayOverview(ctx, read);
 }
 
-/** `guide "<video>" tell`: the video's next point (guide.js told), waited for in the background (her skill runs it with the Bash
-    tool's run_in_background), and said in one line when it comes: it is ready, Claude has read it, its hand-off is ready, or its
-    import or its reading did not finish, or its finish wrote no hand-off. What the guide says is read again every TELL_POLL_MS, for
-    up to TELL_MS, following the video from its drop folder into Episodes (follow). A finish it was asked about while it ran is
-    waited for until its hand-off is written, which is when the finish only waits for its late check, and not until that check is
-    made; a finish her last yes started that ended without a hand-off before the first look (`finishFailed`) is said so at once, in place
-    of the step from before it. A video with nothing on its way gets its next step at once, and one still on its way after TELL_MS gets that said, with
-    its next step. Nothing is said before the end, and no notice is posted: the import, the reading and a finish's late check that
-    fails post their own. */
-async function tellWhen(ctx, item) {
+/** `guide "<video>" tell [<n>]`, round `round` (n, 1 when left out): the video's next point (guide.js told), waited for in the
+    background (her skill runs it with the Bash tool's run_in_background), and said in one line when it comes: it is ready, Claude has
+    read it, its hand-off is ready, or its import or its reading did not finish, or its finish wrote no hand-off. What the guide says
+    is read again every TELL_POLL_MS, for up to UPDATE_MS, following the video from its drop folder into Episodes (follow). A finish
+    it was asked about while it ran is waited for until its hand-off is written, which is when the finish only waits for its late
+    check, and not until that check is made; a finish her last yes started that ended without a hand-off before the first look
+    (`finishFailed`) is said so at once, in place of the step from before it. A video with nothing on its way gets its next step at
+    once. One still on its way after UPDATE_MS gets that said, with its next step as the guide says it then (progressLine), and a
+    line for her chat to run it again as the next round (AGAIN); in the last round (TELL_ROUNDS) only that it is still on its way after
+    TELL_MS, with its next step (stillLine), so that the rounds end. Each round finds the video afresh, by the words it is given, as
+    it is then: a round follows it only while it runs. Nothing is said before the end of a round, and no notice is posted: the import,
+    the reading and a finish's late check that fails post their own. */
+async function tellWhen(ctx, item, round) {
   const wait = sleepOf(ctx);
   const start = ctx.now();
   let trail = trailOf(item.facts);
   let seen = item;
   let line = told(item, item, item);
-  while (line === null && ctx.now() - start < TELL_MS) {
-    await wait(Math.min(TELL_POLL_MS, TELL_MS - (ctx.now() - start)));
+  while (line === null && ctx.now() - start < UPDATE_MS) {
+    await wait(Math.min(TELL_POLL_MS, UPDATE_MS - (ctx.now() - start)));
     const found = follow(trail, guideItems(ctx).items);
     line = told(item, seen, found ? found.item : null);
     if (found) ({ trail, item: seen } = found);
   }
-  ctx.say(line ?? stillLine(seen));
+  const said = line !== null ? [line] : round < TELL_ROUNDS ? [progressLine(seen), AGAIN(round)] : [stillLine(seen)];
+  for (const each of said) ctx.say(each);
   return 0;
 }
 
-/** `guide ["<video>" [show | finished | tell | done <step>]]`, `guide drop [zoom]`, `guide ops` and `guide wait`: the guide, on a Mac
+/** The round `guide "<video>" tell <n>` names: a whole number from 1 to TELL_ROUNDS, written as AGAIN writes it, or null for any
+    other word. */
+const tellRound = (word) => (/^[1-9][0-9]*$/.test(word) && Number(word) <= TELL_ROUNDS ? Number(word) : null);
+
+/** `guide ["<video>" [show | finished | tell [<n>] | done <step>]]`, `guide drop [zoom]`, `guide ops` and `guide wait`: the guide, on a Mac
     that does the light import. On any other, every form says only to ask Jason (NOT_SET_UP), since there Claude reads every
     video as it lands. With no words, the overview: this Mac's drop folder in Finder's words, each video under way with its one
     next step, and how many videos from before the switch it does not guide. `drop` opens this Mac's drop folder in Finder, and
@@ -7177,8 +7188,10 @@ async function tellWhen(ctx, item) {
     change in what the guide says, then says the overview: at once when no video is coming in, being imported or being read. With a video, by its name, its label or its id, its next step, and for
     a step in BRIMM Ops the one after it; with `show`, what that step needs, in Finder; with `done <step>`, her note that
     she did that step, the one that comes next; with `finished`, her note that she is done with it; with `tell`, its next point,
-    waited for up to 60 minutes and said in one line. Words that fit no video, or more than one, are refused, and never said
-    again: they may hold a client's name. */
+    waited for up to 5 minutes and said in one line, or, with none in that time, that it is still on its way and a line for her chat
+    to run it again as the next round, `tell <n + 1>` (tellWhen), up to the twelfth. Words that fit no video, or more than one, are
+    refused, and never said again: they may hold a client's name. Words of a form it does not know, a round that is not 1 to 12
+    among them, get the help. */
 export async function guideCommand(ctx, rest) {
   if (!lightImport(ctx.settings)) return refuse(ctx, NOT_SET_UP);
   const is = (...words) => rest.length === words.length && words.every((word, i) => rest[i] === word);
@@ -7186,8 +7199,10 @@ export async function guideCommand(ctx, rest) {
   if (is("drop", "zoom")) return openFolder(ctx, join(dirname(ctx.root), "BRIMM VIDEO Transfer", "Zoom Video Transfer"), "Zoom Video Transfer", ZOOM_WORDS, "Zoom Video Transfer is not on this Mac: ask Jason.");
   if (is("ops")) return openOps(ctx);
   if (is("wait")) return waitForChange(ctx);
-  // The form, after a video: "" for its next step, "show", "finished", "tell", or "done" with the step.
-  const form = rest.length < 2 ? "" : rest.length === 2 && ["show", "finished", "tell"].includes(rest[1]) ? rest[1] : rest.length === 3 && rest[1] === "done" ? "done" : null;
+  // The round of a "tell": 1 when it names none, null when it names one that is not 1 to 12, or the form is not a "tell".
+  const round = rest[1] !== "tell" ? null : rest.length === 2 ? 1 : rest.length === 3 ? tellRound(rest[2]) : null;
+  // The form, after a video: "" for its next step, "show", "finished", "tell" with its round, or "done" with the step.
+  const form = rest.length < 2 ? "" : round !== null ? "tell" : rest.length === 2 && ["show", "finished"].includes(rest[1]) ? rest[1] : rest.length === 3 && rest[1] === "done" ? "done" : null;
   if (form === null) {
     ctx.say(HELP);
     return 2;
@@ -7200,7 +7215,7 @@ export async function guideCommand(ctx, rest) {
   if (form === "show") return showForStep(ctx, found.item);
   if (form === "done") return noteDone(ctx, found.item, rest[2]);
   if (form === "finished") return noteFinished(ctx, found.item);
-  if (form === "tell") return tellWhen(ctx, found.item);
+  if (form === "tell") return tellWhen(ctx, found.item, round);
   for (const line of videoLines(found.item)) ctx.say(line);
   return 0;
 }

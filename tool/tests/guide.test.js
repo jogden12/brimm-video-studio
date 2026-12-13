@@ -8,7 +8,9 @@ import { readyIn, roughIn, readingIn, readingLeftOf, READING_GRACE_S, READING_ST
 import { APP_NOT_SET_UP, COPY_STEP, copyIn } from "../guide.js";
 import { NOT_SET_UP as APP_SAYS } from "../app.js";
 import { TELL_MS, TELL_POLL_MS, trailOf, follow, told, stillLine } from "../guide.js";
+import { UPDATE_MS, TELL_ROUNDS, progressLine, AGAIN, FOR_CLAUDE } from "../guide.js";
 import { WORK_COPY_STEP } from "../workcopy.js";
+import { FOR_CLAUDE as KIT_FOR_CLAUDE } from "../reel-kit-commands.js";
 
 const AT = "2026-10-25T12:00:00-05:00";
 const LATER = "2026-10-26T09:00:00-05:00";
@@ -978,8 +980,10 @@ describe("what guide tell says", () => {
   const sessionRead = at({ ...BASE, ...SESSION({ undecided: 2 }) });
   const ops = at({ ...BASE, handoff: OPS_HANDOFF });
   const done = at({ ...BASE, ...SESSION({ choice: "transcript only" }) });
-  it("waits up to 60 minutes, looking every 15 seconds, and follows a video from its drop folder into Episodes by its file, which it never says", () => {
-    assert.deepEqual([TELL_MS, TELL_POLL_MS], [3600000, 15000]);
+  it("waits up to 5 minutes a round and 12 rounds at most, 60 minutes in all, looking every 15 seconds, and follows a video from its drop folder into Episodes by its file, which it never says", () => {
+    assert.deepEqual([UPDATE_MS, TELL_ROUNDS, TELL_MS, TELL_POLL_MS], [300000, 12, 3600000, 15000]);
+    // The 60 minutes its last round says it waited are those of its rounds.
+    assert.equal(TELL_ROUNDS * UPDATE_MS, TELL_MS);
     const ep = at({ ...BASE, id: "e-20261020-aaaaaa", source: JANE, at: 2 });
     const older = at({ ...BASE, id: "e-20261014-bbbbbb", source: JANE, at: 1 });
     const ID = "e-20261020-aaaaaa";
@@ -1029,6 +1033,21 @@ describe("what guide tell says", () => {
       [done, done, done, "Pricing talk (3fa9c1) is done: nothing is left to do for it."]
     ]) assert.equal(told(was, seen, now), want, JSON.stringify([was.next.stage, now && now.next.stage]));
     assert.equal(stillLine(arriving), 'A video of 5 bytes: It is still on its way after 60 minutes. It is coming into your drop folder. Wait for the "Ready" notice.');
+  });
+  it("says of a video still on its way at the end of a round that it is, with its next step and any time left that gives; then the line for her chat to run it again as the next round", () => {
+    const timed = at({ ...BASE, reading: "running", readingLeft: 180, readingOver: false });
+    const over = at({ ...BASE, reading: "running", readingLeft: null, readingOver: true });
+    for (const [item, want] of [
+      [arriving, 'A video of 5 bytes: Still on its way. It is coming into your drop folder. Wait for the "Ready" notice.'],
+      [reading, 'Pricing talk (3fa9c1): Still on its way. Claude is reading it. A notice comes when it is done; then say "what did Claude find?".'],
+      [timed, 'Pricing talk (3fa9c1): Still on its way. Claude is reading it, about 3 minutes left. A notice comes when it is done; then say "what did Claude find?".'],
+      [over, 'Pricing talk (3fa9c1): Still on its way. Claude is reading it, and it is taking longer than usual. A notice comes when it is done; then say "what did Claude find?".']
+    ]) assert.equal(progressLine(item), want, item.next.stage);
+    assert.equal(AGAIN(1), "For Claude: still on its way. Run the same guide command again in the background, ending tell 2.");
+    assert.equal(AGAIN(11), "For Claude: still on its way. Run the same guide command again in the background, ending tell 12.");
+    // A line for her chat, which her skill tells by how it starts and never says to her, as it tells Reel Kit's.
+    assert.equal(FOR_CLAUDE, KIT_FOR_CLAUDE);
+    assert.ok(AGAIN(1).startsWith(FOR_CLAUDE));
   });
   it("keeps waiting while a finish copies, and says in one line that its hand-off is ready as soon as it is written, not when its late check has been made", () => {
     const RAW_HANDOFF = { ...OPS_HANDOFF, kind: "raw" };
