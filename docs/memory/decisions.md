@@ -206,6 +206,8 @@ Ruled after the whole-branch review of Phase 5 (3 December; the coordinator's ru
 - **The open lock lets that command run in the background** (`guide <word> tell <n>`, n from 1 to 12, and nothing more after it), where it let only `guide <word> tell` (R6 widened; Jason approved it, "Approve and merge", 2026-12-13). No Mac has the open lock today.
 - **Her chat runs that command exactly as written, in the background, without asking, and never says the For Claude line** (the skill's words, set by the coordinator on 13 Dec). Why: the quoting holds only as written, and a question every 5 minutes would stop her. It is the same wait going on, so "once per video" allows it.
 
+- **`ship.sh` refuses to release again a commit whose `KINDS` lacks `guide`** (PR B, `PAGE_KINDS`; Jason's to overturn). Why: once she asks for the guide on a Mac, its `storyboards.json` holds the guide's page, and an older Studio reads that file as no file at all, so every storyboard and style board there would be refused. Cost: the one-command undo no longer reaches past PR B; such an undo is a revert merged to `main` that keeps `guide` in `KINDS`, released as the next build.
+
 ## How the work is done
 
 - **Every by-hand step goes on the Studio By-Hand Checks page** (Jason, 2026-10-28), and **Claude runs every Terminal step it can reach** (Jason, 2026-11-02, after placeholders broke nearly every step). Jason is asked only for what needs a person, one plain instruction at a time, with nothing to edit or paste. Why: he follows the steps at the Mac, away from the chat.
