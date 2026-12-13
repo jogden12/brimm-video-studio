@@ -2,6 +2,7 @@
 // openApp and run are stand-ins, and nothing opens.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { editMain, HELP } from "../edit.js";
@@ -707,8 +708,8 @@ describe("guide tell", () => {
   /** A finished video whose reading has not come in, and is not over: on its way, at Claude's reading. */
   const stillReading = (t) => episodeAs(t, { ...VIDEOS.read, record: { ...VIDEOS.read.record, reading: null } });
   const STILL_READING = 'Pricing talk (bbbbbb): Still on its way. Claude is reading it. A notice comes when it is done; then say "what did Claude find?".';
-  /** The line for her chat that ends a round: the command it runs next, round `n`, for the video named `x`. */
-  const RUN_AGAIN = (x, n) => `For Claude: still on its way. Run this in the background next: guide "${x}" tell ${n}`;
+  /** The line for her chat that ends a round: the command it runs next, round `n`, for the video named `x` (with no ' in it). */
+  const RUN_AGAIN = (x, n) => `For Claude: still on its way. Run this in the background next: guide '${x}' tell ${n}`;
   const READ_ID = VIDEOS.read.id;
   it("ends after 5 minutes with a video still on its way: says so with its next step, and has her chat run it again as round 2, by its id", async () => {
     const t = setup();
@@ -768,6 +769,26 @@ describe("guide tell", () => {
     const r = await on(light(t, { wait }), "guide", "A video of 5 bytes", "tell");
     assert.deepEqual(r, { code: 0, said: [IMPORTING, RUN_AGAIN(LABEL, 2)] });
     assert.deepEqual(t.waits, Array(26).fill(15000));
+    t.done();
+  });
+  it("gives her chat a command that zsh reads back as exactly the label, whatever the label holds, and that finds the video in the next round", async () => {
+    const t = setup();
+    dropIn(t, "Mac Studio", "Client Jane.mov");
+    // A label the import wrote, holding what a shell would read: quotes, a command in $( ) and in backticks, a backslash and a !.
+    const ODD = `Sallie's "big" talk $(echo no) \`echo no\` \\ !`;
+    // The import at work, its status as fresh as it keeps it (a status 10 minutes old is one that stopped).
+    const atWork = () => statusOf(t, { import: "e1", video: "Client Jane.mov", label: ODD, at: new Date(t.now()).toISOString() });
+    atWork();
+    const r = await on(light(t), "guide", ODD, "tell");
+    const NEXT = "For Claude: still on its way. Run this in the background next: guide ";
+    assert.equal(r.said.length, 2, r.said.join("\n"));
+    assert.ok(r.said[1].startsWith(NEXT), r.said[1]);
+    // The command as her chat runs it, with printf in place of guide, which prints each word it is given on a line of its own.
+    const words = execFileSync("/bin/zsh", ["-f", "-c", `printf '%s\\n' ${r.said[1].slice(NEXT.length)}`], { encoding: "utf8" }).split("\n").slice(0, -1);
+    assert.deepEqual(words, [ODD, "tell", "2"]);
+    // Those words find it in the next round.
+    atWork();
+    assert.deepEqual(await on(light(t), "guide", ...words), { code: 0, said: [r.said[0], r.said[1].replace(/tell 2$/, "tell 3")] });
     t.done();
   });
   it("says a video still coming in with no label after 60 minutes is still on its way, by the name it has then, and has her chat run it no more", async () => {

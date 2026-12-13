@@ -6,6 +6,7 @@
 import { spokenMac } from "./kinds.js";
 import { aboutLeft } from "./progress.js";
 import { folderWords, isLocal } from "./settings.js";
+import { shellWord } from "./studio.js";
 
 /** The BRIMM Ops app, which `guide ops` opens. BRIMM Ops is a Mac app since 2026-11-14; its old claude.ai page is kept read-only and
     cannot save, so nothing here sends her to it. What it shows is brimm-operations' own guide (docs/guide/brimm-ops-guide.html). */
@@ -972,5 +973,7 @@ export const namedBySize = ({ facts }) => Boolean(facts.drop) && !facts.aliases.
 
 /** The line for her chat after progressLine, at the end of round `round`: the command it runs next, in the background, as the next
     round. It names the video as the round last saw it (`seen`) by words the next round finds it by, whatever words found it in this
-    one: its id, or in a drop folder its label, which stays one of its aliases in Episodes. */
-export const AGAIN = (seen, round) => `${FOR_CLAUDE}still on its way. Run this in the background next: guide "${seen.facts.id || seen.facts.name}" tell ${round + 1}`;
+    one: its id, or in a drop folder its label, which stays one of its aliases in Episodes. Her chat runs the line as it is, and a
+    label is the import's, read from a file: either is one word for zsh (studio.js shellWord), in single quotes, each ' in it written
+    as '\'', so that nothing in it is read as a command. */
+export const AGAIN = (seen, round) => `${FOR_CLAUDE}still on its way. Run this in the background next: guide ${shellWord(seen.facts.id || seen.facts.name)} tell ${round + 1}`;

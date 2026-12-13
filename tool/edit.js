@@ -194,7 +194,7 @@ export const HELP = `The command line for episodes on this Mac. Claude runs it f
                                         video for HyperFrames made, its finish's hand-off written, or an import, a reading
                                         or a finish that did not finish), then say it in one line. Her skill runs it in the
                                         background. With none in that time, say that it is still on its way, with its next
-                                        step, and a "For Claude:" line with the command to run next, guide "<x>" tell
+                                        step, and a "For Claude:" line with the command to run next, guide '<x>' tell
                                         <n + 1>: <x> is its id, or its label while it is in a drop folder, and <n> the
                                         round, 1 to 12, 1 when left out. A video coming in with no label yet is followed
                                         until it has one, up to 60 minutes. The 12th round, and one that reaches 60
@@ -7197,7 +7197,7 @@ const tellRound = (word) => (/^[1-9][0-9]*$/.test(word) && Number(word) <= TELL_
     a step in BRIMM Ops the one after it; with `show`, what that step needs, in Finder; with `done <step>`, her note that
     she did that step, the one that comes next; with `finished`, her note that she is done with it; with `tell`, its next point,
     waited for up to 5 minutes and said in one line, or, with none in that time, that it is still on its way and the command her chat
-    runs next, `guide "<id or label>" tell <n + 1>` (tellWhen), up to the twelfth. Words that fit no video, or more than one, are
+    runs next, `guide '<id or label>' tell <n + 1>` (tellWhen), up to the twelfth. Words that fit no video, or more than one, are
     refused, and never said again: they may hold a client's name. Words of a form it does not know, a round that is not 1 to 12
     among them, get the help. */
 export async function guideCommand(ctx, rest) {
