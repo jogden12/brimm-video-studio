@@ -458,6 +458,18 @@ describe("the open guard, III: Bash", () => {
     for (const command of [`${EDIT} guide "Pricing talk" tell --now`, `${EDIT} guide "Pricing talk"`, `${EDIT} guide tell`, `${EDIT} finish "Pricing talk"`]) assert.deepEqual(await bash(command, { run_in_background: true }), ALONE, command);
     assert.equal((await bash(`${EDIT} episodes`, { run_in_background: false })).decision, "allow");
   });
+  it("lets guide's tell take its round in the background, 1 to 12, as the line that ends a round names it, and nothing more", async () => {
+    for (const round of ["1", "2", "9", "10", "12"]) {
+      for (const video of ['"Pricing talk"', '"Video of 13 Dec, 10:40 (Sallie\'s laptop)"', "'The \"big\" talk $(echo no)'", "e-20261020-3fa9c1"]) {
+        const command = `${EDIT} guide ${video} tell ${round}`;
+        assert.deepEqual(await bash(command, { run_in_background: true }), { decision: "allow", reason: "BRIMM Video Studio's own command" }, command);
+      }
+    }
+    for (const tail of ["tell 0", "tell 13", "tell 01", "tell 2 3", "tell 2 x", "tell x", "tell -1", "tell 1.5", "tell 2;ls", "tell 2 --now", "tell  2"]) {
+      const command = `${EDIT} guide "Pricing talk" ${tail}`;
+      assert.deepEqual(await bash(command, { run_in_background: true }), ALONE, command);
+    }
+  });
   it("lets Reel Kit's wait run in the background, and nothing else of reelkit (review of #91, finding 1)", async () => {
     assert.equal((await bash(`${EDIT} reelkit wait "Pricing talk"`, { run_in_background: true })).decision, "allow");
     assert.equal((await bash(`${EDIT} reelkit wait Talk`, { run_in_background: true })).decision, "allow");
