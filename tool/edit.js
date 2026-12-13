@@ -6762,7 +6762,8 @@ function guideFacts(ctx, e, links, rates, notes, downloads, footageIn) {
   const hidden = isGated(e);
   const away = heldElsewhere(r, ctx.machine);
   const v2 = writesV2For(ctx.settings, e.folder, r);
-  // The run at work on it on this Mac, which holds its lock (runningRun): its command, and for a reading, when it took the lock (guideReading).
+  // The run at work on it on this Mac, which holds its lock (runningRun): its command, and for a reading its nonce, by which the guide finds
+  // when that run first asked Claude (guideReading, reading.js askedAt).
   const run = runningRun(ctx.home, e.name, ctx.alive);
   const running = run ? run.command : "";
   const handoff = guideHandoff(ctx, e, r, links, v2);
@@ -7201,9 +7202,9 @@ const tellRound = (word) => (/^[1-9][0-9]*$/.test(word) && Number(word) <= TELL_
     a step in BRIMM Ops the one after it; with `show`, what that step needs, in Finder; with `done <step>`, her note that
     she did that step, the one that comes next; with `finished`, her note that she is done with it; with `tell`, its next point,
     waited for up to 5 minutes and said in one line, or, with none in that time, that it is still on its way and the command her chat
-    runs next, `guide '<id or label>' tell <n + 1>` (tellWhen), up to the twelfth. Words that fit no video, or more than one, are
-    refused, and never said again: they may hold a client's name. Words of a form it does not know, a round that is not 1 to 12
-    among them, get the help. */
+    runs next, `guide "<id or label>" tell <n + 1>` (tellWhen; in single quotes for a name that double quotes cannot hold, and none for
+    a name neither can), up to the twelfth. Words that fit no video, or more than one, are refused, and never said again: they may hold
+    a client's name. Words of a form it does not know, a round that is not 1 to 12 among them, get the help. */
 export async function guideCommand(ctx, rest) {
   if (!lightImport(ctx.settings)) return refuse(ctx, NOT_SET_UP);
   const is = (...words) => rest.length === words.length && words.every((word, i) => rest[i] === word);

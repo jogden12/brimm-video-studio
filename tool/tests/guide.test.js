@@ -206,8 +206,8 @@ const STAGE_ROWS = [
   [{ readingsOff: true, reading: "none" }, "readings-off", "Readings are off on this Mac: ask Jason."],
   [{ reading: "running" }, "reading", 'Claude is reading it. A notice comes when it is done; then say "what did Claude find?".'],
   [{ reading: "none" }, "reading", 'Claude is reading it. A notice comes when it is done; then say "what did Claude find?".'],
-  // While Claude reads it (edit.js guideReading): the time left, from when its run took the episode's lock and this Mac's speed; once it is well
-  // past its usual time, that it is taking longer than usual; and no time while either is not known.
+  // While Claude reads it (edit.js guideReading): the time left, from when its run first asked Claude (reading.js askedAt) and this Mac's speed;
+  // once it is well past its usual time, that it is taking longer than usual; and no time while either is not known.
   [{ reading: "running", readingLeft: 180, readingOver: false }, "reading", 'Claude is reading it, about 3 minutes left. A notice comes when it is done; then say "what did Claude find?".'],
   [{ reading: "running", readingLeft: 20, readingOver: false }, "reading", 'Claude is reading it, less than a minute left. A notice comes when it is done; then say "what did Claude find?".'],
   [RAW({ reading: "running", readingLeft: 252, readingOver: false }), "reading", 'Claude is reading it, about 4 minutes left. A notice comes when it is done; then say "what did Claude find?".'],

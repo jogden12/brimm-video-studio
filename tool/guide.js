@@ -878,9 +878,10 @@ export const signatureOf = (items) =>
 
 /** How long one round of `guide tell` waits at most for a video's next point, in the background, and how many rounds her chat runs at
     most: the round is the number its command ends with (`tell <n>`). A round that ends with the video still on its way says so
-    (progressLine), and gives her chat the command for the next round (AGAIN), so that she hears how it is getting on every 5 minutes;
-    the last says instead that it is still on its way after all of them (stillLine). A round goes on past UPDATE_MS while the video
-    is known only by the name its size gives it (namedBySize), up to TELL_MS. */
+    (progressLine), and gives her chat the command for the next round (AGAIN) when the video's name can be quoted as her guards take
+    it, so that she hears how it is getting on every 5 minutes; the last says instead that it is still on its way after all of them
+    (stillLine). A round goes on past UPDATE_MS while the video is known only by the name its size gives it (namedBySize), up to
+    TELL_MS. */
 export const UPDATE_MS = 5 * 60 * 1000;
 export const TELL_ROUNDS = 12;
 
