@@ -8,7 +8,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { feedsDiffer, launchWordsSentence } from "../studio-app/ship.js";
+import { OPENING_UNREAD, feedsDiffer, launchWordsSentence, pageKindsSentence } from "../studio-app/ship.js";
 import {
   notAMac,
   VERSION,
@@ -163,6 +163,34 @@ describe("ship.sh", { skip: notAMac }, () => {
       assert.ok(ran.includes("ok.test.js early"), said(r) + w.ranText());
       assert.ok(!ran.includes("ok.test.js main"));
       assert.equal(readFileSync(join(w.run, "commit.txt"), "utf8").trim(), w.early);
+    }));
+
+  it("--commit refuses a commit whose storyboard-opening.js does not know every kind of page a Mac may hold, or has none; origin/main's is released", () =>
+    inWorld((w) => {
+      // As release 1.3.0 (320dbea4) was: its KINDS has no guide, so a Mac's storyboards.json that holds the guide's page is none to it,
+      // and every storyboard there would be refused (gotchas.md). Each is on origin/main's history, so only its kinds stop it.
+      const opening = join(w.tool, "storyboard-opening.js");
+      const text = readFileSync(opening, "utf8");
+      const line = /^const KINDS = \[[^\]]*\];$/m.exec(text)[0];
+      const older = w.commit("before the guide's kind", () => writeFileSync(opening, text.replace(line, 'const KINDS = ["storyboard", "style-board"];')));
+      const none = w.commit("no storyboard-opening.js", () => rmSync(opening));
+      w.setMain(w.commit("the guide's kind back", () => writeFileSync(opening, text)));
+      for (const [c, sentence] of [
+        [older, pageKindsSentence(["guide"])],
+        [none, OPENING_UNREAD],
+      ]) {
+        w.clearRan();
+        const r = w.ship(["--version", VERSION, "--commit", c]);
+        assert.equal(r.status, 1, said(r));
+        assert.deepEqual(lastTwo(r), [sentence, stopped(1)]);
+        assert.equal(existsSync(join(w.run, "source")), false);
+        assert.equal(existsSync(join(w.run, "commit.txt")), false);
+        assert.ok(!w.ranText().includes("ok.test.js"), w.ranText());
+      }
+      w.clearRan();
+      const r = w.ship(["--version", VERSION]);
+      assert.equal(r.status, 0, said(r));
+      assert.ok(linesOf(w.ranText()).includes("ok.test.js main"), said(r) + w.ranText());
     }));
 
   it("a started copy whose ship.js is not origin/main's stops at step 1, before anything is made, with --commit too; one that is goes on", () =>

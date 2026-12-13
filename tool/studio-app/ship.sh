@@ -7,8 +7,10 @@
 #                               [--vendor <folder>] [--sparkle <archive>] [--step-limit <step>=<seconds>]…
 #   --version     the release's version, like 1.0.5. The run's folder is <builds>/release-<version>.
 #   --commit      releases that commit of origin/main's history in place of origin/main itself, which is how a bad release is undone.
-#                 The commit must have a ship.sh of its own, and its app must know the laptops' launch words. Whatever the commit,
-#                 the copy started must be origin/main's: step 1 checks its ship.js against origin/main's.
+#                 The commit must have a ship.sh of its own, its app must know the laptops' launch words, and its
+#                 storyboard-opening.js every kind of page a Mac's storyboards.json may hold (ship.js PAGE_KINDS), as every
+#                 release's commit must. Whatever the commit, the copy started must be origin/main's: step 1 checks its ship.js
+#                 against origin/main's.
 #   --print       says the ten steps and does nothing: it reads no file, starts no program and makes no folder.
 #   --builds      where each run's folder is kept (by default ~/BRIMM Video Work/App builds).
 #   --releases    the releases folder kept from one release to the next (by default ~/BRIMM Video Work/App releases).
@@ -433,9 +435,10 @@ if [[ -z $in_worktree ]]; then
   fi
 
   limited 1 git -C "$repo" fetch origin main || stop "$(stopped 1)"
-  # Step 1 judges the commit's launch words by this copy's ship.js, so this copy must be origin/main's: an older one (a live checkout
-  # not yet pulled) would let through a commit whose app does not know the words the newest one requires, --commit's older commit
-  # among them. Its ship.js is judged by its git blob against origin/main's, whatever commit is released.
+  # Step 1 judges the commit's launch words and kinds of page by this copy's ship.js, so this copy must be origin/main's: an older one
+  # (a live checkout not yet pulled) would let through a commit whose app does not know the words, or whose Studio does not know the
+  # kinds of page, the newest one requires, --commit's older commit among them. Its ship.js is judged by its git blob against
+  # origin/main's, whatever commit is released.
   started_js=$(git -C "$repo" hash-object -- "$here/ship.js" 2>/dev/null) &&
     main_js=$(git -C "$repo" rev-parse --verify -q "refs/remotes/origin/main:tool/studio-app/ship.js" 2>/dev/null) &&
     [[ -n $started_js && $started_js == "$main_js" ]] ||
@@ -455,6 +458,11 @@ if [[ -z $in_worktree ]]; then
   limited 1 /bin/sh -c 'exec "$@" > "$0"' "$run/Core.swift" git -C "$repo" show "${c}:tool/studio-app/Sources/Core.swift" ||
     stop_at 1 "That commit's Core.swift could not be read, so whether its app knows the launch words is not known."
   limited 1 node $here/ship.js launch-words "$run/Core.swift" || stop "$(stopped 1)"
+  # Each Mac's storyboards.json keeps a page of every kind a release has staged, and a Studio that meets a kind it does not know refuses
+  # every storyboard there: so the commit's storyboard-opening.js must know them all (ship.js PAGE_KINDS), the guide's among them.
+  limited 1 /bin/sh -c 'exec "$@" > "$0"' "$run/storyboard-opening.js" git -C "$repo" show "${c}:tool/storyboard-opening.js" ||
+    stop_at 1 "That commit's storyboard-opening.js could not be read, so whether its Studio knows every kind of page a Mac may hold is not known."
+  limited 1 node $here/ship.js page-kinds "$run/storyboard-opening.js" || stop "$(stopped 1)"
 
   # A worktree kept from a run Apple was asked about is used again only when it is at that commit and git status finds no change in it;
   # otherwise it is taken away and made again.
