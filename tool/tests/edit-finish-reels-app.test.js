@@ -62,7 +62,7 @@ async function madeByApp() {
   mkdirSync(dirname(reel.video), { recursive: true });
   writeFileSync(reel.video, "the Reel's bytes");
   writeFileSync(reel.facts, JSON.stringify({ seconds: Math.round((stretch.end - stretch.start) * 1000) / 1000, fps: 30, width: 1280, height: 720, bytes: 16, stretch }));
-  const made = await on(t.ctx.deps, "app", FOLDER, "reel", "2");
+  const made = await on(t.ctx.deps, "app", FOLDER, "reel", "2", "--name", "Pricing- what to charge- Reel 2");
   assert.equal(made.code, 0, made.text);
   const work = episodeWork(t.home, FOLDER);
   const names = Object.fromEntries(reread(found).app.projects.map((p) => [p.key, p.name]));

@@ -16,7 +16,7 @@ describe("name", () => {
     const found = episodeFor(t);
     assert.equal(await nameEpisode(t.ctx, found, "  Pricing: what to charge? "), 0);
     const record = reread(found);
-    assert.deepEqual(record.name, { text: "Pricing: what to charge?", placeholder: false });
+    assert.deepEqual(record.name, { text: "Pricing: what to charge?", placeholder: false, chosen: true });
     assert.equal(record.rev, found.record.rev + 1);
     assert.deepEqual(readdirSync(dirname(found.folder)), [basename(found.folder)]);
     assert.match(t.said(), /It is called "Pricing: what to charge\?" now\. Nothing was renamed\./);

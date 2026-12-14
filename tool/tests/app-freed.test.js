@@ -69,7 +69,7 @@ function episode(c) {
   const record = { id: "e-20261028-3fa9c1", rev: 4, kind: "raw", name: { text: NAME, placeholder: false }, video: { file: "Talk.mov", bytes: stat.size, seconds: 2.6 }, spellings: [] };
   const deps = { cli: STAND_IN, node: process.execPath, guidance: GUIDANCE, chat: () => ({ sessionId: "", held: true }), save: async (next) => (saved.push(next), 0) };
   const runs = () => (existsSync(join(home, "hyperframes-stand-in.log")) ? readFileSync(join(home, "hyperframes-stand-in.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : []);
-  return { home, folder, raw, paths, said, started, saved, ctx, record, deps, runs, project: join(episodeWork(home, FOLDER), "Pricing talk main 3fa9c1"), found: { name: FOLDER, folder } };
+  return { home, folder, raw, paths, said, started, saved, ctx, record, deps, runs, project: join(episodeWork(home, FOLDER), "Pricing talk"), found: { name: FOLDER, folder } };
 }
 const run = (e, record = e.record) => openInApp(e.ctx, { found: e.found, record }, e.deps);
 /** Nothing she reads holds a path, a flag or the name of a command. */
@@ -104,7 +104,7 @@ describe("app: a project whose video has been taken away is not made again, and 
     assert.deepEqual(e.said, [BEING_MADE]);
     assert.deepEqual([e.started.map(noAsked), e.runs().length, e.saved.length], [[["workcopy", "--now", FOLDER]], e.opened, 1]);
     assert.deepEqual(treeOf(e.project), before);
-    assert.deepEqual(readdirSync(episodeWork(e.home, FOLDER)).filter((name) => name.startsWith("Pricing talk main")), ["Pricing talk main 3fa9c1"]);
+    assert.deepEqual(readdirSync(episodeWork(e.home, FOLDER)).filter((name) => name.startsWith("Pricing talk")), ["Pricing talk"]);
     plain(e.said);
   });
   it("starts no second working copy while one is being made", async (c) => {
@@ -137,7 +137,7 @@ describe("app: a project whose video has been taken away is not made again, and 
     assert.deepEqual(e.runs().slice(e.opened).map((r) => r.args), [["open", e.project, "--json"]]);
     const [project, ...others] = e.saved[1].app.projects;
     assert.deepEqual(others, []);
-    assert.deepEqual([project.name, project.opened.length, project.state, project.workingCopy], ["Pricing talk main 3fa9c1", 2, "opened", { bytes: REMADE.length, seconds: 2.6, fps: 30 }]);
+    assert.deepEqual([project.name, project.opened.length, project.state, project.workingCopy], ["Pricing talk", 2, "opened", { bytes: REMADE.length, seconds: 2.6, fps: 30 }]);
     plain(e.said);
   });
   it("opens it as before when it is said again, and moves nothing", async (c) => {

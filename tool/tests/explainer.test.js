@@ -595,7 +595,7 @@ describe("explainerHtml, the page of an explainer (PR H6)", () => {
 });
 
 describe("planned.project, the HyperFrames project of a HeyGen explainer before its voice is taken in (PR H6)", () => {
-  const PROJECT = { name: "Why SKUs sink you main 3fa9c1", madeAt: AT, on: "Mac Studio", opened: [AT] };
+  const PROJECT = { name: "Why SKUs sink you", madeAt: AT, on: "Mac Studio", opened: [AT] };
   const withProject = (project, over = {}) => {
     const made = plan({ voice: "heygen", title: TITLE, ...over });
     return { ...made, planned: { ...made.planned, project } };
@@ -1050,7 +1050,7 @@ describe("mediaOf and videoIn, the video a project holds (PR H6)", () => {
 
 describe("app, for an explainer in her voice: the project from sound (PR H6)", () => {
   const BUTTONS = "In HyperFrames, share only with people you invite, and export on This Mac: the Export dialog may start on Cloud. The BRIMM doesn't use AI avatars or an AI Sallie, her face or her voice, for now.";
-  const PROJECT = "Why SKUs sink you main 400000";
+  const PROJECT = "Why SKUs sink you";
   const treeIn = (dir) => Object.fromEntries(readdirSync(dir, { recursive: true }).sort().map((rel) => [rel, statSync(join(dir, rel)).isFile() ? readFileSync(join(dir, rel), "utf8") : null]));
   /** The explainer made its video, its voice copied for HyperFrames, and `app` asked: the world after, and what app said. */
   async function opened() {
@@ -1239,7 +1239,7 @@ describe("workcopy, for an explainer in her voice: the sound alone (PR H6)", () 
 
 // --- A HeyGen voice: the plan's project before the voice, the voice said to be done, and the voice taken in ---
 
-const HEYGEN_PROJECT = "Why SKUs sink you main 400000";
+const HEYGEN_PROJECT = "Why SKUs sink you";
 const BUTTONS_SAID = "In HyperFrames, share only with people you invite, and export on This Mac: the Export dialog may start on Cloud. The BRIMM doesn't use AI avatars or an AI Sallie, her face or her voice, for now.";
 /** Every file of a project folder with its text, by its path (a folder is null). */
 const projectTree = (dir) => Object.fromEntries(readdirSync(dir, { recursive: true }).sort().map((rel) => [rel, statSync(join(dir, rel)).isFile() ? readFileSync(join(dir, rel), "utf8") : null]));
@@ -1267,6 +1267,18 @@ function rewritten(folder, change) {
   writeFileSync(recordFile(folder, next.rev), recordText(next));
   return next;
 }
+describe("app, for a HeyGen explainer: its project's name (spec 2026-12-14-project-names-design)", () => {
+  it("is the plan's title alone, and one another project has is refused, with nothing made", async () => {
+    const t = world();
+    await explainer(t, { voice: "heygen" });
+    mkdirSync(join(t.home, ".hyperframes-studio", HEYGEN_PROJECT), { recursive: true });
+    const r = await on(depsOf(t), "app", TITLE);
+    assert.deepEqual([r.code, r.said], [1, [`There is a HyperFrames project called “${HEYGEN_PROJECT}” already. Say another name.`]]);
+    assert.ok(!existsSync(join(workOf(t), HEYGEN_PROJECT)));
+    t.done();
+  });
+});
+
 const GATE_SAYS = (title) => `"${title}" is a planned video, and it isn't made from its footage yet.`;
 
 describe("onMac and voiceSeconds, the small words of a HeyGen explainer's project (PR H6)", () => {

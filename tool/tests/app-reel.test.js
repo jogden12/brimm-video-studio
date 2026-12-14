@@ -85,7 +85,7 @@ function episode(c, { open = "opened", copy = true, faces = false, cues, words =
     reels: reelEntries(CANDIDATES), ...over
   };
   const deps = { cli: STAND_IN, node: process.execPath, guidance: GUIDANCE, chat: () => chat, save: async (next) => (saved.push(next), 0) };
-  const project = join(episodeWork(s.home, FOLDER), "Pricing talk reel 2 3fa9c1");
+  const project = join(episodeWork(s.home, FOLDER), "Pricing talk Reel 2");
   return { ...s, folder, raw, paths, said, started, saved, ctx, record, deps, project, found: { name: FOLDER, folder }, work: episodeWork(s.home, FOLDER) };
 }
 const run = (e, record = e.record, n = 2) => openReelInApp(e.ctx, { found: e.found, record, n }, e.deps);
@@ -132,7 +132,7 @@ describe("openReelInApp: a Reel opened in HyperFrames", () => {
     assert.deepEqual(next.app, {
       toolchain: PIN.version,
       projects: [{
-        key: "reel 2", name: "Pricing talk reel 2 3fa9c1", madeAt: localStamp(new Date(AT)), on: "Mac Studio",
+        key: "reel 2", name: "Pricing talk Reel 2", madeAt: localStamp(new Date(AT)), on: "Mac Studio",
         from: { file: "Talk.mov", bytes: statSync(e.raw).size, modified: localStamp(new Date(statSync(e.raw).mtimeMs)) },
         workingCopy: { bytes: 16, seconds: 1.45, fps: 30 }, opened: [localStamp(new Date(AT))], handover: false, fromSuggestion: 2, state: "opened"
       }]
@@ -309,7 +309,7 @@ describe("openReelInApp: a Reel opened in HyperFrames", () => {
   it("keeps the main project's entry and the other Reels', and takes the Reel's own place in the list", async (c) => {
     const e = episode(c);
     const entry = (key, name) => ({ key, name, madeAt: "2026-10-27T09:00:00-04:00", on: "Mac Studio", from: { file: "Talk.mov", bytes: 5, modified: "2026-10-27T08:00:00-04:00" }, workingCopy: { bytes: 5, seconds: 2.6, fps: 30 }, opened: ["2026-10-27T09:01:00-04:00"], handover: false, fromSuggestion: key === "main" ? null : 3, state: "opened" });
-    const earlier = [entry("main", "Pricing talk main 3fa9c1"), entry("reel 3", "Pricing talk reel 3 3fa9c1")];
+    const earlier = [entry("main", "Pricing talk"), entry("reel 3", "Pricing talk Reel 3")];
     const record = { ...e.record, app: { toolchain: PIN.version, projects: earlier } };
     assert.equal(await run(e, record), 0);
     assert.deepEqual(e.saved[0].app.projects.map((p) => p.key), ["main", "reel 3", "reel 2"]);
@@ -556,7 +556,7 @@ describe("openReelInApp: a Reel opened in HyperFrames", () => {
       assert.deepEqual(e.said, ["It's open in HyperFrames.", BUTTONS], "nothing is said of making it");
       assert.deepEqual(treeOf(e.project), tree);
       assert.deepEqual(readdirSync(e.work).sort(), before);
-      assert.deepEqual(e.saved.at(-1).app.projects.map((p) => [p.key, p.name, p.state, p.fromSuggestion, p.opened.length, p.workingCopy]), [["reel 2", "Pricing talk reel 2 3fa9c1", "opened", 2, 1, { bytes: 16, seconds: 1.45, fps: 30 }]]);
+      assert.deepEqual(e.saved.at(-1).app.projects.map((p) => [p.key, p.name, p.state, p.fromSuggestion, p.opened.length, p.workingCopy]), [["reel 2", "Pricing talk Reel 2", "opened", 2, 1, { bytes: 16, seconds: 1.45, fps: 30 }]]);
       assert.deepEqual(e.started, []);
     });
     it("is not opened when part of it cannot be read, and the words say so", async (c) => {

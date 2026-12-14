@@ -338,7 +338,7 @@ describe("E3. it waits", () => {
 
 describe("E4. the checks", () => {
   it("stops a Reel that is not upright, naming the file, and writes no hand-off", async () => {
-    const w = fw({ programs: { FFPROBE: probeFor((file) => (file.includes("reel 2") ? { picture: { width: 1920, height: 1080, color_primaries: "bt709", color_transfer: "bt709" } } : {})) } });
+    const w = fw({ programs: { FFPROBE: probeFor((file) => (/reel 2/i.test(file) ? { picture: { width: 1920, height: 1080, color_primaries: "bt709", color_transfer: "bt709" } } : {})) } });
     exportOf(w, "main");
     exportOf(w, "reel 2");
     const found = await asked(w);
@@ -361,7 +361,7 @@ describe("E4. the checks", () => {
     w.t.done();
   });
   it("stops an export with no sound, and says how to get it", async () => {
-    const w = fw({ programs: { FFPROBE: probeFor((file) => (file.includes("reel 2") ? { sound: null } : {})) } });
+    const w = fw({ programs: { FFPROBE: probeFor((file) => (/reel 2/i.test(file) ? { sound: null } : {})) } });
     exportOf(w, "main");
     exportOf(w, "reel 2");
     const found = await asked(w);

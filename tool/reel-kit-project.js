@@ -445,7 +445,7 @@ function factsAt(path) {
     command: syncPack takes no lock of its own, and only one worker may copy her pack into REEL_KIT_HOME/style at a time. In this order:
     - the mode and the title are checked (titleWhy), and a Reel the record does not list is refused;
     - the version is `version` when the job was given one, else the next (versionFor, counting the folders on this Mac too), and the
-      folder `<project.js projectName> Reel Kit v<n>` in the episode's work folder; an earlier version's folder is left as it is;
+      folder `<project.js projectName> Reel Kit v<n>` ("Pricing talk Reel Kit v1", "Pricing talk Reel 2 Reel Kit v1") in the episode's work folder; an earlier version's folder is left as it is;
     - Reel Kit's kit and Python must be on this Mac;
     - her pack is copied in (reel-kit-style.js syncPack), so that new.py copies it into the project; a pack that can't be used stops it;
     - REEL_KIT_HOME/projects/<slug> is made a link to the folder (linkProject), before the folder is made;

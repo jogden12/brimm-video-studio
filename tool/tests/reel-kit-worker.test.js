@@ -739,7 +739,7 @@ describe("the worker's tools", () => {
     const facts = factsOf(w.home, settingsOf(w.home), { uid: process.getuid() });
     const settings = workerSettings({ checkout: CHECKOUT, node: process.execPath, ...w.ctx, project, facts, tmp, claudeTmp });
     assert.deepEqual(settings.permissions.deny, lists.disallowed);
-    assert.ok(settings.permissions.deny.some((rule) => rule.startsWith("Edit(") && rule.includes("(Mac Studio)/How to Read your P&L main 4a1765 Reel Kit v1/")));
+    assert.ok(settings.permissions.deny.some((rule) => rule.startsWith("Edit(") && rule.includes("(Mac Studio)/How to Read your P&L Reel Kit v1/")));
     // "carry on" is run with the same list.
     assert.deepEqual(workerArgs({ settingsFile: "/s/w.json", disallowed: lists.disallowed, resume: "abc" }).slice(-denied.length - 1), ["--disallowedTools", ...denied]);
   });
