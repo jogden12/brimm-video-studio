@@ -11,6 +11,8 @@ The background to `CLAUDE.md`'s rules for the HyperFrames app and HeyGen: who de
 - **The handover into the app stays off** (`appHandover`): in A0, handed over from a Claude Code session, the agent listed the brand kit's rules and not the project's notes; opened from a new chat, it read the notes and refused a cloud render and a public link, quoting them.
 - **Session clips**: no session clip uses HeyGen's features (the Script panel, Share, the cloud) until HeyGen confirms the training opt-out, which Jason is asking for. Plan PRs 12 to 14 (session videos) wait on it.
 
+- **Placement on an upright frame replaces HyperFrames' own** (Jason, 2026-12-14). HyperFrames' captions guide puts portrait captions 600-700 px from the bottom and every word above 1330 px, which with Studio's old "bottom 35% clear" put captions on her chest. Each upright project's notes (a Reel, an upright main video, an upright explainer) now carry `UPRIGHT_RULE` from `tool/project.js`, which says it replaces those numbers: captions in the band 70-82% down, the box's bottom at 81% (`bottom: 365px`), `fitTextFontSize` with `maxWidth: 690`. Not done: HyperFrames' opt-in caption-zone check at hand-off (the agent can silence it with `data-layout-allow-caption-zone`); the app's brand kit "The BRIMM" and the 2026 Brand Guide PDF still say 14%/35% (by-hand steps for Jason).
+
 ## What A0 found (2026-10-28)
 
 Results: `~/BRIMM Video Work/A0 app test/results.md` (outside the repo).
