@@ -33,7 +33,7 @@ const REEL_2 = reelLine("Reel 2");
 const TAKE = 'In BRIMM Ops: Find the video under "Waiting from Studio" and press its button, such as "Add the episode and take the hand-off". For a video BRIMM Ops already holds, it is "Take the hand-off" or "Take revision N in place of revision M". Dropping the hand-off onto Episodes still works.';
 const TAKE_AGAIN = 'In BRIMM Ops: Find the video under "Waiting from Studio" and press "Take revision 2 in place of revision 1".';
 /** The same, when her note is already at the cascade, the last step: the Reels came after it, and the words go on to the page's "Reels" card. */
-const TAKE_AGAIN_LATE = 'In BRIMM Ops: Find the video under "Waiting from Studio" and press "Take revision 2 in place of revision 1". Then, on the "Reels" card, press "Write its post text" beside any Reel that has it.';
+const TAKE_AGAIN_LATE = 'In BRIMM Ops: Find the video under "Waiting from Studio" and press "Take revision 2 in place of revision 1". Then press "Write the Reels’ post text" under "Spreading it".';
 const FINISH_RUNNING = "Its finish is running. The panel shows how far it is.";
 const HANDOFF_OWED = 'Its hand-off is not written yet. Say "show me the spellings" and answer them again.';
 const AT = "2026-10-20T15:00:00-05:00";
