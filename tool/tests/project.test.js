@@ -470,7 +470,7 @@ describe("a Reel's page: upright, 1080 by 1920, and cropped on the speaker (Jaso
       const reelLabels = ["A draft only.", "On this Mac only.", "Sharing.", "AI-generated people.", "Commands never run here.", "The words.", "Cutting.", "Graphic cues.", "Reels.", "This Reel.", "Spellings.", "The brand.", "Captions.", "Upright frame.", "Versions.", "When she is done."];
       assert.deepEqual(labels(rulesOf(projectFiles(reel({ faces: seen([0.25]) })))), reelLabels);
       // The rule for graphic cues stands right after Cutting, in a main project's and in a Reel's, and a clip has none.
-      const mainLabels = ["A draft only.", "On this Mac only.", "Sharing.", "AI-generated people.", "Commands never run here.", "The words.", "Cutting.", "Graphic cues.", "Reels.", "Spellings.", "The brand.", "Captions.", "Versions.", "When she is done."];
+      const mainLabels = ["A draft only.", "On this Mac only.", "Sharing.", "AI-generated people.", "Commands never run here.", "The words.", "Cutting.", "Graphic cues.", "Reels.", "Spellings.", "The brand.", "Captions.", "Upright frame.", "Versions.", "When she is done."];
       assert.deepEqual(labels(rulesOf(projectFiles(main()))), mainLabels);
       assert.deepEqual(labels(rulesOf(projectFiles(main({ short: true })))), mainLabels.map((label) => (label === "Reels." ? "No new projects." : label)));
       // A session clip has no Reels, no spellings and no graphic cues, and keeps its old rule about generated people, under its old label.
@@ -1069,7 +1069,7 @@ describe("the footage of a video made from a plan, in its main project (PR H5b)"
     }
   });
   it("puts it among the rules in this order, and no other rule moves", () => {
-    const mainLabels = ["A draft only.", "On this Mac only.", "Sharing.", "AI-generated people.", "Commands never run here.", "The words.", "Cutting.", "Graphic cues.", "Reels.", "Spellings.", "The brand.", "Captions.", "Versions.", "When she is done."];
+    const mainLabels = ["A draft only.", "On this Mac only.", "Sharing.", "AI-generated people.", "Commands never run here.", "The words.", "Cutting.", "Graphic cues.", "Reels.", "Spellings.", "The brand.", "Captions.", "Upright frame.", "Versions.", "When she is done."];
     assert.deepEqual(labels(rulesOf(projectFiles(main({ footage: FOOTAGE })))), [...mainLabels.slice(0, 8), "Footage cues.", ...mainLabels.slice(8)]);
     assert.deepEqual(labels(rulesOf(projectFiles(main({ footage: FOOTAGE, short: true })))).filter((label) => label === "Footage cues."), ["Footage cues."]);
   });

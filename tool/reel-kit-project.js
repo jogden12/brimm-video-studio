@@ -35,7 +35,7 @@ import { KEPT, copyOf, fromOf, plainName, projectDirOf } from "./app.js";
 import { isPart, isPlannedRecord, kindOf, localStamp, shownName } from "./episode.js";
 import { mayGoIn } from "./footage.js";
 import { HELD, NOT_FOR_SESSION, gateFor, gated } from "./gate.js";
-import { projectName, sharedRules } from "./project.js";
+import { UPRIGHT_RULE, projectName, sharedRules } from "./project.js";
 import { kitDir, reelKitEnv, reelKitHome, venvPython } from "./reel-kit.js";
 import { compositionFingerprint, pinned, readCapped, readState, readStateHere, stateFile } from "./reel-kit-state.js";
 import { reelKitReady, runCaptured } from "./reel-kit-install.js";
@@ -251,13 +251,14 @@ const MODE_NAMED = Object.freeze({ hifi: "hi-fi", lofi: "lo-fi", showcase: "show
 
 /** The notes for the HyperFrames app's agent in a Reel Kit edit's public/, the text of both its CLAUDE.md and its AGENTS.md: BRIMM's rules
     as Studio's own projects have them (project.js sharedRules, word for word, but what names a file only Studio's own projects hold),
-    with REEL_KIT_LINE among them, then what the project is: the edit of its part (`key`), in its `mode`, its `version`, and its `name`,
+    with REEL_KIT_LINE among them and the rule for an upright 1080 by 1920 frame (project.js UPRIGHT_RULE, spec 2026-12-14 caption placement:
+    Reel Kit's canvas is 1080 by 1920, and without it the app's agent would follow HyperFrames' own portrait captions), then what the project is: the edit of its part (`key`), in its `mode`, its `version`, and its `name`,
     which HyperFrames names an export after. */
 export function reelKitNotes({ key, name, mode, version }) {
   const part = partOf(key);
   if (!part) throw new Error(`reelKitNotes: ${JSON.stringify(key)} is not "main" or "reel <n>"`);
   return `${[
-    sharedRules([`- **Reel Kit.** ${REEL_KIT_LINE}`]),
+    sharedRules([`- **Reel Kit.** ${REEL_KIT_LINE}`, UPRIGHT_RULE]),
     "",
     "# This project",
     "",

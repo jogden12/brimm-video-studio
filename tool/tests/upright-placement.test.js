@@ -1,12 +1,14 @@
 // Where captions and graphics go on an upright 1080 by 1920 frame (spec 2026-12-14 caption placement, approved by Jason 14 Dec).
-// One rule, said once in project.js and used by every upright project: a Reel, an upright main video and an upright explainer. A wide
-// main video and a session clip have none. brand.md and Reel Kit's STYLE.md say the same figures, and the style pack's caption places
-// keep Reel Kit's caption boxes inside the caption band.
+// One rule, said once in project.js and used by every upright project: a Reel, an upright main video, an upright explainer and a Reel
+// Kit edit. A page that is upright at another size has the same rule in its own pixels; a page that is not upright (a wide main video, a
+// planned script before its recording) has it as a condition, for an upright version; a session clip has none. brand.md and Reel Kit's
+// STYLE.md say the same figures, and the style pack's caption places keep Reel Kit's caption boxes inside the caption band.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { projectFiles } from "../project.js";
+import { UPRIGHT_RULE, projectFiles } from "../project.js";
+import { reelKitNotes } from "../reel-kit-project.js";
 
 const read = (path) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
 const GUIDANCE = read("./fixtures/hyperframes-0.8.208/init/CLAUDE.md");
@@ -41,10 +43,58 @@ describe("the rule for an upright frame, in a project's notes", () => {
     });
     assert.equal(new Set(lines).size, 1);
   });
-  it("is not in a wide main video's notes, a planned script's before its recording (a wide page), or a session clip's, whatever its shape", () => {
-    for (const input of [main(), main({ short: true }), main({ facts: { ...WIDE, width: 1080, height: 1080 } }), main({ video: undefined, words: [] }), clip(), clip({ facts: TALL })]) {
-      assert.equal(uprightLine(projectFiles(input)), undefined, JSON.stringify([input.kind, input.facts]));
+  it("is not in a session clip's notes, whatever its shape", () => {
+    for (const input of [clip(), clip({ facts: TALL })]) assert.equal(uprightLine(projectFiles(input)), undefined, JSON.stringify(input.facts));
+  });
+  it("is in a page's notes that is not upright, a wide main video's, a short one's, a square one's and a planned script's before its recording, as a condition for an upright version, with the 1080 by 1920 figures and the word to scale them", () => {
+    const lines = [main(), main({ short: true }), main({ facts: { ...WIDE, width: 1080, height: 1080 } }), main({ video: undefined, words: [] }), main({ video: undefined, words: [], facts: TALL })].map((input) => {
+      const files = projectFiles(input);
+      assert.equal(files.get("CLAUDE.md").split("\n").filter((line) => line.startsWith("- **Upright frame.**")).length, 1, JSON.stringify(input.facts));
+      return uprightLine(files);
+    });
+    assert.equal(new Set(lines).size, 1);
+    const [line] = lines;
+    assert.match(line, /^- \*\*Upright frame\.\*\* This frame is not upright\. If she films it upright, or asks for an upright version, these places go on that frame/);
+    assert.doesNotMatch(line, /This frame is upright/);
+    assert.match(line, /scale/);
+    for (const figure of FIGURES) assert.ok(says(line, figure), figure);
+  });
+  it("is in every project's notes whose rule about captions sends captions to it", () => {
+    for (const input of [main(), main({ short: true }), main({ video: undefined, words: [] }), main({ facts: TALL }), reel(), hers(), heygen()]) {
+      const notes = projectFiles(input).get("CLAUDE.md");
+      assert.ok(notes.includes("where the rule **Upright frame** says"), JSON.stringify(input.facts));
+      assert.ok(uprightLine(projectFiles(input)), JSON.stringify(input.facts));
     }
+  });
+  it("gives an upright page of another size the same rule in that page's own pixels, never 1080 by 1920's", () => {
+    // An iPhone screen recording's working copy (1179 by 2556 made 884 by 1920), a downloaded 720 by 1280, a 3:4 clip's 1440 by 1920, and
+    // `workcopy --4k`'s 2160 by 3840: each page is the working copy's own size (indexHtml).
+    const want = {
+      "884x1920": ["884 by 1920", "288 px", "1574 px", "71 px", "1152 px", "724 px", "1344 px", "1555 px", "bottom: 365px", "564 px", "x 160 to 724", "x 71 to 724", "maxWidth: 564", "1306 px"],
+      "720x1280": ["720 by 1280", "192 px", "1050 px", "58 px", "768 px", "590 px", "896 px", "1037 px", "bottom: 243px", "460 px", "x 130 to 590", "maxWidth: 460", "870 px"],
+      "1440x1920": ["1440 by 1920", "288 px", "1574 px", "115 px", "1180 px", "1555 px", "bottom: 365px", "920 px", "x 260 to 1180", "maxWidth: 920"],
+      "2160x3840": ["2160 by 3840", "576 px", "3149 px", "173 px", "2304 px", "1771 px", "2688 px", "3110 px", "bottom: 730px", "1382 px", "maxWidth: 1382", "2611 px"]
+    };
+    for (const [size, figures] of Object.entries(want)) {
+      const [width, height] = size.split("x").map(Number);
+      const files = projectFiles(main({ facts: { ...WIDE, width, height } }));
+      const line = uprightLine(files);
+      assert.ok(line, size);
+      assert.match(line, new RegExp(`This frame is upright, ${width} by ${height}\\.`), size);
+      assert.ok(!line.includes("1080 by 1920"), `${size}: ${line}`);
+      for (const figure of figures) assert.ok(line.includes(figure), `${size} does not say ${figure}: ${line}`);
+      for (const percent of ["15%", "82%", "8%", "60%", "70%", "81%", "68%"]) assert.ok(says(line, percent), `${size}: ${percent}`);
+      // The page is the size the rule says.
+      assert.match(files.get("index.html"), new RegExp(`width=${width}, height=${height}`));
+    }
+  });
+  it("is, on a 1080 by 1920 page, the line project.js exports, which a Reel Kit edit's notes hold too", () => {
+    assert.equal(uprightLine(projectFiles(reel())), UPRIGHT_RULE);
+    const notes = reelKitNotes({ key: "reel 2", name: "Pricing talk, Reel 2, hi-fi", mode: "hifi", version: 1 });
+    assert.equal(notes.split("\n").filter((line) => line === UPRIGHT_RULE).length, 1);
+    // Ahead of the Reel Kit line and the last rule, as sharedRules places its own.
+    const lines = notes.split("\n");
+    assert.ok(lines.indexOf(UPRIGHT_RULE) < lines.findIndex((line) => line.startsWith("- **When she is done.**")));
   });
   it("keeps a wide main video's words: it has no captions drawn on it", () => {
     const captions = projectFiles(main()).get("CLAUDE.md").split("\n").find((line) => line.startsWith("- **Captions.**"));

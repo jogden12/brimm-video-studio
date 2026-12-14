@@ -717,12 +717,33 @@ const PRE_VOICE_CUES_RULE = `- **Graphic cues.** Studio's suggested graphics are
     and is never moved, and that the Reel's frame is upright, so its graphics go where the rule for an upright frame says (UPRIGHT_RULE). */
 const REEL_GRAPHIC_CUES_RULE = `${CUES_RULE.replace("on the recording's clock, so add the recording's `data-start` if it has moved", "on the Reel's clock")} On this upright Reel, place graphics and words where the rule **Upright frame** says.${REFERENCES_SENTENCE}`;
 
-/** Where captions and graphics go on every upright 1080 by 1920 frame (spec 2026-12-14 caption placement, Jason's yes of 14 December): a
-    Reel's, an upright main video's and an upright explainer's. It is said once, here, and brand.md and Reel Kit's STYLE.md give the same
-    figures (tests/upright-placement.test.js). The old rule, the top 14% and the bottom 35% kept clear, was Meta's for ads, and put captions
-    on her chest. The floor is where Instagram's own rows start (about 84% down), less a little; its buttons run down the right from 61%.
-    HyperFrames' own guide puts portrait captions 600-700 px from the bottom, so the rule says that it replaces it. */
-const UPRIGHT_RULE = "- **Upright frame.** This frame is upright, 1080 by 1920. These places replace HyperFrames' own for a portrait frame, in its captions guide and anywhere else. Nothing to read goes above 15% down (288 px) or below 82% (1574 px), or nearer either side than 8% (86 px). From 60% down (1152 px), nothing goes right of 82% across (885 px): the buttons of Instagram and the other apps are there. Captions go in the band from 70% to 82% down (1344 px to 1574 px). The caption box's bottom edge is at 81% (1555 px, CSS `bottom: 365px`), and the box grows upward: never above 70%, and always clear of her chin. A caption is centred and at most 690 px wide (64%, x 195 to 885), or set left from x 86 to 885. Fit it with `fitTextFontSize` and `maxWidth: 690`. Graphics, titles, the hook, type behind her head and a full-screen card's content go from 15% to 68% down (288 px to 1306 px), never over her face. A card's background may fill the frame, and captions keep their band over it. A graphic that carries the words being said may take the caption band in place of the caption. Logos go in a top corner only.";
+/** Where captions and graphics go on an upright frame (spec 2026-12-14 caption placement, Jason's yes of 14 December): a Reel's, an upright
+    main video's, an upright explainer's and a Reel Kit edit's. It is said once, here, and brand.md and Reel Kit's STYLE.md give the same
+    figures for 1080 by 1920 (tests/upright-placement.test.js). The old rule, the top 14% and the bottom 35% kept clear, was Meta's for ads,
+    and put captions on her chest. The floor is where Instagram's own rows start (about 84% down), less a little; its buttons run down the
+    right from 61%. HyperFrames' own guide puts portrait captions 600-700 px from the bottom, so the rule says that it replaces it.
+    The percentages are the rule; the pixels are worked out from the page's own `width` and `height` (`page`), since an upright main video's
+    page is its working copy's size (indexHtml), which need not be 1080 by 1920: a down figure is rounded, and the right-hand limit is
+    rounded down, so that a caption centred between it and its mirror is at most 64% wide. Given no page (`null`), the frame is not upright
+    (a wide main video, a planned script before its recording), and the rule is a condition, for an upright version, in 1080 by 1920's
+    pixels with the word to scale them. */
+function uprightRule(page) {
+  const { width, height } = page ?? UPRIGHT;
+  const down = (percent) => Math.round((height * percent) / 100);
+  const side = Math.round(width * 0.08);
+  const right = Math.floor(width * 0.82);
+  const left = width - right;
+  const caption = right - left;
+  const edge = down(81);
+  const opening = page
+    ? `This frame is upright, ${width} by ${height}. These places replace HyperFrames' own for a portrait frame, in its captions guide and anywhere else.`
+    : `This frame is not upright. If she films it upright, or asks for an upright version, these places go on that frame, and replace HyperFrames' own for a portrait frame, in its captions guide and anywhere else. The pixels are for 1080 by 1920: on another upright size, scale them to its width and height.`;
+  return `- **Upright frame.** ${opening} Nothing to read goes above 15% down (${down(15)} px) or below 82% (${down(82)} px), or nearer either side than 8% (${side} px). From 60% down (${down(60)} px), nothing goes right of 82% across (${right} px): the buttons of Instagram and the other apps are there. Captions go in the band from 70% to 82% down (${down(70)} px to ${down(82)} px). The caption box's bottom edge is at 81% (${edge} px, CSS \`bottom: ${height - edge}px\`), and the box grows upward: never above 70%, and always clear of her chin. A caption is centred and at most ${caption} px wide (${Math.round((caption / width) * 100)}%, x ${left} to ${right}), or set left from x ${side} to ${right}. Fit it with \`fitTextFontSize\` and \`maxWidth: ${caption}\`. Graphics, titles, the hook, type behind her head and a full-screen card's content go from 15% to 68% down (${down(15)} px to ${down(68)} px), never over her face. A card's background may fill the frame, and captions keep their band over it. A graphic that carries the words being said may take the caption band in place of the caption. Logos go in a top corner only.`;
+}
+
+/** The rule for an upright frame on a 1080 by 1920 page: a Reel's, an explainer's, a main video's from a 1080 by 1920 working copy, and a
+    Reel Kit edit's (reel-kit-project.js reelKitNotes), word for word. */
+export const UPRIGHT_RULE = uprightRule(UPRIGHT);
 
 /** The lines that start BRIMM's rules in every project's notes. */
 const RULES_HEAD = Object.freeze(["# The BRIMM: rules for this project", "", "These rules come before everything below. Where anything below says otherwise, these rules win.", ""]);
@@ -746,10 +767,11 @@ const DONE_RULE = "- **When she is done.** Export on This Mac. Then she says \"h
     (FOOTAGE_RULE) right after the rule for graphic cues. An explainer's main project (`explainer`, PR H6: { voice, teleprompter }) has no footage to
     show, and its cue rule is its voice's: in her own voice H1's, with the times on the voiceover's clock; in a HeyGen voice the one that says there
     are no times yet. Right after it come the rule that says what an explainer is (EXPLAINER_RULE) and, for a HeyGen voice, the rule for its voice
-    (VOICE_RULE); and a HeyGen explainer's words are none yet (HEYGEN_WORDS_RULE). A project whose page is `upright` (a Reel's, an explainer's, and
-    a main video's made from an upright recording) has the rule for an upright frame (UPRIGHT_RULE) right after the one about captions; a session
-    clip never has it. */
-function brimmRules(kind, short = false, crop = null, footage = false, explainer = null, hasMedia = true, upright = false) {
+    (VOICE_RULE); and a HeyGen explainer's words are none yet (HEYGEN_WORDS_RULE). Every episode's project has the rule for an upright frame
+    (uprightRule) right after the one about captions, which sends captions to it: in the `upright` page's own pixels ({ width, height }: a
+    Reel's, an explainer's, and a main video's made from an upright recording), and as a condition when the page is not upright (null). A
+    session clip never has it. */
+function brimmRules(kind, short = false, crop = null, footage = false, explainer = null, hasMedia = true, upright = null) {
   const episode = kind !== "clip";
   const heygen = explainer !== null && explainer.voice === "heygen";
   const sallie = explainer !== null && explainer.voice === "sallie";
@@ -777,7 +799,7 @@ function brimmRules(kind, short = false, crop = null, footage = false, explainer
     ...(episode ? ["- **Spellings.** Spell names in titles and captions as `brimm/spellings.json` says."] : []),
     `- **The brand.** Follow \`brimm/brand.md\`: its colours, Josefin Sans for words and Allison for an accent, from \`assets/fonts/\`${episode ? ", and the logos in `assets/logos/`" : ""}. The name on screen is Sallie Ogden.`,
     kind === "clip" ? CLIP_CAPTIONS_RULE : CAPTIONS_RULE,
-    ...(upright && kind !== "clip" ? [UPRIGHT_RULE] : []),
+    ...(episode ? [uprightRule(upright)] : []),
     "- **Versions.** When asked what has changed, or to go back, use `npx hyperframes history`.",
     DONE_RULE
   ].join("\n");
@@ -895,7 +917,7 @@ function thisProject({ kind, what, name, offset, files, explainer = null, hasMed
 
 /** The notes for the agent (5.4), the text of both CLAUDE.md and AGENTS.md: a session clip's own rules first, then BRIMM's rules,
     then what the project is, then HyperFrames' own guidance without what conflicts. */
-function notesText({ kind, what, name, offset, files, guidance, short, crop, footage = false, explainer = null, hasMedia = true, upright = false }) {
+function notesText({ kind, what, name, offset, files, guidance, short, crop, footage = false, explainer = null, hasMedia = true, upright = null }) {
   return [
     ...(kind === "clip" ? [CLIP_RULES] : []),
     brimmRules(kind, short, crop, footage, explainer, hasMedia, upright),
@@ -1045,9 +1067,11 @@ export function projectFiles(input) {
     ...(kind === "reel" ? { reel: { n: input.part.reel, offset: input.stretch.start } } : {}),
     files: Object.fromEntries(paths.map((path) => [path, aboutOf(kind, path, explainer !== null) ?? ""]))
   }));
-  // The page is upright for a Reel and an explainer, and for a main video made from an upright recording (indexHtml's portrait); a planned
-  // script's page before its recording is wide (scriptHtml). Each upright one has the rule for an upright frame.
-  const upright = kind === "reel" || explainer !== null || (kind === "main" && hasMedia && Math.round(Number(facts?.width)) < Math.round(Number(facts?.height)));
+  // The page is upright, 1080 by 1920, for a Reel and an explainer, and the working copy's own size for a main video made from an upright
+  // recording (indexHtml's portrait); a planned script's page before its recording is wide (scriptHtml). The rule for an upright frame is
+  // in each upright page's own pixels, and a condition on any other.
+  const page = { width: Math.round(Number(facts?.width)), height: Math.round(Number(facts?.height)) };
+  const upright = kind === "reel" || explainer !== null ? UPRIGHT : kind === "main" && hasMedia && page.width < page.height ? page : null;
   const notes = notesText({ kind, what, name, offset: kind === "reel" ? input.stretch.start : 0, files: paths, guidance: input.guidance, short: kind === "main" && (input.short === true || explainer !== null), crop, footage: footage !== null, explainer, hasMedia, upright });
   files.set("CLAUDE.md", notes);
   files.set("AGENTS.md", notes);
