@@ -25,6 +25,11 @@ Mistakes made or nearly made on Studio, and how not to repeat them. Seeded on 20
 - **With two copies of HyperFrames on a Mac** (one in `/Applications`, one in `~/Applications`, the same id), macOS picks which one `open -b` starts: in Studio Test it started the `/Applications` copy while the app was quit (check 5, 2026-11-11). Both share the account's settings and HeyGen sign-in.
 - **The HeyGen command line never reads the app's sign-in**: only `HEYGEN_API_KEY`, `HYPERFRAMES_API_KEY`, `HEYGEN_ACCESS_TOKEN` or `~/.heygen/credentials`. The app needs a HeyGen sign-in on first run (spike S6).
 
+- **It names a project by its folder's link, and renames a duplicate without a word.** The name it shows is the base name of the project's link in its projects folder (Studio's folder name); it reads none from `meta.json` or `package.json`. A name already there (NFC, case ignored) becomes "<name> 2", and renaming in the app renames only the link. Studio finds exports by the project's name, so `nameTaken` refuses a taken name first.
+  - **Source:** app 0.1.0 b1722 read 2026-12-14 (`main/folderImport.mjs`), the project-names work. **Times:** 1.
+- **A name she gives can be her video file's own name.** `filesName` is true for "Pricing talk" from Pricing talk.mp4 even after `name`, so `app` asked her name again forever until `name` marked it `chosen`.
+  - **Source:** the project-names work, 2026-12-14, caught by a reading test. **Times:** 1.
+
 ## Pictures, sound and fonts
 
 - **The Mac Studio's ffmpeg has no `zscale`.** HDR goes through VideoToolbox; frames from it skip ffmpeg's autorotate, so the chain must rotate after `hwdownload`. The frames leave labelled `bt2020nc` and match Apple's only through what ffmpeg does at the encoder: check any chain change against Apple's own still.
