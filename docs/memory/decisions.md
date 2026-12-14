@@ -195,6 +195,7 @@ Ruled after the whole-branch review of Phase 5 (3 December; the coordinator's ru
 
 ## Reading progress: an update every 5 minutes (Jason, 2026-12-13, `claude/reading-progress`)
 
+- **The guide in her side panel's words were approved word for word by Jason** ("Approve and merge" on PR #102, 2026-12-14): her line "The guide is ready for the side panel."; the page's title "Your Studio guide", description "What to say in your Studio chat, step by step." and icon `book`; "The guide page could not be made on this Mac. Say it again. If it says this again, tell Jason." now also said when staging fails; "Back to the flowchart" above the flowchart on a step-first page, with `FIRST_CSS`; and the how-to fallback "The guide is open in your browser." at its step. His calls left as they are with that approval: the unread comment box, the guard's "storyboard" wording, a deleted guide ending in her browser, and `ship.sh` refusing to re-release a commit whose `KINDS` lacks `guide`.
 - **Her three new lines were approved word for word by Jason** ("Approve and merge" on PR #101, 2026-12-13): the reading's time left, "taking longer than usual", and "<video>: Still on its way. <its next step>".
 
 - **The design is approved** (Jason, 13 Dec, "Approve it"; spec `docs/superpowers/specs/2026-12-13-reading-progress-and-guide-panel-design.md`). Why: after "tell me when it's ready" she heard nothing for up to an hour, and the guide said "Claude is reading it" with no time.
