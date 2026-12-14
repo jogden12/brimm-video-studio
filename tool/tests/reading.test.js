@@ -923,6 +923,9 @@ describe("app, while the read run waits for its own late check (R1d)", () => {
     for (let i = 0; i < 2000 && !(readResult(t.home, FOLDER, "read") || {}).early; i++) await new Promise((done) => setImmediate(done));
     assert.equal(readResult(t.home, FOLDER, "read").early, true, "the reading's files are in and its result is written early");
     const lock = readFileSync(join(episodeWork(t.home, FOLDER), "episode.lock"), "utf8");
+    // She names the video first, as app asks her to while it is called by its file's name (spec 2026-12-14-project-names-design).
+    const named = await on(t.ctx.deps, "name", FOLDER, "Pricing talk");
+    assert.equal(named.code, 0, named.text);
     const opened = await on(t.ctx.deps, "app", FOLDER);
     assert.equal(opened.code, 0, opened.text);
     assert.ok(opened.said.includes("It's open in HyperFrames."), opened.text);

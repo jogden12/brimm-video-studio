@@ -375,7 +375,7 @@ describe("D4. a Reel's place in the record", () => {
 
 describe("D5. a Reel made by `app … reel N`, in the record as plan PR 5 writes it", () => {
   it("has the names project.js gives the made-up episode's projects, which `app` and `app … reel 2` record", () => {
-    assert.deepEqual([MAIN, REEL2], ["Pricing- what to charge- main 3fa9c1", "Pricing- what to charge- reel 2 3fa9c1"]);
+    assert.deepEqual([MAIN, REEL2], ["Pricing- what to charge-", "Pricing- what to charge- Reel 2"]);
   });
   /** The project entry `app "<episode>" reel 2` leaves once the app has opened it (app-reel.js madeEntry, then openProjectInApp): made
       from the recording as it is, the Reel's video its working copy, `fromSuggestion` the Reel's number, the state "opened". */

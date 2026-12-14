@@ -77,6 +77,9 @@ const LEFT_ALONE = "You said to leave this video: it is not for BRIMM Video Stud
 const NOT_FOR_SESSION = "This is a client or group session: that is not done for one.";
 const NO_COMMAND_LINE = "HyperFrames' command line isn't on this Mac yet: ask Jason.";
 const OPEN = "It's open in HyperFrames.";
+/** What a new main project of the made-up episode, "Pricing: what to charge?", first says: the app can't show its ":" or "?"
+    (spec 2026-12-14-project-names-design, line 4). `more`: the number of a later main project. */
+const CHANGED_TO = (more = "") => `HyperFrames can't show “:” or “?”, so it is called “Pricing- what to charge-${more}”.`;
 /** The line `app` ends with whenever the app opened: the buttons Studio cannot turn off (architecture 5.9). */
 const BUTTONS = "In HyperFrames, share only with people you invite, and export on This Mac: the Export dialog may start on Cloud. The BRIMM doesn't use AI avatars or an AI Sallie, her face or her voice, for now.";
 /** What `open` and `app` say, for the same claim, when the other Mac has the episode. */
@@ -158,7 +161,7 @@ describe("app: the gate asks first, in its own words", () => {
     for (const [what, record] of [["a raw video", RAW], ["an iPhone clip", { ...RAW, kind: "short video" }], ["a session whose mark was cleared", CLEARED_RECORD]]) {
       const { t, found } = world({ record });
       const r = await app(t.ctx.deps, FOLDER);
-      assert.deepEqual([r.code, r.said], [0, [OPEN, BUTTONS]], what);
+      assert.deepEqual([r.code, r.said], [0, [CHANGED_TO(), OPEN, BUTTONS]], what);
       assert.deepEqual(reread(found).app.projects.map((p) => [p.key, p.state]), [["main", "opened"]], what);
       t.done();
     }
@@ -184,19 +187,19 @@ describe("app: after a correction of the kind, the next main project is another 
     const { t, found, work } = world();
     assert.equal((await app(t.ctx.deps, FOLDER)).code, 0);
     const [first] = reread(found).app.projects;
-    assert.equal(first.name, "Pricing- what to charge- main 3fa9c1");
+    assert.equal(first.name, "Pricing- what to charge-");
     const firstTree = treeOf(join(work, first.name));
     const kind = await corrected(t, "clip");
     assert.ok(kind.said.includes(`Its HyperFrames project, made when it was answered as raw with retakes, is kept as it was. Say "open ${NAME} in HyperFrames" to make a new one.`));
     assert.deepEqual(reread(found).app.projects, [{ ...first, state: KEPT }]);
     // She says it, and app makes the next project: its name is the first no project of the record has.
     const r = await app(t.ctx.deps, FOLDER);
-    assert.deepEqual([r.code, r.said], [0, [OPEN, BUTTONS]]);
-    const second = join(work, "Pricing- what to charge- main 2 3fa9c1");
+    assert.deepEqual([r.code, r.said], [0, [CHANGED_TO(" 2"), OPEN, BUTTONS]]);
+    const second = join(work, "Pricing- what to charge- 2");
     assert.equal(readFileSync(join(second, "media", "recording.mp4"), "utf8"), "a part of a Story");
-    assert.equal(JSON.parse(readFileSync(join(second, "meta.json"), "utf8")).name, "Pricing- what to charge- main 2 3fa9c1");
+    assert.equal(JSON.parse(readFileSync(join(second, "meta.json"), "utf8")).name, "Pricing- what to charge- 2");
     const projects = reread(found).app.projects;
-    assert.deepEqual(projects.map((p) => [p.key, p.name, p.state, p.opened.length]), [["main", first.name, KEPT, 1], ["main", "Pricing- what to charge- main 2 3fa9c1", "opened", 1]]);
+    assert.deepEqual(projects.map((p) => [p.key, p.name, p.state, p.opened.length]), [["main", first.name, KEPT, 1], ["main", "Pricing- what to charge- 2", "opened", 1]]);
     assert.deepEqual(projects[0], { ...first, state: KEPT });
     // The first project is as it was, every file of it, and the stand-in opened each in its turn.
     assert.deepEqual(treeOf(join(work, first.name)), firstTree);
@@ -210,8 +213,8 @@ describe("app: after a correction of the kind, the next main project is another 
     await app(t.ctx.deps, FOLDER);
     await corrected(t, "raw");
     const r = await app(t.ctx.deps, FOLDER);
-    assert.deepEqual([r.code, r.said], [0, [OPEN, BUTTONS]]);
-    const names = ["Pricing- what to charge- main 3fa9c1", "Pricing- what to charge- main 2 3fa9c1", "Pricing- what to charge- main 3 3fa9c1"];
+    assert.deepEqual([r.code, r.said], [0, [CHANGED_TO(" 3"), OPEN, BUTTONS]]);
+    const names = ["Pricing- what to charge-", "Pricing- what to charge- 2", "Pricing- what to charge- 3"];
     assert.deepEqual(reread(found).app.projects.map((p) => [p.name, p.state]), [[names[0], KEPT], [names[1], KEPT], [names[2], "opened"]]);
     const made = readdirSync(work).sort();
     const again = await app(t.ctx.deps, FOLDER);
@@ -225,7 +228,7 @@ describe("app: after a correction of the kind, the next main project is another 
     const [first] = reread(found).app.projects;
     await corrected(t, "clip");
     // The run that makes "main 2" gets as far as the app and cannot write the record: the folder is there, the record does not know it.
-    const second = join(work, "Pricing- what to charge- main 2 3fa9c1");
+    const second = join(work, "Pricing- what to charge- 2");
     const rev = reread(found).rev;
     const write = t.ctx.deps.clone;
     t.ctx.deps.clone = () => {
@@ -241,7 +244,7 @@ describe("app: after a correction of the kind, the next main project is another 
     const r = await app(t.ctx.deps, FOLDER);
     assert.deepEqual([r.code, r.said], [0, [OPEN, BUTTONS]]);
     assert.deepEqual([readdirSync(work).sort(), treeOf(second)], before, "nothing was written over the folder that was there");
-    assert.deepEqual(reread(found).app.projects.map((p) => [p.name, p.state]), [[first.name, KEPT], ["Pricing- what to charge- main 2 3fa9c1", "opened"]]);
+    assert.deepEqual(reread(found).app.projects.map((p) => [p.name, p.state]), [[first.name, KEPT], ["Pricing- what to charge- 2", "opened"]]);
     t.done();
   });
 });
@@ -301,7 +304,7 @@ describe("app: a finished video is not edited in HyperFrames (architecture 4.3)"
     t.done();
   });
   it("is said of a finished video alone: a raw video and an iPhone clip are opened, and a session not cleared is the gate's", async () => {
-    for (const [record, code, said] of [[RAW, 0, [OPEN, BUTTONS]], [{ ...RAW, kind: "short video" }, 0, [OPEN, BUTTONS]], [SESSION_RECORD, 1, [NOT_FOR_SESSION]]]) {
+    for (const [record, code, said] of [[RAW, 0, [CHANGED_TO(), OPEN, BUTTONS]], [{ ...RAW, kind: "short video" }, 0, [CHANGED_TO(), OPEN, BUTTONS]], [SESSION_RECORD, 1, [NOT_FOR_SESSION]]]) {
       const { t } = world({ record });
       const r = await app(t.ctx.deps, FOLDER);
       assert.deepEqual([r.code, r.said], [code, said], String(record.kind));
@@ -337,7 +340,7 @@ describe("app: this Mac must be set up, and have the command line", () => {
     writeFileSync(cliPath(t.home), `import ${JSON.stringify(pathToFileURL(STAND_IN).href)};\n`);
     t.ctx.deps.app = { node: process.execPath, guidance: GUIDANCE };
     const r = await app(t.ctx.deps, FOLDER);
-    assert.deepEqual([r.code, r.said], [0, [OPEN, BUTTONS]]);
+    assert.deepEqual([r.code, r.said], [0, [CHANGED_TO(), OPEN, BUTTONS]]);
     assert.deepEqual(runsOf(t), [{ args: ["open", join(work, reread(found).app.projects[0].name), "--json"], env: PINNED_ENV }]);
     t.done();
   });
@@ -348,7 +351,7 @@ describe("app: the claim and the bring are open's", () => {
     const { t, found, raw, paths, work } = world();
     const before = listAll(found.folder);
     const r = await app(t.ctx.deps, FOLDER);
-    assert.deepEqual([r.code, r.said], [0, [OPEN, BUTTONS]]);
+    assert.deepEqual([r.code, r.said], [0, [CHANGED_TO(), OPEN, BUTTONS]]);
     const record = reread(found);
     // The claim, then the project: two records, the claim at the start and the project when the claim's twenty seconds are over.
     assert.deepEqual([record.rev, record.version, layoutOf(record)], [3, 4, 4]);
@@ -358,7 +361,7 @@ describe("app: the claim and the bring are open's", () => {
     assert.deepEqual(record.app, {
       toolchain: PIN.version,
       projects: [{
-        key: "main", name: "Pricing- what to charge- main 3fa9c1", madeAt: later, on: "Mac Studio",
+        key: "main", name: "Pricing- what to charge-", madeAt: later, on: "Mac Studio",
         from: { file: "Pricing talk.mp4", bytes: raw.size, modified: localStamp(new Date(raw.mtimeMs)) },
         workingCopy: { bytes: WORKING_COPY.length, seconds: 23.423, fps: 30 }, opened: [later], handover: false, fromSuggestion: null, state: "opened"
       }]
@@ -383,7 +386,7 @@ describe("app: the claim and the bring are open's", () => {
     const record = reread(found);
     assert.deepEqual(readdirSync(work).sort(), made);
     assert.deepEqual([record.rev, t.waits, t.started], [4, [CLAIM_WAIT_MS], []]);
-    assert.deepEqual(record.app.projects.map((p) => [p.name, p.opened.length, p.state]), [["Pricing- what to charge- main 3fa9c1", 2, "opened"]]);
+    assert.deepEqual(record.app.projects.map((p) => [p.name, p.opened.length, p.state]), [["Pricing- what to charge-", 2, "opened"]]);
     assert.deepEqual(runsOf(t).map((run) => run.args[0]), ["open", "open"]);
     t.done();
   });
@@ -431,7 +434,7 @@ describe("app: the claim and the bring are open's", () => {
     assert.deepEqual([r.code, r.said], [1, [`Dropbox undid this Mac's claim on ${NAME}. Say "open ${NAME} in HyperFrames" again.`]]);
     assert.deepEqual([reread(found).rev, reread(found).editing, runsOf(t)], [1, null, []]);
     const again = await app(t.ctx.deps, FOLDER);
-    assert.deepEqual([again.code, again.said], [0, [OPEN, BUTTONS]]);
+    assert.deepEqual([again.code, again.said], [0, [CHANGED_TO(), OPEN, BUTTONS]]);
     t.done();
   });
   it("stops, saying whose it is, when the other Mac claimed the episode during the wait", async () => {
@@ -449,7 +452,7 @@ describe("app: the claim and the bring are open's", () => {
     const { t } = world();
     t.ctx.deps.online = async () => false;
     const r = await app(t.ctx.deps, FOLDER);
-    assert.deepEqual([r.code, r.said], [0, ["This Mac seems to be offline: the other Mac will not see that you have it until this one is back online.", OPEN, BUTTONS]]);
+    assert.deepEqual([r.code, r.said], [0, ["This Mac seems to be offline: the other Mac will not see that you have it until this one is back online.", CHANGED_TO(), OPEN, BUTTONS]]);
     t.done();
   });
 });
@@ -546,7 +549,7 @@ describe("app: what the bring it starts says when it is done", () => {
 
 describe("app: a project that is on another Mac, is not made again here (one Mac edits a video from start to finish)", () => {
   const KEPT = "kept for an earlier kind";
-  const PROJECT_NAME = "Pricing- what to charge- main 3fa9c1";
+  const PROJECT_NAME = "Pricing- what to charge-";
   const THERE = (on) => `The HyperFrames project of ${NAME} is on ${on}. Carry on there.`;
   /** The record of an episode whose main project was made on `on` (layout 4), as the record keeps it; `over` changes the project. */
   const madeOn = (on, over = {}) => ({
@@ -621,9 +624,9 @@ describe("app: a project that is on another Mac, is not made again here (one Mac
   it("is not asked of a project kept for an earlier kind, which is none in use: the next one is made, as \"main 2\"", async () => {
     const { t, found, work } = world({ record: madeOn("Sallie's laptop", { state: KEPT }) });
     const r = await app(t.ctx.deps, FOLDER);
-    assert.deepEqual([r.code, r.said], [0, [OPEN, BUTTONS]]);
-    assert.deepEqual(reread(found).app.projects.map((p) => [p.name, p.on, p.state]), [[PROJECT_NAME, "Sallie's laptop", KEPT], ["Pricing- what to charge- main 2 3fa9c1", "Mac Studio", "opened"]]);
-    assert.ok(existsSync(join(work, "Pricing- what to charge- main 2 3fa9c1", "index.html")));
+    assert.deepEqual([r.code, r.said], [0, [CHANGED_TO(" 2"), OPEN, BUTTONS]]);
+    assert.deepEqual(reread(found).app.projects.map((p) => [p.name, p.on, p.state]), [[PROJECT_NAME, "Sallie's laptop", KEPT], ["Pricing- what to charge- 2", "Mac Studio", "opened"]]);
+    assert.ok(existsSync(join(work, "Pricing- what to charge- 2", "index.html")));
     t.done();
   });
 });
@@ -633,7 +636,7 @@ describe("app: the buttons Studio cannot control (architecture 3.3 and 5.9)", ()
     assert.equal(BUTTONS, "In HyperFrames, share only with people you invite, and export on This Mac: the Export dialog may start on Cloud. The BRIMM doesn't use AI avatars or an AI Sallie, her face or her voice, for now.");
     const { t, found } = world();
     const r = await app(t.ctx.deps, FOLDER);
-    assert.deepEqual([r.code, r.said], [0, [OPEN, BUTTONS]]);
+    assert.deepEqual([r.code, r.said], [0, [CHANGED_TO(), OPEN, BUTTONS]]);
     // Each time it is opened, the one made before included.
     const again = await app(t.ctx.deps, FOLDER);
     assert.deepEqual([again.code, again.said], [0, [OPEN, BUTTONS]]);
@@ -643,7 +646,7 @@ describe("app: the buttons Studio cannot control (architecture 3.3 and 5.9)", ()
     offline.t.ctx.deps.online = async () => false;
     const over = await app(offline.t.ctx.deps, FOLDER);
     assert.equal(over.said.at(-1), BUTTONS);
-    assert.deepEqual(over.said.slice(0, -1), ["This Mac seems to be offline: the other Mac will not see that you have it until this one is back online.", OPEN]);
+    assert.deepEqual(over.said.slice(0, -1), ["This Mac seems to be offline: the other Mac will not see that you have it until this one is back online.", CHANGED_TO(), OPEN]);
     offline.t.done();
   });
   it("does not say them when the app did not open, nor when it opened nothing: not installed, would not open, the video being made, a refusal", async () => {
@@ -688,10 +691,10 @@ describe("app: Claude's reading is not finished (architecture 4.1)", () => {
     readingAtWork(t);
     const lock = readFileSync(lockOf(t.home, FOLDER), "utf8");
     const r = await app(t.ctx.deps, FOLDER);
-    assert.deepEqual([r.code, r.said], [0, [OPEN, BUTTONS]]);
+    assert.deepEqual([r.code, r.said], [0, [CHANGED_TO(), OPEN, BUTTONS]]);
     const record = reread(found);
-    assert.deepEqual([record.rev, record.editing.by, record.app.projects.map((p) => [p.name, p.state])], [3, "Mac Studio", [["Pricing- what to charge- main 3fa9c1", "opened"]]]);
-    assert.ok(existsSync(join(work, "Pricing- what to charge- main 3fa9c1", "index.html")));
+    assert.deepEqual([record.rev, record.editing.by, record.app.projects.map((p) => [p.name, p.state])], [3, "Mac Studio", [["Pricing- what to charge-", "opened"]]]);
+    assert.ok(existsSync(join(work, "Pricing- what to charge-", "index.html")));
     assert.equal(readFileSync(lockOf(t.home, FOLDER), "utf8"), lock);
     t.done();
   });
@@ -705,7 +708,7 @@ describe("app: Claude's reading is not finished (architecture 4.1)", () => {
     const r = await app(t.ctx.deps, FOLDER);
     assert.deepEqual([r.code, r.said], [0, [`Some files of ${NAME} are not whole in Dropbox yet, so its HyperFrames project wasn't made. Say "open ${NAME} in HyperFrames" again in a few minutes. If it says this again, tell Jason.`]]);
     assert.deepEqual([reread(found).rev, reread(found).editing === undefined || reread(found).editing === null ? "none" : "claimed", runsOf(t), t.started], [before, "none", [], []]);
-    assert.ok(!existsSync(join(work, "Pricing- what to charge- main 3fa9c1")));
+    assert.ok(!existsSync(join(work, "Pricing- what to charge-")));
     t.done();
   });
   it("keeps today's refusal for a short file with a conflicted copy beside it, in the window too", async () => {
@@ -747,9 +750,9 @@ describe("app: Claude's reading is not finished (architecture 4.1)", () => {
     await app(t.ctx.deps, FOLDER);
     t.ctx.deps.alive = () => false;
     const r = await app(t.ctx.deps, FOLDER);
-    assert.deepEqual([r.code, r.said], [0, [OPEN, BUTTONS]]);
-    assert.deepEqual(reread(found).app.projects.map((p) => [p.name, p.state]), [["Pricing- what to charge- main 3fa9c1", "opened"]]);
-    assert.ok(existsSync(join(work, "Pricing- what to charge- main 3fa9c1", "index.html")));
+    assert.deepEqual([r.code, r.said], [0, [CHANGED_TO(), OPEN, BUTTONS]]);
+    assert.deepEqual(reread(found).app.projects.map((p) => [p.name, p.state]), [["Pricing- what to charge-", "opened"]]);
+    assert.ok(existsSync(join(work, "Pricing- what to charge-", "index.html")));
     assert.deepEqual([reread(found).rev, t.waits], [3, [CLAIM_WAIT_MS]]);
     t.done();
   });
@@ -770,7 +773,7 @@ describe("app: Claude's reading is not finished (architecture 4.1)", () => {
     const r = await app(t.ctx.deps, FOLDER);
     assert.deepEqual([r.code, r.said], [0, [OPEN, BUTTONS]]);
     assert.deepEqual(readdirSync(work).sort(), [...made, "episode.lock"].sort());
-    assert.deepEqual(reread(found).app.projects.map((p) => [p.name, p.opened.length, p.state]), [["Pricing- what to charge- main 3fa9c1", 2, "opened"]]);
+    assert.deepEqual(reread(found).app.projects.map((p) => [p.name, p.opened.length, p.state]), [["Pricing- what to charge-", 2, "opened"]]);
     assert.deepEqual(runsOf(t).map((run) => run.args[0]), ["open", "open"]);
     t.done();
   });
@@ -780,7 +783,7 @@ describe("app: Claude's reading is not finished (architecture 4.1)", () => {
       readingAtWork(t, command);
       t.ctx.deps.alive = alive;
       const r = await app(t.ctx.deps, FOLDER);
-      assert.deepEqual([r.code, r.said], [0, [OPEN, BUTTONS]], what);
+      assert.deepEqual([r.code, r.said], [0, [CHANGED_TO(), OPEN, BUTTONS]], what);
       assert.deepEqual(reread(found).app.projects.map((p) => p.state), ["opened"], what);
       assert.ok(existsSync(join(work, reread(found).app.projects[0].name, "index.html")), what);
       t.done();
@@ -826,7 +829,7 @@ describe("app: the project, and what is said and recorded of it", () => {
     const made = await on(t.ctx.deps, ...args.slice(1));
     assert.equal(made.code, 0, made.text);
     const opened = await app(t.ctx.deps, FOLDER);
-    assert.deepEqual([opened.code, opened.said], [0, [OPEN, BUTTONS]]);
+    assert.deepEqual([opened.code, opened.said], [0, [CHANGED_TO(), OPEN, BUTTONS]]);
     assert.deepEqual(t.started.map(([, more]) => noAsked(more.slice(1))), [["workcopy", "--now", FOLDER]]);
     const project = join(work, reread(found).app.projects[0].name);
     assert.equal(readFileSync(join(project, "media", "recording.mp4"), "utf8"), "a part of a Story");
@@ -836,7 +839,7 @@ describe("app: the project, and what is said and recorded of it", () => {
     for (const [open, words] of [["not-installed", "HyperFrames isn't installed on this Mac: ask Jason."], ["open-failed", "HyperFrames wouldn't open. Try once more. If it still won't, tell Jason."]]) {
       const { t, found, work } = world({ open });
       const r = await app(t.ctx.deps, FOLDER);
-      assert.deepEqual([r.code, r.said], [1, [words]], open);
+      assert.deepEqual([r.code, r.said], [1, [CHANGED_TO(), words]], open);
       const record = reread(found);
       assert.deepEqual(record.app.projects.map((p) => [p.state, p.opened]), [["made", []]], open);
       assert.ok(existsSync(join(work, record.app.projects[0].name, "index.html")), open);
@@ -855,9 +858,9 @@ describe("app: the project, and what is said and recorded of it", () => {
       t.done();
       return out;
     };
-    assert.deepEqual(await asked(true, { sessionId: CHAT, held: false }), [0, ["It's open in HyperFrames, and it picks up this conversation.", BUTTONS], true, true]);
-    assert.deepEqual(await asked(true, { sessionId: CHAT, held: true }), [0, ["It's open in HyperFrames. It starts a new conversation.", "This chat has held a client or group session's words, so it stays here.", BUTTONS], false, false]);
-    assert.deepEqual(await asked(false, { sessionId: CHAT, held: false }), [0, [OPEN, BUTTONS], false, false]);
+    assert.deepEqual(await asked(true, { sessionId: CHAT, held: false }), [0, [CHANGED_TO(), "It's open in HyperFrames, and it picks up this conversation.", BUTTONS], true, true]);
+    assert.deepEqual(await asked(true, { sessionId: CHAT, held: true }), [0, [CHANGED_TO(), "It's open in HyperFrames. It starts a new conversation.", "This chat has held a client or group session's words, so it stays here.", BUTTONS], false, false]);
+    assert.deepEqual(await asked(false, { sessionId: CHAT, held: false }), [0, [CHANGED_TO(), OPEN, BUTTONS], false, false]);
   });
   it("hands her chat over for a session whose mark was cleared, which is an ordinary video of its new kind (a session not cleared is the gate's)", async () => {
     // A mark cleared by her click on a video answered as raw, as `kind … --clear-session` leaves the record, and on one that still says session.
@@ -866,9 +869,64 @@ describe("app: the project, and what is said and recorded of it", () => {
       writeSettings(t.home, { appHandover: true });
       t.ctx.deps.app.chat = () => ({ sessionId: CHAT, held: false });
       const r = await app(t.ctx.deps, FOLDER);
-      assert.deepEqual([r.code, r.said], [0, ["It's open in HyperFrames, and it picks up this conversation.", BUTTONS]], what);
+      assert.deepEqual([r.code, r.said], [0, [CHANGED_TO(), "It's open in HyperFrames, and it picks up this conversation.", BUTTONS]], what);
       assert.equal(runsOf(t)[0].env.includes("CLAUDE_CODE_SESSION_ID"), true, what);
       assert.equal(reread(found).app.projects[0].handover, true, what);
+      t.done();
+    }
+  });
+});
+
+describe("app: the project is named what she calls the video (spec 2026-12-14-project-names-design)", () => {
+  const ASK = "What do you want to call this video? HyperFrames shows that name.";
+  const CHANGED = CHANGED_TO();
+  /** A raw episode still called by its file's name, "Pricing talk" from Pricing talk.mp4. */
+  const FILE_NAMED = { ...RAW, name: { text: "Pricing talk", placeholder: true } };
+  it("asks the video's name while it is still its file's, and claims, asks for and makes nothing", async () => {
+    for (const placeholder of [true, false]) {
+      const { t, found, work } = world({ record: { ...FILE_NAMED, name: { text: "Pricing talk", placeholder } } });
+      const r = await app(t.ctx.deps, FOLDER);
+      assert.deepEqual([r.code, r.said, reread(found).rev, t.waits, t.started, runsOf(t)], [0, [ASK], 1, [], [], []], `placeholder ${placeholder}`);
+      assert.ok(!existsSync(work) || readdirSync(work).every((n) => n === "copies" || !existsSync(join(work, n, "meta.json"))), "no project is made");
+      t.done();
+    }
+  });
+  it("makes the project under the name she then gives, and nothing more is asked", async () => {
+    const { t, found, work } = world({ record: FILE_NAMED });
+    assert.equal((await on(t.ctx.deps, "name", FOLDER, "Sallie's pricing talk")).code, 0);
+    const r = await app(t.ctx.deps, FOLDER);
+    assert.deepEqual([r.code, r.said], [0, [OPEN, BUTTONS]]);
+    assert.equal(JSON.parse(readFileSync(join(work, "Sallie's pricing talk", "meta.json"), "utf8")).name, "Sallie's pricing talk");
+    assert.deepEqual(reread(found).app.projects.map((p) => p.name), ["Sallie's pricing talk"]);
+    t.done();
+  });
+  it("makes the project when she gives the file's own name as hers, and does not ask again", async () => {
+    const { t, found, work } = world({ record: FILE_NAMED });
+    assert.equal((await on(t.ctx.deps, "name", FOLDER, "Pricing talk")).code, 0);
+    assert.deepEqual(reread(found).name, { text: "Pricing talk", placeholder: false, chosen: true });
+    const r = await app(t.ctx.deps, FOLDER);
+    assert.deepEqual([r.code, r.said], [0, [OPEN, BUTTONS]]);
+    assert.ok(existsSync(join(work, "Pricing talk", "meta.json")));
+    t.done();
+  });
+  it("names the project the video's name alone, and says which characters HyperFrames can't show", async () => {
+    const { t, found, work } = world();
+    const r = await app(t.ctx.deps, FOLDER);
+    assert.deepEqual([r.code, r.said], [0, [CHANGED, OPEN, BUTTONS]]);
+    assert.ok(existsSync(join(work, "Pricing- what to charge-", "meta.json")));
+    assert.deepEqual(reread(found).app.projects.map((p) => p.name), ["Pricing- what to charge-"]);
+    t.done();
+  });
+  it("refuses a name another episode's project has, or one in HyperFrames' own projects folder, and makes nothing", async () => {
+    for (const where of ["another episode", "the app"]) {
+      const { t, found, work } = world();
+      const other = where === "the app" ? join(t.home, ".hyperframes-studio", "pricing- WHAT to charge-") : join(dirname(work), "2026-10-01 Other (Mac Studio)", "Pricing- what to charge-");
+      mkdirSync(other, { recursive: true });
+      const r = await app(t.ctx.deps, FOLDER);
+      assert.deepEqual([r.code, r.said], [1, ["There is a HyperFrames project called “Pricing- what to charge-” already. Say another name."]], where);
+      assert.ok(!existsSync(join(work, "Pricing- what to charge-")), `${where}: nothing is made`);
+      assert.equal(reread(found).app, undefined, where);
+      assert.deepEqual(runsOf(t), [], where);
       t.done();
     }
   });

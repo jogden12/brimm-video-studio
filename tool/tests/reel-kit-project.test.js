@@ -189,7 +189,7 @@ describe("what Reel Kit refuses", () => {
 
   it("refuses a part that has a HyperFrames project", () => {
     const w = world();
-    const project = { key: "reel 2", name: "Pricing- what to charge- reel 2 3fa9c1", madeAt: "2026-10-20T15:00:00-05:00", on: "Mac Studio", opened: [], handover: false, fromSuggestion: 2, state: "made" };
+    const project = { key: "reel 2", name: "Pricing- what to charge- Reel 2", madeAt: "2026-10-20T15:00:00-05:00", on: "Mac Studio", opened: [], handover: false, fromSuggestion: 2, state: "made" };
     const base = { ...w.found.record, app: { toolchain: "0.8.208", projects: [project] } };
     const why = (record, more = {}) => ask({ record, key: "reel 2", mode: "showcase", home: w.t.home, folder: FOLDER, ...more });
     assert.equal(why(base), "Reel 2 has a HyperFrames project already, so it is edited there.");
@@ -197,7 +197,7 @@ describe("what Reel Kit refuses", () => {
     assert.equal(why({ ...base, app: { ...base.app, projects: [{ ...project, state: KEPT }] } }), "");
 
     // An earlier Reel Kit edit: a new version is made while it waits for her or is done, never while it is queued or at work.
-    const name = "Pricing- what to charge- reel 2 3fa9c1 Reel Kit v1";
+    const name = "Pricing- what to charge- Reel 2 Reel Kit v1";
     const rk = entryOf({ key: "reel 2", name, mode: "lofi", version: 1, at: "2026-11-23T10:00:00-06:00", machine: "Mac Studio", fromSuggestion: 2 });
     const record = { ...base, app: { ...base.app, projects: [rk] } };
     const dir = projectFolderOf(w.t.home, FOLDER, name);
@@ -234,7 +234,7 @@ describe("the Reel Kit project", () => {
     const w = world();
     const made = await w.make({ key: "reel 2", mode: "lofi", title: "Know your costs" });
     assert.equal(made.why, undefined, made.why);
-    const name = "Pricing- what to charge- reel 2 3fa9c1 Reel Kit v1";
+    const name = "Pricing- what to charge- Reel 2 Reel Kit v1";
     assert.deepEqual([made.dir, made.slug, made.name, made.version], [join(episodeWork(w.t.home, FOLDER), name), "3fa9c1-reel-2-v1", name, 1]);
     assert.equal(made.dir, projectFolderOf(w.t.home, FOLDER, name));
     // Reel Kit's own place for it is a link to the folder, which new.py made its folders through.
@@ -262,14 +262,14 @@ describe("the Reel Kit project", () => {
     const first = listAll(made.dir);
     const record = { ...w.found.record, app: { toolchain: "0.8.208", projects: [entryOf({ key: "reel 2", name, mode: "lofi", version: 1, at: "2026-11-23T10:00:00-06:00", machine: "Mac Studio", fromSuggestion: 2 })] } };
     const second = await w.make({ record, key: "reel 2", mode: "hifi", title: "Know your costs" });
-    assert.deepEqual([second.why, second.slug, second.name], [undefined, "3fa9c1-reel-2-v2", "Pricing- what to charge- reel 2 3fa9c1 Reel Kit v2"]);
+    assert.deepEqual([second.why, second.slug, second.name], [undefined, "3fa9c1-reel-2-v2", "Pricing- what to charge- Reel 2 Reel Kit v2"]);
     assert.deepEqual(listAll(made.dir), first);
     assert.match(readFileSync(join(second.dir, "edit.py"), "utf8"), /^STYLE = "hifi"$/m);
   });
 
   it("makes the link of Decision 2 only where nothing else is, and keeps its own", () => {
     const w = world();
-    const dir = projectFolderOf(w.t.home, FOLDER, "Pricing- what to charge- reel 2 3fa9c1 Reel Kit v1");
+    const dir = projectFolderOf(w.t.home, FOLDER, "Pricing- what to charge- Reel 2 Reel Kit v1");
     mkdirSync(dir, { recursive: true });
     assert.equal(linkProject(w.t.home, "3fa9c1-reel-2-v1", dir), "");
     assert.equal(linkProject(w.t.home, "3fa9c1-reel-2-v1", dir), "");
@@ -325,12 +325,12 @@ describe("the Reel Kit project", () => {
     const refused = await w.make({ key: "reel 2", mode: "lofi", title: "Know your costs" });
     assert.equal(refused.why, "Reel Kit's place for this edit on this Mac holds something else, so nothing was changed: ask Jason.");
     assert.deepEqual([w.guarded, w.runs()], [[], []]);
-    assert.ok(!existsSync(projectFolderOf(w.t.home, FOLDER, "Pricing- what to charge- reel 2 3fa9c1 Reel Kit v1")));
+    assert.ok(!existsSync(projectFolderOf(w.t.home, FOLDER, "Pricing- what to charge- Reel 2 Reel Kit v1")));
   });
 
   it("reads studio.json only as a plain file of its size, and writes it whole", () => {
     const w = world();
-    const dir = projectFolderOf(w.t.home, FOLDER, "Pricing- what to charge- main 3fa9c1 Reel Kit v1");
+    const dir = projectFolderOf(w.t.home, FOLDER, "Pricing- what to charge- Reel Kit v1");
     mkdirSync(dir, { recursive: true });
     assert.equal(stateFile(dir), join(dir, "studio.json"));
     assert.equal(readState(dir), null);
@@ -344,12 +344,12 @@ describe("the Reel Kit project", () => {
     }
     // A link where the file should be is not followed.
     writeFileSync(join(w.t.dir, "other.json"), JSON.stringify({ state: "ready" }));
-    const linked = projectFolderOf(w.t.home, FOLDER, "Pricing- what to charge- reel 3 3fa9c1 Reel Kit v1");
+    const linked = projectFolderOf(w.t.home, FOLDER, "Pricing- what to charge- Reel 3 Reel Kit v1");
     mkdirSync(linked, { recursive: true });
     symlinkSync(join(w.t.dir, "other.json"), stateFile(linked));
     assert.equal(readState(linked), null);
     // Nor is a pipe waited on.
-    const piped = projectFolderOf(w.t.home, FOLDER, "Pricing- what to charge- reel 1 3fa9c1 Reel Kit v1");
+    const piped = projectFolderOf(w.t.home, FOLDER, "Pricing- what to charge- Reel 1 Reel Kit v1");
     mkdirSync(piped, { recursive: true });
     execFileSync("mkfifo", [stateFile(piped)]);
     assert.equal(readState(piped), null);
@@ -429,7 +429,7 @@ describe("the Reel Kit project", () => {
     const record = { ...w.found.record, name: { ...w.found.record.name, text: odd } };
     const made = await w.make({ record, key: "main", mode: "lofi", title: "Stop doing this! How I made $10k with `grep` [part 1]" });
     assert.equal(made.why, undefined, made.why);
-    const name = "Stop doing this- How I made -10k with -grep- -part 1- main 3fa9c1 Reel Kit v1";
+    const name = "Stop doing this- How I made -10k with -grep- -part 1- Reel Kit v1";
     assert.deepEqual([made.name, made.dir], [name, projectFolderOf(w.t.home, FOLDER, name)]);
     assert.ok(existsSync(made.dir));
     // Her hook keeps every character: new.py and studio.json have the title as she gave it.
@@ -438,7 +438,7 @@ describe("the Reel Kit project", () => {
     assert.equal(readState(made.dir).title, "Stop doing this! How I made $10k with `grep` [part 1]");
     // The next version is counted from the folder so named.
     const again = await w.make({ record, key: "main", mode: "lofi", title: "Again" });
-    assert.equal(again.name, "Stop doing this- How I made -10k with -grep- -part 1- main 3fa9c1 Reel Kit v2");
+    assert.equal(again.name, "Stop doing this- How I made -10k with -grep- -part 1- Reel Kit v2");
   });
 
   it("copies her pack in before new.py runs", async () => {

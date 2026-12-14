@@ -66,7 +66,7 @@ async function madeByApp() {
   writeFileSync(reel.facts, JSON.stringify({ seconds: Math.round((stretch.end - stretch.start) * 1000) / 1000, fps: 30, width: 1280, height: 720, bytes: 16, stretch }));
   const mainRun = await on(t.ctx.deps, "app", FOLDER);
   assert.equal(mainRun.code, 0, mainRun.text);
-  const reelRun = await on(t.ctx.deps, "app", FOLDER, "reel", "2");
+  const reelRun = await on(t.ctx.deps, "app", FOLDER, "reel", "2", "--name", "Pricing- what to charge- Reel 2");
   assert.equal(reelRun.code, 0, reelRun.text);
   const work = episodeWork(t.home, FOLDER);
   const names = Object.fromEntries(reread(found).app.projects.map((p) => [p.key, p.name]));
@@ -142,7 +142,7 @@ describe("finish from the projects `app` and `app … reel N` make (PR 4's code 
   it("takes a Reel again that she dropped and then made again, which PR 5's `app … reel N` picks again", async () => {
     const w = await madeByApp();
     assert.equal((await on(w.t.ctx.deps, "reel", "drop", FOLDER, "2")).code, 0);
-    const again = await on(w.t.ctx.deps, "app", FOLDER, "reel", "2");
+    const again = await on(w.t.ctx.deps, "app", FOLDER, "reel", "2", "--name", "Pricing- what to charge- Reel 2");
     assert.equal(again.code, 0, again.text);
     assert.deepEqual(record(w).reels.map((r) => [r.n, r.status]), [[1, "candidate"], [2, "picked"]]);
     exportOf(w, "main");

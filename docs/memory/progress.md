@@ -2,6 +2,12 @@
 
 Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cutout, effects, C11 and RK21 sections only, and the final render's follow-up), and their merges and release 1 that evening, at main 2d81651, and the review's fix pull request after it (merged as #83 on 3 December) and its follow-up's branch; the release 2 section, and #83's merge, were brought up to date on 2026-12-03, and so was the #85 section (its merge, and release 2's taking it in), and the worker's sign-in section (RK7-11) was added, and later its merge (#86); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
+## 2026-12-14: HyperFrames project names, on `claude/project-names`, PR open, not merged
+
+- Why: Sallie had to rename every project in HyperFrames: Studio named them "<file name> main <id>". Jason approved her four lines (decisions.md).
+- Built: `tool/project-names.js` (the lines, the Reel's suggestion, `nameTaken` over `~/BRIMM Video Work` and the app's projects folder); main projects named what she calls the video ("<name> 2" after a correction), Reels by `app … reel <n> --name`, after a card; explainers refuse a taken name; both skills carry the rules; `name` marks her name `chosen`.
+- Open: Jason's yes to merge, then a pull of the Mac Studio and her folder re-written, and a release for the laptops. Projects made before keep their names.
+
 ## 2026-12-14: caption and graphic placement on upright video, on `claude/caption-placement`, not pushed
 
 - Why: Jason's two samples (both upright main projects from the app's agent) had captions too low (about 85%, on Instagram's username row) and too high (about 67%, on her chest). The rule was Meta's ad zone (top 14%, bottom 35%) and reached only Reels. Short design `docs/superpowers/specs/2026-12-14-caption-placement-design.md`, approved by Jason 14 Dec; decision in decisions.md.

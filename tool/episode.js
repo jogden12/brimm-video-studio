@@ -340,6 +340,11 @@ function filesName(r) {
   return Boolean(file) && [file, stem, fileSafe(stem)].some((n) => same(n, r.name.text));
 }
 
+/** Whether an episode is still called by its video file's name (filesName), so that a project named after it would carry the file's name: a
+    record with no name it can give is not, nor one she gave with `name` (`chosen`), the file's own name included (spec
+    2026-12-14-project-names-design). */
+export const namedByFile = (r) => isObject(r) && isObject(r.name) && isText(r.name.text) && r.name.chosen !== true && filesName(r);
+
 /** The layout a record is written at: 3 once it holds anything of the switch (a kind other than "episode" or "short video",
     and having none is one; an answer, a session mark, a reading, or the episode it is a version of; or a version with a `how`,
     one that was rendered); otherwise 2 once it holds a layer of phase 4 (a spelling, a text, a graphic, a cut, the logo, a

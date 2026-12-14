@@ -14,8 +14,9 @@
 //                                         decided for it
 //   node edit.js app "<episode>"          the same claim as open's, and then its main video in the HyperFrames app,
 //                                         with its project made first (app.js)
-//   node edit.js app "<episode>" reel <n> the same, for Reel n of the episode: its video cut from the recording, its project
-//                                         made, and the Reel picked (app-reel.js)
+//   node edit.js app "<episode>" reel <n> [--name "<name>"]
+//                                         the same, for Reel n of the episode: its video cut from the recording, its
+//                                         project made under the name she gave, and the Reel picked (app-reel.js)
 //   node edit.js status ["<words>"]       what is running on this Mac, the imports, and what detached runs left
 //   node edit.js retry "<video>"          import again a video in this Mac's drop folder whose import failed or stopped
 //   node edit.js look                     ask the import to look in the drop folder now (after she allowed node in System Settings)
@@ -79,7 +80,7 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMain } from "./is-main.js";
 import { stamp, localDay } from "./shared/text.js";
-import { readEpisode, filesProblems, fileProblems, fileProblemWords, undone, writeEpisode, localStamp, acceptRev, shown as shownAt, claimed, heldElsewhere, heldText, conflictedCopies, conflictedOf, conflictedBy, recordFile, recordNumbers, otherNames, RECORD_DIR, isAnswered, isFromPlan, isPart, isPlannedRecord, shownName, currentReading, answerOf, kindOf as recordKind } from "./episode.js";
+import { readEpisode, filesProblems, fileProblems, fileProblemWords, undone, writeEpisode, localStamp, acceptRev, shown as shownAt, claimed, heldElsewhere, heldText, conflictedCopies, conflictedOf, conflictedBy, recordFile, recordNumbers, otherNames, RECORD_DIR, isAnswered, isFromPlan, isPart, isPlannedRecord, shownName, currentReading, answerOf, kindOf as recordKind, namedByFile } from "./episode.js";
 import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess, settingsFile } from "./settings.js";
 import { MATCHED_SESSION, SESSION as SESSION_COMMANDS, SESSION_TAUGHT, gateFor, namesNoEpisode, heldGateFor, printWhy, noFootageWhy, gated, leftAlone, sessionNotCleared, heldName, gatedName, gatedAsOf, withShortId } from "./gate.js";
 import { isSeenLine, isZoomName, namesOf, sessionLabel, sizeText, spokenMac, unlabelled, withoutNames } from "./kinds.js";
@@ -131,9 +132,10 @@ import { readGuideNotes, writeGuideNotes } from "./guide-note.js";
 import { STEPS as PROMPT_STEPS, cardFor as promptCardFor, likeCard, notHereLine, notHereList, stepCard } from "./prompts.js";
 import { pageHtml } from "./prompts-page.js";
 import { pageOf, publishLine, stagePage } from "./storyboard-opening.js";
-import { NOT_SET_UP as APP_NOT_SET_UP, KEPT as PROJECT_KEPT, byReelKit, projectDirOf, clipFolders, clipTrouble, clearOpensAfterSpellings, copyAtWork, copyIsMade, footageFailed, guidanceOf, isMain as inUse, mainState, markOpensAfterSpellings, opensAfterSpellingsOf, mediaOf, notWholeYet, openByItself, openInApp, plainName, projectOnAnotherMac, waitsForSpellings, whenReadyLockOf } from "./app.js";
+import { NOT_SET_UP as APP_NOT_SET_UP, KEPT as PROJECT_KEPT, byReelKit, projectDirOf, clipFolders, clipTrouble, clearOpensAfterSpellings, copyAtWork, copyIsMade, footageFailed, guidanceOf, isMain as inUse, mainState, markOpensAfterSpellings, opensAfterSpellingsOf, mediaOf, needsName, notWholeYet, openByItself, openInApp, plainName, projectOnAnotherMac, waitsForSpellings, whenReadyLockOf } from "./app.js";
 import { VOICEOVER, projectCues } from "./project.js";
 import { openVoiceProject, voiceProjectWhy } from "./explainer.js";
+import { NAME_ASK, reelNameCard, reelSuggestion } from "./project-names.js";
 import { REEL_COPY_KINDS, madeInApp, makeOneWords, notMadeYet, openReelInApp, openReelWords, reelAsked, reelNotWholeYet, reelStretch, reelWhy } from "./app-reel.js";
 import { historyTail, mainProjectDir, toldTurns, turnTime, versionsOf, whatHappened } from "./app-history.js";
 import { recordingPlacementsIn, timelineTranscript } from "./on-timeline.js";
@@ -247,13 +249,15 @@ export const HELP = `The command line for episodes on this Mac. Claude runs it f
                                         does; another Mac's claim refuses it. A project the other Mac made is not made
                                         again here: it is refused, and she carries on on that Mac. Only on a Mac that
                                         Jason has set up for HyperFrames
-  node edit.js app "<episode>" reel <n>
+  node edit.js app "<episode>" reel <n> [--name "<name>"]
                                         make Reel <n>, one of Claude's suggestions, a project of its own in HyperFrames,
                                         open it, and pick it. Its video, the suggestion's stretch of the recording, is
                                         made first: it is asked for, and the Reel is opened when it is said again. Its
                                         files are checked and brought over, and it is claimed for this Mac, as above.
                                         A Reel project the other Mac made is refused, as above. For a finished video
-                                        too. Reels are made here, never by HyperFrames itself
+                                        too. Reels are made here, never by HyperFrames itself. --name: the name
+                                        HyperFrames shows for the Reel's new project; without it, a new project is
+                                        offered its name on a card first
   node edit.js app "<episode>" what-happened
                                         what was done in HyperFrames on the episode's main video, newest first, under
                                         the day it happened: what she asked, what the app said, and the files it
@@ -1570,14 +1574,16 @@ const APP_QUESTIONS = ["what-happened", "versions"];
 export async function app(ctx, rest) {
   // The detached run `app` starts for a video kept on this Mac whose video for HyperFrames is being made: it is in no help, as `workcopy --now` is not.
   if (rest[0] === "--when-ready") return appWhenReady(ctx, rest);
-  const { words, flags } = flagsOf(rest, []);
-  // No flag is app's: `--take-over` is none, and the help is said with nothing claimed.
-  if (Object.keys(flags).length) {
+  const { words, flags } = flagsOf(rest, ["name"]);
+  // App's one flag is `--name "<name>"`, given once, for a Reel: the name she chose on its card (spec 2026-12-14-project-names-design).
+  // `--take-over` is none, and the help is said with nothing claimed.
+  const reel = reelAsked(words);
+  const others = Object.keys(flags).filter((flag) => flag !== "name");
+  if (others.length || (flags.name && (!reel || flags.name.length !== 1 || oneLine(flags.name[0]) === ""))) {
     ctx.say(HELP);
     return 2;
   }
-  const reel = reelAsked(words);
-  if (reel) return appReel(ctx, reel);
+  if (reel) return appReel(ctx, reel, flags.name ? oneLine(flags.name[0]) : undefined);
   const question = words.length > 1 && APP_QUESTIONS.includes(words[words.length - 1]) ? words[words.length - 1] : "";
   const got = episodeFor(ctx, question ? words.slice(0, -1) : words, { newerEnds: 1 });
   if (!got.found) return got.code;
@@ -1609,6 +1615,12 @@ export async function app(ctx, rest) {
   if (elsewhere) return refuse(ctx, projectIsElsewhere(got.record.name.text, elsewhere));
   const clip = clipWords(ctx, { found, record: got.record }, "main", got.record.name.text);
   if (clip) return refuse(ctx, clip);
+  // A main project to be made for a video still called by its file's name: she is asked what to call it first, and nothing is claimed or made
+  // (spec 2026-12-14-project-names-design). Her chat runs `name` with her answer, then `app` again.
+  if (needsName(got.record)) {
+    ctx.say(NAME_ASK);
+    return 0;
+  }
   // A video kept on this Mac whose video for HyperFrames is being made opens by itself when it is done (Phase 3, L7): nothing is claimed or asked for.
   if (copyAtWork(ctx, { found, record: got.record })) return openByItself(ctx, { found, record: got.record, reading: projectWaits(ctx, { name: found.name, record: got.record }) === "reading" });
   const claim = await claimAndBring(ctx, found, got.record, { again: openInAppWords(got.record.name.text), by: APP_ASKED, notYet: () => notWholeYet(got.record.name.text) });
@@ -1780,7 +1792,7 @@ async function appWhenReady(ctx, rest) {
       <name> in HyperFrames", and the bring it starts is told so (`bring … --asked-by "app reel <n>"`);
     - openReelInApp, given the episode as the claim left it. It resolves the code this command ends with, and gives the record the
       Reel's project and the Reel picked, in one write. */
-async function appReel(ctx, asked) {
+async function appReel(ctx, asked, given) {
   if (asked.n === null) {
     ctx.say(HELP);
     return 2;
@@ -1803,10 +1815,22 @@ async function appReel(ctx, asked) {
   if (elsewhere) return refuse(ctx, projectIsElsewhere(name, elsewhere, `Reel ${n} of `));
   const clip = clipWords(ctx, { found, record: got.record }, `reel ${n}`, `Reel ${n} of ${name}`);
   if (clip) return refuse(ctx, clip);
+  // A Reel with no project yet is named first (spec 2026-12-14-project-names-design): the video's name, if it is still its file's, and then the
+  // Reel's, offered as the video's name and its number on a card. Nothing is claimed or made until she has chosen.
+  if (!(got.record.app?.projects ?? []).some((p) => p.key === `reel ${n}` && !byReelKit(p))) {
+    if (namedByFile(got.record)) {
+      ctx.say(NAME_ASK);
+      return 0;
+    }
+    if (given === undefined) {
+      ctx.say(`${NEXT_CARD}${JSON.stringify(reelNameCard(n, reelSuggestion(name, n)))}`);
+      return 0;
+    }
+  }
   const claim = await claimAndBring(ctx, found, got.record, { again: openReelWords(n, name), by: appReelAsked(n), notYet: () => reelNotWholeYet(n, name) });
   if (claim.code !== undefined) return claim.code;
   const { record } = claim;
-  return openReelInApp(ctx, { found, record, n }, { env: ctx.deps.env, ...ctx.deps.app, cli, save: (next) => save(ctx, { ...found, record }, next) });
+  return openReelInApp(ctx, { found, record, n, name: given }, { env: ctx.deps.env, ...ctx.deps.app, cli, save: (next) => save(ctx, { ...found, record }, next) });
 }
 
 /** Open a file in an app on this Mac, as a double-click would: QuickTime Player, TextEdit and Finder, here. Throws,
@@ -2368,7 +2392,8 @@ export async function nameEpisode(ctx, found, words) {
   if (claimHeld(ctx, found.record)) return refuse(ctx, claimHeld(ctx, found.record));
   const text = oneLine(words);
   if (!text) return refuse(ctx, "Say the name to give the episode.");
-  return save(ctx, found, { ...found.record, name: { text, placeholder: false } }, `It is called "${text}" now. Nothing was renamed.`);
+  // `chosen`: she gave it, so it is hers even when it is her video file's name too, and `app` asks no name (spec 2026-12-14-project-names-design).
+  return save(ctx, found, { ...found.record, name: { text, placeholder: false, chosen: true } }, `It is called "${text}" now. Nothing was renamed.`);
 }
 
 /** How many words a title on screen may have, when a person gives it. */

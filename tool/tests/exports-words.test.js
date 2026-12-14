@@ -258,13 +258,13 @@ const SCENARIOS = {
     return { w, lines: [...growing.failed, ...brought.failed] };
   },
   "the checks: shape, sound and colour": async (name) => {
-    const shape = W(name, { programs: { FFPROBE: probeFor((file) => (file.includes("reel 2") ? { picture: { width: 1920, height: 1080 } } : file.includes("main") ? { picture: { width: 1080, height: 1920 } } : {})) } });
+    const shape = W(name, { programs: { FFPROBE: probeFor((file) => (/reel 2/i.test(file) ? { picture: { width: 1920, height: 1080 } } : !/reel/i.test(file) ? { picture: { width: 1080, height: 1920 } } : {})) } });
     exported(shape, "main");
     exported(shape, "reel 2");
     const silent = W(name, { programs: { FFPROBE: probeFor(() => ({ sound: null })) } });
     exported(silent, "main");
     exported(silent, "reel 2");
-    const tagged = W(name, { programs: { FFPROBE: probeFor((file) => (file.includes("main") ? { picture: { width: 1280, height: 720, color_primaries: "bt2020", color_transfer: "smpte2084" } } : { picture: { width: 1080, height: 1920 } })) } });
+    const tagged = W(name, { programs: { FFPROBE: probeFor((file) => (!/reel/i.test(file) ? { picture: { width: 1280, height: 720, color_primaries: "bt2020", color_transfer: "smpte2084" } } : { picture: { width: 1080, height: 1920 } })) } });
     exported(tagged, "main");
     exported(tagged, "reel 2");
     return { w: shape, lines: [...(await whole(shape)), ...(await whole(silent)), ...(await whole(tagged))] };

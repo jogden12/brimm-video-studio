@@ -211,6 +211,13 @@ Ruled after the whole-branch review of Phase 5 (3 December; the coordinator's ru
 
 - **`ship.sh` refuses to release again a commit whose `KINDS` lacks `guide`** (PR B, `PAGE_KINDS`; Jason's to overturn). Why: once she asks for the guide on a Mac, its `storyboards.json` holds the guide's page, and an older Studio reads that file as no file at all, so every storyboard and style board there would be refused. Cost: the one-command undo no longer reaches past PR B; such an undo is a revert merged to `main` that keeps `guide` in `KINDS`, released as the next build.
 
+## HyperFrames project names (Jason, 2026-12-14, `claude/project-names`)
+
+- **Her chat asks what to call a video before its first project, and a Reel is offered "<name> Reel <n>"** (Jason: "brimm video studio should ask what the name is before sending so that it does not have to be renamed in hyperframes"). No file name or id is in a project's name. Spec `docs/superpowers/specs/2026-12-14-project-names-design.md`.
+- **Her four lines were approved word for word by Jason** ("approve the naming session's four lines", relayed by the coordinator, 14 Dec): the name ask; the Reel card with Yes and Another name; the taken line; the line that says which characters HyperFrames can't show.
+- **Claude's calls, listed in the pull request for Jason to check:** no question when she has already named the video; curly quotes; line 4 names every changed character, joined by "or"; a project remade keeps its recorded name (old "<name> main <id>" ones included); a Reel Kit edit started before she names the video keeps the file's name.
+- **No contract change.** Her name goes through the `name` command into `record.name.text`, which the hand-off already carries; `chosen` is a record field only.
+
 ## How the work is done
 
 - **Every by-hand step goes on the Studio By-Hand Checks page** (Jason, 2026-10-28), and **Claude runs every Terminal step it can reach** (Jason, 2026-11-02, after placeholders broke nearly every step). Jason is asked only for what needs a person, one plain instruction at a time, with nothing to edit or paste. Why: he follows the steps at the Mac, away from the chat.

@@ -31,6 +31,14 @@ Results: `~/BRIMM Video Work/A0 app test/results.md` (outside the repo).
 - **Chips**: an attached ability is stored in `asked` as U+E000 + encodeURIComponent(JSON `{t, id, name}`) + U+E001; Studio shows it as `#<name>`.
 - **Going back** may be a new forward change, so `history --json` marks nothing undone; the project's rules point the agent to `hyperframes history undo --who claude`.
 
+## How the app names a project (read 2026-12-14, app 0.1.0 b1722, CLI 0.10.41)
+
+- The app shows the base name of the project's entry in its projects folder, a link named after Studio's folder (`main/folderImport.mjs`). It reads no name from `meta.json` or `package.json`.
+- A name already there (NFC, case ignored) becomes "<name> 2" without a word. Renaming in the app renames only the link.
+- Exports are named "<link name> YYYY-MM-DD HH.MM.mp4", with `renders/<name>_<date>_<time>.meta.json`. Studio finds exports by the project's name, so names are kept unique.
+- ":", "/" and "\\" are refused in a name.
+- So Studio asks her what to call the video before the first project, offers "<name> Reel <n>" for a Reel, and refuses a name already taken (spec 2026-12-14-project-names-design).
+
 ## Updates
 
 The app updates itself about six times a day (`~/Library/Logs/HyperFrames/update.log`); its "Automatic updates" switch (`auto-update.json`, absent means off) gates installing while away. Studio pins the command line it runs itself (`tool/hyperframes.pin.json`).

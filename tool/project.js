@@ -35,7 +35,8 @@ import { fileURLToPath } from "node:url";
 import { clockText, heardWords, insideTheirTime } from "./clock.js";
 import { spelled } from "./final-transcript.js";
 import { COMMANDS, settingsFor } from "./hyperframes.js";
-import { fileSafe, partName, shortId } from "./names.js";
+import { fileSafe, shortId } from "./names.js";
+import { reelSuggestion } from "./project-names.js";
 import { UPRIGHT, shownWidth, speakerPlace, uprightPosition } from "./reframe.js";
 import { graphicCuesJson, keptIndexes, keptPhraseSpans, phraseSpans, placeGraphicCues, reelGraphicCues, REEL_CUES_MOST, REEL_EDGE_SLACK } from "./graphic-cues.js";
 import { projectNameOf, sameName } from "./references.js";
@@ -68,27 +69,29 @@ const GSAP = own("./vendor/gsap.min.js");
 
 // --- The project's name ---
 
-/** The part of a project's name: "main" or "reel 2" (names.js partName), and for the main video's later projects "main 2", "main 3"
-    and on. A correction of the video's kind keeps the project made for the earlier kind (4.8), and the next is another folder,
-    which needs another name: `number` is which main project this is, from 1, and the first is "main", as it was before there was a
-    second. Only the main video has them: a number for another part, or one that is not a whole number from 1, throws. */
-function partWords(part, number) {
-  if (number === undefined || number === 1) return partName(part);
+/** What comes after the name in a main project's name: nothing for the first, and " 2", " 3" and on for the main video's later projects. A
+    correction of the video's kind keeps the project made for the earlier kind (4.8), and the next is another folder, which needs another
+    name: `number` is which main project this is, from 1. Only the main video has them: a number for another part, or one that is not a whole
+    number from 1, throws. */
+function numberWords(part, number) {
+  if (number === undefined || number === 1) return "";
   if (part !== "main" || !Number.isInteger(number) || number < 1) throw new Error(`projectName: only the main video's projects are numbered, from 1, and ${JSON.stringify(number)} is not one for ${JSON.stringify(part)}`);
-  return `main ${number}`;
+  return ` ${number}`;
 }
 
-/** The name of a project (5.1): its folder's, its meta.json's and its title in the app, which names an export after it. An
-    episode's part is "<file-safe name> <part> <short id>", as "Pricing talk main 3fa9c1" or "Pricing talk reel 2 3fa9c1", with
-    no version, since versions are the app's. The main video's second project, made after a correction kept the first, is "Pricing
-    talk main 2 3fa9c1" (`number`: partWords). A session's clip is "Session clip <n> <short id>": from its number, never from a
-    name, so that nothing a client is called reaches a folder, a file or the app. */
+/** The name of a project (5.1): its folder's, its meta.json's and its package's. HyperFrames shows the folder's name (the name of its link
+    to the folder) and names an export after it (spec 2026-12-14-project-names-design). An episode's main video is its name alone, file-safe,
+    as "Pricing talk"; its second project, made after a correction kept the first, is "Pricing talk 2" (`number`). A Reel is offered "Pricing
+    talk Reel 2" (project-names.js reelSuggestion), and its project is named what she chose. None has a part, a short id or a version: versions
+    are the app's. A session's clip is "Session clip <n> <short id>": from its number, never from a name, so that nothing a client is called
+    reaches a folder, a file or the app. */
 export function projectName({ name, part, number, clip, id }) {
   if (clip !== undefined) {
     if (!Number.isInteger(clip) || clip < 1) throw new Error(`projectName: a session's clip has a number from 1, not ${JSON.stringify(clip)}`);
     return `Session clip ${clip} ${shortId(id)}`;
   }
-  return `${fileSafe(name)} ${partWords(part, number)} ${shortId(id)}`;
+  const more = numberWords(part, number);
+  return part === "main" ? `${fileSafe(name)}${more}` : reelSuggestion(name, part.reel);
 }
 
 // --- index.html ---
@@ -971,7 +974,8 @@ function explainerOf(input) {
 /** The whole file set of a project (5.2), a Map from each path in the project to what goes there: a text, or {copy: path} for a
     file to copy, {link: path} for the link to the toolchain, or {move: path} for the working copy, which is renamed in last.
     `input` is {kind, id, facts, words, video, cli, guidance, createdAt}, and:
-    - for an episode's part, `name` and, for a Reel, `part` ({reel: n}); its `spellings` ([wrong, right] pairs) and `logos`
+    - for an episode's part, `name` and, for a Reel, `part` ({reel: n}); `project`, the project's name as she chose it, when it is not
+      projectName's (a Reel she named, or a main project made again under its recorded name); its `spellings` ([wrong, right] pairs) and `logos`
       (the paths of the logos chosen, in the Assets folder);
     - for the main video, the cut `plan` and the Reel candidates, `reels`, and `number`, which main project this is (projectName),
       the first when it is not given; `graphicCues`, the cut plan's graphic cues (graphic-cues.js graphicCuesOf, or for a plan made
@@ -1014,7 +1018,7 @@ export function projectFiles(input) {
   if (kind === "reel" && !Number.isInteger(input.part?.reel)) throw new Error("projectFiles: a Reel's project needs its part, {reel: n}");
   if (kind === "reel" && !isStretch(input.stretch)) throw new Error("projectFiles: a Reel's project needs its stretch of the recording, { start, end } in seconds, from 0 at the earliest and ending after it starts");
   const episode = kind !== "clip";
-  const name = episode ? projectName({ name: input.name, part: kind === "main" ? "main" : input.part, number: kind === "main" ? input.number : undefined, id: input.id }) : projectName({ clip: input.clip, id: input.id });
+  const name = episode && typeof input.project === "string" && input.project !== "" ? input.project : episode ? projectName({ name: input.name, part: kind === "main" ? "main" : input.part, number: kind === "main" ? input.number : undefined, id: input.id }) : projectName({ clip: input.clip, id: input.id });
   const what = kind === "main" ? `the main video of the ${explainer !== null ? "explainer" : "episode"} “${fileSafe(input.name)}”` : kind === "reel" ? `Reel ${input.part.reel} of the episode “${fileSafe(input.name)}”` : `clip ${input.clip} of a session`;
   // The words are placed as they are said on the recording's clock, by the cut plan's phrases for the main video and a Reel (a
   // clip has none), and only then does a Reel choose its own and move them to its clock: no second halving.
