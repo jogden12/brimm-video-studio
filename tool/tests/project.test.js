@@ -1481,7 +1481,7 @@ describe("what the documents say of a Reel's page (Jason, 2 November): Studio ma
   const rowOf = (start) => readme.split("\n").filter((line) => line.startsWith(start));
 
   it("has the README's row of `app … reel` say how the Reel opens: upright, where the speaker is, the formula, who can move the crop, and that an older Reel project stays as it was", () => {
-    const [row] = rowOf("| `app \"<episode>\" reel <n>`");
+    const [row] = rowOf("| `app \"<episode>\" reel <n>");
     for (const words of [
       "**It opens upright, 1080 by 1920, cropped on the speaker**", "`data-resolution=\"portrait\"`", "`object-fit: cover`", "`object-position: <p>% 50%`", "the largest face in each still the finder looked in",
       "the lower of two", "p = (540 - place x `Wi`) / (1080 - `Wi`)", "`speakerPlace` and `uprightPosition`", "has nothing to crop across and is 50", "the app's agent can move the crop",
