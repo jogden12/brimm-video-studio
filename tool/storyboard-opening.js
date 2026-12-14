@@ -1,9 +1,11 @@
 // The lock's narrow opening for Reel Kit's storyboards (spec 2026-11-23 Reel Kit in Studio, section 4b; plan Task 12). The worker runs
 // headless and can't show a storyboard, so her chat publishes it to the side panel with the Artifact tool, and reads her comments on it
-// with ArtifactComments, under this opening and nothing wider, in both locks:
+// with ArtifactComments, under this opening and nothing wider, in both locks. Her guide (`prompts page`, spec 2026-12-13) goes to the side
+// panel the same way, as a page of its own kind, "guide":
 //
-//   - Artifact: a publish (action left out, or "publish") of a page Studio staged, exactly as `reelkit storyboard` prints it (publishInput;
-//     a first publish exactly that, a later one with its sources given relative to the stage or its words left out):
+//   - Artifact: a publish (action left out, or "publish") of a page Studio staged, exactly as `reelkit storyboard` (or `prompts page`)
+//     prints it (publishLine, publishInput; a first publish exactly that, a later one with its sources given relative to the stage or its
+//     words left out):
 //     its index.html by its real path with no link on the way, its files from its own stage and nothing else, the comments capability,
 //     and the URL recorded for it once it has one (never another, the kept BRIMM Ops page's among them). `open` of a recorded URL. The
 //     read-only `quickstart` the tool asks for before a new page, with intent "other" and no design systems. Nothing else: no read, list,
@@ -12,7 +14,8 @@
 //   - ArtifactData stays on the never list (never.json `tools`); these two are never.json's `narrow`: never.js still catches them, so
 //     nothing else lets them through, and the open lock's settings no longer deny them, so this guard alone decides.
 //
-// A page is staged by Studio (stagePage), never by her chat: Reel Kit's storyboard folder (or its style board) copied into her folder,
+// A page is staged by Studio (stagePage), never by her chat: Reel Kit's storyboard folder (or its style board, or the guide's folder in
+// Studio's support folder, `guide/`) copied into her folder,
 // `Storyboards/<slug>/v<n>/`, as the Artifact tool takes files only under the chat's working folder. Only index.html, the files its
 // files.json names and, on a storyboard, the worker's copy of the cut (cut.mp4, RK7) are copied, the page's notes cleaned of markup, each a regular file reached by no link, and each copy's size, identity (device and inode) and SHA-256 go
 // into the registry, `~/Library/Application Support/BRIMM Video/storyboards.json`, which a sandboxed command can't write (a gated place in
@@ -21,12 +24,12 @@
 //
 // A page's URL is recorded once, by the PostToolUse hook after an Artifact call (studio/published.sh, recordPublished), from the tool's own
 // result, and only after a publish that is exactly the one printed for a page with none: never from words her chat says. Studio's own
-// pages (STUDIO_PAGES: the kept BRIMM Ops page, her guide, the By-Hand Checks pages) are never one. The registry is written under a lock
+// pages (STUDIO_PAGES: the kept BRIMM Ops page, the BRIMM Ops guide, the By-Hand Checks pages) are never one. The registry is written under a lock
 // of its own, on the registry as it is then, so staging and the hook never lose each other's change.
 //
-// The registry's shape: { pages: [{ id, kind: "storyboard"|"style-board", slug, episode, version, stage, file, files: [{ rel, size, dev,
-// ino, sha256 }], title, description, icon, url }] }, one page per id (an edit's slug), its stage the newest version's, its url recorded
-// once (recordUrl) and kept by every later version.
+// The registry's shape: { pages: [{ id, kind: "storyboard"|"style-board"|"guide", slug, episode, version, stage, file, files: [{ rel,
+// size, dev, ino, sha256 }], title, description, icon, url }] }, one page per id (an edit's slug, a style board's, or "guide", her one
+// guide page, whose episode is ""), its stage the newest version's, its url recorded once (recordUrl) and kept by every later version.
 //
 // This file imports only Node's own modules and never.js, as the guard loads it for every call.
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -47,11 +50,16 @@ export const OPENING_REFUSED = "That is not something this folder does with page
 export const PUBLISH_EXACTLY = "Publish the storyboard exactly as BRIMM Video Studio printed it, with nothing changed or added.";
 /** The one reply her chat may leave on a comment. */
 export const REPLY = "On it.";
-/** What a staged page is published as, beside its title, by its kind: a style board with Reel Kit's own icon for one ("palette"). */
-const DESCRIPTION = Object.freeze({ storyboard: "A Reel Kit storyboard for The BRIMM.", "style-board": "The BRIMM's Reel Kit style board." });
-const ICON = Object.freeze({ storyboard: "film", "style-board": "palette" });
+/** What a staged page is published as, beside its title, by its kind: a style board with Reel Kit's own icon for one ("palette"); her
+    guide (`prompts page`) with the first words of its own intro (prompts-page.js), words she has read on it since it was made. */
+const DESCRIPTION = Object.freeze({
+  storyboard: "A Reel Kit storyboard for The BRIMM.", "style-board": "The BRIMM's Reel Kit style board.", guide: "What to say in your Studio chat, step by step."
+});
+const ICON = Object.freeze({ storyboard: "film", "style-board": "palette", guide: "book" });
 
-const KINDS = ["storyboard", "style-board"];
+/** The kinds of page Studio stages: Reel Kit's storyboards and style boards, and her guide, Studio's own page, which holds nothing of a
+    video or a session (prompts-page.js). */
+const KINDS = ["storyboard", "style-board", "guide"];
 const SLUG = /^[0-9a-z][0-9a-z-]{0,62}$/;
 /** A name of one part of a staged file's path: no dot first, no slash. */
 const PART = /^[A-Za-z0-9_][A-Za-z0-9 _.,+()-]{0,127}$/;
@@ -367,7 +375,8 @@ export function logPublished(home, what) {
   }
 }
 
-/** The Artifact tool's input for publishing `page`, exactly: what `reelkit storyboard` prints and the guard lets through. */
+/** The Artifact tool's input for publishing `page`, exactly: what `reelkit storyboard` (and her style board, and `prompts page`) prints and
+    the guard lets through. */
 export function publishInput(page) {
   return {
     file_path: page.file,
@@ -377,6 +386,14 @@ export function publishInput(page) {
     title: page.title, description: page.description, icon: page.icon
   };
 }
+
+/** How a line for her chat, not for her, starts: her skill never says one to her. reel-kit-commands.js gives it on as its own FOR_CLAUDE;
+    guide.js holds the same words (a test holds the two the same). */
+export const FOR_CLAUDE = "For Claude: ";
+
+/** The one line for her chat that says the exact publish of a staged page (publishInput), after reading its file whole: what
+    `reelkit storyboard`, her style board and `prompts page` print, each for its own page. */
+export const publishLine = (page) => `${FOR_CLAUDE}publish it with the Artifact tool exactly as this gives it, after reading its file_path whole: ${JSON.stringify(publishInput(page))}`;
 
 // --- What Studio changes in a storyboard's page ---
 
@@ -501,7 +518,7 @@ function ownFolder(parent, name) {
   return at;
 }
 
-/** Stage the page in the folder `from` (a Reel Kit project's storyboard/, or the style board) in her folder `folder`, as
+/** Stage the page in the folder `from` (a Reel Kit project's storyboard/, or the style board, or the guide's folder) in her folder `folder`, as
     `Storyboards/<slug>/v<version>/`, and register it: { stage, file, files, version, reused }. Only index.html and the files its files.json
     names are copied, each a plain file reached by no link; `files` are their names, index.html left out. On a storyboard, the worker's
     copy of the cut (CUT_FILE) is copied too when it is there and not older than index.html, and the page gets a player for it (withCut);

@@ -3,8 +3,9 @@
 // read or written, so the tests read the string.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { NOT_HERE, PROMPTS, STEPS } from "../prompts.js";
-import { pageHtml, stepPageHtml } from "../prompts-page.js";
+import { pageHtml } from "../prompts-page.js";
 
 const esc = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const PAGE = pageHtml({ version: "1.2.0" });
@@ -144,20 +145,78 @@ describe("the prompt guide page", () => {
   });
 });
 
-describe("a step's page: the guide opened at one step (a how-to question, 11 Dec)", () => {
-  it("sends the browser to that step's section of the guide, with no script and nothing loaded", () => {
-    for (const step of STEPS) {
-      const html = stepPageHtml(step.id);
-      assert.ok(html.startsWith("<!DOCTYPE html>"), step.id);
-      assert.ok(html.includes(`<meta http-equiv="refresh" content="0; url=index.html#step-${step.id}">`), step.id);
-      assert.ok(html.includes(`<a href="index.html#step-${step.id}">`), step.id);
-      assert.ok(PAGE.includes(`id="step-${step.id}"`), `the guide has the section ${step.id}`);
-      assert.doesNotMatch(html, /<script|https?:|\bsrc=/i, step.id);
+// Today's page, from the function as it stood before a step could be put first (320dbea4, 13 Dec): the sha-256 of pageHtml({ version: "1.2.1" }).
+// A change meant to change the page (prompts.js's list, or how prompts-page.js draws it) sets it anew, as the test's message says.
+const TODAY_SHA = "e28b2c76e4f35c5ee1644f882e84ab6e69844a9d4dd8810a350d6d0280eace07";
+const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+
+/** The rule a page with a step first adds at the end of its style, and only such a page: room between that step's section and the flowchart. */
+const GAP = "section + .flow { margin-top: 1.25rem; }\n";
+
+/** A page with a step first, put back as the whole page has it: the gap's rule taken out of its style, and the step's section moved from above
+    the flowchart to its place in the list's order. Anything else `first` changed is still there, and shows against the whole page. */
+function putBack(html, id) {
+  const page = html.replace(`${GAP}</style>`, "</style>");
+  const start = page.indexOf(`<section id="step-${id}"`);
+  assert.ok(start !== -1 && start < page.indexOf('<nav class="flow"'), `the section "${id}" is above the flowchart`);
+  const end = page.indexOf("</section>\n", start) + "</section>\n".length;
+  const rest = page.slice(0, start) + page.slice(end);
+  const next = STEPS[STEPS.findIndex((s) => s.id === id) + 1];
+  const at = rest.indexOf(next ? `<section id="step-${next.id}"` : '<section id="not-here">');
+  return rest.slice(0, at) + page.slice(start, end) + rest.slice(at);
+}
+
+describe("the guide with one step first: a how-to question's step, in a side panel that opens at the page's top (13 Dec)", () => {
+  const WHOLE = pageHtml({ version: "1.2.1" });
+
+  it("with no step first, or first null, is today's page byte for byte", () => {
+    for (const [name, page] of [["no first", WHOLE], ["first null", pageHtml({ version: "1.2.1", first: null })]]) {
+      const now = sha256(page);
+      assert.equal(now, TODAY_SHA, `${name}: the guide page with no step first changed. If prompts.js or prompts-page.js was changed to change it, set TODAY_SHA to ${now}.`);
     }
   });
 
-  it("is refused for a step not in the guide", () => {
-    assert.throws(() => stepPageHtml("nope"));
-    assert.throws(() => stepPageHtml('drop"><script>'));
+  it("puts the step she asked about before the flowchart, once: under the page's title, and not again below", () => {
+    const page = pageHtml({ version: "1.2.1", first: "drop" });
+    assert.equal(count(page, 'id="step-drop"'), 1, "its section is on the page once");
+    const at = page.indexOf('id="step-drop"');
+    assert.ok(page.indexOf("</header>") < at && at < page.indexOf('id="flow"'), "between the page's title and the flowchart");
+    assert.equal(sectionOf(page, "drop"), sectionOf(WHOLE, "drop"), "the section as the whole page has it: its id, its prompts, its link to the flowchart");
+    const flow = page.slice(page.indexOf('<nav class="flow"'), page.indexOf("</nav>"));
+    assert.ok(flow.includes('<a class="step" href="#step-drop">Drop it in</a>'), "its box in the flowchart still leads to it");
+    const below = [...page.slice(page.indexOf("</nav>")).matchAll(/<section id="step-([a-z0-9-]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(below, STEPS.map((s) => s.id).filter((id) => id !== "drop"), "below the flowchart, every other step in the list's order");
+  });
+
+  it("for each step, moves its section and nothing else: put back, with the gap's rule out, it is the whole page", () => {
+    for (const step of STEPS) {
+      const page = pageHtml({ version: "1.2.1", first: step.id });
+      assert.equal(count(page, `id="step-${step.id}"`), 1, `"${step.id}" once`);
+      assert.equal(putBack(page, step.id), WHOLE, `"${step.id}" first`);
+    }
+  });
+
+  it("gives the flowchart under a step put first the room the whole page's intro gives it, by a rule no other page has", () => {
+    const page = pageHtml({ version: "1.2.1", first: "edit" });
+    assert.equal(count(page, GAP), 1, "the rule, once");
+    assert.ok(page.includes(`${GAP}</style>`), "at the end of the style");
+    assert.ok(page.includes(`</section>\n<nav class="flow" id="flow"`), "the flowchart right after the step's section, which the rule's selector names");
+    assert.ok(!WHOLE.includes("section + .flow"), "the whole page has no such rule");
+  });
+
+  it("refuses a step that is not in the guide's list", () => {
+    for (const first of ["nope", "", "Drop", 'drop"><script>']) {
+      assert.throws(() => pageHtml({ version: "1.2.1", first }), /is not a step of the guide/, JSON.stringify(first));
+    }
+    const list = { STEPS: [{ id: "a", title: "A", line: "a", lane: "main", stages: [] }], PROMPTS: [], NOT_HERE: [] };
+    assert.throws(() => pageHtml({ version: "1", list, first: "drop" }), /is not a step of the guide/, "a step of prompts.js, not of the list given");
+    assert.equal(count(pageHtml({ version: "1", list, first: "a" }), 'id="step-a"'), 1, "a step of the list given");
+  });
+});
+
+describe("a step's page beside the guide: gone (13 Dec)", () => {
+  it("is no longer made: a how-to question's step comes first in the guide itself, in the side panel", async () => {
+    const page = await import("../prompts-page.js");
+    assert.equal(page.stepPageHtml, undefined);
   });
 });

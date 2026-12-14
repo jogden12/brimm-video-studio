@@ -145,12 +145,14 @@ const DAY = 24 * HOUR;
 const ago = (ms) => new Date(Math.floor((START - ms) / 1000) * 1000).toISOString();
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z$/;
 
-/** The files of this checkout's tool/ that the world's repository holds, as paths from tool/. */
+/** The files of this checkout's tool/ that the world's repository holds, as paths from tool/: storyboard-opening.js for step 1, which
+    reads its kinds of page from each commit. */
 const COPIED = [
   "package.json",
   "is-main.js",
   "build.js",
   "update-check.js",
+  "storyboard-opening.js",
   ...["ship.sh", "ship.js", "release.js", "vendor.js", "vendor.pin.json", "common.zsh", "sparkle.js", "sparkle.pin.json", "Sources/Core.swift", "get-studio.sh"].map(
     (p) => `studio-app/${p}`,
   ),

@@ -20,6 +20,8 @@
 //   node ship.js promote <appcast> <build> <out>                        writes the appcast with that build's beta tag taken off to <out>
 //   node ship.js promoted <shipped.json> <build> <at> [flag]…           records the promotion in shipped.json
 //   node ship.js launch-words <Core.swift>                              ends with 0, or with 1 when the app does not know the launch words
+//   node ship.js page-kinds <storyboard-opening.js>                     ends with 0, or with 1 when that Studio does not know every kind
+//                                                                       of page a Mac's storyboards.json may hold (PAGE_KINDS)
 //   node ship.js notary <json file>                                     the submission's id and status from notarytool's answer, a tab
 //                                                                       between; lines of progress before the answer are passed over
 //   node ship.js team <file>                                            the team of the app's signature, from what codesign -dv said
@@ -40,6 +42,14 @@ import { FEED_SIGNED, mayFault, newestBuild, zipName } from "./release.js";
 export const SHIPPED_FILE = "shipped.json";
 /** The words the laptops' launchd jobs start the app with, get-studio.sh's take-over among them, which the released commit's app must know. */
 export const LAUNCH_WORDS = ["--agent", "--upkeep", "--take-over"];
+/**
+ * The kinds of page a Mac's storyboards.json may hold: every kind a release has staged, the guide in her side panel's among them. The
+ * released commit's tool/storyboard-opening.js must know each, since a Studio that meets a page of a kind it does not know reads the whole
+ * file as none, and then refuses every storyboard on that Mac (docs/memory/gotchas.md). A kind is never taken off, since a Mac keeps its
+ * pages. It is kept the same as storyboard-opening.js's KINDS by a test (tests/studio-app-ship-js.test.js): a kind added there is added
+ * here in the same change.
+ */
+export const PAGE_KINDS = ["storyboard", "style-board", "guide"];
 /**
  * The lock's files: everything under LOCK_FOLDER, and LOCK_FILES. LOCK_FILES names every module the lock runs that is not under
  * LOCK_FOLDER: tool/studio.js, and each file tool/studio/guard.mjs and tool/studio.js import from a relative path, and what those import,
@@ -119,6 +129,9 @@ export const feedsDiffer = (local, live) =>
   `The releases folder's appcast says build ${local} is the newest, and the live feed says ${live}. They must agree before a release: find out why first.`;
 export const launchWordsSentence = (words) =>
   `That commit's app does not know ${words.join(", ")}, which Studio's own jobs on each Mac start it with, so those jobs would not do their work. Release a newer commit.`;
+export const pageKindsSentence = (kinds) =>
+  `That commit's Studio does not know pages of kind ${kinds.join(", ")}, which each Mac's storyboards.json may hold by now, so on a Mac that holds one it would refuse every storyboard. Release a newer commit, such as a revert that keeps ${kinds.join(", ")} in storyboard-opening.js's KINDS.`;
+export const OPENING_UNREAD = "That commit's storyboard-opening.js could not be read, so whether its Studio knows every kind of page a Mac may hold is not known.";
 export const noItem = (n) => `The appcast has no item for build ${n}.`;
 export const twoItems = (n) => `The appcast has more than one item for build ${n}.`;
 export const belowLowest = (n, lowest) => `Build ${n} is below build ${lowest}, the first that can install itself from the pasted line, so it is never promoted.`;
@@ -246,7 +259,7 @@ export function withPromotion(shipped, build, { at, flags }) {
   return fault ? { fault } : { shipped: made };
 }
 
-// MARK: The lock and the launch words
+// MARK: The lock, the launch words and the kinds of page
 
 /** Those of `paths`, in order, that are the lock's files. */
 export const lockPathsIn = (paths) => paths.filter((p) => p.startsWith(LOCK_FOLDER) || LOCK_FILES.includes(p));
@@ -260,6 +273,14 @@ export function launchWordsMissing(coreSwift, words = LAUNCH_WORDS) {
   const end = text.indexOf("\n}\n", start);
   const body = text.slice(start, end < 0 ? text.length : end);
   return words.filter((word) => !body.includes(`"${word}"`));
+}
+
+/** The kinds of `kinds` that the KINDS of the JavaScript text `openingJs`, a commit's tool/storyboard-opening.js, does not name in quotes;
+    every kind when the text has no KINDS. Its list runs from `const KINDS = [` to the next `]`, so a kind named elsewhere in the file does
+    not count. */
+export function pageKindsMissing(openingJs, kinds = PAGE_KINDS) {
+  const found = /\bconst\s+KINDS\s*=\s*\[([^\]]*)\]/.exec(String(openingJs));
+  return found ? kinds.filter((kind) => !found[1].includes(`"${kind}"`)) : [...kinds];
 }
 
 // MARK: get-studio.sh and the lines to paste
@@ -477,6 +498,7 @@ function command(args) {
     promote: [3, 3],
     promoted: [3, 6],
     "launch-words": [1, 1],
+    "page-kinds": [1, 1],
     notary: [1, 1],
     team: [1, 1],
     lowest: [1, 1],
@@ -484,7 +506,7 @@ function command(args) {
     "pasted-line": [2, 5],
   };
   if (!Object.hasOwn(counts, which ?? "")) {
-    return { fault: "The first word is not next, record, release, last-promoted, verdict, promote, promoted, launch-words, notary, team, lowest, get-studio-url or pasted-line." };
+    return { fault: "The first word is not next, record, release, last-promoted, verdict, promote, promoted, launch-words, page-kinds, notary, team, lowest, get-studio-url or pasted-line." };
   }
   const [least, most] = counts[which];
   if (rest.length < least || rest.length > most || rest.some((word) => typeof word !== "string")) return { fault: `${which} was not given what it takes.` };
@@ -520,6 +542,16 @@ function command(args) {
     }
     const missing = launchWordsMissing(text);
     return said(missing.length ? launchWordsSentence(missing) : "");
+  }
+  if (which === "page-kinds") {
+    let text;
+    try {
+      text = readFileSync(rest[0], "utf8");
+    } catch {
+      return said(OPENING_UNREAD);
+    }
+    const missing = pageKindsMissing(text);
+    return said(missing.length ? pageKindsSentence(missing) : "");
   }
   if (which === "notary") {
     let text;

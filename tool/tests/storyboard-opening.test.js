@@ -13,8 +13,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   CAPABILITIES, NARROW, OPENING_REFUSED, PUBLISH_EXACTLY, STORYBOARDS, isArtifactUrl, openingDecision, pageOf, publishInput, readRegistry,
-  STUDIO_PAGES, recordPublished, recordUrl, registryFile, stagePage
+  STUDIO_PAGES, recordPublished, recordUrl, registryFile, stagePage, cleanNotes, publishLine, FOR_CLAUDE as SHARED_FOR_CLAUDE
 } from "../storyboard-opening.js";
+import { pageHtml } from "../prompts-page.js";
+import { STEPS } from "../prompts.js";
 import { spawn, spawnSync } from "node:child_process";
 import { lockBroken, settingsOf } from "../studio.js";
 import { neverCaught, neverDenyRules } from "../never.js";
@@ -28,7 +30,7 @@ import { gatedIndex, gatedPlaces, realOf } from "../places.js";
 import { HELP, editMain } from "../edit.js";
 import { kitDir, venvPython } from "../reel-kit.js";
 import { markReady, standInSandbox } from "./reel-kit-ready.js";
-import { bootTimeOf, EDIT_SAY, localHooks, notesFile, readNotes, STORYBOARD_SAY } from "../reel-kit-commands.js";
+import { bootTimeOf, EDIT_SAY, FOR_CLAUDE as KIT_FOR_CLAUDE, localHooks, notesFile, readNotes, STORYBOARD_SAY } from "../reel-kit-commands.js";
 import { entryOf, readState, writeState } from "../reel-kit-project.js";
 import { processStart } from "../reel-kit-worker.js";
 import { episodeWork } from "../settings.js";
@@ -669,6 +671,7 @@ describe("reelkit storyboard", () => {
     assert.equal(r.code, 0, r.said.join("\n"));
     const input = publishOf(r.said);
     assert.deepEqual(input, publishInput(pageOf(w.t.home, SLUG)));
+    assert.equal(r.said.filter((line) => line.startsWith(FOR_CLAUDE)).join("\n"), publishLine(pageOf(w.t.home, SLUG)), "the one publish line every staged page is printed with");
     assert.equal(input.file_path, join(realOf(studioFolder(w.t.home)), STORYBOARDS, SLUG, "v1", "index.html"));
     assert.equal(input.url, undefined);
     assert.deepEqual(input.capabilities, CAPABILITIES);
@@ -1345,6 +1348,91 @@ describe("reelkit storyboard", () => {
     const r = await reelkit(w, ["storyboard", FOLDER, SLUG, "local"]);
     assert.deepEqual([r.code, r.said], [1, [STORYBOARD_SAY.localFailed]]);
     assert.deepEqual(w.opened, []);
+  });
+});
+
+// --- Her guide in the side panel (plan 2026-12-13, Task 5): `prompts page` stages Studio's own guide page as a page of kind "guide", and
+// it is published as a storyboard is. edit-prompts.test.js runs the command; here are the page's kind, its words and both locks.
+
+/** The guide's slug, kind and title, as `prompts page` stages it. */
+const GUIDE = { slug: "guide", kind: "guide", title: "Your Studio guide" };
+const GUIDE_WORDS = { description: "What to say in your Studio chat, step by step.", icon: "book" };
+/** The guide's folder, as `prompts page` writes it in the support folder: its page, and a files.json that names no other file. */
+function guideAt(dir, html = pageHtml({ version: "1.3.0 (build 9)" })) {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "index.html"), html);
+  writeFileSync(join(dir, "files.json"), "[]");
+  return dir;
+}
+
+describe("the guide: a page of its own kind, staged and published as a storyboard is", () => {
+  it("is staged in her folder as the one page of kind guide, beside a storyboard, with its own words and icon and no other file", () => {
+    const w = lockWorld();
+    w.stage();
+    const from = guideAt(join(w.dir, "support", "guide"));
+    const staged = stagePage(w.home, w.folder, { from, ...GUIDE });
+    assert.deepEqual([staged.stage, staged.files, staged.version, staged.reused], [join(realOf(w.folder), STORYBOARDS, "guide", "v1"), [], 1, false]);
+    assert.equal(readFileSync(staged.file, "utf8"), readFileSync(join(from, "index.html"), "utf8"), "the guide byte for byte");
+    assert.deepEqual(readRegistry(w.home).pages.map((p) => [p.id, p.kind]), [[SLUG, "storyboard"], ["guide", "guide"]]);
+    const page = pageOf(w.home, "guide");
+    assert.deepEqual(
+      [page.slug, page.kind, page.title, page.description, page.icon, page.episode, page.url, page.files.map((f) => f.rel)],
+      ["guide", "guide", "Your Studio guide", GUIDE_WORDS.description, GUIDE_WORDS.icon, "", null, ["index.html"]]
+    );
+    assert.deepEqual(publishInput(page), { file_path: staged.file, files: {}, capabilities: CAPABILITIES, title: "Your Studio guide", ...GUIDE_WORDS });
+    // The storyboard beside it is as it was.
+    assert.equal(pageOf(w.home, SLUG).kind, "storyboard");
+    assert.equal(pageOf(w.home, SLUG).description, "A Reel Kit storyboard for The BRIMM.");
+  });
+  it("is the guide byte for byte whichever step comes first: nothing in it is taken for markup a worker wrote", () => {
+    for (const first of [null, ...STEPS.map((s) => s.id)]) {
+      const html = pageHtml({ version: "1.3.0 (build 9)", first });
+      assert.equal(cleanNotes(html), html, String(first));
+    }
+    const w = lockWorld();
+    const html = pageHtml({ version: "1.3.0 (build 9)", first: "drop" });
+    const staged = stagePage(w.home, w.folder, { from: guideAt(join(w.dir, "support", "guide"), html), ...GUIDE });
+    assert.equal(readFileSync(staged.file, "utf8"), html);
+  });
+  it("is refused as a kind of page only by its own name", () => {
+    const w = lockWorld();
+    const from = guideAt(join(w.dir, "support", "guide"));
+    for (const kind of ["Guide", "guides", "page", ""]) assert.throws(() => stagePage(w.home, w.folder, { from, ...GUIDE, kind }), /is not a kind of page/, kind);
+    assert.equal(pageOf(w.home, "guide"), null);
+  });
+  it("lets its printed publish through in both locks, refuses it with any one field changed, and keeps its URL its own", async () => {
+    const w = lockWorld();
+    const from = guideAt(join(w.dir, "support", "guide"));
+    stagePage(w.home, w.folder, { from, ...GUIDE });
+    const input = publishInput(pageOf(w.home, "guide"));
+    assert.deepEqual(await w.both("Artifact", input), ALLOW);
+    assert.deepEqual(await w.both("Artifact", { ...input, action: "publish" }), ALLOW);
+    for (const changed of [
+      { file_path: join(from, "index.html") }, { files: { "more.css": join(dirname(input.file_path), "more.css") } }, { capabilities: {} }, { capabilities: undefined },
+      { title: "Studio guide" }, { description: "A Reel Kit storyboard for The BRIMM." }, { icon: "film" }, { url: URL_1 }, { root: dirname(input.file_path) }
+    ]) assert.deepEqual(await w.both("Artifact", JSON.parse(JSON.stringify({ ...input, ...changed }))), DENY, JSON.stringify(changed));
+    // Its URL, from its first publish's own result (the hook), goes with every later version, and to no other page.
+    assert.equal(recordPublished(w.home, posted(input, { url: URL_1 }), { folder: w.folder }), "");
+    guideAt(from, pageHtml({ version: "1.3.0 (build 9)", first: "drop" }));
+    assert.equal(stagePage(w.home, w.folder, { from, ...GUIDE }).version, 2);
+    const again = publishInput(pageOf(w.home, "guide"));
+    assert.equal(again.url, URL_1);
+    assert.equal(again.file_path, join(realOf(w.folder), STORYBOARDS, "guide", "v2", "index.html"));
+    assert.deepEqual(await w.both("Artifact", again), ALLOW);
+    assert.deepEqual(await w.both("Artifact", input), DENY, "the first version's stage is no longer the page's");
+    w.stage();
+    assert.deepEqual(await w.both("Artifact", publish(w, { url: URL_1 })), DENY, "a storyboard never goes to the guide's page");
+    assert.equal(recordUrl(w.home, SLUG, URL_1), "other");
+    assert.equal(recordUrl(w.home, "guide", URL_2), "changed");
+    assert.equal(pageOf(w.home, "guide").url, URL_1);
+  });
+  it("is printed for her chat with the one publish line every staged page has", () => {
+    const w = lockWorld();
+    stagePage(w.home, w.folder, { from: guideAt(join(w.dir, "support", "guide")), ...GUIDE });
+    const page = pageOf(w.home, "guide");
+    assert.equal(SHARED_FOR_CLAUDE, "For Claude: ");
+    assert.equal(KIT_FOR_CLAUDE, SHARED_FOR_CLAUDE, "Reel Kit's lines for her chat start the same");
+    assert.equal(publishLine(page), `For Claude: publish it with the Artifact tool exactly as this gives it, after reading its file_path whole: ${JSON.stringify(publishInput(page))}`);
   });
 });
 

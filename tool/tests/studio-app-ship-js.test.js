@@ -21,6 +21,8 @@ import {
   LOCK_FOLDER,
   NO_LIVE,
   NO_LOWEST,
+  OPENING_UNREAD,
+  PAGE_KINDS,
   PROMOTE_WAIT_MS,
   SHIPPED_FILE,
   belowLowest,
@@ -41,6 +43,8 @@ import {
   notShipped,
   notTagged,
   onlyTagRemoved,
+  pageKindsMissing,
+  pageKindsSentence,
   pastedLine,
   promotedAlready,
   promotedAppcast,
@@ -59,6 +63,7 @@ import {
 const TOOL = fileURLToPath(new URL("..", import.meta.url));
 const SHIP_JS = join(TOOL, "studio-app", "ship.js");
 const CORE_SWIFT = join(TOOL, "studio-app", "Sources", "Core.swift");
+const STORYBOARD_OPENING = join(TOOL, "storyboard-opening.js");
 const GET_STUDIO = join(TOOL, "studio-app", "get-studio.sh");
 const notAMac = process.platform !== "darwin" || !existsSync("/bin/zsh") ? "the line is pasted into a Mac's zsh" : false;
 /** What a pasted line says when the script it fetched is not the one it names. */
@@ -152,6 +157,7 @@ describe("ship.js", () => {
   it("names what the phase fixes", () => {
     assert.equal(SHIPPED_FILE, "shipped.json");
     assert.deepEqual(LAUNCH_WORDS, ["--agent", "--upkeep", "--take-over"]);
+    assert.deepEqual(PAGE_KINDS, ["storyboard", "style-board", "guide"]);
     assert.equal(LOCK_FOLDER, "tool/studio/");
     assert.deepEqual(LOCK_FILES, [
       "tool/build.js",
@@ -303,6 +309,35 @@ describe("ship.js", () => {
       launchWordsSentence(["--agent"]),
       "That commit's app does not know --agent, which Studio's own jobs on each Mac start it with, so those jobs would not do their work. Release a newer commit.",
     );
+  });
+
+  // A Mac's storyboards.json keeps a page of every kind a release has staged, and a Studio that meets a kind it does not know reads the
+  // whole file as none and refuses every storyboard there (gotchas.md): so a release's commit must know every kind, the guide's among them,
+  // which release 1.3.0 (320dbea4) and every commit before it do not.
+  it("pageKindsMissing reads KINDS in storyboard-opening.js, and PAGE_KINDS is that very list", () => {
+    const real = readFileSync(STORYBOARD_OPENING, "utf8");
+    const line = /^const KINDS = \[[^\]]*\];$/m.exec(real)?.[0];
+    assert.ok(line, "storyboard-opening.js has its KINDS on one line");
+    // Kept the same as storyboard-opening.js's KINDS, both ways: a kind added there is added to PAGE_KINDS in the same change.
+    assert.deepEqual([...line.matchAll(/"([^"]+)"/g)].map((m) => m[1]), PAGE_KINDS, "PAGE_KINDS is storyboard-opening.js's KINDS");
+    assert.deepEqual(pageKindsMissing(real), []);
+    // As 1.3.0 has it, before the guide in the side panel.
+    const older = real.replace(line, 'const KINDS = ["storyboard", "style-board"];');
+    assert.notEqual(older, real);
+    assert.deepEqual(pageKindsMissing(older), ["guide"]);
+    const first = real.replace(line, 'const KINDS = ["storyboard"];');
+    assert.deepEqual(pageKindsMissing(first), ["style-board", "guide"]);
+    // A kind named elsewhere in the file is not one KINDS knows.
+    const named = `// Its kind is "guide".\n${older}\nconst ICON = { guide: "book" };\n`;
+    assert.deepEqual(pageKindsMissing(named), ["guide"]);
+    assert.deepEqual(pageKindsMissing("export const KINDS = [\n  \"storyboard\",\n  \"style-board\",\n  \"guide\"\n];\n"), []);
+    assert.deepEqual(pageKindsMissing("const kinds = 1;\n"), ["storyboard", "style-board", "guide"]);
+    assert.deepEqual(pageKindsMissing(real, ["guide", "later"]), ["later"]);
+    assert.equal(
+      pageKindsSentence(["guide"]),
+      "That commit's Studio does not know pages of kind guide, which each Mac's storyboards.json may hold by now, so on a Mac that holds one it would refuse every storyboard. Release a newer commit, such as a revert that keeps guide in storyboard-opening.js's KINDS.",
+    );
+    assert.equal(OPENING_UNREAD, "That commit's storyboard-opening.js could not be read, so whether its Studio knows every kind of page a Mac may hold is not known.");
   });
 
   it("promotedAppcast takes the tag off that item only, when another item is tagged the same", () => {
@@ -499,6 +534,20 @@ describe("ship.js", () => {
       const unread = ship("launch-words", join(root, "no-Core.swift"));
       assert.equal(unread.status, 1);
       assert.equal(unread.stdout, "That commit's Core.swift could not be read, so whether its app knows the launch words is not known.\n");
+
+      const kinds = ship("page-kinds", STORYBOARD_OPENING);
+      assert.equal(kinds.status, 0, `${kinds.stdout}${kinds.stderr}`);
+      assert.equal(kinds.stdout, "");
+      const oldOpening = join(root, "storyboard-opening.js");
+      writeFileSync(oldOpening, readFileSync(STORYBOARD_OPENING, "utf8").replace(/^const KINDS = \[[^\]]*\];$/m, 'const KINDS = ["storyboard", "style-board"];'));
+      const oldKinds = ship("page-kinds", oldOpening);
+      assert.equal(oldKinds.status, 1);
+      assert.equal(oldKinds.stdout, `${pageKindsSentence(["guide"])}\n`);
+      const unreadKinds = ship("page-kinds", join(root, "no-storyboard-opening.js"));
+      assert.equal(unreadKinds.status, 1);
+      assert.equal(unreadKinds.stdout, `${OPENING_UNREAD}\n`);
+      assert.equal(ship("page-kinds").status, 2);
+      assert.equal(ship("page-kinds", STORYBOARD_OPENING, "more").status, 2);
 
       const answer = join(root, "notary.json");
       writeFileSync(answer, '{"id":"aaaaaaaa-1111-2222-3333-444444444444","status":"In Progress","message":"x"}');
