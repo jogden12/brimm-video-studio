@@ -27,7 +27,7 @@ Navy box with Smoke words, Sand for the emphasis word, sentence case, medium siz
 ## Placement
 For every upright 1080x1920 frame, in hi-fi, lo-fi and showcase alike. This overrides the kit's own safe zones (its top 220 and its floor at 1470).
 - Nothing to read above 15% down (288 px) or below 82% (1574 px), or nearer either side than 8% (86 px). From 60% down (1152 px), nothing right of 82% across (885 px): the buttons of Instagram and the other apps are there.
-- Captions sit in the band from 70% to 82% down (1344 px to 1574 px), clear of her chin, at most 690 px wide (64%, x 195 to 885). The kit hangs a caption from its top, so the pack's caption y leaves room for the tallest style: the box never starts above 70% and ends by 81% (1555 px, CSS `bottom: 365px`). Lo-fi lines stay short, so they end left of the buttons.
+- Captions sit in the band from 70% to 82% down (1344 px to 1574 px), clear of her chin, at most 690 px wide (64%, x 195 to 885). In a HyperFrames project a caption box's bottom edge sits at 81% (1555 px, CSS `bottom: 365px`). The kit hangs a caption from its top instead, so the pack's caption y leaves room for the tallest style: the box never starts above 70%, a plain caption ends near 79%, and the tallest styles end by 82% (1574 px). Keep every line left of x 885: a big lo-fi karaoke line holds at most 10 characters.
 - The hook, text boxes, overlays, the line above the head, type behind the head and a card's content go from 15% to 68% down (288 px to 1306 px), never over her face. Any top set item by item is 288 px or lower. A card's ground may fill the frame; captions keep their band over cards.
 - An effect that carries the words being said may take the caption band in place of the caption.
 - Logos in a top corner only.
