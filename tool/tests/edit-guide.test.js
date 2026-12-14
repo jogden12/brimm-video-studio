@@ -130,7 +130,7 @@ describe("guide, from the records", () => {
   });
   it("sends her on to the page's Reels card for a newer revision when her note is at the cascade, a raw episode's online-only words last, and leaves nothing under way once it is noted", async () => {
     const TAKE_AGAIN = 'Find the video under "Waiting from Studio" and press "Take revision 2 in place of revision 1".';
-    const REELS = 'Then, on the "Reels" card, press "Write its post text" beside any Reel that has it.';
+    const REELS = 'Then press "Write the Reels’ post text" under "Spreading it".';
     const ONLINE = 'Once Dropbox shows the episode\'s folder is up to date, Control-click it in Finder and choose "Make online-only".';
     // The Reels of a video her editor finished come later, as a newer revision, after every step is noted; a raw episode's go with its main video.
     for (const [kind, says] of [["finished", `${TAKE_AGAIN} ${REELS}`], ["raw", `${TAKE_AGAIN} ${REELS} ${ONLINE}`]]) {
@@ -149,7 +149,7 @@ describe("guide, from the records", () => {
       writeGuideNotes(t.home, noted("live", 1));
       const live = await on(light(t), "guide", "Launch talk again");
       assert.equal(live.said[0], `Launch talk again (a2a2a2): In BRIMM Ops: ${kind === "raw" ? `${TAKE_AGAIN} ${ONLINE}` : TAKE_AGAIN}`, kind);
-      assert.match(live.said[1], /^Then: Press "Write what’s next"\. .* If the "Reels" card lists "Reels from BRIMM Video Studio", press "Write its post text" beside each\.$/, kind);
+      assert.match(live.said[1], /^Then: Press "Write what’s next"\. .* Its Reels' post text is written with the cascade: approve it under "Spreading it"\.$/, kind);
       t.done();
     }
   });

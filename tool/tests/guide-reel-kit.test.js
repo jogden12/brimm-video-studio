@@ -167,7 +167,7 @@ describe("her next step for a Reel Kit edit", () => {
       }
     }
     assert.equal(lines.length, 252);
-    assert.equal(createHash("sha256").update(lines.join("\n")).digest("hex"), "590ce23286caccc4647040996f8b52177f94f7cef1382b37737f71263494ad83"); // main's words since BRIMM Ops became a Mac app (#70)
+    assert.equal(createHash("sha256").update(lines.join("\n")).digest("hex"), "aa12284baae0b3a0b79946916628a35dbc51eae3871b2afeddff7eb35ed0645d"); // since the Reels' post text moved under "Spreading it" (brimm-operations, 2026-12-14); before, main's words since BRIMM Ops became a Mac app (#70)
     // A raw video and an iPhone clip with their hand-off written: whatever state a Reel Kit edit of theirs is in, the next step is the one it was.
     // A finished video whose Reel Kit edits are all rendered and in its hand-off: the same.
     const noted = (step) => ({ ...NONE, handoffs: { [HANDOFF.id]: { kind: "episode", step, revision: 1, at: "2026-10-24T09:00:00-05:00" } } });

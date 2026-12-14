@@ -2,6 +2,12 @@
 
 Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cutout, effects, C11 and RK21 sections only, and the final render's follow-up), and their merges and release 1 that evening, at main 2d81651, and the review's fix pull request after it (merged as #83 on 3 December) and its follow-up's branch; the release 2 section, and #83's merge, were brought up to date on 2026-12-03, and so was the #85 section (its merge, and release 2's taking it in), and the worker's sign-in section (RK7-11) was added, and later its merge (#86); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
+## 2026-12-14: a main video and its Reels as one group, on `claude/main-and-reels-grouped`, PR open, not merged
+
+- Why: Jason, "Sallie loses track of which Reels go with which episode"; he picked "2: Reels in cascade" and approved the design (`docs/superpowers/specs/2026-12-14-main-and-reels-one-group-design.md`).
+- Built here: only `tool/guide.js`'s words (`LATE_REELS` and the cascade step's last sentence) and their tests, and the README's two quotes. The hand-off and its fixtures are unchanged. The rest is brimm-operations' PR on `claude/main-and-reels-cascade`: each Reel's post text is written with the cascade, under "Spreading it", listed under the episode in the sidebar, and Done waits on it.
+- Open: Jason's yes to merge both together, a BRIMM Ops build on every Mac, the guide's republish, then a pull of the Mac Studio and her folder re-written.
+
 ## 2026-12-14: HyperFrames project names, on `claude/project-names`, PR open, not merged
 
 - Why: Sallie had to rename every project in HyperFrames: Studio named them "<file name> main <id>". Jason approved her four lines (decisions.md).

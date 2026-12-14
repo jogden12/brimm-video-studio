@@ -25,16 +25,16 @@ const OPS_TEXTS = {
   takenAgain: (revision, have) => `Find the video under "Waiting from Studio" and press "Take revision ${revision} in place of revision ${have}".`,
   // A newer revision of an episode whose note is already at the cascade, the last step: the Reels of a video her editor finished come later, as a newer
   // revision ("Hand off the Reels"), and no step is left to send her to BRIMM Ops' "Reels" card for them. Revision 2 in place of revision 1, in full.
-  takenAgainLate: 'Find the video under "Waiting from Studio" and press "Take revision 2 in place of revision 1". Then, on the "Reels" card, press "Write its post text" beside any Reel that has it.',
+  takenAgainLate: 'Find the video under "Waiting from Studio" and press "Take revision 2 in place of revision 1". Then press "Write the Reels’ post text" under "Spreading it".',
   online: ' Once Dropbox shows the episode\'s folder is up to date, Control-click it in Finder and choose "Make online-only".',
   sessionTaken: 'Find the session under "Waiting from Studio", press "Open it in the Principles library", then "Take the session".',
   sessionAgain: 'Find the new revision under "Waiting from Studio", press "Open it in the Principles library", then "Take the session".',
   kit: 'Press "Write what’s next" and read the "Brief". In "Before posting", pick a title, a thumbnail idea and a subject line. Approve and copy each piece.',
   posted: 'Upload it to YouTube Studio with the title, description and chapters. Then tick "Not posted yet" so it says "Posted".',
   live: 'Correct the form to what is live, then press "This is what is live".',
-  // BRIMM Ops' Reels card lists the Reels BRIMM Video Studio handed off ("Reels from BRIMM Video Studio"), each with "Write its post text". OpusClip is no longer used
+  // BRIMM Ops writes the post text of the Reels BRIMM Video Studio handed off with the cascade, under "Spreading it". OpusClip is no longer used
   // (Jason, 2 November 2026), and BRIMM Ops (since its page's version 10) stops writing "Clip to cut": the step sends her to neither.
-  cascade: 'Press "Write what’s next". Approve and copy the newsletter section, then the Instagram pieces, then the LinkedIn posts. The ideas for YouTube are suggestions for YouTube Studio. If the "Reels" card lists "Reels from BRIMM Video Studio", press "Write its post text" beside each.',
+  cascade: 'Press "Write what’s next". Approve and copy the newsletter section, then the Instagram pieces, then the LinkedIn posts. The ideas for YouTube are suggestions for YouTube Studio. Its Reels\' post text is written with the cascade: approve it under "Spreading it".',
   posttext: 'Press "Write what’s next", and pick the hook and the YouTube Short title. Approve and copy the caption, the Short\'s title and description, and the LinkedIn post.',
   postedShort: "Post it on Instagram, and as a YouTube Short.",
   checked: 'Check each principle marked "Check it", then press "Use in drafts".',
@@ -124,9 +124,9 @@ describe("BRIMM Ops' steps", () => {
       // A newer revision of an episode whose note is already at the cascade, the last step: the Reels of a video her editor finished come later, as a newer
       // revision, and no step is left to send her to BRIMM Ops' "Reels" card for them. The take sentence is followed by one for the card, and a raw
       // episode's online-only sentence still comes last.
-      [HANDOFF({ revision: 2 }), "taken", true, 'Find the video under "Waiting from Studio" and press "Take revision 2 in place of revision 1". Then, on the "Reels" card, press "Write its post text" beside any Reel that has it.', NOTE({ step: "cascade" })],
-      [HANDOFF({ revision: 4 }), "taken", true, 'Find the video under "Waiting from Studio" and press "Take revision 4 in place of revision 3". Then, on the "Reels" card, press "Write its post text" beside any Reel that has it.', NOTE({ step: "cascade", revision: 3 })],
-      [HANDOFF({ kind: "raw", revision: 2 }), "taken", true, 'Find the video under "Waiting from Studio" and press "Take revision 2 in place of revision 1". Then, on the "Reels" card, press "Write its post text" beside any Reel that has it. Once Dropbox shows the episode\'s folder is up to date, Control-click it in Finder and choose "Make online-only".', NOTE({ step: "cascade" })],
+      [HANDOFF({ revision: 2 }), "taken", true, 'Find the video under "Waiting from Studio" and press "Take revision 2 in place of revision 1". Then press "Write the Reels’ post text" under "Spreading it".', NOTE({ step: "cascade" })],
+      [HANDOFF({ revision: 4 }), "taken", true, 'Find the video under "Waiting from Studio" and press "Take revision 4 in place of revision 3". Then press "Write the Reels’ post text" under "Spreading it".', NOTE({ step: "cascade", revision: 3 })],
+      [HANDOFF({ kind: "raw", revision: 2 }), "taken", true, 'Find the video under "Waiting from Studio" and press "Take revision 2 in place of revision 1". Then press "Write the Reels’ post text" under "Spreading it". Once Dropbox shows the episode\'s folder is up to date, Control-click it in Finder and choose "Make online-only".', NOTE({ step: "cascade" })],
       // With her note before the cascade nothing changes: the cascade step, still to come, says it.
       [HANDOFF({ revision: 2 }), "taken", true, 'Find the video under "Waiting from Studio" and press "Take revision 2 in place of revision 1".', NOTE({ step: "taken" })],
       [HANDOFF({ revision: 2 }), "taken", true, 'Find the video under "Waiting from Studio" and press "Take revision 2 in place of revision 1".', NOTE({ step: "kit" })],
@@ -360,7 +360,7 @@ describe("the next step for a video", () => {
   it("is, for a newer revision of an episode whose note is at the cascade, the page's button for it and a sentence for the \"Reels\" card, and leaves nothing under way once it is noted", () => {
     const held = (step, revision, kind = "episode") => ({ ...NONE, handoffs: { [OPS_HANDOFF.id]: { kind, step, revision, at: "2026-10-24T09:00:00-05:00" } } });
     const newer = { ...OPS_HANDOFF, revision: 2 };
-    const LATE = 'Find the video under "Waiting from Studio" and press "Take revision 2 in place of revision 1". Then, on the "Reels" card, press "Write its post text" beside any Reel that has it.';
+    const LATE = 'Find the video under "Waiting from Studio" and press "Take revision 2 in place of revision 1". Then press "Write the Reels’ post text" under "Spreading it".';
     // The Reels of a video her editor finished come later, as a newer revision, once every step is noted: the words of the take go on to the card.
     const late = nextFor({ ...BASE, handoff: newer }, held("cascade", 1), NOW);
     assert.deepEqual(late, { done: false, stage: "ops", text: `In BRIMM Ops: ${LATE}`, step: "taken", after: "" });
@@ -380,7 +380,7 @@ describe("the next step for a video", () => {
     for (const [step, after] of [["taken", OPS_TEXTS.kit], ["kit", OPS_TEXTS.posted], ["posted", OPS_TEXTS.live], ["live", OPS_TEXTS.cascade]]) {
       assert.deepEqual(nextFor({ ...BASE, handoff: newer }, held(step, 1), NOW), { done: false, stage: "ops", text: `In BRIMM Ops: ${OPS_TEXTS.takenAgain(2, 1)}`, step: "taken", after }, step);
     }
-    assert.ok(OPS_TEXTS.cascade.endsWith('If the "Reels" card lists "Reels from BRIMM Video Studio", press "Write its post text" beside each.'));
+    assert.ok(OPS_TEXTS.cascade.endsWith('Its Reels\' post text is written with the cascade: approve it under "Spreading it".'));
     // A short video's and a session's newer revision never has it, though their notes are at their own last step.
     const clip = nextFor({ ...BASE, ...CLIP(), handoff: { ...newer, kind: "short video" } }, held("posted", 1, "short video"), NOW);
     assert.deepEqual([clip.step, clip.text, clip.after], ["taken", `In BRIMM Ops: ${OPS_TEXTS.takenAgain(2, 1)}`, ""]);

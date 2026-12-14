@@ -107,17 +107,18 @@ export function noteAfter(handoff, note, step, at) {
 const ONLINE_ONLY = ' Once Dropbox shows the episode\'s folder is up to date, Control-click it in Finder and choose "Make online-only".';
 
 /** What follows taking a newer revision of an episode whose note is already at the cascade, the last step. The Reels of a video her
-    editor finished usually come later, through "Hand off the Reels", which writes a newer revision of the hand-off. BRIMM Ops' "Reels"
-    card lists them ("Reels from BRIMM Video Studio"), each with a "Write its post text" button, or "Open its short video" once its post text
-    exists. The cascade step says so, but she has done it, and no step comes after "taken" to say it again. With the note before the
+    editor finished usually come later, through "Hand off the Reels", which writes a newer revision of the hand-off. BRIMM Ops writes
+    each Reel's post text with the cascade, under "Spreading it", where a Reel still owed it says "No post text yet." and one button,
+    "Write the Reels’ post text", writes them (brimm-operations, 2026-12-14). The cascade step says where they are, but she has done it,
+    and no step comes after "taken" to say it again. With the note before the
     cascade that step is still to come, and it says it. A short video's page has no "Reels" card, and a session's words are the
     session form's. */
-const LATE_REELS = ' Then, on the "Reels" card, press "Write its post text" beside any Reel that has it.';
+const LATE_REELS = ' Then press "Write the Reels’ post text" under "Spreading it".';
 
 /** Each step in BRIMM Ops' own words, by what the hand-off is (noteKindOf) where it matters. The labels are BRIMM Ops' own
     buttons and cards. A step is given whether it is taken `again` for a newer revision, the hand-off's `revision`, and `note`, her
     note on it: the revision the note holds is the one BRIMM Ops holds, which BRIMM Ops' button for a newer revision names beside the
-    hand-off's, and the step it holds is how far she has got (an episode's, at the cascade, is sent on to the "Reels" card:
+    hand-off's, and the step it holds is how far she has got (an episode's, at the cascade, is sent on to the Reels' post text:
     LATE_REELS). A first take reads no note. A hand-off dropped on Episodes opens the episode that holds its video; when none does,
     BRIMM Ops says it is a new episode and has one button, "Add the episode and take the hand-off" (a hand-off with no name keeps
     "Add it as a new episode"); the file goes into that episode's transcript. A session's form has one button, "Take the session", for a new revision and a newer one. */
@@ -134,10 +135,11 @@ const SAYS = {
       ? "Post it on Instagram, and as a YouTube Short."
       : 'Upload it to YouTube Studio with the title, description and chapters. Then tick "Not posted yet" so it says "Posted".',
   live: () => 'Correct the form to what is live, then press "This is what is live".',
-  // BRIMM Ops' "Reels" card lists the Reels BRIMM Video Studio handed off ("Reels from BRIMM Video Studio"), each with "Write its post text".
+  // BRIMM Ops writes the post text of the Reels BRIMM Video Studio handed off with the cascade ("Write what’s next" writes the cascade,
+  // then each Reel), under "Spreading it" (brimm-operations, 2026-12-14).
   // The step names no "Clip to cut": BRIMM Ops (since its page's version 10) stops writing them. OpusClip is no longer used (Jason, 2 November 2026).
   cascade: () =>
-    'Press "Write what’s next". Approve and copy the newsletter section, then the Instagram pieces, then the LinkedIn posts. The ideas for YouTube are suggestions for YouTube Studio. If the "Reels" card lists "Reels from BRIMM Video Studio", press "Write its post text" beside each.',
+    'Press "Write what’s next". Approve and copy the newsletter section, then the Instagram pieces, then the LinkedIn posts. The ideas for YouTube are suggestions for YouTube Studio. Its Reels\' post text is written with the cascade: approve it under "Spreading it".',
   posttext: () => 'Press "Write what’s next", and pick the hook and the YouTube Short title. Approve and copy the caption, the Short\'s title and description, and the LinkedIn post.',
   checked: () => 'Check each principle marked "Check it", then press "Use in drafts".',
   // "the hand-off", not "the empty session revision": once the session's own hand-off is written, final/ holds that one in its place.
@@ -147,7 +149,7 @@ const SAYS = {
 /** A BRIMM Ops step for a hand-off, in BRIMM Ops' own words: `again` when it is taken again for a newer revision, and then `note`,
     her note on it, which says the revision she last took in BRIMM Ops and how far she got with it (a first take reads no note). It
     is the note that counts, as opsNext has it: the same kind of hand-off, with one of its steps. Taking an episode again when her
-    note is at the cascade, the last step, ends by sending her on to the "Reels" card (LATE_REELS). Taking a raw episode ends with
+    note is at the cascade, the last step, ends by sending her on to the Reels' post text (LATE_REELS). Taking a raw episode ends with
     freeing its space in Dropbox, after that: for an episode filed before the Mac's switch, whose recording is in Dropbox. An episode kept on
     its Mac (`local`; Phase 3, L8) has no recording in Dropbox to free, so its words stop at BRIMM Ops'. */
 export function opsText(handoff, step, again, note, local = false) {
