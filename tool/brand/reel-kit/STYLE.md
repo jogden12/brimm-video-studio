@@ -24,6 +24,14 @@ or hustle language. The name on screen is Sallie Ogden; the company is The BRIMM
 ## Captions
 Navy box with Smoke words, Sand for the emphasis word, sentence case, medium size. No all caps in captions (caps are for headlines).
 
+## Placement
+For every upright 1080x1920 frame, in hi-fi, lo-fi and showcase alike. This overrides the kit's own safe zones (its top 220 and its floor at 1470).
+- Nothing to read above 15% down (288 px) or below 82% (1574 px), or nearer either side than 8% (86 px). From 60% down (1152 px), nothing right of 82% across (885 px): the buttons of Instagram and the other apps are there.
+- Captions sit in the band from 70% to 82% down (1344 px to 1574 px), clear of her chin, at most 690 px wide (64%, x 195 to 885). The kit hangs a caption from its top, so the pack's caption y leaves room for the tallest style: the box never starts above 70% and ends by 81% (1555 px, CSS `bottom: 365px`). Lo-fi lines stay short, so they end left of the buttons.
+- The hook, text boxes, overlays, the line above the head, type behind the head and a card's content go from 15% to 68% down (288 px to 1306 px), never over her face. Any top set item by item is 288 px or lower. A card's ground may fill the frame; captions keep their band over cards.
+- An effect that carries the words being said may take the caption band in place of the caption.
+- Logos in a top corner only.
+
 ## Motion
 Calm. Things ease in with a fade and an 8px rise, settle and stop. No bounce, spin, shake or loop.
 
@@ -31,7 +39,7 @@ Calm. Things ease in with a fade and an 8px rise, settle and stop. No bounce, sp
 Light: a few soft effects. No music unless a track is handed over.
 
 ## Hi-fi
-Two-line hook: a plain line over a big capitals display line. Captions in short phrases. Cards carry a beat now and then, light and dark alternating, flat with thin sand lines. Small settle on cuts. Type behind the head sometimes. Colour, no black and white. On upright video keep words and logos out of the top 14% and bottom 35%.
+Two-line hook: a plain line over a big capitals display line. Captions in short phrases. Cards carry a beat now and then, light and dark alternating, flat with thin sand lines. Small settle on cuts. Type behind the head sometimes. Colour, no black and white. Everything goes where Placement says.
 
 ## Lo-fi
 Phrase captions, three words at a time, in a Navy box. Native-looking text boxes for hook and CTA. Overlays and backdrops now and then. No hard zooms.

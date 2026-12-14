@@ -80,4 +80,11 @@ The logos chosen for this project are in `assets/logos/`, where it has them; the
 - **Lines:** thin, and at most three in a graphic, each a shade darker than its background: light gray on dew, sand on mist, mist on smoke.
 - **Backgrounds:** mist, smoke or dew, and navy for a bold title card. A subtle texture is fine; a busy pattern is not.
 - **End cards:** An end card starts after the last words are said, never over them, and it never cuts the recording: the video runs to its end, and the card follows it.
-- **Upright Reels:** words and logos stay out of the top 14% and the bottom 35% of the frame.
+- **Upright frames** (1080 by 1920: a Reel, an upright main video, an upright explainer, a Reel Kit edit). These places replace HyperFrames' own for a portrait frame.
+  - Nothing to read above 15% down (288 px) or below 82% (1574 px), or nearer either side than 8% (86 px).
+  - From 60% down (1152 px), nothing right of 82% across (885 px): the buttons of Instagram and the other apps are there.
+  - Captions go in the band from 70% to 82% down (1344 px to 1574 px). The caption box's bottom edge is at 81% (1555 px, CSS `bottom: 365px`), and the box grows upward: never above 70%, and always clear of her chin. A caption is centred and at most 690 px wide (64%, x 195 to 885), or set left from x 86 to 885.
+  - Graphics, titles, the hook, type behind her head and a full-screen card's content go from 15% to 68% down (288 px to 1306 px), never over her face. A card's background may fill the frame, and captions keep their band over it.
+  - A graphic that carries the words being said may take the caption band in place of the caption.
+  - Logos go in a top corner only.
+  - If a Reel is ever boosted as an ad, Meta's ad rule, which keeps the bottom 35% clear, applies again.
