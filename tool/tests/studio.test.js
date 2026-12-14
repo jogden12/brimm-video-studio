@@ -205,8 +205,10 @@ describe("her folder's settings", () => {
     assert.equal(rowOf('| "Make Reel 2" / "Open Reel 2 in HyperFrames" |').length, 1);
     assert.ok(make.includes('| `app "<episode>" reel 2`: '), make);
     // There is no take-over: the row sends her to the episode's own row for the files being brought over first.
-    assert.deepEqual([...new Set([...make.matchAll(/`(app[^`]*)`/g)].map((m) => m[1]))], ['app "<episode>" reel 2']);
-    assert.ok(make.includes('If it says files are being brought over first, go on as for "Open the Pricing episode in HyperFrames", with `app "<episode>" reel 2`.'), make);
+    // A new Reel's project is named on its card first (spec 2026-12-14-project-names-design): Yes is the name offered, else hers.
+    assert.deepEqual([...new Set([...make.matchAll(/`(app[^`]*)`/g)].map((m) => m[1]))], ['app "<episode>" reel 2', 'app "<episode>" reel 2 --name "<the name the card offers>"']);
+    assert.ok(make.includes('When it prints a Reel name card after `Next card:`, ask that card word for word and make nothing yet'), make);
+    assert.ok(make.includes('If it says files are being brought over first, go on as for "Open the Pricing episode in HyperFrames", with `app "<episode>" reel 2` and the same `--name`.'), make);
     assert.doesNotMatch(make, /take-over|take it over/);
     assert.doesNotMatch(make, /`open /);
     // The video is made first, in the background, and she is told so: "how far is it?" shows how far it has got.
@@ -321,7 +323,9 @@ describe("her folder's settings", () => {
     assert.equal(app.slice(app.indexOf("If it is bringing files over first")), [
       'If it is bringing files over first, wait until "how far is it?" says the bring has ended, then run `app "<episode>"` again; if it says some files are not here, tell her why, in plain words, and try again only when she says to.',
       "If it says HyperFrames opens it by itself, tell her so in its words and stop; do not run it again, and do not ask her to say it again.",
-      "If it says the project is on another Mac, tell her so in its words; nothing was claimed."
+      "If it says the project is on another Mac, tell her so in its words; nothing was claimed.",
+      // Her name for the video, or another when the name is taken (spec 2026-12-14-project-names-design, lines 1 and 3).
+      'If it says "What do you want to call this video? HyperFrames shows that name." or "There is a HyperFrames project called … already. Say another name.", tell her that, word for word, and wait for her answer: run `name "<episode>" "<her words>"` and the same command again (for a name a Reel\'s project has, the same command with `--name "<her words>"`). Never choose the name yourself.'
     ].join(" "));
     // The two rows are twins and neither runs the other's command: this one runs app, in its form, and never open.
     assert.doesNotMatch(app, /`open /);
@@ -1836,7 +1840,7 @@ describe("her folder's CLAUDE.md and skill under the open lock (design 2026-10-2
     assert.deepEqual(rowOf(openSkill()), rowOf(strictSkill));
     const apps = (skill) => [...new Set(commandsIn(skill).filter((span) => span.split(" ")[0] === "app"))];
     assert.deepEqual(apps(openSkill()), apps(strictSkill));
-    assert.deepEqual(apps(openSkill()), ['app "<episode>"', 'app "<episode>" what-happened', 'app "<episode>" versions', 'app "<episode>" reel 2']);
+    assert.deepEqual(apps(openSkill()), ['app "<episode>"', 'app "<episode>" what-happened', 'app "<episode>" versions', 'app "<episode>" reel 2', 'app "<episode>" reel 2 --name "<the name the card offers>"']);
   });
   it("has the skill say what was done in HyperFrames and which versions there are in the very rows the strict skill has", () => {
     const rowsOf = (skill, start) => skill.split("\n").filter((line) => line.startsWith(start));
