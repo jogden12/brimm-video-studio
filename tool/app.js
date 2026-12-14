@@ -49,7 +49,8 @@ import { basename, dirname, extname, join } from "node:path";
 import { chainUp, claudeAbove, processTable, readProcesses } from "./chain.js";
 import { programHome } from "./home.js";
 import { readResult, runningCommand, startWhenReady, whenReadyLockOf } from "./detached.js";
-import { answerOf, isFromPlan, kindOf, localStamp } from "./episode.js";
+import { answerOf, isFromPlan, kindOf, localStamp, namedByFile } from "./episode.js";
+import { changedWords, nameTaken, takenWords } from "./project-names.js";
 import { sessionNotCleared } from "./gate.js";
 import { copyIn as copyTakes, waitWords } from "./guide.js";
 import { projectWaits, readingWaitsUntil, waitFacts } from "./late-wait.js";
@@ -480,19 +481,27 @@ export function changedSince(project, { found, record, ctx = null }) {
 /** The record's entry for a main project that is made and has never been opened. */
 const madeEntry = (ctx, { name, at, from, workingCopy }) => ({ key: "main", name, madeAt: at, on: ctx.machine, from, workingCopy, opened: [], handover: false, fromSuggestion: null, state: "made" });
 
-/** The name the next main project gets, and which one it is (project.js projectName): the first of "<name> main <id>", "<name> main 2
-    <id>", "<name> main 3 <id>" and on that no project the record keeps has. A correction of the video's kind keeps the project made
+/** The name the next main project gets, and which one it is (project.js projectName), and whether it is `own`: the name the record keeps for
+    the main project in use, when one is there (it is made again under it, whatever the name was made from), and otherwise the first of
+    "<name>", "<name> 2", "<name> 3" and on that no project the record keeps has. A correction of the video's kind keeps the project made
     for the earlier kind, in the record and on disk (4.8), and its name stays its own, so the next main project is another folder: a
     folder of a project the record keeps is never written over, nor taken for the new one. The main project in use is not counted
     among those the record keeps: the one made now takes its place in the record (this is asked only when its folder is gone, or it
     could not be opened as it was), so it may have its name again. Its key in the record stays "main" whatever its number. */
 function nextMain(record, projects) {
+  const inUse = projects.find(isMain);
+  if (inUse && plainName(inUse.name)) return { name: inUse.name, number: undefined, own: true };
   const kept = projects.filter((p) => !isMain(p));
   for (let number = 1; ; number++) {
     const name = projectName({ name: record.name.text, part: "main", number, id: record.id });
-    if (!kept.some((p) => p.name === name)) return { name, number };
+    if (!kept.some((p) => p.name === name)) return { name, number, own: false };
   }
 }
+
+/** Whether `app` asks her what to call the video before anything else (spec 2026-12-14-project-names-design): a main project would be made
+    (the record has none in use), and the episode is still called by its file's name, which the project would carry. A main project the record
+    has is opened, or made again, under its own name, and asks nothing. */
+export const needsName = (record) => !(record.app?.projects ?? []).some(isMain) && namedByFile(record);
 
 /** A folder at the name the main project would get (nextMain) that the record does not know, taken as the project it is: a run that
     made the project and could not write the record leaves one, and the next run finds it here instead of making it again. Gives { project },
@@ -586,7 +595,7 @@ async function makeProject(ctx, { found, record, at, projects }, { cli, guidance
   // the plan's teleprompter script beside them. (Its voice is the working copy `copy` made of the voiceover: media/voiceover.m4a.)
   const explainer = mediaOf(record) === VOICEOVER ? { voice: "sallie", teleprompter: teleprompterText(record.planned.lines) } : null;
   const input = {
-    kind: "main", number, short, id: record.id, name: record.name.text, spellings: record.spellings, logos: logosIn(ctx.settings.root), facts, words,
+    kind: "main", number, project: name, short, id: record.id, name: record.name.text, spellings: record.spellings, logos: logosIn(ctx.settings.root), facts, words,
     plan, graphicCues: kit ? kit.cues : short ? graphicCuesOfRecord(record) : graphicCuesOfPlan(plan), reels: reels?.candidates, video: copy.video, cli, guidance: readFileSync(guidance, "utf8"), createdAt: at,
     ...(kit && kit.footage ? { footage: kit.footage.filter((item) => item.from !== null).map(({ path, from }) => ({ path, from })) } : {}),
     ...(explainer ? { explainer } : {})
@@ -818,9 +827,19 @@ export async function openInApp(ctx, { found, record }, deps = {}) {
       ctx.say(projectGone(record.name.text));
       return 1;
     }
-    const taken = adoptProject(ctx, { found, record, at, projects }) ?? await makeProject(ctx, { found, record, at, projects }, { cli, guidance: deps.guidance ?? guidanceOf(home), planned: deps.plan });
+    // A new name another project has, here or in the app's projects folder, is refused: the app would call this one "<name> 2" (project-names.js).
+    const next = nextMain(record, projects);
+    if (!next.own && nameTaken({ home, name: next.name, dir: join(work, next.name) })) {
+      ctx.say(takenWords(next.name));
+      return 1;
+    }
+    const adopted = adoptProject(ctx, { found, record, at, projects });
+    const taken = adopted ?? await makeProject(ctx, { found, record, at, projects }, { cli, guidance: deps.guidance ?? guidanceOf(home), planned: deps.plan });
     if (taken.code !== undefined) return taken.code;
     ({ project } = taken);
+    // A project made now under her name, with characters the app can't show turned to dashes: she is told the name it has.
+    const changed = adopted || next.own ? "" : changedWords(record.name.text, next.name);
+    if (changed) ctx.say(changed);
   }
   // The footage of a video made from a plan, at every open (PR H5b): what may go in and is not in media/ is moved in from its copy, and the copies
   // that are not made are asked for. The project opens whatever comes of that: footage is added to it, never needed for it.

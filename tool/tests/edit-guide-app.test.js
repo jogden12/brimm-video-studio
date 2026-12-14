@@ -697,7 +697,7 @@ function inChild(what, command, { limit = 20000, start = 240000 } = {}) {
 }
 
 describe("a file the app keeps that is a named pipe, where a reader that waits for a writer would wait for good (plan PR 10, review I1)", () => {
-  const MAIN_EXPORT = /^The main video: Pricing- what to charge- main 3fa9c1 2026-10-20 13\.56\.mp4, from Downloads, exported 2026-10-20 13:56\.$/;
+  const MAIN_EXPORT = /^The main video: Pricing- what to charge- 2026-10-20 13\.56\.mp4, from Downloads, exported 2026-10-20 13:56\.$/;
   it("answers `guide` when the app's history is a pipe: no time of a last request, and the export still found", async () => {
     const got = await inChild("history", "guide");
     assert.equal(got.hung, false, `${got.stage}`);

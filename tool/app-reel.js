@@ -50,7 +50,9 @@ import { projectWaits } from "./late-wait.js";
 import { isFromPlan, kindOf, localStamp } from "./episode.js";
 import { graphicCuesOf, graphicCuesOfPlan, REEL_CUES_MOST, SHOT_KINDS } from "./graphic-cues.js";
 import { cliPath } from "./hyperframes.js";
-import { projectCues, projectFiles, projectName, writeProject } from "./project.js";
+import { projectCues, projectFiles, writeProject } from "./project.js";
+import { changedWords, nameTaken, reelSuggestion, takenWords } from "./project-names.js";
+import { fileSafe } from "./names.js";
 import { refNamesOf, withReferences } from "./references.js";
 import { REELS_FILE, readReels, reelEntries } from "./reel-candidates.js";
 import { episodeWork } from "./settings.js";
@@ -260,7 +262,7 @@ async function makeReel(ctx, { found, record, n, at, dir }, { cli, guidance }) {
   // none the words are only moved inside their time.
   const plan = checked ? (checked[2].text === undefined ? undefined : JSON.parse(checked[2].text)) : jsonIn(fileOf(ctx, found, `${stem}.cut-plan.json`));
   const input = {
-    kind: "reel", part: { reel: n }, id: record.id, name, spellings: record.spellings, logos: logosIn(ctx.settings.root), facts, words, stretch,
+    kind: "reel", part: { reel: n }, project: basename(dir), id: record.id, name, spellings: record.spellings, logos: logosIn(ctx.settings.root), facts, words, stretch,
     plan, faces: factsIn(copy.faces), ...cuesFor(kindOf(record), { plan, file: copy.cues, record }),
     video: copy.video, cli, guidance: readFileSync(guidance, "utf8"), createdAt: at
   };
@@ -365,7 +367,7 @@ export const picked = (n, candidate) => (next) => {
     When it makes the project it says first what the Reel is: "Reel 2 is made: the recording from 0:13 to 0:21." Then the app's
     words, and the line about the buttons, as for the main video's project. The record that is saved holds the project in
     `app.projects`, with `fromSuggestion` the Reel's number, and the Reel's entry in `reels` marked picked. */
-export async function openReelInApp(ctx, { found, record, n }, deps = {}) {
+export async function openReelInApp(ctx, { found, record, n, name: given }, deps = {}) {
   const { save } = deps;
   if (typeof save !== "function") throw new Error("openReelInApp: no save was given, so the record could not be written");
   const { home } = ctx;
@@ -391,10 +393,22 @@ export async function openReelInApp(ctx, { found, record, n }, deps = {}) {
       ctx.say(recordingChanged(record.name.text));
     }
   } else {
-    const dir = join(work, projectName({ name: record.name.text, part: { reel: n }, id: record.id }));
+    // Its name (spec 2026-12-14-project-names-design): the one the record keeps for it, when its folder is gone, or the one she chose on its card
+    // (`given`), file-safe, or with none given the card's suggestion. A new name another project has is refused: the app would call it "<name> 2".
+    const own = earlier && plainName(earlier.name) ? earlier.name : null;
+    const folder = own ?? fileSafe(given ?? reelSuggestion(record.name.text, n));
+    if (!own && nameTaken({ home, name: folder, dir: join(work, folder) })) {
+      ctx.say(takenWords(folder));
+      return 1;
+    }
+    const dir = join(work, folder);
     const taken = adoptReel(ctx, { found, record, n, at, dir }) ?? await makeReel(ctx, { found, record, n, at, dir }, { cli, guidance: deps.guidance ?? guidanceOf(home) });
     if (taken.code !== undefined) return taken.code;
     ({ project, candidate = null } = taken);
+    if (taken.stretch && !own && given !== undefined) {
+      const changed = changedWords(given, folder);
+      if (changed) ctx.say(changed);
+    }
     if (taken.stretch) ctx.say(reelMade(taken.stretch, n));
   }
   return openProjectInApp(ctx, { record, project, dir: join(work, project.name), projects, keeps: (p) => p.key !== key || byReelKit(p), at, also: picked(n, candidate), restored }, { save, cli, spawn: deps.spawn, env: deps.env, node: deps.node, chat: deps.chat });

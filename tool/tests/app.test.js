@@ -48,7 +48,7 @@ function standIn(c, { open = "opened", history = "empty" } = {}) {
   const env = (more = {}) => childEnv({ base: { HOME: home, LANG: "en_US.UTF-8" }, node: process.execPath, ...more });
   const run = (args, more) => spawnSync(process.execPath, [STAND_IN, ...args], { env: env(more), encoding: "utf8" });
   const runs = () => (existsSync(join(home, "hyperframes-stand-in.log")) ? readFileSync(join(home, "hyperframes-stand-in.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : []);
-  return { home, project: join(home, "BRIMM Video Work", "Pricing talk", "Pricing talk main 3fa9c1"), run, runs };
+  return { home, project: join(home, "BRIMM Video Work", "Pricing talk", "Pricing talk"), run, runs };
 }
 
 describe("the HyperFrames stand-in", () => {
@@ -183,7 +183,7 @@ function episode(c, { open = "opened", copy = true, words = true, handover = fal
   };
   const record = { id: "e-20261028-3fa9c1", rev: 4, kind: "raw", name: { text: "Pricing talk", placeholder: false }, video: { file: "Talk.mov", bytes: stat.size, seconds: 2.6 }, spellings: [["Sally", "Sallie"]], ...over };
   const deps = { cli: STAND_IN, node: process.execPath, guidance: GUIDANCE, chat: () => chat, save: async (next) => (saved.push(next), 0) };
-  const project = join(episodeWork(s.home, FOLDER), "Pricing talk main 3fa9c1");
+  const project = join(episodeWork(s.home, FOLDER), "Pricing talk");
   return { ...s, folder, raw, paths, said, started, saved, ctx, record, deps, project, found: { name: FOLDER, folder } };
 }
 const run = (e, record = e.record) => openInApp(e.ctx, { found: e.found, record }, e.deps);
@@ -229,7 +229,7 @@ describe("app: opening an episode in HyperFrames", () => {
     assert.deepEqual(next.app, {
       toolchain: PIN.version,
       projects: [{
-        key: "main", name: "Pricing talk main 3fa9c1", madeAt: localStamp(new Date(AT)), on: "Mac Studio",
+        key: "main", name: "Pricing talk", madeAt: localStamp(new Date(AT)), on: "Mac Studio",
         from: { file: "Talk.mov", bytes: statSync(e.raw).size, modified: localStamp(new Date(statSync(e.raw).mtimeMs)) },
         workingCopy: { bytes: 24, seconds: 2.6, fps: 30 }, opened: [localStamp(new Date(AT))], handover: false, fromSuggestion: null, state: "opened"
       }]
@@ -342,7 +342,7 @@ describe("app: opening an episode in HyperFrames", () => {
     assert.equal(await run(e, e.saved[0]), 0);
     assert.deepEqual(readdirSync(episodeWork(e.home, FOLDER)).sort(), before);
     assert.deepEqual(e.runs().map((r) => r.args), [["open", e.project, "--json"], ["open", e.project, "--json"]]);
-    assert.deepEqual(e.saved[1].app.projects.map((p) => [p.name, p.opened.length, p.state]), [["Pricing talk main 3fa9c1", 2, "opened"]]);
+    assert.deepEqual(e.saved[1].app.projects.map((p) => [p.name, p.opened.length, p.state]), [["Pricing talk", 2, "opened"]]);
     assert.deepEqual(e.started, []);
     assert.deepEqual(e.said, ["It's open in HyperFrames.", BUTTONS, "It's open in HyperFrames.", BUTTONS], "the recording is as it was, and nothing is said of it");
   });
@@ -596,7 +596,7 @@ describe("app: opening an episode in HyperFrames", () => {
       assert.deepEqual(e.said, ["It's open in HyperFrames.", BUTTONS]);
       assert.deepEqual(readdirSync(episodeWork(e.home, FOLDER)).sort(), [...before, "episode.lock"].sort());
       assert.deepEqual(e.runs().map((r) => r.args), [["open", e.project, "--json"], ["open", e.project, "--json"]]);
-      assert.deepEqual(e.saved[1].app.projects.map((p) => [p.name, p.opened.length, p.state]), [["Pricing talk main 3fa9c1", 2, "opened"]]);
+      assert.deepEqual(e.saved[1].app.projects.map((p) => [p.name, p.opened.length, p.state]), [["Pricing talk", 2, "opened"]]);
     });
     it("takes a project folder the record does not know while the reading is at work: the folder is there already, so nothing is made", async (c) => {
       const e = episode(c);
@@ -608,7 +608,7 @@ describe("app: opening an episode in HyperFrames", () => {
       assert.equal(await run(e), 0);
       assert.deepEqual(e.said, ["It's open in HyperFrames.", BUTTONS]);
       assert.deepEqual(readdirSync(episodeWork(e.home, FOLDER)).sort(), [...made, "episode.lock"].sort());
-      assert.deepEqual(e.saved.map((record) => record.app.projects.map((p) => [p.name, p.state])), [[["Pricing talk main 3fa9c1", "opened"]]]);
+      assert.deepEqual(e.saved.map((record) => record.app.projects.map((p) => [p.name, p.state])), [[["Pricing talk", "opened"]]]);
     });
   });
   it("hands her chat to the app only when this Mac's setting is on and the chat holds no session's words", async (c) => {
@@ -700,8 +700,9 @@ describe("app: opening an episode in HyperFrames", () => {
   });
   it("opens a project folder the record does not know, as a run whose record was not written leaves one, and records it", async (c) => {
     for (const [what, recordOf] of [
-      ["has no project", (e) => e.record],
-      ["has one whose folder is gone", (e, asked) => ({ ...e.record, app: { toolchain: PIN.version, projects: [{ ...asked[0].app.projects[0], name: "Pricing main 3fa9c1" }] } })]
+      ["has no project", (e) => e.record]
+      // A project the record has, whose folder is gone, is made again under its own recorded name (spec 2026-12-14-project-names-design):
+      // see "keeps the name of a main project in use whose folder is gone".
     ]) {
       // The first run made the project and opened the app, and could not write the record.
       const e = episode(c);
@@ -721,7 +722,7 @@ describe("app: opening an episode in HyperFrames", () => {
       assert.deepEqual(e.saved[0].app, {
         toolchain: PIN.version,
         projects: [{
-          key: "main", name: "Pricing talk main 3fa9c1", madeAt: localStamp(new Date(AT)), on: "Mac Studio",
+          key: "main", name: "Pricing talk", madeAt: localStamp(new Date(AT)), on: "Mac Studio",
           from: { file: "Talk.mov", bytes: statSync(e.raw).size, modified: localStamp(new Date(statSync(e.raw).mtimeMs)) },
           workingCopy: { bytes: 24, seconds: 2.6, fps: 29.97 }, opened: [localStamp(new Date(AT))], handover: false, fromSuggestion: null, state: "opened"
         }]
@@ -738,7 +739,7 @@ describe("app: opening an episode in HyperFrames", () => {
     assert.equal(readFileSync(e.paths.video, "utf8"), "a working copy made again");
     assert.equal(readFileSync(join(e.project, "media", "recording.mp4"), "utf8"), "the working copy's bytes");
     assert.deepEqual(e.started, []);
-    assert.deepEqual(e.saved.map((record) => record.app.projects.map((p) => [p.name, p.state])), [[["Pricing talk main 3fa9c1", "opened"]]]);
+    assert.deepEqual(e.saved.map((record) => record.app.projects.map((p) => [p.name, p.state])), [[["Pricing talk", "opened"]]]);
   });
   it("takes what the working copy is from the project's own facts when the copy's facts are gone too", async (c) => {
     const e = episode(c);
@@ -747,7 +748,7 @@ describe("app: opening an episode in HyperFrames", () => {
     assert.equal(await run(e), 0);
     assert.deepEqual(e.started, []);
     // brimm/facts.json holds the length and the rate; the size is that of the video in the project.
-    assert.deepEqual(e.saved[0].app.projects.map((p) => [p.name, p.workingCopy, p.state]), [["Pricing talk main 3fa9c1", { bytes: 24, seconds: 2.6, fps: 30 }, "opened"]]);
+    assert.deepEqual(e.saved[0].app.projects.map((p) => [p.name, p.workingCopy, p.state]), [["Pricing talk", { bytes: 24, seconds: 2.6, fps: 30 }, "opened"]]);
     assert.equal(unreadable(e.saved[0]), "");
   });
   it("never takes a project the record keeps for an earlier kind for the main project", async (c) => {
@@ -762,8 +763,8 @@ describe("app: opening an episode in HyperFrames", () => {
   });
   describe("a correction kept the first project, and the next is another folder (4.8)", () => {
     const KEPT = "kept for an earlier kind";
-    const SECOND = "Pricing talk main 2 3fa9c1";
-    const THIRD = "Pricing talk main 3 3fa9c1";
+    const SECOND = "Pricing talk 2";
+    const THIRD = "Pricing talk 3";
     /** The episode with its first project made and opened, and the record that says it is kept for an earlier kind, as `kind` writes it. */
     async function keptOnce(c) {
       const e = episode(c);
@@ -802,12 +803,12 @@ describe("app: opening an episode in HyperFrames", () => {
       const twice = { ...e.saved[1], app: { ...e.saved[1].app, projects: e.saved[1].app.projects.map((p) => ({ ...p, state: KEPT })) } };
       copyAgain(e, "a third working copy");
       assert.equal(await run(e, twice), 0);
-      assert.deepEqual(e.saved[2].app.projects.map((p) => [p.name, p.state]), [["Pricing talk main 3fa9c1", KEPT], [SECOND, KEPT], [THIRD, "opened"]]);
+      assert.deepEqual(e.saved[2].app.projects.map((p) => [p.name, p.state]), [["Pricing talk", KEPT], [SECOND, KEPT], [THIRD, "opened"]]);
       assert.equal(readFileSync(join(episodeWork(e.home, FOLDER), THIRD, "media", "recording.mp4"), "utf8"), "a third working copy");
       const thrice = { ...e.saved[2], app: { ...e.saved[2].app, projects: e.saved[2].app.projects.map((p) => ({ ...p, state: KEPT })) } };
       copyAgain(e, "a fourth working copy");
       assert.equal(await run(e, thrice), 0);
-      assert.deepEqual(e.saved[3].app.projects.map((p) => p.name).slice(-1), ["Pricing talk main 4 3fa9c1"]);
+      assert.deepEqual(e.saved[3].app.projects.map((p) => p.name).slice(-1), ["Pricing talk 4"]);
       assert.equal(unreadable(e.saved[3]), "");
     });
     it("takes the name of a kept project of any state as taken, wherever it is in the record's list", async (c) => {
@@ -818,7 +819,7 @@ describe("app: opening an episode in HyperFrames", () => {
       copyAgain(e);
       assert.equal(await run(e, { ...kept, app: { ...kept.app, projects: [reelEntry, second, ...kept.app.projects] } }), 0);
       assert.deepEqual(e.saved[1].app.projects.map((p) => p.name).slice(-1), [THIRD]);
-      assert.deepEqual(e.saved[1].app.projects.map((p) => p.name).slice(0, 3), ["Pricing talk reel 1 3fa9c1", SECOND, "Pricing talk main 3fa9c1"]);
+      assert.deepEqual(e.saved[1].app.projects.map((p) => p.name).slice(0, 3), ["Pricing talk reel 1 3fa9c1", SECOND, "Pricing talk"]);
     });
     it("keeps the name of a main project in use whose folder is gone: it is replaced, not kept, so its name is free", async (c) => {
       const e = episode(c);
@@ -826,7 +827,7 @@ describe("app: opening an episode in HyperFrames", () => {
       rmSync(e.project, { recursive: true });
       copyAgain(e);
       assert.equal(await run(e, e.saved[0]), 0);
-      assert.deepEqual(e.saved[1].app.projects.map((p) => [p.name, p.state]), [["Pricing talk main 3fa9c1", "opened"]]);
+      assert.deepEqual(e.saved[1].app.projects.map((p) => [p.name, p.state]), [["Pricing talk", "opened"]]);
       assert.equal(readFileSync(join(e.project, "media", "recording.mp4"), "utf8"), "a second working copy");
     });
     it("adopts a folder at the \"main 2\" name that the record does not know, as a run whose record was not written leaves one, and writes nothing over it", async (c) => {
@@ -905,7 +906,7 @@ describe("app: opening an episode in HyperFrames", () => {
       assert.deepEqual(treeOf(e.project), project, `${what}: nothing is replaced under the project`);
       assert.deepEqual(e.runs().map((r) => r.args), [["open", e.project, "--json"], ["open", e.project, "--json"]], what);
       const [first, again] = e.saved.map((record) => record.app.projects);
-      assert.deepEqual(again.map((p) => [p.name, p.opened.length, p.state]), [["Pricing talk main 3fa9c1", 2, "opened"]], what);
+      assert.deepEqual(again.map((p) => [p.name, p.opened.length, p.state]), [["Pricing talk", 2, "opened"]], what);
       assert.deepEqual(again[0].from, first[0].from, `${what}: the record still says what the project was made from`);
       plain(e.said);
     }
@@ -966,7 +967,7 @@ describe("app: opening an episode in HyperFrames", () => {
     });
     it("takes a name that leads nowhere a folder is for a folder that is not here", async (c) => {
       const { e, record } = await madeHere(c);
-      for (const name of ["", ".", "..", "../Pricing talk main 3fa9c1", "a/b"]) assert.equal(asked(e, changed(record, { on: "Sallie's laptop", name })), "Sallie's laptop", JSON.stringify(name));
+      for (const name of ["", ".", "..", "../Pricing talk", "a/b"]) assert.equal(asked(e, changed(record, { on: "Sallie's laptop", name })), "Sallie's laptop", JSON.stringify(name));
     });
     it("is asked about a Reel's project by its key (plan PR 5): the Reel's, whatever state it is in, and not the main project's", async (c) => {
       const { e, record } = await madeHere(c);
@@ -1279,7 +1280,7 @@ describe("app: a video made from a plan, and its footage (PR H5b)", () => {
     assert.deepEqual(mediaOf(e), ["b-roll-2.mp4", "recording.mp4", "screen-4.mp4"]);
     assert.deepEqual([e.started, e.said], [[], ["It's open in HyperFrames.", BUTTONS]]);
     assert.equal(existsSync(screen.copy.video), false);
-    assert.deepEqual(e.saved[1].app.projects.map((p) => [p.name, p.opened.length]), [["Pricing talk main 3fa9c1", 2]]);
+    assert.deepEqual(e.saved[1].app.projects.map((p) => [p.name, p.opened.length]), [["Pricing talk", 2]]);
     // Opened again, everything is in: nothing is moved, asked for or said.
     e.said.length = 0;
     assert.equal(await run(e, e.saved[1]), 0);

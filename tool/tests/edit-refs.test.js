@@ -53,8 +53,8 @@ const NOT_FOR_SESSION = "This is a client or group session: that is not done for
 const NO_FOLDER = "There's no reference folder on this Mac yet: ask Jason.";
 const EMPTY = "The reference folder is empty. Add screenshots or pictures to References, in the BRIMM Video folder in Dropbox.";
 const COMING = "It's still coming down from Dropbox. Say it again in a minute.";
-const MAIN_PROJECT = "Pricing- what to charge- main 3fa9c1";
-const REEL_PROJECT = "Pricing- what to charge- reel 2 3fa9c1";
+const MAIN_PROJECT = "Pricing- what to charge-";
+const REEL_PROJECT = "Pricing- what to charge- Reel 2";
 
 /** What the reference folder holds in most tests: three pictures, a video, and a dot file that Finder and Dropbox keep. Each file holds its
     own name, so that a copy of it is told by what is in it. */
@@ -742,7 +742,7 @@ describe("a project made from cues that name a picture (PR H3)", () => {
     const before = snapshotOf(folder);
     const r = await on(t.ctx.deps, "app", FOLDER);
     assert.equal(r.code, 0, r.text);
-    assert.deepEqual(r.said, [NOT_THERE, OPEN, BUTTONS]);
+    assert.deepEqual(r.said, [NOT_THERE, "HyperFrames can't show “:” or “?”, so it is called “Pricing- what to charge-”.", OPEN, BUTTONS]);
     assert.deepEqual(picturesIn(work, MAIN_PROJECT), ["blue carousel.png", "title style.jpg"]);
     assert.equal(readFileSync(join(work, MAIN_PROJECT, "brimm", "references", "blue carousel.png"), "utf8"), PICTURES["blue carousel.png"]);
     assert.equal(readFileSync(join(work, MAIN_PROJECT, "brimm", "references", "title style.jpg"), "utf8"), "a JPEG made by sips");
@@ -766,7 +766,7 @@ describe("a project made from cues that name a picture (PR H3)", () => {
   it("makes a project of cues that name no picture exactly as before: the folder is not looked at, nothing is said of it, and no folder is needed", async () => {
     const { t, work } = appWorld({ claude: null, pictures: false });
     const r = await app_(t);
-    assert.deepEqual([r.code, r.said], [0, [OPEN, BUTTONS]]);
+    assert.deepEqual([r.code, r.said], [0, ["HyperFrames can't show “:” or “?”, so it is called “Pricing- what to charge-”.", OPEN, BUTTONS]]);
     assert.deepEqual([picturesIn(work, MAIN_PROJECT), t.calls.filter((c) => c.cmd === "SIPS"), staged(t)], [[], [], []]);
     const notes = readFileSync(join(work, MAIN_PROJECT, "CLAUDE.md"), "utf8");
     assert.ok(!notes.includes("  - `brimm/references/`"));
@@ -806,7 +806,7 @@ describe("a project made from cues that name a picture (PR H3)", () => {
     const claude = { ...CLAUDE, graphicCues: [{ ...CUES[0], style: { ref: "BLUE Carousel.PNG" } }] };
     const { t, work } = appWorld({ claude });
     const r = await on(t.ctx.deps, "app", FOLDER);
-    assert.deepEqual(r.said, [OPEN, BUTTONS]);
+    assert.deepEqual(r.said, ["HyperFrames can't show “:” or “?”, so it is called “Pricing- what to charge-”.", OPEN, BUTTONS]);
     assert.deepEqual([picturesIn(work, MAIN_PROJECT), cuesIn(work, MAIN_PROJECT).map((c) => c.style)], [["blue carousel.png"], [{ ref: "blue carousel.png" }]]);
     t.done();
   });
@@ -814,14 +814,14 @@ describe("a project made from cues that name a picture (PR H3)", () => {
     const claude = { ...CLAUDE, graphicCues: [{ ...CUES[0], style: { ref: "carousel" } }] };
     const { t, work } = appWorld({ claude });
     const r = await on(t.ctx.deps, "app", FOLDER);
-    assert.deepEqual(r.said, ['"carousel" isn\'t in the reference folder, so the project has no copy of it.', OPEN, BUTTONS]);
+    assert.deepEqual(r.said, ['"carousel" isn\'t in the reference folder, so the project has no copy of it.', "HyperFrames can't show “:” or “?”, so it is called “Pricing- what to charge-”.", OPEN, BUTTONS]);
     assert.deepEqual(picturesIn(work, MAIN_PROJECT), []);
     t.done();
   });
   it("copies into a Reel's project the pictures of the cues that fall in its stretch alone, on its own cues, and says only what is missing for those", async () => {
     const { t, folder, work } = appWorld({ reel: true });
     const before = snapshotOf(folder);
-    const r = await on(t.ctx.deps, "app", FOLDER, "reel", "2");
+    const r = await on(t.ctx.deps, "app", FOLDER, "reel", "2", "--name", REEL_PROJECT);
     assert.equal(r.code, 0, r.text);
     // Reel 2 holds cues 2 and 3: the picture of cue 1 is in Reel 1, so it is neither copied nor missed here.
     assert.equal(r.said[0], NOT_THERE);
@@ -834,7 +834,7 @@ describe("a project made from cues that name a picture (PR H3)", () => {
   it("does so for a finished video's Reel too, from the cues the run that made its video kept", async () => {
     const kept = [{ n: 1, words: "know your costs", kind: "graphic", show: "A chart of costs.", seconds: 4, style: { ref: "quote card.jpg" }, phrase: "p7" }];
     const { t, work } = appWorld({ reel: true, record: FINISHED, cues: kept });
-    const r = await on(t.ctx.deps, "app", FOLDER, "reel", "2");
+    const r = await on(t.ctx.deps, "app", FOLDER, "reel", "2", "--name", REEL_PROJECT);
     assert.equal(r.code, 0, r.text);
     assert.deepEqual(picturesIn(work, REEL_PROJECT), ["quote card.jpg"]);
     assert.equal(readFileSync(join(work, REEL_PROJECT, "brimm", "references", "quote card.jpg"), "utf8"), PICTURES["quote card.jpg"]);
@@ -845,10 +845,10 @@ describe("a project made from cues that name a picture (PR H3)", () => {
     for (const reel of [false, true]) {
       const said = (w, r) => r.said.map((line) => line.split(w.t.dir).join("<dir>"));
       const open = appWorld({ reel });
-      const was = await on(open.t.ctx.deps, "app", FOLDER, ...(reel ? ["reel", "2"] : []));
+      const was = await on(open.t.ctx.deps, "app", FOLDER, ...(reel ? ["reel", "2", "--name", REEL_PROJECT] : []));
       const locked = appWorld({ reel });
       const before = snapshotOf(locked.folder);
-      const now = await readOnly(locked.folder, () => on(locked.t.ctx.deps, "app", FOLDER, ...(reel ? ["reel", "2"] : [])));
+      const now = await readOnly(locked.folder, () => on(locked.t.ctx.deps, "app", FOLDER, ...(reel ? ["reel", "2", "--name", REEL_PROJECT] : [])));
       assert.deepEqual([now.code, said(locked, now)], [was.code, said(open, was)], `reel ${reel}`);
       assert.deepEqual(snapshotOf(locked.folder), before);
       assert.deepEqual(picturesIn(locked.work, reel ? REEL_PROJECT : MAIN_PROJECT), picturesIn(open.work, reel ? REEL_PROJECT : MAIN_PROJECT));

@@ -66,23 +66,22 @@ const attributes = (tag) => [...tag.matchAll(/\s([a-z][a-z-]*)(?=[\s=>/])/g)].ma
 const rootTag = (html) => html.match(/<div\b[^>]*\bid="root"[^>]*>/)[0];
 const videoTag = (html) => html.match(/<video\b[^>]*>/)[0];
 
-describe("a project's name (5.1)", () => {
-  it("is the file-safe name, the part and the short id for an episode's part, with no version", () => {
-    assert.equal(projectName({ name: "Pricing talk", part: "main", id: ID }), "Pricing talk main 3fa9c1");
-    assert.equal(projectName({ name: "Pricing talk", part: { reel: 2 }, id: ID }), "Pricing talk reel 2 3fa9c1");
-    assert.equal(projectName({ name: "Pricing: what to charge?", part: "main", id: ID }), "Pricing- what to charge- main 3fa9c1");
+describe("a project's name (5.1; spec 2026-12-14-project-names-design)", () => {
+  it("is the file-safe name alone for the main video, as HyperFrames shows it: no part, no short id, no version", () => {
+    assert.equal(projectName({ name: "Pricing talk", part: "main", id: ID }), "Pricing talk");
+    assert.equal(projectName({ name: "Pricing: what to charge?", part: "main", id: ID }), "Pricing- what to charge-");
+  });
+  it("is the file-safe name and \"Reel <n>\" for a Reel, the name she is offered", () => {
+    assert.equal(projectName({ name: "Pricing talk", part: { reel: 2 }, id: ID }), "Pricing talk Reel 2");
   });
   it("is a number and the short id for a session's clip, never a name", () => {
     assert.equal(projectName({ clip: 3, id: ID, name: "Jane Doe" }), "Session clip 3 3fa9c1");
   });
-  it("has the part \"main 2\", \"main 3\" and on for the main video's later projects, which a correction of the kind makes (4.8), and \"main\" for the first", () => {
-    assert.equal(projectName({ name: "Pricing talk", part: "main", number: 2, id: ID }), "Pricing talk main 2 3fa9c1");
-    assert.equal(projectName({ name: "Pricing talk", part: "main", number: 3, id: ID }), "Pricing talk main 3 3fa9c1");
-    assert.equal(projectName({ name: "Pricing talk", part: "main", number: 12, id: ID }), "Pricing talk main 12 3fa9c1");
-    assert.equal(projectName({ name: "Pricing: what to charge?", part: "main", number: 2, id: ID }), "Pricing- what to charge- main 2 3fa9c1");
-    // The first project is the one without a number, whether the number is given as 1 or not given.
-    assert.equal(projectName({ name: "Pricing talk", part: "main", number: 1, id: ID }), projectName({ name: "Pricing talk", part: "main", id: ID }));
-    assert.equal(projectName({ name: "Pricing talk", part: "main", number: 1, id: ID }), "Pricing talk main 3fa9c1");
+  it("has \" 2\", \" 3\" and on after it for the main video's later projects, which a correction of the kind makes (4.8), and nothing for the first", () => {
+    assert.equal(projectName({ name: "Pricing talk", part: "main", number: 2, id: ID }), "Pricing talk 2");
+    assert.equal(projectName({ name: "Pricing talk", part: "main", number: 12, id: ID }), "Pricing talk 12");
+    assert.equal(projectName({ name: "Pricing: what to charge?", part: "main", number: 2, id: ID }), "Pricing- what to charge- 2");
+    assert.equal(projectName({ name: "Pricing talk", part: "main", number: 1, id: ID }), "Pricing talk");
   });
   it("is different for each number, so that no later project can have the name of an earlier one", () => {
     const names = [1, 2, 3, 4, 10, 11].map((number) => projectName({ name: "Pricing talk", part: "main", number, id: ID }));
@@ -91,16 +90,21 @@ describe("a project's name (5.1)", () => {
   it("is numbered for the main video alone, and by a whole number from 1", () => {
     for (const number of [0, -1, 1.5, "2", null, NaN, Infinity, {}]) assert.throws(() => projectName({ name: "Pricing talk", part: "main", number, id: ID }), /projectName/, String(number));
     for (const number of [2, 3]) assert.throws(() => projectName({ name: "Pricing talk", part: { reel: 2 }, number, id: ID }), /projectName/, String(number));
-    assert.equal(projectName({ name: "Pricing talk", part: { reel: 2 }, number: 1, id: ID }), "Pricing talk reel 2 3fa9c1");
+    assert.equal(projectName({ name: "Pricing talk", part: { reel: 2 }, number: 1, id: ID }), "Pricing talk Reel 2");
+  });
+  it("is the name given as `project` when one is, in its folder's meta.json, its package and its facts", () => {
+    const files = projectFiles({ ...main(), project: "Sallie's pricing talk" });
+    const name = "Sallie's pricing talk";
+    assert.deepEqual([json(files, "meta.json").id, json(files, "meta.json").name, json(files, "package.json").name, json(files, "brimm/facts.json").name], [name, name, name, name]);
   });
   it("is that of the project's folder, its meta.json, its package and its facts, for a main project numbered 2", () => {
     const files = projectFiles(main({ number: 2 }));
-    const name = "Pricing talk main 2 3fa9c1";
+    const name = "Pricing talk 2";
     assert.deepEqual([json(files, "meta.json").id, json(files, "meta.json").name, json(files, "package.json").name, json(files, "brimm/facts.json").name, json(files, "brimm/facts.json").kind], [name, name, name, name, "main"]);
     // The same files as the first project's, and the same set of paths: the name is the only thing that differs.
     const first = projectFiles(main());
     assert.deepEqual([...files.keys()], [...first.keys()]);
-    assert.equal(json(first, "meta.json").name, "Pricing talk main 3fa9c1");
+    assert.equal(json(first, "meta.json").name, "Pricing talk");
   });
 });
 
@@ -144,11 +148,11 @@ describe("the project's template files (5.2)", () => {
   it("package.json has dev, check and render and no publish", () => {
     const pkg = json(files, "package.json");
     assert.deepEqual(pkg.scripts, { dev: "hyperframes preview", check: "hyperframes check", render: "hyperframes render" });
-    assert.equal(pkg.name, "Pricing talk main 3fa9c1");
+    assert.equal(pkg.name, "Pricing talk");
     assert.ok(!files.get("package.json").includes("publish"));
   });
   it("meta.json has id, name, createdAt", () => {
-    assert.deepEqual(json(files, "meta.json"), { id: "Pricing talk main 3fa9c1", name: "Pricing talk main 3fa9c1", createdAt: "2026-10-28T15:00:00.000Z" });
+    assert.deepEqual(json(files, "meta.json"), { id: "Pricing talk", name: "Pricing talk", createdAt: "2026-10-28T15:00:00.000Z" });
   });
 });
 
@@ -1392,7 +1396,7 @@ describe("writeProject (5.7)", () => {
     fs.writeFileSync(join(root, "logos", "mark.svg"), "<svg/>");
     const files = projectFiles(main({ video, logos: [join(root, "logos", "mark.svg")] }));
     const episode = join(root, "Episode");
-    return { root, video, files, episode, dir: join(episode, "Pricing talk main 3fa9c1") };
+    return { root, video, files, episode, dir: join(episode, "Pricing talk") };
   }
   /** node:fs, with the rename of the finished folder into place refused, and, when `stuck`, the working copy's way back too. */
   const refusing = (dir, video, stuck = false) => ({
@@ -1421,7 +1425,7 @@ describe("writeProject (5.7)", () => {
     assert.equal(fs.readFileSync(join(dir, "CLAUDE.md"), "utf8"), files.get("CLAUDE.md"));
     assert.equal(fs.readlinkSync(join(dir, "node_modules", ".bin", "hyperframes")), CLI);
     assert.equal(fs.readFileSync(join(dir, "assets", "logos", "mark.svg"), "utf8"), "<svg/>");
-    assert.deepEqual(fs.readdirSync(episode), ["Pricing talk main 3fa9c1"]);
+    assert.deepEqual(fs.readdirSync(episode), ["Pricing talk"]);
     fs.rmSync(root, { recursive: true, force: true });
   });
   it("writes whole or not at all: a failure after the third file leaves no folder and the video where it was", () => {

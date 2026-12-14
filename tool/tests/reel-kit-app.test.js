@@ -34,12 +34,12 @@ const SYSTEM = "/Applications/HyperFrames.app/Contents/Info.plist";
 const PLAIN = /\/|--|\bnpx\b|\bnode\b|edit\.js|reelkit|\.json\b/;
 const FROM = { file: "Pricing talk.mp4", bytes: 13, modified: "2026-10-14T09:00:00-05:00" };
 const COPY = { bytes: 11, seconds: 7.907, fps: 30 };
-const nameOf = (v) => `Pricing- what to charge- reel 2 3fa9c1 Reel Kit v${v}`;
+const nameOf = (v) => `Pricing- what to charge- Reel 2 Reel Kit v${v}`;
 const slugOf = (v) => `3fa9c1-reel-2-v${v}`;
 const NAME = nameOf(1);
 const SLUG = slugOf(1);
 /** A second edit of the episode, of Reel 1, for what one project's open says of another's. */
-const ONE_NAME = "Pricing- what to charge- reel 1 3fa9c1 Reel Kit v1";
+const ONE_NAME = "Pricing- what to charge- Reel 1 Reel Kit v1";
 const ONE_SLUG = "3fa9c1-reel-1-v1";
 const WAITING = "This video is waiting for its answer: say what it is first.";
 const LEFT_SAID = "You said to leave this video: it is not for BRIMM Video Studio. To have it read, say what it is.";

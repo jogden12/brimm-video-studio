@@ -325,7 +325,7 @@ describe("the two Macs, as the P1 check found them", () => {
     assert.equal((await on(t.ctx.deps, "resolve", FOLDER)).code, 0);
     const kept = await on(t.ctx.deps, "resolve", FOLDER, "--keep", "B");
     assert.equal(kept.code, 1, kept.text);
-    assert.match(kept.text, /^Kept B of record\/0005\.json\. The other is set aside in history\/\.\nThe files are not as the record now lists them: final\/Pricing- what to charge- main 3fa9c1 2026-10-20 13\.56\.mp4 is 33 bytes, not the 18 the record lists\. Once Dropbox has finished, say "open" again; if it still says a file is not whole, a conflict needs Jason: tell him the episode's name\.$/);
+    assert.match(kept.text, /^Kept B of record\/0005\.json\. The other is set aside in history\/\.\nThe files are not as the record now lists them: final\/Pricing- what to charge- 2026-10-20 13\.56\.mp4 is 33 bytes, not the 18 the record lists\. Once Dropbox has finished, say "open" again; if it still says a file is not whole, a conflict needs Jason: tell him the episode's name\.$/);
     t.done();
   });
   it("says nothing more after a keep that leaves the files as the record lists them (round 2, D)", async () => {
@@ -367,7 +367,7 @@ describe("the two Macs, as the P1 check found them", () => {
     const kept = await on(t.ctx.deps, "resolve", FOLDER, "--keep", "B");
     t.ctx.deps.clone = clone;
     assert.equal(kept.code, 1, kept.text);
-    assert.match(kept.text, /the copy could not be deleted yet .*\nThe files are not as the record now lists them: final\/Pricing- what to charge- main 3fa9c1 2026-10-20 13\.56\.mp4 is 33 bytes, not the 18 the record lists\./s);
+    assert.match(kept.text, /the copy could not be deleted yet .*\nThe files are not as the record now lists them: final\/Pricing- what to charge- 2026-10-20 13\.56\.mp4 is 33 bytes, not the 18 the record lists\./s);
     t.done();
   });
 });

@@ -44,6 +44,7 @@ describe("Sallie's words", () => {
     assert.equal(changedWords("Pricing: what to charge"), "HyperFrames can't show “:”, so it is called “Pricing- what to charge”.");
     assert.equal(changedWords("Pricing: what to charge?"), "HyperFrames can't show “:” or “?”, so it is called “Pricing- what to charge-”.");
     assert.equal(changedWords("A: b: c"), "HyperFrames can't show “:”, so it is called “A- b- c”.");
+    assert.equal(changedWords("A: b", "A- b 2"), "HyperFrames can't show “:”, so it is called “A- b 2”.");
   });
 
   it("says nothing when only spaces change, or nothing does", () => {

@@ -36,7 +36,10 @@ async function on(deps, ...argv) {
 const PLAIN = /\/|--|\bnpx\b|\bnode\b|edit\.js|hyperframes\.mjs|workcopy|reels\.json/;
 /** `app` as Claude runs it, once the words are given; and a check that every line it said, whichever way it ended, is plain. */
 async function app(deps, ...words) {
-  const r = await on(deps, "app", ...words);
+  // She has named the Reel on its card (spec 2026-12-14-project-names-design): her chat runs it with the name she chose, PROJECT here.
+  const reel = words.findIndex((word) => word.toLowerCase() === "reel");
+  const named = reel >= 0 && /^\d+$/.test(words[reel + 1] ?? "") && !words.includes("--name") ? [...words, "--name", PROJECT] : words;
+  const r = await on(deps, "app", ...named);
   for (const line of r.said) assert.doesNotMatch(line, PLAIN, line);
   return r;
 }
@@ -116,9 +119,10 @@ describe("app … reel: the command", () => {
   it("is app's, with its usage in the help beside app's own; with a Reel and no number, or no episode, it says the help and ends with 2, claiming nothing", async () => {
     assert.ok(COMMAND_NAMES.includes("app"));
     const lines = HELP.split("\n");
-    const at = lines.indexOf('  node edit.js app "<episode>" reel <n>');
+    const at = lines.indexOf('  node edit.js app "<episode>" reel <n> [--name "<name>"]');
     assert.ok(at > lines.findIndex((line) => line.startsWith('  node edit.js app "<episode>" ')), "the help has the usage line of a Reel");
     assert.match(lines[at + 1], /^ {40}make Reel <n>/);
+    assert.match(HELP, /--name: the name\s+HyperFrames shows for the Reel's new project/);
     assert.doesNotMatch(HELP, /--take-over/);
     for (const argv of [[FOLDER, "reel"], ["reel", "2"], []]) {
       const { t, found } = world();
@@ -578,7 +582,7 @@ describe("app … reel: the project, the record and the app", () => {
       if (writes > 1) throw new Error("the record cannot be written");
       write(from, to);
     };
-    const failed = await on(t.ctx.deps, "app", FOLDER, "reel", "2");
+    const failed = await on(t.ctx.deps, "app", FOLDER, "reel", "2", "--name", PROJECT);
     t.ctx.deps.clone = write;
     assert.equal(failed.code, 1, failed.text);
     assert.ok(existsSync(join(work, PROJECT, "index.html")));
@@ -951,6 +955,53 @@ describe("reel: pick is gone, and drop stays", () => {
     const r = await on(t.ctx.deps, "reel", FOLDER, "2", "--client-agreed");
     assert.notEqual(r.code, 2, r.text);
     assert.notDeepEqual(r.said, [HELP]);
+    t.done();
+  });
+});
+
+describe("app … reel: she names the Reel's project (spec 2026-12-14-project-names-design)", () => {
+  const CARD = (suggestion) => `Next card: ${JSON.stringify({ questions: [{ question: `Call Reel 2 “${suggestion}” in HyperFrames?`, header: "Reel name", multiSelect: false, options: [{ label: "Yes", description: "" }, { label: "Another name", description: "" }] }] })}`;
+  it("offers the main video's name and the Reel's number on a card, and claims, asks for and makes nothing", async () => {
+    const { t, found, work } = world();
+    const r = await on(t.ctx.deps, "app", FOLDER, "reel", "2");
+    assert.deepEqual([r.code, r.said, reread(found).rev, t.waits, t.started, runsOf(t)], [0, [CARD("Pricing- what to charge- Reel 2")], 1, [], [], []]);
+    assert.ok(!existsSync(join(work, "Pricing- what to charge- Reel 2")));
+    t.done();
+  });
+  it("asks the video's name first while it is still its file's", async () => {
+    const { t, found } = world({ record: { ...RAW, name: { text: "Pricing talk", placeholder: true } } });
+    const r = await on(t.ctx.deps, "app", FOLDER, "reel", "2");
+    assert.deepEqual([r.code, r.said, reread(found).rev, t.waits], [0, ["What do you want to call this video? HyperFrames shows that name."], 1, []]);
+    t.done();
+  });
+  it("makes the project under the name she chose", async () => {
+    const { t, found, work, stretch } = world();
+    const r = await on(t.ctx.deps, "app", FOLDER, "reel", "2", "--name", "Pricing talk Reel 2");
+    assert.deepEqual([r.code, r.said], [0, [made(stretch), OPEN, BUTTONS]]);
+    assert.equal(JSON.parse(readFileSync(join(work, "Pricing talk Reel 2", "meta.json"), "utf8")).name, "Pricing talk Reel 2");
+    assert.deepEqual(reread(found).app.projects.map((p) => [p.key, p.name]), [["reel 2", "Pricing talk Reel 2"]]);
+    t.done();
+  });
+  it("says which characters HyperFrames can't show, and makes it under the file-safe name", async () => {
+    const { t, work, stretch } = world();
+    const r = await on(t.ctx.deps, "app", FOLDER, "reel", "2", "--name", "Reel: two");
+    assert.deepEqual([r.code, r.said], [0, ["HyperFrames can't show “:”, so it is called “Reel- two”.", made(stretch), OPEN, BUTTONS]]);
+    assert.ok(existsSync(join(work, "Reel- two", "meta.json")));
+    t.done();
+  });
+  it("refuses a name another project has, and makes nothing", async () => {
+    const { t, found, work } = world();
+    mkdirSync(join(t.home, ".hyperframes-studio", "Pricing talk Reel 2"), { recursive: true });
+    const r = await on(t.ctx.deps, "app", FOLDER, "reel", "2", "--name", "Pricing talk Reel 2");
+    assert.deepEqual([r.code, r.said], [1, ["There is a HyperFrames project called “Pricing talk Reel 2” already. Say another name."]]);
+    assert.ok(!existsSync(join(work, "Pricing talk Reel 2")));
+    assert.equal(reread(found).app, undefined);
+    t.done();
+  });
+  it("takes a name only for a Reel: with the main video it says the help", async () => {
+    const { t, found } = world();
+    const r = await on(t.ctx.deps, "app", FOLDER, "--name", "Pricing talk");
+    assert.deepEqual([r.code, r.said, reread(found).rev], [2, [HELP], 1]);
     t.done();
   });
 });

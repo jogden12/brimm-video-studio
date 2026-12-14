@@ -166,7 +166,7 @@ describe("app … what-happened and app … versions: the verb", () => {
   it("leaves `app <episode>` as it was: it opens", async () => {
     const w = world();
     const r = await app(w.t.ctx.deps, FOLDER);
-    assert.deepEqual(r.said, ["It's open in HyperFrames.", "In HyperFrames, share only with people you invite, and export on This Mac: the Export dialog may start on Cloud. The BRIMM doesn't use AI avatars or an AI Sallie, her face or her voice, for now."]);
+    assert.deepEqual(r.said, ["HyperFrames can't show “:” or “?”, so it is called “Pricing- what to charge-”.", "It's open in HyperFrames.", "In HyperFrames, share only with people you invite, and export on This Mac: the Export dialog may start on Cloud. The BRIMM doesn't use AI avatars or an AI Sallie, her face or her voice, for now."]);
     w.t.done();
   });
 });
@@ -455,7 +455,7 @@ describe("app … what-happened and app … versions: a project on another Mac",
   const madeOn = (on) => ({
     ...RAW, version: 4,
     app: { toolchain: PIN.version, projects: [{
-      key: "main", name: "Pricing- what to charge- main 3fa9c1", madeAt: "2026-10-19T10:00:00-05:00", on, from: { file: "Pricing talk.mp4", bytes: 13, modified: "2026-10-14T09:00:00-05:00" },
+      key: "main", name: "Pricing- what to charge-", madeAt: "2026-10-19T10:00:00-05:00", on, from: { file: "Pricing talk.mp4", bytes: 13, modified: "2026-10-14T09:00:00-05:00" },
       workingCopy: { bytes: WORKING_COPY.length, seconds: 23.423, fps: 30 }, opened: ["2026-10-19T10:05:00-05:00"], handover: false, fromSuggestion: null, state: "opened"
     }] }
   });
@@ -473,7 +473,7 @@ describe("app … what-happened and app … versions: a project on another Mac",
   });
   it("is looked at when its folder is here, whichever Mac made it", async () => {
     const w = world({ record: madeOn("Sallie's laptop") });
-    recordedIn(join(w.work, "Pricing- what to charge- main 3fa9c1"));
+    recordedIn(join(w.work, "Pricing- what to charge-"));
     const r = await app(later(w.t), FOLDER, "what-happened");
     assert.deepEqual([r.code, r.said.length], [0, 5]);
     w.t.done();

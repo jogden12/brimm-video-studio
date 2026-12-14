@@ -36,12 +36,12 @@ export const takenWords = (name) => `There is a HyperFrames project called “${
 /** The characters fileSafe changes to a dash that she can see, as names.js has them. */
 const UNSHOWN = /[/\\:*?"<>|]/g;
 
-/** Line 4, approved: the characters of `text` the project's name can't hold, each once, in the order they come, and the name it gets; "" when
-    there is none (a change of spaces alone is not said). */
-export function changedWords(text) {
+/** Line 4, approved: the characters of `text` the project's name can't hold, each once, in the order they come, and the name it gets, `called`
+    (its file-safe form, or a main video's later project, "<name> 2"); "" when there is none (a change of spaces alone is not said). */
+export function changedWords(text, called = fileSafe(text)) {
   const found = [...new Set(String(text ?? "").match(UNSHOWN) ?? [])];
   if (!found.length) return "";
-  return `HyperFrames can't show ${found.map((c) => `“${c}”`).join(" or ")}, so it is called “${fileSafe(text)}”.`;
+  return `HyperFrames can't show ${found.map((c) => `“${c}”`).join(" or ")}, so it is called “${called}”.`;
 }
 
 /** A name as the app compares it: composed, whatever its case. */

@@ -17,6 +17,7 @@ import { keepTitle } from "./footage.js";
 import { noFootageWhy } from "./gate.js";
 import { htmlTree } from "./on-screen.js";
 import { projectCues, projectFiles, projectName, writeProject } from "./project.js";
+import { nameTaken, takenWords } from "./project-names.js";
 import { refNamesOf, withReferences } from "./references.js";
 import { episodeWork } from "./settings.js";
 import { teleprompterText } from "./sentences.js";
@@ -101,6 +102,11 @@ export async function openVoiceProject(ctx, { found, record }, { cli, guidance, 
   const at = localStamp(new Date(ctx.now()));
   if (known && !existsSync(dir)) {
     ctx.say(projectGone(record.name.text));
+    return 1;
+  }
+  // A new project's name is the plan's title alone, as HyperFrames shows it; one another project has is refused (spec 2026-12-14-project-names-design).
+  if (!known && nameTaken({ home: ctx.home, name, dir })) {
+    ctx.say(takenWords(name));
     return 1;
   }
   if (!existsSync(dir)) {
