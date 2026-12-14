@@ -467,18 +467,18 @@ describe("a Reel's page: upright, 1080 by 1920, and cropped on the speaker (Jaso
       }
     });
     it("keep the rest of the Reel's rules, in their order, and the graphic cues' after Cutting in a main project's and in a Reel's, and a clip's rules as they were", () => {
-      const reelLabels = ["A draft only.", "On this Mac only.", "Sharing.", "AI-generated people.", "Commands never run here.", "The words.", "Cutting.", "Graphic cues.", "Reels.", "This Reel.", "Spellings.", "The brand.", "Captions.", "Versions.", "When she is done."];
+      const reelLabels = ["A draft only.", "On this Mac only.", "Sharing.", "AI-generated people.", "Commands never run here.", "The words.", "Cutting.", "Graphic cues.", "Reels.", "This Reel.", "Spellings.", "The brand.", "Captions.", "Upright frame.", "Versions.", "When she is done."];
       assert.deepEqual(labels(rulesOf(projectFiles(reel({ faces: seen([0.25]) })))), reelLabels);
       // The rule for graphic cues stands right after Cutting, in a main project's and in a Reel's, and a clip has none.
-      const mainLabels = ["A draft only.", "On this Mac only.", "Sharing.", "AI-generated people.", "Commands never run here.", "The words.", "Cutting.", "Graphic cues.", "Reels.", "Spellings.", "The brand.", "Captions.", "Versions.", "When she is done."];
+      const mainLabels = ["A draft only.", "On this Mac only.", "Sharing.", "AI-generated people.", "Commands never run here.", "The words.", "Cutting.", "Graphic cues.", "Reels.", "Spellings.", "The brand.", "Captions.", "Upright frame.", "Versions.", "When she is done."];
       assert.deepEqual(labels(rulesOf(projectFiles(main()))), mainLabels);
       assert.deepEqual(labels(rulesOf(projectFiles(main({ short: true })))), mainLabels.map((label) => (label === "Reels." ? "No new projects." : label)));
       // A session clip has no Reels, no spellings and no graphic cues, and keeps its old rule about generated people, under its old label.
       assert.deepEqual(labels(rulesOf(projectFiles(clip()))), ["A draft only.", "On this Mac only.", "Sharing.", "No generated people.", "Commands never run here.", "The words.", "Cutting.", "The brand.", "Captions.", "Versions.", "When she is done."]);
-      // The rule that a Reel is made by Studio only, the captions' clear areas and the way out are the lines they were.
+      // The rule that a Reel is made by Studio only and the way out are the lines they were; its captions go where the rule for an upright frame says.
       const rules = rulesOf(projectFiles(reel({ faces: seen([0.25]) })));
       assert.match(rules, /\*\*Reels\.\*\* Never make a Reel as a new project yourself/);
-      assert.match(rules, /Reels have captions, with the top 14% and the bottom 35% of an upright frame kept clear\./);
+      assert.match(rules, /Reels have captions\. On an upright frame, captions go where the rule \*\*Upright frame\*\* says\./);
       assert.match(rules, /- \*\*When she is done\.\*\* Export on This Mac\. Then she says "hand it off" in her Claude chat\./);
     });
     it("give captions that are drawn one style: one word at a time, Josefin Sans, white or navy on mist, sand only on navy, BRIMM in capitals", () => {
@@ -486,7 +486,7 @@ describe("a Reel's page: upright, 1080 by 1920, and cropped on the speaker (Jaso
       for (const files of [projectFiles(reel({ faces: seen([0.25]) })), projectFiles(main())]) {
         const rule = captionsOf(files);
         assert.match(rule, /A wide main video has no captions drawn on it\./);
-        assert.match(rule, /Reels have captions, with the top 14% and the bottom 35% of an upright frame kept clear\./);
+        assert.match(rule, /Reels have captions\. On an upright frame, captions go where the rule \*\*Upright frame\*\* says\./);
         assert.match(rule, /one word at a time/);
         assert.match(rule, /Josefin Sans/);
         assert.match(rule, /Google Fonts/);
@@ -1008,13 +1008,13 @@ describe("the notes and facts of a main project, on its graphic cues (PR H1)", (
   });
   describe("in a Reel's project (PR H2)", () => {
     /** H1's line, with its clock put as the Reel's, and the frame of an upright Reel added at its end. */
-    const REEL_RULE = "- **Graphic cues.** Studio's suggested graphics are in `brimm/graphic-cues.json`, each tied to the words it goes with: word ids and times on the Reel's clock. After the cuts, offer them to her, one at a time or all together, and build only the ones she takes: each short (its `seconds`), in the brand, with things and words and never people. A cue with no `at` was not found in her words: tell her, and place it only where she says. Never add a graphic she has not taken. On this upright Reel, keep graphics and words out of the top 14% and the bottom 35%.";
+    const REEL_RULE = "- **Graphic cues.** Studio's suggested graphics are in `brimm/graphic-cues.json`, each tied to the words it goes with: word ids and times on the Reel's clock. After the cuts, offer them to her, one at a time or all together, and build only the ones she takes: each short (its `seconds`), in the brand, with things and words and never people. A cue with no `at` was not found in her words: tell her, and place it only where she says. Never add a graphic she has not taken. On this upright Reel, place graphics and words where the rule **Upright frame** says.";
     it("is H1's line with the Reel's clock in place of the recording's, and the frame of an upright Reel at its end, as it is written, right after the rule for cutting", () => {
       const files = projectFiles(reel());
       const lines = rulesOf(files).split("\n");
       assert.equal(lines.filter((line) => line.startsWith("- **Graphic cues.**")).length, 1);
       assert.equal(lines[lines.findIndex((line) => line.startsWith("- **Cutting.**")) + 1], REEL_RULE + SENTENCE);
-      assert.equal(REEL_RULE, `${RULE.replace("on the recording's clock, so add the recording's `data-start` if it has moved", "on the Reel's clock")} On this upright Reel, keep graphics and words out of the top 14% and the bottom 35%.`);
+      assert.equal(REEL_RULE, `${RULE.replace("on the recording's clock, so add the recording's `data-start` if it has moved", "on the Reel's clock")} On this upright Reel, place graphics and words where the rule **Upright frame** says.`);
       assert.equal(files.get("AGENTS.md"), files.get("CLAUDE.md"));
     });
     it("says nothing of the recording's data-start, which a Reel's video does not move from, and is not the main project's line", () => {
@@ -1027,8 +1027,12 @@ describe("the notes and facts of a main project, on its graphic cues (PR H1)", (
       const faces = { every: 2, stills: [{ file: "0001.jpg", faces: [{ x: 0.2, y: 0.2, w: 0.1, h: 0.2 }] }] };
       for (const over of [{}, { faces }, { facts: { ...FACTS, width: 1080, height: 1920 } }, { graphicCues: [] }, { reelCues: [] }]) assert.ok(rulesOf(projectFiles(reel(over))).includes(REEL_RULE), JSON.stringify(over));
     });
-    it("keeps the safe areas of the Reel's captions as they were: the same 14% and 35% as the line about captions", () => {
-      assert.match(rulesOf(projectFiles(reel())), /Reels have captions, with the top 14% and the bottom 35% of an upright frame kept clear\./);
+    it("sends the Reel's graphics to the rule for an upright frame, as the line about captions sends its captions, and the Reel's notes hold that rule", () => {
+      const rules = rulesOf(projectFiles(reel()));
+      assert.match(rules, /On an upright frame, captions go where the rule \*\*Upright frame\*\* says\./);
+      assert.match(rules, /On this upright Reel, place graphics and words where the rule \*\*Upright frame\*\* says\./);
+      assert.equal(rules.split("\n").filter((line) => line.startsWith("- **Upright frame.**")).length, 1);
+      assert.doesNotMatch(rules, /14%|35%/);
     });
   });
   it("say what the file is in the facts and in the notes' list of the project's files, after the cuts' and the Reels'", () => {
@@ -1065,7 +1069,7 @@ describe("the footage of a video made from a plan, in its main project (PR H5b)"
     }
   });
   it("puts it among the rules in this order, and no other rule moves", () => {
-    const mainLabels = ["A draft only.", "On this Mac only.", "Sharing.", "AI-generated people.", "Commands never run here.", "The words.", "Cutting.", "Graphic cues.", "Reels.", "Spellings.", "The brand.", "Captions.", "Versions.", "When she is done."];
+    const mainLabels = ["A draft only.", "On this Mac only.", "Sharing.", "AI-generated people.", "Commands never run here.", "The words.", "Cutting.", "Graphic cues.", "Reels.", "Spellings.", "The brand.", "Captions.", "Upright frame.", "Versions.", "When she is done."];
     assert.deepEqual(labels(rulesOf(projectFiles(main({ footage: FOOTAGE })))), [...mainLabels.slice(0, 8), "Footage cues.", ...mainLabels.slice(8)]);
     assert.deepEqual(labels(rulesOf(projectFiles(main({ footage: FOOTAGE, short: true })))).filter((label) => label === "Footage cues."), ["Footage cues."]);
   });

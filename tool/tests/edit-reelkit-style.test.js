@@ -527,19 +527,21 @@ describe("carrying her style onto a new starting style", () => {
   });
 
   it("keeps her change whole where the new base changes the shape around it, and names it", async () => {
+    // Hers is the shipped lo-fi caption with its size changed: its place is the shipped pack's, whatever that is.
+    const hers = { ...readJson(join(SHIPPED_PACK, "style.json")).captions.lofi, size: 70 };
     const w = world();
     editHers(w, (doc) => (doc.captions.lofi.size = 70));
     ship(w, (doc) => (doc.captions.lofi = "off"));
     const r = await style(w, ["carry"]);
-    assert.deepEqual(r.said, [STYLE_SAY.carryWouldKeep, '  captions.lofi: yours {"box":true,"size":70,"y":1318}, the new starting style\'s "off"', STYLE_SAY.carryAsk]);
+    assert.deepEqual(r.said, [STYLE_SAY.carryWouldKeep, `  captions.lofi: yours ${JSON.stringify(hers)}, the new starting style's "off"`, STYLE_SAY.carryAsk]);
     assert.equal((await style(w, ["carry", "yes"])).code, 0);
-    assert.deepEqual(readJson(join(w.her, "style.json")).captions.lofi, { box: true, size: 70, y: 1318 });
+    assert.deepEqual(readJson(join(w.her, "style.json")).captions.lofi, hers);
 
     const v = world();
     editHers(v, (doc) => (doc.captions.lofi.size = 70));
     ship(v, (doc) => (doc.captions.lofi = {}));
     assert.equal((await style(v, ["carry", "yes"])).code, 0);
-    assert.deepEqual(readJson(join(v.her, "style.json")).captions.lofi, { box: true, size: 70, y: 1318 }, "an emptied object keeps hers whole");
+    assert.deepEqual(readJson(join(v.her, "style.json")).captions.lofi, hers, "an emptied object keeps hers whole");
   });
 
   it("checks her pack before it keeps a copy, so a half-synced pack is never kept as one", async () => {

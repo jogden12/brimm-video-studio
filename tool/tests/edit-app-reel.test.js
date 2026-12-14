@@ -616,7 +616,7 @@ describe("app … reel: its graphic cues (PR H2)", () => {
     assert.equal(transcript[0].id, "w0");
     const length = JSON.parse(readFileSync(join(work, PROJECT, "brimm", "facts.json"), "utf8")).seconds;
     assert.ok(fileOf(work).cues.every((cue) => cue.at.start > 0 && cue.at.end <= length), "on the Reel's clock, from 0 to its length");
-    assert.match(readFileSync(join(work, PROJECT, "CLAUDE.md"), "utf8"), /- \*\*Graphic cues\.\*\* .* word ids and times on the Reel's clock\. .* On this upright Reel, keep graphics and words out of the top 14% and the bottom 35%\./);
+    assert.match(readFileSync(join(work, PROJECT, "CLAUDE.md"), "utf8"), /- \*\*Graphic cues\.\*\* .* word ids and times on the Reel's clock\. .* On this upright Reel, place graphics and words where the rule \*\*Upright frame\*\* says\./);
     t.done();
   });
   it("puts an older plan's idea for a graphic into the project of a Reel it falls in, as a cue on the words of its phrase", async () => {

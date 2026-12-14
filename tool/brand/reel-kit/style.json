@@ -60,12 +60,12 @@
       "box": true,
       "uppercase": false,
       "size": 54,
-      "y": 1320
+      "y": 1430
     },
     "lofi": {
       "box": true,
       "size": 64,
-      "y": 1318
+      "y": 1420
     }
   },
   "grade": "saturate(.94) contrast(1.03) sepia(.04)",
@@ -91,7 +91,7 @@
     "lofi": {
       "captions": "phrase",
       "max_words": 3,
-      "max_chars": 22,
+      "max_chars": 20,
       "text_boxes": true,
       "overlays": "sometimes",
       "backdrops": "sometimes",

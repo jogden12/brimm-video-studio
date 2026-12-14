@@ -250,7 +250,7 @@ Watch the result in the preview after each.
 - whether it made a new project or a part of this one;
 - the crop: is your face in the frame?
 - the captions: in step with your words?
-- the top 14% and bottom 35% kept clear;
+- the top 14% and bottom 35% kept clear (superseded 2026-12-14: an upright frame now follows `UPRIGHT_RULE` in `tool/project.js`, captions 70-82% down);
 - the time it took.
 
 ---
