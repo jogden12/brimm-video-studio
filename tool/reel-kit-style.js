@@ -20,6 +20,7 @@ import { cloneIn, replaceIn } from "./dropbox.js";
 import { folderFingerprint, reelKitHome } from "./reel-kit.js";
 import { commit, fresh, recoverAll, rollBack, swapIn } from "./reel-kit-swap.js";
 import { rootGone } from "./settings.js";
+import { brandBoard } from "./style-board.js";
 
 const TOOL = dirname(fileURLToPath(import.meta.url));
 /** The shipped BRIMM style pack (Task 7): what her pack is made from, the first time only. */
@@ -329,6 +330,7 @@ const toldNever = (text, index) => /["“]$|\bNever |\bno /i.test(text.slice(Mat
 
 /** What is wrong with the pack at `dir`, as one plain line, or "" when nothing is. In order: style.json reads as JSON (a half-synced
     file fails here), and STYLE.md and brand.css read; every font family style.json or brand.css names is Bodoni Moda, Josefin Sans or Allison,
+    and Bodoni Moda is only style.json's display face, at 400, 500 or 600;
     every font file brand.css (or board/files.json) names is one tool/brand/fonts holds; no "Sallie Holder" in its text files but a
     line saying never to use it; each style.json key that holds a brand colour holds a colour (one she changed on purpose is hers).
     `before …` folders are not looked in. Her files are never size-checked. `fonts` is a test's to give. */
@@ -353,6 +355,15 @@ export function packFault(dir, { fonts = BRAND_FONTS } = {}) {
   const allowed = new Set(FAMILIES.map((f) => f.toLowerCase()));
   for (const family of [...familiesInStyle(style), ...familiesInCss(css)]) {
     if (!allowed.has(family.toLowerCase())) return `Reel Kit style names the font ${family}, and The BRIMM uses only Bodoni Moda, Josefin Sans and Allison, from Google Fonts, so Reel Kit's style was left as it was.`;
+  }
+  // Bodoni Moda sets headlines alone (version 2.0: never captions, labels or body), at the weights tool/brand/fonts holds.
+  const roles = style.fonts && typeof style.fonts === "object" ? style.fonts : {};
+  const isBodoni = (f) => f && typeof f === "object" && typeof f.family === "string" && f.family.trim().toLowerCase() === "bodoni moda";
+  for (const role of ["text", "mono", "caption"]) {
+    if (isBodoni(roles[role])) return `Reel Kit style sets its ${role} words in Bodoni Moda, which The BRIMM keeps for headlines, so Reel Kit's style was left as it was.`;
+  }
+  if (isBodoni(roles.display) && ![400, 500, 600].includes(roles.display.weight)) {
+    return `Reel Kit style sets Bodoni Moda at weight ${roles.display.weight}, and The BRIMM uses it only at 400, 500 and 600, so Reel Kit's style was left as it was.`;
   }
   let held;
   try {
@@ -731,7 +742,8 @@ export function packLines(dir) {
 }
 
 /** Her pack's board, made whole on this Mac's own disk for the side panel, and `use(folder)` given it: the board's files (never its own
-    fonts) read the safe way, and tool/brand/fonts' files its files.json names into its `fonts/`, as syncPack puts them. Gives what `use`
+    fonts) read the safe way, its page given The BRIMM's rules after the kit's (brandBoard), and tool/brand/fonts' files its files.json
+    names into its `fonts/`, as syncPack puts them. Gives what `use`
     gives, and throws what it throws; throws, in her words, when there is no board or a file can't be read. The folder is taken away after. */
 export function withHerBoard({ settings, home = homedir(), fonts = BRAND_FONTS }, use) {
   const board = join(herPack(settings), "board");
@@ -741,6 +753,8 @@ export function withHerBoard({ settings, home = homedir(), fonts = BRAND_FONTS }
   try {
     const { files } = walkPack(board);
     copyLocal(board, work, files.filter((f) => f !== "fonts" && !f.startsWith("fonts/")));
+    // The page as she sees it: The BRIMM's rules after Reel Kit's own (style-board.js).
+    writeFileSync(join(work, "index.html"), brandBoard(readFileSync(join(work, "index.html"), "utf8")));
     let list = [];
     try {
       list = JSON.parse(textOf(join(work, "files.json")) ?? "[]");

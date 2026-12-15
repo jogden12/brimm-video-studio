@@ -197,13 +197,19 @@ ${HEADINGS}
 /** The Cream of the brand (brand.md, version 2.0): the usual background, and an explainer's page. */
 const CREAM = "#F4EFE6";
 
-/** A page's headings, as the brand sets headlines (brand.md, version 2.0): Bodoni Moda, sentence case, with no added tracking. */
+/** A page's headings, as the brand sets headlines (brand.md, version 2.0): Bodoni Moda, sentence case, with no added tracking. Its
+    weight goes up as its size comes down, so a section title (h3) is Semibold, and Bodoni Moda is never below 20px (h3's own 1.17em is
+    18.7px on a 16px page). */
 const HEADINGS = `      h1,
       h2,
       h3 {
         font-family: "Bodoni Moda", Georgia, serif;
         font-weight: 500;
         letter-spacing: 0;
+      }
+      h3 {
+        font-weight: 600;
+        font-size: max(20px, 1.17em);
       }`;
 
 /** The voice an explainer's page plays, as the project names it: the working copy of the voiceover, moved in as the recording is (projectFiles). */
@@ -818,7 +824,7 @@ function brimmRules(kind, short = false, crop = null, footage = false, explainer
     ...(kind === "main" ? [short ? SHORT_VIDEO_NO_NEW_PROJECTS : `- **Reels.** The Reels Studio suggests are in \`brimm/reel-suggestions.json\`, by their word ids. ${REELS_ARE_STUDIOS}`] : []),
     ...(kind === "reel" ? [`- **Reels.** ${REELS_ARE_STUDIOS}`, thisReel(crop)] : []),
     ...(episode ? ["- **Spellings.** Spell names in titles and captions as `brimm/spellings.json` says."] : []),
-    `- **The brand.** Follow \`brimm/brand.md\`: its colours, Bodoni Moda for headlines, Josefin Sans for other words and Allison for an accent, from \`assets/fonts/\`${episode ? ", and the logos in `assets/logos/`" : ""}. The name on screen is Sallie Ogden.`,
+    `- **The brand.** Follow \`brimm/brand.md\`: its colours, Bodoni Moda for headlines, Josefin Sans for other words and Allison for an accent, from \`assets/fonts/\`${episode ? ", and the logos in `assets/logos/`" : ""}. Bodoni Moda is never set below 20px. The name on screen is Sallie Ogden.`,
     kind === "clip" ? CLIP_CAPTIONS_RULE : CAPTIONS_RULE,
     ...(episode ? [uprightRule(upright)] : []),
     "- **Versions.** When asked what has changed, or to go back, use `npx hyperframes history`.",
@@ -841,7 +847,7 @@ export function sharedRules(more = []) {
     AI_PEOPLE,
     commandsRule(),
     CUTTING_RULE,
-    "- **The brand.** The BRIMM's colours, Bodoni Moda for headlines, Josefin Sans for other words and Allison for an accent. The name on screen is Sallie Ogden.",
+    "- **The brand.** The BRIMM's colours, Bodoni Moda for headlines, Josefin Sans for other words and Allison for an accent. Bodoni Moda is never set below 20px. The name on screen is Sallie Ogden.",
     "- **Versions.** When asked what has changed, or to go back, use the app's own history.",
     ...more,
     DONE_RULE
@@ -855,7 +861,7 @@ const CLIP_CAPTIONS_RULE = "- **Captions.** A wide main video has no captions dr
 /** The rule about captions in a main video's and a Reel's notes (R8a): where there are none, that on an upright frame they go where its rule
     says (UPRIGHT_RULE, 14 December), and the one style for captions that are drawn, from brand.md: word by word, Josefin Sans (Google Fonts),
     white with a soft shadow or Evergreen on a square Cream box (version 2.0). */
-const CAPTIONS_RULE = `- **Captions.** A wide main video has no captions drawn on it. Reels have captions. On an upright frame, captions go where the rule **Upright frame** says. Captions that are drawn, a Reel's or any she asks for, show one word at a time, each word as it is said, in Josefin Sans Medium from Google Fonts (\`assets/fonts/\`), as spoken, with BRIMM in capitals. Over the picture the words are white with a soft shadow, or Evergreen on a square Cream box. Lavender words go only on Evergreen or Pine.`;
+const CAPTIONS_RULE = `- **Captions.** A wide main video has no captions drawn on it. Reels have captions. On an upright frame, captions go where the rule **Upright frame** says. Captions that are drawn, a Reel's or any she asks for, show one word at a time, each word as it is said, in Josefin Sans Medium from Google Fonts (\`assets/fonts/\`), as spoken, with BRIMM in capitals. Over the picture the words are white with a soft shadow, or Evergreen on a square Cream box. Lavender words go only on Evergreen.`;
 
 /** What each of a project's files is, as its notes and its facts say. */
 const ABOUT = {

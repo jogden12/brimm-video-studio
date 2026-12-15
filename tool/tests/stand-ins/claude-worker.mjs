@@ -109,7 +109,7 @@ function styleStep(step) {
     mkdirSync(join(board, "fonts"), { recursive: true });
     copyFileSync(join(pack, "fonts", "JosefinSans-normal-400.ttf"), join(board, "fonts", "JosefinSans-normal-400.ttf"));
     writeFileSync(join(board, "img", "hifi.jpg"), "a new board frame");
-    writeFileSync(join(board, "index.html"), "<!doctype html><title>Your style</title><style>.chip { border-radius: 6px; }</style>\n");
+    writeFileSync(join(board, "index.html"), "<!doctype html><title>Your style</title>\n");
     writeFileSync(join(board, "files.json"), JSON.stringify(["fonts/JosefinSans-normal-400.ttf", "img/hifi.jpg"]));
   }
 }

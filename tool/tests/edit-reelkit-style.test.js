@@ -238,7 +238,6 @@ describe("changing her style in chat", () => {
     assert.deepEqual(Object.keys(publish.files).sort(), ["fonts/JosefinSans-normal-400.ttf", "img/hifi.jpg"]);
     assert.deepEqual(publish.capabilities, { comments: { composer_only: true } });
     assert.equal(publish.icon, "palette");
-    assert.ok(readFileSync(page.file, "utf8").includes(BOARD_RULES), "a change's new board has The BRIMM's rules too");
     assert.equal(readJson(join(w.her, "style.json")).captions.hifi.size, 54, "showing it changes nothing");
 
     // Her yes waits for the Mac's Reel Kit lock: while an edit holds it, nothing is written.

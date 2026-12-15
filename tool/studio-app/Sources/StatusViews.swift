@@ -21,6 +21,7 @@ struct RootView: View {
             }
         }
         .frame(width: 760, height: 560)
+        .buttonStyle(SecondaryButtonStyle())
         .foregroundColor(Brand.text)
         .tint(Brand.primary)
         .background(Brand.background)
@@ -167,7 +168,8 @@ struct UninstallSheet: View {
         }
         .padding(24)
         .frame(width: 440)
-        // A sheet does not take the window's ground or words, so it sets its own.
+        // A sheet does not take the window's ground, words or buttons, so it sets its own.
+        .buttonStyle(SecondaryButtonStyle())
         .foregroundColor(Brand.text)
         .tint(Brand.primary)
         .background(Brand.background)

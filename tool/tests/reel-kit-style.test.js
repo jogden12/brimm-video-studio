@@ -271,8 +271,11 @@ describe("her Reel Kit style pack in Dropbox", () => {
     assert.deepEqual(filesOf(styleOf(w.home)), was);
     editJson(join(her, "style.json"), (s) => { s.fonts.display.family = "Allison"; });
     assert.equal(packFault(her), "", "Allison is one of the brand's Google Fonts");
-    editJson(join(her, "style.json"), (s) => { s.fonts.display.family = "Bodoni Moda"; s.fonts.caption.family = "Bodoni Moda"; });
+    editJson(join(her, "style.json"), (s) => { s.fonts.display.family = "Bodoni Moda"; });
     assert.equal(packFault(her), "", "Bodoni Moda is the brand's headline face (version 2.0), from Google Fonts");
+    editJson(join(her, "style.json"), (s) => { s.fonts.caption.family = "Bodoni Moda"; });
+    assert.match(packFault(her), /keeps for headlines/, "never for captions");
+    editJson(join(her, "style.json"), (s) => { s.fonts.caption.family = "Josefin Sans"; });
 
     const css = readFileSync(join(her, "brand.css"), "utf8");
     writeFileSync(join(her, "brand.css"), css.replace("--font-text: 'Josefin Sans'", "--font-text: 'Helvetica Neue'"));

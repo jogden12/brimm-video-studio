@@ -423,15 +423,16 @@ describe("a Reel's page: upright, 1080 by 1920, and cropped on the speaker (Jaso
   it("leaves a main project's page and a clip's as they were, byte for byte: each page's hash is that of the page before the Reel's was made upright", () => {
     // Made by main's code at f931c7b (30 October), before the Reel's page was made upright, for the working copy's facts of each page;
     // made again on 15 December for the brand's version 2.0 alone: Bodoni Moda's three faces and the headings' rule in, Josefin Sans'
-    // italic out (f931c7b's hashes were a1c09d62…, a4502cf4…, 072c6c8a… and dafd4e7e…). Nothing else of the page changed.
-    const WIDE_PAGE = "7c718c51b84b7652a85402d85b9827df8334535e7e33fe50e764316a88fa219a";
+    // italic out (f931c7b's hashes were a1c09d62…, a4502cf4…, 072c6c8a… and dafd4e7e…), then the review's h3 rule (Semibold, never
+    // below 20px; before it 7c718c51…, 71fbd6b0…, 48d363dc… and 05ff6320…). Nothing else of the page changed.
+    const WIDE_PAGE = "6846c15b02f5c3b00fbe727f4d8fd5d0899f58738caf1d910032692d06954ba2";
     assert.equal(sha(indexHtml(FACTS)), WIDE_PAGE);
     assert.equal(sha(projectFiles(main()).get("index.html")), WIDE_PAGE);
     assert.equal(sha(projectFiles(main({ short: true })).get("index.html")), WIDE_PAGE);
     assert.equal(sha(projectFiles(clip()).get("index.html")), WIDE_PAGE);
-    assert.equal(sha(indexHtml({ ...FACTS, width: 1080, height: 1920, seconds: 42.5 })), "71fbd6b01b6cba220b194909a76f64e6b46bd9736f3bb0a781975195d1843572");
-    assert.equal(sha(indexHtml({ ...FACTS, width: 1280, height: 720, seconds: 1.45, audio: false })), "48d363dc21fecb36e497beb890a58af3263d3ea8666f6534ac068873b1c7a211");
-    assert.equal(sha(indexHtml({ ...FACTS, width: 1080, height: 1080, seconds: 10 })), "05ff632056718a698b5d3f8f20a09aa6ab9a93a06f047e03b153ac6f00d693dd");
+    assert.equal(sha(indexHtml({ ...FACTS, width: 1080, height: 1920, seconds: 42.5 })), "59708eb45405998d065cfd048a3fd136502c4c89eb6f68366ce1eacf9b0cef33");
+    assert.equal(sha(indexHtml({ ...FACTS, width: 1280, height: 720, seconds: 1.45, audio: false })), "f3d8742b31b40031f5b856834e930cfa51abfdc8d5148ea1155d89954859e999");
+    assert.equal(sha(indexHtml({ ...FACTS, width: 1080, height: 1080, seconds: 10 })), "2c148385b744513758889ec892deb415eeed918bf0909e89f4135af7677cc126");
     assert.equal(projectFiles(main({ facts: { ...FACTS, width: 1080, height: 1920 } })).get("index.html"), indexHtml({ ...FACTS, width: 1080, height: 1920 }));
   });
   it("is refused for a working copy whose facts say no size or length, as any page is", () => {

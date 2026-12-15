@@ -79,6 +79,35 @@ struct MainButtonStyle: ButtonStyle {
     }
 }
 
+/// Every other button: the words colour on no fill, square, with a 1px outline in the strong line colour (Pine, Sage in dark), the
+/// field colour while pressed, and at 45% when it may not be used. The window and the Uninstall sheet give it to all their buttons;
+/// the main button sets its own.
+struct SecondaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .foregroundColor(Brand.text)
+            .background(Rectangle().fill(configuration.isPressed ? Brand.field : Color.clear))
+            .overlay(Rectangle().stroke(Brand.lineStrong, lineWidth: 1))
+            .contentShape(Rectangle())
+            .opacity(isEnabled ? 1 : 0.45)
+    }
+}
+
+extension View {
+    /// A field as the brand draws one: plain, on the field colour, square, with a 1px outline in the strong line colour.
+    func brandField() -> some View {
+        self.textFieldStyle(.plain)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(Brand.field)
+            .overlay(Rectangle().stroke(Brand.lineStrong, lineWidth: 1))
+    }
+}
+
 /// A heading in the brand's words colour.
 struct Heading: View {
     let text: String
@@ -262,7 +291,7 @@ struct QuestionView: View {
     private var fields: some View {
         switch question.kind {
         case .text:
-            TextField("", text: $typed.text).textFieldStyle(.roundedBorder).frame(maxWidth: 360)
+            TextField("", text: $typed.text).brandField().frame(maxWidth: 360)
         case .folder:
             if let words = question.words { Text(words).foregroundColor(Brand.muted).textSelection(.enabled) }
         case .apps:
@@ -270,7 +299,7 @@ struct QuestionView: View {
                 ForEach(question.apps, id: \.id) { row in appRow(row) }
             }
         case .signIn:
-            TextField("Code", text: $typed.code).textFieldStyle(.roundedBorder).frame(maxWidth: 360)
+            TextField("Code", text: $typed.code).brandField().frame(maxWidth: 360)
         case .confirm, .choice:
             EmptyView()
         }

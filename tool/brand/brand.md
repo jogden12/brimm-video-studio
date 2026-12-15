@@ -36,7 +36,7 @@ Small words need a contrast of at least 4.5 to 1 (the WCAG formula). Colour neve
 
 ## Typefaces: Bodoni Moda, Josefin Sans and Allison
 
-All three are from Google Fonts, under the SIL Open Font License, and in this project's `assets/fonts/`. `index.html` already declares them.
+All three are Google Fonts typefaces, under the SIL Open Font License, and in this project's `assets/fonts/`: Bodoni Moda and Allison as Google Fonts' own TTF files, Josefin Sans as the @fontsource/josefin-sans 5.3.0 package's WOFF2 files of the same typeface. `index.html` already declares them.
 
 | Face | CSS | File |
 |---|---|---|
@@ -64,7 +64,7 @@ All three are from Google Fonts, under the SIL Open Font License, and in this pr
 | Line | Josefin Sans Regular | As written | None | A single line: a lower third's second line, a short statement, a line under a headline |
 | Sentence | Josefin Sans Light | As written | None | Sentences and short paragraphs, with a line height of 1.35 |
 | Caption | Josefin Sans Medium | As spoken | None | Captions on Reels |
-| Accent | Allison | Lower case or title case | None | A word or two beside a headline, at 1.5em of the headline |
+| Accent | Allison | Lower case | None | A word or two beside a headline, at 1.5em of the headline |
 
 A lower third: Sallie Ogden in Bodoni Moda (the Headline style, sentence case), with a line under it in Josefin Sans Regular (the Line style). Allison is set at 1.5em of the headline beside it, never below 40px, never in capitals and never a sentence, at most once in a frame, and only on a plain ground (Cream, Lilac, Sage, Evergreen or Pine), never straight over the picture.
 

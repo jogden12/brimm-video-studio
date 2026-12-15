@@ -149,7 +149,7 @@ function boardTokens(css, dark) {
   return out;
 }
 
-describe("the style board as Sallie sees it (style-board.js brandBoard, which stagePage gives every style board)", () => {
+describe("the style board as Sallie sees it (style-board.js brandBoard, which withHerBoard gives her board for the side panel)", () => {
   const kit = readFileSync(join(BRAND, "reel-kit", "board", "index.html"), "utf8");
   const page = brandBoard(kit);
   const css = page.slice(page.indexOf("<style>"), page.indexOf("</style>"));
