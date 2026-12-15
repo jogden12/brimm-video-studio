@@ -77,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             defer: false)
         made.title = appName
         made.isReleasedWhenClosed = false
-        made.backgroundColor = NSColor(Brand.smoke)
+        made.backgroundColor = Brand.backgroundColor
         made.contentView = NSHostingView(rootView: RootView(model: model))
         made.setContentSize(NSSize(width: 760, height: 560))
         made.center()

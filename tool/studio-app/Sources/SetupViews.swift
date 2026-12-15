@@ -3,39 +3,92 @@
 import AppKit
 import SwiftUI
 
-/// The brand's colours (tool/brand/brand.md). The window uses the system font, since the brand's typefaces are web fonts.
+/// The brand's colours: version 2.0 of The BRIMM's design system (DESIGN-2026.md, and tool/brand/brand.md; navy is discontinued, Jason,
+/// 15 Dec 2026). Each role has a light and a dark value, chosen by the Mac's appearance, so the window reads in both. Each is an
+/// NSColor first, which the window's own background takes directly, and a SwiftUI Color made from it. The window keeps the system
+/// font on purpose: Bodoni Moda is for headlines on a page or a frame, and a utility window reads best in the Mac's own type.
 enum Brand {
-    /// Headings and the main button.
-    static let navy = Color(red: 0x1F / 255, green: 0x2D / 255, blue: 0x42 / 255)
-    /// The side list's background.
-    static let mist = Color(red: 0xE8 / 255, green: 0xE3 / 255, blue: 0xDA / 255)
-    /// The window's background.
-    static let smoke = Color(red: 0xF8 / 255, green: 0xF7 / 255, blue: 0xF5 / 255)
-    /// Quiet text.
-    static let fog = Color(red: 0x5C / 255, green: 0x6D / 255, blue: 0x7E / 255)
+    static let evergreen = hex(0x173B32)
+    static let pine = hex(0x314F45)
+    static let sage = hex(0xABBAAE)
+    static let cream = hex(0xF4EFE6)
+    static let lilac = hex(0xE4DCEF)
+    static let lavender = hex(0xB9A6D8)
+    static let white = hex(0xFFFFFF)
+
+    /// The colour `value`, as 0xRRGGBB in sRGB.
+    static func hex(_ value: UInt32) -> NSColor {
+        NSColor(
+            srgbRed: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255, blue: CGFloat(value & 0xFF) / 255,
+            alpha: 1)
+    }
+
+    /// A colour that is `light` in the light appearance and `dark` in the dark one.
+    static func adaptive(light: NSColor, dark: NSColor) -> NSColor {
+        NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+        }
+    }
+
+    /// The window's ground: Cream, or Evergreen in dark.
+    static let backgroundColor = adaptive(light: cream, dark: evergreen)
+    static let background = Color(nsColor: backgroundColor)
+    /// Words and headings: Evergreen, or Cream in dark.
+    static let textColor = adaptive(light: evergreen, dark: cream)
+    static let text = Color(nsColor: textColor)
+    /// Quiet words: Pine, or Sage in dark.
+    static let mutedColor = adaptive(light: pine, dark: sage)
+    static let muted = Color(nsColor: mutedColor)
+    /// The main button, the bars and the spinners: Evergreen, or Lavender in dark.
+    static let primaryColor = adaptive(light: evergreen, dark: lavender)
+    static let primary = Color(nsColor: primaryColor)
+    /// The main button's words: white, or Evergreen on Lavender in dark.
+    static let onPrimaryColor = adaptive(light: white, dark: evergreen)
+    static let onPrimary = Color(nsColor: onPrimaryColor)
+    /// The main button while it is pressed: Pine, or Lilac in dark.
+    static let primaryHoverColor = adaptive(light: pine, dark: lilac)
+    static let primaryHover = Color(nsColor: primaryHoverColor)
+    /// A box's outline: Pine, or Sage in dark.
+    static let lineStrongColor = adaptive(light: pine, dark: sage)
+    static let lineStrong = Color(nsColor: lineStrongColor)
+    /// A field's ground: Cream, or Evergreen in dark.
+    static let fieldColor = adaptive(light: cream, dark: evergreen)
+    static let field = Color(nsColor: fieldColor)
+
+    /// The list of steps beside the page, in both appearances: an Evergreen ground with Cream words, Sage for the steps still to
+    /// come and a Pine row for the current one. In dark, where the page is Evergreen too, a Lavender line parts it from the page.
+    static let sidebar = Color(nsColor: evergreen)
+    static let sidebarText = Color(nsColor: cream)
+    static let sidebarMuted = Color(nsColor: sage)
+    static let sidebarActive = Color(nsColor: pine)
+    static let sidebarEdge = Color(nsColor: adaptive(light: .clear, dark: lavender))
 }
 
-/// The main button: white words on navy.
+/// The main button: white words on Evergreen (Evergreen on Lavender in dark), square, Pine (Lilac) while pressed, and at 45% when
+/// it may not be used.
 struct MainButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
-            .foregroundColor(.white)
-            .background(RoundedRectangle(cornerRadius: 6).fill(Brand.navy.opacity(configuration.isPressed ? 0.8 : 1)))
+            .foregroundColor(Brand.onPrimary)
+            .background(Rectangle().fill(configuration.isPressed ? Brand.primaryHover : Brand.primary))
+            .opacity(isEnabled ? 1 : 0.45)
     }
 }
 
-/// A heading in navy.
+/// A heading in the brand's words colour.
 struct Heading: View {
     let text: String
 
     var body: some View {
-        Text(text).font(.title2.weight(.semibold)).foregroundColor(Brand.navy)
+        Text(text).font(.title2.weight(.semibold)).foregroundColor(Brand.text)
     }
 }
 
-/// A summary's lines as two columns, the label in fog.
+/// A summary's lines as two columns, the label in the muted colour.
 struct SummaryLines: View {
     let lines: [Line]
 
@@ -43,7 +96,7 @@ struct SummaryLines: View {
         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
             ForEach(lines.indices, id: \.self) { at in
                 GridRow {
-                    Text(lines[at].label).foregroundColor(Brand.fog)
+                    Text(lines[at].label).foregroundColor(Brand.muted)
                     Text(lines[at].value).textSelection(.enabled)
                 }
             }
@@ -65,8 +118,9 @@ struct DetailsBox: View {
                     .padding(8)
             }
             .frame(height: 150)
-            .background(Color.white)
-            .overlay(RoundedRectangle(cornerRadius: 4).stroke(Brand.fog.opacity(0.4)))
+            .foregroundColor(Brand.text)
+            .background(Brand.field)
+            .overlay(Rectangle().stroke(Brand.lineStrong, lineWidth: 1))
         }
     }
 }
@@ -83,7 +137,8 @@ struct FailureView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(failure.message).foregroundColor(.red)
+            // Version 2.0 has no red: a failure shows with words, an icon and weight.
+            Label(failure.message, systemImage: "exclamationmark.circle").font(.body.weight(.semibold)).foregroundColor(Brand.text)
             if let advice = failure.advice { Text(advice) }
             if let contact = failure.contact { Text("For help, write to \(contact).") }
             if let details = failure.details { DetailsBox(text: details) }
@@ -97,34 +152,41 @@ struct FailureView: View {
     }
 }
 
-/// The list of steps beside the page, each with its mark.
+/// The list of steps beside the page, each with its mark: the brand's side list, Evergreen with Cream words, the steps still to come
+/// in Sage and the current step on a Pine row.
 struct StepList: View {
     let rows: [StepRow]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 4) {
             ForEach(rows.indices, id: \.self) { at in
                 HStack(spacing: 8) {
                     mark(rows[at].mark).frame(width: 14)
                     Text(rows[at].title)
-                        .foregroundColor(rows[at].mark == .waiting ? Brand.fog : Brand.navy)
+                        .foregroundColor(rows[at].mark == .waiting ? Brand.sidebarMuted : Brand.sidebarText)
                         .fontWeight(rows[at].mark == .current ? .semibold : .regular)
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(rows[at].mark == .current ? Brand.sidebarActive : Color.clear)
             }
             Spacer()
         }
-        .padding(16)
+        .padding(8)
+        .padding(.top, 8)
         .frame(width: 190, alignment: .leading)
         .frame(maxHeight: .infinity)
-        .background(Brand.mist)
+        .background(Brand.sidebar)
+        .overlay(Rectangle().fill(Brand.sidebarEdge).frame(width: 1), alignment: .trailing)
     }
 
     @ViewBuilder
     private func mark(_ mark: StepRow.Mark) -> some View {
         switch mark {
-        case .done: Image(systemName: "checkmark").foregroundColor(Brand.navy)
-        case .current: Image(systemName: "circle.fill").font(.system(size: 9)).foregroundColor(Brand.navy)
-        case .waiting: Image(systemName: "circle").font(.system(size: 9)).foregroundColor(Brand.fog)
+        case .done: Image(systemName: "checkmark").foregroundColor(Brand.sidebarText)
+        case .current: Image(systemName: "circle.fill").font(.system(size: 9)).foregroundColor(Brand.sidebarText)
+        case .waiting: Image(systemName: "circle").font(.system(size: 9)).foregroundColor(Brand.sidebarMuted)
         }
     }
 }
@@ -138,9 +200,9 @@ struct BarView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 switch bar.state {
-                case "done": Image(systemName: "checkmark").foregroundColor(Brand.navy)
-                case "skipped": Image(systemName: "minus").foregroundColor(Brand.fog)
-                case "failed": Image(systemName: "xmark").foregroundColor(.red)
+                case "done": Image(systemName: "checkmark").foregroundColor(Brand.text)
+                case "skipped": Image(systemName: "minus").foregroundColor(Brand.muted)
+                case "failed": Image(systemName: "xmark").font(.body.weight(.semibold)).foregroundColor(Brand.text)
                 default: EmptyView()
                 }
                 Text(bar.label)
@@ -152,7 +214,7 @@ struct BarView: View {
                     ProgressView().progressViewStyle(.linear)
                 }
             }
-            if let detail = bar.detail { Text(detail).font(.callout).foregroundColor(Brand.fog) }
+            if let detail = bar.detail { Text(detail).font(.callout).foregroundColor(Brand.muted) }
         }
     }
 }
@@ -186,9 +248,11 @@ struct QuestionView: View {
             Text(question.prompt)
             fields
             if let warning = question.warning {
-                Label(warning, systemImage: "exclamationmark.triangle").foregroundColor(Brand.fog)
+                Label(warning, systemImage: "exclamationmark.triangle").foregroundColor(Brand.muted)
             }
-            if let fault = question.fault { Text(fault).foregroundColor(.red) }
+            if let fault = question.fault {
+                Label(fault, systemImage: "exclamationmark.circle").font(.body.weight(.semibold)).foregroundColor(Brand.text)
+            }
             buttons
         }
     }
@@ -200,7 +264,7 @@ struct QuestionView: View {
         case .text:
             TextField("", text: $typed.text).textFieldStyle(.roundedBorder).frame(maxWidth: 360)
         case .folder:
-            if let words = question.words { Text(words).foregroundColor(Brand.fog).textSelection(.enabled) }
+            if let words = question.words { Text(words).foregroundColor(Brand.muted).textSelection(.enabled) }
         case .apps:
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(question.apps, id: \.id) { row in appRow(row) }
@@ -224,7 +288,7 @@ struct QuestionView: View {
                 ForEach(question.options, id: \.value) { option in
                     VStack(alignment: .leading, spacing: 2) {
                         Button(option.label) { model.answer(question.id, .choice(option.value)) }
-                        if let detail = option.detail { Text(detail).font(.callout).foregroundColor(Brand.fog) }
+                        if let detail = option.detail { Text(detail).font(.callout).foregroundColor(Brand.muted) }
                     }
                 }
             }
@@ -258,10 +322,10 @@ struct QuestionView: View {
     private func appRow(_ row: AppRow) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: row.here ? "checkmark.circle.fill" : "circle")
-                .foregroundColor(row.here ? Brand.navy : Brand.fog)
+                .foregroundColor(row.here ? Brand.text : Brand.muted)
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.name)
-                if let note = row.note { Text(note).font(.callout).foregroundColor(Brand.fog) }
+                if let note = row.note { Text(note).font(.callout).foregroundColor(Brand.muted) }
             }
             Spacer()
             if let link = row.link {
@@ -314,7 +378,7 @@ struct DoneView: View {
                 } else {
                     if let result = model.state.result { SummaryLines(lines: result.lines) }
                     notes
-                    if let notice = model.notice { Text(notice).foregroundColor(Brand.fog) }
+                    if let notice = model.notice { Text(notice).foregroundColor(Brand.muted) }
                     // One under another, so that each keeps its whole title.
                     VStack(alignment: .leading, spacing: 8) {
                         Button("Copy setup summary") { model.copySummary() }.fixedSize()
@@ -396,7 +460,7 @@ struct SetupPage: View {
                                     Button("Cancel") { model.cancel() }.disabled(state.installing)
                                 }
                             }
-                            if state.done == nil, let notice = model.notice { Text(notice).foregroundColor(Brand.fog) }
+                            if state.done == nil, let notice = model.notice { Text(notice).foregroundColor(Brand.muted) }
                         }
                         .padding(24)
                         .frame(maxWidth: .infinity, alignment: .leading)

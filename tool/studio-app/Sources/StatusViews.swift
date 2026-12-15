@@ -21,7 +21,9 @@ struct RootView: View {
             }
         }
         .frame(width: 760, height: 560)
-        .background(Brand.smoke)
+        .foregroundColor(Brand.text)
+        .tint(Brand.primary)
+        .background(Brand.background)
     }
 }
 
@@ -45,7 +47,7 @@ struct Working: View {
     var body: some View {
         HStack(spacing: 8) {
             ProgressView().controlSize(.small)
-            Text(text).foregroundColor(Brand.fog)
+            Text(text).foregroundColor(Brand.muted)
         }
     }
 }
@@ -54,7 +56,7 @@ struct CheckingPage: View {
     var body: some View {
         VStack(spacing: 12) {
             ProgressView()
-            Text("Looking at this Mac…").foregroundColor(Brand.fog)
+            Text("Looking at this Mac…").foregroundColor(Brand.muted)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -74,7 +76,7 @@ struct MovePage: View {
             }
             Button("Move to Applications") { model.moveToApplications() }.buttonStyle(MainButtonStyle()).disabled(model.working)
             if model.working { Working(text: "Moving BRIMM Video Studio…") }
-            if let notice = model.notice { Text(notice).foregroundColor(Brand.fog) }
+            if let notice = model.notice { Text(notice).foregroundColor(Brand.muted) }
         }
     }
 }
@@ -91,8 +93,8 @@ struct TwoCopiesPage: View {
                 Button("Open the other copy") { model.openOtherCopy() }.buttonStyle(MainButtonStyle())
                 Button("Use this copy instead") { model.useThisCopy() }
             }
-            Text("Put the copy you do not use in the Trash.").foregroundColor(Brand.fog)
-            if let notice = model.notice { Text(notice).foregroundColor(Brand.fog) }
+            Text("Put the copy you do not use in the Trash.").foregroundColor(Brand.muted)
+            if let notice = model.notice { Text(notice).foregroundColor(Brand.muted) }
         }
     }
 }
@@ -110,7 +112,7 @@ struct StatusPage: View {
         let offers = model.offers
         Page {
             if model.fake {
-                Text("This build's setup is a stand-in: it changes nothing on this Mac.").foregroundColor(Brand.fog)
+                Text("This build's setup is a stand-in: it changes nothing on this Mac.").foregroundColor(Brand.muted)
             }
             if let status = model.state.status { SummaryLines(lines: status.lines) }
             // Uninstall is offered exactly when the launch agent's file is there, so its absence says the file is not.
@@ -122,7 +124,7 @@ struct StatusPage: View {
             }
             .disabled(model.working)
             if model.working { Working(text: "Stopping the background job…") }
-            if let notice = model.notice { Text(notice).foregroundColor(Brand.fog) }
+            if let notice = model.notice { Text(notice).foregroundColor(Brand.muted) }
         }
         .sheet(isPresented: $asking.shown) {
             UninstallSheet(model: model, asking: asking)
@@ -148,7 +150,7 @@ struct UninstallSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Stop BRIMM Video Studio on this Mac?").font(.headline).foregroundColor(Brand.navy)
+            Text("Stop BRIMM Video Studio on this Mac?").font(.headline).foregroundColor(Brand.text)
             Text(
                 "The background job that watches for new videos is taken away. Your videos, your folders, this Mac's settings and the transcription model stay. To finish, put BRIMM Video Studio in the Trash."
             )
@@ -165,6 +167,10 @@ struct UninstallSheet: View {
         }
         .padding(24)
         .frame(width: 440)
+        // A sheet does not take the window's ground or words, so it sets its own.
+        .foregroundColor(Brand.text)
+        .tint(Brand.primary)
+        .background(Brand.background)
     }
 }
 
@@ -176,7 +182,7 @@ struct RemovedPage: View {
     var body: some View {
         Page {
             if model.fake {
-                Text("This build's setup is a stand-in: it changes nothing on this Mac.").foregroundColor(Brand.fog)
+                Text("This build's setup is a stand-in: it changes nothing on this Mac.").foregroundColor(Brand.muted)
             }
             Text("BRIMM Video Studio no longer watches for new videos on this Mac. To start it again, open it and choose Repair.")
             HStack {
@@ -215,7 +221,7 @@ struct UpdatesPage: View {
             switch model.update {
             case .waiting:
                 Text(updatesWaiting)
-                if !model.updateLine.isEmpty { Text(model.updateLine).foregroundColor(Brand.fog) }
+                if !model.updateLine.isEmpty { Text(model.updateLine).foregroundColor(Brand.muted) }
                 Button(updatesNotNow) { model.notNow() }
             case .offered:
                 Text(updatesOffered)
@@ -225,7 +231,7 @@ struct UpdatesPage: View {
                 Button(updatesInstallNow) { model.showUpdateWindow() }.buttonStyle(MainButtonStyle())
             case .holding, .installing:
                 Text(updatesHolding)
-                if !model.updateLine.isEmpty { Text(model.updateLine).foregroundColor(Brand.fog) }
+                if !model.updateLine.isEmpty { Text(model.updateLine).foregroundColor(Brand.muted) }
             case .none:
                 EmptyView()
             }
