@@ -195,7 +195,7 @@ describe("changing her style in chat", () => {
     const ran = await runChange(w, { fonts: { caption: { family: "Comic Sans MS" } } });
     assert.equal(ran.code, 1, ran.said.join("\n"));
     const dir = changeDir(w.t.home, ran.stamp);
-    const fault = "Reel Kit style names the font Comic Sans MS, and The BRIMM uses only Josefin Sans and Allison, from Google Fonts, so Reel Kit's style was left as it was.";
+    const fault = "Reel Kit style names the font Comic Sans MS, and The BRIMM uses only Bodoni Moda, Josefin Sans and Allison, from Google Fonts, so Reel Kit's style was left as it was.";
     assert.equal(readState(dir).state, "refused");
     assert.equal(readState(dir).why, fault);
     assert.ok(!existsSync(join(dir, "style")), "nothing of the change is kept");
@@ -561,8 +561,8 @@ describe("her style, shown and gone back to", () => {
     const r = await style(w, ["show"]);
     assert.equal(r.code, 0, r.said.join("\n"));
     assert.deepEqual(herLines(r.said), [
-      "Type: display Josefin Sans 500, text Josefin Sans 400, captions Josefin Sans 500.",
-      "Colours: light Smoke #F8F7F5, dark Navy #1F2D42, accent Sand #C1AD97 (#8A7358 on light).",
+      "Type: display Bodoni Moda 500, text Josefin Sans 400, captions Josefin Sans 500.",
+      "Colours: light Cream #F4EFE6, dark Evergreen #173B32, accent Lavender #B9A6D8 (#675A7C on light).",
       "Captions: hi-fi size 54 in a box; lo-fi size 64 in a box.",
       "Motion: calm. Sound: light effects, no music.",
       STYLE_SAY.current

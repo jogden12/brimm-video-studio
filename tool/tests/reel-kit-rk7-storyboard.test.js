@@ -56,18 +56,21 @@ describe("no markup in the worker's words (RK7, 3)", () => {
   });
   it("says what to do over a pale wall, the cause of RK7's inline navy: a kind that takes a colour name, with `ink`", () => {
     assert.match(FLAT, /a `phrase` or `number` you put over the picture is always given its `color`: `light`, or `ink` on a pale wall, never `accent`/i);
-    // What the kit draws itself is said as the kit draws it: the hook's display line in Sand, never "white".
-    assert.match(FLAT, /The kit draws the hook's display line in Sand with its shadow: leave it so/);
+    // What the kit draws itself is said as the kit draws it: the hook's display line in Lavender (version 2.0's accent), never "white".
+    assert.match(FLAT, /The kit draws the hook's display line in Lavender with its shadow: leave it so/);
+    assert.match(FLAT, /never `accent` \(its default, Lavender, which the brand keeps off the picture\)/);
+    assert.doesNotMatch(FLAT, /\bNavy\b|\bSand\b/);
     assert.doesNotMatch(FLAT, /as the kit draws the hook/);
   });
   it("gives the pack one rule for words over the picture, which agrees with its Never list and with the kit", () => {
     const flat = STYLE_MD.replace(/\s+/g, " ");
-    assert.match(flat, /Over the picture: white \(Smoke\) words with a soft shadow; on a pale wall, Navy words instead\./);
-    assert.match(flat, /Sand over the picture only where the kit draws it \(the hook's display line\), never for words coloured by hand/);
+    assert.match(flat, /Over the picture: white words with a soft shadow; on a pale wall, Evergreen words instead\./);
+    assert.match(flat, /Lavender over the picture only where the kit draws it \(the hook's display line\), never for words coloured by hand/);
     assert.doesNotMatch(flat, /whatever the colour of the wall/);
     // The Never line is about grounds (cards, plain backgrounds), not the picture.
-    assert.match(flat, /White, mist or smoke words on a sand, dune, light gray or dew ground; hand-coloured Sand, Fog or Light gray words over a photo/);
+    assert.match(flat, /Lavender, Peach, Sage or Plum words on a Cream or Lilac ground; white or Cream words on a Lavender, Peach or Sage ground; hand-coloured Lavender, Peach, Sage or Plum words over a photo/);
     assert.doesNotMatch(flat, /Accent Sand #C1AD97 on dark and footage/);
+    assert.doesNotMatch(flat, /\bNavy\b|\bSand\b|\bSmoke\b/);
   });
 });
 

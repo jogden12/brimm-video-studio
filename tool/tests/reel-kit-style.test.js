@@ -82,7 +82,7 @@ describe("her Reel Kit style pack in Dropbox", () => {
     for (const f of ["STYLE.md", "style.json", "brand.css", "board/index.html", "board/files.json", "board/img/hifi.jpg"]) {
       assert.ok(existsSync(join(style, f)), `${f} is not in the style Reel Kit reads`);
     }
-    const fonts = ["Allison-Regular.ttf", "JosefinSans-normal-400.ttf", "JosefinSans-normal-500.ttf", "JosefinSans-normal-600.ttf", "JosefinSans-normal-700.ttf", "OFL-allison.txt", "OFL-josefin-sans.txt"];
+    const fonts = ["Allison-Regular.ttf", "BodoniModa-normal-400.ttf", "BodoniModa-normal-500.ttf", "BodoniModa-normal-600.ttf", "JosefinSans-normal-400.ttf", "JosefinSans-normal-500.ttf", "JosefinSans-normal-600.ttf", "JosefinSans-normal-700.ttf", "OFL-allison.txt", "OFL-bodoni-moda.txt", "OFL-josefin-sans.txt"];
     assert.deepEqual(readdirSync(join(style, "fonts")).sort(), fonts);
     assert.deepEqual(readdirSync(join(style, "board", "fonts")).sort(), fonts);
     assert.ok(!existsSync(join(style, ".made-from")));
@@ -240,7 +240,7 @@ describe("her Reel Kit style pack in Dropbox", () => {
     writeFileSync(join(her, "before 2026-11-01 09.00", "brand.css"), "changed");
     const lines = packDiff({ settings: w.settings, shipped: w.shipped });
     assert.ok(lines.some((l) => l.startsWith("captions.hifi.size:") && l.includes("60") && l.includes("54")), lines.join("\n"));
-    assert.ok(lines.some((l) => l.startsWith("colors.accent:") && l.includes("#B09A80") && l.includes("#C1AD97")), lines.join("\n"));
+    assert.ok(lines.some((l) => l.startsWith("colors.accent:") && l.includes("#B09A80") && l.includes("#B9A6D8")), lines.join("\n"));
     assert.ok(lines.some((l) => l.startsWith("type.caption.size:") && l.includes("48")), lines.join("\n"));
     assert.ok(lines.some((l) => l.startsWith("grade:")), lines.join("\n"));
     assert.ok(lines.some((l) => /^STYLE\.md\b/.test(l)), lines.join("\n"));
@@ -270,6 +270,8 @@ describe("her Reel Kit style pack in Dropbox", () => {
     assert.deepEqual(filesOf(styleOf(w.home)), was);
     editJson(join(her, "style.json"), (s) => { s.fonts.display.family = "Allison"; });
     assert.equal(packFault(her), "", "Allison is one of the brand's Google Fonts");
+    editJson(join(her, "style.json"), (s) => { s.fonts.display.family = "Bodoni Moda"; s.fonts.caption.family = "Bodoni Moda"; });
+    assert.equal(packFault(her), "", "Bodoni Moda is the brand's headline face (version 2.0), from Google Fonts");
 
     const css = readFileSync(join(her, "brand.css"), "utf8");
     writeFileSync(join(her, "brand.css"), css.replace("--font-text: 'Josefin Sans'", "--font-text: 'Helvetica Neue'"));
@@ -313,7 +315,7 @@ describe("her Reel Kit style pack in Dropbox", () => {
     assert.equal(packFault(her), "");
     editJson(join(her, "style.json"), (s) => { s.colors.accent = "sandy"; });
     assert.match(packFault(her), /accent/);
-    editJson(join(her, "style.json"), (s) => { s.colors.accent = "#C1AD97"; delete s.colors.dark; });
+    editJson(join(her, "style.json"), (s) => { s.colors.accent = "#B9A6D8"; delete s.colors.dark; });
     assert.match(packFault(her), /dark/);
   });
   it("puts the style back when a run was killed in the middle of its swap", () => {

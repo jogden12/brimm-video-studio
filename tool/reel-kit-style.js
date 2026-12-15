@@ -24,7 +24,7 @@ import { rootGone } from "./settings.js";
 const TOOL = dirname(fileURLToPath(import.meta.url));
 /** The shipped BRIMM style pack (Task 7): what her pack is made from, the first time only. */
 export const SHIPPED_PACK = join(TOOL, "brand", "reel-kit");
-/** The brand's font files (Google Fonts TTFs, Allison and the OFL texts): copied into the style Reel Kit reads, never into Dropbox. */
+/** The brand's font files (Google Fonts TTFs: Bodoni Moda, Josefin Sans, Allison, and the OFL texts): copied into the style Reel Kit reads, never into Dropbox. */
 export const BRAND_FONTS = join(TOOL, "brand", "fonts");
 const BRAND_MD = join(TOOL, "brand", "brand.md");
 /** This checkout's build (build.js): whether this is a dev Mac (the Mac Studio, which makes her pack) or an installed one. */
@@ -54,12 +54,12 @@ const isBackup = (name) => name.startsWith("before ");
 const leftover = (name) => name === ".DS_Store" || name.startsWith("._");
 const TEXT = /\.(md|json|css|html|txt|js|svg)$/i;
 
-/** The font families the brand uses: Josefin Sans and Allison, both from Google Fonts (tool/brand/brand.md). */
-export const FAMILIES = ["Josefin Sans", "Allison"];
+/** The font families the brand uses (version 2.0, tool/brand/brand.md): Bodoni Moda for headlines, Josefin Sans and Allison, all from Google Fonts. */
+export const FAMILIES = ["Bodoni Moda", "Josefin Sans", "Allison"];
 /** CSS's own generic families and keywords, which name no font. */
 const GENERIC = new Set(["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "emoji", "math", "fangsong", "inherit", "initial", "unset", "revert", "revert-layer"]);
 /** style.json's colour keys that hold a brand colour, and the brand.md name of each. */
-export const BRAND_KEYS = Object.freeze({ light: "Smoke", dark: "Navy", ink: "Navy", accent: "Sand", accent_on_light: "Sand on light" });
+export const BRAND_KEYS = Object.freeze({ light: "Cream", dark: "Evergreen", ink: "Evergreen", accent: "Lavender", accent_on_light: "Plum" });
 const HEX = /^#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$/;
 
 // --- Her words. No line holds a path or a command. ---
@@ -87,13 +87,11 @@ const lineOf = (e, log = () => {}, root) => {
   return "Reel Kit's style could not be brought over, so it was left as it was: ask Jason.";
 };
 
-/** brand.md's colours by name (its colour table, and "Sand on light" from its line about the Reel Kit style pack), each upper case.
-    Shared with tests/reel-kit-pack.test.js, so one reader says what the brand's colours are. */
+/** brand.md's colours by name (its colour table), each upper case. Shared with tests/reel-kit-pack.test.js, so one reader says what the
+    brand's colours are. */
 export function brandColours(text = readFileSync(BRAND_MD, "utf8")) {
   const out = {};
   for (const m of String(text).matchAll(/^\| ([A-Za-z][A-Za-z ]*?) \| `(#[0-9A-Fa-f]{6})`/gm)) out[m[1]] = m[2].toUpperCase();
-  const sand = String(text).match(/Sand on light[^`\n]*`(#[0-9A-Fa-f]{6})`/);
-  if (sand) out["Sand on light"] = sand[1].toUpperCase();
   return out;
 }
 
@@ -330,7 +328,7 @@ const fontFilesInCss = (css) =>
 const toldNever = (text, index) => /["“]$|\bNever |\bno /i.test(text.slice(Math.max(0, index - 20), index));
 
 /** What is wrong with the pack at `dir`, as one plain line, or "" when nothing is. In order: style.json reads as JSON (a half-synced
-    file fails here), and STYLE.md and brand.css read; every font family style.json or brand.css names is Josefin Sans or Allison,
+    file fails here), and STYLE.md and brand.css read; every font family style.json or brand.css names is Bodoni Moda, Josefin Sans or Allison,
     every font file brand.css (or board/files.json) names is one tool/brand/fonts holds; no "Sallie Holder" in its text files but a
     line saying never to use it; each style.json key that holds a brand colour holds a colour (one she changed on purpose is hers).
     `before …` folders are not looked in. Her files are never size-checked. `fonts` is a test's to give. */
@@ -354,7 +352,7 @@ export function packFault(dir, { fonts = BRAND_FONTS } = {}) {
 
   const allowed = new Set(FAMILIES.map((f) => f.toLowerCase()));
   for (const family of [...familiesInStyle(style), ...familiesInCss(css)]) {
-    if (!allowed.has(family.toLowerCase())) return `Reel Kit style names the font ${family}, and The BRIMM uses only Josefin Sans and Allison, from Google Fonts, so Reel Kit's style was left as it was.`;
+    if (!allowed.has(family.toLowerCase())) return `Reel Kit style names the font ${family}, and The BRIMM uses only Bodoni Moda, Josefin Sans and Allison, from Google Fonts, so Reel Kit's style was left as it was.`;
   }
   let held;
   try {
@@ -397,7 +395,7 @@ export function packFault(dir, { fonts = BRAND_FONTS } = {}) {
   for (const [key, name] of Object.entries(BRAND_KEYS)) {
     const v = colours && typeof colours === "object" ? colours[key] : undefined;
     if (typeof v !== "string" || !HEX.test(v.trim())) {
-      return `Reel Kit style's colour ${key} (the brand's ${name}, ${brand[name] ?? "a hex colour"}) is not a colour like #1F2D42, so Reel Kit's style was left as it was.`;
+      return `Reel Kit style's colour ${key} (the brand's ${name}, ${brand[name] ?? "a hex colour"}) is not a colour like #173B32, so Reel Kit's style was left as it was.`;
     }
   }
   return "";
@@ -711,7 +709,7 @@ export function packLines(dir) {
     return [];
   }
   if (!style || typeof style !== "object") return [];
-  const named = Object.fromEntries(Object.entries(brandColours()).filter(([name]) => name !== "Sand on light").map(([name, hex]) => [hex, name]));
+  const named = Object.fromEntries(Object.entries(brandColours()).map(([name, hex]) => [hex, name]));
   const colour = (v) => (typeof v === "string" ? (named[v.trim().toUpperCase()] ? `${named[v.trim().toUpperCase()]} ${v}` : v) : "none");
   const font = (role, said) => {
     const f = style.fonts?.[role];

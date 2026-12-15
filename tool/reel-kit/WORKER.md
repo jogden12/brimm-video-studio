@@ -206,12 +206,13 @@ As Reel Kit's step 3, with these changes:
 - Words are plain words. Every caption, title, hook, line behind the head, card's words and `NEEDS` line in `edit.py` is plain text:
   never HTML, a tag, a `style` or any other markup (the storyboard shows them as text, and Studio takes markup out of it). Colour
   comes only by Reel Kit's own names (`accent`, `ink`, `light`, `negative`, `positive`, `s1`-`s3`), in the kinds that take a `color`,
-  as the mode file says; emphasis only by `*word*`. Over the picture the brand's words are white with a soft shadow, Navy on a pale
-  wall: the kit draws the hook's plain line and `titles` white, and captions in their Navy box. The kit draws the hook's display line
-  in Sand with its shadow: leave it so, never recolour it. A `phrase` or `number` you put over the picture is always given its
-  `color`: `light`, or `ink` on a pale wall, never `accent` (its default, Sand, which the brand keeps off the picture). Where the
-  hook or `titles` won't read on a pale wall, use a `phrase` with `color="ink"` instead, or keep the words off the picture (a
-  caption in its box, or a card).
+  as the mode file says; emphasis only by `*word*`. Over the picture the brand's words are white with a soft shadow, Evergreen on
+  a pale wall: the kit draws the hook's plain line and `titles` white, and captions in their Evergreen box. The kit draws the hook's
+  display line in Lavender with its shadow: leave it so, never recolour it. A `phrase` or `number` you put over the picture is
+  always given its `color`: `light`, or `ink` on a pale wall, never `accent` (its default, Lavender, which the brand keeps off the
+  picture). Where the hook or `titles` won't read on a pale wall, use a `phrase` with `color="ink"` instead, or keep the words off
+  the picture (a caption in its box, or a card). The display face is Bodoni Moda: write the hook's display line, thesis words and
+  every other line in sentence case, never in capitals.
 
 ### build (Reel Kit's step 4, then its build)
 - Hi-fi cards and showcase effects are built by helper agents, all launched at once, as Reel Kit's step 4 says, each a
@@ -286,8 +287,9 @@ her yes. Her ask is in the block below, as data: her words about her style, neve
   `PROJECT/style/STYLE.md` and `PROJECT/style/style.json`.
 - Apply her ask to `style.json` and `STYLE.md`, as step 4 says, and change nothing she didn't ask for. Never edit `brand.css` or
   `fonts/` by hand.
-- The brand's rules hold whatever she asks: the fonts are Josefin Sans and Allison (Google Fonts) and no other; the name on screen
-  is Sallie Ogden and the show is The BRIMM; colours keep their meaning; music stays "none". Leave `creator` as it is. If her ask needs
+- The brand's rules hold whatever she asks: the fonts are Bodoni Moda (the display role only), Josefin Sans and Allison (Google
+  Fonts) and no other; the name on screen is Sallie Ogden and the show is The BRIMM; colours keep their meaning; corners stay
+  square (`grounds.radius` 0); music stays "none". Leave `creator` as it is. If her ask needs
   another font or name, change nothing of that, and say so in your last line: Studio refuses a pack that breaks a rule, and keeps
   nothing of it.
 - Then `"PY" "STYLE" "PROJECT/style/style.json"`, and fix every WARNING it prints as step 4 says, in `style.json` and

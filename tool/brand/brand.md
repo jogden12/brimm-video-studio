@@ -1,74 +1,78 @@
 # The BRIMM's brand
 
-For every video and graphic made in this project. It is The BRIMM's brand guide, with Josefin Sans in place of the guide's Sweet Sans Pro and Allison in place of its script, Sinthya. Where the two differ, this file wins.
+For every video and graphic made in this project. It is The BRIMM's design system, version 2.0 (DESIGN-2026, December 2026), made for video: Bodoni Moda for headlines, Josefin Sans in place of the brand guide's Sweet Sans Pro for every other word, and Allison in place of its script, Sinthya. Navy is discontinued as a primary colour (Jason, 15 Dec 2026): version 1.0's navy and sand are retired, and nothing new uses them. Where the two differ, this file wins.
 
 ## The brand
 
 - **The BRIMM** is Sallie Ogden's business strategy for women founders.
 - **The name on screen is Sallie Ogden.** Never "Sallie Holder", and never a logo that says it.
 - **The company's name is The BRIMM,** with BRIMM in capitals, in titles, captions and every word on screen. Whatever a transcript says, "Brim" or "brim" is BRIMM.
-- **The look:** light, airy and minimal, with white space. Backgrounds are mostly mist, smoke or dew. Navy carries the words.
+- **The look:** calm, premium and warm: Cream grounds, serif headlines, one Lavender accent, square edges, thin lines and a lot of room. Evergreen carries the words. No gradients, neon, glass, glows or emoji.
 
 ## Colours
 
 | Name | Hex | What it is for |
 |---|---|---|
-| Navy | `#1F2D42` | The brand's colour: words on light backgrounds, headlines, logos on light backgrounds, a solid title card |
-| Sand | `#C1AD97` | Boxes, shapes and lines. As words, only on navy |
-| Dune | `#CEBEAC` | Boxes, shapes and lines. As words, only on navy |
-| Mist | `#E8E3DA` | The usual background, and the box behind words over the picture |
-| Fog | `#5C6D7E` | Lines, outlines and quiet details. As words, only on smoke or white |
-| Light gray | `#9EA9B2` | Lines on dew, and outlines |
-| Dew | `#CED3D6` | A background |
-| Smoke | `#F8F7F5` | A background |
-| White | `#FFFFFF` | Words and logos on navy or over the picture. Not a background |
+| Evergreen | `#173B32` | The brand's colour: words on light grounds, headlines, logos on light grounds, a solid title card |
+| Pine | `#314F45` | A dark section; secondary words on Cream or Lilac |
+| Sage | `#ABBAAE` | A background; secondary words on Evergreen |
+| Cream | `#F4EFE6` | The usual background, and the box behind words over the picture; words on Evergreen or Pine |
+| Lilac | `#E4DCEF` | A soft background: panels, blocks that hold words |
+| Lavender | `#B9A6D8` | The one accent: shapes, thin lines, outlines, an arch behind a portrait. As words, only on Evergreen or Pine |
+| Plum | `#675A7C` | Accent words and figures on Cream or Lilac |
+| Peach | `#D9A992` | A small status tag ("Now enrolling"). Small areas only |
+| White | `#FFFFFF` | Words and logos on Evergreen, Pine or Plum, or over the picture. Not a background |
 
-The guide's secondary palette (blush, rose, forest, moss and sage) belongs to photographs: clothes, props, flowers. Never use it for words, backgrounds, shapes or lines.
+The secondary palette of the 2022 guide (blush, rose and moss) belongs to photographs: clothes, props, flowers. Never use it for words, backgrounds, shapes or lines.
 
 ### Words on colour
 
-- **Sand on light grounds (the Reel Kit style pack):** words and marks in sand use `#8A7358` on smoke, because `#C1AD97` fails there.
+Small words need a contrast of at least 4.5 to 1 (the WCAG formula). Colour never carries meaning on its own: pair it with a word or a sign.
 
-Small words need a contrast of at least 4.5 to 1 (the WCAG formula).
+- **Yes:** Evergreen on Cream (10.7), Lilac (9.2), Sage (6.1), Peach (5.9) or Lavender (5.6). Pine on Cream (7.9) or Lilac (6.8), for secondary words. Plum on Cream (5.5) or Lilac (4.7), for an accent word or a figure. White on Evergreen (12.3), Pine (9.0) or Plum (6.3). Cream on Evergreen (10.7) or Pine (7.9). Lilac (9.2), Sage (6.1), Peach (5.9) or Lavender on Evergreen (5.6).
+- **Large words only** (a headline, never a caption): Sage, Peach or Lavender on Pine (4.1 to 4.4).
+- **Never:** Lavender, Peach or Sage words on Cream or Lilac (all under 2); White or Cream words on Lavender, Peach or Sage (about 2); Plum words on Sage, Lavender, Peach or either green; Pine words on Sage.
+- **Over the picture:** white words with a soft shadow (`rgba(23, 59, 50, 0.45)`), or Evergreen words on a square Cream box. Never Lavender, Peach, Sage or Plum words over the picture.
 
-- **Yes:** navy on smoke (13.0), mist (10.9), dew (9.2), dune (7.7), sand (6.4) or light gray (5.8). White (13.9), mist (10.9), dune (7.7) or sand (6.4) on navy. Fog on smoke (5.0) or white (5.3), for secondary words.
-- **No:** fog on mist (4.2) or dew (3.5); navy on fog (2.6); white, mist or smoke on sand, dune, light gray or dew (1.1 to 2.4).
-- **Over the picture:** white words with a soft shadow, or navy words on a mist box with rounded corners. Never sand, dune, fog or light gray words over the picture.
+## Typefaces: Bodoni Moda, Josefin Sans and Allison
 
-## Typefaces: Josefin Sans and Allison
-
-Both are from Google Fonts, under the SIL Open Font License, and in this project's `assets/fonts/`. `index.html` already declares them.
+All three are from Google Fonts, under the SIL Open Font License, and in this project's `assets/fonts/`. `index.html` already declares them.
 
 | Face | CSS | File |
 |---|---|---|
+| Bodoni Moda Regular | `font-family: "Bodoni Moda"; font-weight: 400` | `BodoniModa-normal-400.ttf` |
+| Bodoni Moda Medium | `font-family: "Bodoni Moda"; font-weight: 500` | `BodoniModa-normal-500.ttf` |
+| Bodoni Moda Semibold | `font-family: "Bodoni Moda"; font-weight: 600` | `BodoniModa-normal-600.ttf` |
 | Josefin Sans Light | `font-family: "Josefin Sans"; font-weight: 300` | `josefin-sans-latin-300-normal.woff2` |
 | Josefin Sans Regular | `font-family: "Josefin Sans"; font-weight: 400` | `josefin-sans-latin-400-normal.woff2` |
-| Josefin Sans Regular Italic | `font-family: "Josefin Sans"; font-weight: 400; font-style: italic` | `josefin-sans-latin-400-italic.woff2` |
 | Josefin Sans Medium | `font-family: "Josefin Sans"; font-weight: 500` | `josefin-sans-latin-500-normal.woff2` |
 | Allison | `font-family: "Allison"; font-weight: 400` | `Allison-Regular.ttf` |
 
-- **Josefin Sans carries the words.** Allison is a script accent, used sparingly. No other typeface, and none from the network.
-- **One italic, and nothing bolder than Medium.** Regular Italic is the only slanted face: never slant another weight, and never make words heavier than Medium.
+- **Serif for the statement, sans for the detail.** Bodoni Moda sets headlines, titles, names and figures, in sentence case with no added letter spacing, and is never below 20px (on a 1080 frame it is always far larger) and never used for sentences, labels or captions. Its weight goes up as its size comes down: Regular for the biggest line, Medium for a headline, Semibold for a section title or a figure. Josefin Sans sets every other word. Allison is a script accent, used sparingly. No other typeface, and none from the network.
+- **Josefin Sans is never italic, and nothing is bolder than Semibold** (Josefin Sans: nothing bolder than Medium). The italic belongs to Bodoni Moda (the brand's Subtitle style, and pull quotes), and this project has no Bodoni Moda italic file yet: until it has, use the Line style instead, and never slant a face.
+- **Capitals belong to Josefin Sans:** the Label style only.
 
 ### Text styles
 
 | Style | Face | Case | Letter spacing | For |
 |---|---|---|---|---|
-| Headline | Josefin Sans Medium | Capitals | 0.10 em | Titles, title cards, a name in a lower third |
+| Display | Bodoni Moda Regular 400 | Sentence case | None | The one biggest line: a hook, a thesis |
+| Headline | Bodoni Moda Medium 500 | Sentence case | None | Titles, title cards, a name in a lower third |
+| Section | Bodoni Moda Semibold 600 | Sentence case | None | A smaller title, a chapter card |
+| Stat | Bodoni Moda Semibold 600 | As written | None | A figure: Plum on Cream or Lilac, Lavender on Evergreen or Pine |
 | Label | Josefin Sans Medium | Small capitals | 0.20 em | A step number, a word above a headline, a tag |
-| Line | Josefin Sans Regular | As written | None | A single line: a lower third's second line, a short statement |
-| Subtitle | Josefin Sans Regular Italic | As written | None | A subtitle under a headline, a quotation, a second voice |
+| Line | Josefin Sans Regular | As written | None | A single line: a lower third's second line, a short statement, a line under a headline |
 | Sentence | Josefin Sans Light | As written | None | Sentences and short paragraphs, with a line height of 1.35 |
 | Caption | Josefin Sans Medium | As spoken | None | Captions on Reels |
-| Accent | Allison | Lower case or title case | None | A word or two beside a headline, at least as large as the headline |
+| Accent | Allison | Lower case or title case | None | A word or two beside a headline, at 1.5em of the headline |
 
-A lower third: SALLIE OGDEN in the headline style, with a line under it in Regular. Allison goes on a plain background (mist, smoke, dew or navy), never straight over the picture, and at most once in a frame.
+A lower third: Sallie Ogden in Bodoni Moda (the Headline style, sentence case), with a line under it in Josefin Sans Regular (the Line style). Allison is set at 1.5em of the headline beside it, never below 40px, never in capitals and never a sentence, at most once in a frame, and only on a plain ground (Cream, Lilac, Sage, Evergreen or Pine), never straight over the picture.
 
 ## Logos
 
 The logos chosen for this project are in `assets/logos/`, where it has them; their names say which mark and which colour. The marks are the wordmark (THE BRIMM on one line, the primary logo), the stacked wordmark (THE above BRIMM), the monogram (a B inside a ring of THE BRIMM) and the stamp (a ring of THE BRIMM around plain circles).
 
-- Navy on light backgrounds; white on navy or over the picture.
+- Evergreen on light grounds (Cream, Lilac, Sage, Lavender or Peach); white on Evergreen, Pine or Plum, or over the picture.
 - The wordmark for wide frames and end cards; the stacked logo for upright frames. These two carry the brand.
 - The circle logos, the monogram and the stamp, are used only sparingly (Jason, 15 Dec 2026): not as the everyday corner mark, and at most once in a video, where nothing else fits. They stay in the kit and are never deleted.
 - One logo in a frame, with clear space around it. Never stretch, squash, rotate, crop, recolour or outline a logo, and never give it a shadow or a glow.
@@ -76,10 +80,10 @@ The logos chosen for this project are in `assets/logos/`, where it has them; the
 
 ## Shapes, lines and backgrounds
 
-- **Shapes:** a circle, an arch, a rounded square, a rounded rectangle and an oval: photo frames, blocks that hold words, or thin outlines.
-- **A box that holds words:** corners rounded to 15% of its height, and padding of about one and a half capital heights.
-- **Lines:** thin, and at most three in a graphic, each a shade darker than its background: light gray on dew, sand on mist, mist on smoke.
-- **Backgrounds:** mist, smoke or dew, and navy for a bold title card. A subtle texture is fine; a busy pattern is not.
+- **Shapes:** square corners (0px) for every box: photo frames, panels, cards, boxes that hold words, tags and buttons. Curves only in three places: an arch behind a cut-out portrait (Lavender on a light ground), a full circle, and a thin arc outline that runs off the edge.
+- **A box that holds words:** square, with padding of about one and a half capital heights.
+- **Lines:** 1px, and at most three in a graphic: Lavender on Cream, Evergreen or Pine; Evergreen on Lilac; Cream on Pine.
+- **Backgrounds:** Cream, Lilac or Sage; Evergreen for a title card; Pine for a dark section. A subtle texture is fine; a busy pattern is not.
 - **End cards:** An end card starts after the last words are said, never over them, and it never cuts the recording: the video runs to its end, and the card follows it.
 - **Upright frames** (1080 by 1920: a Reel, an upright main video, an upright explainer, a Reel Kit edit). These places replace HyperFrames' own for a portrait frame.
   - Nothing to read above 15% down (288 px) or below 82% (1574 px), or nearer either side than 8% (86 px).
