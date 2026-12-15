@@ -15,13 +15,15 @@
 // A Mac may also watch a drop folder of its own, picked on it (dropPath, whatever the file says of the import, since every import is
 // light): --drop-folder, checked by dropFolderFault. The settings also hold the exports folder it looks in besides Downloads
 // (exportsPath, --exports-folder, checked by exportsFolderFault), and --switch-back goes back to a drop folder in Dropbox. Where a folder is, in Finder's words,
-// and whether it is in a cloud folder are found here too.
+// and whether it is in a cloud folder are found here too. The settings may also name the design file Studio takes the style from
+// (designFile, --design-file, a whole path to a .md file that need not be there yet); with none named, designFileOf gives DESIGN-2026.md
+// in BRIMM Marketing Assets › 2026 BRIMM design, beside BRIMM Video.
 //
 //   node settings.js write --machine "<this Mac>" --root "<path to BRIMM Video>" --checkout "<path to BRIMM Video Studio>"
-//                          [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--drop-folder "<path>"] [--exports-folder "<whole path>"] [--switch-back] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven]
+//                          [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--drop-folder "<path>"] [--exports-folder "<whole path>"] [--switch-back] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven] [--design-file "<whole path to a .md file>"]
 //   node settings.js plan --machine "<this Mac>" --root "<path to BRIMM Video>" --checkout "<path to BRIMM Video Studio>"
-//                         [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--drop-folder "<path>"] [--exports-folder "<whole path>"] [--switch-back] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven]
-//   node settings.js set [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--exports-folder "<whole path>"] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven]
+//                         [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--drop-folder "<path>"] [--exports-folder "<whole path>"] [--switch-back] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven] [--design-file "<whole path to a .md file>"]
+//   node settings.js set [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--exports-folder "<whole path>"] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven] [--design-file "<whole path to a .md file>"]
 //   node settings.js sessions --teachings on --cli-account <email> --app-account <email>
 //   node settings.js sessions --teachings off
 //   node settings.js show
@@ -115,6 +117,10 @@ export function statusFoldersOf(s, home) {
 }
 /** Where HyperFrames' exports are looked for besides Downloads: the settings' exportsPath, else Downloads. */
 export const exportsFolderOf = (s, home) => (typeof s?.exportsPath === "string" ? s.exportsPath : downloadsFolder(home));
+/** The design file Studio takes the style from (spec 2026-12-15-style-from-design-file-design): the settings' designFile, else
+    DESIGN-2026.md in BRIMM Marketing Assets › 2026 BRIMM design, beside BRIMM Video. BRIMM Video is …/The BRIMM DB/BRIMM Video on
+    every Mac, so that is where each Mac whose Dropbox sees The BRIMM DB finds it. Nothing here looks at it: it need not be there. */
+export const designFileOf = (s) => (typeof s?.designFile === "string" ? s.designFile : join(dirname(s.root), "BRIMM Marketing Assets", "2026 BRIMM design", "DESIGN-2026.md"));
 /** The exports folder in Finder's words when it is not Downloads (told apart by real path: on the Mac Studio Downloads is a link), else "". */
 export const exportsWords = (s, home) => {
   const folder = exportsFolderOf(s, home);
@@ -172,7 +178,8 @@ const isSet = (value) => value !== undefined && value !== null;
 /** What is wrong with this Mac's settings, in plain words: "" when nothing is. The settings of the switch (import, readings,
     handoffVersion, drop and sessionTeachings) and of her folder's lock (lock, web, zoomFolder, proxyPort, studioNode, studioAllow
     and userDeny, the note that `user-deny` added her user settings' deny rules) need not be there, and are checked when they are;
-    one of the lock's that is null is not set. */
+    one of the lock's that is null is not set. So is the design file (designFile), a whole path to a .md file when it is set: only
+    its name is checked here, since the file need not be there yet. */
 export function settingsFault(s) {
   if (!s || typeof s !== "object" || Array.isArray(s) || s.version !== 1) return "they are not version 1 of BRIMM Video Studio's settings";
   const fault = machineFault(s.machine);
@@ -185,6 +192,8 @@ export function settingsFault(s) {
   if (s.drop !== undefined && s.drop !== "Unedited Video" && s.drop !== "Drop") return 'the drop folder must be "Unedited Video" or "Drop"';
   if (isSet(s.dropPath) && (typeof s.dropPath !== "string" || !isAbsolute(s.dropPath))) return "the path to the drop folder is not a whole path";
   if (isSet(s.exportsPath) && (typeof s.exportsPath !== "string" || !isAbsolute(s.exportsPath))) return "the path to the exports folder is not a whole path";
+  if (isSet(s.designFile) && (typeof s.designFile !== "string" || !isAbsolute(s.designFile))) return "the path to the design file is not a whole path";
+  if (isSet(s.designFile) && !s.designFile.endsWith(".md")) return "the design file is not a .md file";
   if (s.sessionTeachings !== undefined && s.sessionTeachings !== null && s.sessionTeachings !== false && !teachingsWhole(s.sessionTeachings)) {
     return "the setting for teachings from sessions is neither off (null or false) nor what node settings.js sessions --teachings on writes";
   }
@@ -343,7 +352,7 @@ export function writeSettings(home, fields, remove = []) {
 const HELP = `This Mac's settings for episodes, kept in ~/Library/Application Support/BRIMM Video/settings.json.
 
   node settings.js write --machine "<this Mac>" --root "<path to BRIMM Video>" --checkout "<path to BRIMM Video Studio>"
-                               [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--drop-folder "<path>"] [--exports-folder "<whole path>"] [--switch-back] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven]
+                               [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--drop-folder "<path>"] [--exports-folder "<whole path>"] [--switch-back] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven] [--design-file "<whole path to a .md file>"]
                                write them, as install.sh --machine does, and say where. The settings of the switch that it
                                is told are written with them, read as set reads them, and any setting it is not told is
                                kept. It refuses a value that will not do. Unlike set it changes the drop folder watched
@@ -368,7 +377,7 @@ const HELP = `This Mac's settings for episodes, kept in ~/Library/Application Su
                                a Mac has marked, nor a folder inside one. On a Mac with a drop folder of its own, --drop goes
                                back to one in Dropbox only with --switch-back
   node settings.js plan --machine "<this Mac>" --root "<path to BRIMM Video>" --checkout "<path to BRIMM Video Studio>"
-                               [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--drop-folder "<path>"] [--exports-folder "<whole path>"] [--switch-back] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven]
+                               [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--drop-folder "<path>"] [--exports-folder "<whole path>"] [--switch-back] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven] [--design-file "<whole path to a .md file>"]
                                say what write would write, whole, as JSON, but for the emails of the accounts of the
                                teachings from sessions, shown as (not shown), and then the import it will be (always light),
                                the drop folder as it is now and as it will be, and the exports folder it will be, a line
@@ -376,14 +385,17 @@ const HELP = `This Mac's settings for episodes, kept in ~/Library/Application Su
                                which) and whether macOS may ask about reading it; and, when the folder watched changes, the
                                old one's whole path; or why it would refuse it. Nothing is written. install.sh asks this
                                before it changes anything
-  node settings.js set [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--exports-folder "<whole path>"] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven]
+  node settings.js set [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--exports-folder "<whole path>"] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven] [--design-file "<whole path to a .md file>"]
                                change the settings of the switch to the light import, and say what changed. Any other
                                setting is kept. It does not change the drop folder: it is switched by the installer, which
                                makes the new folder, marks it and points the import at it, after it has checked the old one.
                                A change of it is refused, and nothing is changed: it says the installer's line that shows
                                what the switch would do. --mode dev marks this Mac as Jason's development Mac, which the app
                                never takes over; --mode off takes the mark away. --updates early makes this Mac take a new
-                               version as soon as it is published, and proven once it is promoted.
+                               version as soon as it is published, and proven once it is promoted. --design-file names the
+                               design file Studio takes the style from: a whole path to a .md file, which need not be there
+                               yet (Dropbox may not have it). With none named, it is DESIGN-2026.md in
+                               BRIMM Marketing Assets › 2026 BRIMM design, beside BRIMM Video.
   node settings.js sessions --teachings on --cli-account <email> --app-account <email>
                                record that Jason has checked that the setting letting Anthropic train on chats is off on
                                both accounts that touch a session, the one the claude command is signed in to and the one
@@ -934,6 +946,11 @@ export const SETTABLE = {
   "--updates": {
     field: "updates", takes: "early or proven", read: (v) => (v === "early" || v === "proven" ? v : undefined), said: String,
     otherwise: "proven", subject: "This Mac's updates", be: "are", was: "they were"
+  },
+  // Only the path is checked, never the file: it need not be there yet (Dropbox may not have it).
+  "--design-file": {
+    field: "designFile", takes: '"<whole path to a .md file>"', read: (v) => (isAbsolute(v) && v.endsWith(".md") ? v : undefined), said: String,
+    otherwise: "DESIGN-2026.md in BRIMM Marketing Assets › 2026 BRIMM design, beside BRIMM Video", subject: "The design file", be: "is", was: "it was"
   }
 };
 
@@ -1085,8 +1102,8 @@ function sessions(home, rest, say, now, build) {
   }
 }
 
-/** `show`: the settings, with the folders found from them, or why there are none. The settings of the switch, and those of her
-    folder's lock but the node it was written with, are said when the file has them, but not the two accounts the teachings from sessions were turned on for, each said as "(not shown)":
+/** `show`: the settings, with the folders found from them, or why there are none. The settings of the switch, the design file, and
+    those of her folder's lock but the node it was written with, are said when the file has them, but not the two accounts the teachings from sessions were turned on for, each said as "(not shown)":
     what this prints may reach a chat, and an account's email is not to. `sessions --teachings on` says them once, to Jason,
     who typed them. */
 function show(home, say, now, build) {
@@ -1119,6 +1136,7 @@ function show(home, say, now, build) {
   if (s.app !== undefined) say(`  The editing app:  ${s.app}`);
   if (s.appHandover !== undefined) say(`  Her chat handed to the app:  ${s.appHandover ? "on" : "off"}`);
   if (s.updates !== undefined) say(`  Updates:  ${s.updates}`);
+  if (isSet(s.designFile)) say(`  The design file:  ${s.designFile}`);
   return 0;
 }
 

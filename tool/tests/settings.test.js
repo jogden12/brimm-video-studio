@@ -12,7 +12,7 @@ import { studioFolder, studioFiles, openSettingsOf, workshopFolder, ALLOW_DEFAUL
 import { claudeDirName, realOf } from "../places.js";
 import { chatHeld } from "../held.js";
 import { heldFolder } from "../scan.js";
-import { settingsFile, dropFolder, episodesFolder, importingFolder, workFolder, runsFolder, episodeWork, writtenFile, pendingFolder, machineFault, settingsFault, readSettings, writeSettings, settingsMain, lightImport, teachingsOn, teachingsLapsed, SETTABLE, WRITTEN, lockOf, webOf, appOf, appHandoverOn, devMarked, updatesOf, DEV_REFUSAL, zoomFolderOf, studioAllowOf, proxyPortOf, studioNodeOf, effectiveLock, factsOf, isLocal, defaultDropFolder, dropFolderOf, episodeFilesFolder, importingFolderOf, statusFoldersOf, exportsFolderOf, exportsWords, cloudFolder, folderWords, dropFolderFault, exportsFolderFault, needsFilesAccess, transcriptFolders } from "../settings.js";
+import { settingsFile, dropFolder, episodesFolder, importingFolder, workFolder, runsFolder, episodeWork, writtenFile, pendingFolder, machineFault, settingsFault, readSettings, writeSettings, settingsMain, lightImport, teachingsOn, teachingsLapsed, SETTABLE, WRITTEN, lockOf, webOf, appOf, appHandoverOn, devMarked, updatesOf, DEV_REFUSAL, zoomFolderOf, studioAllowOf, proxyPortOf, studioNodeOf, effectiveLock, factsOf, isLocal, defaultDropFolder, dropFolderOf, episodeFilesFolder, importingFolderOf, statusFoldersOf, exportsFolderOf, designFileOf, exportsWords, cloudFolder, folderWords, dropFolderFault, exportsFolderFault, needsFilesAccess, transcriptFolders } from "../settings.js";
 import { isMedia } from "../lib.js";
 import { watched } from "./watched-fs.js";
 import { UNQUOTABLE_NODES, UNQUOTABLE_CHECKOUTS, NODE_FAULT, CHECKOUT_FAULT } from "./guard-cases.js";
@@ -3799,5 +3799,123 @@ describe("each Mac's updates (distribution, Phase 1)", () => {
     assert.deepEqual(t.said.slice(0, -1), before);
     assert.equal(t.said.at(-1), "  Updates:  proven");
     t.done();
+  });
+});
+
+describe("the design file Studio takes the style from (spec 2026-12-15-style-from-design-file-design)", () => {
+  const AT = new Date("2026-12-15T10:00:00-05:00");
+  /** Where a Mac whose BRIMM Video is ROOT finds the design file when its settings name none: beside BRIMM Video, in The BRIMM DB. */
+  const BESIDE = "/Users/sallie/Library/CloudStorage/Dropbox/The BRIMM DB/BRIMM Marketing Assets/2026 BRIMM design/DESIGN-2026.md";
+  /** A design file named in a test. It is nowhere: the setting need not be there when it is set, since Dropbox may not have it yet. */
+  const NAMED = "/abs/DESIGN-2027.md";
+  /** What the design file is, in set's words, while the settings name none. */
+  const UNNAMED = "DESIGN-2026.md in BRIMM Marketing Assets › 2026 BRIMM design, beside BRIMM Video";
+  /** A Mac with settings, the command line told what time it is, and the settings file's text as it is held. */
+  function mac() {
+    const t = setup();
+    writeSettings(t.home, t.given);
+    return { ...t, run: (...argv) => settingsMain(argv, { home: t.home, say: (line) => t.said.push(line), now: AT }), held: () => readFileSync(settingsFile(t.home), "utf8") };
+  }
+
+  it("is DESIGN-2026.md in BRIMM Marketing Assets › 2026 BRIMM design, beside BRIMM Video, when the settings name none, and the one they name otherwise", () => {
+    const given = { version: 1, machine: "Mac Studio", root: ROOT, checkout: CHECKOUT };
+    assert.equal(designFileOf(given), BESIDE);
+    assert.equal(designFileOf({ ...given, designFile: null }), BESIDE);
+    // Beside BRIMM Video by whatever path this Mac reaches The BRIMM DB.
+    assert.equal(designFileOf({ ...given, root: "/Users/jason/Dropbox/The BRIMM DB/BRIMM Video" }), "/Users/jason/Dropbox/The BRIMM DB/BRIMM Marketing Assets/2026 BRIMM design/DESIGN-2026.md");
+    assert.equal(designFileOf({ ...given, designFile: NAMED }), NAMED);
+  });
+  it("is a whole path to a .md file when the settings name one, and anything else is a fault, said in one line", () => {
+    const t = setup();
+    const given = { version: 1, ...t.given };
+    const notWhole = "the path to the design file is not a whole path";
+    const notMd = "the design file is not a .md file";
+    assert.equal(settingsFault({ ...given, designFile: NAMED }), "");
+    assert.equal(settingsFault({ ...given, designFile: null }), "", "null is not set, as for the other paths");
+    for (const designFile of ["DESIGN-2027.md", "2026 BRIMM design/DESIGN-2027.md", "~/DESIGN-2027.md", "", 2027, true, [NAMED], { path: NAMED }]) {
+      assert.equal(settingsFault({ ...given, designFile }), notWhole, JSON.stringify(designFile));
+    }
+    for (const designFile of ["/abs/DESIGN-2027.txt", "/abs/DESIGN-2027", "/abs/DESIGN-2027.md/", "/abs/DESIGN-2027.MD", "/abs/DESIGN-2027.md.download"]) {
+      assert.equal(settingsFault({ ...given, designFile }), notMd, designFile);
+    }
+    // Settings written by hand with one that will not do are not read, and say why in one line.
+    const file = settingsFile(t.home);
+    mkdirSync(dirname(file), { recursive: true });
+    for (const [designFile, why] of [["DESIGN-2027.md", notWhole], ["/abs/DESIGN-2027.txt", notMd]]) {
+      writeFileSync(file, JSON.stringify({ ...given, designFile }));
+      assert.deepEqual(readSettings(t.home), { why: `This Mac's settings could not be read (${file}: ${why}).` }, designFile);
+    }
+    t.done();
+  });
+  it("set --design-file names it without looking at it (it need not be there yet), says what changed, and keeps the rest", async () => {
+    const t = mac();
+    const { result, calls } = await watched(() => t.run("set", "--design-file", NAMED), { names: ["existsSync", "statSync", "lstatSync", "readdirSync", "readFileSync", "realpathSync"] });
+    assert.equal(result, 0, t.said.join("\n"));
+    assert.deepEqual(t.said, [`The design file is now ${NAMED} (it was ${UNNAMED}).`, `Written: ${settingsFile(t.home)}`]);
+    assert.deepEqual(calls.filter(({ path }) => path.startsWith("/abs")), [], "the design file is not looked at");
+    assert.equal(existsSync(NAMED), false);
+    assert.deepEqual(readSettings(t.home).settings, { version: 1, machine: "Mac Studio", root: ROOT, checkout: CHECKOUT, designFile: NAMED });
+    t.said.length = 0;
+    assert.equal(t.run("set", "--design-file", NAMED), 0);
+    assert.deepEqual(t.said, [`The design file is ${NAMED} already.`]);
+    t.said.length = 0;
+    assert.equal(t.run("set", "--design-file", "/Users/sallie/Dropbox/DESIGN-2028.md"), 0);
+    assert.deepEqual(t.said, [`The design file is now /Users/sallie/Dropbox/DESIGN-2028.md (it was ${NAMED}).`, `Written: ${settingsFile(t.home)}`]);
+    t.done();
+  });
+  it("set --design-file refuses a path that is not whole, or not a .md file, and writes nothing", () => {
+    const t = mac();
+    const before = t.held();
+    for (const path of ["DESIGN-2027.md", "~/DESIGN-2027.md", "/abs/DESIGN-2027.txt", "/abs/DESIGN-2027", "/abs/DESIGN-2027.md/"]) {
+      t.said.length = 0;
+      assert.equal(t.run("set", "--design-file", path), 1, path);
+      assert.deepEqual(t.said, ['Not changed: --design-file takes "<whole path to a .md file>".'], path);
+      assert.equal(t.held(), before, path);
+    }
+    t.done();
+  });
+  it("show names the design file only when the settings name one", () => {
+    const t = mac();
+    assert.equal(t.run("show"), 0);
+    const before = [...t.said];
+    assert.ok(!before.some((line) => line.startsWith("  The design file:")), before.join("\n"));
+    // Null is not set, as for the other paths.
+    writeSettings(t.home, { designFile: null });
+    t.said.length = 0;
+    assert.equal(t.run("show"), 0);
+    assert.deepEqual(t.said, before);
+    assert.equal(t.run("set", "--design-file", NAMED), 0);
+    t.said.length = 0;
+    assert.equal(t.run("show"), 0);
+    assert.deepEqual(t.said.slice(0, -1), before);
+    assert.equal(t.said.at(-1), `  The design file:  ${NAMED}`);
+    t.done();
+  });
+  it("write and plan take --design-file as set does, and refuse what set refuses", async () => {
+    const t = mac();
+    const told = ["--machine", "Mac Studio", "--root", ROOT, "--checkout", CHECKOUT];
+    assert.equal(await t.run("plan", ...told, "--design-file", NAMED), 0, t.said.join("\n"));
+    assert.equal(JSON.parse(t.said[0]).designFile, NAMED);
+    assert.equal(readSettings(t.home).settings.designFile, undefined, "plan writes nothing");
+    t.said.length = 0;
+    assert.equal(await t.run("write", ...told, "--design-file", NAMED), 0, t.said.join("\n"));
+    assert.equal(readSettings(t.home).settings.designFile, NAMED);
+    const before = t.held();
+    for (const command of ["plan", "write"]) {
+      for (const path of ["DESIGN-2027.md", "/abs/DESIGN-2027.txt"]) {
+        t.said.length = 0;
+        assert.equal(await t.run(command, ...told, "--design-file", path), 1, `${command} ${path}`);
+        assert.deepEqual(t.said, ['Not written: --design-file takes "<whole path to a .md file>".'], `${command} ${path}`);
+        assert.equal(t.held(), before, `${command} ${path}`);
+      }
+    }
+    t.done();
+  });
+  it("is named in the help of set, which says where it is while none is named", () => {
+    const t = setup();
+    assert.equal(t.asked("--help"), 0);
+    t.done();
+    const help = t.said[0].replace(/\s+/g, " ");
+    assert.ok(help.includes(`--design-file names the design file Studio takes the style from: a whole path to a .md file, which need not be there yet (Dropbox may not have it). With none named, it is ${UNNAMED}.`), help);
   });
 });
