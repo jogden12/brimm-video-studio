@@ -257,7 +257,7 @@ describe("her Reel Kit style pack in Dropbox", () => {
     assert.match(packDiff({ settings: w.settings, shipped: w.shipped })[0], /no Reel Kit style folder/);
   });
 
-  it("refuses a font from neither Google Fonts nor Adobe Fonts", () => {
+  it("refuses a font outside the brand's Google Fonts", () => {
     const w = world();
     assert.equal(syncPack({ settings: w.settings, home: w.home, shipped: w.shipped }), "");
     const her = herPack(w.settings);

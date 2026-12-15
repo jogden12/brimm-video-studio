@@ -63,7 +63,7 @@ Libraries with no CLI of their own: `studio.js` (her folder: strict lock and ope
 - **Mac app support:** `build.js`, `build-helpers.js`, `helpers.js` (`HELPERS`: faces, progress, uploaded, online-only, read-through), `update-check.js`, `busy.js`, `set-up.js`, `run-lock.js`, `upkeep.js`, `upkeep-record.js`, `health.js`, `health-status.js`, `health-guard.js`, `health-pipeline.js`, `health-upkeep.js`, `take-over.js`, `take-over-copies.js`, `take-over-swap.js` (below, "Releases, silent updates and Studio Check").
 - **Swift helpers** (compiled as `brimm-<name>` in installed mode; run with `swift` in dev): `faces.swift`, `progress.swift`, `uploaded.swift`, `online-only.swift`, `read-through.swift`.
 - **Copies from brimm-operations** (each names its source in its first line; kept in step by hand): `lib.js` (from `transcribe/lib.js`), `run.js` (from `transcribe/transcribe.js`: the program runner and lock), `shared/answers.js`, `shared/transcript.js`, `shared/show.js`, `shared/text.js` (from its `app/src/`).
-- **Other:** `brand/` (brand.md, fonts), `vendor/gsap.min.js`, `hyperframes.pin.json`, `whisper-model.pin.json`, `reel-kit.pin.json`.
+- **Other:** `brand/` (`brand.md`, The BRIMM's design system 2.0 made for video; `fonts/`, Bodoni Moda, Josefin Sans and Allison from Google Fonts with their OFL texts; `reel-kit/`, the starting style pack), `vendor/gsap.min.js`, `hyperframes.pin.json`, `whisper-model.pin.json`, `reel-kit.pin.json`.
 
 ## Her folder (`tool/studio/`)
 

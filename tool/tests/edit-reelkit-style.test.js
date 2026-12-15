@@ -188,7 +188,7 @@ describe("changing her style in chat", () => {
     assert.deepEqual((await style(w, ["back"])).said, [STYLE_SAY.noBackups]);
   });
 
-  it("refuses a change that names a font from neither Google Fonts nor Adobe Fonts, and keeps nothing", async () => {
+  it("refuses a change that names a font outside the brand's Google Fonts, and keeps nothing", async () => {
     const w = world();
     const before = filesOf(w.her);
     assert.equal((await style(w, ["change", "Use Comic Sans for the captions."])).code, 0);

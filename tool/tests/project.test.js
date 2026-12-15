@@ -47,7 +47,7 @@ const REELS = [{
 }];
 const ID = "2026-10-14-mac-studio-3fa9c1";
 const CLI = "/Users/sallie/BRIMM Video Work/.toolchain/hyperframes-0.8.208/node_modules/hyperframes/bin/hyperframes.mjs";
-const LOGOS = ["/Users/sallie/Dropbox/BRIMM Video/Assets/Logos/the-brimm-stacked-navy.svg", "/Users/sallie/Dropbox/BRIMM Video/Assets/Logos/the-brimm-stacked-white.svg"];
+const LOGOS = ["/Users/sallie/Dropbox/BRIMM Video/Assets/Logos/the-brimm-stacked-evergreen.svg", "/Users/sallie/Dropbox/BRIMM Video/Assets/Logos/the-brimm-stacked-white.svg"];
 
 const main = (over = {}) => ({
   kind: "main", name: "Pricing talk", part: "main", id: ID, facts: FACTS, words: WORDS, spellings: [["Hormozy", "Hormozi"]], plan: PLAN, reels: REELS,
@@ -1261,7 +1261,7 @@ describe("the reference pictures a project holds (PR H3)", () => {
 
 describe("the file set of each kind of project (5.2)", () => {
   const common =[".claude/settings.json", "AGENTS.md", "CLAUDE.md", ...FONTS, "brimm/brand.md", "brimm/facts.json", "hyperframes.json", "index.html", "media/recording.mp4", "meta.json", "node_modules/.bin/hyperframes", "package.json", "transcript.json", "vendor/gsap.min.js"];
-  const logos = ["assets/logos/the-brimm-stacked-navy.svg", "assets/logos/the-brimm-stacked-white.svg"];
+  const logos = ["assets/logos/the-brimm-stacked-evergreen.svg", "assets/logos/the-brimm-stacked-white.svg"];
   const sorted = (paths) => [...paths].sort();
   it("is exactly this for a main project", () => {
     assert.deepEqual(sorted(projectFiles(main()).keys()), sorted([...common, ...logos, "brimm/cut-suggestions.json", "brimm/graphic-cues.json", "brimm/reel-suggestions.json", "brimm/spellings.json"]));
