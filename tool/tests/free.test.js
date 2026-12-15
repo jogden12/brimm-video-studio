@@ -23,7 +23,7 @@ const CLIP = "Session clip 1 3fa9c1";
 const UNLISTED = "Pricing talk main 9 3fa9c1";
 const NOTHING = "There is nothing to take away for Pricing talk on this Mac.";
 /** The last line, when the video of a Reel's project or of a kept project is left where it is: nothing can make it again yet. */
-const STAYS = "The video of a Reel, or of a project kept for an earlier kind, stays: it can't be made again yet.";
+const STAYS = "The video of a Reel, or of a project kept for an earlier kind, stays: it is small, and it might not be made again as it was.";
 /** What an export leaves in a project's renders: where it went. */
 const META = "{\"exportedTo\":\"somewhere\"}";
 /** Nothing she reads holds a path, a flag or the name of a command. */
