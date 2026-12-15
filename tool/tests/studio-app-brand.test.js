@@ -87,6 +87,26 @@ describe("the app's windows, version 2.0", () => {
     for (const name of VIEWS) assert.doesNotMatch(codeOf(source(name)), /RoundedRectangle|cornerRadius/, `${name} rounds a box`);
   });
 
+  it("every other button is square, outlined 1px in the strong line colour, and the window and the Uninstall sheet give it to theirs", () => {
+    const button = topLevel(setup, "struct SecondaryButtonStyle");
+    for (const want of ["@Environment(\\.isEnabled)", "Rectangle().stroke(Brand.lineStrong, lineWidth: 1)", "Brand.text", "0.45"]) {
+      assert.ok(button.includes(want), want);
+    }
+    for (const name of ["struct RootView", "struct UninstallSheet"]) {
+      assert.ok(topLevel(status, name).includes(".buttonStyle(SecondaryButtonStyle())"), name);
+    }
+  });
+
+  it("a field is square: plain, on the field colour, with a 1px strong line, never the system's rounded border", () => {
+    for (const name of VIEWS) assert.doesNotMatch(codeOf(source(name)), /\.roundedBorder/, `${name} rounds a field`);
+    const field = topLevel(setup, "extension View");
+    for (const want of ["func brandField()", ".textFieldStyle(.plain)", ".background(Brand.field)", "Rectangle().stroke(Brand.lineStrong, lineWidth: 1)"]) {
+      assert.ok(field.includes(want), want);
+    }
+    const question = topLevel(setup, "struct QuestionView");
+    assert.equal((question.match(/\.brandField\(\)/g) ?? []).length, 2, "both of a question's fields");
+  });
+
   it("the side list is Evergreen with Cream words, Sage for waiting rows and a Pine row for the current step", () => {
     const list = topLevel(setup, "struct StepList");
     for (const want of [

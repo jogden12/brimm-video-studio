@@ -138,8 +138,9 @@ describe("index.html (5.2, F4)", () => {
     assert.match(html, /font-family: "Josefin Sans"/);
     for (const w of [400, 500, 600]) assert.ok(html.includes(`@font-face { font-family: "Bodoni Moda"; src: url("assets/fonts/BodoniModa-normal-${w}.ttf") format("truetype"); font-weight: ${w}; font-style: normal; }`), `Bodoni Moda ${w}`);
     assert.doesNotMatch(html, /font-style: italic/, "Josefin Sans is never italic");
-    // Headlines are Bodoni Moda (brand version 2.0), sentence case, with no added tracking.
-    assert.match(html, /h1,\s*h2,\s*h3 \{\s*font-family: "Bodoni Moda", Georgia, serif;\s*font-weight: 500;\s*letter-spacing: 0;\s*\}/);
+    // Headlines are Bodoni Moda (brand version 2.0), sentence case, with no added tracking; a section title (h3) is Semibold, since
+    // Bodoni's weight goes up as its size comes down, and is never below 20px.
+    assert.match(html, /h1,\s*h2,\s*h3 \{\s*font-family: "Bodoni Moda", Georgia, serif;\s*font-weight: 500;\s*letter-spacing: 0;\s*\}\s*h3 \{\s*font-weight: 600;\s*font-size: max\(20px, 1\.17em\);\s*\}/);
   });
 });
 
@@ -502,7 +503,9 @@ describe("a Reel's page: upright, 1080 by 1920, and cropped on the speaker (Jaso
         assert.match(rule, /Josefin Sans/);
         assert.match(rule, /Google Fonts/);
         assert.match(rule, /white with a soft shadow, or Evergreen on a square Cream box/);
-        assert.match(rule, /Lavender words go only on Evergreen or Pine/);
+        // Lavender on Pine is 4.1:1, for large words only, never a caption (brand.md): the caption box is Evergreen.
+        assert.match(rule, /Lavender words go only on Evergreen\./);
+        assert.doesNotMatch(rule, /Pine/);
         assert.doesNotMatch(rule, /navy|mist|sand|rounded/i);
         assert.match(rule, /BRIMM/);
         assert.doesNotMatch(rule, /\bBrimm\b/);
@@ -1375,9 +1378,11 @@ describe("the notes for the agent (5.4)", () => {
     for (const files of [projectFiles(main()), projectFiles(reel()), projectFiles(clip())]) {
       const line = files.get("CLAUDE.md").split("\n").find((l) => l.startsWith("- **The brand.**"));
       assert.match(line, /Bodoni Moda for headlines, Josefin Sans for other words and Allison for an accent/);
+      assert.match(line, /Bodoni Moda is never set below 20px\./);
       assert.match(line, /Sallie Ogden/);
     }
     assert.match(projectFiles(main()).get("CLAUDE.md"), /Bodoni Moda, Josefin Sans and Allison/);
+    assert.match(sharedRules().split("\n").find((l) => l.startsWith("- **The brand.**")), /Bodoni Moda for headlines[^\n]*Bodoni Moda is never set below 20px\./);
     for (const files of [projectFiles(main()), projectFiles(reel()), projectFiles(clip())]) assert.doesNotMatch(files.get("CLAUDE.md"), /\bnavy\b|\bmist\b/i);
   });
   it("begin a session clip's notes with its own rules", () => {

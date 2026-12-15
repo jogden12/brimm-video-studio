@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brandColours } from "../reel-kit-style.js";
+import { BOARD_RULES, SHOWCASE_NOTE, brandBoard } from "../style-board.js";
 
 const BRAND = join(dirname(fileURLToPath(import.meta.url)), "..", "brand");
 const brand = readFileSync(join(BRAND, "brand.md"), "utf8");
@@ -93,5 +94,100 @@ describe("the brand's Bodoni Moda files", () => {
     assert.match(ofl, /^Copyright 2020 The Bodoni Moda Project Authors \(https:\/\/github\.com\/indestructible-type\/Bodoni\)/);
     assert.match(ofl, /SIL OPEN FONT LICENSE Version 1\.1/);
     assert.doesNotMatch(ofl, /Allison/, "the Bodoni Moda licence names its own authors, not Allison's");
+  });
+});
+
+describe("brand.md's last words of version 2.0 (review, 15 Dec)", () => {
+  it("gives Allison in lower case only, as DESIGN-2026's Script style does", () => {
+    assert.match(brand, /\| Accent \| Allison \| Lower case \| None \|/);
+    assert.doesNotMatch(brand, /title case/i);
+  });
+  it("says where each typeface's files come from: Josefin Sans' are the @fontsource package's, not Google Fonts' own", () => {
+    const type = section("## Typefaces", "### Text styles");
+    assert.doesNotMatch(type, /All three are from Google Fonts/);
+    assert.match(type.replace(/\s+/g, " "), /Josefin Sans as the @fontsource\/josefin-sans 5\.3\.0 package's WOFF2 files/);
+  });
+  it("holds no Josefin Sans italic file: Josefin Sans is never italic", () => {
+    assert.ok(!existsSync(join(BRAND, "fonts", "josefin-sans-latin-400-italic.woff2")));
+  });
+});
+
+/** A colour as CSS writes it on the board: a hex, a var() of another token, or a color-mix in srgb of two hexes. */
+function rgbOf(value, tokens, depth = 0) {
+  assert.ok(depth < 8 && typeof value === "string", `no colour for ${value}`);
+  const v = value.trim();
+  const ref = v.match(/^var\((--[\w-]+)\)$/);
+  if (ref) return rgbOf(tokens[ref[1]], tokens, depth + 1);
+  const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  if (/^#[0-9a-f]{6}$/i.test(v)) return hex(v);
+  const mix = v.match(/^color-mix\(in srgb,\s*(#[0-9a-f]{6})\s+(\d+(?:\.\d+)?)%,\s*(#[0-9a-f]{6})\)$/i);
+  assert.ok(mix, `cannot read the colour ${v}`);
+  const p = Number(mix[2]) / 100;
+  const [a, b] = [hex(mix[1]), hex(mix[3])];
+  return a.map((x, i) => Math.round(x * p + b[i] * (1 - p)));
+}
+/** WCAG 2.1's contrast of two sRGB colours. */
+function contrast(a, b) {
+  const lum = (c) => {
+    const [r, g, bl] = c.map((x) => {
+      const s = x / 255;
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+/** The board's custom properties for one theme: the plain `:root` rules, then those `dark` picks, each later rule winning. */
+function boardTokens(css, dark) {
+  const out = {};
+  const take = (re) => {
+    for (const m of css.matchAll(re)) for (const d of m[1].matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) out[d[1]] = d[2].trim();
+  };
+  take(/(?:^|[\n}])\s*:root\s*\{([^}]*)\}/g);
+  if (dark) take(dark);
+  return out;
+}
+
+describe("the style board as Sallie sees it (style-board.js brandBoard, which stagePage gives every style board)", () => {
+  const kit = readFileSync(join(BRAND, "reel-kit", "board", "index.html"), "utf8");
+  const page = brandBoard(kit);
+  const css = page.slice(page.indexOf("<style>"), page.indexOf("</style>"));
+
+  it("has small words of 4.5:1 or more on every ground, in light and in dark (Sage only on Evergreen, never on the mixed sheet)", () => {
+    for (const [theme, dark] of [
+      ["light", null],
+      ["dark, by the Mac's appearance", /:root:not\(\[data-theme="light"\]\)\s*\{([^}]*)\}/g],
+      ["dark, chosen", /:root\[data-theme="dark"\]\s*\{([^}]*)\}/g]
+    ]) {
+      const t = boardTokens(css, dark);
+      for (const words of ["--ink", "--muted"]) {
+        for (const ground of ["--paper", "--sheet"]) {
+          const ratio = contrast(rgbOf(t[words], t), rgbOf(t[ground], t));
+          assert.ok(ratio >= 4.5, `${theme}: ${words} on ${ground} is ${ratio.toFixed(2)}:1`);
+        }
+      }
+    }
+  });
+
+  it("is square, sets Bodoni Moda with no added tracking and Josefin Sans no bolder than Medium, after the kit's own rules", () => {
+    assert.ok(page.includes(BOARD_RULES), "the brand's rules are on the page");
+    const at = css.indexOf(BOARD_RULES.trim().split("\n")[0]);
+    assert.ok(at > css.lastIndexOf("border-radius: 6px") && at > css.lastIndexOf("font-weight: 600"), "the brand's rules come after the kit's");
+    assert.match(BOARD_RULES, /\.chip, figure img \{ border-radius: 0; \}/);
+    assert.match(BOARD_RULES, /h1 \{ letter-spacing: 0; \}/);
+    assert.match(BOARD_RULES, /\.t, \.chip b, figcaption b \{ font-weight: 500; \}/);
+  });
+
+  it("says the showcase picture's word is Reel Kit's own sample, and how hers is written", () => {
+    const showcase = page.slice(page.indexOf('src="img/showcase.jpg"'), page.indexOf("</figure>", page.indexOf('src="img/showcase.jpg"')));
+    assert.ok(showcase.includes(SHOWCASE_NOTE), showcase);
+    assert.match(SHOWCASE_NOTE, /Reel Kit's own sample/);
+    assert.match(SHOWCASE_NOTE, /sentence case/);
+  });
+
+  it("is made once: a board already made so is given back as it is, and a page with no style is left alone", () => {
+    assert.equal(brandBoard(page), page);
+    assert.equal(brandBoard("<p>no style</p>"), "<p>no style</p>");
   });
 });

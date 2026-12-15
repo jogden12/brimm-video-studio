@@ -6,10 +6,11 @@ import assert from "node:assert/strict";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { cloneFile } from "../dropbox.js";
 import { folderFingerprint, reelKitHome } from "../reel-kit.js";
 import {
-  NOT_YET, SHIPPED_PACK, backupPack, carryPlan, ensureHerPack, herPack, packDiff, packFault, restorePack, shippedMoved, swapMarker, syncPack
+  NOT_YET, SHIPPED_PACK, backupPack, carryPack, carryPlan, ensureHerPack, herPack, packDiff, packFault, packLines, restorePack, shippedMoved, swapMarker, syncPack
 } from "../reel-kit-style.js";
 
 const made = [];
@@ -424,5 +425,62 @@ describe("her Reel Kit style pack in Dropbox", () => {
     it("never trusts a base that is not the one .made-from names", () => {
       assert.deepEqual(plan({ m: "normal", end: true }, { m: "calm" }, { m: "normal", end: true }, { madeFrom: false }), { style: { m: "calm", end: true }, brought: ["end: true"], kept: [], base: "unchecked" });
     });
+  });
+});
+
+// Her pack in Dropbox is still the version 1.0 one (navy) until she says "carry my style over" and yes (spec 2026-12-15 brand-2026
+// mapping, section 4). tests/fixtures/reel-kit-v1/ is that pack's text as main shipped it at 13fce33e (style.json, brand.css, STYLE.md,
+// and its board's index.html and files.json; the board's pictures are left out).
+describe("carrying her version 1.0 pack onto version 2.0", () => {
+  const V1 = fileURLToPath(new URL("./fixtures/reel-kit-v1/", import.meta.url));
+  it("takes all of version 2.0, keeps nothing of 1.0 back, and passes the brand's check after", () => {
+    const w = world();
+    rmSync(w.shipped, { recursive: true, force: true });
+    cpSync(V1, w.shipped, { recursive: true });
+    assert.equal(ensureHerPack({ settings: w.settings, home: w.home, shipped: w.shipped }).made, true);
+    const her = herPack(w.settings);
+    assert.equal(readJson(join(her, "style.json")).colors.dark, "#1F2D42", "her pack starts as version 1.0");
+    assert.equal(packFault(her), "", "her version 1.0 pack still passes the brand's check until it is carried");
+
+    const plan = carryPlan({ settings: w.settings, shipped: SHIPPED_PACK });
+    assert.equal(plan.base, "kept");
+    assert.deepEqual(plan.kept, []);
+    for (const f of ["STYLE.md", "brand.css", "board/index.html", "board/files.json"]) assert.ok(plan.take.includes(f), f);
+
+    carryPack({ settings: w.settings, home: w.home, shipped: SHIPPED_PACK, now: new Date("2026-12-16T10:00:00Z") });
+    assert.equal(packFault(her), "");
+    const style = readJson(join(her, "style.json"));
+    assert.deepEqual(style, readJson(join(SHIPPED_PACK, "style.json")), "her style.json is version 2.0's whole");
+    assert.equal(style.fonts.display.family, "Bodoni Moda");
+    assert.equal(style.colors.dark, "#173B32");
+    assert.equal(style.grounds.radius, 0);
+    const lines = packLines(her).join("\n");
+    for (const name of ["Cream", "Evergreen", "Lavender"]) assert.ok(lines.includes(name), name);
+    assert.doesNotMatch(lines, /#1F2D42|#F8F7F5|#C1AD97/);
+    assert.equal(syncPack({ settings: w.settings, home: w.home, shipped: SHIPPED_PACK }), "");
+  });
+});
+
+describe("Bodoni Moda only where the brand sets it (packFault)", () => {
+  const pack = (change) => {
+    const w = world();
+    editJson(join(w.shipped, "style.json"), change);
+    return w.shipped;
+  };
+  it("refuses Bodoni Moda for captions, text or numbers: it is for headlines alone", () => {
+    for (const role of ["text", "mono", "caption"]) {
+      const fault = packFault(pack((s) => { s.fonts[role].family = "Bodoni Moda"; }));
+      assert.equal(fault, `Reel Kit style sets its ${role} words in Bodoni Moda, which The BRIMM keeps for headlines, so Reel Kit's style was left as it was.`, role);
+    }
+  });
+  it("refuses a Bodoni Moda headline at a weight the brand has no file for (it uses 400, 500 and 600)", () => {
+    for (const weight of [300, 700, 900, "500"]) {
+      assert.equal(packFault(pack((s) => { s.fonts.display.weight = weight; })),
+        `Reel Kit style sets Bodoni Moda at weight ${weight}, and The BRIMM uses it only at 400, 500 and 600, so Reel Kit's style was left as it was.`, String(weight));
+    }
+    for (const weight of [400, 500, 600]) assert.equal(packFault(pack((s) => { s.fonts.display.weight = weight; })), "", String(weight));
+  });
+  it("leaves a Josefin Sans headline as it is, as version 1.0's pack has", () => {
+    assert.equal(packFault(pack((s) => { s.fonts.display = { family: "Josefin Sans", italic: false, weight: 700 }; })), "");
   });
 });

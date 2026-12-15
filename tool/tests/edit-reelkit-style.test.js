@@ -24,6 +24,7 @@ import { STYLE_SAY, changeDir, dropPack } from "../reel-kit-style-chat.js";
 import { macLock } from "../reel-kit-worker.js";
 import { WORKER_TOOLS, workerDecision, workerPrompt } from "../reel-kit-worker.js";
 import { pageOf } from "../storyboard-opening.js";
+import { BOARD_RULES } from "../style-board.js";
 import { releaseEpisodeLock, takeEpisodeLock } from "../detached.js";
 import { episodeWork } from "../settings.js";
 import { studioFolder } from "../studio.js";
@@ -237,6 +238,7 @@ describe("changing her style in chat", () => {
     assert.deepEqual(Object.keys(publish.files).sort(), ["fonts/JosefinSans-normal-400.ttf", "img/hifi.jpg"]);
     assert.deepEqual(publish.capabilities, { comments: { composer_only: true } });
     assert.equal(publish.icon, "palette");
+    assert.ok(readFileSync(page.file, "utf8").includes(BOARD_RULES), "a change's new board has The BRIMM's rules too");
     assert.equal(readJson(join(w.her, "style.json")).captions.hifi.size, 54, "showing it changes nothing");
 
     // Her yes waits for the Mac's Reel Kit lock: while an edit holds it, nothing is written.
@@ -573,6 +575,8 @@ describe("her style, shown and gone back to", () => {
     const publish = publishOf(r.said);
     assert.ok(Object.keys(publish.files).includes("fonts/JosefinSans-normal-400.ttf"), "the brand's fonts go with her board");
     assert.ok(Object.keys(publish.files).includes("img/hifi.jpg"));
+    // Its page is the kit's board with The BRIMM's rules added (style-board.js): square, and no Sage words on the dark sheet.
+    assert.ok(readFileSync(page.file, "utf8").includes(BOARD_RULES), "the brand's rules are on her board");
     // Shown again unchanged, it is the same page.
     await style(w, ["show"]);
     assert.equal(pageOf(w.t.home, "style").version, page.version);
