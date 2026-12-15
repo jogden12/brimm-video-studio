@@ -242,6 +242,12 @@ Each was a call left open by a plan, a review or a ledger. Where it says "its ow
   5. No `LAYOUT_VERSION` raise; a backup before the build; and withdrawing an episode must also clear its tests.
   Why: Jason decided that A/B testing belongs in BRIMM Ops, with Studio only marking which Reels are versions of one test.
 
+## The app's icon (Jason, 2026-12-15, `claude/app-icon-bvs`)
+
+- **A white B on Evergreen (#173B32), with a smaller V in its top bowl and S in its bottom one** (Jason picked draft 1c on the Studio App Icon page). The B is the monogram's own letterform, without its ring: the circle logos are used only sparingly. V and S are Josefin Sans Bold at 60% of each bowl's height. Not navy: the brand moved to the green palette.
+- **At 64 pixels and below the icon is the plain B**, since V and S can't be read that small; an .icns holds separate artwork for each size.
+- **`tool/studio-app/AppIcon.icns`**, which `build-app.sh` already puts in the app (and names in Info.plist) whenever the commit has it, so the next release carries it. The drafts and the script that drew them are in the coordinator's scratchpad, not the repo.
+
 ## How the work is done
 
 - **Every by-hand step goes on the Studio By-Hand Checks page** (Jason, 2026-10-28), and **Claude runs every Terminal step it can reach** (Jason, 2026-11-02, after placeholders broke nearly every step). Jason is asked only for what needs a person, one plain instruction at a time, with nothing to edit or paste. Why: he follows the steps at the Mac, away from the chat.
