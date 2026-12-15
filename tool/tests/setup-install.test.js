@@ -569,9 +569,13 @@ describe("signIn", () => {
   it("takes a link only once it is whole: one that comes in two writes is asked with whole", async () => {
     await withLogin(async (m, { asked }) => {
       const mine = join(m.home, ".local", "bin", "claude");
-      writeFileSync(mine, `#!/bin/sh\ncase "$*" in\n  "auth login") printf 'Open https://claude.ai/oauth/auth'; sleep 0.05; echo 'orize?code=true&state=abc'; read -r line ;;\n  "auth status --json") cat "${join(m.dir, "says", "claude-status")}" ;;\n  --version) cat "${join(m.dir, "says", "claude-version")}" ;;\nesac\n`);
+      // The two halves 50 ms apart, well inside the 150 ms of quiet signIn waits for. The gap is a timer in one node, not a
+      // `sleep` between two printfs: GitHub's Mac can take longer than 150 ms just to start the sleep program, and the link
+      // then came in two pieces there (seen on 15 Dec 2026), which no real claude does.
+      const twoWrites = `process.stdout.write("Open https://claude.ai/oauth/auth"); setTimeout(() => process.stdout.write("orize?code=true&state=abc\\n"), 50); process.stdin.resume();`;
+      writeFileSync(mine, `#!/bin/sh\ncase "$*" in\n  "auth login") exec "${process.execPath}" -e '${twoWrites}' ;;\n  "auth status --json") cat "${join(m.dir, "says", "claude-status")}" ;;\n  --version) cat "${join(m.dir, "says", "claude-version")}" ;;\nesac\n`);
       chmodSync(mine, 0o755);
-      await signIn({ ...base(m), linkWaitMs: 3000, settleMs: 20, ask: async (q) => (asked.push(q), {}) });
+      await signIn({ ...base(m), linkWaitMs: 10000, settleMs: 20, ask: async (q) => (asked.push(q), {}) });
       assert.deepEqual(asked.map((q) => q.link), ["https://claude.ai/oauth/authorize?code=true&state=abc"]);
     });
   });
