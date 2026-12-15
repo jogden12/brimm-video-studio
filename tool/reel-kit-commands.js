@@ -1380,8 +1380,18 @@ async function storyboardCommand(ctx, words, h) {
   // The local page reads the edit's state itself, once it holds the Mac's lock for the page.
   if (local) return localPage(ctx, edit);
   if (status?.state !== "storyboard" && status?.state !== "ready") return refuse(ctx, notWaiting(status));
+  // The title is read first: reading it goes into the project too, and a pin is never taken inside another.
+  const title = pageTitle(readState(edit.dir));
+  // Staged from the project as Studio goes into it (pinned), as a change's style board is (reel-kit-style-chat.js show): the project is
+  // in the worker's write root, so something an edit left could move it away and put another folder, or a link to one, at its path.
+  // Inside, the folder the process is in is taken twice: what it is (its device and inode) and where it is now (its real path).
+  // stagePage reads the storyboard by that path, and first looks at what the path leads to: when that is no longer this very folder,
+  // nothing is staged. A project whose path is a link, or no folder, is not gone into, and nothing is staged either.
   try {
-    stagePage(ctx.home, studioFolder(ctx.home), { from: join(edit.dir, "storyboard"), slug: edit.slug, kind: "storyboard", episode: record.id, title: pageTitle(readState(edit.dir)) });
+    pinned(edit.dir, () => {
+      const here = statSync(".");
+      stagePage(ctx.home, studioFolder(ctx.home), { from: join(realpathSync.native("."), "storyboard"), holder: `${here.dev}:${here.ino}`, slug: edit.slug, kind: "storyboard", episode: record.id, title });
+    });
   } catch {
     return refuse(ctx, STORYBOARD_SAY.notStaged);
   }
@@ -1411,7 +1421,8 @@ const localProfile = (home) => join(home, "Library", "Application Support", "BRI
     what it serves is the worker's making, Python's http.server follows links, and her browser has the network. The profile reads the
     storyboard folder by its real path and writes its notes file alone, so a link out of the folder is refused whenever it is made;
     and before the start the folder is looked over, and refused when anything in it is a link, a file with a second name, or no file
-    or folder at all. */
+    or folder at all. And serve.py runs behind Studio's guard (tool/reel-kit/serve-guard.py): a request for any address but the
+    page's own, and a note that is not JSON from the page itself, never reach it; without the guard in this checkout nothing starts. */
 async function localPage(ctx, edit) {
   // One at a time on this Mac (underLocalLock): a page is closed, started and recorded, and her go or a revise closes its edit's
   // page and starts its job, with no other of those in between. The edit is read as it is once this run holds that: after a go

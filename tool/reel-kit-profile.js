@@ -416,6 +416,8 @@ const PAGE_DEVICE_WRITES = Object.freeze(["/dev/null", "/dev/zero", "/dev/dtrace
     - `storyboard` itself, by the folder's own real path as it is given (never resolved again here: a throw when what is at that path
       is no longer it; the sandbox judges the path a link leads to, so a link out of it, or one put at its path later, is refused
       whenever it is made), KIT's `storyboard/` (serve.py), and Reel Kit's Python and its venv in REEL_KIT_HOME;
+    - the files in `scripts` by themselves, each a whole path: Studio's guard in front of serve.py (tool/reel-kit/serve-guard.py, by
+      its path in Studio's checkout and its real path), and nothing else of the checkout;
     - never a `.env`, and nothing else of the home (every read the worker's sandbox denies is denied first);
     it writes only that folder's `notes.json` (her notes on the page, by that one name) and a few devices; and its network is its own
     port on this Mac, to bind and to be asked on, and nothing else: it can reach no other service here and nothing off this Mac.
@@ -423,9 +425,10 @@ const PAGE_DEVICE_WRITES = Object.freeze(["/dev/null", "/dev/zero", "/dev/dtrace
     (reel-kit-page.js plainTree). Run once under macOS's own sandbox-exec (RK21's page check, 2 Dec 2026: it came up, served the page,
     saved a note, and answered 404 for a link out), with the wider system reads of a render then; these narrower ones are to be run
     again by hand. */
-export function pageProfile({ checkout, kit, rkHome, facts, storyboard, programs = [], port }) {
+export function pageProfile({ checkout, kit, rkHome, facts, storyboard, programs = [], scripts = [], port }) {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error(`pageProfile: ${JSON.stringify(port)} is not a port the page may listen on`);
   quoted(storyboard);
+  for (const script of scripts) quoted(script);
   // The folder is named as it is given, and never resolved here: it is the real path its caller took inside the pinned folder
   // (reel-kit-page.js pageStart), and a link put at that path since would otherwise be followed, and the folder it leads to (her
   // whole home, say) written into the profile as the page's to read. A path that is not its own real path is refused.
@@ -434,7 +437,8 @@ export function pageProfile({ checkout, kit, rkHome, facts, storyboard, programs
   const places = unique(bothSpellings(storyboard));
   const reads = unique([...places, ...[join(kit, "storyboard"), join(rkHome, ".venv"), join(rkHome, "tools", "python")].map(placeOf).flatMap(bothSpellings)]);
   const run = unique(programs.filter((p) => typeof p === "string" && isAbsolute(p)));
-  const looks = unique([...SYSTEM_LOOKS, ...PAGE_LOOKS, ...[...PAGE_SYSTEM_READS.map(([, path]) => path), ...PAGE_LOOKS, ...reads, ...run].flatMap(above)]);
+  const own = unique(scripts);
+  const looks = unique([...SYSTEM_LOOKS, ...PAGE_LOOKS, ...[...PAGE_SYSTEM_READS.map(([, path]) => path), ...PAGE_LOOKS, ...reads, ...run, ...own].flatMap(above)]);
   // No process of its own (the server answers on threads, and Python starts none), and no program run but its Python: a model-written
   // page has nothing to start, and nothing here to start it with.
   const lines = [
@@ -449,6 +453,7 @@ export function pageProfile({ checkout, kit, rkHome, facts, storyboard, programs
     `(allow file-read* ${PAGE_SYSTEM_READS.map(([kind, path]) => `(${kind} ${quoted(path)})`).join(" ")})`,
     `(deny file-read* ${filter("subpath", box.denyRead)})`,
     ...(run.length ? [`(allow file-read* ${filter("literal", run)})`] : []),
+    ...(own.length ? [`(allow file-read* ${filter("literal", own)})`] : []),
     `(allow file-read-metadata ${filter("literal", looks)})`,
     `(allow file-read* ${filter("subpath", reads)})`,
     `(deny file-read* (regex ${stringOf(ENV_FILE)}))`,
