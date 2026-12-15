@@ -58,3 +58,13 @@ The kept page (Version 12, read-only) gets none of this.
 3. How results get in: typed by hand first, and later from what posts the trials.
 4. Which posting route trial versions use, and whether Instagram Trial Reels are reachable through it.
 5. Whether a test record needs a `LAYOUT_VERSION` raise and a backup first (BRIMM Ops' own rule for any change to the records' layout).
+
+## Decided 15 Dec
+
+Jason answered the five questions above on 2026-12-15, on his "Open Decisions, 15 Dec" page. Nothing is built yet in either repo; the hand-off key will come as two matching PRs, one in Studio and one in brimm-operations.
+
+1. **Where tests live:** a section of their own in BRIMM Ops' sidebar, plus one line on each Reel that is in a test.
+2. **The hand-off key:** an optional key on a Reel, `test: { id, version, differs }`, absent on Reels that aren't in a test, and never on a session's Reels. The hand-off stays version 2, with a sixth fixture for a Reel in a test; BRIMM Ops reads the key first, before Studio writes it. Studio also needs a way for Sallie to mark a Reel's versions and to approve the "differs" words.
+3. **How results get in:** typed by hand on each version's card, after 24 hours. Jason's note: "eventually, I want it to pull stats automatically if possible".
+4. **Posting route:** trial versions are posted from the Instagram app for now, with the files sent to her phone first. Check first that her account offers Trial Reels.
+5. **`LAYOUT_VERSION`:** no raise. A backup is made before the build, and withdrawing an episode must also clear its tests.

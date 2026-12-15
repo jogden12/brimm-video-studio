@@ -298,7 +298,7 @@ describe("free: an episode HyperFrames was opened on", () => {
     const before = treeOf(join(w.work, kept.name));
     const r = await plain(w.t.ctx.deps, "free", FOLDER);
     assert.equal(r.code, 0, r.text);
-    assert.equal(r.said.at(-1), "The video of a Reel, or of a project kept for an earlier kind, stays: it can't be made again yet.");
+    assert.equal(r.said.at(-1), "The video of a Reel, or of a project kept for an earlier kind, stays: it is small, and it might not be made again as it was.");
     // The folder of copies goes too, with the facts the first copy left in it: that is the video made for HyperFrames.
     assert.equal(r.said[0].startsWith(`Took away the video made for HyperFrames and what HyperFrames rendered for ${NAME}. That gave back `), true, r.said[0]);
     assert.equal(readFileSync(join(w.work, kept.name, "media", "recording.mp4"), "utf8"), WORKING_COPY);
