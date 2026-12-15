@@ -218,6 +218,30 @@ Ruled after the whole-branch review of Phase 5 (3 December; the coordinator's ru
 - **Claude's calls, listed in the pull request for Jason to check:** no question when she has already named the video; curly quotes; line 4 names every changed character, joined by "or"; a project remade keeps its recorded name (old "<name> main <id>" ones included); a Reel Kit edit started before she names the video keeps the file's name.
 - **No contract change.** Her name goes through the `name` command into `record.name.text`, which the hand-off already carries; `chosen` is a record field only.
 
+## Jason's open decisions of 15 December (Jason, 2026-12-15, on his "Open Decisions, 15 Dec" page)
+
+Each was a call left open by a plan, a review or a ledger. Where it says "its own PR", the decision is to build it, and the building is a pull request of its own.
+
+- **`free` keeps a Reel's video, on purpose.** The video in a Reel's project, and in a project kept for an earlier kind, stays when `free` gives an episode's room back, and its last line says so as a settled choice: "The video of a Reel, or of a project kept for an earlier kind, stays: it is small, and it might not be made again as it was." Why: a Reel's video is small, and `app … reel N` makes a Reel once and opens it as it is, so a Reel's video taken away might not come back as it was. The old line ("it can't be made again yet") hinted that a change was coming; none is.
+- **A toolchain lock file: approved** (being built in its own PR). Why: it pins everything Studio fetches at run time, the "Pin everything fetched at run time" item from past reviews.
+- **The old page "One Video, Start to Finish" (3KkWHoRTibNrSbtUcFEmzx) is retired**, replaced by a pointer to the BRIMM Ops guide, https://claude.ai/artifact/Vu5JmADhftiEsPz4KYN4e4. Why: her guide is the BRIMM Ops guide (`docs/wiki/macs.md`), so the old page is not needed beside it.
+- **The app's icon: approved, made from The BRIMM monogram.** Drafts are made for Jason to pick from. Why: the app had no icon of its own (an open question of the Phase 6 plan).
+- **Claude Code's pin (`tool/claude-code.pin.json`) is deferred** until any fresh or rebuilt Mac is planned, a replacement for Sallie's laptop included. Why: the pin only matters for a Mac that has no Claude Code yet (the Phase 6 plan's "Open for Jason" 2). Note: without the pin, a Mac with no Claude Code stops at the Apps step with the "Write to … for help." line, and the same stop also appears when a Mac's Claude Code is older than the floor (`tool/setup/checks.js`), so that stop on a Mac in use means its Claude Code needs updating, not that the pin is missing.
+- **A macOS CI job: approved** (its own PR). Why: the suite runs only on the Macs today; a CI job on macOS checks every pull request the same way. This reverses the earlier "left out as his cost call" for the Mac app review's finding 5.
+- **`admin@growwiththebrimm.com` is read** (Jason confirmed). It stays the support address every stopped setup and the guide name. Why: the Phase 8 plan asked that someone be confirmed to read it before Sallie's laptop.
+- **Reel Kit: the three items that waited on Jason, all built in one PR:**
+  - **The recorded root, in two steps.** First, the edit's storyboard is staged from inside the pin, with a holder (`stagePage`'s `holder`), now. Then a rename probe, run on a re-made test project, decides the full fix (whether the worker's sandbox lets its project be renamed at all); a "blocked" result is checked again after Claude Code updates, since a later Claude Code may allow it. Why: a folder put at a project's path later must never be taken for the project, and the full fix depends on what the probe shows.
+  - **`serve.py` is guarded by a Studio wrapper.** Why: Reel Kit's local page takes a note from any page in her browser (it checks no origin); a wrapper of Studio's own closes that without changing Reel Kit's script.
+  - **`makeWorkingCopy` reads through `inOwnPack`**, not by path after one look. Why: the same rule as every other read in a project, through the folder itself.
+- **The cutout: closed.** board.py's frame and live-cursor's wider re-cut stay refused. Why: board.py never gets her footage, so it has nothing to cut out; live-cursor shows a feathered edge in that one case, and goes on. The row is closed (the build ledger's "The cutout").
+- **A/B tests, the five open questions of `docs/handoffs/2026-11-23-ab-tests-for-brimm-ops.md`.** Nothing is built yet; BRIMM Ops builds the section, and the hand-off key comes as two matching PRs, one in each repo.
+  1. Where tests live: a section of their own in BRIMM Ops' sidebar, plus one line on each Reel that is in a test.
+  2. The hand-off key: an optional key on a Reel, `test: { id, version, differs }`, absent on Reels that aren't in a test, and never on a session's Reels. The hand-off stays version 2, with a sixth fixture for a Reel in a test; BRIMM Ops reads it first, before Studio writes it. Studio also needs a way for Sallie to mark a Reel's versions and to approve the "differs" words.
+  3. Results: typed by hand on each version's card, after 24 hours. Jason's note: "eventually, I want it to pull stats automatically if possible".
+  4. Posting: trial versions are posted from the Instagram app for now, with the files sent to her phone first. Check first that her account offers Trial Reels.
+  5. No `LAYOUT_VERSION` raise; a backup before the build; and withdrawing an episode must also clear its tests.
+  Why: Jason decided that A/B testing belongs in BRIMM Ops, with Studio only marking which Reels are versions of one test.
+
 ## How the work is done
 
 - **Every by-hand step goes on the Studio By-Hand Checks page** (Jason, 2026-10-28), and **Claude runs every Terminal step it can reach** (Jason, 2026-11-02, after placeholders broke nearly every step). Jason is asked only for what needs a person, one plain instruction at a time, with nothing to edit or paste. Why: he follows the steps at the Mac, away from the chat.
@@ -237,7 +261,7 @@ Ruled after the whole-branch review of Phase 5 (3 December; the coordinator's ru
 - **Full cutaway is fine for b-roll** when no rule says otherwise (Jason, 2026-11-05). Source: HyperFrames-led path ledger.
 - **#35 merged before Sallie's laptop moved** (Jason waived ruling 35: "get it up and running on this Mac Studio first"). Source: HyperFrames-led path ledger.
 - **Deferred minors are parked in the ledger and cleared in a named round** (ruling 10), not fixed in passing. Source: H7 findings, review-changes plan.
-- **Mac app review findings went in their own small PR from main** (Jason: "Own small PR"; #58); the macOS CI job (finding 5) is left out as his cost call. Source: Mac app review ledgers.
+- **Mac app review findings went in their own small PR from main** (Jason: "Own small PR"; #58); the macOS CI job (finding 5) is left out as his cost call. Source: Mac app review ledgers. **Since approved** (Jason, 2026-12-15: the macOS CI job is built in its own PR; see the 15 December section above).
 - **`install.sh` keeps exit 75 when busy, as the fail-safe**; the setup engine caps retries. Source: Phase 4 ledger, Phase 5 plan review.
 - **Parallel builders in separate worktrees, merged one at a time with the whole suite after each**, with a fresh read-only reviewer per task and a fix pass test-first. Source: every ledger.
 - **Studio goes into a Reel Kit project by pinning the folder** (`process.chdir`, then the folder's own names), the coordinating session's pick of two sound ways (the other: write nothing into a project while sandboxed code can run). Node has no way to open a file by a folder's handle; this is the same thing, and one helper covers every site. Source: RK21 branch review, A1, 2026-12-01.
