@@ -13,6 +13,7 @@ import { basename, dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { PIN, childEnv, cliPath, toolchainDir } from "../hyperframes.js";
+import { STUDIO_LOCK } from "./toolchain-world.js";
 import { HELPERS } from "../helpers.js";
 import { writeAccess } from "../access.js";
 import { hasFilters, hasHwaccel } from "../workcopy.js";
@@ -712,11 +713,13 @@ describe("the installer's own text", () => {
   // The step that installs the pinned HyperFrames command line fetches from the network, so it is only run when a Mac is set up for
   // real, on Jason's yes, which no test does. Its lines are read here, not run. (What it looks at, whether the command line is here
   // already, is also what --print says, and is asked there, above.)
-  it("installs the pinned HyperFrames command line only for a Mac set up with --machine, and only when it is not here already: after node is in place, before anything of the Mac is written, with none of its scripts run and telemetry off (its lines, read, not run)", () => {
-    const install = 'install --prefix "$TOOLCHAIN" --ignore-scripts --no-fund --no-audit --save-exact "hyperframes@$HYPERFRAMES_VERSION"';
+  it("installs the pinned HyperFrames command line only for a Mac set up with --machine, and only when it is not here already: after node is in place, before anything of the Mac is written, from Studio's lock file with npm ci, with none of its scripts run and telemetry off (its lines, read, not run)", () => {
+    const install = 'ci --prefix "$TOOLCHAIN" --ignore-scripts --no-fund --no-audit';
+    const copy = 'cp -X "$HYPERFRAMES_LOCK/package.json" "$HYPERFRAMES_LOCK/package-lock.json" "$TOOLCHAIN/"';
     // What the installer does, without the comments that say what it does not.
     const code = text.split("\n").filter((line) => !/^\s*#/.test(line)).join("\n");
-    assert.equal(code.split(" install --prefix ").length - 1, 1, "npm is asked once");
+    assert.equal(code.split(" ci --prefix ").length - 1, 1, "npm is asked once");
+    assert.equal(code.split(" install --prefix ").length - 1, 0, "and never to install a version it chooses the parts of itself");
     assert.equal(code.split("npx").length - 1, 0, "and never through npx, which runs whatever hyperframes it finds first");
     const guard = 'if [[ -n "$machine" ]] && ! toolchain_here "$TOOLCHAIN" "$node"; then\n';
     const start = text.indexOf(guard);
@@ -726,16 +729,18 @@ describe("the installer's own text", () => {
     assert.ok(asked, `${install}\n---\n${step}`);
     // npm is told the folder, to run no script of the package's, to fetch exactly the pinned version; and the command line's
     // telemetry is off, and node's folder leads npm's PATH, so that the node it runs is the one that was checked.
-    assert.match(asked, /^ {2}if ! env PATH="\$\{node:h\}:\$PATH" HYPERFRAMES_NO_TELEMETRY=1 "\$npm" install --prefix /, asked);
-    // The folder is made first, and a failed install takes it away again and stops there.
-    assert.ok(step.indexOf('mkdir -p "$TOOLCHAIN"') < step.indexOf(install), step);
+    assert.match(asked, /^ {2}if ! env PATH="\$\{node:h\}:\$PATH" HYPERFRAMES_NO_TELEMETRY=1 "\$npm" ci --prefix /, asked);
+    // The folder is made first, and Studio's package.json and lock file put in it, over any lock file there, for npm ci to install
+    // from; a copy that fails, like a failed install, takes the folder away again and stops there.
+    assert.ok(step.indexOf('mkdir -p "$TOOLCHAIN"') < step.indexOf(copy) && step.indexOf(copy) < step.indexOf(install), step);
+    assert.ok(step.includes(`  if ! ${copy}; then\n    drop_toolchain\n`), step);
     assert.ok(step.includes(`${asked}\n    drop_toolchain\n`), step);
     // What npm fetched is checked against the pin before anything else is done with it: the same look as the summary's, and a
     // mismatch takes the folder away and stops the setup, before the Mac's drop folder, settings and launch agent are touched.
     const checkAt = step.indexOf('  if ! toolchain_here "$TOOLCHAIN" "$node"; then\n');
     assert.ok(checkAt > step.indexOf(install), step);
     assert.match(step.slice(checkAt), /^ {2}if ! toolchain_here "\$TOOLCHAIN" "\$node"; then\n(?: {4}[^\n]*\n)* {4}drop_toolchain\n(?: {4}[^\n]*\n)* {4}exit 1\n {2}fi\n/);
-    assert.equal(step.split("exit 1").length - 1, 3, "npm missing, npm failed, and the download not the pin's each stop the setup");
+    assert.equal(step.split("exit 1").length - 1, 4, "npm missing, the lock file not copied, npm failed, and the download not the pin's each stop the setup");
     // After node is in place, and before the second look at the settings, the folders, the marker and the settings.
     for (const later of ['if ! settings_plan "$node"; then', 'mkdir -p "${folders[@]}"', '"$node" "$HERE/settings.js" marker "$drop" "$machine"', '"$node" "$HERE/settings.js" write ']) {
       assert.ok(start > text.indexOf('if node_old "$node" say; then\n  exit 1\nfi') && start < text.indexOf(later), later);
@@ -744,6 +749,9 @@ describe("the installer's own text", () => {
     // shaped as a version and an integrity string are: nothing else a lock file holds is ever repeated.
     const holds = functionOf("toolchain_holds");
     for (const read of ['"node_modules/hyperframes/package.json"', '"package-lock.json"', 'read("package-lock.json")?.packages?.["node_modules/hyperframes"]', "locked?.integrity", "/^sha512-[A-Za-z0-9+\\/]{86}==$/"]) assert.ok(holds.includes(read), `${read}\n---\n${holds}`);
+    // And whether the folder's lock file is Studio's own, byte for byte: only "same" or nothing is said of it.
+    assert.ok(holds.includes('(same(process.argv[1] + "/package-lock.json", process.argv[2] + "/package-lock.json") ? "same" : "")'), holds);
+    assert.match(functionOf("toolchain_here"), /"\$\{held\[3\]-\}" == same/);
     // The folder is taken away by one function, which removes the folder of the pinned version under .toolchain and nothing else.
     assert.equal(code.split("rm -rf").length - 1, 1, "rm -rf, once");
     assert.match(functionOf("drop_toolchain"), /^drop_toolchain\(\) \{\n(?: {2}#[^\n]*\n)* {2}\[\[ "\$TOOLCHAIN" == "\$WORK\/\.toolchain\/hyperframes-"\[0-9\]\* \]\] \|\| return 0\n {2}rm -rf "\$TOOLCHAIN"\n\}\n$/);
@@ -751,14 +759,15 @@ describe("the installer's own text", () => {
     assert.ok(text.includes(`HYPERFRAMES_VERSION="$(sed -n 's/^  "version": "\\([^"]*\\)",\\{0,1\\}$/\\1/p' "$HERE/hyperframes.pin.json" 2>/dev/null || true)"`), "the sed of the pin's version");
     assert.ok(text.includes(`HYPERFRAMES_INTEGRITY="$(sed -n 's/^  "integrity": "\\([^"]*\\)",\\{0,1\\}$/\\1/p' "$HERE/hyperframes.pin.json" 2>/dev/null || true)"`), "the sed of the pin's integrity string");
     assert.ok(text.includes('\nTOOLCHAIN="$WORK/.toolchain/hyperframes-$HYPERFRAMES_VERSION"\n'), "the folder is hyperframes.js's toolchainDir");
+    assert.ok(text.includes('\nHYPERFRAMES_LOCK="$HERE/hyperframes-lock/$HYPERFRAMES_VERSION"\n'), "Studio's lock files are hyperframes.js's lockDir");
   });
   it("says in its help that --machine also installs the HyperFrames command line the pin names, with npm and none of its scripts, unless it is here already, and stops if the download is not the pin's", { skip: notAMac }, () => {
     const r = ask("--print", "--help");
     assert.equal(r.status, 0, r.err);
     const help = r.out.replace(/\s+/g, " ");
     for (const said of [
-      "With --machine it also installs the HyperFrames command line that tool/hyperframes.pin.json pins, with npm and none of the package's own scripts, into ~/BRIMM Video Work/.toolchain/hyperframes-<version>, unless that folder holds it already",
-      "It stops, and takes that folder away again, if the download's integrity string is not the pin's."
+      "With --machine it also installs the HyperFrames command line that tool/hyperframes.pin.json pins, with npm ci from Studio's own lock file for that version, tool/hyperframes-lock/<version>/package-lock.json, and none of the package's own scripts, into ~/BRIMM Video Work/.toolchain/hyperframes-<version>, unless that folder holds it already with that lock file",
+      "It stops, and takes that folder away again, if any part's integrity string is not the lock file's, or the command line's is not the pin's."
     ]) assert.ok(help.includes(said), `${said}\n---\n${r.out}`);
     assert.deepEqual([r.left, r.ran], [[], ""]);
   });
@@ -1082,12 +1091,19 @@ describe("the installer for one of the two Macs (--machine), asked what it would
   const holding = ({ version = PIN.version, integrity = PIN.integrity, lock = true, program = true } = {}) => [
     [`${toolchainDir("")}/node_modules/hyperframes/package.json`, JSON.stringify({ name: "hyperframes", version })],
     ...(program ? [[`${toolchainDir("")}/node_modules/hyperframes/bin/hyperframes.mjs`, "// made for the test\n"]] : []),
-    ...(lock ? [[`${toolchainDir("")}/package-lock.json`, JSON.stringify({ lockfileVersion: 3, packages: { "": {}, "node_modules/hyperframes": { version, integrity } } })]] : [])
+    ...(lock ? [[`${toolchainDir("")}/package-lock.json`, integrity === PIN.integrity ? STUDIO_LOCK : lockWith(integrity)]] : [])
   ];
+  /** Studio's lock file with the command line's own integrity string changed, or taken out (null). */
+  const lockWith = (integrity) => {
+    const lock = JSON.parse(STUDIO_LOCK);
+    if (integrity === null) delete lock.packages["node_modules/hyperframes"].integrity;
+    else lock.packages["node_modules/hyperframes"].integrity = integrity;
+    return JSON.stringify(lock, null, 2);
+  };
   // HyperFrames is where she edits. Its command line, the version tool/hyperframes.pin.json pins, is
   // kept in a folder of its own for that version (hyperframes.js, toolchainDir). The installer says what it would put there and how
   // the download is checked, and installs nothing: the step itself runs only on Jason's yes, and no test runs it.
-  it("names the step that installs the pinned HyperFrames command line, with its version and its folder, and says its download is checked against the pin's integrity string. It changes nothing", () => {
+  it("names the step that installs the pinned HyperFrames command line, with its version, its folder and Studio's lock file, and says its download is checked against the lock file and the pin's integrity string. It changes nothing", () => {
     const d = dropbox();
     const r = ask("--print", "--machine", "Mac Studio", d.root);
     assert.equal(r.status, 0, r.err + r.out);
@@ -1095,8 +1111,8 @@ describe("the installer for one of the two Macs (--machine), asked what it would
     const folder = toolchainDir(r.home);
     assert.equal(folder, `${r.home}/BRIMM Video Work/.toolchain/hyperframes-${PIN.version}`);
     for (const line of [
-      `  HyperFrames toolchain:  version ${PIN.version} of its command line (not the app), to install in ${folder} with npm, none of the package's own scripts run`,
-      `  Its download is checked:  against the pin's integrity string, ${PIN.integrity}, in tool/hyperframes.pin.json. If they differ, the install stops, says so, and takes that folder away again`
+      `  HyperFrames toolchain:  version ${PIN.version} of its command line (not the app), to install in ${folder} from Studio's lock file, tool/hyperframes-lock/${PIN.version}/package-lock.json, with npm ci, none of the package's own scripts run`,
+      `  Its download is checked:  every part against its integrity string in Studio's lock file, and the command line itself against the pin's, ${PIN.integrity}, in tool/hyperframes.pin.json. If any differs, the install stops, says so, and takes that folder away again`
     ]) assert.ok(r.out.includes(`\n${line}\n`), `${line}\n---\n${r.out}`);
     // They are the pin's own version and string, and not GSAP's, which are nested in the pin file.
     assert.ok(!r.out.includes(PIN.gsap.version) && !r.out.includes(PIN.gsap.integrity), r.out);
@@ -1233,35 +1249,39 @@ describe("the installer for one of the two Macs (--machine), asked what it would
       assert.doesNotMatch(r.out, /Scale Videotoolbox frames|Timeline support|Conversion to\/from|Hardware acceleration methods/);
     });
   });
-  it("says the HyperFrames command line is here already, and leaves it, only when its folder holds the pinned version and npm's lock file holds the pin's integrity string: anything less is to install", () => {
+  it("says the HyperFrames command line is here already, and leaves it, only when its folder holds the pinned version and its lock file is Studio's own: the pinned version with another lock file is installed again, once, and anything less is to install", () => {
     const d = dropbox();
     const dir = toolchainDir("");
     const line = (how) => `  HyperFrames toolchain:  version ${PIN.version} of its command line (not the app), ${how}`;
-    const ALREADY = (folder) => line(`here already in ${folder}, and npm's lock file there holds the pin's integrity string, so it is left as it is`);
-    const TO_INSTALL = (folder) => line(`to install in ${folder} with npm, none of the package's own scripts run`);
-    const checked = "\n  Its download is checked:  against the pin's integrity string, ";
+    const LOCK = `tool/hyperframes-lock/${PIN.version}/package-lock.json`;
+    const ALREADY = (folder) => line(`here already in ${folder}, and its lock file there is Studio's own, ${LOCK}, so it is left as it is`);
+    const AGAIN = (folder) => line(`here in ${folder}, but its lock file there is not Studio's own, ${LOCK}, so it is installed again, once, from Studio's lock file with npm ci, none of the package's own scripts run`);
+    const TO_INSTALL = (folder) => line(`to install in ${folder} from Studio's lock file, ${LOCK}, with npm ci, none of the package's own scripts run`);
+    const checked = "\n  Its download is checked:  every part against its integrity string in Studio's lock file, and the command line itself against the pin's, ";
     const right = holding();
     const r = askWith({ files: right }, "--print", "--machine", "Mac Studio", d.root);
     assert.equal(r.status, 0, r.err + r.out);
     assert.ok(r.out.includes(`\n${ALREADY(toolchainDir(r.home))}\n`), r.out);
     // It has nothing to download, so it checks nothing and installs nothing, and leaves the folder as it was.
-    assert.doesNotMatch(r.out, /to install in|Its download is checked/);
+    assert.doesNotMatch(r.out, /to install in|installed again|Its download is checked/);
     assert.deepEqual([r.left, r.ran], [listing(right), ""]);
     const WRONG = `sha512-${"A".repeat(86)}==`;
-    for (const [what, files] of [
-      ["another integrity string in the lock file", holding({ integrity: WRONG })],
-      ["none in the lock file", holding({ integrity: null })],
-      ["none in the lock file's entry for it", [...holding({ lock: false }), [`${dir}/package-lock.json`, JSON.stringify({ lockfileVersion: 3, packages: { "node_modules/hyperframes": { version: PIN.version } } })]]],
-      ["a string that holds an escape, which is never repeated", holding({ integrity: `\u001b[31m${PIN.integrity}` })],
-      ["another version installed", holding({ version: "0.8.207" })],
-      ["no lock file", holding({ lock: false })],
-      ["no program", holding({ program: false })],
-      ["a lock file that is not JSON", [...holding({ lock: false }), [`${dir}/package-lock.json`, "not JSON"]]]
+    for (const [what, files, how] of [
+      ["another integrity string in the lock file", holding({ integrity: WRONG }), AGAIN],
+      ["none in the lock file", holding({ integrity: null }), AGAIN],
+      ["none in the lock file's entry for it", [...holding({ lock: false }), [`${dir}/package-lock.json`, JSON.stringify({ lockfileVersion: 3, packages: { "node_modules/hyperframes": { version: PIN.version } } })]], AGAIN],
+      ["a lock file npm install left, with the pin's integrity string", [...holding({ lock: false }), [`${dir}/package-lock.json`, JSON.stringify({ lockfileVersion: 3, packages: { "": {}, "node_modules/hyperframes": { version: PIN.version, integrity: PIN.integrity } } })]], AGAIN],
+      ["Studio's own lock file, written out again in another shape", [...holding({ lock: false }), [`${dir}/package-lock.json`, JSON.stringify(JSON.parse(STUDIO_LOCK))]], AGAIN],
+      ["a string that holds an escape, which is never repeated", holding({ integrity: `\u001b[31m${PIN.integrity}` }), AGAIN],
+      ["another version installed", holding({ version: "0.8.207" }), TO_INSTALL],
+      ["no lock file", holding({ lock: false }), AGAIN],
+      ["no program", holding({ program: false }), TO_INSTALL],
+      ["a lock file that is not JSON", [...holding({ lock: false }), [`${dir}/package-lock.json`, "not JSON"]], AGAIN]
     ]) {
       const s = askWith({ files }, "--print", "--machine", "Mac Studio", d.root);
       assert.equal(s.status, 0, `${what}: ${s.err}${s.out}`);
       const folder = toolchainDir(s.home);
-      assert.ok(s.out.includes(`\n${TO_INSTALL(folder)}${checked}${PIN.integrity}, in tool/hyperframes.pin.json.`), `${what}\n---\n${s.out}`);
+      assert.ok(s.out.includes(`\n${how(folder)}${checked}${PIN.integrity}, in tool/hyperframes.pin.json.`), `${what}\n---\n${s.out}`);
       assert.doesNotMatch(s.out, /here already in|\u001b/, what);
       // Only said: what is there is read, and none of it is changed.
       assert.deepEqual([s.left, s.ran], [listing(files), ""], what);
@@ -1305,6 +1325,31 @@ describe("the installer for one of the two Macs (--machine), asked what it would
       const fine = askWith({ install: join(tool, "install.sh") }, "--print", "--machine", "Mac Studio", d.root);
       assert.equal(fine.status, 0, fine.err + fine.out);
       assert.ok(fine.out.includes(`version ${PIN.version} of its command line`), fine.out);
+    } finally {
+      rmSync(copy, { recursive: true, force: true });
+      d.done();
+    }
+  });
+  // Studio's own lock files for the pinned version (tool/hyperframes-lock/<version>) are what npm ci installs from: without both, npm
+  // would have nothing to install, so the installer refuses first, as it does for a pin it cannot read.
+  it("refuses, before it changes anything, a checkout without Studio's package.json and lock file for the pinned version", () => {
+    const d = dropbox();
+    const copy = realpathSync(mkdtempSync(join(tmpdir(), "brimm-checkout-")));
+    const tool = join(copy, "BRIMM video", "tool");
+    cpSync(HERE, tool, { recursive: true, filter: (src) => src !== join(HERE, "tests") });
+    const lock = join(tool, "hyperframes-lock", PIN.version);
+    const WHY = `Studio's lock files for the HyperFrames command line, tool/hyperframes-lock/${PIN.version}/package.json and package-lock.json, are not both there, so the installer changed nothing.\n\nNothing was changed.\n`;
+    try {
+      for (const file of ["package-lock.json", "package.json"]) {
+        const kept = readFileSync(join(lock, file));
+        rmSync(join(lock, file));
+        const r = askWith({ install: join(tool, "install.sh") }, "--print", "--machine", "Mac Studio", d.root);
+        assert.deepEqual([r.status, r.out], [2, WHY], file);
+        assert.deepEqual([r.left, r.ran], [[], ""], file);
+        writeFileSync(join(lock, file), kept);
+      }
+      const fine = askWith({ install: join(tool, "install.sh") }, "--print", "--machine", "Mac Studio", d.root);
+      assert.equal(fine.status, 0, fine.err + fine.out);
     } finally {
       rmSync(copy, { recursive: true, force: true });
       d.done();

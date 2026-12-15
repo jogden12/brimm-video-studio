@@ -1,14 +1,14 @@
 // The setup engine's staging of what the installer is given to fetch: the transcription model (a download checked against its pinned
-// SHA-256), the HyperFrames command-line tools (npm, pinned) and the Chrome that HyperFrames renders with. Each stage tells the shell
+// SHA-256), the HyperFrames command-line tools (npm ci, from Studio's own lock file) and the Chrome that HyperFrames renders with. Each stage tells the shell
 // how far it has come, as `progress` events, and none of them shows what a program printed: that goes to the engine's stderr.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, closeSync, createReadStream, existsSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, createReadStream, existsSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { GUARD_CLAUDE, claudeAt, claudeEnv, claudeState, versionAtLeast } from "./checks.js";
 import { signInQuestion } from "./questions.js";
 import { idleWhy } from "../busy.js";
-import { PIN, childEnv, cliPath, toolchainDiffers, toolchainDir, toolchainHolds } from "../hyperframes.js";
+import { PIN, childEnv, cliPath, lockDir, toolchainDiffers, toolchainDir, toolchainHolds } from "../hyperframes.js";
 
 /** The label of each part of the setup, as the shell shows it. */
 export const LABELS = {
@@ -141,8 +141,9 @@ export async function stageModel({ home, pin, programs, progress, signal, bytes 
   return "done";
 }
 
-/** The arguments npm is given to install the pinned command line: install.sh's own. */
-export const npmArgs = (home) => ["install", "--prefix", toolchainDir(home), "--ignore-scripts", "--no-fund", "--no-audit", "--save-exact", `hyperframes@${PIN.version}`];
+/** The arguments npm is given to install the pinned command line: install.sh's own. npm ci installs exactly what the folder's lock file,
+    Studio's own (lockDir), names, checks each part against its integrity string there, and writes no lock file of its own. */
+export const npmArgs = (home) => ["ci", "--prefix", toolchainDir(home), "--ignore-scripts", "--no-fund", "--no-audit"];
 
 /** Takes the pinned toolchain's folder away, and only a folder of that kind: one for a version under .toolchain (install.sh's drop_toolchain). */
 function dropToolchain(home) {
@@ -151,7 +152,9 @@ function dropToolchain(home) {
 }
 
 /** Stages the pinned HyperFrames command line: left as it is when it is there and is the pin (skipped, and npm is never run), else
-    installed by the tools folder's npm. A toolchain that is still not the pin afterwards is taken away and the stage fails. */
+    installed by the tools folder's npm with npm ci, from Studio's package.json and lock file for the pinned version, put in the folder
+    first over whatever was there. A folder of the pinned version whose lock file is not Studio's own (one npm install left) is not the
+    pin, so it is installed again, once. A toolchain that is still not the pin afterwards is taken away and the stage fails. */
 export async function stageCli({ home, tools, progress, signal, run = runProgram, holds = toolchainHolds, differs = toolchainDiffers }) {
   const send = (state, detail) => progress({ part: "hyperframes", label: LABELS.hyperframes, done: 0, total: null, state, ...(detail ? { detail } : {}) });
   if (signal?.aborted) throw stopped();
@@ -161,6 +164,13 @@ export async function stageCli({ home, tools, progress, signal, run = runProgram
     return "skipped";
   }
   mkdirSync(toolchainDir(home), { recursive: true });
+  try {
+    for (const file of ["package.json", "package-lock.json"]) copyFileSync(join(lockDir(PIN.version), file), join(toolchainDir(home), file));
+  } catch {
+    dropToolchain(home);
+    send("failed", CLI_FAILED);
+    throw fail(CLI_FAILED);
+  }
   const env = { HOME: home, PATH: `${tools}:/usr/bin:/bin`, LANG: "en_US.UTF-8", HYPERFRAMES_NO_TELEMETRY: "1", NPM_CONFIG_UPDATE_NOTIFIER: "false" };
   const ran = await run(join(tools, "npm"), npmArgs(home), { env, signal });
   if (signal?.aborted) {

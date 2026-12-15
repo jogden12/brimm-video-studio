@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PIN, folderFingerprint } from "../reel-kit.js";
-import { PIN as HF_PIN } from "../hyperframes.js";
+import { PIN as HF_PIN, lockDir } from "../hyperframes.js";
 import { installPlan, runInstall } from "../reel-kit-install.js";
 
 export const FIXTURE_KIT = fileURLToPath(new URL("./fixtures/reel-kit-1.2.0/kit", import.meta.url));
@@ -90,6 +90,10 @@ export function world({ vp9 = true, gsapVersion = PIN.gsap.version, integrity = 
   const pin = JSON.parse(JSON.stringify(PIN));
   pin.fingerprint = drop.fingerprint;
   pin.hyperframes.version = hfVersion;
+  // Another version's own integrity string, from Studio's lock file for it, when it has one: a pin is made with both.
+  if (hfVersion !== PIN.hyperframes.version && existsSync(join(lockDir(hfVersion), "package-lock.json"))) {
+    pin.hyperframes.integrity = JSON.parse(readFileSync(join(lockDir(hfVersion), "package-lock.json"), "utf8")).packages["node_modules/hyperframes"].integrity;
+  }
   pin.uv.sha256 = serve(pin.uv.url, "a made-up uv tarball");
   pin.gsap = gsapVersion === HF_PIN.gsap.version
     ? { ...pin.gsap, version: gsapVersion }
@@ -116,15 +120,19 @@ export function world({ vp9 = true, gsapVersion = PIN.gsap.version, integrity = 
   const programs = {
     node: NODE,
     sh: "/bin/sh",
-    npm: standIn(bin, "npm", `import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+    npm: standIn(bin, "npm", `import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const args = process.argv.slice(2);
 appendFileSync(${JSON.stringify(join(bin, "npm.log"))}, JSON.stringify(args) + "\\n");
 const prefix = args[args.indexOf("--prefix") + 1];
+// As npm ci: the version is the one the folder's package.json asks for, and its lock file is left as it is, unless the test's npm
+// fetched another integrity string than the lock file's (it then says so in the lock file, as npm install would).
 const pkg = join(prefix, "node_modules", "hyperframes");
 mkdirSync(join(pkg, "bin"), { recursive: true });
-writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "hyperframes", version: args.at(-1).replace("hyperframes@", "") }));
-writeFileSync(join(prefix, "package-lock.json"), JSON.stringify({ packages: { "node_modules/hyperframes": { integrity: ${JSON.stringify(integrity)} } } }));
+writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "hyperframes", version: JSON.parse(readFileSync(join(prefix, "package.json"), "utf8")).dependencies.hyperframes }));
+const lock = JSON.parse(readFileSync(join(prefix, "package-lock.json"), "utf8"));
+const integrity = ${JSON.stringify(integrity === PIN.hyperframes.integrity ? null : integrity)};
+if (integrity) writeFileSync(join(prefix, "package-lock.json"), JSON.stringify({ ...lock, packages: { ...lock.packages, "node_modules/hyperframes": { ...lock.packages["node_modules/hyperframes"], integrity } } }));
 writeFileSync(join(pkg, "bin", "hyperframes.mjs"), ${JSON.stringify(HF_SOURCE)});
 `),
     tar: standIn(bin, "tar", `import { appendFileSync, chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";

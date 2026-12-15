@@ -223,7 +223,7 @@ describe("stageCli", () => {
   });
 
   it("uses the arguments of install.sh's own npm line", () => {
-    const line = INSTALL.split("\n").find((l) => l.includes('"$npm" install'));
+    const line = INSTALL.split("\n").find((l) => l.includes('"$npm" ci'));
     const words = line.slice(line.indexOf('"$npm" ') + '"$npm" '.length).split(";")[0].trim().split(" ").map((w) => w.replace(/^"|"$/g, ""));
     const home = "/h";
     const filled = words.map((w) => w.replace("$TOOLCHAIN", toolchainDir(home)).replace("$HYPERFRAMES_VERSION", PIN.version));

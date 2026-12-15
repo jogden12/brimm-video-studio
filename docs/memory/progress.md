@@ -2,6 +2,12 @@
 
 Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cutout, effects, C11 and RK21 sections only, and the final render's follow-up), and their merges and release 1 that evening, at main 2d81651, and the review's fix pull request after it (merged as #83 on 3 December) and its follow-up's branch; the release 2 section, and #83's merge, were brought up to date on 2026-12-03, and so was the #85 section (its merge, and release 2's taking it in), and the worker's sign-in section (RK7-11) was added, and later its merge (#86); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
+## 2026-12-15: HyperFrames pinned by Studio's own lock files, on `claude/hyperframes-lock`, PR open, not merged
+
+- Why: Jason's decision of 15 Dec: only the top hyperframes package was pinned; its ~124 dependencies floated.
+- Built: `tool/hyperframes-lock/0.8.208/` and `0.8.139/` (package.json and package-lock.json, copied from the Mac Studio's working toolchains); `install.sh`, the app's setup (`setup/install.js` `stageCli`) and Reel Kit's `hyperframes` stage copy them in and run `npm ci --ignore-scripts`; the "toolchain holds" checks also ask that the folder's lock file is Studio's own, so a Mac whose copy differs installs again, once; `--print` says which.
+- Open: Jason's yes to merge; the next release's ask must say each Mac installs HyperFrames' parts again once. Not covered: the Chrome `browser ensure` fetches, and what HyperFrames fetches for itself on first use of a feature (`npm install` of onnxruntime-node, @google/genai, sharp or sherpa-onnx-node into `~/.cache/hyperframes/optional`, with no lock file, and models from huggingface.co); Reel Kit's cutout pins its own onnxruntime-node and model.
+
 ## 2026-12-15: three Reel Kit reads made safe, on `claude/reel-kit-pinned-reads`, PR open, not merged
 
 - Why: Jason approved three fixes from the Reel Kit build ledger's known gaps on his "Open Decisions, 15 Dec" page (decisions.md).

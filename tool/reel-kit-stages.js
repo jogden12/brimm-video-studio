@@ -5,7 +5,8 @@
 // Every stage builds what it makes beside the thing in use, under a `.new` name, and swaps it in last (reel-kit-swap.js): the old one is set aside under
 // `.old` (the journal remembers it) until the whole install has passed Reel Kit's own check, and put back if anything after it fails.
 // A venv can't be moved once it is made unless uv made it relocatable, so both venvs are made with `uv venv --relocatable`. Every
-// download is checked against its pinned SHA-256 (npm's HyperFrames against its pinned integrity) and taken away when it is not the
+// download is checked against its pinned SHA-256 (npm's HyperFrames against Studio's own lock file for it, tool/hyperframes-lock, and its
+// pinned integrity) and taken away when it is not the
 // pin's. Each comes down into a part of its own, `.downloads/<sha256>.part`, kept from one run to the next, so that a download that
 // was cut goes on from where it stopped; it is given its place only once its SHA-256 is the pin's. A runner with nobody there
 // (quietStep, setUpCutout) keeps a whole part too, until what it is for is kept, so that a run cut after it never fetches it again.
@@ -25,7 +26,7 @@ import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cloneFile, onSameDisk } from "./dropbox.js";
 import { binDir, cutoutHome, cutoutLayout, filesUnder, folderFingerprint, hfCli, hfDir, kitDir, leftover, manifestFingerprint, npxShim, reelKitEnv, reelKitHome } from "./reel-kit.js";
-import { PIN as HF_PIN } from "./hyperframes.js";
+import { PIN as HF_PIN, lockDir } from "./hyperframes.js";
 import { sha256Of } from "./setup/install.js";
 import { workFolder } from "./settings.js";
 import { fresh, kindOf, swapIn, takeAway } from "./reel-kit-swap.js";
@@ -52,6 +53,7 @@ export const INSTALL_WHY = Object.freeze({
   // A tar or ditto that ends other than 0 says it in place of failed's line, which blames the internet (CI-5).
   unpacked: (words) => `${words} couldn't be unpacked on this Mac. Check that it has room, then try again.`,
   hyperframesWrong: "What came down for Reel Kit's HyperFrames isn't the pinned one, so it wasn't kept: ask Jason.",
+  hyperframesLock: "Studio has no lock file for the HyperFrames this Reel Kit renders with: ask Jason.",
   kitChanged: "That Reel Kit changed while it was being copied, so it wasn't kept. Drag it into this chat again.",
   notReady: "Reel Kit's own check didn't say it's ready.",
   lockWrong: "Studio's list of Reel Kit's Python packages isn't as its pin says: ask Jason.",
@@ -359,11 +361,33 @@ function venvStage(id, words, key, lockKey) {
   };
 }
 
-/** What npm left in a HyperFrames folder, as install.sh's toolchain_holds reads it: is it the pin's version, integrity and program? */
+/** Studio's own lock folder for the pin's HyperFrames (hyperframes.js lockDir), or "" when the pin names no version it can be for. */
+const lockOf = (pin) => {
+  try {
+    return lockDir(pin.hyperframes.version);
+  } catch {
+    return "";
+  }
+};
+
+/** Whether two files hold the same bytes: false when either cannot be read. */
+function sameBytes(a, b) {
+  try {
+    return readFileSync(a).equals(readFileSync(b));
+  } catch {
+    return false;
+  }
+}
+
+/** What npm left in a HyperFrames folder, as install.sh's toolchain_holds reads it: is it the pin's version, integrity and program,
+    and is its lock file Studio's own for that version, byte for byte, as npm ci leaves it? A folder npm install left before Studio
+    had lock files is not, so it is made again, once. */
 function hyperframesHeld(dir, pin) {
   const version = readJson(join(dir, "node_modules", "hyperframes", "package.json"))?.version;
   const integrity = readJson(join(dir, "package-lock.json"))?.packages?.["node_modules/hyperframes"]?.integrity;
-  return version === pin.hyperframes.version && integrity === pin.hyperframes.integrity && kindOf(join(dir, "node_modules", "hyperframes", "bin", "hyperframes.mjs")) === "file";
+  const lock = lockOf(pin);
+  return version === pin.hyperframes.version && integrity === pin.hyperframes.integrity && kindOf(join(dir, "node_modules", "hyperframes", "bin", "hyperframes.mjs")) === "file" &&
+    lock !== "" && sameBytes(join(dir, "package-lock.json"), join(lock, "package-lock.json"));
 }
 
 const hyperframes = {
@@ -371,10 +395,21 @@ const hyperframes = {
   words: (ctx) => `HyperFrames ${ctx.pin.hyperframes.version} for Reel Kit`,
   targets: (ctx) => [ctx.paths.hf],
   here: (ctx) => hyperframesHeld(ctx.paths.hf, ctx.pin),
+  // npm ci, from Studio's package.json and lock file for the pin's version, put in the new folder first: every part of HyperFrames comes
+  // at the version and integrity string that lock file names, and none of the package's own scripts are run.
   async make(ctx) {
+    const lock = lockOf(ctx.pin);
+    const files = ["package.json", "package-lock.json"];
+    if (lock === "" || !files.every((file) => kindOf(join(lock, file)) === "file")) throw fault(INSTALL_WHY.hyperframesLock);
     const made = fresh(ctx, ctx.paths.hf);
+    try {
+      for (const file of files) copyFileSync(join(lock, file), join(made, file));
+    } catch {
+      takeAway(ctx, made);
+      throw fault(INSTALL_WHY.hyperframesLock);
+    }
     const env = { HOME: ctx.home, PATH: `${dirname(ctx.programs.node)}:/usr/bin:/bin`, LANG: "en_US.UTF-8", HYPERFRAMES_NO_TELEMETRY: "1", NPM_CONFIG_UPDATE_NOTIFIER: "false" };
-    const args = ["install", "--prefix", made, "--ignore-scripts", "--no-fund", "--no-audit", "--save-exact", `hyperframes@${ctx.pin.hyperframes.version}`];
+    const args = ["ci", "--prefix", made, "--ignore-scripts", "--no-fund", "--no-audit"];
     const got = await run(ctx, ctx.programs.npm, args, env);
     if (got.code !== 0) {
       takeAway(ctx, made);

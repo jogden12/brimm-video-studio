@@ -75,7 +75,7 @@ Environment: `BRIMM_VIDEO_HOME` (Studio's home instead of `HOME`, absolute only;
 
 - `Drop/`: the default local drop folder.
 - `.runs/`: run scratch; the import lock `brimm-transcribe-<hash>.lock`.
-- `.toolchain/hyperframes-<version>/`: the pinned HyperFrames CLI.
+- `.toolchain/hyperframes-<version>/`: the pinned HyperFrames CLI, installed by `npm ci` from Studio's own `package.json` and `package-lock.json` for that version (`tool/hyperframes-lock/<version>/`), which are copied in first and kept: the folder is the pin only while its `package-lock.json` is Studio's, byte for byte (`hyperframes.js` `toolchainHolds`, `install.sh` `toolchain_here`, `reel-kit-stages.js` `hyperframesHeld`).
 - `<episode folder>/`: `video/` (on a local Mac, the episode's own files: the recording, its `.srt`, `.words.json`, `.cut-plan.json`, `reels.json`; `.import.json`, `.put.json`, `history/`), `working copy/<bytes>-<mtimeMs>.mp4` with a facts `.json` (Reels, footage and voice have their own names; a Reel Kit edit's copy of 4K is made as `<key>-4k.mp4` for the main video and `reel-<n>-<key>-4k.mp4` for a Reel, which replaces only that Reel's other copies of 4K, and is then moved into its project), one folder per HyperFrames project and per Reel Kit edit, `renders/`, `put back/`, and the locks and markers below.
 - `Saved test recordings/`: test originals kept by hand; no code uses it.
 
@@ -183,7 +183,7 @@ What the app writes and Studio reads back:
   - `version`, and `fingerprint` (`sha256-<64 hex>`): the SHA-256 of a manifest of every regular file in the skill folder (`skills/reel-kit/` of the plugin download), one line `<sha256>  <path>\n` per file, paths relative, `/`-joined, NFC, sorted by their UTF-8 bytes, `.DS_Store` and `._*` left out. A link inside refuses the folder.
   - `required`: the files and folders (ending `/`) Studio relies on in it (`REQUIRED_PATHS`).
   - `license`: its licence's file name (`LICENSE`). It stays with Reel Kit: 1.2.0 keeps it in the plugin folder above the skill folder, so it is not in `required` or the fingerprint.
-  - `hyperframes` `{version, integrity}`: Reel Kit's own HyperFrames (0.8.139, npm integrity), kept in `~/BRIMM Video Work/.toolchain/hyperframes-0.8.139`, beside Studio's 0.8.208.
+  - `hyperframes` `{version, integrity}`: Reel Kit's own HyperFrames (0.8.139, npm integrity), kept in `~/BRIMM Video Work/.toolchain/hyperframes-0.8.139`, beside Studio's 0.8.208, installed with `npm ci` from `tool/hyperframes-lock/0.8.139/`. A pin whose HyperFrames has no folder there is refused (`INSTALL_WHY.hyperframesLock`).
   - `gsap`, `uv` (darwin-arm64) `{version, url, sha256}`; `python`: the exact 3.12 patch the pinned uv installs.
   - `locks` `{main, mp}`, each `{file, sha256}`: the hash-locked requirements files (in `tool/reel-kit/`).
   - `models`: the four of Reel Kit's `pipeline/models.py`, each `{name, bytes, sources: [{url, sha256}, ...]}`, every source in its order (the pose model's "latest" and then its version-1 fallback).

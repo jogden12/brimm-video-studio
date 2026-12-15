@@ -9,7 +9,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, re
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PIN, binDir, cutoutHome, cutoutLayout, folderFingerprint, hfDir, kitDir, npxShim, hfCli, reelKitHome } from "../reel-kit.js";
-import { PIN as HF_PIN } from "../hyperframes.js";
+import { PIN as HF_PIN, lockDir } from "../hyperframes.js";
 import { workFolder } from "../settings.js";
 import { CUTOUT_WHY, INSTALL_WHY, STEP_IDS, curlFetch, cutoutReady, installLockFile, installPlan, installUnfinishedFile, reelKitReady, runInstall, setUpCutout, takeAwayScratch } from "../reel-kit-install.js";
 import { CREDIT, NODE, leftovers, sha, standIn, world } from "./reel-kit-world.js";
@@ -191,8 +191,10 @@ describe("runInstall", () => {
     assert.deepEqual(runs[0].args, ["python", "install", "3.12.14"]);
     for (const r of runs.slice(2)) assert.equal(r.env.UV_PYTHON_DOWNLOADS, "never");
 
-    // npm installed 0.8.139 beside Studio's own, with none of its scripts run; Chrome was fetched with the network on.
-    assert.deepEqual(JSON.parse(w.npmRuns()[0]), ["install", "--prefix", `${hfDir(w.home)}.new`, "--ignore-scripts", "--no-fund", "--no-audit", "--save-exact", `hyperframes@${PIN.hyperframes.version}`]);
+    // npm installed 0.8.139 beside Studio's own, from Studio's lock file for it with npm ci, with none of its scripts run; Chrome was
+    // fetched with the network on.
+    assert.deepEqual(JSON.parse(w.npmRuns()[0]), ["ci", "--prefix", `${hfDir(w.home)}.new`, "--ignore-scripts", "--no-fund", "--no-audit"]);
+    for (const file of ["package.json", "package-lock.json"]) assert.equal(readFileSync(join(hfDir(w.home), file), "utf8"), readFileSync(join(lockDir(PIN.hyperframes.version), file), "utf8"), file);
     const hf = readFileSync(join(w.home, "hf-stand-in.log"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
     assert.deepEqual(hf[0], { args: ["browser", "ensure"], cli: hfCli(w.home), offline: [] });
     // The render test of setup --check ran HyperFrames through Studio's npx, with the network off.
@@ -259,6 +261,20 @@ describe("runInstall", () => {
     assert.ok(statSync(join(reelKitHome(w.home), "tools", "uv", "uv")).isFile());
     assert.ok(!existsSync(part));
     assert.deepEqual(leftovers(workFolder(w.home)), []);
+  });
+
+  it("installs Reel Kit's HyperFrames again, once, when its folder holds the pinned version but its lock file is not Studio's own", async () => {
+    const w = world();
+    assert.equal((await w.install()).ok, true);
+    const lock = join(hfDir(w.home), "package-lock.json");
+    writeFileSync(lock, JSON.stringify(JSON.parse(readFileSync(lock, "utf8"))));
+    const runs = w.npmRuns().length;
+    const again = await w.install();
+    assert.equal(again.ok, true, again.lines.join("\n"));
+    assert.equal(w.npmRuns().length, runs + 1);
+    assert.equal(readFileSync(lock, "utf8"), readFileSync(join(lockDir(PIN.hyperframes.version), "package-lock.json"), "utf8"));
+    assert.equal((await w.install()).ok, true);
+    assert.equal(w.npmRuns().length, runs + 1, "and only once");
   });
 
   it("refuses npm's HyperFrames when its integrity is not the pin's", async () => {
@@ -651,16 +667,27 @@ process.exit(spawnSync(${JSON.stringify(c.programs.tar)}, args, { stdio: "inheri
 });
 
 describe("beside the version in use, and after a killed run", () => {
+  // A dev pin's own HyperFrames is one Studio has a lock file for (tool/hyperframes-lock): 0.8.208, Studio's own, here.
   it("installs a dev pin's own HyperFrames in a folder of its own, and serves it through npx", async () => {
-    const w = world({ hfVersion: "0.8.150" });
+    const w = world({ hfVersion: "0.8.208" });
     const done = await w.install();
     assert.equal(done.ok, true, done.lines.join("\n"));
-    assert.ok(statSync(hfCli(w.home, "0.8.150")).isFile());
+    assert.ok(statSync(hfCli(w.home, "0.8.208")).isFile());
     assert.ok(!existsSync(hfDir(w.home)), "nothing written into the hyperframes-0.8.139 folder");
-    assert.deepEqual(JSON.parse(w.npmRuns()[0]).slice(2, 3), [`${hfDir(w.home, "0.8.150")}.new`]);
-    assert.equal(readFileSync(join(binDir(w.home), "npx"), "utf8"), npxShim({ node: NODE, cli: hfCli(w.home, "0.8.150"), version: "0.8.150" }));
+    assert.deepEqual(JSON.parse(w.npmRuns()[0]).slice(2, 3), [`${hfDir(w.home, "0.8.208")}.new`]);
+    assert.equal(readFileSync(join(hfDir(w.home, "0.8.208"), "package-lock.json"), "utf8"), readFileSync(join(lockDir("0.8.208"), "package-lock.json"), "utf8"));
+    assert.equal(readFileSync(join(binDir(w.home), "npx"), "utf8"), npxShim({ node: NODE, cli: hfCli(w.home, "0.8.208"), version: "0.8.208" }));
     const hf = readFileSync(join(w.home, "hf-stand-in.log"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
-    assert.deepEqual(hf.map((r) => [r.args[0], r.cli]), [["browser", hfCli(w.home, "0.8.150")], ["--version", hfCli(w.home, "0.8.150")]]);
+    assert.deepEqual(hf.map((r) => [r.args[0], r.cli]), [["browser", hfCli(w.home, "0.8.208")], ["--version", hfCli(w.home, "0.8.208")]]);
+  });
+
+  it("refuses a pin whose HyperFrames Studio has no lock file for, before npm is asked for anything", async () => {
+    const w = world({ hfVersion: "0.8.150" });
+    const done = await w.install();
+    assert.equal(done.ok, false);
+    assert.ok(done.lines.includes(INSTALL_WHY.hyperframesLock), done.lines.join("\n"));
+    assert.deepEqual(w.npmRuns(), []);
+    assert.ok(!existsSync(hfDir(w.home, "0.8.150")) && !existsSync(`${hfDir(w.home, "0.8.150")}.new`));
   });
 
   it("installs another version beside the one in use, leaving the shared world and 1.2.0 as they were, and runs no check", async () => {
@@ -672,14 +699,14 @@ describe("beside the version in use, and after a killed run", () => {
     const hf139 = snapshot(hfDir(w.home));
     const counts = { setup: w.setupRuns().length, fetched: w.fetched.length, uv: w.uvRuns().length };
 
-    // A 1.2.1 download, with the pin written from it (a newer HyperFrames among its values).
+    // A 1.2.1 download, with the pin written from it (a newer HyperFrames among its values: one Studio has a lock file for, 0.8.208).
     const download = join(w.root, "download-1.2.1");
     const kit = join(download, "skills", "reel-kit");
     cpSync(w.drop.kit, kit, { recursive: true });
     writeFileSync(join(kit, "VERSION"), "1.2.1\n");
     writeFileSync(join(download, "LICENSE"), "A made-up licence, 1.2.1.\n");
-    const drop = { ...w.drop, kit, version: "1.2.1", fingerprint: folderFingerprint(kit), hyperframes: "0.8.150", license: join(download, "LICENSE") };
-    const next = { ...w.pin, version: "1.2.1", fingerprint: drop.fingerprint, hyperframes: { ...w.pin.hyperframes, version: "0.8.150" } };
+    const drop = { ...w.drop, kit, version: "1.2.1", fingerprint: folderFingerprint(kit), hyperframes: "0.8.208", license: join(download, "LICENSE") };
+    const next = { ...w.pin, version: "1.2.1", fingerprint: drop.fingerprint, hyperframes: { version: "0.8.208", integrity: JSON.parse(readFileSync(join(lockDir("0.8.208"), "package-lock.json"), "utf8")).packages["node_modules/hyperframes"].integrity } };
     assert.equal(installPlan({ home: w.home, drop, pin: w.pin, mode: "dev" }).refused, INSTALL_WHY.noPinYet);
 
     const plan = installPlan({ home: w.home, drop, pin: w.pin, next, mode: "dev" });
@@ -695,7 +722,7 @@ describe("beside the version in use, and after a killed run", () => {
     assert.equal(done.credit, "");
     assert.equal(folderFingerprint(kitDir(w.home, "1.2.1")), drop.fingerprint);
     assert.equal(readFileSync(join(workFolder(w.home), ".toolchain", "reel-kit-1.2.1.LICENSE"), "utf8"), "A made-up licence, 1.2.1.\n");
-    assert.ok(statSync(hfCli(w.home, "0.8.150")).isFile());
+    assert.ok(statSync(hfCli(w.home, "0.8.208")).isFile());
     // The version in use, its HyperFrames and everything shared are as they were; nothing was fetched, and no check ran.
     assert.deepEqual(snapshot(rkh), shared);
     assert.equal(readFileSync(join(rkh, ".setup-version"), "utf8"), "1.2.0\n");

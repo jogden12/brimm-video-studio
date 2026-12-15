@@ -77,10 +77,12 @@
 # It installs ffmpeg, whisper-cpp and Node with Homebrew when they are missing, downloads the transcriber's model once (about 1.6 GB)
 # when it is not here, at the revision tool/whisper-model.pin.json pins, and keeps it only when its SHA-256 is the pin's, and has the Mac run unedited.js whenever something lands in a watched folder. It asks before it
 # installs or downloads. The model is the transcript tool's own, in the same place, so a Mac that has that tool has it
-# already. With --machine it also installs the HyperFrames command line that tool/hyperframes.pin.json pins, with npm and none of
-# the package's own scripts, into ~/BRIMM Video Work/.toolchain/hyperframes-<version>, unless that folder holds it already. It
-# stops, and takes that folder away again, if the download's integrity string is not the pin's. It then has that command line
-# find or fetch the Chrome it renders with, with its own browser ensure, into ~/.cache/hyperframes/chrome, and stops, before
+# already. With --machine it also installs the HyperFrames command line that tool/hyperframes.pin.json pins, with npm ci from
+# Studio's own lock file for that version, tool/hyperframes-lock/<version>/package-lock.json, and none of the package's own scripts,
+# into ~/BRIMM Video Work/.toolchain/hyperframes-<version>, unless that folder holds it already with that lock file. It stops, and
+# takes that folder away again, if any part's integrity string is not the lock file's, or the command line's is not the pin's.
+# It then has that command line find or fetch the Chrome it renders with, with its own browser ensure, into
+# ~/.cache/hyperframes/chrome, and stops, before
 # the Mac's drop folder, its settings and its launch agent are touched, if it cannot be had. Last it runs the command line's
 # own doctor, whose words are shown for Jason and which does not stop the setup. A finished video is moved, with
 # what was made of it, into a new folder named for the day, in the folder it was put in. It does not install Claude Code. A
@@ -146,6 +148,9 @@ OPEN_LOCK_CLAUDE="$(sed -n 's/^export const OPEN_LOCK_CLAUDE = "\([0-9][0-9.]*\)
 HYPERFRAMES_VERSION="$(sed -n 's/^  "version": "\([^"]*\)",\{0,1\}$/\1/p' "$HERE/hyperframes.pin.json" 2>/dev/null || true)"
 HYPERFRAMES_INTEGRITY="$(sed -n 's/^  "integrity": "\([^"]*\)",\{0,1\}$/\1/p' "$HERE/hyperframes.pin.json" 2>/dev/null || true)"
 TOOLCHAIN="$WORK/.toolchain/hyperframes-$HYPERFRAMES_VERSION"
+# Studio's own package.json and lock file for that version (hyperframes.js's lockDir), taken from a working install and committed: npm ci
+# installs every part of the command line from them, each at the version and integrity string the lock file names (Jason, 2026-12-15).
+HYPERFRAMES_LOCK="$HERE/hyperframes-lock/$HYPERFRAMES_VERSION"
 # The command line's program in that folder, the file node is given to run (hyperframes.js's cliPath): an absolute path, since the work
 # folder is under the home folder. It is never reached through npx.
 HYPERFRAMES_PROGRAM="$TOOLCHAIN/node_modules/hyperframes/bin/hyperframes.mjs"
@@ -367,19 +372,21 @@ find_claude() {
   return 1
 }
 
-# What the folder $1 holds of the pinned HyperFrames command line, as the node at $2 reads it: the version installed, and the
-# integrity string npm's lock file keeps for it, one to a line, each empty where there is none or what is there is not shaped as a
-# version or an integrity string is. Nothing else a file holds is ever repeated. Nothing is written, and a node that is not here, or
-# does not answer, says nothing.
+# What the folder $1 holds of the pinned HyperFrames command line, as the node at $2 reads it: the version installed, the integrity
+# string npm's lock file keeps for it, and "same" when that lock file is Studio's own ($HYPERFRAMES_LOCK), byte for byte, as npm ci
+# leaves it, one to a line, each empty where there is none or what is there is not shaped as a version or an integrity string is, or
+# is not Studio's lock file. Nothing else a file holds is ever repeated. Nothing is written, and a node that is not here, or does not
+# answer, says nothing.
 toolchain_holds() {
   { [[ -x "$2" ]] && "$2" -e '
 const { readFileSync } = require("node:fs");
 const read = (file) => { try { return JSON.parse(readFileSync(process.argv[1] + "/" + file, "utf8")); } catch { return null; } };
+const same = (a, b) => { try { return readFileSync(a).equals(readFileSync(b)); } catch { return false; } };
 const fit = (value, shape) => (typeof value === "string" && shape.test(value) ? value : "");
 const installed = read("node_modules/hyperframes/package.json");
 const locked = read("package-lock.json")?.packages?.["node_modules/hyperframes"];
-console.log(fit(installed?.version, /^\d+\.\d+\.\d+$/) + "\n" + fit(locked?.integrity, /^sha512-[A-Za-z0-9+\/]{86}==$/));
-' "$1" 2>/dev/null; } || true
+console.log(fit(installed?.version, /^\d+\.\d+\.\d+$/) + "\n" + fit(locked?.integrity, /^sha512-[A-Za-z0-9+\/]{86}==$/) + "\n" + (same(process.argv[1] + "/package-lock.json", process.argv[2] + "/package-lock.json") ? "same" : ""));
+' "$1" "$HYPERFRAMES_LOCK" 2>/dev/null; } || true
 }
 # The SHA-256 of the file $1, as lowercase hex, as the node at $node reads it. The file is read as a stream, since the model is 1.6 GB.
 # A file that cannot be read, or a node that is not here, says nothing and ends non-zero.
@@ -394,13 +401,20 @@ input.on("data", (chunk) => hash.update(chunk));
 input.on("end", () => console.log(hash.digest("hex")));
 ' "$1" 2>/dev/null
 }
-# Whether the folder $1 holds the pinned command line: installed, at the pinned version, with its program, and with the pin's
-# integrity string in npm's lock file, as the node at $2 reads them. Gives 0 when it does. The one place that is looked at: the
-# summary says it, the real run leaves a folder that passes as it is, and checks what npm fetched with it before going on.
+# Whether the folder $1 holds the pinned command line: installed, at the pinned version, with its program, with the pin's integrity
+# string in npm's lock file, and that lock file Studio's own, as the node at $2 reads them. Gives 0 when it does. The one place that is
+# looked at: the summary says it, the real run leaves a folder that passes as it is, and checks what npm fetched with it before going on.
 toolchain_here() {
   local -a held
   held=("${(@f)$(toolchain_holds "$1" "$2")}")
-  [[ "${held[1]-}" == "$HYPERFRAMES_VERSION" && "${held[2]-}" == "$HYPERFRAMES_INTEGRITY" && -f "$1/node_modules/hyperframes/bin/hyperframes.mjs" ]]
+  [[ "${held[1]-}" == "$HYPERFRAMES_VERSION" && "${held[2]-}" == "$HYPERFRAMES_INTEGRITY" && "${held[3]-}" == same && -f "$1/node_modules/hyperframes/bin/hyperframes.mjs" ]]
+}
+# Whether the folder $1 holds the pinned version with its program, as the node at $2 reads it, whatever its lock file: when
+# toolchain_here does not pass, a folder npm install left before Studio had lock files, which is installed again, once.
+toolchain_again() {
+  local -a held
+  held=("${(@f)$(toolchain_holds "$1" "$2")}")
+  [[ "${held[1]-}" == "$HYPERFRAMES_VERSION" && -f "$1/node_modules/hyperframes/bin/hyperframes.mjs" ]]
 }
 # Takes the toolchain folder away again, after an install that failed or fetched what the pin does not name: that folder alone, the
 # one for a version under .toolchain in the work folder, and nothing else, however $TOOLCHAIN came to be.
@@ -697,6 +711,13 @@ if [[ "$machined" == "yes" ]]; then
   # and no version, and npm would be asked for hyperframes@, which is whichever version is newest.
   if [[ ! "$HYPERFRAMES_VERSION" =~ '^[0-9]+\.[0-9]+\.[0-9]+$' || ! "$HYPERFRAMES_INTEGRITY" =~ '^sha512-[A-Za-z0-9+/]{86}==$' ]]; then
     say "The pin of the HyperFrames command line, tool/hyperframes.pin.json, does not hold a version like 0.8.208 and the registry's integrity string for it, so the installer changed nothing."
+    say ""
+    say "Nothing was changed."
+    exit 2
+  fi
+  # Studio's own lock files for the pinned version are what npm ci installs from: without both, it would have nothing to install.
+  if [[ ! -f "$HYPERFRAMES_LOCK/package.json" || ! -f "$HYPERFRAMES_LOCK/package-lock.json" ]]; then
+    say "Studio's lock files for the HyperFrames command line, tool/hyperframes-lock/$HYPERFRAMES_VERSION/package.json and package-lock.json, are not both there, so the installer changed nothing."
     say ""
     say "Nothing was changed."
     exit 2
@@ -1005,11 +1026,16 @@ if [[ -n "$machine" ]]; then
   # The pinned HyperFrames command line, in a folder of its own for its version: what would be installed there, and how the download
   # is checked, or that it is there already and kept. Only said here; the real run installs it (below), after node is in place. A
   # folder is "here already" by the one look the real run also takes (toolchain_here), so what is said is what is done.
+  lock_file="tool/hyperframes-lock/$HYPERFRAMES_VERSION/package-lock.json"
   if toolchain_here "$TOOLCHAIN" "$node"; then
-    say "  HyperFrames toolchain:  version $HYPERFRAMES_VERSION of its command line (not the app), here already in $TOOLCHAIN, and npm's lock file there holds the pin's integrity string, so it is left as it is"
+    say "  HyperFrames toolchain:  version $HYPERFRAMES_VERSION of its command line (not the app), here already in $TOOLCHAIN, and its lock file there is Studio's own, $lock_file, so it is left as it is"
   else
-    say "  HyperFrames toolchain:  version $HYPERFRAMES_VERSION of its command line (not the app), to install in $TOOLCHAIN with npm, none of the package's own scripts run"
-    say "  Its download is checked:  against the pin's integrity string, $HYPERFRAMES_INTEGRITY, in tool/hyperframes.pin.json. If they differ, the install stops, says so, and takes that folder away again"
+    if toolchain_again "$TOOLCHAIN" "$node"; then
+      say "  HyperFrames toolchain:  version $HYPERFRAMES_VERSION of its command line (not the app), here in $TOOLCHAIN, but its lock file there is not Studio's own, $lock_file, so it is installed again, once, from Studio's lock file with npm ci, none of the package's own scripts run"
+    else
+      say "  HyperFrames toolchain:  version $HYPERFRAMES_VERSION of its command line (not the app), to install in $TOOLCHAIN from Studio's lock file, $lock_file, with npm ci, none of the package's own scripts run"
+    fi
+    say "  Its download is checked:  every part against its integrity string in Studio's lock file, and the command line itself against the pin's, $HYPERFRAMES_INTEGRITY, in tool/hyperframes.pin.json. If any differs, the install stops, says so, and takes that folder away again"
   fi
   # The Chrome the command line renders with, and its own check of this Mac, once it is in place: said here, whether the command line is
   # here already or is to be installed, and run only by the real run (below), by the command line itself. This looks at neither: whether
@@ -1182,10 +1208,13 @@ if node_old "$node" say; then
 fi
 
 # For one of the two Macs, the pinned HyperFrames command line (tool/hyperframes.pin.json), in a folder of its own for its version on
-# this Mac's disk, to be run by its path. npm fetches it with none of the package's own scripts run, and what it fetched must be the
-# pinned version, carry the pin's integrity string and have its program, before anything is done with it: if it does not, that folder
-# is taken away again and the setup stops here, before this Mac's drop folder, settings and launch agent are touched. A folder that
-# holds all three already is left as it is, which --print says. A pin that cannot be read was refused at the start.
+# this Mac's disk, to be run by its path. Studio's package.json and lock file for it are put in the folder, over any lock file there, and
+# npm ci fetches every part the lock file names, each checked against its integrity string there, with none of the package's own scripts
+# run. What it fetched must be the pinned version, carry the pin's integrity string, have its program and keep Studio's lock file,
+# before anything is done with it: if it does not, that folder is taken away again and the setup stops here, before this Mac's drop
+# folder, settings and launch agent are touched. A folder that holds all four already is left as it is, which --print says; one that
+# holds the pinned version with another lock file (npm install's, from before Studio had lock files) is installed again, once. A pin
+# or lock files that cannot be read were refused at the start.
 if [[ -n "$machine" ]] && ! toolchain_here "$TOOLCHAIN" "$node"; then
   npm="${node:h}/npm"
   [[ -x "$npm" ]] || npm="$(find_program npm || true)"
@@ -1194,12 +1223,18 @@ if [[ -n "$machine" ]] && ! toolchain_here "$TOOLCHAIN" "$node"; then
     say "npm is not here, and it is what installs the HyperFrames command line. It comes with Node: run brew reinstall node, then run this again."
     exit 1
   fi
-  say "Installing the HyperFrames command line $HYPERFRAMES_VERSION. This is done once."
+  say "Installing the HyperFrames command line $HYPERFRAMES_VERSION from Studio's lock file. This is done once."
   mkdir -p "$TOOLCHAIN"
-  if ! env PATH="${node:h}:$PATH" HYPERFRAMES_NO_TELEMETRY=1 "$npm" install --prefix "$TOOLCHAIN" --ignore-scripts --no-fund --no-audit --save-exact "hyperframes@$HYPERFRAMES_VERSION"; then
+  if ! cp -X "$HYPERFRAMES_LOCK/package.json" "$HYPERFRAMES_LOCK/package-lock.json" "$TOOLCHAIN/"; then
     drop_toolchain
     say ""
-    say "npm could not install the HyperFrames command line $HYPERFRAMES_VERSION (what it said is above), so $TOOLCHAIN was taken away again. Stopped before this Mac's drop folder, its settings and its launch agent were touched: they are as they were. What this run installed first stays. Check that this Mac is online, then run this again."
+    say "Studio's lock files for the HyperFrames command line could not be put in $TOOLCHAIN, so it was taken away again. Stopped before this Mac's drop folder, its settings and its launch agent were touched: they are as they were. What this run installed first stays. Check that this Mac has room, then run this again."
+    exit 1
+  fi
+  if ! env PATH="${node:h}:$PATH" HYPERFRAMES_NO_TELEMETRY=1 "$npm" ci --prefix "$TOOLCHAIN" --ignore-scripts --no-fund --no-audit; then
+    drop_toolchain
+    say ""
+    say "npm could not install the HyperFrames command line $HYPERFRAMES_VERSION from Studio's lock file (what it said is above; a part whose integrity string is not the lock file's stops it too), so $TOOLCHAIN was taken away again. Stopped before this Mac's drop folder, its settings and its launch agent were touched: they are as they were. What this run installed first stays. Check that this Mac is online, then run this again."
     exit 1
   fi
   if ! toolchain_here "$TOOLCHAIN" "$node"; then
@@ -1208,10 +1243,10 @@ if [[ -n "$machine" ]] && ! toolchain_here "$TOOLCHAIN" "$node"; then
     [[ -f "$TOOLCHAIN/node_modules/hyperframes/bin/hyperframes.mjs" ]] || program="missing"
     drop_toolchain
     say ""
-    say "What npm fetched is not the pinned HyperFrames command line (its version, the integrity string in npm's lock file and its program are each checked), so it was not kept, and $TOOLCHAIN was taken away again. The pin, tool/hyperframes.pin.json, says version $HYPERFRAMES_VERSION and $HYPERFRAMES_INTEGRITY. What npm left says version ${fetched[1]:-none that could be read} and ${fetched[2]:-no integrity string that could be read}, and its program, bin/hyperframes.mjs, is $program. None of the package's own scripts were run. Stopped before this Mac's drop folder, its settings and its launch agent were touched: they are as they were. What this run installed first stays. Jason looks at which registry npm used (npm config get registry), then runs this again."
+    say "What npm fetched is not the pinned HyperFrames command line (its version, the integrity string in npm's lock file, that lock file being Studio's own and its program are each checked), so it was not kept, and $TOOLCHAIN was taken away again. The pin, tool/hyperframes.pin.json, says version $HYPERFRAMES_VERSION and $HYPERFRAMES_INTEGRITY. What npm left says version ${fetched[1]:-none that could be read} and ${fetched[2]:-no integrity string that could be read}, and its program, bin/hyperframes.mjs, is $program. None of the package's own scripts were run. Stopped before this Mac's drop folder, its settings and its launch agent were touched: they are as they were. What this run installed first stays. Jason looks at which registry npm used (npm config get registry), then runs this again."
     exit 1
   fi
-  say "The HyperFrames command line $HYPERFRAMES_VERSION is installed in $TOOLCHAIN, and what npm fetched carries the pin's integrity string."
+  say "The HyperFrames command line $HYPERFRAMES_VERSION is installed in $TOOLCHAIN from Studio's lock file, and what npm fetched carries the pin's integrity string."
 fi
 
 # For one of the two Macs, with the pinned command line in place and checked (installed above, or here already): the Chrome it renders with,
