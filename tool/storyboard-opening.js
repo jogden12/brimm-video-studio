@@ -533,8 +533,8 @@ export function stagePage(home, folder, { from, slug, version, kind = "storyboar
   if (!KINDS.includes(kind)) throw new Error(`stagePage: ${JSON.stringify(kind)} is not a kind of page`);
   // The storyboard folder and all in it are the worker's, and are looked at part by part. The folder it is in (an edit's project, a
   // change's style/) is in a worker's write root too, and its path is resolved here, a link at it followed: a caller that holds
-  // that folder gives `holder`, and what the path leads to is then that folder or nothing is staged. (An edit's storyboard is
-  // staged by its project's path: what is at that path outside a job is the recorded root's question.)
+  // that folder gives `holder`, and what the path leads to is then that folder or nothing is staged. (`reelkit storyboard` gives it for
+  // an edit's project and `reelkit style show` for a change's style/, each from inside the folder, pinned.)
   if (typeof from !== "string" || !isAbsolute(from) || normalize(from) !== from || from === sep) throw new Error("stagePage: the storyboard is not a whole path");
   let source;
   try {

@@ -2,6 +2,13 @@
 
 Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cutout, effects, C11 and RK21 sections only, and the final render's follow-up), and their merges and release 1 that evening, at main 2d81651, and the review's fix pull request after it (merged as #83 on 3 December) and its follow-up's branch; the release 2 section, and #83's merge, were brought up to date on 2026-12-03, and so was the #85 section (its merge, and release 2's taking it in), and the worker's sign-in section (RK7-11) was added, and later its merge (#86); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
+## 2026-12-15: three Reel Kit reads made safe, on `claude/reel-kit-pinned-reads`, PR open, not merged
+
+- Why: Jason approved three fixes from the Reel Kit build ledger's known gaps on his "Open Decisions, 15 Dec" page (decisions.md).
+- Built: `reelkit storyboard` stages inside the pinned project with a `holder`; a style change built on a waiting one is copied from inside that change's `style/` (`inOwnPack`, `BUILT_ON_GONE` when it can't go in); and the local page runs `serve.py` behind `tool/reel-kit/serve-guard.py` (Host, Origin and JSON checks), read by itself under the page's profile (`scripts`). Tests for each, the guard's run against a made-up `serve.py` and against Reel Kit's own pinned one from this Mac's kit (skipped where it is not there, as in CI).
+- Checked: one throwaway run of the page under macOS's own sandbox-exec with the guard and Reel Kit's pinned `serve.py` (a temp storyboard): it came up, saved an honest note, refused another Host, a foreign Origin and a text/plain note.
+- Open: Jason's yes to merge; then the live check on the Mac Studio: a re-made test project, the rename probe, and the local page in her browser (the page loads, a note is saved). Then a pull of the Mac Studio and a release for the laptops.
+
 ## 2026-12-14: a main video and its Reels as one group, on `claude/main-and-reels-grouped`, PR open, not merged
 
 - Why: Jason, "Sallie loses track of which Reels go with which episode"; he picked "2: Reels in cascade" and approved the design (`docs/superpowers/specs/2026-12-14-main-and-reels-one-group-design.md`).

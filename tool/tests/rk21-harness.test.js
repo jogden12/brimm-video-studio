@@ -841,17 +841,18 @@ setInterval(() => {}, 1000);
       const profileFile = join(dirname(settingsFileOf(w.home, "rk21")), "rk21.page.sb");
       const [ran] = w.sandboxRuns();
       const board = realpathSync.native(join(w.project, "storyboard"));
-      assert.deepEqual(ran.args, ["-f", profileFile, venvPython(w.home), "-I", w.serve, board, "--port", "8765"]);
+      const guard = join(CHECKOUT, "tool", "reel-kit", "serve-guard.py");
+      assert.deepEqual(ran.args, ["-f", profileFile, venvPython(w.home), "-I", guard, w.serve, board, "--port", "8765"]);
       // And the very profile: the one pageProfile gives for the same inputs, as reelkit storyboard … local writes it.
       const settings = JSON.parse(readFileSync(join(w.home, "Library", "Application Support", "BRIMM Video", "settings.json"), "utf8"));
       const expected = pageProfile({
         checkout: CHECKOUT, kit: kitDir(w.home), rkHome: reelKitHome(w.home), facts: factsOf(w.home, settings, {}),
-        storyboard: realpathSync.native(join(w.project, "storyboard")), programs: [venvPython(w.home), realpathSync(venvPython(w.home))], port: 8765
+        storyboard: realpathSync.native(join(w.project, "storyboard")), programs: [venvPython(w.home), realpathSync(venvPython(w.home))], scripts: [guard, realpathSync(guard)], port: 8765
       });
       assert.equal(ran.profile, expected);
       assert.equal(readFileSync(profileFile, "utf8"), expected);
       const [page] = w.pageRuns();
-      assert.deepEqual(page.args, ["-I", w.serve, board, "--port", "8765"]);
+      assert.deepEqual(page.args, ["-I", guard, w.serve, board, "--port", "8765"]);
       assert.equal(page.env.HF_HUB_OFFLINE, "1", "Reel Kit's quiet environment");
       assert.equal(page.env.HOME, w.home);
     } finally {

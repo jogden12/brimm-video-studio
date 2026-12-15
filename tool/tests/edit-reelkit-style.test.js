@@ -18,7 +18,7 @@ import { folderFingerprint, kitDir, reelKitHome, venvPython } from "../reel-kit.
 import { markReady, standInClaudeTmp, standInSandbox } from "./reel-kit-ready.js";
 import { FOR_CLAUDE } from "../reel-kit-commands.js";
 import { readState } from "../reel-kit-project.js";
-import { SHIPPED_PACK, ensureHerPack, herPack, shippedMoved, syncPack } from "../reel-kit-style.js";
+import { BUILT_ON_GONE, SHIPPED_PACK, ensureHerPack, herPack, shippedMoved, syncPack } from "../reel-kit-style.js";
 import { pinHooks } from "../reel-kit-state.js";
 import { STYLE_SAY, changeDir, dropPack } from "../reel-kit-style-chat.js";
 import { macLock } from "../reel-kit-worker.js";
@@ -931,5 +931,62 @@ describe("a change's working copy is read only as a folder of the change's own (
     const own = (files) => Object.fromEntries(Object.entries(files).filter(([name]) => !/^before /.test(name)));
     assert.deepEqual(own(filesOf(w.her)), own(before));
     assert.deepEqual(filesOf(other), was);
+  });
+
+  it("copies a change built on a waiting one from that change's own working copy, even when a link is put at its path just after the going in", async () => {
+    const w = world();
+    assert.equal((await style(w, ["change", "Bigger captions."])).code, 0);
+    const first = await runChange(w, { captions: { hifi: { size: 60 } } });
+    assert.equal(first.code, 0, first.said.join("\n"));
+    const dir = changeDir(w.t.home, first.stamp);
+    const other = otherPack(w, dir);
+    const was = filesOf(other);
+    // The next change is copied from the waiting one's working copy: Studio goes into it (a folder of the change's own, looked at as it
+    // goes in), and right after that check a process the style job left moves it away and puts a link to another valid pack at its path.
+    let stepping = false;
+    let swapped = false;
+    pinHooks.beforeStep = (name) => {
+      if (name === "style") stepping = true;
+    };
+    pinHooks.afterCheck = (full) => {
+      if (!stepping || swapped || full !== dir) return;
+      swapped = true;
+      renameSync(join(dir, "style"), join(dir, "style away"));
+      symlinkSync(other, join(dir, "style"));
+    };
+    w.t.ctx.deps.now = () => Date.parse("2026-10-20T15:05:00-05:00");
+    let r;
+    try {
+      r = await style(w, ["change", "And calmer motion."]);
+    } finally {
+      pinHooks.beforeStep = null;
+      pinHooks.afterCheck = null;
+    }
+    assert.ok(swapped, "the swap was made inside the pin, after its check");
+    // Still taken from the waiting change's own working copy, wherever it was moved: never from where the link leads.
+    assert.equal(r.code, 0, r.said.join("\n"));
+    assert.ok(r.said.includes(STYLE_SAY.builds));
+    const [second] = stamps(w).filter((stamp) => stamp !== first.stamp);
+    const copy = join(changeDir(w.t.home, second), "style");
+    assert.doesNotMatch(readFileSync(join(copy, "STYLE.md"), "utf8"), /NOT HERS/, "nothing of the pack the link leads to");
+    assert.notEqual(readFileSync(join(copy, "board", "img", "hifi.jpg"), "utf8"), "another pack's frame");
+    assert.equal(readJson(join(copy, "style.json")).captions.hifi.size, 60, "the waiting change's own copy, its change in it");
+    assert.deepEqual(filesOf(other), was);
+  });
+
+  it("refuses a change built on a waiting one whose working copy is a link, in her words, and leaves no change of it", async () => {
+    const w = world();
+    assert.equal((await style(w, ["change", "Bigger captions."])).code, 0);
+    const first = await runChange(w, { captions: { hifi: { size: 60 } } });
+    assert.equal(first.code, 0, first.said.join("\n"));
+    const dir = changeDir(w.t.home, first.stamp);
+    const other = otherPack(w, dir);
+    renameSync(join(dir, "style"), join(dir, "style away"));
+    symlinkSync(other, join(dir, "style"));
+    w.t.ctx.deps.now = () => Date.parse("2026-10-20T15:05:00-05:00");
+    const r = await style(w, ["change", "And calmer motion."]);
+    assert.deepEqual([r.code, herLines(r.said)], [1, [BUILT_ON_GONE]]);
+    assert.deepEqual(stamps(w), [first.stamp], "the new change's folder is taken away");
+    assert.equal(w.t.started.filter(([, args]) => args.includes("change")).length, 1, "no style job started for it");
   });
 });

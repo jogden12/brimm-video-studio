@@ -15,7 +15,8 @@
 //     the title without the characters a file name can't hold, as the real deliver() does.
 //   - qa.py <project> renders/<file>.mp4 [--phone]: its cut sheet in work/qa/, the phone copy <file>-phone.mp4 with --phone, and
 //     "QA PASS …" (ends 0) or, in the scenario qa-fail, "QA FAIL" (ends 1).
-//   - storyboard/serve.py <project> --port <n>: says the address it would serve, and runs until stopped (see SCRIPTS["serve.py"]).
+//   - storyboard/serve.py <project> --port <n>: says the address it would serve, and runs until stopped (see SCRIPTS["serve.py"]); run, as
+//     Studio runs it, behind its guard (`serve-guard.py <serve.py> <project> --port <n>`), the guard's path written down with it.
 //
 // The test bakes what it wants to read into the small script that runs this (as tests/stand-ins/uv.mjs is run), since Studio runs Reel
 // Kit in an environment of its own that carries no variable of a test's:
@@ -44,9 +45,12 @@ import { fileURLToPath } from "node:url";
 const FIXTURES = new URL("../fixtures/reel-kit-1.2.0/", import.meta.url);
 /** Reel Kit's HyperFrames, as its common.py pins it (`npx -y hyperframes@<pin>`). */
 const PIN_HF = JSON.parse(readFileSync(new URL("../../reel-kit.pin.json", import.meta.url), "utf8")).hyperframes.version;
-// Python's -I (isolated), which Studio gives serve.py, comes before the script.
+// Python's -I (isolated), which Studio gives serve.py, comes before the script. Studio's guard (tool/reel-kit/serve-guard.py), which runs
+// Reel Kit's serve.py behind its checks, comes before serve.py: the stand-in plays serve.py's part, and writes down the guard it came through.
 const isolated = process.argv[2] === "-I";
-const [script, ...args] = process.argv.slice(isolated ? 3 : 2);
+const given = process.argv.slice(isolated ? 3 : 2);
+const guard = basename(String(given[0] ?? "")) === "serve-guard.py" ? String(given[0]) : null;
+const [script, ...args] = guard ? given.slice(1) : given;
 const name = basename(String(script ?? ""));
 const SEEN = ["REEL_KIT_HOME", "HF_HOME", "HF_HUB_OFFLINE", "PIP_NO_INDEX", "UV_OFFLINE", "PYTHONNOUSERSITE", "PATH", "HOME",
   "NODE_OPTIONS", "HYPERFRAMES_BROWSER_PATH", "PRODUCER_HEADLESS_SHELL_PATH", "HYPERFRAMES_FFMPEG_PATH", "HYPERFRAMES_FFPROBE_PATH", "HTTPS_PROXY", "GEMINI_API_KEY",
@@ -54,7 +58,7 @@ const SEEN = ["REEL_KIT_HOME", "HF_HOME", "HF_HUB_OFFLINE", "PIP_NO_INDEX", "UV_
 const log = process.env.REEL_KIT_STANDIN_LOG;
 if (log) {
   const env = Object.fromEntries(SEEN.filter((v) => v in process.env).map((v) => [v, process.env[v]]));
-  appendFileSync(log, `${JSON.stringify({ script: name, folder: basename(dirname(String(script ?? ""))), args, env, ...(isolated ? { isolated } : {}) })}\n`);
+  appendFileSync(log, `${JSON.stringify({ script: name, folder: basename(dirname(String(script ?? ""))), args, env, ...(isolated ? { isolated } : {}), ...(guard ? { guard } : {}) })}\n`);
 }
 
 const stop = (line, code = 1) => {

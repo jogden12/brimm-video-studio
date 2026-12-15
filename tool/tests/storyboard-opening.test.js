@@ -44,6 +44,9 @@ const URL_1 = "https://claude.ai/artifact/AbCdEf123456";
 const URL_2 = "https://claude.ai/code/artifact/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 const FILES = ["fonts/Josefin Sans.ttf", "frames/f001.jpg", "frames/f002.jpg"];
 const STAND_IN = fileURLToPath(new URL("./stand-ins/reel-kit.mjs", import.meta.url));
+const CHECKOUT = fileURLToPath(new URL("../../", import.meta.url)).replace(/\/$/, "");
+/** Studio's guard in front of Reel Kit's serve.py, in this checkout (localPage's when no other checkout is given). */
+const GUARD = join(CHECKOUT, "tool", "reel-kit", "serve-guard.py");
 
 const worlds = [];
 after(() => {
@@ -725,6 +728,44 @@ describe("reelkit storyboard", () => {
     assert.deepEqual([r.code, r.said], [1, [STORYBOARD_SAY.notStaged]]);
     assert.equal(pageOf(w.t.home, SLUG), null);
   });
+  it("stages nothing of another folder when a folder or a link is put at the project's path between the going in and the staging", async () => {
+    // The project is in the worker's write root, so a process an edit left could move it away and put another folder, or a link to one,
+    // at its path. `reelkit storyboard` goes into the project and takes where it is; staging then reads the storyboard by that path.
+    // Right after the path is taken, the swap: another project of hers, with a storyboard of its own, is put there.
+    for (const put of ["folder", "link"]) {
+      const w = edited();
+      const other = join(dirname(w.dir), `Another project of hers, as a ${put}`);
+      storyboardAt(other, { page: "<!doctype html><title>NOT THIS EDIT</title>" });
+      const dirAt = realpathSync.native(w.dir);
+      let swapped = false;
+      const native = realpathSync.native;
+      realpathSync.native = (path, ...rest) => {
+        const at = native(path, ...rest);
+        if (path === "." && at === dirAt && !swapped) {
+          swapped = true;
+          renameSync(w.dir, `${w.dir} away`);
+          if (put === "folder") renameSync(other, w.dir);
+          else symlinkSync(other, w.dir);
+        }
+        return at;
+      };
+      let r;
+      try {
+        r = await reelkit(w, ["storyboard", FOLDER, SLUG]);
+      } finally {
+        realpathSync.native = native;
+      }
+      assert.ok(swapped, `${put}: the swap was made inside the pin, after the path was taken`);
+      assert.deepEqual([r.code, r.said], [1, [STORYBOARD_SAY.notStaged]], put);
+      assert.equal(pageOf(w.t.home, SLUG), null, `${put}: nothing staged`);
+      // The project itself, put back, is staged as itself.
+      rmSync(w.dir, { recursive: true, force: true });
+      renameSync(`${w.dir} away`, w.dir);
+      const again = await reelkit(w, ["storyboard", FOLDER, SLUG]);
+      assert.equal(again.code, 0, again.said.join("\n"));
+      assert.doesNotMatch(readFileSync(join(pageOf(w.t.home, SLUG).stage, "index.html"), "utf8"), /NOT THIS EDIT/, put);
+    }
+  });
   it("serves the local page on 127.0.0.1 only, and its go reads as a go", async () => {
     const w = edited({ scenario: "go" });
     const r = await reelkit(w, ["storyboard", FOLDER, SLUG, "local"]);
@@ -736,12 +777,14 @@ describe("reelkit storyboard", () => {
     const runs = readFileSync(w.log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
     // It is handed the storyboard folder's own real path, never the project.
     const sb = realpathSync(join(w.dir, "storyboard"));
-    assert.deepEqual(runs.map((run) => [run.script, run.folder, run.args, run.isolated]), [["serve.py", "storyboard", [sb, "--port", "8765"], true]]);
+    // Reel Kit's serve.py runs behind Studio's guard (tool/reel-kit/serve-guard.py), which the page's Python runs first, from this checkout.
+    assert.deepEqual(runs.map((run) => [run.script, run.folder, run.args, run.isolated, run.guard]), [["serve.py", "storyboard", [sb, "--port", "8765"], true, GUARD]]);
     assert.equal(runs[0].env.HF_HUB_OFFLINE, "1");
     // It runs under Studio's own sandbox, never bare: the page's Python follows links, and the page it serves is the worker's making.
     const [ran] = w.sandboxRuns();
     const profileFile = join(w.t.home, "Library", "Application Support", "BRIMM Video", "storyboard-local.sb");
-    assert.deepEqual(ran.args, ["-f", profileFile, venvPython(w.t.home), "-I", join(kitDir(w.t.home), "storyboard", "serve.py"), sb, "--port", "8765"]);
+    assert.deepEqual(ran.args, ["-f", profileFile, venvPython(w.t.home), "-I", GUARD, join(kitDir(w.t.home), "storyboard", "serve.py"), sb, "--port", "8765"]);
+    assert.ok(ran.profile.includes(`(allow file-read* (literal "${GUARD}")`), "it reads the guard, by itself");
     assert.ok(ran.profile.startsWith("(version 1)\n(deny default)\n"), "nothing is allowed that the profile does not name");
     assert.ok(ran.profile.includes(`(subpath "${sb}")`), "it reads the storyboard folder, by its real path");
     assert.ok(ran.profile.includes(`(allow file-write* (literal "${sb}/notes.json")`), "and writes its notes file alone");
