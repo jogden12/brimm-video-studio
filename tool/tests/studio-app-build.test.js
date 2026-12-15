@@ -248,7 +248,9 @@ describe("build-app.sh: one build, read by many tests", { skip: notAMac }, () =>
       readFileSync(join(res, "Licenses", "ffmpeg-source.txt"), "utf8").trim(),
       `ffmpeg and x264 are free software under the GNU General Public License. The source this copy was built from, with the build's own script, is at https://updates.thebrimminsights.com/source/${source}.`,
     );
-    assert.equal(existsSync(join(res, "AppIcon.icns")), false, "there is no icon yet");
+    // The commit has the icon (Jason's pick, 15 Dec), so the bundle carries the same bytes and Info.plist names it.
+    assert.deepEqual(readFileSync(join(res, "AppIcon.icns")), readFileSync(join(w.tool, "studio-app", "AppIcon.icns")));
+    assert.equal(plistValue(plain.app, "CFBundleIconFile"), "AppIcon");
     assert.deepEqual(readdirSync(w.tmp), [], "its temporary folder is taken away");
   });
 
