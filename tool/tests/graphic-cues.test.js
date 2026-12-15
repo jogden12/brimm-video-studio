@@ -90,7 +90,7 @@ describe("graphicCuesOf: the cue", () => {
   it("refuses an http link, and any style that is not exactly one of the three: two keys, none, another key, an empty or other than text, a ref that is a path", () => {
     for (const given of [
       { link: "http://example.com/a" }, { link: "ftp://example.com/a" }, { link: "example.com/a" }, { link: "https://" }, { link: "https://exa mple.com" }, { link: "javascript:alert(1)" },
-      { ref: "a.png", inspiration: "x" }, { ref: "a.png", link: "https://example.com" }, {}, { colour: "navy" }, { ref: "" }, { ref: "  " }, { ref: 3 }, { inspiration: null }, { link: ["https://example.com"] },
+      { ref: "a.png", inspiration: "x" }, { ref: "a.png", link: "https://example.com" }, {}, { colour: "evergreen" }, { ref: "" }, { ref: "  " }, { ref: 3 }, { inspiration: null }, { link: ["https://example.com"] },
       { ref: "../secret.png" }, { ref: "folder/a.png" }, { ref: "/etc/passwd" }, { ref: "..\\a.png" }, { ref: ".env" },
       "https://example.com", ["https://example.com"], 3, true
     ]) {

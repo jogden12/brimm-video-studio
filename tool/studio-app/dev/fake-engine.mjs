@@ -184,7 +184,7 @@ function writeGuide() {
     html,
     `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>BRIMM Video Studio Getting Started</title>
-<style>@page { size: Letter; margin: 0.8in; } body { font-family: -apple-system, sans-serif; color: #1f2a44; } h2 { break-before: page; }</style></head>
+<style>@page { size: Letter; margin: 0.8in; } body { font-family: -apple-system, sans-serif; color: #173B32; background: #F4EFE6; } h2 { break-before: page; }</style></head>
 <body><h1>Getting Started</h1><p>A sample guide from the stand-in, for looking at the windows.</p>
 <h2>Your first video</h2><p>Put a video in the drop folder.</p>
 <h2>When it is ready</h2><p>Open it in HyperFrames.</p></body></html>

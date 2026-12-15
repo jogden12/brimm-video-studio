@@ -12,6 +12,7 @@ Added by brimm-video. These rules come before everything above them in this file
   - **Colours:** navy #1F2D42, fog #5C6D7E, light gray #9EA9B2, dew #CED3D6, sand #C1AD97, dune #CEBEAC, mist #E8E3DA, smoke #F8F7F5.
   - **Type:** Josefin Sans. Light for sentences, Regular for a line, Medium capitals with letter spacing 0.10 for names and headlines.
   - **Name on screen:** Sallie Ogden, unless the request names someone else.
+  - (Colours and type superseded 2026-12-15, when navy was discontinued: The BRIMM's design system 2.0, `DESIGN-2026.md`, as `tool/brand/brand.md` has it for video.)
 - **Captions.**
   - A wide main video has no captions drawn on it.
   - Reels have captions.
