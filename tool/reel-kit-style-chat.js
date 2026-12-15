@@ -33,7 +33,7 @@
 //
 // Everything she reads is in her words: never a path or a command for her to type.
 import { lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { chatOf } from "./app.js";
 import { releaseEpisodeLock, startDetached, takeEpisodeLock } from "./detached.js";
 import { HELD_NARROWED } from "./held.js";
@@ -42,7 +42,7 @@ import { reelKitHome } from "./reel-kit.js";
 import { readState, writeState } from "./reel-kit-project.js";
 import { pinned, unpinned } from "./reel-kit-state.js";
 import {
-  SHIPPED_PACK, adoptPack, backupPack, backupsOf, carryPack, carryPlan, ensureHerPack, herPack, makeWorkingCopy, packDiff, packFault, packLines,
+  BUILT_ON_GONE, SHIPPED_PACK, adoptPack, backupPack, backupsOf, carryPack, carryPlan, ensureHerPack, herPack, makeWorkingCopy, packDiff, packFault, packLines,
   packPrint, restorePack, shippedMoved, withHerBoard
 } from "./reel-kit-style.js";
 import { STYLE_WORK } from "./reel-kit-worker-tools.js";
@@ -373,7 +373,16 @@ async function change(ctx, more, h) {
   // Her pack as the copy came from it, looked at before and after the copy, which must be the same (a change built on a waiting one
   // comes from what that one came from): her yes is refused when it is no longer the same.
   const printBefore = building ? building.state.herPrint : packPrint(ctx.settings);
-  const why = makeWorkingCopy({ settings: ctx.settings, to: changePack(dir), from: building ? changePack(building.dir) : null });
+  // A change built on a waiting one is copied from inside that change's own working copy (inOwnPack), by relative names ("." is the
+  // copy), as her yes reads it: the waiting change is in its style job's write root, so a process that job left could move its
+  // style/ away and put a link to another pack at its path, between any look at the path and the copy. One that is a link or no
+  // folder as Studio goes in is not copied at all: she is told the change it was to build on is gone. The new copy is written by its
+  // whole path, in this change's own folder, which no job has been started on yet.
+  const to = resolve(changePack(dir));
+  const why = building
+    ? inOwnPack(building.dir, () => makeWorkingCopy({ settings: ctx.settings, to, from: "." }))
+    : makeWorkingCopy({ settings: ctx.settings, to, from: null });
+  if (why === NOT_OWN) return leave(BUILT_ON_GONE);
   if (why) return leave(why);
   kitOf(ctx).copied?.();
   const herPrint = building ? printBefore : packPrint(ctx.settings);

@@ -8,6 +8,13 @@ Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cu
 - Built: `tool/hyperframes-lock/0.8.208/` and `0.8.139/` (package.json and package-lock.json, copied from the Mac Studio's working toolchains); `install.sh`, the app's setup (`setup/install.js` `stageCli`) and Reel Kit's `hyperframes` stage copy them in and run `npm ci --ignore-scripts`; the "toolchain holds" checks also ask that the folder's lock file is Studio's own, so a Mac whose copy differs installs again, once; `--print` says which.
 - Open: Jason's yes to merge; the next release's ask must say each Mac installs HyperFrames' parts again once. Not covered: the Chrome `browser ensure` fetches, and what HyperFrames fetches for itself on first use of a feature (`npm install` of onnxruntime-node, @google/genai, sharp or sherpa-onnx-node into `~/.cache/hyperframes/optional`, with no lock file, and models from huggingface.co); Reel Kit's cutout pins its own onnxruntime-node and model.
 
+## 2026-12-15: three Reel Kit reads made safe, on `claude/reel-kit-pinned-reads`, PR open, not merged
+
+- Why: Jason approved three fixes from the Reel Kit build ledger's known gaps on his "Open Decisions, 15 Dec" page (decisions.md).
+- Built: `reelkit storyboard` stages inside the pinned project with a `holder`; a style change built on a waiting one is copied from inside that change's `style/` (`inOwnPack`, `BUILT_ON_GONE` when it can't go in); and the local page runs `serve.py` behind `tool/reel-kit/serve-guard.py` (Host, Origin and JSON checks), read by itself under the page's profile (`scripts`). Tests for each, the guard's run against a made-up `serve.py` and against Reel Kit's own pinned one from this Mac's kit (skipped where it is not there, as in CI).
+- Checked: one throwaway run of the page under macOS's own sandbox-exec with the guard and Reel Kit's pinned `serve.py` (a temp storyboard): it came up, saved an honest note, refused another Host, a foreign Origin and a text/plain note.
+- Open: Jason's yes to merge; then the live check on the Mac Studio: a re-made test project, the rename probe, and the local page in her browser (the page loads, a note is saved). Then a pull of the Mac Studio and a release for the laptops.
+
 ## 2026-12-15: Jason's open decisions, recorded on `claude/decisions-2026-12-15`, PR open, not merged
 
 - Why: Jason answered the open calls on his "Open Decisions, 15 Dec" page. Each is in `decisions.md`, "Jason's open decisions of 15 December", with its why.

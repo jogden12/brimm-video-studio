@@ -618,6 +618,10 @@ export function packPrint(settings) {
   }
 }
 
+/** What she is told when the change a new one was to build on is no longer a folder of its own on this Mac (gone, or a link left in its
+    place): makeWorkingCopy's, and `reelkit style change`'s when it can't go into that change's working copy. */
+export const BUILT_ON_GONE = "The change your style was to build on is no longer on this Mac: say what you'd like changed again.";
+
 /** Make the working copy of her pack that a style change runs on, at `to` (a folder of this Mac's own disk, not there yet): every file of her
     pack (never its `before …` copies), or of `from`, a change still waiting for her yes, each read the safe way; refused when it breaks a
     brand rule (packFault) as it is; then tool/brand/fonts' files that it names into its `fonts/`, where Reel Kit's style.py and board.py
@@ -625,7 +629,7 @@ export function packPrint(settings) {
 export function makeWorkingCopy({ settings, to, from = null, fonts = BRAND_FONTS, log = () => {} }) {
   const source = from ?? herPack(settings);
   if (from === null && rootGone(settings.root)) return NO_ROOT;
-  if (kindOf(source) !== "folder") return from === null ? NOT_FOLDER : "The change your style was to build on is no longer on this Mac: say what you'd like changed again.";
+  if (kindOf(source) !== "folder") return from === null ? NOT_FOLDER : BUILT_ON_GONE;
   try {
     const { files } = walkPack(source);
     mkdirSync(to, { recursive: true });

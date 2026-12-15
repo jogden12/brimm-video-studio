@@ -17,7 +17,9 @@ const facts = factsOf(FIXED, { root: `${FIXED}/Dropbox/BRIMM Video`, machine: "M
 const project = `${FIXED}/BRIMM Video Work/Pricing/Pricing, Reel 2 Reel Kit v1`;
 const storyboard = `${project}/storyboard`;
 const python = `${reelKitHome(FIXED)}/tools/python/cpython-3.12.14-macos-aarch64-none/bin/python3.12`;
-const given = { checkout: `${FIXED}/Studio`, kit: kitDir(FIXED), rkHome: reelKitHome(FIXED), facts, storyboard, programs: [python], port: 8765 };
+/** Studio's guard in front of serve.py (tool/reel-kit/serve-guard.py), which the page's Python runs first: read by itself, from Studio's checkout. */
+const guard = `${FIXED}/Studio/tool/reel-kit/serve-guard.py`;
+const given = { checkout: `${FIXED}/Studio`, kit: kitDir(FIXED), rkHome: reelKitHome(FIXED), facts, storyboard, programs: [python], scripts: [guard], port: 8765 };
 
 /** The paths a rule's filters name: [kind, path] for each `(literal "…")`, `(subpath "…")` and `(regex "…")` of one line. */
 const filtersOf = (line) => [...line.matchAll(/\((literal|subpath|regex) "((?:[^"\\]|\\.)*)"\)/g)].map(([, kind, path]) => [kind, path.replace(/\\(.)/g, "$1")]);
@@ -39,12 +41,14 @@ describe("the profile of the local storyboard page", () => {
 
   it("allows nothing it does not name, and reads the storyboard, Reel Kit's own page program and its Python, and no more of the home", () => {
     assert.ok(text.startsWith("(version 1)\n(deny default)\n"));
-    for (const path of [`${storyboard}/index.html`, `${storyboard}/frames/f001.jpg`, `${storyboard}/notes.json`, `${kitDir(FIXED)}/storyboard/serve.py`, python, `${reelKitHome(FIXED)}/.venv/pyvenv.cfg`]) {
+    for (const path of [`${storyboard}/index.html`, `${storyboard}/frames/f001.jpg`, `${storyboard}/notes.json`, `${kitDir(FIXED)}/storyboard/serve.py`, python, `${reelKitHome(FIXED)}/.venv/pyvenv.cfg`, guard]) {
       assert.ok(allowed(text, "file-read*", path), path);
     }
+    // Of Studio's checkout, the guard alone: not the folder it is in, nor anything beside it.
     for (const path of [
       `${project}/source/clip.mp4`, `${project}/edit.py`, `${project}/studio.json`, `${FIXED}/.ssh/id_ed25519`, `${FIXED}/Documents/taxes.pdf`,
-      `${FIXED}/Dropbox/BRIMM Video/notes.txt`, `${FIXED}/Studio/tool/settings.js`, `${reelKitHome(FIXED)}/tools/studio/hf-answers/x/out`, `${reelKitHome(FIXED)}/style/STYLE.md`
+      `${FIXED}/Dropbox/BRIMM Video/notes.txt`, `${FIXED}/Studio/tool/settings.js`, `${FIXED}/Studio/tool/reel-kit/style-offline.py`, `${FIXED}/Studio/tool/reel-kit`,
+      `${reelKitHome(FIXED)}/tools/studio/hf-answers/x/out`, `${reelKitHome(FIXED)}/style/STYLE.md`
     ]) {
       assert.ok(!allowed(text, "file-read*", path), path);
     }
@@ -86,6 +90,7 @@ describe("the profile of the local storyboard page", () => {
       `(allow process-exec (literal "${python}"))`,
       '(allow file-read* (literal "/") (subpath "/System/Library") (subpath "/System/Cryptexes/OS") (subpath "/System/Volumes/Preboot/Cryptexes/OS") (subpath "/usr/lib") (subpath "/usr/share") (subpath "/private/var/db/timezone") (literal "/dev/null") (literal "/dev/zero") (literal "/dev/random") (literal "/dev/urandom") (literal "/dev/autofs_nowait") (literal "/dev/dtracehelper"))',
       `(allow file-read* (literal "${python}"))`,
+      `(allow file-read* (literal "${guard}"))`,
       `(allow file-read* (subpath "${storyboard}") (subpath "${D}${storyboard}") (subpath "${K}/storyboard") (subpath "${D}${K}/storyboard") (subpath "${R}/.venv") (subpath "${D}${R}/.venv") (subpath "${R}/tools/python") (subpath "${D}${R}/tools/python"))`,
       '(deny file-read* (regex "/\\\\.[eE][nN][vV](\\\\.[^/]*)?$"))',
       `(allow file-write* (literal "${storyboard}/notes.json") (literal "${D}${storyboard}/notes.json"))`,
@@ -101,7 +106,7 @@ describe("the profile of the local storyboard page", () => {
     };
     const expected = new Set(["/", "/etc", "/tmp", "/var", "/private", "/private/var", "/private/var/db", "/private/etc", "/private/etc/localtime", "/System", "/System/Cryptexes",
       "/System/Volumes", "/System/Volumes/Preboot", "/System/Volumes/Preboot/Cryptexes", "/System/Volumes/Data", "/System/Volumes/Data/private", "/usr", "/dev",
-      ...[storyboard, `${K}/storyboard`, `${R}/.venv`, `${R}/tools/python`].flatMap((path) => [...ways(path), ...ways(`${D}${path}`)]), ...ways(python)]);
+      ...[storyboard, `${K}/storyboard`, `${R}/.venv`, `${R}/tools/python`].flatMap((path) => [...ways(path), ...ways(`${D}${path}`)]), ...ways(python), ...ways(guard)]);
     assert.deepEqual(new Set(filtersOf(looks[0]).map(([kind, path]) => (assert.equal(kind, "literal"), path))), expected);
   });
 
@@ -121,6 +126,7 @@ describe("the profile of the local storyboard page", () => {
 
   it("refuses a storyboard that is no whole path, and a path the profile can't hold", () => {
     assert.throws(() => pageProfile({ ...given, storyboard: "storyboard" }));
+    assert.throws(() => pageProfile({ ...given, scripts: ["serve-guard.py"] }), /whole path/);
     assert.throws(() => pageProfile({ ...given, storyboard: `${project}/story"board\n` }));
   });
 });
@@ -142,6 +148,9 @@ describe("the start of the local storyboard page", () => {
     writeFileSync(join(kitDir(home), "storyboard", "serve.py"), "# made up\n");
     mkdirSync(dirname(venvPython(home)), { recursive: true });
     writeFileSync(venvPython(home), "#!/bin/sh\n");
+    // Studio's checkout, with its guard in front of serve.py.
+    mkdirSync(join(home, "Studio", "tool", "reel-kit"), { recursive: true });
+    writeFileSync(join(home, "Studio", "tool", "reel-kit", "serve-guard.py"), "# made up\n");
     const project = join(home, "BRIMM Video Work", "Pricing", "Pricing, Reel 2 Reel Kit v1");
     mkdirSync(join(project, "storyboard", "frames"), { recursive: true });
     writeFileSync(join(project, "storyboard", "index.html"), "<!doctype html><title>the storyboard</title>");
@@ -172,11 +181,23 @@ describe("the start of the local storyboard page", () => {
     const start = pageStart(w.given);
     assert.equal(start.why, undefined);
     assert.equal(start.storyboard, w.storyboard);
-    assert.deepEqual(start.args, ["-f", w.profileFile, venvPython(w.home), "-I", join(kitDir(w.home), "storyboard", "serve.py"), w.storyboard, "--port", "8765"]);
+    // Reel Kit's serve.py runs behind Studio's guard: the page's Python runs the guard, which runs serve.py as it is.
+    const guarding = join(w.home, "Studio", "tool", "reel-kit", "serve-guard.py");
+    assert.deepEqual(start.args, ["-f", w.profileFile, venvPython(w.home), "-I", guarding, join(kitDir(w.home), "storyboard", "serve.py"), w.storyboard, "--port", "8765"]);
     assert.ok(!start.args.includes(w.project), "never the project, which the page program would resolve again, and fall back to when its storyboard is gone");
     const profile = readFileSync(w.profileFile, "utf8");
     assert.ok(profile.includes(`(subpath "${w.storyboard}")`));
     assert.ok(profile.includes(`(allow file-write* (literal "${w.storyboard}/notes.json")`));
+    assert.ok(profile.includes(`(allow file-read* (literal "${guarding}"))`), "and reads the guard by itself");
+  });
+
+  it("starts nothing when Studio's guard is not in its checkout: serve.py never runs bare", () => {
+    const w = world();
+    rmSync(join(w.home, "Studio", "tool", "reel-kit", "serve-guard.py"));
+    assert.equal(pageStart(w.given).why, "guard");
+    assert.ok(!existsSync(w.profileFile));
+    mkdirSync(join(w.home, "Studio", "tool", "reel-kit", "serve-guard.py"));
+    assert.equal(pageStart(w.given).why, "guard", "a folder of that name is no guard");
   });
 
   it("writes no profile for another folder when a link is put at the storyboard's real path just after it was gone into", () => {
