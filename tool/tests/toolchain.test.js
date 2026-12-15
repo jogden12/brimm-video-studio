@@ -11,7 +11,7 @@ import * as hf from "../hyperframes.js";
 import { OTHER_INTEGRITY, toolchainIn } from "./toolchain-world.js";
 
 const { PIN, cliPath } = hf;
-const NOTHING = { version: "", integrity: "", program: false };
+const NOTHING = { version: "", integrity: "", program: false, lock: false };
 
 /** Every file under `dir` with what it holds, to see that nothing was written. */
 function treeOf(dir, at = dir) {
@@ -24,19 +24,19 @@ function treeOf(dir, at = dir) {
 }
 
 describe("toolchainHolds: what the folder of the pinned command line holds", () => {
-  it("reads the version installed, the integrity string the lock file keeps for it, and that the program is there", () => {
+  it("reads the version installed, the integrity string the lock file keeps for it, that the program is there, and that the lock file is Studio's own", () => {
     const m = toolchainIn();
-    assert.deepEqual(hf.toolchainHolds(m.home), { version: PIN.version, integrity: PIN.integrity, program: true });
+    assert.deepEqual(hf.toolchainHolds(m.home), { version: PIN.version, integrity: PIN.integrity, program: true, lock: true });
     m.done();
   });
   it("reads whatever is there, apart: another version, another integrity string, none, no program", () => {
     for (const [what, over, expected] of [
-      ["another version", { version: "0.8.207" }, { version: "0.8.207", integrity: PIN.integrity, program: true }],
-      ["another integrity string", { integrity: OTHER_INTEGRITY }, { version: PIN.version, integrity: OTHER_INTEGRITY, program: true }],
-      ["no integrity string in the lock file", { integrity: "" }, { version: PIN.version, integrity: "", program: true }],
-      ["no lock file", { integrity: null }, { version: PIN.version, integrity: "", program: true }],
-      ["no package.json", { version: null }, { version: "", integrity: PIN.integrity, program: true }],
-      ["no program", { program: false }, { version: PIN.version, integrity: PIN.integrity, program: false }]
+      ["another version", { version: "0.8.207" }, { version: "0.8.207", integrity: PIN.integrity, program: true, lock: true }],
+      ["another integrity string", { integrity: OTHER_INTEGRITY }, { version: PIN.version, integrity: OTHER_INTEGRITY, program: true, lock: false }],
+      ["no integrity string in the lock file", { integrity: "" }, { version: PIN.version, integrity: "", program: true, lock: false }],
+      ["no lock file", { integrity: null }, { version: PIN.version, integrity: "", program: true, lock: false }],
+      ["no package.json", { version: null }, { version: "", integrity: PIN.integrity, program: true, lock: true }],
+      ["no program", { program: false }, { version: PIN.version, integrity: PIN.integrity, program: false, lock: true }]
     ]) {
       const m = toolchainIn(over);
       assert.deepEqual(hf.toolchainHolds(m.home), expected, what);
@@ -64,16 +64,16 @@ describe("toolchainHolds: what the folder of the pinned command line holds", () 
   it("never throws: a file that is not JSON, a JSON that is not an object, a folder where a file should be, a program that is a folder", () => {
     const hyperframes = (m) => join(m.dir, "node_modules", "hyperframes");
     for (const [what, spoil, expected] of [
-      ["a package.json that is not JSON", (m) => writeFileSync(join(hyperframes(m), "package.json"), "{"), { version: "", integrity: PIN.integrity, program: true }],
-      ["a package.json that is null", (m) => writeFileSync(join(hyperframes(m), "package.json"), "null"), { version: "", integrity: PIN.integrity, program: true }],
-      ["a package.json that is a list", (m) => writeFileSync(join(hyperframes(m), "package.json"), "[1]"), { version: "", integrity: PIN.integrity, program: true }],
-      ["a package.json that is a text", (m) => writeFileSync(join(hyperframes(m), "package.json"), '"0.8.208"'), { version: "", integrity: PIN.integrity, program: true }],
-      ["a lock file that is not JSON", (m) => writeFileSync(join(m.dir, "package-lock.json"), "{"), { version: PIN.version, integrity: "", program: true }],
-      ["a lock file with no packages", (m) => writeFileSync(join(m.dir, "package-lock.json"), "{}"), { version: PIN.version, integrity: "", program: true }],
-      ["a lock file whose packages is a number", (m) => writeFileSync(join(m.dir, "package-lock.json"), '{"packages":5}'), { version: PIN.version, integrity: "", program: true }],
-      ["a lock file whose entry is a text", (m) => writeFileSync(join(m.dir, "package-lock.json"), '{"packages":{"node_modules/hyperframes":"x"}}'), { version: PIN.version, integrity: "", program: true }],
-      ["a package.json that is a folder", (m) => (rmSync(join(hyperframes(m), "package.json")), mkdirSync(join(hyperframes(m), "package.json"))), { version: "", integrity: PIN.integrity, program: true }],
-      ["a program that is a folder", (m) => (rmSync(cliPath(m.home)), mkdirSync(cliPath(m.home))), { version: PIN.version, integrity: PIN.integrity, program: false }]
+      ["a package.json that is not JSON", (m) => writeFileSync(join(hyperframes(m), "package.json"), "{"), { version: "", integrity: PIN.integrity, program: true, lock: true }],
+      ["a package.json that is null", (m) => writeFileSync(join(hyperframes(m), "package.json"), "null"), { version: "", integrity: PIN.integrity, program: true, lock: true }],
+      ["a package.json that is a list", (m) => writeFileSync(join(hyperframes(m), "package.json"), "[1]"), { version: "", integrity: PIN.integrity, program: true, lock: true }],
+      ["a package.json that is a text", (m) => writeFileSync(join(hyperframes(m), "package.json"), '"0.8.208"'), { version: "", integrity: PIN.integrity, program: true, lock: true }],
+      ["a lock file that is not JSON", (m) => writeFileSync(join(m.dir, "package-lock.json"), "{"), { version: PIN.version, integrity: "", program: true, lock: false }],
+      ["a lock file with no packages", (m) => writeFileSync(join(m.dir, "package-lock.json"), "{}"), { version: PIN.version, integrity: "", program: true, lock: false }],
+      ["a lock file whose packages is a number", (m) => writeFileSync(join(m.dir, "package-lock.json"), '{"packages":5}'), { version: PIN.version, integrity: "", program: true, lock: false }],
+      ["a lock file whose entry is a text", (m) => writeFileSync(join(m.dir, "package-lock.json"), '{"packages":{"node_modules/hyperframes":"x"}}'), { version: PIN.version, integrity: "", program: true, lock: false }],
+      ["a package.json that is a folder", (m) => (rmSync(join(hyperframes(m), "package.json")), mkdirSync(join(hyperframes(m), "package.json"))), { version: "", integrity: PIN.integrity, program: true, lock: true }],
+      ["a program that is a folder", (m) => (rmSync(cliPath(m.home)), mkdirSync(cliPath(m.home))), { version: PIN.version, integrity: PIN.integrity, program: false, lock: true }]
     ]) {
       const m = toolchainIn();
       spoil(m);
@@ -89,7 +89,7 @@ describe("toolchainHolds: what the folder of the pinned command line holds", () 
       chmodSync(join(m.dir, "node_modules"), 0o000);
       let held;
       assert.doesNotThrow(() => (held = hf.toolchainHolds(m.home)));
-      assert.deepEqual(held, { version: "", integrity: PIN.integrity, program: false });
+      assert.deepEqual(held, { version: "", integrity: PIN.integrity, program: false, lock: true });
     } finally {
       chmodSync(join(m.dir, "node_modules"), 0o755);
       m.done();
@@ -113,8 +113,8 @@ describe("toolchainHolds: what the folder of the pinned command line holds", () 
 });
 
 describe("toolchainDiffers: whether what the folder holds is the pin, and if not what it has, in the words Jason reads", () => {
-  const PINNED = { version: PIN.version, integrity: PIN.integrity, program: true };
-  it("is empty when the pinned version is installed, with its program and the pin's integrity string in the lock file", () => {
+  const PINNED = { version: PIN.version, integrity: PIN.integrity, program: true, lock: true };
+  it("is empty when the pinned version is installed, with its program, the pin's integrity string in the lock file, and the lock file Studio's own", () => {
     assert.equal(hf.toolchainDiffers(PINNED), "");
   });
   it("says none when no version can be read, or the program is missing, whatever else is there", () => {
@@ -135,6 +135,10 @@ describe("toolchainDiffers: whether what the folder holds is the pin, and if not
     const words = `version ${PIN.version}, but not as the pin has it`;
     assert.equal(hf.toolchainDiffers({ ...PINNED, integrity: OTHER_INTEGRITY }), words);
     assert.equal(hf.toolchainDiffers({ ...PINNED, integrity: "" }), words);
+  });
+  it("says the pinned version is not as the pin has it when its lock file is not Studio's own, as a folder npm install left is not", () => {
+    assert.equal(hf.toolchainDiffers({ ...PINNED, lock: false }), `version ${PIN.version}, but not as the pin has it`);
+    assert.equal(hf.toolchainDiffers({ ...PINNED, lock: "yes" }), `version ${PIN.version}, but not as the pin has it`);
   });
   it("takes anything that is not what toolchainHolds gives for a toolchain that is not the pin", () => {
     for (const held of [undefined, null, {}, "x", 5, { version: PIN.version }, { integrity: PIN.integrity, program: true }, { ...PINNED, program: "yes" }]) assert.notEqual(hf.toolchainDiffers(held), "", JSON.stringify(held));

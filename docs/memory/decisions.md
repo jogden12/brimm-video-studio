@@ -23,6 +23,8 @@ Choices made for Studio, newest first within each heading, with who decided and 
 
 ## HyperFrames and HeyGen
 
+- **Everything HyperFrames downloads through npm is pinned by lock files of Studio's own** (Jason, 2026-12-15, "Open Decisions, 15 Dec"). `tool/hyperframes-lock/<version>/` holds a `package.json` and `package-lock.json` taken from the Mac Studio's working installs (0.8.208, Studio's; 0.8.139, Reel Kit's), and every Mac installs from them with `npm ci --ignore-scripts`. A toolchain whose `package-lock.json` is not Studio's, byte for byte, is not the pin: each Mac installs its HyperFrames again, once, at the next release (laptops at the update, Reel Kit's in upkeep's quiet chore; the Mac Studio when `install.sh` is next run). Why: before, only the top package was pinned and its ~124 parts floated. Not covered: the Chrome `hyperframes browser ensure` fetches. Moving a pin now needs that version's lock folder too.
+
 - **Warn, never block, generated content** (Jason, 2026-11-04, after A1). HeyGen's tools stay open on both Macs; each project's notes warn before an AI avatar, lip-sync, or an AI-generated Sallie (face or voice). A stock HeyGen voice is fine, with YouTube's altered or synthetic label. Why: the app never loads a project's settings, so a settings block would not hold anyway, and Jason wants the tools left for later. Never propose a settings block for generated content again.
 - **Rules that must hold in the app go in the project's notes**, since the app starts its agent with `--setting-sources user` (A1, 2026-11-04).
 - **The handover from a Claude Code session into the app stays off**: handed over, the agent read the brand kit's rules and not the project's notes (A0, 2026-10-28).

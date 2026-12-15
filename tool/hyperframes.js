@@ -14,10 +14,11 @@
 //     (4.6, F7): the words of hers and the app's that it quotes are made plain first (plainText).
 //
 // Pure: nothing here runs a program or looks at a disk but this file's own pin, hyperframes.pin.json, and toolchainHolds, which looks at
-// the toolchain's folder (and only looks). The caller runs the program and reads the history; a test gives it what the pinned version
+// the toolchain's folder and Studio's lock file for it (and only looks). The caller runs the program and reads the history; a test gives it what the pinned version
 // printed (tests/fixtures/hyperframes-<version>/).
 import { readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { SESSION_ID } from "./scan.js";
 import { workFolder } from "./settings.js";
 
@@ -48,14 +49,34 @@ export const toolchainDir = (home) => join(workFolder(home), ".toolchain", `hype
 /** The command line's program in it, the file `node` is given to run (5.3). */
 export const cliPath = (home) => join(toolchainDir(home), "node_modules", "hyperframes", "bin", "hyperframes.mjs");
 
+/** Studio's own npm files for a version of HyperFrames, in tool/hyperframes-lock/<version>/: a package.json that asks for exactly that
+    version and the package-lock.json of a working install of it, taken from the Mac Studio and committed (Jason, 2026-12-15: "pin
+    everything HyperFrames downloads with lock files of Studio's own"). Every Mac installs that version from them with npm ci, so each
+    of HyperFrames' parts, not only the top package, comes at the version and integrity string the lock file names. Studio's own
+    HyperFrames and Reel Kit's each have a folder. Throws for what is not a version, so that no other folder is named for one. */
+export function lockDir(version) {
+  if (typeof version !== "string" || !VERSION_SHAPE.test(version)) throw new Error(`No lock folder for a version like ${String(version)}`);
+  return join(dirname(fileURLToPath(import.meta.url)), "hyperframes-lock", version);
+}
+
+/** Whether two files hold the same bytes: false when either cannot be read. */
+function sameBytes(a, b) {
+  try {
+    return readFileSync(a).equals(readFileSync(b));
+  } catch {
+    return false;
+  }
+}
+
 /** What the folder of the pinned command line on a Mac holds, read as install.sh's toolchain_holds and toolchain_here read it (5.3):
-    { version, integrity, program }. `version` is the one in the folder's node_modules/hyperframes/package.json, and `integrity` the
-    string npm's lock file keeps for it (package-lock.json, packages["node_modules/hyperframes"].integrity); each is "" where it is
-    not there or is not shaped as a version (1.2.3) or as an integrity string (sha512-…==). `program` is whether cliPath is a file.
+    { version, integrity, program, lock }. `version` is the one in the folder's node_modules/hyperframes/package.json, and `integrity`
+    the string npm's lock file keeps for it (package-lock.json, packages["node_modules/hyperframes"].integrity); each is "" where it is
+    not there or is not shaped as a version (1.2.3) or as an integrity string (sha512-…==). `program` is whether cliPath is a file, and
+    `lock` whether the folder's package-lock.json is Studio's own for the pinned version (lockDir), byte for byte, as npm ci leaves it.
     It only looks: it runs nothing, writes nothing, and never throws, whatever the folder holds; a home that is not an absolute
     path holds nothing, since a relative one would be read from wherever the program runs. */
 export function toolchainHolds(home) {
-  const held = { version: "", integrity: "", program: false };
+  const held = { version: "", integrity: "", program: false, lock: false };
   if (typeof home !== "string" || !isAbsolute(home)) return held;
   const dir = toolchainDir(home);
   const read = (file) => {
@@ -77,6 +98,7 @@ export function toolchainHolds(home) {
   } catch {
     // No program, or one that cannot be looked at, is no program.
   }
+  held.lock = sameBytes(join(dir, "package-lock.json"), join(lockDir(PIN.version), "package-lock.json"));
   return held;
 }
 
@@ -84,15 +106,17 @@ export function toolchainHolds(home) {
 const VERSION_SHAPE = /^\d+\.\d+\.\d+$/;
 
 /** Whether what toolchainHolds read is the pin, and if not what it has, in the words Jason reads in `behind`: "" when the pinned
-    version is installed with its program and the pin's integrity string in the lock file (what install.sh's toolchain_here asks);
-    otherwise "none" when no version can be read or the program is missing, "version 1.2.3" when the version is another, and "version
-    1.2.3, but not as the pin has it" when it is the pinned one and only the integrity string differs or is missing. Anything that
-    is not what toolchainHolds gives is a toolchain that is not the pin ("none"). */
+    version is installed with its program, the pin's integrity string in the lock file and that lock file Studio's own (what
+    install.sh's toolchain_here asks); otherwise "none" when no version can be read or the program is missing, "version 1.2.3" when
+    the version is another, and "version 1.2.3, but not as the pin has it" when it is the pinned one and the integrity string differs
+    or is missing, or the lock file is not Studio's own (a folder npm install left before Studio had lock files: the installer and the
+    app's setup then install it again, once). Anything that is not what toolchainHolds gives is a toolchain that is not the pin
+    ("none"). */
 export function toolchainDiffers(held) {
-  const { version, integrity, program } = held !== null && typeof held === "object" ? held : {};
+  const { version, integrity, program, lock } = held !== null && typeof held === "object" ? held : {};
   if (typeof version !== "string" || !VERSION_SHAPE.test(version) || program !== true) return "none";
   if (version !== PIN.version) return `version ${version}`;
-  return integrity === PIN.integrity ? "" : `version ${version}, but not as the pin has it`;
+  return integrity === PIN.integrity && lock === true ? "" : `version ${version}, but not as the pin has it`;
 }
 
 /** The table of commands from its rows, { name: { class, why } }, frozen. */

@@ -11,7 +11,7 @@ import { PIN } from "../hyperframes.js";
 import { writeSettings } from "../settings.js";
 import { writeStudio } from "../studio.js";
 import { setup } from "./episodes.js";
-import { OTHER_INTEGRITY, putToolchain } from "./toolchain-world.js";
+import { OTHER_INTEGRITY, STUDIO_LOCK, putToolchain } from "./toolchain-world.js";
 
 const NEWEST = "This Mac has the newest BRIMM Video Studio.";
 const OFFLINE = "Could not check for a newer BRIMM Video Studio. Is this Mac offline?";
@@ -76,8 +76,8 @@ describe("behind: on a Mac whose app is on, it says when the toolchain is not th
     assert.deepEqual([r.code, r.said], [0, [NEWEST, line("version 0.8.207")]]);
     t.done();
   });
-  it("says the pinned version is not as the pin has it when its integrity string is another, or is not in the lock file", async () => {
-    for (const [what, toolchain] of [["another integrity string", { integrity: OTHER_INTEGRITY }], ["none in the lock file", { integrity: "" }], ["no lock file", { integrity: null }]]) {
+  it("says the pinned version is not as the pin has it when its integrity string is another, or is not in the lock file, or the lock file is not Studio's own", async () => {
+    for (const [what, toolchain] of [["another integrity string", { integrity: OTHER_INTEGRITY }], ["none in the lock file", { integrity: "" }], ["no lock file", { integrity: null }], ["a lock file that is not Studio's own", { lock: JSON.stringify(JSON.parse(STUDIO_LOCK)) }]]) {
       const t = mac({ toolchain });
       const r = await on(t.ctx.deps, upToDate);
       assert.deepEqual([r.code, r.said], [0, [NEWEST, line(`version ${PIN.version}, but not as the pin has it`)]], what);

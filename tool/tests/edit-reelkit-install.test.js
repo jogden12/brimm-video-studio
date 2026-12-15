@@ -60,19 +60,19 @@ function testPin(t) {
   return pinFrom(JSON.stringify(pin));
 }
 
-/** A stand-in npm, as install.sh runs it: it puts a HyperFrames of the asked version, with the pin's integrity, where --prefix says. */
+/** A stand-in npm, as the install runs it (npm ci): it puts a HyperFrames of the version the folder's package.json asks for where
+    --prefix says, and leaves the folder's lock file, Studio's own, as it is. */
 function npmStandIn(t) {
   const bin = join(t.dir, "stand-ins");
   mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, "npm.mjs"), `import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+  writeFileSync(join(bin, "npm.mjs"), `import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const args = process.argv.slice(2);
 appendFileSync(${JSON.stringify(join(bin, "npm.log"))}, JSON.stringify(args) + "\\n");
 const prefix = args[args.indexOf("--prefix") + 1];
 const pkg = join(prefix, "node_modules", "hyperframes");
 mkdirSync(join(pkg, "bin"), { recursive: true });
-writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "hyperframes", version: args.at(-1).replace("hyperframes@", "") }));
-writeFileSync(join(prefix, "package-lock.json"), JSON.stringify({ packages: { "node_modules/hyperframes": { integrity: ${JSON.stringify(PIN.hyperframes.integrity)} } } }));
+writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "hyperframes", version: JSON.parse(readFileSync(join(prefix, "package.json"), "utf8")).dependencies.hyperframes }));
 writeFileSync(join(pkg, "bin", "hyperframes.mjs"), "process.exit(0);\\n");
 `);
   writeFileSync(join(bin, "npm"), `#!/bin/sh\nexec ${q(NODE)} ${q(join(bin, "npm.mjs"))} "$@"\n`);

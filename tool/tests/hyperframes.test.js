@@ -928,17 +928,22 @@ describe("the fixtures are what the pinned command line prints", () => {
 });
 
 describe("hyperframes.js", () => {
-  it("runs no program, reads nothing from the environment, and reads no disk but its pin file and, in toolchainHolds alone, the toolchain's folder, which it only looks at", () => {
+  it("runs no program, reads nothing from the environment, and reads no disk but its pin file and, in toolchainHolds alone, the toolchain's folder and Studio's lock file for it, which it only looks at", () => {
     const source = readFileSync(new URL("../hyperframes.js", import.meta.url), "utf8");
-    // All it imports: the two modules it builds on, and the two Node ones that make a path and read files.
-    assert.deepEqual([...source.matchAll(/from "([^"]+)"/g)].map((m) => m[1]).sort(), ["./scan.js", "./settings.js", "node:fs", "node:path"]);
+    // All it imports: the two modules it builds on, and the three Node ones that make a path, read files and find its own folder.
+    assert.deepEqual([...source.matchAll(/from "([^"]+)"/g)].map((m) => m[1]).sort(), ["./scan.js", "./settings.js", "node:fs", "node:path", "node:url"]);
     assert.doesNotMatch(source, /\bprocess\b|\bimport\(|\beval\(|\bfetch\(|\brequire\(/);
-    // It reads twice: its pin file, and in toolchainHolds a file of the toolchain's folder; it looks at one more path, the program's.
-    // It writes, moves, removes and makes nothing, and starts nothing.
-    assert.equal(source.match(/readFileSync\(/g).length, 2);
+    // It reads its pin file; in toolchainHolds a file of the toolchain's folder; and, in sameBytes, which toolchainHolds alone calls,
+    // the folder's lock file and Studio's own (lockDir). It looks at one more path, the program's. It writes, moves, removes and makes
+    // nothing, and starts nothing.
+    assert.equal(source.match(/readFileSync\(/g).length, 4);
+    const same = source.slice(source.indexOf("function sameBytes"), source.indexOf("/** What the folder of the pinned command line"));
+    assert.ok(same.includes("readFileSync(a).equals(readFileSync(b))"), same);
+    assert.equal(source.match(/sameBytes\(/g).length, 2, "defined once, called once");
     assert.match(source, /readFileSync\(new URL\("\.\/hyperframes\.pin\.json", import\.meta\.url\)/);
     const holds = source.slice(source.indexOf("export function toolchainHolds"), source.indexOf("/** What a version looks like"));
     assert.ok(holds.includes("readFileSync(join(dir, file)") && holds.includes("statSync(cliPath(home))"), holds);
+    assert.ok(holds.includes('sameBytes(join(dir, "package-lock.json"), join(lockDir(PIN.version), "package-lock.json"))'), holds);
     assert.equal(source.match(/statSync\(/g).length, 1);
     assert.doesNotMatch(source, /writeFileSync|appendFileSync|mkdirSync|renameSync|rmSync|unlinkSync|copyFileSync|chmodSync|symlinkSync|spawn|exec(?:Sync|File)?\(/);
   });
