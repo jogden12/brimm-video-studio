@@ -218,6 +218,12 @@ Ruled after the whole-branch review of Phase 5 (3 December; the coordinator's ru
 - **Claude's calls, listed in the pull request for Jason to check:** no question when she has already named the video; curly quotes; line 4 names every changed character, joined by "or"; a project remade keeps its recorded name (old "<name> main <id>" ones included); a Reel Kit edit started before she names the video keeps the file's name.
 - **No contract change.** Her name goes through the `name` command into `record.name.text`, which the hand-off already carries; `chosen` is a record field only.
 
+## The app's icon (Jason, 2026-12-15, `claude/app-icon-bvs`)
+
+- **A white B on Evergreen (#173B32), with a smaller V in its top bowl and S in its bottom one** (Jason picked draft 1c on the Studio App Icon page). The B is the monogram's own letterform, without its ring: the circle logos are used only sparingly. V and S are Josefin Sans Bold at 60% of each bowl's height. Not navy: the brand moved to the green palette.
+- **At 64 pixels and below the icon is the plain B**, since V and S can't be read that small; an .icns holds separate artwork for each size.
+- **`tool/studio-app/AppIcon.icns`**, which `build-app.sh` already puts in the app (and names in Info.plist) whenever the commit has it, so the next release carries it. The drafts and the script that drew them are in the coordinator's scratchpad, not the repo.
+
 ## How the work is done
 
 - **Every by-hand step goes on the Studio By-Hand Checks page** (Jason, 2026-10-28), and **Claude runs every Terminal step it can reach** (Jason, 2026-11-02, after placeholders broke nearly every step). Jason is asked only for what needs a person, one plain instruction at a time, with nothing to edit or paste. Why: he follows the steps at the Mac, away from the chat.
