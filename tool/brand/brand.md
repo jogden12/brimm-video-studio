@@ -69,7 +69,8 @@ A lower third: SALLIE OGDEN in the headline style, with a line under it in Regul
 The logos chosen for this project are in `assets/logos/`, where it has them; their names say which mark and which colour. The marks are the wordmark (THE BRIMM on one line, the primary logo), the stacked wordmark (THE above BRIMM), the monogram (a B inside a ring of THE BRIMM) and the stamp (a ring of THE BRIMM around plain circles).
 
 - Navy on light backgrounds; white on navy or over the picture.
-- The wordmark for wide frames and end cards; the stacked logo for upright frames; the monogram as a small mark in a corner; the stamp as a seal or a quiet decoration.
+- The wordmark for wide frames and end cards; the stacked logo for upright frames. These two carry the brand.
+- The circle logos, the monogram and the stamp, are used only sparingly (Jason, 15 Dec 2026): not as the everyday corner mark, and at most once in a video, where nothing else fits. They stay in the kit and are never deleted.
 - One logo in a frame, with clear space around it. Never stretch, squash, rotate, crop, recolour or outline a logo, and never give it a shadow or a glow.
 - Never a logo that says "with Sallie Holder", and never a logo from outside this project.
 
