@@ -72,7 +72,7 @@ A session in Studio accepts any input: a full script, an idea with or without no
 
 ## The brand and media
 
-- The brand is The BRIMM's brand guide: its colours (navy, sand, mist and the rest). The typeface is Josefin Sans (Google Fonts) in place of Sweet Sans Pro. Fonts come only from Adobe Fonts or Google Fonts. The script is Allison (Google Fonts) in place of Sinthya (`tool/brand/brand.md`). The name on screen is Sallie Ogden.
+- The brand is The BRIMM's design system 2.0 (`DESIGN-2026.md`, Dec 2026), in videos, the Mac app and her guide; navy is discontinued (Jason, 15 Dec 2026). Evergreen `#173B32` carries the words on Cream `#F4EFE6` grounds, Lavender `#B9A6D8` is the one accent, Plum `#675A7C` the accent word on light grounds, and every corner is square. Headlines, names and figures are Bodoni Moda, in sentence case and never below 20px; Josefin Sans, in place of Sweet Sans Pro, sets every other word and is never italic. Fonts come only from Google Fonts. The script is Allison (Google Fonts) in place of Sinthya (`tool/brand/brand.md`). The circle logos are used sparingly. The name on screen is Sallie Ogden.
 - Versions are the app's history (`npx hyperframes history`). Music comes from a library, with Sallie picking. Generated media is labelled for YouTube's disclosure. OpenRouter is for pictures only. Higgsfield waits until A0.
 
 ## Wiki and memory

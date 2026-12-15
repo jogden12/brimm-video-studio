@@ -102,11 +102,24 @@ describe("the prompt guide page", () => {
     assert.deepEqual([...PAGE.matchAll(/url\(\s*([^)]*)\)/gi)].filter((m) => !m[1].startsWith("#")), []);
   });
 
-  it("uses the brand's colours and names Josefin Sans without loading it", () => {
-    for (const hex of ["#1F2D42", "#E8E3DA", "#F8F7F5", "#CEBEAC", "#C1AD97", "#5C6D7E", "#8A7358"]) assert.ok(PAGE.includes(hex), hex);
+  it("uses the brand's version 2.0 colours, square corners, and names Bodoni Moda and Josefin Sans without loading them", () => {
+    for (const hex of ["#173B32", "#F4EFE6", "#E4DCEF", "#B9A6D8", "#675A7C", "#314F45"]) assert.ok(PAGE.includes(hex), hex);
+    for (const hex of ["#1F2D42", "#E8E3DA", "#F8F7F5", "#CEBEAC", "#C1AD97", "#5C6D7E", "#8A7358"]) assert.ok(!PAGE.includes(hex), `${hex} is version 1.0's`);
+    assert.doesNotMatch(PAGE, /--(navy|sand|dune|mist|fog|smoke)\b/);
     assert.ok(PAGE.includes('font-family: "Josefin Sans", -apple-system, sans-serif;'));
     assert.ok(!/@font-face/i.test(PAGE));
-    assert.ok(!/font-weight:\s*(bold|[6-9]00)/i.test(PAGE), "nothing bolder than Medium");
+    for (const m of PAGE.matchAll(/border-radius:\s*([^;]+);/g)) assert.equal(m[1].trim(), "0", "every box is square");
+    // Headlines: Bodoni Moda by name (Bodoni 72 and Didot are the Mac's own), sentence case, no tracking, never below 20px.
+    const heads = PAGE.match(/h1, h2 \{([^}]*)\}/)[1];
+    assert.match(heads, /font-family: "Bodoni Moda", "Bodoni 72", Didot, Georgia, serif;/);
+    assert.doesNotMatch(heads, /text-transform|letter-spacing:\s*0\.\d/);
+    for (const tag of ["h1", "h2"]) {
+      const size = PAGE.match(new RegExp(`\\n${tag} \\{ font-size: ([\\d.]+)rem;`));
+      assert.ok(size && Number(size[1]) * 16 >= 24, `${tag} is 24px or more`);
+    }
+    // Nothing bolder than Medium in Josefin Sans; Bodoni Moda's Section style is Semibold.
+    const josefin = PAGE.replace(/h1, h2 \{[^}]*\}|\nh2 \{[^}]*\}/g, "");
+    assert.ok(!/font-weight:\s*(bold|[6-9]00)/i.test(josefin), "nothing bolder than Medium");
   });
 
   it("names Studio's version, escaped", () => {
@@ -147,7 +160,8 @@ describe("the prompt guide page", () => {
 
 // Today's page, from the function as it stood before a step could be put first (320dbea4, 13 Dec): the sha-256 of pageHtml({ version: "1.2.1" }).
 // A change meant to change the page (prompts.js's list, or how prompts-page.js draws it) sets it anew, as the test's message says.
-const TODAY_SHA = "e28b2c76e4f35c5ee1644f882e84ab6e69844a9d4dd8810a350d6d0280eace07";
+// Set anew on 15 Dec for the brand's version 2.0 (its colours, square boxes and Bodoni Moda headings); before it, e28b2c76….
+const TODAY_SHA = "835f98d29e87c1b9d6524ab30f060212ae7bd436a33c0fb2b5fcd3b6e46e9840";
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 
 /** The rule a page with a step first adds at the end of its style, and only such a page: room between that step's section and the flowchart. */

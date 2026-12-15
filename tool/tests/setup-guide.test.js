@@ -111,15 +111,50 @@ describe("the Getting Started guide", () => {
     for (const say of ["BRIMM Video Studio", UPDATE_SAY.replace(/"/g, "&quot;"), REPAIR, "help@example.test", "<li>Dropbox</li>", "Code tab"]) assert.ok(html.includes(say), say);
   });
 
-  it("the guide's colours are the brand's, and its fonts are held in the page itself", () => {
+  it("the guide's colours are the brand's, version 2.0, and its fonts are held in the page itself", () => {
     const brand = readFileSync(join(here, "..", "brand", "brand.md"), "utf8").toLowerCase();
     const html = page().toLowerCase();
-    for (const colour of ["#e8e3da", "#1f2d42", "#c1ad97"]) {
+    // Cream ground, Evergreen words, Lavender rules (DESIGN-2026; navy is discontinued).
+    for (const colour of ["#f4efe6", "#173b32", "#b9a6d8"]) {
       assert.ok(brand.includes(colour), colour);
       assert.ok(html.includes(colour), colour);
     }
-    assert.equal((page().match(/url\("data:/g) ?? []).length, 4);
+    for (const old of ["#e8e3da", "#1f2d42", "#c1ad97", "#f8f7f5", "#5c6d7e", "#cebeac", "#8a7358"]) assert.ok(!html.includes(old), old);
+    // Josefin Sans 300, 400 and 500, Allison, and Bodoni Moda once.
+    assert.equal((page().match(/url\("data:/g) ?? []).length, 5);
     assert.ok(/@page\s*{[^}]*letter/i.test(page()));
+  });
+
+  it("the guide's headings are Bodoni Moda in sentence case, never below 20px, and Allison is 1.5 times the headline", () => {
+    const css = template.slice(template.indexOf("<style>"), template.indexOf("</style>"));
+    const rule = (selector) => {
+      const m = css.match(new RegExp(`(?:^|\\n)${selector.replace(".", "\\.")}\\s*{([^}]*)}`));
+      assert.ok(m, `there is no rule for ${selector}`);
+      return m[1];
+    };
+    const pt = (text) => Number(text.match(/font-size:\s*([\d.]+)pt/)[1]);
+    assert.match(css, /@font-face { font-family: "Bodoni Moda"; font-weight: 400 600; src: url\("{{font:BodoniModa-normal-500\.ttf}}"\) format\("truetype"\); }/);
+    assert.equal((css.match(/Bodoni Moda/g) ?? []).length >= 2, true);
+    const both = rule("h1, h2");
+    assert.match(both, /font-family: "Bodoni Moda", "Bodoni 72", Didot, Georgia, serif;/);
+    assert.doesNotMatch(both, /uppercase|letter-spacing:\s*0\.1/);
+    const h1 = rule("h1");
+    const h2 = rule("h2");
+    assert.match(h1, /font-weight: 500;/);
+    assert.equal(pt(h1), 28);
+    assert.match(h2, /font-weight: 600;/);
+    assert.equal(pt(h2), 16);
+    // 20px is 15pt: no heading in Bodoni is smaller.
+    for (const size of [pt(h1), pt(h2)]) assert.ok(size >= 15, `${size}pt`);
+    assert.match(h2, /border-top: 1px solid #B9A6D8;/);
+    assert.match(rule(".box"), /border: 1px solid #B9A6D8;/);
+    const script = rule(".script");
+    assert.match(script, /font-family: "Allison", cursive;/);
+    assert.ok(pt(script) >= 1.5 * pt(h1), `Allison at ${pt(script)}pt`);
+    // Josefin Sans is never italic.
+    assert.doesNotMatch(css, /italic/);
+    assert.match(rule("body"), /background: #F4EFE6; color: #173B32; font-family: "Josefin Sans", sans-serif;/);
+    assert.match(rule("html"), /background: #F4EFE6;/);
   });
 
   it("the guide loads nothing from the network", () => {

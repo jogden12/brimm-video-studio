@@ -5,13 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Style Board</title>
 <style>
+@font-face { font-family:'Bodoni Moda'; src:url('fonts/BodoniModa-normal-400.ttf') format('truetype'); font-style:normal; font-weight:400; font-display:block; }
+@font-face { font-family:'Bodoni Moda'; src:url('fonts/BodoniModa-normal-500.ttf') format('truetype'); font-style:normal; font-weight:500; font-display:block; }
+@font-face { font-family:'Bodoni Moda'; src:url('fonts/BodoniModa-normal-600.ttf') format('truetype'); font-style:normal; font-weight:600; font-display:block; }
 @font-face { font-family:'Josefin Sans'; src:url('fonts/JosefinSans-normal-400.ttf') format('truetype'); font-style:normal; font-weight:400; font-display:block; }
 @font-face { font-family:'Josefin Sans'; src:url('fonts/JosefinSans-normal-500.ttf') format('truetype'); font-style:normal; font-weight:500; font-display:block; }
 @font-face { font-family:'Josefin Sans'; src:url('fonts/JosefinSans-normal-600.ttf') format('truetype'); font-style:normal; font-weight:600; font-display:block; }
 @font-face { font-family:'Josefin Sans'; src:url('fonts/JosefinSans-normal-700.ttf') format('truetype'); font-style:normal; font-weight:700; font-display:block; }
-:root { --font-display: 'Josefin Sans', Georgia, serif; --display-style: normal; --display-weight: 500; --font-text: 'Josefin Sans', system-ui, sans-serif; --font-mono: 'Josefin Sans', ui-monospace, monospace; --paper: #F8F7F5; --sheet: color-mix(in srgb, #F8F7F5 80%, #ffffff); --ink: #1F2D42; --muted: #5C6D7E; --hair: #CEBEAC; --accent: #8A7358; --accent-line: #8A7358; --seg-foot: #5C6D7E; --seg-light: color-mix(in srgb, #F8F7F5 86%, #1F2D42); --seg-dark: #1F2D42; --focus: #8A7358; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --paper: #1F2D42; --sheet: color-mix(in srgb, #1F2D42 88%, #F8F7F5); --ink: #F8F7F5; --muted: #9EA9B2; --hair: #2C3A4E; --accent: #C1AD97; --accent-line: #C1AD97; --seg-foot: #9EA9B2; --seg-light: #F8F7F5; --seg-dark: color-mix(in srgb, #1F2D42 65%, #F8F7F5); --focus: #C1AD97; color-scheme: dark; } }
-:root[data-theme="dark"] { --paper: #1F2D42; --sheet: color-mix(in srgb, #1F2D42 88%, #F8F7F5); --ink: #F8F7F5; --muted: #9EA9B2; --hair: #2C3A4E; --accent: #C1AD97; --accent-line: #C1AD97; --seg-foot: #9EA9B2; --seg-light: #F8F7F5; --seg-dark: color-mix(in srgb, #1F2D42 65%, #F8F7F5); --focus: #C1AD97; color-scheme: dark; }
+:root { --font-display: 'Bodoni Moda', Georgia, serif; --display-style: normal; --display-weight: 500; --font-text: 'Josefin Sans', system-ui, sans-serif; --font-mono: 'Josefin Sans', ui-monospace, monospace; --paper: #F4EFE6; --sheet: color-mix(in srgb, #F4EFE6 80%, #ffffff); --ink: #173B32; --muted: #314F45; --hair: #B9A6D8; --accent: #675A7C; --accent-line: #675A7C; --seg-foot: #314F45; --seg-light: color-mix(in srgb, #F4EFE6 86%, #173B32); --seg-dark: #173B32; --focus: #675A7C; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --paper: #173B32; --sheet: color-mix(in srgb, #173B32 88%, #F4EFE6); --ink: #F4EFE6; --muted: #ABBAAE; --hair: #B9A6D8; --accent: #B9A6D8; --accent-line: #B9A6D8; --seg-foot: #ABBAAE; --seg-light: #F4EFE6; --seg-dark: color-mix(in srgb, #173B32 65%, #F4EFE6); --focus: #B9A6D8; color-scheme: dark; } }
+:root[data-theme="dark"] { --paper: #173B32; --sheet: color-mix(in srgb, #173B32 88%, #F4EFE6); --ink: #F4EFE6; --muted: #ABBAAE; --hair: #B9A6D8; --accent: #B9A6D8; --accent-line: #B9A6D8; --seg-foot: #ABBAAE; --seg-light: #F4EFE6; --seg-dark: color-mix(in srgb, #173B32 65%, #F4EFE6); --focus: #B9A6D8; color-scheme: dark; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body { background: var(--paper); color: var(--ink); font-family: var(--font-text); -webkit-font-smoothing: antialiased; }
 main { max-width: 1120px; margin: 0 auto; padding: 48px 16px 96px; }
@@ -48,17 +51,17 @@ footer { padding-top: 32px; font-size: 16px; line-height: 1.55; max-width: 62ch;
   <header>
     <p class="eyebrow">Sallie Ogden · style board</p>
     <h1>Your style</h1>
-    <p class="lede">Calm, premium and warm: light grounds, navy words, soft shapes, thin lines and a lot of room. Videos are for women founders with established businesses who want more sales, better profit and an easier-to-run business. Direct, unhurried, real numbers, one clear next move. Never a generic tech startup: no gradients, neon, glass, emoji, hype or hustle language. The name on screen is Sallie Ogden; the company is The BRIMM.</p>
+    <p class="lede">Calm, premium and warm: Cream grounds, Evergreen words, serif headlines, one Lavender accent, square edges, thin lines and a lot of room. Videos are for women founders with established businesses who want more sales, better profit and an easier-to-run business. Direct, unhurried, real numbers, one clear next move. Never a generic tech startup: no gradients, neon, glass, emoji, hype or hustle language. The name on screen is Sallie Ogden; the company is The BRIMM.</p>
   </header>
   <section>
     <h2>Type</h2>
-    <div class="spec"><div class="k">Display · Josefin Sans</div><div class="v d">The big idea</div></div>
+    <div class="spec"><div class="k">Display · Bodoni Moda</div><div class="v d">The big idea</div></div>
     <div class="spec"><div class="k">Text · Josefin Sans</div><div class="v t">Captions and labels read like this</div></div>
     <div class="spec"><div class="k">Mono · Josefin Sans</div><div class="v m">2026 · 15% · $1.4M · −10%</div></div>
   </section>
   <section>
     <h2>Colour</h2>
-    <div class="sw"><div class="chip"><i style="background:#C1AD97"></i><b>Accent</b><span>#C1AD97<br />emphasis, the thing to look at</span></div><div class="chip"><i style="background:#8A7358"></i><b>Accent on light</b><span>#8A7358<br />the same, on a light ground</span></div><div class="chip"><i style="background:#7FA0C4"></i><b>Negative</b><span>#7FA0C4<br />losses, down, no</span></div><div class="chip"><i style="background:#FFFFFF"></i><b>Positive</b><span>#FFFFFF<br />gains, up, yes</span></div><div class="chip"><i style="background:#F8F7F5"></i><b>Light</b><span>#F8F7F5<br />light ground, text on dark</span></div><div class="chip"><i style="background:#1F2D42"></i><b>Dark</b><span>#1F2D42<br />dark ground</span></div><div class="chip"><i style="background:#1F2D42"></i><b>Ink</b><span>#1F2D42<br />text on light</span></div><div class="chip"><i style="background:rgba(31,45,66,.92)"></i><b>Caption box</b><span>rgba(31,45,66,.92)<br />behind captions on footage</span></div></div>
+    <div class="sw"><div class="chip"><i style="background:#B9A6D8"></i><b>Accent</b><span>#B9A6D8<br />emphasis, the thing to look at</span></div><div class="chip"><i style="background:#675A7C"></i><b>Accent on light</b><span>#675A7C<br />the same, on a light ground</span></div><div class="chip"><i style="background:#D9A992"></i><b>Negative</b><span>#D9A992<br />losses, down, no</span></div><div class="chip"><i style="background:#FFFFFF"></i><b>Positive</b><span>#FFFFFF<br />gains, up, yes</span></div><div class="chip"><i style="background:#F4EFE6"></i><b>Light</b><span>#F4EFE6<br />light ground, text on dark</span></div><div class="chip"><i style="background:#173B32"></i><b>Dark</b><span>#173B32<br />dark ground</span></div><div class="chip"><i style="background:#173B32"></i><b>Ink</b><span>#173B32<br />text on light</span></div><div class="chip"><i style="background:rgba(23,59,50,.92)"></i><b>Caption box</b><span>rgba(23,59,50,.92)<br />behind captions on footage</span></div></div>
   </section>
   <section>
     <h2>Your three modes</h2>

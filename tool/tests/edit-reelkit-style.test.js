@@ -24,6 +24,7 @@ import { STYLE_SAY, changeDir, dropPack } from "../reel-kit-style-chat.js";
 import { macLock } from "../reel-kit-worker.js";
 import { WORKER_TOOLS, workerDecision, workerPrompt } from "../reel-kit-worker.js";
 import { pageOf } from "../storyboard-opening.js";
+import { BOARD_RULES } from "../style-board.js";
 import { releaseEpisodeLock, takeEpisodeLock } from "../detached.js";
 import { episodeWork } from "../settings.js";
 import { studioFolder } from "../studio.js";
@@ -188,14 +189,14 @@ describe("changing her style in chat", () => {
     assert.deepEqual((await style(w, ["back"])).said, [STYLE_SAY.noBackups]);
   });
 
-  it("refuses a change that names a font from neither Google Fonts nor Adobe Fonts, and keeps nothing", async () => {
+  it("refuses a change that names a font outside the brand's Google Fonts, and keeps nothing", async () => {
     const w = world();
     const before = filesOf(w.her);
     assert.equal((await style(w, ["change", "Use Comic Sans for the captions."])).code, 0);
     const ran = await runChange(w, { fonts: { caption: { family: "Comic Sans MS" } } });
     assert.equal(ran.code, 1, ran.said.join("\n"));
     const dir = changeDir(w.t.home, ran.stamp);
-    const fault = "Reel Kit style names the font Comic Sans MS, and The BRIMM uses only Josefin Sans and Allison, from Google Fonts, so Reel Kit's style was left as it was.";
+    const fault = "Reel Kit style names the font Comic Sans MS, and The BRIMM uses only Bodoni Moda, Josefin Sans and Allison, from Google Fonts, so Reel Kit's style was left as it was.";
     assert.equal(readState(dir).state, "refused");
     assert.equal(readState(dir).why, fault);
     assert.ok(!existsSync(join(dir, "style")), "nothing of the change is kept");
@@ -561,8 +562,8 @@ describe("her style, shown and gone back to", () => {
     const r = await style(w, ["show"]);
     assert.equal(r.code, 0, r.said.join("\n"));
     assert.deepEqual(herLines(r.said), [
-      "Type: display Josefin Sans 500, text Josefin Sans 400, captions Josefin Sans 500.",
-      "Colours: light Smoke #F8F7F5, dark Navy #1F2D42, accent Sand #C1AD97 (#8A7358 on light).",
+      "Type: display Bodoni Moda 500, text Josefin Sans 400, captions Josefin Sans 500.",
+      "Colours: light Cream #F4EFE6, dark Evergreen #173B32, accent Lavender #B9A6D8 (#675A7C on light).",
       "Captions: hi-fi size 54 in a box; lo-fi size 64 in a box.",
       "Motion: calm. Sound: light effects, no music.",
       STYLE_SAY.current
@@ -573,6 +574,8 @@ describe("her style, shown and gone back to", () => {
     const publish = publishOf(r.said);
     assert.ok(Object.keys(publish.files).includes("fonts/JosefinSans-normal-400.ttf"), "the brand's fonts go with her board");
     assert.ok(Object.keys(publish.files).includes("img/hifi.jpg"));
+    // Its page is the kit's board with The BRIMM's rules added (style-board.js): square, and no Sage words on the dark sheet.
+    assert.ok(readFileSync(page.file, "utf8").includes(BOARD_RULES), "the brand's rules are on her board");
     // Shown again unchanged, it is the same page.
     await style(w, ["show"]);
     assert.equal(pageOf(w.t.home, "style").version, page.version);

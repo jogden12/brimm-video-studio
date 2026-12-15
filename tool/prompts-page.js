@@ -5,7 +5,8 @@
 //   pageHtml({ version, list, first })   the whole document; `list` is { STEPS, PROMPTS, NOT_HERE }, prompts.js's own unless a test gives one;
 //                                        `first`, a step's id, puts that step's section before the flowchart (a how-to question's step)
 // Pure: nothing is read or written (edit.js writes it, and stages or opens it). No script, nothing from the internet, no font loaded: Josefin
-// Sans by name, then the Mac's own sans-serif. Colours from tool/brand/brand.md, each pairing of words and ground one its contrast list allows.
+// Sans by name, then the Mac's own sans-serif; headings Bodoni Moda by name, then the Mac's own Bodoni 72 or Didot. Colours from
+// tool/brand/brand.md (version 2.0), each pairing of words and ground one its contrast list allows; every box square.
 
 import { NOT_HERE, PROMPTS, STEPS } from "./prompts.js";
 
@@ -92,35 +93,34 @@ function section(step, prompts) {
 
 const CSS = `
 :root {
-  --navy: #1F2D42;
-  --sand: #C1AD97;
-  --dune: #CEBEAC;
-  --mist: #E8E3DA;
-  --fog: #5C6D7E;
-  --smoke: #F8F7F5;
-  --sand-line: #8A7358;
+  --evergreen: #173B32;
+  --pine: #314F45;
+  --cream: #F4EFE6;
+  --lilac: #E4DCEF;
+  --lavender: #B9A6D8;
+  --plum: #675A7C;
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0;
-  background: var(--smoke);
-  color: var(--navy);
+  background: var(--cream);
+  color: var(--evergreen);
   font-family: "Josefin Sans", -apple-system, sans-serif;
   font-weight: 400;
   line-height: 1.35;
 }
 main { max-width: 60rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
-h1, h2 { font-weight: 500; text-transform: uppercase; letter-spacing: 0.10em; margin: 0; }
-h1 { font-size: 1.5rem; }
-h2 { font-size: 1.1rem; }
+h1, h2 { font-family: "Bodoni Moda", "Bodoni 72", Didot, Georgia, serif; font-weight: 500; line-height: 1.15; margin: 0; }
+h1 { font-size: 2rem; }
+h2 { font-size: 1.5rem; font-weight: 600; }
 q { quotes: "\\201C" "\\201D" "\\2018" "\\2019"; }
-a { color: var(--navy); }
-a:focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }
-.version { margin: 0.35rem 0 0; color: var(--fog); font-size: 0.9rem; }
+a { color: var(--evergreen); }
+a:focus-visible { outline: 2px solid var(--evergreen); outline-offset: 2px; }
+.version { margin: 0.35rem 0 0; color: var(--pine); font-size: 0.9rem; }
 .intro { margin: 0.75rem 0 1.25rem; }
 
-.flow { display: grid; gap: 1.5rem; padding: 1rem 0.75rem; background: var(--mist); border-radius: 12px; }
+.flow { display: grid; gap: 1.5rem; padding: 1rem 0.75rem; background: var(--lilac); border-radius: 0; }
 @media (min-width: 48rem) { .flow { grid-template-columns: 2fr 1fr; align-items: start; padding: 1.25rem; } }
 .side { display: grid; gap: 1.25rem; }
 .lane-name, .branch-name, .apart-name { margin: 0 0 0.5rem; text-align: center; font-weight: 500; font-variant-caps: all-small-caps; letter-spacing: 0.20em; overflow-wrap: break-word; }
@@ -129,9 +129,10 @@ a:focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }
 .step {
   display: block;
   padding: 0.6rem 0.5rem;
-  background: var(--dune);
-  border-radius: 8px;
-  color: var(--navy);
+  background: var(--cream);
+  border: 1px solid var(--lavender);
+  border-radius: 0;
+  color: var(--evergreen);
   text-align: center;
   text-decoration: none;
   font-weight: 500;
@@ -139,9 +140,9 @@ a:focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }
   overflow-wrap: break-word;
 }
 .step:hover { text-decoration: underline; }
-.lane-reel-kit .step, .branch-kit .step { background: var(--sand); }
-.step.apart { margin-top: 0.75rem; background: transparent; border: 2px dashed var(--sand-line); }
-.arrow { position: relative; display: block; width: 2px; height: 1.1rem; margin: 0 auto 7px; background: var(--fog); }
+.lane-reel-kit .step, .branch-kit .step { background: var(--lavender); }
+.step.apart { margin-top: 0.75rem; background: transparent; border: 2px dashed var(--plum); }
+.arrow { position: relative; display: block; width: 2px; height: 1.1rem; margin: 0 auto 7px; background: var(--pine); }
 .arrow::after {
   content: "";
   position: absolute;
@@ -149,32 +150,33 @@ a:focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }
   bottom: -7px;
   border-left: 6px solid transparent;
   border-right: 6px solid transparent;
-  border-top: 7px solid var(--fog);
+  border-top: 7px solid var(--pine);
 }
-.branches { display: flex; gap: 0.5rem; border-top: 2px solid var(--fog); border-bottom: 2px solid var(--fog); }
+.branches { display: flex; gap: 0.5rem; border-top: 2px solid var(--pine); border-bottom: 2px solid var(--pine); }
 .branch { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; }
 .branch-kit { flex-grow: 1.4; }
 .branch-pass { flex-grow: 0.7; }
 .branches .step { padding: 0.5rem 0.3rem; font-size: 0.8rem; }
-.rest { flex: 1 0 1rem; width: 2px; margin: 0 auto; background: var(--fog); }
+.rest { flex: 1 0 1rem; width: 2px; margin: 0 auto; background: var(--pine); }
 .apart-row { display: grid; grid-template-columns: 1fr auto 1fr; column-gap: 0.5rem; }
 .apart-row > :first-child { grid-column: 2; align-self: stretch; height: auto; min-height: 1.1rem; }
 .apart-note { grid-column: 3; padding: 0.5rem 0 0.75rem; }
 .apart-note .step { margin-top: 0; font-size: 0.8rem; padding: 0.5rem 0.3rem; }
-.pass { display: block; padding: 0.5rem 0.3rem; border: 2px dashed var(--fog); border-radius: 8px; text-align: center; font-size: 0.8rem; }
+.pass { display: block; padding: 0.5rem 0.3rem; border: 2px dashed var(--pine); border-radius: 0; text-align: center; font-size: 0.8rem; }
 
 .more { margin: 1rem 0 0; }
-section { margin-top: 2rem; padding-top: 1rem; border-top: 2px solid var(--mist); }
+section { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--lavender); }
 .line { margin: 0.4rem 0 0.75rem; }
 .prompts { list-style: none; margin: 0; padding: 0; }
-.prompts li { margin: 0 0 0.75rem; padding-left: 0.75rem; border-left: 3px solid var(--dune); }
-.prompts li.kit { border-left-color: var(--sand-line); }
+.prompts li { margin: 0 0 0.75rem; padding-left: 0.75rem; border-left: 3px solid var(--lavender); }
+.prompts li.kit { border-left-color: var(--plum); }
 .prompts q { font-weight: 500; }
 .mark {
   margin-left: 0.35rem;
   padding: 0 0.35rem;
-  background: var(--sand);
-  border-radius: 4px;
+  background: var(--lavender);
+  color: var(--evergreen);
+  border-radius: 0;
   font-size: 0.85rem;
   font-weight: 500;
   font-variant-caps: all-small-caps;
@@ -182,9 +184,9 @@ section { margin-top: 2rem; padding-top: 1rem; border-top: 2px solid var(--mist)
   white-space: nowrap;
 }
 .also, .does { display: block; }
-.also { color: var(--fog); font-size: 0.9rem; }
+.also { color: var(--pine); font-size: 0.9rem; }
 .also q { font-weight: 400; }
-.back { display: inline-block; margin-top: 0.25rem; font-size: 0.9rem; color: var(--fog); }
+.back { display: inline-block; margin-top: 0.25rem; font-size: 0.9rem; color: var(--pine); }
 #not-here ul { margin: 0.75rem 0 0; padding-left: 1.25rem; }
 #not-here li { margin-bottom: 0.5rem; }
 @media print { .flow { break-inside: avoid; } .back { display: none; } }

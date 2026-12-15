@@ -53,14 +53,14 @@ describe("packageOf, the cues of a script", () => {
   it("reads a cue of each kind, as graphic-cues.js holds it: numbered from 1 in the order given, with no style", () => {
     const { plan, problems } = made([
       cue("graphic", 4, "too many SKUs", "A stack of product boxes that keeps growing until it topples."),
-      cue("words", 3, "every one of them", "The words EVERY ONE in the brand's navy."),
+      cue("words", 3, "every one of them", "The words EVERY ONE in the brand's evergreen."),
       cue("b-roll", 5, "sorting invoices", "Her hands on the pile.", "shot: 3"),
       cue("screen", 6, "the inventory sheet", "The sheet, scrolling to the bottom.", "shot: 2")
     ], SHOTS);
     assert.deepEqual(problems, []);
     assert.deepEqual(plan.cues, [
       { n: 1, words: "too many SKUs", kind: "graphic", show: "A stack of product boxes that keeps growing until it topples.", seconds: 4, style: null },
-      { n: 2, words: "every one of them", kind: "words", show: "The words EVERY ONE in the brand's navy.", seconds: 3, style: null },
+      { n: 2, words: "every one of them", kind: "words", show: "The words EVERY ONE in the brand's evergreen.", seconds: 3, style: null },
       { n: 3, words: "sorting invoices", kind: "b-roll", show: "Her hands on the pile.", seconds: 5, style: null, shot: 3 },
       { n: 4, words: "the inventory sheet", kind: "screen", show: "The sheet, scrolling to the bottom.", seconds: 6, style: null, shot: 2 }
     ]);

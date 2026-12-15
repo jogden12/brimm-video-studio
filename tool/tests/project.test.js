@@ -47,7 +47,7 @@ const REELS = [{
 }];
 const ID = "2026-10-14-mac-studio-3fa9c1";
 const CLI = "/Users/sallie/BRIMM Video Work/.toolchain/hyperframes-0.8.208/node_modules/hyperframes/bin/hyperframes.mjs";
-const LOGOS = ["/Users/sallie/Dropbox/BRIMM Video/Assets/Logos/the-brimm-stacked-navy.svg", "/Users/sallie/Dropbox/BRIMM Video/Assets/Logos/the-brimm-stacked-white.svg"];
+const LOGOS = ["/Users/sallie/Dropbox/BRIMM Video/Assets/Logos/the-brimm-stacked-evergreen.svg", "/Users/sallie/Dropbox/BRIMM Video/Assets/Logos/the-brimm-stacked-white.svg"];
 
 const main = (over = {}) => ({
   kind: "main", name: "Pricing talk", part: "main", id: ID, facts: FACTS, words: WORDS, spellings: [["Hormozy", "Hormozi"]], plan: PLAN, reels: REELS,
@@ -59,7 +59,8 @@ const reel = (over = {}) => main({ kind: "reel", part: { reel: 2 }, stretch: STR
 /** A session's clip, given everything an episode's part is given: its kind alone decides what goes in. */
 const clip = (over = {}) => main({ kind: "clip", clip: 3, name: undefined, part: undefined, file: "GMT20261013-142933_Recording_Jane Doe.mp4", ...over });
 const json = (files, path) => JSON.parse(files.get(path));
-const FONTS = ["assets/fonts/Allison-Regular.ttf", "assets/fonts/josefin-sans-latin-300-normal.woff2", "assets/fonts/josefin-sans-latin-400-italic.woff2", "assets/fonts/josefin-sans-latin-400-normal.woff2", "assets/fonts/josefin-sans-latin-500-normal.woff2"];
+/** The brand's typefaces as a project holds them (brand version 2.0): Bodoni Moda for headlines, Josefin Sans for the rest (never italic), Allison. */
+const FONTS = ["assets/fonts/Allison-Regular.ttf", "assets/fonts/BodoniModa-normal-400.ttf", "assets/fonts/BodoniModa-normal-500.ttf", "assets/fonts/BodoniModa-normal-600.ttf", "assets/fonts/josefin-sans-latin-300-normal.woff2", "assets/fonts/josefin-sans-latin-400-normal.woff2", "assets/fonts/josefin-sans-latin-500-normal.woff2"];
 
 /** The names of a tag's attributes, in its order. */
 const attributes = (tag) => [...tag.matchAll(/\s([a-z][a-z-]*)(?=[\s=>/])/g)].map((m) => m[1]);
@@ -135,6 +136,11 @@ describe("index.html (5.2, F4)", () => {
   it("sets the brand's typefaces from the project's own files", () => {
     for (const font of FONTS) assert.ok(html.includes(`url("${font}")`), font);
     assert.match(html, /font-family: "Josefin Sans"/);
+    for (const w of [400, 500, 600]) assert.ok(html.includes(`@font-face { font-family: "Bodoni Moda"; src: url("assets/fonts/BodoniModa-normal-${w}.ttf") format("truetype"); font-weight: ${w}; font-style: normal; }`), `Bodoni Moda ${w}`);
+    assert.doesNotMatch(html, /font-style: italic/, "Josefin Sans is never italic");
+    // Headlines are Bodoni Moda (brand version 2.0), sentence case, with no added tracking; a section title (h3) is Semibold, since
+    // Bodoni's weight goes up as its size comes down, and is never below 20px.
+    assert.match(html, /h1,\s*h2,\s*h3 \{\s*font-family: "Bodoni Moda", Georgia, serif;\s*font-weight: 500;\s*letter-spacing: 0;\s*\}\s*h3 \{\s*font-weight: 600;\s*font-size: max\(20px, 1\.17em\);\s*\}/);
   });
 });
 
@@ -415,15 +421,18 @@ describe("a Reel's page: upright, 1080 by 1920, and cropped on the speaker (Jaso
     }
   });
   it("leaves a main project's page and a clip's as they were, byte for byte: each page's hash is that of the page before the Reel's was made upright", () => {
-    // Made by main's code at f931c7b (30 October), before the Reel's page was made upright, for the working copy's facts of each page.
-    const WIDE_PAGE = "a1c09d62d221da061fed60f5fe708fb4e8325daab51d0ade1e678ff05acf2c2e";
+    // Made by main's code at f931c7b (30 October), before the Reel's page was made upright, for the working copy's facts of each page;
+    // made again on 15 December for the brand's version 2.0 alone: Bodoni Moda's three faces and the headings' rule in, Josefin Sans'
+    // italic out (f931c7b's hashes were a1c09d62…, a4502cf4…, 072c6c8a… and dafd4e7e…), then the review's h3 rule (Semibold, never
+    // below 20px; before it 7c718c51…, 71fbd6b0…, 48d363dc… and 05ff6320…). Nothing else of the page changed.
+    const WIDE_PAGE = "6846c15b02f5c3b00fbe727f4d8fd5d0899f58738caf1d910032692d06954ba2";
     assert.equal(sha(indexHtml(FACTS)), WIDE_PAGE);
     assert.equal(sha(projectFiles(main()).get("index.html")), WIDE_PAGE);
     assert.equal(sha(projectFiles(main({ short: true })).get("index.html")), WIDE_PAGE);
     assert.equal(sha(projectFiles(clip()).get("index.html")), WIDE_PAGE);
-    assert.equal(sha(indexHtml({ ...FACTS, width: 1080, height: 1920, seconds: 42.5 })), "a4502cf4227f92e94d4a2aa029158a79398d8c505e38c62b3ffbb8c8f78dde2f");
-    assert.equal(sha(indexHtml({ ...FACTS, width: 1280, height: 720, seconds: 1.45, audio: false })), "072c6c8a348588518a5ed1a892c463efd2d029632b92b5592da6dee129c4f1b2");
-    assert.equal(sha(indexHtml({ ...FACTS, width: 1080, height: 1080, seconds: 10 })), "dafd4e7e239566253325e61bf3ba4207cd2b0b499189cf51fe09ba6dc798d050");
+    assert.equal(sha(indexHtml({ ...FACTS, width: 1080, height: 1920, seconds: 42.5 })), "59708eb45405998d065cfd048a3fd136502c4c89eb6f68366ce1eacf9b0cef33");
+    assert.equal(sha(indexHtml({ ...FACTS, width: 1280, height: 720, seconds: 1.45, audio: false })), "f3d8742b31b40031f5b856834e930cfa51abfdc8d5148ea1155d89954859e999");
+    assert.equal(sha(indexHtml({ ...FACTS, width: 1080, height: 1080, seconds: 10 })), "2c148385b744513758889ec892deb415eeed918bf0909e89f4135af7677cc126");
     assert.equal(projectFiles(main({ facts: { ...FACTS, width: 1080, height: 1920 } })).get("index.html"), indexHtml({ ...FACTS, width: 1080, height: 1920 }));
   });
   it("is refused for a working copy whose facts say no size or length, as any page is", () => {
@@ -485,7 +494,7 @@ describe("a Reel's page: upright, 1080 by 1920, and cropped on the speaker (Jaso
       assert.match(rules, /Reels have captions\. On an upright frame, captions go where the rule \*\*Upright frame\*\* says\./);
       assert.match(rules, /- \*\*When she is done\.\*\* Export on This Mac\. Then she says "hand it off" in her Claude chat\./);
     });
-    it("give captions that are drawn one style: one word at a time, Josefin Sans, white or navy on mist, sand only on navy, BRIMM in capitals", () => {
+    it("give captions that are drawn one style: one word at a time, Josefin Sans, white or Evergreen on a square Cream box, Lavender only on green, BRIMM in capitals", () => {
       const captionsOf = (files) => rulesOf(files).split("\n").find((line) => line.startsWith("- **Captions.**"));
       for (const files of [projectFiles(reel({ faces: seen([0.25]) })), projectFiles(main())]) {
         const rule = captionsOf(files);
@@ -494,10 +503,11 @@ describe("a Reel's page: upright, 1080 by 1920, and cropped on the speaker (Jaso
         assert.match(rule, /one word at a time/);
         assert.match(rule, /Josefin Sans/);
         assert.match(rule, /Google Fonts/);
-        assert.match(rule, /white/);
-        assert.match(rule, /navy/);
-        assert.match(rule, /mist/);
-        assert.match(rule, /sand/);
+        assert.match(rule, /white with a soft shadow, or Evergreen on a square Cream box/);
+        // Lavender on Pine is 4.1:1, for large words only, never a caption (brand.md): the caption box is Evergreen.
+        assert.match(rule, /Lavender words go only on Evergreen\./);
+        assert.doesNotMatch(rule, /Pine/);
+        assert.doesNotMatch(rule, /navy|mist|sand|rounded/i);
         assert.match(rule, /BRIMM/);
         assert.doesNotMatch(rule, /\bBrimm\b/);
         assert.equal(files.get("AGENTS.md"), files.get("CLAUDE.md"));
@@ -1055,7 +1065,7 @@ describe("the footage of a video made from a plan, in its main project (PR H5b)"
   };
   const labels = (rules) => rules.split("\n").filter((line) => line.startsWith("- **")).map((line) => line.match(/^- \*\*([^*]+)\*\*/)[1]);
   /** Jason and A1's rule for footage cues, the exact line: "Full cutaway is fine". */
-  const FOOTAGE_RULE = "- **Footage cues.** A cue whose kind is `b-roll` or `screen` shows footage she filmed for it: its `material`, a video in `media/` with no sound. When she takes it, put that video at the cue's words for its `seconds`, muted, as a full cutaway over the recording, and keep the recording's sound. Wide footage fills the frame. Upright footage goes in the middle as a rounded panel on a plain mist background, hiding the recording for those seconds. A cue whose `material` is not in `media/` has no footage yet, or waits for her client's agreement: tell her, and never build it.";
+  const FOOTAGE_RULE = "- **Footage cues.** A cue whose kind is `b-roll` or `screen` shows footage she filmed for it: its `material`, a video in `media/` with no sound. When she takes it, put that video at the cue's words for its `seconds`, muted, as a full cutaway over the recording, and keep the recording's sound. Wide footage fills the frame. Upright footage goes in the middle as a square-cornered panel on a plain Cream background, hiding the recording for those seconds. A cue whose `material` is not in `media/` has no footage yet, or waits for her client's agreement: tell her, and never build it.";
   const COPIES = "/Users/sallie/BRIMM Video Work/E/working copy";
   const FOOTAGE = [{ path: "media/b-roll-2.mp4", from: `${COPIES}/footage-2-5-7.mp4` }, { path: "media/screen-4.mp4", from: `${COPIES}/footage-4-5-8.mp4` }];
   const CUES = [
@@ -1079,7 +1089,7 @@ describe("the footage of a video made from a plan, in its main project (PR H5b)"
   });
   it("says to put footage in as a full cutaway, muted, keeping the recording's sound, and to build nothing whose material is not in media/", () => {
     assert.match(FOOTAGE_RULE, /as a full cutaway over the recording, and keep the recording's sound/);
-    assert.match(FOOTAGE_RULE, /Upright footage goes in the middle as a rounded panel on a plain mist background/);
+    assert.match(FOOTAGE_RULE, /Upright footage goes in the middle as a square-cornered panel on a plain Cream background/);
     assert.match(FOOTAGE_RULE, /A cue whose `material` is not in `media\/` has no footage yet, or waits for her client's agreement: tell her, and never build it\./);
   });
   it("is not in the notes of a project given no list of footage: a raw video's, a Reel's, and a session clip's", () => {
@@ -1255,7 +1265,7 @@ describe("the reference pictures a project holds (PR H3)", () => {
 
 describe("the file set of each kind of project (5.2)", () => {
   const common =[".claude/settings.json", "AGENTS.md", "CLAUDE.md", ...FONTS, "brimm/brand.md", "brimm/facts.json", "hyperframes.json", "index.html", "media/recording.mp4", "meta.json", "node_modules/.bin/hyperframes", "package.json", "transcript.json", "vendor/gsap.min.js"];
-  const logos = ["assets/logos/the-brimm-stacked-navy.svg", "assets/logos/the-brimm-stacked-white.svg"];
+  const logos = ["assets/logos/the-brimm-stacked-evergreen.svg", "assets/logos/the-brimm-stacked-white.svg"];
   const sorted = (paths) => [...paths].sort();
   it("is exactly this for a main project", () => {
     assert.deepEqual(sorted(projectFiles(main()).keys()), sorted([...common, ...logos, "brimm/cut-suggestions.json", "brimm/graphic-cues.json", "brimm/reel-suggestions.json", "brimm/spellings.json"]));
@@ -1364,6 +1374,17 @@ describe("the notes for the agent (5.4)", () => {
     assert.match(brand, /"Brim" or "brim" is BRIMM/);
     assert.match(brand, /An end card starts after the last words/);
     assert.match(brand, /never cuts the recording/);
+  });
+  it("name the brand's version 2.0 typefaces: Bodoni Moda for headlines, Josefin Sans for other words, Allison for an accent", () => {
+    for (const files of [projectFiles(main()), projectFiles(reel()), projectFiles(clip())]) {
+      const line = files.get("CLAUDE.md").split("\n").find((l) => l.startsWith("- **The brand.**"));
+      assert.match(line, /Bodoni Moda for headlines, Josefin Sans for other words and Allison for an accent/);
+      assert.match(line, /Bodoni Moda is never set below 20px\./);
+      assert.match(line, /Sallie Ogden/);
+    }
+    assert.match(projectFiles(main()).get("CLAUDE.md"), /Bodoni Moda, Josefin Sans and Allison/);
+    assert.match(sharedRules().split("\n").find((l) => l.startsWith("- **The brand.**")), /Bodoni Moda for headlines[^\n]*Bodoni Moda is never set below 20px\./);
+    for (const files of [projectFiles(main()), projectFiles(reel()), projectFiles(clip())]) assert.doesNotMatch(files.get("CLAUDE.md"), /\bnavy\b|\bmist\b/i);
   });
   it("begin a session clip's notes with its own rules", () => {
     const own = projectFiles(clip()).get("CLAUDE.md");

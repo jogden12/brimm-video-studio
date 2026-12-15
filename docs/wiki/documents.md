@@ -15,6 +15,7 @@ Studio began as brimm-video: its history up to c666508, which is the tag `brimm-
 - **The handoffs:** `docs/handoffs/`.
 - **How the tool works today and how it is set up:** `README.md`, "Unedited video" (and its "Episodes", "Finishing an episode" sections).
 - **Checklists and the rules a project carries:** `docs/phase-a0/` (`brief.md`, `settings.json`, the A0 checklist), `docs/phase-0/`, `docs/phase-4/`, `docs/phase-h0/`.
+- **The brand:** The BRIMM's design system, version 2.0, `DESIGN-2026.md` (December 2026), in Dropbox at `The BRIMM DB/BRIMM Marketing Assets/2026 BRIMM design/`, is the source; `tool/brand/brand.md` is its adaptation for video, and wins where the two differ for a video. Version 1.0 (`DESIGN.md`, navy and sand) is kept beside it as the record of the earlier look, and navy is discontinued (Jason, 15 Dec 2026). The mapping from v1 to v2 that Studio's change followed: `docs/superpowers/specs/2026-12-15-brand-2026-mapping.md`. Dated specs, plans, research and reviews from before 15 Dec 2026 still name navy and sand: they record what was built then.
 - **Setting up a Mac:** `docs/setup/sallies-laptop.md`, `docs/setup/move-to-studio-app.md`.
 - **Research:** `docs/research/`.
 - **This wiki:** `docs/wiki/`. **Project memory:** `docs/memory/` (decisions, gotchas, progress).

@@ -574,9 +574,10 @@ describe("explainerHtml, the page of an explainer (PR H6)", () => {
       assert.match(html, /width: 1080px;\s+height: 1920px;/);
     }
   });
-  it("has the mist background, the brand's fonts from the project's own folder and GSAP from its vendor/, and loads nothing from the network", () => {
+  it("has the Cream background, the brand's fonts from the project's own folder and GSAP from its vendor/, and loads nothing from the network", () => {
     const html = explainerHtml(facts, { voiceover: true });
-    assert.match(html, /background: #E8E3DA;/);
+    assert.match(html, /background: #F4EFE6;/);
+    assert.match(html, /font-family: "Bodoni Moda", Georgia, serif;/);
     for (const font of FONTS) assert.ok(html.includes(`url("assets/fonts/${font.file}")`), font.file);
     assert.ok(html.includes('<script src="vendor/gsap.min.js"></script>'));
     assert.doesNotMatch(html, /https?:\/\//);
@@ -662,8 +663,8 @@ describe("projectFiles, an explainer's project (PR H6)", () => {
   it("holds, for her voice, the page, the voiceover moved in last, her words, the teleprompter script and the usual files, and no recording.mp4", () => {
     const files = projectFiles(hers());
     assert.deepEqual([...files.keys()].sort(), [
-      ".claude/settings.json", "AGENTS.md", "CLAUDE.md", "assets/fonts/Allison-Regular.ttf", "assets/fonts/josefin-sans-latin-300-normal.woff2", "assets/fonts/josefin-sans-latin-400-italic.woff2",
-      "assets/fonts/josefin-sans-latin-400-normal.woff2", "assets/fonts/josefin-sans-latin-500-normal.woff2", "brimm/brand.md", "brimm/cut-suggestions.json", "brimm/facts.json", "brimm/graphic-cues.json",
+      ".claude/settings.json", "AGENTS.md", "CLAUDE.md", "assets/fonts/Allison-Regular.ttf", "assets/fonts/BodoniModa-normal-400.ttf", "assets/fonts/BodoniModa-normal-500.ttf",
+      "assets/fonts/BodoniModa-normal-600.ttf", "assets/fonts/josefin-sans-latin-300-normal.woff2", "assets/fonts/josefin-sans-latin-400-normal.woff2", "assets/fonts/josefin-sans-latin-500-normal.woff2", "brimm/brand.md", "brimm/cut-suggestions.json", "brimm/facts.json", "brimm/graphic-cues.json",
       "brimm/reel-suggestions.json", "brimm/spellings.json", "brimm/teleprompter.txt", "hyperframes.json", "index.html", "media/voiceover.m4a", "meta.json", "node_modules/.bin/hyperframes",
       "package.json", "transcript.json", "vendor/gsap.min.js"
     ]);

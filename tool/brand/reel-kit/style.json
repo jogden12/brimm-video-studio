@@ -6,7 +6,7 @@
   },
   "fonts": {
     "display": {
-      "family": "Josefin Sans",
+      "family": "Bodoni Moda",
       "italic": false,
       "weight": 500
     },
@@ -27,33 +27,33 @@
     }
   },
   "colors": {
-    "light": "#F8F7F5",
-    "dark": "#1F2D42",
-    "ink": "#1F2D42",
-    "muted_light": "#5C6D7E",
-    "muted_dark": "#9EA9B2",
-    "hair_light": "#CEBEAC",
-    "hair_dark": "#2C3A4E",
-    "accent": "#C1AD97",
-    "accent_on_light": "#8A7358",
-    "negative": "#7FA0C4",
-    "negative_on_light": "#3F5F86",
+    "light": "#F4EFE6",
+    "dark": "#173B32",
+    "ink": "#173B32",
+    "muted_light": "#314F45",
+    "muted_dark": "#ABBAAE",
+    "hair_light": "#B9A6D8",
+    "hair_dark": "#B9A6D8",
+    "accent": "#B9A6D8",
+    "accent_on_light": "#675A7C",
+    "negative": "#D9A992",
+    "negative_on_light": "#314F45",
     "positive": "#FFFFFF",
-    "positive_on_light": "#1F2D42",
+    "positive_on_light": "#173B32",
     "series": [
-      "#C1AD97",
-      "#7FA0C4",
+      "#B9A6D8",
+      "#D9A992",
       "#FFFFFF"
     ],
-    "caption_box": "rgba(31,45,66,.92)",
-    "caption_ink": "#F8F7F5",
-    "caption_dim": "rgba(248,247,245,.45)",
-    "textbox_bg": "#F8F7F5",
-    "textbox_ink": "#1F2D42"
+    "caption_box": "rgba(23,59,50,.92)",
+    "caption_ink": "#F4EFE6",
+    "caption_dim": "rgba(244,239,230,.45)",
+    "textbox_bg": "#F4EFE6",
+    "textbox_ink": "#173B32"
   },
   "grounds": {
     "grid": false,
-    "radius": 16
+    "radius": 0
   },
   "captions": {
     "hifi": {

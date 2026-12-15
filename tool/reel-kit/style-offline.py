@@ -3,9 +3,9 @@
 
 Reel Kit's style.py writes brand.css and fonts/ from a pack's style.json. Its write() always asks Google Fonts' web service for each family's
 CSS (_fetch_css), and the worker has no network, so a change to her style could never finish. Studio's packs carry their fonts already:
-the working copy's style/fonts/ holds The BRIMM's Josefin Sans and Allison, Google Fonts TTFs named as Reel Kit names them
-(JosefinSans-normal-400.ttf). This runs style.py as it is, KIT untouched, with _fetch_css answered from those files alone, so
-font_faces finds each one there and fetches nothing; a weight with no file is left out, as style.py leaves out one Google lacks, and a
+the working copy's style/fonts/ holds The BRIMM's Bodoni Moda, Josefin Sans and Allison, Google Fonts TTFs named as Reel Kit names
+them (BodoniModa-normal-500.ttf, JosefinSans-normal-400.ttf). This runs style.py as it is, KIT untouched, with _fetch_css answered
+from those files alone, so font_faces finds each one there and fetches nothing; a weight with no file is left out, as style.py leaves out one Google lacks, and a
 family with none gets style.py's own warning. Any download that would still be tried is refused.
 
 Studio puts this file in REEL_KIT_HOME/tools/studio/ before each style job (the worker can read it there, never write it), and the

@@ -11,7 +11,8 @@
 //     PR H1 and H2);
 //   - the notes for the agent, CLAUDE.md and AGENTS.md: BRIMM's rules first, then what the project is, then HyperFrames' own
 //     guidance without what the rules forbid (5.4);
-//   - the brand pack (tool/brand/): the brand's rules, Josefin Sans and Allison; and the logos chosen, from the Assets folder.
+//   - the brand pack (tool/brand/): the brand's rules (version 2.0), Bodoni Moda, Josefin Sans and Allison; and the logos chosen, from the
+//     Assets folder.
 // A Reel's project (plan PR 5, architecture 4.3) is a stretch of the recording as a project of its own: its video is that stretch,
 // cut by workcopy.js; its transcript.json holds the recording's words in the stretch on the stretch's own clock (reelWords), and
 // brimm/facts.json says where the stretch starts in the recording; it has no cut or Reel suggestions; it has brimm/graphic-cues.json,
@@ -47,16 +48,21 @@ const own = (path) => fileURLToPath(new URL(path, import.meta.url));
 /** The kinds of project: an episode's main video, one of its Reels, and a session's clip. */
 const KINDS = ["main", "reel", "clip"];
 
-/** The brand pack's typefaces (tool/brand/fonts/), as a project's `assets/fonts/` holds them and its page declares them. Josefin
-    Sans stands in for the guide's Sweet Sans Pro (Jason, 2026-10-26), in the three weights the guide uses and the Regular Italic
-    (Jason, 2026-10-28); its files are the latin ones of @fontsource/josefin-sans 5.3.0. Allison stands in for the guide's script,
-    Sinthya (Jason, 2026-10-28); its file is Google Fonts' own (github.com/google/fonts, ofl/allison/Allison-Regular.ttf, sha256
-    990750bc970472808cef2fceaed3424c922e781aee99e57907a68a9932d3a066). Both are under the SIL Open Font License, whose texts are
-    beside them. */
+/** The brand pack's typefaces (tool/brand/fonts/), as a project's `assets/fonts/` holds them and its page declares them (brand version
+    2.0, Jason, 2026-12-15). Bodoni Moda sets headlines, in Regular, Medium and Semibold: Google Fonts' own variable TTF (sha256
+    550f5e34ee0a828d7941b1fe9bc58b34e5260d3f33a61532e6d0a0114e79a5cf), under each weight's name, as Reel Kit names its files, each
+    face declared at its one weight (never fontsource's woff2, which the HyperFrames app reads as "Thin"). Josefin Sans stands in for
+    the guide's Sweet Sans Pro (Jason, 2026-10-26), in the three weights the guide uses, and is never italic (version 2.0); its files
+    are the latin ones of @fontsource/josefin-sans 5.3.0. Allison stands in for the guide's script, Sinthya (Jason, 2026-10-28); its
+    file is Google Fonts' own (github.com/google/fonts, ofl/allison/Allison-Regular.ttf, sha256
+    990750bc970472808cef2fceaed3424c922e781aee99e57907a68a9932d3a066). All three are under the SIL Open Font License, whose texts
+    are beside them. */
 export const FONTS = Object.freeze([
+  { file: "BodoniModa-normal-400.ttf", family: "Bodoni Moda", weight: 400, style: "normal", format: "truetype" },
+  { file: "BodoniModa-normal-500.ttf", family: "Bodoni Moda", weight: 500, style: "normal", format: "truetype" },
+  { file: "BodoniModa-normal-600.ttf", family: "Bodoni Moda", weight: 600, style: "normal", format: "truetype" },
   { file: "josefin-sans-latin-300-normal.woff2", family: "Josefin Sans", weight: 300, style: "normal", format: "woff2" },
   { file: "josefin-sans-latin-400-normal.woff2", family: "Josefin Sans", weight: 400, style: "normal", format: "woff2" },
-  { file: "josefin-sans-latin-400-italic.woff2", family: "Josefin Sans", weight: 400, style: "italic", format: "woff2" },
   { file: "josefin-sans-latin-500-normal.woff2", family: "Josefin Sans", weight: 500, style: "normal", format: "woff2" },
   { file: "Allison-Regular.ttf", family: "Allison", weight: 400, style: "normal", format: "truetype" }
 ].map((font) => Object.freeze(font)));
@@ -153,6 +159,7 @@ ${faces.join("\n")}
         font-family: "Josefin Sans", sans-serif;
         font-weight: 400;
       }
+${HEADINGS}
     </style>
   </head>
   <body>
@@ -187,14 +194,29 @@ ${faces.join("\n")}
 `;
 }
 
-/** The mist of the brand (brand.md): the usual background, and an explainer's page. */
-const MIST = "#E8E3DA";
+/** The Cream of the brand (brand.md, version 2.0): the usual background, and an explainer's page. */
+const CREAM = "#F4EFE6";
+
+/** A page's headings, as the brand sets headlines (brand.md, version 2.0): Bodoni Moda, sentence case, with no added tracking. Its
+    weight goes up as its size comes down, so a section title (h3) is Semibold, and Bodoni Moda is never below 20px (h3's own 1.17em is
+    18.7px on a 16px page). */
+const HEADINGS = `      h1,
+      h2,
+      h3 {
+        font-family: "Bodoni Moda", Georgia, serif;
+        font-weight: 500;
+        letter-spacing: 0;
+      }
+      h3 {
+        font-weight: 600;
+        font-size: max(20px, 1.17em);
+      }`;
 
 /** The voice an explainer's page plays, as the project names it: the working copy of the voiceover, moved in as the recording is (projectFiles). */
 export const VOICEOVER = "media/voiceover.m4a";
 
 /** The page of an explainer (PR H6): graphics and words on screen over a voice, with no video of her. It is one composition, "main", upright, 1080 by
-    1920 whatever the facts say of the voice, on the brand's mist background, with the brand's typefaces and GSAP from the project's own folders (as
+    1920 whatever the facts say of the voice, on the brand's Cream background, with the brand's typefaces and GSAP from the project's own folders (as
     indexHtml's page, so that nothing is loaded from the network), and one paused timeline registered under the root's id. `facts` need the length of
     the voice in `seconds` (the working copy's, or for a voice not made yet the length of the teleprompter script). With `voiceover` the page plays
     the voiceover from the start: one `<audio>` element, as long as the page, the voice's media in media/voiceover.m4a. Without it the page holds
@@ -225,12 +247,13 @@ ${faces.join("\n")}
         width: ${width}px;
         height: ${height}px;
         overflow: hidden;
-        background: ${MIST};
+        background: ${CREAM};
       }
       body {
         font-family: "Josefin Sans", sans-serif;
         font-weight: 400;
       }
+${HEADINGS}
     </style>
   </head>
   <body>
@@ -254,7 +277,7 @@ ${faces.join("\n")}
 `;
 }
 
-/** The page of a planned script before its recording (the bridge): landscape, 1920 by 1080, the brand's mist background, with the brand's
+/** The page of a planned script before its recording (the bridge): landscape, 1920 by 1080, the brand's Cream background, with the brand's
     typefaces and GSAP from the project's own folders, one paused timeline, and no media. `facts` need `seconds` (the teleprompter's estimated
     length). The agent builds the video here; the recording goes in later. */
 export function scriptHtml(facts) {
@@ -283,12 +306,13 @@ ${faces.join("\n")}
         width: ${width}px;
         height: ${height}px;
         overflow: hidden;
-        background: ${MIST};
+        background: ${CREAM};
       }
       body {
         font-family: "Josefin Sans", sans-serif;
         font-weight: 400;
       }
+${HEADINGS}
     </style>
   </head>
   <body>
@@ -682,7 +706,7 @@ const GRAPHIC_CUES_RULE = `${CUES_RULE}${REFERENCES_SENTENCE}`;
     rule for graphic cues, and in no other project's: a cue of kind `b-roll` or `screen` shows the footage she filmed for it, a video in media/ with no
     sound, which she takes as she takes a graphic. A cue whose material is not in media/ has no footage yet, or waits for her client's agreement
     (footage.js mayGoIn), and is never built. */
-const FOOTAGE_RULE = "- **Footage cues.** A cue whose kind is `b-roll` or `screen` shows footage she filmed for it: its `material`, a video in `media/` with no sound. When she takes it, put that video at the cue's words for its `seconds`, muted, as a full cutaway over the recording, and keep the recording's sound. Wide footage fills the frame. Upright footage goes in the middle as a rounded panel on a plain mist background, hiding the recording for those seconds. A cue whose `material` is not in `media/` has no footage yet, or waits for her client's agreement: tell her, and never build it.";
+const FOOTAGE_RULE = "- **Footage cues.** A cue whose kind is `b-roll` or `screen` shows footage she filmed for it: its `material`, a video in `media/` with no sound. When she takes it, put that video at the cue's words for its `seconds`, muted, as a full cutaway over the recording, and keep the recording's sound. Wide footage fills the frame. Upright footage goes in the middle as a square-cornered panel on a plain Cream background, hiding the recording for those seconds. A cue whose `material` is not in `media/` has no footage yet, or waits for her client's agreement: tell her, and never build it.";
 
 /** The rule an explainer's main project adds to its notes (PR H6), right after the rule for graphic cues: what the video is, and that it stays upright. */
 const EXPLAINER_RULE = "- **This explainer.** It is graphics and words on screen over a voice, with no video of her. Keep it upright, 1080 by 1920: it is exported and handed off at that size.";
@@ -800,7 +824,7 @@ function brimmRules(kind, short = false, crop = null, footage = false, explainer
     ...(kind === "main" ? [short ? SHORT_VIDEO_NO_NEW_PROJECTS : `- **Reels.** The Reels Studio suggests are in \`brimm/reel-suggestions.json\`, by their word ids. ${REELS_ARE_STUDIOS}`] : []),
     ...(kind === "reel" ? [`- **Reels.** ${REELS_ARE_STUDIOS}`, thisReel(crop)] : []),
     ...(episode ? ["- **Spellings.** Spell names in titles and captions as `brimm/spellings.json` says."] : []),
-    `- **The brand.** Follow \`brimm/brand.md\`: its colours, Josefin Sans for words and Allison for an accent, from \`assets/fonts/\`${episode ? ", and the logos in `assets/logos/`" : ""}. The name on screen is Sallie Ogden.`,
+    `- **The brand.** Follow \`brimm/brand.md\`: its colours, Bodoni Moda for headlines, Josefin Sans for other words and Allison for an accent, from \`assets/fonts/\`${episode ? ", and the logos in `assets/logos/`" : ""}. Bodoni Moda is never set below 20px. The name on screen is Sallie Ogden.`,
     kind === "clip" ? CLIP_CAPTIONS_RULE : CAPTIONS_RULE,
     ...(episode ? [uprightRule(upright)] : []),
     "- **Versions.** When asked what has changed, or to go back, use `npx hyperframes history`.",
@@ -823,7 +847,7 @@ export function sharedRules(more = []) {
     AI_PEOPLE,
     commandsRule(),
     CUTTING_RULE,
-    "- **The brand.** The BRIMM's colours, Josefin Sans for words and Allison for an accent. The name on screen is Sallie Ogden.",
+    "- **The brand.** The BRIMM's colours, Bodoni Moda for headlines, Josefin Sans for other words and Allison for an accent. Bodoni Moda is never set below 20px. The name on screen is Sallie Ogden.",
     "- **Versions.** When asked what has changed, or to go back, use the app's own history.",
     ...more,
     DONE_RULE
@@ -836,8 +860,8 @@ const CLIP_CAPTIONS_RULE = "- **Captions.** A wide main video has no captions dr
 
 /** The rule about captions in a main video's and a Reel's notes (R8a): where there are none, that on an upright frame they go where its rule
     says (UPRIGHT_RULE, 14 December), and the one style for captions that are drawn, from brand.md: word by word, Josefin Sans (Google Fonts),
-    white with a soft shadow or navy on a mist box. */
-const CAPTIONS_RULE = `- **Captions.** A wide main video has no captions drawn on it. Reels have captions. On an upright frame, captions go where the rule **Upright frame** says. Captions that are drawn, a Reel's or any she asks for, show one word at a time, each word as it is said, in Josefin Sans Medium from Google Fonts (\`assets/fonts/\`), as spoken, with BRIMM in capitals. Over the picture the words are white with a soft shadow, or navy on a mist box with rounded corners. Words in sand go only on navy.`;
+    white with a soft shadow or Evergreen on a square Cream box (version 2.0). */
+const CAPTIONS_RULE = `- **Captions.** A wide main video has no captions drawn on it. Reels have captions. On an upright frame, captions go where the rule **Upright frame** says. Captions that are drawn, a Reel's or any she asks for, show one word at a time, each word as it is said, in Josefin Sans Medium from Google Fonts (\`assets/fonts/\`), as spoken, with BRIMM in capitals. Over the picture the words are white with a soft shadow, or Evergreen on a square Cream box. Lavender words go only on Evergreen.`;
 
 /** What each of a project's files is, as its notes and its facts say. */
 const ABOUT = {
@@ -855,7 +879,7 @@ const ABOUT = {
   "brimm/face-track.json": "where the faces are in this Reel, for the upright crop",
   "brimm/spellings.json": "names spelled as she spells them",
   "brimm/brand.md": "The BRIMM's brand: colours, typefaces, logos and how to use them",
-  "assets/fonts/": "Josefin Sans and Allison",
+  "assets/fonts/": "Bodoni Moda, Josefin Sans and Allison",
   "assets/logos/": "the logos chosen for this project",
   "brimm/references/": "style references she chose: follow their look, and never copy what is in them",
   "vendor/gsap.min.js": "GSAP, kept here so that nothing is fetched from the network",
