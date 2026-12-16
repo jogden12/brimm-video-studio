@@ -158,7 +158,7 @@ What it checks, and the short word each failure is given:
 | Check | What it asks | Failure codes |
 | --- | --- | --- |
 | `copy` | The app is whole and its seal holds: `copyFault` with `deep` (`tool/setup/checks.js:41-58`), which runs `codesign --verify --deep --strict`. | `damaged` |
-| `notarized` | `spctl -a -t exec` accepts it as `Notarized Developer ID`. | `rejected` |
+| `notarized` | `spctl -a -t exec` accepts it as `Notarized Developer ID`. | `rejected`, and from 16 Dec 2026 `unnotarized` (no ticket found), `timeout`, `could-not-run` |
 | `place` | It runs from an Applications folder and not from a holding place. | `translocated`, `elsewhere` |
 | `job` | The import's launch agent is loaded and names this copy and this Mac's drop folders. | `missing`, `program`, `watch`, `not-loaded` |
 | `upkeep` | The upkeep job's file is the one this build writes, and the job is loaded (section 5). | `missing`, `program`, `not-loaded` |

@@ -68,11 +68,22 @@ export function copyCheck({ app, tools, checkout, deps = {} }) {
   }
 }
 
-/** Whether macOS takes this copy as notarized: spctl must accept it and say its source is Notarized Developer ID. */
+/** Whether macOS takes this copy as notarized: spctl must accept it and say its source is Notarized Developer ID. When it does not,
+    the code says why, so that one failed look can be told from a copy macOS refuses (Jason, 16 Dec 2026): "timeout" when spctl did
+    not finish in its minute, "could-not-run" when it did not run or was stopped otherwise, "unnotarized" when its answer names an
+    Unnotarized Developer ID (Gatekeeper found no notarization ticket), and "rejected" for any other answer. */
 export function notarizedCheck({ app, deps = {} }) {
-  const ran = withDefaults(deps).run(PROGRAMS.spctl, ["-a", "-t", "exec", "-vv", app], { encoding: "utf8", timeout: 60000 });
-  const said = `${ran?.stdout ?? ""}\n${ran?.stderr ?? ""}`;
-  return ran?.status === 0 && /source=Notarized Developer ID/.test(said) ? "ok" : "fail:rejected";
+  let ran;
+  try {
+    ran = withDefaults(deps).run(PROGRAMS.spctl, ["-a", "-t", "exec", "-vv", app], { encoding: "utf8", timeout: 60000 });
+  } catch {
+    return "fail:could-not-run";
+  }
+  if (ran?.error?.code === "ETIMEDOUT") return "fail:timeout";
+  if (!ran || ran.error || typeof ran.status !== "number") return "fail:could-not-run";
+  const said = `${ran.stdout ?? ""}\n${ran.stderr ?? ""}`;
+  if (/source=Unnotarized Developer ID/.test(said)) return "fail:unnotarized";
+  return ran.status === 0 && /source=Notarized Developer ID/.test(said) ? "ok" : "fail:rejected";
 }
 
 /** Whether this copy is in an Applications folder (the system's or the home's), and not in macOS's holding place for an app that
