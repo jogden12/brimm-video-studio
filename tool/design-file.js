@@ -33,6 +33,12 @@ export const REQUIRED_STYLES = Object.freeze(["display", "headline", "section", 
 /** The type Studio carries in tool/brand/fonts/: each family's upright weights, as project.js HELD_FONTS names their files (a test keeps
     the two in step). The check's notes are measured against it. */
 const CARRIED = new Map([["Bodoni Moda", [400, 500, 600]], ["Josefin Sans", [300, 400, 500]], ["Allison", [400]]]);
+/** A family Studio carries, as CARRIED spells it, for a name given in any case and with spaces around it (as design-sync.js matches
+    them), or null. */
+function carriedName(family) {
+  const wanted = family.trim().toLowerCase();
+  return [...CARRIED.keys()].find((name) => name.toLowerCase() === wanted) ?? null;
+}
 
 /** A fence of the front matter: three dashes, and nothing after them but spaces. */
 const FENCE = /^---[ ]*$/;
@@ -52,6 +58,8 @@ const isMap = (value) => value !== null && typeof value === "object" && !Array.i
 const isWeight = (value) => Number.isInteger(value) && value >= 1 && value <= 1000;
 /** `text` without the spaces at its start and its end (spaces only: YAML takes no other character for one). */
 const unspaced = (text) => text.replace(/^ +| +$/g, "");
+/** A number of spaces in words: "1 space", "2 spaces". */
+const spaces = (n) => (n === 1 ? "1 space" : `${n} spaces`);
 
 /** A value as a sentence shows it: a string in double quotes, cut after 40 characters; a set of keys as that; anything else as it is. */
 function shown(value) {
@@ -92,6 +100,7 @@ function scalar(value, at) {
   if (sign) throw sign;
   const [first, second = " "] = value;
   if (first === "#") throw refused(at, `Line ${at}'s value starts with #, which makes it a comment: put it in double quotes, as "#173B32".`);
+  if (value.startsWith(">- ") && value.includes(" #")) throw refused(at, `Line ${at} has a comment after its value: comments go on lines of their own.`);
   if (first === "|" || first === ">") throw refused(at, `Line ${at} starts a block with ${value.split(" ")[0]}: the front matter takes >- only.`);
   if (",]}%@`".includes(first) || ("?:".includes(first) && second === " ")) throw refused(at, `Line ${at}'s value starts with ${first}: put it in double quotes.`);
   if (value.includes(" #")) throw refused(at, `Line ${at} has a comment after its value: comments go on lines of their own.`);
@@ -143,7 +152,7 @@ function readMaps(lines) {
         continue;
       }
       if (indent > fold.indent) {
-        if (indent !== fold.indent + 2) throw refused(at, `Line ${at} is indented ${indent} spaces, but the folded text it belongs to sits ${fold.indent + 2} spaces in.`);
+        if (indent !== fold.indent + 2) throw refused(at, `Line ${at} is indented ${spaces(indent)}, but the folded text it belongs to sits ${spaces(fold.indent + 2)} in.`);
         fold.parts.push(rest.replace(/ +$/, ""));
         continue;
       }
@@ -151,10 +160,10 @@ function readMaps(lines) {
       fold = null;
     }
     if (!rest || rest.startsWith("#")) continue;
-    if (indent % 2 !== 0) throw refused(at, `Line ${at} is indented ${indent} spaces: each level steps in by 2.`);
-    if (indent > 4) throw refused(at, `Line ${at} is indented ${indent} spaces: the front matter goes 3 levels deep at most, at 0, 2 or 4 spaces.`);
+    if (indent % 2 !== 0) throw refused(at, `Line ${at} is indented ${spaces(indent)}: each level steps in by 2.`);
+    if (indent > 4) throw refused(at, `Line ${at} is indented ${spaces(indent)}: the front matter goes 3 levels deep at most, at 0, 2 or 4 spaces.`);
     if (open) {
-      if (indent > open.indent + 2) throw refused(at, `Line ${at} is indented ${indent} spaces: each level steps in by 2.`);
+      if (indent > open.indent + 2) throw refused(at, `Line ${at} is indented ${spaces(indent)}: each level steps in by 2.`);
       if (indent < open.indent + 2) throw refused(open.at, `Line ${open.at} gives ${open.path} no value.`);
       const map = {};
       open.map[open.key] = map;
@@ -163,9 +172,10 @@ function readMaps(lines) {
     }
     while (levels.at(-1).indent > indent) levels.pop();
     const level = levels.at(-1);
+    if (level.indent !== indent && level.map === root && !Object.keys(root).length) throw refused(at, `Line ${at} is indented ${spaces(indent)}, but the first key must start at the beginning of its line.`);
     if (level.indent !== indent) throw refused(at, `Line ${at} is indented further than the key above it allows.`);
     const found = KEY.exec(rest);
-    if (!found) throw refusedSign(at, rest) || refused(at, `Line ${at} does not start with a key and a colon: a key is letters, digits and hyphens.`);
+    if (!found) throw refusedSign(at, rest) || refused(at, `Line ${at} does not start with a key and a colon: a key is letters, digits, hyphens and underscores.`);
     const [, key, after] = found;
     const path = level.path ? `${level.path}.${key}` : key;
     if (Object.hasOwn(level.map, key)) throw refused(at, `Line ${at} gives ${path} a second time.`);
@@ -220,7 +230,7 @@ function typeNotes(typography) {
   const notes = [];
   for (const style of Object.values(typography)) {
     if (!isMap(style) || typeof style.fontFamily !== "string" || !style.fontFamily.trim()) continue;
-    const family = style.fontFamily;
+    const family = carriedName(style.fontFamily) ?? style.fontFamily;
     const weights = CARRIED.get(family);
     const note = !weights ? `${family} is not carried by Studio, so videos use a fallback font for it until a release adds it.`
       : isWeight(style.fontWeight) && !weights.includes(style.fontWeight) ? `${family} ${style.fontWeight} is not carried by Studio, so videos use its nearest weight until a release adds it.`

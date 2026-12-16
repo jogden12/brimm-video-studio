@@ -134,11 +134,19 @@ const GENERIC_FAMILIES = new Set(["serif", "sans-serif", "monospace", "cursive",
 /** A font's name as a page may name it: letters, figures, spaces, hyphens and full stops, and nothing that could end the page's style. */
 const FONT_NAME = /^[A-Za-z0-9][A-Za-z0-9 .-]*$/;
 
-/** The file Studio holds of `family` nearest `weight` (of two as near, the heavier), or null for a family it does not carry. */
+/** The family as HELD_FONTS spells it, for a name given in any case and with spaces around it (as design-sync.js matches them), or the
+    name as given for a family Studio does not carry. */
+function heldName(family) {
+  const wanted = family.trim().toLowerCase();
+  return HELD_FONTS.find((font) => font.family.toLowerCase() === wanted)?.family ?? family;
+}
+
+/** The file Studio holds of `family`, in any case, nearest `weight` (of two as near, the heavier), or null for a family it does not carry. */
 function nearestHeld(family, weight) {
+  const held = heldName(family);
   let nearest = null;
   for (const font of HELD_FONTS) {
-    if (font.family !== family) continue;
+    if (font.family !== held) continue;
     const off = Math.abs(font.weight - weight);
     const was = nearest === null ? Infinity : Math.abs(nearest.weight - weight);
     if (off < was || (off === was && font.weight > nearest.weight)) nearest = font;
@@ -165,7 +173,8 @@ function designStack(body, family) {
 /** A family as a page's CSS names it: a family Studio carries, then Studio's own fallbacks for it; a family it does not, the design's own stack
     for it alone, without the family (no file of the project holds it, so every Mac shows the same), or sans-serif when the design gives none. */
 function familyCss(family, body) {
-  if (nearestHeld(family, 400) !== null) return `"${family}", ${HELD_FALLBACKS.get(family) ?? "sans-serif"}`;
+  const held = nearestHeld(family, 400)?.family;
+  if (held) return `"${held}", ${HELD_FALLBACKS.get(held) ?? "sans-serif"}`;
   const stack = designStack(body, family);
   return stack.length ? stack.join(", ") : "sans-serif";
 }
@@ -184,7 +193,7 @@ export function fontsFor(data, body = "") {
   };
   for (const [name, style] of Object.entries(typography)) {
     if (style === null || typeof style !== "object" || typeof style.fontFamily !== "string" || !style.fontFamily.trim()) continue;
-    const family = style.fontFamily;
+    const family = heldName(style.fontFamily);
     const weight = Number.isInteger(style.fontWeight) ? style.fontWeight : 400;
     const font = nearestHeld(family, weight);
     if (font === null) note(`${family} is not carried by Studio: the page falls back to ${familyCss(family, body).replace(/"/g, "")}.`);
@@ -895,7 +904,7 @@ function lookOf(design) {
   const said = (job) => named(job) ?? `\`${job}\``;
   const roles = new Map();
   for (const [style, role] of [["headline", "headlines"], ["body", "other words"], ["script", "an accent"]]) {
-    const family = data.typography[style].fontFamily;
+    const family = heldName(data.typography[style].fontFamily);
     roles.set(family, [...(roles.get(family) ?? []), role]);
   }
   const { fonts, notes } = fontsFor(data, body);

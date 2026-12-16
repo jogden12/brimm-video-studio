@@ -148,12 +148,14 @@ describe("readFrontMatter refuses what YAML would read some other way, or only b
     ["an odd indent", withLine(30, '   text: "#173B32"'), 30, "Line 30 is indented 3 spaces: each level steps in by 2."],
     ["a step in of 4 spaces", withLine(12, '    evergreen: "#173B32"'), 12, "Line 12 is indented 4 spaces: each level steps in by 2."],
     ["an indent under a key that has a value", withLine(31, '    text-muted: "#314F45"'), 31, "Line 31 is indented further than the key above it allows."],
-    ["a first line indented", withLine(2, "  name: The BRIMM"), 2, "Line 2 is indented further than the key above it allows."],
+    ["a first line indented", withLine(2, "  name: The BRIMM"), 2, "Line 2 is indented 2 spaces, but the first key must start at the beginning of its line."],
+    ["a first line indented 1 space", withLine(2, " name: The BRIMM"), 2, "Line 2 is indented 1 space: each level steps in by 2."],
+    ["a comment after >-", withLine(3, "description: >- # note"), 3, "Line 3 has a comment after its value: comments go on lines of their own."],
     ["a key with no value and nothing under it", withLine(30, "  text:"), 30, "Line 30 gives colors.text no value."],
     ["a key with no value at the end", withLine(326, "    activeBackgroundColor:"), 326, "Line 326 gives components.sidebar.activeBackgroundColor no value."],
-    ["a key of two words", withLine(30, '  text colour: "#173B32"'), 30, "Line 30 does not start with a key and a colon: a key is letters, digits and hyphens."],
-    ["a key in double quotes", withLine(30, '  "text": "#173B32"'), 30, "Line 30 does not start with a key and a colon: a key is letters, digits and hyphens."],
-    ["a complex key (?)", withLine(2, "? name"), 2, "Line 2 does not start with a key and a colon: a key is letters, digits and hyphens."],
+    ["a key of two words", withLine(30, '  text colour: "#173B32"'), 30, "Line 30 does not start with a key and a colon: a key is letters, digits, hyphens and underscores."],
+    ["a key in double quotes", withLine(30, '  "text": "#173B32"'), 30, "Line 30 does not start with a key and a colon: a key is letters, digits, hyphens and underscores."],
+    ["a complex key (?)", withLine(2, "? name"), 2, "Line 2 does not start with a key and a colon: a key is letters, digits, hyphens and underscores."],
     ["no space after the colon", withLine(30, '  text:"#173B32"'), 30, "Line 30 has no space after its colon."],
     ["a character that is not text", withLine(2, "name: The\u0000BRIMM"), 2, "Line 2 has a character that is not text."],
     ["a character Dropbox could not read", withLine(2, "name: The \uFFFD BRIMM"), 2, "Line 2 has a character that is not text."],
@@ -162,6 +164,7 @@ describe("readFrontMatter refuses what YAML would read some other way, or only b
     ["a space that is not a space before a value", withLine(30, '  text:\u00A0"#173B32"'), 30, "Line 30 has no space after its colon."],
     ["a value that starts with @", withLine(2, "name: @thebrimm"), 2, "Line 2's value starts with @: put it in double quotes."],
     ["a value that is a list item", withLine(2, "name: - The BRIMM"), 2, "Line 2 has a list item (-): the front matter has no lists."],
+    ["folded text indented 1 space", withLine(4, " Design system for The BRIMM"), 4, "Line 4 is indented 1 space, but the folded text it belongs to sits 2 spaces in."],
     ["folded text indented further than its first line", withLine(5, "    founders. Calm, premium and warm: cream grounds, evergreen words, serif"), 5, "Line 5 is indented 4 spaces, but the folded text it belongs to sits 2 spaces in."],
     ["a file that does not start with ---", fixture.slice(fixture.indexOf("\n") + 1), 1, "Line 1 is not ---, so the file has no front matter."]
   ];
@@ -269,9 +272,17 @@ describe("checkDesign", () => {
     assert.deepEqual(checkDesign(data), { faults: [], notes: ["Playfair Display is not carried by Studio, so videos use a fallback font for it until a release adds it."] });
   });
 
+  it("knows a carried family whatever its case, and names it as Studio spells it", () => {
+    const data = fresh();
+    for (const style of Object.values(data.typography)) if (style.fontFamily === "Bodoni Moda") style.fontFamily = "bodoni moda";
+    assert.deepEqual(checkDesign(data), { faults: [], notes: [] });
+    data.typography.title = { ...data.typography.title, fontFamily: "JOSEFIN SANS", fontWeight: 700 };
+    assert.deepEqual(checkDesign(data).notes, ["Josefin Sans 700 is not carried by Studio, so videos use its nearest weight until a release adds it."]);
+  });
+
   it("notes each weight of a carried family that Studio has no file for, and none of those project.js carries", () => {
     const carried = new Map();
-    for (const font of HELD_FONTS) carried.set(font.family, [...(carried.get(font.family) || []), font.weight]);
+    for (const font of HELD_FONTS.filter((f) => f.style === "normal")) carried.set(font.family, [...(carried.get(font.family) || []), font.weight]);
     assert.deepEqual([...carried.keys()].sort(), ["Allison", "Bodoni Moda", "Josefin Sans"]);
     for (const [family, weights] of carried) {
       for (let weight = 100; weight <= 900; weight += 100) {

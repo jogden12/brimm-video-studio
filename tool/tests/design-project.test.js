@@ -229,6 +229,18 @@ describe("fontsFor: the files a design's typography takes, and what falls back",
     assert.ok(fonts.some((font) => font.file === "josefin-sans-latin-500-normal.woff2"));
     assert.deepEqual(notes.filter((note) => note.startsWith("Josefin Sans 600")), ["Josefin Sans 600 is not carried by Studio: the page uses its nearest weight, 500."]);
   });
+  it("knows a carried family whatever its case, and writes it on the page as Studio spells it", () => {
+    const lower = fixture.replaceAll("    fontFamily: Bodoni Moda\n", "    fontFamily: bodoni moda\n");
+    assert.notEqual(lower, fixture);
+    const design = designOf(lower);
+    const { fonts, notes } = fontsFor(design.data, design.body);
+    assert.deepEqual(fonts.filter((font) => font.family === "Bodoni Moda").map((font) => font.weight), [400, 500, 600]);
+    assert.ok(!notes.some((note) => /not carried by Studio: the page falls back/.test(note)), notes.join("\n"));
+    const html = projectFiles(main(design)).get("index.html");
+    assert.match(headings(html), /font-family: "Bodoni Moda", Georgia, serif;/);
+    assert.doesNotMatch(html, /bodoni moda/);
+  });
+
   it("takes no file for a family Studio does not carry, and falls back to the generic family when the design gives no stack for it", () => {
     const { fonts, notes } = fontsFor(designOf(restyled(fixture, "lead", "fontFamily", "Inter")).data);
     assert.ok(!fonts.some((font) => font.family === "Inter"));
