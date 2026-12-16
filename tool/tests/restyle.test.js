@@ -293,6 +293,10 @@ describe("styleChange: the change list", () => {
     const change = styleChange(styleOf(FIXTURE), styleOf(CHANGED));
     for (const words of ["`index.html`", "compositions", "`brimm/design.md`", "CLAUDE.md"]) assert.ok(change.includes(words), `${words}\n${change}`);
   });
+  it("says that where the notes name a colour, typeface or corner, this file and the style files win", () => {
+    const change = styleChange(styleOf(FIXTURE), styleOf(CHANGED));
+    assert.ok(change.includes("Where the notes name a colour, typeface or corner, this file, `brimm/design.md` and `brimm/brand.md` win."), change);
+  });
 });
 
 describe("applyRestyle: the writes, each to a temp name renamed into place", () => {
@@ -564,7 +568,7 @@ describe("node edit.js restyle", () => {
     mkdirSync(join(w.main, "brimm/design.md"));
     const before = treeOf(w.work);
     const r = await on(w.t.ctx.deps, "restyle", FOLDER, "--apply");
-    assert.deepEqual([r.code, r.said], [1, [`The style files of ${NAME} couldn't be read, so nothing was changed. Ask Jason.`]]);
+    assert.deepEqual([r.code, r.said], [1, [`The style files of ${NAME} couldn't be read (EISDIR), so nothing was changed. Ask Jason.`]]);
     assert.deepEqual(treeOf(w.work), before);
     w.t.done();
   });
@@ -574,7 +578,7 @@ describe("node edit.js restyle", () => {
     nodeFs.chmodSync(brimm, 0o555);
     try {
       const r = await on(w.t.ctx.deps, "restyle", FOLDER, "--apply");
-      assert.deepEqual([r.code, r.said], [1, [`${NAME} couldn't be brought up to the new style: a file in its project couldn't be written. Say it again; if it says this again, ask Jason.`]]);
+      assert.deepEqual([r.code, r.said], [1, [`${NAME} couldn't be brought up to the new style: a file in its project couldn't be written (EACCES). Say it again; if it says this again, ask Jason.`]]);
       assert.equal(readFileSync(join(brimm, "design.md"), "utf8"), FIXTURE_TEXT);
       assert.ok(!readdirSync(brimm).some((name) => name.endsWith(".tmp")));
     } finally {

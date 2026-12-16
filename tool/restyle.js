@@ -170,7 +170,7 @@ export function styleChange(before, after, { kept = before.era !== null } = {}) 
     "",
     `This project was made with ${madeWith(before)}, and was brought up to ${after.stamp} on request.`,
     "",
-    "Studio changed only its own style files: `brimm/design.md`, `brimm/brand.md`, the fonts in `assets/fonts/` and this file. It did not touch `index.html`, the compositions or anything else made in HyperFrames: carry the change into them as this file says, and follow `brimm/design.md` for the rest of the design (its type sizes, spacing and corners), which may have changed too. Where a page and `brimm/design.md` differ, `brimm/design.md` wins, and `brimm/brand.md`, Studio's rules for video, wins over both. The project's notes (CLAUDE.md and AGENTS.md) still name the style it was made with.",
+    "Studio changed only its own style files: `brimm/design.md`, `brimm/brand.md`, the fonts in `assets/fonts/` and this file. It did not touch `index.html`, the compositions or anything else made in HyperFrames: carry the change into them as this file says, and follow `brimm/design.md` for the rest of the design (its type sizes, spacing and corners), which may have changed too. Where a page and `brimm/design.md` differ, `brimm/design.md` wins, and `brimm/brand.md`, Studio's rules for video, wins over both. The project's notes (CLAUDE.md and AGENTS.md) still name the style it was made with. Where the notes name a colour, typeface or corner, this file, `brimm/design.md` and `brimm/brand.md` win.",
     ...(kept ? ["", "Its rules from before, the combined `brimm/brand.md` of then, are kept as `brimm/brand-before.md`."] : []),
     "",
     "## Colours, by their jobs",
@@ -335,10 +335,11 @@ export const restyleNoProject = (who) => `${who} has no HyperFrames project on t
 export const restyleNoProjectYet = (who) => `${who} has no HyperFrames project yet, so there is nothing to bring up to the new style.`;
 /** What it says of a Reel Kit edit: its style is Reel Kit's, which she carries over there. */
 export const restyleReelKit = (who) => `${who} is a Reel Kit edit, so it takes its style from Reel Kit: say "carry my style over" instead.`;
-/** What it says of a project folder that is not as Studio made it, of style files that can't be read, and of a write that failed. */
+/** What it says of a project folder that is not as Studio made it, of style files that can't be read, and of a write that failed: the last two
+    with the error's code, as references.js says one, so that Jason has something to go on. */
 export const restyleNotAsMade = (who) => `The folder for ${who} on this Mac is not as it was made, so nothing was changed. Ask Jason.`;
-export const restyleUnreadable = (who) => `The style files of ${who} couldn't be read, so nothing was changed. Ask Jason.`;
-export const restyleFailed = (who) => `${who} couldn't be brought up to the new style: a file in its project couldn't be written. Say it again; if it says this again, ask Jason.`;
+export const restyleUnreadable = (who, code = "an error") => `The style files of ${who} couldn't be read (${code}), so nothing was changed. Ask Jason.`;
+export const restyleFailed = (who, code = "an error") => `${who} couldn't be brought up to the new style: a file in its project couldn't be written (${code}). Say it again; if it says this again, ask Jason.`;
 /** What it says when the design file is not fresh: `design` is design-store.js currentDesign's, whose line names the file and why ("DESIGN-2026.md
     cannot be reached, so Studio uses …"); its first half is said. A file that fails the check is Jason's to put right; one that cannot be
     reached may be on its way down from Dropbox. Never a last good copy: restyle brings a project up to the file itself or to nothing. */

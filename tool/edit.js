@@ -7524,7 +7524,7 @@ async function restyle(ctx, rest) {
   try {
     plan = restylePlan(where.dir, design);
   } catch (e) {
-    return refuse(ctx, e.code === "NOTASMADE" ? restyleNotAsMade(where.who) : restyleUnreadable(where.who));
+    return refuse(ctx, e.code === "NOTASMADE" ? restyleNotAsMade(where.who) : restyleUnreadable(where.who, e.code || "an error"));
   }
   if (plan.state === "current") return refuse(ctx, restyleCurrent(where.who));
   if (!flags.apply) {
@@ -7534,7 +7534,7 @@ async function restyle(ctx, rest) {
   try {
     applyRestyle(where.dir, plan.writes);
   } catch (e) {
-    return refuse(ctx, e.code === "NOTASMADE" ? restyleNotAsMade(where.who) : restyleFailed(where.who));
+    return refuse(ctx, e.code === "NOTASMADE" ? restyleNotAsMade(where.who) : restyleFailed(where.who, e.code || "an error"));
   }
   ctx.say(restyleDone(where.who, plan));
   return 0;
