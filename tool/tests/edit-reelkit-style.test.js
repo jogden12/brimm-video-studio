@@ -18,7 +18,7 @@ import { folderFingerprint, kitDir, reelKitHome, venvPython } from "../reel-kit.
 import { markReady, standInClaudeTmp, standInSandbox } from "./reel-kit-ready.js";
 import { FOR_CLAUDE } from "../reel-kit-commands.js";
 import { readState } from "../reel-kit-project.js";
-import { BUILT_ON_GONE, SHIPPED_PACK, ensureHerPack, herPack, shippedMoved, syncPack } from "../reel-kit-style.js";
+import { BRAND_KEYS, BUILT_ON_GONE, SHIPPED_PACK, ensureHerPack, herPack, packFault, shippedMoved, syncPack } from "../reel-kit-style.js";
 import { pinHooks } from "../reel-kit-state.js";
 import { STYLE_SAY, changeDir, dropPack } from "../reel-kit-style-chat.js";
 import { macLock } from "../reel-kit-worker.js";
@@ -991,5 +991,41 @@ describe("a change's working copy is read only as a folder of the change's own (
     assert.deepEqual([r.code, herLines(r.said)], [1, [BUILT_ON_GONE]]);
     assert.deepEqual(stamps(w), [first.stamp], "the new change's folder is taken away");
     assert.equal(w.t.started.filter(([, args]) => args.includes("change")).length, 1, "no style job started for it");
+  });
+});
+
+describe("her pack, judged by the design's jobs (the style from one file)", () => {
+  it("names a brand colour that is not a colour by its key and the design file's job, never by a palette name; one she chose stays hers", async () => {
+    const w = world();
+    const jobs = { light: "background", dark: "primary", ink: "text", accent: "accent", accent_on_light: "text-accent" };
+    assert.deepEqual(BRAND_KEYS, jobs);
+    for (const [key, job] of Object.entries(jobs)) {
+      const was = readJson(join(w.her, "style.json")).colors[key];
+      editHers(w, (doc) => {
+        doc.colors[key] = "sandy";
+      });
+      const line = packFault(w.her);
+      assert.equal(line, `Reel Kit style's colour ${key}, the design file's ${job} colour, is not a colour like #173B32, so Reel Kit's style was left as it was.`);
+      assert.doesNotMatch(line, /Cream|Evergreen|Lavender|Plum|Pine|Sage|Lilac|Peach/, "no palette name");
+      assert.doesNotMatch(line, PLAIN, line);
+      editHers(w, (doc) => {
+        doc.colors[key] = was;
+      });
+    }
+    // Her chat says it as her pack's one line, and shows nothing.
+    editHers(w, (doc) => {
+      doc.colors.ink = "sandy";
+    });
+    const refused = await style(w, ["show"]);
+    assert.deepEqual([refused.code, herLines(refused.said)], [1, ["Reel Kit style's colour ink, the design file's text colour, is not a colour like #173B32, so Reel Kit's style was left as it was."]]);
+    // A colour she chose on purpose, not the design file's, stays hers, as before: her pack is shown with it, by its value.
+    editHers(w, (doc) => {
+      doc.colors.ink = "#173B32";
+      doc.colors.accent = "#B09A80";
+    });
+    assert.equal(packFault(w.her), "");
+    const shown = await style(w, ["show"]);
+    assert.equal(shown.code, 0, shown.said.join("\n"));
+    assert.ok(herLines(shown.said).includes("Colours: light Cream #F4EFE6, dark Evergreen #173B32, accent #B09A80 (#675A7C on light)."), herLines(shown.said).join("\n"));
   });
 });

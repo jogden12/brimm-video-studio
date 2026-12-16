@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { brandColours } from "../reel-kit-style.js";
+import { paletteOf } from "../reel-kit-style.js";
 
 const BRAND = join(dirname(fileURLToPath(import.meta.url)), "..", "brand");
 const PACK = join(BRAND, "reel-kit");
@@ -16,8 +16,8 @@ const css = read(join(PACK, "brand.css"));
 const md = read(join(PACK, "STYLE.md"));
 const board = read(join(PACK, "board", "index.html"));
 
-/** The built-in design's brand palette, by reel-kit-style.js's reader, which packFault shares. */
-const colours = brandColours(design);
+/** The built-in design's brand palette, by name, by reel-kit-style.js's reader, which her pack's lines (packLines) share. */
+const colours = paletteOf(design);
 /** The hex in the brand palette table's row for a name. */
 const row = (name) => {
   assert.ok(colours[name], `the built-in design has no row for ${name}`);

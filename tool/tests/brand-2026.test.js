@@ -10,7 +10,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brandText } from "../project.js";
-import { brandColours } from "../reel-kit-style.js";
+import { paletteOf } from "../reel-kit-style.js";
 import { BOARD_RULES, SHOWCASE_NOTE, brandBoard } from "../style-board.js";
 import { BUILT_IN_DESIGN } from "./designs.js";
 
@@ -33,8 +33,8 @@ describe("the design built into Studio, version 2.0", () => {
       Peach: "#D9A992",
       White: "#FFFFFF"
     };
-    assert.deepEqual(brandColours(builtIn), palette);
-    assert.deepEqual(brandColours(), palette, "Reel Kit's starting style reads the same palette");
+    assert.deepEqual(paletteOf(builtIn), palette);
+    assert.deepEqual(paletteOf(), palette, "her Reel Kit style's lines name colours by the same palette");
     for (const old of ["Navy", "Sand", "Dune", "Mist", "Fog", "Light gray", "Dew", "Smoke", "Sand on light"]) {
       assert.doesNotMatch(builtIn, new RegExp(`^\\| ${old} \\|`, "m"), `${old} is still a row`);
     }

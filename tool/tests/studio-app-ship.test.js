@@ -41,6 +41,8 @@ describe("ship.sh", { skip: notAMac }, () => {
       const lines = linesOf(r.stdout);
       assert.equal(lines.at(-1), "Nothing was done.");
       assert.equal(lines.length, 11, "the ten steps, then that nothing was done");
+      // Step 1 names the check of Reel Kit's starting style against the design file (the style from one file).
+      assert.equal(lines[0], "  1. a clean source, with Reel Kit's starting style checked against the design file (design-sync.js check), at most 600 seconds a command");
       let at = -1;
       for (const name of STEPS) {
         const found = lines.findIndex((line, i) => i > at && line.includes(name));
@@ -191,6 +193,49 @@ describe("ship.sh", { skip: notAMac }, () => {
       const r = w.ship(["--version", VERSION]);
       assert.equal(r.status, 0, said(r));
       assert.ok(linesOf(w.ranText()).includes("ok.test.js main"), said(r) + w.ranText());
+    }));
+
+  it("a commit whose Reel Kit starting style is out of step with the design file, or a design file that cannot be read, stops at step 1 with design-sync.js's own lines", () =>
+    inWorld((w) => {
+      for (const [args, ends, says] of [
+        [[], "1", [
+          "Reel Kit's starting style has accent #B9A6D8, and the design file's accent is #A08CC8.",
+          "To bring it into step, run node tool/design-sync.js patch in a worktree, then remake brand.css and the board, as docs/setup/studio-app.md says.",
+        ]],
+        [["--commit", w.early], "2", ["DESIGN-2026.md cannot be reached, so Reel Kit's starting style was not checked against it."]],
+      ]) {
+        w.clearRan();
+        const r = w.ship(["--version", VERSION, ...args], { DESIGN_SYNC_ENDS: ends, DESIGN_SYNC_SAYS: says.join("\n") });
+        assert.equal(r.status, 1, said(r));
+        assert.deepEqual(linesOf(r.stdout).slice(-(says.length + 1)), [...says, stopped(1)], said(r));
+        assert.ok(linesOf(w.ranText()).includes(`design-sync.js check ${join(w.run, "reel-kit-style.json")}`), w.ranText());
+        assert.equal(existsSync(join(w.run, "source")), false);
+        assert.equal(existsSync(join(w.run, "commit.txt")), false);
+        assert.ok(!w.ranText().includes("ok.test.js"), w.ranText());
+      }
+    }));
+
+  it("holds the released commit's own Reel Kit starting style to the design file, and stops at step 1 for a commit that has none", () =>
+    inWorld((w) => {
+      const style = join(w.tool, "brand", "reel-kit", "style.json");
+      const text = readFileSync(style, "utf8");
+      assert.ok(text.includes('"accent": "#B9A6D8"'));
+      const other = w.commit("another accent", () => writeFileSync(style, text.replace('"accent": "#B9A6D8"', '"accent": "#A08CC8"')));
+      const none = w.commit("no starting style", () => rmSync(style));
+      w.setMain(w.commit("the starting style back", () => writeFileSync(style, text)));
+      // Each run is stopped by the check, so that what it was given can be read: the commit's own style.json, not the started copy's.
+      for (const [args, accent] of [[["--commit", other], "#A08CC8"], [[], "#B9A6D8"]]) {
+        w.clearRan();
+        const r = w.ship(["--version", VERSION, ...args], { DESIGN_SYNC_ENDS: "1", DESIGN_SYNC_SAYS: "Out of step." });
+        assert.deepEqual(lastTwo(r), ["Out of step.", stopped(1)], said(r));
+        assert.equal(JSON.parse(readFileSync(join(w.run, "reel-kit-style.json"), "utf8")).colors.accent, accent);
+      }
+      w.clearRan();
+      const r = w.ship(["--version", VERSION, "--commit", none]);
+      assert.equal(r.status, 1, said(r));
+      assert.deepEqual(lastTwo(r), ["That commit's Reel Kit starting style could not be read, so whether it is in step with the design file is not known.", stopped(1)]);
+      assert.ok(!w.ranText().includes("design-sync.js"), w.ranText());
+      assert.equal(existsSync(join(w.run, "source")), false);
     }));
 
   it("a started copy whose ship.js is not origin/main's stops at step 1, before anything is made, with --commit too; one that is goes on", () =>
