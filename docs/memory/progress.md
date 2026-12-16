@@ -2,7 +2,13 @@
 
 Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cutout, effects, C11 and RK21 sections only, and the final render's follow-up), and their merges and release 1 that evening, at main 2d81651, and the review's fix pull request after it (merged as #83 on 3 December) and its follow-up's branch; the release 2 section, and #83's merge, were brought up to date on 2026-12-03, and so was the #85 section (its merge, and release 2's taking it in), and the worker's sign-in section (RK7-11) was added, and later its merge (#86); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
-## 2026-12-16: The style from one file (`DESIGN-2026.md`), on `claude/style-from-design`, built and reviewed, not pushed
+## 2026-12-16: the notarized check says why it failed, on `claude/notarized-reason`
+
+- Why: Jason's MacBook wrote `notarized:fail:rejected` once (15 Dec, 19:27) for build 10, which passed the same check hours before (build 10's promotion needed it) and passes it on the Mac Studio, on the same macOS 27.2.1. Jason, 16 Dec: "Yes, add the reason".
+- `health.js` `notarizedCheck` now gives `timeout`, `could-not-run`, `unnotarized` or `rejected`; `health-status.js` `CODES.notarized` lists all four. Tests first in `health.test.js` and `health-status.test.js`.
+- Laptops write the new codes from the next release; the Mac Studio's `fleet.js` reads them once its checkout is pulled.
+
+## 2026-12-16: The style from one file (`DESIGN-2026.md`), on `claude/style-from-design`, merged as #113 (`5b5ff87e`)
 
 - Why: Jason, 15 Dec: "style should be easier to update or change". He approved the design ("Approve it", `docs/superpowers/specs/2026-12-15-style-from-design-file-design.md`, plan `docs/superpowers/plans/2026-12-15-style-from-design-file.md`) and chose an agent per task. His eight decisions and the build's own calls: decisions.md, "The style from one file". The branch holds brand 2.0 (#112) and goes on top of it.
 - Built, test first, a commit a task, `67aa2580` to `847ef6d6`, then this documents commit:

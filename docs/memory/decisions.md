@@ -282,6 +282,10 @@ The fix wave after the whole-branch review (16 Dec):
 - **Smaller calls:** a family name is matched in any case, and a page names it as Studio spells it; `style-change.md` says the style files win over the project's notes; `restyle`'s "Ask Jason" lines keep the error's code; `settings.js show` names the design file every time, marked "(the default)" when it is not set.
 - **A failed advisory check is a note, never a verdict** (Jason, 16 Dec 2026: "No, just list it"). `fleet.js` judges a Mac by the thirteen checks alone and lists a failed `design` or `kit` after its line ("Note: kit behind."); `tell` ignores notes, and the canary's line says "every check that can hold a build passed" with the note. Why: Sallie's laptop is expected to report `design: fail:unread` until the design folder is shared with her, and as "unhealthy" it hid "behind" and had the promotion task notify him twice a day.
 
+## The notarized check says why it failed (Jason, 2026-12-16, `claude/notarized-reason`)
+
+- **`notarized` names its reason** (Jason, 16 Dec 2026: "Yes, add the reason"). Jason's MacBook wrote `notarized:fail:rejected` once (15 Dec, 19:27) for a build 10 copy that had passed the same check hours before, and that spctl accepts as notarized on the Mac Studio, on the same macOS. The one code could not tell a look that failed from a copy macOS refuses. Now: `timeout` (spctl did not finish in its minute), `could-not-run` (it did not run, or was stopped otherwise), `unnotarized` (its answer names an Unnotarized Developer ID: Gatekeeper found no notarization ticket), `rejected` (any other refusal). Every one still fails the check, holds a build back and makes the Mac unhealthy, as before.
+
 ## How the work is done
 
 - **Every by-hand step goes on the Studio By-Hand Checks page** (Jason, 2026-10-28), and **Claude runs every Terminal step it can reach** (Jason, 2026-11-02, after placeholders broke nearly every step). Jason is asked only for what needs a person, one plain instruction at a time, with nothing to edit or paste. Why: he follows the steps at the Mac, away from the chat.

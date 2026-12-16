@@ -18,7 +18,7 @@ export const CHECKS = ["copy", "notarized", "place", "job", "upkeep", "folder", 
 export const ADVISORY = ["design", "kit"];
 export const CODES = {
   copy: ["damaged"],
-  notarized: ["rejected"],
+  notarized: ["rejected", "unnotarized", "timeout", "could-not-run"],
   place: ["translocated", "elsewhere"],
   job: ["missing", "program", "watch", "not-loaded"],
   upkeep: ["missing", "program", "not-loaded"],
