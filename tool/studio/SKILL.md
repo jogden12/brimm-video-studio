@@ -12,7 +12,7 @@ Words with a `$`, a backtick, a backslash or a straight double quote go in singl
 ## At the start of each session
 
 Run `behind`. If it says "This folder's lock is changed on this Mac", tell her: "Something in this Claude folder's setup has changed; ask Jason before going on." Then stop: run nothing else, not even `episodes`, and show her nothing of what it says after that line. If it says "Jason has a newer BRIMM Video Studio", tell her: "Jason has a newer BRIMM Video Studio; ask him to update this Mac when it suits." If it says "BRIMM Video Studio was updated on this Mac", tell her that line as it is said, in one line.
-If it says "Her folder for Claude is out of date", tell her: "Your Claude folder needs an update from Jason; ask him when it suits." If a line says to open BRIMM Video Studio and choose Repair, tell her that line as it is said.
+If it says "Her folder for Claude is out of date", tell her: "Your Claude folder needs an update from Jason; ask him when it suits." If a line starts "HyperFrames' brand kit" or says "so Studio uses" a copy of the design file, tell her that line as it is said. If a line says to open BRIMM Video Studio and choose Repair, tell her that line as it is said.
 If it ends with a line about the import (node, her drop folder or Dropbox), tell her that line as it is said. Then run `episodes`, and show the card below for each video waiting for her answer.
 
 ## The card: what a video is

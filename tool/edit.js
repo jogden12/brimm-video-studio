@@ -147,6 +147,7 @@ import { PIN, cliPath, toolchainDiffers, toolchainHolds, turnsOf } from "./hyper
 import { REEL_FACES_MS, WORK_COPY_COMMAND, WORK_COPY_STEP, WORK_COPY_WAIT_STEP, canNotBeUsed, makeFootageCopies, makeWorkCopy, requestWorkCopy, workCopyLimits, workCopyLockOf } from "./workcopy.js";
 import { lookAt, referencesAsked, sayReferences, useIn } from "./references.js";
 import { currentDesign, freshDesign } from "./design-store.js";
+import { designLine, kitLine } from "./kit-check.js";
 import { applyRestyle, restyleCurrent, restyleDone, restyleFailed, restyleNoProject, restyleNoProjectYet, restyleNotAsMade, restyleNotFresh, restylePlan, restyleReelKit, restyleUnreadable, restyleWould } from "./restyle.js";
 import { PLAN_FILE_NAMES, newPlan, planAsked, planFilesFrom, planFor, plannedLine, textArg } from "./plan.js";
 import { HAND_EDITED, scriptHandEdited } from "./plan-script.js";
@@ -3100,7 +3101,9 @@ function lookAfterUpdate(ctx) {
     this Mac's settings add to what her folder allows, so that a change shows (design section 2). On a Mac whose settings turn the app
     on it also says, whatever git answered and before those entries, one line when the pinned HyperFrames command line is not the one
     in this Mac's toolchain folder (hyperframes.js toolchainHolds and toolchainDiffers: none, another version, or the pinned version not
-    as the pin has it); it looks at a folder and runs nothing. It is not said when the lock refused first. */
+    as the pin has it); it looks at a folder and runs nothing. It is not said when the lock refused first. After it, on every Mac, come
+    the line of the design file Studio takes the style from, when that cannot be used, and the line of HyperFrames' brand kit, when the
+    kit is behind that file (kit-check.js designLine and kitLine), each said once in a while; they read files and run nothing. */
 async function behind(ctx) {
   // The skill runs it at every session's start: the copies show opened in the last one go (spec 2, "cleared at the next session start").
   clearShown(ctx);
@@ -3136,6 +3139,10 @@ async function behind(ctx) {
     const differs = appOf(ctx.settings) ? toolchainDiffers(toolchainHolds(ctx.home)) : "";
     if (differs && installed) ctx.say(`HyperFrames' command line on this Mac is not the one Studio needs. Open BRIMM Video Studio and choose Repair when it suits. (Studio is pinned to version ${PIN.version}, and this Mac has ${differs}.)`);
     else if (differs) ctx.say(`HyperFrames' command line on this Mac is not the one Studio needs. Ask Jason to update it when it suits. (Jason: Studio is pinned to version ${PIN.version}, and this Mac has ${differs}; the installer puts the pinned one in place.)`);
+    // The design file Studio takes the style from, when it cannot be used, and HyperFrames' brand kit, when it is behind that file
+    // (kit-check.js): said on every Mac, Sallie's laptop too, whether or not its settings turn the app on, and each only once in a while.
+    // Neither needs the network, so each is said whatever git answered; neither stops anything, and neither throws.
+    for (const line of [designLine(ctx), kitLine(ctx)]) if (line) ctx.say(line);
     if (added.length) ctx.say(`(Jason: her folder also allows, on this Mac: ${added.map(({ type, name }) => `${type} ${name}`).join(", ")}.)`);
     // What the import's note and the drop folder show, last: needs no network. A new node also asks the launch agent to look now, when no
     // run is at work, so that macOS's question comes up while she is at this Mac.
