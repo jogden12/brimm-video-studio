@@ -3,8 +3,9 @@
 import AppKit
 import SwiftUI
 
-/// The brand's colours: version 2.0 of The BRIMM's design system (DESIGN-2026.md, and tool/brand/brand.md; navy is discontinued, Jason,
-/// 15 Dec 2026). Each role has a light and a dark value, chosen by the Mac's appearance, so the window reads in both. Each is an
+/// The brand's colours: version 2.0 of The BRIMM's design system as it was on 15 Dec 2026 (navy is discontinued, Jason, 15 Dec 2026).
+/// They are kept here, in code, by decision: the app's windows do not read the design file (DESIGN-2026.md), as new projects do, and they
+/// change only with a release (docs/memory/decisions.md, "The style from one file"). Each role has a light and a dark value, chosen by the Mac's appearance, so the window reads in both. Each is an
 /// NSColor first, which the window's own background takes directly, and a SwiftUI Color made from it. The window keeps the system
 /// font on purpose: Bodoni Moda is for headlines on a page or a frame, and a utility window reads best in the Mac's own type.
 enum Brand {
