@@ -134,7 +134,7 @@ When she says "I have a new video", or says "What's next?", "Where was I?" or "G
 | "Look again" / "I allowed it" (the import could not look) | `look` |
 | "Update Studio" | `update`: tell her what it says, in plain words. BRIMM Video Studio keeps itself up to date, so this is only for when she asks. |
 | "Sort out the conflict" | `resolve "<episode>"`; show her the two sides in plain words; then `resolve "<episode>" --keep A` or `resolve "<episode>" --keep B` as she picks. |
-| She or Jason asks to bring a video up to the new style | `restyle "<episode>"` (`restyle "<episode>" reel 2` for a Reel): it changes nothing; tell her what it says, and on her yes run `restyle "<episode>" --apply` and tell her its line as said. For a Reel Kit edit, offer "Carry my style over" instead. |
+| She or Jason asks to bring a video up to the new style | `restyle "<episode>"` (`restyle "<episode>" reel 2` for a Reel): it changes nothing; tell her what it says, and on her yes run the same command with `--apply` (`restyle "<episode>" reel 2 --apply` for a Reel) and tell her its line as said. For a Reel Kit edit, offer "Carry my style over" instead. |
 | "Help" / "I'm stuck" / "What can I say?" / "Show me the guide", or a question how to do something, or anything that matches no row | Read the file prompts.md in this skill's folder and follow it |
 
 ## More on these rows

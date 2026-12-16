@@ -13,16 +13,18 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HELP, editMain } from "../edit.js";
+import { NOT_SET_UP } from "../app.js";
 import { readDesign } from "../design-file.js";
 import { currentDesign } from "../design-store.js";
 import { newPlannedEpisode, recordFile, recordText } from "../episode.js";
 import { PIN } from "../hyperframes.js";
 import { HELD_FONTS, brandText, fontsFor, indexHtml, projectFiles, styleStamp, writeProject } from "../project.js";
 import { entryOf } from "../reel-kit-project.js";
+import { queueFile } from "../reel-kit-worker.js";
 import { OLD_FONTS, OLD_JOBS, OLD_STYLE, applyRestyle, restylePlan, restyleWould, styleChange, styleOf } from "../restyle.js";
 import { designFileOf, episodeWork, writeSettings } from "../settings.js";
 import { DESIGN_FIXTURE, putDesign } from "./designs.js";
-import { FOLDER, NAME, setup } from "./episodes.js";
+import { FOLDER, ID, NAME, setup } from "./episodes.js";
 import { episode, episodeFiles } from "./phase4.js";
 
 /** Run a command of edit.js by its deps: { code, said, text }, with each line it said. */
@@ -602,6 +604,76 @@ describe("node edit.js restyle, for a planned video's project", () => {
   });
 });
 
+describe("node edit.js restyle finds a part's project as refs use does (the review of Task 5, 2)", () => {
+  const EDIT = readFileSync(new URL("../edit.js", import.meta.url), "utf8");
+  /** The text of edit.js's function `name`, from its head to its closing brace at the start of a line. */
+  const bodyOf = (name) => {
+    const at = EDIT.search(new RegExp(`^(?:async )?function ${name}\\(`, "m"));
+    assert.ok(at !== -1, `edit.js has function ${name}`);
+    return EDIT.slice(at, EDIT.indexOf("\n}\n", at));
+  };
+  it("by one lookup, edit.js partProject, which both call: neither looks a part's project up itself, and the session-clip rule is asked in one place", () => {
+    bodyOf("partProject");
+    for (const name of ["refs", "restyleProject"]) {
+      const body = bodyOf(name);
+      assert.ok(body.includes("partProject("), `${name} finds the part's project by partProject`);
+      for (const own of ["finishedHasNoProject(", "NO_REELS", "reelKitEdit(", "queuedFor(", "projectOnAnotherMac(", "clipWords(", "clipTrouble(", "byReelKit(", "reelWhy("]) {
+        assert.ok(!body.includes(own), `${name} looks the project up itself (${own}), where partProject does`);
+      }
+    }
+    assert.equal(EDIT.match(/\bclipTrouble\(/g).length, 1, "edit.js asks whether a project is a session clip's folder in one place");
+  });
+  it("says what refs use says of a video her editor finished, an iPhone clip's Reel, a Mac not set up, a project on another Mac and a Reel the episode does not have", async () => {
+    const away = [project("main", MAIN_PROJECT, { on: "MacBook" }), project("reel 2", REEL_PROJECT, { on: "MacBook" })];
+    const cases = [
+      [{ record: { ...RAW, kind: "finished" }, projects: [] }, [], `${NAME} was finished by your editor, so it has no HyperFrames project: a finished video is not edited in HyperFrames.`],
+      [{ record: { ...RAW, kind: "short video" }, projects: [project("main", MAIN_PROJECT)] }, ["reel", "2"], "A short video has no Reels."],
+      [{ set: false }, [], NOT_SET_UP],
+      [{ projects: away }, [], `The HyperFrames project of ${NAME} is on the MacBook. Carry on there.`],
+      [{ projects: away }, ["reel", "2"], `The HyperFrames project of Reel 2 of ${NAME} is on the MacBook. Carry on there.`],
+      [{}, ["reel", "9"], /^There is no Reel 9\. The Reels are \d+(?:, \d+)*\.$/]
+    ];
+    for (const [{ set = true, ...over }, part, line] of cases) {
+      const w = world({ design: CHANGED_TEXT, ...over });
+      if (!set) writeSettings(w.t.home, {}, ["app"]);
+      const restyled = await on(w.t.ctx.deps, "restyle", FOLDER, ...part, "--apply");
+      const referred = await on(w.t.ctx.deps, "refs", "use", FOLDER, "blue carousel", ...part);
+      assert.equal(restyled.code, 1, restyled.text);
+      assert.equal(restyled.said.length, 1, restyled.text);
+      if (line instanceof RegExp) assert.match(restyled.said[0], line);
+      else assert.equal(restyled.said[0], line);
+      assert.deepEqual([referred.code, referred.said], [1, restyled.said], part.join(" ") || "main");
+      w.t.done();
+    }
+  });
+  it("says in its own words that a project the record gives a session clip's folder is not as it was made, and writes nothing in that folder", async () => {
+    const CLIP = "Session clip 1 3fa9c1";
+    const w = world({ design: CHANGED_TEXT, projects: [project("main", CLIP), project("clip 1", CLIP)] });
+    const before = treeOf(join(w.work, CLIP));
+    for (const words of [[FOLDER], [FOLDER, "--apply"]]) {
+      const r = await on(w.t.ctx.deps, "restyle", ...words);
+      assert.deepEqual([r.code, r.said], [1, [`The folder for ${NAME} on this Mac is not as it was made, so nothing was changed. Ask Jason.`]], words.join(" "));
+    }
+    // refs use refuses the same folder, in app's words.
+    assert.deepEqual((await on(w.t.ctx.deps, "refs", "use", FOLDER, "blue carousel")).said, [`The folder for ${NAME} on this Mac is not as it was made, so it wasn't opened. Ask Jason.`]);
+    assert.deepEqual(treeOf(join(w.work, CLIP)), before);
+    w.t.done();
+  });
+  it("points a Reel whose Reel Kit edit waits in the queue to carrying her style over, in one line, and writes nothing", async () => {
+    const w = world({ design: CHANGED_TEXT });
+    mkdirSync(dirname(queueFile(w.t.home)), { recursive: true });
+    writeFileSync(queueFile(w.t.home), JSON.stringify({ jobs: [{ episode: ID, key: "reel 2", version: 1, mode: "lofi", job: "j-1", at: AT, pid: 4242 }] }));
+    const before = treeOf(w.work);
+    const queued = { ...w.t.ctx.deps, alive: (pid) => pid === 4242 };
+    const r = await on(queued, "restyle", FOLDER, "reel", "2", "--apply");
+    assert.deepEqual([r.code, r.said], [1, [REEL_KIT(`Reel 2 of ${NAME}`)]]);
+    // The main video, which has no job waiting, is brought up as ever.
+    assert.deepEqual((await on(queued, "restyle", FOLDER)).said, [WOULD(NAME)]);
+    assert.deepEqual(treeOf(w.work), before);
+    w.t.done();
+  });
+});
+
 describe("restyle in the help, the README and her skills", () => {
   const README = readFileSync(new URL("../../README.md", import.meta.url), "utf8");
   const SKILLS = ["SKILL.md", "SKILL-open.md"].map((name) => [name, readFileSync(new URL(`../studio/${name}`, import.meta.url), "utf8")]);
@@ -613,12 +685,13 @@ describe("restyle in the help, the README and her skills", () => {
     assert.equal(rows.length, 1);
     for (const words of ["`--apply`", "`brimm/style-change.md`", "`brimm/brand-before.md`", "`index.html`", "last good copy"]) assert.ok(rows[0].includes(words), words);
   });
-  it("is run by both skills without --apply first, then with it on her yes, and a Reel Kit edit is offered Carry my style over", () => {
+  it("is run by both skills without --apply first, then on her yes as the same command with it, a Reel's with its Reel, and a Reel Kit edit is offered Carry my style over", () => {
     for (const [name, text] of SKILLS) {
       const rows = text.split("\n").filter((line) => line.startsWith("|") && line.includes('`restyle "<episode>"`'));
       assert.equal(rows.length, 1, name);
       const [row] = rows;
-      for (const words of ["new style", "it changes nothing; tell her what it says", "on her yes", '`restyle "<episode>" --apply`', "tell her its line as said", '"Carry my style over"']) assert.ok(row.includes(words), `${name}: ${words}\n${row}`);
+      // The project brought up is the one she was told of: a Reel's preview is followed by that Reel's --apply, never the main video's (the review of Task 5, 1).
+      for (const words of ["new style", '`restyle "<episode>" reel 2` for a Reel', "it changes nothing; tell her what it says", "on her yes run the same command with `--apply`", '`restyle "<episode>" reel 2 --apply` for a Reel', "tell her its line as said", '"Carry my style over"']) assert.ok(row.includes(words), `${name}: ${words}\n${row}`);
     }
     assert.equal(SKILLS[0][1].split("\n").find((line) => line.includes('`restyle "<episode>"`')), SKILLS[1][1].split("\n").find((line) => line.includes('`restyle "<episode>"`')));
   });

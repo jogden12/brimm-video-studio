@@ -1521,14 +1521,24 @@ const finishedHasNoProject = (name) => `${name} was finished by your editor, so 
     video from start to finish. Named as app's other lines name the video; `of` is "Reel 2 of " for a Reel's project. */
 const projectIsElsewhere = (name, on, of = "") => `The HyperFrames project of ${of}${name} is on ${spokenMac(on)}. Carry on there.`;
 
-/** The refusal for a project of the record that is a session clip's folder on this Mac, however the record spells its name (PR 15's rule, as
-    free.js has it; the review of PR 11, I4), or that cannot be told from one, or "": decided before anything is claimed or opened. `key` says
-    which project ("main" or "reel 2"), and `of` how its words name it. Nothing of a session goes to HyperFrames by default. */
-function clipWords(ctx, { found, record }, key, of) {
-  const project = (record.app?.projects ?? []).find((p) => !byReelKit(p) && (key === "main" ? inUse(p) : p.key === key));
-  if (!project || !plainName(project.name)) return "";
+/** The record's HyperFrames project for the part `key` ("main" or "reel 2"), or undefined: the main project in use (app.js isMain), or the
+    Reel's entry in whatever state it is in; never a Reel Kit edit's (app.js byReelKit). */
+const partEntry = (record, key) => (record.app?.projects ?? []).find((p) => !byReelKit(p) && (key === "main" ? inUse(p) : p.key === key));
+
+/** Whether `project`, the record's entry for a part (partEntry), is a session clip's folder on this Mac, however the record spells its name
+    (PR 15's rule, as free.js has it; the review of PR 11, I4), or one that cannot be told from one: decided before anything is claimed,
+    opened or written. Nothing of a session goes to HyperFrames by default. */
+function isClipFolder(ctx, { found, record }, project) {
+  if (!project || !plainName(project.name)) return false;
   const work = episodeWork(ctx.home, found.name);
-  return clipTrouble(work, clipFolders(work, record), project.name) ? `The folder for ${of} on this Mac is not as it was made, so it wasn't opened. Ask Jason.` : "";
+  return Boolean(clipTrouble(work, clipFolders(work, record), project.name));
+}
+/** What `app` says of a project of the record that is a session clip's folder (isClipFolder); `of` is how its words name it. */
+const clipNotOpened = (of) => `The folder for ${of} on this Mac is not as it was made, so it wasn't opened. Ask Jason.`;
+/** The refusal for the part `key` ("main" or "reel 2") whose project is a session clip's folder (isClipFolder), or "": `app` asks it before
+    anything is claimed or opened, and `of` is how its words name the part. */
+function clipWords(ctx, got, key, of) {
+  return isClipFolder(ctx, got, partEntry(got.record, key)) ? clipNotOpened(of) : "";
 }
 
 /** Whether the record's part `key` ("main" or "reel <n>") is a Reel Kit edit (app.js byReelKit), not kept for an earlier kind: `app` opens
@@ -7409,35 +7419,39 @@ async function promptsCommand(ctx, rest) {
   return 0;
 }
 
-/** The project `refs use` copies a picture into: { dir, who } (its folder on this Mac, and how her words name it: "<episode>" or "Reel 2 of
-    <episode>"), or { code } when there is none to copy into, having said why, in app's words and in app's order (the gate has asked
-    already): a video her editor finished has no main project; an iPhone clip has no Reels; this Mac must be set up for HyperFrames; a
-    project made on another Mac is that Mac's; a project of the record that is a session clip's folder is not used;
-    and a project whose folder is not on this Mac is to be opened first, or a Reel the episode does not have is said as app says it.
-    Nothing is claimed, brought or written, and no record is. */
-function refsProject(ctx, { found, record }, reel) {
+/** The HyperFrames project of an episode's part (`reel` null for the main video's, else the Reel's number), as `refs use` and `restyle` both
+    find it, in app's order (the gate has asked already): { dir, who, project } (its folder on this Mac; how her words name it, "<episode>"
+    or "Reel 2 of <episode>"; and the record's entry for it, partEntry), or { why }, the one line that says why there is none. A video her
+    editor finished has no main project and an iPhone clip no Reels; with `words.reelKit`, a part that is a Reel Kit edit, made or waiting
+    in the queue, is refused in those words; this Mac must be set up for HyperFrames; and a project made on another Mac is that Mac's: each
+    said in app's words. A project of the record that is a session clip's folder (isClipFolder) is refused in `words.notAsMade`, and one
+    whose folder is not on this Mac is a Reel the episode does not have, as app says it, or else `words.noProject`. The words are the
+    caller's, each a function of `who`, so a change to how a part's project is found is made here alone. Nothing is said, claimed, brought
+    or written, and no record is. */
+function partProject(ctx, { found, record }, reel, words) {
   const name = record.name.text;
   const key = reel === null ? "main" : `reel ${reel}`;
   const of = reel === null ? "" : `Reel ${reel} of `;
-  const no = (why) => ({ code: refuse(ctx, why) });
-  if (reel === null && recordKind(record) === "finished") return no(finishedHasNoProject(name));
-  if (reel !== null && recordKind(record) === "short video") return no(NO_REELS);
-  if (!appOf(ctx.settings)) return no(APP_NOT_SET_UP);
+  const who = `${of}${name}`;
+  if (reel === null && recordKind(record) === "finished") return { why: finishedHasNoProject(name) };
+  if (reel !== null && recordKind(record) === "short video") return { why: NO_REELS };
+  if (words.reelKit && (reelKitEdit(record, key) || queuedFor(ctx.home, record.id, key, ctx.alive))) return { why: words.reelKit(who) };
+  if (!appOf(ctx.settings)) return { why: APP_NOT_SET_UP };
   const elsewhere = projectOnAnotherMac(ctx, { found, record }, key);
-  if (elsewhere) return no(projectIsElsewhere(name, elsewhere, of));
-  const clip = clipWords(ctx, { found, record }, key, `${of}${name}`);
-  if (clip) return no(clip);
-  const project = (record.app?.projects ?? []).find((p) => !byReelKit(p) && (reel === null ? inUse(p) : p.key === key));
+  if (elsewhere) return { why: projectIsElsewhere(name, elsewhere, of) };
+  const project = partEntry(record, key);
+  if (isClipFolder(ctx, { found, record }, project)) return { why: words.notAsMade(who) };
   const dir = project && plainName(project.name) ? join(episodeWork(ctx.home, found.name), project.name) : "";
-  if (dir && existsSync(dir)) return { dir, who: `${of}${name}` };
-  return no((reel === null ? "" : reelWhy(ctx, found, record, reel)) || `Open it in HyperFrames first: say "${reel === null ? openInAppWords(name) : openReelWords(reel, name)}".`);
+  if (dir && existsSync(dir)) return { dir, who, project };
+  return { why: (reel === null ? "" : reelWhy(ctx, found, record, reel)) || words.noProject(who) };
 }
 
 /** `refs`, `refs look "<name>"` and `refs use "<episode>" "<name>" [reel <n>]`: the reference folder (references.js; PR H3), edit.js being only the wiring.
     `refs` and `refs look` name no episode, so the gate is never asked of them and they run on any Mac that has the folder. `refs use` finds its
     episode as every command does, through the gate, and `refs` is in none of the gate's lists, so a video not yet answered, a video left alone,
     a session not cleared and a video held beside a session are refused in the gate's own words, as `app` refuses them. It then finds the
-    project to copy into (refsProject) and gives it to references.js. It claims nothing, brings nothing and writes no record: the only file it
+    project to copy into (partProject), in app's words: a session clip's folder is not opened, and a project whose folder is not on this Mac
+    is to be opened first. It gives the project to references.js. It claims nothing, brings nothing and writes no record: the only file it
     makes is the picture, in a project's folder on this Mac or in Looking/, and nothing is written in the reference folder. */
 async function refs(ctx, rest) {
   const asked = referencesAsked(rest);
@@ -7449,45 +7463,32 @@ async function refs(ctx, rest) {
   if (asked.form === "look") return lookAt(ctx, asked.name);
   const got = episodeFor(ctx, [asked.episode], { newerEnds: 1 });
   if (!got.found) return got.code;
-  const where = refsProject(ctx, got, asked.reel);
-  if (where.code !== undefined) return where.code;
+  const name = got.record.name.text;
+  const openFirst = () => `Open it in HyperFrames first: say "${asked.reel === null ? openInAppWords(name) : openReelWords(asked.reel, name)}".`;
+  const where = partProject(ctx, got, asked.reel, { notAsMade: clipNotOpened, noProject: openFirst });
+  if (where.why !== undefined) return refuse(ctx, where.why);
   return useIn(ctx, where, asked.name);
 }
 
 /** The project `restyle` brings up to the new style: { dir, who } (its folder on this Mac, and how her words name it: "<episode>", "Reel 2
-    of <episode>", or a plan's title in quotes), or { code } when there is none to bring up, having said why in one line (the gate has
-    asked already). A plan's project is its main one (planned.project), on the Mac that made it; a plan has no Reels yet. An episode's is
-    looked up as `refs use` looks it up (refsProject): a video her editor finished has no main project, an iPhone clip no Reels; a Reel Kit
-    edit, made or waiting in the queue, takes its style from Reel Kit; this Mac must be set up for HyperFrames; a project made on another
-    Mac is that Mac's; and the folder of a session clip is not touched. Nothing is claimed, brought or written, and no record is. */
-function restyleProject(ctx, { found, record }, reel) {
-  const no = (why) => ({ code: refuse(ctx, why) });
+    of <episode>", or a plan's title in quotes), or { why } when there is none to bring up, the one line that says why (the gate has asked
+    already). A plan's project is its main one (planned.project), on the Mac that made it; a plan has no Reels yet. An episode's is found as
+    `refs use` finds it (partProject), in restyle's own words: a Reel Kit edit, made or waiting in the queue, takes its style from Reel Kit;
+    the folder of a session clip is not touched; and a part with no project on this Mac has nothing to bring up. Nothing is claimed, brought
+    or written, and no record is. */
+function restyleProject(ctx, got, reel) {
+  const { found, record } = got;
   if (isPlannedRecord(record)) {
     const who = `"${shownName(record)}"`;
-    if (reel !== null) return no(noFootageWhy(record));
+    if (reel !== null) return { why: noFootageWhy(record) };
     const project = record.planned.project;
-    if (!project) return no(restyleNoProjectYet(who));
-    if (project.on !== ctx.machine) return no(projectIsElsewhere(who, project.on));
-    if (!appOf(ctx.settings)) return no(APP_NOT_SET_UP);
+    if (!project) return { why: restyleNoProjectYet(who) };
+    if (project.on !== ctx.machine) return { why: projectIsElsewhere(who, project.on) };
+    if (!appOf(ctx.settings)) return { why: APP_NOT_SET_UP };
     const dir = plainName(project.name) ? join(episodeWork(ctx.home, found.name), project.name) : "";
-    return dir && existsSync(dir) ? { dir, who } : no(restyleNoProject(who));
+    return dir && existsSync(dir) ? { dir, who } : { why: restyleNoProject(who) };
   }
-  const name = record.name.text;
-  const key = reel === null ? "main" : `reel ${reel}`;
-  const of = reel === null ? "" : `Reel ${reel} of `;
-  const who = `${of}${name}`;
-  if (reel === null && recordKind(record) === "finished") return no(finishedHasNoProject(name));
-  if (reel !== null && recordKind(record) === "short video") return no(NO_REELS);
-  if (reelKitEdit(record, key) || queuedFor(ctx.home, record.id, key, ctx.alive)) return no(restyleReelKit(who));
-  if (!appOf(ctx.settings)) return no(APP_NOT_SET_UP);
-  const elsewhere = projectOnAnotherMac(ctx, { found, record }, key);
-  if (elsewhere) return no(projectIsElsewhere(name, elsewhere, of));
-  const project = (record.app?.projects ?? []).find((p) => !byReelKit(p) && (reel === null ? inUse(p) : p.key === key));
-  const work = episodeWork(ctx.home, found.name);
-  if (project && plainName(project.name) && clipTrouble(work, clipFolders(work, record), project.name)) return no(restyleNotAsMade(who));
-  const dir = project && plainName(project.name) ? join(work, project.name) : "";
-  if (dir && existsSync(dir)) return { dir, who };
-  return no((reel === null ? "" : reelWhy(ctx, found, record, reel)) || restyleNoProject(who));
+  return partProject(ctx, got, reel, { reelKit: restyleReelKit, notAsMade: restyleNotAsMade, noProject: restyleNoProject });
 }
 
 /** `restyle "<episode>" [main | reel <n> | explainer] [--apply]`: bring a project made before the design file changed up to the new style
@@ -7509,7 +7510,7 @@ async function restyle(ctx, rest) {
   const got = episodeFor(ctx, asked ? asked.episode : part ? words.slice(0, -1) : words, { newerEnds: 1 });
   if (!got.found) return got.code;
   const where = restyleProject(ctx, got, asked ? asked.n : null);
-  if (where.code !== undefined) return where.code;
+  if (where.why !== undefined) return refuse(ctx, where.why);
   const design = freshDesign({ settings: ctx.settings, home: ctx.home });
   if (!design) return refuse(ctx, restyleNotFresh(currentDesign({ settings: ctx.settings, home: ctx.home })));
   let plan;
