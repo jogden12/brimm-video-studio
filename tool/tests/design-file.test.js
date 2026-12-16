@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DesignRefused, REQUIRED_COLORS, REQUIRED_STYLES, checkDesign, readDesign, readFrontMatter, rgba } from "../design-file.js";
-import { FONTS } from "../project.js";
+import { HELD_FONTS } from "../project.js";
 
 const fixtureBytes = readFileSync(new URL("./fixtures/design/DESIGN-2026.md", import.meta.url));
 const fixture = fixtureBytes.toString("utf8");
@@ -271,7 +271,7 @@ describe("checkDesign", () => {
 
   it("notes each weight of a carried family that Studio has no file for, and none of those project.js carries", () => {
     const carried = new Map();
-    for (const font of FONTS) carried.set(font.family, [...(carried.get(font.family) || []), font.weight]);
+    for (const font of HELD_FONTS) carried.set(font.family, [...(carried.get(font.family) || []), font.weight]);
     assert.deepEqual([...carried.keys()].sort(), ["Allison", "Bodoni Moda", "Josefin Sans"]);
     for (const [family, weights] of carried) {
       for (let weight = 100; weight <= 900; weight += 100) {

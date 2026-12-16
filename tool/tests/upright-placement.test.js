@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { UPRIGHT_RULE, projectFiles } from "../project.js";
 import { reelKitNotes } from "../reel-kit-project.js";
+import { BUILT_IN_DESIGN } from "./designs.js";
 
 const read = (path) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
 const GUIDANCE = read("./fixtures/hyperframes-0.8.208/init/CLAUDE.md");
@@ -18,7 +19,7 @@ const TALL = { ...WIDE, width: 1080, height: 1920 };
 const WORDS = [{ w: "Know", start: 0.5, end: 0.8 }, { w: "your", start: 0.8, end: 1.0 }, { w: "costs.", start: 1.0, end: 1.6 }];
 const main = (over = {}) => ({
   kind: "main", name: "Pricing talk", part: "main", id: "2026-12-14-mac-studio-3fa9c1", facts: WIDE, words: WORDS, spellings: [], plan: null, reels: [],
-  guidance: GUIDANCE, video: "/Users/sallie/BRIMM Video Work/E/working copy/k.mp4", cli: CLI, logos: [], createdAt: "2026-12-14T15:00:00.000Z", ...over
+  guidance: GUIDANCE, video: "/Users/sallie/BRIMM Video Work/E/working copy/k.mp4", cli: CLI, logos: [], createdAt: "2026-12-14T15:00:00.000Z", design: BUILT_IN_DESIGN, ...over
 });
 const reel = (over = {}) => main({ kind: "reel", part: { reel: 2 }, stretch: { start: 0.5, end: 1.6 }, ...over });
 const clip = (over = {}) => main({ kind: "clip", clip: 3, name: undefined, part: undefined, ...over });

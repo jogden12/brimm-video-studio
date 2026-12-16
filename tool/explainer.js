@@ -10,7 +10,7 @@
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, posix, sep } from "node:path";
 import { countWords } from "./shared/text.js";
-import { logosIn, mediaOf, openOnly, projectGone } from "./app.js";
+import { designForProject, logosIn, mediaOf, openOnly, projectGone } from "./app.js";
 import { isFromPlan, localStamp, shownName } from "./episode.js";
 import { runningCommand, startDetached } from "./detached.js";
 import { keepTitle } from "./footage.js";
@@ -116,7 +116,7 @@ export async function openVoiceProject(ctx, { found, record }, { cli, guidance, 
     const input = {
       kind: "main", number: 1, short: true, id: record.id, name: record.name.text, spellings: record.spellings, logos: logosIn(ctx.settings.root),
       facts: { seconds, width: isLandscape ? 1920 : 1080, height: isLandscape ? 1080 : 1920, fps: 30 }, words: [], plan: null, graphicCues: cues,
-      cli, guidance: readFileSync(guidance, "utf8"), createdAt: at,
+      cli, guidance: readFileSync(guidance, "utf8"), createdAt: at, design: designForProject(ctx),
       ...(isExplainer ? { explainer: { voice: record.planned.voice ?? "heygen", teleprompter: teleprompterText(record.planned.lines) } } : {})
     };
     await withReferences(ctx, refNamesOf(projectCues(input)), (references) => writeProject(dir, projectFiles({ ...input, references })));

@@ -55,6 +55,7 @@ import { sessionNotCleared } from "./gate.js";
 import { copyIn as copyTakes, waitWords } from "./guide.js";
 import { projectWaits, readingWaitsUntil, waitFacts } from "./late-wait.js";
 import { chatHeld } from "./held.js";
+import { currentDesign } from "./design-store.js";
 import { PIN, childEnv, cliPath, handoverAllowed, readOpen, toolchainDir } from "./hyperframes.js";
 import { transcriptOf } from "./loosened.js";
 import { aboutLeft, progressFolder, readRates } from "./progress.js";
@@ -355,6 +356,16 @@ export function logosIn(root) {
   }
 }
 
+/** The design a new project is made with (spec 2026-12-15-style-from-design-file-design), read once for it: the design file the settings name
+    when it passes the check, else this Mac's last good copy, else the copy built into Studio (design-store.js currentDesign). When it is not
+    the file, its one line says so, and so does each line on what the project's pages fall back to (a typeface or a weight Studio does not
+    carry); she is told each once. */
+export function designForProject(ctx) {
+  const design = currentDesign({ settings: ctx.settings, home: ctx.home });
+  for (const line of [design.line, ...design.notes]) if (line) ctx.say(line);
+  return design;
+}
+
 /** The guidance the pinned package ships, the CLAUDE.md its projects start from (5.4, item 3). */
 export const guidanceOf = (home) => join(toolchainDir(home), "node_modules", "hyperframes", "dist", "templates", "_shared", "CLAUDE.md");
 
@@ -597,6 +608,7 @@ async function makeProject(ctx, { found, record, at, projects }, { cli, guidance
   const input = {
     kind: "main", number, project: name, short, id: record.id, name: record.name.text, spellings: record.spellings, logos: logosIn(ctx.settings.root), facts, words,
     plan, graphicCues: kit ? kit.cues : short ? graphicCuesOfRecord(record) : graphicCuesOfPlan(plan), reels: reels?.candidates, video: copy.video, cli, guidance: readFileSync(guidance, "utf8"), createdAt: at,
+    design: designForProject(ctx),
     ...(kit && kit.footage ? { footage: kit.footage.filter((item) => item.from !== null).map(({ path, from }) => ({ path, from })) } : {}),
     ...(explainer ? { explainer } : {})
   };

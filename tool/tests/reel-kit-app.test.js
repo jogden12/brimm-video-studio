@@ -16,6 +16,7 @@ import { NOT_SET_UP } from "../app.js";
 import { appVersionFile } from "../app-version.js";
 import { NOT_FOR_SESSION } from "../gate.js";
 import { projectFiles } from "../project.js";
+import { BUILT_IN_DESIGN } from "./designs.js";
 import { kitDir, venvPython } from "../reel-kit.js";
 import { markReady, standInClaudeTmp, standInSandbox } from "./reel-kit-ready.js";
 import { EDIT_SAY, notesFile } from "../reel-kit-commands.js";
@@ -130,7 +131,7 @@ function studioNotes() {
     kind: "reel", name: "Pricing talk", part: { reel: 2 }, id: "e-20261014-3fa9c1", facts: { seconds: 6, fps: 30, width: 1920, height: 1080, bytes: 10 },
     words, spellings: [], plan: { by: "rules", phrases: [] }, reels: [], guidance: "# HyperFrames\n", video: "/made-up/working copy/k.mp4",
     cli: "/made-up/hyperframes.mjs", logos: [], createdAt: "2026-10-28T15:00:00.000Z",
-    stretch: { start: 0.5, end: 3 }
+    stretch: { start: 0.5, end: 3 }, design: BUILT_IN_DESIGN
   });
   return files.get("CLAUDE.md").split("\n");
 }

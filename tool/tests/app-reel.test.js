@@ -20,6 +20,7 @@ import { reelEntries, reelsFile } from "../reel-candidates.js";
 import { episodeWork } from "../settings.js";
 import { workCopyLockOf } from "../workcopy.js";
 import { reelCopyKey, reelCopyPaths } from "../workcopy.js";
+import { putDesign } from "./designs.js";
 
 const STAND_IN = fileURLToPath(new URL("./stand-ins/hyperframes.mjs", import.meta.url));
 const GUIDANCE = fileURLToPath(new URL("./fixtures/hyperframes-0.8.208/init/CLAUDE.md", import.meta.url));
@@ -64,6 +65,8 @@ function episode(c, { open = "opened", copy = true, faces = false, cues, words =
   // The cut plan the import wrote beside the words, when the test gives one: its phrases place the words' starts, and cut nothing.
   if (plan !== null) write(join(folder, "Talk.cut-plan.json"), typeof plan === "string" ? plan : JSON.stringify({ by: "rules", phrases: plan }));
   if (reels) write(join(folder, "reels.json"), JSON.stringify(reelsFile({ video: "Talk.mov", by: "read", made: "2026-10-28T09:00:00-04:00", candidates: reels })));
+  // The design file beside BRIMM Video in Dropbox, as each Mac reaches it: a project takes its style from it, and nothing is said of it.
+  const design = putDesign(join(s.home, "Dropbox", "BRIMM Video"));
   const stat = statSync(raw);
   const paths = reelCopyPaths(s.home, FOLDER, 2, reelCopyKey({ bytes: stat.size, mtimeMs: stat.mtimeMs }, STRETCH));
   if (copy) {
@@ -86,7 +89,7 @@ function episode(c, { open = "opened", copy = true, faces = false, cues, words =
   };
   const deps = { cli: STAND_IN, node: process.execPath, guidance: GUIDANCE, chat: () => chat, save: async (next) => (saved.push(next), 0) };
   const project = join(episodeWork(s.home, FOLDER), "Pricing talk Reel 2");
-  return { ...s, folder, raw, paths, said, started, saved, ctx, record, deps, project, found: { name: FOLDER, folder }, work: episodeWork(s.home, FOLDER) };
+  return { ...s, folder, raw, paths, said, started, saved, ctx, record, deps, project, design, found: { name: FOLDER, folder }, work: episodeWork(s.home, FOLDER) };
 }
 const run = (e, record = e.record, n = 2) => openReelInApp(e.ctx, { found: e.found, record, n }, e.deps);
 /** Nothing she reads holds a path, a flag or the name of a command. */
@@ -108,6 +111,16 @@ describe("openReelInApp: a Reel opened in HyperFrames", () => {
     assert.equal(await run(e), 0);
     assert.deepEqual(e.said, ["Reel 2 is made: the recording from 0:01 to 0:03.", "It's open in HyperFrames.", BUTTONS, "Export it on This Mac, into Movies › Exports, in your home folder."]);
   });
+  it("makes the Reel's project with the design file's style, or the copy built into Studio when the file cannot be reached, which it says once (spec 2026-12-15-style-from-design-file-design)", async (c) => {
+    const e = episode(c);
+    assert.equal(await run(e), 0);
+    assert.deepEqual(readFileSync(join(e.project, "brimm", "design.md"), "utf8"), readFileSync(e.design, "utf8"));
+    const gone = episode(c);
+    rmSync(gone.design);
+    assert.equal(await run(gone), 0);
+    assert.deepEqual(gone.said, ["DESIGN-2026.md cannot be reached, so Studio uses its built-in copy.", "Reel 2 is made: the recording from 0:01 to 0:03.", "It's open in HyperFrames.", BUTTONS]);
+    assert.equal(readFileSync(join(gone.project, "brimm", "design.md"), "utf8"), readFileSync(new URL("../brand/design-builtin.md", import.meta.url), "utf8"));
+  });
   it("makes the Reel's project from its video, opens it with the pinned command line in PR 1's environment, and records it with the Reel picked", async (c) => {
     const e = episode(c);
     assert.equal(await run(e), 0);
@@ -124,7 +137,7 @@ describe("openReelInApp: a Reel opened in HyperFrames", () => {
     // No cut or Reel suggestions, and no face track: none was found. But a file of graphic cues, on the Reel's clock, with none in it.
     assert.ok(!existsSync(join(e.project, "brimm", "cut-suggestions.json")) && !existsSync(join(e.project, "brimm", "reel-suggestions.json")) && !existsSync(join(e.project, "brimm", "face-track.json")));
     assert.deepEqual(JSON.parse(readFileSync(join(e.project, "brimm", "graphic-cues.json"), "utf8")), { version: 1, clock: "reel", cues: [] });
-    assert.deepEqual(readdirSync(join(e.project, "brimm")).sort(), ["brand.md", "facts.json", "graphic-cues.json", "spellings.json"]);
+    assert.deepEqual(readdirSync(join(e.project, "brimm")).sort(), ["brand.md", "design.md", "facts.json", "graphic-cues.json", "spellings.json"]);
     // One record write: the project, and the Reel picked, which is what `reel pick` did.
     assert.equal(e.saved.length, 1);
     const next = e.saved[0];
@@ -241,7 +254,7 @@ describe("openReelInApp: a Reel opened in HyperFrames", () => {
         const e = episode(c, over);
         const label = JSON.stringify(over);
         assert.equal(await run(e), 0, label);
-        assert.deepEqual(readdirSync(join(e.project, "brimm")).sort(), ["brand.md", "facts.json", "graphic-cues.json", "spellings.json"], label);
+        assert.deepEqual(readdirSync(join(e.project, "brimm")).sort(), ["brand.md", "design.md", "facts.json", "graphic-cues.json", "spellings.json"], label);
         assert.deepEqual(cuesFile(e), { version: 1, clock: "reel", cues: [] }, label);
         assert.ok("brimm/graphic-cues.json" in JSON.parse(readFileSync(join(e.project, "brimm", "facts.json"), "utf8")).files, label);
       }

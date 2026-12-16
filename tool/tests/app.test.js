@@ -25,6 +25,7 @@ import { COPY_STEP } from "../guide.js";
 import { addRates, progressFolder } from "../progress.js";
 import { clockAt } from "../unedited.js";
 import { psText } from "./open-world.js";
+import { putDesign } from "./designs.js";
 /** A request for the main video's copy from `app` carries a token (--asked <n>, F3): what is asked for is compared without it (the token is open-once.test.js's). */
 const noAsked = (args) => {
   const at = args.indexOf("--asked");
@@ -168,6 +169,8 @@ function episode(c, { open = "opened", copy = true, words = true, handover = fal
   if (words) write(join(folder, "Talk.words.json"), JSON.stringify(WORDS));
   write(join(folder, "Talk.cut-plan.json"), JSON.stringify(plan));
   write(join(folder, "reels.json"), JSON.stringify({ format: "brimm-video reels", version: 1, candidates: [] }));
+  // The design file beside BRIMM Video in Dropbox, as each Mac reaches it: a project takes its style from it, and nothing is said of it.
+  putDesign(join(s.home, "Dropbox", "BRIMM Video"));
   const stat = statSync(raw);
   const paths = workCopyPaths(s.home, FOLDER, workCopyKey({ bytes: stat.size, mtimeMs: stat.mtimeMs }));
   if (copy) {

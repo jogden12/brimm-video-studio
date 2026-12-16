@@ -27,7 +27,8 @@ const TOOL = dirname(fileURLToPath(import.meta.url));
 export const SHIPPED_PACK = join(TOOL, "brand", "reel-kit");
 /** The brand's font files (Google Fonts TTFs: Bodoni Moda, Josefin Sans, Allison, and the OFL texts): copied into the style Reel Kit reads, never into Dropbox. */
 export const BRAND_FONTS = join(TOOL, "brand", "fonts");
-const BRAND_MD = join(TOOL, "brand", "brand.md");
+/** The design built into Studio (DESIGN-2026.md as Studio carries it), whose brand palette table names the brand's colours. */
+const BUILT_IN_DESIGN = join(TOOL, "brand", "design-builtin.md");
 /** This checkout's build (build.js): whether this is a dev Mac (the Mac Studio, which makes her pack) or an installed one. */
 const thisBuild = () => buildOf(dirname(TOOL));
 
@@ -55,11 +56,11 @@ const isBackup = (name) => name.startsWith("before ");
 const leftover = (name) => name === ".DS_Store" || name.startsWith("._");
 const TEXT = /\.(md|json|css|html|txt|js|svg)$/i;
 
-/** The font families the brand uses (version 2.0, tool/brand/brand.md): Bodoni Moda for headlines, Josefin Sans and Allison, all from Google Fonts. */
+/** The font families the brand uses (version 2.0, tool/brand/design-builtin.md): Bodoni Moda for headlines, Josefin Sans and Allison, all from Google Fonts. */
 export const FAMILIES = ["Bodoni Moda", "Josefin Sans", "Allison"];
 /** CSS's own generic families and keywords, which name no font. */
 const GENERIC = new Set(["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "emoji", "math", "fangsong", "inherit", "initial", "unset", "revert", "revert-layer"]);
-/** style.json's colour keys that hold a brand colour, and the brand.md name of each. */
+/** style.json's colour keys that hold a brand colour, and the brand palette's name of each. */
 export const BRAND_KEYS = Object.freeze({ light: "Cream", dark: "Evergreen", ink: "Evergreen", accent: "Lavender", accent_on_light: "Plum" });
 const HEX = /^#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$/;
 
@@ -88,9 +89,9 @@ const lineOf = (e, log = () => {}, root) => {
   return "Reel Kit's style could not be brought over, so it was left as it was: ask Jason.";
 };
 
-/** brand.md's colours by name (its colour table), each upper case. Shared with tests/reel-kit-pack.test.js, so one reader says what the
+/** The brand's colours by name (the brand palette table of the design built into Studio, tool/brand/design-builtin.md), each upper case. Shared with tests/reel-kit-pack.test.js, so one reader says what the
     brand's colours are. */
-export function brandColours(text = readFileSync(BRAND_MD, "utf8")) {
+export function brandColours(text = readFileSync(BUILT_IN_DESIGN, "utf8")) {
   const out = {};
   for (const m of String(text).matchAll(/^\| ([A-Za-z][A-Za-z ]*?) \| `(#[0-9A-Fa-f]{6})`/gm)) out[m[1]] = m[2].toUpperCase();
   return out;

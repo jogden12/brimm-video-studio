@@ -30,7 +30,7 @@ export const REQUIRED_COLORS = Object.freeze([...JOBS, ...JOBS.map((job) => `${j
 /** The type styles a design file must give, each with a fontFamily and a whole-number fontWeight. */
 export const REQUIRED_STYLES = Object.freeze(["display", "headline", "section", "title", "lead", "body", "ui", "label", "stat", "script"]);
 
-/** The type Studio carries in tool/brand/fonts/: each family's upright weights, as project.js FONTS names their files (a test keeps
+/** The type Studio carries in tool/brand/fonts/: each family's upright weights, as project.js HELD_FONTS names their files (a test keeps
     the two in step). The check's notes are measured against it. */
 const CARRIED = new Map([["Bodoni Moda", [400, 500, 600]], ["Josefin Sans", [300, 400, 500]], ["Allison", [400]]]);
 

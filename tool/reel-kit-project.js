@@ -253,12 +253,13 @@ const MODE_NAMED = Object.freeze({ hifi: "hi-fi", lofi: "lo-fi", showcase: "show
     as Studio's own projects have them (project.js sharedRules, word for word, but what names a file only Studio's own projects hold),
     with REEL_KIT_LINE among them and the rule for an upright 1080 by 1920 frame (project.js UPRIGHT_RULE, spec 2026-12-14 caption placement:
     Reel Kit's canvas is 1080 by 1920, and without it the app's agent would follow HyperFrames' own portrait captions), then what the project is: the edit of its part (`key`), in its `mode`, its `version`, and its `name`,
-    which HyperFrames names an export after. */
-export function reelKitNotes({ key, name, mode, version }) {
+    which HyperFrames names an export after. The brand rule names the typefaces of `design` (design-store.js currentDesign's, { data, body }),
+    the design built into Studio when it is given none. */
+export function reelKitNotes({ key, name, mode, version, design }) {
   const part = partOf(key);
   if (!part) throw new Error(`reelKitNotes: ${JSON.stringify(key)} is not "main" or "reel <n>"`);
   return `${[
-    sharedRules([`- **Reel Kit.** ${REEL_KIT_LINE}`, UPRIGHT_RULE]),
+    sharedRules([`- **Reel Kit.** ${REEL_KIT_LINE}`, UPRIGHT_RULE], design),
     "",
     "# This project",
     "",
