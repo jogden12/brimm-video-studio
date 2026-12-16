@@ -55,6 +55,8 @@ const isPlain = (line) => !PLAIN.test(line);
 const NOT_PLANNED_YET = `"${TITLE}" is a planned video, and it isn't made from its footage yet.`;
 const PLAN_NOT_SET = `The plan for "${TITLE}" isn't made yet: its guide and its teleprompter script come first.`;
 const TO_DROP = `To drop a plan, say "drop the plan for ${TITLE}".`;
+/** What `restyle` says of a plan whose HyperFrames project is not made yet (spec 2026-12-15): there is no project to bring up to the new style. */
+const NO_PROJECT_YET = `"${TITLE}" has no HyperFrames project yet, so there is nothing to bring up to the new style.`;
 const NOT_SAVED = "Nothing was saved.";
 
 /** A planned script made on this Mac, in a world of its own. */
@@ -743,7 +745,9 @@ describe("a planned episode in Episodes, and the commands that are not plan", ()
     // A plan is no video, so it is no footage for a plan (PR H5a): the gate says it isn't made from its footage yet.
     footage: [TITLE, "Another plan", "talking", "--client", "no"],
     // Reel Kit edits a video's parts, never a plan's (plan Task 11): the gate says it isn't made from its footage yet.
-    reelkit: ["status", TITLE]
+    reelkit: ["status", TITLE],
+    // `restyle` runs for a plan (gate.js PLANNED), as `app` does, since a plan's project is made with Studio's style files: this plan has none yet.
+    restyle: [TITLE]
   };
   it("refuses every other command in the same words, ends with 1, and starts and writes nothing", async () => {
     const names = COMMAND_NAMES.filter((name) => !UNSCOPED.includes(name) && !["plan", "name", "join", "resolve"].includes(name));
@@ -753,7 +757,7 @@ describe("a planned episode in Episodes, and the commands that are not plan", ()
     const before = bytesIn(folder);
     for (const name of names) {
       const r = await on(depsOf(t), name, ...ASKED[name]);
-      const why = name === "leave" ? TO_DROP : name === "app" ? PLAN_NOT_SET : NOT_PLANNED_YET;
+      const why = name === "leave" ? TO_DROP : name === "app" ? PLAN_NOT_SET : name === "restyle" ? NO_PROJECT_YET : NOT_PLANNED_YET;
       assert.deepEqual([r.code, r.said], [1, [why]], name);
     }
     assert.deepEqual([t.started, t.calls, t.opened], [[], [], []]);

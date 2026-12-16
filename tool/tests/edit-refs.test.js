@@ -646,7 +646,9 @@ describe("Studio never writes into the reference folder", () => {
     // world walks its forms.
     footage: [[FOLDER, "Too many SKUs", "talking", "--client", "no"], [FOLDER, "none"], []],
     // Reel Kit's setup on this Mac (plan Task 6) never reads the reference folder, nor do its edits (plan Task 11).
-    reelkit: [["status"], [], ["status", FOLDER]]
+    reelkit: [["status"], [], ["status", FOLDER]],
+    // Bringing a project up to the new style (spec 2026-12-15) writes only Studio's style files in a project, and never reads the reference folder.
+    restyle: [[FOLDER], [FOLDER, "reel", "2"], [FOLDER, "--apply"], [FOLDER, "reel", "2", "--apply"]]
   };
   it("has the words of every command here, so that a command added later is walked", () => {
     for (const name of COMMAND_NAMES) assert.ok(name in WALK, `${name}: give it its words in WALK`);

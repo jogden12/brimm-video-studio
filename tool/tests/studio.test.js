@@ -275,8 +275,9 @@ describe("her folder's settings", () => {
     // after it; the bare word in a span, as `principles` in a sentence of prose, does not count as running it.
     for (const command of ["teachings", "principles", "ideas"]) assert.ok(given.some((span) => span.startsWith(`${command} "`)), `the skill does not run ${command}`);
     assert.match(skill, /^---\nname: brimm-edit\ndescription: [^\n]+\n---\n/);
-    // Twenty more lines than it was held to: the reference folder (PR H3), the planned episode's rows (PR H4) and the footage paragraph and rows (PR H5; H6 adds more) are added to it.
-    assert.ok(skill.split("\n").length < 270, "the skill is short");
+    // Twenty more lines than it was held to: the reference folder (PR H3), the planned episode's rows (PR H4) and the footage paragraph and rows (PR H5; H6 adds more) are added to it,
+    // and one for bringing a video up to the new style (`restyle`, spec 2026-12-15-style-from-design-file-design).
+    assert.ok(skill.split("\n").length < 271, "the skill is short");
   });
   it("have the skill answer what is in the reference folder with refs, and use a picture from it with refs look while a guide is written and refs use for a project open in HyperFrames, never telling her the path of the picture (PR H3)", () => {
     const skill = studioFiles({ checkout: CHECKOUT, node: NODE })[".claude/skills/brimm-edit/SKILL.md"];
@@ -838,7 +839,8 @@ describe("her skill, and the card she answers what a video is on (spec 2026-10-2
       assert.ok(lines.includes("- When it ends with no For Claude line, tell her its one line in plain words; if it says the video is ready, show its card. If it says it is still on its way, offer to wait again."), name);
       assert.ok(runs[1].endsWith(`${SAME} When it ends with no For Claude line, tell her its one line in plain words, and its next step.`), runs[1]);
       assert.ok(!text.includes("When it ends, tell her its one line"), `${name}: no line says one line of a wait that ends with two`);
-      assert.ok(lines.length < 270, `${name}: ${lines.length} lines`);
+      // One more line than 270 for the row of `restyle` (spec 2026-12-15-style-from-design-file-design).
+      assert.ok(lines.length < 271, `${name}: ${lines.length} lines`);
     }
   });
   it("tells her what to offer at the guide's HyperFrames steps, that the video for HyperFrames posts no notice, and offers HyperFrames for a raw video edited in Final Cut before (plan PR 10, Phase 2)", () => {
@@ -1443,8 +1445,8 @@ describe("a script she has, and the plan made from it: the skill's rows and scri
     }
     assert.deepEqual(rows(openFiles()[SKILL]).map((row) => withRules(openFiles()[SKILL], row)), rows(strict[SKILL]).map((row) => withRules(strict[SKILL], row)));
   });
-  it("keeps both skills under 270 lines with the rows in", () => {
-    for (const skill of [strict[SKILL], openFiles()[SKILL]]) assert.ok(skill.split("\n").length < 270, `${skill.split("\n").length} lines`);
+  it("keeps both skills under 271 lines with the rows in (one more than 270 for the row of restyle, spec 2026-12-15)", () => {
+    for (const skill of [strict[SKILL], openFiles()[SKILL]]) assert.ok(skill.split("\n").length < 271, `${skill.split("\n").length} lines`);
   });
   it("is one file in both locks, with the checkout and node put in, and nothing left to put in", () => {
     assert.equal(openFiles()[SCRIPT], script);
@@ -1786,9 +1788,9 @@ describe("her prompt guide: prompts.md beside the skill, one row for help and wh
     assert.ok(HELP.includes('node edit.js prompts ["<video>"] [like "<say>" ["<say>" "<say>"]] | not ["<key>"] | page [local] | how ["<step>" [local]]'), "the forms are edit.js's");
   });
 
-  it("keeps both skills under 270 lines and 600 characters a line, with the row in", () => {
+  it("keeps both skills under 271 lines and 600 characters a line, with the row in (one more than 270 for the row of restyle, spec 2026-12-15)", () => {
     for (const [lock, skill] of Object.entries(skills())) {
-      assert.ok(skill.split("\n").length < 270, `${lock}: ${skill.split("\n").length} lines`);
+      assert.ok(skill.split("\n").length < 271, `${lock}: ${skill.split("\n").length} lines`);
       for (const line of skill.split("\n")) assert.ok(line.length < 600, `${lock}: ${line.length} characters`);
     }
   });
@@ -2119,7 +2121,8 @@ describe("her skill's words for the local working folder, in both locks (Phase 3
 describe("her skill learns Reel Kit, in both locks (plan Task 16)", () => {
   // Her chat starts a Reel Kit edit, follows it, shows its storyboard in the side panel, passes her notes on, takes her go, and takes it out by a
   // render or the HyperFrames app; it shows and changes her style, and passes a dropped Reel Kit download to its install plan. Every one of these
-  // is a `reelkit` word edit.js has, said in one compact section that is the same in both locks, and both skills stay under 270 lines.
+  // is a `reelkit` word edit.js has, said in one compact section that is the same in both locks, and both skills stay under 271 lines (one
+  // more than 270 for the row of `restyle`, spec 2026-12-15-style-from-design-file-design).
   const SKILLS = Object.fromEntries(["SKILL.md", "SKILL-open.md"].map((name) => [name, readFileSync(new URL(`../studio/${name}`, import.meta.url), "utf8")]));
   const SECTION = "## A Reel Kit edit";
   const kitOf = (text) => sectionOf(text, SECTION);
@@ -2151,9 +2154,9 @@ describe("her skill learns Reel Kit, in both locks (plan Task 16)", () => {
       for (const span of spans) assert.ok(kitOf(text).includes(span), `${name}: ${span} is outside ${SECTION}`);
     }
   });
-  it("keeps both skills under 270 lines with the Reel Kit rows in", () => {
+  it("keeps both skills under 271 lines with the Reel Kit rows in", () => {
     for (const [name, text] of Object.entries(SKILLS)) {
-      assert.ok(text.split("\n").length < 270, `${name}: ${text.split("\n").length} lines`);
+      assert.ok(text.split("\n").length < 271, `${name}: ${text.split("\n").length} lines`);
       assert.ok(kitSpans(kitOf(text)).length >= 18, name);
     }
     assert.equal(kitOf(SKILLS["SKILL-open.md"]), kitOf(SKILLS["SKILL.md"]), "the section is the same in both locks");

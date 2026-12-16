@@ -107,8 +107,8 @@ describe("shownName, a planned record and a record that only claims to be one", 
 });
 
 describe("gateFor, a planned episode", () => {
-  it("lets through the commands that name no episode, plan, name, (PR H5b) join, which makes a plan its video, (PR H6) app, which opens a HeyGen explainer's project, and (the final review) resolve, which sorts out a plan's conflicted record, and nothing else", () => {
-    assert.deepEqual(PLANNED, ["plan", "name", "join", "app", "resolve"]);
+  it("lets through the commands that name no episode, plan, name, (PR H5b) join, which makes a plan its video, (PR H6) app, which opens a HeyGen explainer's project, (the final review) resolve, which sorts out a plan's conflicted record, and (spec 2026-12-15) restyle, which brings a plan's project up to the new style, and nothing else", () => {
+    assert.deepEqual(PLANNED, ["plan", "name", "join", "app", "resolve", "restyle"]);
     for (const name of [...UNSCOPED, ...PLANNED]) for (const on of [ON, OFF]) assert.equal(gateFor(name, planned(), on), "", name);
   });
   it("says how to drop a plan to leave, and writes nothing", () => {

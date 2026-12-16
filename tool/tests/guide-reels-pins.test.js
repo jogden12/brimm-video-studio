@@ -57,7 +57,7 @@ describe("C. what pins the guide's Reels stage: the help, the README, the skills
     assert.ok(paragraph, "the README has the paragraph");
     assert.ok(paragraph.includes('The guide tells her too: once a Reel of the video is exported from HyperFrames and is not in its hand-off, "what\'s next?" says so, ahead of BRIMM Ops\' steps (plan PR 16).'));
   });
-  it("has both skills run finish at once, not offer, for the Reels at that stage, in the very line of their section on the guide, and stay under 270 lines", () => {
+  it("has both skills run finish at once, not offer, for the Reels at that stage, in the very line of their section on the guide, and stay under 271 lines", () => {
     const run = 'Once it says she has exported it, or a Reel of a finished video, do not offer: run `finish` at once, as the "Hand it off" and "Hand off the Reels" rules say.';
     for (const [which, skill] of Object.entries(skills)) {
       const guide = guideSection(skill);
@@ -65,7 +65,8 @@ describe("C. what pins the guide's Reels stage: the help, the README, the skills
       const next = guide.split("\n").find((line) => line.startsWith("- Any other next step:"));
       assert.ok(next && next.includes(run) && !next.includes("Shall I hand"), `${which}: ${next}`);
       assert.ok(next.indexOf('"Shall I open it in HyperFrames?"') >= 0 && next.includes("also for a video it says was edited in Final Cut before") && next.indexOf("as the table below says.") < next.indexOf(run), `${which}: the offers stay, and the run follows them`);
-      assert.ok(skill.split("\n").length < 270, `${which}: ${skill.split("\n").length} lines`);
+      // One more line than 270 for the row of `restyle` (spec 2026-12-15-style-from-design-file-design).
+      assert.ok(skill.split("\n").length < 271, `${which}: ${skill.split("\n").length} lines`);
     }
     // The two skills' sections on the guide, and their rows and section on handing off, are the same words.
     assert.equal(guideSection(skills.open), guideSection(skills.strict));

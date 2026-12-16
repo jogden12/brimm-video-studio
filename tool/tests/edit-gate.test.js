@@ -63,7 +63,9 @@ const ASKED = {
   join: ["--now", FOLDER, "--parts", "e-20261104-a11111"],
   // `reelkit` names an episode in every word but `install`, `status` alone and `style` (plan Task 11; gate.js namesNoEpisode): the form walked
   // here follows its edits (tests/edit-reelkit.test.js pins every word's refusals and its words).
-  reelkit: ["status", FOLDER]
+  reelkit: ["status", FOLDER],
+  // `restyle` names the video whose project it would bring up to the new style; without --apply it writes nothing (tests/restyle.test.js pins its words).
+  restyle: [FOLDER]
 };
 const NAMES_NO_EPISODE = [];
 /** The commands that name an episode, each of COMMAND_NAMES but those that name none. */
