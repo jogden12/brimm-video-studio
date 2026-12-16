@@ -18,11 +18,17 @@
 // line (design-store.js currentDesign), said as seldom: once for each last good copy, reason and file named, and again after seven days.
 // What was told, and when, is kept beside this Mac's last good copy, in kit-told.json and design-told.json. Neither line needs the
 // network, and neither stops anything: nothing here throws, and a record that cannot be written is passed over (the line is said again).
+//
+// `node kit-check.js`, which Claude runs at the start of a session on the Mac Studio beside fleet.js, prints the kit's line when the kit
+// is behind the design file this Mac's settings name, and nothing else. It only reads: it keeps no record and no last good copy, so it
+// says the line on every run while the kit is behind. It exits 0 every time.
 import { createHash, randomUUID } from "node:crypto";
 import * as nodeFs from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { currentDesign, designFolder } from "./design-store.js";
-import { designFileOf } from "./settings.js";
+import { currentDesign, designFolder, readOnlyDesign } from "./design-store.js";
+import { studioHome } from "./home.js";
+import { isMain } from "./is-main.js";
+import { designFileOf, readSettings } from "./settings.js";
 
 /** How long a line stays told: seven days, after which it is said again while it still holds. */
 const AGAIN_MS = 7 * 24 * 60 * 60 * 1000;
@@ -108,6 +114,9 @@ export function kitState({ home, name, sha256, fs = nodeFs }) {
   return known ? "in-step" : "unknown";
 }
 
+/** The kit's line, for a kit whose copy of the design file `name` is older than Dropbox's. */
+const kitWords = (name) => `HyperFrames' brand kit "The BRIMM" has an older ${name} than Dropbox's. In HyperFrames, open the brand kit, remove the old ${name}, then add the one from Dropbox.`;
+
 /** The time now, in ms, by the clock `ctx` gives (edit.js's ctx.now), else this Mac's. */
 function nowOf(ctx) {
   const now = Number(typeof ctx.now === "function" ? ctx.now() : Date.now());
@@ -161,7 +170,7 @@ export function kitLine(ctx) {
     const now = nowOf(ctx);
     if (toldLately(fs, kitToldFile(ctx.home), { sha256: design.sha256 }, now)) return "";
     note(fs, kitToldFile(ctx.home), { sha256: design.sha256, at: new Date(now).toISOString() });
-    return `HyperFrames' brand kit "The BRIMM" has an older ${name} than Dropbox's. In HyperFrames, open the brand kit, remove the old ${name}, then add the one from Dropbox.`;
+    return kitWords(name);
   } catch {
     return "";
   }
@@ -184,4 +193,33 @@ export function designLine(ctx) {
   } catch {
     return "";
   }
+}
+
+/** What `node kit-check.js` prints: the kit's line when the kit is behind the design file the settings name (kitState), else "". As
+    kitLine, it is said only when the design file itself passes Studio's check. Unlike kitLine it only reads: it keeps no record of what
+    it told, and no last good copy. `ctx` has `settings` and `home`, and `fs` when a test gives one. It throws nothing. */
+export function kitNow({ settings, home, fs = nodeFs } = {}) {
+  try {
+    const design = readOnlyDesign({ settings, fs });
+    if (!design) return "";
+    return kitState({ home, name: design.name, sha256: design.sha256, fs }) === "behind" ? kitWords(design.name) : "";
+  } catch {
+    return "";
+  }
+}
+
+/** The command's words for this Mac, from its settings as Studio's other commands read them: the kit's line and a new line, or "". */
+function commandText() {
+  try {
+    const home = studioHome();
+    const words = kitNow({ settings: readSettings(home).settings, home });
+    return words ? `${words}\n` : "";
+  } catch {
+    return "";
+  }
+}
+
+if (isMain(import.meta.url)) {
+  process.stdout.write(commandText());
+  process.exitCode = 0;
 }

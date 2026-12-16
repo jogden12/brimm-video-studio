@@ -7,12 +7,13 @@
 // no test reads a real home or the real HyperFrames folder.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import realFs, { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { designLine, kitLine, kitState } from "../kit-check.js";
+import { designLine, kitLine, kitNow, kitState } from "../kit-check.js";
 import { currentDesign, designFolder } from "../design-store.js";
 import { editMain } from "../edit.js";
 import { PIN } from "../hyperframes.js";
@@ -504,4 +505,115 @@ describe("her skill passes both lines on as they are said, in both locks", () =>
       assert.ok(start.indexOf(words) < start.indexOf("Then run `episodes`"), start);
     });
   }
+});
+
+describe("node kit-check.js: Claude's check at the start of a session on the Mac Studio, which only reads", () => {
+  const KIT_CHECK = fileURLToPath(new URL("../kit-check.js", import.meta.url));
+  /** A Mac of its own in the temp folder for the command: its settings, as `settings.js write` leaves them, its HyperFrames folder a
+      copy of the fixture tree `tree`'s, and its Dropbox the design file `design` (none when it is null). */
+  function cliMac(tree, { design = current } = {}) {
+    const base = mkdtempSync(join(tmpdir(), "brimm-kit-command-"));
+    const home = join(base, "home");
+    const root = join(base, "Dropbox", "The BRIMM DB", "BRIMM Video");
+    cpSync(join(FIXTURES, tree), home, { recursive: true });
+    mkdirSync(root, { recursive: true });
+    writeSettings(home, { machine: "Mac Studio", root, checkout: "/checkout" });
+    if (design !== null) putDesign(root, design);
+    return { base, home, root, done: () => rmSync(base, { recursive: true, force: true }) };
+  }
+  /** Run `node kit-check.js` with `env` over this one's, as Claude runs it: { status, stdout, stderr }. */
+  const runIt = (env) => spawnSync(process.execPath, [KIT_CHECK], { env: { ...process.env, ...env }, encoding: "utf8" });
+
+  it("prints the kit's line when the kit is behind, and nothing when it is in step or its state is unknown; it exits 0 each time", () => {
+    for (const [tree, out] of [["behind", `${KIT_LINE}\n`], ["in-step", ""], ["context-stale-media-current", ""], ["none", ""]]) {
+      const m = cliMac(tree);
+      try {
+        const r = runIt({ BRIMM_VIDEO_HOME: m.home });
+        assert.deepEqual({ status: r.status, stdout: r.stdout, stderr: r.stderr }, { status: 0, stdout: out, stderr: "" }, tree);
+      } finally {
+        m.done();
+      }
+    }
+  });
+  it("writes nothing: no kit-told.json, no last good copy, nothing under HyperFrames' folder or in Dropbox", () => {
+    for (const tree of ["behind", "in-step", "context-stale-media-current", "none"]) {
+      const m = cliMac(tree);
+      try {
+        const before = listing(m.base);
+        runIt({ BRIMM_VIDEO_HOME: m.home });
+        assert.deepEqual(listing(m.base), before, tree);
+        assert.ok(!existsSync(designFolder(m.home)), tree);
+      } finally {
+        m.done();
+      }
+    }
+  });
+  it("says the line on every run while the kit is behind: it keeps no record of what it told", () => {
+    const m = cliMac("behind");
+    try {
+      for (let run = 0; run < 3; run++) assert.equal(runIt({ BRIMM_VIDEO_HOME: m.home }).stdout, `${KIT_LINE}\n`, `run ${run + 1}`);
+    } finally {
+      m.done();
+    }
+  });
+  it("names the file the settings name", () => {
+    const m = cliMac("behind", { design: null });
+    try {
+      const other = join(m.base, "Dropbox", "Design", "DESIGN-2027.md");
+      put(other, current);
+      put(join(contextOf(m.home), "37", "DESIGN-2027.md"), older);
+      writeSettings(m.home, { designFile: other });
+      assert.equal(runIt({ BRIMM_VIDEO_HOME: m.home }).stdout, `${kitWords("DESIGN-2027.md")}\n`);
+    } finally {
+      m.done();
+    }
+  });
+  it("prints nothing, writes nothing and exits 0 when the design file cannot be reached or fails Studio's check", () => {
+    for (const [label, design] of [["not there", null], ["no accent", noAccent]]) {
+      const m = cliMac("behind", { design });
+      try {
+        const before = listing(m.base);
+        const r = runIt({ BRIMM_VIDEO_HOME: m.home });
+        assert.deepEqual({ status: r.status, stdout: r.stdout, stderr: r.stderr }, { status: 0, stdout: "", stderr: "" }, label);
+        assert.deepEqual(listing(m.base), before, label);
+      } finally {
+        m.done();
+      }
+    }
+  });
+  it("prints nothing and exits 0 on a Mac with no settings, or a BRIMM_VIDEO_HOME that is not a whole path", () => {
+    const home = mkdtempSync(join(tmpdir(), "brimm-kit-command-bare-"));
+    try {
+      for (const env of [{ BRIMM_VIDEO_HOME: home }, { BRIMM_VIDEO_HOME: "not/a/whole/path" }]) {
+        const r = runIt(env);
+        assert.deepEqual({ status: r.status, stdout: r.stdout, stderr: r.stderr }, { status: 0, stdout: "", stderr: "" }, env.BRIMM_VIDEO_HOME);
+      }
+      assert.deepEqual(readdirSync(home), []);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+  it("kitNow, what it prints, only reads: no call it makes writes anything", () => {
+    for (const [tree, words] of [["behind", KIT_LINE], ["in-step", ""], ["context-stale-media-current", ""], ["none", ""]]) {
+      const m = cliMac(tree);
+      try {
+        const { fs, calls } = recorded();
+        assert.equal(kitNow({ settings: readSettings(m.home).settings, home: m.home, fs }), words, tree);
+        assert.deepEqual(calls.filter(writes), [], tree);
+        assert.ok(calls.length > 0, `${tree}: it looked, through the fs it was given`);
+      } finally {
+        m.done();
+      }
+    }
+  });
+  it("throws nothing, whatever it is given", () => {
+    for (const ctx of [{}, { settings: null, home: "/nowhere" }, { settings: { root: 7 }, home: 7 }]) assert.equal(kitNow(ctx), "");
+  });
+  it("is in CLAUDE.md's start of a session on the Mac Studio, beside fleet.js", () => {
+    const notes = readFileSync(new URL("../../CLAUDE.md", import.meta.url), "utf8");
+    const start = notes.split("\n").find((line) => line.includes("At the start of a session on the Mac Studio"));
+    assert.ok(start, "CLAUDE.md says what Claude does at the start of a session on the Mac Studio");
+    assert.ok(start.includes("`fleet.js`") && start.includes("`node tool/kit-check.js`"), start);
+    assert.match(start, /brand kit/, start);
+  });
 });

@@ -144,6 +144,13 @@ export function currentDesign({ settings, home, fs = nodeFs }) {
   return given(built, { name: BUILT_IN_NAME, source: "built-in", line: `${named.name} ${named.why}, so Studio uses its built-in copy${of}.`, reason: named.reason });
 }
 
+/** The design file the settings name, `{ name, sha256 }`, when it passes the check; else null. Unlike currentDesign and freshDesign it
+    only reads: nothing is kept, so `node kit-check.js` writes nothing. `fs` is node:fs unless a test gives another. */
+export function readOnlyDesign({ settings, fs = nodeFs }) {
+  const named = readNamed(settings, fs);
+  return named.design ? { name: named.name, sha256: named.design.sha256 } : null;
+}
+
 /** The design file the settings name, as currentDesign gives it, only when it passes the check (and then it is kept as this Mac's
     last good copy); else null. Nothing stands in for it: restyle brings a project up to the file itself or to nothing. */
 export function freshDesign({ settings, home, fs = nodeFs }) {
