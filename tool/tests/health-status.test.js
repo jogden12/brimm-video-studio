@@ -53,6 +53,7 @@ describe("the status's closed lists", () => {
     assert.deepEqual(Object.keys(CODES), [...CHECKS, ...ADVISORY]);
     assert.deepEqual(CODES.design, ["unread", "bad"]);
     assert.deepEqual(CODES.kit, ["behind"]);
+    assert.deepEqual(CODES.notarized, ["rejected", "unnotarized", "timeout", "could-not-run"]);
     assert.deepEqual(SKIPS, ["busy", "no-root", "no-folder", "not-due", "unknown"]);
     assert.deepEqual(CODES.pipeline, ["ffprobe", "ffmpeg", "whisper", "model", "timeout", "no-transcript", "could-not-run"]);
     assert.deepEqual(CODES.update.slice(0, 3), ["unfinished", "stopped", "older"]);

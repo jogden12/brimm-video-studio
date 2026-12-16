@@ -126,9 +126,29 @@ describe("notarized", () => {
     assert.equal(notarizedCheck({ app: w.app, deps }), "fail:rejected");
     w.says.spctl = { status: 3, stdout: "", stderr: `${w.app}: rejected\nsource=Notarized Developer ID\n` };
     assert.equal(notarizedCheck({ app: w.app, deps }), "fail:rejected");
-    w.says.spctl = { status: null, stdout: "", stderr: "", error: new Error("spawnSync /usr/sbin/spctl ETIMEDOUT") };
-    assert.equal(notarizedCheck({ app: w.app, deps }), "fail:rejected");
   }));
+
+  it("notarized says why it failed: spctl took too long, could not run, or found no notarization ticket (Jason, 16 Dec 2026)", () =>
+    withWorld((w) => {
+      const timedOut = Object.assign(new Error("spawnSync /usr/sbin/spctl ETIMEDOUT"), { code: "ETIMEDOUT" });
+      w.says.spctl = { status: null, signal: "SIGTERM", stdout: "", stderr: "", error: timedOut };
+      assert.equal(notarizedCheck({ app: w.app, deps: w.deps }), "fail:timeout");
+      const missing = Object.assign(new Error("spawnSync /usr/sbin/spctl ENOENT"), { code: "ENOENT" });
+      w.says.spctl = { status: null, signal: null, stdout: "", stderr: "", error: missing };
+      assert.equal(notarizedCheck({ app: w.app, deps: w.deps }), "fail:could-not-run");
+      w.says.spctl = { status: null, signal: "SIGKILL", stdout: "", stderr: "" };
+      assert.equal(notarizedCheck({ app: w.app, deps: w.deps }), "fail:could-not-run");
+      assert.equal(notarizedCheck({ app: w.app, deps: { ...w.deps, run: () => undefined } }), "fail:could-not-run");
+      assert.equal(notarizedCheck({ app: w.app, deps: { ...w.deps, run: () => { throw new Error("EAGAIN"); } } }), "fail:could-not-run");
+      w.says.spctl = { status: 3, stdout: "", stderr: `${w.app}: rejected\nsource=Unnotarized Developer ID\n` };
+      assert.equal(notarizedCheck({ app: w.app, deps: w.deps }), "fail:unnotarized");
+      w.says.spctl = { status: 0, stdout: "", stderr: `${w.app}: accepted\nsource=Unnotarized Developer ID\n` };
+      assert.equal(notarizedCheck({ app: w.app, deps: w.deps }), "fail:unnotarized");
+      w.says.spctl = { status: 3, stdout: "", stderr: `${w.app}: rejected\nsource=no usable signature\n` };
+      assert.equal(notarizedCheck({ app: w.app, deps: w.deps }), "fail:rejected");
+      w.says.spctl = { status: 0, stdout: "", stderr: `${w.app}: accepted\nsource=Notarized Developer ID\n` };
+      assert.equal(notarizedCheck({ app: w.app, deps: w.deps }), "ok");
+    }));
 });
 
 describe("place", () => {
