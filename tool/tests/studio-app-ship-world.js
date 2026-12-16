@@ -7,7 +7,8 @@
 // made-up bucket's, holds builds 1 to 4. A promotion's world differs there: its appcasts hold builds 1 to 5 with only build 5 tagged
 // beta, and its releases folder holds shipped.json, as shipWorld's comment says. Stand-ins come first on PATH: git does nothing for a fetch but write its line into the `ran`
 // file, and hands everything else to the real git, inside the world's own repository; curl copies a file out of the made-up bucket.
-// The repository's build-app.sh is a stand-in that makes a small app and its zip, and its release.sh one that writes the appcast of
+// The repository's design-sync.js is a stand-in that writes its line into `ran` and finds the starting style in step unless a test says
+// otherwise (DESIGN_SYNC_ENDS, DESIGN_SYNC_SAYS). The repository's build-app.sh is a stand-in that makes a small app and its zip, and its release.sh one that writes the appcast of
 // builds 1 to 5; its get-studio.sh is a copy of this checkout's whose lowest= line says 1, or the world's `lowest`. cf copies a file
 // into the made-up bucket; xcrun's notarytool and stapler, codesign (whose -dv says the team TEAMTEST01), spctl,
 // syspolicy_check and gktool are stand-ins on PATH that write their lines into `ran` and say what the real ones would.
@@ -49,6 +50,9 @@ const NO_SHIP_THERE = "That commit has no ship.sh of its own, so this one does n
 /** What step 1 says when the copy of ship.sh that was started is not origin/main's, its ship.js judged by its git blob. */
 const NOT_MAIN_COPY = "The ship.sh that was started is not origin/main's (its ship.js differs), so nothing was built: start ship.sh from a copy at origin/main.";
 const TESTS_FAILED = "The tests did not all pass in a clean copy of that commit, so nothing was built.";
+// Step 1's line when --without-design-check is given, on Jason's word: the check of Reel Kit's starting style is skipped, and the run says so.
+const DESIGN_UNCHECKED =
+  "Reel Kit's starting style was not checked against the design file, on Jason's word (--without-design-check).";
 const NOTARY_ID = "aaaaaaaa-1111-2222-3333-444444444444";
 const notaryWaiting = (n) => `Apple has not finished with build ${n} yet. Run the same command again later: it waits on the same submission and sends nothing again.`;
 const notaryRejected = (n) => `Apple did not accept build ${n}. What it said is above.`;
@@ -146,13 +150,14 @@ const ago = (ms) => new Date(Math.floor((START - ms) / 1000) * 1000).toISOString
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z$/;
 
 /** The files of this checkout's tool/ that the world's repository holds, as paths from tool/: storyboard-opening.js for step 1, which
-    reads its kinds of page from each commit. */
+    reads its kinds of page from each commit, and Reel Kit's starting style's style.json, which step 1 holds to the design file. */
 const COPIED = [
   "package.json",
   "is-main.js",
   "build.js",
   "update-check.js",
   "storyboard-opening.js",
+  "brand/reel-kit/style.json",
   ...["ship.sh", "ship.js", "release.js", "vendor.js", "vendor.pin.json", "common.zsh", "sparkle.js", "sparkle.pin.json", "Sources/Core.swift", "get-studio.sh"].map(
     (p) => `studio-app/${p}`,
   ),
@@ -231,6 +236,13 @@ function madeIn(root, { promoted, lowest }) {
   assert.match(getStudioText, /^lowest=\d+$/m, "get-studio.sh's lowest= line");
   writeFileSync(getStudio, getStudioText.replace(/^lowest=\d+$/m, `lowest=${lowest}`));
   mkdirSync(join(tool, "tests"));
+  // design-sync.js's stand-in, committed in place of the real one, which reads this Mac's settings and the design file in Dropbox: it
+  // writes its line into $RAN, says $DESIGN_SYNC_SAYS when that is set, and ends with $DESIGN_SYNC_ENDS, 0 unless a test says otherwise,
+  // as the real one ends with 0 and says nothing when the starting style is in step with the design file.
+  writeFileSync(
+    join(tool, "design-sync.js"),
+    `import { appendFileSync } from "node:fs";\nappendFileSync(process.env.RAN, \`design-sync.js \${process.argv.slice(2).join(" ")}\\n\`);\nif (process.env.DESIGN_SYNC_SAYS) process.stdout.write(\`\${process.env.DESIGN_SYNC_SAYS}\\n\`);\nprocess.exitCode = Number(process.env.DESIGN_SYNC_ENDS ?? 0);\n`,
+  );
   // build-app.sh's stand-in, committed in place of the real one: it writes its line into $RAN, makes a small app in --out, with a file
   // in each of its folders and one link, and zips it beside as build-app.sh does. It says what build-app.sh --sign says: its Made
   // lines, its Version line, "Signed as" and the identity (BUILD_SIGNER), and the by-hand notarizing (NOT_NOTARIZED). With BUILD_FAILS
@@ -665,6 +677,7 @@ export {
   NO_SHIP_THERE,
   NOT_MAIN_COPY,
   TESTS_FAILED,
+  DESIGN_UNCHECKED,
   NOTARY_ID,
   notaryWaiting,
   notaryRejected,

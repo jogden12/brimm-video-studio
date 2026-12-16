@@ -6,7 +6,7 @@
 //                                        `first`, a step's id, puts that step's section before the flowchart (a how-to question's step)
 // Pure: nothing is read or written (edit.js writes it, and stages or opens it). No script, nothing from the internet, no font loaded: Josefin
 // Sans by name, then the Mac's own sans-serif; headings Bodoni Moda by name, then the Mac's own Bodoni 72 or Didot. Colours from
-// tool/brand/brand.md (version 2.0), each pairing of words and ground one its contrast list allows; every box square.
+// The BRIMM's design system 2.0 (tool/brand/design-builtin.md), each pairing of words and ground one its contrast list allows; every box square.
 
 import { NOT_HERE, PROMPTS, STEPS } from "./prompts.js";
 

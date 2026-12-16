@@ -1735,6 +1735,8 @@ async function appCommand(ctx, words, h) {
 
   const state = readState(edit.dir) ?? {};
   try {
+    // No design file is read for the notes: the edit's look is her own Reel Kit style, so the brand rule names the design built into
+    // Studio (project.js sharedRules says why).
     const notes = reelKitNotes({ key: edit.key, name: edit.entry.name, mode: edit.mode, version: edit.version });
     for (const rel of NOTES) {
       // Written in the project's own folder for it, gone into from the project itself (pinned): never where a link leads.

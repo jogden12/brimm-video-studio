@@ -379,7 +379,7 @@ describe("ship.sh --promote", { skip: notAMac }, () => {
       }
     }));
 
-  it("--promote with --version or --commit, a build that is not a number, or a promotion's flag without --promote ends with 2", () =>
+  it("--promote with --version or --commit, a build that is not a number, --without-design-check, or a promotion's flag without --promote ends with 2", () =>
     inPromoteWorld((w) => {
       const shipped = readFileSync(w.shippedFile);
       for (const args of [
@@ -389,6 +389,7 @@ describe("ship.sh --promote", { skip: notAMac }, () => {
         ["--version", VERSION, "--now"],
         ["--version", VERSION, "--without-canary"],
         ["--version", VERSION, "--lock-checked"],
+        ["--promote", "5", "--without-design-check"],
       ]) {
         const r = w.ship(args);
         assert.equal(r.status, 2, `${args.join(" ")}: ${said(r)}`);

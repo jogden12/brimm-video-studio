@@ -1,23 +1,28 @@
 // The BRIMM's brand for video, version 2.0 (Jason, 15 Dec 2026: navy is discontinued; Studio moves to the design system 2.0,
-// DESIGN-2026.md; spec docs/superpowers/specs/2026-12-15-brand-2026-mapping.md). tool/brand/brand.md is the video adaptation every
-// project copies as brimm/brand.md, and tool/brand/fonts holds its Google Fonts files.
+// DESIGN-2026.md; spec docs/superpowers/specs/2026-12-15-brand-2026-mapping.md). Since the style comes from one file (spec
+// 2026-12-15-style-from-design-file-design), every project holds the design file itself as brimm/design.md, and tool/brand/brand.md is
+// Studio's own rules for video beside it, by the colours' jobs; tool/brand/design-builtin.md is the design Studio carries, and
+// tool/brand/fonts holds its Google Fonts files.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { brandColours } from "../reel-kit-style.js";
+import { brandText } from "../project.js";
+import { paletteOf } from "../reel-kit-style.js";
 import { BOARD_RULES, SHOWCASE_NOTE, brandBoard } from "../style-board.js";
+import { BUILT_IN_DESIGN } from "./designs.js";
 
 const BRAND = join(dirname(fileURLToPath(import.meta.url)), "..", "brand");
 const brand = readFileSync(join(BRAND, "brand.md"), "utf8");
+const builtIn = readFileSync(join(BRAND, "design-builtin.md"), "utf8");
 const flat = brand.replace(/\s+/g, " ");
 const section = (from, to) => brand.slice(brand.indexOf(from), to ? brand.indexOf(to, brand.indexOf(from)) : undefined);
 
-describe("brand.md, version 2.0", () => {
-  it("has the palette of DESIGN-2026, by name and hex, and no colour of version 1.0", () => {
-    assert.deepEqual(brandColours(brand), {
+describe("the design built into Studio, version 2.0", () => {
+  it("has the palette of DESIGN-2026, by name and hex, and no row of a colour of version 1.0", () => {
+    const palette = {
       Evergreen: "#173B32",
       Pine: "#314F45",
       Sage: "#ABBAAE",
@@ -27,59 +32,72 @@ describe("brand.md, version 2.0", () => {
       Plum: "#675A7C",
       Peach: "#D9A992",
       White: "#FFFFFF"
-    });
+    };
+    assert.deepEqual(paletteOf(builtIn), palette);
+    assert.deepEqual(paletteOf(), palette, "her Reel Kit style's lines name colours by the same palette");
     for (const old of ["Navy", "Sand", "Dune", "Mist", "Fog", "Light gray", "Dew", "Smoke", "Sand on light"]) {
-      assert.doesNotMatch(brand, new RegExp(`^\\| ${old} \\|`, "m"), `${old} is still a row`);
+      assert.doesNotMatch(builtIn, new RegExp(`^\\| ${old} \\|`, "m"), `${old} is still a row`);
     }
-    for (const hex of ["#1F2D42", "#C1AD97", "#CEBEAC", "#E8E3DA", "#5C6D7E", "#9EA9B2", "#CED3D6", "#F8F7F5", "#8A7358"]) {
-      assert.ok(!brand.toUpperCase().includes(hex), `${hex} is still in brand.md`);
+  });
+});
+
+describe("brand.md: Studio's rules for video, by the colours' jobs", () => {
+  it("names no colour by its value or by the palette's names, and leaves the colours, the type and the look to design.md", () => {
+    assert.doesNotMatch(brand, /#[0-9A-Fa-f]{6}\b/);
+    for (const name of ["Evergreen", "Pine", "Sage", "Cream", "Lilac", "Lavender", "Plum", "Peach", "Navy", "Mist", "Fog", "Dune"]) {
+      assert.doesNotMatch(brand, new RegExp(`\\b${name}\\b`), `${name} is named`);
     }
-    assert.match(flat, /Evergreen carries the words/);
-    assert.match(flat, /navy is discontinued/i);
+    assert.match(flat, /The BRIMM's design system is `design\.md`, beside this file: the colours, the typefaces, the logos and the look all come from it\./);
+    assert.match(flat, /Where the two meet, for video, these rules win: captions are never `design\.md`'s Small style, nothing is loaded from Google Fonts or anywhere else on the network/);
   });
 
-  it("gives version 2.0's words on colour: its Yes pairs, its Never list, and words over the picture", () => {
-    const words = section("### Words on colour", "## Typefaces");
-    for (const pair of ["Evergreen on Cream (10.7)", "Pine on Cream (7.9)", "Plum on Cream (5.5)", "Cream on Evergreen (10.7)", "Lavender on Evergreen (5.6)"]) {
-      assert.ok(words.includes(pair), pair);
-    }
-    assert.match(words, /Lavender, Peach or Sage words on Cream or Lilac/);
-    assert.match(words, /White or Cream words on Lavender, Peach or Sage/);
-    assert.match(words, /white words with a soft shadow \(`rgba\(23, 59, 50, 0\.45\)`\), or Evergreen words on a square Cream box/);
-    assert.match(words, /Never Lavender, Peach, Sage or Plum words over the picture/);
+  it("gives the words on colour by job: the Yes pairs, the large words, the Never list, and words over the picture", () => {
+    const words = section("## Words on colour", "## Type on video");
+    assert.match(words, /at least 4\.5 to 1/);
+    assert.match(words, /\*\*Yes:\*\* `text` words on `background`, `surface-soft`, `accent` or `notice`\./);
+    assert.match(words, /`on-primary`, `background` or `surface-soft` words on `primary`\./);
+    assert.match(words, /On `background-dark`: `text-dark`, `text-muted-dark` for secondary words, and `text-accent-dark`/);
+    assert.match(words, /\*\*Large words only\*\* \(a headline, never a caption\): `text-muted-dark`, `notice` or `accent` words on `surface-soft-dark`\./);
+    assert.match(words, /\*\*Never:\*\* `accent`, `notice`, `line` or `text-muted-dark` words on `background` or `surface-soft`/);
+    assert.match(words, /white words with a soft shadow \(`text-shadow: 0 1px 12px \{\{shadow\}\}`, the `text` colour at 45%\), or `text` words on a square box of `background`/);
+    assert.match(words, /Never `accent`, `notice`, `text-muted-dark` or `text-accent` words over the picture\./);
   });
 
-  it("sets headlines in Bodoni Moda, sentence case, never below 20px, and Josefin Sans for everything else, never italic", () => {
-    const type = section("## Typefaces", "## Logos");
-    assert.match(type, /Bodoni Moda/);
-    for (const w of [400, 500, 600]) assert.ok(type.includes(`BodoniModa-normal-${w}.ttf`), `the typeface table omits Bodoni Moda ${w}`);
-    assert.match(type, /never below 20px/);
-    assert.match(type, /Josefin Sans is never italic/);
-    assert.doesNotMatch(type, /Josefin Sans Regular Italic|400-italic/);
-    assert.match(type, /\| Headline \| Bodoni Moda Medium 500 \| Sentence case \| None \|/);
-    assert.match(type, /\| Display \| Bodoni Moda Regular 400 \|/);
-    assert.match(type, /\| Section \| Bodoni Moda Semibold 600 \|/);
-    assert.match(type, /\| Stat \| Bodoni Moda Semibold 600 \|/);
-    assert.match(type, /\| Caption \| Josefin Sans Medium \| As spoken \| None \|/);
-    assert.match(type, /\| Label \| Josefin Sans Medium \| Small capitals \| 0\.20 em \|/);
-    assert.match(type, /Allison[^\n]*1\.5em of the headline/);
-    assert.match(type, /never below 40px/);
-    assert.match(type, /Cream, Lilac, Sage, Evergreen or Pine/);
-    assert.match(type, /Sallie Ogden in Bodoni Moda/);
+  it("works the soft shadow out of the design's text colour, so the built-in design's is version 2.0's", () => {
+    const text = brandText(BUILT_IN_DESIGN);
+    assert.ok(text.includes("`text-shadow: 0 1px 12px rgba(23, 59, 50, 0.45)`"));
+    assert.ok(!text.includes("{{") && !text.includes("}}"));
+    assert.equal(text, brand.replaceAll("{{shadow}}", "rgba(23, 59, 50, 0.45)"));
   });
 
-  it("has Evergreen logos on light grounds and keeps the circles sparing", () => {
-    const logos = section("## Logos", "## Shapes");
-    assert.match(logos, /Evergreen on light grounds \(Cream, Lilac, Sage, Lavender or Peach\); white on Evergreen, Pine or Plum, or over the picture/);
-    assert.doesNotMatch(logos, /navy/i);
+  it("sizes type for the frame, never sets Bodoni Moda below 20px or in italic, and never slants Josefin Sans", () => {
+    const type = section("## Type on video", "## Captions").replace(/\s+/g, " ");
+    assert.match(type, /never from Google Fonts or anywhere else on the network, and never an `@import` or a `<link>` to fetch one/);
+    assert.match(type, /`design\.md`'s sizes are for a web page: on a video frame, 1080 across or more, type is set far larger\./);
+    assert.match(type, /\*\*Bodoni Moda is never set below 20px\*\*/);
+    assert.match(type, /\*\*No Bodoni Moda italic\.\*\* Studio carries no italic file, so a style `design\.md` sets in italic \(its subtitle, a pull quote\) is set upright in Josefin Sans Regular instead\. Never slant a face: Josefin Sans is never italic\./);
+    assert.match(type, /Allison[^.]* at 1\.5em of the headline, never below 40px, never in capitals and never a sentence/);
+    assert.match(type, /\*\*A lower third:\*\* Sallie Ogden in the headline style/);
   });
 
-  it("has square corners, Lavender lines and the version 2.0 grounds", () => {
-    const shapes = section("## Shapes");
-    assert.match(shapes, /square corners \(0px\)/);
-    assert.match(shapes, /Lavender on Cream, Evergreen or Pine; Evergreen on Lilac; Cream on Pine/);
-    assert.match(shapes, /Cream, Lilac or Sage; Evergreen for a title card; Pine for a dark section/);
+  it("keeps Studio's own rules: the name, drawn and clip captions, the upright frame, logos, graphics, end cards, and HeyGen and AI", () => {
+    assert.match(flat, /\*\*The name on screen is Sallie Ogden\.\*\* Never "Sallie Holder"/);
+    assert.match(flat, /"Brim" or "brim" is BRIMM/);
+    const captions = section("## Captions", "## Upright frames").replace(/\s+/g, " ");
+    assert.match(captions, /one word at a time, each word as it is said, in Josefin Sans Medium, as spoken, with BRIMM in capitals: never `design\.md`'s Small style or its size/);
+    assert.match(captions, /A session clip keeps the rule for captions its own notes give\./);
+    assert.match(section("## Upright frames", "## Logos"), /Captions go in the band from 70% to 82% down \(1344 px to 1574 px\)\./);
+    const logos = section("## Logos", "## Shapes").replace(/\s+/g, " ");
+    assert.match(logos, /The logos chosen for this project are in `assets\/logos\/`, where it has them; their names say which mark and which colour\. Never a logo from anywhere else\./);
+    assert.match(logos, /Which colour of logo goes on which ground is as `design\.md` says\./);
+    const shapes = section("## Shapes").replace(/\s+/g, " ");
+    assert.match(shapes, /\*\*Graphics\*\* show things and words, never people\./);
+    assert.match(shapes, /square corners, as `design\.md` says/);
     assert.doesNotMatch(shapes, /rounded/i);
+    assert.match(flat, /No AI avatar, no lip-sync, and no AI-generated Sallie, her face or her voice/);
+    assert.match(flat, /Every AI-generated voice carries YouTube's altered or synthetic label\./);
+    assert.match(flat, /A session clip never uses HeyGen's features\./);
+    assert.match(flat, /Nothing is rendered in the cloud\./);
   });
 });
 
@@ -99,11 +117,11 @@ describe("the brand's Bodoni Moda files", () => {
 
 describe("brand.md's last words of version 2.0 (review, 15 Dec)", () => {
   it("gives Allison in lower case only, as DESIGN-2026's Script style does", () => {
-    assert.match(brand, /\| Accent \| Allison \| Lower case \| None \|/);
+    assert.match(flat, /\*\*Allison\*\* is a script accent: a word or two beside a headline, at 1\.5em of the headline, never below 40px, never in capitals/);
     assert.doesNotMatch(brand, /title case/i);
   });
   it("says where each typeface's files come from: Josefin Sans' are the @fontsource package's, not Google Fonts' own", () => {
-    const type = section("## Typefaces", "### Text styles");
+    const type = section("## Type on video", "## Captions");
     assert.doesNotMatch(type, /All three are from Google Fonts/);
     assert.match(type.replace(/\s+/g, " "), /Josefin Sans as the @fontsource\/josefin-sans 5\.3\.0 package's WOFF2 files/);
   });

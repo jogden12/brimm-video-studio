@@ -11,8 +11,10 @@
 //     PR H1 and H2);
 //   - the notes for the agent, CLAUDE.md and AGENTS.md: BRIMM's rules first, then what the project is, then HyperFrames' own
 //     guidance without what the rules forbid (5.4);
-//   - the brand pack (tool/brand/): the brand's rules (version 2.0), Bodoni Moda, Josefin Sans and Allison; and the logos chosen, from the
-//     Assets folder.
+//   - the style (spec 2026-12-15-style-from-design-file-design, "What a new project gets"): the design it is made with, byte for byte
+//     (brimm/design.md, as design-store.js currentDesign read it), Studio's own rules for video (brimm/brand.md, from tool/brand/brand.md,
+//     by the colours' jobs), the files of the typefaces its typography uses that Studio carries (tool/brand/fonts/), its ground and its
+//     headings' typeface on the page; and the logos chosen, from the Assets folder.
 // A Reel's project (plan PR 5, architecture 4.3) is a stretch of the recording as a project of its own: its video is that stretch,
 // cut by workcopy.js; its transcript.json holds the recording's words in the stretch on the stretch's own clock (reelWords), and
 // brimm/facts.json says where the stretch starts in the recording; it has no cut or Reel suggestions; it has brimm/graphic-cues.json,
@@ -28,12 +30,13 @@
 //
 // writeProject puts a file set on disk whole or not at all. It is made in the run's own folder, the working copy is renamed into
 // it last, and the whole folder is renamed into place, so that no project ever holds a half-written video (5.7). Everything else
-// here is pure, but for reading the brand pack's guide when this file is loaded.
+// here is pure, but for reading Studio's rules for video and its built-in design when this file is loaded.
 import { randomUUID } from "node:crypto";
 import * as nodeFs from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { clockText, heardWords, insideTheirTime } from "./clock.js";
+import { checkDesign, readDesign, rgba } from "./design-file.js";
 import { spelled } from "./final-transcript.js";
 import { COMMANDS, settingsFor } from "./hyperframes.js";
 import { fileSafe, shortId } from "./names.js";
@@ -56,8 +59,8 @@ const KINDS = ["main", "reel", "clip"];
     are the latin ones of @fontsource/josefin-sans 5.3.0. Allison stands in for the guide's script, Sinthya (Jason, 2026-10-28); its
     file is Google Fonts' own (github.com/google/fonts, ofl/allison/Allison-Regular.ttf, sha256
     990750bc970472808cef2fceaed3424c922e781aee99e57907a68a9932d3a066). All three are under the SIL Open Font License, whose texts
-    are beside them. */
-export const FONTS = Object.freeze([
+    are beside them. A project holds those of them its design's typography uses (fontsFor). */
+export const HELD_FONTS = Object.freeze([
   { file: "BodoniModa-normal-400.ttf", family: "Bodoni Moda", weight: 400, style: "normal", format: "truetype" },
   { file: "BodoniModa-normal-500.ttf", family: "Bodoni Moda", weight: 500, style: "normal", format: "truetype" },
   { file: "BodoniModa-normal-600.ttf", family: "Bodoni Moda", weight: 600, style: "normal", format: "truetype" },
@@ -67,8 +70,13 @@ export const FONTS = Object.freeze([
   { file: "Allison-Regular.ttf", family: "Allison", weight: 400, style: "normal", format: "truetype" }
 ].map((font) => Object.freeze(font)));
 
-/** The brand's rules for the agent, as every project carries them in brimm/brand.md. */
-const BRAND = nodeFs.readFileSync(own("./brand/brand.md"), "utf8");
+/** Studio's own rules for video (tool/brand/brand.md), as every project carries them in brimm/brand.md (brandText): by the colours' jobs, with
+    the one value that is worked out from the design written `{{shadow}}`. */
+const BRAND_RULES = nodeFs.readFileSync(own("./brand/brand.md"), "utf8");
+/** The design built into Studio (tool/brand/design-builtin.md: DESIGN-2026.md as of 15 Dec 2026), as read ({ data, body }): what a page is
+    made with when it is given no design, and what sharedRules names the typefaces by in a Reel Kit edit's notes, always. A project is made
+    with the design it is given (projectFiles), as design-store.js currentDesign reads it. */
+const BUILT_IN = readDesign(nodeFs.readFileSync(own("./brand/design-builtin.md"), "utf8"));
 /** The GSAP that the pinned `init` loads from the network (3.14.2), kept here so that a project never fetches it. The pin file
     holds its version and checksum. */
 const GSAP = own("./vendor/gsap.min.js");
@@ -117,6 +125,124 @@ export function reelCrop(facts, track) {
   return { at, found, position: uprightPosition(facts, at), across: shownWidth(facts) > UPRIGHT.width };
 }
 
+// --- The style: the design a project is made with (spec 2026-12-15-style-from-design-file-design) ---
+
+/** The fallbacks a page names after each family Studio carries: what it shows if the family's file cannot be read. */
+const HELD_FALLBACKS = new Map([["Bodoni Moda", "Georgia, serif"], ["Josefin Sans", "sans-serif"], ["Allison", "cursive"]]);
+/** CSS's own generic families, which a page may name as they are. */
+const GENERIC_FAMILIES = new Set(["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "emoji", "math", "fangsong"]);
+/** A font's name as a page may name it: letters, figures, spaces, hyphens and full stops, and nothing that could end the page's style. */
+const FONT_NAME = /^[A-Za-z0-9][A-Za-z0-9 .-]*$/;
+
+/** The family as HELD_FONTS spells it, for a name given in any case and with spaces around it (as design-sync.js matches them), or the
+    name as given for a family Studio does not carry. */
+function heldName(family) {
+  const wanted = family.trim().toLowerCase();
+  return HELD_FONTS.find((font) => font.family.toLowerCase() === wanted)?.family ?? family;
+}
+
+/** The file Studio holds of `family`, in any case, nearest `weight` (of two as near, the heavier), or null for a family it does not carry. */
+function nearestHeld(family, weight) {
+  const held = heldName(family);
+  let nearest = null;
+  for (const font of HELD_FONTS) {
+    if (font.family !== held) continue;
+    const off = Math.abs(font.weight - weight);
+    const was = nearest === null ? Infinity : Math.abs(nearest.weight - weight);
+    if (off < was || (off === was && font.weight > nearest.weight)) nearest = font;
+  }
+  return nearest;
+}
+
+/** The stack the design's prose gives a family Studio does not carry, after the family itself: DESIGN-2026 writes its stacks in backticks
+    ("`'Bodoni Moda', 'Bodoni 72', 'Didot', Georgia, serif`"), and the first one that starts with the family is its. Each name is written as a
+    page writes it: in double quotes, but for a generic family or a one-word name the design wrote bare. None when the prose gives no stack for
+    it, or names in it that are not a font's. */
+function designStack(body, family) {
+  for (const [, span] of String(body ?? "").matchAll(/`([^`\n]+)`/g)) {
+    const names = span.split(",").map((name) => name.trim());
+    const bare = (name) => name.replace(/^(['"])(.*)\1$/, "$2");
+    if (names.length < 2 || bare(names[0]) !== family) continue;
+    const rest = names.slice(1);
+    if (!rest.every((name) => FONT_NAME.test(bare(name)))) return [];
+    return rest.map((name) => (GENERIC_FAMILIES.has(name) || (name === bare(name) && /^[A-Za-z][A-Za-z-]*$/.test(name)) ? name : `"${bare(name)}"`));
+  }
+  return [];
+}
+
+/** A family as a page's CSS names it: a family Studio carries, then Studio's own fallbacks for it; a family it does not, the design's own stack
+    for it alone, without the family (no file of the project holds it, so every Mac shows the same), or sans-serif when the design gives none. */
+function familyCss(family, body) {
+  const held = nearestHeld(family, 400)?.family;
+  if (held) return `"${held}", ${HELD_FALLBACKS.get(held) ?? "sans-serif"}`;
+  const stack = designStack(body, family);
+  return stack.length ? stack.join(", ") : "sans-serif";
+}
+
+/** The font files a design's typography takes (spec 2026-12-15-style-from-design-file-design, "Fonts"), and what falls back. Each style of the
+    design's front matter (`data`) names a family and a weight: a family Studio carries takes its file of that weight, or of the nearest weight
+    it holds; a style set in italic (or any slant) takes no file, as Studio carries upright faces only; a family Studio does not carry takes none.
+    `fonts` are HELD_FONTS' entries, in their order, each once. `notes` say, once each, what falls back: a weight, a slant, or a family and the
+    stack the page shows in its place (the design's own, from its prose `body`, when it gives one). */
+export function fontsFor(data, body = "") {
+  const typography = data !== null && typeof data === "object" && data.typography !== null && typeof data.typography === "object" ? data.typography : {};
+  const taken = new Set();
+  const notes = [];
+  const note = (line) => {
+    if (!notes.includes(line)) notes.push(line);
+  };
+  for (const [name, style] of Object.entries(typography)) {
+    if (style === null || typeof style !== "object" || typeof style.fontFamily !== "string" || !style.fontFamily.trim()) continue;
+    const family = heldName(style.fontFamily);
+    const weight = Number.isInteger(style.fontWeight) ? style.fontWeight : 400;
+    const font = nearestHeld(family, weight);
+    if (font === null) note(`${family} is not carried by Studio: the page falls back to ${familyCss(family, body).replace(/"/g, "")}.`);
+    else if (style.fontStyle !== undefined && style.fontStyle !== "normal") note(`${family} ${style.fontStyle} is not carried by Studio: the design's ${name} style is set upright, as \`brimm/brand.md\` says.`);
+    else {
+      if (font.weight !== weight) note(`${family} ${weight} is not carried by Studio: the page uses its nearest weight, ${font.weight}.`);
+      taken.add(font);
+    }
+  }
+  return { fonts: HELD_FONTS.filter((font) => taken.has(font)), notes };
+}
+
+/** The style a project was made with, as its notes name it: the design's name and the first 8 of its sha256 ("DESIGN-2026.md d1671748"). */
+export const styleStamp = (design) => `${design.name} ${design.sha256.slice(0, 8)}`;
+
+/** Studio's rules for video as a project made with `design` holds them (brimm/brand.md): tool/brand/brand.md, by the colours' jobs, with the soft
+    shadow under white words over the picture worked out from the design's `text` colour, at 45%. */
+export const brandText = (design) => BRAND_RULES.replaceAll("{{shadow}}", rgba(design.data.colors.text, 0.45));
+
+/** What a page takes from its design (`{ data, body }`): the @font-face rules of the files its typography uses (fontsFor), its ground
+    (`background`), the typeface of the page's words (the `body` style's family, at Regular, or the nearest weight Studio holds of it), and its
+    headings: h1 to h3 in the `headline` style's typeface and weight, h3 at the `section` style's weight in that typeface, as the brand sets
+    headlines (sentence case, no added tracking, the weight going up as the size comes down). A weight Studio lacks is its nearest. Bodoni Moda
+    is never below 20px, so h3 never is (its own 1.17em is 18.7px on a 16px page). */
+function pageStyle({ data, body }) {
+  const { headline, section, body: words } = data.typography;
+  const weightIn = (family, weight) => nearestHeld(family, weight)?.weight ?? weight;
+  const face = (f) => `      @font-face { font-family: "${f.family}"; src: url("assets/fonts/${f.file}") format("${f.format}"); font-weight: ${f.weight}; font-style: ${f.style}; }`;
+  return {
+    faces: fontsFor(data, body).fonts.map(face).join("\n"),
+    ground: data.colors.background,
+    words: `      body {
+        font-family: ${familyCss(words.fontFamily, body)};
+        font-weight: ${weightIn(words.fontFamily, 400)};
+      }`,
+    headings: `      h1,
+      h2,
+      h3 {
+        font-family: ${familyCss(headline.fontFamily, body)};
+        font-weight: ${weightIn(headline.fontFamily, headline.fontWeight)};
+        letter-spacing: 0;
+      }
+      h3 {
+        font-weight: ${weightIn(headline.fontFamily, section.fontWeight)};
+        font-size: max(20px, 1.17em);
+      }`
+  };
+}
+
 /** The page of a project (5.2): one composition, "main", as long as the working copy, with the working copy as its one video,
     of the working copy's size; GSAP from the project's vendor/ folder and the brand's typefaces from its assets/fonts/, so that
     nothing is loaded from the network (F4). Its structure is the golden's: the same attributes on the root and on the video, and
@@ -125,15 +251,17 @@ export function reelCrop(facts, track) {
     A Reel's page (`crop`, reelCrop's) is upright instead: the composition is 1080 by 1920 whatever the working copy's size, its
     portrait resolution, viewport and body included, and the video still fills it (`object-fit: cover`), placed by `object-position`
     so that the speaker is in the middle (the export shows the same crop: HyperFrames' runtime and renderer read the video's
-    object-fit and object-position). Given no crop, the page is the working copy's own shape, byte for byte as it always was. */
-export function indexHtml(facts, crop = null) {
+    object-fit and object-position). Given no crop, the page is the working copy's own shape, byte for byte as it always was.
+    Its typefaces and its headings are the `design`'s (pageStyle), the design built into Studio when it is given none; its ground stays black,
+    behind the video. */
+export function indexHtml(facts, crop = null, design = BUILT_IN) {
   const picture = { width: Math.round(Number(facts?.width)), height: Math.round(Number(facts?.height)) };
   if (!(picture.width > 0 && picture.height > 0 && Number(facts?.seconds) > 0)) throw new Error("indexHtml: the working copy's facts need its width, height and seconds");
   const { width, height } = crop ? UPRIGHT : picture;
   const placed = crop ? `; object-position: ${Number.isFinite(crop.position) ? crop.position : 50}% 50%` : "";
   const length = secondsText(facts.seconds);
   const shape = width > height ? "landscape" : width < height ? "portrait" : "square";
-  const faces = FONTS.map((f) => `      @font-face { font-family: "${f.family}"; src: url("assets/fonts/${f.file}") format("${f.format}"); font-weight: ${f.weight}; font-style: ${f.style}; }`);
+  const style = pageStyle(design);
   return `<!doctype html>
 <html lang="en" data-resolution="${shape}">
   <head>
@@ -141,7 +269,7 @@ export function indexHtml(facts, crop = null) {
     <meta name="viewport" content="width=${width}, height=${height}" />
     <script src="vendor/gsap.min.js"></script>
     <style>
-${faces.join("\n")}
+${style.faces}
       * {
         margin: 0;
         padding: 0;
@@ -155,11 +283,8 @@ ${faces.join("\n")}
         overflow: hidden;
         background: #000;
       }
-      body {
-        font-family: "Josefin Sans", sans-serif;
-        font-weight: 400;
-      }
-${HEADINGS}
+${style.words}
+${style.headings}
     </style>
   </head>
   <body>
@@ -194,39 +319,22 @@ ${HEADINGS}
 `;
 }
 
-/** The Cream of the brand (brand.md, version 2.0): the usual background, and an explainer's page. */
-const CREAM = "#F4EFE6";
-
-/** A page's headings, as the brand sets headlines (brand.md, version 2.0): Bodoni Moda, sentence case, with no added tracking. Its
-    weight goes up as its size comes down, so a section title (h3) is Semibold, and Bodoni Moda is never below 20px (h3's own 1.17em is
-    18.7px on a 16px page). */
-const HEADINGS = `      h1,
-      h2,
-      h3 {
-        font-family: "Bodoni Moda", Georgia, serif;
-        font-weight: 500;
-        letter-spacing: 0;
-      }
-      h3 {
-        font-weight: 600;
-        font-size: max(20px, 1.17em);
-      }`;
-
 /** The voice an explainer's page plays, as the project names it: the working copy of the voiceover, moved in as the recording is (projectFiles). */
 export const VOICEOVER = "media/voiceover.m4a";
 
 /** The page of an explainer (PR H6): graphics and words on screen over a voice, with no video of her. It is one composition, "main", upright, 1080 by
-    1920 whatever the facts say of the voice, on the brand's Cream background, with the brand's typefaces and GSAP from the project's own folders (as
+    1920 whatever the facts say of the voice, on the design's ground (`background`), with its typefaces and GSAP from the project's own folders (as
     indexHtml's page, so that nothing is loaded from the network), and one paused timeline registered under the root's id. `facts` need the length of
     the voice in `seconds` (the working copy's, or for a voice not made yet the length of the teleprompter script). With `voiceover` the page plays
     the voiceover from the start: one `<audio>` element, as long as the page, the voice's media in media/voiceover.m4a. Without it the page holds
-    no media element at all, for the voice the app's agent makes in the project (`plan … voice` takes it from assets/ once it is made). */
-export function explainerHtml(facts, { voiceover = false } = {}) {
+    no media element at all, for the voice the app's agent makes in the project (`plan … voice` takes it from assets/ once it is made). Its
+    `design` is the one the project is made with (pageStyle), the design built into Studio when it is given none. */
+export function explainerHtml(facts, { voiceover = false, design = BUILT_IN } = {}) {
   const seconds = Number(facts?.seconds);
   if (!(seconds > 0)) throw new Error("explainerHtml: the facts need the voice's seconds");
   const { width, height } = UPRIGHT;
   const length = secondsText(seconds);
-  const faces = FONTS.map((f) => `      @font-face { font-family: "${f.family}"; src: url("assets/fonts/${f.file}") format("${f.format}"); font-weight: ${f.weight}; font-style: ${f.style}; }`);
+  const style = pageStyle(design);
   const voice = voiceover ? `\n      <audio id="voiceover" src="${VOICEOVER}" data-start="0" data-duration="${length}" data-track-index="0" data-volume="1"></audio>` : "";
   return `<!doctype html>
 <html lang="en" data-resolution="portrait">
@@ -235,7 +343,7 @@ export function explainerHtml(facts, { voiceover = false } = {}) {
     <meta name="viewport" content="width=${width}, height=${height}" />
     <script src="vendor/gsap.min.js"></script>
     <style>
-${faces.join("\n")}
+${style.faces}
       * {
         margin: 0;
         padding: 0;
@@ -247,13 +355,10 @@ ${faces.join("\n")}
         width: ${width}px;
         height: ${height}px;
         overflow: hidden;
-        background: ${CREAM};
+        background: ${style.ground};
       }
-      body {
-        font-family: "Josefin Sans", sans-serif;
-        font-weight: 400;
-      }
-${HEADINGS}
+${style.words}
+${style.headings}
     </style>
   </head>
   <body>
@@ -277,16 +382,17 @@ ${HEADINGS}
 `;
 }
 
-/** The page of a planned script before its recording (the bridge): landscape, 1920 by 1080, the brand's Cream background, with the brand's
+/** The page of a planned script before its recording (the bridge): landscape, 1920 by 1080, on the design's ground (`background`), with its
     typefaces and GSAP from the project's own folders, one paused timeline, and no media. `facts` need `seconds` (the teleprompter's estimated
-    length). The agent builds the video here; the recording goes in later. */
-export function scriptHtml(facts) {
+    length). The agent builds the video here; the recording goes in later. Its `design` is the one the project is made with (pageStyle), the
+    design built into Studio when it is given none. */
+export function scriptHtml(facts, design = BUILT_IN) {
   const seconds = Number(facts?.seconds);
   if (!(seconds > 0)) throw new Error("scriptHtml: the facts need the script's seconds");
   const width = 1920;
   const height = 1080;
   const length = secondsText(seconds);
-  const faces = FONTS.map((f) => `      @font-face { font-family: "${f.family}"; src: url("assets/fonts/${f.file}") format("${f.format}"); font-weight: ${f.weight}; font-style: ${f.style}; }`);
+  const style = pageStyle(design);
   return `<!doctype html>
 <html lang="en" data-resolution="landscape">
   <head>
@@ -294,7 +400,7 @@ export function scriptHtml(facts) {
     <meta name="viewport" content="width=${width}, height=${height}" />
     <script src="vendor/gsap.min.js"></script>
     <style>
-${faces.join("\n")}
+${style.faces}
       * {
         margin: 0;
         padding: 0;
@@ -306,13 +412,10 @@ ${faces.join("\n")}
         width: ${width}px;
         height: ${height}px;
         overflow: hidden;
-        background: ${CREAM};
+        background: ${style.ground};
       }
-      body {
-        font-family: "Josefin Sans", sans-serif;
-        font-weight: 400;
-      }
-${HEADINGS}
+${style.words}
+${style.headings}
     </style>
   </head>
   <body>
@@ -705,8 +808,9 @@ const GRAPHIC_CUES_RULE = `${CUES_RULE}${REFERENCES_SENTENCE}`;
 /** The rule for the footage cues of a video made from a plan (PR H5b; Jason and A1: "Full cutaway is fine"), in its main project's notes right after the
     rule for graphic cues, and in no other project's: a cue of kind `b-roll` or `screen` shows the footage she filmed for it, a video in media/ with no
     sound, which she takes as she takes a graphic. A cue whose material is not in media/ has no footage yet, or waits for her client's agreement
-    (footage.js mayGoIn), and is never built. */
-const FOOTAGE_RULE = "- **Footage cues.** A cue whose kind is `b-roll` or `screen` shows footage she filmed for it: its `material`, a video in `media/` with no sound. When she takes it, put that video at the cue's words for its `seconds`, muted, as a full cutaway over the recording, and keep the recording's sound. Wide footage fills the frame. Upright footage goes in the middle as a square-cornered panel on a plain Cream background, hiding the recording for those seconds. A cue whose `material` is not in `media/` has no footage yet, or waits for her client's agreement: tell her, and never build it.";
+    (footage.js mayGoIn), and is never built. Upright footage's panel is on a plain ground of the design's `background` colour, named as the design
+    names it (lookOf). */
+const footageRule = (look) => `- **Footage cues.** A cue whose kind is \`b-roll\` or \`screen\` shows footage she filmed for it: its \`material\`, a video in \`media/\` with no sound. When she takes it, put that video at the cue's words for its \`seconds\`, muted, as a full cutaway over the recording, and keep the recording's sound. Wide footage fills the frame. Upright footage goes in the middle as a square-cornered panel on ${look.plainGround}, hiding the recording for those seconds. A cue whose \`material\` is not in \`media/\` has no footage yet, or waits for her client's agreement: tell her, and never build it.`;
 
 /** The rule an explainer's main project adds to its notes (PR H6), right after the rule for graphic cues: what the video is, and that it stays upright. */
 const EXPLAINER_RULE = "- **This explainer.** It is graphics and words on screen over a voice, with no video of her. Keep it upright, 1080 by 1920: it is exported and handed off at that size.";
@@ -785,26 +889,59 @@ const commandsRule = () => `- **Commands never run here.** Never run these Hyper
 const CUTTING_RULE = "- **Cutting.** Cut whole phrases, and only in a gap between words, where she is quiet: never in the middle of a word. Keep about a quarter of a second of quiet on each side of a join. Never leave a piece of the recording shorter than half a second between two cuts: cut it with them, or keep more. Fade the sound in and out briefly at each join, over about a hundredth of a second, so that it does not click.";
 const DONE_RULE = "- **When she is done.** Export on This Mac. Then she says \"hand it off\" in her Claude chat.";
 
+/** A design as a project's notes word it (spec 2026-12-15-style-from-design-file-design: the rules go by the colours' jobs, and names appear
+    only as the design gives them). `typefaces`: the families it sets headlines, other words and an accent in ("Bodoni Moda for headlines,
+    Josefin Sans for other words and Allison for an accent"). `text`, `ground`, `accent` and `primary`: the colours of those jobs (`text`,
+    `background`, `accent`, `primary`), each by the name the design's palette gives it (its table, "| Evergreen | `#173B32` |"), or by its job
+    where the palette names none; `plainGround`, a plain ground of the `background` colour. `fonts`: the family names of the files the project
+    holds ("Bodoni Moda, Josefin Sans and Allison"), and `notes`, fontsFor's, on what falls back. `stamp`: styleStamp, for a design read
+    from a file (a page's or sharedRules' own design has none). */
+function lookOf(design) {
+  const { data, body } = design;
+  const names = new Map();
+  for (const [, name, hex] of String(body ?? "").matchAll(/^\| ([A-Za-z][A-Za-z ]*?) \| `(#[0-9A-Fa-f]{6})`/gm)) if (!names.has(hex.toUpperCase())) names.set(hex.toUpperCase(), name);
+  const named = (job) => names.get(String(data.colors[job]).toUpperCase()) ?? null;
+  const said = (job) => named(job) ?? `\`${job}\``;
+  const roles = new Map();
+  for (const [style, role] of [["headline", "headlines"], ["body", "other words"], ["script", "an accent"]]) {
+    const family = heldName(data.typography[style].fontFamily);
+    roles.set(family, [...(roles.get(family) ?? []), role]);
+  }
+  const { fonts, notes } = fontsFor(data, body);
+  return {
+    typefaces: inWords([...roles].map(([family, of]) => `${family} for ${inWords(of)}`)),
+    text: said("text"),
+    ground: said("background"),
+    accent: said("accent"),
+    primary: said("primary"),
+    plainGround: named("background") ? `a plain ${named("background")} background` : "a plain ground of the `background` colour",
+    fonts: inWords([...new Set(fonts.map((font) => font.family))]),
+    notes,
+    stamp: typeof design.sha256 === "string" ? styleStamp(design) : null
+  };
+}
+
 /** BRIMM's rules for a project (5.4, item 1): A0's brief, the commands denied (5.5), and what each kind of project has. A short
     video's main project (`short`) has no Reels to ask for, and `app … reel` answers that a short video has none, so it is not told
     to send her to "Open Reel 2 in HyperFrames", and has no line about the Reels Studio suggests; it has one line in their place
     (SHORT_VIDEO_NO_NEW_PROJECTS). A Reel's project has a line about its own page (thisReel), from the `crop` it was made with. A
     session clip's rule about generated people is its old one (NO_GENERATED_PEOPLE), and the other kinds' is AI_PEOPLE. The main project of a video
     made from a plan (`footage`, true when projectFiles was given a list of footage, an empty one too; PR H5b) has the rule for its footage cues
-    (FOOTAGE_RULE) right after the rule for graphic cues. An explainer's main project (`explainer`, PR H6: { voice, teleprompter }) has no footage to
+    (footageRule) right after the rule for graphic cues. An explainer's main project (`explainer`, PR H6: { voice, teleprompter }) has no footage to
     show, and its cue rule is its voice's: in her own voice H1's, with the times on the voiceover's clock; in a HeyGen voice the one that says there
     are no times yet. Right after it come the rule that says what an explainer is (EXPLAINER_RULE) and, for a HeyGen voice, the rule for its voice
     (VOICE_RULE); and a HeyGen explainer's words are none yet (HEYGEN_WORDS_RULE). Every episode's project has the rule for an upright frame
     (uprightRule) right after the one about captions, which sends captions to it: in the `upright` page's own pixels ({ width, height }: a
     Reel's, an explainer's, and a main video's made from an upright recording), and as a condition when the page is not upright (null). A
-    session clip never has it. */
-function brimmRules(kind, short = false, crop = null, footage = false, explainer = null, hasMedia = true, upright = null) {
+    session clip never has it. The brand and the captions are said by the `look` of the design the project is made with (lookOf): the brand
+    rule names both files, the design's typefaces, and under it what falls back (fontsFor's notes). */
+function brimmRules(kind, short, crop, footage, explainer, hasMedia, upright, look) {
   const episode = kind !== "clip";
   const heygen = explainer !== null && explainer.voice === "heygen";
   const sallie = explainer !== null && explainer.voice === "sallie";
   const preMedia = !hasMedia;
   const cues = explainer === null
-    ? [preMedia ? SCRIPT_CUES_RULE : GRAPHIC_CUES_RULE, ...(footage ? [FOOTAGE_RULE] : [])]
+    ? [preMedia ? SCRIPT_CUES_RULE : GRAPHIC_CUES_RULE, ...(footage ? [footageRule(look)] : [])]
     : [heygen ? HEYGEN_CUES_RULE : (preMedia ? PRE_VOICE_CUES_RULE : VOICEOVER_CUES_RULE), EXPLAINER_RULE, ...(heygen ? [VOICE_RULE] : [])];
   const wordsRule = heygen ? HEYGEN_WORDS_RULE
     : preMedia && sallie ? PRE_VOICE_WORDS_RULE
@@ -824,8 +961,9 @@ function brimmRules(kind, short = false, crop = null, footage = false, explainer
     ...(kind === "main" ? [short ? SHORT_VIDEO_NO_NEW_PROJECTS : `- **Reels.** The Reels Studio suggests are in \`brimm/reel-suggestions.json\`, by their word ids. ${REELS_ARE_STUDIOS}`] : []),
     ...(kind === "reel" ? [`- **Reels.** ${REELS_ARE_STUDIOS}`, thisReel(crop)] : []),
     ...(episode ? ["- **Spellings.** Spell names in titles and captions as `brimm/spellings.json` says."] : []),
-    `- **The brand.** Follow \`brimm/brand.md\`: its colours, Bodoni Moda for headlines, Josefin Sans for other words and Allison for an accent, from \`assets/fonts/\`${episode ? ", and the logos in `assets/logos/`" : ""}. Bodoni Moda is never set below 20px. The name on screen is Sallie Ogden.`,
-    kind === "clip" ? CLIP_CAPTIONS_RULE : CAPTIONS_RULE,
+    `- **The brand.** Follow \`brimm/design.md\`, The BRIMM's design system: its colours, ${look.typefaces}${look.fonts ? ", from `assets/fonts/`" : ""}${episode ? ", and the logos in `assets/logos/`" : ""}. Follow \`brimm/brand.md\` too, Studio's rules for video: where the two meet, it wins. Bodoni Moda is never set below 20px. The name on screen is Sallie Ogden.`,
+    ...look.notes.map((note) => `  - ${note}`),
+    kind === "clip" ? CLIP_CAPTIONS_RULE : captionsRule(look),
     ...(episode ? [uprightRule(upright)] : []),
     "- **Versions.** When asked what has changed, or to go back, use `npx hyperframes history`.",
     DONE_RULE
@@ -836,8 +974,13 @@ function brimmRules(kind, short = false, crop = null, footage = false, explainer
     public/ (reel-kit-project.js reelKitNotes). Each is Studio's own projects' rule word for word (brimmRules is made of the same lines):
     the head, a draft only, on this Mac only, sharing, AI-generated people, the commands never run, cutting and when she is done. What
     names a file of Studio's own projects (transcript.json, brimm/, assets/, the link that `npx hyperframes` runs) is not here, since such
-    a project has none of them: the brand is said without its files, and versions are the app's own history. `more` are the rules of
-    its own, which come before the last. */
+    a project has none of them: the brand is said without its files, and versions are the app's own history. `more` are the rules of its
+    own, which come before the last.
+    The brand names the typefaces of the design built into Studio (BUILT_IN), which changes only with a release, and never the design
+    file's (spec 2026-12-15-style-from-design-file-design). A Reel Kit edit's look is Sallie's own Reel Kit style: it takes a new design only
+    through "Carry my style over", and it may name only the families Studio carries (decisions 5 and 8; reel-kit-style.js packFault). Its
+    notes are written again each time it is opened, so the design file's typefaces would change an edit already made without anyone
+    asking, and could name a family the edit holds no file for. */
 export function sharedRules(more = []) {
   return [
     ...RULES_HEAD,
@@ -847,7 +990,7 @@ export function sharedRules(more = []) {
     AI_PEOPLE,
     commandsRule(),
     CUTTING_RULE,
-    "- **The brand.** The BRIMM's colours, Bodoni Moda for headlines, Josefin Sans for other words and Allison for an accent. Bodoni Moda is never set below 20px. The name on screen is Sallie Ogden.",
+    `- **The brand.** The BRIMM's colours, ${lookOf(BUILT_IN).typefaces}. Bodoni Moda is never set below 20px. The name on screen is Sallie Ogden.`,
     "- **Versions.** When asked what has changed, or to go back, use the app's own history.",
     ...more,
     DONE_RULE
@@ -860,8 +1003,9 @@ const CLIP_CAPTIONS_RULE = "- **Captions.** A wide main video has no captions dr
 
 /** The rule about captions in a main video's and a Reel's notes (R8a): where there are none, that on an upright frame they go where its rule
     says (UPRIGHT_RULE, 14 December), and the one style for captions that are drawn, from brand.md: word by word, Josefin Sans (Google Fonts),
-    white with a soft shadow or Evergreen on a square Cream box (version 2.0). */
-const CAPTIONS_RULE = `- **Captions.** A wide main video has no captions drawn on it. Reels have captions. On an upright frame, captions go where the rule **Upright frame** says. Captions that are drawn, a Reel's or any she asks for, show one word at a time, each word as it is said, in Josefin Sans Medium from Google Fonts (\`assets/fonts/\`), as spoken, with BRIMM in capitals. Over the picture the words are white with a soft shadow, or Evergreen on a square Cream box. Lavender words go only on Evergreen.`;
+    white with a soft shadow, or the design's `text` colour on a square box of its `background`, with `accent` words only on `primary`, each
+    colour named as the design names it (lookOf: "Evergreen on a square Cream box"). */
+const captionsRule = (look) => `- **Captions.** A wide main video has no captions drawn on it. Reels have captions. On an upright frame, captions go where the rule **Upright frame** says. Captions that are drawn, a Reel's or any she asks for, show one word at a time, each word as it is said, in Josefin Sans Medium from Google Fonts (\`assets/fonts/\`), as spoken, with BRIMM in capitals. Over the picture the words are white with a soft shadow, or ${look.text} on a square ${look.ground} box. ${look.accent} words go only on ${look.primary}.`;
 
 /** What each of a project's files is, as its notes and its facts say. */
 const ABOUT = {
@@ -878,8 +1022,9 @@ const ABOUT = {
   "brimm/graphic-cues.json": "the graphics Studio suggests, each on the words it goes with, by word ids",
   "brimm/face-track.json": "where the faces are in this Reel, for the upright crop",
   "brimm/spellings.json": "names spelled as she spells them",
-  "brimm/brand.md": "The BRIMM's brand: colours, typefaces, logos and how to use them",
-  "assets/fonts/": "Bodoni Moda, Josefin Sans and Allison",
+  "brimm/design.md": "The BRIMM's design system as it was when this project was made: its colours, typefaces, logos and look",
+  "brimm/brand.md": "Studio's rules for video: where they meet the design system, they win",
+  "assets/fonts/": "the typefaces the design uses that Studio carries",
   "assets/logos/": "the logos chosen for this project",
   "brimm/references/": "style references she chose: follow their look, and never copy what is in them",
   "vendor/gsap.min.js": "GSAP, kept here so that nothing is fetched from the network",
@@ -911,8 +1056,9 @@ const EXPLAINER_ABOUT = {
 };
 
 /** What a file is, as a project of this kind says it: a Reel's video is a stretch of the recording, and any other project's is the
-    recording itself; a footage file is the footage of its shot; an explainer's project (`explainer`, PR H6) has the voice and the page of its own. */
-const aboutOf = (kind, path, explainer = false) => (explainer && EXPLAINER_ABOUT[path]) || (kind === "reel" && path === "media/recording.mp4" ? "the Reel's stretch of the recording, made ready for HyperFrames and not cut inside it" : ABOUT[path] ?? footageAbout(path));
+    recording itself; a footage file is the footage of its shot; an explainer's project (`explainer`, PR H6) has the voice and the page of its own;
+    the fonts are the typefaces the project holds (`fonts`, lookOf: "Bodoni Moda, Josefin Sans and Allison"). */
+const aboutOf = (kind, path, explainer = false, fonts = "") => (explainer && EXPLAINER_ABOUT[path]) || (path === "assets/fonts/" && fonts ? fonts : kind === "reel" && path === "media/recording.mp4" ? "the Reel's stretch of the recording, made ready for HyperFrames and not cut inside it" : ABOUT[path] ?? footageAbout(path));
 
 /** The line that says what a project's times are on (5.4, item 2). The main video's and a clip's video is the recording itself, so
     its clock is the recording's own. A Reel's video is a stretch of the recording (architecture 4.3), so its clock starts where
@@ -929,26 +1075,29 @@ function clockLine(kind, offset, explainer = null, hasMedia = true) {
   return `- **Its clock.** Every time in \`transcript.json\` and in \`brimm/\` is on the clock of \`media/recording.mp4\`, which starts at ${clockText(offset)} (${thousandth(offset)} seconds) into the episode's recording: this Reel is that stretch of it, and nothing was cut from the stretch.`;
 }
 
-/** What the project is (5.4, item 2): its kind, its name, its clock and its files. */
-function thisProject({ kind, what, name, offset, files, explainer = null, hasMedia = true }) {
+/** What the project is (5.4, item 2): its kind, its name, its style (the design it was made with, by its stamp: styleStamp), its clock and its
+    files. */
+function thisProject({ kind, what, name, offset, files, explainer, hasMedia, look }) {
   return [
     "# This project",
     "",
     `- **What it is:** ${what}.`,
     `- **Its name:** ${name}. HyperFrames names an export after it.`,
+    ...(look.stamp ? [`- **Its style:** The BRIMM's design as it was when this project was made, ${look.stamp}, which \`brimm/design.md\` holds.`] : []),
     clockLine(kind, offset, explainer, hasMedia),
     "- **Its files:**",
-    ...files.map((path) => `  - \`${path}\`: ${aboutOf(kind, path, explainer !== null) ?? "a file of this project"}.`)
+    ...files.map((path) => `  - \`${path}\`: ${aboutOf(kind, path, explainer !== null, look.fonts) ?? "a file of this project"}.`)
   ].join("\n");
 }
 
 /** The notes for the agent (5.4), the text of both CLAUDE.md and AGENTS.md: a session clip's own rules first, then BRIMM's rules,
-    then what the project is, then HyperFrames' own guidance without what conflicts. */
-function notesText({ kind, what, name, offset, files, guidance, short, crop, footage = false, explainer = null, hasMedia = true, upright = null }) {
+    then what the project is, then HyperFrames' own guidance without what conflicts. `look` is the design the project is made with, as the
+    notes word it (lookOf). */
+function notesText({ kind, what, name, offset, files, guidance, short, crop, footage, explainer, hasMedia, upright, look }) {
   return [
     ...(kind === "clip" ? [CLIP_RULES] : []),
-    brimmRules(kind, short, crop, footage, explainer, hasMedia, upright),
-    thisProject({ kind, what, name, offset, files, explainer, hasMedia }),
+    brimmRules(kind, short, crop, footage, explainer, hasMedia, upright, look),
+    thisProject({ kind, what, name, offset, files, explainer, hasMedia, look }),
     "# HyperFrames' own guidance\n\nWhat follows is the guidance the pinned HyperFrames ships, without what the rules above forbid.",
     hyperframesGuidance(guidance).trim()
   ].join("\n\n") + "\n";
@@ -995,6 +1144,16 @@ function explainerOf(input) {
   return e;
 }
 
+/** The design a project is made with: design-store.js currentDesign's ({ text, data, body, sha256, name, … }), whose data passes the check
+    (design-file.js checkDesign). Anything else throws, since a project is never made without its style. */
+function designOf(input) {
+  const d = input.design;
+  const whole = d !== null && typeof d === "object" && typeof d.text === "string" && typeof d.name === "string" && d.name !== "" &&
+    typeof d.sha256 === "string" && /^[0-9a-f]{64}$/.test(d.sha256) && d.data !== null && typeof d.data === "object";
+  if (!whole || checkDesign(d.data).faults.length > 0) throw new Error("projectFiles: a project needs its design, as design-store.js currentDesign gives it ({ text, data, body, sha256, name }), and one that passes the check");
+  return d;
+}
+
 /** The whole file set of a project (5.2), a Map from each path in the project to what goes there: a text, or {copy: path} for a
     file to copy, {link: path} for the link to the toolchain, or {move: path} for the working copy, which is renamed in last.
     `input` is {kind, id, facts, words, video, cli, guidance, createdAt}, and:
@@ -1021,7 +1180,7 @@ function explainerOf(input) {
     - for the main video of a video made from a plan (PR H5b), `footage` too: [{ path, from }], the copies with no sound of its b-roll and screen
       recordings that may go in (join.js footageToUse), each moved in under the name its cue gives it in media/ (`media/b-roll-2.mp4`; footageOf).
       Its `graphicCues` are then the plan's guide's, each b-roll and screen cue naming that file as its `material` whether or not the file is
-      in yet (join.js withMaterial). The list may be empty; given one, the notes have the rule for footage cues (FOOTAGE_RULE). A Reel and a
+      in yet (join.js withMaterial). The list may be empty; given one, the notes have the rule for footage cues (footageRule). A Reel and a
       clip are given no footage, whatever is handed them;
     - for the main video of an explainer (PR H6), `explainer`: { voice: "sallie" | "heygen", teleprompter }. Its page is the explainer's
       (explainerHtml), upright, and holds brimm/teleprompter.txt too. In her own voice (`sallie`) `video` is the working copy of the voiceover,
@@ -1029,7 +1188,11 @@ function explainerOf(input) {
       those of any video are. In a HeyGen voice the voice is not made yet, and the project has no media at all and no `video`, its words are none,
       and its cues have no place. Its notes say what it is (brimmRules). A Reel and a clip are given no explainer, whatever is handed them;
     - for a session's clip, `clip`, its number. A clip has no spellings, suggestions, logos or references, whatever it is given, and nothing
-      of its name or its file's is written anywhere.
+      of its name or its file's is written anywhere;
+    - for every project, its `design` (spec 2026-12-15-style-from-design-file-design), as design-store.js currentDesign gives it: the design file
+      that passed, or the last good copy, or the copy built into Studio. The project holds it byte for byte (brimm/design.md), and Studio's rules
+      for video beside it (brimm/brand.md: brandText); its page's typefaces, ground and headings are the design's (pageStyle), its fonts the files
+      of those its typography uses that Studio carries (fontsFor), and its notes name it by its stamp (styleStamp). A project without one throws.
     `facts` are the working copy's, `words` the episode's (or the clip's, with names muted), `video` the working copy's path,
     `cli` the toolchain's program (hyperframes.js cliPath), `guidance` the CLAUDE.md the pinned package ships, and `createdAt`
     the moment, as an ISO string. */
@@ -1053,9 +1216,11 @@ export function projectFiles(input) {
   const crop = kind === "reel" ? reelCrop(input.facts, track) : null;
   const references = referencesOf(input, episode);
   const footage = footageOf(input);
+  const design = designOf(input);
+  const look = lookOf(design);
 
   const files = new Map();
-  files.set("index.html", explainer !== null ? explainerHtml(input.facts, { voiceover: explainer.voice === "sallie" && hasMedia }) : hasMedia ? indexHtml(input.facts, crop) : scriptHtml(input.facts));
+  files.set("index.html", explainer !== null ? explainerHtml(input.facts, { voiceover: explainer.voice === "sallie" && hasMedia, design }) : hasMedia ? indexHtml(input.facts, crop, design) : scriptHtml(input.facts, design));
   files.set("meta.json", jsonText({ id: name, name, createdAt: input.createdAt }));
   files.set("hyperframes.json", jsonText(HYPERFRAMES_JSON));
   files.set("package.json", jsonText({ name, private: true, type: "module", scripts: SCRIPTS }));
@@ -1072,9 +1237,11 @@ export function projectFiles(input) {
   if (kind === "reel") files.set("brimm/graphic-cues.json", graphicCuesJson(namedAsHeld(reelCues(input, { placed, transcript }), references), "reel"));
   if (track) files.set("brimm/face-track.json", jsonText(track));
   if (episode) files.set("brimm/spellings.json", jsonText({ version: 1, spellings: [...HOUSE_SPELLINGS, ...(input.spellings ?? [])].map(([wrong, right]) => ({ wrong, right })) }));
-  files.set("brimm/brand.md", BRAND);
+  // The design, byte for byte, and Studio's rules for video, by the colours' jobs: where the two meet, the rules win (brand.md says so).
+  files.set("brimm/design.md", design.text);
+  files.set("brimm/brand.md", brandText(design));
   files.set("vendor/gsap.min.js", { copy: GSAP });
-  for (const font of FONTS) files.set(`assets/fonts/${font.file}`, { copy: own(`./brand/fonts/${font.file}`) });
+  for (const font of fontsFor(design.data, design.body).fonts) files.set(`assets/fonts/${font.file}`, { copy: own(`./brand/fonts/${font.file}`) });
   if (episode) for (const logo of input.logos ?? []) files.set(`assets/logos/${basename(logo)}`, { copy: logo });
   // The pictures she chose from the reference folder, to follow and never to copy (the rule's last sentence): each under the name Claude reads it by.
   for (const reference of references) files.set(`brimm/references/${projectNameOf(reference.name)}`, { copy: reference.path });
@@ -1093,14 +1260,14 @@ export function projectFiles(input) {
     version: 1, kind, name, seconds: facts.seconds, width: facts.width, height: facts.height, fps: facts.fps,
     // Where a Reel's video starts in the recording (4.3): Studio reads it back, and the notes say it.
     ...(kind === "reel" ? { reel: { n: input.part.reel, offset: input.stretch.start } } : {}),
-    files: Object.fromEntries(paths.map((path) => [path, aboutOf(kind, path, explainer !== null) ?? ""]))
+    files: Object.fromEntries(paths.map((path) => [path, aboutOf(kind, path, explainer !== null, look.fonts) ?? ""]))
   }));
   // The page is upright, 1080 by 1920, for a Reel and an explainer, and the working copy's own size for a main video made from an upright
   // recording (indexHtml's portrait); a planned script's page before its recording is wide (scriptHtml). The rule for an upright frame is
   // in each upright page's own pixels, and a condition on any other.
   const page = { width: Math.round(Number(facts?.width)), height: Math.round(Number(facts?.height)) };
   const upright = kind === "reel" || explainer !== null ? UPRIGHT : kind === "main" && hasMedia && page.width < page.height ? page : null;
-  const notes = notesText({ kind, what, name, offset: kind === "reel" ? input.stretch.start : 0, files: paths, guidance: input.guidance, short: kind === "main" && (input.short === true || explainer !== null), crop, footage: footage !== null, explainer, hasMedia, upright });
+  const notes = notesText({ kind, what, name, offset: kind === "reel" ? input.stretch.start : 0, files: paths, guidance: input.guidance, short: kind === "main" && (input.short === true || explainer !== null), crop, footage: footage !== null, explainer, hasMedia, upright, look });
   files.set("CLAUDE.md", notes);
   files.set("AGENTS.md", notes);
   return files;

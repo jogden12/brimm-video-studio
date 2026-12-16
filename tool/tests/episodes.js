@@ -12,6 +12,7 @@ import { downloadsFolder, episodeWork, episodesFolder, workFolder, writeSettings
 import { captionsOf } from "../lib.js";
 import { noProgress } from "../progress.js";
 import { probed, told } from "./fixtures.js";
+import { putDesign } from "./designs.js";
 
 /** The folder the Final Cut days saved Shares and exports into. Nothing in the tool looks there now: a file a test leaves in it is a
     leftover, which no command takes or names. */
@@ -45,6 +46,8 @@ export function setup({ machine = "Mac Studio", programs = {} } = {}) {
   const home = join(dir, "home");
   const work = join(dir, "work");
   for (const d of [episodesFolder(root), work]) mkdirSync(d, { recursive: true });
+  // The design file beside BRIMM Video in Dropbox, as each Mac reaches it: a project takes its style from it, and nothing is said of it.
+  putDesign(root);
   const said = [];
   const opened = [];
   const started = [];

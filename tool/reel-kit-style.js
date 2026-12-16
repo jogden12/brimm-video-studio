@@ -27,7 +27,8 @@ const TOOL = dirname(fileURLToPath(import.meta.url));
 export const SHIPPED_PACK = join(TOOL, "brand", "reel-kit");
 /** The brand's font files (Google Fonts TTFs: Bodoni Moda, Josefin Sans, Allison, and the OFL texts): copied into the style Reel Kit reads, never into Dropbox. */
 export const BRAND_FONTS = join(TOOL, "brand", "fonts");
-const BRAND_MD = join(TOOL, "brand", "brand.md");
+/** The design built into Studio (DESIGN-2026.md as Studio carries it), whose brand palette table names the brand's colours. */
+const BUILT_IN_DESIGN = join(TOOL, "brand", "design-builtin.md");
 /** This checkout's build (build.js): whether this is a dev Mac (the Mac Studio, which makes her pack) or an installed one. */
 const thisBuild = () => buildOf(dirname(TOOL));
 
@@ -55,12 +56,13 @@ const isBackup = (name) => name.startsWith("before ");
 const leftover = (name) => name === ".DS_Store" || name.startsWith("._");
 const TEXT = /\.(md|json|css|html|txt|js|svg)$/i;
 
-/** The font families the brand uses (version 2.0, tool/brand/brand.md): Bodoni Moda for headlines, Josefin Sans and Allison, all from Google Fonts. */
+/** The font families the brand uses (version 2.0, tool/brand/design-builtin.md): Bodoni Moda for headlines, Josefin Sans and Allison, all from Google Fonts. */
 export const FAMILIES = ["Bodoni Moda", "Josefin Sans", "Allison"];
 /** CSS's own generic families and keywords, which name no font. */
 const GENERIC = new Set(["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "emoji", "math", "fangsong", "inherit", "initial", "unset", "revert", "revert-layer"]);
-/** style.json's colour keys that hold a brand colour, and the brand.md name of each. */
-export const BRAND_KEYS = Object.freeze({ light: "Cream", dark: "Evergreen", ink: "Evergreen", accent: "Lavender", accent_on_light: "Plum" });
+/** style.json's colour keys that hold a brand colour, and the job (the semantic key in the design file's colors) whose colour each
+    takes: Reel Kit's style goes by the colours' jobs, never by the palette's names (spec 2026-12-15-style-from-design-file). */
+export const BRAND_KEYS = Object.freeze({ light: "background", dark: "primary", ink: "text", accent: "accent", accent_on_light: "text-accent" });
 const HEX = /^#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$/;
 
 // --- Her words. No line holds a path or a command. ---
@@ -88,9 +90,22 @@ const lineOf = (e, log = () => {}, root) => {
   return "Reel Kit's style could not be brought over, so it was left as it was: ask Jason.";
 };
 
-/** brand.md's colours by name (its colour table), each upper case. Shared with tests/reel-kit-pack.test.js, so one reader says what the
-    brand's colours are. */
-export function brandColours(text = readFileSync(BRAND_MD, "utf8")) {
+/** Reel Kit's brand colours in a design (design-file.js readDesign's `data`): for each style.json key of BRAND_KEYS, the colour its job
+    has in the design's colors, in capitals, as style.json holds it. A key whose job the design gives no colour is left out: Studio's
+    check of a design file asks for each of these jobs as a colour like #173B32. design-sync.js holds Reel Kit's starting style to it. */
+export function brandColours(data) {
+  const colors = data && typeof data === "object" && data.colors && typeof data.colors === "object" ? data.colors : {};
+  const out = {};
+  for (const [key, job] of Object.entries(BRAND_KEYS)) {
+    if (typeof colors[job] === "string" && colors[job].trim()) out[key] = colors[job].trim().toUpperCase();
+  }
+  return out;
+}
+
+/** A design's palette by name (its palette table's rows, `| Name | `#hex` |`; the design built into Studio, tool/brand/design-builtin.md,
+    when no text is given), each colour in capitals. Her pack's lines name a colour by it where it is one of the palette's (packLines);
+    nothing is judged by it. Shared with tests/reel-kit-pack.test.js, so one reader says what the palette's colours are. */
+export function paletteOf(text = readFileSync(BUILT_IN_DESIGN, "utf8")) {
   const out = {};
   for (const m of String(text).matchAll(/^\| ([A-Za-z][A-Za-z ]*?) \| `(#[0-9A-Fa-f]{6})`/gm)) out[m[1]] = m[2].toUpperCase();
   return out;
@@ -332,7 +347,8 @@ const toldNever = (text, index) => /["“]$|\bNever |\bno /i.test(text.slice(Mat
     file fails here), and STYLE.md and brand.css read; every font family style.json or brand.css names is Bodoni Moda, Josefin Sans or Allison,
     and Bodoni Moda is only style.json's display face, at 400, 500 or 600;
     every font file brand.css (or board/files.json) names is one tool/brand/fonts holds; no "Sallie Holder" in its text files but a
-    line saying never to use it; each style.json key that holds a brand colour holds a colour (one she changed on purpose is hers).
+    line saying never to use it; each style.json key that holds a brand colour (BRAND_KEYS, by its job in the design file) holds a
+    colour, and which colour is hers: one she changed on purpose, not the design file's, stays hers.
     `before …` folders are not looked in. Her files are never size-checked. `fonts` is a test's to give. */
 export function packFault(dir, { fonts = BRAND_FONTS } = {}) {
   const text = textOf(join(dir, "style.json"));
@@ -401,12 +417,12 @@ export function packFault(dir, { fonts = BRAND_FONTS } = {}) {
     }
   }
 
+  // Named by its key and its job in the design file, never by a palette name, which a design file may change.
   const colours = style.colors;
-  const brand = brandColours();
-  for (const [key, name] of Object.entries(BRAND_KEYS)) {
+  for (const [key, job] of Object.entries(BRAND_KEYS)) {
     const v = colours && typeof colours === "object" ? colours[key] : undefined;
     if (typeof v !== "string" || !HEX.test(v.trim())) {
-      return `Reel Kit style's colour ${key} (the brand's ${name}, ${brand[name] ?? "a hex colour"}) is not a colour like #173B32, so Reel Kit's style was left as it was.`;
+      return `Reel Kit style's colour ${key}, the design file's ${job} colour, is not a colour like #173B32, so Reel Kit's style was left as it was.`;
     }
   }
   return "";
@@ -710,7 +726,7 @@ export function backupsOf(settings) {
   }
 }
 
-/** Her pack's main lines, as she reads them: its type, its colours (by the brand's names where they are the brand's), its captions, its
+/** Her pack's main lines, as she reads them: its type, its colours (by the palette's names where they are the palette's), its captions, its
     motion and its sound. None for a style.json that does not read: packFault says why first. */
 export function packLines(dir) {
   let style;
@@ -720,7 +736,7 @@ export function packLines(dir) {
     return [];
   }
   if (!style || typeof style !== "object") return [];
-  const named = Object.fromEntries(Object.entries(brandColours()).map(([name, hex]) => [hex, name]));
+  const named = Object.fromEntries(Object.entries(paletteOf()).map(([name, hex]) => [hex, name]));
   const colour = (v) => (typeof v === "string" ? (named[v.trim().toUpperCase()] ? `${named[v.trim().toUpperCase()]} ${v}` : v) : "none");
   const font = (role, said) => {
     const f = style.fonts?.[role];

@@ -16,11 +16,13 @@ import { layoutOf, localStamp, recordFile, recordText } from "../episode.js";
 import { COPY_STEP } from "../guide.js";
 import { PIN, cliPath } from "../hyperframes.js";
 import { addRates, progressFolder } from "../progress.js";
-import { episodeWork, writeSettings } from "../settings.js";
+import { designFileOf, episodeWork, writeSettings } from "../settings.js";
+import { currentDesign } from "../design-store.js";
 import { clockAt } from "../unedited.js";
 import { workCopyKey, workCopyPaths } from "../workcopy.js";
 import { FOLDER, NAME, episodeAs, listAll, reread } from "./episodes.js";
 import { episode } from "./phase4.js";
+import { DESIGN_FIXTURE } from "./designs.js";
 /** A request for the main video's copy from `app` carries a token (--asked <n>, F3): what is asked for is compared without it (the token is open-once.test.js's). */
 const noAsked = (args) => {
   const at = args.indexOf("--asked");
@@ -929,5 +931,56 @@ describe("app: the project is named what she calls the video (spec 2026-12-14-pr
       assert.deepEqual(runsOf(t), [], where);
       t.done();
     }
+  });
+});
+
+describe("app: the style a new project takes from DESIGN-2026.md (spec 2026-12-15-style-from-design-file-design)", () => {
+  const BUILT_IN = readFileSync(new URL("../brand/design-builtin.md", import.meta.url));
+  /** The lines `app` said of the design: the file's own line, and each typeface or weight Studio does not carry. */
+  const ofTheDesign = (said) => said.filter((line) => line.includes("DESIGN-2026.md") || line.includes("not carried by Studio"));
+  const projectOf = (found, work) => join(work, reread(found).app.projects[0].name);
+
+  it("takes it from the design file beside BRIMM Video in Dropbox, byte for byte, names it in the notes, and says nothing of it", async () => {
+    const { t, found, work } = world();
+    const r = await app(t.ctx.deps, FOLDER);
+    assert.deepEqual([r.code, r.said], [0, [CHANGED_TO(), OPEN, BUTTONS]]);
+    const project = projectOf(found, work);
+    assert.deepEqual(readFileSync(join(project, "brimm", "design.md")), readFileSync(DESIGN_FIXTURE));
+    assert.ok(readFileSync(join(project, "CLAUDE.md"), "utf8").includes("- **Its style:** The BRIMM's design as it was when this project was made, DESIGN-2026.md d1671748, which `brimm/design.md` holds."));
+    t.done();
+  });
+  it("makes the project from the copy built into Studio when the file cannot be reached, and says so once", async () => {
+    const { t, found, work } = world();
+    rmSync(designFileOf({ root: t.root }));
+    const r = await app(t.ctx.deps, FOLDER);
+    assert.equal(r.code, 0, r.text);
+    assert.deepEqual(ofTheDesign(r.said), ["DESIGN-2026.md cannot be reached, so Studio uses its built-in copy."]);
+    assert.deepEqual(r.said.filter((line) => !ofTheDesign(r.said).includes(line)), [CHANGED_TO(), OPEN, BUTTONS]);
+    assert.deepEqual(readFileSync(join(projectOf(found, work), "brimm", "design.md")), BUILT_IN);
+    t.done();
+  });
+  it("makes it from this Mac's last good copy when the file fails the check, and says one line that names the file and why", async () => {
+    const { t, found, work } = world();
+    const file = designFileOf({ root: t.root });
+    // Read once while it passed, as an earlier project on this Mac read it: this Mac keeps it as its last good copy.
+    assert.equal(currentDesign({ settings: { root: t.root }, home: t.home }).source, "file");
+    writeFileSync(file, readFileSync(file, "utf8").replace('  background: "#F4EFE6"\n', ""));
+    const r = await app(t.ctx.deps, FOLDER);
+    assert.equal(r.code, 0, r.text);
+    assert.deepEqual(ofTheDesign(r.said), ["DESIGN-2026.md fails Studio's check (colors has no background), so Studio uses this Mac's last good copy of it."]);
+    assert.deepEqual(readFileSync(join(projectOf(found, work), "brimm", "design.md")), readFileSync(DESIGN_FIXTURE));
+    t.done();
+  });
+  it("says once each typeface the file names that Studio does not carry, and makes the project with its fallback", async () => {
+    const { t, found, work } = world();
+    const file = designFileOf({ root: t.root });
+    writeFileSync(file, readFileSync(file, "utf8").replace("  headline:\n    fontFamily: Bodoni Moda\n", "  headline:\n    fontFamily: Playfair Display\n"));
+    const r = await app(t.ctx.deps, FOLDER);
+    assert.equal(r.code, 0, r.text);
+    assert.deepEqual(ofTheDesign(r.said), ["Playfair Display is not carried by Studio, so videos use a fallback font for it until a release adds it."]);
+    const project = projectOf(found, work);
+    assert.equal(readFileSync(join(project, "brimm", "design.md"), "utf8"), readFileSync(file, "utf8"));
+    assert.ok(readFileSync(join(project, "CLAUDE.md"), "utf8").includes("  - Playfair Display is not carried by Studio: the page falls back to"));
+    t.done();
   });
 });

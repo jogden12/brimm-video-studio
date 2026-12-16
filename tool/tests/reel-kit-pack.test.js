@@ -1,26 +1,26 @@
 // The shipped BRIMM style pack for Reel Kit (tool/brand/reel-kit/; spec 2026-11-23 Reel Kit in Studio; plan Task 7).
-// Its colours are read from brand.md, never typed a second time here.
+// Its colours are read from the design built into Studio (tool/brand/design-builtin.md), never typed a second time here.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { brandColours } from "../reel-kit-style.js";
+import { paletteOf } from "../reel-kit-style.js";
 
 const BRAND = join(dirname(fileURLToPath(import.meta.url)), "..", "brand");
 const PACK = join(BRAND, "reel-kit");
 const read = (p) => readFileSync(p, "utf8");
-const brand = read(join(BRAND, "brand.md"));
+const design = read(join(BRAND, "design-builtin.md"));
 const style = JSON.parse(read(join(PACK, "style.json")));
 const css = read(join(PACK, "brand.css"));
 const md = read(join(PACK, "STYLE.md"));
 const board = read(join(PACK, "board", "index.html"));
 
-/** brand.md's colours, by reel-kit-style.js's reader, which packFault shares. */
-const colours = brandColours(brand);
-/** The hex in brand.md's colour table row for a name. */
+/** The built-in design's brand palette, by name, by reel-kit-style.js's reader, which her pack's lines (packLines) share. */
+const colours = paletteOf(design);
+/** The hex in the brand palette table's row for a name. */
 const row = (name) => {
-  assert.ok(colours[name], `brand.md has no row for ${name}`);
+  assert.ok(colours[name], `the built-in design has no row for ${name}`);
   return colours[name];
 };
 /** Every colour of version 1.0 (navy and sand), retired by The BRIMM's design system 2.0 (Jason, 15 Dec 2026). */

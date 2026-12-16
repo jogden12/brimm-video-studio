@@ -2,29 +2,33 @@
 // "fail:<code>" with a code of its own list (health-status.js) or "skipped:<code>", and keeps nothing of what a program printed:
 // no path, file name, episode, person's name, email or log line. Every program is reached through `deps`, so the tests give
 // stand-ins. Design: docs/superpowers/specs/2026-12-02-distribution-updates-and-checks-design.md, section 3.
+import * as nodeFs from "node:fs";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { readAccess } from "./access.js";
 import { buildOf, isInstalled } from "./build.js";
 import { AGENT_LABEL } from "./busy.js";
 import { appVersionOf } from "./chain.js";
+import { currentDesign } from "./design-store.js";
 import { isWhole, textWriter } from "./dropbox.js";
 import { runGuardCases } from "./health-guard.js";
 import { runPipeline } from "./health-pipeline.js";
-import { CHECKS, DOTTED, STATUS_SCHEMA, hourOf, hourStart, localStatusFile, readLastRun, statusFault } from "./health-status.js";
+import { ADVISORY, CHECKS, DOTTED, STATUS_SCHEMA, hourOf, hourStart, localStatusFile, readLastRun, statusFault } from "./health-status.js";
 import { UPKEEP_LABEL, upkeepCheck } from "./health-upkeep.js";
 import { homeRefusal, programHome, studioHome } from "./home.js";
 import { isMain } from "./is-main.js";
+import { kitState } from "./kit-check.js";
 import { factsFor, lockFor, sources } from "./loosened.js";
 import { fold, realOf } from "./places.js";
 import { readSetUp, unfinishedBy } from "./set-up.js";
 import { readUpkeep, updateFault } from "./upkeep-record.js";
 import { claudeState, copyFault } from "./setup/checks.js";
 import {
-  dropFolderOf, episodesFolder, readSettings, rootGone, runsFolder, settingsFile, statusFileName, studioNodeOf, studioStatusFolder, updatesOf
+  designFileOf, dropFolderOf, episodesFolder, readSettings, rootGone, runsFolder, settingsFile, statusFileName, studioNodeOf, studioStatusFolder,
+  updatesOf
 } from "./settings.js";
 import { lockBroken, studioFiles, studioFolder } from "./studio.js";
 import { findPrograms } from "./unedited.js";
@@ -272,6 +276,46 @@ export function updateCheck({ home, build }) {
   return "ok";
 }
 
+/** The flags of a file opened to write, make, cut short or add to it. */
+const WRITES = nodeFs.constants.O_WRONLY | nodeFs.constants.O_RDWR | nodeFs.constants.O_CREAT | nodeFs.constants.O_TRUNC | nodeFs.constants.O_APPEND;
+/** Whether `flags`, as openSync or readFileSync takes them, open a file only to read it: none, "r", or a number with none of WRITES. */
+const readsOnly = (flags) => flags === undefined || flags === "r" || (typeof flags === "number" && (flags & WRITES) === 0);
+/** A refusal, for a file READ_ONLY_FS would open to write. */
+const refuseWrite = () => {
+  throw new Error("Studio Check writes nothing.");
+};
+/** node:fs for reading only: the calls the design file's read and the kit's make (design-store.js, kit-check.js), each file opened
+    only to read it. What reads through it keeps nothing: a call that would change a file or a folder is not there, or is refused. */
+const READ_ONLY_FS = Object.freeze({
+  constants: nodeFs.constants,
+  openSync: (path, flags, mode) => (readsOnly(flags) ? nodeFs.openSync(path, flags, mode) : refuseWrite()),
+  readFileSync: (file, options) => (readsOnly(options?.flag) ? nodeFs.readFileSync(file, options) : refuseWrite()),
+  closeSync: nodeFs.closeSync,
+  fstatSync: nodeFs.fstatSync,
+  readdirSync: nodeFs.readdirSync,
+  statSync: nodeFs.statSync
+});
+
+/** The advisory checks (health-status.js ADVISORY), each as `behind` finds it in a chat (kit-check.js designLine and kitLine): `design`,
+    whether the design file the settings name can be read and passes Studio's check (design-store.js currentDesign): "ok", "fail:unread"
+    or "fail:bad", whatever stands in for it; and `kit`, whether HyperFrames' brand kit, as this Mac's app last fetched it, holds that
+    file (kit-check.js kitState): "ok" when in step, "fail:behind" when it holds an older one, and "skipped:unknown" when no kit is known
+    to hold a file of its name, or when the file itself cannot be used, since no kit is compared with what stands in for it. Both look
+    in `home`, Studio's own, as the chat's lines do, and read through READ_ONLY_FS: this Mac's last good copy is kept by a chat or a
+    new project, never here, since Studio Check writes nothing. Neither stops the status: a read that throws (only a copy of Studio
+    with its built-in design file missing) gives "fail:unread" and "skipped:unknown". `deps.design` may stand in for currentDesign. */
+export function designChecks({ home, settings, deps = {} }) {
+  const read = deps.design ?? currentDesign;
+  try {
+    const design = read({ settings, home, fs: READ_ONLY_FS });
+    if (design.source !== "file") return { design: design.reason === "bad" ? "fail:bad" : "fail:unread", kit: "skipped:unknown" };
+    const state = kitState({ home, name: basename(designFileOf(settings)), sha256: design.sha256, fs: READ_ONLY_FS });
+    return { design: "ok", kit: state === "in-step" ? "ok" : state === "behind" ? "fail:behind" : "skipped:unknown" };
+  } catch {
+    return { design: "fail:unread", kit: "skipped:unknown" };
+  }
+}
+
 /** Whether version `a` is above, the same as or below `b`, part by part as numbers: above 0, 0 or below 0. */
 const compareVersions = (a, b) => {
   const x = a.split(".").map(Number);
@@ -327,10 +371,10 @@ const realOr = (path) => {
 /** A version of digits and dots, or null. */
 const dottedOrNull = (version) => (typeof version === "string" && DOTTED.test(version) ? version : null);
 
-/** Runs every check of this Mac and gives the status, its checks in CHECKS order. The app's and the tools' real paths are taken first,
-    as the installer takes them, and every path after that is from these. The guard and the pipeline, the slow ones, run last. With
-    `copyChecked`, the engine has just run the deep copy check itself, so copy is "ok" and is not run again. Throws when this Mac's
-    settings cannot be read. Writes nothing. */
+/** Runs every check of this Mac and gives the status, its checks in CHECKS order and then the advisory ones (ADVISORY, designChecks).
+    The app's and the tools' real paths are taken first, as the installer takes them, and every path after that is from these. The guard
+    and the pipeline, the slow ones, run last. With `copyChecked`, the engine has just run the deep copy check itself, so copy is "ok" and
+    is not run again. Throws when this Mac's settings cannot be read. Writes nothing. */
 export async function runHealth({ home, app, build, now = Date.now(), tools, copyChecked = false, deps = {} }) {
   app = realOr(app);
   tools = realOr(tools ?? appPaths(app).tools);
@@ -368,7 +412,8 @@ export async function runHealth({ home, app, build, now = Date.now(), tools, cop
     access: accessCheck({ home, settings }),
     root: rootCheck({ settings }),
     disk: diskCheck({ home, deps: d }),
-    update: updateCheck({ home, build })
+    update: updateCheck({ home, build }),
+    ...designChecks({ home, settings, deps: d })
   };
   // Neither of the two may stop the status: one that throws is its check's could-not-run.
   checks.guard = await Promise.resolve().then(() => d.guard({ checkout, node })).catch(() => "fail:could-not-run");
@@ -383,7 +428,7 @@ export async function runHealth({ home, app, build, now = Date.now(), tools, cop
     updates: updatesOf(settings),
     claudeCode: claude.version,
     claudeApp: dottedOrNull(d.claudeApp(realHome)),
-    checks: Object.fromEntries(CHECKS.map((name) => [name, checks[name]]))
+    checks: Object.fromEntries([...CHECKS, ...ADVISORY].map((name) => [name, checks[name]]))
   };
 }
 

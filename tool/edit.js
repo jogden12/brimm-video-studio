@@ -32,6 +32,9 @@
 //                                         the reference folder (references.js): what is in it; a picture of it copied into her
 //                                         Looking folder for Claude to look at; or copied into an episode's HyperFrames project
 //                                         on this Mac to be followed as a style. Studio only reads the folder
+//   node edit.js restyle "<episode>" [main | reel <n> | explainer] [--apply]
+//                                         bring a project on this Mac up to the new style, the design file's (restyle.js): what
+//                                         would change, or with --apply Studio's style files there rewritten, never the page
 //   node edit.js plan new "<title>" [--explainer [--voice sallie|heygen]] [--cue "…"]… [--shot "…"]… [--line "…"]…
 //                                         plan a video before it is shot: an episode with no footage, filed in Episodes (plan.js).
 //                                         With --cue, --shot or --line the package is set in the same step (the front door's
@@ -143,6 +146,9 @@ import { freeEpisode } from "./free.js";
 import { PIN, cliPath, toolchainDiffers, toolchainHolds, turnsOf } from "./hyperframes.js";
 import { REEL_FACES_MS, WORK_COPY_COMMAND, WORK_COPY_STEP, WORK_COPY_WAIT_STEP, canNotBeUsed, makeFootageCopies, makeWorkCopy, requestWorkCopy, workCopyLimits, workCopyLockOf } from "./workcopy.js";
 import { lookAt, referencesAsked, sayReferences, useIn } from "./references.js";
+import { currentDesign, freshDesign } from "./design-store.js";
+import { designLine, kitLine } from "./kit-check.js";
+import { applyRestyle, restyleCurrent, restyleDone, restyleFailed, restyleNoProject, restyleNoProjectYet, restyleNotAsMade, restyleNotFresh, restylePlan, restyleReelKit, restyleUnreadable, restyleWould } from "./restyle.js";
 import { PLAN_FILE_NAMES, newPlan, planAsked, planFilesFrom, planFor, plannedLine, textArg } from "./plan.js";
 import { HAND_EDITED, scriptHandEdited } from "./plan-script.js";
 import { SHOT_SAID } from "./sentences.js";
@@ -367,6 +373,13 @@ export const HELP = `The command line for episodes on this Mac. Claude runs it f
                                         follow, and say what to say in HyperFrames to have it followed. The gate asks
                                         first, as for app; a finished video has no main project, a short video no Reels,
                                         and a project that is not on this Mac is to be opened first
+  node edit.js restyle "<episode>" [main | reel <n> | explainer] [--apply]
+                                        bring the episode's HyperFrames project on this Mac (the main video's, Reel n's or a
+                                        plan's) up to the new style, the design file's: say what would change, and write
+                                        nothing. With --apply, rewrite Studio's style files there (brimm/design.md,
+                                        brimm/brand.md, the fonts) and write brimm/style-change.md, for the app's agent to
+                                        apply; never the page or what the agent made. It refuses when the design file can't
+                                        be read or fails Studio's check, and a project that has the new style already
   node edit.js plan new "<title>" [--explainer [--voice sallie|heygen]] [--cue "…"]… [--shot "…"]… [--line "…"]…
                                         plan a video before it is shot, from her script: an episode with no footage yet,
                                         filed in Episodes under the title she gives (at most 80 characters; a title already
@@ -1509,14 +1522,24 @@ const finishedHasNoProject = (name) => `${name} was finished by your editor, so 
     video from start to finish. Named as app's other lines name the video; `of` is "Reel 2 of " for a Reel's project. */
 const projectIsElsewhere = (name, on, of = "") => `The HyperFrames project of ${of}${name} is on ${spokenMac(on)}. Carry on there.`;
 
-/** The refusal for a project of the record that is a session clip's folder on this Mac, however the record spells its name (PR 15's rule, as
-    free.js has it; the review of PR 11, I4), or that cannot be told from one, or "": decided before anything is claimed or opened. `key` says
-    which project ("main" or "reel 2"), and `of` how its words name it. Nothing of a session goes to HyperFrames by default. */
-function clipWords(ctx, { found, record }, key, of) {
-  const project = (record.app?.projects ?? []).find((p) => !byReelKit(p) && (key === "main" ? inUse(p) : p.key === key));
-  if (!project || !plainName(project.name)) return "";
+/** The record's HyperFrames project for the part `key` ("main" or "reel 2"), or undefined: the main project in use (app.js isMain), or the
+    Reel's entry in whatever state it is in; never a Reel Kit edit's (app.js byReelKit). */
+const partEntry = (record, key) => (record.app?.projects ?? []).find((p) => !byReelKit(p) && (key === "main" ? inUse(p) : p.key === key));
+
+/** Whether `project`, the record's entry for a part (partEntry), is a session clip's folder on this Mac, however the record spells its name
+    (PR 15's rule, as free.js has it; the review of PR 11, I4), or one that cannot be told from one: decided before anything is claimed,
+    opened or written. Nothing of a session goes to HyperFrames by default. */
+function isClipFolder(ctx, { found, record }, project) {
+  if (!project || !plainName(project.name)) return false;
   const work = episodeWork(ctx.home, found.name);
-  return clipTrouble(work, clipFolders(work, record), project.name) ? `The folder for ${of} on this Mac is not as it was made, so it wasn't opened. Ask Jason.` : "";
+  return Boolean(clipTrouble(work, clipFolders(work, record), project.name));
+}
+/** What `app` says of a project of the record that is a session clip's folder (isClipFolder); `of` is how its words name it. */
+const clipNotOpened = (of) => `The folder for ${of} on this Mac is not as it was made, so it wasn't opened. Ask Jason.`;
+/** The refusal for the part `key` ("main" or "reel 2") whose project is a session clip's folder (isClipFolder), or "": `app` asks it before
+    anything is claimed or opened, and `of` is how its words name the part. */
+function clipWords(ctx, got, key, of) {
+  return isClipFolder(ctx, got, partEntry(got.record, key)) ? clipNotOpened(of) : "";
 }
 
 /** Whether the record's part `key` ("main" or "reel <n>") is a Reel Kit edit (app.js byReelKit), not kept for an earlier kind: `app` opens
@@ -3078,7 +3101,9 @@ function lookAfterUpdate(ctx) {
     this Mac's settings add to what her folder allows, so that a change shows (design section 2). On a Mac whose settings turn the app
     on it also says, whatever git answered and before those entries, one line when the pinned HyperFrames command line is not the one
     in this Mac's toolchain folder (hyperframes.js toolchainHolds and toolchainDiffers: none, another version, or the pinned version not
-    as the pin has it); it looks at a folder and runs nothing. It is not said when the lock refused first. */
+    as the pin has it); it looks at a folder and runs nothing. It is not said when the lock refused first. After it, on every Mac, come
+    the line of the design file Studio takes the style from, when that cannot be used, and the line of HyperFrames' brand kit, when the
+    kit is behind that file (kit-check.js designLine and kitLine), each said once in a while; they read files and run nothing. */
 async function behind(ctx) {
   // The skill runs it at every session's start: the copies show opened in the last one go (spec 2, "cleared at the next session start").
   clearShown(ctx);
@@ -3114,6 +3139,10 @@ async function behind(ctx) {
     const differs = appOf(ctx.settings) ? toolchainDiffers(toolchainHolds(ctx.home)) : "";
     if (differs && installed) ctx.say(`HyperFrames' command line on this Mac is not the one Studio needs. Open BRIMM Video Studio and choose Repair when it suits. (Studio is pinned to version ${PIN.version}, and this Mac has ${differs}.)`);
     else if (differs) ctx.say(`HyperFrames' command line on this Mac is not the one Studio needs. Ask Jason to update it when it suits. (Jason: Studio is pinned to version ${PIN.version}, and this Mac has ${differs}; the installer puts the pinned one in place.)`);
+    // The design file Studio takes the style from, when it cannot be used, and HyperFrames' brand kit, when it is behind that file
+    // (kit-check.js): said on every Mac, Sallie's laptop too, whether or not its settings turn the app on, and each only once in a while.
+    // Neither needs the network, so each is said whatever git answered; neither stops anything, and neither throws.
+    for (const line of [designLine(ctx), kitLine(ctx)]) if (line) ctx.say(line);
     if (added.length) ctx.say(`(Jason: her folder also allows, on this Mac: ${added.map(({ type, name }) => `${type} ${name}`).join(", ")}.)`);
     // What the import's note and the drop folder show, last: needs no network. A new node also asks the launch agent to look now, when no
     // run is at work, so that macOS's question comes up while she is at this Mac.
@@ -7397,35 +7426,39 @@ async function promptsCommand(ctx, rest) {
   return 0;
 }
 
-/** The project `refs use` copies a picture into: { dir, who } (its folder on this Mac, and how her words name it: "<episode>" or "Reel 2 of
-    <episode>"), or { code } when there is none to copy into, having said why, in app's words and in app's order (the gate has asked
-    already): a video her editor finished has no main project; an iPhone clip has no Reels; this Mac must be set up for HyperFrames; a
-    project made on another Mac is that Mac's; a project of the record that is a session clip's folder is not used;
-    and a project whose folder is not on this Mac is to be opened first, or a Reel the episode does not have is said as app says it.
-    Nothing is claimed, brought or written, and no record is. */
-function refsProject(ctx, { found, record }, reel) {
+/** The HyperFrames project of an episode's part (`reel` null for the main video's, else the Reel's number), as `refs use` and `restyle` both
+    find it, in app's order (the gate has asked already): { dir, who, project } (its folder on this Mac; how her words name it, "<episode>"
+    or "Reel 2 of <episode>"; and the record's entry for it, partEntry), or { why }, the one line that says why there is none. A video her
+    editor finished has no main project and an iPhone clip no Reels; with `words.reelKit`, a part that is a Reel Kit edit, made or waiting
+    in the queue, is refused in those words; this Mac must be set up for HyperFrames; and a project made on another Mac is that Mac's: each
+    said in app's words. A project of the record that is a session clip's folder (isClipFolder) is refused in `words.notAsMade`, and one
+    whose folder is not on this Mac is a Reel the episode does not have, as app says it, or else `words.noProject`. The words are the
+    caller's, each a function of `who`, so a change to how a part's project is found is made here alone. Nothing is said, claimed, brought
+    or written, and no record is. */
+function partProject(ctx, { found, record }, reel, words) {
   const name = record.name.text;
   const key = reel === null ? "main" : `reel ${reel}`;
   const of = reel === null ? "" : `Reel ${reel} of `;
-  const no = (why) => ({ code: refuse(ctx, why) });
-  if (reel === null && recordKind(record) === "finished") return no(finishedHasNoProject(name));
-  if (reel !== null && recordKind(record) === "short video") return no(NO_REELS);
-  if (!appOf(ctx.settings)) return no(APP_NOT_SET_UP);
+  const who = `${of}${name}`;
+  if (reel === null && recordKind(record) === "finished") return { why: finishedHasNoProject(name) };
+  if (reel !== null && recordKind(record) === "short video") return { why: NO_REELS };
+  if (words.reelKit && (reelKitEdit(record, key) || queuedFor(ctx.home, record.id, key, ctx.alive))) return { why: words.reelKit(who) };
+  if (!appOf(ctx.settings)) return { why: APP_NOT_SET_UP };
   const elsewhere = projectOnAnotherMac(ctx, { found, record }, key);
-  if (elsewhere) return no(projectIsElsewhere(name, elsewhere, of));
-  const clip = clipWords(ctx, { found, record }, key, `${of}${name}`);
-  if (clip) return no(clip);
-  const project = (record.app?.projects ?? []).find((p) => !byReelKit(p) && (reel === null ? inUse(p) : p.key === key));
+  if (elsewhere) return { why: projectIsElsewhere(name, elsewhere, of) };
+  const project = partEntry(record, key);
+  if (isClipFolder(ctx, { found, record }, project)) return { why: words.notAsMade(who) };
   const dir = project && plainName(project.name) ? join(episodeWork(ctx.home, found.name), project.name) : "";
-  if (dir && existsSync(dir)) return { dir, who: `${of}${name}` };
-  return no((reel === null ? "" : reelWhy(ctx, found, record, reel)) || `Open it in HyperFrames first: say "${reel === null ? openInAppWords(name) : openReelWords(reel, name)}".`);
+  if (dir && existsSync(dir)) return { dir, who, project };
+  return { why: (reel === null ? "" : reelWhy(ctx, found, record, reel)) || words.noProject(who) };
 }
 
 /** `refs`, `refs look "<name>"` and `refs use "<episode>" "<name>" [reel <n>]`: the reference folder (references.js; PR H3), edit.js being only the wiring.
     `refs` and `refs look` name no episode, so the gate is never asked of them and they run on any Mac that has the folder. `refs use` finds its
     episode as every command does, through the gate, and `refs` is in none of the gate's lists, so a video not yet answered, a video left alone,
     a session not cleared and a video held beside a session are refused in the gate's own words, as `app` refuses them. It then finds the
-    project to copy into (refsProject) and gives it to references.js. It claims nothing, brings nothing and writes no record: the only file it
+    project to copy into (partProject), in app's words: a session clip's folder is not opened, and a project whose folder is not on this Mac
+    is to be opened first. It gives the project to references.js. It claims nothing, brings nothing and writes no record: the only file it
     makes is the picture, in a project's folder on this Mac or in Looking/, and nothing is written in the reference folder. */
 async function refs(ctx, rest) {
   const asked = referencesAsked(rest);
@@ -7437,9 +7470,74 @@ async function refs(ctx, rest) {
   if (asked.form === "look") return lookAt(ctx, asked.name);
   const got = episodeFor(ctx, [asked.episode], { newerEnds: 1 });
   if (!got.found) return got.code;
-  const where = refsProject(ctx, got, asked.reel);
-  if (where.code !== undefined) return where.code;
+  const name = got.record.name.text;
+  const openFirst = () => `Open it in HyperFrames first: say "${asked.reel === null ? openInAppWords(name) : openReelWords(asked.reel, name)}".`;
+  const where = partProject(ctx, got, asked.reel, { notAsMade: clipNotOpened, noProject: openFirst });
+  if (where.why !== undefined) return refuse(ctx, where.why);
   return useIn(ctx, where, asked.name);
+}
+
+/** The project `restyle` brings up to the new style: { dir, who } (its folder on this Mac, and how her words name it: "<episode>", "Reel 2
+    of <episode>", or a plan's title in quotes), or { why } when there is none to bring up, the one line that says why (the gate has asked
+    already). A plan's project is its main one (planned.project), on the Mac that made it; a plan has no Reels yet. An episode's is found as
+    `refs use` finds it (partProject), in restyle's own words: a Reel Kit edit, made or waiting in the queue, takes its style from Reel Kit;
+    the folder of a session clip is not touched; and a part with no project on this Mac has nothing to bring up. Nothing is claimed, brought
+    or written, and no record is. */
+function restyleProject(ctx, got, reel) {
+  const { found, record } = got;
+  if (isPlannedRecord(record)) {
+    const who = `"${shownName(record)}"`;
+    if (reel !== null) return { why: noFootageWhy(record) };
+    const project = record.planned.project;
+    if (!project) return { why: restyleNoProjectYet(who) };
+    if (project.on !== ctx.machine) return { why: projectIsElsewhere(who, project.on) };
+    if (!appOf(ctx.settings)) return { why: APP_NOT_SET_UP };
+    const dir = plainName(project.name) ? join(episodeWork(ctx.home, found.name), project.name) : "";
+    return dir && existsSync(dir) ? { dir, who } : { why: restyleNoProject(who) };
+  }
+  return partProject(ctx, got, reel, { reelKit: restyleReelKit, notAsMade: restyleNotAsMade, noProject: restyleNoProject });
+}
+
+/** `restyle "<episode>" [main | reel <n> | explainer] [--apply]`: bring a project made before the design file changed up to the new style
+    (restyle.js; spec 2026-12-15-style-from-design-file-design, "Projects already made"), only when she or Jason asks. It finds its episode
+    as every command does, through the gate, which lets a plan through (gate.js PLANNED: a plan's project is made with Studio's style files
+    too), then the project (restyleProject). The design is the file itself, fresh (design-store.js freshDesign), never this Mac's last good
+    copy nor the copy built into Studio: when it cannot be read or fails the check, nothing is changed. Without --apply it says, in one line,
+    what bringing the project up would change, and writes nothing in it; with --apply it writes Studio's style files there and nothing else,
+    and says what to ask the app's agent. A project that has the new style already is refused in one line. No lock is taken and no record
+    is written: only the project's style files are, each renamed into place, brimm/design.md last. */
+async function restyle(ctx, rest) {
+  const { words, flags } = flagsOf(rest);
+  const asked = reelAsked(words);
+  const part = !asked && words.length > 1 && /^(main|explainer)$/i.test(words[words.length - 1]);
+  if (Object.keys(flags).some((flag) => flag !== "apply") || (asked && asked.n === null)) {
+    ctx.say(HELP);
+    return 2;
+  }
+  const got = episodeFor(ctx, asked ? asked.episode : part ? words.slice(0, -1) : words, { newerEnds: 1 });
+  if (!got.found) return got.code;
+  const where = restyleProject(ctx, got, asked ? asked.n : null);
+  if (where.why !== undefined) return refuse(ctx, where.why);
+  const design = freshDesign({ settings: ctx.settings, home: ctx.home });
+  if (!design) return refuse(ctx, restyleNotFresh(currentDesign({ settings: ctx.settings, home: ctx.home })));
+  let plan;
+  try {
+    plan = restylePlan(where.dir, design);
+  } catch (e) {
+    return refuse(ctx, e.code === "NOTASMADE" ? restyleNotAsMade(where.who) : restyleUnreadable(where.who, e.code || "an error"));
+  }
+  if (plan.state === "current") return refuse(ctx, restyleCurrent(where.who));
+  if (!flags.apply) {
+    ctx.say(restyleWould(where.who, plan));
+    return 0;
+  }
+  try {
+    applyRestyle(where.dir, plan.writes);
+  } catch (e) {
+    return refuse(ctx, e.code === "NOTASMADE" ? restyleNotAsMade(where.who) : restyleFailed(where.who, e.code || "an error"));
+  }
+  ctx.say(restyleDone(where.who, plan));
+  return 0;
 }
 
 /** `plan new "<title>" [--explainer [--voice sallie|heygen]] [--cue "…"]… [--shot "…"]… [--line "…"]…` and `plan "<planned>" [set … | drop]`:
@@ -7569,7 +7667,7 @@ async function joinCommand(ctx, rest) {
 
 /** The commands, by the word a person's request is run with. `read` is a detached run's alone (`kind` and `teachings` start it),
     and so are `workcopy` (`kind` and `app` start it) and `join` (`plan … join` starts it): all three are in no help. */
-const COMMANDS = { episodes: (ctx) => episodes(ctx), guide: guideCommand, prompts: promptsCommand, kind: kindCommand, leave: leaveCommand, which: whichCommand, read, workcopy, join: joinCommand, open, app, bring, status, retry, look, name, title, reel, reels, ask, finish, show, behind: (ctx) => behind(ctx), update: updateCommand, resolve: resolveConflict, free, spell, graphic, teachings: teachingsCommand, principles, ideas, refs, plan, footage, reelkit: (ctx, rest) => reelkitCommand(ctx, rest, { help: HELP, episodeFor, save }) };
+const COMMANDS = { episodes: (ctx) => episodes(ctx), guide: guideCommand, prompts: promptsCommand, kind: kindCommand, leave: leaveCommand, which: whichCommand, read, workcopy, join: joinCommand, open, app, bring, status, retry, look, name, title, reel, reels, ask, finish, show, behind: (ctx) => behind(ctx), update: updateCommand, resolve: resolveConflict, free, spell, graphic, teachings: teachingsCommand, principles, ideas, refs, plan, footage, reelkit: (ctx, rest) => reelkitCommand(ctx, rest, { help: HELP, episodeFor, save }), restyle };
 /** The commands' names. Sallie's skill runs only these (tests/studio.test.js). */
 export const COMMAND_NAMES = Object.keys(COMMANDS);
 

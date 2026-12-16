@@ -3,16 +3,18 @@
 // stand-in (health-world.js), so this runs on Linux too.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { noteState, readAccess, writeAccess } from "../access.js";
 import { buildOf } from "../build.js";
 import { AGENT_LABEL } from "../busy.js";
+import { currentDesign, designFolder } from "../design-store.js";
 import {
-  FREE_FLOOR, PROGRAMS, accessCheck, appPaths, claudeAppVersion, claudeCheck, copyCheck, diskCheck, folderCheck, highestBuildFile, jobCheck,
-  notarizedCheck, noteHighestBuild, placeCheck, readHighestBuild, rootCheck, runHealth, updateCheck
+  FREE_FLOOR, PROGRAMS, accessCheck, appPaths, claudeAppVersion, claudeCheck, copyCheck, designChecks, diskCheck, folderCheck, highestBuildFile,
+  jobCheck, notarizedCheck, noteHighestBuild, placeCheck, readHighestBuild, rootCheck, runHealth, updateCheck
 } from "../health.js";
-import { CHECKS, statusFault, writeLastRun } from "../health-status.js";
+import { ADVISORY, CHECKS, statusFault, writeLastRun } from "../health-status.js";
 import { upkeepAgentFile } from "../health-upkeep.js";
 import { writeUpkeep } from "../upkeep-record.js";
 import { afterFinish } from "../upkeep.js";
@@ -21,7 +23,13 @@ import { factsFor } from "../loosened.js";
 import { episodesFolder, readSettings, writeSettings } from "../settings.js";
 import { studioFolder, writeStudio } from "../studio.js";
 import { WHOLE } from "./app-copy.js";
+import { DESIGN_FIXTURE } from "./designs.js";
 import { healthWorld } from "./health-world.js";
+
+/** HyperFrames' caches as a Mac's app leaves them (kit-check.test.js): a home each, against the design fixture's bytes. */
+const KIT_TREES = fileURLToPath(new URL("./fixtures/kit/", import.meta.url));
+/** The design fixture with its accent taken out: a design file that fails Studio's check. */
+const NO_ACCENT = readFileSync(DESIGN_FIXTURE, "utf8").split("\n").filter((line) => line !== '  accent: "#B9A6D8"').join("\n");
 
 /** Runs `fn` with a new made-up Mac, and takes the Mac away afterwards whatever happens. */
 const withWorld = (fn, opts) => {
@@ -428,7 +436,113 @@ describe("runHealth", () => {
     const status = await runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), now, tools: w.tools, deps: w.deps });
     assert.equal(statusFault(status), "");
     assert.deepEqual({ ...status, checks: undefined }, { schema: 1, machine: "Studio Test", written: "2026-12-05T14", macos: "27.0.1", app: { version: "1.4.2", build: 142, commit: "0123456" }, setUp: 142, updates: "proven", claudeCode: "2.1.296", claudeApp: "2.1.312", checks: undefined });
-    assert.deepEqual(Object.entries(status.checks), CHECKS.map((c) => [c, "ok"]));
+    assert.deepEqual(Object.entries(status.checks), [...CHECKS.map((c) => [c, "ok"]), ["design", "ok"], ["kit", "skipped:unknown"]]);
+  }));
+
+  it("gives design ok and kit skipped:unknown, after the thirteen, on a Mac with a good design file and no HyperFrames caches", () => withWorldAsync(async (w) => {
+    writeStudio(w.home, { checkout: w.checkout, node: w.node });
+    writeSetUp(w.home, WHOLE);
+    assert.equal(existsSync(w.design), true);
+    assert.equal(existsSync(join(w.home, "Library", "Application Support", "HyperFrames")), false);
+    const status = await runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), tools: w.tools, deps: w.deps });
+    assert.equal(status.checks.design, "ok");
+    assert.equal(status.checks.kit, "skipped:unknown");
+    assert.deepEqual(Object.keys(status.checks), [...CHECKS, ...ADVISORY]);
+    assert.equal(statusFault(status), "");
+    assert.deepEqual(designChecks({ home: w.home, settings: w.settings }), { design: "ok", kit: "skipped:unknown" });
+  }));
+
+  it("gives the design file unread when it cannot be reached and bad when it fails Studio's check, though a last good copy stands in, and then compares no kit", () => withWorldAsync(async (w) => {
+    cpSync(join(KIT_TREES, "behind"), w.home, { recursive: true });
+    const run = () => runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), tools: w.tools, deps: w.deps });
+    const advisory = (status) => [status.checks.design, status.checks.kit];
+    assert.deepEqual(advisory(await run()), ["ok", "fail:behind"]);
+    // This Mac keeps a last good copy, as a chat or a new project does; the status still tells of the file itself.
+    assert.equal(currentDesign({ settings: w.settings, home: w.home }).source, "file");
+    assert.equal(existsSync(join(designFolder(w.home), "DESIGN.md")), true);
+    rmSync(w.design);
+    const unread = await run();
+    assert.deepEqual(advisory(unread), ["fail:unread", "skipped:unknown"]);
+    assert.equal(statusFault(unread), "");
+    writeFileSync(w.design, NO_ACCENT);
+    const bad = await run();
+    assert.deepEqual(advisory(bad), ["fail:bad", "skipped:unknown"]);
+    assert.equal(statusFault(bad), "");
+    // A file half synced: its front matter does not close.
+    writeFileSync(w.design, readFileSync(DESIGN_FIXTURE, "utf8").split("\n").slice(0, 20).join("\n"));
+    assert.deepEqual(advisory(await run()), ["fail:bad", "skipped:unknown"]);
+    // A folder where the file should be cannot be read as one.
+    rmSync(w.design);
+    mkdirSync(w.design);
+    assert.deepEqual(advisory(await run()), ["fail:unread", "skipped:unknown"]);
+  }));
+
+  it("gives the kit fail:behind when HyperFrames' caches hold an older design file, ok when in step, and skipped:unknown when none is known", async () => {
+    for (const [tree, kit] of [["behind", "fail:behind"], ["in-step", "ok"], ["context-stale-media-current", "ok"], ["none", "skipped:unknown"]]) {
+      await withWorldAsync(async (w) => {
+        cpSync(join(KIT_TREES, tree), w.home, { recursive: true });
+        const status = await runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), tools: w.tools, deps: w.deps });
+        assert.deepEqual([status.checks.design, status.checks.kit], ["ok", kit], tree);
+        assert.equal(statusFault(status), "", tree);
+      });
+    }
+  });
+
+  it("reads HyperFrames' caches in Studio's own home, as the chat's line does, and not in the real home of a by-hand check", () => withWorldAsync(async (w) => {
+    const real = join(w.dir, "the real home");
+    mkdirSync(real, { recursive: true });
+    cpSync(join(KIT_TREES, "behind"), real, { recursive: true });
+    const deps = { ...w.deps, env: { BRIMM_VIDEO_HOME: w.home, HOME: real } };
+    const run = () => runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), tools: w.tools, deps });
+    assert.equal((await run()).checks.kit, "skipped:unknown");
+    cpSync(join(KIT_TREES, "behind"), w.home, { recursive: true });
+    assert.equal((await run()).checks.kit, "fail:behind");
+  }));
+
+  it("reads the design file through a node:fs that only reads: each way to write, make, cut short or add to a file is refused", () => withWorldAsync(async (w) => {
+    const probe = join(w.home, "probe.txt");
+    const tried = [];
+    const design = (given) => {
+      const { fs } = given;
+      const writes = {
+        writeFileSync: () => fs.writeFileSync(probe, "x"),
+        appendFileSync: () => fs.appendFileSync(probe, "x"),
+        mkdirSync: () => fs.mkdirSync(join(w.home, "probe folder")),
+        copyFileSync: () => fs.copyFileSync(w.design, probe),
+        linkSync: () => fs.linkSync(w.design, probe),
+        mkdtempSync: () => fs.mkdtempSync(join(w.home, "probe-")),
+        "openSync w": () => fs.openSync(probe, "w"),
+        "openSync a": () => fs.openSync(probe, "a"),
+        "openSync r+": () => fs.openSync(w.design, "r+"),
+        "openSync O_CREAT": () => fs.openSync(probe, fs.constants.O_RDONLY | fs.constants.O_CREAT),
+        "openSync O_RDWR": () => fs.openSync(w.design, fs.constants.O_RDWR),
+        "readFileSync a+": () => fs.readFileSync(probe, { flag: "a+" })
+      };
+      for (const [name, write] of Object.entries(writes)) {
+        try {
+          write();
+          tried.push(`${name} went through`);
+        } catch {
+          // Refused, as it should be.
+        }
+      }
+      return currentDesign(given);
+    };
+    const status = await runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), tools: w.tools, deps: { ...w.deps, design } });
+    assert.deepEqual(tried, []);
+    assert.equal(existsSync(probe), false);
+    assert.equal(existsSync(join(w.home, "probe folder")), false);
+    assert.deepEqual(readdirSync(w.home).filter((name) => name.startsWith("probe")), []);
+    assert.equal(status.checks.design, "ok");
+  }));
+
+  it("is never stopped by the advisory checks: a read of the design file that throws gives fail:unread and skipped:unknown", () => withWorldAsync(async (w) => {
+    writeStudio(w.home, { checkout: w.checkout, node: w.node });
+    writeSetUp(w.home, WHOLE);
+    const thrown = () => { throw new Error("Studio's built-in copy of DESIGN-2026.md fails its own check"); };
+    const status = await runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), tools: w.tools, deps: { ...w.deps, design: thrown } });
+    assert.deepEqual(Object.entries(status.checks), [...CHECKS.map((c) => [c, "ok"]), ["design", "fail:unread"], ["kit", "skipped:unknown"]]);
+    assert.equal(statusFault(status), "");
   }));
 
   it("the update check fails with what upkeep recorded for this build", async () => withWorldAsync(async (w) => {
@@ -571,6 +685,19 @@ describe("runHealth", () => {
     const before = snapshot(w.home);
     await runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), deps: w.deps });
     assert.deepEqual(snapshot(w.home), before);
+  }));
+
+  // A chat or a new project keeps this Mac's last good copy of the design file when the file passes (design-store.js); Studio Check
+  // reads the file and the kit's caches and keeps nothing, and HyperFrames' folder is only ever read.
+  it("writes nothing with a good design file and a kit behind: no last good copy, no record of what was told, the caches as they were", () => withWorldAsync(async (w) => {
+    writeStudio(w.home, { checkout: w.checkout, node: w.node });
+    writeSetUp(w.home, WHOLE);
+    cpSync(join(KIT_TREES, "behind"), w.home, { recursive: true });
+    const before = snapshot(w.home);
+    const status = await runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), deps: w.deps });
+    assert.equal(status.checks.kit, "fail:behind");
+    assert.deepEqual(snapshot(w.home), before);
+    assert.equal(existsSync(designFolder(w.home)), false);
   }));
 
   it("keeps a macOS version that is not digits and dots out", () => withWorldAsync(async (w) => {

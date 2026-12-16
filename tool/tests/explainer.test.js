@@ -21,14 +21,15 @@ import { PIN } from "../hyperframes.js";
 import { nextFor } from "../guide.js";
 import { changedSince } from "../app.js";
 import { chatNoteFile } from "../busy.js";
-import { FONTS, explainerHtml, projectFiles } from "../project.js";
+import { HELD_FONTS, explainerHtml, projectFiles } from "../project.js";
 
 import { NO_RECEIPT, PLANNED_Q, cardOf, footageOption, formOf, notSessionCardOf, plannedCardOf, receiptFrom, voiceoverOption, writeReceipt } from "../receipts.js";
 import { fileSafe } from "../names.js";
-import { downloadsFolder, episodeFilesFolder, episodeWork, writeSettings } from "../settings.js";
+import { designFileOf, downloadsFolder, episodeFilesFolder, episodeWork, writeSettings } from "../settings.js";
 import { localDay } from "../shared/text.js";
 import { setup, episodeAs, reread, listAll, toldOf } from "./episodes.js";
 import { MINIMUM } from "./open-world.js";
+import { BUILT_IN_DESIGN } from "./designs.js";
 /** A request for the main video's copy from `app` carries a token (--asked <n>, F3): what is asked for is compared without it (the token is open-once.test.js's). */
 const noAsked = (args) => {
   const at = args.indexOf("--asked");
@@ -578,7 +579,7 @@ describe("explainerHtml, the page of an explainer (PR H6)", () => {
     const html = explainerHtml(facts, { voiceover: true });
     assert.match(html, /background: #F4EFE6;/);
     assert.match(html, /font-family: "Bodoni Moda", Georgia, serif;/);
-    for (const font of FONTS) assert.ok(html.includes(`url("assets/fonts/${font.file}")`), font.file);
+    for (const font of HELD_FONTS) assert.ok(html.includes(`url("assets/fonts/${font.file}")`), font.file);
     assert.ok(html.includes('<script src="vendor/gsap.min.js"></script>'));
     assert.doesNotMatch(html, /https?:\/\//);
     assert.ok(html.includes('font-family: "Josefin Sans", sans-serif;'));
@@ -625,7 +626,7 @@ describe("planned.project, the HyperFrames project of a HeyGen explainer before 
 describe("the gate lets app run for a plan (PR H6)", () => {
   it("has app in the planned list beside plan, name and join, and in no other list", async () => {
     const { PLANNED, UNANSWERED, SESSION_TAUGHT, FOOTAGE, gateFor, noFootageWhy } = await import("../gate.js");
-    assert.deepEqual(PLANNED, ["plan", "name", "join", "app", "resolve"]);
+    assert.deepEqual(PLANNED, ["plan", "name", "join", "app", "resolve", "restyle"]);
     for (const list of [UNANSWERED, SESSION_TAUGHT, FOOTAGE]) assert.ok(!list.includes("app"), "app is on no list of a video not yet answered, a session or footage");
     assert.equal(gateFor("app", plan(), {}), "");
     // The words it refuses every other plan in are the gate's own, which app says too for a plan it will not open.
@@ -647,7 +648,7 @@ describe("projectFiles, an explainer's project (PR H6)", () => {
     { n: 1, words: "too many SKUs", kind: "graphic", show: "A stack of boxes.", seconds: 4, style: null },
     { n: 2, words: "never said at all", kind: "words", show: "Words.", seconds: 3, style: null }
   ];
-  const base = { kind: "main", name: "Why SKUs sink you", part: "main", id: "2026-11-04-mac-studio-3fa9c1", spellings: [["SKU", "SKU"]], plan: null, short: true, guidance: GUIDANCE, cli: CLI, logos: [], createdAt: "2026-11-04T15:00:00.000Z", graphicCues: CUE_LIST };
+  const base = { kind: "main", name: "Why SKUs sink you", part: "main", id: "2026-11-04-mac-studio-3fa9c1", spellings: [["SKU", "SKU"]], plan: null, short: true, guidance: GUIDANCE, cli: CLI, logos: [], createdAt: "2026-11-04T15:00:00.000Z", graphicCues: CUE_LIST, design: BUILT_IN_DESIGN };
   const hers = (over = {}) => ({ ...base, words: WORDS, video: COPY, facts: { seconds: 3.4, width: 1080, height: 1920, fps: 30, bytes: 99, sound: true }, explainer: { voice: "sallie", teleprompter: TELEPROMPTER }, ...over });
   const heygen = (over = {}) => ({ ...base, words: [], facts: { seconds: 12, width: 1080, height: 1920, fps: 30 }, explainer: { voice: "heygen", teleprompter: TELEPROMPTER }, ...over });
   const EXPLAINER_RULE = "- **This explainer.** It is graphics and words on screen over a voice, with no video of her. Keep it upright, 1080 by 1920: it is exported and handed off at that size.";
@@ -664,7 +665,7 @@ describe("projectFiles, an explainer's project (PR H6)", () => {
     const files = projectFiles(hers());
     assert.deepEqual([...files.keys()].sort(), [
       ".claude/settings.json", "AGENTS.md", "CLAUDE.md", "assets/fonts/Allison-Regular.ttf", "assets/fonts/BodoniModa-normal-400.ttf", "assets/fonts/BodoniModa-normal-500.ttf",
-      "assets/fonts/BodoniModa-normal-600.ttf", "assets/fonts/josefin-sans-latin-300-normal.woff2", "assets/fonts/josefin-sans-latin-400-normal.woff2", "assets/fonts/josefin-sans-latin-500-normal.woff2", "brimm/brand.md", "brimm/cut-suggestions.json", "brimm/facts.json", "brimm/graphic-cues.json",
+      "assets/fonts/BodoniModa-normal-600.ttf", "assets/fonts/josefin-sans-latin-300-normal.woff2", "assets/fonts/josefin-sans-latin-400-normal.woff2", "assets/fonts/josefin-sans-latin-500-normal.woff2", "brimm/brand.md", "brimm/cut-suggestions.json", "brimm/design.md", "brimm/facts.json", "brimm/graphic-cues.json",
       "brimm/reel-suggestions.json", "brimm/spellings.json", "brimm/teleprompter.txt", "hyperframes.json", "index.html", "media/voiceover.m4a", "meta.json", "node_modules/.bin/hyperframes",
       "package.json", "transcript.json", "vendor/gsap.min.js"
     ]);
@@ -1303,6 +1304,17 @@ describe("onMac and voiceSeconds, the small words of a HeyGen explainer's projec
 });
 
 describe("app, for a planned HeyGen explainer: its project, with no media (PR H6)", () => {
+  it("makes its project with the copy built into Studio when the design file cannot be reached, says so once, and not when it is opened again (spec 2026-12-15-style-from-design-file-design)", async () => {
+    const t = world();
+    await explainer(t, { voice: "heygen" });
+    rmSync(designFileOf({ root: t.root }));
+    const r = await on(depsOf(t), "app", TITLE);
+    assert.deepEqual([r.code, r.said], [0, ["DESIGN-2026.md cannot be reached, so Studio uses its built-in copy.", "It's open in HyperFrames.", BUTTONS_SAID]]);
+    assert.equal(readFileSync(join(workOf(t), HEYGEN_PROJECT, "brimm", "design.md"), "utf8"), readFileSync(new URL("../brand/design-builtin.md", import.meta.url), "utf8"));
+    const again = await on(depsOf(t), "app", TITLE);
+    assert.deepEqual([again.code, again.said], [0, ["It's open in HyperFrames.", BUTTONS_SAID]]);
+    t.done();
+  });
   it("says nothing of where to export, though this Mac picked an exports folder: her step there is the voice, and there is nothing to export yet (L1b fix 3)", async () => {
     const t = world();
     await explainer(t, { voice: "heygen" });
@@ -1912,7 +1924,7 @@ describe("app, for a planned script: its project, with no media (bridge PR)", ()
 describe("the notes of a pre-recording script project: no words, no recording, no clock (bridge PR)", () => {
   const GUIDANCE = readFileSync(new URL("./fixtures/hyperframes-0.8.208/init/CLAUDE.md", import.meta.url), "utf8");
   const CLI = "/Users/sallie/BRIMM Video Work/.toolchain/hyperframes-0.8.208/node_modules/hyperframes/bin/hyperframes.mjs";
-  const preScript = (over = {}) => ({ kind: "main", name: "How to price", id: "2026-11-18-mac-studio-abcd12", spellings: [], plan: null, short: true, guidance: GUIDANCE, cli: CLI, logos: [], createdAt: "2026-11-18T15:00:00.000Z", graphicCues: [{ n: 1, words: "price your offer", kind: "graphic", show: "A price tag.", seconds: 4, style: null }], words: [], facts: { seconds: 30, width: 1920, height: 1080, fps: 30 }, ...over });
+  const preScript = (over = {}) => ({ kind: "main", name: "How to price", id: "2026-11-18-mac-studio-abcd12", spellings: [], plan: null, short: true, guidance: GUIDANCE, cli: CLI, logos: [], createdAt: "2026-11-18T15:00:00.000Z", graphicCues: [{ n: 1, words: "price your offer", kind: "graphic", show: "A price tag.", seconds: 4, style: null }], words: [], facts: { seconds: 30, width: 1920, height: 1080, fps: 30 }, design: BUILT_IN_DESIGN, ...over });
   it("says there are no words yet, not that every word is in transcript.json", () => {
     const notes = projectFiles(preScript()).get("CLAUDE.md");
     assert.ok(!notes.includes("Every word said, with its time and its id, is in `transcript.json`"), "must not claim words exist");
@@ -1933,7 +1945,7 @@ describe("the notes of a pre-recording script project: no words, no recording, n
 describe("the notes of a pre-voice sallie explainer project: no words, no voiceover, no clock (bridge PR)", () => {
   const GUIDANCE = readFileSync(new URL("./fixtures/hyperframes-0.8.208/init/CLAUDE.md", import.meta.url), "utf8");
   const CLI = "/Users/sallie/BRIMM Video Work/.toolchain/hyperframes-0.8.208/node_modules/hyperframes/bin/hyperframes.mjs";
-  const preSallie = (over = {}) => ({ kind: "main", name: "Why SKUs sink you", id: "2026-11-18-mac-studio-efgh34", spellings: [["SKU", "SKU"]], plan: null, short: true, guidance: GUIDANCE, cli: CLI, logos: [], createdAt: "2026-11-18T15:00:00.000Z", graphicCues: [{ n: 1, words: "too many SKUs", kind: "graphic", show: "A stack of boxes.", seconds: 4, style: null }], words: [], facts: { seconds: 12, width: 1080, height: 1920, fps: 30 }, explainer: { voice: "sallie", teleprompter: "Too many SKUs.\n" }, ...over });
+  const preSallie = (over = {}) => ({ kind: "main", name: "Why SKUs sink you", id: "2026-11-18-mac-studio-efgh34", spellings: [["SKU", "SKU"]], plan: null, short: true, guidance: GUIDANCE, cli: CLI, logos: [], createdAt: "2026-11-18T15:00:00.000Z", graphicCues: [{ n: 1, words: "too many SKUs", kind: "graphic", show: "A stack of boxes.", seconds: 4, style: null }], words: [], facts: { seconds: 12, width: 1080, height: 1920, fps: 30 }, explainer: { voice: "sallie", teleprompter: "Too many SKUs.\n" }, design: BUILT_IN_DESIGN, ...over });
   it("says there are no words yet, not that every word is in transcript.json", () => {
     const notes = projectFiles(preSallie()).get("CLAUDE.md");
     assert.ok(!notes.includes("Every word said, with its time and its id, is in `transcript.json`"), "must not claim words exist");

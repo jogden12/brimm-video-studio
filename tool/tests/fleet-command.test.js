@@ -2,7 +2,7 @@
 // (or the report as JSON), and answers ship.sh --promote's canary. Everything is in a temporary folder: no network, no real home.
 import { after, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,6 +29,8 @@ const APPCAST = [
   ""
 ].join("\n");
 const TOOL_CHECKOUT = fileURLToPath(new URL("../..", import.meta.url));
+/** A status file as a laptop on build 10 (1.4.0) writes it, before the advisory checks: Sallie's laptop's, written 2026-12-15T13. */
+const BUILD_10_FILE = fileURLToPath(new URL("./fixtures/status/build-10.json", import.meta.url));
 
 const dir = mkdtempSync(join(tmpdir(), "brimm-fleet-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -125,6 +127,24 @@ describe("fleet.js's report", () => {
     }
     writeFileSync(join(root, ".studio-status", "jason-s-macbook.json"), JSON.stringify(status({ written: "2026-12-08T13" })));
     assert.equal((await command(args, deps)).text.split("\n")[0], "Jason's MacBook: healthy, build 6.");
+  });
+  it("reads a status file with the advisory checks and one from a laptop on build 10 without them, and tells the kit without holding promotion", async () => {
+    const args = ["--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")];
+    const later = { ...deps, now: Date.UTC(2026, 11, 15, 14), lowest: 1 };
+    writeFileSync(join(root, ".studio-status", "jason-s-macbook.json"), `${JSON.stringify(status({ written: "2026-12-15T13", checks: { ...status().checks, design: "ok", kit: "fail:behind" } }), null, 2)}\n`);
+    copyFileSync(BUILD_10_FILE, join(root, ".studio-status", "sallie-s-laptop.json"));
+    assert.equal((await command(args, later)).text, ["Jason's MacBook: healthy, build 6. Note: kit behind.", "Sallie's laptop: healthy, build 10.", "Build 6 is ready to promote."].join("\n") + "\n");
+    const j = JSON.parse((await command(["--json", ...args], later)).text);
+    assert.deepEqual(j.macs.map((mac) => [mac.verdict, mac.reasons, mac.notes, mac.skipped]), [["healthy", [], ["kit:behind"], []], ["healthy", [], [], []]]);
+    writeFileSync(join(root, ".studio-status", "jason-s-macbook.json"), JSON.stringify(status({ written: "2026-12-15T13", checks: { ...status().checks, design: "ok", kit: "skipped:unknown" } })));
+    assert.equal((await command(args, later)).text.split("\n")[0], "Jason's MacBook: healthy, build 6.");
+  });
+  it("counts a status file with one advisory check and not the other as unreadable, as it counts any check it does not know", async () => {
+    const args = ["--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")];
+    for (const checks of [{ ...status().checks, design: "ok" }, { ...status().checks, kit: "fail:behind" }, { ...status().checks, design: "ok", kit: "ok", designKit: "ok" }]) {
+      writeFileSync(join(root, ".studio-status", "jason-s-macbook.json"), JSON.stringify(status({ checks })));
+      assert.equal((await command(args, deps)).text.split("\n")[0], "Jason's MacBook: unhealthy: its status file cannot be read.");
+    }
   });
   it("reads a status file only when it is a regular file and not a link", async () => {
     const elsewhere = join(dir, "a good status elsewhere.json");
@@ -236,6 +256,17 @@ describe("fleet.js canary", () => {
     assert.deepEqual(await command(args, deps), { text: "No early Mac has reported build 6 yet.\n", status: 1 });
     writeFileSync(join(rel, "fleet.json"), JSON.stringify({ version: 1, macs: [SALLIE] }));
     assert.deepEqual(await command(args, deps), { text: "No Mac in fleet.json takes new versions early.\n", status: 1 });
+  });
+  it("canary: 0 all the same when the early Mac's kit is behind or its design file unread or bad, since no advisory check holds a build back", async () => {
+    const args = ["canary", "--build", "6", "--commit", "b".repeat(40), "--published", "2026-12-07T13:30:00.000Z", "--releases", rel, "--root", root];
+    for (const [design, kit, note] of [["ok", "fail:behind", "kit behind"], ["fail:unread", "skipped:unknown", "design unread"], ["fail:bad", "fail:behind", "design bad; kit behind"]]) {
+      writeFileSync(join(root, ".studio-status", "jason-s-macbook.json"), JSON.stringify(status({ checks: { ...status().checks, design, kit } })));
+      assert.deepEqual(await command(args, deps), { text: `Jason's MacBook reports build 6, finished, with every check that can hold a build passed. Note: ${note}.\n`, status: 0 }, `${design} ${kit}`);
+    }
+    writeFileSync(join(root, ".studio-status", "jason-s-macbook.json"), JSON.stringify(status({ checks: { ...status().checks, design: "ok", kit: "skipped:unknown" } })));
+    assert.deepEqual(await command(args, deps), { text: "Jason's MacBook reports build 6, finished, with every check passed.\n", status: 0 });
+    writeFileSync(join(root, ".studio-status", "jason-s-macbook.json"), JSON.stringify(status({ checks: { ...status().checks, disk: "fail:low", design: "ok", kit: "fail:behind" } })));
+    assert.deepEqual(await command(args, deps), { text: "Jason's MacBook reports build 6 with a check that did not pass: disk (fail:low).\n", status: 1 });
   });
   it("canary: says the first early Mac's status file cannot be read when it cannot, and has not reported when it reports another build", async () => {
     const args = ["canary", "--build", "6", "--commit", "b".repeat(40), "--published", "2026-12-07T13:30:00.000Z", "--releases", rel, "--root", root];

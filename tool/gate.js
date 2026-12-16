@@ -40,8 +40,10 @@ export const SESSION = [...UNANSWERED, "name"];
     footage yet. And (PR H6, bridge PR) `app`, which opens any planned video's project before its media: the command itself refuses a plan
     whose package is not set, so that a plan without its script hears what every other command says. And (the final
     review, fix 2) `resolve`, which sorts out Dropbox's conflicted copies of a plan's record, as it does a video's: both Macs write a plan's record
-    (`set`, `agreed`, the open of a HeyGen project, the join), and the guide's step for a conflicted plan is "sort out the conflict". */
-export const PLANNED = ["plan", "name", "join", "app", "resolve"];
+    (`set`, `agreed`, the open of a HeyGen project, the join), and the guide's step for a conflicted plan is "sort out the conflict". And (spec
+    2026-12-15-style-from-design-file-design) `restyle`, which brings a plan's project, made by `app` before its media with Studio's style
+    files, up to the new style: the command itself says a plan with no project has nothing to bring up. */
+export const PLANNED = ["plan", "name", "join", "app", "resolve", "restyle"];
 /** The commands that run for a record with no kind, beside those of UNANSWERED (PR H5a): `footage`, which answers a dropped video as
     footage for a planned video, or takes it back. It runs for a video waiting for its answer, one she left alone, and a part, and for no
     other record: a session not cleared is refused it in the gate's words (it is in none of the lists of a session), and so is a video held

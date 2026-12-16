@@ -112,11 +112,12 @@ describe("the Getting Started guide", () => {
   });
 
   it("the guide's colours are the brand's, version 2.0, and its fonts are held in the page itself", () => {
-    const brand = readFileSync(join(here, "..", "brand", "brand.md"), "utf8").toLowerCase();
+    // The design built into Studio holds the colours by value (brand.md names them only by their jobs).
+    const design = readFileSync(join(here, "..", "brand", "design-builtin.md"), "utf8").toLowerCase();
     const html = page().toLowerCase();
     // Cream ground, Evergreen words, Lavender rules (DESIGN-2026; navy is discontinued).
     for (const colour of ["#f4efe6", "#173b32", "#b9a6d8"]) {
-      assert.ok(brand.includes(colour), colour);
+      assert.ok(design.includes(colour), colour);
       assert.ok(html.includes(colour), colour);
     }
     for (const old of ["#e8e3da", "#1f2d42", "#c1ad97", "#f8f7f5", "#5c6d7e", "#cebeac", "#8a7358"]) assert.ok(!html.includes(old), old);

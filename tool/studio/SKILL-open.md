@@ -12,7 +12,7 @@ Words with a `$`, a backtick, a backslash or a straight double quote go in singl
 ## At the start of each session
 
 Run `behind`. If it says "This folder's lock is changed on this Mac", tell her: "Something in this Claude folder's setup has changed; ask Jason before going on." Then stop: run nothing else, not even `episodes`, and show her nothing of what it says after that line. If it says "Jason has a newer BRIMM Video Studio", tell her: "Jason has a newer BRIMM Video Studio; ask him to update this Mac when it suits." If it says "BRIMM Video Studio was updated on this Mac", tell her that line as it is said, in one line.
-If it says "Her folder for Claude is out of date", tell her: "Your Claude folder needs an update from Jason; ask him when it suits." If a line says to open BRIMM Video Studio and choose Repair, tell her that line as it is said.
+If it says "Her folder for Claude is out of date", tell her: "Your Claude folder needs an update from Jason; ask him when it suits." If a line starts "HyperFrames' brand kit" or says "so Studio uses" a copy of the design file, tell her that line as it is said. If a line says to open BRIMM Video Studio and choose Repair, tell her that line as it is said.
 If it ends with a line about the import (node, her drop folder or Dropbox), tell her that line as it is said. Then run `episodes`, and show the card below for each video waiting for her answer.
 
 If `behind` says Claude Code has not trusted this folder yet, tell her: "Open this folder again in the Claude app and choose to trust it, then start a new chat." Then stop: run nothing else, not even `episodes`, whatever the paragraph above says to run next, since Claude Code ignores this folder's allow rules until it is trusted.
@@ -128,6 +128,7 @@ When she says "I have a new video", or says "What's next?", "Where was I?" or "G
 | "Look again" / "I allowed it" (the import could not look) | `look` |
 | "Update Studio" | `update`: tell her what it says, in plain words. BRIMM Video Studio keeps itself up to date, so this is only for when she asks. |
 | "Sort out the conflict" | `resolve "<episode>"`; show her the two sides in plain words; then `resolve "<episode>" --keep A` or `resolve "<episode>" --keep B` as she picks. |
+| She or Jason asks to bring a video up to the new style | `restyle "<episode>"` (`restyle "<episode>" reel 2` for a Reel): it changes nothing; tell her what it says, and on her yes run the same command with `--apply` (`restyle "<episode>" reel 2 --apply` for a Reel) and tell her its line as said. For a Reel Kit edit, offer "Carry my style over" instead. |
 | "Help" / "I'm stuck" / "What can I say?" / "Show me the guide", or a question how to do something, or anything that matches no row | Read the file prompts.md in this skill's folder and follow it |
 
 ## More on these rows

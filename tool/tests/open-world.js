@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { ALLOW_DEFAULT, workshopFolder, writeStudio } from "../studio.js";
 import { writeSettings } from "../settings.js";
 import { claudeDirName } from "../places.js";
+import { putDesign } from "./designs.js";
 
 /** The node her folder is written with in these tests. */
 export const NODE = "/opt/homebrew/bin/node";
@@ -29,6 +30,8 @@ export function openWorld() {
   const checkout = join(dir, "Claude Code", "BRIMM video");
   const tmp = join(dir, "tmp");
   for (const d of [home, join(root, "Assets"), join(dropbox, ".dropbox.cache"), checkout, tmp]) mkdirSync(d, { recursive: true });
+  // The design file beside BRIMM Video, as her Dropbox holds it: it passes, so `behind` says nothing of it (kit-check.js designLine).
+  putDesign(root);
   const uid = 502;
   const port = 47123;
   writeSettings(home, { machine: "Sallie's laptop", root, checkout, lock: "open", proxyPort: port, studioNode: NODE });

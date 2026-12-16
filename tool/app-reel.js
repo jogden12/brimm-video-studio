@@ -57,7 +57,7 @@ import { refNamesOf, withReferences } from "./references.js";
 import { REELS_FILE, readReels, reelEntries } from "./reel-candidates.js";
 import { episodeWork } from "./settings.js";
 import {
-  byReelKit, changedSince, copyFits, copyIn, factsIn, fromOf, guidanceOf, jsonIn, logosIn, moveIn, noRecording, noWords, notPutBack, notTheSame, notWhole, nothingAt,
+  byReelKit, changedSince, copyFits, copyIn, designForProject, factsIn, fromOf, guidanceOf, jsonIn, logosIn, moveIn, noRecording, noWords, notPutBack, notTheSame, notWhole, nothingAt,
   openProjectInApp, plainName, readListed, readWords, recordingChanged, statOf, videoBack, videoGoneAndChanged, videoIn, wordsIn, wordsOfText
 } from "./app.js";
 import { reelCopyKey, reelCopyPaths, requestWorkCopy, workCopyLockOf } from "./workcopy.js";
@@ -264,7 +264,7 @@ async function makeReel(ctx, { found, record, n, at, dir }, { cli, guidance }) {
   const input = {
     kind: "reel", part: { reel: n }, project: basename(dir), id: record.id, name, spellings: record.spellings, logos: logosIn(ctx.settings.root), facts, words, stretch,
     plan, faces: factsIn(copy.faces), ...cuesFor(kindOf(record), { plan, file: copy.cues, record }),
-    video: copy.video, cli, guidance: readFileSync(guidance, "utf8"), createdAt: at
+    video: copy.video, cli, guidance: readFileSync(guidance, "utf8"), createdAt: at, design: designForProject(ctx)
   };
   // The pictures that the cues of this Reel alone name by a ref come from the reference folder into its project (references.js; PR H3); a picture
   // that is not there is said, and its cue keeps its style.

@@ -2,8 +2,12 @@
 // each Mac's standing and the lines Jason reads.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { CHECKS } from "../health-status.js";
+import { readFileSync } from "node:fs";
+import { CHECKS, statusFault } from "../health-status.js";
 import { fleetFault, linesOf, proves, promoteOf, report, standing } from "../studio-app/fleet.js";
+
+/** A status file as a laptop on build 10 (1.4.0) writes it, before the advisory checks: the thirteen checks and no others. */
+const BUILD_10 = JSON.parse(readFileSync(new URL("./fixtures/status/build-10.json", import.meta.url), "utf8"));
 
 const NOW = Date.UTC(2026, 11, 8, 12);
 const LIST = { version: 1, macs: [{ machine: "Jason's MacBook", updates: "early" }, { machine: "Sallie's laptop", updates: "proven" }] };
@@ -11,6 +15,8 @@ const ITEMS = [{ build: 5, version: "1.0.0", channel: "", minimumSystemVersion: 
 const SHIPPED = [{ build: 5, commit: "a".repeat(40), published: "2026-12-01T10:00:00.000Z", promoted: "2026-12-03T09:00:00.000Z" }, { build: 6, commit: "b".repeat(40), published: "2026-12-07T13:30:00.000Z", promoted: null }];
 const status = (over = {}) => ({ schema: 1, machine: "Jason's MacBook", written: "2026-12-08T11", macos: "27.0.1", app: { version: "1.0.1", build: 6, commit: "bbbbbbb" }, setUp: 6, updates: "early", claudeCode: "2.1.300", claudeApp: "2.1.312", checks: Object.fromEntries(CHECKS.map((c) => [c, "ok"])), ...over });
 const sallie = (over = {}) => status({ machine: "Sallie's laptop", updates: "proven", app: { version: "1.0.0", build: 5, commit: "aaaaaaa" }, setUp: 5, ...over });
+/** The checks of `status()`, each ok, with the advisory checks `design` and `kit` and the others `over` gives. */
+const advised = (design, kit, over = {}) => ({ ...status().checks, design, kit, ...over });
 
 describe("fleetFault", () => {
   it("takes the index's shape and refuses anything else", () => {
@@ -32,11 +38,24 @@ describe("proves: an early Mac's status as the proof of a build", () => {
   it("fails on a skipped check, which has not passed", () => assert.equal(proves(status({ checks: { ...status().checks, pipeline: "skipped:busy" } }), SHIPPED[1]), "check"));
   it("fails on another build", () => assert.equal(proves(status({ app: { version: "1.0.0", build: 5, commit: "bbbbbbb" } }), SHIPPED[1]), "build"));
   it("fails on another commit", () => assert.equal(proves(status({ app: { version: "1.0.1", build: 6, commit: "ccccccc" } }), SHIPPED[1]), "commit"));
+  // The advisory checks are told to Jason but never hold a build back: neither the canary nor promotion looks at them.
+  it("passes whatever the advisory checks say: the kit behind, the design file unread or bad", () => {
+    for (const [design, kit] of [["ok", "fail:behind"], ["fail:unread", "skipped:unknown"], ["fail:bad", "skipped:unknown"], ["ok", "skipped:unknown"]]) {
+      const proof = status({ written: "2026-12-07T13", checks: advised(design, kit) });
+      assert.equal(statusFault(proof), "", `${design} ${kit}`);
+      assert.equal(proves(proof, SHIPPED[1]), "", `${design} ${kit}`);
+    }
+    assert.equal(proves(status({ written: "2026-12-07T13", checks: advised("ok", "fail:behind", { pipeline: "fail:whisper" }) }), SHIPPED[1]), "check");
+  });
 });
 describe("promoteOf: which published build is ready, and what it waits for", () => {
   const given = (statuses, over = {}) => promoteOf({ list: LIST, statuses, items: ITEMS, shipped: SHIPPED, now: NOW, lowest: 1, ...over });
   it("waits for the day when the early Mac has proved it", () => assert.deepEqual(given({ "Jason's MacBook": { status: status() } }), { build: 6, ready: false, waits: ["day"], from: "2026-12-08T13" }));
   it("is ready once the day has passed", () => assert.deepEqual(given({ "Jason's MacBook": { status: status() } }, { now: NOW + 2 * 3600000 }), { build: 6, ready: true, waits: [], from: "2026-12-08T13" }));
+  it("is ready all the same when the early Mac's kit is behind or its design file unread: an advisory check never holds promotion back", () => {
+    for (const checks of [advised("ok", "fail:behind"), advised("fail:unread", "skipped:unknown")])
+      assert.deepEqual(given({ "Jason's MacBook": { status: status({ checks }) } }, { now: NOW + 2 * 3600000 }), { build: 6, ready: true, waits: [], from: "2026-12-08T13" });
+  });
   it("waits for an early Mac's report when there is none, or it cannot be read", () => {
     assert.deepEqual(given({}).waits, ["canary", "day"]);
     assert.deepEqual(given({ "Jason's MacBook": { unreadable: true } }).waits, ["canary", "day"]);
@@ -73,14 +92,14 @@ const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k]]));
 const lineOf = (mac, entry, over = {}) => linesOf({ macs: [stand(mac, entry, over)], promote: null })[0];
 
 describe("standing", () => {
-  it("healthy, on its channel's newest build", () => assert.deepEqual(stand(JASON, { status: status() }), { machine: "Jason's MacBook", verdict: "healthy", was: null, build: 6, setUp: 6, updates: "early", listed: "early", reasons: [], skipped: [], since: "2026-12-08T11", newest: 6, reached: "2026-12-07T13", tell: false, week: false }));
+  it("healthy, on its channel's newest build", () => assert.deepEqual(stand(JASON, { status: status() }), { machine: "Jason's MacBook", verdict: "healthy", was: null, build: 6, setUp: 6, updates: "early", listed: "early", reasons: [], notes: [], skipped: [], since: "2026-12-08T11", newest: 6, reached: "2026-12-07T13", tell: false, week: false }));
   it("healthy with a skipped check, which it names", () => assert.deepEqual(pick(stand(JASON, { status: status({ checks: { ...status().checks, pipeline: "skipped:busy" } }) }), ["verdict", "skipped", "tell"]), { verdict: "healthy", skipped: ["pipeline"], tell: false }));
   it("unhealthy for a failed check, a wrong updates word, and a build that went down", () => {
     assert.deepEqual(pick(stand(JASON, { status: status({ checks: { ...status().checks, pipeline: "fail:whisper" } }) }), ["verdict", "reasons", "tell"]), { verdict: "unhealthy", reasons: ["pipeline:whisper"], tell: true });
     assert.deepEqual(pick(stand(JASON, { status: status({ updates: "proven" }) }), ["verdict", "reasons"]), { verdict: "unhealthy", reasons: ["updates"] });
     assert.deepEqual(pick(stand(JASON, { status: status({ app: { version: "1.0.0", build: 5, commit: "aaaaaaa" }, setUp: 6 }) }), ["verdict", "reasons", "build", "setUp"]), { verdict: "unhealthy", reasons: ["build-down"], build: 5, setUp: 6 });
   });
-  it("behind, more than a day after its channel's newest build reached it", () => assert.deepEqual(stand(SALLIE, { status: sallie({ app: { version: "0.9.0", build: 4, commit: "ddddddd" }, setUp: 4 }) }), { machine: "Sallie's laptop", verdict: "behind", was: null, build: 4, setUp: 4, updates: "proven", listed: "proven", reasons: [], skipped: [], since: "2026-12-08T11", newest: 5, reached: "2026-12-03T09", tell: true, week: false }));
+  it("behind, more than a day after its channel's newest build reached it", () => assert.deepEqual(stand(SALLIE, { status: sallie({ app: { version: "0.9.0", build: 4, commit: "ddddddd" }, setUp: 4 }) }), { machine: "Sallie's laptop", verdict: "behind", was: null, build: 4, setUp: 4, updates: "proven", listed: "proven", reasons: [], notes: [], skipped: [], since: "2026-12-08T11", newest: 5, reached: "2026-12-03T09", tell: true, week: false }));
   it("not behind when its channel's newest build has no record in shipped.json, since when it reached the channel is not known", () => {
     const four = { status: sallie({ app: { version: "0.9.0", build: 4, commit: "ddddddd" }, setUp: 4 }) };
     assert.deepEqual(pick(stand(SALLIE, four, { shipped: [] }), ["verdict", "tell", "newest", "reached"]), { verdict: "healthy", tell: false, newest: 5, reached: null });
@@ -97,10 +116,43 @@ describe("standing", () => {
     assert.equal(stand(JASON, { status: status({ written: "2026-11-30T11" }) }).week, true);
   });
   it("quiet with no file, said at once when it is the early Mac a build waits for", () => {
-    assert.deepEqual(stand(JASON, null), { machine: "Jason's MacBook", verdict: "quiet", was: null, build: null, setUp: null, updates: null, listed: "early", reasons: [], skipped: [], since: null, newest: null, reached: null, tell: false, week: false });
+    assert.deepEqual(stand(JASON, null), { machine: "Jason's MacBook", verdict: "quiet", was: null, build: null, setUp: null, updates: null, listed: "early", reasons: [], notes: [], skipped: [], since: null, newest: null, reached: null, tell: false, week: false });
     assert.equal(stand(JASON, null, { waiting: 6 }).tell, true);
   });
-  it("unhealthy when its file cannot be read", () => assert.deepEqual(stand(JASON, { unreadable: true }), { machine: "Jason's MacBook", verdict: "unhealthy", was: null, build: null, setUp: null, updates: null, listed: "early", reasons: ["unreadable"], skipped: [], since: null, newest: null, reached: null, tell: true, week: false }));
+  it("unhealthy when its file cannot be read", () => assert.deepEqual(stand(JASON, { unreadable: true }), { machine: "Jason's MacBook", verdict: "unhealthy", was: null, build: null, setUp: null, updates: null, listed: "early", reasons: ["unreadable"], notes: [], skipped: [], since: null, newest: null, reached: null, tell: true, week: false }));
+  // An advisory check is listed as a note (a Mac and a code) and never judges the Mac (Jason, 16 Dec 2026: "No, just list it"):
+  // its verdict, and whether to say so at once, come from the thirteen checks alone. Its skip ("unknown": no kit cache) says nothing.
+  it("lists a failed advisory check as a note, leaves the verdict to the other checks, and says nothing of an advisory skip", () => {
+    const keys = ["verdict", "reasons", "notes", "skipped", "tell"];
+    assert.deepEqual(pick(stand(JASON, { status: status({ checks: advised("ok", "fail:behind") }) }), keys), { verdict: "healthy", reasons: [], notes: ["kit:behind"], skipped: [], tell: false });
+    assert.deepEqual(pick(stand(JASON, { status: status({ checks: advised("fail:unread", "skipped:unknown") }) }), keys), { verdict: "healthy", reasons: [], notes: ["design:unread"], skipped: [], tell: false });
+    assert.deepEqual(pick(stand(JASON, { status: status({ checks: advised("fail:bad", "fail:behind") }) }), keys), { verdict: "healthy", reasons: [], notes: ["design:bad", "kit:behind"], skipped: [], tell: false });
+    assert.deepEqual(pick(stand(JASON, { status: status({ updates: "proven", checks: advised("ok", "fail:behind", { pipeline: "fail:whisper" }) }) }), keys), { verdict: "unhealthy", reasons: ["pipeline:whisper", "updates"], notes: ["kit:behind"], skipped: [], tell: true });
+    assert.deepEqual(pick(stand(JASON, { status: status({ checks: advised("ok", "skipped:unknown") }) }), keys), { verdict: "healthy", reasons: [], notes: [], skipped: [], tell: false });
+    assert.deepEqual(pick(stand(JASON, { status: status({ checks: advised("ok", "ok") }) }), keys), { verdict: "healthy", reasons: [], notes: [], skipped: [], tell: false });
+    assert.deepEqual(pick(stand(JASON, { status: status({ checks: advised("ok", "skipped:unknown", { pipeline: "skipped:busy" }) }) }), keys), { verdict: "healthy", reasons: [], notes: [], skipped: ["pipeline"], tell: false });
+  });
+  // Sallie's laptop with its design folder not shared: still "behind" when its channel has a newer build, the note beside it.
+  it("keeps a Mac behind when it is, with a failed advisory check as a note, so the note never hides that", () => {
+    const old = sallie({ app: { version: "0.9.0", build: 4, commit: "ddddddd" }, setUp: 4, checks: advised("fail:unread", "skipped:unknown") });
+    assert.deepEqual(pick(stand(SALLIE, { status: old }), ["verdict", "reasons", "notes", "tell"]), { verdict: "behind", reasons: [], notes: ["design:unread"], tell: true });
+  });
+});
+
+describe("a status file from a Mac on build 10, before the advisory checks", () => {
+  const AT = Date.UTC(2026, 11, 15, 14);
+  it("reads healthy, with the same reasons and skips as before, and the same line", () => {
+    assert.equal(statusFault(BUILD_10), "");
+    assert.deepEqual(stand(SALLIE, { status: BUILD_10 }, { now: AT }), { machine: "Sallie's laptop", verdict: "healthy", was: null, build: 10, setUp: 10, updates: "proven", listed: "proven", reasons: [], notes: [], skipped: [], since: "2026-12-15T13", newest: 5, reached: "2026-12-03T09", tell: false, week: false });
+    assert.equal(lineOf(SALLIE, { status: BUILD_10 }, { now: AT }), "Sallie's laptop: healthy, build 10.");
+    const low = { ...BUILD_10, checks: { ...BUILD_10.checks, disk: "fail:low", pipeline: "skipped:busy" } };
+    assert.deepEqual(pick(stand(SALLIE, { status: low }, { now: AT }), ["verdict", "reasons", "skipped", "tell"]), { verdict: "unhealthy", reasons: ["disk:low"], skipped: ["pipeline"], tell: true });
+    assert.equal(lineOf(SALLIE, { status: low }, { now: AT }), "Sallie's laptop: unhealthy, build 10: disk low.");
+  });
+  it("still proves its own build for an early Mac, with no advisory check in it", () => {
+    const early = { ...BUILD_10, machine: "Jason's MacBook", updates: "early" };
+    assert.equal(proves(early, { build: 10, commit: "20a10db".padEnd(40, "0"), published: "2026-12-14T18:00:00.000Z" }), "");
+  });
 });
 
 describe("linesOf", () => {
@@ -115,6 +167,16 @@ describe("linesOf", () => {
     assert.equal(lineOf(JASON, { status: status({ written: "2026-12-04T11" }) }), "Jason's MacBook: quiet since 2026-12-04T11.");
     assert.equal(lineOf(JASON, { status: status({ written: "2026-12-04T11", checks: { ...status().checks, pipeline: "fail:whisper" } }) }), "Jason's MacBook: quiet since 2026-12-04T11. It was unhealthy then.");
     assert.equal(lineOf(JASON, null), "Jason's MacBook: quiet, no status file.");
+  });
+  it("prints a failed advisory check as a note after the line, and nothing for one that passed or was skipped", () => {
+    assert.equal(lineOf(JASON, { status: status({ checks: advised("ok", "fail:behind") }) }), "Jason's MacBook: healthy, build 6. Note: kit behind.");
+    assert.equal(lineOf(JASON, { status: status({ checks: advised("fail:unread", "skipped:unknown") }) }), "Jason's MacBook: healthy, build 6. Note: design unread.");
+    assert.equal(lineOf(JASON, { status: status({ checks: advised("fail:bad", "fail:behind", { pipeline: "skipped:busy" }) }) }), "Jason's MacBook: healthy, build 6. Skipped: pipeline. Note: design bad; kit behind.");
+    assert.equal(lineOf(JASON, { status: status({ updates: "proven", checks: advised("ok", "fail:behind", { pipeline: "fail:whisper" }) }) }), "Jason's MacBook: unhealthy, build 6: pipeline whisper; updates is proven, the list says early. Note: kit behind.");
+    assert.equal(lineOf(SALLIE, { status: sallie({ app: { version: "0.9.0", build: 4, commit: "ddddddd" }, setUp: 4, checks: advised("fail:unread", "skipped:unknown") }) }), "Sallie's laptop: behind, build 4; its channel has had build 5 since 2026-12-03T09. Note: design unread.");
+    assert.equal(lineOf(JASON, { status: status({ checks: advised("ok", "skipped:unknown") }) }), "Jason's MacBook: healthy, build 6.");
+    assert.equal(lineOf(JASON, { status: status({ checks: advised("ok", "ok") }) }), "Jason's MacBook: healthy, build 6.");
+    assert.equal(lineOf(JASON, { status: status({ written: "2026-12-04T11", checks: advised("ok", "fail:behind") }) }), "Jason's MacBook: quiet since 2026-12-04T11.");
   });
   it("says what promotion waits for, then that it is ready, and the feed's line first when the feed was not read", () => {
     const statuses = { "Jason's MacBook": { status: status() }, "Sallie's laptop": { status: sallie() } };

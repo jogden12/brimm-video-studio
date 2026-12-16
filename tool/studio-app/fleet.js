@@ -11,7 +11,7 @@
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { isWhole, readThrough } from "../dropbox.js";
-import { CHECKS, hourOf, hourStart, statusFault } from "../health-status.js";
+import { ADVISORY, CHECKS, hourOf, hourStart, statusFault } from "../health-status.js";
 import { studioHome } from "../home.js";
 import { isMain } from "../is-main.js";
 import { machineFault, readSettings, statusFileName, studioStatusFolder } from "../settings.js";
@@ -57,8 +57,8 @@ export function fleetFault(list) {
 }
 
 /** Whether an early Mac's status proves a release: "" when it does, else the first that fails of "build", "commit", "check" and
-    "hour". It proves it when it runs that build of that commit, every check passed (a skip has not), and it was written in the hour
-    the build was published or later. */
+    "hour". It proves it when it runs that build of that commit, every check of CHECKS passed (a skip has not), and it was written in
+    the hour the build was published or later. The advisory checks are not looked at, so that they never hold a build back. */
 export function proves(status, release) {
   if (status.app.build !== release.build) return "build";
   if (!release.commit.startsWith(status.app.commit)) return "commit";
@@ -88,17 +88,30 @@ export function promoteOf({ list, statuses, items, shipped, now, lowest }) {
   return { build: release.build, ready: waits.length === 0, waits, from: hourOf(published + PROMOTE_WAIT_MS) };
 }
 
+/** The advisory checks a status holds, in their order (a Mac on a build before them has none, and statusFault lets a status hold both
+    of them or neither). */
+const advisoryOf = (status) => ADVISORY.filter((name) => Object.hasOwn(status.checks, name));
+
+/** A status's failed advisory checks, each as `name:code`, in their order. */
+const notesOf = (status) => advisoryOf(status).filter((name) => status.checks[name].startsWith("fail:")).map((name) => `${name}:${status.checks[name].slice("fail:".length)}`);
+
+/** Notes as a line words them: "Note: kit behind." */
+const noteWords = (notes) => `Note: ${notes.map((note) => note.replace(":", " ")).join("; ")}.`;
+
 /** One Mac's standing, from the list's entry and what was read of its status file (null for none, { unreadable: true } or
     { status }): healthy, unhealthy, behind or quiet, what it was before it went quiet, its reasons, its skipped checks, its
     channel's newest build and the hour that reached the channel, whether to say so at once, and whether it has been quiet a week.
-    waiting is the build promotion waits on an early Mac for, or null. */
+    waiting is the build promotion waits on an early Mac for, or null. A failed advisory check is a note, never a reason: it is listed
+    beside the Mac and judges nothing, so the verdict and whether to say it at once come from the other checks alone (Jason,
+    16 Dec 2026: "No, just list it"). An advisory check's skip says nothing, so it is neither a note nor among the skipped checks. */
 export function standing({ mac, entry, items, shipped, waiting, now }) {
   const waitedFor = mac.updates === "early" && waiting !== null;
-  const none = { machine: mac.machine, verdict: "quiet", was: null, build: null, setUp: null, updates: null, listed: mac.updates, reasons: [], skipped: [], since: null, newest: null, reached: null, tell: waitedFor, week: false };
+  const none = { machine: mac.machine, verdict: "quiet", was: null, build: null, setUp: null, updates: null, listed: mac.updates, reasons: [], notes: [], skipped: [], since: null, newest: null, reached: null, tell: waitedFor, week: false };
   if (entry === null) return none;
   if (!entry.status) return { ...none, verdict: "unhealthy", reasons: ["unreadable"], tell: true };
   const status = entry.status;
   const reasons = CHECKS.filter((name) => status.checks[name].startsWith("fail:")).map((name) => `${name}:${status.checks[name].slice("fail:".length)}`);
+  const notes = notesOf(status);
   if (status.updates !== mac.updates) reasons.push("updates");
   if (status.setUp !== null && status.app.build < status.setUp) reasons.push("build-down");
   const skipped = CHECKS.filter((name) => status.checks[name].startsWith("skipped:"));
@@ -120,6 +133,7 @@ export function standing({ mac, entry, items, shipped, waiting, now }) {
     updates: status.updates,
     listed: mac.updates,
     reasons,
+    notes,
     skipped,
     since: status.written,
     newest,
@@ -143,7 +157,13 @@ const saidOf = (mac) => (reason) => {
   return reason.replace(":", " ");
 };
 
+/** A Mac's line, with its notes after it when it is not quiet. */
 function lineOf(mac) {
+  const line = verdictLineOf(mac);
+  return mac.verdict === "quiet" || mac.notes.length === 0 ? line : `${line} ${noteWords(mac.notes)}`;
+}
+
+function verdictLineOf(mac) {
   const { machine, verdict } = mac;
   if (verdict === "healthy") return `${machine}: healthy, build ${mac.build}.` + (mac.skipped.length > 0 ? ` Skipped: ${mac.skipped.join(", ")}.` : "");
   if (verdict === "unhealthy" && mac.build === null) return `${machine}: unhealthy: its status file cannot be read.`;
@@ -177,7 +197,8 @@ export function linesOf(report, { feedRead = true, shippedFault = null } = {}) {
 /** What was read of each listed Mac's status file, by its name: null when there is none, { unreadable: true } when it cannot be
     brought down or read, is not a regular file (a link, a folder or a device), is longer than STATUS_MAX_BYTES, is not JSON, does not hold to the schema, names another Mac or was written in
     an hour that starts more than an hour after now (a status proves nothing about the future), and
-    { status } when it will do. The file's name is the Mac's identity: a status names the listed Mac when its machine makes the
+    { status } when it will do. A status holds to the schema with the advisory checks or without them, so a Mac on a build before them
+    reads as it did. The file's name is the Mac's identity: a status names the listed Mac when its machine makes the
     same file name (macOS's curly apostrophe and the list's straight one alike), and fleetFault lets no two listed Macs share one.
     Only each listed Mac's own file is read; the folder is never listed. */
 export async function readStatuses({ list, root, deps }) {
@@ -283,13 +304,18 @@ async function itemsOf(file, deps) {
 }
 
 /** ship.sh --promote's question: whether an early Mac's status proves the release, as the text and status the command gives. When
-    none does, the reason is the first early Mac's: that its status file cannot be read, or why its status does not prove it. */
+    none does, the reason is the first early Mac's: that its status file cannot be read, or why its status does not prove it, naming
+    the first of CHECKS that did not pass (proves looks at no advisory check). */
 function canaryAnswer(list, statuses, release) {
   const n = release.build;
   const early = list.macs.filter((mac) => mac.updates === "early");
   if (early.length === 0) return { text: NO_EARLY, status: 1 };
   const proving = early.find((mac) => entryOf(statuses, mac.machine)?.status && proves(entryOf(statuses, mac.machine).status, release) === "");
-  if (proving) return { text: `${proving.machine} reports build ${n}, finished, with every check passed.\n`, status: 0 };
+  if (proving) {
+    const notes = notesOf(entryOf(statuses, proving.machine).status);
+    const passed = notes.length === 0 ? "every check passed." : `every check that can hold a build passed. ${noteWords(notes)}`;
+    return { text: `${proving.machine} reports build ${n}, finished, with ${passed}\n`, status: 0 };
+  }
   const { machine } = early[0];
   const entry = entryOf(statuses, machine);
   if (entry !== null && !entry.status) return { text: `${machine}'s status file cannot be read.\n`, status: 1 };

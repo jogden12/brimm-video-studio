@@ -12,6 +12,7 @@ import { COMMANDS, PIN } from "../hyperframes.js";
 import { wordsOnScreen } from "../on-screen.js";
 import { recordingPlacements } from "../on-timeline.js";
 import { assertSafe, cutSuggestions, faceTrack, hyperframesGuidance, indexHtml, projectCues, projectFiles, projectName, reelCrop, reelSuggestions, reelWords, saidWords, sharedRules, transcriptJson, writeProject } from "../project.js";
+import { BUILT_IN_DESIGN } from "./designs.js";
 
 const fixture = (name) => fs.readFileSync(new URL(`./fixtures/hyperframes-0.8.208/init/${name}`, import.meta.url), "utf8");
 const GOLDEN = {
@@ -51,7 +52,7 @@ const LOGOS = ["/Users/sallie/Dropbox/BRIMM Video/Assets/Logos/the-brimm-stacked
 
 const main = (over = {}) => ({
   kind: "main", name: "Pricing talk", part: "main", id: ID, facts: FACTS, words: WORDS, spellings: [["Hormozy", "Hormozi"]], plan: PLAN, reels: REELS,
-  guidance: GOLDEN.claude, video: "/Users/sallie/BRIMM Video Work/E/working copy/k.mp4", cli: CLI, logos: LOGOS, createdAt: "2026-10-28T15:00:00.000Z", ...over
+  guidance: GOLDEN.claude, video: "/Users/sallie/BRIMM Video Work/E/working copy/k.mp4", cli: CLI, logos: LOGOS, createdAt: "2026-10-28T15:00:00.000Z", design: BUILT_IN_DESIGN, ...over
 });
 /** Reel 2's stretch of the recording, as the candidate of REELS has it: from its first moment to its last. */
 const STRETCH = { start: 1.15, end: 4.05 };
@@ -1264,7 +1265,7 @@ describe("the reference pictures a project holds (PR H3)", () => {
 });
 
 describe("the file set of each kind of project (5.2)", () => {
-  const common =[".claude/settings.json", "AGENTS.md", "CLAUDE.md", ...FONTS, "brimm/brand.md", "brimm/facts.json", "hyperframes.json", "index.html", "media/recording.mp4", "meta.json", "node_modules/.bin/hyperframes", "package.json", "transcript.json", "vendor/gsap.min.js"];
+  const common =[".claude/settings.json", "AGENTS.md", "CLAUDE.md", ...FONTS, "brimm/brand.md", "brimm/design.md", "brimm/facts.json", "hyperframes.json", "index.html", "media/recording.mp4", "meta.json", "node_modules/.bin/hyperframes", "package.json", "transcript.json", "vendor/gsap.min.js"];
   const logos = ["assets/logos/the-brimm-stacked-evergreen.svg", "assets/logos/the-brimm-stacked-white.svg"];
   const sorted = (paths) => [...paths].sort();
   it("is exactly this for a main project", () => {

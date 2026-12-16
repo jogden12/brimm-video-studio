@@ -134,7 +134,10 @@ const TODAY_ASKED = {
   // below runs it for a video waiting for its answer and for a session, where the gate answers.
   footage: [],
   // Reel Kit's setup on this Mac (plan Task 6): it names no episode. tests/edit-reelkit-install.test.js pins its words.
-  reelkit: [["status"], []]
+  reelkit: [["status"], []],
+  // Bringing a project up to the new style, new with the design file (spec 2026-12-15): there is no output of today's to pin, and
+  // tests/restyle.test.js pins its words. The walk below runs it for a video waiting for its answer and for a session, where the gate answers.
+  restyle: []
 };
 
 /** What every command of TODAY_ASKED says on today's Mac with its import set to `setting`, each on a Mac of its own, by
@@ -1296,7 +1299,9 @@ describe("the walk: every command, for a video imported lightly from a file name
     footage: [[label, "Too many SKUs", "talking", "--client", "no"], [label, "Too many SKUs", "b-roll", "--client", "yes", "--shot", "2"], [label, "none"], []],
     // Reel Kit's setup on this Mac (plan Task 6) names no episode: a label is not where a download is. Its edits (plan Task 11) name one,
     // and the gate answers for a video waiting and a session.
-    reelkit: [["status"], ["install", label], [], ["status", label], ["start", label, "reel", "1", "--mode", "lofi"], ["note", label, "x", "p01", "Shorter."], ["go", label, "x"]]
+    reelkit: [["status"], ["install", label], [], ["status", label], ["start", label, "reel", "1", "--mode", "lofi"], ["note", label, "x", "p01", "Shorter."], ["go", label, "x"]],
+    // Bringing a project up to the new style (spec 2026-12-15): the gate answers for a video waiting and a session, with or without --apply.
+    restyle: [[label], [label, "--apply"], [label, "reel", "1"], [label, "explainer"], ["2026"], ["nothing fits this"], []]
   });
   it("has every command's words, so a command added later is walked", () => {
     for (const name of COMMAND_NAMES) assert.ok(name in walkWords(LABEL), `${name}: give it its words in walkWords`);
