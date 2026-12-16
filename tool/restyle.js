@@ -10,7 +10,8 @@
 // A project made before Studio took its style from the design file has no brimm/design.md. Its brimm/brand.md is the combined one of then:
 // the brand's version 1.0 (Navy, Sand and Mist, which names #1F2D42), or version 2.0 as Studio carried it in the days between the two
 // (navy discontinued). Its old brand.md is kept as brimm/brand-before.md, and its colours are mapped to the new ones by their jobs, from
-// a fixed table of 1.0's (OLD_JOBS); the change list gives every @font-face line the page should have, since Studio does not touch it.
+// a fixed table of 1.0's (OLD_JOBS) or of 2.0's (TWO_JOBS, the 15 Dec values, never the copy built into Studio, which changes with the
+// design file); the change list gives every @font-face line the page should have, since Studio does not touch it.
 //
 // The writes go one at a time, each to a temp name beside its file and renamed into place, with brimm/design.md last: a run that stopped
 // leaves the project not yet current, and the next run finishes it. Nothing here decides which project, or says anything to her: edit.js
@@ -69,13 +70,30 @@ export function styleOf(design) {
   return { stamp, era: null, colors: design.data.colors, names, fonts: fontsFor(design.data, design.body).fonts };
 }
 
-/** The look of a project made in version 2.0 before the design file: the design built into Studio (tool/brand/design-builtin.md), which is
-    the 2.0 values Studio carried then. Read when first needed. */
-let builtIn = null;
-const style2 = () => {
-  if (!builtIn) builtIn = { ...styleOf(readDesign(nodeFs.readFileSync(own("./brand/design-builtin.md"), "utf8"))), era: "2.0" };
-  return builtIn;
-};
+/** The brand's version 2.0 as Studio carried it before the design file, by every colour's job (design-file.js REQUIRED_COLORS): the
+    colour each job had then, the values of tool/brand/design-builtin.md on 15 Dec 2026. Fixed here, as OLD_JOBS fixes 1.0's: the built-in
+    copy is brought up to each newer design file, and a 2.0 project compared with it would show no change while its page keeps these. */
+export const TWO_JOBS = Object.freeze({
+  background: "#F4EFE6", text: "#173B32", "text-muted": "#314F45", accent: "#B9A6D8", "text-accent": "#675A7C", line: "#B9A6D8", notice: "#D9A992",
+  "surface-soft": "#E4DCEF", primary: "#173B32", "on-primary": "#FFFFFF", "background-dark": "#173B32", "text-dark": "#F4EFE6",
+  "text-muted-dark": "#ABBAAE", "accent-dark": "#B9A6D8", "text-accent-dark": "#B9A6D8", "line-dark": "#B9A6D8", "notice-dark": "#314F45",
+  "surface-soft-dark": "#314F45", "primary-dark": "#B9A6D8", "on-primary-dark": "#173B32"
+});
+/** Version 2.0's names for its colours, as its palette named them, by their values. */
+const TWO_NAMES = new Map([["#173B32", "Evergreen"], ["#314F45", "Pine"], ["#ABBAAE", "Sage"], ["#F4EFE6", "Cream"], ["#E4DCEF", "Lilac"], ["#B9A6D8", "Lavender"], ["#675A7C", "Plum"], ["#D9A992", "Peach"], ["#FFFFFF", "White"]]);
+/** Version 2.0's faces, as a project of then held them and its page declared them (Studio's HELD_FONTS on 15 Dec 2026). */
+const TWO_FONTS = Object.freeze([
+  { file: "BodoniModa-normal-400.ttf", family: "Bodoni Moda", weight: 400, style: "normal", format: "truetype" },
+  { file: "BodoniModa-normal-500.ttf", family: "Bodoni Moda", weight: 500, style: "normal", format: "truetype" },
+  { file: "BodoniModa-normal-600.ttf", family: "Bodoni Moda", weight: 600, style: "normal", format: "truetype" },
+  { file: "josefin-sans-latin-300-normal.woff2", family: "Josefin Sans", weight: 300, style: "normal", format: "woff2" },
+  { file: "josefin-sans-latin-400-normal.woff2", family: "Josefin Sans", weight: 400, style: "normal", format: "woff2" },
+  { file: "josefin-sans-latin-500-normal.woff2", family: "Josefin Sans", weight: 500, style: "normal", format: "woff2" },
+  { file: "Allison-Regular.ttf", family: "Allison", weight: 400, style: "normal", format: "truetype" }
+].map((font) => Object.freeze(font)));
+/** A project made in version 2.0 before the design file, as a look (styleOf): no stamp, its era, its colours by their jobs, its names and
+    its faces, all as they were on 15 Dec 2026. */
+export const TWO_STYLE = Object.freeze({ stamp: null, era: "2.0", colors: TWO_JOBS, names: TWO_NAMES, fonts: TWO_FONTS });
 
 /** An error for a project's folder, or one of its style folders, that is not a plain folder: a link, a file or anything else. Nothing is
     read through it or written into it. */
@@ -212,7 +230,7 @@ export function restylePlan(projectDir, design, { fs = nodeFs } = {}) {
     const brand = bytesOf(fs, join(projectDir, BRAND_MD));
     const beforeMd = bytesOf(fs, join(projectDir, BRAND_BEFORE_MD));
     const old = beforeMd ?? brand;
-    before = old === null || /#1F2D42/i.test(old.toString("utf8")) ? OLD_STYLE : style2();
+    before = old === null || /#1F2D42/i.test(old.toString("utf8")) ? OLD_STYLE : TWO_STYLE;
     if (!beforeMd && brand) writes.push({ path: BRAND_BEFORE_MD, bytes: brand });
     kept = Boolean(beforeMd || brand);
   }

@@ -11,17 +11,17 @@ import * as nodeFs from "node:fs";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { HELP, editMain } from "../edit.js";
 import { NOT_SET_UP } from "../app.js";
-import { readDesign } from "../design-file.js";
+import { REQUIRED_COLORS, readDesign } from "../design-file.js";
 import { currentDesign } from "../design-store.js";
 import { newPlannedEpisode, recordFile, recordText } from "../episode.js";
 import { PIN } from "../hyperframes.js";
 import { HELD_FONTS, brandText, fontsFor, indexHtml, projectFiles, styleStamp, writeProject } from "../project.js";
 import { entryOf } from "../reel-kit-project.js";
 import { queueFile } from "../reel-kit-worker.js";
-import { OLD_FONTS, OLD_JOBS, OLD_STYLE, applyRestyle, restylePlan, restyleWould, styleChange, styleOf } from "../restyle.js";
+import { OLD_FONTS, OLD_JOBS, OLD_STYLE, TWO_JOBS, TWO_STYLE, applyRestyle, restylePlan, restyleWould, styleChange, styleOf } from "../restyle.js";
 import { designFileOf, episodeWork, writeSettings } from "../settings.js";
 import { DESIGN_FIXTURE, putDesign } from "./designs.js";
 import { FOLDER, ID, NAME, setup } from "./episodes.js";
@@ -246,6 +246,36 @@ describe("restylePlan: what bringing a project up to a design would write", () =
       assert.deepEqual(colourLines(restylePlan(dir, CHANGED).change), ["- `accent`: Lavender `#B9A6D8` is now `#A08CC8`."]);
     } finally {
       rmSync(dirname(dir), { recursive: true, force: true });
+    }
+  });
+  it("still finds a 2.0 project's colour changes once the copy built into Studio is brought up to a newer design file", async () => {
+    // A copy of Studio's own files whose design-builtin.md is the newer design, as studio-app.md's step 3 brings it up when the design
+    // file changes. The 2.0 look is 15 Dec's colours, by their jobs, whatever the built-in copy says now.
+    const base = tempDir();
+    try {
+      const tool = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
+      const copy = join(base, "tool");
+      nodeFs.cpSync(tool, copy, { recursive: true, filter: (src) => ![join(tool, "tests"), join(tool, "studio-app")].includes(src) });
+      writeFileSync(join(copy, "brand", "design-builtin.md"), CHANGED_TEXT);
+      const later = await import(pathToFileURL(join(copy, "restyle.js")).href);
+      const dir = madeBefore(join(base, "P"), { brand: BRAND_2_0, page: indexHtml(FACTS, null, FIXTURE) + AGENT_PAGE, fonts: [] });
+      mkdirSync(join(dir, "assets", "fonts"), { recursive: true });
+      for (const font of HELD_FONTS) copyFileSync(studioFont(font.file), join(dir, "assets", "fonts", font.file));
+      const plan = later.restylePlan(dir, CHANGED);
+      assert.equal(plan.state, "old");
+      assert.equal(plan.era, "2.0");
+      assert.deepEqual(colourLines(plan.change), ["- `accent`: Lavender `#B9A6D8` is now `#A08CC8`."]);
+      assert.deepEqual(plan.colours.map((c) => c.job), ["accent"]);
+      assert.deepEqual([plan.added, plan.dropped], [[], []], "its faces are 15 Dec's too");
+      // So its change list says what to carry into the page, and the project is not taken as current with its page's old colours.
+      assert.ok(plan.writes.some((w) => w.path === "brimm/style-change.md"));
+      // The 2.0 look gives every job Studio uses its colour of 15 Dec.
+      assert.deepEqual(Object.keys(TWO_JOBS), REQUIRED_COLORS);
+      assert.equal(TWO_STYLE.era, "2.0");
+      assert.equal(TWO_JOBS.primary, "#173B32");
+      assert.equal(TWO_JOBS.accent, "#B9A6D8");
+    } finally {
+      rmSync(base, { recursive: true, force: true });
     }
   });
 });
