@@ -8,22 +8,22 @@
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HELP, editMain } from "../edit.js";
 import { NOT_SET_UP } from "../app.js";
 import { appVersionFile } from "../app-version.js";
 import { NOT_FOR_SESSION } from "../gate.js";
-import { projectFiles } from "../project.js";
-import { BUILT_IN_DESIGN } from "./designs.js";
+import { projectFiles, sharedRules } from "../project.js";
+import { BUILT_IN_DESIGN, DESIGN_FIXTURE, putDesign } from "./designs.js";
 import { kitDir, venvPython } from "../reel-kit.js";
 import { markReady, standInClaudeTmp, standInSandbox } from "./reel-kit-ready.js";
 import { EDIT_SAY, notesFile } from "../reel-kit-commands.js";
 import { REEL_KIT_LINE, compositionFingerprint, entryOf, readState, writeState } from "../reel-kit-project.js";
 import { RENDER_SAY, renderWhy } from "../reel-kit-render.js";
 import { asideDir, runJob, sweepProject, wasOpened } from "../reel-kit-worker.js";
-import { episodeWork, writeSettings } from "../settings.js";
+import { designFileOf, episodeWork, writeSettings } from "../settings.js";
 import { FOLDER, reread } from "./episodes.js";
 import { episode } from "./phase4.js";
 import { ANSWERED, CLEARED, LEFT, RAW, SESSION, UNANSWERED } from "./workcopy-world.js";
@@ -190,6 +190,29 @@ describe("opening a Reel Kit edit in the app", () => {
     const again = await openIt(w);
     assert.equal(again.code, 0, again.said.join("\n"));
     assert.deepEqual([entryNow(w).state, entryNow(w).opened.length, readState(w.dir).app.opened.length], ["opened", 2, 2]);
+  });
+
+  it("names the typefaces of the design built into Studio in its notes, whatever the design file says, and says nothing of the file", async () => {
+    // Her own Reel Kit style is the edit's look, and it takes a new design only through "Carry my style over" (spec 2026-12-15 style from
+    // the design file, decisions 5 and 8). The notes are written again at each open, so they never take the design file's typefaces.
+    const w = world({ app: "" });
+    const fixture = readFileSync(DESIGN_FIXTURE, "utf8");
+    const josefin = fixture.replace("  headline:\n    fontFamily: Bodoni Moda\n", "  headline:\n    fontFamily: Josefin Sans\n");
+    assert.notEqual(josefin, fixture);
+    putDesign(w.t.root, josefin);
+    const brandOf = () => readFileSync(join(w.dir, "public", "CLAUDE.md"), "utf8").split("\n").find((line) => line.startsWith("- **The brand.**"));
+    const builtIn = sharedRules().split("\n").find((line) => line.startsWith("- **The brand.**"));
+    assert.match(builtIn, /Bodoni Moda for headlines, Josefin Sans for other words and Allison for an accent/);
+    const r = await openIt(w);
+    assert.equal(r.code, 0, r.said.join("\n"));
+    assert.equal(brandOf(), builtIn);
+    assert.deepEqual(r.said.filter((line) => /DESIGN|design/.test(line)), []);
+    // The file gone: the next open says nothing of it either, and the brand rule is the same.
+    rmSync(designFileOf({ root: w.t.root }));
+    const again = await openIt(w);
+    assert.equal(again.code, 0, again.said.join("\n"));
+    assert.equal(brandOf(), builtIn);
+    assert.deepEqual(again.said.filter((line) => /DESIGN|design/.test(line)), []);
   });
 
   it("opening in the app alone leaves the fingerprint as it was", async () => {

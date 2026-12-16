@@ -74,8 +74,8 @@ export const HELD_FONTS = Object.freeze([
     the one value that is worked out from the design written `{{shadow}}`. */
 const BRAND_RULES = nodeFs.readFileSync(own("./brand/brand.md"), "utf8");
 /** The design built into Studio (tool/brand/design-builtin.md: DESIGN-2026.md as of 15 Dec 2026), as read ({ data, body }): what a page is
-    made with when it is given no design, and what sharedRules names the typefaces by when it is given none. A project is made with the
-    design it is given (projectFiles), as design-store.js currentDesign reads it. */
+    made with when it is given no design, and what sharedRules names the typefaces by in a Reel Kit edit's notes, always. A project is made
+    with the design it is given (projectFiles), as design-store.js currentDesign reads it. */
 const BUILT_IN = readDesign(nodeFs.readFileSync(own("./brand/design-builtin.md"), "utf8"));
 /** The GSAP that the pinned `init` loads from the network (3.14.2), kept here so that a project never fetches it. The pin file
     holds its version and checksum. */
@@ -965,9 +965,14 @@ function brimmRules(kind, short, crop, footage, explainer, hasMedia, upright, lo
     public/ (reel-kit-project.js reelKitNotes). Each is Studio's own projects' rule word for word (brimmRules is made of the same lines):
     the head, a draft only, on this Mac only, sharing, AI-generated people, the commands never run, cutting and when she is done. What
     names a file of Studio's own projects (transcript.json, brimm/, assets/, the link that `npx hyperframes` runs) is not here, since such
-    a project has none of them: the brand is said without its files, by the typefaces of `design` (the design built into Studio when it is
-    given none), and versions are the app's own history. `more` are the rules of its own, which come before the last. */
-export function sharedRules(more = [], design = BUILT_IN) {
+    a project has none of them: the brand is said without its files, and versions are the app's own history. `more` are the rules of its
+    own, which come before the last.
+    The brand names the typefaces of the design built into Studio (BUILT_IN), which changes only with a release, and never the design
+    file's (spec 2026-12-15-style-from-design-file-design). A Reel Kit edit's look is Sallie's own Reel Kit style: it takes a new design only
+    through "Carry my style over", and it may name only the families Studio carries (decisions 5 and 8; reel-kit-style.js packFault). Its
+    notes are written again each time it is opened, so the design file's typefaces would change an edit already made without anyone
+    asking, and could name a family the edit holds no file for. */
+export function sharedRules(more = []) {
   return [
     ...RULES_HEAD,
     DRAFT_RULE,
@@ -976,7 +981,7 @@ export function sharedRules(more = [], design = BUILT_IN) {
     AI_PEOPLE,
     commandsRule(),
     CUTTING_RULE,
-    `- **The brand.** The BRIMM's colours, ${lookOf(design).typefaces}. Bodoni Moda is never set below 20px. The name on screen is Sallie Ogden.`,
+    `- **The brand.** The BRIMM's colours, ${lookOf(BUILT_IN).typefaces}. Bodoni Moda is never set below 20px. The name on screen is Sallie Ogden.`,
     "- **Versions.** When asked what has changed, or to go back, use the app's own history.",
     ...more,
     DONE_RULE

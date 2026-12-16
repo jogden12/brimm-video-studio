@@ -2,9 +2,10 @@
 // Task 4). projectFiles writes the design that passed, byte for byte, as brimm/design.md, and Studio's own rules for video as
 // brimm/brand.md, by the colours' jobs and with no colour value but the shadow worked out from the design's `text`; assets/fonts/ holds
 // the files of the (family, weight) pairs the design's typography names that Studio carries; the page's ground is the design's
-// `background` and its headings are in the design's `headline` typeface; and the notes name the style the project was made with. Each
-// design here is DESIGN-2026.md as of 15 Dec 2026 (the fixture) with a line or two changed, read by design-store.js currentDesign from a
-// home and a Dropbox of the test's own, as a Mac reads it.
+// `background` and its headings are in the design's `headline` typeface; and the notes name the style the project was made with. A Reel Kit
+// edit's notes are the one place the design file does not reach: they name the design built into Studio. Each design here is
+// DESIGN-2026.md as of 15 Dec 2026 (the fixture) with a line or two changed, read by design-store.js currentDesign from a home and a
+// Dropbox of the test's own, as a Mac reads it.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -12,7 +13,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { rgba } from "../design-file.js";
 import { currentDesign } from "../design-store.js";
-import { HELD_FONTS, fontsFor, projectFiles, styleStamp } from "../project.js";
+import { HELD_FONTS, fontsFor, projectFiles, sharedRules, styleStamp } from "../project.js";
+import { reelKitNotes } from "../reel-kit-project.js";
 import { BUILT_IN_DESIGN } from "./designs.js";
 
 const fixture = readFileSync(new URL("./fixtures/design/DESIGN-2026.md", import.meta.url), "utf8");
@@ -231,5 +233,21 @@ describe("fontsFor: the files a design's typography takes, and what falls back",
     const { fonts, notes } = fontsFor(designOf(restyled(fixture, "lead", "fontFamily", "Inter")).data);
     assert.ok(!fonts.some((font) => font.family === "Inter"));
     assert.ok(notes.includes("Inter is not carried by Studio: the page falls back to sans-serif."), notes.join("\n"));
+  });
+});
+
+describe("a Reel Kit edit's notes, whose look is her own Reel Kit style", () => {
+  // A Reel Kit edit is made with Sallie's own Reel Kit style, which takes a new design only through "Carry my style over" and may name only
+  // the families Studio carries (spec decisions 5 and 8; reel-kit-style.js packFault). Its notes are written again at each open, so the
+  // design file's typefaces there would change an edit already made without anyone asking: they name the design built into Studio.
+  const edit = { key: "reel 2", name: "Pricing talk, Reel 2, hi-fi", mode: "hifi", version: 1 };
+  const brandOf = (notes) => notes.split("\n").find((line) => line.startsWith("- **The brand.**"));
+
+  it("name the typefaces of the design built into Studio, whatever design they are handed", () => {
+    const design = designOf(WARMER);
+    assert.match(brandOf(projectFiles(main(design)).get("CLAUDE.md")), /Josefin Sans for headlines/, "a new project of Studio's takes the file's");
+    assert.equal(brandOf(reelKitNotes(edit)), "- **The brand.** The BRIMM's colours, Bodoni Moda for headlines, Josefin Sans for other words and Allison for an accent. Bodoni Moda is never set below 20px. The name on screen is Sallie Ogden.");
+    assert.equal(reelKitNotes({ ...edit, design }), reelKitNotes(edit));
+    assert.equal(sharedRules([], design), sharedRules());
   });
 });
