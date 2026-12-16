@@ -3,15 +3,18 @@
 # it runs that commit's tests, checks the vendored programs, works out the next build number, builds and signs, notarizes, checks the
 # zip, writes the appcast, publishes and records the release, stopping at the first step that fails and saying which. Run on the Mac
 # Studio:
-#   zsh tool/studio-app/ship.sh --version <v> [--commit <40 hex>] [--print] [--builds <folder>] [--releases <folder>]
-#                               [--vendor <folder>] [--sparkle <archive>] [--step-limit <step>=<seconds>]…
+#   zsh tool/studio-app/ship.sh --version <v> [--commit <40 hex>] [--without-design-check] [--print] [--builds <folder>]
+#                               [--releases <folder>] [--vendor <folder>] [--sparkle <archive>] [--step-limit <step>=<seconds>]…
 #   --version     the release's version, like 1.0.5. The run's folder is <builds>/release-<version>.
 #   --commit      releases that commit of origin/main's history in place of origin/main itself, which is how a bad release is undone.
 #                 The commit must have a ship.sh of its own, its app must know the laptops' launch words, its
 #                 storyboard-opening.js every kind of page a Mac's storyboards.json may hold (ship.js PAGE_KINDS), and its Reel Kit
 #                 starting style must be in step with the design file this Mac's settings name (design-sync.js check), as every
-#                 release's commit must. Whatever the commit, the copy started must be origin/main's: step 1 checks its ship.js
-#                 against origin/main's.
+#                 release's commit must, unless --without-design-check is given. Whatever the commit, the copy started must be
+#                 origin/main's: step 1 checks its ship.js against origin/main's.
+#   --without-design-check  skips step 1's check of the commit's Reel Kit starting style against the design file, only on Jason's
+#                 own word in chat: when this Mac cannot read the design file, or when an undo's good commit has a starting style
+#                 from before the design file changed. The run says that the style was not checked.
 #   --print       says the ten steps and does nothing: it reads no file, starts no program and makes no folder.
 #   --builds      where each run's folder is kept (by default ~/BRIMM Video Work/App builds).
 #   --releases    the releases folder kept from one release to the next (by default ~/BRIMM Video Work/App releases).
@@ -78,10 +81,10 @@ done
 promote_step=11
 # What --print says of a step besides its name: step 1 holds Reel Kit's starting style to the design file.
 print_note=()
-print_note[1]=", with Reel Kit's starting style checked against the design file (design-sync.js check)"
+print_note[1]=", with Reel Kit's starting style checked against the design file (design-sync.js check, unless --without-design-check is given)"
 
 usage() {
-  say "Say the version to release: --version <v> [--commit <40 hex>] [--print] [--builds <folder>] [--releases <folder>] [--vendor <folder>] [--sparkle <archive>] [--step-limit <step>=<seconds>]…"
+  say "Say the version to release: --version <v> [--commit <40 hex>] [--without-design-check] [--print] [--builds <folder>] [--releases <folder>] [--vendor <folder>] [--sparkle <archive>] [--step-limit <step>=<seconds>]…"
   say "Or the build to promote: --promote <build> [--now] [--without-canary] [--lock-checked] [--print] [--releases <folder>] [--builds <folder>]"
   exit 2
 }
@@ -106,6 +109,8 @@ passed=()
 # The promotion's flags, in the order shipped.json records them.
 flags=()
 want_now=0 without_canary=0 lock_checked=0
+# A release's one flag on Jason's word: step 1 does not check Reel Kit's starting style against the design file.
+without_design_check=0
 while (( $# )); do
   case $1 in
     --version|--commit|--builds|--releases|--vendor|--sparkle|--step-limit|--in-worktree|--promote)
@@ -129,6 +134,7 @@ while (( $# )); do
     --now) want_now=1; shift ;;
     --without-canary) without_canary=1; shift ;;
     --lock-checked) lock_checked=1; shift ;;
+    --without-design-check) without_design_check=1; shift ;;
     *) usage ;;
   esac
 done
@@ -138,6 +144,8 @@ done
 if [[ -n $promote ]]; then
   # A promotion releases nothing, so it takes no version and no commit, and the build is a whole number above 0.
   [[ -z $version && -z $commit && -z $in_worktree ]] || usage
+  # A promotion builds nothing, so there is no design check to skip.
+  (( without_design_check )) && usage
   [[ $promote =~ '^[1-9][0-9]*$' ]] || usage
 else
   # The promotion's flags are taken only with --promote.
@@ -167,6 +175,8 @@ if (( want_print )) && [[ -n $promote ]]; then
   exit 0
 fi
 if (( want_print )); then
+  (( without_design_check )) &&
+    print_note[1]=", with Reel Kit's starting style not checked against the design file (--without-design-check)"
   for (( n = 1; n <= 10; n++ )); do say "  $n. ${names[n]}${print_note[n]-}, at most ${limit[n]} seconds a command"; done
   say "Nothing was done."
   exit 0
@@ -471,10 +481,15 @@ if [[ -z $in_worktree ]]; then
   # name: one out of step with it would carry another brand onto every Mac. This copy's design-sync.js judges the commit's style.json
   # against the file, read fresh: its typefaces, and each colour that has a job in the file (design-sync.js STYLE_JOBS). It says what is
   # out of step and what to run, or that the file cannot be read, and either stops the run. The colours set by hand (BY_HAND) have no
-  # job in the file: it names them and does not check them.
-  limited 1 /bin/sh -c 'exec "$@" > "$0"' "$run/reel-kit-style.json" git -C "$repo" show "${c}:tool/brand/reel-kit/style.json" ||
-    stop_at 1 "That commit's Reel Kit starting style could not be read, so whether it is in step with the design file is not known."
-  limited 1 node "${here:h}/design-sync.js" check "$run/reel-kit-style.json" || stop "$(stopped 1)"
+  # job in the file: it names them and does not check them. On Jason's word, --without-design-check skips the check, and the run says
+  # so: for when this Mac cannot read the file, or for an undo (--commit) whose good commit's style is from before the file changed.
+  if (( without_design_check )); then
+    say "Reel Kit's starting style was not checked against the design file, on Jason's word (--without-design-check)."
+  else
+    limited 1 /bin/sh -c 'exec "$@" > "$0"' "$run/reel-kit-style.json" git -C "$repo" show "${c}:tool/brand/reel-kit/style.json" ||
+      stop_at 1 "That commit's Reel Kit starting style could not be read, so whether it is in step with the design file is not known."
+    limited 1 node "${here:h}/design-sync.js" check "$run/reel-kit-style.json" || stop "$(stopped 1)"
+  fi
 
   # A worktree kept from a run Apple was asked about is used again only when it is at that commit and git status finds no change in it;
   # otherwise it is taken away and made again.

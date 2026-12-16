@@ -50,6 +50,9 @@ const NO_SHIP_THERE = "That commit has no ship.sh of its own, so this one does n
 /** What step 1 says when the copy of ship.sh that was started is not origin/main's, its ship.js judged by its git blob. */
 const NOT_MAIN_COPY = "The ship.sh that was started is not origin/main's (its ship.js differs), so nothing was built: start ship.sh from a copy at origin/main.";
 const TESTS_FAILED = "The tests did not all pass in a clean copy of that commit, so nothing was built.";
+// Step 1's line when --without-design-check is given, on Jason's word: the check of Reel Kit's starting style is skipped, and the run says so.
+const DESIGN_UNCHECKED =
+  "Reel Kit's starting style was not checked against the design file, on Jason's word (--without-design-check).";
 const NOTARY_ID = "aaaaaaaa-1111-2222-3333-444444444444";
 const notaryWaiting = (n) => `Apple has not finished with build ${n} yet. Run the same command again later: it waits on the same submission and sends nothing again.`;
 const notaryRejected = (n) => `Apple did not accept build ${n}. What it said is above.`;
@@ -674,6 +677,7 @@ export {
   NO_SHIP_THERE,
   NOT_MAIN_COPY,
   TESTS_FAILED,
+  DESIGN_UNCHECKED,
   NOTARY_ID,
   notaryWaiting,
   notaryRejected,
