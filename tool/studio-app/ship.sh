@@ -469,7 +469,9 @@ if [[ -z $in_worktree ]]; then
   limited 1 node $here/ship.js page-kinds "$run/storyboard-opening.js" || stop "$(stopped 1)"
   # Reel Kit's starting style (tool/brand/reel-kit) is held to the design file, DESIGN-2026.md in Dropbox, which this Mac's settings
   # name: one out of step with it would carry another brand onto every Mac. This copy's design-sync.js judges the commit's style.json
-  # against the file, read fresh, and says what is out of step and what to run, or that the file cannot be read; either stops the run.
+  # against the file, read fresh: its typefaces, and each colour that has a job in the file (design-sync.js STYLE_JOBS). It says what is
+  # out of step and what to run, or that the file cannot be read, and either stops the run. The colours set by hand (BY_HAND) have no
+  # job in the file: it names them and does not check them.
   limited 1 /bin/sh -c 'exec "$@" > "$0"' "$run/reel-kit-style.json" git -C "$repo" show "${c}:tool/brand/reel-kit/style.json" ||
     stop_at 1 "That commit's Reel Kit starting style could not be read, so whether it is in step with the design file is not known."
   limited 1 node "${here:h}/design-sync.js" check "$run/reel-kit-style.json" || stop "$(stopped 1)"
