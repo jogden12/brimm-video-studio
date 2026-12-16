@@ -26,9 +26,11 @@ From the build that carries the style from one file, it also looks, only reading
 **How Jason hears.** At the start of every session on the Mac Studio, Claude reads the status files with `fleet.js` and says one line when a Mac is unhealthy, behind or quiet, or a build is ready to promote:
 
 - **healthy**: every check passed, on the newest build of its channel (a Mac within a day of a new build is still healthy);
-- **unhealthy**: a check failed, named with its code, or the status file cannot be read. A failed advisory check (`kit behind`, `design unread`) makes a Mac unhealthy in its line too, and the scheduled promotion task's notice names it each time it runs, twice a day, until it is put right, but neither the canary nor a promotion looks at it;
+- **unhealthy**: a check failed, named with its code, or the status file cannot be read;
 - **behind**: an older build, reported more than a day after the newer one reached its channel;
 - **quiet**: no report for three days. A shut laptop is quiet, not broken.
+
+A failed advisory check (`kit behind`, `design unread`) never sets the verdict: it is listed after the Mac's line as a note ("Jason's MacBook: healthy, build 11. Note: kit behind."), so a Mac whose design folder is not shared still shows healthy or behind. Neither the canary nor a promotion looks at it, and the canary's line names it as a note too (Jason, 16 Dec 2026: "No, just list it").
 
 `fleet.js` knows the Macs by a list on the Mac Studio, `fleet.json` in the releases folder (`~/BRIMM Video Work/App releases`), with each Mac's name and whether it is early or proven. It reads the status file of no Mac that is not on that list, and prints nothing from a file but the names on it and the checked codes.
 

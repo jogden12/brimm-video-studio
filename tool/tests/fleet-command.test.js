@@ -133,9 +133,9 @@ describe("fleet.js's report", () => {
     const later = { ...deps, now: Date.UTC(2026, 11, 15, 14), lowest: 1 };
     writeFileSync(join(root, ".studio-status", "jason-s-macbook.json"), `${JSON.stringify(status({ written: "2026-12-15T13", checks: { ...status().checks, design: "ok", kit: "fail:behind" } }), null, 2)}\n`);
     copyFileSync(BUILD_10_FILE, join(root, ".studio-status", "sallie-s-laptop.json"));
-    assert.equal((await command(args, later)).text, ["Jason's MacBook: unhealthy, build 6: kit behind.", "Sallie's laptop: healthy, build 10.", "Build 6 is ready to promote."].join("\n") + "\n");
+    assert.equal((await command(args, later)).text, ["Jason's MacBook: healthy, build 6. Note: kit behind.", "Sallie's laptop: healthy, build 10.", "Build 6 is ready to promote."].join("\n") + "\n");
     const j = JSON.parse((await command(["--json", ...args], later)).text);
-    assert.deepEqual(j.macs.map((mac) => [mac.verdict, mac.reasons, mac.skipped]), [["unhealthy", ["kit:behind"], []], ["healthy", [], []]]);
+    assert.deepEqual(j.macs.map((mac) => [mac.verdict, mac.reasons, mac.notes, mac.skipped]), [["healthy", [], ["kit:behind"], []], ["healthy", [], [], []]]);
     writeFileSync(join(root, ".studio-status", "jason-s-macbook.json"), JSON.stringify(status({ written: "2026-12-15T13", checks: { ...status().checks, design: "ok", kit: "skipped:unknown" } })));
     assert.equal((await command(args, later)).text.split("\n")[0], "Jason's MacBook: healthy, build 6.");
   });
@@ -259,10 +259,12 @@ describe("fleet.js canary", () => {
   });
   it("canary: 0 all the same when the early Mac's kit is behind or its design file unread or bad, since no advisory check holds a build back", async () => {
     const args = ["canary", "--build", "6", "--commit", "b".repeat(40), "--published", "2026-12-07T13:30:00.000Z", "--releases", rel, "--root", root];
-    for (const [design, kit] of [["ok", "fail:behind"], ["fail:unread", "skipped:unknown"], ["fail:bad", "skipped:unknown"]]) {
+    for (const [design, kit, note] of [["ok", "fail:behind", "kit behind"], ["fail:unread", "skipped:unknown", "design unread"], ["fail:bad", "fail:behind", "design bad; kit behind"]]) {
       writeFileSync(join(root, ".studio-status", "jason-s-macbook.json"), JSON.stringify(status({ checks: { ...status().checks, design, kit } })));
-      assert.deepEqual(await command(args, deps), { text: "Jason's MacBook reports build 6, finished, with every check passed.\n", status: 0 }, `${design} ${kit}`);
+      assert.deepEqual(await command(args, deps), { text: `Jason's MacBook reports build 6, finished, with every check that can hold a build passed. Note: ${note}.\n`, status: 0 }, `${design} ${kit}`);
     }
+    writeFileSync(join(root, ".studio-status", "jason-s-macbook.json"), JSON.stringify(status({ checks: { ...status().checks, design: "ok", kit: "skipped:unknown" } })));
+    assert.deepEqual(await command(args, deps), { text: "Jason's MacBook reports build 6, finished, with every check passed.\n", status: 0 });
     writeFileSync(join(root, ".studio-status", "jason-s-macbook.json"), JSON.stringify(status({ checks: { ...status().checks, disk: "fail:low", design: "ok", kit: "fail:behind" } })));
     assert.deepEqual(await command(args, deps), { text: "Jason's MacBook reports build 6 with a check that did not pass: disk (fail:low).\n", status: 1 });
   });
