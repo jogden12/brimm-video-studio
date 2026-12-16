@@ -2,6 +2,30 @@
 
 Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cutout, effects, C11 and RK21 sections only, and the final render's follow-up), and their merges and release 1 that evening, at main 2d81651, and the review's fix pull request after it (merged as #83 on 3 December) and its follow-up's branch; the release 2 section, and #83's merge, were brought up to date on 2026-12-03, and so was the #85 section (its merge, and release 2's taking it in), and the worker's sign-in section (RK7-11) was added, and later its merge (#86); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
+## 2026-12-16: The style from one file (`DESIGN-2026.md`), on `claude/style-from-design`, not pushed
+
+- Why: Jason, 15 Dec: "style should be easier to update or change". He approved the design ("Approve it", `docs/superpowers/specs/2026-12-15-style-from-design-file-design.md`, plan `docs/superpowers/plans/2026-12-15-style-from-design-file.md`) and chose an agent per task. His eight decisions and the build's own calls: decisions.md, "The style from one file". The branch holds brand 2.0 (#112) and goes on top of it.
+- Built, test first, a commit a task, `67aa2580` to `847ef6d6`, then this documents commit:
+  - `design-file.js`, the strict reader and the check by the colours' jobs;
+  - the `designFile` setting (`settings.js set --design-file`, `designFileOf`);
+  - `design-store.js`, each Mac's last good copy in `~/Library/Application Support/BRIMM Video/design/` and the copy built in, `tool/brand/design-builtin.md`;
+  - new projects made from the file (`brimm/design.md`, `brimm/brand.md` by job, `HELD_FONTS` and `fontsFor`, the "Its style:" stamp), with a Reel Kit edit's notes keeping the built-in design's typefaces;
+  - `restyle`, on request only;
+  - `behind`'s two lines (`kit-check.js`: the design file stood in for, and HyperFrames' kit behind);
+  - Studio Check's two advisory checks, `design` and `kit`, read by `fleet.js` without holding a build;
+  - `ship.sh`'s step 1 holding Reel Kit's starting style to the file (`design-sync.js check` and `patch`).
+  The hand-off, its fixtures, `shared/`, `lib.js`, `run.js`, `guide.js` and `guide-note.js` are unchanged.
+- Open:
+  - Jason's yes to merge.
+  - A release for the laptops. It changes both skills (the `restyle` row, and `behind`'s two lines to pass on) and adds the two checks. It adds or changes no launch agent. Step 1 now stops while the Mac Studio cannot read the design file.
+  - The Mac Studio pulled to main, with her folder re-written (the skill changed, so her folder reads "out of date" until then).
+  - After the release, Claude reads Sallie's laptop's status file. `design: "ok"` shows her Dropbox sees the design folder. `fail:unread` means the folder must be shared with her, or made available offline there, or `designFile` set on her laptop: a row on Jason's By-Hand List, not a code change. While her Dropbox does not see the folder, each of her new projects takes the built-in copy, and her chat says so once a week; a folder kept online only is brought down by a chat's read, so it shows only in the status file.
+  - The HyperFrames app's brand kit "The BRIMM" is moved to the file by hand on each Mac, as before (the 2.0 section below); from this build Studio says when a Mac's kit is behind.
+  - Not yet seen on a real Mac: HyperFrames' two caches. `kit-check.js` was built and tested on fixture trees made from the spec's description, since the build was not to read `~/Library/Application Support/HyperFrames`. If the app keeps a kit's documents other than as `.md` files, a kit in step whose context is stale reads behind, and the line is said once a week. One read-only look on a Mac settles it.
+  - Not built: the spec's test of the kit at the start of a session on the Mac Studio. `fleet.js` does not run `kitState`, so the Mac Studio, which writes no status file, hears of its own kit only through `behind`'s line in a chat.
+  - The kit line always names "The BRIMM": a second kit holding an old copy of the file would be named wrongly.
+  - When the design file first changes, a pull request brings Reel Kit's starting style into step (`docs/setup/studio-app.md`, "When the design file changes"). The same pull request updates `design-builtin.md` and its fixture, which must stay byte copies, and the tests that read them (`reel-kit-pack`, `design-sync`, `brand-2026`). `restyle` compares a project made under 2.0 with the built-in copy, so that copy's values change only with that in mind.
+
 ## 2026-12-15: The BRIMM's design system 2.0 everywhere, navy discontinued, on `claude/brand-2026`, not pushed
 
 - Why: Jason, 15 Dec: "Show my style" showed out-of-date colours, and navy is discontinued as a primary colour; Studio moves to `DESIGN-2026.md` (version 2.0), "All of 2.0", "Everything at once" (decisions.md, "Pictures and the brand"). The mapping every part followed: `docs/superpowers/specs/2026-12-15-brand-2026-mapping.md`.

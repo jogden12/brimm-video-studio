@@ -16,12 +16,17 @@ The Mac Studio is the development Mac. It runs Studio from its git checkout, and
 - the import's access to its folders, BRIMM Video and its Episodes folder in Dropbox, and at least 10 GB free;
 - the last update: finished, ended well, and no step back to an older build.
 
+From the build that carries the style from one file, it also looks, only reading, at two things that are advisory: they are said, but never hold a build back.
+
+- `design`: whether the design file the Mac's settings name (`DESIGN-2026.md` in `BRIMM Marketing Assets/2026 BRIMM design/` in Dropbox, unless its `designFile` names another) can be reached (`fail:unread`) and passes Studio's check (`fail:bad`). On a Mac whose Dropbox does not see that folder, each new project takes the Mac's last good copy, or Studio's built-in one, and her chat says so. A folder Dropbox keeps online only is brought down when a chat reads the file, but upkeep's Studio Check cannot bring it down, so it reports `fail:unread` all the same. To put `fail:unread` right: share the `2026 BRIMM design` folder with her Dropbox, or make it available offline (in Finder, Dropbox's Make available offline on the folder), or set `designFile` on that Mac to a copy she has.
+- `kit`: whether HyperFrames' brand kit, as that Mac's app last fetched it, holds an older copy of the design file (`fail:behind`). It is put right by hand on that Mac, as the line Studio says in a chat there: in HyperFrames, open the brand kit, remove the old `DESIGN-2026.md`, then add the one from Dropbox. `skipped:unknown` says nothing: no kit there holds the file, or the design file itself cannot be used.
+
 **The status file.** Studio Check writes what it found in two places: on the Mac, as `status.json` in `~/Library/Application Support/BRIMM Video/`, and in Dropbox, as `.studio-status/<this Mac>.json` in the BRIMM Video folder, where Finder does not show it. The Dropbox copy is written only when that folder is there: each time something in it but the hour has changed, and once a day when nothing has. Its time is to the hour. It holds codes only: each check is `ok`, `fail:` and a short code, or `skipped:` and why. It never holds a path, a file's or an episode's name, a person's name, an email or a line of a log. The Mac's own name is the one name in it.
 
 **How Jason hears.** At the start of every session on the Mac Studio, Claude reads the status files with `fleet.js` and says one line when a Mac is unhealthy, behind or quiet, or a build is ready to promote:
 
 - **healthy**: every check passed, on the newest build of its channel (a Mac within a day of a new build is still healthy);
-- **unhealthy**: a check failed, named with its code, or the status file cannot be read;
+- **unhealthy**: a check failed, named with its code, or the status file cannot be read. A failed advisory check (`kit behind`, `design unread`) makes a Mac unhealthy in its line too, and the scheduled promotion task's notice names it each time it runs, twice a day, until it is put right, but neither the canary nor a promotion looks at it;
 - **behind**: an older build, reported more than a day after the newer one reached its channel;
 - **quiet**: no report for three days. A shut laptop is quiet, not broken.
 
