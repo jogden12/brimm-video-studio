@@ -10,11 +10,14 @@ import { AGENT_LABEL } from "../busy.js";
 import { PROGRAMS, appPaths } from "../health.js";
 import { upkeepAgentFile, upkeepExpected } from "../health-upkeep.js";
 import { episodesFolder, readSettings, writeSettings } from "../settings.js";
+import { putDesign } from "./designs.js";
 
 /** A made-up installed Mac, built on appCopy, so its build is WHOLE's (build 142, short 0123456).
     - `home` is the Studio's home and the real one (`realHome`) as well; `app` is in its Applications folder.
     - `settings` are what the tool reads from the settings it wrote: machine "Studio Test", BRIMM Video at `root`, a drop folder of
       its own in the work folder, and this copy's checkout.
+    - `design` is the design file, DESIGN-2026.md as the fixture holds it, where the settings find it: beside BRIMM Video in The BRIMM
+      DB, as each Mac's Dropbox holds it. The home has no HyperFrames folder, so no kit's copy of it is known.
     - `says` holds each stand-in's answer, as spawnSync gives one ({ status, stdout, stderr }, or one with `error`), keyed by
       program: spctl, plutil, launchctl, and claude by its arguments ("--version", "auth status --json"). plutil answers by the file
       it is given: `plutil` for the import's agent, `upkeepPlist` for the upkeep agent. A test changes them.
@@ -30,6 +33,7 @@ export function healthWorld({ clients = false } = {}) {
   const dropPath = join(home, "BRIMM Video Work", "Drop");
   mkdirSync(episodesFolder(root), { recursive: true });
   mkdirSync(dropPath, { recursive: true });
+  const design = putDesign(root);
   writeSettings(home, { machine: "Studio Test", root, dropPath, exportsPath: join(home, "Exports"), checkout });
   const { settings } = readSettings(home);
   const { exe, node } = appPaths(app);
@@ -112,5 +116,5 @@ export function healthWorld({ clients = false } = {}) {
     loosened: { env: {}, managedDir: join(dir, "managed"), managedPrefs: join(dir, "prefs"), plutil: () => ({ status: 1, stdout: "" }), user: "studio-test" }
   };
 
-  return { dir, home, realHome, root, app, tools, checkout, node, settings, deps, says, done: copy.done };
+  return { dir, home, realHome, root, design, app, tools, checkout, node, settings, deps, says, done: copy.done };
 }

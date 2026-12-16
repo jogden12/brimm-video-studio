@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "machine": "Sallie's laptop",
+  "written": "2026-12-15T13",
+  "macos": "26.2",
+  "app": {
+    "version": "1.4.0",
+    "build": 10,
+    "commit": "20a10db"
+  },
+  "setUp": 10,
+  "updates": "proven",
+  "claudeCode": "2.1.330",
+  "claudeApp": "2.1.330",
+  "checks": {
+    "copy": "ok",
+    "notarized": "ok",
+    "place": "ok",
+    "job": "ok",
+    "upkeep": "ok",
+    "folder": "ok",
+    "guard": "ok",
+    "pipeline": "ok",
+    "claude": "ok",
+    "access": "ok",
+    "root": "ok",
+    "disk": "ok",
+    "update": "ok"
+  }
+}
