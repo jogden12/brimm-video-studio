@@ -1122,6 +1122,7 @@ function show(home, say, now, build) {
   say(`  References:  ${referencesFolder(s.root)}`);
   say(`  BRIMM Video Studio, run from:  ${s.checkout}`);
   say(`  Work folder:  ${workFolder(home)}`);
+  say(`  The design file:  ${designFileOf(s)}${isSet(s.designFile) ? "" : " (the default)"}`);
   if (s.import !== undefined) say(`  Import:  ${s.import}`);
   if (s.readings !== undefined) say(`  Readings:  ${s.readings ? "on" : "off"}`);
   if (s.handoffVersion !== undefined) say(`  Hand-off version:  ${s.handoffVersion}`);
@@ -1136,7 +1137,6 @@ function show(home, say, now, build) {
   if (s.app !== undefined) say(`  The editing app:  ${s.app}`);
   if (s.appHandover !== undefined) say(`  Her chat handed to the app:  ${s.appHandover ? "on" : "off"}`);
   if (s.updates !== undefined) say(`  Updates:  ${s.updates}`);
-  if (isSet(s.designFile)) say(`  The design file:  ${s.designFile}`);
   return 0;
 }
 

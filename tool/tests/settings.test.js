@@ -23,6 +23,9 @@ const SETTINGS = fileURLToPath(new URL("../settings.js", import.meta.url));
 /** What Jason does about a setting in the file that will not do, as settings.js says it. */
 const MEND_SETTING = "Jason puts that setting right by hand, or runs install.sh --machine on it, which writes this Mac's name, BRIMM Video and the checkout every time, the import, the hand-off version and the drop folder when told --import, --handoff or --drop, and readings off with --rules-only.";
 const ROOT = "/Users/sallie/Library/CloudStorage/Dropbox/The BRIMM DB/BRIMM Video";
+/** The design file the settings name when they name none (designFileOf): DESIGN-2026.md in BRIMM Marketing Assets › 2026 BRIMM design,
+    beside BRIMM Video. */
+const DEFAULT_DESIGN = "/Users/sallie/Library/CloudStorage/Dropbox/The BRIMM DB/BRIMM Marketing Assets/2026 BRIMM design/DESIGN-2026.md";
 const CHECKOUT = "/Users/sallie/BRIMM Video Studio";
 /** What build.js makes of an installed Mac's build.json, with someone to ask. */
 const INSTALLED = { mode: "installed", version: "1.4.2", build: 142, commit: "0123456789abcdef0123456789abcdef01234567", short: "0123456", feed: "https://updates.example.invalid/appcast.xml", channel: "stable", support: "help@example.invalid", broken: false };
@@ -881,7 +884,8 @@ describe("node settings.js", () => {
       `  Episodes:  ${ROOT}/Episodes`,
       `  References:  ${ROOT}/References`,
       `  BRIMM Video Studio, run from:  ${CHECKOUT}`,
-      `  Work folder:  ${t.home}/BRIMM Video Work`
+      `  Work folder:  ${t.home}/BRIMM Video Work`,
+      `  The design file:  ${DEFAULT_DESIGN} (the default)`
     ]);
     assert.ok(!t.said.join("\n").includes("Final Cut"), "show names no Final Cut");
     t.done();
@@ -1202,6 +1206,7 @@ describe("node settings.js set and sessions", () => {
       `  References:  ${ROOT}/References`,
       `  BRIMM Video Studio, run from:  ${CHECKOUT}`,
       `  Work folder:  ${t.home}/BRIMM Video Work`,
+      `  The design file:  ${DEFAULT_DESIGN} (the default)`,
       "  Import:  light",
       "  Readings:  off",
       "  Hand-off version:  2",
@@ -3874,11 +3879,12 @@ describe("the design file Studio takes the style from (spec 2026-12-15-style-fro
     }
     t.done();
   });
-  it("show names the design file only when the settings name one", () => {
+  it("show names the design file every time, as it does the exports folder, and says when it is the default", () => {
     const t = mac();
+    const designLines = () => t.said.filter((line) => line.startsWith("  The design file:"));
     assert.equal(t.run("show"), 0);
     const before = [...t.said];
-    assert.ok(!before.some((line) => line.startsWith("  The design file:")), before.join("\n"));
+    assert.deepEqual(designLines(), [`  The design file:  ${DEFAULT_DESIGN} (the default)`]);
     // Null is not set, as for the other paths.
     writeSettings(t.home, { designFile: null });
     t.said.length = 0;
@@ -3887,8 +3893,8 @@ describe("the design file Studio takes the style from (spec 2026-12-15-style-fro
     assert.equal(t.run("set", "--design-file", NAMED), 0);
     t.said.length = 0;
     assert.equal(t.run("show"), 0);
-    assert.deepEqual(t.said.slice(0, -1), before);
-    assert.equal(t.said.at(-1), `  The design file:  ${NAMED}`);
+    assert.deepEqual(designLines(), [`  The design file:  ${NAMED}`]);
+    assert.deepEqual(t.said.filter((line) => !line.startsWith("  The design file:")), before.filter((line) => !line.startsWith("  The design file:")));
     t.done();
   });
   it("write and plan take --design-file as set does, and refuse what set refuses", async () => {
