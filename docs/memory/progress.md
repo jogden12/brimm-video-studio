@@ -2,6 +2,27 @@
 
 Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cutout, effects, C11 and RK21 sections only, and the final render's follow-up), and their merges and release 1 that evening, at main 2d81651, and the review's fix pull request after it (merged as #83 on 3 December) and its follow-up's branch; the release 2 section, and #83's merge, were brought up to date on 2026-12-03, and so was the #85 section (its merge, and release 2's taking it in), and the worker's sign-in section (RK7-11) was added, and later its merge (#86); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
+## 2026-12-17: the library window (L1b), on `claude/library-lib-swift`, for `claude/library-l1b`, not pushed, not merged
+
+- Design `docs/superpowers/specs/2026-12-16-library-window-design.md`, plan `docs/superpowers/plans/2026-12-17-library-window-l1.md` (Tasks 15-21 here; L1a's engine, Tasks 1-14, joined in at `7ff4331a`). The window's parts: `docs/wiki/architecture.md`, "The library window"; Claude's calls: decisions.md, "The library window, L1".
+- Built test first, a commit a task: the fonts and Plum (15), a status of nothing leads to the library (16), `Library.swift` (17), the stand-ins and their ten scenarios (18), the window's shape, title bar and menu keys (19), its three panes, runs, refresh, log and keys, with two fix rounds (20).
+- **The pictures (Task 21, 17 Dec, on the Mac Studio, macOS 27.2.1)**: a `--fake-engine` stand-in built at `6b51439b` (1.5.0-beta.1, build 99), eight scenarios (all but `update-ready` and `dev`, which are L1c's) in light and dark, 16 pictures, each read against the design's list. Held:
+  - the sentinel shows in none; no row in `gated` shows a picture or a name from its fields;
+  - Bodoni Moda only in the view's heading; Josefin Sans for every other word of the window's own; the window's title is macOS's;
+  - colours by role in both appearances (Cream ground and Evergreen words in light, Evergreen ground and Cream words in dark, Lavender pane lines and chosen view, Lilac or Pine tiles, Plum or Lavender section labels): each sampled pixel within a few steps of its brand value, the same shift for every role (the picture's colour space);
+  - the empty lines ("Nothing is waiting on you.", "Choose a video to see where its files are."), the drop box's two lines ("Add videos: open your drop folder", "1 video is waiting in your drop folder."), the foot's left ("This Mac: 212 GB free · Studio 1.5.0"), `dropbox-gone`'s foot with its mark, `arriving`'s failed fetch ("Couldn't bring this from Dropbox yet");
+  - counts: `layout-a` 3 / 3 / 1 / 1 / 1 / 1 / 9, This Mac 8 and the Mac Studio 1; `three-hundred` 180 / 60 / 60, All 300; `other-mac` This Mac 1 and the Mac Studio 4.
+- **Found by the pictures, not yet mended** (each needs a decision or a test-first fix; none is a privacy fault):
+  1. The title bar is not square: macOS 26 and later draw their own rounded glass behind the toolbar's items. One capsule holds "Find a video" and "+ Add videos" (near white in light, near black `#232323` in dark, neither a brand colour), and the empty centre item kept for L5 shows as a thin grey glass bar in the middle of the title bar. Likely mend, unproven: the items without glass (`NSToolbarItem` `isBordered = false`, or a plain item style, behind `#available(macOS 26, *)`), then a new picture.
+  2. `error` (`{"code":"internal"}`, no words) on a first look draws an empty window: no views, no list, no foot words. There is no earlier list to keep, so `LibraryState` has no "this list is from" time to say, and nothing else is said. A line for it is a new word for Jason's approval.
+  3. `dropbox-gone` on a first look says its words in the foot, but the sidebar and list are empty, with no view names or heading: the window has no list to keep.
+- The log (`log show --predicate 'subsystem == "com.thebrimm.video-studio" AND category == "library"'`): 20 lines, one per look (16) and per run (4 `library fetch` in `arriving`, code 1), each with seconds, a row count, an outcome (`list`, `error-dropbox`, `error-internal`) and exit codes only. Looks took 0.08-0.30 s. `ran.jsonl` held only `["library"]` (16) and `["library","fetch","<key>","--json"]` (4).
+- The stand-in went to the Trash and its scenario folder was cleared.
+- Open:
+  - The coordinator pushes `claude/library-l1b` and opens its PR: the pictures' findings, the window's words from `library-words.json` for Jason's approval word for word, and the known risks: Sallie hasn't tried layout A; her laptop's screen and macOS version; `NavigationSplitView` in an AppKit window on macOS 13 (fallback `NSSplitViewController`); screen sharing on Zoom; whether `cacheDisplay` draws the toolbar and list whole (here it drew both). Merge only on Jason's yes.
+  - The three findings above.
+  - The pictures show no chosen row, so a row's details (FILES, HYPERFRAMES, REEL KIT, a gated row's plain details) have not been seen in a picture.
+
 ## 2026-12-16: the notarized check says why it failed, on `claude/notarized-reason`
 
 - Why: Jason's MacBook wrote `notarized:fail:rejected` once (15 Dec, 19:27) for build 10, which passed the same check hours before (build 10's promotion needed it) and passes it on the Mac Studio, on the same macOS 27.2.1. Jason, 16 Dec: "Yes, add the reason".
