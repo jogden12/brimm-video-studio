@@ -40,7 +40,8 @@ const talkLead = Object.freeze({ label: "Talk to Claude", lead: true });
 const handOff = Object.freeze({ label: "Hand it off…", say: "Hand off “<name>”" });
 const openApp = Object.freeze({ label: "Open in HyperFrames", run: Object.freeze(["app"]) });
 
-/** One stage of the table. `words` is a string, or a function of the stage's facts: `mac` (the Mac as Studio speaks it), `day`, `revision`. */
+/** One stage of the table. `words` is a string, or a function of the stage's facts: `mac` (the Mac as Studio speaks it, or "another Mac"
+    when no Mac was given), `day`, `revision`. A fact not given is left out of the words, never said as "undefined". */
 const stage = (words, view, button, at) => Object.freeze({ words, view, button, at });
 
 /** Every stage the guide can return (each toDo of guide.js, BRIMM Ops' step `ops`, `done` and each Reel Kit state's), from Appendix A; the
@@ -94,7 +95,7 @@ export const STAGES = Object.freeze({
   "handoff-owed": stage("Ready to hand off", "waiting", handOff, "Exported"),
   "waits-v2": stage("Waiting for version 2 here", "waiting", null, "Exported"),
   "finish-running": stage("Handing off…", "progress", null, "Exported"),
-  ops: stage(({ day, revision }) => `Handed off ${day} · revision ${revision} · waiting in BRIMM Ops`, "handed", Object.freeze({ label: "Open BRIMM Ops", run: Object.freeze(["guide", "ops"]) }), "Handed off"),
+  ops: stage(({ day, revision }) => [day ? `Handed off ${day}` : "Handed off", revision != null && revision !== "" ? `revision ${revision}` : "", "waiting in BRIMM Ops"].filter(Boolean).join(" · "), "handed", Object.freeze({ label: "Open BRIMM Ops", run: Object.freeze(["guide", "ops"]) }), "Handed off"),
   done: stage("Done", "handed", null, "Handed off"),
   // A client or group session. Hand it off… is never offered for one: it has its own prompts.
   "session-mark": stage("Session: your choice", "waiting", talkLead, "Answered"),
@@ -103,8 +104,9 @@ export const STAGES = Object.freeze({
   "session-off": stage("Session: readings are off here", "waiting", null, "Answered"),
   "session-reading": stage("Claude is reading", "progress", null, "Answered"),
   "session-decide": stage("Session: your choice", "waiting", talkLead, "Read"),
-  // Every item decided, its hand-off still to write when she says "done": Appendix A puts it with the handed-off videos.
-  "session-done": stage("Done", "handed", null, "Chosen"),
+  // Every item decided, its hand-off still to write when she says "done" (guide.js): hers to do, so Waiting on you, its button the stage's
+  // lead prompt, "Done" (prompts.js). Claude's call, for Jason to overturn: Appendix A put it with the handed-off videos, words "Done".
+  "session-done": stage("Session: your choice", "waiting", talkLead, "Chosen"),
   // A planned video.
   film: stage("Planned", "planned", talk, "Planned"),
   footage: stage("Planned", "planned", talk, "Planned"),
@@ -127,7 +129,7 @@ export function stageOf(id, { otherMac = "", mac = "", day, revision } = {}) {
   const row = Object.hasOwn(STAGES, id) ? STAGES[id] : null;
   if (!row) throw new Error(`The library has no stage "${id}".`);
   const on = mac || otherMac;
-  const words = typeof row.words === "function" ? row.words({ mac: on ? spokenMac(on) : "", day, revision }) : row.words;
+  const words = typeof row.words === "function" ? row.words({ mac: on ? spokenMac(on) : "another Mac", day, revision }) : row.words;
   if (!otherMac) return { id, words, view: row.view };
   return { id, words: `${words} · on ${spokenMac(otherMac)}`, view: row.view === "waiting" ? "progress" : row.view };
 }

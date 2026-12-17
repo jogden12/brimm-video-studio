@@ -962,7 +962,8 @@ Rows and lines marked * are new or changed after the builder check (Claude's cal
 | handoff-owed | Ready to hand off | Waiting on you | Hand it off… |
 | finish-running | Handing off… | In progress | - |
 | ops | Handed off <day> · revision <n> · waiting in BRIMM Ops | Handed off | Open BRIMM Ops |
-| done, session-done | Done | Handed off | - |
+| done | Done | Handed off | - |
+| session-done * | Session: your choice | Waiting on you | Talk to Claude (its lead prompt, "Done": her "done" writes its hand-off) |
 | session-choice, session-decide, session-mark, session-empty-owed | Session: your choice | Waiting on you | Talk to Claude (the stage's lead prompt) |
 | film, footage, heygen-voice, heygen-open | Planned | Planned | Talk to Claude |
 | conflicted | Dropbox kept two copies | Waiting on you | Talk to Claude ("Sort out the conflict") |
