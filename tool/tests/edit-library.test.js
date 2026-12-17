@@ -422,6 +422,22 @@ describe("library: the form", () => {
       const fetched = await libraryOn(t, ["library", "fetch", key, "--json"], { isWhole, readAll, onFindEpisode });
       assert.deepEqual([fetched.line.ok, found], [key === arriving, []], key);
     }
+    // Nor does `library places` (Task 22), in any of its forms: a listing, an open of a project listed and of a key no longer listed.
+    const project = join(t.home, ".hyperframes-studio", "Holiday hours");
+    mkdirSync(project, { recursive: true });
+    mkdirSync(join(t.home, "BRIMM Video Work", "Saved test recordings"), { recursive: true });
+    writeFileSync(join(t.home, "BRIMM Video Work", "Saved test recordings", "Test.mov"), "a test");
+    mkdirSync(join(dirname(t.root), "BRIMM VIDEO Transfer", "2026-10-13"), { recursive: true });
+    const spawn = () => ({ status: 0, stdout: JSON.stringify({ opened: true }), stderr: "" });
+    const app = { cli: process.execPath, node: process.execPath, spawn };
+    const settings = { ...lightOf(t), app: "hyperframes" };
+    // ffprobe's stand-in, for the test recording's length.
+    const run = async () => ({ code: 0, stdout: "1.000000\n", stderr: "" });
+    const listed = await libraryOn(t, ["library", "places", "hyperframes"], { onFindEpisode });
+    for (const words of [["library", "places", "transcripts"], ["library", "places", "tests"], listed.line.items[0].action, ["library", "places", "hyperframes", "open", "h-000000000000", "--json"]]) {
+      await libraryOn(t, words, { onFindEpisode, app, settings, run });
+    }
+    assert.deepEqual([listed.line.items.length, found], [1, []]);
     // The stand-in is called: a command that finds its episode calls it, so the test above would have seen it.
     await libraryOn(t, ["which", idOf(2)], { onFindEpisode });
     assert.deepEqual(found, [idOf(2)]);

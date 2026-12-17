@@ -163,7 +163,14 @@
     "Couldn't bring this from Dropbox yet",
     "Dropbox is still bringing a video's record to this Mac: try again in a moment.",
     "found in Downloads",
-    "found on this Mac"
+    "found on this Mac",
+    "Transcript tool",
+    "Test recordings",
+    "Zoom call, <day>",
+    "Video, <day>",
+    "Test recording, <day>",
+    "Other places are shown only in the library window.",
+    "That project is no longer in HyperFrames' projects folder."
   ],
   "window": [
     "Find a video",
