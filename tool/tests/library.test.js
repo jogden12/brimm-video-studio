@@ -332,6 +332,7 @@ describe("the buttons", () => {
     assert.deepEqual(buttonOf("session-choice", facts({ id: SESSION.id, name: SESSION.label, gated: true, session: true, record: SESSION })), { do: "say", label: "Talk to Claude", say: "What's next for “Session, 2026-12-12”?" });
     assert.deepEqual(buttonOf("session-choice", facts({ id: SESSION.id, name: SESSION.label, gated: true, session: true, record: SESSION, lead: "Get its teachings" })), { do: "say", label: "Talk to Claude", say: "Get its teachings" }, "the stage's lead prompt, as cardFor gives it");
     assert.equal(buttonOf("reading", facts()), null);
+    assert.equal(buttonOf("spellings", facts({ name: "Price $& $1 more" })).say, "What did Claude find in “Price $& $1 more”?", "a name is put in as it is");
     for (const id of Object.keys(STAGES)) {
       for (const record of [SESSION, CLEARED, WAITING]) {
         const button = buttonOf(id, facts({ id: record.id, name: record.label, gated: true, session: record.kind === "session", record }));
