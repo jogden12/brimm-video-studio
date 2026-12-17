@@ -27,11 +27,15 @@ const guideChecked = ({ code, said }) => {
   if (code !== 0) throw new Error(`The guide pass ended with ${code}, not 0: ${said.slice(0, 3).join(" | ")}`);
   if (!said.includes("Under way:")) throw new Error(`The guide pass listed nothing under way: ${said.slice(0, 3).join(" | ")}`);
 };
-/** A library run that listed every video but the archived ones and the parts. */
-const libraryChecked = (listed) => ({ code, said, line }) => {
+/** A library run that listed every video but the archived ones and the parts; and, when `found` is given, found that many videos' project
+    folders, each video in HyperFrames with an Open of its main project, so that the time is of a library that looked in them. */
+const libraryChecked = (listed, found = null) => ({ code, said, line }) => {
   if (code !== 0) throw new Error(`library ended with ${code}, not 0: ${said.slice(0, 1).join("").slice(0, 200)}`);
   if (!line || line.error) throw new Error(`library said no list: ${said.slice(0, 1).join("").slice(0, 200)}`);
   if (line.videos.length !== listed) throw new Error(`library listed ${line.videos.length} videos, not ${listed}`);
+  if (found === null) return;
+  const opened = line.videos.filter((v) => v.projects.some((p) => p.action && p.action.do === "run" && p.action.run[0] === "app")).length;
+  if (opened !== found) throw new Error(`library found ${opened} project folders, not ${found}`);
 };
 
 const worlds = [];
@@ -49,9 +53,11 @@ try {
   const on = setup();
   worlds.push(on);
   const made = manyVideos(on, VIDEOS, { projects: true });
+  // One video in ten is in HyperFrames (library-world.js STAGES), each with its project's folder: 30 of 300.
+  const inHyperFrames = VIDEOS / 10;
   const settings = { ...on.ctx.settings, app: "hyperframes", handoffVersion: 2 };
-  const onMs = await bestOf(() => timeLibrary(on, { ...real, settings }), libraryChecked(VIDEOS - made.archived - made.parts));
-  console.log(`library, ${VIDEOS} videos, HyperFrames on with project folders: ${onMs} ms (budget ${BUDGET_MS} ms)`);
+  const onMs = await bestOf(() => timeLibrary(on, { ...real, settings }), libraryChecked(VIDEOS - made.archived - made.parts, inHyperFrames));
+  console.log(`library, ${VIDEOS} videos, HyperFrames on with project folders (${inHyperFrames} found): ${onMs} ms (budget ${BUDGET_MS} ms)`);
 } catch (e) {
   console.error(`library-timing FAILED: ${e.message}`);
   process.exitCode = 1;
