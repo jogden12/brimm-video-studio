@@ -4,11 +4,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { lstatSync, mkdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { editMain } from "../edit.js";
 import { fixedZone } from "../exports.js";
+import { UPDATING, updatingFile } from "../busy.js";
 import { WORDS, dropKey, mayRun } from "../library.js";
-import { workFolder } from "../settings.js";
+import { episodesFolder, workFolder } from "../settings.js";
 import { setup } from "./episodes.js";
 import { manyVideos, snapshotOf } from "./library-world.js";
 
@@ -127,6 +128,10 @@ describe("library places", () => {
   it("never says ZZCLIENTZZ", async () => {
     const t = setup(); manyVideos(t, 3);
     transcriptTool(t); testRecordings(t);
+    // HyperFrames' projects folder with a link named for a client, to a folder named for one, and a dotfolder named for one: none is listed.
+    const projects = appProjects(t);
+    symlinkSync(folderWith(join(t.dir, "ZZCLIENTZZ session folder"), ["ZZCLIENTZZ.mp4"]), join(projects, "ZZCLIENTZZ session"));
+    folderWith(join(projects, ".ZZCLIENTZZ"), ["index.html"]);
     const s = standIns(t);
     const said = [];
     for (const words of [["library"], ...PLACE_FORMS]) {
@@ -158,9 +163,13 @@ describe("library places", () => {
     // Keys name nothing, and stay the same from one look to the next.
     for (const item of [...transcripts.items, ...tests.items]) assert.match(item.key, /^[a-z]-[0-9a-f]{12}$/);
     assert.deepEqual((await on(t, ["library", "places", "tests"], s.deps)).line.items.map((i) => i.key), tests.items.map((i) => i.key));
-    // The top line gains each place that is here, with its count: no HyperFrames projects folder is here.
+    // HyperFrames' place: her two projects alone, by their own names.
+    assert.deepEqual(JSON.parse(said[1]).items.map((i) => i.words), ["Spring offer", "Holiday hours"]);
+    // The top line gains each place that is here, with its count.
     const top = JSON.parse(said[0]);
-    assert.deepEqual(top.places, [{ id: "transcripts", words: "Transcript tool", count: 4 }, { id: "tests", words: "Test recordings", count: 2 }]);
+    assert.deepEqual(top.places, [
+      { id: "hyperframes", words: "HyperFrames", count: 2 }, { id: "transcripts", words: "Transcript tool", count: 4 }, { id: "tests", words: "Test recordings", count: 2 }
+    ]);
     // The top line runs no program for them: ffprobe was asked only by `library places tests`.
     assert.ok(s.runs.every((r) => r[0] === "FFPROBE") && s.runs.length === 4, JSON.stringify(s.runs));
     t.done();
@@ -261,6 +270,64 @@ describe("library places", () => {
     const ran = [...s.runs, ...s.spawns.map(({ cmd, args }) => [cmd, ...args])];
     assert.equal(ran.length, 4, JSON.stringify(ran));
     for (const words of ran) assert.equal(/publish|cloud|lambda/i.test(words.join(" ")), false, words.join(" "));
+    t.done();
+  });
+  it("lists only the folders the transcript tool names by a day", async () => {
+    const t = setup(); manyVideos(t, 3);
+    const transfer = join(dirname(t.root), "BRIMM VIDEO Transfer");
+    // Its lib.js isDayName: the day, or the day with a number from 2 after it.
+    for (const name of ["2026-10-13", "2026-10-13-2", "2026-10-13-10", "2026-10-13-1", "2026-10-13-02", "2026-10-13 x", "2026-10-13-", "2026-1-13"]) {
+      folderWith(join(transfer, name), ["a.mp4"]);
+    }
+    const r = await on(t, ["library", "places", "transcripts"], standIns(t).deps);
+    assert.equal(r.line.items.length, 3, JSON.stringify(r.line.items));
+    t.done();
+  });
+
+  it("never lists Studio's own folders as HyperFrames' projects", async () => {
+    // Studio's work folder, Episodes, BRIMM Video and a folder in one; and the work folder named in other letters, as a Mac's disk takes it.
+    const cases = [[(t) => workFolder(t.home)], [(t) => episodesFolder(t.root)], [(t) => t.root], [(t) => join(workFolder(t.home), "2026-10-14 Pricing talk (Mac Studio)")], [(t) => workFolder(t.home), (at) => join(dirname(at), basename(at).toUpperCase())]];
+    for (const [own, named = (at) => at] of cases) {
+      const t = setup(); manyVideos(t, 3);
+      const folder = own(t);
+      folderWith(join(folder, "2026-10-14 ZZCLIENTZZ call (Mac Studio)"), ["index.html"]);
+      mkdirSync(join(t.home, "Library", "Application Support", "HyperFrames"), { recursive: true });
+      writeFileSync(join(t.home, "Library", "Application Support", "HyperFrames", "projects-folder.json"), JSON.stringify({ current: named(folder) }));
+      const s = standIns(t);
+      const listed = await on(t, ["library", "places", "hyperframes"], s.deps);
+      assert.deepEqual([listed.code, listed.line.items], [0, []], folder);
+      const top = await on(t, ["library"], s.deps);
+      assert.equal(top.line.places.some((p) => p.id === "hyperframes"), false, folder);
+      assert.equal([...listed.said, ...top.said].join("\n").includes("ZZCLIENTZZ"), false);
+      // Its own folder's key is refused, as one no longer listed is.
+      const key = `h-${dropKey(lstatSync(join(folder, "2026-10-14 ZZCLIENTZZ call (Mac Studio)")))}`;
+      const refused = await on(t, ["library", "places", "hyperframes", "open", key, "--json"], s.deps);
+      assert.deepEqual([refused.code, refused.line.words], [1, [WORDS.projectGone]]);
+      assert.deepEqual(s.spawns, []);
+      t.done();
+    }
+  });
+
+  it("opens no project while BRIMM Video Studio is being updated, and still lists the places", async () => {
+    const t = setup(); manyVideos(t, 3);
+    transcriptTool(t); testRecordings(t); appProjects(t);
+    const s = standIns(t);
+    const key = (await on(t, ["library", "places", "hyperframes"], s.deps)).line.items[0].key;
+    // The update's marker, live: written now, by the made-up Mac's clock.
+    const marker = updatingFile(t.home);
+    mkdirSync(dirname(marker), { recursive: true });
+    writeFileSync(marker, "{}");
+    const now = new Date(t.ctx.deps.now());
+    utimesSync(marker, now, now);
+    const refused = await on(t, ["library", "places", "hyperframes", "open", key, "--json"], s.deps);
+    assert.deepEqual([refused.code, refused.line.ok, refused.line.words], [1, false, [UPDATING]]);
+    assert.deepEqual(s.spawns, [], "nothing was opened");
+    // The listings, and the library's own line, only read: they run while it updates.
+    for (const words of [["library"], ...PLACE_FORMS]) {
+      const r = await on(t, words, s.deps);
+      assert.deepEqual([r.code, r.said.length], [0, 1], words.join(" "));
+      assert.equal(r.line.library, 1, words.join(" "));
+    }
     t.done();
   });
 });

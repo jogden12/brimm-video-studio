@@ -5,9 +5,10 @@
 // tests/stand-ins/hyperframes.mjs.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { UPDATING, UPDATING_UNTOLD, updatingFile } from "../busy.js";
 import { editMain } from "../edit.js";
 import { shownName } from "../episode.js";
 import { heldName } from "../gate.js";
@@ -193,6 +194,19 @@ describe("the library's replies, on the approval list", () => {
     await run(["library", "places", "hyperframes", "open", placeKey], placeNames, { ...deps, settings: { ...deps.settings, app: undefined } });
     await run(["library", "places", "hyperframes", "open", placeKey], placeNames, { ...deps, settings: { ...deps.settings, app: "hyperframes" }, app: { ...deps.app, cli: "/no/such/cli.mjs" } });
     await run(["library", "places", "hyperframes", "open", placeKey], placeNames, { ...deps, env: { CLAUDECODE: "1" } });
+    // While BRIMM Video Studio is being updated (its marker live, by the made-up Mac's clock), and when whether it is cannot be told.
+    const marker = updatingFile(t.home);
+    mkdirSync(dirname(marker), { recursive: true });
+    writeFileSync(marker, "{}");
+    utimesSync(marker, new Date(deps.now()), new Date(deps.now()));
+    assert.deepEqual((await run(["library", "places", "hyperframes", "open", placeKey], placeNames)).words, [UPDATING]);
+    chmodSync(dirname(marker), 0o000);
+    try {
+      assert.deepEqual((await run(["library", "places", "hyperframes", "open", placeKey], placeNames)).words, [UPDATING_UNTOLD]);
+    } finally {
+      chmodSync(dirname(marker), 0o755);
+    }
+    rmSync(marker);
     t.done();
 
     // The made-up episode HyperFrames can open (phase4.js): opened, not installed, failing, exported into a folder this Mac picked, not set up,
