@@ -84,10 +84,10 @@ import { fileURLToPath } from "node:url";
 import { isMain } from "./is-main.js";
 import { stamp, localDay } from "./shared/text.js";
 import { readEpisode, filesProblems, fileProblems, fileProblemWords, undone, writeEpisode, localStamp, acceptRev, shown as shownAt, claimed, heldElsewhere, heldText, conflictedCopies, conflictedOf, conflictedBy, recordFile, recordNumbers, otherNames, RECORD_DIR, isAnswered, isFromPlan, isPart, isPlannedRecord, shownName, currentReading, answerOf, kindOf as recordKind, namedByFile } from "./episode.js";
-import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess, settingsFile, devMarked, rootGone } from "./settings.js";
+import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess, settingsFile, devMarked, rootGone, statusFileName, studioStatusFolder } from "./settings.js";
 import { HELD, MATCHED_SESSION, NOT_FOR_SESSION, SESSION as SESSION_COMMANDS, SESSION_TAUGHT, gateFor, namesNoEpisode, heldGateFor, printWhy, noFootageWhy, gated, leftAlone, sessionNotCleared, heldName, gatedName, gatedAsOf, withShortId } from "./gate.js";
 import { isSeenLine, isZoomName, namesOf, sessionLabel, sizeText, spokenMac, unlabelled, withoutNames } from "./kinds.js";
-import { FOLDER_NAME, REVEAL_ROLES, STAGES as LIBRARY_STAGES, VIEWS as LIBRARY_VIEWS, WORDS as LIBRARY_WORDS, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, isSessionRecord, kindWords, lineOf, macViewId, macViews, nameOf, opsOf, orderRows, playAction, projectRows, reelKitRows, revealAction, stageOf, tileOf, trailFor, unreadName, viewsOf } from "./library.js";
+import { FOLDER_NAME, REVEAL_ROLES, STAGES as LIBRARY_STAGES, VIEWS as LIBRARY_VIEWS, WORDS as LIBRARY_WORDS, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, isSessionRecord, kindWords, lineOf, macViewId, macViews, nameOf, opsOf, orderRows, otherMacStage, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "./library.js";
 import { aboutLeft, progressFolder, readRates, reporter } from "./progress.js";
 import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, ORIGINALS_SESSION, asSession as recordingHeld, listsOriginal } from "./originals.js";
 import { spawnDetached, startDetached, startWhenReady, runDetached, runningCommand, runningRun, readResult, takeEpisodeLock, releaseEpisodeLock } from "./detached.js";
@@ -7152,7 +7152,8 @@ function guideItems(ctx) {
     `skipped` is each episode the guide passes over, once, as { e, record, why }: `e` as episodeAt reads it and `record` its record in force,
     `why` "newer" (a newer brimm-video wrote it), "archived", "left" (she left it alone), "part" (footage for a plan), "before-card" (from
     before the switch: no answer; counted in `old`) or "older"
-    (a version whose hand-off is not the newest under its id, and whose own step is BRIMM Ops' or none); and one with no record that can be
+    (a version whose hand-off is not the newest under its id, and whose own step is BRIMM Ops' or none; with the `item` the guide made of it,
+    its facts and its own step, for the library's row of it); and one with no record that can be
     read, "unreadable", as { e: { name, folder }, record: null }. With `note: false` nothing is written (episodeAt's `note`). With `whole: true`
     Episodes is listed first, and each folder with a record file that is not whole on this Mac (recordsWhole) is set aside in `arriving`, as
     { name, folder }: nothing of it is read, by this pass, its links (finish.js linksOf), the parts of the plans (footage.js partsReader) or the
@@ -7217,7 +7218,7 @@ export function guidePass(ctx, { note = true, whole = false } = {}) {
   }
   const own = (item) => !item.next.done && item.next.stage !== "ops";
   const kept = (item) => !item.facts.handoff || newest.get(item.facts.handoff.id) === item || own(item);
-  for (const item of items.filter((one) => !kept(one))) skipped.push({ e: episodeOf.get(item), record: item.record, why: "older" });
+  for (const item of items.filter((one) => !kept(one))) skipped.push({ e: episodeOf.get(item), record: item.record, why: "older", item });
   return { items: items.filter(kept), skipped, arriving, drops: drops.videos, old, dropUnreadable: drops.unreadable, access: finding && finding.line && saysInOverview(finding.finding) ? finding.line : "", downloadsAccess: finding && finding.line && finding.finding.place === "downloads" ? finding.line : "", notes, downloads };
 }
 
@@ -7272,13 +7273,31 @@ function dropKeyOf(ctx, source, folders) {
 /** A number the record holds, or null for anything else (Review Focus 2: no NaN, no "undefined"). */
 const finiteOr = (n) => (typeof n === "number" && Number.isFinite(n) ? n : null);
 
+/** What a row says of its record's video (5.2 Output): its kind's words, its length, its size and the day it was recorded, each null when the
+    record has none (Review Focus 2). */
+function videoFieldsOf(record) {
+  const video = record !== null && typeof record === "object" && record.video !== null && typeof record.video === "object" ? record.video : {};
+  return {
+    kind: record ? recordKind(record) : null,
+    seconds: finiteOr(video.seconds),
+    bytes: finiteOr(video.bytes),
+    recorded: typeof video.recorded === "string" && /^\d{4}-\d{2}-\d{2}$/.test(video.recorded) ? video.recorded : null
+  };
+}
+
 /** One row of the library (library window design 5.2 Output), from one item of the guide's pass, built field by field: never from `facts`
     whole, whose `aliases`, `name` and `source` hold the file's name and a session's own name. It is named by library.js nameOf; its stage is the
     guide's (`done` for a video she said is finished), from nextFor called again with that name, so that no sentence of the guide can carry
     another; its Next box is that sentence word for word, or for a finished one videoLines' "<name> is done", and its button, trail and line are
-    library.js's. Another Mac's video is never in Waiting on you (stageOf), and has no button. Its details (FILES, HYPERFRAMES, REEL KIT,
-    BRIMM OPS and Play) are libraryDetails'. Its `mac`, the words of its Mac's view, is given by libraryRows once every row is built. */
-function libraryRow(ctx, item, { notes, now, folders, downloads }) {
+    library.js's. A video another Mac keeps takes the stage its record gives (library.js otherMacStage), never Waiting on you, keeps the guide's
+    own "Carry on there." in its Next box, has no button, and its details are what its record says (otherMacDetails); this Mac's video's details
+    (FILES, HYPERFRAMES, REEL KIT, BRIMM OPS and Play) are libraryDetails'. A conflicted one's `problem` is "conflicted" (plan L1 Task 12). A
+    plan lists its footage parts by their labels (`parts`, from `partsOf`, by the plan's id). An `older` version (a hand-off that is not the newest
+    under its id) keeps its own stage but is in no lifecycle view (only All, Sessions for a session, and its Mac's), and has no button: nothing of
+    it is hers to do. Its `key` is its record's id
+    until libraryRows makes it the folder's own (rowKey); its `mac`, the words of its Mac's view, is given by libraryRows once every row is built.
+    Gives { at, keeper, folder, row }: `folder` the name of its episode folder, or "" for a drop file. */
+function libraryRow(ctx, item, { notes, now, folders, downloads, partsOf = new Map(), older = false }) {
   const { facts, record } = item;
   const drop = Boolean(facts.drop);
   const keeper = keeperOf(item);
@@ -7292,15 +7311,16 @@ function libraryRow(ctx, item, { notes, now, folders, downloads }) {
   const id = next.done ? "done" : next.stage;
   // The Mac it is on when that is not this one: a drop file in another Mac's drop folder, or an episode kept there (guideFacts' onOtherMac).
   const otherMac = drop ? (facts.drop.here ? "" : facts.mac) : facts.onOtherMac ? facts.mac : "";
-  // The guide's own "it is on that Mac" names the Mac already. BRIMM Ops' step is worded with its hand-off's revision; its day comes with the
-  // BRIMM OPS section's words (plan L1 Task 11).
+  // BRIMM Ops' step is worded with its hand-off's revision; its day comes with the BRIMM OPS section's words (plan L1 Task 11). Another Mac's
+  // episode takes the stage its record gives; the guide's own words of a drop file on another Mac, or of a video open or being answered there,
+  // name that Mac already.
   const revision = facts.handoff && Number.isInteger(facts.handoff.revision) ? facts.handoff.revision : undefined;
-  const stage = stageOf(id, otherMac && id !== "on-other-mac" ? { otherMac, revision } : { mac: facts.mac, revision });
-  const kind = drop ? null : recordKind(record);
-  const video = !drop && record.video !== null && typeof record.video === "object" ? record.video : {};
-  const seconds = finiteOr(video.seconds);
+  const own = !drop && facts.onOtherMac ? otherMacStage(facts, notes, now, record) : stageOf(id, otherMac ? { otherMac, revision } : { mac: facts.mac, revision });
+  const stage = older ? { ...own, view: null } : own;
+  const { kind, seconds, bytes } = drop ? { kind: null, seconds: null, bytes: null } : videoFieldsOf(record);
   const rule = LIBRARY_STAGES[id];
-  const details = drop || otherMac ? { actions: [], files: [], projects: [], reelKit: [], ops: null } : libraryDetails(ctx, { name: basename(item.folder), folder: item.folder, facts, gated, label: name }, record, { notes, downloads });
+  const folder = drop ? "" : basename(item.folder);
+  const details = drop ? NO_DETAILS : otherMac ? otherMacDetails({ facts, gated, label: name }, record, otherMac) : libraryDetails(ctx, { name: folder, folder: item.folder, facts, gated, label: name }, record, { notes, downloads });
   let lead = "";
   if (rule.button && rule.button.lead) {
     try {
@@ -7312,6 +7332,7 @@ function libraryRow(ctx, item, { notes, now, folders, downloads }) {
   return {
     at: facts.at,
     keeper,
+    folder,
     row: {
       id: drop ? null : record.id,
       key: drop ? dropKeyOf(ctx, facts.source, folders) : record.id,
@@ -7321,24 +7342,52 @@ function libraryRow(ctx, item, { notes, now, folders, downloads }) {
       tile: tileOf({ gated, session, seconds }),
       kind: kindWords(kind),
       seconds,
-      bytes: finiteOr(drop ? facts.source.bytes : video.bytes),
-      recorded: typeof video.recorded === "string" && /^\d{4}-\d{2}-\d{2}$/.test(video.recorded) ? video.recorded : null,
+      bytes: drop ? finiteOr(facts.source.bytes) : bytes,
+      recorded: drop ? null : videoFieldsOf(record).recorded,
       mac: "",
       here: !otherMac,
       stage,
       line: lineOf({ stage: stage.words, kind: kindWords(kind, { inLine: true }) }),
       next: next.done ? { text: videoLines({ facts: said, next })[0], after: "" } : { text: next.text, after: next.after || "" },
-      trail: trailFor(plan ? "plan" : kind === "session" ? "session" : "video", rule.at),
-      button: buttonOf(id, { id: drop ? null : record.id, name, gated, session, here: !otherMac, otherMac, lead, record: drop ? null : record }),
+      trail: trailFor(plan ? "plan" : kind === "session" ? "session" : "video", LIBRARY_STAGES[stage.id].at),
+      button: older ? null : buttonOf(id, { id: drop ? null : record.id, name, gated, session, here: !otherMac, otherMac, lead, record: drop ? null : record }),
       actions: details.actions,
       views: viewsOf({ stage, session }, keeper),
       files: details.files,
       projects: details.projects,
       reelKit: details.reelKit,
       ops: details.ops,
-      problem: null
+      parts: plan ? [...(partsOf.get(record.id) || [])] : [],
+      problem: id === "conflicted" ? "conflicted" : null
     }
   };
+}
+
+/** The details of a row the library shows nothing more of: a drop file, and what the library lists of a record it cannot read. */
+const NO_DETAILS = Object.freeze({ actions: [], files: [], projects: [], reelKit: [], ops: null });
+
+/** A row's details for a video another Mac keeps (`mac`) (library window design 5.2, "What every Mac knows"), from its record alone: nothing of
+    this Mac's disk is read for it. FILES lists where its record says each file is, without a size (sizes are walked only for this Mac's videos):
+    its recording and its words and captions on that Mac ("On <Mac>"), its record, its original and its hand-off in Dropbox; never a copy for
+    HyperFrames or an export, which are that Mac's alone. HYPERFRAMES lists its projects as its record says them, with no day of an export and
+    nothing to open or make here. No Reel Kit, no Play, no Show in Finder, and BRIMM OPS without her note, which is this Mac's. A gated video shows
+    its files alone. `e` is { facts, gated, label }. */
+function otherMacDetails(e, record, mac) {
+  if (!record || typeof record !== "object") return NO_DETAILS;
+  const placeOfFile = (rel) => (filePlace(record, rel) === "local" ? "other" : "dropbox");
+  const files = [];
+  const video = record.video !== null && typeof record.video === "object" && typeof record.video.file === "string" && record.video.file !== "" ? record.video : null;
+  if (video && listsOriginal(record)) files.push(fileRow("original", { place: "dropbox" }));
+  if (video) files.push(fileRow("recording", { place: placeOfFile(video.file), mac }));
+  const own = Object.keys(record.files !== null && typeof record.files === "object" ? record.files : {}).filter((rel) => !rel.includes("/") && WORDS_ROLES.has(roleOf(rel)));
+  if (own.length) files.push(fileRow("words", { place: placeOfFile(own[0]), mac }));
+  files.push(fileRow("record", { place: "dropbox" }));
+  const done = record.finished !== null && typeof record.finished === "object" ? record.finished : null;
+  if (done && typeof done.handoff === "string" && done.handoff !== "") files.push(fileRow("final", { place: placeOfFile(done.handoff), mac }));
+  if (e.gated) return { ...NO_DETAILS, files };
+  const projects = projectRows({ record, id: record.id, name: e.label, named: !needsName(record) }).map(({ words }) => ({ words, action: null }));
+  const handoff = e.facts.handoff;
+  return { actions: [], files, projects, reelKit: [], ops: handoff ? opsOf({ day: dayWords(done ? done.at : ""), revision: handoff.revision, note: null }) : null };
 }
 
 /** The roles of a record's own files that the FILES table counts as "Words and captions" (where.js roleOf). */
@@ -7474,17 +7523,154 @@ function libraryDetails(ctx, e, record, pass) {
   };
 }
 
-/** The library's rows (library window design 5.1, 5.2; plan L1 Task 10) from the guide's own pass (guidePass): one for each item it guides,
-    a video in a drop folder (whose key is its device and inode; one gone since the pass read it is left out) or an episode, in the list's order
-    (library.js orderRows), and the MACS views (library.js macViews), This Mac first and then each other Mac the rows are kept on, in the order
-    the pass read them. Gives { rows, macs }. What the guide passes over (left alone, parts, newer, before the card, older versions, records that
-    cannot be read or are still arriving) comes with plan L1 Task 12. */
+/** The status file names (settings.js statusFileName) of the Macs Studio knows, by which library.js nameOf says the Mac in a folder's brackets
+    (`knownMacs`): this Mac's, the Mac each of `records` is kept or was imported on, and each Mac with a status file in BRIMM Video's
+    .studio-status (health.js). */
+function knownMacsOf(ctx, records) {
+  const known = new Set([statusFileName(ctx.machine)]);
+  for (const r of records) {
+    for (const part of [r.local, r.imported]) if (part !== null && typeof part === "object" && typeof part.on === "string" && part.on !== "") known.add(statusFileName(part.on));
+  }
+  try {
+    for (const name of readdirSync(studioStatusFolder(ctx.root))) if (!name.startsWith(".") && name.endsWith(".json")) known.add(name);
+  } catch {
+    // No Mac has a status file yet.
+  }
+  return known;
+}
+
+/** The Mac in the brackets of the name of a folder of Episodes (library.js FOLDER_NAME) when Studio knows it (`known`: knownMacsOf), else "": a
+    bracket that is no Mac (a client's name, the words of Dropbox's conflicted copy) is never said. */
+function folderMac(name, known) {
+  const mac = FOLDER_NAME.exec(String(name))?.[2] ?? "";
+  return mac && known.has(statusFileName(mac)) ? mac : "";
+}
+
+/** A path's stat, or null when it is not there or cannot be looked at. */
+function statOrNull(ctx, path) {
+  try {
+    return ctx.stat(path) || null;
+  } catch {
+    return null;
+  }
+}
+
+/** The key of a folder of Episodes whose record is not whole on this Mac yet (plan L1 Task 12): "a-" and library.js dropKey of the device and
+    inode of its newest record file (a stat, which costs nothing on a placeholder), or of the folder's when it has no numbered record file; null
+    when it is gone. It names nothing, and stays the same while Dropbox brings the file down. `library fetch` finds a key the same way. */
+function arrivingKey(ctx, folder) {
+  const newest = recordNumbers(folder)[0];
+  const at = statOrNull(ctx, Number.isInteger(newest) ? recordFile(folder, newest) : folder);
+  return at && Number.isFinite(at.dev) && Number.isFinite(at.ino) ? `a-${dropKey(at)}` : null;
+}
+
+/** A row the guide gives no item of (plan L1 Task 12), built field by field in libraryRow's order, at one of library.js's stages (`stage`, its
+    id): a video left alone, one from before the card, a record a newer Studio made, one that can't be read and one still arriving from Dropbox.
+    `record` is the one its kind, length, size and day are read from, or null when none may be (a newer Studio's, whose fields this one cannot
+    read; none at all); `otherMac` the Mac that keeps it when that is not this one; `next` its Next box's sentence ("" when nothing of it is
+    hers to do); `trail` its trail's kind. It has no button. Gives { at, keeper, folder, row }, as libraryRow does. */
+function ownRow({ id = null, key, name, gated = true, session = false, record = null, stage: stageId, otherMac = "", keeper = "", next = "", trail = "video", details = NO_DETAILS, problem = null, at = 0, folder = "" }) {
+  const stage = stageOf(stageId, otherMac ? { otherMac } : {});
+  const { kind, seconds, bytes, recorded } = record ? videoFieldsOf(record) : { kind: null, seconds: null, bytes: null, recorded: null };
+  return {
+    at,
+    keeper,
+    folder,
+    row: {
+      id, key, name, gated, session,
+      tile: tileOf({ gated, session, seconds }),
+      kind: kindWords(kind),
+      seconds, bytes, recorded,
+      mac: "",
+      here: !otherMac,
+      stage,
+      line: lineOf({ stage: stage.words, kind: kindWords(kind, { inLine: true }) }),
+      next: { text: next, after: "" },
+      trail: trailFor(trail, LIBRARY_STAGES[stageId].at),
+      button: null,
+      actions: details.actions,
+      views: viewsOf({ stage, session }, keeper),
+      files: details.files,
+      projects: details.projects,
+      reelKit: details.reelKit,
+      ops: details.ops,
+      parts: [],
+      problem
+    }
+  };
+}
+
+/** The rows of what the guide's pass passes over (guidePass `skipped` and `arriving`; plan L1 Task 12), each built field by field, never by a
+    folder's name:
+    - a video she left alone, in Left alone, and one from before the card, in All and its Mac's view alone: by the name rule (nameOf), its
+      details as any row's, this Mac's or another's;
+    - an older version of a handed-off video (`older`): libraryRow's row of the guide's own item of it, its stage its own, in no lifecycle view;
+    - a record a newer Studio made: in All and its Mac's view alone, named only by its folder's day and its Mac (nameOf's "unread"), since its
+      label is one this Studio cannot read, "Ask Jason.";
+    - a folder whose record can't be read, Waiting on you, named by its day and its Mac, "Ask Jason.", keyed "u-" and the dropKey of the folder;
+      a stray file in Episodes, which is no folder, is no row;
+    - a folder whose record is not whole yet, In progress, named by its day and its Mac, keyed by arrivingKey; nothing of it is read.
+    A footage part is no row, but is listed in its plan's (libraryRow's `parts`), and an archived video is not listed in L1. `known` are the
+    Macs Studio knows (knownMacsOf). */
+function passedOverRows(ctx, pass, { notes, now, folders, downloads, partsOf, known }) {
+  const rows = [];
+  const unread = (name) => ({ name: nameOf({ kind: "unread", folder: name, knownMacs: known }), keeper: folderMac(name, known) });
+  for (const s of pass.skipped) {
+    if (s.why === "older" && s.item) {
+      rows.push(libraryRow(ctx, s.item, { notes, now, folders, downloads, partsOf, older: true }));
+    } else if (s.why === "left" || s.why === "before-card") {
+      const r = s.record;
+      const held = Boolean(s.e.held);
+      const there = keptOn(ctx, s.e);
+      const plan = isPlannedRecord(r);
+      const name = nameOf({ kind: plan ? "plan" : "video", record: r, held });
+      const gated = isLibraryGated(r, { held });
+      const session = isSessionRecord(r) || held;
+      const facts = { handoff: null, reelKit: [] };
+      const details = there ? otherMacDetails({ facts, gated, label: name }, r, there) : libraryDetails(ctx, { name: s.e.name, folder: s.e.folder, facts, gated, label: name }, r, { notes, downloads });
+      const at = Date.parse(r.imported !== null && typeof r.imported === "object" ? r.imported.at : "");
+      rows.push(ownRow({ id: r.id, key: r.id, name, gated, session, record: r, stage: s.why === "left" ? "left-alone" : "before-card", otherMac: there, keeper: keeperOf({ record: r, facts: {} }), trail: plan ? "plan" : recordKind(r) === "session" ? "session" : "video", details, at: Number.isFinite(at) ? at : 0, folder: s.e.name }));
+    } else if (s.why === "newer") {
+      const id = typeof s.record.id === "string" && s.record.id !== "" ? s.record.id : null;
+      const at = statOrNull(ctx, s.e.folder);
+      if (!id && !at) continue;
+      rows.push(ownRow({ id, key: id || `n-${dropKey(at)}`, ...unread(s.e.name), stage: "newer", next: LIBRARY_WORDS.askJason, problem: "newer", folder: id ? s.e.name : "" }));
+    } else if (s.why === "unreadable") {
+      const at = statOrNull(ctx, s.e.folder);
+      if (!at || typeof at.isDirectory !== "function" || !at.isDirectory()) continue;
+      rows.push(ownRow({ key: `u-${dropKey(at)}`, ...unread(s.e.name), stage: "unreadable", next: LIBRARY_WORDS.askJason, problem: "unreadable" }));
+    }
+  }
+  for (const a of pass.arriving || []) {
+    const key = arrivingKey(ctx, a.folder);
+    if (key) rows.push(ownRow({ key, ...unread(a.name), stage: "record-arriving", problem: "arriving" }));
+  }
+  return rows;
+}
+
+/** The library's rows (library window design 5.1, 5.2; plan L1 Tasks 10 and 12) from the guide's own pass (guidePass): one for each item it
+    guides, a video in a drop folder (whose key is its device and inode; one gone since the pass read it is left out) or an episode, and one for
+    each it passes over but a footage part, which its plan's row lists, and an archived video (passedOverRows); in the list's order (library.js
+    orderRows); and the MACS views (library.js macViews), This Mac first and then each other Mac the rows are kept on, in the order the pass read
+    them. A row's key is its record's id, unless more than one folder holds that id (library.js rowKey). Gives { rows, macs }. */
 function libraryRows(ctx, pass) {
   const now = ctx.now();
   const notes = pass.notes || readGuideNotes(ctx.home);
   const folders = dropFolders(ctx);
   const downloads = pass.downloads || downloadsOnce({ home: ctx.home, exports: exportsFolderOf(ctx.settings, ctx.home), readdir: ctx.deps.readdir });
-  const built = pass.items.map((item) => libraryRow(ctx, item, { notes, now, folders, downloads })).filter(({ row }) => row.key !== null);
+  const skipped = pass.skipped || [];
+  // Each plan's footage parts, by their labels (heldName: a part with no label as "a video (<short id>)"), in the pass's order.
+  const partsOf = new Map();
+  for (const s of skipped.filter((one) => one.why === "part")) partsOf.set(s.record.partOf.id, [...(partsOf.get(s.record.partOf.id) || []), heldName(s.record)]);
+  const known = knownMacsOf(ctx, [...pass.items.map((item) => item.record), ...skipped.filter((s) => s.why !== "newer").map((s) => s.record)].filter((r) => r !== null && typeof r === "object" && !Array.isArray(r)));
+  const built = [
+    ...pass.items.map((item) => libraryRow(ctx, item, { notes, now, folders, downloads, partsOf })),
+    ...passedOverRows(ctx, pass, { notes, now, folders, downloads, partsOf, known })
+  ].filter(({ row }) => row.key !== null);
+  // The folders that hold each record id: a key of its own for each but the first by name.
+  const holding = new Map();
+  for (const { row, folder } of built) if (row.id && folder) holding.set(row.id, [...(holding.get(row.id) || []), folder]);
+  for (const { row, folder } of built) if (row.id && folder) row.key = rowKey(row.id, folder, holding.get(row.id));
   const macs = macViews(built.map(({ keeper }) => keeper), ctx.machine);
   const macWords = new Map(macs.map(({ id, words }) => [id, words]));
   const rows = orderRows(built.map(({ at, keeper, row }) => ({ ...row, mac: keeper ? macWords.get(macViewId(keeper)) : "", at }))).map(({ at, ...row }) => row);

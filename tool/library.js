@@ -8,6 +8,7 @@
 //   tileOf, lengthWords, lineOf, placeOf, ROLES, TRAILS, trailFor, buttonOf, RUNNABLE, mayRun, WORDS
 //   viewsOf, countsOf, orderRows, macViewId, macViews   which views a row is in, their counts, the list's order, and each Mac's view (5.1)
 //   dropKey, KINDS, kindWords                           a drop file's key (5.2), and the words of a video's kind
+//   otherMacStage, rowKey                               another Mac's video's stage from its record alone, and a row's key (5.2; plan L1 Task 12)
 //   dayWords, fileRow, REVEAL_ROLES, playAction, revealAction, projectRows, reelKitRows, opsOf   a row's details (5.1 Details, 5.2)
 // Everything here is pure: nothing is read or written, and this file never imports edit.js. Every line she reads is Jason's to approve
 // word for word: tests/fixtures/library-words.json is the list, and tests/library.test.js holds every word here to it.
@@ -15,7 +16,7 @@ import { createHash } from "node:crypto";
 import { KEPT, byReelKit, needsName } from "./app.js";
 import { kindOf, shownName } from "./episode.js";
 import { gated, gatedName, heldName, isLabelled } from "./gate.js";
-import { OPS, ordered } from "./guide.js";
+import { OPS, nextFor, ordered } from "./guide.js";
 import { spokenMac, unlabelled } from "./kinds.js";
 import { statusFileName } from "./settings.js";
 
@@ -193,6 +194,49 @@ export function orderRows(rows) {
   };
   const asItem = (row) => ({ next: { stage: row.stage ? row.stage.id : "" }, facts: { at: Number.isFinite(row.at) ? row.at : 0, name: String(row.name ?? "") }, row });
   return Array.from({ length: LIFECYCLE.length + 1 }, (_, group) => ordered(rows.filter((row) => groupOf(row) === group).map(asItem)).map((item) => item.row)).flat();
+}
+
+// --- Another Mac's video, and a row's key (5.2; plan L1 Task 12) ---
+
+/** The main video's HyperFrames project as its record says it (5.2, what every Mac knows): made, and opened on its Mac or not; never exported,
+    which only that Mac's renders could say. A Reel Kit edit, and a project kept for an earlier kind, are none. null when it has none. */
+function recordProject(record) {
+  const projects = Array.isArray(record?.app?.projects) ? record.app.projects : [];
+  const main = projects.find((p) => p !== null && typeof p === "object" && p.key === "main" && !byReelKit(p) && p.state !== KEPT);
+  if (!main) return null;
+  return { opened: (Array.isArray(main.opened) && main.opened.length > 0) || main.state === "opened", exported: false };
+}
+
+/** The stage of a video another Mac keeps (`facts`, the guide's facts of it: edit.js guideFacts, with `onOtherMac` and that Mac in `mac`), worked
+    out from its `record` alone (5.2; Claude's call after the builder check), for its row's words and view; its Next box keeps the guide's own
+    "It is on <Mac>. Carry on there.". The guide is asked again (nextFor), as though it were kept here: with `onOtherMac` false, and with what only
+    the keeping Mac knows left out: whether it is open or being answered there (`elsewhere`), its exports and renders (its project is as its
+    record says it, opened or not, and never exported: anything only renders show stays In HyperFrames), its Reel Kit edits, a finish and the
+    pending checks. Its card waiting for her answer is its record's. This Mac's own settings are not that Mac's, so they are left out too: it is
+    asked as on a Mac with HyperFrames and readings on, that hands off version 2, and whose teachings are on. A stage whose view is Waiting on you
+    is In progress, its words with the Mac after them (stageOf). Gives { id, words, view }. */
+export function otherMacStage(facts, notes, now, record = null) {
+  const shaped = record !== null && typeof record === "object" && !Array.isArray(record);
+  const project = shaped ? recordProject(record) : null;
+  const own = {
+    ...facts, onOtherMac: false, keeperFirst: false, elsewhere: false,
+    waiting: shaped && kindOf(record) === null && record.answer !== null && typeof record.answer === "object" && record.answer.state === "needs your answer",
+    project, way: project ? "hyperframes" : "", copy: null, reelsExported: [], reelKit: [], kitReady: false,
+    finishRunning: false, checking: null, lateProblem: false, finishFailed: false,
+    app: true, readingsOff: false, v2: true,
+    session: facts.session !== null && typeof facts.session === "object" ? { ...facts.session, teachingsOn: true } : facts.session
+  };
+  const next = nextFor(own, notes, now);
+  const revision = facts.handoff && Number.isInteger(facts.handoff.revision) ? facts.handoff.revision : undefined;
+  return stageOf(next.done ? "done" : next.stage, { otherMac: facts.mac, revision });
+}
+
+/** A row's key (5.2): its record's `id`, and when more than one folder in Episodes holds that id (a Dropbox conflicted copy of the whole folder,
+    a copy made by hand), the id only for the first of them by name (`folders`, their names), and for each other the id, "-" and 8 hex characters
+    of the sha256 of its folder's name (`folder`), which names nothing. `library fetch` finds a key the same way. */
+export function rowKey(id, folder, folders = []) {
+  const first = [...new Set([folder, ...folders])].map(String).sort()[0];
+  return String(folder) === first ? id : `${id}-${createHash("sha256").update(String(folder)).digest("hex").slice(0, 8)}`;
 }
 
 // --- A drop file's key, and the kind's words (5.2) ---
@@ -498,7 +542,8 @@ export function opsOf({ day = "", revision, note = null } = {}) {
     may not look in it (dropUnreadable), and the library line's errors (edit.js library): BRIMM Video's folder gone (dropboxGone), Episodes that
     cannot be read (episodesUnreadable, by its error's code) and anything else, said by its code alone as edit.js says it (stopped): none names a
     folder. And a row's details' (plan L1 Task 11): the foot's Play, a file's Show in Finder, and the BRIMM OPS section's note of how many of
-    BRIMM Ops' steps she told the guide are done (opsNote), drafted for Jason's approval. */
+    BRIMM Ops' steps she told the guide are done (opsNote), drafted for Jason's approval. And the Next box of a record that can't be read, or that
+    a newer Studio made (askJason, Appendix A's "Ask Jason."; plan L1 Task 12). */
 export const WORDS = Object.freeze({
   talk: (name) => `What's next for “${name}”?`,
   openIn: (name) => `Open “${name}” in HyperFrames`,
@@ -522,4 +567,5 @@ export const WORDS = Object.freeze({
   play: "Play",
   showInFinder: "Show in Finder",
   opsNote: (done, of) => `Steps done, as you told the guide: ${done} of ${of}`,
+  askJason: "Ask Jason.",
 });
