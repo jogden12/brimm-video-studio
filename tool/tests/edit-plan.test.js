@@ -752,7 +752,8 @@ describe("a planned episode in Episodes, and the commands that are not plan", ()
     reveal: [TITLE]
   };
   it("refuses every other command in the same words, ends with 1, and starts and writes nothing", async () => {
-    const names = COMMAND_NAMES.filter((name) => !UNSCOPED.includes(name) && !["plan", "name", "join", "resolve"].includes(name));
+    // `library` (plan L1 Task 9) names no episode, though it is out of gate.js UNSCOPED: it never finds one, so there is no plan for it to refuse.
+    const names = COMMAND_NAMES.filter((name) => !UNSCOPED.includes(name) && !["plan", "name", "join", "resolve", "library"].includes(name));
     for (const name of names) assert.ok(name in ASKED, `${name} names an episode: give it its words here, or the plan is not tried on it`);
     const t = setup();
     const folder = await planned(t);

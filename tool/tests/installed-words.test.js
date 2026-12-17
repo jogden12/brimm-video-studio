@@ -37,8 +37,9 @@ const ASKED = {
   restyle: [FOLDER],
   reveal: [FOLDER]
 };
-/** The commands that name an episode, each of COMMAND_NAMES but those that name none. */
-const SCOPED = COMMAND_NAMES.filter((name) => !UNSCOPED.includes(name));
+/** The commands that name an episode, each of COMMAND_NAMES but those that name none, `library` among them (plan L1 Task 9: it is out of
+    gate.js UNSCOPED, and finds no episode). */
+const SCOPED = COMMAND_NAMES.filter((name) => !UNSCOPED.includes(name) && name !== "library");
 
 describe("an installed Mac's words", () => {
   it("says a Mac that is not set up to choose Repair", () => {

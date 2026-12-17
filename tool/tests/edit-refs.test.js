@@ -636,7 +636,9 @@ describe("Studio never writes into the reference folder", () => {
     // Bringing a project up to the new style (spec 2026-12-15) writes only Studio's style files in a project, and never reads the reference folder.
     restyle: [[FOLDER], [FOLDER, "reel", "2"], [FOLDER, "--apply"], [FOLDER, "reel", "2", "--apply"]],
     // The library window's Show in Finder (plan L1 Task 4) shows a file of the episode in Finder, and never reads the reference folder.
-    reveal: [[FOLDER], [FOLDER, "original"], [FOLDER, "copy"], [FOLDER, "final"]]
+    reveal: [[FOLDER], [FOLDER, "original"], [FOLDER, "copy"], [FOLDER, "final"]],
+    // The library window's read (plan L1 Task 9) writes nothing anywhere, and never reads the reference folder.
+    library: [[]]
   };
   it("has the words of every command here, so that a command added later is walked", () => {
     for (const name of COMMAND_NAMES) assert.ok(name in WALK, `${name}: give it its words in WALK`);

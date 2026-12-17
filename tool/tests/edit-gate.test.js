@@ -73,7 +73,9 @@ const ASKED = {
   // session itself, cleared or not (tests/edit-reveal.test.js pins its words).
   reveal: [FOLDER]
 };
-const NAMES_NO_EPISODE = [];
+// `library` (the library window's read, plan L1 Task 9) names no episode and never finds one (it calls no findEpisode; edit-library.test.js pins
+// it), and is kept out of gate.js UNSCOPED, a lock file whose list also feeds open-lock.js's held commands: the walk exempts it here instead.
+const NAMES_NO_EPISODE = ["library"];
 /** The commands that name an episode, each of COMMAND_NAMES but those that name none. */
 const SCOPED = COMMAND_NAMES.filter((name) => !UNSCOPED.includes(name) && !NAMES_NO_EPISODE.includes(name));
 

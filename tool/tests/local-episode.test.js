@@ -168,8 +168,9 @@ const askedOf = (folder) => ({
   footage: [folder, "Too many SKUs", "talking", "--client", "no"], join: ["--now", folder, "--parts", "e-20261020-a11111"],
   reelkit: ["status", folder], restyle: [folder], reveal: [folder]
 });
-/** The commands that name an episode: every command but those that name none. */
-const SCOPED = COMMAND_NAMES.filter((name) => !UNSCOPED.includes(name));
+/** The commands that name an episode: every command but those that name none, `library` among them (plan L1 Task 9: it is out of gate.js
+    UNSCOPED, and finds no episode). */
+const SCOPED = COMMAND_NAMES.filter((name) => !UNSCOPED.includes(name) && name !== "library");
 /** The detached runs walked as well as the quick forms of their commands, as each comes in when a quick form starts it (`ask --now`, `finish
     --now`; edit-gate.test.js walks them so): `read`, `workcopy`, `bring` and `join` are walked with --now in askedOf already. */
 const DETACHED = (folder) => [["ask", "--now", folder], ["finish", "--now", folder]];

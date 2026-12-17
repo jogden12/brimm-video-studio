@@ -411,7 +411,7 @@ describe("the buttons", () => {
 });
 
 describe("the library's words", () => {
-  const M = { name: "<name>", day: "<day>", n: "<n>", mac: "<Mac>" };
+  const M = { name: "<name>", day: "<day>", n: "<n>", mac: "<Mac>", code: "<code>" };
   const listed = (words, what) => assert.ok(ENGINE.has(words), `${what}: "${words}" is in the approval list`);
 
   it("holds every word it can emit to the approval list", () => {
@@ -434,7 +434,9 @@ describe("the library's words", () => {
       main: [WORDS.main(), WORDS.main(M.day)], reel: [WORDS.reel(M.n), WORDS.reel(M.n, M.day)], reelSuggested: WORDS.reelSuggested(M.n),
       open: WORDS.open, makeReel: WORDS.makeReel, makeReelSay: WORDS.makeReelSay(M.n, M.name),
       unread: [WORDS.unread(M.day, M.mac), WORDS.unread(M.day), WORDS.unread()],
-      dropWaiting: [WORDS.dropWaiting(1), WORDS.dropWaiting(M.n)], dropItems: [WORDS.dropItems(1), WORDS.dropItems(M.n)], dropUnreadable: WORDS.dropUnreadable
+      dropWaiting: [WORDS.dropWaiting(1), WORDS.dropWaiting(M.n)], dropItems: [WORDS.dropItems(1), WORDS.dropItems(M.n)], dropUnreadable: WORDS.dropUnreadable,
+      // The library line's errors (plan L1 Task 9): BRIMM Video's folder gone, Episodes that cannot be read, and anything else by its code alone.
+      dropboxGone: WORDS.dropboxGone, episodesUnreadable: WORDS.episodesUnreadable(M.code), stopped: WORDS.stopped(M.code)
     };
     assert.deepEqual(Object.keys(WORDS).sort(), Object.keys(calls).sort());
     for (const [key, words] of Object.entries(calls)) for (const w of [words].flat()) listed(w, `WORDS.${key}`);
@@ -445,6 +447,8 @@ describe("the library's words", () => {
     assert.equal(WORDS.dropWaiting(2), "2 videos are waiting in your drop folder.");
     assert.equal(WORDS.dropItems(1), "1 item is waiting in your drop folder.");
     assert.equal(WORDS.dropItems(3), "3 items are waiting in your drop folder.");
+    // As edit.js says what stopped a command, by its code alone.
+    assert.equal(WORDS.stopped("EIO"), "The work stopped (EIO).");
     assert.ok(Object.isFrozen(WORDS));
   });
 });
