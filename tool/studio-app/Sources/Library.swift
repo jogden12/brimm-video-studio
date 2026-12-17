@@ -45,6 +45,8 @@ enum LibraryWords {
     static let firstLookFailed = "Couldn't look at your videos just now."
     /// The foot's left words on a laptop: free space in whole gigabytes, and Studio's version.
     static func footLaptop(_ gb: Int, _ version: String) -> String { "This Mac: \(gb) GB free · Studio \(version)" }
+    /// The foot's left words on the Mac Studio, run from its checkout (design 5.5): that checkout's commit, as "987decd0".
+    static func footMacStudio(_ commit: String) -> String { "Mac Studio · checkout \(commit)" }
     /// The foot's notice when the line's shape is not the one this window knows.
     static let shapeLine = "This window and Studio's checkout differ: some details may not show."
     /// The foot's words while upkeep has found a newer build, and its button, which starts the app's own Check for Updates (design 5.6).
@@ -93,6 +95,34 @@ let allowedForms: [[String]] = [
     ["library", "fetch", "<key>", "--json"],
     ["library", "places", "hyperframes", "open", "<key>", "--json"]
 ]
+
+// MARK: Where the window's commands run from
+
+/// The line of `settings.js show` that says where Studio runs from (settings.js show; settings.test.js pins it), before its path.
+private let runFromLead = "  BRIMM Video Studio, run from:  "
+
+/// The checkout `settings.js show` says Studio runs from, `show` being all it printed: the path on its run-from line, or nil when there
+/// is no such line or its path is not whole.
+func checkoutOf(show: String) -> String? {
+    for line in show.split(separator: "\n", omittingEmptySubsequences: true) {
+        var text = String(line)
+        if text.hasSuffix("\r") { text.removeLast() }
+        guard text.hasPrefix(runFromLead) else { continue }
+        let path = String(text.dropFirst(runFromLead.count))
+        return path.hasPrefix("/") ? path : nil
+    }
+    return nil
+}
+
+/// The command line of the edit.js command `words` that the window runs (design 5.5): on the Mac Studio, whose checkout the window
+/// has learned (`checkout`, a whole path), the app's own node with the checkout's tool/edit.js, so that the window and the import
+/// read and write with one code; else the app's own edit.js (toolCommand). Nil where the app's own command line is nil.
+func studioCommand(app: String, checkout: String?, words: [String]) -> Command? {
+    guard let own = toolCommand(app: app, script: "edit.js", arguments: words) else { return nil }
+    guard let checkout, checkout.hasPrefix("/") else { return own }
+    let script = ((checkout as NSString).appendingPathComponent("tool") as NSString).appendingPathComponent("edit.js")
+    return Command(program: own.program, arguments: [script] + words)
+}
 
 /// The roles `reveal` shows a file of.
 private let revealRoles: Set<String> = ["recording", "original", "copy", "final"]
@@ -535,9 +565,15 @@ struct LibraryState {
         return list.updateReady && !list.dev
     }
 
-    /// The foot's left: this Mac's free space, in whole gigabytes, and Studio's version.
+    /// The foot's left: on the Mac Studio, run from its checkout (`dev`), that checkout's commit, or nothing when git did not say it;
+    /// on any other Mac, its free space, in whole gigabytes, and Studio's version.
     var footLeft: String? {
-        guard let free = list?.free, free >= 0, let version = list?.version else { return nil }
+        guard let list else { return nil }
+        if list.dev {
+            guard let commit = list.commit, !commit.isEmpty else { return nil }
+            return LibraryWords.footMacStudio(commit)
+        }
+        guard let free = list.free, free >= 0, let version = list.version else { return nil }
         return LibraryWords.footLaptop(free / 1_000_000_000, version)
     }
 

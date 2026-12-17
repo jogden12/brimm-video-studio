@@ -1137,6 +1137,18 @@ func checkLibraryAllowed(_ args: [String]) -> Never {
     emit(allowedForms)
 }
 
+/// checkout-of: stdin is what `settings.js show` printed. Prints the checkout its run-from line names, or null.
+func checkCheckoutOf(_ args: [String]) -> Never {
+    _ = exactly(0, args, "checkout-of")
+    emit(checkoutOf(show: String(decoding: readInput(), as: UTF8.self)))
+}
+
+/// studio-command <app> <checkout|none> <words…>: the command line the window runs `words` with, as { program, arguments }, or null.
+func checkStudioCommand(_ args: [String]) -> Never {
+    let words = atLeast(3, args, "studio-command")
+    emit(commandValue(studioCommand(app: words[0], checkout: words[1] == "none" ? nil : words[1], words: Array(words.dropFirst(2)))))
+}
+
 /// json-reply: stdin is one command's --json line. Prints { ok, code, words, ask }, or null when it is no reply.
 func checkJsonReply(_ args: [String]) -> Never {
     _ = exactly(0, args, "json-reply")
@@ -1254,6 +1266,8 @@ case "run-verb": checkRunVerb(rest)
 case "library-outcome": checkLibraryOutcome(rest)
 case "library-fetch": checkLibraryFetch(rest)
 case "json-reply": checkJsonReply(rest)
+case "checkout-of": checkCheckoutOf(rest)
+case "studio-command": checkStudioCommand(rest)
 case "library-clock": checkLibraryClock(rest)
 case "window-size": checkWindowSize(rest)
 default: fail("studio-check does not know the command \"\(command)\".")

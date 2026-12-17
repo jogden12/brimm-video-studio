@@ -336,6 +336,17 @@ describe("the Mac Studio's routing (design 5.5)", { skip: noChecker }, () => {
     assert.equal(ask("studio-command", "", ["Applications/BRIMM Video Studio.app", "none", "library"]), null);
   });
 
+  it("the window runs every edit.js command through studioCommand, and asks settings.js show for the checkout only on the development Mac", () => {
+    const model = readFileSync(fileURLToPath(new URL("../studio-app/Sources/AppModel.swift", import.meta.url)), "utf8")
+      .split("\n").filter((line) => !line.trim().startsWith("//") && !line.trim().startsWith("///")).join("\n");
+    assert.equal(model.includes('script: "edit.js"'), false, "no edit.js command is made but by studioCommand");
+    assert.equal((model.match(/studioCommand\(/g) || []).length >= 4, true, "the look, a row's run, a place's list and the look's learned checkout");
+    // The checkout is learned once, on the Mac the dev refusal leads to the library on (Flow.swift), and only there.
+    assert.match(model, /let learn = !checkoutAsked && state\.failure\?\.code == "dev"/);
+    assert.equal((model.match(/learnedCheckout\(app: app,/g) || []).length, 1, "settings.js show is asked from one place");
+    assert.match(model, /toolCommand\(app: app, script: "settings\.js", arguments: \["show"\]\)/);
+  });
+
   it("says the checkout's commit in the foot on the Mac Studio, and the laptop's words on any other Mac", () => {
     const layout = JSON.parse(lineOf("layout-a.json"));
     const devLine = (commit) => JSON.stringify({ ...layout, mac: "Mac Studio", dev: true, studio: { version: "", build: 0, commit } });

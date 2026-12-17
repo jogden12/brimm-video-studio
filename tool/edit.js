@@ -7755,7 +7755,8 @@ const libraryLine = (fields) => JSON.stringify({ library: 1, ...fields });
     list's order; `views` the sidebar's videos views (library.js VIEWS) and then each Mac's (library.js macViews: This Mac first), each with
     the number of rows in it. `update.ready` is whether a restart would update this Mac (design 5.6): upkeep's record notes a build newer than
     the one it runs, by upkeep-record.js's own rule (updateReady), so never on a dev Mac. `places` are the other places on this Mac
-    (placesHere), each with the number of its items. The commit comes in a later task of the plan: `studio.commit` is null. Its errors, each in library.js
+    (placesHere), each with the number of its items. `studio.commit` is, on a Mac marked for development (the Mac Studio, design 5.5), the
+    commit of the checkout its settings name, as git says it (checkoutCommit), and null on any other Mac. Its errors, each in library.js
     WORDS: `dropbox` when BRIMM Video's folder is not where the settings say (settings.js rootGone), `episodes` when Episodes is there but cannot
     be listed; runMain gives `settings` and `internal`. `library fetch <key>` brings one record still arriving down (libraryFetch), and
     replies as any command does under --json; `library places …` lists one other place, or opens a project of HyperFrames' (libraryPlaces).
@@ -7798,7 +7799,7 @@ async function libraryCommand(ctx, rest) {
     at: localStamp(new Date(ctx.now())),
     mac: ctx.machine,
     dev: devMarked(ctx.settings),
-    studio: { version: ctx.build.version || "", build: ctx.build.build || 0, commit: null },
+    studio: { version: ctx.build.version || "", build: ctx.build.build || 0, commit: devMarked(ctx.settings) ? await checkoutCommit(ctx) : null },
     disk: { free },
     update: { ready: updateReady(ctx.home, ctx.build, ctx.settings) },
     drop,
@@ -7809,6 +7810,24 @@ async function libraryCommand(ctx, rest) {
     videos
   }));
   return 0;
+}
+
+/** The longest git may take to say the checkout's commit for the library's foot, in milliseconds: it reads one file, and the library is
+    looked at again every few seconds. */
+const COMMIT_MS = 5000;
+
+/** The commit of the checkout this Mac's settings name (`checkout`, the folder its launch agent and the window run from on the Mac
+    Studio, library window design 5.5), as `git -C <checkout> rev-parse --short=8 HEAD` says it through this Mac's program runner
+    (ctx.deps.run), for the library's foot: "Mac Studio · checkout 987decd0". Null when git fails, runs out of time, cannot be started,
+    or says anything but a commit, whose words are never passed on. */
+async function checkoutCommit(ctx) {
+  try {
+    const ran = await (ctx.deps.run || runProgram)("/usr/bin/git", ["-C", ctx.settings.checkout, "rev-parse", "--short=8", "HEAD"], { limit: COMMIT_MS, out: 100 });
+    const commit = String(ran.stdout || "").trim();
+    return ran.code === 0 && !ran.outOfTime && /^[0-9a-f]{7,40}$/.test(commit) ? commit : null;
+  } catch {
+    return null;
+  }
 }
 
 /** How long `library fetch` lets Dropbox send nothing of a record file before it gives the read up (spec 2026-12-16, 5.2 "Online-only"):
