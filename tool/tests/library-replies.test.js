@@ -1,0 +1,217 @@
+// What the library window shows of a reply (library window design 5.4): the `words` of each form it may run (library.js RUNNABLE) under
+// --json, and the names a row can carry, are on the approval list (tests/fixtures/library-words.json) word for word, with their markers, in
+// `engine` or in `replies` (the L1a final fix wave, 4). Every form is run here in the made-up world, in the states a row can be in, and every
+// line it says is looked for on the list part by part. No test here runs HyperFrames, the app, HeyGen or `claude`: the pinned command line is
+// tests/stand-ins/hyperframes.mjs.
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { HELP, editMain } from "../edit.js";
+import { shownName } from "../episode.js";
+import { heldName } from "../gate.js";
+import { labelFor, numbered, unlabelled } from "../kinds.js";
+import { RUNNABLE, nameOf } from "../library.js";
+import { projectName } from "../project.js";
+import { downloadsFolder, dropFolderOf, episodeWork, writeSettings } from "../settings.js";
+import { workCopyKey, workCopyPaths } from "../workcopy.js";
+import { FOLDER, episodeAs, setup } from "./episodes.js";
+import { idOf, manyVideos } from "./library-world.js";
+import { episode } from "./phase4.js";
+
+const STAND_IN = fileURLToPath(new URL("./stand-ins/hyperframes.mjs", import.meta.url));
+const GUIDANCE = fileURLToPath(new URL("./fixtures/hyperframes-0.8.208/init/CLAUDE.md", import.meta.url));
+const LIST = JSON.parse(readFileSync(new URL("./fixtures/library-words.json", import.meta.url), "utf8"));
+/** Every line of the list a reply or a name may be: `engine` and `replies`. */
+const LINES = [...LIST.engine, ...(Array.isArray(LIST.replies) ? LIST.replies : [])];
+/** The <what> phrases on the list: reveal's names for a file, each naming the video by <name>. */
+const WHATS = LIST.engine.filter((w) => w.startsWith("the ") && w.includes("<name>"));
+const capital = (w) => w[0].toUpperCase() + w.slice(1);
+const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** A line of the list as a pattern: its words as they are; <name> and <Name> as the name itself (put back as <name>, or <Name> at the start
+    of a line, before it is matched), so that a line made only of a name and words around it is the row's own; <id> as an id, whole or short;
+    <what> and <What> as one of the list's own <what> phrases; and any other marker as any words. */
+function patternOf(line) {
+  const parts = line.split(/(<[A-Za-z]+>)/);
+  const source = parts.map((part) => {
+    if (part === "<name>") return escape(part);
+    // A name that starts with a capital is its own capital form.
+    if (part === "<Name>") return "(?:<Name>|<name>)";
+    if (part === "<id>") return "(?:e-\\d{8}-[0-9a-f]{6}|[0-9a-f]{6})";
+    if (part === "<what>") return `(?:${WHATS.map(escape).join("|")})`;
+    if (part === "<What>") return `(?:${WHATS.map((w) => escape(capital(w))).join("|")})`;
+    if (/^<[A-Za-z]+>$/.test(part)) return ".+";
+    return escape(part);
+  }).join("");
+  return new RegExp(`^${source}$`, "s");
+}
+/** A line that is only markers ("<Mac>", a place on its own) is a part of a line, never a reply or a name: it would match anything. */
+const PATTERNS = LINES.filter((line) => line.replace(/<[A-Za-z]+>/g, "").trim() !== "").map((line) => [line, patternOf(line)]);
+
+/** Whether `said` is a line of the list once each of `names` in it is put back as <name>. */
+function onList(said, names = []) {
+  const marked = names.filter(Boolean).sort((a, b) => b.length - a.length)
+    .reduce((text, name) => (capital(name) === name ? text : text.replace(new RegExp(`^${escape(capital(name))}`), "<Name>")).split(name).join("<name>"), said);
+  return PATTERNS.some(([, pattern]) => pattern.test(marked));
+}
+
+/** Run a form of edit.js under --json with `deps`: its one reply line, read. */
+async function reply(deps, words) {
+  const said = [];
+  const code = await editMain(words, { ...deps, say: (line) => said.push(line) });
+  assert.equal(said.length, 1, `${words.join(" ")} said one line: ${said.join("\n")}`);
+  const got = JSON.parse(said[0]);
+  assert.equal(got.code, code);
+  return got;
+}
+
+/** The deps of the made-up world with this Mac on the light import, its drop folder Drop, and HyperFrames' stand-in. */
+const depsOf = (t, over = {}) => ({
+  ...t.ctx.deps,
+  settings: { ...t.ctx.settings, import: "light", drop: "Drop", handoffVersion: 2, app: "hyperframes", ...over },
+  app: { cli: STAND_IN, node: process.execPath, guidance: GUIDANCE }
+});
+
+/** The run actions a row of the library offers: its button, its own actions, its files' and its projects'. */
+const runsOf = (row) => [row.button, ...row.actions, ...row.files.flatMap((f) => f.actions ?? []), ...row.projects.map((p) => p.action)]
+  .filter((a) => a && a.do === "run").map((a) => a.run);
+
+/** Each word of a reply that is not on the list, by the form that said it. */
+function offList(form, got, names) {
+  return got.words.filter((line) => !onList(line, names)).map((line) => `${form.join(" ")}: "${line}"`);
+}
+
+describe("the library's replies, on the approval list", () => {
+  it("holds a replies section", () => {
+    assert.ok(Array.isArray(LIST.replies), "library-words.json has a replies section");
+    assert.ok(!LIST.replies.some((w) => /undefined|NaN/.test(w)));
+    assert.equal(new Set(LIST.replies).size, LIST.replies.length, "each line once");
+  });
+
+  it("holds every name a row can carry, by its markers", () => {
+    const at = "2026-10-20T09:00:00-05:00";
+    const label = labelFor({ seconds: 120, machine: "Mac Studio", at }).short;
+    const names = [
+      // A drop file, with its size and without.
+      unlabelled("Talk.mov", 12 * 1024 * 1024), unlabelled("GMT20261013-142933_Recording.mp4", 12 * 1024 * 1024), unlabelled("Talk.mov"), unlabelled("GMT20261013-142933_Recording.mp4"),
+      // A label, numbered and not, with a day and without.
+      label, numbered(label, [label]), labelFor({ seconds: 120, machine: "Mac Studio", at: "" }).short,
+      // Held beside a session with no label; a session, a video not yet answered and an episode with no name, by their short id.
+      heldName({ id: "e-20261020-a1b2c3" }), shownName({ id: "e-20261020-a1b2c3", kind: null, answer: { state: "needs your answer" } }),
+      nameOf({ kind: "video", record: { id: "e-20261020-a1b2c3", kind: "session", answer: { state: "answered", private: "yes" }, session: { marked: at, cleared: null } } }),
+      shownName({ id: "e-20261020-a1b2c3", kind: "raw", answer: { state: "answered", private: "no" } }),
+      // A folder the library cannot read the record of, by its day and its Mac.
+      nameOf({ kind: "unread", folder: "2026-10-20 Talk (Mac Studio)", knownMacs: new Set(["mac-studio.json"]) }), nameOf({ kind: "unread", folder: "2026-10-20 Talk" }), nameOf({ kind: "unread", folder: "Talk" })
+    ];
+    assert.deepEqual(names.slice(0, 4), ["a video of 12 MB", "a Zoom download of 12 MB", "a video", "a Zoom download"]);
+    for (const name of names) assert.ok(onList(name), `"${name}" is on the approval list`);
+  });
+
+  it("says only lines of the list, part by part, from every form a row offers and from each other runnable form", async () => {
+    const off = [];
+    const forms = new Set();
+    // The many-video world, on this Mac, with an export of one video found in Downloads and an arriving folder after.
+    const t = setup();
+    manyVideos(t, 12);
+    const project = projectName({ name: "Talk 4", part: "main", id: idOf(3) });
+    mkdirSync(join(episodeWork(t.home, "2026-10-04 Talk 4 (Mac Studio)"), project, "renders"), { recursive: true });
+    mkdirSync(downloadsFolder(t.home), { recursive: true });
+    writeFileSync(join(downloadsFolder(t.home), `${project} 2026-10-20 14.00.mp4`), "an export");
+    const deps = depsOf(t);
+    const rowsOf = async (d = deps) => JSON.parse((await (async () => {
+      const said = [];
+      await editMain(["library"], { ...d, say: (line) => said.push(line) });
+      return said;
+    })())[0]).videos;
+    const rows = await rowsOf();
+    const namesOf = (row) => [row.name, ...(row.id ? [`Talk ${Number.parseInt(row.id.slice(-2), 16) + 1}`] : [])];
+    const run = async (words, names, d = deps) => {
+      const got = await reply(d, [...words, "--json"]);
+      forms.add(words[0] === "app" && words[2] === "reel" ? "app reel" : words.slice(0, words[0] === "library" || words[0] === "guide" ? 2 : 1).join(" "));
+      off.push(...offList(words, got, names));
+      return got;
+    };
+    // Every run action a row offers (the window's buttons and its rows' actions), as the window runs them.
+    for (const row of rows) for (const form of runsOf(row)) {
+      assert.equal(form[form.length - 1], "--json");
+      await run(form.slice(0, -1), namesOf(row));
+    }
+    // Show in Finder for every role and Play for every row, gated or not: the gate's refusals and the library's.
+    for (const row of rows.filter((r) => r.id)) {
+      for (const role of ["recording", "original", "copy", "final"]) await run(["reveal", row.id, role], namesOf(row));
+      await run(["which", row.id, "--copy-only"], namesOf(row));
+      await run(["app", row.id], namesOf(row));
+      await run(["app", row.id, "reel", "1"], namesOf(row));
+    }
+    // Play when its copy can't be made; and an id no folder has.
+    await run(["which", idOf(1), "--copy-only"], namesOf(rows.find((r) => r.id === idOf(1))), { ...deps, isWhole: () => false });
+    await run(["which", "e-20261020-ffffff", "--copy-only"], []);
+    await run(["reveal", "e-20261020-ffffff", "recording"], []);
+    // BRIMM Ops opened, and not.
+    await run(["guide", "ops"], []);
+    await run(["guide", "ops"], [], { ...deps, run: async () => ({ code: 1, out: "", err: "" }) });
+    // The drop folder: not there; there and empty; with a video; with an item; unreadable.
+    const drop = dropFolderOf(deps.settings, t.home);
+    await run(["guide", "drop"], []);
+    mkdirSync(drop, { recursive: true });
+    await run(["guide", "drop"], []);
+    await run(["guide", "drop"], [], { ...deps, openApp: () => { throw new Error("no"); } });
+    writeFileSync(join(drop, "notes.txt"), "notes");
+    await run(["guide", "drop"], []);
+    writeFileSync(join(drop, "Talk.mov"), "a video");
+    await run(["guide", "drop"], []);
+    chmodSync(drop, 0o000);
+    try {
+      await run(["guide", "drop"], []);
+    } finally {
+      chmodSync(drop, 0o755);
+    }
+    // Bring from Dropbox: a key no folder has, and one a folder still arriving has.
+    await run(["library", "fetch", "a-000000000000"], []);
+    const coming = episodeAs(t, { id: "e-20261020-c0c0c0", name: "2026-10-20 Coming (Mac Studio)", record: {} });
+    const notWhole = (path) => !path.includes("2026-10-20 Coming (Mac Studio)/record");
+    const arriving = { ...deps, isWhole: notWhole, readAll: async () => {} };
+    const key = (await rowsOf(arriving)).find((r) => r.problem === "arriving")?.key;
+    assert.ok(key, "the folder still arriving has a row");
+    await run(["library", "fetch", key], [], arriving);
+    // While it arrives, Show in Finder and Play of an answered video wait.
+    await run(["reveal", idOf(4), "final"], namesOf(rows.find((r) => r.id === idOf(4))), arriving);
+    await run(["which", idOf(1), "--copy-only"], namesOf(rows.find((r) => r.id === idOf(1))), arriving);
+    assert.ok(coming.folder);
+    // The form L1c builds (plan Task 22): no row offers it yet, and it says the help.
+    assert.ok(!rows.some((row) => runsOf(row).some((form) => form[0] === "library" && form[1] === "places")), "no row offers library places yet");
+    const places = await reply(deps, ["library", "places", "hyperframes", "open", "x", "--json"]);
+    assert.deepEqual([places.code, places.words], [2, [HELP]]);
+    forms.add("library places");
+    t.done();
+
+    // The made-up episode HyperFrames can open (phase4.js): opened, not installed, failing, exported into a folder this Mac picked, not set up,
+    // with no command line; and its Reels: one not there, and one asked its name.
+    for (const [open, over, cli] of [["opened", {}, STAND_IN], ["not-installed", {}, STAND_IN], ["open-failed", {}, STAND_IN], ["opened", { exportsPath: "/Users/someone/Exports" }, STAND_IN], ["opened", { app: undefined }, STAND_IN], ["opened", {}, "/no/such/cli.mjs"]]) {
+      const { t: w, found } = episode({ version: 3, kind: "raw", answer: { state: "answered", guess: null, seen: "", came: "camera", by: "Sallie Ogden", on: "Mac Studio", at: "2026-10-20T15:00:00-05:00", private: "no" } });
+      writeSettings(w.home, { app: "hyperframes" });
+      writeFileSync(join(w.home, "hyperframes-stand-in.json"), JSON.stringify({ open }));
+      const raw = statSync(join(found.folder, "Pricing talk.mp4"));
+      const paths = workCopyPaths(w.home, FOLDER, workCopyKey({ bytes: raw.size, mtimeMs: raw.mtimeMs }));
+      mkdirSync(dirname(paths.video), { recursive: true });
+      writeFileSync(paths.video, "the working copy");
+      writeFileSync(paths.facts, JSON.stringify({ seconds: 23.423, fps: 30, width: 1280, height: 720, bytes: 16 }));
+      const d = { ...depsOf(w, over), app: { cli, node: process.execPath, guidance: GUIDANCE } };
+      const id = JSON.parse(readFileSync(join(found.folder, "record", "0001.json"), "utf8")).id;
+      const names = ["Pricing: what to charge?"];
+      for (const words of [["app", id], ["app", id], ["app", id, "reel", "9"], ["app", id, "reel", "2"]]) {
+        const got = await run(words, names, d);
+        if (got.ask && Array.isArray(got.ask.questions)) {
+          for (const q of got.ask.questions) for (const line of [q.question, q.header, ...q.options.map((o) => o.label)]) if (!onList(line, names)) off.push(`${words.join(" ")} asks: "${line}"`);
+        }
+      }
+      w.done();
+    }
+    assert.deepEqual(off, [], `every reply's words are on the approval list:\n${off.join("\n")}`);
+    // Each form RUNNABLE names was run.
+    const runnable = RUNNABLE.map((form) => (form[0] === "app" && form[2] === "reel" ? "app reel" : form.slice(0, form[0] === "library" || form[0] === "guide" ? 2 : 1).join(" ")));
+    for (const form of runnable) assert.ok(forms.has(form), `${form} was run`);
+  });
+});
