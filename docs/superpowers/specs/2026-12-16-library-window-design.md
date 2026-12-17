@@ -1,6 +1,6 @@
 # The library window (L1 to L4): design
 
-Written 16 Dec 2026 for Jason's review. Not approved yet. This is the library design that step L0 of the one-app plan asks for.
+Written 16 Dec 2026. Approved by Jason on 17 Dec 2026. This is the library design that step L0 of the one-app plan asks for.
 
 How things are cited:
 - Code is cited as file:line at main `987decd0`.
@@ -338,12 +338,12 @@ These are Jason's decisions that the design rests on.
 
 **Form.**
 - `node tool/edit.js library` prints one JSON line and ends with code 0, even when it reports an error.
-- It goes in `COMMANDS` (edit.js:7670) and in `gate.js` `UNSCOPED` (gate.js:15).
+- It goes in `COMMANDS` (edit.js:7670). It is **not** added to `gate.js` `UNSCOPED` (Claude's call while planning, 17 Dec): `gate.js` is a lock file (ship.js `LOCK_FILES`), and `UNSCOPED` also feeds the guard's held commands (open-lock.js:83). `library` never calls `findEpisode`, so being there would do nothing at run time. The tests' own lists exempt it instead, and a test pins that it calls no `findEpisode`.
 - It still runs while the update marker is live, unlike other commands (edit.js:7715-7721), because it starts no work.
 - The app starts it without `CLAUDECODE`, so it writes no chat note and clears no words files (edit.js:7713, :7723).
 - `library places <id>` lists one other place (5.7). It runs only while that view is open.
   - It refuses with one line when `CLAUDECODE` is set, the sign of a chat's run (edit.js:7713). So her chat, whose lock runs any `edit.js` command, can never print a place's project names into a conversation. A test covers it. `library` itself stays in `UNSCOPED`. (Claude's call, after the builder check.)
-- `library fetch <key>` brings one online-only record down ("Online-only" below). It is in `UNSCOPED` too: it prints nothing of the record.
+- `library fetch <key>` brings one online-only record down ("Online-only" below). Like `library`, it stays out of `UNSCOPED`; it prints nothing of the record.
 
 **Where the code lives.**
 - The reading stays in `edit.js`, built on the guide's own pass, `guideItems` (edit.js:7044-7086).
@@ -779,7 +779,7 @@ No step is for Jason or Sallie to test. Claude runs every check below, records w
 - **The read-only test:** every file of the made-up home and Dropbox, its bytes and times, is the same after `library` and after `library fetch`.
 - Online-only: a record that is not whole gives a row with `problem` `arriving`. `library fetch` with a stand-in reader brings it down; a reader that sends nothing for the quiet limit gives the failed-read line. A stub fails the test if any video file is opened.
 - Conflicted, unreadable, newer, missing and another Mac's video each give their own row, and none of them writes anything. Another Mac's video takes the stage its record gives, and In progress where that stage's view is Waiting on you.
-- Gate: `library` and `library fetch` are in `UNSCOPED`, `reveal` is in no gate list, `archive` and `unarchive` join `UNANSWERED` and `PLANNED` (L4), and `COMMAND_NAMES` is updated, all under gate.test.js's existing checks.
+- Gate: `library` and `library fetch` stay out of `UNSCOPED` (5.2), so L1 changes no lock file; `reveal` is in no gate list, `archive` and `unarchive` join `UNANSWERED` and `PLANNED` (L4), and `COMMAND_NAMES` is updated, all under gate.test.js's existing checks.
 - `library places` refuses when `CLAUDECODE` is set. `library places hyperframes open` refuses a key no longer listed, and a link.
 - `guide drop --json` refuses while a video file waits in the drop folder.
 - `--json`: one line, no "For Claude:" line, a card becomes `ask`.
