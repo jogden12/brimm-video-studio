@@ -465,8 +465,10 @@ describe("the library's words", () => {
     assert.equal(WORDS.dropWaiting(2), "2 videos are waiting in your drop folder.");
     assert.equal(WORDS.dropItems(1), "1 item is waiting in your drop folder.");
     assert.equal(WORDS.dropItems(3), "3 items are waiting in your drop folder.");
-    // As edit.js says what stopped a command, by its code alone.
+    // As edit.js says what stopped a command, by its code alone: the line lives here once, and edit.js's runMain says it from here.
     assert.equal(WORDS.stopped("EIO"), "The work stopped (EIO).");
+    assert.equal(WORDS.stopped(), "The work stopped (an error).");
+    assert.equal(readFileSync(join(TOOL, "edit.js"), "utf8").includes("The work stopped ("), false, "edit.js says WORDS.stopped, never its own copy");
     assert.equal(WORDS.opsNote(2, 5), "Steps done, as you told the guide: 2 of 5");
     assert.equal(WORDS.fetchFailed, "Couldn't bring this from Dropbox yet");
     assert.ok(Object.isFrozen(WORDS));

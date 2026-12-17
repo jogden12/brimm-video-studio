@@ -228,6 +228,20 @@ describe("library fetch", () => {
     t.done();
   });
 
+  it("on a Mac with no settings says fetch's own reply, never the library's line", async () => {
+    const t = setup();
+    const home = join(t.dir, "not set up");
+    mkdirSync(home, { recursive: true });
+    const why = "This Mac is not set up for episodes yet. Jason runs install.sh --machine on it.";
+    const plain = await run(t, ["library", "fetch", "a-0f3c9e21b7d4"], { home, settings: undefined });
+    assert.deepEqual([plain.code, plain.said], [2, [why]]);
+    const json = await run(t, ["library", "fetch", "a-0f3c9e21b7d4", "--json"], { home, settings: undefined });
+    assert.deepEqual([json.code, json.reply], [2, { ok: false, code: 2, words: [why], ask: null }]);
+    // `library` itself still says its own line.
+    assert.deepEqual((await run(t, ["library"], { home, settings: undefined })).reply, { library: 1, error: { code: "settings", words: why } });
+    t.done();
+  });
+
   it("says the help, and ends with 2, without one key", async () => {
     const t = setup();
     assert.ok(HELP.includes("  node edit.js library fetch <key> "), "the help has library fetch");
