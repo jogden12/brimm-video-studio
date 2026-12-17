@@ -315,6 +315,32 @@ describe("library: the form", () => {
     t.done();
   });
 
+  it("fails closed the same for any error but ENOENT, reading the drop folder once for both", async () => {
+    for (const code of ["EACCES", "ENOTDIR", "EIO", "EPERM"]) {
+      const t = setup(); manyVideos(t, 3);
+      dropIn(t, "A talk.mov");
+      const drop = join(t.root, "Drop", "Mac Studio");
+      const deny = (name, path) => (path === drop ? Object.assign(new Error(`${code}: no, scandir '${path}'`), { code }) : null);
+      const { result } = await watched(() => libraryOn(t), { names: ["readdirSync"], deny });
+      assert.deepEqual([result.code, result.line.drop, result.line.notes], [0, { waiting: null, words: "" }, [WORDS.dropUnreadable]], code);
+      t.done();
+    }
+  });
+
+  it("says the import's finding in plain place words, naming no folder and no log", async () => {
+    const t = setup(); manyVideos(t, 3);
+    const drop = join(t.root, "Drop", "Mac Studio");
+    mkdirSync(drop, { recursive: true });
+    writeAccess(t.home, { version: 1, places: { drop: { state: "error", code: "EIO", folder: drop, at: t.now() } }, looking: null, told: {} });
+    const { line } = await libraryOn(t);
+    assert.deepEqual(line.notes, ["The import could not look in your drop folder (EIO). Ask Jason."]);
+    // The guide's chat says where it is, and the log, for Jason: the library's foot says neither.
+    const guide = (await libraryOn(t, ["guide"])).said.join("\n");
+    assert.ok(guide.includes("The import could not look in your drop folder, ") && guide.includes("brimm-video.log"), guide);
+    for (const words of ["›", "Drop", "Library", "brimm-video.log"]) assert.equal(line.notes.join(" ").includes(words), false, words);
+    t.done();
+  });
+
   it("gives the import's finding in notes, as the guide's overview says it", async () => {
     const t = setup(); manyVideos(t, 3);
     writeAccess(t.home, { version: 1, places: { episodes: { state: "refused", folder: t.ctx.episodes, at: t.now() } }, looking: null, told: {} });
@@ -613,7 +639,7 @@ describe("library: a row's details", () => {
     assert.deepEqual(row.projects.map((p) => p.words), ["Main video"]);
     // The foot gives the import's own words for a refused Downloads, once, and the library adds none of its own.
     assert.equal(r.line.notes.length, 1, r.line.notes.join("\n"));
-    assert.ok(r.line.notes[0].startsWith("This Mac does not let the import look in the Downloads folder, so the exports HyperFrames put there stay there."), r.line.notes[0]);
+    assert.ok(r.line.notes[0].startsWith("This Mac does not let the import look in Downloads, so the exports HyperFrames put there stay there."), r.line.notes[0]);
     t.done();
   });
 

@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { REEL_KIT_STATES } from "../guide.js";
-import { FOLDER_NAME, KINDS as KIND_WORDS, LIFECYCLE, REVEAL_ROLES, ROLES, RUNNABLE, STAGES, TRAILS, VIEWS, WORDS, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, kindWords, lengthWords, lineOf, macViewId, macViews, mayRun, nameOf, opsOf, orderRows, otherMacStage, placeOf, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "../library.js";
+import { FOLDER_NAME, KINDS as KIND_WORDS, LIFECYCLE, REVEAL_ROLES, ROLES, RUNNABLE, STAGES, TRAILS, VIEWS, WORDS, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, kindWords, lengthWords, lineOf, macViewId, macViews, mayRun, nameOf, notesOf, opsOf, orderRows, otherMacStage, placeOf, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "../library.js";
 import { statusFileName } from "../settings.js";
 import { newPlannedEpisode } from "../episode.js";
 
@@ -459,6 +459,60 @@ describe("the library's words", () => {
     assert.equal(WORDS.opsNote(2, 5), "Steps done, as you told the guide: 2 of 5");
     assert.equal(WORDS.fetchFailed, "Couldn't bring this from Dropbox yet");
     assert.ok(Object.isFrozen(WORDS));
+  });
+});
+
+// The library's notes (5.2 Output `notes`; the pre-PR fix wave 2, a, b and f): what the guide's overview says under the drop folder's line, in
+// the library's own place words, naming no folder and no log, a new node never.
+describe("the library's notes", () => {
+  const opts = { switchName: "the switch for Dropbox", name: "BRIMM Video Studio" };
+
+  it("says the drop folder that cannot be read first, in the library's words", () => {
+    assert.deepEqual(notesOf({ dropUnreadable: true }), [WORDS.dropUnreadable]);
+    assert.deepEqual(notesOf({}), []);
+    assert.deepEqual(notesOf({ dropUnreadable: true, finding: { kind: "refused", place: "episodes", code: "EPERM" }, ...opts }).length, 2);
+    assert.equal(notesOf({ dropUnreadable: true, finding: { kind: "refused", place: "episodes", code: "EPERM" }, ...opts })[0], WORDS.dropUnreadable);
+  });
+
+  it("says the import's finding by its place's plain words, with no Finder path and no log path", () => {
+    assert.deepEqual(notesOf({ finding: { kind: "refused", place: "drop", code: "EPERM" }, ...opts }), [
+      'This Mac does not let the import look in your drop folder, so the videos you drop wait. In System Settings, under Privacy & Security, Files and Folders, turn on the switch for Dropbox under "BRIMM Video Studio". Then say "look again".'
+    ]);
+    assert.deepEqual(notesOf({ finding: { kind: "refused", place: "downloads", code: "EPERM" }, switchName: "Downloads Folder", name: "node" }), [
+      'This Mac does not let the import look in Downloads, so the exports HyperFrames put there stay there. In System Settings, under Privacy & Security, Files and Folders, turn on Downloads Folder under each "node" listed. Then say "look again".'
+    ]);
+    assert.deepEqual(notesOf({ finding: { kind: "error", place: "episodes", code: "EIO" }, ...opts }), ["The import could not look in BRIMM Video in Dropbox (EIO). Ask Jason."]);
+    assert.deepEqual(notesOf({ finding: { kind: "missing", place: "drop" }, ...opts }), ['Your drop folder is not there now. If it is on another disk, connect the disk, then say "look again".']);
+    for (const finding of [
+      { kind: "asking", place: "drop" }, { kind: "refused", place: "drop", code: "EPERM" }, { kind: "locked", place: "drop", code: "EACCES" }, { kind: "error", place: "drop", code: "EIO" },
+      { kind: "missing", place: "drop" }, { kind: "unseen", videos: ["ZZCLIENTZZ.mov"] }, { kind: "error", place: "downloads", code: "" }
+    ]) {
+      const [note] = notesOf({ finding, ...opts });
+      assert.equal(typeof note, "string", JSON.stringify(finding));
+      assert.doesNotMatch(note, /›|\/|~|Library|Logs|launchctl|ZZCLIENTZZ/, note);
+    }
+  });
+
+  it("never says a new node, whatever place it carries (as access.js saysInOverview)", () => {
+    assert.deepEqual(notesOf({ finding: { kind: "newNode" }, ...opts }), []);
+    assert.deepEqual(notesOf({ finding: { kind: "newNode", place: "downloads" }, ...opts }), []);
+    assert.deepEqual(notesOf({ dropUnreadable: true, finding: { kind: "newNode", place: "drop" }, ...opts }), [WORDS.dropUnreadable]);
+  });
+
+  it("holds every note it can give to the approval list", () => {
+    const marked = { switchName: "<switch>", name: "<program>" };
+    const findings = [];
+    for (const place of ["drop", "episodes", "downloads"]) {
+      findings.push({ kind: "asking", place }, { kind: "refused", place, code: "EPERM" }, { kind: "locked", place, code: "EACCES" }, { kind: "error", place, code: "<code>" }, { kind: "error", place, code: "" });
+    }
+    findings.push({ kind: "missing", place: "drop" }, { kind: "unseen", videos: ["a"] });
+    for (const finding of findings) {
+      for (const note of notesOf({ finding, ...marked })) assert.ok(ENGINE.has(note), `"${note}" is in the approval list`);
+      // On a Mac that runs node (the Mac Studio): its asking line is the same with "node" for <program>; its refused line is worded its own way.
+      for (const note of notesOf({ finding, switchName: "<switch>", name: "node" })) assert.ok(ENGINE.has(note) || ENGINE.has(note.replace('"node"', '"<program>"')), `"${note}" is in the approval list`);
+    }
+    const [two] = notesOf({ finding: { kind: "unseen", videos: ["a", "b"] } });
+    assert.ok(ENGINE.has(two.replace("2 videos", "<n> videos")), two);
   });
 });
 
