@@ -71,7 +71,10 @@ describe("the stage table", () => {
     assert.equal(stageOf("conflicted").words, "Dropbox kept two copies");
     assert.equal(stageOf("conflicted").view, "waiting");
     assert.equal(stageOf("done").view, "handed");
-    assert.equal(stageOf("session-done").words, "Done");
+    // Every item decided, its hand-off still to write: hers to do, by saying "done" (guide.js session-done). Claude's call, for Jason to
+    // overturn, departing from Appendix A's "done, session-done | Done | Handed off".
+    assert.deepEqual(stageOf("session-done"), { id: "session-done", words: "Session: your choice", view: "waiting" });
+    assert.equal(STAGES["session-done"].at, "Chosen");
     assert.equal(stageOf("waiting").words, "Needs your answer");
     assert.equal(stageOf("importing").words, "Importing…");
     assert.equal(stageOf("arriving").words, "Arriving…");
@@ -93,7 +96,7 @@ describe("the stage table", () => {
     assert.deepEqual(STAGES.ops.button, { label: "Open BRIMM Ops", run: ["guide", "ops"] });
     assert.deepEqual(STAGES["session-choice"].button, { label: "Talk to Claude", lead: true });
     assert.equal(STAGES["app-off"].button, null);
-    assert.equal(STAGES["session-done"].button, null);
+    assert.deepEqual(STAGES["session-done"].button, { label: "Talk to Claude", lead: true });
   });
 
   it("never offers Hand it off… for a session's stage", () => {
@@ -114,6 +117,21 @@ describe("the stage table", () => {
     assert.equal(stageOf("done", { otherMac: "Mac Studio" }).view, "handed");
     assert.equal(stageOf("film", { otherMac: "Mac Studio" }).view, "planned");
     assert.equal(stageOf("newer", { otherMac: "Mac Studio" }).view, null);
+  });
+
+  it("leaves out a fact it was not given, never saying undefined", () => {
+    assert.equal(stageOf("ops").words, "Handed off · waiting in BRIMM Ops");
+    assert.equal(stageOf("ops", { day: "15 Dec" }).words, "Handed off 15 Dec · waiting in BRIMM Ops");
+    assert.equal(stageOf("ops", { revision: 2 }).words, "Handed off · revision 2 · waiting in BRIMM Ops");
+    assert.equal(stageOf("ops", { day: "", revision: null }).words, "Handed off · waiting in BRIMM Ops");
+    assert.equal(stageOf("answering-elsewhere").words, "Being answered on another Mac");
+    assert.equal(stageOf("open-elsewhere").words, "Open on another Mac");
+    assert.equal(stageOf("on-other-mac").words, "On another Mac");
+    for (const id of Object.keys(STAGES)) {
+      const { words } = stageOf(id);
+      assert.doesNotMatch(words, /undefined|NaN|null|^\s|\s$|\s{2}/, `${id}: "${words}"`);
+      assert.ok(ENGINE.has(words) || (ENGINE.has("another Mac") && ENGINE.has(words.replace("another Mac", "<Mac>"))), `${id}'s words "${words}" are in the approval list`);
+    }
   });
 
   it("refuses a stage it does not know", () => {
