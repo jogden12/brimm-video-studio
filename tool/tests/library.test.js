@@ -171,6 +171,9 @@ const WAITING = Object.freeze({ id: "e-20261214-bbbbbb", kind: null, label: "Vid
 const LEFT = Object.freeze({ ...WAITING, answer: { state: "not for brimm-video" } });
 const SESSION = Object.freeze({ id: "e-20261212-cccccc", kind: "session", label: "Session, 2026-12-12", video: { file: "ZZCLIENTZZ call.mp4" }, name: { text: "ZZCLIENTZZ coaching" }, session: { cleared: null } });
 const CLEARED = Object.freeze({ ...SESSION, session: { cleared: { confirmed: "dialog" } } });
+/** A cleared session as edit.js writes it (`kind … --clear-session`, edit.js kind): its kind is what the video really is, never "session"
+    (CLEAR_BY_KIND), and its mark says what it was cleared to. Only its mark says it was a session. */
+const CLEARED_AS_WRITTEN = Object.freeze({ ...SESSION, kind: "finished", session: { marked: "2026-12-12T10:00:00-05:00", on: "Mac Studio", teachings: null, cleared: { at: "2026-12-12T11:00:00-05:00", on: "Mac Studio", to: "finished", confirmed: "dialog" } } });
 const PLAN = Object.freeze({ ...newPlannedEpisode({ id: "e-20261104-3fa9c1", machine: "Mac Studio", at: "2026-11-04T09:12:00-05:00", title: "Too many SKUs", route: "script", voice: null, writer: { commit: "c709b57", on: "Mac Studio" } }), rev: 1 });
 const BY_FILE = Object.freeze({ ...ANSWERED, video: { file: "IMG_1234.mov" }, name: { text: "IMG_1234", placeholder: false }, app: { projects: [] } });
 const KNOWN = new Set([statusFileName("Mac Studio"), statusFileName("Sallie's laptop")]);
@@ -182,6 +185,9 @@ describe("the name rule", () => {
     assert.equal(nameOf({ kind: "video", record: { label: "Session, 2026-12-12", name: { text: "ZZCLIENTZZ coaching" }, kind: "session" } }), "Session, 2026-12-12");
     assert.equal(nameOf({ kind: "video", record: SESSION }), "Session, 2026-12-12");
     assert.equal(nameOf({ kind: "video", record: CLEARED }), "Session, 2026-12-12", "a cleared session too");
+    assert.equal(nameOf({ kind: "video", record: CLEARED_AS_WRITTEN }), "Session, 2026-12-12", "a cleared session as edit.js writes it, of kind finished");
+    const { label, ...unlabelled } = CLEARED_AS_WRITTEN;
+    assert.equal(nameOf({ kind: "video", record: unlabelled }), "a client or group session (cccccc)", "and with no label, as gate.js names a session");
   });
 
   it("names each kind by the rule", () => {
@@ -223,6 +229,8 @@ describe("the name rule", () => {
   it("gates every session, cleared or not, and parts and held versions", () => {
     assert.equal(isLibraryGated(SESSION), true);
     assert.equal(isLibraryGated(CLEARED), true, "a cleared session, which gate.js passes");
+    assert.equal(isLibraryGated(CLEARED_AS_WRITTEN), true, "a cleared session as edit.js writes it, of kind finished, which gate.js passes");
+    assert.equal(isLibraryGated({ ...ANSWERED, session: null }), false, "a video with no mark is no session");
     assert.equal(isLibraryGated(WAITING), true);
     assert.equal(isLibraryGated(LEFT), true);
     assert.equal(isLibraryGated(ANSWERED, { held: true }), true);

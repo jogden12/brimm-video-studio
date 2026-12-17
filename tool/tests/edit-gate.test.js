@@ -38,6 +38,9 @@ const ANSWERED = { state: "answered", guess: null, seen: "", came: "camera", by:
 const UNANSWERED_RECORD = { version: 3, kind: null, answer: ANSWER, label: "Video of 20 Oct, 15:00 (Mac Studio)" };
 const SESSION_RECORD = { version: 3, kind: "session", answer: ANSWERED, label: "Session, 2026-10-20", session: { marked: AT, on: "Mac Studio", teachings: null, cleared: null } };
 const CLEARED_RECORD = { ...SESSION_RECORD, session: { ...SESSION_RECORD.session, cleared: { at: AT, on: "Mac Studio", to: "Sallie Ogden", confirmed: "dialog" } } };
+/** A cleared session as edit.js writes it (`kind … --clear-session`): of the kind the video really is, never "session" (CLEAR_BY_KIND), with
+    its mark kept and cleared. */
+const CLEARED_AS_WRITTEN = { ...CLEARED_RECORD, kind: "finished", answer: { ...ANSWERED, private: "no" }, session: { ...CLEARED_RECORD.session, cleared: { ...CLEARED_RECORD.session.cleared, to: "finished" } } };
 const FINISHED_RECORD = { version: 3, kind: "finished", answer: ANSWERED };
 const LEFT_RECORD = { version: 3, kind: null, answer: { ...ANSWER, state: "not for brimm-video" }, label: "Video of 20 Oct, 15:00 (Mac Studio)" };
 
@@ -199,6 +202,16 @@ describe("the gate walks every command that names an episode", () => {
         else assert.ok(!GATE_REFUSALS.some((why) => r.text.includes(why)), `${what} ${name}: ${r.text}`);
         t.done();
       }
+    }
+  });
+  it("lets a cleared session as edit.js writes it through every command but reveal, which refuses it in NOT_FOR_SESSION", async () => {
+    for (const name of SCOPED) {
+      if (name === "reelkit") continue; // Reel Kit's own check of a session (reel-kit-project.js) is not this test's.
+      const { t } = episode(CLEARED_AS_WRITTEN);
+      const r = await on(t.ctx.deps, name, ...ASKED[name]);
+      if (name === "reveal") assert.deepEqual([r.code, r.said], [1, [NOT_FOR_SESSION]], name);
+      else assert.ok(!GATE_REFUSALS.some((why) => r.text.includes(why)), `${name}: ${r.text}`);
+      t.done();
     }
   });
   it("leaves the commands that name no episode, and the old spelling of free, which says the help and names no episode, alone", async () => {

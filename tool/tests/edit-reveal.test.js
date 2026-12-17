@@ -101,6 +101,21 @@ describe("reveal", () => {
     t.done();
   });
 
+  it("on the open lock shows a read-only copy of the hand-off, named by the label, with no clone", async () => {
+    const t = setup();
+    const finished = { revision: 1, at: AT, on: "Mac Studio", handoff: "final/Pricing talk.brimm-ops.json", parts: {} };
+    episodeFor(t, { record: { ...PLAIN, finished }, files: { ...FILES, "final/Pricing talk.brimm-ops.json": "{\"the\":\"hand-off\"}" } });
+    const r = await on(lockOf(t, "open"), "reveal", ID, "final");
+    assert.deepEqual([r.code, r.said], [0, ["Shown in Finder: the hand-off of Pricing talk."]], r.said.join("\n"));
+    const [path, ...more] = revealedPaths(t);
+    assert.deepEqual(more, []);
+    assert.equal(path, join(workFolder(t.home), "shown", ID, "Pricing talk.brimm-ops.json"));
+    assert.equal(readFileSync(path, "utf8"), "{\"the\":\"hand-off\"}");
+    assert.equal(statSync(path).mode & 0o777, 0o444, "a read-only copy");
+    assert.deepEqual(t.clones, [], "a hand-off is copied, never cloned");
+    t.done();
+  });
+
   it("says cantOpen on the open lock when its copy cannot be made, and shows nothing", async () => {
     const t = setup();
     episodeFor(t, { record: PLAIN, files: FILES });
@@ -186,7 +201,11 @@ describe("reveal", () => {
     const HELD_LABEL = "Video of 21 Oct, 10:00 (Mac Studio)";
     const MARK = { marked: AT, on: "Mac Studio", teachings: null, cleared: null };
     const SESSION = { kind: "session", answer: { ...ANSWERED, private: "yes" }, session: MARK, name: { text: "ZZCLIENTZZ coaching", placeholder: false } };
-    const CLEARED = { ...SESSION, session: { ...MARK, cleared: { at: AT, on: "Mac Studio", to: "finished", confirmed: "dialog" } } };
+    /** A cleared session as edit.js writes it (`kind … --clear-session`): its kind is what the video really is, never "session"
+        (CLEAR_BY_KIND), with its mark kept and cleared. Only the mark says it was a session, and gate.js passes it. */
+    const CLEARED = { ...SESSION, kind: "finished", answer: { ...ANSWERED, private: "no" }, session: { ...MARK, cleared: { at: AT, on: "Mac Studio", to: "finished", confirmed: "dialog" } } };
+    /** A cleared mark on a record still of kind "session", a shape edit.js does not write: refused all the same. */
+    const CLEARED_KIND_SESSION = { ...SESSION, session: { ...MARK, cleared: { at: AT, on: "Mac Studio", to: "finished", confirmed: "dialog" } } };
     const HELD_BESIDE = { kind: "finished", answer: ANSWERED, versionOf: SESSION_ID, name: { text: "ZZCLIENTZZ coaching edit", placeholder: false } };
     const PART = { version: 5, kind: null, answer: { ...WAITING_ANSWER, state: "part", by: "Mac Studio", on: "Mac Studio", at: AT, private: "no" }, partOf: { id: "e-20261104-ccccc1", as: "talking", shot: null, client: false } };
 
@@ -231,6 +250,15 @@ describe("reveal", () => {
 
     it("refuses a cleared session in NOT_FOR_SESSION's words", async () => {
       await refused("a cleared session", (t) => session(t, CLEARED), SESSION_ID, NOT_FOR_SESSION);
+      await refused("a cleared mark on a record of kind session", (t) => session(t, CLEARED_KIND_SESSION), SESSION_ID, NOT_FOR_SESSION);
+      // Found by its label too, which is how the window names it.
+      {
+        const t = setup();
+        session(t, CLEARED);
+        const r = await on(lockOf(t, "strict"), "reveal", SESSION_ID);
+        assert.deepEqual([r.code, r.said, revealedPaths(t)], [1, [NOT_FOR_SESSION], []]);
+        t.done();
+      }
       // A video beside a cleared session is held by no gate, and is no session: it is shown as any video is, by its own name.
       const t = setup();
       session(t, CLEARED);
@@ -250,9 +278,34 @@ describe("reveal", () => {
     });
   });
 
-  it("says what it showed in a line of the library's approval list", () => {
+  it("says only lines of the library's approval list, part by part", async () => {
     const words = JSON.parse(readFileSync(new URL("./fixtures/library-words.json", import.meta.url), "utf8"));
-    assert.ok(words.engine.includes("Shown in Finder: <what>."), "the approval list holds reveal's line");
+    const listed = new Set(words.engine);
+    assert.ok(listed.has("Shown in Finder: <what>."), "the approval list holds reveal's line");
+    assert.ok(listed.has("<What> is not on this Mac: ask Jason."), "and its line for a file not here");
+    /** The <what> phrases on the list: each names the video by <name>. */
+    const whats = words.engine.filter((w) => w.startsWith("the ") && w.includes("<name>"));
+    const capital = (w) => w[0].toUpperCase() + w.slice(1);
+    /** Whether `line`, which names the video `name`, is a line of the list once its name and its <what> are put back as markers. */
+    const onList = (line, name) => {
+      const marked = line.split(name).join("<name>");
+      return whats.some((w) => listed.has(marked.replace(w, "<what>")) || listed.has(marked.replace(capital(w), "<What>")));
+    };
+    const said = [];
+    const t = setup();
+    const finished = { revision: 1, at: AT, on: "Mac Studio", handoff: "final/Pricing talk.brimm-ops.json", parts: {} };
+    episodeFor(t, { record: { ...PLAIN, finished }, files: { ...FILES, "Original files/Pricing talk.mp4": "the raw video", "final/Pricing talk.brimm-ops.json": "{}" } });
+    for (const role of ["recording", "original", "copy", "final"]) said.push(...(await on(lockOf(t, "strict"), "reveal", ID, role)).said);
+    t.done();
+    const bare = setup();
+    episodeFor(bare, { record: PLAIN, files: FILES });
+    for (const role of ["original", "copy", "final"]) said.push(...(await on(lockOf(bare, "strict"), "reveal", ID, role)).said);
+    bare.done();
+    assert.equal(said.length, 7, said.join("\n"));
+    assert.ok(said.some((line) => line.startsWith("Shown in Finder: ")) && said.some((line) => line.endsWith(" is not on this Mac: ask Jason.")), said.join("\n"));
+    for (const line of said) assert.ok(onList(line, "Pricing talk"), `"${line}" is on the approval list, part by part`);
+    // Every <what> reveal says is on the list.
+    for (const what of ["the recording of <name>", "the original of <name>", "the copy of <name> for HyperFrames", "the hand-off of <name>"]) assert.ok(listed.has(what), what);
   });
 
   it("says the help, and ends with 2, with no words", async () => {
