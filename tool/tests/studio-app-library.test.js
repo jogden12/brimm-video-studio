@@ -883,3 +883,75 @@ describe("the window's code, after the review", () => {
     assert.match(app, /occlusionState\.contains\(\.visible\)/);
   });
 });
+
+// --- Task 20, fix round 2: Space goes to a focused SwiftUI button too, and a failed run is said even after she has chosen another row ---
+
+describe("Space and a run's reply, after the second review", { skip: noChecker }, () => {
+  /** What Space does after each step: "focus" and "blur" are a button of the window's taking and losing the focus; "space",
+   * "space-repeat" and "space-control" are Space pressed, held, or pressed while a control of AppKit's own has the focus. */
+  const space = (...steps) => ask("library-space", "", steps);
+
+  it("plays only when no button or control has the focus, goes on to a focused one, and a held Space plays once", () => {
+    assert.deepEqual(space("space", "space-repeat", "space-control"), ["play", "held", "control"]);
+    assert.deepEqual(space("focus", "space", "space-repeat", "blur", "space"), ["control", "control", "play"]);
+  });
+
+  it("keeps a focused button through focus moving from one to another, in either order, and never counts below none", () => {
+    assert.deepEqual(space("focus", "focus", "blur", "space", "blur", "space"), ["control", "play"]);
+    assert.deepEqual(space("focus", "blur", "focus", "space"), ["control"]);
+    assert.deepEqual(space("blur", "blur", "focus", "space", "blur", "space"), ["control", "play"]);
+  });
+
+  /** What follows `label` on the row `key` when its reply comes after she has chosen another row. */
+  const afterMoving = (key, label, reply) => ask("library-reply", `${lineOf("layout-a.json")}\n${reply}\n`, [key, label, "--moved"]);
+  const replyLine = (fields) => JSON.stringify({ ok: true, code: 0, words: [], ask: null, ...fields });
+
+  it("after she has chosen another row, keeps a run's good words for its own row, but still says a failure", () => {
+    const run = ["app", "v20261205-1405-d4", "--json"];
+    assert.deepEqual(afterMoving("v20261205-1405-d4", "Open in HyperFrames", replyLine({ words: ["Opening HyperFrames."] })), { run, copy: null, foot: null });
+    assert.deepEqual(afterMoving("v20261205-1405-d4", "Open in HyperFrames", replyLine({ ok: false, code: 1, words: ["HyperFrames could not open."] })), {
+      run,
+      copy: null,
+      foot: "HyperFrames could not open.",
+    });
+    const asked = replyLine({ ok: false, code: 1, ask: { question: "What do you want to call this video? HyperFrames shows that name." } });
+    assert.deepEqual(afterMoving("v20261210-0900-b2", "Play", asked), {
+      run: ["which", "v20261210-0900-b2", "--copy-only", "--json"],
+      copy: "What did Claude find in “Spring offer”?",
+      foot: "Copied: paste it into your Studio chat.",
+    });
+  });
+});
+
+describe("the window's code, after the second review", () => {
+  const views = () => codeOf(swiftSource("LibraryViews.swift"));
+  const window = () => codeOf(swiftSource("LibraryWindow.swift"));
+
+  it("asks spaceKey, with the window's buttons' focus and AppKit's control, before Space plays", () => {
+    const keys = topLevel(window(), "final class LibraryKeys");
+    assert.match(keys, /spaceKey\(repeated: event\.isARepeat, buttonFocused: model\.buttonFocus\.any, controlFocused: /);
+    assert.match(keys, /firstResponder as\? NSControl/);
+    assert.match(keys, /is NSTableView/);
+    assert.match(keys, /model\.playChosen\(\) \? nil : event/);
+  });
+
+  it("has every button of the window's tell the model when it has the focus", () => {
+    const tells = topLevel(views(), "struct TellsFocus");
+    assert.match(tells, /@FocusState private var focused: Bool/);
+    assert.match(tells, /\.focused\(\$focused\)/);
+    assert.match(tells, /\.onChange\(of: focused\) \{ now in model\.buttonFocus\.changed\(now\) \}/);
+    assert.match(tells, /\.onDisappear \{ if focused \{ model\.buttonFocus\.changed\(false\) \} \}/);
+    for (const name of ["private struct LibraryButton", "private struct SidebarEntry", "private struct DropBox"]) {
+      const view = topLevel(views(), name);
+      const buttons = (view.match(/Button\(action:/g) ?? []).length;
+      const told = (view.match(/\.modifier\(TellsFocus\(model: model\)\)/g) ?? []).length;
+      assert.ok(buttons > 0 && told === buttons, `${name}: ${buttons} buttons, ${told} told`);
+    }
+    assert.match(topLevel(window(), "struct LibraryToolbarButton"), /\.modifier\(TellsFocus\(model: model\)\)/);
+  });
+
+  it("says a run's reply through followOf, with whether its row is still chosen", () => {
+    const model = codeOf(swiftSource("AppModel.swift"));
+    assert.match(member(model, "    func run(_ action: LibraryAction"), /followOf\(action, row: row, reply: reply, chosen: self\.chosenKey == row\.key\)/);
+  });
+});
