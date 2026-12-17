@@ -157,6 +157,15 @@ describe("what comes next", { skip: noChecker }, () => {
     // A translocated copy still moves first.
     assert.equal(afterFailure("dev", ["yes", "none", "no"]), "move");
   });
+
+  it("only the code dev leads a failed status to the library: an empty code, or a status that ended with no done, is refused", () => {
+    assert.equal(afterFailure(""), "refused");
+    assert.equal(afterFailure("DEV"), "refused");
+    const summary = JSON.stringify({ event: "summary", id: "status", ok: true, lines: [], needs: "nothing" });
+    const done = JSON.stringify({ event: "done", outcome: "status", summary: "Set up.", studio: "/x", notes: [] });
+    assert.equal(ask("next-from-status", ["no", "none", "no"], { input: `${summary}\n` }), "refused");
+    assert.equal(ask("next-from-status", ["no", "none", "no"], { input: `${summary}\n${done}\n` }), "library");
+  });
 });
 
 describe("where the app is", { skip: noChecker }, () => {

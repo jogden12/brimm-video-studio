@@ -316,3 +316,93 @@ describe("the window's words", () => {
     }
   });
 });
+
+const SOURCES = fileURLToPath(new URL("../studio-app/Sources/", import.meta.url));
+const swiftSource = (name) => readFileSync(join(SOURCES, name), "utf8");
+/** `text` without its comments, so that only code is asked. */
+const codeOf = (text) =>
+  text
+    .split("\n")
+    .map((line) => line.replace(/\/\/.*$/, ""))
+    .join("\n");
+/** The text of `text` from `start` to the next line that is a brace alone. */
+function topLevel(text, start) {
+  const at = text.indexOf(start);
+  assert.ok(at >= 0, `there is no ${start}`);
+  const end = text.indexOf("\n}\n", at);
+  return text.slice(at, end < 0 ? undefined : end);
+}
+/** The text of `text` from `start`, a member of a type, to the next line that is its closing brace. */
+function member(text, start) {
+  const at = text.indexOf(start);
+  assert.ok(at >= 0, `there is no ${start}`);
+  const end = text.indexOf("\n    }\n", at);
+  return text.slice(at, end < 0 ? undefined : end);
+}
+
+describe("the window's shell", () => {
+  it("the library is 1200 × 760, at least 980 × 620, resizable, its frame saved as Library", { skip: noChecker }, () => {
+    assert.deepEqual(ask("window-size", "", ["library"]), {
+      width: 1200,
+      height: 760,
+      minWidth: 980,
+      minHeight: 620,
+      resizable: true,
+      autosave: "Library"
+    });
+  });
+
+  it("every other screen keeps today's fixed 760 × 560, and saves no frame", { skip: noChecker }, () => {
+    const fixed = { width: 760, height: 560, minWidth: 760, minHeight: 560, resizable: false, autosave: null };
+    for (const screen of ["checking", "move", "refused", "setup", "repairing", "updating", "twoCopies", "status", "removed", "updates"]) {
+      assert.deepEqual(ask("window-size", "", [screen]), fixed, screen);
+    }
+  });
+
+  it("the title bar is see-through, so the Cream ground shows, and the search is never the system's rounded field", () => {
+    const app = codeOf(swiftSource("AppDelegate.swift"));
+    assert.match(app, /made\.titlebarAppearsTransparent = true/);
+    for (const name of ["AppDelegate.swift", "LibraryWindow.swift"]) assert.doesNotMatch(swiftSource(name), /NSSearchField/, `${name} uses NSSearchField`);
+    const window = codeOf(swiftSource("LibraryWindow.swift"));
+    assert.match(window, /final class LibraryToolbar: NSObject, NSToolbarDelegate/);
+    assert.match(window, /\.brandField\(\)/, "the search is a brandField");
+    assert.match(window, /centeredItemIdentifiers/, "the centre is kept for L5");
+    assert.match(window, /\.toolbarStyle = \.unified/);
+    assert.match(window, /LibraryWords\.find\b/);
+    assert.match(window, /LibraryWords\.addVideos\b[\s\S]*\.disabled\(true\)/, "+ Add videos is there and may not be used in L1");
+    assert.match(window, /LibraryWords\.newIdea\b/);
+  });
+
+  it("the window takes its size, style and toolbar from windowSize at each screen, and RootView no longer fixes one size", () => {
+    const app = codeOf(swiftSource("AppDelegate.swift"));
+    const sink = app.slice(app.indexOf("model.$screen.sink"), app.indexOf("\n", app.indexOf("model.$screen.sink")));
+    assert.match(sink, /screenChanged\(screen\)/);
+    assert.match(member(app, "    private func screenChanged("), /windowSize\(screen: screen\)/);
+    assert.match(app, /\.sizingOptions = \[\]/, "the window, not SwiftUI, sets its size");
+    const root = topLevel(swiftSource("StatusViews.swift"), "struct RootView");
+    assert.doesNotMatch(root, /\.frame\(width: 760, height: 560\)/);
+    assert.match(root, /windowSize\(screen: model\.screen\)/);
+    assert.match(root, /case \.library: LibraryPage\(model: model\)/);
+  });
+
+  it("Studio Status… shows the status, or a development Mac's refusal, with Back to the library", () => {
+    const views = swiftSource("StatusViews.swift");
+    for (const name of ["struct StatusPage", "struct RefusedPage"]) {
+      const page = topLevel(views, name);
+      assert.match(page, /if model\.fromLibrary \{[^}]*LibraryWords\.backToLibrary\) \{ model\.backToLibrary\(\) \}/, name);
+    }
+    const model = codeOf(swiftSource("AppModel.swift"));
+    for (const name of ["func showStatus()", "func backToLibrary()", "var fromLibrary"]) assert.ok(model.includes(name), `AppModel.swift has ${name}`);
+    assert.match(member(model, "    func showStatus()"), /guard screen == \.library/);
+  });
+
+  it("the menu has Studio Status…, Find a video (⌘F), New idea (⌘N) and Look again (⌘R), and coming to the front asks for a look", () => {
+    const app = codeOf(swiftSource("AppDelegate.swift"));
+    assert.match(app, /title: LibraryWords\.studioStatus/);
+    assert.match(app, /title: LibraryWords\.find, action: [^\n]*keyEquivalent: "f"/);
+    assert.match(app, /title: LibraryWords\.newIdea, action: [^\n]*keyEquivalent: "n"/);
+    assert.match(app, /title: LibraryWords\.lookAgain, action: [^\n]*keyEquivalent: "r"/);
+    assert.match(member(app, "    func applicationDidBecomeActive("), /model\.cameToFront\(\)/);
+    assert.match(member(codeOf(swiftSource("AppModel.swift")), "    func cameToFront()"), /refresh\.front\(now: /);
+  });
+});

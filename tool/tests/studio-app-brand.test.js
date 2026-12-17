@@ -102,7 +102,10 @@ describe("the app's windows, version 2.0", () => {
     assert.match(app, /made\.backgroundColor = Brand\.backgroundColor/);
     assert.doesNotMatch(app, /NSColor\(Brand\./);
     const root = topLevel(status, "struct RootView");
-    for (const want of [".background(Brand.background)", ".foregroundColor(Brand.text)", ".tint(Brand.primary)"]) assert.ok(root.includes(want), want);
+    // RootView's four modifiers stay on every screen, the library's too; only its fixed size moved onto the other screens.
+    for (const want of [".background(Brand.background)", ".foregroundColor(Brand.text)", ".tint(Brand.primary)", ".buttonStyle(SecondaryButtonStyle())"]) {
+      assert.ok(root.includes(want), want);
+    }
     const sheet = topLevel(status, "struct UninstallSheet");
     for (const want of [".background(Brand.background)", ".foregroundColor(Brand.text)", ".tint(Brand.primary)"]) assert.ok(sheet.includes(want), want);
     assert.match(sheet, /\.font\(\.headline\)\.foregroundColor\(Brand\.text\)/);
