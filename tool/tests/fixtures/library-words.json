@@ -118,6 +118,7 @@
     "Video",
     "Shown in Finder: <what>.",
     "<What> is not on this Mac: ask Jason.",
+    "<name> can't be opened on this Mac without showing its file's name: ask Jason.",
     "the recording of <name>",
     "the original of <name>",
     "the copy of <name> for HyperFrames",
