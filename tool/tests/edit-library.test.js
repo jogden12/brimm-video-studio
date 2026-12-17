@@ -235,6 +235,34 @@ describe("library: the form", () => {
     t.done();
   });
 
+  it("gives studio.commit on a dev Mac from git in the checkout its settings name, and null on any other or when git does not say one (design 5.5)", async () => {
+    const t = setup(); manyVideos(t, 3);
+    const dev = { ...lightOf(t), mode: "dev", checkout: "/Users/jason/Claude Code/brimm-video-studio" };
+    const asked = [];
+    /** A stand-in for the program runner whose git answers `answer` ({ code, stdout }), and which writes down every git it is asked. */
+    const gitSays = (answer) => async (cmd, args, opts = {}) => {
+      if (cmd === "/usr/bin/git") {
+        asked.push({ args, out: opts.out, limit: opts.limit });
+        return { code: 0, stderr: "", ...answer };
+      }
+      return { code: 0, stderr: "" };
+    };
+    const commitOn = async (over) => (await libraryOn(t, ["library"], over)).line.studio.commit;
+    assert.equal(await commitOn({ settings: dev, run: gitSays({ stdout: "987decd0\n" }) }), "987decd0");
+    assert.deepEqual(asked.map(({ args }) => args), [["-C", dev.checkout, "rev-parse", "--short=8", "HEAD"]]);
+    assert.ok(asked[0].out > 0 && asked[0].limit > 0, "git's answer is read, and git is given a time limit");
+    // Git that fails, that runs out of time, or that says no commit: no commit, and never its words.
+    assert.equal(await commitOn({ settings: dev, run: gitSays({ code: 128, stdout: "fatal: not a git repository\n" }) }), null);
+    assert.equal(await commitOn({ settings: dev, run: gitSays({ outOfTime: true, stdout: "" }) }), null);
+    assert.equal(await commitOn({ settings: dev, run: gitSays({ stdout: "fatal: ZZCLIENTZZ\n" }) }), null);
+    assert.equal(await commitOn({ settings: dev, run: async () => { throw new Error("no git"); } }), null);
+    // A Mac not marked for development is never asked: its commit is null.
+    asked.length = 0;
+    assert.equal(await commitOn({ settings: lightOf(t), run: gitSays({ stdout: "987decd0\n" }) }), null);
+    assert.deepEqual(asked, []);
+    t.done();
+  });
+
   it("writes `at` with this Mac's own offset from UTC, never as toISOString's Z", async () => {
     const t = setup(); manyVideos(t, 3);
     const was = process.env.TZ;

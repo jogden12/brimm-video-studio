@@ -370,6 +370,11 @@ describe("the stand-in library and the window", { skip: noChecker }, () => {
     assert.equal(kept.foot.notice, "Couldn't look again: this list is from 10:42.");
   });
 
+  it("the foot names the Mac Studio's checkout and its commit in the dev scenario, and in no other", () => {
+    assert.equal(shown(textIn("dev")).json.foot.left, "Mac Studio · checkout 987decd0");
+    for (const scenario of LISTS.filter((s) => s !== "dev")) assert.notEqual(shown(textIn(scenario)).json.foot.left, "Mac Studio · checkout 987decd0", scenario);
+  });
+
   it("the foot offers Restart to update in the update-ready scenario, and in no other", () => {
     const update = { words: "A new version is ready", button: "Restart to update" };
     assert.deepEqual(shown(textIn("update-ready")).json.foot.update, update);

@@ -298,6 +298,56 @@ describe("the commands the window may run", { skip: noChecker }, () => {
   });
 });
 
+/** The line settings.js show says of where Studio runs from (settings.test.js pins it), for a checkout at `path`. */
+const runFrom = (path) => `  BRIMM Video Studio, run from:  ${path}`;
+/** A show as settings.js says it, with the run-from line among the others. */
+const showWith = (path) => [
+  "This Mac's settings, in /Users/jason/Library/Application Support/BRIMM Video/settings.json:",
+  "  This Mac:  Mac Studio",
+  "  BRIMM Video:  /Users/jason/Library/CloudStorage/Dropbox/BRIMM Video",
+  runFrom(path),
+  "  Work folder:  /Users/jason/BRIMM Video Work",
+].join("\n") + "\n";
+
+describe("the Mac Studio's routing (design 5.5)", { skip: noChecker }, () => {
+  const APP = "/Applications/BRIMM Video Studio.app";
+  const NODE = `${APP}/Contents/Resources/node/bin/node`;
+  const CHECKOUT = "/Users/jason/Claude Code/brimm-video-studio";
+
+  it("reads the checkout from settings.js show's run-from line, and nothing else", () => {
+    assert.equal(ask("checkout-of", showWith(CHECKOUT)), CHECKOUT);
+    assert.equal(ask("checkout-of", `${runFrom(CHECKOUT)}\n`), CHECKOUT);
+    // A path that is not whole, no path, no such line, an empty show, or the words of another line: no checkout.
+    for (const bad of [showWith("Claude Code/brimm-video-studio"), showWith("~/Claude Code/brimm-video-studio"), showWith(""), `${runFrom("")}\n`, "", "This Mac is not set up for episodes yet. Jason runs install.sh --machine on it.\n", `  Work folder:  ${CHECKOUT}\n`, `BRIMM Video Studio, run from:  ${CHECKOUT}\n`]) {
+      assert.equal(ask("checkout-of", bad), null, JSON.stringify(bad));
+    }
+  });
+
+  it("runs edit.js from the checkout with the app's own node on a Mac whose checkout is known, and the app's own edit.js otherwise", () => {
+    const words = ["which", "v20261212-1530-c3", "--copy-only", "--json"];
+    assert.deepEqual(ask("studio-command", "", [APP, CHECKOUT, ...words]), { program: NODE, arguments: [`${CHECKOUT}/tool/edit.js`, ...words] });
+    assert.deepEqual(ask("studio-command", "", [APP, CHECKOUT, "library"]), { program: NODE, arguments: [`${CHECKOUT}/tool/edit.js`, "library"] });
+    const own = { program: NODE, arguments: [`${APP}/Contents/Resources/Studio/tool/edit.js`, "library"] };
+    assert.deepEqual(ask("studio-command", "", [APP, "none", "library"]), own);
+    // A checkout that is not a whole path is no checkout.
+    assert.deepEqual(ask("studio-command", "", [APP, "Claude Code/brimm-video-studio", "library"]), own);
+    // An app the engine could not run from gives no command, checkout or none.
+    assert.equal(ask("studio-command", "", ["/Volumes/a:b/BRIMM Video Studio.app", CHECKOUT, "library"]), null);
+    assert.equal(ask("studio-command", "", ["Applications/BRIMM Video Studio.app", "none", "library"]), null);
+  });
+
+  it("says the checkout's commit in the foot on the Mac Studio, and the laptop's words on any other Mac", () => {
+    const layout = JSON.parse(lineOf("layout-a.json"));
+    const devLine = (commit) => JSON.stringify({ ...layout, mac: "Mac Studio", dev: true, studio: { version: "", build: 0, commit } });
+    assert.equal(shown(devLine("987decd0")).foot.left, "Mac Studio · checkout 987decd0");
+    // A dev Mac whose commit git did not say: no left words, never "checkout null" or a laptop's line with no version.
+    assert.equal(shown(devLine(null)).foot.left, null);
+    assert.equal(shown(devLine("")).foot.left, null);
+    // A laptop with a commit in its line still says its free space and version.
+    assert.equal(shown(JSON.stringify({ ...layout, studio: { ...layout.studio, commit: "987decd0" } })).foot.left, "This Mac: 212 GB free · Studio 1.5.0");
+  });
+});
+
 describe("a command's --json reply", { skip: noChecker }, () => {
   it("reads a command's reply, and nothing that is not one", () => {
     const read = (line) => ask("json-reply", `${line}\n`);
