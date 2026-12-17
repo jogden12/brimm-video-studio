@@ -248,6 +248,10 @@ export const HELP = `The command line for episodes on this Mac. Claude runs it f
                                         session, cleared or not, or a video the gate holds
   node edit.js library                  the library window's read: one line of JSON of this Mac and its videos, which
                                         names no file, writes nothing and runs while an update is under way
+  node edit.js library fetch <key>      the library window's bring of the record of the video with that key, one Dropbox
+                                        has not brought to this Mac yet: its record files are read through, with a 20-second
+                                        limit, so that Dropbox brings them down. It reads no video, writes nothing and says
+                                        nothing of the record, and runs while an update is under way
   node edit.js teachings "<session>" [--transcript-only]
                                         her answer for a client or group session: its teachings, which Claude reads once,
                                         detached, only once Jason has turned teachings on for this Mac; or with
@@ -693,14 +697,19 @@ export { episodeAt as episodeAtForTest };
     and not a placeholder Dropbox would have to bring down to be read (spec 2026-12-16, 5.2 "Online-only"): its numbered record files and
     the conflicted copies Dropbox kept of them, which are all in its record folder. Its record folder is listed, and no file is read. A
     folder with no record folder, or one that cannot be listed, has no record to bring: it is whole, and reads as unreadable. */
-function recordsWhole(ctx, folder) {
+const recordsWhole = (ctx, folder) => recordFilesIn(folder).every((file) => ctx.isWhole(file));
+
+/** The paths of the record files in the episode folder `folder` that readEpisode or episodeAt may read: its numbered record files and the
+    conflicted copies Dropbox kept of them, all in its record folder, which is listed; no file is read. None for a folder with no record
+    folder, or one that cannot be listed. */
+function recordFilesIn(folder) {
   let names;
   try {
     names = readdirSync(join(folder, RECORD_DIR));
   } catch (e) {
-    return true;
+    return [];
   }
-  return names.filter((n) => /^record\/\d{4}\.json$/.test(conflictedOf(`${RECORD_DIR}/${n}`))).every((n) => ctx.isWhole(join(folder, RECORD_DIR, n)));
+  return names.filter((n) => /^record\/\d{4}\.json$/.test(conflictedOf(`${RECORD_DIR}/${n}`))).map((n) => join(folder, RECORD_DIR, n));
 }
 
 /** The names of the folders in Episodes with a record file that is not whole on this Mac (recordsWhole): those the library's pass sets
@@ -7694,8 +7703,10 @@ const libraryLine = (fields) => JSON.stringify({ library: 1, ...fields });
     the number of rows in it. A row's details, what the guide passes over, the other places, the update note and the commit come in later tasks
     of the plan: `places` is empty, `update.ready` false and `studio.commit` null. Its errors, each in library.js
     WORDS: `dropbox` when BRIMM Video's folder is not where the settings say (settings.js rootGone), `episodes` when Episodes is there but cannot
-    be listed; runMain gives `settings` and `internal`. Words it does not know get the help, and 2. */
+    be listed; runMain gives `settings` and `internal`. `library fetch <key>` brings one record still arriving down (libraryFetch), and
+    replies as any command does under --json. Words it does not know get the help, and 2. */
 async function libraryCommand(ctx, rest) {
+  if (rest[0] === "fetch" && rest.length === 2 && rest[1] !== "") return libraryFetch(ctx, rest[1]);
   if (rest.length) {
     ctx.say(HELP);
     return 2;
@@ -7742,6 +7753,31 @@ async function libraryCommand(ctx, rest) {
     videos
   }));
   return 0;
+}
+
+/** How long `library fetch` lets Dropbox send nothing of a record file before it gives the read up (spec 2026-12-16, 5.2 "Online-only"):
+    20 seconds, not the reader's usual two minutes (dropbox.js READ_QUIET_MS), so that the window's next look is never far behind. */
+const FETCH_QUIET_MS = 20000;
+
+/** `library fetch <key>`: the library window's bring of one record Dropbox has not brought whole to this Mac yet (library window design 5.2
+    "Online-only"; plan L1 Task 13). The folder of Episodes whose record is not whole and whose key (arrivingKey) is `key`, as the library's
+    pass lists it, has each of its record files that is not whole yet (recordFilesIn, ctx.isWhole) read through, one after the other, by the
+    reader (dropbox.js readThrough, or a test's `readAll`), each with a quiet limit of FETCH_QUIET_MS: Dropbox then brings it down. It reads
+    only record files, never a video, writes nothing, never finds an episode, and says nothing of the record: nothing when every file came
+    down (0), and when one did not, or no folder arriving has that key (one brought down since, one gone, a key that is none), only
+    WORDS.fetchFailed (1), never why, which may name a file. The window shows those words on the row until its next look. */
+async function libraryFetch(ctx, key) {
+  const failed = () => refuse(ctx, LIBRARY_WORDS.fetchFailed);
+  try {
+    if (rootGone(ctx.root)) return failed();
+    const folder = folders(ctx).map((name) => join(ctx.episodes, name)).find((at) => !recordsWhole(ctx, at) && arrivingKey(ctx, at) === key);
+    if (!folder) return failed();
+    const read = ctx.deps.readAll || readThrough;
+    for (const file of recordFilesIn(folder).filter((at) => !ctx.isWhole(at))) await read(file, { quietMs: FETCH_QUIET_MS });
+    return 0;
+  } catch (e) {
+    return failed();
+  }
 }
 
 /** `library` as runMain runs it, apart from every other command: what nobody foresaw stops it with its own line, which says only the error's

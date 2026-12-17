@@ -568,4 +568,7 @@ export const WORDS = Object.freeze({
   showInFinder: "Show in Finder",
   opsNote: (done, of) => `Steps done, as you told the guide: ${done} of ${of}`,
   askJason: "Ask Jason.",
+  // What `library fetch` replies when it could not bring a record still arriving down from Dropbox (5.2 "Online-only"; plan L1 Task 13). The
+  // window shows it on the row until its next look, which tries again.
+  fetchFailed: "Couldn't bring this from Dropbox yet",
 });
