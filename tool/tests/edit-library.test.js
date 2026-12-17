@@ -18,7 +18,7 @@ import { LIFECYCLE, VIEWS, WORDS, dropKey, mayRun } from "../library.js";
 import { projectName } from "../project.js";
 import { downloadsFolder, episodeFilesFolder, episodeWork, statusFileName, workFolder } from "../settings.js";
 import { setup, episodeAs, otherMac } from "./episodes.js";
-import { idOf, manyVideos, snapshotOf, timeGuidePass } from "./library-world.js";
+import { idOf, manyVideos, snapshotOf, timeGuidePass, timeLibrary } from "./library-world.js";
 import { watched } from "./watched-fs.js";
 
 /** The lines Jason approves, word for word (tests/fixtures/library-words.json). */
@@ -30,6 +30,18 @@ describe("300 made-up videos", () => {
     const { ms, code, said } = await timeGuidePass(t);
     assert.equal(code, 0);
     assert.ok(said.includes("Under way:"), said.slice(0, 3).join(" | "));   // a real pass, not NOT_SET_UP
+    assert.ok(ms < 5000, `${ms} ms`);   // CI bound; the 1 s budget is measured by library-timing.js
+    t.done();
+  });
+
+  it("library lists 300 made-up videos within the loose bound", async () => {
+    const t = setup();
+    const { archived, parts } = manyVideos(t, 300);
+    const { ms, code, said, line } = await timeLibrary(t);
+    assert.deepEqual([code, said.length], [0, 1], said.slice(0, 3).join(" | "));
+    assert.ok(line && !line.error, said[0]);
+    // Every video but the archived ones and the footage parts, which the library does not list as videos of their own.
+    assert.equal(line.videos.length, 300 - archived - parts);
     assert.ok(ms < 5000, `${ms} ms`);   // CI bound; the 1 s budget is measured by library-timing.js
     t.done();
   });
