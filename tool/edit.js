@@ -7458,7 +7458,7 @@ function libraryDetails(ctx, e, record, pass) {
     const place = missing ? "missing" : local ? "here" : "dropbox";
     const cloud = !missing && !local && paths.some((path) => !wholeAt(path));
     const bytes = missing ? null : each.reduce((sum, s) => sum + s.size, 0);
-    files.push(fileRow(role, { place, cloud, bytes, actions: !e.gated && !missing && REVEAL_ROLES.includes(role) ? [revealAction(id, role)] : [] }));
+    files.push(fileRow(role, { place, cloud, bytes, actions: !e.gated && !missing && REVEAL_ROLES.includes(role) ? [revealAction(id, role, e.label)] : [] }));
   };
   const video = record.video !== null && typeof record.video === "object" && typeof record.video.file === "string" && record.video.file !== "" ? record.video : null;
   if (video && listsOriginal(record)) row("original", [join(e.folder, ORIGINALS_FOLDER, video.file)], false);
@@ -7466,7 +7466,7 @@ function libraryDetails(ctx, e, record, pass) {
     const path = recordingAt(ctx, { folder: e.folder, record });
     const local = filePlace(record, video.file) === "local" && path === fileAt(ctx, { folder: e.folder, record }, video.file);
     row("recording", [path], local);
-    if (statOf(path) && wholeAt(path)) actions.push(playAction(id));
+    if (statOf(path) && wholeAt(path)) actions.push(playAction(id, e.label));
     let copy = "";
     try {
       copy = copyForApp(ctx, { found, record });

@@ -421,7 +421,9 @@ export function mayRun(run) {
 }
 
 /** A row's one button (5.4), from its stage's rule (STAGES) and the row's facts: { do: "say", label, say }, a sentence to copy, or
-    { do: "run", label, run }, a command on RUNNABLE, or null.
+    { do: "run", label, run, say }, a command on RUNNABLE with the sentence the window copies instead when the command's reply asks her
+    something (`ask`; Library.swift sentenceOf), or null. Every run carries one: Open in HyperFrames "Open “<name>” in HyperFrames" (5.4: when
+    `app` needs her answer, a project's name), any other Talk to Claude's.
     - `name` is the library's name for the row (nameOf), so a gated video's sentence names it by its label only; nothing here reads the
       record's own name.
     - Another Mac's video (`otherMac`) gets none: nothing about it is hers to do on this Mac (Appendix A).
@@ -441,9 +443,9 @@ export function buttonOf(stage, { id = null, name = "", gated: isGated = false, 
   if (rule.run && rule.run[0] === "app") {
     if (isGated || !here || !id) return talk;
     if (record && needsName(record)) return { do: "say", label: rule.label, say: WORDS.openIn(name) };
-    return { do: "run", label: rule.label, run: ["app", id, "--json"] };
+    return { do: "run", label: rule.label, run: ["app", id, "--json"], say: WORDS.openIn(name) };
   }
-  if (rule.run) return { do: "run", label: rule.label, run: [...rule.run, "--json"] };
+  if (rule.run) return { do: "run", label: rule.label, run: [...rule.run, "--json"], say: WORDS.talk(name) };
   if (rule.lead) return { do: "say", label: rule.label, say: typeof lead === "string" && lead.trim() ? lead : WORDS.talk(name) };
   // The name is put in as it is: a "$&" in it is no pattern.
   if (rule.say) return { do: "say", label: rule.label, say: rule.say.replace("<name>", () => name) };
@@ -474,14 +476,15 @@ export function fileRow(role, { place = null, mac = "", cloud = false, bytes = n
   return { role, words: found.words, place, where: place === null ? "" : placeOf(place, { mac }), cloud: Boolean(cloud), bytes: size, actions };
 }
 
-/** The foot's Play (5.1, 5.4): the recording, through `which --copy-only`, which only ever opens a copy named as the library names it. */
-export const playAction = (id) => ({ do: "run", label: WORDS.play, run: ["which", id, "--copy-only", "--json"] });
+/** The foot's Play (5.1, 5.4): the recording, through `which --copy-only`, which only ever opens a copy named as the library names it; with
+    Talk to Claude's sentence for the video named `name` (nameOf), which the window copies when the reply asks her something (buttonOf). */
+export const playAction = (id, name) => ({ do: "run", label: WORDS.play, run: ["which", id, "--copy-only", "--json"], say: WORDS.talk(name) });
 
-/** A FILES row's Show in Finder (5.4): `reveal`, which shows Finder the file itself, so the window never holds a path. Only for the roles
-    reveal takes (REVEAL_ROLES); any other throws. */
-export function revealAction(id, role) {
+/** A FILES row's Show in Finder (5.4): `reveal`, which shows Finder the file itself, so the window never holds a path; with Talk to Claude's
+    sentence for the video named `name`, as playAction. Only for the roles reveal takes (REVEAL_ROLES); any other throws. */
+export function revealAction(id, role, name) {
   if (!REVEAL_ROLES.includes(role)) throw new Error(`reveal shows no "${role}".`);
-  return { do: "run", label: WORDS.showInFinder, run: ["reveal", id, role, "--json"] };
+  return { do: "run", label: WORDS.showInFinder, run: ["reveal", id, role, "--json"], say: WORDS.talk(name) };
 }
 
 const REEL_KEY = /^reel ([1-9]\d*)$/;
@@ -492,7 +495,8 @@ const partWords = (key, day = "") => (key === "main" ? WORDS.main(day) : WORDS.r
     first and then each Reel's by its number, with the Reels Claude suggested and no project was made of under them in that order. A project
     kept for an earlier kind is left out, as is a Reel she dropped, and a Reel Kit edit (byReelKit), which REEL KIT lists: a Reel with one is
     not suggested again. A made project's words say the day it was exported (`exported`, by its key: what this Mac saw of it), and its action
-    opens it in HyperFrames, through `app` (its Reel's form for a Reel), when its folder is on this Mac (`openable`), else it has none. A video
+    opens it in HyperFrames, through `app` (its Reel's form for a Reel), when its folder is on this Mac (`openable`), else it has none; it
+    carries "Open “<name>” in HyperFrames", which the window copies when `app` asks her something (buttonOf). A video
     still named by its file (`named` false: app.js needsName, so `app` would ask her its name first) copies "Open “<name>” in HyperFrames"
     instead. A suggested Reel copies "Make Reel <n> of “<name>”" for her chat. Gives [{ words, action }]; nothing of a Reel's title, which
     may hold a name. */
@@ -508,7 +512,7 @@ export function projectRows({ record, id, name, exported = new Map(), openable =
   }
   const kit = new Set(projects.filter(byReelKit).map((p) => p.key));
   const open = (key) => (named
-    ? { do: "run", label: WORDS.open, run: key === "main" ? ["app", id, "--json"] : ["app", id, "reel", String(numberOf(key)), "--json"] }
+    ? { do: "run", label: WORDS.open, run: key === "main" ? ["app", id, "--json"] : ["app", id, "reel", String(numberOf(key)), "--json"], say: WORDS.openIn(name) }
     : { do: "say", label: WORDS.open, say: WORDS.openIn(name) });
   const rows = [...made].map(([key, p]) => ({ n: numberOf(key), words: partWords(key, exported.get(key) || ""), action: openable(p) ? open(key) : null }));
   for (const r of reels) {
