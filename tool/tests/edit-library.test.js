@@ -486,12 +486,12 @@ describe("library: this Mac's rows and the views", () => {
     assert.deepEqual([drop.name, drop.gated, drop.tile], ["a video of 5 bytes", true, { kind: "unanswered", words: "?" }]);
     assert.match(drop.key, /^[0-9a-f]{12}$/);
     // Task 12's rows are there too, each by its label or its day: the laptop's session and its video waiting for an answer, the copied session's
-    // two folders, the newer record, the session still arriving, and the folders whose record can't be read.
+    // two folders, the newer record, the session still arriving, and the two hand-made folders with no record yet, arriving too.
     const all = JSON.stringify(result.line);
     for (const words of ["conflicted copy", "Call", "notes.txt"]) assert.equal(all.includes(words), false, words);
     assert.deepEqual([stray.ids.there, stray.ids.unanswered].map((id) => byId[id] && [byId[id].name, byId[id].here]), [["Session, 2026-12-08", false], ["Video of 9 Dec, 10:00 (Sallie's laptop)", false]]);
     assert.equal(result.line.videos.filter((v) => v.id === stray.ids.copied).length, 2);
-    assert.deepEqual(["newer", "arriving", "unreadable"].map((problem) => result.line.videos.filter((v) => v.problem === problem).length), [1, 1, 2]);
+    assert.deepEqual(["newer", "arriving", "unreadable"].map((problem) => result.line.videos.filter((v) => v.problem === problem).length), [1, 3, 0]);
     t.done();
   });
 
@@ -1050,6 +1050,39 @@ describe("library: other Macs, problems, and what the guide leaves out", () => {
     t.done();
   });
 
+  it("lists a folder with no record yet as arriving, and keeps Record can't be read for a record that is there and can't be read", async () => {
+    const t = setup(); manyVideos(t, 3);
+    // An import still under way, or a folder Dropbox brought before its record: no record folder, or one with only a record being written.
+    handMade(t, `2026-12-16 Coming (${MAC})`, { "Coming.mov": "a recording" });
+    const writing = handMade(t, `2026-12-17 Writing (${MAC})`);
+    mkdirSync(join(writing, "record"), { recursive: true });
+    writeFileSync(join(writing, "record", "0001.json.writing"), "{");
+    // A folder that cannot be listed, and one whose only record is Dropbox's conflicted copy of another file, with nothing in force.
+    const shut = handMade(t, `2026-12-18 Shut (${MAC})`);
+    handMade(t, `2026-12-19 Copied (${MAC})`, { "notes (Sallie's laptop's conflicted copy 2026-12-19).txt": "notes" });
+    chmodSync(shut, 0o000);
+    try {
+      const before = both(t);
+      const { line } = await libraryOn(t);
+      assert.deepEqual(both(t), before, "nothing is written");
+      const byName = Object.fromEntries(line.videos.filter((v) => v.problem).map((v) => [v.name, v]));
+      for (const name of ["Video of 2026-12-16 (Mac Studio)", "Video of 2026-12-17 (Mac Studio)"]) {
+        const row = byName[name];
+        assert.deepEqual([row.problem, row.stage, row.next, row.button, row.gated], ["arriving", { id: "record-arriving", words: "Arriving from Dropbox…", view: "progress" }, { text: "", after: "" }, null, true], name);
+        assert.match(row.key, /^a-[0-9a-f]{12}$/, name);
+      }
+      for (const name of ["Video of 2026-12-18 (Mac Studio)", "Video of 2026-12-19 (Mac Studio)"]) {
+        assert.deepEqual([byName[name].problem, byName[name].stage.id, byName[name].next.text], ["unreadable", "unreadable", "Ask Jason."], name);
+      }
+      // The same keys on the next look.
+      const again = (await libraryOn(t)).line.videos.filter((v) => v.problem === "arriving").map((v) => v.key).sort();
+      assert.deepEqual(again, line.videos.filter((v) => v.problem === "arriving").map((v) => v.key).sort());
+    } finally {
+      chmodSync(shut, 0o755);
+    }
+    t.done();
+  });
+
   it("lists a record made by a newer Studio in All and its Mac's view only, never by what it says", async () => {
     const t = setup(); manyVideos(t, 3);
     const newer = handMade(t, `2026-12-15 Newer (${MAC})`);
@@ -1183,7 +1216,7 @@ describe("library: other Macs, problems, and what the guide leaves out", () => {
     t.done();
   });
 
-  it("lists a stray item in Episodes as unreadable or not at all, never by its name", async () => {
+  it("lists a stray folder in Episodes as arriving, a stray file not at all, never by its name", async () => {
     const t = setup(); manyVideos(t, 3);
     const stray = strayWorld(t);
     handMade(t, "Untitled folder");
@@ -1197,15 +1230,18 @@ describe("library: other Macs, problems, and what the guide leaves out", () => {
     const r = await libraryOn(t, ["library"], { isWhole: stray.isWhole });
     assert.deepEqual(both(t), before, "nothing is written");
     assert.deepEqual([r.code, r.said.length], [0, 1], r.said.join("\n"));
-    const unread = r.line.videos.filter((v) => v.problem === "unreadable");
-    // The hand-made folder and Dropbox's copy of it by their day; one with no day as a video; one in brackets Studio knows by its Mac too. Neither
-    // the stray file nor the dotfile is a row.
+    // A folder with no record yet is arriving (the L1a final fix wave, 3): the hand-made folder and Dropbox's copy of it by their day; one with no
+    // day as a video; one in brackets Studio knows by its Mac too; and the session whose record is not whole yet. Neither the stray file nor the
+    // dotfile is a row, and none can't be read.
+    assert.deepEqual(r.line.videos.filter((v) => v.problem === "unreadable"), []);
+    const unread = r.line.videos.filter((v) => v.problem === "arriving");
     assert.deepEqual(unread.map((v) => [v.name, v.mac]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)), [
-      ["Video", ""], ["Video of 2026-12-12", ""], ["Video of 2026-12-12", ""], ["Video of 2026-12-14 (Sallie's laptop)", "Sallie's laptop"],
+      ["Video", ""], ["Video of 2026-12-12", ""], ["Video of 2026-12-12", ""], ["Video of 2026-12-13 (Mac Studio)", "This Mac"], ["Video of 2026-12-14 (Sallie's laptop)", "Sallie's laptop"],
       ["Video of 2026-12-15", ""], ["Video of 2026-12-15 (Jason's MacBook)", "Jason's MacBook"]
     ]);
-    assert.equal(new Set(unread.map((v) => v.key)).size, 6);
-    for (const v of unread) assert.deepEqual(v.views.filter((view) => view.startsWith("mac:")), v.mac ? [`mac:${statusFileName(v.mac).replace(/\.json$/, "")}`] : [], v.name);
+    for (const v of unread) assert.deepEqual(v.stage, { id: "record-arriving", words: "Arriving from Dropbox…", view: "progress" }, v.name);
+    assert.equal(new Set(unread.map((v) => v.key)).size, 7);
+    for (const v of unread) assert.deepEqual(v.views.filter((view) => view.startsWith("mac:")), v.mac === "This Mac" ? ["mac:mac-studio"] : v.mac ? [`mac:${statusFileName(v.mac).replace(/\.json$/, "")}`] : [], v.name);
     const all = JSON.stringify(r.line);
     for (const words of ["ZZCLIENTZZ", "conflicted copy", "Untitled", "Lost", "notes.txt", ".DS_Store", "Call"]) assert.equal(all.includes(words), false, words);
     // Dropbox's copy of a whole folder is listed, with its own key.
