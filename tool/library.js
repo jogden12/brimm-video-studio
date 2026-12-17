@@ -6,11 +6,15 @@
 //   stageOf(id, …)   a stage's id, words and view for one row, another Mac's video put in In progress rather than Waiting on you
 //   nameOf(item)     the one name rule (5.2), isLibraryGated the library's wider gate, isSessionRecord its session, cleared or not, unreadName and FOLDER_NAME (from edit.js)
 //   tileOf, lengthWords, lineOf, placeOf, ROLES, TRAILS, trailFor, buttonOf, RUNNABLE, mayRun, WORDS
+//   viewsOf, countsOf, orderRows, macViewId, macViews   which views a row is in, their counts, the list's order, and each Mac's view (5.1)
+//   dropKey, KINDS, kindWords                           a drop file's key (5.2), and the words of a video's kind
 // Everything here is pure: nothing is read or written, and this file never imports edit.js. Every line she reads is Jason's to approve
 // word for word: tests/fixtures/library-words.json is the list, and tests/library.test.js holds every word here to it.
+import { createHash } from "node:crypto";
 import { needsName } from "./app.js";
 import { kindOf, shownName } from "./episode.js";
 import { gated, gatedName, heldName, isLabelled } from "./gate.js";
+import { ordered } from "./guide.js";
 import { spokenMac, unlabelled } from "./kinds.js";
 import { statusFileName } from "./settings.js";
 
@@ -141,6 +145,70 @@ export function stageOf(id, { otherMac = "", mac = "", day, revision } = {}) {
   const words = typeof row.words === "function" ? row.words({ mac: on ? spokenMac(on) : "another Mac", day, revision }) : row.words;
   if (!otherMac) return { id, words, view: row.view };
   return { id, words: `${words} · on ${spokenMac(otherMac)}`, view: row.view === "waiting" ? "progress" : row.view };
+}
+
+// --- Which views a row is in (5.1) ---
+
+/** A Mac's view's id: "mac:" and its status file's name (settings.js statusFileName) without ".json", so that one Mac spelled two ways
+    ("Sallie's laptop", "Sallie’s laptop") is one view (gotchas.md: Macs are compared by statusFileName). */
+export const macViewId = (mac) => `mac:${statusFileName(mac).replace(/\.json$/, "")}`;
+
+/** The MACS views (5.1), in the sidebar's order: this Mac's first, "This Mac", whether or not it keeps a video; then each other Mac in `macs`
+    (the Macs the rows are kept on, in the order the records are read), once, by the first spelling seen, as Studio speaks it (kinds.js
+    spokenMac: "the Mac Studio", "Sallie's laptop"). A row with no Mac ("") makes no view. Gives [{ id, words }]. */
+export function macViews(macs, thisMac) {
+  const views = [{ id: macViewId(thisMac), words: "This Mac" }];
+  for (const mac of macs) {
+    if (typeof mac !== "string" || mac === "") continue;
+    const id = macViewId(mac);
+    if (!views.some((view) => view.id === id)) views.push({ id, words: spokenMac(mac) });
+  }
+  return views;
+}
+
+/** The views a row is in (5.1), by the one rule: its stage's lifecycle view, when it has one (a stage made by a newer Studio or from before the
+    card has none); Sessions for a session, its mark cleared or not, and a video held beside one (`row.session`); All for every row (L1 lists
+    no archived video); and the view of `mac`, the Mac that keeps it (`local.on`, else `imported.on`), when one does. */
+export function viewsOf(row, mac = "") {
+  const view = row && row.stage ? row.stage.view : null;
+  return [...(LIFECYCLE.includes(view) ? [view] : []), ...(row && row.session === true ? ["sessions"] : []), "all", ...(typeof mac === "string" && mac !== "" ? [macViewId(mac)] : [])];
+}
+
+/** How many rows each view holds, by the views each row is in (`row.views`): { [view id]: count }, a view no row is in left out. */
+export function countsOf(rows) {
+  const counts = {};
+  for (const row of rows) for (const id of new Set(row.views)) counts[id] = (counts[id] || 0) + 1;
+  return counts;
+}
+
+/** The rows in the list's order (5.1): grouped by lifecycle view in the sidebar's order, a row in none (made by a newer Studio, from before
+    the card) after them all, so that All and each Mac's view are grouped; within a group as the guide says them (guide.js ordered): a video
+    waiting for her answer first, then the newest, then by name. Each row carries `at`, when it came (ms), as the guide's facts have it, and
+    its stage's id, the guide's. A new list: the rows given are not changed. */
+export function orderRows(rows) {
+  const groupOf = (row) => {
+    const at = LIFECYCLE.indexOf(row.stage ? row.stage.view : null);
+    return at < 0 ? LIFECYCLE.length : at;
+  };
+  const asItem = (row) => ({ next: { stage: row.stage ? row.stage.id : "" }, facts: { at: Number.isFinite(row.at) ? row.at : 0, name: String(row.name ?? "") }, row });
+  return Array.from({ length: LIFECYCLE.length + 1 }, (_, group) => ordered(rows.filter((row) => groupOf(row) === group).map(asItem)).map((item) => item.row)).flat();
+}
+
+// --- A drop file's key, and the kind's words (5.2) ---
+
+/** A drop file's key (5.2): 12 hex characters of the sha256 of its device and inode, "<dev>:<ino>". It names nothing, and stays the same
+    for the same file while it grows and when it is renamed. */
+export const dropKey = ({ dev, ino }) => createHash("sha256").update(`${dev}:${ino}`).digest("hex").slice(0, 12);
+
+/** The words of a video's kind (record.kind), as the row's `kind` and the details say it (5.1, 5.2: "Short video"). A video not yet answered,
+    left alone or a plan has no kind, and no words. Drafted from 5.1's lines ("raw video", "short video"), for Jason's approval. */
+export const KINDS = Object.freeze({ finished: "Finished video", raw: "Raw video", "short video": "Short video", session: "Session" });
+
+/** A kind's words, or "" for none; `inLine`, as the row's second line says it after the stage, its first letter in lower case
+    ("Exported · found in Downloads · short video"). */
+export function kindWords(kind, { inLine = false } = {}) {
+  const words = typeof kind === "string" && Object.hasOwn(KINDS, kind) ? KINDS[kind] : "";
+  return inLine && words ? words[0].toLowerCase() + words.slice(1) : words;
 }
 
 // --- Names (5.2) ---

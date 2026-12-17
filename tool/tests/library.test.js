@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { REEL_KIT_STATES } from "../guide.js";
-import { FOLDER_NAME, KINDS, LIFECYCLE, ROLES, RUNNABLE, STAGES, TRAILS, VIEWS, WORDS, buttonOf, countsOf, dropKey, isLibraryGated, kindWords, lengthWords, lineOf, macViewId, macViews, mayRun, nameOf, orderRows, placeOf, stageOf, tileOf, trailFor, unreadName, viewsOf } from "../library.js";
+import { FOLDER_NAME, KINDS as KIND_WORDS, LIFECYCLE, ROLES, RUNNABLE, STAGES, TRAILS, VIEWS, WORDS, buttonOf, countsOf, dropKey, isLibraryGated, kindWords, lengthWords, lineOf, macViewId, macViews, mayRun, nameOf, orderRows, placeOf, stageOf, tileOf, trailFor, unreadName, viewsOf } from "../library.js";
 import { statusFileName } from "../settings.js";
 import { newPlannedEpisode } from "../episode.js";
 
@@ -531,12 +531,12 @@ describe("a drop file's key and the kind's words", () => {
   });
 
   it("words each kind, and leaves out one it does not know", () => {
-    assert.deepEqual(Object.keys(KINDS).sort(), ["finished", "raw", "session", "short video"]);
+    assert.deepEqual(Object.keys(KIND_WORDS).sort(), ["finished", "raw", "session", "short video"]);
     assert.equal(kindWords("short video"), "Short video");
     for (const kind of [null, undefined, "", "planned", "no-such-kind"]) assert.equal(kindWords(kind), "", String(kind));
     // In a row's line, after the stage: in lower case, as the spec's line says it ("Exported · found in Downloads · short video").
     assert.equal(kindWords("raw", { inLine: true }), "raw video");
-    for (const kind of Object.keys(KINDS)) {
+    for (const kind of Object.keys(KIND_WORDS)) {
       assert.ok(ENGINE.has(kindWords(kind)), `"${kindWords(kind)}" is in the approval list`);
       assert.ok(ENGINE.has(kindWords(kind, { inLine: true })), `"${kindWords(kind, { inLine: true })}" is in the approval list`);
     }

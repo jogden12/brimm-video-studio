@@ -87,7 +87,7 @@ import { readEpisode, filesProblems, fileProblems, fileProblemWords, undone, wri
 import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess, settingsFile, devMarked, rootGone } from "./settings.js";
 import { HELD, MATCHED_SESSION, NOT_FOR_SESSION, SESSION as SESSION_COMMANDS, SESSION_TAUGHT, gateFor, namesNoEpisode, heldGateFor, printWhy, noFootageWhy, gated, leftAlone, sessionNotCleared, heldName, gatedName, gatedAsOf, withShortId } from "./gate.js";
 import { isSeenLine, isZoomName, namesOf, sessionLabel, sizeText, spokenMac, unlabelled, withoutNames } from "./kinds.js";
-import { FOLDER_NAME, VIEWS as LIBRARY_VIEWS, WORDS as LIBRARY_WORDS, isLibraryGated, isSessionRecord, nameOf, unreadName } from "./library.js";
+import { FOLDER_NAME, STAGES as LIBRARY_STAGES, VIEWS as LIBRARY_VIEWS, WORDS as LIBRARY_WORDS, buttonOf, countsOf, dropKey, isLibraryGated, isSessionRecord, kindWords, lineOf, macViewId, macViews, nameOf, orderRows, stageOf, tileOf, trailFor, unreadName, viewsOf } from "./library.js";
 import { aboutLeft, progressFolder, readRates, reporter } from "./progress.js";
 import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, ORIGINALS_SESSION, asSession as recordingHeld, listsOriginal } from "./originals.js";
 import { spawnDetached, startDetached, startWhenReady, runDetached, runningCommand, runningRun, readResult, takeEpisodeLock, releaseEpisodeLock } from "./detached.js";
@@ -7146,10 +7146,12 @@ function guideItems(ctx) {
 }
 
 /** The guide's pass, as guideItems reads it, with what it passes over handed back, for the library window (spec 2026-12-16, 5.2): { items,
-    skipped, arriving, drops, old, dropUnreadable, access }. `items`, `old` and `access` are guideItems'; `drops` are the videos in the drop
-    folders (guideDrops), and `dropUnreadable` whether this Mac's own cannot be looked in. `skipped` is each episode the guide passes over, once,
-    as { e, record, why }: `e` as episodeAt reads it and `record` its record in force, `why` "newer" (a newer brimm-video wrote it), "archived",
-    "left" (she left it alone), "part" (footage for a plan), "before-card" (from before the switch: no answer; counted in `old`) or "older"
+    skipped, arriving, drops, old, dropUnreadable, access, notes }. `items`, `old` and `access` are guideItems'; an item of Episodes also has
+    `held`, whether it is held beside a session (episodeAt's), which the library names it by; `drops` are the videos in the drop folders
+    (guideDrops), and `dropUnreadable` whether this Mac's own cannot be looked in; `notes` are her notes on this Mac, read once for the pass.
+    `skipped` is each episode the guide passes over, once, as { e, record, why }: `e` as episodeAt reads it and `record` its record in force,
+    `why` "newer" (a newer brimm-video wrote it), "archived", "left" (she left it alone), "part" (footage for a plan), "before-card" (from
+    before the switch: no answer; counted in `old`) or "older"
     (a version whose hand-off is not the newest under its id, and whose own step is BRIMM Ops' or none); and one with no record that can be
     read, "unreadable", as { e: { name, folder }, record: null }. With `note: false` nothing is written (episodeAt's `note`). With `whole: true`
     Episodes is listed first, and each folder with a record file that is not whole on this Mac (recordsWhole) is set aside in `arriving`, as
@@ -7200,7 +7202,7 @@ export function guidePass(ctx, { note = true, whole = false } = {}) {
     const facts = { ...guideFacts(ctx, e, links, rates, notes, downloads, footageIn), kitReady };
     // A plan that has a part which shows a client says, after its step, which are waiting for the client's agreement.
     const waiting = facts.planned && Array.isArray(facts.planned.waiting) ? facts.planned.waiting.map((label) => `${label} shows a client: it stays out until you say "the client agreed".`) : [];
-    const item = { facts, next: nextFor(facts, notes, ctx.now()), folder: e.folder, record: r, also: [...waiting, ...(facts.checking ? [`${checkSentence(facts.checking)} ${ON_THE_CHECK}`] : []), ...(problemOf.has(r.id) ? [ORIGINALS_PROBLEM(facts.name)] : []), ...(listsOriginal(r) && recordingHeld(links, { folder: e.folder, record: r }) ? [ORIGINALS_SESSION(heldName(r))] : [])] };
+    const item = { facts, next: nextFor(facts, notes, ctx.now()), folder: e.folder, record: r, held: Boolean(e.held), also: [...waiting, ...(facts.checking ? [`${checkSentence(facts.checking)} ${ON_THE_CHECK}`] : []), ...(problemOf.has(r.id) ? [ORIGINALS_PROBLEM(facts.name)] : []), ...(listsOriginal(r) && recordingHeld(links, { folder: e.folder, record: r }) ? [ORIGINALS_SESSION(heldName(r))] : [])] };
     items.push(item);
     episodeOf.set(item, e);
   }
@@ -7213,7 +7215,7 @@ export function guidePass(ctx, { note = true, whole = false } = {}) {
   const own = (item) => !item.next.done && item.next.stage !== "ops";
   const kept = (item) => !item.facts.handoff || newest.get(item.facts.handoff.id) === item || own(item);
   for (const item of items.filter((one) => !kept(one))) skipped.push({ e: episodeOf.get(item), record: item.record, why: "older" });
-  return { items: items.filter(kept), skipped, arriving, drops: drops.videos, old, dropUnreadable: drops.unreadable, access: finding && finding.line && saysInOverview(finding.finding) ? finding.line : "" };
+  return { items: items.filter(kept), skipped, arriving, drops: drops.videos, old, dropUnreadable: drops.unreadable, access: finding && finding.line && saysInOverview(finding.finding) ? finding.line : "", notes };
 }
 
 /** A folder opened in Finder for the guide, as `which` opens QuickTime Player, and said as `what` is, in Finder words (`words`).
@@ -7244,6 +7246,114 @@ function dropWaiting(ctx) {
   }
 }
 
+/** The Mac that keeps what the guide's pass item `item` is of (library window design 5.1, "Each Mac view"): a record's `local.on`, else its
+    `imported.on`; a drop file's drop folder's Mac; "" when none is said. */
+function keeperOf(item) {
+  const r = item.record;
+  if (!r) return item.facts.source && typeof item.facts.source.mac === "string" ? item.facts.source.mac : "";
+  const said = (part) => (part !== null && typeof part === "object" && typeof part.on === "string" ? part.on : "");
+  return said(r.local) || said(r.imported);
+}
+
+/** A drop file's key (library.js dropKey), from its device and inode, as it is in the drop folder of its Mac that guideDrops read it from
+    (`folders`, dropFolders'); null when it is no longer there. */
+function dropKeyOf(ctx, source, folders) {
+  for (const { mac, folder } of folders) {
+    if (mac !== source.mac) continue;
+    const found = ctx.stat(join(folder, source.file));
+    if (found && Number.isFinite(found.dev) && Number.isFinite(found.ino)) return dropKey(found);
+  }
+  return null;
+}
+
+/** A number the record holds, or null for anything else (Review Focus 2: no NaN, no "undefined"). */
+const finiteOr = (n) => (typeof n === "number" && Number.isFinite(n) ? n : null);
+
+/** One row of the library (library window design 5.2 Output), from one item of the guide's pass, built field by field: never from `facts`
+    whole, whose `aliases`, `name` and `source` hold the file's name and a session's own name. It is named by library.js nameOf; its stage is the
+    guide's (`done` for a video she said is finished), from nextFor called again with that name, so that no sentence of the guide can carry
+    another; its Next box is that sentence word for word, or for a finished one videoLines' "<name> is done", and its button, trail and line are
+    library.js's. Another Mac's video is never in Waiting on you (stageOf), and has no button. A row's FILES, HYPERFRAMES, REEL KIT and BRIMM OPS
+    and its actions come with plan L1 Task 11: here they are empty. Its `mac`, the words of its Mac's view, is given by libraryRows once every
+    row is built. */
+function libraryRow(ctx, item, { notes, now, folders }) {
+  const { facts, record } = item;
+  const drop = Boolean(facts.drop);
+  const keeper = keeperOf(item);
+  const plan = !drop && isPlannedRecord(record);
+  const held = !drop && item.held === true;
+  const name = drop ? nameOf({ kind: "drop", video: facts.source.file, bytes: facts.source.bytes }) : nameOf({ kind: plan ? "plan" : "video", record, held });
+  const gated = drop || isLibraryGated(record, { held });
+  const session = !drop && (isSessionRecord(record) || held);
+  const said = { ...facts, name };
+  const next = nextFor(said, notes, now);
+  const id = next.done ? "done" : next.stage;
+  // The Mac it is on when that is not this one: a drop file in another Mac's drop folder, or an episode kept there (guideFacts' onOtherMac).
+  const otherMac = drop ? (facts.drop.here ? "" : facts.mac) : facts.onOtherMac ? facts.mac : "";
+  // The guide's own "it is on that Mac" names the Mac already. BRIMM Ops' step is worded with its hand-off's revision; its day comes with the
+  // BRIMM OPS section's words (plan L1 Task 11).
+  const revision = facts.handoff && Number.isInteger(facts.handoff.revision) ? facts.handoff.revision : undefined;
+  const stage = stageOf(id, otherMac && id !== "on-other-mac" ? { otherMac, revision } : { mac: facts.mac, revision });
+  const kind = drop ? null : recordKind(record);
+  const video = !drop && record.video !== null && typeof record.video === "object" ? record.video : {};
+  const seconds = finiteOr(video.seconds);
+  const rule = LIBRARY_STAGES[id];
+  let lead = "";
+  if (rule.button && rule.button.lead) {
+    try {
+      lead = promptCardFor({ ...said, stage: id }).questions[0].options[0].label;
+    } catch {
+      lead = "";
+    }
+  }
+  return {
+    at: facts.at,
+    keeper,
+    row: {
+      id: drop ? null : record.id,
+      key: drop ? dropKeyOf(ctx, facts.source, folders) : record.id,
+      name,
+      gated,
+      session,
+      tile: tileOf({ gated, session, seconds }),
+      kind: kindWords(kind),
+      seconds,
+      bytes: finiteOr(drop ? facts.source.bytes : video.bytes),
+      recorded: typeof video.recorded === "string" && /^\d{4}-\d{2}-\d{2}$/.test(video.recorded) ? video.recorded : null,
+      mac: "",
+      here: !otherMac,
+      stage,
+      line: lineOf({ stage: stage.words, kind: kindWords(kind, { inLine: true }) }),
+      next: next.done ? { text: videoLines({ facts: said, next })[0], after: "" } : { text: next.text, after: next.after || "" },
+      trail: trailFor(plan ? "plan" : kind === "session" ? "session" : "video", rule.at),
+      button: buttonOf(id, { id: drop ? null : record.id, name, gated, session, here: !otherMac, otherMac, lead, record: drop ? null : record }),
+      actions: [],
+      views: viewsOf({ stage, session }, keeper),
+      files: [],
+      projects: [],
+      reelKit: [],
+      ops: null,
+      problem: null
+    }
+  };
+}
+
+/** The library's rows (library window design 5.1, 5.2; plan L1 Task 10) from the guide's own pass (guidePass): one for each item it guides,
+    a video in a drop folder (whose key is its device and inode; one gone since the pass read it is left out) or an episode, in the list's order
+    (library.js orderRows), and the MACS views (library.js macViews), This Mac first and then each other Mac the rows are kept on, in the order
+    the pass read them. Gives { rows, macs }. What the guide passes over (left alone, parts, newer, before the card, older versions, records that
+    cannot be read or are still arriving) comes with plan L1 Task 12. */
+function libraryRows(ctx, pass) {
+  const now = ctx.now();
+  const notes = pass.notes || readGuideNotes(ctx.home);
+  const folders = dropFolders(ctx);
+  const built = pass.items.map((item) => libraryRow(ctx, item, { notes, now, folders })).filter(({ row }) => row.key !== null);
+  const macs = macViews(built.map(({ keeper }) => keeper), ctx.machine);
+  const macWords = new Map(macs.map(({ id, words }) => [id, words]));
+  const rows = orderRows(built.map(({ at, keeper, row }) => ({ ...row, mac: keeper ? macWords.get(macViewId(keeper)) : "", at }))).map(({ at, ...row }) => row);
+  return { rows, macs };
+}
+
 /** The library's line (library window design 5.2 Output), its shape's version first: { library: 1, …fields }, an error being
     { library: 1, error: { code, words } }. */
 const libraryLine = (fields) => JSON.stringify({ library: 1, ...fields });
@@ -7256,9 +7366,10 @@ const libraryLine = (fields) => JSON.stringify({ library: 1, ...fields });
     else any other entry but a dotfile, in the box's words, and `waiting` null, with no words, when Studio may not look in it. `notes` are the
     lines the guide's overview gives under the drop folder's (overviewLines): that Studio may not look in it, in words that name no folder, and the
     import's own finding (accessFinding). `watch` is the top folders the window watches, the only paths in the line: Episodes, the work folder,
-    the support folder, the exports folder and every drop folder the guide reads (dropFolders). `views` are the sidebar's videos views (library.js
-    VIEWS), each with the number of videos in it. The rows (`videos`), each Mac's view, the other places, the update note and the commit come in
-    later tasks of the plan: `videos` and `places` are empty, `update.ready` false and `studio.commit` null. Its errors, each in library.js
+    the support folder, the exports folder and every drop folder the guide reads (dropFolders). `videos` are the rows (libraryRows), in the
+    list's order; `views` the sidebar's videos views (library.js VIEWS) and then each Mac's (library.js macViews: This Mac first), each with
+    the number of rows in it. A row's details, what the guide passes over, the other places, the update note and the commit come in later tasks
+    of the plan: `places` is empty, `update.ready` false and `studio.commit` null. Its errors, each in library.js
     WORDS: `dropbox` when BRIMM Video's folder is not where the settings say (settings.js rootGone), `episodes` when Episodes is there but cannot
     be listed; runMain gives `settings` and `internal`. Words it does not know get the help, and 2. */
 async function libraryCommand(ctx, rest) {
@@ -7279,7 +7390,8 @@ async function libraryCommand(ctx, rest) {
   }
   const pass = guidePass(ctx, { note: false, whole: true });
   const waiting = dropWaiting(ctx);
-  const videos = [];
+  const { rows: videos, macs } = libraryRows(ctx, pass);
+  const counts = countsOf(videos);
   let free = null;
   try {
     const disk = ctx.statfs(ctx.home);
@@ -7300,7 +7412,7 @@ async function libraryCommand(ctx, rest) {
     disk: { free },
     update: { ready: false },
     drop,
-    views: LIBRARY_VIEWS.map(({ id, words, empty }) => ({ id, words, empty, count: videos.filter((video) => video.views.includes(id)).length })),
+    views: [...LIBRARY_VIEWS.map(({ id, words, empty }) => ({ id, words, empty, count: counts[id] || 0 })), ...macs.map(({ id, words }) => ({ id, words, empty: "", count: counts[id] || 0 }))],
     places: [],
     notes: [...(pass.dropUnreadable ? [LIBRARY_WORDS.dropUnreadable] : []), ...(pass.access ? [pass.access] : [])],
     watch: [...new Set(watch)],

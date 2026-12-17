@@ -516,6 +516,9 @@ describe("library: this Mac's rows and the views", () => {
 
   it("gives a finished video the done stage in Handed off", async () => {
     const t = setup(); manyVideos(t, 5);   // the 5th is handed off
+    // Until she says it is finished, it waits in BRIMM Ops, at its hand-off's revision.
+    const ops = (await libraryOn(t)).line.videos.find((video) => video.id === idOf(4));
+    assert.deepEqual(ops.stage, { id: "ops", words: "Handed off · revision 1 · waiting in BRIMM Ops", view: "handed" });
     writeGuideNotes(t.home, { version: 1, handoffs: {}, finished: { [idOf(4)]: "2026-10-20T09:00:00-05:00" } });
     const { line } = await libraryOn(t);
     const row = line.videos.find((video) => video.id === idOf(4));
