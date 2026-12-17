@@ -89,9 +89,9 @@ describe("the app's windows, version 2.0", () => {
     }
   });
 
-  it("the library window's six kinds of type are each made from the one font studio-check resolves", () => {
+  it("the library window's seven kinds of type are each made from the one font studio-check resolves", () => {
     const fonts = topLevel(setup, "enum LibraryFont");
-    for (const kind of ["heading", "name", "ui", "small", "label", "button"]) {
+    for (const kind of ["heading", "name", "ui", "uiMedium", "small", "label", "button"]) {
       assert.match(fonts, new RegExp(`static let ${kind} = Font\\(LibraryType\\.${kind}\\.font\\)`), kind);
     }
     assert.doesNotMatch(codeOf(fonts), /\.system\(|\.custom\(|italic|bold|semibold/i);

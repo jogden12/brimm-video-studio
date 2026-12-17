@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { buildOf } from "../build.js";
 import { seal } from "../studio-app/vendor.js";
 import { appCopy } from "./app-copy.js";
+import { FONTS, FONT_LICENSES } from "./studio-app-check.js";
 
 const TOOL = fileURLToPath(new URL("..", import.meta.url));
 const VENDOR_JS = join(TOOL, "studio-app", "vendor.js");
@@ -203,11 +204,6 @@ const nodeLines = (force) => {
   const first = force.findIndex((l) => inApp(l).startsWith(`${APP}/Contents/Frameworks/`));
   return first === -1 ? force.slice(0, -1) : force.slice(0, first);
 };
-
-/** The library window's fonts and their licences, as the build copies them from the commit's tool/brand/fonts (library window
-    design, 5.1, "Type"). */
-const FONTS = ["BodoniModa-normal-600.ttf", "JosefinSans-normal-400.ttf", "JosefinSans-normal-500.ttf"];
-const FONT_LICENSES = ["OFL-bodoni-moda.txt", "OFL-josefin-sans.txt"];
 
 /** Asserts that `app` holds exactly the window's fonts in Contents/Resources/Fonts, each the commit's bytes, and their licences. */
 function hasFonts(app, tool) {
@@ -502,6 +498,10 @@ describe("build-app.sh: --print, the refusals and the options", { skip: notAMac 
       const withSign = w.build(...w.needed(out), "--print", "--sign");
       assert.equal(withSign.status, 0, withSign.stdout);
       assert.ok(withSign.stdout.includes(NAME), withSign.stdout);
+      assert.match(withSign.stdout, /^  10\. Each program under node.*hardened runtime/m);
+      const withFake = w.build(...w.needed(out), "--print", "--fake-engine");
+      assert.equal(withFake.status, 0, withFake.stdout + withFake.stderr);
+      assert.match(withFake.stdout, /^  9\. The stand-in engine/m);
       assert.equal(/^codesign /m.test(w.ran()), false);
       assert.equal(/^(ditto|tar) /m.test(w.ran()), false, w.ran());
       assert.equal(existsSync(out), false);

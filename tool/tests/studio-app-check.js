@@ -14,6 +14,12 @@ const STUDIO_APP = fileURLToPath(new URL("../studio-app/", import.meta.url));
 /** The Sources files studio-check is made from, in this order, when they are there. The app's own main.swift is never one of them. */
 const SOURCE_NAMES = ["Core.swift", "State.swift", "Flow.swift", "Agent.swift", "EngineClient.swift", "GuidePDF.swift", "Mover.swift", "Uninstall.swift", "Updates.swift", "Upkeep.swift", "TakeOver.swift", "LibraryType.swift"];
 
+/** The library window's fonts and their licences, as build-app.sh copies them from the commit's tool/brand/fonts into
+    Contents/Resources/Fonts and Contents/Resources/Licenses (library window design, 5.1, "Type"). The build test holds the bundle
+    to these, and the model test asks studio-check to resolve every kind of type from these alone, so both read the one list. */
+export const FONTS = ["BodoniModa-normal-600.ttf", "JosefinSans-normal-400.ttf", "JosefinSans-normal-500.ttf"];
+export const FONT_LICENSES = ["OFL-bodoni-moda.txt", "OFL-josefin-sans.txt"];
+
 /** False, or why the tests that ask studio-check are skipped. swiftc is never run to find out whether it is there. */
 export const noChecker =
   process.platform !== "darwin" ? "studio-check is compiled with swiftc, on a Mac" : !hasXcodeTools() ? "this Mac has no Command Line Tools, so studio-check cannot be compiled" : false;

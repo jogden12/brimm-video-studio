@@ -9,7 +9,7 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { MODULES, check, checkerPath, noChecker, sparkleForTests } from "./studio-app-check.js";
+import { FONTS, MODULES, check, checkerPath, noChecker, sparkleForTests } from "./studio-app-check.js";
 
 const APP_NAME = "BRIMM Video Studio.app";
 const NOT_MOVED = "BRIMM Video Studio could not be moved to your Applications folder. Drag it there in Finder, then open it again.";
@@ -350,11 +350,12 @@ function indexesOf(text, word) {
 /** The fonts folder in tool/brand that the build copies the library window's fonts from. */
 const BRAND_FONTS = fileURLToPath(new URL("../brand/fonts/", import.meta.url));
 
-/** What the library window's six kinds of type must resolve to (library window design, 5.1, "Type"). */
+/** What the library window's seven kinds of type must resolve to (library window design, 5.1, "Type" and "Rows"). */
 const LIBRARY_TYPE = {
   heading: { family: "Bodoni Moda", weight: 600, size: 28 },
   name: { family: "Bodoni Moda", weight: 600, size: 26 },
   ui: { family: "Josefin Sans", weight: 400, size: 16 },
+  uiMedium: { family: "Josefin Sans", weight: 500, size: 16 },
   small: { family: "Josefin Sans", weight: 400, size: 14 },
   label: { family: "Josefin Sans", weight: 500, size: 12 },
   button: { family: "Josefin Sans", weight: 500, size: 14 }
@@ -370,9 +371,9 @@ describe("the library window's fonts", { skip: noChecker }, () => {
   });
 
   it("the three files a build puts in the app are enough", () => {
-    // build-app.sh copies only these into Contents/Resources/Fonts (studio-app-build.test.js holds it to them).
+    // build-app.sh copies only FONTS into Contents/Resources/Fonts (studio-app-build.test.js holds it to the same list).
     const dir = folder();
-    for (const name of ["BodoniModa-normal-600.ttf", "JosefinSans-normal-400.ttf", "JosefinSans-normal-500.ttf"]) copyFileSync(join(BRAND_FONTS, name), join(dir, name));
+    for (const name of FONTS) copyFileSync(join(BRAND_FONTS, name), join(dir, name));
     const fonts = ask("fonts", [dir]);
     for (const [kind, want] of Object.entries(LIBRARY_TYPE)) assert.deepEqual(fonts[kind], { ...want, fromFolder: true }, kind);
   });
