@@ -163,6 +163,14 @@ export function mainState(ctx, { found, record }) {
   const media = videoIn(join(episodeWork(ctx.home, found.name), earlier.name), record);
   return media !== null && !nothingAt(media) ? "whole" : "bare";
 }
+/** The copy for HyperFrames of the episode `found` on this Mac, as the library window's FILES names it ("Copy for HyperFrames") and `reveal … copy`
+    shows it: the video its main project holds while that is whole there (mainState), else the working copy made for it and not yet put into a
+    project (copyIsMade), else "". */
+export function copyForApp(ctx, { found, record }) {
+  if (mainState(ctx, { found, record }) === "whole") return videoIn(join(episodeWork(ctx.home, found.name), (record.app?.projects ?? []).find(isMain).name), record);
+  if (!copyIsMade(ctx, { found, record })) return "";
+  return copyPathsOf(ctx.home, found.name, record, recordingStat(ctx, { folder: found.folder, record })).video;
+}
 /** Whether the episode has its main project on disk in its work folder: the record's project in use under a plain name, and its folder there. */
 export function mainIsOnDisk(ctx, { found, record }) {
   const earlier = (record.app?.projects ?? []).find(isMain);

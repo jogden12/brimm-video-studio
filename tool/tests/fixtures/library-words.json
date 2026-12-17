@@ -112,7 +112,8 @@
     "Make Reel <n> of “<name>”",
     "Video of <day> (<Mac>)",
     "Video of <day>",
-    "Video"
+    "Video",
+    "Shown in Finder: <what>."
   ],
   "window": []
 }

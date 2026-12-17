@@ -85,9 +85,9 @@ import { isMain } from "./is-main.js";
 import { stamp, localDay } from "./shared/text.js";
 import { readEpisode, filesProblems, fileProblems, fileProblemWords, undone, writeEpisode, localStamp, acceptRev, shown as shownAt, claimed, heldElsewhere, heldText, conflictedCopies, conflictedOf, conflictedBy, recordFile, recordNumbers, otherNames, RECORD_DIR, isAnswered, isFromPlan, isPart, isPlannedRecord, shownName, currentReading, answerOf, kindOf as recordKind, namedByFile } from "./episode.js";
 import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess, settingsFile } from "./settings.js";
-import { MATCHED_SESSION, SESSION as SESSION_COMMANDS, SESSION_TAUGHT, gateFor, namesNoEpisode, heldGateFor, printWhy, noFootageWhy, gated, leftAlone, sessionNotCleared, heldName, gatedName, gatedAsOf, withShortId } from "./gate.js";
+import { HELD, MATCHED_SESSION, NOT_FOR_SESSION, SESSION as SESSION_COMMANDS, SESSION_TAUGHT, gateFor, namesNoEpisode, heldGateFor, printWhy, noFootageWhy, gated, leftAlone, sessionNotCleared, heldName, gatedName, gatedAsOf, withShortId } from "./gate.js";
 import { isSeenLine, isZoomName, namesOf, sessionLabel, sizeText, spokenMac, unlabelled, withoutNames } from "./kinds.js";
-import { FOLDER_NAME, nameOf, unreadName } from "./library.js";
+import { FOLDER_NAME, isLibraryGated, nameOf, unreadName } from "./library.js";
 import { aboutLeft, progressFolder, readRates, reporter } from "./progress.js";
 import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, ORIGINALS_SESSION, asSession as recordingHeld, listsOriginal } from "./originals.js";
 import { spawnDetached, startDetached, startWhenReady, runDetached, runningCommand, runningRun, readResult, takeEpisodeLock, releaseEpisodeLock } from "./detached.js";
@@ -136,7 +136,7 @@ import { readGuideNotes, writeGuideNotes } from "./guide-note.js";
 import { STEPS as PROMPT_STEPS, cardFor as promptCardFor, likeCard, notHereLine, notHereList, stepCard } from "./prompts.js";
 import { pageHtml } from "./prompts-page.js";
 import { pageOf, publishLine, stagePage } from "./storyboard-opening.js";
-import { NOT_SET_UP as APP_NOT_SET_UP, KEPT as PROJECT_KEPT, byReelKit, projectDirOf, clipFolders, clipTrouble, clearOpensAfterSpellings, copyAtWork, copyIsMade, footageFailed, guidanceOf, isMain as inUse, mainState, markOpensAfterSpellings, opensAfterSpellingsOf, mediaOf, needsName, notWholeYet, openByItself, openInApp, plainName, projectOnAnotherMac, waitsForSpellings, whenReadyLockOf } from "./app.js";
+import { NOT_SET_UP as APP_NOT_SET_UP, KEPT as PROJECT_KEPT, byReelKit, projectDirOf, clipFolders, clipTrouble, clearOpensAfterSpellings, copyAtWork, copyForApp, copyIsMade, footageFailed, guidanceOf, isMain as inUse, mainState, markOpensAfterSpellings, opensAfterSpellingsOf, mediaOf, needsName, notWholeYet, openByItself, openInApp, plainName, projectOnAnotherMac, waitsForSpellings, whenReadyLockOf } from "./app.js";
 import { VOICEOVER, projectCues } from "./project.js";
 import { openVoiceProject, voiceProjectWhy } from "./explainer.js";
 import { NAME_ASK, reelNameCard, reelSuggestion } from "./project-names.js";
@@ -241,6 +241,11 @@ export const HELP = `The command line for episodes on this Mac. Claude runs it f
                                         on this Mac yet is read here only with --here, which brings it all over first
   node edit.js leave "<video>"          leave a video that is not for BRIMM Video Studio: it is not asked about again
   node edit.js which "<video>"          open the video in QuickTime Player on this Mac, to see which one it is
+  node edit.js reveal "<video>" [recording|original|copy|final]
+                                        show in Finder its recording (when no role is given), its original in Original
+                                        files, its copy for HyperFrames or its hand-off, as the library window's Show in
+                                        Finder asks: on a Mac whose lock is open, a copy named by its name. Never for a
+                                        session, cleared or not, or a video the gate holds
   node edit.js teachings "<session>" [--transcript-only]
                                         her answer for a client or group session: its teachings, which Claude reads once,
                                         detached, only once Jason has turned teachings on for this Mac; or with
@@ -6288,6 +6293,66 @@ export async function whichCommand(ctx, rest) {
   return 0;
 }
 
+/** HELP's lines for `command`: from its "  node edit.js <command> " line to the next command's. */
+function helpOf(command) {
+  const lines = HELP.split("\n");
+  const at = lines.findIndex((line) => line.startsWith(`  node edit.js ${command} `));
+  const end = lines.findIndex((line, i) => i > at && line.startsWith("  node edit.js "));
+  return lines.slice(at, end < 0 ? undefined : end).join("\n");
+}
+
+/** The files `reveal` shows, by their role in the library window's FILES (library.js ROLES; RUNNABLE's "<role>"): what it says each is, of
+    the video called `name`; its path on this Mac, or "" when the record has none; and whether it is a video, which an open-lock Mac shows
+    as a clone, made only of one whole here (as `which` and the guide's video to post). */
+const REVEALS = Object.freeze({
+  recording: { what: (name) => `the recording of ${name}`, path: (ctx, found, record) => recordingAt(ctx, { folder: found.folder, record }), video: true },
+  original: { what: (name) => `the original of ${name}`, path: (ctx, found, record) => (listsOriginal(record) ? fileAt(ctx, { folder: found.folder, record }, `${ORIGINALS_FOLDER}/${record.video.file}`) : ""), video: true },
+  copy: { what: (name) => `the copy of ${name} for HyperFrames`, path: (ctx, found, record) => copyForApp(ctx, { found, record }), video: true },
+  final: {
+    what: (name) => `the hand-off of ${name}`,
+    path: (ctx, found, record) => {
+      const rel = record.finished && typeof record.finished === "object" ? record.finished.handoff : undefined;
+      return typeof rel === "string" && rel !== "" ? fileAt(ctx, { folder: found.folder, record }, rel) : "";
+    },
+    video: false
+  }
+});
+
+/** `reveal "<video>" [recording|original|copy|final]`: the library window's Show in Finder (library window design 5.4). Finder is shown the
+    file by this command, so the window never holds a path. The recording when no role is given. It follows reveal.js's rule (R12) through
+    showInFinder: a strict-lock Mac reveals the file itself; an open-lock Mac a copy of it named by the video's name, in
+    ~/BRIMM Video Work/shown/<its id>/, and says cantOpen when that copy cannot be made (a video not whole here is never cloned).
+    - It is in no gate list, so the gate refuses every video it holds, in its own words (as `free`).
+    - It refuses, too, every record the library holds as gated (library.js isLibraryGated), which the gate lets through: a session, cleared or
+      not, in NOT_FOR_SESSION's words; a video held beside a session in HELD's; any other in the gate's. Nothing of such a video is shown.
+    - It names the video as the library does (library.js nameOf), and says only what it showed: never a path.
+    - A role it does not know, more words or a flag say its lines of HELP and end with 2. A file the record does not have, or one not on this
+      Mac, is refused, by what it is. */
+async function reveal(ctx, rest) {
+  const { words, flags } = flagsOf(rest, []);
+  const [said, role = "recording", ...more] = words;
+  if (Object.keys(flags).length || more.length || !Object.hasOwn(REVEALS, role)) {
+    ctx.say(helpOf("reveal"));
+    return 2;
+  }
+  const got = episodeFor(ctx, said === undefined ? [] : [said], { newerEnds: 1 });
+  if (!got.found) return got.code;
+  const { found, record } = got;
+  const held = Boolean(found.held);
+  if (isLibraryGated(record, { held, part: isPart(record) })) return refuse(ctx, recordKind(record) === "session" ? NOT_FOR_SESSION : held ? HELD : gateFor("reveal", record) || NOT_FOR_SESSION);
+  const name = nameOf({ kind: "video", record, held });
+  const { what, path: pathOf, video } = REVEALS[role];
+  const path = pathOf(ctx, found, record);
+  if (!path || !existsSync(path)) return refuse(ctx, `${capital(what(name))} is not on this Mac: ask Jason.`);
+  const clone = video ? (from, to) => {
+    if (!ctx.isWhole(from)) throw new Error("it is not whole on this Mac");
+    cloneWhole(ctx, from, to);
+  } : undefined;
+  if (!(await showInFinder(ctx, { record, label: name, path, clone }))) return refuse(ctx, cantOpen(name));
+  ctx.say(`Shown in Finder: ${what(name)}.`);
+  return 0;
+}
+
 // --- A client or group session's teachings (spec 2026-10-22, sections 2, 3 and 8) ---
 
 const READINGS_OFF = "Readings are off on this Mac: ask Jason.";
@@ -7664,7 +7729,7 @@ async function joinCommand(ctx, rest) {
 
 /** The commands, by the word a person's request is run with. `read` is a detached run's alone (`kind` and `teachings` start it),
     and so are `workcopy` (`kind` and `app` start it) and `join` (`plan … join` starts it): all three are in no help. */
-const COMMANDS = { episodes: (ctx) => episodes(ctx), guide: guideCommand, prompts: promptsCommand, kind: kindCommand, leave: leaveCommand, which: whichCommand, read, workcopy, join: joinCommand, open, app, bring, status, retry, look, name, title, reel, reels, ask, finish, show, behind: (ctx) => behind(ctx), update: updateCommand, resolve: resolveConflict, free, spell, graphic, teachings: teachingsCommand, principles, ideas, refs, plan, footage, reelkit: (ctx, rest) => reelkitCommand(ctx, rest, { help: HELP, episodeFor, save }), restyle };
+const COMMANDS = { episodes: (ctx) => episodes(ctx), guide: guideCommand, prompts: promptsCommand, kind: kindCommand, leave: leaveCommand, which: whichCommand, reveal, read, workcopy, join: joinCommand, open, app, bring, status, retry, look, name, title, reel, reels, ask, finish, show, behind: (ctx) => behind(ctx), update: updateCommand, resolve: resolveConflict, free, spell, graphic, teachings: teachingsCommand, principles, ideas, refs, plan, footage, reelkit: (ctx, rest) => reelkitCommand(ctx, rest, { help: HELP, episodeFor, save }), restyle };
 /** The commands' names. Sallie's skill runs only these (tests/studio.test.js). */
 export const COMMAND_NAMES = Object.keys(COMMANDS);
 

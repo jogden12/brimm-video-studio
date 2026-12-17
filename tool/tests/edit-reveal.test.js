@@ -6,7 +6,7 @@
 // is never opened.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { HELP, editMain } from "../edit.js";
 import { newEpisode, recordFile, recordText } from "../episode.js";
@@ -248,6 +248,11 @@ describe("reveal", () => {
       assert.deepEqual([r.code, r.said, revealedPaths(t)], [1, [`"Too many SKUs" is a planned video, and it isn't made from its footage yet.`], []]);
       t.done();
     });
+  });
+
+  it("says what it showed in a line of the library's approval list", () => {
+    const words = JSON.parse(readFileSync(new URL("./fixtures/library-words.json", import.meta.url), "utf8"));
+    assert.ok(words.engine.includes("Shown in Finder: <what>."), "the approval list holds reveal's line");
   });
 
   it("says the help, and ends with 2, with no words", async () => {
