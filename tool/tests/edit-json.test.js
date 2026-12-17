@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HELP, editMain } from "../edit.js";
@@ -110,6 +111,17 @@ describe("editMain --json", () => {
     const reply = replyOf(await on(t.ctx.deps, "--json"));
     assert.deepEqual([reply.code, reply.words], [2, [HELP]]);
     t.done();
+  });
+  it("run as a program, says a refused home as one line too, and ends 2", () => {
+    const EDIT_JS = fileURLToPath(new URL("../edit.js", import.meta.url));
+    const run = (...argv) => spawnSync(process.execPath, [EDIT_JS, ...argv], { env: { ...process.env, BRIMM_VIDEO_HOME: "not-a-whole-path", CLAUDECODE: "" }, encoding: "utf8" });
+    const json = run("episodes", "--json");
+    assert.equal(json.status, 2);
+    const lines = json.stdout.split("\n").filter(Boolean);
+    assert.equal(lines.length, 1);
+    assert.deepEqual(JSON.parse(lines[0]), { ok: false, code: 2, words: ["BRIMM_VIDEO_HOME must be a whole path: not-a-whole-path."], ask: null });
+    const plain = run("episodes");
+    assert.deepEqual([plain.status, plain.stdout], [2, "BRIMM_VIDEO_HOME must be a whole path: not-a-whole-path.\n"]);
   });
   it("leaves a run without --json as it was", async () => {
     const { t } = episode(RAW);

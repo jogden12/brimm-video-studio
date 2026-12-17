@@ -139,6 +139,7 @@ import { NOT_SET_UP as APP_NOT_SET_UP, KEPT as PROJECT_KEPT, byReelKit, projectD
 import { VOICEOVER, projectCues } from "./project.js";
 import { openVoiceProject, voiceProjectWhy } from "./explainer.js";
 import { NAME_ASK, reelNameCard, reelSuggestion } from "./project-names.js";
+import { PROMPT_CARD, jsonReply, takeJson } from "./json-reply.js";
 import { REEL_COPY_KINDS, madeInApp, makeOneWords, notMadeYet, openReelInApp, openReelWords, reelAsked, reelNotWholeYet, reelStretch, reelWhy } from "./app-reel.js";
 import { historyTail, mainProjectDir, toldTurns, turnTime, versionsOf, whatHappened } from "./app-history.js";
 import { recordingPlacementsIn, timelineTranscript } from "./on-timeline.js";
@@ -7292,8 +7293,6 @@ export async function guideCommand(ctx, rest) {
   return 0;
 }
 
-/** What a prompt card is printed after, as the guide's card is after NEXT_CARD: her skill asks the JSON after it word for word. */
-const PROMPT_CARD = "Prompt card: ";
 /** What `prompts page` says once the guide is staged for the side panel, before the line for her chat with its publish (publishLine). */
 const PAGE_READY = "The guide is ready for the side panel.";
 /** Her guide as a page in her folder (storyboard-opening.js stagePage): one page, by its slug, so that it goes to the same page each time. */
@@ -7672,8 +7671,22 @@ const COMMANDS = { episodes: (ctx) => episodes(ctx), guide: guideCommand, prompt
 export const COMMAND_NAMES = Object.keys(COMMANDS);
 
 /** What `node edit.js` does. Resolves 0 when it did what it was asked, 1 when it refused or something failed, and 2 when it
-    was asked wrongly or this Mac is not set up. */
+    was asked wrongly or this Mac is not set up.
+    With `--json` anywhere in its words (json-reply.js; library window design 5.2), the command runs without that word and says nothing
+    as it goes: what it would have said, the refusals and the line for a Mac with no settings among them, is said once at the end, as one
+    line of JSON, { ok, code, words, ask } (jsonReply), and `ctx.json` is true meanwhile. It ends with the command's own code. */
 export async function editMain(argv, deps = {}) {
+  const taken = takeJson(argv);
+  if (!taken.json) return runMain(argv, deps, false);
+  const say = deps.say || ((line) => process.stdout.write(`${line}\n`));
+  const lines = [];
+  const code = await runMain(taken.argv, { ...deps, say: (line) => lines.push(line) }, true);
+  say(JSON.stringify(jsonReply(lines, code)));
+  return code;
+}
+
+/** editMain's work, for `argv` without `--json`; `json` is whether it was given. */
+async function runMain(argv, deps, json) {
   const say = deps.say || ((line) => process.stdout.write(`${line}\n`));
   const [command, ...rest] = argv;
   if (command === "--help" || command === "-h") {
@@ -7703,7 +7716,7 @@ export async function editMain(argv, deps = {}) {
   }
   // The command and its words are on ctx, so that findEpisode, which every command finds its episode by, asks the gate (gate.js)
   // before the command goes on: the folder a detached run is given by `--now` is found by it too.
-  const ctx = { ...made, asked: { command, words: rest } };
+  const ctx = { ...made, asked: { command, words: rest }, json };
   // While an update of BRIMM Video Studio is under way no command starts (busy.js), but `behind`, `update` and a second half: a run
   // Studio started itself (`--now`, `app --when-ready`), outside Claude Code, which holds a lock that the update waits for. A detached
   // run is started without CLAUDECODE (detached.js spawnDetached), and a chat can type `--now`.
@@ -7741,13 +7754,14 @@ if (isMain(import.meta.url)) {
   const refusedHome = homeRefusal();
   const open = !refusedHome && effectiveLock(readSettings(homeOf({})).settings ?? null) === "open";
   const sandboxed = open ? sandboxedWhy({ env: process.env, pid: process.pid, spawn: spawnSync }) : "";
-  if (refusedHome) {
-    process.stdout.write(`${refusedHome}\n`);
-    process.exitCode = 2;
-  } else if (sandboxed) {
-    process.stdout.write(`${sandboxed}\n`);
-    process.exitCode = 1;
-  } else {
+  // A refusal here is said as editMain says it: as one line of JSON under `--json`.
+  const refuseWith = (line, code) => {
+    process.stdout.write(`${takeJson(process.argv.slice(2)).json ? JSON.stringify(jsonReply([line], code)) : line}\n`);
+    process.exitCode = code;
+  };
+  if (refusedHome) refuseWith(refusedHome, 2);
+  else if (sandboxed) refuseWith(sandboxed, 1);
+  else {
     editMain(process.argv.slice(2)).then((code) => {
       process.exitCode = code;
     });
