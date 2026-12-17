@@ -145,7 +145,7 @@ describe("the stage table", () => {
   });
 
   it("uses only words in the approval list", () => {
-    assert.equal(APPROVAL.status, "draft for Jason's approval");
+    assert.equal(APPROVAL.status, "approved by Jason word for word, 17 Dec 2026");
     assert.ok(Array.isArray(APPROVAL.window));
     for (const id of Object.keys(STAGES)) {
       assert.ok(ENGINE.has(wordsOf(id)), `${id}'s words "${wordsOf(id)}" are in the approval list`);
@@ -509,6 +509,7 @@ describe("the library's notes", () => {
       const [note] = notesOf({ finding, ...opts });
       assert.equal(typeof note, "string", JSON.stringify(finding));
       assert.doesNotMatch(note, /›|\/|~|Library|Logs|launchctl|ZZCLIENTZZ/, note);
+      assert.doesNotMatch(note, /\(Jason:|EACCES|\bnode\b/, note); // Jason, 17 Dec: no aside for him in her window
     }
   });
 
