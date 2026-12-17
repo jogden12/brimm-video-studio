@@ -102,7 +102,7 @@ import { BRINGING, REEL_KEY, SAY_AGAIN, exportAgainWords, keepOldWords, nextHand
 import { checkingNow, problemFlagged } from "./finish-check.js";
 import { endedSinceYes, endedWithoutHandoff } from "./finish-ended.js";
 import { handoffIn, videoSeconds } from "./finish-time.js";
-import { DOWNLOADS_UNREADABLE, NEVER_OPENED, downloadsOnce, exportsFound, exportsUnreadable, lookForExports, readRegular } from "./exports.js";
+import { DOWNLOADS_UNREADABLE, LOCAL_ZONE, NEVER_OPENED, downloadsOnce, exportsFound, exportsUnreadable, lookForExports, readRegular } from "./exports.js";
 import { mainWordsSaid, projectWords, projectWordsIn, reelTitleAsk } from "./on-screen.js";
 import { videoClock } from "./video-clock.js";
 import { timelineAt } from "./clock.js";
@@ -7480,16 +7480,19 @@ function libraryDetails(ctx, e, record, pass) {
   // What `finish` would take now, and when each part was exported, for HYPERFRAMES: looked for only for a video the library does not hold,
   // with a project whose folder is on this Mac, in the pass's one listing of Downloads.
   const exported = new Map();
+  // The day of a moment, in this Mac's zone (ctx.deps.zone, as the exports were read: exports.js beganAt), never the process's.
+  const zone = ctx.deps.zone || LOCAL_ZONE;
+  const dayOf = (ms) => dayWords(zone.text(ms).slice(0, 10));
   const projects = Array.isArray(record.app?.projects) ? record.app.projects : [];
   if (!e.gated && projects.length) {
     try {
-      const seen = exportsFound({ home: ctx.home, exports: exportsFolderOf(ctx.settings, ctx.home), name: e.name, record, zone: ctx.deps.zone, readdir: ctx.deps.readdir, listDownloads: pass.downloads, listExports: pass.downloads.exports });
+      const seen = exportsFound({ home: ctx.home, exports: exportsFolderOf(ctx.settings, ctx.home), name: e.name, record, zone, readdir: ctx.deps.readdir, listDownloads: pass.downloads, listExports: pass.downloads.exports });
       if (seen.input.parts.some((part) => part.here)) {
         if (seen.unreadable || seen.exportsUnreadable) {
           files.push(fileRow("exports", { place: null }));
         } else {
           const taken = lookForExports(seen.input, {}).parts.filter((part) => part.video);
-          for (const part of taken) exported.set(part.key, dayWords(localStamp(new Date(part.video.began ? part.video.began.ms : part.video.mtimeMs))));
+          for (const part of taken) exported.set(part.key, dayOf(part.video.began ? part.video.began.ms : part.video.mtimeMs));
           if (taken.length) files.push(fileRow("exports", { place: taken.every((part) => part.video.where === "Downloads") ? "downloads" : "here", bytes: taken.reduce((sum, part) => sum + part.video.bytes, 0) }));
         }
       }
@@ -7508,7 +7511,7 @@ function libraryDetails(ctx, e, record, pass) {
   // A part handed off says when the export it took was made, unless this Mac saw a newer one.
   for (const [key, part] of Object.entries(done && done.parts !== null && typeof done.parts === "object" ? done.parts : {})) {
     const p = projects.find((project) => project && project.key === key && project.name === part?.project);
-    if (p && !exported.has(key) && part.source && Number.isFinite(part.source.mtimeMs)) exported.set(key, dayWords(localStamp(new Date(part.source.mtimeMs))));
+    if (p && !exported.has(key) && part.source && Number.isFinite(part.source.mtimeMs)) exported.set(key, dayOf(part.source.mtimeMs));
   }
   const work = episodeWork(ctx.home, e.name);
   const openable = (p) => {
