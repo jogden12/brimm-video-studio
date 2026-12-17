@@ -370,8 +370,9 @@ describe("the buttons", () => {
   });
 
   it("never offers Open in HyperFrames for a gated or another Mac's video", () => {
-    assert.deepEqual(buttonOf("open-app", facts()), { do: "run", label: "Open in HyperFrames", run: ["app", ANSWERED.id, "--json"] });
-    assert.deepEqual(buttonOf("in-app", facts()), { do: "run", label: "Open in HyperFrames", run: ["app", ANSWERED.id, "--json"] });
+    // A run carries the sentence the window copies instead when its reply asks her something (5.4: `app` asking a project's name).
+    assert.deepEqual(buttonOf("open-app", facts()), { do: "run", label: "Open in HyperFrames", run: ["app", ANSWERED.id, "--json"], say: "Open “Holiday hours” in HyperFrames" });
+    assert.deepEqual(buttonOf("in-app", facts()), { do: "run", label: "Open in HyperFrames", run: ["app", ANSWERED.id, "--json"], say: "Open “Holiday hours” in HyperFrames" });
     for (const id of ["open-app", "in-app"]) {
       assert.deepEqual(buttonOf(id, facts({ gated: true, name: ANSWERED.label })), { do: "say", label: "Talk to Claude", say: "What's next for “Video of 12 Dec, 10:42 (Mac Studio)”?" }, `${id}, gated`);
       assert.equal(buttonOf(id, facts({ otherMac: "Mac Studio" })), null, `${id}, another Mac's`);
@@ -384,7 +385,7 @@ describe("the buttons", () => {
 
   it("says Open “<name>” in HyperFrames for a video still named by its file", () => {
     assert.deepEqual(buttonOf("open-app", facts({ id: BY_FILE.id, name: "IMG_1234", record: BY_FILE })), { do: "say", label: "Open in HyperFrames", say: "Open “IMG_1234” in HyperFrames" });
-    assert.deepEqual(buttonOf("ops", facts()), { do: "run", label: "Open BRIMM Ops", run: ["guide", "ops", "--json"] });
+    assert.deepEqual(buttonOf("ops", facts()), { do: "run", label: "Open BRIMM Ops", run: ["guide", "ops", "--json"], say: "What's next for “Holiday hours”?" });
   });
 
   it("gives only runs the window may run", () => {
@@ -392,7 +393,8 @@ describe("the buttons", () => {
       for (const over of [{}, { record: BY_FILE }, { gated: true }, { session: true }, { here: false }]) {
         const button = buttonOf(id, facts(over));
         if (button?.do === "run") assert.ok(mayRun(button.run), `${id}: ${button.run.join(" ")}`);
-        if (button) assert.ok(button.do === "run" ? Array.isArray(button.run) && !("say" in button) : typeof button.say === "string" && button.say && !("run" in button), id);
+        // A run carries a sentence too, which the window copies when the command's reply asks her something (5.4); a sentence runs nothing.
+        if (button) assert.ok(button.do === "run" ? Array.isArray(button.run) && typeof button.say === "string" && button.say !== "" : typeof button.say === "string" && button.say && !("run" in button), id);
       }
     }
   });
@@ -679,11 +681,14 @@ describe("a row's details", () => {
   });
 
   it("plays through which --copy-only, and shows in Finder only the roles reveal takes", () => {
-    assert.deepEqual(playAction(ID), { do: "run", label: "Play", run: ["which", ID, "--copy-only", "--json"] });
+    assert.deepEqual(playAction(ID, "Holiday hours"), { do: "run", label: "Play", run: ["which", ID, "--copy-only", "--json"], say: "What's next for “Holiday hours”?" });
     assert.deepEqual(REVEAL_ROLES, ["recording", "original", "copy", "final"]);
-    for (const role of REVEAL_ROLES) assert.ok(mayRun(revealAction(ID, role).run), role);
-    for (const role of ["words", "exports", "record"]) assert.throws(() => revealAction(ID, role), role);
-    assert.ok(mayRun(playAction(ID).run));
+    for (const role of REVEAL_ROLES) {
+      assert.ok(mayRun(revealAction(ID, role, "Holiday hours").run), role);
+      assert.equal(revealAction(ID, role, "Holiday hours").say, "What's next for “Holiday hours”?", role);
+    }
+    for (const role of ["words", "exports", "record"]) assert.throws(() => revealAction(ID, role, "Holiday hours"), role);
+    assert.ok(mayRun(playAction(ID, "Holiday hours").run));
   });
 
   it("lists the projects, the main video first and the Reels by number, and offers a suggested Reel not made", () => {
@@ -693,12 +698,12 @@ describe("a row's details", () => {
     };
     const rows = projectRows({ record, id: ID, name: "Holiday hours", exported: new Map([["main", "15 Dec"]]), openable: (p) => p.name === "M" });
     assert.deepEqual(rows, [
-      { words: "Main video, exported 15 Dec", action: { do: "run", label: "Open", run: ["app", ID, "--json"] } },
+      { words: "Main video, exported 15 Dec", action: { do: "run", label: "Open", run: ["app", ID, "--json"], say: "Open “Holiday hours” in HyperFrames" } },
       { words: "Reel 1 suggested by Claude, not made", action: { do: "say", label: "Make this Reel…", say: "Make Reel 1 of “Holiday hours”" } },
       { words: "Reel 2", action: null }
     ]);
     const reelOpen = projectRows({ record, id: ID, name: "Holiday hours", openable: () => true });
-    assert.deepEqual(reelOpen[2], { words: "Reel 2", action: { do: "run", label: "Open", run: ["app", ID, "reel", "2", "--json"] } });
+    assert.deepEqual(reelOpen[2], { words: "Reel 2", action: { do: "run", label: "Open", run: ["app", ID, "reel", "2", "--json"], say: "Open “Holiday hours” in HyperFrames" } });
     for (const row of reelOpen) if (row.action && row.action.do === "run") assert.ok(mayRun(row.action.run), row.action.run.join(" "));
     // A video still named by its file is opened by her chat, which asks its name first.
     assert.deepEqual(projectRows({ record, id: ID, name: "Holiday hours", openable: () => true, named: false })[0].action, { do: "say", label: "Open", say: "Open “Holiday hours” in HyperFrames" });

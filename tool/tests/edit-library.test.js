@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { writeAccess } from "../access.js";
 import { UPDATING, markUpdating } from "../busy.js";
@@ -20,6 +20,9 @@ import { downloadsFolder, episodeFilesFolder, episodeWork, statusFileName, workF
 import { setup, episodeAs, otherMac } from "./episodes.js";
 import { idOf, manyVideos, snapshotOf, timeGuidePass } from "./library-world.js";
 import { watched } from "./watched-fs.js";
+
+/** The lines Jason approves, word for word (tests/fixtures/library-words.json). */
+const APPROVAL = new Set(JSON.parse(readFileSync(new URL("./fixtures/library-words.json", import.meta.url), "utf8")).engine);
 
 describe("300 made-up videos", () => {
   it("the guide pass that library is built on reads them within the loose bound", async () => {
@@ -625,7 +628,7 @@ describe("library: a row's details", () => {
     const seen = (await libraryOn(t)).line.videos.find((video) => video.id === idOf(3));
     const found = seen.files.find((file) => file.role === "exports");
     assert.deepEqual([found.words, found.place, found.where, found.cloud, found.bytes, found.actions], ["Exports", "downloads", "Downloads", false, 9, []]);
-    assert.deepEqual(seen.projects, [{ words: "Main video, exported 20 Oct", action: { do: "run", label: "Open", run: ["app", idOf(3), "--json"] } }]);
+    assert.deepEqual(seen.projects, [{ words: "Main video, exported 20 Oct", action: { do: "run", label: "Open", run: ["app", idOf(3), "--json"], say: `Open “${seen.name}” in HyperFrames` } }]);
     // The import noted that this Mac refused it Downloads; and Downloads now refuses this pass too.
     writeAccess(t.home, { version: 1, places: { downloads: { state: "refused", folder: downloads, at: t.now() } }, looking: null, told: {} });
     const readdir = (path, ...rest) => {
@@ -711,7 +714,7 @@ describe("library: a row's details", () => {
     const now = Object.fromEntries(again.files.map((file) => [file.role, file]));
     assert.deepEqual([now.recording.place, now.recording.where, now.recording.bytes], ["here", "This Mac", 300]);
     assert.deepEqual([now.words.place, now.words.where, now.words.bytes], ["here", "This Mac", 60]);
-    assert.deepEqual(again.actions, [{ do: "run", label: "Play", run: ["which", kept.record.id, "--copy-only", "--json"] }]);
+    assert.deepEqual(again.actions, [{ do: "run", label: "Play", run: ["which", kept.record.id, "--copy-only", "--json"], say: "What's next for “Kept here”?" }]);
     t.done();
   });
 
@@ -723,13 +726,13 @@ describe("library: a row's details", () => {
     const isWhole = (path) => !path.endsWith("Talk 3.mp4");
     const { line } = await libraryOn(t, ["library"], { isWhole });
     const byId = Object.fromEntries(line.videos.filter((v) => v.id).map((v) => [v.id, v]));
-    assert.deepEqual(byId[idOf(1)].actions, [{ do: "run", label: "Play", run: ["which", idOf(1), "--copy-only", "--json"] }]);
+    assert.deepEqual(byId[idOf(1)].actions, [{ do: "run", label: "Play", run: ["which", idOf(1), "--copy-only", "--json"], say: `What's next for “${byId[idOf(1)].name}”?` }]);
     assert.deepEqual(byId[idOf(2)].actions, [], "not whole here");
     const online = byId[idOf(2)].files.find((file) => file.role === "recording");
     assert.deepEqual([online.place, online.where, online.cloud], ["dropbox", "Dropbox", true]);
     assert.deepEqual(byId[ids.plan].actions, [], "a plan has no recording");
     // A gated video plays too, through `which --copy-only`, which names it by its label.
-    for (const id of [ids.session, ids.waiting, ids.held]) assert.deepEqual(byId[id].actions, [{ do: "run", label: "Play", run: ["which", id, "--copy-only", "--json"] }], id);
+    for (const id of [ids.session, ids.waiting, ids.held]) assert.deepEqual(byId[id].actions, [{ do: "run", label: "Play", run: ["which", id, "--copy-only", "--json"], say: `What's next for “${byId[id].name}”?` }], id);
     assert.deepEqual(line.videos.find((v) => v.id === null).actions, [], "a drop file has no details");
     let runs = 0;
     for (const video of line.videos) {
@@ -737,6 +740,9 @@ describe("library: a row's details", () => {
         assert.ok(action.do === "run" || action.do === "say", `${video.name}, ${at}: ${JSON.stringify(action)}`);
         if (action.do === "run") {
           assert.ok(mayRun(action.run), `${video.name}, ${at}: ${action.run.join(" ")} is runnable`);
+          // Every run carries the sentence the window copies when its reply asks her something (5.4), naming the row as the row does.
+          assert.ok(typeof action.say === "string" && action.say.includes(`“${video.name}”`), `${video.name}, ${at}: ${JSON.stringify(action)}`);
+          assert.ok(APPROVAL.has(action.say.split(video.name).join("<name>")), `${video.name}, ${at}: "${action.say}" is on the approval list`);
           runs += 1;
         } else {
           assert.equal(typeof action.say, "string");
@@ -758,7 +764,7 @@ describe("library: a row's details", () => {
         for (const action of file.actions) {
           assert.ok(REVEAL_ROLES.includes(file.role), `${video.name}: Show in Finder on ${file.role}`);
           assert.equal(video.gated, false, `${video.name} is gated`);
-          assert.deepEqual(action, { do: "run", label: "Show in Finder", run: ["reveal", video.id, file.role, "--json"] });
+          assert.deepEqual(action, { do: "run", label: "Show in Finder", run: ["reveal", video.id, file.role, "--json"], say: `What's next for “${video.name}”?` });
           shown.push(`${video.id} ${file.role}`);
         }
         if (["words", "exports", "record"].includes(file.role)) assert.deepEqual(file.actions, [], `${video.name}'s ${file.role}`);
@@ -796,7 +802,7 @@ describe("library: a row's details", () => {
     const { line } = await libraryOn(t);
     const row = line.videos.find((video) => video.id === reels.record.id);
     assert.deepEqual(row.projects, [
-      { words: "Main video", action: { do: "run", label: "Open", run: ["app", reels.record.id, "--json"] } },
+      { words: "Main video", action: { do: "run", label: "Open", run: ["app", reels.record.id, "--json"], say: "Open “Reels” in HyperFrames" } },
       { words: "Reel 1 suggested by Claude, not made", action: { do: "say", label: "Make this Reel…", say: "Make Reel 1 of “Reels”" } },
       { words: "Reel 2", action: null }
     ]);
