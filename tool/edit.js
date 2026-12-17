@@ -7183,7 +7183,7 @@ function guideItems(ctx) {
     before the switch: no answer; counted in `old`) or "older"
     (a version whose hand-off is not the newest under its id, and whose own step is BRIMM Ops' or none; with the `item` the guide made of it,
     its facts and its own step, for the library's row of it); and one with no record that can be
-    read, "unreadable", as { e: { name, folder }, record: null }. With `note: false` nothing is written (episodeAt's `note`). With `whole: true`
+    read, "unreadable", as { e: { name, folder }, record: null, code }, `code` readEpisode's ("NONE" for a folder with no whole record). With `note: false` nothing is written (episodeAt's `note`). With `whole: true`
     Episodes is listed first, and each folder with a record file that is not whole on this Mac (recordsWhole) is set aside in `arriving`, as
     { name, folder }: nothing of it is read, by this pass, its links (finish.js linksOf), the parts of the plans (footage.js partsReader) or the
     look for the episode that holds a dropped video (filing.js holdingEpisode). `downloads` is the pass's one listing of Downloads (and its
@@ -7229,7 +7229,7 @@ export function guidePass(ctx, { note = true, whole = false } = {}) {
     const why = !r ? "unreadable" : e.newer ? "newer" : r.archived ? "archived" : leftAlone(r) ? "left" : isPart(r) ? "part" : r.answer === null || typeof r.answer !== "object" ? "before-card" : "";
     if (why === "before-card") old += 1;
     if (why) {
-      skipped.push(r ? { e, record: r, why } : { e: { name: e.name, folder: e.folder }, record: null, why });
+      skipped.push(r ? { e, record: r, why } : { e: { name: e.name, folder: e.folder }, record: null, why, code: e.read.code });
       continue;
     }
     const facts = { ...guideFacts(ctx, e, links, rates, notes, downloads, footageIn), kitReady };
@@ -7648,9 +7648,11 @@ function ownRow({ id = null, key, name, gated = true, plain = gated, session = f
     - an older version of a handed-off video (`older`): libraryRow's row of the guide's own item of it, its stage its own, in no lifecycle view;
     - a record a newer Studio made: in All and its Mac's view alone, named only by its folder's day and its Mac (nameOf's "unread"), since its
       label is one this Studio cannot read, with no Next box (Appendix A gives "Ask Jason." only to a record that can't be read);
-    - a folder whose record can't be read, Waiting on you, named by its day and its Mac, "Ask Jason.", keyed "u-" and the dropKey of the folder;
+    - a folder whose record can't be read, Waiting on you, named by its day and its Mac, "Ask Jason.", keyed "u-" and the dropKey of the folder:
+      one that can't be listed, one whose record files are there and none can be read, and one whose conflicted copies leave nothing in force;
       a stray file in Episodes, which is no folder, is no row;
-    - a folder whose record is not whole yet, In progress, named by its day and its Mac, keyed by arrivingKey; nothing of it is read.
+    - a folder whose record is not whole yet, and one with no record yet (no record file at all: an import still under way, a folder Dropbox
+      brought before its record, a folder made by hand), In progress, named by its day and its Mac, keyed by arrivingKey; nothing more of it is read.
     A footage part is no row, but is listed in its plan's (libraryRow's `parts`), and an archived video is not listed in L1. `known` are the
     Macs Studio knows (knownMacsOf). */
 function passedOverRows(ctx, pass, { notes, now, folders, downloads, partsOf, known }) {
@@ -7682,6 +7684,13 @@ function passedOverRows(ctx, pass, { notes, now, folders, downloads, partsOf, kn
     } else if (s.why === "unreadable") {
       const at = statOrNull(ctx, s.e.folder);
       if (!at || typeof at.isDirectory !== "function" || !at.isDirectory()) continue;
+      // A folder with no record yet (readEpisode's NONE, and no record file in it, a record being written aside): an import still under way, or
+      // a folder Dropbox brought before its record. It is arriving, as one whose record is not whole yet, not one that can't be read.
+      if (s.code === "NONE" && recordFilesIn(s.e.folder).length === 0) {
+        const key = arrivingKey(ctx, s.e.folder);
+        if (key) rows.push(ownRow({ key, ...unread(s.e.name), stage: "record-arriving", problem: "arriving" }));
+        continue;
+      }
       rows.push(ownRow({ key: `u-${dropKey(at)}`, ...unread(s.e.name), stage: "unreadable", next: LIBRARY_WORDS.askJason, problem: "unreadable" }));
     }
   }

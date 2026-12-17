@@ -1062,9 +1062,10 @@ describe("library: other Macs, problems, and what the guide leaves out", () => {
     handMade(t, `2026-12-19 Copied (${MAC})`, { "notes (Sallie's laptop's conflicted copy 2026-12-19).txt": "notes" });
     chmodSync(shut, 0o000);
     try {
-      const before = both(t);
+      // The root cannot be walked whole while a folder in it is shut: the home is.
+      const before = snapshotOf(t.home);
       const { line } = await libraryOn(t);
-      assert.deepEqual(both(t), before, "nothing is written");
+      assert.deepEqual(snapshotOf(t.home), before, "nothing is written");
       const byName = Object.fromEntries(line.videos.filter((v) => v.problem).map((v) => [v.name, v]));
       for (const name of ["Video of 2026-12-16 (Mac Studio)", "Video of 2026-12-17 (Mac Studio)"]) {
         const row = byName[name];
