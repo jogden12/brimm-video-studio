@@ -87,7 +87,7 @@ import { readEpisode, filesProblems, fileProblems, fileProblemWords, undone, wri
 import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess, settingsFile } from "./settings.js";
 import { HELD, MATCHED_SESSION, NOT_FOR_SESSION, SESSION as SESSION_COMMANDS, SESSION_TAUGHT, gateFor, namesNoEpisode, heldGateFor, printWhy, noFootageWhy, gated, leftAlone, sessionNotCleared, heldName, gatedName, gatedAsOf, withShortId } from "./gate.js";
 import { isSeenLine, isZoomName, namesOf, sessionLabel, sizeText, spokenMac, unlabelled, withoutNames } from "./kinds.js";
-import { FOLDER_NAME, isLibraryGated, nameOf, unreadName } from "./library.js";
+import { FOLDER_NAME, isLibraryGated, isSessionRecord, nameOf, unreadName } from "./library.js";
 import { aboutLeft, progressFolder, readRates, reporter } from "./progress.js";
 import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, ORIGINALS_SESSION, asSession as recordingHeld, listsOriginal } from "./originals.js";
 import { spawnDetached, startDetached, startWhenReady, runDetached, runningCommand, runningRun, readResult, takeEpisodeLock, releaseEpisodeLock } from "./detached.js";
@@ -6339,7 +6339,7 @@ async function reveal(ctx, rest) {
   if (!got.found) return got.code;
   const { found, record } = got;
   const held = Boolean(found.held);
-  if (isLibraryGated(record, { held, part: isPart(record) })) return refuse(ctx, recordKind(record) === "session" ? NOT_FOR_SESSION : held ? HELD : gateFor("reveal", record) || NOT_FOR_SESSION);
+  if (isLibraryGated(record, { held, part: isPart(record) })) return refuse(ctx, isSessionRecord(record) ? NOT_FOR_SESSION : held ? HELD : gateFor("reveal", record) || NOT_FOR_SESSION);
   const name = nameOf({ kind: "video", record, held });
   const { what, path: pathOf, video } = REVEALS[role];
   const path = pathOf(ctx, found, record);

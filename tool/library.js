@@ -4,7 +4,7 @@
 //   LIFECYCLE        the five views a video is in at most one of
 //   STAGES           every stage the guide can return, and the library's own: its row words, its view, its button rule and its step on the trail
 //   stageOf(id, …)   a stage's id, words and view for one row, another Mac's video put in In progress rather than Waiting on you
-//   nameOf(item)     the one name rule (5.2), isLibraryGated the library's wider gate, unreadName and FOLDER_NAME (from edit.js)
+//   nameOf(item)     the one name rule (5.2), isLibraryGated the library's wider gate, isSessionRecord its session, cleared or not, unreadName and FOLDER_NAME (from edit.js)
 //   tileOf, lengthWords, lineOf, placeOf, ROLES, TRAILS, trailFor, buttonOf, RUNNABLE, mayRun, WORDS
 // Everything here is pure: nothing is read or written, and this file never imports edit.js. Every line she reads is Jason's to approve
 // word for word: tests/fixtures/library-words.json is the list, and tests/library.test.js holds every word here to it.
@@ -157,10 +157,15 @@ export function unreadName(name) {
   return `an episode${m ? ` of ${m[1]} from ${spokenMac(m[2])}` : ""} whose record cannot be read`;
 }
 
-/** Whether the library treats a record as gated (5.1), a wider rule than gate.js `gated`: a session, its mark cleared or not; a video not yet
-    answered or left alone (gate.js gated); a footage part (`part`); a version held beside a session (`held`). A gated row shows its label, a
-    plain tile, no picture, no Show in Finder and no HYPERFRAMES or REEL KIT section. A plan is not gated. */
-export const isLibraryGated = (record, { held = false, part = false } = {}) => gated(record) || kindOf(record) === "session" || Boolean(held) || Boolean(part);
+/** Whether a record is of a client or group session, its mark cleared or not: of kind "session", or carrying a session's mark. A cleared one
+    is written of the kind the video really is (edit.js kind --clear-session; never "session", CLEAR_BY_KIND), so only its mark says it was a
+    session; edit.js writes a mark on a session alone. */
+export const isSessionRecord = (record) => record !== null && typeof record === "object" && (kindOf(record) === "session" || (record.session !== null && typeof record.session === "object" && !Array.isArray(record.session)));
+
+/** Whether the library treats a record as gated (5.1), a wider rule than gate.js `gated`: a session, its mark cleared or not (isSessionRecord);
+    a video not yet answered or left alone (gate.js gated); a footage part (`part`); a version held beside a session (`held`). A gated row shows
+    its label, a plain tile, no picture, no Show in Finder and no HYPERFRAMES or REEL KIT section. A plan is not gated. */
+export const isLibraryGated = (record, { held = false, part = false } = {}) => gated(record) || isSessionRecord(record) || Boolean(held) || Boolean(part);
 
 /** The one name rule (5.2), for a row and, from L5, a conversation's title. `item.kind` says what is named:
     - "plan": as every line names a plan, by its title (shownName; footage.js planTitleOf).
@@ -180,7 +185,7 @@ export function nameOf({ kind, record, held = false, folder = "", video = "", by
     return WORDS.unread(day, mac && knownMacs.has(statusFileName(mac)) ? mac : "");
   }
   if (kind !== "video") throw new Error(`The library names no "${kind}".`);
-  if (kindOf(record) === "session") return isLabelled(record) ? record.label : `a client or group session (${String(record.id).slice(-6)})`;
+  if (isSessionRecord(record)) return isLabelled(record) ? record.label : `a client or group session (${String(record.id).slice(-6)})`;
   if (held) return heldName(record);
   return isLibraryGated(record) ? gatedName(record, false) : shownName(record);
 }

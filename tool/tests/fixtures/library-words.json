@@ -113,7 +113,12 @@
     "Video of <day> (<Mac>)",
     "Video of <day>",
     "Video",
-    "Shown in Finder: <what>."
+    "Shown in Finder: <what>.",
+    "<What> is not on this Mac: ask Jason.",
+    "the recording of <name>",
+    "the original of <name>",
+    "the copy of <name> for HyperFrames",
+    "the hand-off of <name>"
   ],
   "window": []
 }
