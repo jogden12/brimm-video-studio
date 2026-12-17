@@ -971,6 +971,15 @@ func checkLibraryClock(_ args: [String]) -> Never {
     emit(answers)
 }
 
+/// window-size <screen>: the window's size on that screen, { width, height, minWidth, minHeight, resizable, autosave }.
+func checkWindowSize(_ args: [String]) -> Never {
+    let size = windowSize(screen: screenOf(exactly(1, args, "window-size")[0]))
+    emit([
+        "width": size.width, "height": size.height, "minWidth": size.minWidth, "minHeight": size.minHeight, "resizable": size.resizable,
+        "autosave": size.autosave as Any? ?? NSNull()
+    ])
+}
+
 // MARK: The commands
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -1044,5 +1053,6 @@ case "library": checkLibrary(rest)
 case "library-allowed": checkLibraryAllowed(rest)
 case "json-reply": checkJsonReply(rest)
 case "library-clock": checkLibraryClock(rest)
+case "window-size": checkWindowSize(rest)
 default: fail("studio-check does not know the command \"\(command)\".")
 }

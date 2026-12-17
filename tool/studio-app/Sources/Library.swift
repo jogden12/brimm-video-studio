@@ -1,7 +1,8 @@
-// The library window's logic that needs no screen (library window design 5.1-5.4): what one line of `edit.js library` says, the
-// commands the window may run from a row, what a command's --json reply says, when the window looks again, and the window's own
-// words. Node keeps every rule (stage, next step, place words, privacy, buttons); this file only reads what Node sends and refuses what
-// is not on the list. It is Foundation only, so studio-check is compiled with it and the tests ask it through studio-check.
+// The library window's logic that needs no screen (library window design 5.1-5.4): the window's size on each screen, what one line
+// of `edit.js library` says, the commands the window may run from a row, what a command's --json reply says, when the window looks
+// again, and the window's own words. Node keeps every rule (stage, next step, place words, privacy, buttons); this file only reads
+// what Node sends and refuses what is not on the list. It is Foundation only, so studio-check is compiled with it and the tests ask
+// it through studio-check.
 import Foundation
 
 // MARK: The window's words
@@ -42,6 +43,30 @@ enum LibraryWords {
     static func footLaptop(_ gb: Int, _ version: String) -> String { "This Mac: \(gb) GB free · Studio \(version)" }
     /// The foot's notice when the line's shape is not the one this window knows.
     static let shapeLine = "This window and Studio's checkout differ: some details may not show."
+}
+
+// MARK: The window's size
+
+/// The window's size on one screen (library window design 5.1, "Screens and sizes"): its size, the least it may be made, whether it
+/// may be resized, and the name its frame is saved under between launches, or nil when it is not saved.
+struct WindowSize: Equatable {
+    let width: Double
+    let height: Double
+    let minWidth: Double
+    let minHeight: Double
+    let resizable: Bool
+    let autosave: String?
+}
+
+/// The window's size on `screen`: the library is 1200 × 760 at first, at least 980 × 620, resizable, and its frame is saved as
+/// "Library"; every other screen keeps today's fixed 760 × 560.
+func windowSize(screen: Screen) -> WindowSize {
+    switch screen {
+    case .library:
+        return WindowSize(width: 1200, height: 760, minWidth: 980, minHeight: 620, resizable: true, autosave: "Library")
+    case .checking, .move, .refused, .setup, .repairing, .updating, .twoCopies, .status, .removed, .updates:
+        return WindowSize(width: 760, height: 560, minWidth: 760, minHeight: 560, resizable: false, autosave: nil)
+    }
 }
 
 // MARK: The commands the window may run

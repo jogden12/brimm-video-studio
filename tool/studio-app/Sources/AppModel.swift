@@ -28,7 +28,10 @@ private func stopBackgroundJob(app: String, fake: Bool, environment: [String: St
 
 /// The windows' model. It is made, used and changed on the main thread only.
 final class AppModel: ObservableObject {
-    @Published private(set) var screen: Screen = .checking
+    @Published private(set) var screen: Screen = .checking {
+        // Back to the library is offered only on the screen Studio Status… showed: any other screen forgets it.
+        didSet { if screen != .status && screen != .refused { fromLibrary = false } }
+    }
     /// What the engine's events of the run now shown have made.
     @Published private(set) var state = SetupState()
     /// One line under the buttons.
@@ -42,6 +45,13 @@ final class AppModel: ObservableObject {
     /// Where a check for updates is, and the line its page shows: busy.js's own line while something is at work.
     @Published private(set) var update: UpdatePhase = .none
     @Published private(set) var updateLine = ""
+    /// Whether the status or refused screen now shown was reached from the library by Studio Status…, so it offers Back to the library.
+    @Published private(set) var fromLibrary = false
+    /// What the library's search field holds.
+    @Published var search = ""
+
+    /// When the library looks again (library window design 5.3).
+    private(set) var refresh = RefreshClock()
 
     /// Called when a quit that waits for a check for updates may go on. The delegate sets it to its reply to AppKit.
     var quitMayGo: (() -> Void)?
@@ -422,6 +432,46 @@ final class AppModel: ObservableObject {
             }
         }
     }
+
+    // MARK: The library
+
+    /// Studio Status…, from the library (library window design 5.1): today's status screen; or, on a Mac marked for development, whose
+    /// status the dev refusal ended, today's refused screen with its development sentence. Either offers Back to the library.
+    func showStatus() {
+        guard screen == .library else { return }
+        notice = guideNotice
+        screen = state.failure != nil ? .refused : .status
+        fromLibrary = true
+    }
+
+    /// Back to the library, from the screen Studio Status… showed.
+    func backToLibrary() {
+        guard fromLibrary, screen == .status || screen == .refused else { return }
+        screen = .library
+    }
+
+    /// New idea: copies its sentence and opens the Claude app (library window design 5.4).
+    func newIdea() {
+        guard screen == .library else { return }
+        say(LibraryWords.newIdeaSay)
+    }
+
+    /// Copies `sentence` and opens the Claude app, where she pastes it into her Studio chat, and says so.
+    func say(_ sentence: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(sentence, forType: .string)
+        openClaude()
+        notice = LibraryWords.copied
+    }
+
+    /// Look again (⌘R): asks the library for a look, which starts when the clock says one is due.
+    func lookAgain() {
+        guard screen == .library else { return }
+        refresh.event(now: clock)
+    }
+
+    /// The app came to the front: the library looks again, with the clock's spacing.
+    func cameToFront() { refresh.front(now: clock) }
 
     // MARK: A check for updates
 
