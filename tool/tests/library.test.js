@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { REEL_KIT_STATES } from "../guide.js";
-import { FOLDER_NAME, KINDS as KIND_WORDS, LIFECYCLE, ROLES, RUNNABLE, STAGES, TRAILS, VIEWS, WORDS, buttonOf, countsOf, dropKey, isLibraryGated, kindWords, lengthWords, lineOf, macViewId, macViews, mayRun, nameOf, orderRows, placeOf, stageOf, tileOf, trailFor, unreadName, viewsOf } from "../library.js";
+import { FOLDER_NAME, KINDS as KIND_WORDS, LIFECYCLE, REVEAL_ROLES, ROLES, RUNNABLE, STAGES, TRAILS, VIEWS, WORDS, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, kindWords, lengthWords, lineOf, macViewId, macViews, mayRun, nameOf, opsOf, orderRows, placeOf, playAction, projectRows, reelKitRows, revealAction, stageOf, tileOf, trailFor, unreadName, viewsOf } from "../library.js";
 import { statusFileName } from "../settings.js";
 import { newPlannedEpisode } from "../episode.js";
 
@@ -436,7 +436,9 @@ describe("the library's words", () => {
       unread: [WORDS.unread(M.day, M.mac), WORDS.unread(M.day), WORDS.unread()],
       dropWaiting: [WORDS.dropWaiting(1), WORDS.dropWaiting(M.n)], dropItems: [WORDS.dropItems(1), WORDS.dropItems(M.n)], dropUnreadable: WORDS.dropUnreadable,
       // The library line's errors (plan L1 Task 9): BRIMM Video's folder gone, Episodes that cannot be read, and anything else by its code alone.
-      dropboxGone: WORDS.dropboxGone, episodesUnreadable: WORDS.episodesUnreadable(M.code), stopped: WORDS.stopped(M.code)
+      dropboxGone: WORDS.dropboxGone, episodesUnreadable: WORDS.episodesUnreadable(M.code), stopped: WORDS.stopped(M.code),
+      // A row's details (plan L1 Task 11): the foot's Play and a file's Show in Finder, and the BRIMM OPS section's note of her steps.
+      play: WORDS.play, showInFinder: WORDS.showInFinder, opsNote: WORDS.opsNote(M.n, M.n)
     };
     assert.deepEqual(Object.keys(WORDS).sort(), Object.keys(calls).sort());
     for (const [key, words] of Object.entries(calls)) for (const w of [words].flat()) listed(w, `WORDS.${key}`);
@@ -449,6 +451,7 @@ describe("the library's words", () => {
     assert.equal(WORDS.dropItems(3), "3 items are waiting in your drop folder.");
     // As edit.js says what stopped a command, by its code alone.
     assert.equal(WORDS.stopped("EIO"), "The work stopped (EIO).");
+    assert.equal(WORDS.opsNote(2, 5), "Steps done, as you told the guide: 2 of 5");
     assert.ok(Object.isFrozen(WORDS));
   });
 });
@@ -542,5 +545,68 @@ describe("a drop file's key and the kind's words", () => {
     }
     // Another Mac's view, by its name as Studio speaks it.
     assert.ok(ENGINE.has("<Mac>"), "another Mac's view");
+  });
+});
+
+// A row's details (plan L1 Task 11): the shapes library.js gives what edit.js reads.
+describe("a row's details", () => {
+  const ID = "e-20261215-c10015";
+  const at = "2026-12-15T10:00:00-05:00";
+  const project = (key, name, over = {}) => ({ key, name, madeAt: at, on: "Mac Studio", state: "opened", ...over });
+  const reel = (n, status) => ({ n, status, from: n, to: n + 9, title: `ZZCLIENTZZ ${n}`, why: "", files: [], pushed: [] });
+
+  it("says a day as the record keeps it, and nothing for what is not one", () => {
+    assert.deepEqual([dayWords("2026-12-15T10:00:00-05:00"), dayWords("2026-10-05"), dayWords(""), dayWords(null), dayWords("2026-13-01T00:00")], ["15 Dec", "5 Oct", "", "", ""]);
+  });
+
+  it("gives a file's row its role's words and its place's, and leaves out a place it does not know", () => {
+    assert.deepEqual(fileRow("recording", { place: "here", bytes: 300 }), { role: "recording", words: "Recording, for editing", place: "here", where: "This Mac", cloud: false, bytes: 300, actions: [] });
+    assert.deepEqual(fileRow("original", { place: "other", mac: "Sallie's laptop", cloud: true }), { role: "original", words: "Original", place: "other", where: "On Sallie's laptop", cloud: true, bytes: null, actions: [] });
+    assert.deepEqual(fileRow("exports", { place: null, bytes: Number.NaN }), { role: "exports", words: "Exports", place: null, where: "", cloud: false, bytes: null, actions: [] });
+    assert.throws(() => fileRow("poster", { place: "here" }));
+  });
+
+  it("plays through which --copy-only, and shows in Finder only the roles reveal takes", () => {
+    assert.deepEqual(playAction(ID), { do: "run", label: "Play", run: ["which", ID, "--copy-only", "--json"] });
+    assert.deepEqual(REVEAL_ROLES, ["recording", "original", "copy", "final"]);
+    for (const role of REVEAL_ROLES) assert.ok(mayRun(revealAction(ID, role).run), role);
+    for (const role of ["words", "exports", "record"]) assert.throws(() => revealAction(ID, role), role);
+    assert.ok(mayRun(playAction(ID).run));
+  });
+
+  it("lists the projects, the main video first and the Reels by number, and offers a suggested Reel not made", () => {
+    const record = {
+      reels: [reel(3, "dropped"), reel(1, "candidate"), reel(2, "picked"), reel(4, "candidate"), reel(5, "finished")],
+      app: { projects: [project("reel 2", "R2"), project("main", "M"), project("main", "Old", { state: "kept for an earlier kind" }), project("reel 3", "R3"), project("reel 4", "R4 kit", { maker: "reel-kit", version: 1 })] }
+    };
+    const rows = projectRows({ record, id: ID, name: "Holiday hours", exported: new Map([["main", "15 Dec"]]), openable: (p) => p.name === "M" });
+    assert.deepEqual(rows, [
+      { words: "Main video, exported 15 Dec", action: { do: "run", label: "Open", run: ["app", ID, "--json"] } },
+      { words: "Reel 1 suggested by Claude, not made", action: { do: "say", label: "Make this Reel…", say: "Make Reel 1 of “Holiday hours”" } },
+      { words: "Reel 2", action: null }
+    ]);
+    const reelOpen = projectRows({ record, id: ID, name: "Holiday hours", openable: () => true });
+    assert.deepEqual(reelOpen[2], { words: "Reel 2", action: { do: "run", label: "Open", run: ["app", ID, "reel", "2", "--json"] } });
+    for (const row of reelOpen) if (row.action && row.action.do === "run") assert.ok(mayRun(row.action.run), row.action.run.join(" "));
+    // A video still named by its file is opened by her chat, which asks its name first.
+    assert.deepEqual(projectRows({ record, id: ID, name: "Holiday hours", openable: () => true, named: false })[0].action, { do: "say", label: "Open", say: "Open “Holiday hours” in HyperFrames" });
+    assert.equal(JSON.stringify(rows).includes("ZZCLIENTZZ"), false);
+    assert.deepEqual(projectRows({ record: {}, id: ID, name: "x" }), []);
+  });
+
+  it("words each Reel Kit edit by its part and its stage", () => {
+    assert.deepEqual(reelKitRows([{ key: "main", state: "storyboard" }, { key: "reel 2", state: "working" }, { key: "reel 3", state: "nonsense" }]), [
+      { words: "Main video · Reel Kit: your turn" }, { words: "Reel 2 · Reel Kit: working" }, { words: "Reel 3 · Reel Kit: can't be read" }
+    ]);
+    assert.deepEqual(reelKitRows(null), []);
+  });
+
+  it("words BRIMM Ops by its hand-off, and her note only for the revision handed off", () => {
+    const note = { kind: "episode", step: "posted", revision: 2, at };
+    assert.deepEqual(opsOf({ day: "15 Dec", revision: 2, note }), { words: "Handed off 15 Dec · revision 2 · waiting in BRIMM Ops", note: "Steps done, as you told the guide: 3 of 5" });
+    assert.deepEqual(opsOf({ day: "15 Dec", revision: 3, note }), { words: "Handed off 15 Dec · revision 3 · waiting in BRIMM Ops", note: null });
+    assert.deepEqual(opsOf({ day: "", revision: 1, note: { kind: "short video", step: "taken", revision: 1, at } }), { words: "Handed off · revision 1 · waiting in BRIMM Ops", note: "Steps done, as you told the guide: 1 of 3" });
+    assert.deepEqual(opsOf({ day: "1 Dec", revision: 1, note: { kind: "episode", step: "nonsense", revision: 1, at } }).note, null);
+    for (const words of [opsOf({ day: "<day>", revision: "<n>" }).words]) assert.ok(ENGINE.has(words), words);
   });
 });

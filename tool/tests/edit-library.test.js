@@ -2,8 +2,8 @@
 // and home of its own (episodes.js setup, library-world.js); nothing here touches the real home, Downloads, Dropbox or a program.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { writeAccess } from "../access.js";
 import { UPDATING, markUpdating } from "../busy.js";
 import { HELP, contextFor, editMain, episodeAtForTest, guidePass } from "../edit.js";
@@ -11,8 +11,10 @@ import { localStamp, recordFile } from "../episode.js";
 import { nextFor } from "../guide.js";
 import { readGuideNotes, writeGuideNotes } from "../guide-note.js";
 import { afterAllNoted, wordsFolder } from "../held.js";
-import { LIFECYCLE, VIEWS, WORDS } from "../library.js";
-import { workFolder } from "../settings.js";
+import { PIN } from "../hyperframes.js";
+import { LIFECYCLE, VIEWS, WORDS, mayRun } from "../library.js";
+import { projectName } from "../project.js";
+import { downloadsFolder, episodeFilesFolder, episodeWork, workFolder } from "../settings.js";
 import { setup, episodeAs } from "./episodes.js";
 import { idOf, manyVideos, snapshotOf, timeGuidePass } from "./library-world.js";
 import { watched } from "./watched-fs.js";
@@ -540,6 +542,188 @@ describe("library: this Mac's rows and the views", () => {
     const macs = line.views.filter((view) => view.id.startsWith("mac:"));
     assert.deepEqual(macs.map(({ id, words, count }) => ({ id, words, count })), [{ id: "mac:mac-studio", words: "This Mac", count: 0 }, { id: "mac:sallie-s-laptop", words: "Sallie's laptop", count: 2 }]);
     assert.deepEqual(line.videos.map((video) => [video.mac, video.views.at(-1)]), [["Sallie's laptop", "mac:sallie-s-laptop"], ["Sallie's laptop", "mac:sallie-s-laptop"]]);
+    t.done();
+  });
+});
+
+// Task 11: a row's details: its FILES, its HyperFrames projects, its Reel Kit edits, BRIMM Ops, and Play.
+/** The episode folder of the i-th made-up video (library-world.js manyVideos). */
+const folderOf = (i) => `2026-10-${String(1 + (i % 20)).padStart(2, "0")} Talk ${i + 1} (${MAC})`;
+/** The i-th made-up video's main project, on this Mac: its folder made in the episode's work folder. Gives its name. */
+const projectHere = (t, i, part = "main") => {
+  const name = projectName({ name: `Talk ${i + 1}`, part, id: idOf(i) });
+  mkdirSync(join(episodeWork(t.home, folderOf(i)), name), { recursive: true });
+  return name;
+};
+/** Every action a row offers, in its details and its button: { at, action }. */
+const actionsOf = (video) => [
+  ...video.actions.map((action) => ({ at: "actions", action })),
+  ...video.files.flatMap((file) => file.actions.map((action) => ({ at: `files ${file.role}`, action }))),
+  ...video.projects.filter((project) => project.action).map((project) => ({ at: `project ${project.words}`, action: project.action })),
+  ...(video.button ? [{ at: "button", action: video.button }] : [])
+];
+const REVEAL_ROLES = ["recording", "original", "copy", "final"];
+
+describe("library: a row's details", () => {
+  it("leaves the export's place out when Downloads cannot be read", async () => {
+    const t = setup(); manyVideos(t, 5);
+    const project = projectHere(t, 3);
+    const downloads = downloadsFolder(t.home);
+    mkdirSync(downloads, { recursive: true });
+    writeFileSync(join(downloads, `${project} 2026-10-20 14.00.mp4`), "an export");
+    // While Downloads can be read, the export is found there, and its project says when it was exported.
+    const seen = (await libraryOn(t)).line.videos.find((video) => video.id === idOf(3));
+    const found = seen.files.find((file) => file.role === "exports");
+    assert.deepEqual([found.words, found.place, found.where, found.cloud, found.bytes, found.actions], ["Exports", "downloads", "Downloads", false, 9, []]);
+    assert.deepEqual(seen.projects, [{ words: "Main video, exported 20 Oct", action: { do: "run", label: "Open", run: ["app", idOf(3), "--json"] } }]);
+    // The import noted that this Mac refused it Downloads; and Downloads now refuses this pass too.
+    writeAccess(t.home, { version: 1, places: { downloads: { state: "refused", folder: downloads, at: t.now() } }, looking: null, told: {} });
+    const readdir = (path, ...rest) => {
+      if (resolve(String(path)) === resolve(downloads)) throw Object.assign(new Error(`EPERM: operation not permitted, scandir '${path}'`), { code: "EPERM" });
+      return readdirSync(path, ...rest);
+    };
+    const r = await libraryOn(t, ["library"], { readdir });
+    assert.equal(r.code, 0);
+    assert.equal(r.said.length, 1, r.said.join("\n"));
+    assert.equal(r.line.error, undefined);
+    const row = r.line.videos.find((video) => video.id === idOf(3));
+    const exports = row.files.find((file) => file.role === "exports");
+    assert.deepEqual([exports.words, exports.place, exports.where, exports.cloud, exports.bytes, exports.actions], ["Exports", null, "", false, null, []]);
+    // Its project is still listed, with no word of an export it could not look for.
+    assert.deepEqual(row.projects.map((p) => p.words), ["Main video"]);
+    // The foot gives the import's own words for a refused Downloads, once, and the library adds none of its own.
+    assert.equal(r.line.notes.length, 1, r.line.notes.join("\n"));
+    assert.ok(r.line.notes[0].startsWith("This Mac does not let the import look in the Downloads folder, so the exports HyperFrames put there stay there."), r.line.notes[0]);
+    t.done();
+  });
+
+  it("marks Missing a file the record expects here", async () => {
+    const t = setup(); manyVideos(t, 3);
+    const kept = episodeAs(t, { id: "e-20261214-c10014", name: `2026-12-14 Kept here (${MAC})`, record: {
+      kind: "raw", answer: ANSWERED, reading: READ("raw"), name: { text: "Kept here", placeholder: false }, version: 6, local: { on: MAC },
+      video: { file: "Kept here.mov", bytes: 300, seconds: 60, recorded: "2026-12-14", recordedFrom: "video" }, imported: { on: MAC, at: "2026-12-14T10:00:00-05:00" },
+      files: { "Kept here.mov": 300, "Kept here.transcript.txt": 40, "Kept here.srt": 20 } } });
+    // Its transcript is on this Mac; its recording and its captions are not.
+    const own = episodeFilesFolder(t.home, kept.name);
+    mkdirSync(own, { recursive: true });
+    writeFileSync(join(own, "Kept here.transcript.txt"), "w".repeat(40));
+    const before = [snapshotOf(t.home), snapshotOf(t.root)];
+    const r = await libraryOn(t);
+    assert.deepEqual([snapshotOf(t.home), snapshotOf(t.root)], before, "nothing is written");
+    const row = r.line.videos.find((video) => video.id === kept.record.id);
+    const byRole = Object.fromEntries(row.files.map((file) => [file.role, file]));
+    assert.deepEqual(row.files.map((file) => file.role), ["recording", "words", "record"]);
+    assert.deepEqual([byRole.recording.words, byRole.recording.place, byRole.recording.where, byRole.recording.bytes, byRole.recording.actions], ["Recording, for editing", "missing", "Missing", null, []]);
+    assert.deepEqual([byRole.words.words, byRole.words.place, byRole.words.where, byRole.words.bytes], ["Words and captions", "missing", "Missing", null]);
+    assert.deepEqual([byRole.record.words, byRole.record.place, byRole.record.where, byRole.record.cloud], ["Record", "dropbox", "Dropbox", false]);
+    assert.ok(byRole.record.bytes > 0, String(byRole.record.bytes));
+    // The row stays, and nothing plays.
+    assert.deepEqual(row.actions, []);
+    // Once both are there, the words are This Mac's, with their sizes added up, and the recording plays.
+    writeFileSync(join(own, "Kept here.srt"), "c".repeat(20));
+    writeFileSync(join(own, "Kept here.mov"), "v".repeat(300));
+    const again = (await libraryOn(t)).line.videos.find((video) => video.id === kept.record.id);
+    const now = Object.fromEntries(again.files.map((file) => [file.role, file]));
+    assert.deepEqual([now.recording.place, now.recording.where, now.recording.bytes], ["here", "This Mac", 300]);
+    assert.deepEqual([now.words.place, now.words.where, now.words.bytes], ["here", "This Mac", 60]);
+    assert.deepEqual(again.actions, [{ do: "run", label: "Play", run: ["which", kept.record.id, "--copy-only", "--json"] }]);
+    t.done();
+  });
+
+  it("offers Play only when the recording is whole here, and every action is runnable", async () => {
+    const t = setup(); manyVideos(t, 10);
+    const ids = clientWorld(t);
+    projectHere(t, 3);
+    // The 3rd video's recording is online only on this Mac.
+    const isWhole = (path) => !path.endsWith("Talk 3.mp4");
+    const { line } = await libraryOn(t, ["library"], { isWhole });
+    const byId = Object.fromEntries(line.videos.filter((v) => v.id).map((v) => [v.id, v]));
+    assert.deepEqual(byId[idOf(1)].actions, [{ do: "run", label: "Play", run: ["which", idOf(1), "--copy-only", "--json"] }]);
+    assert.deepEqual(byId[idOf(2)].actions, [], "not whole here");
+    const online = byId[idOf(2)].files.find((file) => file.role === "recording");
+    assert.deepEqual([online.place, online.where, online.cloud], ["dropbox", "Dropbox", true]);
+    assert.deepEqual(byId[ids.plan].actions, [], "a plan has no recording");
+    // A gated video plays too, through `which --copy-only`, which names it by its label.
+    for (const id of [ids.session, ids.waiting, ids.held]) assert.deepEqual(byId[id].actions, [{ do: "run", label: "Play", run: ["which", id, "--copy-only", "--json"] }], id);
+    assert.deepEqual(line.videos.find((v) => v.id === null).actions, [], "a drop file has no details");
+    let runs = 0;
+    for (const video of line.videos) {
+      for (const { at, action } of actionsOf(video)) {
+        assert.ok(action.do === "run" || action.do === "say", `${video.name}, ${at}: ${JSON.stringify(action)}`);
+        if (action.do === "run") {
+          assert.ok(mayRun(action.run), `${video.name}, ${at}: ${action.run.join(" ")} is runnable`);
+          runs += 1;
+        } else {
+          assert.equal(typeof action.say, "string");
+        }
+      }
+    }
+    assert.ok(runs >= 10, `${runs} runs`);
+    t.done();
+  });
+
+  it("offers Show in Finder only for a role reveal accepts", async () => {
+    const t = setup(); manyVideos(t, 10);
+    const ids = clientWorld(t);
+    projectHere(t, 3);
+    const { line } = await libraryOn(t);
+    const shown = [];
+    for (const video of line.videos) {
+      for (const file of video.files) {
+        for (const action of file.actions) {
+          assert.ok(REVEAL_ROLES.includes(file.role), `${video.name}: Show in Finder on ${file.role}`);
+          assert.equal(video.gated, false, `${video.name} is gated`);
+          assert.deepEqual(action, { do: "run", label: "Show in Finder", run: ["reveal", video.id, file.role, "--json"] });
+          shown.push(`${video.id} ${file.role}`);
+        }
+        if (["words", "exports", "record"].includes(file.role)) assert.deepEqual(file.actions, [], `${video.name}'s ${file.role}`);
+      }
+      // Show in Finder is a file's, never the row's own.
+      assert.ok(video.actions.every((action) => action.label === "Play"), video.name);
+    }
+    assert.ok(shown.includes(`${idOf(1)} recording`), shown.join(", "));
+    assert.ok(shown.includes(`${idOf(4)} final`), shown.join(", "));
+    // A gated video shows its places and sizes, and nothing else: no Show in Finder, no HYPERFRAMES, REEL KIT or BRIMM OPS.
+    const byId = Object.fromEntries(line.videos.filter((v) => v.id).map((v) => [v.id, v]));
+    for (const id of [ids.waiting, ids.session, ids.cleared, ids.held, idOf(5)]) {
+      const video = byId[id];
+      assert.ok(video.files.length > 0, id);
+      assert.deepEqual([video.files.flatMap((file) => file.actions), video.projects, video.reelKit, video.ops], [[], [], [], null], id);
+    }
+    t.done();
+  });
+
+  it("lists HyperFrames projects with Reels under their video, Reel Kit's edits, and BRIMM Ops for a hand-off", async () => {
+    const t = setup(); manyVideos(t, 5);
+    const at = "2026-12-15T10:00:00-05:00";
+    const project = (key, name, over = {}) => ({ key, name, madeAt: at, on: MAC, from: { file: "Reels.mov", bytes: 12, modified: at }, workingCopy: { bytes: 16, seconds: 60, fps: 30 }, opened: [at], handover: false, fromSuggestion: key === "main" ? null : Number(key.slice(5)), state: "opened", ...over });
+    const reel = (n, status) => ({ n, status, from: n, to: n + 9, title: `Tip ${n}`, why: "It stands alone.", files: [], pushed: [] });
+    const reels = episodeAs(t, { id: "e-20261215-c10015", name: `2026-12-15 Reels (${MAC})`, record: {
+      kind: "raw", answer: ANSWERED, reading: READ("raw"), name: { text: "Reels", placeholder: false }, offers: { spellings: [], answered: { reading: at, at, on: MAC, applied: [], left: [] } },
+      video: { file: "Reels.mov", bytes: 12, seconds: 60, recorded: "2026-12-15", recordedFrom: "video" }, imported: { on: MAC, at },
+      reels: [reel(1, "candidate"), reel(2, "picked"), reel(3, "dropped"), reel(4, "candidate")],
+      app: { toolchain: PIN.version, projects: [project("main", "Reels main"), project("reel 2", "Reels reel 2"), project("reel 4", "Reels reel 4 kit", { maker: "reel-kit", version: 1 })] } } });
+    writeFileSync(join(reels.folder, "Reels.mov"), "a recording");
+    // The main project is on this Mac; Reel 2's is not.
+    mkdirSync(join(episodeWork(t.home, reels.name), "Reels main"), { recursive: true });
+    const notes = { version: 1, handoffs: { [idOf(4)]: { kind: "episode", step: "kit", revision: 1, at: "2026-10-06T09:00:00-05:00" } }, finished: {} };
+    writeGuideNotes(t.home, notes);
+    const { line } = await libraryOn(t);
+    const row = line.videos.find((video) => video.id === reels.record.id);
+    assert.deepEqual(row.projects, [
+      { words: "Main video", action: { do: "run", label: "Open", run: ["app", reels.record.id, "--json"] } },
+      { words: "Reel 1 suggested by Claude, not made", action: { do: "say", label: "Make this Reel…", say: "Make Reel 1 of “Reels”" } },
+      { words: "Reel 2", action: null }
+    ]);
+    // Reel 4 is a Reel Kit edit: in REEL KIT, not suggested again; its studio.json is not on this Mac, so it can't be read.
+    assert.deepEqual(row.reelKit, [{ words: "Reel 4 · Reel Kit: can't be read" }]);
+    assert.equal(row.ops, null, "no hand-off yet");
+    // A handed-off video: BRIMM Ops with the hand-off's day and revision, and the steps she told the guide she has done.
+    const handed = line.videos.find((video) => video.id === idOf(4));
+    assert.deepEqual(handed.ops, { words: "Handed off 5 Oct · revision 1 · waiting in BRIMM Ops", note: "Steps done, as you told the guide: 2 of 5" });
+    writeGuideNotes(t.home, { ...notes, handoffs: {} });
+    const plain = (await libraryOn(t)).line.videos.find((video) => video.id === idOf(4));
+    assert.deepEqual(plain.ops, { words: "Handed off 5 Oct · revision 1 · waiting in BRIMM Ops", note: null });
     t.done();
   });
 });
