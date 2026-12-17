@@ -85,7 +85,7 @@ import { isMain } from "./is-main.js";
 import { stamp, localDay } from "./shared/text.js";
 import { readEpisode, filesProblems, fileProblems, fileProblemWords, undone, writeEpisode, localStamp, acceptRev, shown as shownAt, claimed, heldElsewhere, heldText, conflictedCopies, conflictedOf, conflictedBy, recordFile, recordNumbers, otherNames, RECORD_DIR, isAnswered, isFromPlan, isPart, isPlannedRecord, shownName, currentReading, answerOf, kindOf as recordKind, namedByFile } from "./episode.js";
 import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess, settingsFile } from "./settings.js";
-import { MATCHED_SESSION, SESSION as SESSION_COMMANDS, SESSION_TAUGHT, gateFor, namesNoEpisode, heldGateFor, printWhy, noFootageWhy, gated, leftAlone, sessionNotCleared, heldName, gatedName, gatedAsOf, withShortId } from "./gate.js";
+import { MATCHED_SESSION, SESSION as SESSION_COMMANDS, SESSION_TAUGHT, gateFor, namesNoEpisode, heldGateFor, printWhy, noFootageWhy, gated, leftAlone, sessionNotCleared, isLabelled, heldName, gatedName, gatedAsOf, withShortId } from "./gate.js";
 import { isSeenLine, isZoomName, namesOf, sessionLabel, sizeText, spokenMac, unlabelled, withoutNames } from "./kinds.js";
 import { aboutLeft, progressFolder, readRates, reporter } from "./progress.js";
 import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, ORIGINALS_SESSION, asSession as recordingHeld, listsOriginal } from "./originals.js";
@@ -716,6 +716,11 @@ const keptOn = (ctx, e) => {
 
 /** How the record of the episode `found` (findEpisode's) is named in what a command says of it: as gatedName names it. */
 const namedAs = (found, record) => gatedName(record, Boolean(found && found.held));
+/** How `which --copy-only` (the library window's Play) names the video of `found`, as the library names its row (library window design
+    5.2, "One function"): a session, its mark cleared or not, by its label, never by the name chosen for it, which may be a client's, and
+    with no label as shownName names a session with none; any other video as namedAs, a video held beside a session by its label among
+    them. Ledger F1: this becomes library.js nameOf({ kind: "video", record, held: found.held }) once that file joins this branch. */
+const labelledAs = (found, record) => (recordKind(record) === "session" ? (isLabelled(record) ? record.label : `a client or group session (${String(record.id).slice(-6)})`) : namedAs(found, record));
 
 /** An episode whose record cannot be read at all, as it is named on every Mac: by the day and the Mac its
     folder's name begins and ends with (names.js episodeFolderName), as "an episode of 2026-10-22 from the Mac Studio whose
@@ -6255,13 +6260,17 @@ const OWN_FILE = "Its copy could not be made, so it opened under its file's name
     have Dropbox bring it all over first), the video's own file is opened, and she is told its name shows in the title bar; QuickTime
     Player then has Dropbox bring it over, which is said. It says nothing else of the video. On an open-lock Mac the clone is made in
     ~/BRIMM Video Work/shown/<its id>/ (madeShownDir), and a video the gate holds, or one held as a session, that it cannot clone is
-    not opened at all: cantOpen (design 2026-10-26, section 1, "What brimm-video opens and shows"). */
+    not opened at all: cantOpen (design 2026-10-26, section 1, "What brimm-video opens and shows").
+    `--copy-only`, as the library window's Play runs it (library window design 5.2, 5.4): only the copy is ever opened. Where `which`
+    alone would open the video's own file, on any Mac, nothing is opened and cantOpen is said; and the video is named as the library
+    names it (labelledAs), a session by its label even once its mark is cleared. */
 export async function whichCommand(ctx, rest) {
-  const { words } = flagsOf(rest, []);
+  const { words, flags } = flagsOf(rest, []);
+  const copyOnly = Boolean(flags["copy-only"]);
   const got = episodeFor(ctx, words, { newerEnds: 1 });
   if (!got.found) return got.code;
   const { found, record } = got;
-  const name = namedAs(found, record);
+  const name = copyOnly ? labelledAs(found, record) : namedAs(found, record);
   const video = recordingAt(ctx, { folder: found.folder, record });
   const here = ctx.isWhole(video);
   let opened = "";
@@ -6279,6 +6288,8 @@ export async function whichCommand(ctx, rest) {
       // The video itself is opened instead, and she is told so.
     }
   }
+  // The window's Play never opens the video's own file, on any Mac.
+  if (!opened && copyOnly) return refuse(ctx, cantOpen(name));
   // On an open-lock Mac a video the gate holds, or one held as a session, is never opened under its file's name (R12).
   if (!opened && lockFor(ctx.settings, ctx.deps) === "open" && (gated(record) || found.held)) return refuse(ctx, cantOpen(name));
   try {
