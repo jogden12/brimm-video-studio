@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { RUNNABLE, ROLES, STAGES, VIEWS, WORDS, buttonOf, mayRun, placeOf, playAction, revealAction, stageOf, tileOf, trailFor } from "../library.js";
+import { OTHER_PLACES, RUNNABLE, ROLES, STAGES, VIEWS, WORDS, buttonOf, mayRun, placeOf, playAction, revealAction, stageOf, tileOf, trailFor } from "../library.js";
 import { check, checkerPath, noChecker } from "./studio-app-check.js";
 
 const LIBRARY = fileURLToPath(new URL("../studio-app/dev/fake-library.mjs", import.meta.url));
@@ -217,9 +217,44 @@ describe("the stand-in library", () => {
     }
   });
 
-  it("answers library places with no items until L1c", () => {
-    for (const place of ["hyperframes", "transcripts", "tests"]) {
-      assert.deepEqual(lineOf(tempWith("layout-a"), "library", "places", place), { status: 0, text: JSON.stringify({ library: 1, place, items: [] }), json: { library: 1, place, items: [] } });
+  it("lists layout A's other places, HyperFrames' projects and the transcript tool's folders, in the library's own words", () => {
+    const temp = tempWith("layout-a");
+    const { places } = lineOf(temp, "library").json;
+    const listed = Object.fromEntries(["hyperframes", "transcripts", "tests"].map((place) => [place, lineOf(temp, "library", "places", place)]));
+    for (const [place, { status, json }] of Object.entries(listed)) {
+      assert.equal(status, 0, place);
+      assert.deepEqual(Object.keys(json), ["library", "place", "items"], place);
+      assert.deepEqual([json.library, json.place], [1, place]);
+    }
+    // A laptop has no saved test recordings: the place is not on it (5.7), so the line gives the other two, each with its count.
+    assert.deepEqual(places, OTHER_PLACES.filter(({ id }) => id !== "tests").map(({ id, words }) => ({ id, words, count: listed[id].json.items.length })));
+    assert.ok(places.every(({ count }) => count > 0));
+    assert.deepEqual(listed.tests.json.items, []);
+    // Each project by its own name, the day it last changed, and the window's Open in HyperFrames of its own key.
+    for (const item of listed.hyperframes.json.items) {
+      assert.deepEqual(Object.keys(item), ["key", "words", "when", "action"], item.words);
+      assert.match(item.key, /^h-[0-9a-f]{12}$/);
+      assert.match(item.when, /^\d{4}-\d{2}-\d{2}$/);
+      assert.deepEqual(item.action, ["library", "places", "hyperframes", "open", item.key, "--json"]);
+      assert.ok(mayRun(item.action), item.words);
+    }
+    // Each dated folder by its day and kind, as library.js says it, with its file count and no action.
+    for (const item of listed.transcripts.json.items) {
+      assert.deepEqual(Object.keys(item), ["key", "words", "count"], item.words);
+      assert.match(item.key, /^t-[0-9a-f]{12}$/);
+      const day = item.words.replace(/^.*, /, "");
+      assert.ok([WORDS.zoomCall(day), WORDS.videoDay(day)].includes(item.words), item.words);
+      assert.ok(Number.isInteger(item.count) && item.count > 0, item.words);
+    }
+  });
+
+  it("lists no other place in any other scenario", () => {
+    for (const scenario of LISTS.filter((s) => s !== "layout-a")) {
+      const temp = tempWith(scenario);
+      assert.deepEqual(lineOf(temp, "library").json.places, [], scenario);
+      for (const place of ["hyperframes", "transcripts", "tests"]) {
+        assert.deepEqual(lineOf(temp, "library", "places", place).json, { library: 1, place, items: [] }, `${scenario} ${place}`);
+      }
     }
   });
 
@@ -344,6 +379,20 @@ describe("the stand-in library and the window", { skip: noChecker }, () => {
       const ran = shown(textIn(scenario));
       assert.equal(ran.json.foot.update, null, scenario);
       for (const words of Object.values(update)) assert.equal(ran.stdout.includes(words), false, `${scenario}: ${words}`);
+    }
+  });
+
+  it("the window reads layout A's other places as the stand-in lists them, with Open on each project, refusing nothing", () => {
+    const temp = tempWith("layout-a");
+    assert.deepEqual(shown(lineOf(temp, "library").text).json.places.map(({ id }) => id), ["place:hyperframes", "place:transcripts"]);
+    for (const place of ["hyperframes", "transcripts"]) {
+      const { text, json } = lineOf(temp, "library", "places", place);
+      const ran = check("library-place", [], { input: `${text}\n` });
+      assert.equal(ran.status, 0, ran.stderr);
+      assert.equal(ran.json.place, place);
+      assert.deepEqual(ran.json.refused, [], place);
+      assert.deepEqual(ran.json.items.map(({ words, run }) => ({ words, run })), json.items.map(({ words, action }) => ({ words, run: action ?? null })), place);
+      for (const item of ran.json.items) assert.equal(item.button, place === "hyperframes" ? "Open in HyperFrames" : null, item.words);
     }
   });
 

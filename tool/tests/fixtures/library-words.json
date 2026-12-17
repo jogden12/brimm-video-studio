@@ -203,7 +203,8 @@
     "This Mac: <n> GB free · Studio <v>",
     "This window and Studio's checkout differ: some details may not show.",
     "A new version is ready",
-    "Restart to update"
+    "Restart to update",
+    "Open in HyperFrames"
   ],
   "replies": [
     "a video of <size>",

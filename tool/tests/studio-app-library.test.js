@@ -3,11 +3,12 @@
 // reply, when the window looks again, and the window's own words, each held to the approval list, tests/fixtures/library-words.json.
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { RUNNABLE } from "../library.js";
+import { editMain } from "../edit.js";
+import { OTHER_PLACES, RUNNABLE } from "../library.js";
 import { setup } from "./episodes.js";
 import { manyVideos, timeLibrary } from "./library-world.js";
 import { check, checkerPath, noChecker } from "./studio-app-check.js";
@@ -1054,5 +1055,208 @@ describe("the window's code, after the second review", () => {
   it("says a run's reply through followOf, with whether its row is still chosen", () => {
     const model = codeOf(swiftSource("AppModel.swift"));
     assert.match(member(model, "    func run(_ action: LibraryAction"), /followOf\(action, row: row, reply: reply, chosen: self\.chosenKey == row\.key\)/);
+  });
+});
+
+// --- Task 23: the other places in the window (library window design 5.1 "Sidebar", 5.7) ---
+
+/** A line of `edit.js library places <place>` holding `items`. */
+const placeLine = (place, items) => JSON.stringify({ library: 1, place, items });
+/** The window's Open in HyperFrames for the project `key` in HyperFrames' place. */
+const openRun = (key) => ["library", "places", "hyperframes", "open", key, "--json"];
+/** What the window shows of one place's listing, from its line. */
+const placeShown = (line) => ask("library-place", `${line}\n`);
+/** The items as the tests compare them: words, detail, button and run. */
+const itemsOf = (answer) => answer.items.map(({ words, detail, button, run }) => ({ words, detail, button, run }));
+
+describe("the other places", { skip: noChecker }, () => {
+  it("draws a HyperFrames listing with Open in HyperFrames on each project, and the day it last changed", () => {
+    const answer = placeShown(
+      placeLine("hyperframes", [
+        { key: "h-5d2a9c81e7f0", words: "Spring launch teaser", when: "2026-12-15", action: openRun("h-5d2a9c81e7f0") },
+        { key: "h-0c7e4b19a6d3", words: "Brand intro", when: "2026-11-02", action: openRun("h-0c7e4b19a6d3") },
+      ])
+    );
+    assert.equal(answer.place, "hyperframes");
+    // The window lists a place by running `library places <id>` itself, as it runs `library`: never a row's command.
+    assert.deepEqual(answer.command, ["library", "places", "hyperframes"]);
+    assert.deepEqual(itemsOf(answer), [
+      { words: "Spring launch teaser", detail: "15 Dec", button: "Open in HyperFrames", run: openRun("h-5d2a9c81e7f0") },
+      { words: "Brand intro", detail: "2 Nov", button: "Open in HyperFrames", run: openRun("h-0c7e4b19a6d3") },
+    ]);
+    assert.deepEqual(answer.refused, []);
+  });
+
+  it("draws a Transcript tool listing with each dated folder's file count and no action, and test recordings with their size and length", () => {
+    const transcripts = placeShown(
+      placeLine("transcripts", [
+        { key: "t-2e8b5f0c91a4", words: "Zoom call, 14 Oct", count: 2 },
+        { key: "t-71c0d9e4a3b8", words: "Video, 13 Oct", count: 3 },
+      ])
+    );
+    assert.deepEqual(transcripts.command, ["library", "places", "transcripts"]);
+    assert.deepEqual(itemsOf(transcripts), [
+      { words: "Zoom call, 14 Oct", detail: "2", button: null, run: null },
+      { words: "Video, 13 Oct", detail: "3", button: null, run: null },
+    ]);
+    const tests = placeShown(
+      placeLine("tests", [
+        { key: "r-6f1d2c3b4a59", words: "Test recording, 19 Oct", bytes: 310000000, seconds: 47.6 },
+        // ffprobe could not read its length: it is left out, never 0:00.
+        { key: "r-8e7d6c5b4a30", words: "Test recording, 18 Oct", bytes: 12000 },
+      ])
+    );
+    assert.deepEqual(itemsOf(tests), [
+      { words: "Test recording, 19 Oct", detail: "310 MB · 0:48", button: null, run: null },
+      { words: "Test recording, 18 Oct", detail: "12 KB", button: null, run: null },
+    ]);
+  });
+
+  it("drops an item whose action is not allowed, and notes the command it refused", () => {
+    const answer = placeShown(
+      placeLine("hyperframes", [
+        { key: "h-111111111111", words: "Kept", when: "2026-12-15", action: openRun("h-111111111111") },
+        // A row's command, allowed on a row but never in a place.
+        { key: "h-222222222222", words: "A row's command", action: ["app", "v20261212-1530-c3", "--json"] },
+        // A key that is a flag.
+        { key: "-x", words: "A flag", action: openRun("-x") },
+        // The open form, but of another item's key.
+        { key: "h-333333333333", words: "Another's key", action: openRun("h-111111111111") },
+        // A command on no list.
+        { key: "h-444444444444", words: "Not on the list", action: ["free", "x"] },
+        // An action that is no command.
+        { key: "h-555555555555", words: "No command", action: "open" },
+        // No key, or no words.
+        { words: "No key", action: openRun("h-666666666666") },
+        { key: "h-777777777777", action: openRun("h-777777777777") },
+      ])
+    );
+    assert.deepEqual(itemsOf(answer), [{ words: "Kept", detail: "15 Dec", button: "Open in HyperFrames", run: openRun("h-111111111111") }]);
+    assert.deepEqual(answer.refused, [["app", "v20261212-1530-c3", "--json"], openRun("-x"), openRun("h-111111111111"), ["free", "x"]]);
+    // The Transcript tool's folders have no action: one that comes with one is dropped, whatever it is.
+    const transcripts = placeShown(
+      placeLine("transcripts", [
+        { key: "t-111111111111", words: "Video, 13 Oct", count: 1, action: openRun("t-111111111111") },
+        { key: "t-222222222222", words: "Video, 12 Oct", count: 1 },
+      ])
+    );
+    assert.deepEqual(itemsOf(transcripts), [{ words: "Video, 12 Oct", detail: "1", button: null, run: null }]);
+    assert.deepEqual(transcripts.refused, [openRun("t-111111111111")]);
+  });
+
+  it("lists nothing from a line that is not a place's listing, or is of a place it does not know", () => {
+    const nothing = { place: null, command: null, items: [], refused: [] };
+    for (const line of [
+      "not json",
+      JSON.stringify({ library: 1, error: { code: "internal" } }),
+      JSON.stringify({ ok: false, code: 1, words: ["Other places are shown only in the library window."], ask: null }),
+      placeLine("downloads", [{ key: "d-111111111111", words: "A download" }]),
+      JSON.stringify({ library: 1, place: "hyperframes", items: "none" }),
+    ]) {
+      assert.deepEqual(placeShown(line), nothing, line);
+    }
+  });
+
+  it("puts in the sidebar's Other places only the places it knows, in the line's order, with their counts", () => {
+    const layout = JSON.parse(lineOf("layout-a.json"));
+    const places = [
+      { id: "hyperframes", words: "HyperFrames", count: 3 },
+      { id: "downloads", words: "Downloads", count: 1 },
+      { id: "transcripts", words: "Transcript tool", count: 2 },
+    ];
+    const answer = shown(JSON.stringify({ ...layout, places }));
+    assert.deepEqual(answer.places, [
+      { id: "place:hyperframes", words: "HyperFrames", count: 3 },
+      { id: "place:transcripts", words: "Transcript tool", count: 2 },
+    ]);
+    assert.deepEqual(shown(lineOf("layout-a.json")).places, []);
+  });
+
+  /** What the window runs to list a place at each `next` among `steps`: "choose <view>", "looked", "next", "ended <place>". */
+  const placeRuns = (...steps) => ask("library-place-runs", "", steps);
+
+  it("lists a place only while it is open: when it is chosen and after each look, one run at a time", () => {
+    // Nothing is listed while a view of videos is open, whatever the looks.
+    assert.deepEqual(placeRuns("next", "looked", "next", "choose waiting", "looked", "next"), [null, null, null]);
+    // Choosing a place lists it once; a look while it is open lists it again, once the run before has ended.
+    assert.deepEqual(placeRuns("choose place:hyperframes", "next", "next", "looked", "next", "ended hyperframes", "next", "next"), [
+      ["library", "places", "hyperframes"],
+      null,
+      null,
+      ["library", "places", "hyperframes"],
+      null,
+    ]);
+    // Choosing another view closes the place: a look lists nothing, and a run that ends after it shows nothing.
+    assert.deepEqual(placeRuns("choose place:transcripts", "next", "choose all", "ended transcripts", "looked", "next"), [["library", "places", "transcripts"], null]);
+    // A place it does not know is never listed.
+    assert.deepEqual(placeRuns("choose place:downloads", "next", "looked", "next"), [null, null]);
+  });
+});
+
+describe("from edit.js library places to the window, end to end", { skip: noChecker }, () => {
+  it("edit.js library places, piped into studio-check, lists every item, offers Open on each project and refuses nothing", async () => {
+    const t = setup();
+    try {
+      // Two projects she made in HyperFrames, at its default projects folder, and a dated folder of the transcript tool's beside BRIMM Video.
+      for (const name of ["Spring launch teaser", "Brand intro"]) {
+        mkdirSync(join(t.home, ".hyperframes-studio", name), { recursive: true });
+        writeFileSync(join(t.home, ".hyperframes-studio", name, "index.html"), "a project");
+      }
+      const day = join(dirname(t.root), "BRIMM VIDEO Transfer", "2026-10-13");
+      mkdirSync(day, { recursive: true });
+      for (const name of ["talk.mp4", "talk.srt"]) writeFileSync(join(day, name), "a file");
+      /** The one line `edit.js <words>` prints. */
+      const lineFor = async (words) => {
+        const said = [];
+        const code = await editMain(words, { ...t.ctx.deps, settings: t.ctx.settings, say: (line) => said.push(line) });
+        assert.deepEqual([code, said.length], [0, 1], said.join(" | "));
+        return said[0];
+      };
+      const library = JSON.parse(await lineFor(["library"]));
+      assert.deepEqual(library.places, OTHER_PLACES.filter(({ id }) => id !== "tests").map(({ id, words }) => ({ id, words, count: { hyperframes: 2, transcripts: 1 }[id] })));
+      assert.deepEqual(shown(JSON.stringify(library)).places, library.places.map(({ id, words, count }) => ({ id: `place:${id}`, words, count })));
+      const hyperframes = await lineFor(["library", "places", "hyperframes"]);
+      const projects = JSON.parse(hyperframes).items;
+      const answer = placeShown(hyperframes);
+      assert.equal(answer.place, "hyperframes");
+      assert.deepEqual(answer.items.map(({ words, button, run }) => ({ words, button, run })), projects.map(({ words, action }) => ({ words, button: "Open in HyperFrames", run: action })));
+      assert.deepEqual(answer.refused, []);
+      const transcripts = placeShown(await lineFor(["library", "places", "transcripts"]));
+      assert.deepEqual(itemsOf(transcripts), [{ words: "Video, 13 Oct", detail: "2", button: null, run: null }]);
+      assert.deepEqual(transcripts.refused, []);
+    } finally {
+      t.done();
+    }
+  });
+});
+
+describe("the window's code for the other places", () => {
+  it("draws Other places in the sidebar, and a place's listing in the list pane with its own Open, never a row's run", () => {
+    const views = codeOf(swiftSource("LibraryViews.swift"));
+    const sidebar = topLevel(views, "struct LibrarySidebar");
+    assert.match(sidebar, /SectionLabel\(words: LibraryWords\.otherPlaces\)/);
+    assert.match(sidebar, /otherPlaces\(model\.libraryState\.list\)/);
+    const page = topLevel(views, "struct LibraryPage");
+    assert.match(page, /PlaceListPane\(/);
+    const pane = topLevel(views, "struct PlaceListPane");
+    assert.match(pane, /LibraryButton\(model: model, words: action\.label\) \{ model\.runPlace\(action\) \}/);
+    assert.doesNotMatch(pane, /model\.run\(/);
+  });
+
+  it("runs library places <id> off the main thread only through placeCommand, and opens a project only through allowedRun", () => {
+    const model = codeOf(swiftSource("AppModel.swift"));
+    const look = member(model, "    private func placeLook(");
+    assert.match(look, /places\.due/);
+    assert.match(look, /placeCommand\(/);
+    assert.match(look, /toolCommand\(app: app, script: "edit\.js", arguments: words\)/);
+    assert.match(look, /DispatchQueue\.global\(\)\.async/);
+    assert.match(look, /runToEnd\(command, environment: environment, limit: /);
+    assert.match(look, /readPlace\(/);
+    assert.match(member(model, "    func choose(view id: String)"), /places\.choose\(id\)/);
+    assert.match(member(model, "    func choose(view id: String)"), /placeLook\(\)/);
+    assert.match(member(model, "    private func libraryLook("), /self\.places\.looked\(\)/);
+    const open = member(model, "    func runPlace(");
+    assert.match(open, /allowedRun\(/);
+    assert.match(open, /runAllowed\(/);
   });
 });
