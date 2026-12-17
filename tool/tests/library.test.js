@@ -441,7 +441,9 @@ describe("the library's words", () => {
       // A row's details (plan L1 Task 11): the foot's Play and a file's Show in Finder, and the BRIMM OPS section's note of her steps.
       play: WORDS.play, showInFinder: WORDS.showInFinder, opsNote: WORDS.opsNote(M.n, M.n),
       // The Next box of a record that can't be read, or one a newer Studio made (plan L1 Task 12; Appendix A's "Ask Jason.").
-      askJason: WORDS.askJason
+      askJason: WORDS.askJason,
+      // What `library fetch` replies when it could not bring a record down (plan L1 Task 13; Appendix A).
+      fetchFailed: WORDS.fetchFailed
     };
     assert.deepEqual(Object.keys(WORDS).sort(), Object.keys(calls).sort());
     for (const [key, words] of Object.entries(calls)) for (const w of [words].flat()) listed(w, `WORDS.${key}`);
@@ -455,6 +457,7 @@ describe("the library's words", () => {
     // As edit.js says what stopped a command, by its code alone.
     assert.equal(WORDS.stopped("EIO"), "The work stopped (EIO).");
     assert.equal(WORDS.opsNote(2, 5), "Steps done, as you told the guide: 2 of 5");
+    assert.equal(WORDS.fetchFailed, "Couldn't bring this from Dropbox yet");
     assert.ok(Object.isFrozen(WORDS));
   });
 });

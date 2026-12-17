@@ -331,6 +331,15 @@ describe("library: the form", () => {
     const onFindEpisode = (ctx, said) => found.push(said);
     const r = await libraryOn(t, ["library"], { onFindEpisode });
     assert.deepEqual([r.code, Object.keys(r.line), found], [0, FIELDS, []]);
+    // `library fetch` (Task 13) finds none either, for a record still arriving, an answered video's key or one made up (the ledger's F11).
+    const coming = episodeAs(t, { id: "e-20261218-c0c0c0", name: "2026-12-18 Coming (Mac Studio)", record: SESSION });
+    const isWhole = (path) => path !== recordFile(coming.folder, 1);
+    const arriving = (await libraryOn(t, ["library"], { isWhole, onFindEpisode })).line.videos.find((v) => v.problem === "arriving").key;
+    const readAll = async () => {};
+    for (const key of [arriving, idOf(2), "a-0000000000000000"]) {
+      const fetched = await libraryOn(t, ["library", "fetch", key, "--json"], { isWhole, readAll, onFindEpisode });
+      assert.deepEqual([fetched.line.ok, found], [key === arriving, []], key);
+    }
     // The stand-in is called: a command that finds its episode calls it, so the test above would have seen it.
     await libraryOn(t, ["which", idOf(2)], { onFindEpisode });
     assert.deepEqual(found, [idOf(2)]);
