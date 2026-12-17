@@ -32,7 +32,7 @@ function walk(answers) {
 /** may-check's answer: the screen, the quit rule, the failure's code or -, whether the build is a stand-in, and the phase. */
 const may = (screen, quit, failure = "-", fake = "no", phase = "none") => ask("may-check", [screen, quit, failure, fake, phase]);
 
-const SCREENS = ["checking", "move", "refused", "setup", "repairing", "updating", "twoCopies", "status", "removed", "updates"];
+const SCREENS = ["checking", "move", "refused", "setup", "repairing", "updating", "twoCopies", "status", "removed", "updates", "library"];
 const PHASES = ["none", "waiting", "offered", "unpacked", "holding", "installing"];
 
 // The first test may wait for the compile, which has its own 180-second limit.
@@ -154,6 +154,12 @@ describe("where Check for Updates may be chosen", { skip: noChecker }, () => {
     assert.equal(may("refused", "now", "settings"), false);
     assert.equal(may("refused", "now", "dev"), false);
     assert.equal(may("refused", "now", "colon"), false);
+
+    // The library, only when nothing failed: a laptop may start a check from it, the development Mac (refused with dev) never.
+    assert.equal(may("library", "now"), true);
+    assert.equal(may("library", "now", "dev"), false);
+    assert.equal(may("library", "now", "-", "yes"), false);
+    for (const phase of PHASES.filter((phase) => phase !== "none")) assert.equal(may("library", "now", "-", "no", phase), false, phase);
 
     // No other screen, in any state.
     for (const screen of ["checking", "move", "twoCopies", "removed", "updates"]) {
