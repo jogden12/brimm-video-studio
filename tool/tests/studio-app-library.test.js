@@ -406,3 +406,356 @@ describe("the window's shell", () => {
     assert.match(member(codeOf(swiftSource("AppModel.swift")), "    func cameToFront()"), /refresh\.front\(now: /);
   });
 });
+
+// --- Task 20: the three panes, the runs and the refresh ---
+
+/** What the window shows of layout A's line in `view`, with `chosen` chosen and `search` in the field. */
+function panes(line, { view, choose, search } = {}) {
+  const args = [];
+  if (view !== undefined) args.push("--view", view);
+  if (choose !== undefined) args.push("--choose", choose);
+  if (search !== undefined) args.push("--search", search);
+  return ask("library", `${line}\n`, args);
+}
+
+/** A section as the tests compare it: its label and its rows' names. */
+const sectionsOf = (answer) => answer.shown.sections.map(({ label, rows }) => ({ label, rows: rows.map((r) => r.name) }));
+
+describe("the three panes", { skip: noChecker }, () => {
+  it("lists Waiting on you's own rows, then the In progress rows under their label, under the view's heading", () => {
+    const answer = panes(lineOf("layout-a.json"), { view: "waiting" });
+    assert.equal(answer.shown.heading, "Waiting on you");
+    assert.equal(answer.shown.empty, null);
+    assert.deepEqual(sectionsOf(answer), [
+      { label: null, rows: ["Video of 14 Dec, 10:42 (Mac Studio)", "Spring offer", "Holiday hours"] },
+      { label: "In progress", rows: ["Pricing your first offer", "Session, 2026-12-12"] },
+    ]);
+  });
+
+  it("groups All and a Mac's view by lifecycle view in sidebar order, each under its view's words", () => {
+    const layout = JSON.parse(lineOf("layout-a.json"));
+    // Node sends the rows in the guide's order; the window groups them, keeping that order within a group.
+    const mixed = { ...layout, videos: [layout.videos[3], layout.videos[0], layout.videos[4], layout.videos[1], layout.videos[2]] };
+    const all = panes(JSON.stringify(mixed), { view: "all" });
+    assert.equal(all.shown.heading, "All");
+    assert.deepEqual(sectionsOf(all), [
+      { label: "Waiting on you", rows: ["Video of 14 Dec, 10:42 (Mac Studio)", "Spring offer", "Holiday hours"] },
+      { label: "In progress", rows: ["Pricing your first offer", "Session, 2026-12-12"] },
+    ]);
+    const mac = panes(lineOf("layout-a.json"), { view: "mac:sallie-s-laptop" });
+    assert.equal(mac.shown.heading, "This Mac");
+    assert.deepEqual(sectionsOf(mac), [
+      { label: "Waiting on you", rows: ["Spring offer", "Holiday hours"] },
+      { label: "In progress", rows: ["Pricing your first offer", "Session, 2026-12-12"] },
+    ]);
+    // A row in no lifecycle view (a newer Studio's, or one from before the card) comes last, under no label.
+    const newer = { ...layout.videos[1], key: "n1", id: "n1", name: "Made by a newer Studio", stage: { id: "newer", words: "Made by a newer Studio", view: null }, views: ["all"] };
+    const withNewer = panes(JSON.stringify({ ...layout, videos: [newer, ...layout.videos] }), { view: "all" });
+    assert.deepEqual(sectionsOf(withNewer).at(-1), { label: null, rows: ["Made by a newer Studio"] });
+    // Sessions lists its rows with no label.
+    assert.deepEqual(sectionsOf(panes(lineOf("layout-a.json"), { view: "sessions" })), [{ label: null, rows: ["Session, 2026-12-12"] }]);
+  });
+
+  it("gives the chosen row's button the primary style and every other row's the secondary, so a view has one primary button", () => {
+    const answer = panes(lineOf("layout-a.json"), { view: "waiting", choose: "v20261212-1530-c3" });
+    const rows = answer.shown.sections.flatMap((s) => s.rows);
+    assert.deepEqual(
+      rows.map(({ name, button, style, chosen }) => ({ name, button, style, chosen })),
+      [
+        { name: "Video of 14 Dec, 10:42 (Mac Studio)", button: "Answer…", style: "secondary", chosen: false },
+        { name: "Spring offer", button: "Check spellings", style: "secondary", chosen: false },
+        { name: "Holiday hours", button: "Hand it off…", style: "primary", chosen: true },
+        { name: "Pricing your first offer", button: "Open in HyperFrames", style: "secondary", chosen: false },
+        { name: "Session, 2026-12-12", button: null, style: null, chosen: false },
+      ]
+    );
+    assert.equal(rows.filter((r) => r.style === "primary").length, 1);
+    // With nothing chosen, no button is primary, and the details ask her to choose.
+    const none = panes(lineOf("layout-a.json"), { view: "waiting" });
+    assert.equal(none.shown.sections.flatMap((s) => s.rows).some((r) => r.style === "primary"), false);
+    assert.equal(none.details, null);
+    assert.equal(none.shown.choose, "Choose a video to see where its files are.");
+    // A chosen row that is not in the view is not chosen there.
+    const elsewhere = panes(lineOf("layout-a.json"), { view: "sessions", choose: "v20261212-1530-c3" });
+    assert.equal(elsewhere.shown.sections.flatMap((s) => s.rows).some((r) => r.style === "primary"), false);
+    assert.equal(elsewhere.details, null);
+  });
+
+  it("filters the view by what its rows show: names, lines, stage and kind words, and a row's HyperFrames titles when it is not gated", () => {
+    const names = (search, view = "all") => panes(lineOf("layout-a.json"), { view, search }).shown.sections.flatMap((s) => s.rows.map((r) => r.name));
+    assert.deepEqual(names("holiday"), ["Holiday hours"]);
+    assert.deepEqual(names("HOLIDAY   hours"), ["Holiday hours"]);
+    assert.deepEqual(names("short video"), ["Holiday hours"]);
+    assert.deepEqual(names("downloads"), ["Holiday hours"]);
+    assert.deepEqual(names("Claude is reading"), ["Session, 2026-12-12"]);
+    assert.deepEqual(names("main video"), ["Holiday hours"]);
+    assert.deepEqual(names("spring", "sessions"), []);
+    // Never a file's place or role: those are no row's words.
+    assert.deepEqual(names("dropbox"), []);
+    assert.deepEqual(names("copy for hyperframes"), []);
+    assert.deepEqual(names(""), ["Video of 14 Dec, 10:42 (Mac Studio)", "Spring offer", "Holiday hours", "Pricing your first offer", "Session, 2026-12-12"]);
+    // A gated row's HyperFrames titles are never searched, were Node to send them.
+    const gated = JSON.parse(lineOf("gated.json"));
+    const session = gated.videos.find((v) => v.session);
+    const sent = { ...gated, videos: [{ ...session, projects: [{ words: "Reel 1 secret title", action: null }] }] };
+    assert.deepEqual(panes(JSON.stringify(sent), { view: "all", search: "secret" }).shown.sections, []);
+  });
+
+  it("says the view's own empty line, and with no videos at all offers to open the drop folder on the box's terms", () => {
+    const layout = JSON.parse(lineOf("layout-a.json"));
+    const planned = panes(lineOf("layout-a.json"), { view: "planned" });
+    assert.deepEqual(planned.shown.sections, []);
+    assert.equal(planned.shown.empty, "No planned videos.");
+    assert.equal(planned.shown.offer, false);
+    const none = panes(JSON.stringify({ ...layout, videos: [] }), { view: "all" });
+    assert.equal(none.shown.empty, "No videos yet. Put a video in your drop folder and it shows here.");
+    assert.equal(none.shown.offer, true);
+    const waitingDrop = panes(JSON.stringify({ ...layout, videos: [], drop: { waiting: 2, words: "2 videos are waiting in your drop folder." } }), { view: "all" });
+    assert.equal(waitingDrop.shown.offer, false);
+    // A search that finds nothing says no empty line of the view's: the view is not empty.
+    const searched = panes(lineOf("layout-a.json"), { view: "waiting", search: "zzz" });
+    assert.deepEqual(searched.shown.sections, []);
+    assert.equal(searched.shown.empty, null);
+  });
+
+  it("gives the chosen video's details: its name, kind · recorded <day> · length, the Next box, the trail and its files", () => {
+    const answer = panes(lineOf("layout-a.json"), { view: "waiting", choose: "v20261212-1530-c3" });
+    assert.deepEqual(answer.details, {
+      name: "Holiday hours",
+      meta: "Short video · recorded 12 Dec · 0:48",
+      next: "You have exported it. Say “hand it off” when it is right.",
+      after: null,
+      trail: [
+        { words: "Imported", state: "done" },
+        { words: "Exported", state: "now" },
+        { words: "Handed off", state: "later" },
+      ],
+      files: [
+        { words: "Original", where: "Dropbox", size: "310 MB", cloud: false, actions: [] },
+        { words: "Copy for HyperFrames", where: "This Mac", size: "180 MB", cloud: false, actions: [] },
+        { words: "Exports", where: "Downloads", size: "96 MB", cloud: false, actions: [] },
+        { words: "Record", where: "Dropbox", size: "40 KB", cloud: false, actions: [] },
+      ],
+      projects: [{ words: "Main video, exported 15 Dec", action: "Open" }],
+      reelKit: [],
+      ops: null,
+      actions: ["Play", "Show in Finder"],
+    });
+  });
+
+  it("leaves a length or a day out of the details when the record has none, never 0:00, NaN or undefined", () => {
+    const gated = panes(lineOf("gated.json"), { view: "all", choose: "s20261212-1000-e5" });
+    assert.equal(gated.details.meta, "Session · recorded 12 Dec");
+    // A gated row's details show no HyperFrames, no Reel Kit and no Show in Finder, were Node to send them.
+    assert.deepEqual(gated.details.projects, []);
+    assert.deepEqual(gated.details.reelKit, []);
+    assert.deepEqual(gated.details.actions, ["Play"]);
+    const holiday = panes(lineOf("gated.json"), { view: "all", choose: "v20261212-1530-c3" });
+    assert.equal(holiday.details.meta, "Short video");
+    const text = JSON.stringify([gated, holiday]);
+    for (const bad of ["0:00", "NaN", "undefined", "ZZCLIENTZZ"]) assert.equal(text.includes(bad), false, bad);
+  });
+
+  it("says sizes as layout A does, and a length as the tile does", () => {
+    const layout = JSON.parse(lineOf("layout-a.json"));
+    const sized = (bytes, seconds) => {
+      const row = { ...layout.videos[2], seconds, files: [{ role: "original", words: "Original", place: "here", where: "This Mac", cloud: true, bytes, actions: [] }] };
+      return panes(JSON.stringify({ ...layout, videos: [row] }), { view: "all", choose: row.key }).details;
+    };
+    assert.deepEqual(sized(1200000000, 3730).files[0], { words: "Original", where: "This Mac", size: "1.2 GB", cloud: true, actions: [] });
+    assert.equal(sized(1200000000, 3730).meta, "Short video · recorded 12 Dec · 1:02:10");
+    assert.equal(sized(999, 845).files[0].size, "999 B");
+    assert.equal(sized(999600, 845).files[0].size, "1 MB");
+    assert.equal(sized(12500000000, 0).files[0].size, "12.5 GB");
+    assert.equal(sized(12500000000, 0).meta, "Short video · recorded 12 Dec");
+    assert.equal(sized(null, null).files[0].size, null);
+    assert.equal(sized(-5, -1).files[0].size, null);
+  });
+});
+
+describe("a row's run and what follows it", { skip: noChecker }, () => {
+  /** What follows when `label` is chosen on the row `key` of `line`, and its command replies `reply` (a line, or nothing). */
+  const after = (line, key, label, reply) => ask("library-reply", `${line}\n${reply === undefined ? "" : `${reply}\n`}`, [key, label]);
+  const replyLine = (fields) => JSON.stringify({ ok: true, code: 0, words: [], ask: null, ...fields });
+
+  it("copies a button's sentence and opens the Claude app, and the foot says Copied", () => {
+    assert.deepEqual(after(lineOf("layout-a.json"), "v20261212-1530-c3", "Hand it off…"), {
+      run: null,
+      copy: "Hand off “Holiday hours”",
+      foot: "Copied: paste it into your Studio chat.",
+    });
+  });
+
+  it("with ask in a reply, copies the row's own sentence instead, and the foot says Copied", () => {
+    const asked = replyLine({ ok: false, code: 1, ask: { question: "What do you want to call this video? HyperFrames shows that name." } });
+    assert.deepEqual(after(lineOf("layout-a.json"), "v20261210-0900-b2", "Play", asked), {
+      run: ["which", "v20261210-0900-b2", "--copy-only", "--json"],
+      copy: "What did Claude find in “Spring offer”?",
+      foot: "Copied: paste it into your Studio chat.",
+    });
+    // A row with no sentence of its own copies nothing: the reply's words go to the foot.
+    assert.deepEqual(after(lineOf("layout-a.json"), "v20261205-1405-d4", "Open in HyperFrames", replyLine({ ok: false, code: 1, words: ["Pick a name first."], ask: { question: "?" } })), {
+      run: ["app", "v20261205-1405-d4", "--json"],
+      copy: null,
+      foot: "Pick a name first.",
+    });
+  });
+
+  it("puts a reply's words in the foot, and a reply that says nothing leaves the foot as it was", () => {
+    const run = ["app", "v20261205-1405-d4", "--json"];
+    assert.deepEqual(after(lineOf("layout-a.json"), "v20261205-1405-d4", "Open in HyperFrames", replyLine({ words: ["Opening HyperFrames.", "It shows the project."] })), {
+      run,
+      copy: null,
+      foot: "Opening HyperFrames. It shows the project.",
+    });
+    assert.deepEqual(after(lineOf("layout-a.json"), "v20261205-1405-d4", "Open in HyperFrames", replyLine({})), { run, copy: null, foot: null });
+    // A line that is no reply says nothing of its own.
+    assert.deepEqual(after(lineOf("layout-a.json"), "v20261205-1405-d4", "Open in HyperFrames", "not json"), { run, copy: null, foot: null });
+  });
+
+  it("finds a details button, a file's and a project's by its label", () => {
+    assert.deepEqual(after(lineOf("layout-a.json"), "v20261212-1530-c3", "Show in Finder", replyLine({ words: ["Shown in Finder."] })), {
+      run: ["reveal", "v20261212-1530-c3", "recording", "--json"],
+      copy: null,
+      foot: "Shown in Finder.",
+    });
+    assert.deepEqual(after(lineOf("layout-a.json"), "v20261212-1530-c3", "Open", replyLine({})).run, ["app", "v20261212-1530-c3", "--json"]);
+  });
+});
+
+describe("the window's log and its quiet runs", { skip: noChecker }, () => {
+  it("names a run by its command's own words, never its id or key", () => {
+    const verb = (...words) => ask("run-verb", "", words);
+    assert.equal(verb("app", "v20261212-1530-c3", "--json"), "app");
+    assert.equal(verb("app", "v20261212-1530-c3", "reel", "2", "--json"), "app reel");
+    assert.equal(verb("which", "v20261212-1530-c3", "--copy-only", "--json"), "which --copy-only");
+    assert.equal(verb("reveal", "v1", "recording", "--json"), "reveal");
+    assert.equal(verb("guide", "ops", "--json"), "guide ops");
+    assert.equal(verb("library", "fetch", "a-3f9c2e71b0d4", "--json"), "library fetch");
+    assert.equal(verb("library", "places", "hyperframes", "open", "k1", "--json"), "library places hyperframes open");
+    assert.equal(verb("free", "ZZCLIENTZZ"), "refused");
+  });
+
+  it("gives each look an outcome code and a row count, and an unforeseen error's code only when it is one Node gives", () => {
+    const outcome = (line) => ask("library-outcome", `${line}\n`);
+    assert.deepEqual(outcome(lineOf("layout-a.json")), { outcome: "list", rows: 5 });
+    assert.deepEqual(outcome(lineOf("shape-2.json")), { outcome: "shape-2", rows: 2 });
+    assert.deepEqual(outcome(lineOf("error.json")), { outcome: "error-dropbox", rows: 0 });
+    assert.deepEqual(outcome(JSON.stringify({ library: 1, error: { code: "internal" } })), { outcome: "error-internal", rows: 0 });
+    assert.deepEqual(outcome(JSON.stringify({ library: 1, error: { code: "ZZCLIENTZZ /Users/x" } })), { outcome: "error", rows: 0 });
+    assert.deepEqual(outcome("not json"), { outcome: "garbled", rows: 0 });
+  });
+
+  it("brings each arriving record down one at a time, tries again after 60 s, and shows a failed read's words on its row until then", () => {
+    const layout = JSON.parse(lineOf("layout-a.json"));
+    const coming = (key) => ({ ...layout.videos[0], id: null, key, name: "Video of 16 Dec (Mac Studio)", line: "Arriving from Dropbox…", problem: "arriving", actions: [], button: null });
+    const line = JSON.stringify({ ...layout, videos: [coming("a-111111111111"), coming("a-222222222222"), layout.videos[1]] });
+    const steps = [
+      "next 0", // the first
+      "started a-111111111111 0",
+      "next 1", // never two at once
+      "ended a-111111111111 failed Couldn't bring this from Dropbox yet",
+      "next 2", // the second
+      "started a-222222222222 2",
+      "ended a-222222222222 ok",
+      "next 3", // both tried within 60 s
+      "lines",
+      "next 61", // the first again, 60 s on
+    ];
+    const answer = ask("library-fetch", [line, ...steps].map((s) => `${s}\n`).join(""));
+    assert.deepEqual(answer.next, ["a-111111111111", null, "a-222222222222", null, "a-111111111111"]);
+    assert.deepEqual(answer.runs, [
+      ["library", "fetch", "a-111111111111", "--json"],
+      ["library", "fetch", "a-222222222222", "--json"],
+      ["library", "fetch", "a-111111111111", "--json"],
+    ]);
+    assert.deepEqual(answer.lines, ["Couldn't bring this from Dropbox yet", "Arriving from Dropbox…", "Check spellings · raw video"]);
+  });
+});
+
+const VIEWS_SWIFT = () => codeOf(swiftSource("LibraryViews.swift"));
+
+describe("the window's code", () => {
+  it("logs one line per run with times, counts and codes only, each public, and never a name or a path", () => {
+    const window = swiftSource("LibraryWindow.swift");
+    assert.match(window, /Logger\(subsystem: "com\.thebrimm\.video-studio", category: "library"\)/);
+    const logLines = codeOf(window)
+      .split("\n")
+      .filter((line) => /\b(log|notice|info|debug|error|fault)\("/.test(line));
+    assert.ok(logLines.length >= 2, "a line for a look and one for a button's run");
+    for (const line of logLines) {
+      const parts = [...line.matchAll(/\\\(((?:[^()]|\([^()]*\))*)\)/g)].map((m) => m[1]);
+      assert.ok(parts.length > 0, line);
+      for (const part of parts) {
+        const [name] = part.split(",");
+        assert.ok(["seconds", "rows", "outcome", "code", "verb", "status"].includes(name.trim()), `${line} logs ${name}`);
+        assert.match(part, /privacy: \.public/, line);
+        assert.doesNotMatch(part, /name|path|key|words|watch|\bid\b/i, line);
+      }
+    }
+    // Nothing else in the app logs the library: the model calls the window's log only.
+    for (const name of ["AppModel.swift", "LibraryViews.swift", "AppDelegate.swift"]) {
+      assert.doesNotMatch(codeOf(swiftSource(name)), /Logger\(|os_log|NSLog\(|print\(/, name);
+    }
+    // FSEvents' paths are never read: an event is only a sign.
+    assert.match(codeOf(window), /FSEventStreamCreate/);
+    assert.doesNotMatch(codeOf(window), /eventPaths\s*\)|unsafeBitCast\(eventPaths/);
+  });
+
+  it("runs edit.js through toolCommand off the main thread, only what allowedRun lets it, and copies through say", () => {
+    const model = codeOf(swiftSource("AppModel.swift"));
+    assert.match(model, /toolCommand\(app: [^,]+, script: "edit\.js", arguments: \["library"\]\)/);
+    assert.match(model, /toolCommand\(app: [^,]+, script: "edit\.js", arguments: words\)/);
+    assert.match(member(model, "    func run(_ action: LibraryAction"), /allowedRun\(/);
+    assert.match(member(model, "    private func runAllowed("), /DispatchQueue\.global\(\)\.async/);
+    assert.match(member(model, "    private func look("), /DispatchQueue\.global\(\)\.async/);
+    const say = member(model, "    func say(_ sentence: String)");
+    assert.match(say, /NSPasteboard\.general\.setString\(sentence, forType: \.string\)/);
+    assert.match(say, /openClaude\(\)/);
+    assert.match(say, /libraryState\.said\(LibraryWords\.copied\)/);
+    assert.match(model, /@Published private\(set\) var libraryState = LibraryState\(\)/);
+  });
+
+  it("draws its own square rows in a plain list, 64 high with a 72 × 44 tile, the chosen one Lilac with the main button", () => {
+    const views = VIEWS_SWIFT();
+    assert.match(views, /\bList\b/);
+    assert.match(views, /\.listStyle\(\.plain\)/);
+    assert.match(views, /\.scrollContentBackground\(\.hidden\)/);
+    assert.match(views, /\.frame\(height: 64\)/);
+    assert.match(views, /\.frame\(width: 72, height: 44\)/);
+    assert.match(views, /Brand\.chosenRow/);
+    assert.match(views, /Brand\.chosenView/);
+    assert.match(views, /Brand\.chosenTile\b/);
+    assert.match(views, /Brand\.nextGround/);
+    assert.match(views, /Brand\.sectionLabel/);
+    assert.match(views, /MainButtonStyle\(\)/);
+    assert.match(views, /LibraryFont\.heading/);
+    assert.match(views, /LibraryFont\.name/);
+    assert.match(views, /exclamationmark\.circle/);
+    // The list never takes the system's selection, whose highlight is rounded.
+    assert.doesNotMatch(views, /List\([^)]*selection:/);
+    // Each control's accessibility label is its own words.
+    const buttons = (views.match(/Button\(action:/g) ?? []).length;
+    const labels = (views.match(/\.accessibilityLabel\(/g) ?? []).length;
+    assert.ok(buttons > 0 && labels >= buttons, `${buttons} buttons, ${labels} labels`);
+  });
+
+  it("plays on Space, moves on ↑ and ↓, and never runs a step on Return", () => {
+    const window = codeOf(swiftSource("LibraryWindow.swift"));
+    assert.match(window, /addLocalMonitorForEvents\(matching: \.keyDown\)/);
+    assert.match(window, /model\.playChosen\(\)/);
+    assert.match(window, /model\.moveChoice\(by: /);
+    assert.doesNotMatch(window, /keyCode == 36|keyCode == 76|"\\r"/, "Return is never taken");
+  });
+
+  it("draws the stand-in's pictures only in a stand-in build that asks, beside the watched folder, never in it", () => {
+    const window = codeOf(swiftSource("LibraryWindow.swift"));
+    assert.match(window, /cacheDisplay\(in: /);
+    assert.match(window, /"brimm-fake-engine"/);
+    assert.match(window, /"library-pictures"/);
+    assert.match(window, /NSApp\.appearance = /);
+    const app = codeOf(swiftSource("AppDelegate.swift"));
+    assert.match(app, /if model\.fake/);
+    assert.match(app, /LibraryPictures\(/);
+  });
+});
