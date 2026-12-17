@@ -87,7 +87,7 @@ import { readEpisode, filesProblems, fileProblems, fileProblemWords, undone, wri
 import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess, settingsFile, devMarked, rootGone, statusFileName, studioStatusFolder } from "./settings.js";
 import { HELD, MATCHED_SESSION, NOT_FOR_SESSION, SESSION as SESSION_COMMANDS, SESSION_TAUGHT, gateFor, namesNoEpisode, heldGateFor, printWhy, noFootageWhy, gated, leftAlone, sessionNotCleared, heldName, gatedName, gatedAsOf, withShortId } from "./gate.js";
 import { isSeenLine, isZoomName, namesOf, sessionLabel, sizeText, spokenMac, unlabelled, withoutNames } from "./kinds.js";
-import { FOLDER_NAME, REVEAL_ROLES, STAGES as LIBRARY_STAGES, VIEWS as LIBRARY_VIEWS, WORDS as LIBRARY_WORDS, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, isSessionRecord, kindWords, lineOf, macViewId, macViews, nameOf, opsOf, orderRows, otherMacStage, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "./library.js";
+import { FOLDER_NAME, REVEAL_ROLES, STAGES as LIBRARY_STAGES, VIEWS as LIBRARY_VIEWS, WORDS as LIBRARY_WORDS, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, isSessionRecord, kindWords, lineOf, macViewId, macViews, nameOf, notesOf, opsOf, orderRows, otherMacStage, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "./library.js";
 import { aboutLeft, progressFolder, readRates, reporter } from "./progress.js";
 import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, ORIGINALS_SESSION, asSession as recordingHeld, listsOriginal } from "./originals.js";
 import { spawnDetached, startDetached, startWhenReady, runDetached, runningCommand, runningRun, readResult, takeEpisodeLock, releaseEpisodeLock } from "./detached.js";
@@ -2005,7 +2005,7 @@ function accessFindingOf(ctx) {
   const words = finding.place === "drop" ? `your drop folder, ${dropWords(ctx.settings, ctx.machine, home)}` : folder ? placeWordsOf(finding.place, folder, home) : "";
   // The lines name the program as macOS does: the app on an installed Mac, node on a dev Mac.
   const opts = { placeWords: words, switchName: folder ? switchFor(folder, home) : "its switches", name: lookerOf(ctx.build) };
-  return { finding, line: accessLine(finding, opts), step: stepLine(finding, opts) };
+  return { finding, line: accessLine(finding, opts), step: stepLine(finding, opts), switchName: opts.switchName, name: opts.name };
 }
 
 /** Ask the launch agent to look in this Mac's drop folder now, as it does when something lands there: with its own
@@ -7155,7 +7155,7 @@ function guideItems(ctx) {
 }
 
 /** The guide's pass, as guideItems reads it, with what it passes over handed back, for the library window (spec 2026-12-16, 5.2): { items,
-    skipped, arriving, drops, old, dropUnreadable, access, notes }. `items`, `old` and `access` are guideItems'; an item of Episodes also has
+    skipped, arriving, drops, old, dropUnreadable, access, finding, notes, downloads }. `items`, `old` and `access` are guideItems'; an item of Episodes also has
     `held`, whether it is held beside a session (episodeAt's), which the library names it by; `drops` are the videos in the drop folders
     (guideDrops), and `dropUnreadable` whether this Mac's own cannot be looked in; `notes` are her notes on this Mac, read once for the pass.
     `skipped` is each episode the guide passes over, once, as { e, record, why }: `e` as episodeAt reads it and `record` its record in force,
@@ -7168,8 +7168,8 @@ function guideItems(ctx) {
     { name, folder }: nothing of it is read, by this pass, its links (finish.js linksOf), the parts of the plans (footage.js partsReader) or the
     look for the episode that holds a dropped video (filing.js holdingEpisode). `downloads` is the pass's one listing of Downloads (and its
     `exports`, of the exports folder this Mac picked: exports.js downloadsOnce), for the library's details to look in without listing it
-    again; `downloadsAccess` the import's own line for a refused Downloads (accessFinding), which the guide's overview leaves out and the
-    library's foot gives. */
+    again; `finding` the import's finding as accessFinding gives it, or null, which the library's notes say in their own words
+    (library.js notesOf). */
 export function guidePass(ctx, { note = true, whole = false } = {}) {
   const names = folders(ctx);
   // Set aside from the one listing of Episodes the pass goes through, so that the two cannot disagree.
@@ -7228,7 +7228,7 @@ export function guidePass(ctx, { note = true, whole = false } = {}) {
   const own = (item) => !item.next.done && item.next.stage !== "ops";
   const kept = (item) => !item.facts.handoff || newest.get(item.facts.handoff.id) === item || own(item);
   for (const item of items.filter((one) => !kept(one))) skipped.push({ e: episodeOf.get(item), record: item.record, why: "older", item });
-  return { items: items.filter(kept), skipped, arriving, drops: drops.videos, old, dropUnreadable: drops.unreadable, access: finding && finding.line && saysInOverview(finding.finding) ? finding.line : "", downloadsAccess: finding && finding.line && finding.finding.place === "downloads" ? finding.line : "", notes, downloads };
+  return { items: items.filter(kept), skipped, arriving, drops: drops.videos, old, dropUnreadable: drops.unreadable, access: finding && finding.line && saysInOverview(finding.finding) ? finding.line : "", finding, notes, downloads };
 }
 
 /** A folder opened in Finder for the guide, as `which` opens QuickTime Player, and said as `what` is, in Finder words (`words`).
@@ -7695,9 +7695,10 @@ const libraryLine = (fields) => JSON.stringify({ library: 1, ...fields });
     places, notes, watch, videos }. It is built on the guide's own pass, which writes nothing and reads no record still arriving (guidePass with
     `note: false` and `whole: true`), and never finds an episode (findEpisode writes a record back). `drop` is what waits in this Mac's own drop
     folder, counted as `guide drop --json` counts it (dropWaiting), so that the window offers to open it exactly when that would: the videos,
-    else any other entry but a dotfile, in the box's words, and `waiting` null, with no words, when Studio may not look in it. `notes` are the
-    lines the guide's overview gives under the drop folder's (overviewLines): that Studio may not look in it, in words that name no folder, and the
-    import's own finding (accessFinding). `watch` is the top folders the window watches, the only paths in the line: Episodes, the work folder,
+    else any other entry but a dotfile, in the box's words, and `waiting` null, with no words, when Studio may not look in it. `notes` are what
+    the guide's overview says under the drop folder's (overviewLines), in the library's words (library.js notesOf), naming no folder and no
+    log: that Studio may not look in it, from the same reading as `drop` (any error but ENOENT), and the import's own finding (accessFinding)
+    but a new node, a refused Downloads among them. `watch` is the top folders the window watches, the only paths in the line: Episodes, the work folder,
     the support folder, the exports folder and every drop folder the guide reads (dropFolders). `videos` are the rows (libraryRows), in the
     list's order; `views` the sidebar's videos views (library.js VIEWS) and then each Mac's (library.js macViews: This Mac first), each with
     the number of rows in it. A row's details, what the guide passes over, the other places, the update note and the commit come in later tasks
@@ -7748,7 +7749,7 @@ async function libraryCommand(ctx, rest) {
     drop,
     views: [...LIBRARY_VIEWS.map(({ id, words, empty }) => ({ id, words, empty, count: counts[id] || 0 })), ...macs.map(({ id, words }) => ({ id, words, empty: "", count: counts[id] || 0 }))],
     places: [],
-    notes: [...(pass.dropUnreadable ? [LIBRARY_WORDS.dropUnreadable] : []), ...(pass.access ? [pass.access] : []), ...(pass.downloadsAccess ? [pass.downloadsAccess] : [])],
+    notes: notesOf({ dropUnreadable: waiting === null, finding: pass.finding ? pass.finding.finding : null, switchName: pass.finding ? pass.finding.switchName : undefined, name: pass.finding ? pass.finding.name : undefined }),
     watch: [...new Set(watch)],
     videos
   }));

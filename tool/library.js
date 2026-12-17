@@ -10,9 +10,11 @@
 //   dropKey, KINDS, kindWords                           a drop file's key (5.2), and the words of a video's kind
 //   otherMacStage, rowKey                               another Mac's video's stage from its record alone, and a row's key (5.2; plan L1 Task 12)
 //   dayWords, fileRow, REVEAL_ROLES, playAction, revealAction, projectRows, reelKitRows, opsOf   a row's details (5.1 Details, 5.2)
+//   NOTE_PLACES, notesOf                                the line's notes (5.2 Output): the drop folder that cannot be read, the import's finding
 // Everything here is pure: nothing is read or written, and this file never imports edit.js. Every line she reads is Jason's to approve
 // word for word: tests/fixtures/library-words.json is the list, and tests/library.test.js holds every word here to it.
 import { createHash } from "node:crypto";
+import { accessLine } from "./access.js";
 import { KEPT, byReelKit, needsName } from "./app.js";
 import { kindOf, shownName } from "./episode.js";
 import { gated, gatedName, heldName, isLabelled } from "./gate.js";
@@ -531,6 +533,27 @@ export function opsOf({ day = "", revision, note = null } = {}) {
   const steps = note !== null && typeof note === "object" && Object.hasOwn(OPS, note.kind) && note.kind !== "withdrawal" ? OPS[note.kind] : null;
   const done = steps ? steps.indexOf(note.step) + 1 : 0;
   return { words: stageOf("ops", { day: day || undefined, revision }).words, note: done > 0 && note.revision === revision ? WORDS.opsNote(done, steps.length) : null };
+}
+
+// --- The line's notes (5.2 Output) ---
+
+/** Each place the import looks in, in the words the library's notes say it by: never where it is, which would name a folder (the guide's
+    chat says "your drop folder, Dropbox › …"). */
+export const NOTE_PLACES = Object.freeze({ drop: "your drop folder", episodes: "BRIMM Video in Dropbox", downloads: "Downloads" });
+
+/** The library line's notes (5.2 Output), what the guide's overview says under the drop folder's line, in the library's words, naming no folder
+    and no log: first that Studio may not look in this Mac's drop folder (`dropUnreadable`, from the one reading of it that `drop` is counted
+    from, for any error but its not being there), then the import's `finding` (access.js findingOf), by its place's NOTE_PLACES words and
+    with no aside for Jason that names the log (accessLine's `paths` false), `switchName` and `name` as accessFinding words them. A new node is
+    never said, whatever place it carries (as access.js saysInOverview); a finding about Downloads is, which the guide's overview leaves out:
+    a refused Downloads leaves the exports' place out of the rows. */
+export function notesOf({ dropUnreadable = false, finding = null, switchName = "its switches", name = "node" } = {}) {
+  const notes = dropUnreadable ? [WORDS.dropUnreadable] : [];
+  if (finding !== null && typeof finding === "object" && finding.kind !== "newNode") {
+    const line = accessLine(finding, { placeWords: Object.hasOwn(NOTE_PLACES, finding.place) ? NOTE_PLACES[finding.place] : "", switchName, name, paths: false });
+    if (line) notes.push(line);
+  }
+  return notes;
 }
 
 // --- Words (Appendix A, 5.1) ---

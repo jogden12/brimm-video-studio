@@ -165,8 +165,10 @@ const LOG_FILE = "~/Library/Logs/brimm-video.log";
 
 /** The line for her chat (and the installer) for a finding. `placeWords` is the place in her words, `switchName` the switch to turn on,
     `code` the error's code when the finding has none, `name` the program as macOS names it (`lookerOf`). System Settings can list
-    several "node" (one for each node that ever asked), and the app once. */
-export function accessLine(finding, { placeWords = "", switchName = "", code = "", name = "node" } = {}) {
+    several "node" (one for each node that ever asked), and the app once. With `paths` false the line names no file: the asides that send
+    Jason to the log are left out (the library window's notes, library.js notesOf). A place said without where it is ("your drop folder")
+    takes no comma before "is not there now". */
+export function accessLine(finding, { placeWords = "", switchName = "", code = "", name = "node", paths = true } = {}) {
   const gone = finding.place === "downloads" ? ", so the exports HyperFrames put there stay there" : ", so the videos you drop wait";
   switch (finding.kind) {
     case "asking":
@@ -176,13 +178,13 @@ export function accessLine(finding, { placeWords = "", switchName = "", code = "
     case "locked":
       return `The import cannot open ${placeWords}: the folder's own permissions shut it. Ask Jason. (Jason: node gets EACCES there; see Get Info, Sharing & Permissions.)`;
     case "error":
-      return `The import could not look in ${placeWords}${finding.code || code ? ` (${finding.code || code})` : ""}. Ask Jason. (Jason: see ${LOG_FILE}.)`;
+      return `The import could not look in ${placeWords}${finding.code || code ? ` (${finding.code || code})` : ""}. Ask Jason.${paths ? ` (Jason: see ${LOG_FILE}.)` : ""}`;
     case "missing":
-      return `${capital(placeWords)}, is not there now. If it is on another disk, connect the disk, then say "look again".`;
+      return `${capital(placeWords)}${placeWords.includes(",") ? "," : ""} is not there now. If it is on another disk, connect the disk, then say "look again".`;
     case "unseen": {
       const n = finding.videos.length;
       const [what, it, waits] = n === 1 ? ["1 video", "it", "waits"] : [`${n} videos`, "they", "wait"];
-      return `The import has not taken ${what} in your drop folder, and no import is running. Say "look again". If ${it} still ${waits}, ask Jason. (Jason: see ${LOG_FILE}, and launchctl print gui/$(id -u)/com.thebrimm.unedited.)`;
+      return `The import has not taken ${what} in your drop folder, and no import is running. Say "look again". If ${it} still ${waits}, ask Jason.${paths ? ` (Jason: see ${LOG_FILE}, and launchctl print gui/$(id -u)/com.thebrimm.unedited.)` : ""}`;
     }
     case "newNode":
       return "node was updated on this Mac, so macOS may ask whether node may look in your drop folder or in Dropbox. If a box asks, choose Allow.";
