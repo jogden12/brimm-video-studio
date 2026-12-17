@@ -434,7 +434,7 @@ describe("the library's words", () => {
       main: [WORDS.main(), WORDS.main(M.day)], reel: [WORDS.reel(M.n), WORDS.reel(M.n, M.day)], reelSuggested: WORDS.reelSuggested(M.n),
       open: WORDS.open, makeReel: WORDS.makeReel, makeReelSay: WORDS.makeReelSay(M.n, M.name),
       unread: [WORDS.unread(M.day, M.mac), WORDS.unread(M.day), WORDS.unread()],
-      dropWaiting: [WORDS.dropWaiting(1), WORDS.dropWaiting(M.n)], dropUnreadable: WORDS.dropUnreadable
+      dropWaiting: [WORDS.dropWaiting(1), WORDS.dropWaiting(M.n)], dropItems: [WORDS.dropItems(1), WORDS.dropItems(M.n)], dropUnreadable: WORDS.dropUnreadable
     };
     assert.deepEqual(Object.keys(WORDS).sort(), Object.keys(calls).sort());
     for (const [key, words] of Object.entries(calls)) for (const w of [words].flat()) listed(w, `WORDS.${key}`);
@@ -443,6 +443,8 @@ describe("the library's words", () => {
     assert.equal(WORDS.recorded("12 Dec"), "recorded 12 Dec");
     assert.equal(WORDS.dropWaiting(1), "1 video is waiting in your drop folder.");
     assert.equal(WORDS.dropWaiting(2), "2 videos are waiting in your drop folder.");
+    assert.equal(WORDS.dropItems(1), "1 item is waiting in your drop folder.");
+    assert.equal(WORDS.dropItems(3), "3 items are waiting in your drop folder.");
     assert.ok(Object.isFrozen(WORDS));
   });
 });

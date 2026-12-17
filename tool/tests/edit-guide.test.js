@@ -572,16 +572,38 @@ describe("guide drop --json, for the library window", () => {
     assert.equal(r.said.length, 1, r.said.join("\n"));
     return { code: r.code, line: r.said[0], reply: JSON.parse(r.said[0]) };
   };
-  it("--json opens the drop folder when no video waits there", async () => {
+  it("--json opens the drop folder when nothing but dotfiles is there", async () => {
     const t = setup();
     const drop = join(t.root, "Drop", "Mac Studio");
     mkdirSync(drop, { recursive: true });
-    // Nothing the guide counts as a video: a dotfile, a file that is no video, and a download still arriving.
-    for (const name of [".DS_Store", "notes.txt", "Coming.mov.crdownload"]) writeFileSync(join(drop, name), "x");
+    for (const name of [".DS_Store", ".hidden.mov"]) writeFileSync(join(drop, name), "x");
     const r = await reply(light(t), "guide", "drop");
     assert.equal(r.code, 0);
     assert.deepEqual(r.reply, { ok: true, code: 0, words: [DROP_OPENED], ask: null });
     assert.deepEqual(t.opened, [["Finder", drop]]);
+    t.done();
+  });
+  // A download still arriving, a notes file or a folder may be named for a client too: Finder is held back while any entry but a dotfile
+  // waits. Only videos are counted as videos; with none, every entry but a dotfile is counted as an item.
+  it("--json refuses while a file that is no video, a download still arriving or a folder waits, and opens nothing", async () => {
+    const t = setup();
+    const drop = join(t.root, "Drop", "Mac Studio");
+    mkdirSync(drop, { recursive: true });
+    writeFileSync(join(drop, ".DS_Store"), "x");
+    writeFileSync(join(drop, "ZZCLIENTZZ.mov.crdownload"), "x");
+    let r = await reply(light(t), "guide", "drop");
+    assert.deepEqual(r.reply, { ok: false, code: 1, words: ["1 item is waiting in your drop folder."], ask: null });
+    assert.doesNotMatch(r.line, /ZZCLIENTZZ/);
+    writeFileSync(join(drop, "ZZCLIENTZZ notes.txt"), "x");
+    mkdirSync(join(drop, "ZZCLIENTZZ folder"));
+    r = await reply(light(t), "guide", "drop");
+    assert.deepEqual(r.reply, { ok: false, code: 1, words: ["3 items are waiting in your drop folder."], ask: null });
+    assert.doesNotMatch(r.line, /ZZCLIENTZZ/);
+    // With a video among them, the videos alone are counted.
+    writeFileSync(join(drop, "ZZCLIENTZZ.mov"), "x");
+    r = await reply(light(t), "guide", "drop");
+    assert.deepEqual(r.reply, { ok: false, code: 1, words: ["1 video is waiting in your drop folder."], ask: null });
+    assert.deepEqual([t.opened, t.calls], [[], []]);
     t.done();
   });
   it("--json refuses in the box's words while one or more wait, and opens nothing", async () => {
