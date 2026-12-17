@@ -15,7 +15,8 @@
 #   --any-commit   builds at a commit that is not yet on origin/main (the default refuses, so what ships is what was merged).
 #   --print        says what it would do, and does none of it.
 #   --fake-engine  puts the stand-in engine (dev/fake-engine.mjs) in place of Studio's tool, for looking at the windows, with the real
-#                  Getting Started guide's page beside it (sample-guide.js), filled with sample details. Such a build holds no
+#                  Getting Started guide's page beside it (sample-guide.js), filled with sample details, and the stand-in library and
+#                  settings (dev/fake-library.mjs, dev/fake-settings.mjs) as edit.js and settings.js. Such a build holds no
 #                  installer, so it can set up, stop or run nothing, and it is never signed with the Developer ID.
 # What goes into the bundle comes from the commit. This script's own helpers (build-info.js, vendor.js, sample-guide.js, common.zsh)
 # are run from its own folder. Notarizing sends the app to Apple, so this script never does it: it prints the commands for the by-hand
@@ -103,7 +104,7 @@ if (( print_only )); then
   say "  6. Info.plist, with the feed and the update key's public half, checked with plutil."
   say "  7. The app's program, compiled with swiftc from the commit's Sources and linked to Sparkle."
   say "  8. The library window's fonts, Bodoni Moda and Josefin Sans, from the commit's tool/brand/fonts into Contents/Resources/Fonts, and their licences."
-  if (( fake )); then say "  9. The stand-in engine in place of Studio's tool, with the real guide's page filled with sample details."; else say "  9. (No stand-in engine.)"; fi
+  if (( fake )); then say "  9. The stand-in engine, library and settings in place of Studio's tool, with the real guide's page filled with sample details."; else say "  9. (No stand-in engine.)"; fi
   if (( sign )); then
     say "  10. Each program under node, then Sparkle's parts in Sparkle's own order, then the app, signed with the hardened runtime as $identity."
   else
@@ -181,12 +182,15 @@ for f in OFL-bodoni-moda.txt OFL-josefin-sans.txt; do
 done
 
 # 9. The stand-in engine, which leaves nothing of Studio's tool but package.json (it marks tool/ as modules), and beside it the real
-# guide's page, filled with sample details by the commit's own setup/guide.js before that is taken away.
+# guide's page, filled with sample details by the commit's own setup/guide.js before that is taken away. The stand-in library and
+# settings take edit.js's and settings.js's places, for the library window.
 if (( fake )); then
   node $here/sample-guide.js $tool $version $build > $work/sample-guide.html || stop "The real guide's page could not be made with sample details."
   find $tool -mindepth 1 -maxdepth 1 ! -name package.json -exec rm -rf {} + || stop "Studio's tool could not be taken out."
   mkdir -p $tool/setup && cp -X $from/dev/fake-engine.mjs $tool/setup/engine.js || stop "The stand-in engine could not be copied."
   cp -X $work/sample-guide.html $tool/setup/sample-guide.html || stop "The real guide's page could not be copied."
+  cp -X $from/dev/fake-library.mjs $tool/edit.js || stop "The stand-in library could not be copied."
+  cp -X $from/dev/fake-settings.mjs $tool/settings.js || stop "The stand-in settings could not be copied."
   # FAKE-ENGINE.txt is what tells the app it is a stand-in, which turns off the move to Applications and Uninstall.
   say "This build's setup is a stand-in: it is for looking at the windows, and sets up nothing." > $res/FAKE-ENGINE.txt || stop "FAKE-ENGINE.txt could not be written."
 fi
