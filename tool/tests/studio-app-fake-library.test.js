@@ -1,0 +1,320 @@
+// The stand-in library, tool/studio-app/dev/fake-library.mjs, and its settings, dev/fake-settings.mjs, which a --fake-engine build puts
+// in place of edit.js and settings.js so that the library window can be looked at with made-up videos (library window design, section 6,
+// "L1 (pictures)"; plan Task 18). Each run is started with the test's own node and a temp folder as TMPDIR, so it reads its scenario from
+// that folder and writes nothing outside it.
+import { after, before, describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { RUNNABLE, ROLES, STAGES, VIEWS, buttonOf, mayRun, placeOf, stageOf, tileOf, trailFor } from "../library.js";
+import { check, checkerPath, noChecker } from "./studio-app-check.js";
+
+const LIBRARY = fileURLToPath(new URL("../studio-app/dev/fake-library.mjs", import.meta.url));
+const SETTINGS = fileURLToPath(new URL("../studio-app/dev/fake-settings.mjs", import.meta.url));
+
+const SCENARIOS = ["empty", "layout-a", "gated", "three-hundred", "dropbox-gone", "arriving", "error", "other-mac", "update-ready", "dev"];
+/** The scenarios whose `library` line is Node's error line rather than a list. */
+const ERRORS = ["dropbox-gone", "error"];
+const LISTS = SCENARIOS.filter((s) => !ERRORS.includes(s));
+const SENTINEL = "ZZCLIENTZZ";
+const FETCH_FAILED = "Couldn't bring this from Dropbox yet";
+
+/** The folders this file has made, each removed when the file ends. */
+const folders = [];
+after(() => {
+  for (const dir of folders) rmSync(dir, { recursive: true, force: true });
+});
+
+/** A new temp folder, as the stand-ins' TMPDIR, holding `scenario` as the library's scenario when one is given. */
+function tempWith(scenario) {
+  const dir = mkdtempSync(join(tmpdir(), "brimm-fake-library-test-"));
+  folders.push(dir);
+  if (scenario !== undefined) {
+    mkdirSync(join(dir, "brimm-fake-engine", "library"), { recursive: true });
+    writeFileSync(join(dir, "brimm-fake-engine", "library", "scenario"), `${scenario}\n`);
+  }
+  return dir;
+}
+
+/** Runs the stand-in at `script` with `argv` and TMPDIR `temp`: its exit status, its stdout and its stdout's lines. */
+function runOf(script, temp, ...argv) {
+  const ran = spawnSync(process.execPath, [script, ...argv], { env: { ...process.env, TMPDIR: temp }, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  return { status: ran.status, stdout: ran.stdout, stderr: ran.stderr, lines: ran.stdout.split("\n").filter(Boolean) };
+}
+
+/** The one JSON line the stand-in library prints for `argv` in `temp`, which must be its whole stdout. */
+function lineOf(temp, ...argv) {
+  const ran = runOf(LIBRARY, temp, ...argv);
+  assert.equal(ran.stderr, "", ran.stderr);
+  assert.equal(ran.lines.length, 1, `${argv.join(" ")} printed ${ran.lines.length} lines`);
+  assert.ok(ran.stdout.endsWith("\n"));
+  return { status: ran.status, text: ran.lines[0], json: JSON.parse(ran.lines[0]) };
+}
+
+/** The scenario's `library` line, read. */
+const libraryIn = (scenario) => lineOf(tempWith(scenario), "library").json;
+
+/** What the stand-in library has recorded in `temp`: each argv it was run with, in order. */
+function ranIn(temp) {
+  const text = readFileSync(join(temp, "brimm-fake-engine", "library", "ran.jsonl"), "utf8");
+  return text.split("\n").filter(Boolean).map((line) => JSON.parse(line));
+}
+
+/** Every file and folder under `dir`, as paths relative to it. */
+function listing(dir, at = "") {
+  return readdirSync(join(dir, at), { withFileTypes: true }).flatMap((entry) => {
+    const path = at ? `${at}/${entry.name}` : entry.name;
+    return entry.isDirectory() ? [path, ...listing(dir, path)] : [path];
+  });
+}
+
+/** Each form of RUNNABLE with its slots filled with sample words. */
+const SAMPLE_RUNS = RUNNABLE.map((form) => form.map((w) => ({ "<id>": "v20261212-1530-c3", "<key>": "k1", "<n>": "2", "<role>": "recording" })[w] ?? w));
+
+/** Every command a row's buttons run: its button, its actions, its files' and its projects'. */
+const runsOf = (row) => [row.button, ...row.actions, ...row.files.flatMap((f) => f.actions), ...row.projects.map((p) => p.action)].filter((a) => a && a.do === "run").map((a) => a.run);
+
+/** A row's trail kind, as library.js trailFor takes it. */
+const trailKind = (row) => (row.session ? "session" : row.stage.view === "planned" ? "plan" : "video");
+
+describe("the stand-in library", () => {
+  it("imports only node's own modules, as does the stand-in settings", () => {
+    for (const script of [LIBRARY, SETTINGS]) {
+      const source = readFileSync(script, "utf8");
+      const named = [...source.matchAll(/\bfrom\s+["']([^"']+)["']|\bimport\s*\(\s*["']([^"']+)["']\s*\)|^\s*import\s+["']([^"']+)["']/gm)].map((m) => m[1] ?? m[2] ?? m[3]);
+      assert.ok(named.length > 0, script);
+      for (const name of named) assert.ok(name.startsWith("node:"), `${script} imports ${name}`);
+    }
+  });
+
+  it("answers library in every scenario with one line, and ends with 0", () => {
+    for (const scenario of SCENARIOS) {
+      const { status, json } = lineOf(tempWith(scenario), "library");
+      assert.equal(status, 0, scenario);
+      assert.equal(json.library, 1, scenario);
+      if (ERRORS.includes(scenario)) assert.equal(typeof json.error.code, "string", scenario);
+      else assert.ok(Array.isArray(json.videos) && Array.isArray(json.views), scenario);
+    }
+  });
+
+  it("says Dropbox gone and an unforeseen error as Node's error lines", () => {
+    assert.deepEqual(libraryIn("dropbox-gone"), { library: 1, error: { code: "dropbox", words: "Studio can't reach your Dropbox folder." } });
+    // An error nobody foresaw says only its code (design 5.2, "Errors").
+    assert.deepEqual(libraryIn("error"), { library: 1, error: { code: "internal" } });
+  });
+
+  it("speaks the library's own words in every list: views, stages, tiles, trails, buttons, roles and places", () => {
+    for (const scenario of LISTS) {
+      const line = libraryIn(scenario);
+      // The videos views, in sidebar order, with their words and empty lines, then the Macs.
+      assert.deepEqual(line.views.slice(0, VIEWS.length).map(({ id, words, empty }) => ({ id, words, empty })), VIEWS.map(({ id, words, empty }) => ({ id, words, empty })), scenario);
+      for (const view of line.views.slice(VIEWS.length)) assert.match(view.id, /^mac:[a-z0-9-]+$/, scenario);
+      // Each count is the rows in that view.
+      for (const view of line.views) assert.equal(view.count, line.videos.filter((r) => r.views.includes(view.id)).length, `${scenario} ${view.id}`);
+      for (const row of line.videos) {
+        const at = `${scenario} ${row.key}`;
+        const otherMac = row.here ? "" : row.mac;
+        assert.deepEqual(row.stage, stageOf(row.stage.id, { otherMac, day: row.stage.id === "ops" ? "15 Dec" : undefined }), at);
+        assert.ok(row.line.startsWith(row.stage.words), at);
+        assert.deepEqual(row.tile, tileOf({ gated: row.gated, session: row.session, seconds: row.seconds }), at);
+        assert.deepEqual(row.trail, trailFor(trailKind(row), STAGES[row.stage.id].at), at);
+        assert.deepEqual(row.button, buttonOf(row.stage.id, { id: row.id, name: row.name, gated: row.gated, session: row.session, here: row.here, otherMac }), at);
+        // A row is in its lifecycle view, Sessions when it is one, All, and its Mac's view.
+        const lifecycle = row.stage.view ? [row.stage.view] : [];
+        assert.deepEqual(row.views.slice(0, -2), [...lifecycle, ...(row.session ? ["sessions"] : [])], at);
+        assert.equal(row.views.at(-2), "all", at);
+        assert.match(row.views.at(-1), /^mac:/, at);
+        for (const run of runsOf(row)) assert.ok(mayRun(run), `${at}: ${JSON.stringify(run)}`);
+        // A gated row has no Show in Finder, and no HyperFrames or Reel Kit section.
+        if (row.gated) {
+          assert.deepEqual(runsOf(row).filter((run) => run[0] === "reveal" || run[0] === "app"), [], at);
+          assert.deepEqual([row.projects, row.reelKit], [[], []], at);
+        }
+        for (const file of row.files) {
+          assert.equal(file.words, ROLES.find((r) => r.id === file.role).words, at);
+          assert.equal(file.where, placeOf(file.place, { mac: row.mac }), at);
+        }
+      }
+    }
+  });
+
+  it("gives the window's sample scenarios what they are for", () => {
+    const empty = libraryIn("empty");
+    assert.deepEqual(empty.videos, []);
+    assert.equal(empty.drop.waiting, 0);
+    const layout = libraryIn("layout-a");
+    assert.ok(layout.videos.length >= 8, "layout A has a row of each kind");
+    assert.equal(layout.dev, false);
+    assert.equal(layout.update.ready, false);
+    // Every lifecycle view and Sessions has a row in layout A.
+    for (const view of VIEWS) assert.ok(layout.views.find((v) => v.id === view.id).count > 0, view.id);
+    assert.equal(libraryIn("three-hundred").videos.length, 300);
+    const arriving = libraryIn("arriving");
+    const coming = arriving.videos.filter((r) => r.problem === "arriving");
+    assert.ok(coming.length > 0);
+    for (const row of coming) {
+      assert.match(row.key, /^a-[0-9a-f]{12}$/);
+      assert.equal(row.stage.id, "record-arriving");
+    }
+    const other = libraryIn("other-mac");
+    assert.ok(other.videos.filter((r) => !r.here).length >= 3, "most of its videos are on another Mac");
+    assert.ok(other.videos.every((r) => r.here || r.button === null));
+    assert.equal(other.drop.waiting, 1);
+    assert.equal(other.drop.words, "1 video is waiting in your drop folder.");
+    assert.equal(libraryIn("update-ready").update.ready, true);
+    const dev = libraryIn("dev");
+    assert.equal(dev.dev, true);
+    assert.equal(dev.studio.commit, "987decd0");
+    assert.equal(dev.mac, "Mac Studio");
+    assert.deepEqual(dev.views.find((v) => v.id === "mac:mac-studio").words, "This Mac");
+  });
+
+  it("names no client: ZZCLIENTZZ is only in what the window never shows of the gated scenario", () => {
+    const { text, json } = lineOf(tempWith("gated"), "library");
+    assert.ok(text.includes(SENTINEL), "the gated scenario carries the sentinel");
+    for (const row of json.videos) {
+      const shown = [row.name, row.line, row.next?.text, row.next?.after, ...row.trail.map((s) => s.words), row.button?.label, row.button?.say, ...row.files.map((f) => f.words)];
+      for (const words of shown) assert.ok(!String(words ?? "").includes(SENTINEL), `${row.key}: ${words}`);
+    }
+    for (const scenario of SCENARIOS.filter((s) => s !== "gated")) assert.ok(!lineOf(tempWith(scenario), "library").text.includes(SENTINEL), scenario);
+  });
+
+  it("records which x --copy-only --json, and each other run, in ran.jsonl", () => {
+    const temp = tempWith("layout-a");
+    lineOf(temp, "library");
+    const reply = lineOf(temp, "which", "x", "--copy-only", "--json");
+    assert.deepEqual(reply, { status: 0, text: JSON.stringify(reply.json), json: { ok: true, code: 0, words: [], ask: null } });
+    assert.deepEqual(ranIn(temp), [["library"], ["which", "x", "--copy-only", "--json"]]);
+  });
+
+  it("answers every command the window may run with a reply", () => {
+    for (const scenario of SCENARIOS) {
+      const temp = tempWith(scenario);
+      for (const run of SAMPLE_RUNS) {
+        const { status, json } = lineOf(temp, ...run);
+        const failed = scenario === "arriving" && run[0] === "library" && run[1] === "fetch";
+        assert.deepEqual(json, failed ? { ok: false, code: 1, words: [FETCH_FAILED], ask: null } : { ok: true, code: 0, words: [], ask: null }, `${scenario} ${run.join(" ")}`);
+        assert.equal(status, json.code);
+      }
+      assert.deepEqual(ranIn(temp), SAMPLE_RUNS, scenario);
+    }
+  });
+
+  it("answers library places with no items until L1c", () => {
+    for (const place of ["hyperframes", "transcripts", "tests"]) {
+      assert.deepEqual(lineOf(tempWith("layout-a"), "library", "places", place), { status: 0, text: JSON.stringify({ library: 1, place, items: [] }), json: { library: 1, place, items: [] } });
+    }
+  });
+
+  it("refuses a command the window may not run, and records it", () => {
+    const temp = tempWith("layout-a");
+    for (const run of [["free", "x", "--json"], ["which", "x", "--json"], ["guide", "drop", "zoom", "--json"], []]) {
+      const { status, json } = lineOf(temp, ...run);
+      assert.equal(status, 2, run.join(" "));
+      assert.equal(json.ok, false);
+      assert.equal(json.code, 2);
+    }
+    assert.deepEqual(ranIn(temp), [["free", "x", "--json"], ["which", "x", "--json"], ["guide", "drop", "zoom", "--json"], []]);
+  });
+
+  it("shows layout A with no scenario, or one it does not know", () => {
+    const layout = libraryIn("layout-a");
+    assert.deepEqual(lineOf(tempWith(), "library").json, layout);
+    assert.deepEqual(libraryIn("no-such-scenario"), layout);
+    assert.deepEqual(libraryIn("  dev  "), libraryIn("dev"));
+  });
+
+  it("it writes only inside its own folder", () => {
+    const fresh = tempWith();
+    lineOf(fresh, "library");
+    assert.deepEqual(listing(fresh).sort(), ["brimm-fake-engine", "brimm-fake-engine/library", "brimm-fake-engine/library/ran.jsonl"]);
+    const temp = tempWith("arriving");
+    const before = listing(temp);
+    lineOf(temp, "library");
+    for (const run of SAMPLE_RUNS) lineOf(temp, ...run);
+    lineOf(temp, "library", "places", "hyperframes");
+    lineOf(temp, "free", "x", "--json");
+    assert.deepEqual(listing(temp).filter((path) => !before.includes(path)), ["brimm-fake-engine/library/ran.jsonl"]);
+  });
+});
+
+describe("the stand-in settings", () => {
+  const RUN_FROM = `  BRIMM Video Studio, run from:  ${resolve(dirname(SETTINGS), "..")}`;
+
+  it("settings.js show in the dev scenario gives the run-from line, and nothing else", () => {
+    const ran = runOf(SETTINGS, tempWith("dev"), "show");
+    assert.equal(ran.status, 0, ran.stderr);
+    assert.equal(ran.stdout, `${RUN_FROM}\n`);
+  });
+
+  it("says nothing in any other scenario, and refuses every other command", () => {
+    for (const scenario of [...SCENARIOS.filter((s) => s !== "dev"), undefined]) {
+      const ran = runOf(SETTINGS, tempWith(scenario), "show");
+      assert.deepEqual([ran.status, ran.stdout], [0, ""], String(scenario));
+    }
+    for (const argv of [["sessions"], ["show", "x"], []]) {
+      const ran = runOf(SETTINGS, tempWith("dev"), ...argv);
+      assert.deepEqual([ran.status, ran.stdout], [2, ""], argv.join(" "));
+    }
+  });
+
+  it("writes nothing", () => {
+    const temp = tempWith("dev");
+    const before = listing(temp);
+    runOf(SETTINGS, temp, "show");
+    runOf(SETTINGS, temp, "x");
+    assert.deepEqual(listing(temp), before);
+  });
+});
+
+// The first test may wait for the compile, which has its own 180-second limit.
+before(() => {
+  if (!noChecker) checkerPath();
+}, { timeout: 200000 });
+
+describe("the stand-in library and the window", { skip: noChecker }, () => {
+  /** What the window shows after reading `lines` in turn. */
+  const shown = (...lines) => {
+    const ran = check("library", [], { input: lines.map((l) => `${l}\n`).join("") });
+    assert.equal(ran.status, 0, ran.stderr);
+    return ran;
+  };
+  const textIn = (scenario) => lineOf(tempWith(scenario), "library").text;
+
+  it("each scenario's library line is read by studio-check library, never garbled, with no command refused", () => {
+    for (const scenario of SCENARIOS) {
+      const { json } = shown(textIn(scenario));
+      assert.notEqual(json.screen, "garbled", scenario);
+      assert.equal(json.screen, ERRORS.includes(scenario) ? "error" : "library", scenario);
+      assert.deepEqual(json.refused, [], scenario);
+      if (!ERRORS.includes(scenario)) assert.equal(json.rows.length, libraryIn(scenario).videos.length, scenario);
+    }
+    assert.equal(shown(textIn("three-hundred")).json.rows.length, 300);
+    assert.equal(shown(textIn("dropbox-gone")).json.foot.notice, "Studio can't reach your Dropbox folder.");
+    // After a list, an error keeps that list and says when it is from.
+    const kept = shown(textIn("layout-a"), textIn("error")).json;
+    assert.equal(kept.screen, "error");
+    assert.equal(kept.rows.length, libraryIn("layout-a").videos.length);
+    assert.equal(kept.foot.notice, "Couldn't look again: this list is from 10:42.");
+  });
+
+  it("the gated scenario never shows ZZCLIENTZZ", () => {
+    const { stdout, json } = shown(textIn("gated"));
+    assert.ok(json.rows.length >= 4);
+    assert.equal(stdout.includes(SENTINEL), false, stdout);
+  });
+
+  it("the window reads every reply the stand-in gives", () => {
+    for (const scenario of ["layout-a", "arriving"]) {
+      const temp = tempWith(scenario);
+      for (const run of SAMPLE_RUNS) {
+        const ran = check("json-reply", [], { input: `${lineOf(temp, ...run).text}\n` });
+        assert.equal(ran.status, 0, ran.stderr);
+        assert.notEqual(ran.json, null, `${scenario} ${run.join(" ")}`);
+      }
+    }
+  });
+});
