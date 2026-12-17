@@ -227,12 +227,16 @@ const reelsListsIn = (folder) => [join(folder, REELS_FILE), ...namesIn(join(fold
   .map(readJson)
   .filter((list) => list !== null && typeof list === "object" && list.format === "brimm-video reels");
 
+/** No folder of Episodes set aside: what every call but the library's gives (episodesIn's `skip`). */
+const NO_SKIP = new Set();
+
 /** Every folder in Episodes, each as { folder, record }, read as it lies now, past any conflicted copy: nothing is written. The
-    record is null for a folder with no whole record, as an import not finished. */
-function episodesIn(root) {
+    record is null for a folder with no whole record, as an import not finished. A folder whose name is in `skip` (the library's
+    pass, edit.js guidePass: one with a record Dropbox has not brought whole to this Mac) is left out, and nothing of it is read. */
+function episodesIn(root, skip = NO_SKIP) {
   let names = [];
   try {
-    names = readdirSync(episodesFolder(root)).filter((name) => !name.startsWith(".")).sort();
+    names = readdirSync(episodesFolder(root)).filter((name) => !name.startsWith(".") && !skip.has(name)).sort();
   } catch (e) {
     return [];
   }
@@ -246,15 +250,15 @@ function episodesIn(root) {
 const recordCopiesIn = recordCopies;
 
 /** What is in Episodes for the length of one call: read once, the first time it is asked for, and not again, so that a call
-    which follows no link reads none. `all()` is every folder as episodesIn gives them; `find(id)` is the first one whose
-    record has that id, or undefined; `copiesOf(folder)` is the conflicted copies of that folder's records (recordCopiesIn),
-    read the first time they are asked for. */
-function viewOf(root) {
+    which follows no link reads none. `all()` is every folder as episodesIn gives them, but those named in `skip`, of which
+    nothing is read; `find(id)` is the first one whose record has that id, or undefined; `copiesOf(folder)` is the conflicted
+    copies of that folder's records (recordCopiesIn), read the first time they are asked for. */
+function viewOf(root, { skip = NO_SKIP } = {}) {
   let all = null;
   let byId = null;
   const copies = new Map();
   const view = {
-    all: () => (all = all || episodesIn(root)),
+    all: () => (all = all || episodesIn(root, skip)),
     find: (id) => {
       if (!byId) {
         byId = new Map();
@@ -323,9 +327,10 @@ const heldSession = (record) => kindOf(record) !== null && gated(record);
       walk ends at the id the record's own walk ends at (the members of setOf, as the hand-off writers read them), the record's own
       episode left out by its id. Episodes are grouped so once, the first time it is asked;
     - `sessionsBeside(record, folder)`: those of them that hold a session not cleared (holdsSession). A video one of whose versions
-      does is held as a session (edit.js), fail closed, until it is answered as one itself or that mark is cleared. */
-export function linksOf(root) {
-  const view = viewOf(root);
+      does is held as a session (edit.js), fail closed, until it is answered as one itself or that mark is cleared.
+    The folders named in `skip` (viewOf) are read as if they were not in Episodes yet: none of their records is read. */
+export function linksOf(root, { skip = NO_SKIP } = {}) {
+  const view = viewOf(root, { skip });
   const through = (id) => view.all().filter((one) => one.record && walk(view, one.record, one.folder).chain.some((link) => link.record.id === id));
   const holdsSession = (one) => [one.record, ...view.copiesOf(one.folder)].some(heldSession);
   let groups = null;

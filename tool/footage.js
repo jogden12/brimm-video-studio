@@ -97,12 +97,13 @@ export function plannedOffers(records, { picture = false, sound = true, machine 
     conflicted copy Dropbox has kept, as plan.js reads the plans. An episode with no whole record, one a newer brimm-video wrote and a name
     that starts with a dot (the folder of the import's status files) are passed over. [] when Episodes cannot be read. With `newer`, one a newer
     brimm-video wrote is listed too, flagged `newer: true`, its record as this brimm-video can read it (the id, the rev and little more): it is
-    for a caller that makes something of a part and must know of one it cannot use (partsOf). */
-function episodesIn(root, { newer = false } = {}) {
+    for a caller that makes something of a part and must know of one it cannot use (partsOf). A folder whose name is in `skip` (partsReader's) is
+    passed over too, and nothing of it is read. */
+function episodesIn(root, { newer = false, skip = new Set() } = {}) {
   const episodes = episodesFolder(root);
   let names = [];
   try {
-    names = readdirSync(episodes).filter((name) => !name.startsWith(".")).sort();
+    names = readdirSync(episodes).filter((name) => !name.startsWith(".") && !skip.has(name)).sort();
   } catch (e) {
     return [];
   }
@@ -147,10 +148,11 @@ function partsAmong(episodes, id) {
 /** The parts of any plan from one look at Episodes: a function of a plan's id that says what partsOf says, reading Episodes when it is first
     asked and never again. The guide asks for every plan of a pass, and a pass is one `guide`, one look of `guide wait` (every 5 seconds) or one
     of `guide … tell` (every 15): a plan each reading every record of Episodes would make the cost of a pass the plans' number of times as much.
-    It is made for a pass and let go of with it, so that the next pass looks again. */
-export function partsReader(root) {
+    It is made for a pass and let go of with it, so that the next pass looks again. The folders named in `skip` (the library's pass, edit.js
+    guidePass: one with a record Dropbox has not brought whole to this Mac) are not read, and none of them is a part. */
+export function partsReader(root, { skip = new Set() } = {}) {
   let episodes = null;
-  return (id) => partsAmong((episodes ??= episodesIn(root)), id);
+  return (id) => partsAmong((episodes ??= episodesIn(root, { skip })), id);
 }
 
 /** Whether a part may go into a project: it shows no client, or the plan's `planned` holds a client's agreement for its id (`consent`). It

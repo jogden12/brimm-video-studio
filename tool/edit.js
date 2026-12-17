@@ -648,28 +648,51 @@ async function leaveGateResult(ctx, found, command, lock) {
     a session though none of its records is gated: one of them is answered, and one of its other versions (finish.js linksOf,
     sessionsBeside), in its record or a conflicted copy of it, is a session not cleared. It is read only when it is asked, through
     `links` when it is given (one reading of Episodes for every episode a command looks at), and is false for one a newer
-    brimm-video wrote. */
-function episodeAt(ctx, name, links = null) {
+    brimm-video wrote.
+    With `note: false` (the library's pass, guidePass) nothing is written: a session after all is not noted (noteSessionsAfterAll).
+    With `whole: true` every record file of the folder is first asked whether Dropbox has brought it whole to this Mac (recordsWhole),
+    and when one is not, { name, folder, arriving: true } is given and nothing of it is read; its `held` then reads Episodes past every
+    folder such a record is in (arrivingIn), unless `links` are given. */
+function episodeAt(ctx, name, links = null, { note = true, whole = false } = {}) {
   const folder = join(ctx.episodes, name);
+  if (whole && !recordsWhole(ctx, folder)) return { name, folder, arriving: true };
   const read = readEpisode(folder);
   const past = read.code === "CONFLICTED" ? readEpisode(folder, { pastCopies: true }) : null;
   const inForce = read.record || (past ? past.record : undefined);
   const copies = past ? conflictedCopies(folder).filter((c) => /^record\/\d{4}\.json$/.test(conflictedOf(c))).map((c) => recordAt(join(folder, c))) : [];
   const records = (read.record ? [read.record] : past ? [inForce, ...copies] : []).filter((r) => r !== null && typeof r === "object" && !Array.isArray(r));
   const newer = read.newer ? read.record : past && past.newer ? past.record : null;
-  noteSessionsAfterAll(ctx, records);
+  if (note) noteSessionsAfterAll(ctx, records);
   let held;
   return {
     name, folder, read, inForce, records, newer,
     get held() {
       if (held === undefined) {
         const shaped = records.filter(recordShaped);
-        held = !newer && !shaped.some(gated) && shaped.some((r) => recordKind(r) !== null && (links || (links = linksOf(ctx.root))).sessionsBeside(r, folder).length > 0);
+        held = !newer && !shaped.some(gated) && shaped.some((r) => recordKind(r) !== null && (links || (links = linksOf(ctx.root, whole ? { skip: arrivingIn(ctx) } : {}))).sessionsBeside(r, folder).length > 0);
       }
       return held;
     }
   };
 }
+
+/** Whether every record file in the episode folder `folder` that readEpisode or episodeAt may read is whole on this Mac (`ctx.isWhole`),
+    and not a placeholder Dropbox would have to bring down to be read (spec 2026-12-16, 5.2 "Online-only"): its numbered record files and
+    the conflicted copies Dropbox kept of them, which are all in its record folder. Its record folder is listed, and no file is read. A
+    folder with no record folder, or one that cannot be listed, has no record to bring: it is whole, and reads as unreadable. */
+function recordsWhole(ctx, folder) {
+  let names;
+  try {
+    names = readdirSync(join(folder, RECORD_DIR));
+  } catch (e) {
+    return true;
+  }
+  return names.filter((n) => /^record\/\d{4}\.json$/.test(conflictedOf(`${RECORD_DIR}/${n}`))).every((n) => ctx.isWhole(join(folder, RECORD_DIR, n)));
+}
+
+/** The names of the folders in Episodes with a record file that is not whole on this Mac (recordsWhole): those the library's pass sets
+    aside, and reads nothing of, as finish.js linksOf and footage.js partsReader take them (`skip`). */
+const arrivingIn = (ctx) => new Set(folders(ctx).filter((name) => !recordsWhole(ctx, join(ctx.episodes, name))));
 
 /** Note each of `records` that is a session after all (its `session.emptyRevision` is set: it was read as another kind, and answered
     a session since) the first time this Mac reads it at that revision, with the time it is read (held.js noteAfterAll; design
@@ -6957,8 +6980,9 @@ function panelRuns(ctx) {
     time since taken off. And when it should be Ready, from the same run (guide.js readyIn), on this Mac's clock to the nearest
     minute (clockNear). Gives { videos, unreadable }: `unreadable` is whether macOS does not let this Mac's chat look in this Mac's own drop
     folder (EPERM: a folder its own permissions shut, EACCES, or one that is not there is passed over, as another Mac's is), which
-    the overview says under the drop folder's line (Phase 3, L1c). */
-function guideDrops(ctx, access = null) {
+    the overview says under the drop folder's line (Phase 3, L1c). The folders of Episodes named in `skip` (guidePass's, for the library) are
+    not read when the episode that holds a video is looked for (filing.js holdingEpisode). */
+function guideDrops(ctx, access = null, skip = undefined) {
   const now = ctx.now();
   // The finding that blocks a video (the caller's, once per pass): for a place that is the drop folder or Episodes, every arriving video of
   // this Mac; for the videos the import never took, only those. A Downloads finding, a new node and a missing folder block nothing.
@@ -6987,7 +7011,7 @@ function guideDrops(ctx, access = null) {
       const blocked = state === "arriving" && mac === ctx.machine && blocking && (!unseenNames || unseenNames.has(video));
       if (blocked) state = "blocked";
       if (state !== "retry") {
-        const holding = holdingEpisode({ root: ctx.root, video, bytes: found.size });
+        const holding = holdingEpisode({ root: ctx.root, video, bytes: found.size, skip });
         if (holding && !holding.unknown) continue;
       }
       const here = mac === ctx.machine;
@@ -7041,10 +7065,27 @@ function kitReadyOf(ctx) {
 }
 
 function guideItems(ctx) {
+  const { items, old, dropUnreadable, access } = guidePass(ctx);
+  return { items, old, unreadable: dropUnreadable, access };
+}
+
+/** The guide's pass, as guideItems reads it, with what it passes over handed back, for the library window (spec 2026-12-16, 5.2): { items,
+    skipped, arriving, drops, old, dropUnreadable, access }. `items`, `old` and `access` are guideItems'; `drops` are the videos in the drop
+    folders (guideDrops), and `dropUnreadable` whether this Mac's own cannot be looked in. `skipped` is each episode the guide passes over, once,
+    as { e, record, why }: `e` as episodeAt reads it and `record` its record in force, `why` "newer" (a newer brimm-video wrote it), "archived",
+    "left" (she left it alone), "part" (footage for a plan), "before-card" (from before the switch: no answer; counted in `old`) or "older"
+    (a version whose hand-off is not the newest under its id, and whose own step is BRIMM Ops' or none); and one with no record that can be
+    read, "unreadable", as { e: { name, folder }, record: null }. With `note: false` nothing is written (episodeAt's `note`). With `whole: true`
+    Episodes is listed first, and each folder with a record file that is not whole on this Mac (recordsWhole) is set aside in `arriving`, as
+    { name, folder }: nothing of it is read, by this pass, its links (finish.js linksOf), the parts of the plans (footage.js partsReader) or the
+    look for the episode that holds a dropped video (filing.js holdingEpisode). */
+export function guidePass(ctx, { note = true, whole = false } = {}) {
+  const names = folders(ctx);
+  const skip = whole ? arrivingIn(ctx) : new Set();
   const notes = readGuideNotes(ctx.home);
   // Whether Reel Kit is set up here, read once for the pass (spec 2026-12-10, the Reel Kit offer).
   const kitReady = kitReadyOf(ctx);
-  const links = linksOf(ctx.root);
+  const links = linksOf(ctx.root, { skip });
   const rates = readRates(progressFolder(ctx.home));
   // Downloads is listed once for the pass, by the first video that looks in it for an export, and given to every other (exports.js downloadsOnce;
   // plan PR 17, the review of PR 10, M5): a pass is one `guide`, one look of `guide wait` (every 5 seconds) or one of `guide … tell` (every 15), and a
@@ -7053,27 +7094,38 @@ function guideItems(ctx) {
   const downloads = downloadsOnce({ home: ctx.home, exports: exportsFolderOf(ctx.settings, ctx.home), readdir: ctx.deps.readdir });
   // The parts of the plans (PR H5a) are read from Episodes once for the pass too, by the first plan that has parts to count and then given to every
   // other, so that a pass costs the same whatever the number of plans (footage.js partsReader).
-  const footageIn = partsReader(ctx.root);
+  const footageIn = partsReader(ctx.root, { skip });
   // The videos whose recording's move or check found a problem with its copy in Original files (L6), by the video whose hand-off owed it.
   const problemOf = new Set(readPendingsOf(ctx.home, "original").filter((p) => p.problem && p.machine === ctx.machine && resolve(String(p.root)) === resolve(ctx.root)).map((p) => (p.of && p.of.id) || p.id));
   // The import's finding, read once for the pass (`guide wait` reads every 5 seconds).
   const finding = accessFinding(ctx);
-  const drops = guideDrops(ctx, finding);
+  const drops = guideDrops(ctx, finding, skip);
   const items = drops.videos.map((facts) => ({ facts, next: nextFor(facts, notes, ctx.now()), folder: null, record: null }));
+  const skipped = [];
+  const arriving = [];
+  // The episode each item of Episodes was read from, for one passed over below as an older version.
+  const episodeOf = new Map();
   let old = 0;
-  for (const name of folders(ctx)) {
-    const e = episodeAt(ctx, name, links);
+  for (const name of names) {
+    if (skip.has(name)) {
+      arriving.push({ name, folder: join(ctx.episodes, name) });
+      continue;
+    }
+    const e = episodeAt(ctx, name, links, { note });
     const r = e.inForce;
     // A part (PR H5a) is footage for a plan, which the guide says: it is guided nowhere on its own.
-    if (!r || e.newer || r.archived || leftAlone(r) || isPart(r)) continue;
-    if (r.answer === null || typeof r.answer !== "object") {
-      old += 1;
+    const why = !r ? "unreadable" : e.newer ? "newer" : r.archived ? "archived" : leftAlone(r) ? "left" : isPart(r) ? "part" : r.answer === null || typeof r.answer !== "object" ? "before-card" : "";
+    if (why === "before-card") old += 1;
+    if (why) {
+      skipped.push(r ? { e, record: r, why } : { e: { name: e.name, folder: e.folder }, record: null, why });
       continue;
     }
     const facts = { ...guideFacts(ctx, e, links, rates, notes, downloads, footageIn), kitReady };
     // A plan that has a part which shows a client says, after its step, which are waiting for the client's agreement.
     const waiting = facts.planned && Array.isArray(facts.planned.waiting) ? facts.planned.waiting.map((label) => `${label} shows a client: it stays out until you say "the client agreed".`) : [];
-    items.push({ facts, next: nextFor(facts, notes, ctx.now()), folder: e.folder, record: r, also: [...waiting, ...(facts.checking ? [`${checkSentence(facts.checking)} ${ON_THE_CHECK}`] : []), ...(problemOf.has(r.id) ? [ORIGINALS_PROBLEM(facts.name)] : []), ...(listsOriginal(r) && recordingHeld(links, { folder: e.folder, record: r }) ? [ORIGINALS_SESSION(heldName(r))] : [])] });
+    const item = { facts, next: nextFor(facts, notes, ctx.now()), folder: e.folder, record: r, also: [...waiting, ...(facts.checking ? [`${checkSentence(facts.checking)} ${ON_THE_CHECK}`] : []), ...(problemOf.has(r.id) ? [ORIGINALS_PROBLEM(facts.name)] : []), ...(listsOriginal(r) && recordingHeld(links, { folder: e.folder, record: r }) ? [ORIGINALS_SESSION(heldName(r))] : [])] };
+    items.push(item);
+    episodeOf.set(item, e);
   }
   const newest = new Map();
   for (const item of items) {
@@ -7082,7 +7134,9 @@ function guideItems(ctx) {
     if (h && (!best || h.revision > best.facts.handoff.revision || (h.revision === best.facts.handoff.revision && h.at > best.facts.handoff.at))) newest.set(h.id, item);
   }
   const own = (item) => !item.next.done && item.next.stage !== "ops";
-  return { items: items.filter((item) => !item.facts.handoff || newest.get(item.facts.handoff.id) === item || own(item)), old, unreadable: drops.unreadable, access: finding && finding.line && saysInOverview(finding.finding) ? finding.line : "" };
+  const kept = (item) => !item.facts.handoff || newest.get(item.facts.handoff.id) === item || own(item);
+  for (const item of items.filter((one) => !kept(one))) skipped.push({ e: episodeOf.get(item), record: item.record, why: "older" });
+  return { items: items.filter(kept), skipped, arriving, drops: drops.videos, old, dropUnreadable: drops.unreadable, access: finding && finding.line && saysInOverview(finding.finding) ? finding.line : "" };
 }
 
 /** A folder opened in Finder for the guide, as `which` opens QuickTime Player, and said as `what` is, in Finder words (`words`).
