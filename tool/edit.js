@@ -7889,13 +7889,17 @@ function diskKey(path) {
   }
 }
 
-/** Whether `folder` is, or is inside, one of Studio's own folders: BRIMM Video Work, Episodes or BRIMM Video. HyperFrames' projects-folder.json
-    may name any folder; one of these would list episodes' folders, named for their videos and a session's among them, as her projects, and
-    offer to open them in HyperFrames (CLAUDE.md: nothing of a session goes to HyperFrames by default). Such a place is not on this Mac. */
+/** Whether `folder` is one of Studio's own folders: BRIMM Video Work or Episodes, or a folder inside either, or BRIMM Video itself.
+    HyperFrames' projects-folder.json may name any folder; one of these would list episodes' folders, named for their videos and a session's
+    among them, as her projects, and offer to open them in HyperFrames (CLAUDE.md: nothing of a session goes to HyperFrames by default). Such
+    a place is not on this Mac. A folder inside BRIMM Video is not one of them unless it is in Episodes: the Mac Studio's projects folder is
+    BRIMM Video's HyperFrames (docs/wiki/macs.md, Jason, 2026-11-05). */
 function studioOwnFolder(ctx, folder) {
   const at = diskKey(folder);
   if (at === null) return false;
-  return [workFolder(ctx.home), ctx.episodes, ctx.root].map(diskKey).some((own) => own !== null && (at === own || at.startsWith(`${own}/`)));
+  const [work, episodes, root] = [workFolder(ctx.home), ctx.episodes, ctx.root].map(diskKey);
+  const within = (own) => own !== null && (at === own || at.startsWith(`${own}/`));
+  return within(work) || within(episodes) || (root !== null && at === root);
 }
 
 /** The projects HyperFrames' own projects folder holds (appProjectsFolder: its projects-folder.json's, or its default), each { key, name,
