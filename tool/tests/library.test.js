@@ -456,7 +456,9 @@ describe("the library's words", () => {
       // The Next box of a record that can't be read (plan L1 Task 12; Appendix A's "Ask Jason.").
       askJason: WORDS.askJason,
       // What `library fetch` replies when it could not bring a record down (plan L1 Task 13; Appendix A).
-      fetchFailed: WORDS.fetchFailed
+      fetchFailed: WORDS.fetchFailed,
+      // What reveal and which --copy-only say while a folder of Episodes is still arriving, for an answered video (the L1a final fix wave, 1).
+      stillArriving: WORDS.stillArriving
     };
     assert.deepEqual(Object.keys(WORDS).sort(), Object.keys(calls).sort());
     for (const [key, words] of Object.entries(calls)) for (const w of [words].flat()) listed(w, `WORDS.${key}`);

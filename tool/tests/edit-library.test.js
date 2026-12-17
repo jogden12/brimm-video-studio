@@ -90,10 +90,10 @@ describe("guidePass: the guide's pass, for the library", () => {
     assert.deepEqual(calls.filter((call) => call.path === file), []);
     // The whole pass writes nothing: not its facts, its drops, the import's finding, Downloads or the hand-offs it reads.
     assert.deepEqual([snapshotOf(t.home), snapshotOf(t.root)], before);
-    // The 3rd video, whose version the arriving session is, is held beside a session all the same: fail closed while a folder is set aside.
+    // The 3rd video, whose version the arriving session is, is not held beside a session on what cannot be read: its stage stays the guide's
+    // own. It is unsure (episodeAt's `unsure`), which the library names and gates by, fail closed while a folder is set aside.
     const two = result.items.find((item) => item.record && item.record.id === idOf(2));
-    assert.equal(two.facts.heldAsSession, true);
-    assert.equal(two.facts.name.includes("Talk 3"), false);
+    assert.deepEqual([two.facts.heldAsSession, two.held, two.unsure], [false, false, true]);
     assert.deepEqual(result.arriving, [{ name: coming.name, folder: coming.folder }]);
     assert.equal([...result.items.map((item) => item.folder), ...result.skipped.map((s) => s.e.folder)].includes(coming.folder), false);
     assert.ok(result.items.some((item) => item.facts.planned && item.facts.planned.footage), "the plan was given its parts");
@@ -121,7 +121,7 @@ describe("guidePass: the guide's pass, for the library", () => {
     t.done();
   });
 
-  it("episodeAt with whole reads no record that is not whole, and holds a version beside it", async () => {
+  it("episodeAt with whole reads no record that is not whole, and is unsure of a version beside it, never holding it on what it cannot read", async () => {
     const t = setup(); manyVideos(t, 3);   // the 2nd is read, the 3rd named: both answered
     const coming = episodeAs(t, { id: "e-20261021-c4c4c4", name: "2026-10-21 Coming (Mac Studio)", record: { ...SESSION, versionOf: idOf(2) } });
     const file = recordFile(coming.folder, 1);
@@ -131,15 +131,16 @@ describe("guidePass: the guide's pass, for the library", () => {
     const { result, calls } = await watched(() => {
       const arriving = episodeAtForTest(ctx, coming.name, null, { note: false, whole: true });
       const version = episodeAtForTest(ctx, nameOf(2), null, { note: false, whole: true });
-      return { arriving, held: version.held };
+      return { arriving, held: version.held, unsure: version.unsure };
     }, { names });
     assert.deepEqual(result.arriving, { name: coming.name, folder: coming.folder, arriving: true });
-    assert.equal(result.held, true);
+    assert.deepEqual([result.held, result.unsure], [false, true]);
     assert.deepEqual(calls.filter((call) => call.path === file), []);
     // Once it is whole, it is read: the 3rd is held by it, and the 2nd, not its version, is not held.
     const all = ctxOf(t, { isWhole: () => true });
     assert.equal(episodeAtForTest(all, coming.name, null, { note: false, whole: true }).inForce.id, coming.record.id);
     assert.deepEqual([1, 2].map((i) => episodeAtForTest(all, nameOf(i), null, { note: false, whole: true }).held), [false, true]);
+    assert.deepEqual([1, 2].map((i) => episodeAtForTest(all, nameOf(i), null, { note: false, whole: true }).unsure), [false, false]);
     t.done();
   });
 
@@ -1055,6 +1056,47 @@ describe("library: other Macs, problems, and what the guide leaves out", () => {
     ]);
     assert.equal(JSON.stringify(result.line).includes("ZZCLIENTZZ"), false);
     assert.equal(rowsById(result.line)[coming.record.id], undefined);
+    t.done();
+  });
+
+  it("keeps every answered row at its own stage and view while an unrelated folder arrives, gated and named by its label, and reveal and which refuse it until the folder is whole", async () => {
+    const t = setup(); manyVideos(t, 12);   // answered: the 2nd and 12th read, the 3rd named, the 4th in HyperFrames, the 5th handed off
+    const whole = await libraryOn(t);
+    // One folder whose record Dropbox has not brought whole yet, a version of none of them.
+    const coming = episodeAs(t, { id: "e-20261218-c0c0c0", name: `2026-12-18 Coming (${MAC})`, record: SESSION });
+    const isWhole = (path) => path !== recordFile(coming.folder, 1);
+    const arriving = await libraryOn(t, ["library"], { isWhole });
+    const [before, during] = [rowsById(whole.line), rowsById(arriving.line)];
+    const answered = [1, 2, 3, 4, 11].map(idOf);
+    for (const id of answered) assert.equal(before[id].gated, false, `${id} is not gated while every folder is whole`);
+    assert.deepEqual(before[idOf(4)].stage, { id: "ops", words: "Handed off · revision 1 · waiting in BRIMM Ops", view: "handed" });
+    // Every row keeps its stage and its views: a handed-off video stays handed off, and none becomes a session.
+    for (const [id, row] of Object.entries(before)) {
+      assert.deepEqual([during[id].stage, during[id].views, during[id].session], [row.stage, row.views, row.session], id);
+    }
+    assert.equal(arriving.line.views.find((view) => view.id === "sessions").count, whole.line.views.find((view) => view.id === "sessions").count);
+    // Each answered row is gated while the folder arrives, named by its label (heldName: none has one, so by its short id), with a plain tile,
+    // nothing of HYPERFRAMES, REEL KIT, BRIMM OPS or Show in Finder, and a button that only copies Talk to Claude's sentence, by that name.
+    for (const id of answered) {
+      const row = during[id];
+      assert.deepEqual([row.gated, row.name, row.tile], [true, `a video (${id.slice(-6)})`, before[id].tile], id);
+      assert.deepEqual([row.files.flatMap((file) => file.actions), row.projects, row.reelKit, row.ops], [[], [], [], null], id);
+      assert.ok(row.button === null || JSON.stringify(row.button) === JSON.stringify({ do: "say", label: "Talk to Claude", say: `What's next for “${row.name}”?` }), `${id}: ${JSON.stringify(row.button)}`);
+      assert.equal(JSON.stringify(row).includes(`Talk ${Number(id.slice(-2), 16) + 1}`), false, `${id} says its own name`);
+    }
+    // A gated row, a plan and the arriving folder's own row are as they were, or as Task 12 lists one arriving.
+    for (const id of [idOf(0), idOf(5), idOf(6), idOf(8)]) assert.deepEqual(during[id], before[id], id);
+    assert.equal(arriving.line.videos.filter((v) => v.problem === "arriving").length, 1);
+    // reveal and which --copy-only, the window's Show in Finder and Play, refuse an answered video while the folder arrives, and say why.
+    const reply = async (words, over = {}) => JSON.parse((await libraryOn(t, words, over)).said.at(-1));
+    for (const words of [["reveal", idOf(4), "final", "--json"], ["which", idOf(1), "--copy-only", "--json"]]) {
+      assert.deepEqual(await reply(words, { isWhole }), { ok: false, code: 1, words: [WORDS.stillArriving], ask: null }, words.join(" "));
+    }
+    assert.ok(APPROVAL.has(WORDS.stillArriving), WORDS.stillArriving);
+    // A gated video still plays, by its label: it is named so whatever arrives.
+    assert.equal((await reply(["which", idOf(0), "--copy-only", "--json"], { isWhole })).ok, true);
+    // Once the folder is whole, both go on.
+    for (const words of [["reveal", idOf(4), "final", "--json"], ["which", idOf(1), "--copy-only", "--json"]]) assert.equal((await reply(words)).ok, true, words.join(" "));
     t.done();
   });
 
