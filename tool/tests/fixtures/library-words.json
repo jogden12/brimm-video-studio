@@ -161,7 +161,9 @@
     "Steps done, as you told the guide: <n> of <n>",
     "Ask Jason.",
     "Couldn't bring this from Dropbox yet",
-    "Dropbox is still bringing a video's record to this Mac: try again in a moment."
+    "Dropbox is still bringing a video's record to this Mac: try again in a moment.",
+    "found in Downloads",
+    "found on this Mac"
   ],
   "window": []
 }

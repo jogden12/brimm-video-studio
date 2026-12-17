@@ -458,7 +458,9 @@ describe("the library's words", () => {
       // What `library fetch` replies when it could not bring a record down (plan L1 Task 13; Appendix A).
       fetchFailed: WORDS.fetchFailed,
       // What reveal and which --copy-only say while a folder of Episodes is still arriving, for an answered video (the L1a final fix wave, 1).
-      stillArriving: WORDS.stillArriving
+      stillArriving: WORDS.stillArriving,
+      // Where an exported video's export was found, as a row's second line says it (the L1a final fix wave, 2).
+      exportsFound: [WORDS.exportsFound("downloads"), WORDS.exportsFound("here")]
     };
     assert.deepEqual(Object.keys(WORDS).sort(), Object.keys(calls).sort());
     for (const [key, words] of Object.entries(calls)) for (const w of [words].flat()) listed(w, `WORDS.${key}`);

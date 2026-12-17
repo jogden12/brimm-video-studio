@@ -612,7 +612,8 @@ describe("library: this Mac's rows and the views", () => {
     assert.ok(row.views.includes("handed"));
     assert.equal(row.button, null);
     assert.ok(row.trail.every((step) => step.state === "done"), JSON.stringify(row.trail));
-    assert.equal(row.line, "Done · finished video");
+    // Its second line says where its recording is, Dropbox, before its kind.
+    assert.equal(row.line, "Done · Dropbox · finished video");
     t.done();
   });
 
@@ -677,6 +678,35 @@ describe("library: a row's details", () => {
     // The foot gives the import's own words for a refused Downloads, once, and the library adds none of its own.
     assert.equal(r.line.notes.length, 1, r.line.notes.join("\n"));
     assert.ok(r.line.notes[0].startsWith("This Mac does not let the import look in Downloads, so the exports HyperFrames put there stay there."), r.line.notes[0]);
+    t.done();
+  });
+
+  it("says in a row's second line where its recording is, and for an exported video where its export was found", async () => {
+    const t = setup(); manyVideos(t, 5);
+    const project = projectHere(t, 3);
+    const downloads = downloadsFolder(t.home);
+    mkdirSync(downloads, { recursive: true });
+    writeFileSync(join(downloads, `${project} 2026-10-20 14.00.mp4`), "an export");
+    // A video kept on this Mac, its recording here.
+    const kept = episodeAs(t, { id: "e-20261214-c10014", name: `2026-12-14 Kept here (${MAC})`, record: {
+      kind: "raw", answer: ANSWERED, reading: READ("raw"), name: { text: "Kept here", placeholder: false }, version: 6, local: { on: MAC },
+      video: { file: "Kept here.mov", bytes: 300, seconds: 60, recorded: "2026-12-14", recordedFrom: "video" }, imported: { on: MAC, at: "2026-12-14T10:00:00-05:00" },
+      files: { "Kept here.mov": 300 } } });
+    mkdirSync(episodeFilesFolder(t.home, kept.name), { recursive: true });
+    writeFileSync(join(episodeFilesFolder(t.home, kept.name), "Kept here.mov"), "v".repeat(300));
+    const byId = rowsById((await libraryOn(t)).line);
+    // The stage's words, one detail, the place and the kind (spec 5.1 Rows): the detail is where an exported video's export was found.
+    assert.deepEqual([idOf(3), idOf(1), idOf(0), kept.record.id].map((id) => byId[id].line), [
+      "Exported · found in Downloads · Dropbox · raw video", "Check spellings · Dropbox · raw video", "Needs your answer · Dropbox", "Check spellings · This Mac · raw video"
+    ]);
+    // An export found in the folder this Mac picked for them, not Downloads, is found on this Mac.
+    const picked = join(t.home, "Exports");
+    mkdirSync(picked, { recursive: true });
+    writeFileSync(join(picked, `${project} 2026-10-20 15.00.mp4`), "an export");
+    rmSync(join(downloads, `${project} 2026-10-20 14.00.mp4`));
+    const there = rowsById((await libraryOn(t, ["library"], { settings: { ...lightOf(t), exportsPath: picked } })).line)[idOf(3)];
+    assert.equal(there.line, "Exported · found on this Mac · Dropbox · raw video");
+    for (const words of [WORDS.exportsFound("downloads"), WORDS.exportsFound("here")]) assert.ok(APPROVAL.has(words), words);
     t.done();
   });
 
