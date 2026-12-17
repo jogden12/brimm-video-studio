@@ -7879,12 +7879,32 @@ function placeKey(letter, path) {
   }
 }
 
+/** A path as the disk has it (realpath: its links followed), its case folded as project-names.js compares names, for a Mac's disk that
+    ignores case; or null when it is not there. */
+function diskKey(path) {
+  try {
+    return realpathSync(path).normalize("NFC").toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+/** Whether `folder` is, or is inside, one of Studio's own folders: BRIMM Video Work, Episodes or BRIMM Video. HyperFrames' projects-folder.json
+    may name any folder; one of these would list episodes' folders, named for their videos and a session's among them, as her projects, and
+    offer to open them in HyperFrames (CLAUDE.md: nothing of a session goes to HyperFrames by default). Such a place is not on this Mac. */
+function studioOwnFolder(ctx, folder) {
+  const at = diskKey(folder);
+  if (at === null) return false;
+  return [workFolder(ctx.home), ctx.episodes, ctx.root].map(diskKey).some((own) => own !== null && (at === own || at.startsWith(`${own}/`)));
+}
+
 /** The projects HyperFrames' own projects folder holds (appProjectsFolder: its projects-folder.json's, or its default), each { key, name,
-    path }, or null when the folder is not on this Mac. A project is a folder in it, its name not a dotfile's. A link is none: Studio's own
+    path }, or null when the folder is not on this Mac, or is one of Studio's own (studioOwnFolder). A project is a folder in it, its name not a dotfile's. A link is none: Studio's own
     projects sit there as links into BRIMM Video Work (app.js), and are listed under their videos instead (5.7), and a link elsewhere could
     point anywhere, a session's folder too, which the window must never offer to open. */
 function hyperframesProjects(ctx) {
   const folder = appProjectsFolder(ctx.home);
+  if (studioOwnFolder(ctx, folder)) return null;
   const entries = placeEntries(folder);
   if (entries === null) return null;
   return entries.filter((d) => d.isDirectory() && !d.name.startsWith(".")).map(({ name }) => ({ name, path: join(folder, name) }))
@@ -8031,11 +8051,18 @@ function placesHere(ctx) {
     line of JSON, { library: 1, place, items }, ending with 0; `items` is empty when the place is not on this Mac. Each item is { key, words },
     with `when` (the day, as the details' days are), `count`, `bytes` and `seconds` where its place has them, and `action`, the window's
     command, only for a HyperFrames project. `library places hyperframes open <key>` opens one (openPlaceProject). A chat's run of any form
-    (CLAUDECODE) is refused with one line, so that no place's names come into a conversation (5.2 Form): the window runs it without. It reads
+    (CLAUDECODE) is refused with one line, so that no place's names come into a conversation (5.2 Form): the window runs it without. The open
+    form, which starts work, is refused while BRIMM Video Studio is being updated (busy.js updatingWhy), as `app` is; the listings run. It reads
     and writes nothing else, and never finds an episode. Words it does not know get the help, and 2. */
 async function libraryPlaces(ctx, words) {
   if ((ctx.deps.env || process.env).CLAUDECODE === "1") return refuse(ctx, LIBRARY_WORDS.placesInChat);
-  if (words.length === 3 && words[0] === "hyperframes" && words[1] === "open" && words[2] !== "") return openPlaceProject(ctx, words[2]);
+  if (words.length === 3 && words[0] === "hyperframes" && words[1] === "open" && words[2] !== "") {
+    // Opening a project starts work, as `app` does: while BRIMM Video Studio is being updated it is refused in the same words (busy.js; 5.6).
+    // The listings only read, and run.
+    const updating = updatingWhy({ home: ctx.home, now: ctx.now() });
+    if (updating) return refuse(ctx, updating);
+    return openPlaceProject(ctx, words[2]);
+  }
   const list = { hyperframes: hyperframesItems, transcripts: transcriptItems, tests: testItems };
   if (words.length !== 1 || !Object.hasOwn(list, words[0])) {
     ctx.say(HELP);
@@ -8710,8 +8737,9 @@ async function runMain(argv, deps, json) {
   // The command and its words are on ctx, so that findEpisode, which every command finds its episode by, asks the gate (gate.js)
   // before the command goes on: the folder a detached run is given by `--now` is found by it too.
   const ctx = { ...made, asked: { command, words: rest }, json };
-  // `library` only reads and starts no work (library window design 5.2): it runs while an update is under way, and a chat's run of it notes no
-  // chat and clears no words files, so it goes before all three, and its words are never handed over (handOverWords).
+  // `library` and its listings only read and start no work (library window design 5.2): they run while an update is under way, and a chat's
+  // run of it notes no chat and clears no words files, so it goes before all three, and its words are never handed over (handOverWords).
+  // `library places hyperframes open` does start work, and refuses itself while an update is under way (libraryPlaces), as this would.
   if (command === "library") return runLibrary(ctx, run, rest);
   // While an update of BRIMM Video Studio is under way no command starts (busy.js), but `behind`, `update` and a second half: a run
   // Studio started itself (`--now`, `app --when-ready`), outside Claude Code, which holds a lock that the update waits for. A detached

@@ -311,6 +311,8 @@
     "A video for HyperFrames is being made already, and they are made one at a time. Say \"open Reel <n> of <name> in HyperFrames\" again when it is done; \"how far is it?\" shows how far it has got.",
     "Claude is still reading it. Say \"open Reel <n> of <name> in HyperFrames\" again when it has finished; \"how far is it?\" shows how far it has got.",
     "Some files of <name> are not whole in Dropbox yet, so the project of Reel <n> wasn't made. Say \"open Reel <n> of <name> in HyperFrames\" again in a few minutes. If it says this again, tell Jason.",
-    "BRIMM Video Studio cannot make <them> on this Mac: Reels are made in HyperFrames, and this Mac isn't set up for HyperFrames yet. Ask Jason."
+    "BRIMM Video Studio cannot make <them> on this Mac: Reels are made in HyperFrames, and this Mac isn't set up for HyperFrames yet. Ask Jason.",
+    "BRIMM Video Studio is being updated on this Mac. Try again once it has finished.",
+    "Whether BRIMM Video Studio is being updated on this Mac could not be told. Open BRIMM Video Studio and choose Repair."
   ]
 }
