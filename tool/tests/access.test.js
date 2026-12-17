@@ -341,7 +341,7 @@ describe("the words are the design's", () => {
     );
   });
 
-  it("accessLine with paths false names no file: the asides that send Jason to the log are left out", () => {
+  it("accessLine with paths false names no file and has no aside for Jason", () => {
     const plain = { placeWords: "your drop folder", paths: false };
     assert.equal(accessLine({ kind: "error", place: "drop", code: "EIO" }, plain), "The import could not look in your drop folder (EIO). Ask Jason.");
     assert.equal(accessLine({ kind: "error", place: "drop", code: "" }, plain), "The import could not look in your drop folder. Ask Jason.");
@@ -351,8 +351,10 @@ describe("the words are the design's", () => {
     );
     // A place said without where it is takes no comma before "is not there now".
     assert.equal(accessLine({ kind: "missing", place: "drop" }, plain), 'Your drop folder is not there now. If it is on another disk, connect the disk, then say "look again".');
+    // Nor the aside that sends Jason to Get Info (Jason, 17 Dec: none in her window).
+    assert.equal(accessLine({ kind: "locked", place: "drop", code: "EACCES" }, plain), "The import cannot open your drop folder: the folder's own permissions shut it. Ask Jason.");
     // Every other line is the same with paths false.
-    for (const finding of [{ kind: "asking", place: "drop" }, { kind: "refused", place: "drop", code: "EPERM" }, { kind: "locked", place: "drop", code: "EACCES" }, { kind: "newNode" }]) {
+    for (const finding of [{ kind: "asking", place: "drop" }, { kind: "refused", place: "drop", code: "EPERM" }, { kind: "newNode" }]) {
       assert.equal(accessLine(finding, { placeWords: drop, switchName: sw, paths: false }), accessLine(finding, { placeWords: drop, switchName: sw }), finding.kind);
     }
   });

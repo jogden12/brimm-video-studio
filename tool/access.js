@@ -165,8 +165,8 @@ const LOG_FILE = "~/Library/Logs/brimm-video.log";
 
 /** The line for her chat (and the installer) for a finding. `placeWords` is the place in her words, `switchName` the switch to turn on,
     `code` the error's code when the finding has none, `name` the program as macOS names it (`lookerOf`). System Settings can list
-    several "node" (one for each node that ever asked), and the app once. With `paths` false the line names no file: the asides that send
-    Jason to the log are left out (the library window's notes, library.js notesOf). A place said without where it is ("your drop folder")
+    several "node" (one for each node that ever asked), and the app once. With `paths` false the line names no file and has no aside for
+    Jason: the asides that send him to the log or to Get Info are left out (the library window's notes, library.js notesOf). A place said without where it is ("your drop folder")
     takes no comma before "is not there now". */
 export function accessLine(finding, { placeWords = "", switchName = "", code = "", name = "node", paths = true } = {}) {
   const gone = finding.place === "downloads" ? ", so the exports HyperFrames put there stay there" : ", so the videos you drop wait";
@@ -176,7 +176,7 @@ export function accessLine(finding, { placeWords = "", switchName = "", code = "
     case "refused":
       return `This Mac does not let the import look in ${placeWords}${gone}. In System Settings, under Privacy & Security, Files and Folders, turn on ${switchName} under ${name === "node" ? 'each "node" listed' : `"${name}"`}. Then say "look again".`;
     case "locked":
-      return `The import cannot open ${placeWords}: the folder's own permissions shut it. Ask Jason. (Jason: node gets EACCES there; see Get Info, Sharing & Permissions.)`;
+      return `The import cannot open ${placeWords}: the folder's own permissions shut it. Ask Jason.${paths ? " (Jason: node gets EACCES there; see Get Info, Sharing & Permissions.)" : ""}`;
     case "error":
       return `The import could not look in ${placeWords}${finding.code || code ? ` (${finding.code || code})` : ""}. Ask Jason.${paths ? ` (Jason: see ${LOG_FILE}.)` : ""}`;
     case "missing":
