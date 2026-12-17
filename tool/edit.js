@@ -87,7 +87,7 @@ import { readEpisode, filesProblems, fileProblems, fileProblemWords, undone, wri
 import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess, settingsFile } from "./settings.js";
 import { HELD, MATCHED_SESSION, NOT_FOR_SESSION, SESSION as SESSION_COMMANDS, SESSION_TAUGHT, gateFor, namesNoEpisode, heldGateFor, printWhy, noFootageWhy, gated, leftAlone, sessionNotCleared, heldName, gatedName, gatedAsOf, withShortId } from "./gate.js";
 import { isSeenLine, isZoomName, namesOf, sessionLabel, sizeText, spokenMac, unlabelled, withoutNames } from "./kinds.js";
-import { FOLDER_NAME, isLibraryGated, isSessionRecord, nameOf, unreadName } from "./library.js";
+import { FOLDER_NAME, WORDS as LIBRARY_WORDS, isLibraryGated, isSessionRecord, nameOf, unreadName } from "./library.js";
 import { aboutLeft, progressFolder, readRates, reporter } from "./progress.js";
 import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, ORIGINALS_SESSION, asSession as recordingHeld, listsOriginal } from "./originals.js";
 import { spawnDetached, startDetached, startWhenReady, runDetached, runningCommand, runningRun, readResult, takeEpisodeLock, releaseEpisodeLock } from "./detached.js";
@@ -7164,6 +7164,18 @@ function openFolder(ctx, folder, what, words, missing) {
   return 0;
 }
 
+/** How many videos wait in this Mac's own drop folder, the one `guide drop` opens: each file the guide counts as a video (lib.js isMedia, so
+    no dotfile and no file still arriving), whatever its import's state, one an episode holds among them. Never another Mac's folder
+    (guideDrops walks those). 0 when the folder is not there; null when it cannot be read, as when macOS does not let Studio look in it
+    (EPERM), so that a caller fails closed. */
+function dropWaiting(ctx) {
+  try {
+    return readdirSync(dropFolderOf(ctx.settings, ctx.home)).filter(isMedia).length;
+  } catch (e) {
+    return e && e.code === "ENOENT" ? 0 : null;
+  }
+}
+
 /** `guide ops`: the BRIMM Ops app (OPS_APP), opened through this Mac's program runner. */
 async function openOps(ctx) {
   const ran = await (ctx.deps.run || runProgram)("/usr/bin/open", ["-a", OPS_APP]);
@@ -7331,6 +7343,14 @@ const tellRound = (word) => (/^[1-9][0-9]*$/.test(word) && Number(word) <= TELL_
 export async function guideCommand(ctx, rest) {
   if (!lightImport(ctx.settings)) return refuse(ctx, NOT_SET_UP);
   const is = (...words) => rest.length === words.length && words.every((word, i) => rest[i] === word);
+  // The library window's "Open the drop folder" (library window design 5.1): Finder is opened on this Mac's drop folder only while no
+  // video waits there, whose file may be named for a client; otherwise it says how many wait, as the sidebar box does. Her own
+  // `guide drop` opens it as before.
+  if (is("drop") && ctx.json) {
+    const waiting = dropWaiting(ctx);
+    if (waiting === null) return refuse(ctx, LIBRARY_WORDS.dropUnreadable);
+    if (waiting > 0) return refuse(ctx, LIBRARY_WORDS.dropWaiting(waiting));
+  }
   if (is("drop")) return openFolder(ctx, dropFolderOf(ctx.settings, ctx.home), "your drop folder", dropWords(ctx.settings, ctx.machine, ctx.home), "Your drop folder is not there: ask Jason.");
   if (is("drop", "zoom")) return openFolder(ctx, join(dirname(ctx.root), "BRIMM VIDEO Transfer", "Zoom Video Transfer"), "Zoom Video Transfer", ZOOM_WORDS, "Zoom Video Transfer is not on this Mac: ask Jason.");
   if (is("ops")) return openOps(ctx);

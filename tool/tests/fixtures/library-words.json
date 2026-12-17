@@ -80,6 +80,7 @@
     "What's next for “<name>”?",
     "1 video is waiting in your drop folder.",
     "<n> videos are waiting in your drop folder.",
+    "This Mac does not let BRIMM Video Studio look in your drop folder. Allow it in System Settings, under Privacy & Security, Files and Folders, then ask again.",
     "Imported",
     "Answered",
     "Read",

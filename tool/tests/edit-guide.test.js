@@ -621,7 +621,7 @@ describe("guide drop --json, for the library window", () => {
     const shut = { names: ["readdirSync"], deny: (name, path) => (path === drop ? Object.assign(new Error(`EPERM: operation not permitted, scandir '${path}'`), { code: "EPERM" }) : null) };
     const r = (await watched(() => reply(light(t), "guide", "drop"), shut)).result;
     assert.deepEqual(r.reply, { ok: false, code: 1, words: [LIBRARY_WORDS.dropUnreadable], ask: null });
-    assert.doesNotMatch(r.line, /Dropbox|BRIMM Video|Mac Studio|›/);
+    assert.doesNotMatch(r.line, /Dropbox|The BRIMM DB|Drop ›|Mac Studio|›/);
     assert.deepEqual(t.opened, []);
     t.done();
   });
