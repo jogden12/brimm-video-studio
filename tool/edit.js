@@ -87,6 +87,7 @@ import { readEpisode, filesProblems, fileProblems, fileProblemWords, undone, wri
 import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess, settingsFile } from "./settings.js";
 import { MATCHED_SESSION, SESSION as SESSION_COMMANDS, SESSION_TAUGHT, gateFor, namesNoEpisode, heldGateFor, printWhy, noFootageWhy, gated, leftAlone, sessionNotCleared, heldName, gatedName, gatedAsOf, withShortId } from "./gate.js";
 import { isSeenLine, isZoomName, namesOf, sessionLabel, sizeText, spokenMac, unlabelled, withoutNames } from "./kinds.js";
+import { FOLDER_NAME, nameOf, unreadName } from "./library.js";
 import { aboutLeft, progressFolder, readRates, reporter } from "./progress.js";
 import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, ORIGINALS_SESSION, asSession as recordingHeld, listsOriginal } from "./originals.js";
 import { spawnDetached, startDetached, startWhenReady, runDetached, runningCommand, runningRun, readResult, takeEpisodeLock, releaseEpisodeLock } from "./detached.js";
@@ -139,6 +140,7 @@ import { NOT_SET_UP as APP_NOT_SET_UP, KEPT as PROJECT_KEPT, byReelKit, projectD
 import { VOICEOVER, projectCues } from "./project.js";
 import { openVoiceProject, voiceProjectWhy } from "./explainer.js";
 import { NAME_ASK, reelNameCard, reelSuggestion } from "./project-names.js";
+import { PROMPT_CARD, jsonReply, takeJson } from "./json-reply.js";
 import { REEL_COPY_KINDS, madeInApp, makeOneWords, notMadeYet, openReelInApp, openReelWords, reelAsked, reelNotWholeYet, reelStretch, reelWhy } from "./app-reel.js";
 import { historyTail, mainProjectDir, toldTurns, turnTime, versionsOf, whatHappened } from "./app-history.js";
 import { recordingPlacementsIn, timelineTranscript } from "./on-timeline.js";
@@ -710,23 +712,14 @@ const keptOn = (ctx, e) => {
   return shaped.some(here) ? "" : shaped.map((r) => onOtherMac(ctx, r)).find(Boolean) || "";
 };
 
-// isLabelled, heldName, gatedName and gatedAsOf, how a gated record or one held as a session is named, are gate.js's: the
+// heldName, gatedName and gatedAsOf, how a gated record or one held as a session is named, are gate.js's: the
 // installer's check of the old drop folder (switch.js) names a video by them too.
 
 /** How the record of the episode `found` (findEpisode's) is named in what a command says of it: as gatedName names it. */
 const namedAs = (found, record) => gatedName(record, Boolean(found && found.held));
 
-/** An episode whose record cannot be read at all, as it is named on every Mac: by the day and the Mac its
-    folder's name begins and ends with (names.js episodeFolderName), as "an episode of 2026-10-22 from the Mac Studio whose
-    record cannot be read", and never by the rest, which is the video's file's name. */
-function unreadName(name) {
-  const m = FOLDER_NAME.exec(name);
-  return `an episode${m ? ` of ${m[1]} from ${spokenMac(m[2])}` : ""} whose record cannot be read`;
-}
-
-/** An episode folder's name, as names.js episodeFolderName makes it: the day, the video's name and, in brackets, the Mac, with a
-    number after it when the name was taken. */
-const FOLDER_NAME = /^(\d{4}-\d{2}-\d{2}) .*\(([^()]+)\)(?:-\d+)?$/;
+// unreadName, how an episode whose record cannot be read is named on every Mac, and FOLDER_NAME, an episode folder's name, are library.js's:
+// the library window names such a folder by the same day and Mac.
 
 /** How an episode is named in a list of several, and wherever edit.js would name it by its folder: a gated one by its label and
     its short id, since two labels may be the same (shownName); one a newer brimm-video wrote by its short id alone
@@ -6254,13 +6247,17 @@ const OWN_FILE = "Its copy could not be made, so it opened under its file's name
     have Dropbox bring it all over first), the video's own file is opened, and she is told its name shows in the title bar; QuickTime
     Player then has Dropbox bring it over, which is said. It says nothing else of the video. On an open-lock Mac the clone is made in
     ~/BRIMM Video Work/shown/<its id>/ (madeShownDir), and a video the gate holds, or one held as a session, that it cannot clone is
-    not opened at all: cantOpen (design 2026-10-26, section 1, "What brimm-video opens and shows"). */
+    not opened at all: cantOpen (design 2026-10-26, section 1, "What brimm-video opens and shows").
+    `--copy-only`, as the library window's Play runs it (library window design 5.2, 5.4): only the copy is ever opened. Where `which`
+    alone would open the video's own file, on any Mac, nothing is opened and cantOpen is said; and the video is named as the library
+    names it (library.js nameOf), a session by its label even once its mark is cleared. */
 export async function whichCommand(ctx, rest) {
-  const { words } = flagsOf(rest, []);
+  const { words, flags } = flagsOf(rest, []);
+  const copyOnly = Boolean(flags["copy-only"]);
   const got = episodeFor(ctx, words, { newerEnds: 1 });
   if (!got.found) return got.code;
   const { found, record } = got;
-  const name = namedAs(found, record);
+  const name = copyOnly ? nameOf({ kind: "video", record, held: Boolean(found.held) }) : namedAs(found, record);
   const video = recordingAt(ctx, { folder: found.folder, record });
   const here = ctx.isWhole(video);
   let opened = "";
@@ -6278,6 +6275,8 @@ export async function whichCommand(ctx, rest) {
       // The video itself is opened instead, and she is told so.
     }
   }
+  // The window's Play never opens the video's own file, on any Mac.
+  if (!opened && copyOnly) return refuse(ctx, cantOpen(name));
   // On an open-lock Mac a video the gate holds, or one held as a session, is never opened under its file's name (R12).
   if (!opened && lockFor(ctx.settings, ctx.deps) === "open" && (gated(record) || found.held)) return refuse(ctx, cantOpen(name));
   try {
@@ -7292,8 +7291,6 @@ export async function guideCommand(ctx, rest) {
   return 0;
 }
 
-/** What a prompt card is printed after, as the guide's card is after NEXT_CARD: her skill asks the JSON after it word for word. */
-const PROMPT_CARD = "Prompt card: ";
 /** What `prompts page` says once the guide is staged for the side panel, before the line for her chat with its publish (publishLine). */
 const PAGE_READY = "The guide is ready for the side panel.";
 /** Her guide as a page in her folder (storyboard-opening.js stagePage): one page, by its slug, so that it goes to the same page each time. */
@@ -7672,8 +7669,22 @@ const COMMANDS = { episodes: (ctx) => episodes(ctx), guide: guideCommand, prompt
 export const COMMAND_NAMES = Object.keys(COMMANDS);
 
 /** What `node edit.js` does. Resolves 0 when it did what it was asked, 1 when it refused or something failed, and 2 when it
-    was asked wrongly or this Mac is not set up. */
+    was asked wrongly or this Mac is not set up.
+    With `--json` anywhere in its words (json-reply.js; library window design 5.2), the command runs without that word and says nothing
+    as it goes: what it would have said, the refusals and the line for a Mac with no settings among them, is said once at the end, as one
+    line of JSON, { ok, code, words, ask } (jsonReply), and `ctx.json` is true meanwhile. It ends with the command's own code. */
 export async function editMain(argv, deps = {}) {
+  const taken = takeJson(argv);
+  if (!taken.json) return runMain(argv, deps, false);
+  const say = deps.say || ((line) => process.stdout.write(`${line}\n`));
+  const lines = [];
+  const code = await runMain(taken.argv, { ...deps, say: (line) => lines.push(line) }, true);
+  say(JSON.stringify(jsonReply(lines, code)));
+  return code;
+}
+
+/** editMain's work, for `argv` without `--json`; `json` is whether it was given. */
+async function runMain(argv, deps, json) {
   const say = deps.say || ((line) => process.stdout.write(`${line}\n`));
   const [command, ...rest] = argv;
   if (command === "--help" || command === "-h") {
@@ -7703,7 +7714,7 @@ export async function editMain(argv, deps = {}) {
   }
   // The command and its words are on ctx, so that findEpisode, which every command finds its episode by, asks the gate (gate.js)
   // before the command goes on: the folder a detached run is given by `--now` is found by it too.
-  const ctx = { ...made, asked: { command, words: rest } };
+  const ctx = { ...made, asked: { command, words: rest }, json };
   // While an update of BRIMM Video Studio is under way no command starts (busy.js), but `behind`, `update` and a second half: a run
   // Studio started itself (`--now`, `app --when-ready`), outside Claude Code, which holds a lock that the update waits for. A detached
   // run is started without CLAUDECODE (detached.js spawnDetached), and a chat can type `--now`.
@@ -7741,13 +7752,14 @@ if (isMain(import.meta.url)) {
   const refusedHome = homeRefusal();
   const open = !refusedHome && effectiveLock(readSettings(homeOf({})).settings ?? null) === "open";
   const sandboxed = open ? sandboxedWhy({ env: process.env, pid: process.pid, spawn: spawnSync }) : "";
-  if (refusedHome) {
-    process.stdout.write(`${refusedHome}\n`);
-    process.exitCode = 2;
-  } else if (sandboxed) {
-    process.stdout.write(`${sandboxed}\n`);
-    process.exitCode = 1;
-  } else {
+  // A refusal here is said as editMain says it: as one line of JSON under `--json`.
+  const refuseWith = (line, code) => {
+    process.stdout.write(`${takeJson(process.argv.slice(2)).json ? JSON.stringify(jsonReply([line], code)) : line}\n`);
+    process.exitCode = code;
+  };
+  if (refusedHome) refuseWith(refusedHome, 2);
+  else if (sandboxed) refuseWith(sandboxed, 1);
+  else {
     editMain(process.argv.slice(2)).then((code) => {
       process.exitCode = code;
     });

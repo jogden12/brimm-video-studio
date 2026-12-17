@@ -1,0 +1,347 @@
+// The library window's pure parts (spec 2026-12-16-library-window-design, 5.1, 5.2, 5.4 and Appendix A). `edit.js library` builds its
+// one JSON line from the guide's own pass, and takes from here everything that is a rule rather than a read:
+//   VIEWS            the sidebar's videos views, in order, each with its words and the line it shows when empty
+//   LIFECYCLE        the five views a video is in at most one of
+//   STAGES           every stage the guide can return, and the library's own: its row words, its view, its button rule and its step on the trail
+//   stageOf(id, …)   a stage's id, words and view for one row, another Mac's video put in In progress rather than Waiting on you
+//   nameOf(item)     the one name rule (5.2), isLibraryGated the library's wider gate, unreadName and FOLDER_NAME (from edit.js)
+//   tileOf, lengthWords, lineOf, placeOf, ROLES, TRAILS, trailFor, buttonOf, RUNNABLE, mayRun, WORDS
+// Everything here is pure: nothing is read or written, and this file never imports edit.js. Every line she reads is Jason's to approve
+// word for word: tests/fixtures/library-words.json is the list, and tests/library.test.js holds every word here to it.
+import { needsName } from "./app.js";
+import { kindOf, shownName } from "./episode.js";
+import { gated, gatedName, heldName, isLabelled } from "./gate.js";
+import { spokenMac, unlabelled } from "./kinds.js";
+import { statusFileName } from "./settings.js";
+
+/** The sidebar's videos views, in its order (5.1). Archived joins them in L4. */
+export const VIEWS = Object.freeze([
+  { id: "waiting", words: "Waiting on you", empty: "Nothing is waiting on you." },
+  { id: "progress", words: "In progress", empty: "Nothing in progress." },
+  { id: "handed", words: "Handed off", empty: "Nothing handed off yet." },
+  { id: "planned", words: "Planned", empty: "No planned videos." },
+  { id: "sessions", words: "Sessions", empty: "No sessions." },
+  { id: "left", words: "Left alone", empty: "Nothing left alone." },
+  { id: "all", words: "All", empty: "No videos yet. Put a video in your drop folder and it shows here." },
+].map((v) => Object.freeze(v)));
+
+/** The views every unarchived video is in at most one of, by its stage (5.1). Sessions and All are not among them. */
+export const LIFECYCLE = Object.freeze(["waiting", "progress", "handed", "planned", "left"]);
+
+/** @typedef {"Imported"|"Answered"|"Read"|"Named"|"Chosen"|"Planned"|"Filmed"|"In HyperFrames"|"Exported"|"Handed off"} TrailStep
+    The step of the trail a stage stands at: the last step the video has reached, as the trail shows it "now" (the output's sample: Exported is
+    "now" once it is exported). A video's trail is Imported › Answered › Read › Named › In HyperFrames › Exported › Handed off, a session's
+    Imported › Answered › Read › Chosen › Handed off, a plan's Planned › Filmed › In HyperFrames › Exported › Handed off (TRAILS). A stage's
+    `at` is one step, or one for each kind ({ video, session, plan }) where the kinds it is given to stand at different steps (the ledger's F5:
+    conflicted, on-other-mac, open-elsewhere). A step a kind's trail does not have stands at the last step that trail has before it (trailFor). */
+
+/** @typedef {{ label: string, say?: string, lead?: true, run?: string[] }} ButtonRule
+    The row's one button, as the table words it; Task 7's buttonOf makes it the row's button.
+    - `say`: the sentence it copies, with "<name>" where the video's name goes.
+    - `lead`: it copies the stage's lead prompt, the first option `cardFor` gives (prompts.js).
+    - `run`: the command it runs, the record's id and "--json" still to add: ["app"] or ["guide", "ops"].
+    - none of these: Talk to Claude's sentence, "What's next for “<name>”?". */
+
+const talk = Object.freeze({ label: "Talk to Claude" });
+const talkLead = Object.freeze({ label: "Talk to Claude", lead: true });
+const handOff = Object.freeze({ label: "Hand it off…", say: "Hand off “<name>”" });
+const openApp = Object.freeze({ label: "Open in HyperFrames", run: Object.freeze(["app"]) });
+
+/** One stage of the table. `words` is a string, or a function of the stage's facts: `mac` (the Mac as Studio speaks it, or "another Mac"
+    when no Mac was given), `day`, `revision`. A fact not given is left out of the words, never said as "undefined". */
+const stage = (words, view, button, at) => Object.freeze({ words, view, button, at });
+
+/** Every stage the guide can return (each toDo of guide.js, BRIMM Ops' step `ops`, `done` and each Reel Kit state's), from Appendix A; the
+    stages Appendix A leaves out are drafted by its rules (the plan's Task 6). Then the library's own: left alone, from before the card, made
+    by a newer Studio, a record that can't be read, and a record still arriving from Dropbox. The guide's own `arriving` is a drop file coming
+    into a drop folder, so the library's record still arriving is `record-arriving`. */
+export const STAGES = Object.freeze({
+  // A drop file, and its import.
+  arriving: stage("Arriving…", "progress", null, "Imported"),
+  importing: stage("Importing…", "progress", null, "Imported"),
+  retry: stage("The import stopped", "waiting", Object.freeze({ label: "Try again…", say: "Try it again" }), "Imported"),
+  blocked: stage("Can't be read yet", "waiting", Object.freeze({ label: "Talk to Claude", say: "Look again" }), "Imported"),
+  zoom: stage("Held: Zoom download", "waiting", null, "Imported"),
+  // Its card, and the Macs it is on.
+  waiting: stage("Needs your answer", "waiting", Object.freeze({ label: "Answer…", say: "What's waiting?" }), "Imported"),
+  "answering-elsewhere": stage(({ mac }) => `Being answered on ${mac}`, "progress", null, "Imported"),
+  // A session is open elsewhere once she has made her choice, before its reading is done (guide.js sessionStep).
+  "open-elsewhere": stage(({ mac }) => `Open on ${mac}`, "progress", null, Object.freeze({ video: "In HyperFrames", session: "Answered", plan: "In HyperFrames" })),
+  "on-other-mac": stage(({ mac }) => `On ${mac}`, "progress", null, Object.freeze({ video: "Imported", session: "Imported", plan: "Planned" })),
+  "held-session": stage("Held beside a session", "waiting", Object.freeze({ label: "Talk to Claude", say: "It was a session after all" }), "Imported"),
+  conflicted: stage("Dropbox kept two copies", "waiting", Object.freeze({ label: "Talk to Claude", say: "Sort out the conflict" }), Object.freeze({ video: "Imported", session: "Imported", plan: "Planned" })),
+  // Claude's reading, and what it found.
+  reading: stage("Claude is reading", "progress", null, "Answered"),
+  "reading-later": stage("Claude is reading", "progress", null, "Answered"),
+  "reading-failed": stage("The reading stopped", "waiting", talk, "Answered"),
+  "readings-off": stage("Readings are off here", "waiting", null, "Answered"),
+  spellings: stage("Check spellings", "waiting", Object.freeze({ label: "Check spellings", say: "What did Claude find in “<name>”?" }), "Read"),
+  name: stage("Needs a name", "waiting", Object.freeze({ label: "Name…", say: "Give “<name>” its name" }), "Read"),
+  // Its edit: HyperFrames, or Reel Kit.
+  "kit-offer": stage("Choose how to edit it", "waiting", talk, "Named"),
+  "open-app": stage("Ready to edit", "waiting", openApp, "Named"),
+  "making-copy": stage("Making the copy for HyperFrames", "progress", null, "Named"),
+  "in-app": stage("In HyperFrames", "progress", openApp, "In HyperFrames"),
+  "app-off": stage("HyperFrames isn't set up here", "waiting", null, "Named"),
+  "clip-next": stage("Ready to edit or hand off", "waiting", handOff, "Named"),
+  exported: stage("Exported", "waiting", handOff, "Exported"),
+  "reel-kit-queued": stage("Reel Kit: working", "progress", null, "Named"),
+  "reel-kit-working": stage("Reel Kit: working", "progress", null, "Named"),
+  "reel-kit-rendering": stage("Reel Kit: working", "progress", null, "Named"),
+  "reel-kit-storyboard": stage("Reel Kit: your turn", "waiting", talkLead, "Named"),
+  "reel-kit-ready": stage("Reel Kit: your turn", "waiting", talkLead, "Named"),
+  "reel-kit-stopped": stage("Reel Kit: stopped", "waiting", talk, "Named"),
+  "reel-kit-refused": stage("Reel Kit: stopped", "waiting", talk, "Named"),
+  "reel-kit-render-failed": stage("Reel Kit: stopped", "waiting", talk, "Named"),
+  "reel-kit-failed": stage("Reel Kit: stopped", "waiting", talk, "Named"),
+  "reel-kit-unread": stage("Reel Kit: can't be read", "waiting", null, "Named"),
+  "reel-kit-opened": stage("Open in HyperFrames", "waiting", Object.freeze({ label: "Hand it off…", lead: true }), "In HyperFrames"),
+  "reel-kit-rendered": stage("Exported", "waiting", handOff, "Exported"),
+  // Its hand-off, and BRIMM Ops. The Reels are exported and their hand-off is next, so they stand at Exported: Handed off is the end of the
+  // trail, with every step done (trailFor), for `ops` and `done` alone.
+  "reels-exported": stage("Reels exported", "waiting", Object.freeze({ label: "Hand off the Reels…", lead: true }), "Exported"),
+  // A finished video arrives made: its next step is its hand-off.
+  "handoff-owed": stage("Ready to hand off", "waiting", handOff, "Exported"),
+  "waits-v2": stage("Waiting for version 2 here", "waiting", null, "Exported"),
+  "finish-running": stage("Handing off…", "progress", null, "Exported"),
+  ops: stage(({ day, revision }) => [day ? `Handed off ${day}` : "Handed off", revision != null && revision !== "" ? `revision ${revision}` : "", "waiting in BRIMM Ops"].filter(Boolean).join(" · "), "handed", Object.freeze({ label: "Open BRIMM Ops", run: Object.freeze(["guide", "ops"]) }), "Handed off"),
+  done: stage("Done", "handed", null, "Handed off"),
+  // A client or group session. Hand it off… is never offered for one: it has its own prompts.
+  "session-mark": stage("Session: your choice", "waiting", talkLead, "Answered"),
+  "session-choice": stage("Session: your choice", "waiting", talkLead, "Answered"),
+  "session-empty-owed": stage("Session: your choice", "waiting", talkLead, "Answered"),
+  "session-off": stage("Session: readings are off here", "waiting", null, "Answered"),
+  "session-reading": stage("Claude is reading", "progress", null, "Answered"),
+  "session-decide": stage("Session: your choice", "waiting", talkLead, "Read"),
+  // Every item decided, its hand-off still to write when she says "done" (guide.js): hers to do, so Waiting on you, its button the stage's
+  // lead prompt, "Done" (prompts.js). Claude's call, for Jason to overturn: Appendix A put it with the handed-off videos, words "Done".
+  "session-done": stage("Session: your choice", "waiting", talkLead, "Chosen"),
+  // A planned video.
+  film: stage("Planned", "planned", talk, "Planned"),
+  footage: stage("Planned", "planned", talk, "Planned"),
+  "heygen-voice": stage("Planned", "planned", talk, "In HyperFrames"),
+  "heygen-open": stage("Planned", "planned", talk, "In HyperFrames"),
+  joining: stage("Joining the parts", "progress", null, "Filmed"),
+  "join-failed": stage("The join stopped", "waiting", talk, "Filmed"),
+  // The library's own.
+  "left-alone": stage("Left alone", "left", null, "Imported"),
+  "before-card": stage("From an earlier Studio", null, null, "Imported"),
+  newer: stage("Made by a newer Studio", null, null, "Imported"),
+  unreadable: stage("Record can't be read", "waiting", null, "Imported"),
+  "record-arriving": stage("Arriving from Dropbox…", "progress", null, "Imported"),
+});
+
+/** One row's stage: its id, its words and its view. `mac` is the Mac the guide's own words name (answering-elsewhere, open-elsewhere,
+    on-other-mac), `day` and `revision` BRIMM Ops' hand-off's. A video another Mac keeps (`otherMac`) is never in Waiting on you: nothing about it
+    is hers to do on this Mac, so a stage whose view would be that is In progress, and its words say the Mac after the stage's (5.1, 5.2). */
+export function stageOf(id, { otherMac = "", mac = "", day, revision } = {}) {
+  const row = Object.hasOwn(STAGES, id) ? STAGES[id] : null;
+  if (!row) throw new Error(`The library has no stage "${id}".`);
+  const on = mac || otherMac;
+  const words = typeof row.words === "function" ? row.words({ mac: on ? spokenMac(on) : "another Mac", day, revision }) : row.words;
+  if (!otherMac) return { id, words, view: row.view };
+  return { id, words: `${words} · on ${spokenMac(otherMac)}`, view: row.view === "waiting" ? "progress" : row.view };
+}
+
+// --- Names (5.2) ---
+
+/** An episode folder's name, as names.js episodeFolderName makes it: the day, the video's name and, in brackets, the Mac, with a number after
+    it when the name was taken. (Moved here from edit.js, which imports it.) */
+export const FOLDER_NAME = /^(\d{4}-\d{2}-\d{2}) .*\(([^()]+)\)(?:-\d+)?$/;
+
+/** An episode whose record cannot be read at all, as edit.js names it on every Mac: by the day and the Mac its folder's name begins and ends
+    with (names.js episodeFolderName), as "an episode of 2026-10-22 from the Mac Studio whose record cannot be read", and never by the rest,
+    which is the video's file's name. (Moved here from edit.js, which imports it; its words are unchanged.) */
+export function unreadName(name) {
+  const m = FOLDER_NAME.exec(name);
+  return `an episode${m ? ` of ${m[1]} from ${spokenMac(m[2])}` : ""} whose record cannot be read`;
+}
+
+/** Whether the library treats a record as gated (5.1), a wider rule than gate.js `gated`: a session, its mark cleared or not; a video not yet
+    answered or left alone (gate.js gated); a footage part (`part`); a version held beside a session (`held`). A gated row shows its label, a
+    plain tile, no picture, no Show in Finder and no HYPERFRAMES or REEL KIT section. A plan is not gated. */
+export const isLibraryGated = (record, { held = false, part = false } = {}) => gated(record) || kindOf(record) === "session" || Boolean(held) || Boolean(part);
+
+/** The one name rule (5.2), for a row and, from L5, a conversation's title. `item.kind` says what is named:
+    - "plan": as every line names a plan, by its title (shownName; footage.js planTitleOf).
+    - "video": a session, or a video held beside one (`held`), by its label, always (shownName would give a session's own name, which may hold
+      a client's); with no label, as gate.js names one ("a client or group session (<short id>)", heldName). Another gated video by gatedName,
+      any other by shownName.
+    - "unread", a folder whose record cannot be read: by its day (from `folder`'s name), and by the Mac in its brackets only when Studio knows
+      that Mac: `knownMacs` holds the status file names (settings.js statusFileName) of this Mac, of every record's `local.on` and `imported.on`,
+      and of every status file. A bracket that is no Mac (a client's name, a Dropbox conflicted copy's) is never said, nor the rest of the folder.
+    - "drop", a file in a drop folder: unlabelled (`video`, its file's name, says only whether it is a Zoom download; `bytes`, its size). */
+export function nameOf({ kind, record, held = false, folder = "", video = "", bytes, knownMacs = new Set() } = {}) {
+  if (kind === "plan") return shownName(record);
+  if (kind === "drop") return unlabelled(video, bytes);
+  if (kind === "unread") {
+    const day = /^(\d{4}-\d{2}-\d{2})(?: |$)/.exec(String(folder))?.[1] ?? "";
+    const mac = FOLDER_NAME.exec(String(folder))?.[2] ?? "";
+    return WORDS.unread(day, mac && knownMacs.has(statusFileName(mac)) ? mac : "");
+  }
+  if (kind !== "video") throw new Error(`The library names no "${kind}".`);
+  if (kindOf(record) === "session") return isLabelled(record) ? record.label : `a client or group session (${String(record.id).slice(-6)})`;
+  if (held) return heldName(record);
+  return isLibraryGated(record) ? gatedName(record, false) : shownName(record);
+}
+
+// --- Tiles, lengths and the line (5.1) ---
+
+/** A length in seconds as the tile and the details say it: "0:48", "14:05", "1:02:10", to the nearest second. "" for anything that is not a
+    length (null, missing, NaN, 0 or less), so that a record with a gap never shows "NaN", "0:00" or "undefined" (Review Focus 2). */
+export function lengthWords(seconds) {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds)) return "";
+  const total = Math.round(seconds);
+  if (total <= 0) return "";
+  const [h, m, s] = [Math.floor(total / 3600), Math.floor((total % 3600) / 60), total % 60];
+  const two = (n) => String(n).padStart(2, "0");
+  return h > 0 ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
+}
+
+/** A row's plain tile (L1): "?" for a video not yet answered or left alone (`gated`), "S" for a session or a video held beside one
+    (`session`), else the video's length, with no words when the length is not known. */
+export function tileOf({ gated: isGated = false, session = false, seconds } = {}) {
+  if (session) return { kind: "session", words: "S" };
+  if (isGated) return { kind: "unanswered", words: "?" };
+  return { kind: "length", words: lengthWords(seconds) };
+}
+
+/** A row's second line: the stage's words, one detail, the place and the kind, joined by " · ", each part left out when it is empty. */
+export const lineOf = ({ stage, detail, place, kind } = {}) => [stage, detail, place, kind].filter((part) => typeof part === "string" && part.trim() !== "").join(" · ");
+
+// --- Places and roles (5.1 FILES) ---
+
+/** The place words of a file, by its place: here, dropbox (the window draws the cloud mark for a file online only: `cloud` adds no word),
+    downloads, other (another Mac, as Studio speaks it: "On the Mac Studio"), missing, arriving. */
+export function placeOf(place, { mac = "" } = {}) {
+  switch (place) {
+    case "here": return "This Mac";
+    case "dropbox": return "Dropbox";
+    case "downloads": return "Downloads";
+    case "other": return `On ${mac ? spokenMac(mac) : "another Mac"}`;
+    case "missing": return "Missing";
+    case "arriving": return "Arriving from Dropbox…";
+    default: throw new Error(`The library has no place "${place}".`);
+  }
+}
+
+/** The rows of the FILES table, in its order: each role's id and its words. From L3 a poster joins them. */
+export const ROLES = Object.freeze([
+  { id: "original", words: "Original" },
+  { id: "recording", words: "Recording, for editing" },
+  { id: "copy", words: "Copy for HyperFrames" },
+  { id: "words", words: "Words and captions" },
+  { id: "exports", words: "Exports" },
+  { id: "record", words: "Record" },
+  { id: "final", words: "Final video and hand-off" },
+].map((r) => Object.freeze(r)));
+
+// --- The trail (5.1 Details) ---
+
+/** Each kind's trail, in order. L6 adds Taken and Posted. */
+export const TRAILS = Object.freeze({
+  video: Object.freeze(["Imported", "Answered", "Read", "Named", "In HyperFrames", "Exported", "Handed off"]),
+  session: Object.freeze(["Imported", "Answered", "Read", "Chosen", "Handed off"]),
+  plan: Object.freeze(["Planned", "Filmed", "In HyperFrames", "Exported", "Handed off"]),
+});
+
+/** Every step of every trail in one order, by which a step one kind's trail does not have finds the last step that trail has before it. */
+const STEP_ORDER = Object.freeze(["Planned", "Filmed", "Imported", "Answered", "Read", "Named", "Chosen", "In HyperFrames", "Exported", "Handed off"]);
+
+/** The trail for a video of `kind` ("video", "session" or "plan") whose stage stands at `at` (a STAGES `at`: one step, or one per kind): each
+    step's words and state, "done" before it, "now" at it and "later" after it. A step this kind's trail does not have stands at the last step
+    it has before it (a plan's reading is after it was filmed), or at its first. Handed off is the end of every trail: once it is reached,
+    every step is done and none is now. Named trailFor because guide.js has a trailOf, which edit.js imports. */
+export function trailFor(kind, at) {
+  const steps = Object.hasOwn(TRAILS, kind) ? TRAILS[kind] : null;
+  if (!steps) throw new Error(`The library has no trail for "${kind}".`);
+  const step = at !== null && typeof at === "object" ? at[kind] : at;
+  const order = STEP_ORDER.indexOf(step);
+  if (order < 0) throw new Error(`The library's trail has no step "${step}".`);
+  const before = steps.filter((s) => STEP_ORDER.indexOf(s) <= order);
+  const now = before.length ? before.at(-1) : steps[0];
+  const here = steps.indexOf(now);
+  const end = now === steps.at(-1);
+  return steps.map((words, i) => ({ words, state: end || i < here ? "done" : i === here ? "now" : "later" }));
+}
+
+// --- Buttons (5.4) ---
+
+/** The forms of every command the window may run from a row, whole, each ending with "--json" (the ledger's F7: a prefix would pass
+    `guide drop zoom`, which opens Finder where files named for clients sit, and `which <id>` without --copy-only, which falls back to the real
+    file). Each word is itself, or a slot: "<id>" a record's id, "<key>" a row's key, "<n>" a Reel's number, "<role>" one of the four roles
+    reveal shows. Swift's allowedRun holds the same forms, and a test deep-equals the two. The window's own runs of `library` and
+    `library places <id>` are not row actions, and are not here. */
+export const RUNNABLE = Object.freeze([
+  ["app", "<id>", "--json"],
+  ["app", "<id>", "reel", "<n>", "--json"],
+  ["which", "<id>", "--copy-only", "--json"],
+  ["reveal", "<id>", "<role>", "--json"],
+  ["guide", "ops", "--json"],
+  ["guide", "drop", "--json"],
+  ["library", "fetch", "<key>", "--json"],
+  ["library", "places", "hyperframes", "open", "<key>", "--json"],
+].map((form) => Object.freeze(form)));
+
+/** The roles `reveal` shows a file of (Task 4). */
+const REVEAL_ROLES = Object.freeze(["recording", "original", "copy", "final"]);
+/** An id or a key as the window passes one: letters, digits, dots, dashes and underscores, never starting with a dash, so never a flag. */
+const isWord = (w) => /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(w);
+const SLOTS = Object.freeze({ "<id>": isWord, "<key>": isWord, "<n>": (w) => /^[1-9]\d*$/.test(w), "<role>": (w) => REVEAL_ROLES.includes(w) });
+
+/** Whether the window may run `run`, an edit.js command's words: only when they are one of RUNNABLE's forms, word for word and slot for slot. */
+export function mayRun(run) {
+  if (!Array.isArray(run) || !run.every((w) => typeof w === "string")) return false;
+  return RUNNABLE.some((form) => form.length === run.length && form.every((w, i) => (Object.hasOwn(SLOTS, w) ? SLOTS[w](run[i]) : w === run[i])));
+}
+
+/** A row's one button (5.4), from its stage's rule (STAGES) and the row's facts: { do: "say", label, say }, a sentence to copy, or
+    { do: "run", label, run }, a command on RUNNABLE, or null.
+    - `name` is the library's name for the row (nameOf), so a gated video's sentence names it by its label only; nothing here reads the
+      record's own name.
+    - Another Mac's video (`otherMac`) gets none: nothing about it is hers to do on this Mac (Appendix A).
+    - Open in HyperFrames runs `app <id> --json` only for a video that is not gated, kept here and on no other Mac; for one still named by its
+      file (app.js needsName, so `app` would ask her its name first) it copies "Open “<name>” in HyperFrames" instead. A gated video, or one
+      not here, gets Talk to Claude.
+    - A session never gets Hand it off… or Hand off the Reels…: it has its own prompts, so it gets Talk to Claude.
+    - A rule that copies the stage's lead prompt copies `lead`, the first option cardFor gives (prompts.js); with none, Talk to Claude's.
+    - Talk to Claude copies "What's next for “<name>”?". */
+export function buttonOf(stage, { id = null, name = "", gated: isGated = false, session = false, here = false, otherMac = "", lead = "", record = null } = {}) {
+  const row = Object.hasOwn(STAGES, stage) ? STAGES[stage] : null;
+  if (!row) throw new Error(`The library has no stage "${stage}".`);
+  const rule = row.button;
+  if (!rule || otherMac) return null;
+  const talk = { do: "say", label: "Talk to Claude", say: WORDS.talk(name) };
+  if (session && rule.label.startsWith("Hand")) return talk;
+  if (rule.run && rule.run[0] === "app") {
+    if (isGated || !here || !id) return talk;
+    if (record && needsName(record)) return { do: "say", label: rule.label, say: WORDS.openIn(name) };
+    return { do: "run", label: rule.label, run: ["app", id, "--json"] };
+  }
+  if (rule.run) return { do: "run", label: rule.label, run: [...rule.run, "--json"] };
+  if (rule.lead) return { do: "say", label: rule.label, say: typeof lead === "string" && lead.trim() ? lead : WORDS.talk(name) };
+  // The name is put in as it is: a "$&" in it is no pattern.
+  if (rule.say) return { do: "say", label: rule.label, say: rule.say.replace("<name>", () => name) };
+  return { do: "say", label: rule.label, say: WORDS.talk(name) };
+}
+
+// --- Words (Appendix A, 5.1) ---
+
+/** The library's other words, each on the approval list: the sentences that name a video (built here only, and sent in a row's `say`), the
+    detail line's "recorded", the HYPERFRAMES, REEL KIT and BRIMM OPS sections' names (the window sets them in capitals), a HyperFrames
+    project's words and actions, and the name of a folder whose record cannot be read (nameOf). Task 5 adds dropWaiting. */
+export const WORDS = Object.freeze({
+  talk: (name) => `What's next for “${name}”?`,
+  openIn: (name) => `Open “${name}” in HyperFrames`,
+  recorded: (day) => `recorded ${day}`,
+  hyperframes: "HyperFrames",
+  reelKit: "Reel Kit",
+  brimmOps: "BRIMM Ops",
+  main: (day) => (day ? `Main video, exported ${day}` : "Main video"),
+  reel: (n, day) => (day ? `Reel ${n}, exported ${day}` : `Reel ${n}`),
+  reelSuggested: (n) => `Reel ${n} suggested by Claude, not made`,
+  open: "Open",
+  makeReel: "Make this Reel…",
+  makeReelSay: (n, name) => `Make Reel ${n} of “${name}”`,
+  unread: (day = "", mac = "") => (day ? `Video of ${day}${mac ? ` (${mac})` : ""}` : "Video"),
+});
