@@ -41,6 +41,8 @@ enum LibraryWords {
     static func recorded(_ day: String) -> String { "recorded \(day)" }
     /// The foot's notice when the window's last look failed: when the list it still shows is from, as "10:42".
     static func refreshFailed(_ time: String) -> String { "Couldn't look again: this list is from \(time)." }
+    /// The foot's notice when the window's first look failed, with no list yet to say the time of.
+    static let firstLookFailed = "Couldn't look at your videos just now."
     /// The foot's left words on a laptop: free space in whole gigabytes, and Studio's version.
     static func footLaptop(_ gb: Int, _ version: String) -> String { "This Mac: \(gb) GB free · Studio \(version)" }
     /// The foot's notice when the line's shape is not the one this window knows.
@@ -484,12 +486,13 @@ struct LibraryState {
             saidWords = nil
         case .error(_, let words):
             screen = .error
-            // An error nobody foresaw gives only its code, which is no words for her: the foot says when the list is from instead.
-            notice = words.isEmpty ? staleNotice : words
+            // An error nobody foresaw gives only its code, which is no words for her: the foot says when the list is from instead, or,
+            // before any list, that the look failed (design 5.2, "Errors": a failed look is always said).
+            notice = words.isEmpty ? staleNotice ?? LibraryWords.firstLookFailed : words
             saidWords = nil
         case .garbled:
             screen = .garbled
-            notice = staleNotice
+            notice = staleNotice ?? LibraryWords.firstLookFailed
             saidWords = nil
         }
     }

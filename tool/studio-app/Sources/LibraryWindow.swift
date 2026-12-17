@@ -46,14 +46,14 @@ func shape(_ window: NSWindow, as size: WindowSize, toolbar: NSToolbar) {
 
 // MARK: The library's title bar
 
-/// The library's title bar (library window design, 5.1): the window's title on the left; a centre kept empty for L5's Library | Chat
-/// switch; and on the right the search field, "+ Add videos", which may not be used until L2 gives it a drop target, and "New idea".
+/// The library's title bar (library window design, 5.1): the window's title on the left; and on the right the search field,
+/// "+ Add videos", which may not be used until L2 gives it a drop target, and "New idea". The centre is left empty, with no item, until
+/// L5 puts its Library | Chat switch there: on macOS 26 and later even an empty item draws a bar of glass.
 final class LibraryToolbar: NSObject, NSToolbarDelegate {
-    private static let centre = NSToolbarItem.Identifier("library.centre")
     private static let search = NSToolbarItem.Identifier("library.search")
     private static let add = NSToolbarItem.Identifier("library.add")
     private static let newIdea = NSToolbarItem.Identifier("library.newIdea")
-    private static let items: [NSToolbarItem.Identifier] = [.flexibleSpace, centre, .flexibleSpace, search, add, newIdea]
+    private static let items: [NSToolbarItem.Identifier] = [.flexibleSpace, search, add, newIdea]
 
     private let model: AppModel
     let toolbar: NSToolbar
@@ -68,7 +68,6 @@ final class LibraryToolbar: NSObject, NSToolbarDelegate {
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = false
         toolbar.autosavesConfiguration = false
-        toolbar.centeredItemIdentifiers = [LibraryToolbar.centre]
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { LibraryToolbar.items }
@@ -79,10 +78,12 @@ final class LibraryToolbar: NSObject, NSToolbarDelegate {
         -> NSToolbarItem?
     {
         let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+        // On macOS 26 and later the toolbar puts its items on a shared, rounded glass ground; an unbordered item keeps the title bar's
+        // own square Cream (or Evergreen) ground behind its brand view.
+        if #available(macOS 26, *) {
+            item.isBordered = false
+        }
         switch itemIdentifier {
-        case LibraryToolbar.centre:
-            // Empty until L5 puts the Library | Chat switch here.
-            item.view = NSView()
         case LibraryToolbar.search:
             item.label = LibraryWords.find
             let view = NSHostingView(rootView: LibrarySearchField(model: model))
