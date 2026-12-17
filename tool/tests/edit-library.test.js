@@ -3,12 +3,13 @@
 import { createHash } from "node:crypto";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { writeAccess } from "../access.js";
 import { UPDATING, markUpdating } from "../busy.js";
 import { HELP, contextFor, editMain, episodeAtForTest, guidePass } from "../edit.js";
 import { localStamp, recordFile } from "../episode.js";
+import { fixedZone } from "../exports.js";
 import { nextFor } from "../guide.js";
 import { readGuideNotes, writeGuideNotes } from "../guide-note.js";
 import { afterAllNoted, wordsFolder } from "../held.js";
@@ -643,6 +644,41 @@ describe("library: a row's details", () => {
     // The foot gives the import's own words for a refused Downloads, once, and the library adds none of its own.
     assert.equal(r.line.notes.length, 1, r.line.notes.join("\n"));
     assert.ok(r.line.notes[0].startsWith("This Mac does not let the import look in Downloads, so the exports HyperFrames put there stay there."), r.line.notes[0]);
+    t.done();
+  });
+
+  it("says the day an export was made in this Mac's zone, not the process's", async () => {
+    const t = setup(); manyVideos(t, 5);
+    const project = projectHere(t, 3);
+    const downloads = downloadsFolder(t.home);
+    mkdirSync(downloads, { recursive: true });
+    const exported = join(downloads, `${project} 2026-10-20 23.30.mp4`);
+    writeFileSync(exported, "an export");
+    // Half past eleven at night on the 20th at UTC-12 is the 21st from UTC-11 to UTC+12: the day said is the zone's.
+    const late = (await libraryOn(t, ["library"], { zone: fixedZone(-720) })).line.videos.find((video) => video.id === idOf(3));
+    assert.deepEqual(late.projects.map((p) => p.words), ["Main video, exported 20 Oct"]);
+    // And half past midnight on the 20th at UTC+14 is the 19th from UTC-10 to UTC+13.
+    rmSync(exported);
+    writeFileSync(join(downloads, `${project} 2026-10-20 00.30.mp4`), "an export");
+    const early = (await libraryOn(t, ["library"], { zone: fixedZone(840) })).line.videos.find((video) => video.id === idOf(3));
+    assert.deepEqual(early.projects.map((p) => p.words), ["Main video, exported 20 Oct"]);
+    t.done();
+  });
+
+  it("says the day a handed-off part's export was made in this Mac's zone", async () => {
+    const t = setup(); manyVideos(t, 3);
+    const at = "2026-12-15T10:00:00-05:00";
+    const name = "Handed main";
+    // Its export was last changed at 2026-12-14 11:30 UTC: the 14th at UTC-12 (half past eleven at night on the 13th), the 15th at UTC+14.
+    const mtimeMs = Date.UTC(2026, 11, 14, 11, 30);
+    const handed = episodeAs(t, { id: "e-20261215-c20015", name: `2026-12-15 Handed (${MAC})`, record: {
+      kind: "raw", answer: ANSWERED, reading: READ("raw"), name: { text: "Handed", placeholder: false },
+      video: { file: "Handed.mov", bytes: 12, seconds: 60, recorded: "2026-12-15", recordedFrom: "video" }, imported: { on: MAC, at },
+      app: { toolchain: PIN.version, projects: [{ key: "main", name, madeAt: at, on: MAC, from: { file: "Handed.mov", bytes: 12, modified: at }, workingCopy: { bytes: 16, seconds: 60, fps: 30 }, opened: [at], handover: false, fromSuggestion: null, state: "opened" }] },
+      finished: { revision: 1, at, on: MAC, handoff: "final/Handed.brimm-ops.json", parts: { main: { v: 0, file: "final/Handed main.mp4", bytes: 9, seconds: 60, source: { bytes: 9, mtimeMs }, project: name } } } } });
+    const wordsAt = async (minutes) => (await libraryOn(t, ["library"], { zone: fixedZone(minutes) })).line.videos.find((video) => video.id === handed.record.id).projects.map((p) => p.words);
+    assert.deepEqual(await wordsAt(-720), ["Main video, exported 13 Dec"]);
+    assert.deepEqual(await wordsAt(840), ["Main video, exported 15 Dec"]);
     t.done();
   });
 
