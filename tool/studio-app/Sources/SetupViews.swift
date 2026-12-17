@@ -110,6 +110,7 @@ enum LibraryFont {
     static let ui = Font(LibraryType.ui.font)
     static let uiMedium = Font(LibraryType.uiMedium.font)
     static let small = Font(LibraryType.small.font)
+    static let smallMedium = Font(LibraryType.smallMedium.font)
     static let label = Font(LibraryType.label.font)
     static let button = Font(LibraryType.button.font)
 }

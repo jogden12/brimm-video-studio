@@ -80,7 +80,7 @@ describe("the library line", { skip: noChecker }, () => {
     assert.equal(answer.screen, "library");
     assert.deepEqual(answer.views, LAYOUT_A_VIEWS);
     assert.deepEqual(rowsOf(answer), LAYOUT_A_ROWS);
-    assert.deepEqual(answer.foot, { left: "This Mac: 212 GB free · Studio 1.5.0", notice: null });
+    assert.deepEqual(answer.foot, { left: "This Mac: 212 GB free · Studio 1.5.0", notice: null, fault: false });
     // Nothing waits in the drop folder, so the box offers to open it.
     assert.deepEqual(answer.drop, { words: "Add videos: open your drop folder", offer: true });
     assert.deepEqual(answer.refused, []);

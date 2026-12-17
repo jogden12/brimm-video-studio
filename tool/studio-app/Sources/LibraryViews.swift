@@ -211,24 +211,30 @@ struct LibraryListPane: View {
                 .padding(.horizontal, 20)
                 .padding(.bottom, 12)
             }
-            List {
-                ForEach(ListItem.of(shown), id: \.id) { item in
-                    Group {
-                        switch item {
-                        case .label(_, let words):
-                            SectionLabel(words: words).padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 6)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        case .row(let row):
-                            LibraryRowView(model: model, row: row, look: buttonLook(row, chosen: model.chosenKey))
+            // The list follows the row ↑ and ↓ choose, so a row chosen off screen is scrolled to.
+            ScrollViewReader { proxy in
+                List {
+                    ForEach(ListItem.of(shown), id: \.id) { item in
+                        Group {
+                            switch item {
+                            case .label(_, let words):
+                                SectionLabel(words: words).padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 6)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            case .row(let row):
+                                LibraryRowView(model: model, row: row, look: buttonLook(row, chosen: model.chosenKey))
+                            }
                         }
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
                     }
-                    .listRowInsets(EdgeInsets())
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .onChange(of: model.chosenKey) { key in
+                    if let key { proxy.scrollTo("row \(key)") }
                 }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
         }
     }
 }
@@ -260,7 +266,10 @@ private struct LibraryRowView: View {
         .contentShape(Rectangle())
         .onTapGesture { model.choose(key: row.key) }
         .accessibilityElement(children: .contain)
+        .accessibilityLabel(row.name)
+        .accessibilityAddTraits(.isButton)
         .accessibilityAddTraits(chosen ? .isSelected : [])
+        .accessibilityAction { model.choose(key: row.key) }
     }
 }
 
@@ -395,7 +404,7 @@ private struct TrailView: View {
             let words: Text
             switch step.state {
             case "done": words = Text(step.words).foregroundColor(Brand.sectionLabel)
-            case "now": words = Text(step.words).font(LibraryFont.uiMedium).foregroundColor(Brand.text)
+            case "now": words = Text(step.words).font(LibraryFont.smallMedium).foregroundColor(Brand.text)
             default: words = Text(step.words).foregroundColor(Brand.muted)
             }
             return at == 0 ? line + words : line + Text(verbatim: " › ").foregroundColor(Brand.muted) + words

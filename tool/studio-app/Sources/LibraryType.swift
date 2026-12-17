@@ -21,10 +21,12 @@ struct LibraryType {
     static let name = LibraryType(family: "Bodoni Moda", weight: 600, size: 26, postScriptName: nil)
     /// Every other word: Josefin Sans, 16.
     static let ui = LibraryType(family: "Josefin Sans", weight: 400, size: 16, postScriptName: "JosefinSans-Regular")
-    /// A row's name and the trail's current step: Josefin Sans Medium, 16 (design 5.1, "Rows").
+    /// A row's name: Josefin Sans Medium, 16 (design 5.1, "Rows").
     static let uiMedium = LibraryType(family: "Josefin Sans", weight: 500, size: 16, postScriptName: "JosefinSans-Medium")
     /// A row's second line and the quieter words: Josefin Sans, 14.
     static let small = LibraryType(family: "Josefin Sans", weight: 400, size: 14, postScriptName: "JosefinSans-Regular")
+    /// The trail's current step, among its neighbours set `small`: Josefin Sans Medium, 14, so it differs by weight, not size.
+    static let smallMedium = LibraryType(family: "Josefin Sans", weight: 500, size: 14, postScriptName: "JosefinSans-Medium")
     /// Section labels and table heads: Josefin Sans Medium, 12, set in capitals with 0.20em tracking (`labelTracking`).
     static let label = LibraryType(family: "Josefin Sans", weight: 500, size: 12, postScriptName: "JosefinSans-Medium")
     /// Buttons: Josefin Sans Medium, 14, set in capitals with 0.10em tracking (`buttonTracking`).
@@ -32,7 +34,7 @@ struct LibraryType {
 
     /// Each kind by its name, as studio-check prints them.
     static let all: [(String, LibraryType)] = [
-        ("heading", heading), ("name", name), ("ui", ui), ("uiMedium", uiMedium), ("small", small), ("label", label), ("button", button)
+        ("heading", heading), ("name", name), ("ui", ui), ("uiMedium", uiMedium), ("small", small), ("smallMedium", smallMedium), ("label", label), ("button", button)
     ]
 
     /// A label's tracking, 0.20em, in points.

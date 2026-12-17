@@ -286,6 +286,15 @@ The fix wave after the whole-branch review (16 Dec):
 
 - **`notarized` names its reason** (Jason, 16 Dec 2026: "Yes, add the reason"). Jason's MacBook wrote `notarized:fail:rejected` once (15 Dec, 19:27) for a build 10 copy that had passed the same check hours before, and that spctl accepts as notarized on the Mac Studio, on the same macOS. The one code could not tell a look that failed from a copy macOS refuses. Now: `timeout` (spctl did not finish in its minute), `could-not-run` (it did not run, or was stopped otherwise), `unnotarized` (its answer names an Unnotarized Developer ID: Gatekeeper found no notarization ticket), `rejected` (any other refusal). Every one still fails the check, holds a build back and makes the Mac unhealthy, as before.
 
+## The library window, L1 (Claude's calls, 2026-12-17, `claude/library-l1b`, Task 20's review; Jason may overturn any)
+
+- **The stand-in's pictures go beside its watched folder, after its first look of any kind**: `<TMPDIR>/brimm-fake-engine/library-pictures/<scenario>-<light|dark>.png`, not the plan's `.../library/pictures/`. Why: `tool/studio-app/dev/fake-library.mjs` watches `<TMPDIR>/brimm-fake-engine/library`, and a file the window wrote there would start another look; and the `error` and `dropbox-gone` scenarios never give a list, so "after the first list" would never draw them.
+- **Space is taken only when it played** (design 5.1, "Keyboard and access"): with no row chosen, a chosen row with no Play, or an AppKit control other than the list's table holding the focus, it goes on, so Full Keyboard Access can press a focused button; a held Space plays once. A SwiftUI button may not be an `NSControl` first responder, so with a playable row chosen Space may still play rather than press it: a known risk for the PR.
+- **The window's own runs stop at 10 minutes** (`runLimit`), its looks at 2 (`libraryLimit`): a row's command or a `library fetch` that hangs then frees the row buttons and the fetches. Ten minutes, not the look's two, since `app` may make a project and copy its video in.
+- **A button's words in the foot stand over Node's notes** until she chooses another view or row, or a look fails, even when a later look brings a note (such as the import's access finding). Why: they answer what she just did, and the note comes back at her next choice. A reply is said only while its row is still chosen.
+- **The 60 s look waits while the window cannot be seen** (minimized or wholly covered, from `windowDidChangeOcclusionState`); a look FSEvents or coming to the front asks for starts either way.
+- **A row's length is read whole or not, and rounded to the second**, as library.js `lengthWords` does, so a fractional `seconds` never drops the length.
+
 ## How the work is done
 
 - **Every by-hand step goes on the Studio By-Hand Checks page** (Jason, 2026-10-28), and **Claude runs every Terminal step it can reach** (Jason, 2026-11-02, after placeholders broke nearly every step). Jason is asked only for what needs a person, one plain instruction at a time, with nothing to edit or paste. Why: he follows the steps at the Mac, away from the chat.

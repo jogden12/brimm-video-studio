@@ -949,15 +949,20 @@ func detailsValue(_ row: LibraryRow?) -> Any {
     ]
 }
 
-/// library [--view <id>] [--choose <key>] [--search <words>]: stdin is lines of `edit.js library`, read in turn. Prints what the
-/// window then shows: { screen, views: [{ id, words, count }], rows: [{ name, line, button, runs, words }], foot: { left, notice },
-/// drop: { words, offer }, refused, shown, details }. A row's button is its label; `runs` are the commands its buttons run and `words`
-/// every word it may draw or copy. `shown` is the list pane of the view (Waiting on you when none is given): { heading, empty, offer,
-/// choose, sections: [{ label, rows: [{ name, line, button, style, chosen }] }] }; `details` is the chosen row's, or null.
+/// library [--view <id>] [--choose <key>] [--search <words>] [--move <n>] [--said <words>]: stdin is lines of `edit.js library`, read
+/// in turn; `--said` gives the foot a button's words after the first. Prints what the window then shows: { screen, views: [{ id, words,
+/// count }], rows: [{ name, line, button, runs, words }], foot: { left, notice, fault }, drop: { words, offer }, refused, shown,
+/// details, moved, play }. A row's button is its label; `runs` are the commands its buttons run and `words` every word it may draw or
+/// copy. `shown` is the list pane of the view (Waiting on you when none is given): { heading, empty, offer, choose, sections: [{ label,
+/// rows: [{ name, line, button, style, chosen }] }] }; `details` is the chosen row's, or null; `moved` the key ↑ or ↓ chooses `--move`
+/// rows on, or null; `play` the command Space runs, or null when Space is left alone.
 func checkLibrary(_ args: [String]) -> Never {
-    let given = flags(args, ["view", "choose", "search"], "library")
+    let given = flags(args, ["view", "choose", "search", "move", "said"], "library")
     var state = LibraryState()
-    for line in inputText() { state.take(readLibrary(line)) }
+    for (at, line) in inputText().enumerated() {
+        state.take(readLibrary(line))
+        if at == 0 { state.said(given["said"]) }
+    }
     let shown = libraryShown(state.list, view: given["view"] ?? "waiting", search: given["search"] ?? "")
     let chosen = chosenRow(shown, key: given["choose"])
     let sections: [Any] = shown.sections.map { section in
@@ -981,14 +986,16 @@ func checkLibrary(_ args: [String]) -> Never {
         "screen": state.screen?.rawValue as Any? ?? NSNull(),
         "views": views,
         "rows": rows,
-        "foot": ["left": state.footLeft as Any? ?? NSNull(), "notice": state.footNotice as Any? ?? NSNull()],
+        "foot": ["left": state.footLeft as Any? ?? NSNull(), "notice": state.footNotice as Any? ?? NSNull(), "fault": state.footFault],
         "drop": ["words": box.words as Any? ?? NSNull(), "offer": box.offers],
         "refused": list?.refused ?? [],
         "shown": [
             "heading": shown.heading, "empty": shown.empty as Any? ?? NSNull(), "offer": shown.offersDrop, "sections": sections,
             "choose": chosen == nil ? LibraryWords.chooseVideo as Any : NSNull()
         ],
-        "details": detailsValue(chosen)
+        "details": detailsValue(chosen),
+        "moved": given["move"].flatMap { Int($0) }.flatMap { movedChoice(shown, from: given["choose"], by: $0) } as Any? ?? NSNull(),
+        "play": playOf(shown, key: given["choose"])?.action.run as Any? ?? NSNull()
     ])
 }
 
@@ -1068,8 +1075,8 @@ func checkJsonReply(_ args: [String]) -> Never {
     emit(["ok": reply.ok, "code": reply.code, "words": reply.words, "ask": reply.ask])
 }
 
-/// library-clock: stdin is steps, each "<event|front|started|finished|due> <seconds>", given to one RefreshClock in turn. Prints the
-/// answer to each `due`, in order.
+/// library-clock: stdin is steps, each "<event|front|started|finished|due|due-hidden> <seconds>", given to one RefreshClock in turn.
+/// Prints the answer to each `due` (the window seen) and `due-hidden` (the window not seen), in order.
 func checkLibraryClock(_ args: [String]) -> Never {
     _ = exactly(0, args, "library-clock")
     var clock = RefreshClock()
@@ -1083,6 +1090,7 @@ func checkLibraryClock(_ args: [String]) -> Never {
         case "started": clock.started(now: now)
         case "finished": clock.finished(now: now)
         case "due": answers.append(clock.due(now: now))
+        case "due-hidden": answers.append(clock.due(now: now, visible: false))
         default: fail("\"\(words[0])\" is not a step of the clock.")
         }
     }

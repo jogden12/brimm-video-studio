@@ -218,6 +218,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    // MARK: Whether the window can be seen
+
+    /// The window was covered, uncovered, minimized or brought back: the library's 60 s look waits while it cannot be seen
+    /// (library window design 5.3). A look asked for by FSEvents or the app coming to the front starts either way.
+    func windowDidChangeOcclusionState(_ notification: Notification) { seen() }
+
+    func windowDidMiniaturize(_ notification: Notification) { seen() }
+
+    func windowDidDeminiaturize(_ notification: Notification) { seen() }
+
+    private func seen() {
+        guard let window else { return }
+        model.libraryVisible = window.occlusionState.contains(.visible) && !window.isMiniaturized
+    }
+
     // MARK: Quitting
 
     /// Closing the window is quitting, by the same rule.

@@ -147,6 +147,13 @@ private struct LineFields {
         return Int(value)
     }
 
+    /// A JSON number, whole or not, never a true or false.
+    func double(_ name: String) -> Double? {
+        guard let number = object[name] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        let value = number.doubleValue
+        return value.isFinite ? value : nil
+    }
+
     /// A list of strings; nil when the field is not a list or any of its items is not a string.
     func strings(_ name: String) -> [String]? { object[name] as? [String] }
 
@@ -406,7 +413,7 @@ private struct RowReader {
         let ops = f.fields("ops")
         return LibraryRow(
             id: f.string("id"), key: key, name: name, gated: gated, session: f.bool("session") ?? false, tile: tile, kind: f.string("kind"),
-            seconds: f.int("seconds"), bytes: f.int("bytes"), recorded: f.string("recorded"), mac: f.string("mac"), here: f.bool("here") ?? false,
+            seconds: f.double("seconds").flatMap { abs($0) < 1e15 ? Int($0.rounded()) : nil }, bytes: f.int("bytes"), recorded: f.string("recorded"), mac: f.string("mac"), here: f.bool("here") ?? false,
             stage: stage, line: line ?? "", nextText: next?.string("text"), nextAfter: next?.string("after"), trail: trail, button: button,
             actions: rowActions, views: f.strings("views") ?? [], files: files,
             projects: gated ? [] : projects,
@@ -593,12 +600,12 @@ struct RefreshClock {
     /// The look ended, well or not.
     mutating func finished(now: TimeInterval) { running = false }
 
-    /// Whether to start a look now.
-    func due(now: TimeInterval) -> Bool {
+    /// Whether to start a look now. The 60 s look is only for a window that can be seen (`visible`); one asked for starts either way.
+    func due(now: TimeInterval, visible: Bool = true) -> Bool {
         guard !running else { return false }
         guard let lastStart else { return true }
         let since = now - lastStart
-        return since >= Self.spacing && (wanted || since >= Self.every)
+        return since >= Self.spacing && (wanted || (visible && since >= Self.every))
     }
 }
 
@@ -704,6 +711,13 @@ func movedChoice(_ shown: LibraryShown, from key: String?, by step: Int) -> Stri
     guard !keys.isEmpty else { return nil }
     guard let key, let at = keys.firstIndex(of: key) else { return step < 0 ? keys.last : keys.first }
     return keys[min(max(at + step, 0), keys.count - 1)]
+}
+
+/// What Space plays (design 5.1, "Keyboard and access"): the chosen row's own Play, the `which` action it shows, and that row; nil
+/// with no row chosen or a chosen row with no Play, when Space is left to whatever has the focus.
+func playOf(_ shown: LibraryShown, key: String?) -> (action: LibraryAction, row: LibraryRow)? {
+    guard let row = chosenRow(shown, key: key), let play = row.actions.first(where: { $0.run?.first == "which" }) else { return nil }
+    return (play, row)
 }
 
 // MARK: The details pane

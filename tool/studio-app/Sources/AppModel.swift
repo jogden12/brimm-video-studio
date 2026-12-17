@@ -58,6 +58,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var fetches = LibraryFetches()
     /// Called on the main thread at the end of each look of the library, whatever it read.
     var onLooked: (() -> Void)?
+    /// Whether the window can be seen: neither minimized nor wholly covered, as the window says. The 60 s look waits on it.
+    var libraryVisible = true
 
     /// When the library looks again (library window design 5.3).
     private(set) var refresh = RefreshClock()
@@ -67,6 +69,9 @@ final class AppModel: ObservableObject {
     private var libraryTimer: Timer?
     /// The longest one look of the library may take, in seconds.
     private let libraryLimit = 120.0
+    /// The longest one of the window's own runs may take, in seconds: a row's command or a `library fetch`. Longer than a look, since
+    /// `app` may make a project and copy its video in; it is only there so that a run that hangs frees the window.
+    private let runLimit = 600.0
 
     /// Called when a quit that waits for a check for updates may go on. The delegate sets it to its reply to AppKit.
     var quitMayGo: (() -> Void)?
@@ -517,16 +522,17 @@ final class AppModel: ObservableObject {
 
     /// ↑ or ↓: the row before or after the chosen one, among the rows shown.
     func moveChoice(by step: Int) {
-        guard screen == .library, let key = movedChoice(shown, from: chosenKey, by: step) else { return }
+        guard screen == .library, let key = movedChoice(shown, from: chosenKey, by: step), key != chosenKey else { return }
         chosenKey = key
+        libraryState.quiet()
     }
 
-    /// Space: plays the chosen row, through its own Play, when it has one.
-    func playChosen() {
-        guard screen == .library, let row = chosenRow(shown, key: chosenKey),
-            let play = row.actions.first(where: { $0.run?.first == "which" })
-        else { return }
-        run(play, on: row)
+    /// Space: plays the chosen row, through its own Play, when it has one. True when it played, so that Space is taken; false when
+    /// there was nothing to play, and Space goes on to whatever has the focus.
+    func playChosen() -> Bool {
+        guard screen == .library, let play = playOf(shown, key: chosenKey) else { return false }
+        run(play.action, on: play.row)
+        return true
     }
 
     /// A row's button (design 5.4): one that copies copies; one that runs a command runs it, if it is on the list, off the main thread,
@@ -545,9 +551,12 @@ final class AppModel: ObservableObject {
             let started = runAllowed(words) { [weak self] reply in
                 guard let self else { return }
                 self.rowRunning = false
-                switch outcomeOf(action, row: row, reply: reply) {
-                case .say(let sentence): self.say(sentence)
-                case .foot(let words): self.libraryState.said(words)
+                // What follows is said only while its row is still chosen: a reply never speaks of one row while she has chosen another.
+                if self.chosenKey == row.key {
+                    switch outcomeOf(action, row: row, reply: reply) {
+                    case .say(let sentence): self.say(sentence)
+                    case .foot(let words): self.libraryState.said(words)
+                    }
                 }
                 self.refresh.event(now: self.clock)
             }
@@ -570,14 +579,16 @@ final class AppModel: ObservableObject {
     }
 
     /// Runs `words`, an edit.js command on the window's list, off the main thread, and gives `then` its reply on the main thread, nil
-    /// for a line that is no reply. One log line follows. False, with nothing run, when the command cannot be made.
+    /// for a line that is no reply. One log line follows. False, with nothing run, when the command cannot be made. A run is stopped at
+    /// runLimit, so that one that hangs frees the row buttons and the fetches.
     private func runAllowed(_ words: [String], then: @escaping (JsonReply?) -> Void) -> Bool {
         guard allowedRun(words), let command = toolCommand(app: app, script: "edit.js", arguments: words) else { return false }
         let environment = childEnvironment(from: ProcessInfo.processInfo.environment, home: home, app: app)
         let began = clock
         let verb = runVerb(words)
+        let limit = runLimit
         DispatchQueue.global().async { [weak self] in
-            let ran = runToEnd(command, environment: environment)
+            let ran = runToEnd(command, environment: environment, limit: limit)
             let reply = readReply(lastLine(ran.out))
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -589,8 +600,9 @@ final class AppModel: ObservableObject {
     }
 
     /// The library's half-second tick: a look when the clock says one is due, only on the library and never once the app is quitting.
+    /// The 60 s look waits while the window cannot be seen; a look asked for, by FSEvents or the app coming to the front, does not.
     private func libraryTick() {
-        guard screen == .library, !quitting, refresh.due(now: clock) else { return }
+        guard screen == .library, !quitting, refresh.due(now: clock, visible: libraryVisible) else { return }
         libraryLook()
     }
 

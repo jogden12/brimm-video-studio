@@ -213,7 +213,9 @@ final class LibraryWatch {
 // MARK: Its keys
 
 /// The library's keys (design 5.1, "Keyboard and access"): ↑ and ↓ move the chosen row in the list, and Space plays it. A field she
-/// types in keeps every key, and so does a key with ⌘, ⌃ or ⌥. Return is never taken: no step that writes runs on it.
+/// types in keeps every key, and so does a key with ⌘, ⌃ or ⌥. Space is taken only when it played: with no row chosen, a chosen row
+/// with no Play, or a control of AppKit's own that has the focus (other than the list's table), it goes on to that control, as Full
+/// Keyboard Access presses a focused button with it; a held Space plays once. Return is never taken: no step that writes runs on it.
 final class LibraryKeys {
     private var monitor: Any?
 
@@ -224,8 +226,9 @@ final class LibraryKeys {
             if window.firstResponder is NSText { return event }
             switch event.keyCode {
             case 49:
-                model.playChosen()
-                return nil
+                if event.isARepeat { return nil }
+                if let control = window.firstResponder as? NSControl, !(control is NSTableView) { return event }
+                return model.playChosen() ? nil : event
             case 125:
                 model.moveChoice(by: 1)
                 return nil
