@@ -18,7 +18,7 @@ import { accessLine } from "./access.js";
 import { KEPT, byReelKit, needsName } from "./app.js";
 import { kindOf, shownName } from "./episode.js";
 import { gated, gatedName, heldName, isLabelled } from "./gate.js";
-import { OPS, nextFor, ordered } from "./guide.js";
+import { OPS, nextFor, noteKindOf, ordered } from "./guide.js";
 import { spokenMac, unlabelled } from "./kinds.js";
 import { statusFileName } from "./settings.js";
 
@@ -532,11 +532,16 @@ export function reelKitRows(edits) {
 }
 
 /** The BRIMM OPS section (5.1, until L6): the hand-off's day and revision, "waiting in BRIMM Ops", as the `ops` stage words them; and her
-    note in the guide (guide-note.js, `note`: { kind, step, revision }) as how many of BRIMM Ops' steps for its kind (guide.js OPS) she told
-    the guide are done, only while it is of the revision handed off (a newer one is taken again from the first step). Gives { words, note }. */
-export function opsOf({ day = "", revision, note = null } = {}) {
-  const steps = note !== null && typeof note === "object" && Object.hasOwn(OPS, note.kind) && note.kind !== "withdrawal" ? OPS[note.kind] : null;
-  const done = steps ? steps.indexOf(note.step) + 1 : 0;
+    note in the guide (guide-note.js, `note`: { kind, step, revision }) as how many of BRIMM Ops' steps for the hand-off's `kind` (its
+    "finished", "raw", "short video" or "session", kept by the note as guide.js noteKindOf says) she told the guide are done: only a note of
+    that kind counts, a session's "withdrawn" as its first step (as guide.js notedStep counts it), and only while it is of the revision handed
+    off (a newer one is taken again from the first step). Gives { words, note }. */
+export function opsOf({ day = "", revision, kind, note = null } = {}) {
+  const family = noteKindOf(kind);
+  const steps = typeof family === "string" && family !== "withdrawal" && Object.hasOwn(OPS, family) ? OPS[family] : null;
+  const ours = steps && note !== null && typeof note === "object" && note.kind === family;
+  const step = ours && family === "session" && note.step === "withdrawn" ? "taken" : ours ? note.step : null;
+  const done = step ? steps.indexOf(step) + 1 : 0;
   return { words: stageOf("ops", { day: day || undefined, revision }).words, note: done > 0 && note.revision === revision ? WORDS.opsNote(done, steps.length) : null };
 }
 

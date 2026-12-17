@@ -7396,7 +7396,7 @@ function otherMacDetails(e, record, mac) {
   if (e.gated) return { ...NO_DETAILS, files };
   const projects = projectRows({ record, id: record.id, name: e.label, named: !needsName(record) }).map(({ words }) => ({ words, action: null }));
   const handoff = e.facts.handoff;
-  return { actions: [], files, projects, reelKit: [], ops: handoff ? opsOf({ day: dayWords(done ? done.at : ""), revision: handoff.revision, note: null }) : null };
+  return { actions: [], files, projects, reelKit: [], ops: handoff ? opsOf({ day: dayWords(done ? done.at : ""), revision: handoff.revision, kind: handoff.kind, note: null }) : null };
 }
 
 /** The roles of a record's own files that the FILES table counts as "Words and captions" (where.js roleOf). */
@@ -7528,7 +7528,7 @@ function libraryDetails(ctx, e, record, pass) {
     files,
     projects: projectRows({ record, id, name: e.label, exported, openable, named: !needsName(record) }),
     reelKit: reelKitRows(edits),
-    ops: handoff ? opsOf({ day: dayWords(done ? done.at : ""), revision: handoff.revision, note: Object.hasOwn(pass.notes.handoffs, handoff.id) ? pass.notes.handoffs[handoff.id] : null }) : null
+    ops: handoff ? opsOf({ day: dayWords(done ? done.at : ""), revision: handoff.revision, kind: handoff.kind, note: Object.hasOwn(pass.notes.handoffs, handoff.id) ? pass.notes.handoffs[handoff.id] : null }) : null
   };
 }
 
