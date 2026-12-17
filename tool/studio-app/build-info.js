@@ -61,6 +61,8 @@ export function infoPlist({ version, build, icon, publicKey }) {
     str("CFBundleVersion", String(build)),
     str("LSMinimumSystemVersion", MIN_MACOS),
     `\t<key>NSHighResolutionCapable</key>\n\t<true/>\n`,
+    // The library window's fonts, which build-app.sh copies into Contents/Resources/Fonts: macOS registers them for the app alone.
+    str("ATSApplicationFontsPath", "Fonts"),
     `\t<key>CFBundleURLTypes</key>\n\t<array>\n\t\t<dict>\n\t\t\t<key>CFBundleURLName</key>\n\t\t\t<string>${escaped(BUNDLE_ID)}</string>\n\t\t\t<key>CFBundleURLSchemes</key>\n\t\t\t<array>\n\t\t\t\t<string>${escaped(URL_SCHEME)}</string>\n\t\t\t</array>\n\t\t</dict>\n\t</array>\n`,
     icon ? str("CFBundleIconFile", "AppIcon") : "",
     str("NSDownloadsFolderUsageDescription", USAGE),

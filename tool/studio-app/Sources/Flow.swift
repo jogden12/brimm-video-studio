@@ -6,9 +6,9 @@ import Foundation
 // MARK: The pages
 
 /// The page the window shows. A screen's raw value is the word studio-check takes for it. `updates` is the Check for Updates page,
-/// and `updating` the update run's.
+/// `updating` the update run's, and `library` the library window, which a status of nothing leads to (library window design, 5.1).
 enum Screen: String {
-    case checking, move, refused, setup, repairing, updating, twoCopies, status, removed, updates
+    case checking, move, refused, setup, repairing, updating, twoCopies, status, removed, updates, library
 }
 
 /// The updating page's heading while the update run goes on, and its heading when the run stopped on a failure.
@@ -52,8 +52,11 @@ func replyValue(_ reply: Reply) -> Any {
 // MARK: What follows a status
 
 /// The screen that follows a status run whose events made `state`. The run failed when it ended with an error, or with no done.
+/// The development Mac's refusal, coded dev, leads to the library all the same, keeping its failure, so Check for Updates is never
+/// offered there; a translocated copy still moves first.
 func nextFromStatus(_ state: SetupState, translocated: Bool, chosen: Run?, other: Bool) -> Next {
-    nextStep(
+    if !translocated && state.failure?.code == "dev" { return .library }
+    return nextStep(
         translocated: translocated, needs: state.status?.needs, failed: state.failure != nil || state.done == nil, chosen: chosen, other: other)
 }
 

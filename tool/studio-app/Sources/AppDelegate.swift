@@ -9,16 +9,27 @@ let setupFinishing = "Setup is finishing. BRIMM Video Studio closes when it is d
 /// The longest quitting waits for a cancelled run to end, in seconds.
 let cancelWaitLimit: TimeInterval = 5
 
-/// The menu bar: the app's own menu, an Edit menu, without which a code cannot be pasted into a field, and a Window menu. The Edit
-/// menu's targets are nil, so the field that has the focus takes the action.
-private func makeMainMenu(updates: NSMenuItem) -> (main: NSMenu, window: NSMenu) {
+/// The menu items the delegate acts on: Check for Updates… and Studio Status… in the app's own menu, Find a video in the Edit menu,
+/// and New idea and Look again in the Videos menu. Each has the delegate as its target.
+struct MenuChoices {
+    let updates: NSMenuItem
+    let status: NSMenuItem
+    let find: NSMenuItem
+    let newIdea: NSMenuItem
+    let lookAgain: NSMenuItem
+}
+
+/// The menu bar: the app's own menu, an Edit menu, without which a code cannot be pasted into a field, the library's Videos menu, and
+/// a Window menu. The Edit menu's own targets are nil, so the field that has the focus takes the action.
+private func makeMainMenu(_ choices: MenuChoices) -> (main: NSMenu, window: NSMenu) {
     let main = NSMenu()
 
     let appItem = NSMenuItem()
     let appMenu = NSMenu(title: appName)
     appMenu.addItem(
         NSMenuItem(title: "About \(appName)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: ""))
-    appMenu.addItem(updates)
+    appMenu.addItem(choices.updates)
+    appMenu.addItem(choices.status)
     appMenu.addItem(NSMenuItem.separator())
     appMenu.addItem(NSMenuItem(title: "Quit \(appName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
     appItem.submenu = appMenu
@@ -35,8 +46,17 @@ private func makeMainMenu(updates: NSMenuItem) -> (main: NSMenu, window: NSMenu)
     edit.addItem(NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
     edit.addItem(NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
     edit.addItem(NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+    edit.addItem(NSMenuItem.separator())
+    edit.addItem(choices.find)
     editItem.submenu = edit
     main.addItem(editItem)
+
+    let videosItem = NSMenuItem()
+    let videos = NSMenu(title: LibraryWords.videos)
+    videos.addItem(choices.newIdea)
+    videos.addItem(choices.lookAgain)
+    videosItem.submenu = videos
+    main.addItem(videosItem)
 
     let windowItem = NSMenuItem()
     let window = NSMenu(title: "Window")
@@ -53,6 +73,13 @@ private func makeMainMenu(updates: NSMenuItem) -> (main: NSMenu, window: NSMenu)
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     private let model = AppModel()
     private var window: NSWindow?
+    /// The library's title bar, made once and put on the window while the library is shown.
+    private lazy var libraryToolbar = LibraryToolbar(model: model)
+    /// The folders the library's last list names, watched for changes, and the library's keys.
+    private lazy var libraryWatch = LibraryWatch { [weak self] in self?.model.folderChanged() }
+    private var libraryKeys: LibraryKeys?
+    /// The stand-in's pictures, in a stand-in build asked for one.
+    private var pictures: LibraryPictures?
     private var watching: [AnyCancellable] = []
 
     /// A check-for-updates link that came on a screen that passes by itself, kept until a screen that does not.
@@ -66,19 +93,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var replyOwed = false
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        let updates = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdatesChosen(_:)), keyEquivalent: "")
-        updates.target = self
-        let menus = makeMainMenu(updates: updates)
+        let items = MenuChoices(
+            updates: NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdatesChosen(_:)), keyEquivalent: ""),
+            status: NSMenuItem(title: LibraryWords.studioStatus, action: #selector(statusChosen(_:)), keyEquivalent: ""),
+            find: NSMenuItem(title: LibraryWords.find, action: #selector(findChosen(_:)), keyEquivalent: "f"),
+            newIdea: NSMenuItem(title: LibraryWords.newIdea, action: #selector(newIdeaChosen(_:)), keyEquivalent: "n"),
+            lookAgain: NSMenuItem(title: LibraryWords.lookAgain, action: #selector(lookAgainChosen(_:)), keyEquivalent: "r"))
+        for item in [items.updates, items.status, items.find, items.newIdea, items.lookAgain] { item.target = self }
+        let menus = makeMainMenu(items)
         NSApp.mainMenu = menus.main
         NSApp.windowsMenu = menus.window
 
+        // The window's size, style and toolbar are set for each screen as it is shown; it starts at the fixed size. Its title bar is
+        // see-through, so the brand's ground shows under the library's toolbar, and the window, not SwiftUI, sets its size.
         let made = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 760, height: 560), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered,
             defer: false)
         made.title = appName
         made.isReleasedWhenClosed = false
         made.backgroundColor = Brand.backgroundColor
-        made.contentView = NSHostingView(rootView: RootView(model: model))
+        made.titlebarAppearsTransparent = true
+        // A screen of fixed size never fills the screen, so the window is never put in full screen.
+        made.collectionBehavior.insert(.fullScreenNone)
+        let hosting = NSHostingView(rootView: RootView(model: model))
+        hosting.sizingOptions = []
+        made.contentView = hosting
         made.setContentSize(NSSize(width: 760, height: 560))
         made.center()
         made.delegate = self
@@ -88,11 +127,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.$screen.sink { [weak self] screen in self?.screenChanged(screen) }.store(in: &watching)
         model.$state.sink { [weak self] state in self?.stateChanged(state) }.store(in: &watching)
         model.quitMayGo = { [weak self] in self?.quitNow() }
+
+        // The library watches the folders its last list names, and takes its own keys.
+        model.$libraryState.sink { [weak self] state in self?.libraryWatch.watch(state.list?.watch ?? []) }.store(in: &watching)
+        libraryKeys = LibraryKeys(model: model, window: made)
+        if model.fake {
+            pictures = LibraryPictures(window: made)
+            model.onLooked = { [weak self] in self?.pictures?.looked() }
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         front()
         model.begin(chosen: nil)
+    }
+
+    /// Coming to the front, the library looks again (library window design 5.3).
+    func applicationDidBecomeActive(_ notification: Notification) {
+        model.cameToFront()
     }
 
     // MARK: Check for Updates
@@ -120,11 +172,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        guard menuItem.action == #selector(checkForUpdatesChosen(_:)) else { return true }
-        return model.mayCheck
+        switch menuItem.action {
+        case #selector(checkForUpdatesChosen(_:)): return model.mayCheck
+        case #selector(statusChosen(_:)), #selector(findChosen(_:)), #selector(newIdeaChosen(_:)), #selector(lookAgainChosen(_:)):
+            return model.screen == .library
+        default: return true
+        }
     }
 
+    // MARK: The library's menu items
+
+    /// Studio Status…: the status screen, with Back to the library.
+    @objc private func statusChosen(_ sender: Any?) {
+        front()
+        model.showStatus()
+    }
+
+    /// Find a video (⌘F): the search field takes the focus.
+    @objc private func findChosen(_ sender: Any?) {
+        guard let window, model.screen == .library else { return }
+        front()
+        libraryToolbar.focusSearch(in: window)
+    }
+
+    @objc private func newIdeaChosen(_ sender: Any?) { model.newIdea() }
+
+    @objc private func lookAgainChosen(_ sender: Any?) { model.lookAgain() }
+
+    /// Each screen as it comes: the window takes its size, style and toolbar, and a check-for-updates link kept for a screen that
+    /// does not pass by itself is acted on.
     private func screenChanged(_ screen: Screen) {
+        if let window { shape(window, as: windowSize(screen: screen), toolbar: libraryToolbar.toolbar) }
         guard updatesAsked, !keepsUpdatesAsk(screen: screen) else { return }
         updatesAsked = false
         // The screen is not yet set while its change is told, so the link is acted on once it is.
@@ -138,6 +216,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func front() {
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    // MARK: Whether the window can be seen
+
+    /// The window was covered, uncovered, minimized or brought back: the library's 60 s look waits while it cannot be seen
+    /// (library window design 5.3). A look asked for by FSEvents or the app coming to the front starts either way.
+    func windowDidChangeOcclusionState(_ notification: Notification) { seen() }
+
+    func windowDidMiniaturize(_ notification: Notification) { seen() }
+
+    func windowDidDeminiaturize(_ notification: Notification) { seen() }
+
+    private func seen() {
+        guard let window else { return }
+        model.libraryVisible = window.occlusionState.contains(.visible) && !window.isMiniaturized
     }
 
     // MARK: Quitting

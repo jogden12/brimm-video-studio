@@ -1,0 +1,60 @@
+{
+  "library": 1,
+  "at": "2026-12-16T10:42:00-05:00",
+  "mac": "Sallie's laptop",
+  "dev": false,
+  "studio": { "version": "1.5.0", "build": 11, "commit": null },
+  "disk": { "free": 212400000000 },
+  "update": { "ready": false },
+  "drop": { "waiting": 0, "words": "" },
+  "views": [{ "id": "all", "words": "All", "count": 2 }],
+  "places": [],
+  "notes": [],
+  "watch": [],
+  "videos": [
+    {
+      "id": "x",
+      "key": "x",
+      "name": "Spring offer",
+      "gated": false,
+      "session": false,
+      "tile": { "kind": "length", "words": "9:02" },
+      "stage": { "id": "exported", "words": "Exported", "view": "waiting" },
+      "line": "Exported · raw video",
+      "button": { "do": "run", "label": "Free up space", "run": ["free", "x"] },
+      "actions": [],
+      "files": [],
+      "projects": []
+    },
+    {
+      "id": "y",
+      "key": "y",
+      "name": "Holiday hours",
+      "gated": false,
+      "session": false,
+      "tile": { "kind": "length", "words": "0:48" },
+      "stage": { "id": "exported", "words": "Exported", "view": "waiting" },
+      "line": "Exported · short video",
+      "button": { "do": "run", "label": "Open in HyperFrames", "run": ["app", "y", "--json"] },
+      "actions": [
+        { "do": "run", "label": "Play", "run": ["which", "y", "--json"] },
+        { "do": "run", "label": "Play", "run": ["which", "y", "--copy-only", "--json"] },
+        { "do": "run", "label": "Open the drop folder", "run": ["guide", "drop", "zoom", "--json"] },
+        { "do": "run", "label": "Show in Finder", "run": ["reveal", "y", "notes", "--json"] },
+        { "do": "run", "label": "Talk to Claude", "run": "app y --json" },
+        { "do": "fly", "label": "Somewhere" }
+      ],
+      "files": [
+        { "role": "original", "words": "Original", "place": "here", "where": "This Mac", "cloud": false, "bytes": 310000000, "actions": [
+          { "do": "run", "label": "Show in Finder", "run": ["reveal", "y", "original", "--json"] },
+          { "do": "run", "label": "Move to Trash…", "run": ["trash", "y", "--json"] }
+        ] }
+      ],
+      "projects": [
+        { "words": "Main video", "action": { "do": "run", "label": "Open", "run": ["app", "-y", "--json"] } },
+        { "words": "Reel 2", "action": { "do": "run", "label": "Open", "run": ["app", "y", "reel", "2", "--json"] } },
+        { "words": "Reel 0", "action": { "do": "run", "label": "Open", "run": ["app", "y", "reel", "0", "--json"] } }
+      ]
+    }
+  ]
+}

@@ -249,11 +249,11 @@ describe("what each answer sends, and what follows", { skip: noChecker }, () => 
     };
     assert.equal(nextOf(await statusOf("none")), "setup");
     assert.equal(nextOf(await statusOf("takeover")), "setup");
-    assert.equal(nextOf(await statusOf("installed")), "status");
+    assert.equal(nextOf(await statusOf("installed")), "library");
     const moved = await statusOf("moved");
     assert.equal(nextOf(moved), "repair");
     assert.equal(nextOf(moved, ["no", "none", "yes"]), "twoCopies");
-    assert.equal(nextOf(await statusOf("dev")), "refused");
+    assert.equal(nextOf(await statusOf("dev")), "library");
     assert.equal(nextOf(await statusOf("unusable")), "refused");
   });
 

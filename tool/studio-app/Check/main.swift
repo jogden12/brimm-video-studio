@@ -1,6 +1,7 @@
 // studio-check: the tests' way into the app's Swift. `studio-check <command> …` prints one JSON value and a line feed and ends with
 // 0, or says why on stderr and ends with 2. Each command is one small function, and the switch at the end names them all: a later
 // task adds its own functions and cases and touches no other.
+import CoreText
 import Foundation
 import PDFKit
 
@@ -575,7 +576,8 @@ func checkUpdateQuit(_ args: [String]) -> Never {
     emit(updateQuit(phaseOf(exactly(1, args, "update-quit")[0])).rawValue)
 }
 
-/// may-check <screen> <now|cancel|wait> <failure code, or -> <fake yes|no> <phase>.
+/// may-check <screen> <now|cancel|wait> <failure code, or -> <fake yes|no> <phase>. A screen is any Screen's raw value, library
+/// among them.
 func checkMayCheck(_ args: [String]) -> Never {
     let words = exactly(5, args, "may-check")
     guard let quit = Quit(rawValue: words[1]) else { fail("\"\(words[1])\" is not now, cancel or wait.") }
@@ -862,6 +864,271 @@ func checkTakeOverMarkDue(_ args: [String]) -> Never {
     emit(takeOverMarkDue(lastMarked: ageOf(words[0]), now: secondsOf(words[1])))
 }
 
+/// The weight `font` is drawn at: its 'wght' axis when it is a variable font, else its OS/2 table's weight class, else 0.
+func drawnWeight(_ font: CTFont) -> Int {
+    if let variation = CTFontCopyVariation(font) as? [NSNumber: NSNumber],
+        let weight = variation[NSNumber(value: LibraryType.weightAxis)]
+    {
+        return Int(weight.doubleValue.rounded())
+    }
+    guard let table = CTFontCopyTable(font, CTFontTableTag(kCTFontTableOS2), []) as Data?, table.count >= 6 else { return 0 }
+    return Int(table[table.startIndex + 4]) << 8 | Int(table[table.startIndex + 5])
+}
+
+/// fonts <folder>: registers each TTF in the folder for this process, as Info.plist's ATSApplicationFontsPath has macOS do for the
+/// app's Contents/Resources/Fonts, then, for each of the library window's kinds of type, the family, weight and size it resolves to,
+/// and whether its font is one from the folder (`fromFolder`), so that a font this Mac has of its own never passes for it.
+func checkFonts(_ args: [String]) -> Never {
+    let folder = URL(fileURLWithPath: exactly(1, args, "fonts")[0], isDirectory: true).resolvingSymlinksInPath()
+    guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { fail("fonts could not read the folder.") }
+    for name in names.sorted() where name.lowercased().hasSuffix(".ttf") {
+        // A second file with the same font (BodoniModa-normal-400.ttf and -600.ttf are one file) is refused as already there, which
+        // is no fault: what each kind resolves to is the check.
+        _ = CTFontManagerRegisterFontsForURL(folder.appendingPathComponent(name) as CFURL, .process, nil)
+    }
+    var answer: [String: Any] = [:]
+    for (kind, type) in LibraryType.all {
+        let font = type.font
+        let file = (CTFontCopyAttribute(font, kCTFontURLAttribute) as? URL)?.resolvingSymlinksInPath()
+        answer[kind] = [
+            "family": CTFontCopyFamilyName(font) as String,
+            "weight": drawnWeight(font),
+            "size": Int(CTFontGetSize(font).rounded()),
+            "fromFolder": file?.deletingLastPathComponent().path == folder.path
+        ]
+    }
+    emit(answer)
+}
+
+// MARK: Library.swift
+
+/// stdin's lines as text, without empty ones.
+func inputText() -> [String] { inputLines().map { String(decoding: $0, as: UTF8.self) } }
+
+/// A button as JSON: { label, run } or { label, say }.
+func actionValue(_ action: LibraryAction?) -> Any? {
+    guard let action else { return nil }
+    switch action.kind {
+    case .run(let run): return ["label": action.label, "run": run]
+    case .say(let sentence): return ["label": action.label, "say": sentence]
+    }
+}
+
+/// The value of `--<name> <value>` among `args`, or nil; every word of `args` must be one of `names`' flags and its value.
+func flags(_ args: [String], _ names: [String], _ command: String) -> [String: String] {
+    var found: [String: String] = [:]
+    var at = 0
+    while at < args.count {
+        let flag = args[at]
+        guard flag.hasPrefix("--"), names.contains(String(flag.dropFirst(2))), at + 1 < args.count else {
+            fail("\(command) takes \(names.map { "--\($0) <value>" }.joined(separator: ", ")), and was given \"\(flag)\".")
+        }
+        found[String(flag.dropFirst(2))] = args[at + 1]
+        at += 2
+    }
+    return found
+}
+
+/// A row's details as JSON, or null.
+func detailsValue(_ row: LibraryRow?) -> Any {
+    guard let row else { return NSNull() }
+    let labels = { (actions: [LibraryAction]) in actions.map(\.label) }
+    let files: [Any] = row.files.map { file in
+        [
+            "words": file.words, "where": file.whereWords as Any? ?? NSNull(), "size": sizeWords(file.bytes) as Any? ?? NSNull(), "cloud": file.cloud,
+            "actions": labels(file.actions)
+        ]
+    }
+    let projects: [Any] = row.projects.map { ["words": $0.words, "action": $0.action?.label as Any? ?? NSNull()] }
+    let ops: Any = row.opsWords.map { ["words": $0, "note": row.opsNote as Any? ?? NSNull()] } ?? NSNull()
+    return [
+        "name": row.name, "meta": metaLine(row), "next": row.nextText as Any? ?? NSNull(),
+        "after": row.nextAfter.flatMap { $0.isEmpty ? nil : $0 } as Any? ?? NSNull(),
+        "trail": row.trail.map { ["words": $0.words, "state": $0.state] }, "files": files, "projects": projects, "reelKit": row.reelKit,
+        "ops": ops, "actions": labels(row.actions)
+    ]
+}
+
+/// library [--view <id>] [--choose <key>] [--search <words>] [--move <n>] [--said <words>]: stdin is lines of `edit.js library`, read
+/// in turn; `--said` gives the foot a button's words after the first. Prints what the window then shows: { screen, views: [{ id, words,
+/// count }], rows: [{ name, line, button, runs, words }], foot: { left, notice, fault }, drop: { words, offer }, refused, shown,
+/// details, moved, play }. A row's button is its label; `runs` are the commands its buttons run and `words` every word it may draw or
+/// copy. `shown` is the list pane of the view (Waiting on you when none is given): { heading, empty, offer, choose, sections: [{ label,
+/// rows: [{ name, line, button, style, chosen }] }] }; `details` is the chosen row's, or null; `moved` the key ↑ or ↓ chooses `--move`
+/// rows on, or null; `play` the command Space runs, or null when Space is left alone.
+func checkLibrary(_ args: [String]) -> Never {
+    let given = flags(args, ["view", "choose", "search", "move", "said"], "library")
+    var state = LibraryState()
+    for (at, line) in inputText().enumerated() {
+        state.take(readLibrary(line))
+        if at == 0 { state.said(given["said"]) }
+    }
+    let shown = libraryShown(state.list, view: given["view"] ?? "waiting", search: given["search"] ?? "")
+    let chosen = chosenRow(shown, key: given["choose"])
+    let sections: [Any] = shown.sections.map { section in
+        [
+            "label": section.label as Any? ?? NSNull(),
+            "rows": section.rows.map { row -> [String: Any] in
+                [
+                    "name": row.name, "line": row.line, "button": row.button?.label as Any? ?? NSNull(),
+                    "style": buttonLook(row, chosen: chosen?.key)?.rawValue as Any? ?? NSNull(), "chosen": row.key == chosen?.key
+                ]
+            }
+        ]
+    }
+    let list = state.list
+    let views: [Any] = (list?.views ?? []).map { ["id": $0.id, "words": $0.words, "count": $0.count as Any? ?? NSNull()] }
+    let rows: [Any] = (list?.videos ?? []).map { row in
+        ["name": row.name, "line": row.line, "button": row.button?.label as Any? ?? NSNull(), "runs": row.runs, "words": row.words]
+    }
+    let box = state.dropBox
+    emit([
+        "screen": state.screen?.rawValue as Any? ?? NSNull(),
+        "views": views,
+        "rows": rows,
+        "foot": ["left": state.footLeft as Any? ?? NSNull(), "notice": state.footNotice as Any? ?? NSNull(), "fault": state.footFault],
+        "drop": ["words": box.words as Any? ?? NSNull(), "offer": box.offers],
+        "refused": list?.refused ?? [],
+        "shown": [
+            "heading": shown.heading, "empty": shown.empty as Any? ?? NSNull(), "offer": shown.offersDrop, "sections": sections,
+            "choose": chosen == nil ? LibraryWords.chooseVideo as Any : NSNull()
+        ],
+        "details": detailsValue(chosen),
+        "moved": given["move"].flatMap { Int($0) }.flatMap { movedChoice(shown, from: given["choose"], by: $0) } as Any? ?? NSNull(),
+        "play": playOf(shown, key: given["choose"])?.action.run as Any? ?? NSNull()
+    ])
+}
+
+/// library-reply <key> <label> [--moved]: stdin is a line of `edit.js library`, then, for a button that runs a command, that command's
+/// --json line. Prints what follows the button labelled so on the row `key` (its button, its actions, its files' and its projects', in
+/// that order): { run, copy, foot }: the command it ran or null, the sentence copied or null, and the foot's notice after it. With
+/// --moved, the reply comes after she has chosen another row.
+func checkLibraryReply(_ args: [String]) -> Never {
+    let moved = args.count == 3 && args[2] == "--moved"
+    let words = exactly(2, moved ? Array(args.prefix(2)) : args, "library-reply")
+    let lines = inputText()
+    guard let first = lines.first else { fail("library-reply needs a line of edit.js library.") }
+    var state = LibraryState()
+    state.take(readLibrary(first))
+    guard let row = state.list?.videos.first(where: { $0.key == words[0] }) else { fail("No row has the key \(words[0]).") }
+    guard let action = buttonsOf(row).first(where: { $0.label == words[1] }) else { fail("The row has no button \(words[1]).") }
+    let reply = lines.count > 1 ? readReply(lines[1]) : nil
+    var copied: String?
+    switch followOf(action, row: row, reply: reply, chosen: !moved) {
+    case .say(let sentence):
+        copied = sentence
+        state.said(LibraryWords.copied)
+    case .foot(let foot):
+        state.said(foot)
+    case nil:
+        break
+    }
+    emit(["run": action.run as Any? ?? NSNull(), "copy": copied as Any? ?? NSNull(), "foot": state.footNotice as Any? ?? NSNull()])
+}
+
+/// library-space <step>…: one LibraryFocus, given in turn "focus" and "blur" (a button of the window's taking and losing the focus) and
+/// "space", "space-repeat" and "space-control" (Space pressed, held, or pressed while a control of AppKit's own has the focus). Prints
+/// what each Space does: "control", "held" or "play".
+func checkLibrarySpace(_ args: [String]) -> Never {
+    var focus = LibraryFocus()
+    var answers: [String] = []
+    for step in args {
+        switch step {
+        case "focus": focus.changed(true)
+        case "blur": focus.changed(false)
+        case "space", "space-repeat", "space-control":
+            answers.append(
+                spaceKey(repeated: step == "space-repeat", buttonFocused: focus.any, controlFocused: step == "space-control").rawValue)
+        default: fail("\"\(step)\" is not a step of library-space.")
+        }
+    }
+    emit(answers)
+}
+
+/// run-verb <word>…: how the window's log names that run.
+func checkRunVerb(_ args: [String]) -> Never { emit(runVerb(args)) }
+
+/// library-outcome: stdin is one line of `edit.js library`. Prints how the window's log names that look: { outcome, rows }.
+func checkLibraryOutcome(_ args: [String]) -> Never {
+    _ = exactly(0, args, "library-outcome")
+    let made = lookOutcome(readLibrary(inputText().first ?? ""))
+    emit(["outcome": made.outcome, "rows": made.rows])
+}
+
+/// library-fetch: stdin is a line of `edit.js library`, then steps given to one LibraryFetches in turn: "next <seconds>",
+/// "started <key> <seconds>", "ended <key> ok" or "ended <key> failed <words>…", and "lines". Prints { next, runs, lines }: the answer to
+/// each `next`, the command each answer would run, and the rows' second lines at the last "lines".
+func checkLibraryFetch(_ args: [String]) -> Never {
+    _ = exactly(0, args, "library-fetch")
+    let lines = inputText()
+    guard let first = lines.first, case .list(let list) = readLibrary(first) else { fail("library-fetch needs a list line first.") }
+    var fetches = LibraryFetches()
+    var next: [Any] = []
+    var runs: [[String]] = []
+    var shown: [String] = []
+    for step in lines.dropFirst() {
+        let words = step.split(separator: " ").map(String.init)
+        switch (words.first, words.count) {
+        case ("next", 2):
+            let key = fetches.next(list, now: Double(words[1]) ?? 0)
+            next.append(key as Any? ?? NSNull())
+            if let key { runs.append(LibraryFetches.command(key)) }
+        case ("started", 3): fetches.started(words[1], now: Double(words[2]) ?? 0)
+        case ("ended", 3...):
+            let ok = words[2] == "ok"
+            let said = words.dropFirst(3).joined(separator: " ")
+            fetches.ended(words[1], reply: JsonReply(ok: ok, code: ok ? 0 : 1, words: said.isEmpty ? [] : [said], ask: false))
+        case ("lines", 1): shown = list.videos.map { fetches.line($0) }
+        default: fail("\"\(step)\" is not a step of library-fetch.")
+        }
+    }
+    emit(["next": next, "runs": runs, "lines": shown])
+}
+
+/// library-allowed: every form of command the window may run from a row.
+func checkLibraryAllowed(_ args: [String]) -> Never {
+    _ = exactly(0, args, "library-allowed")
+    emit(allowedForms)
+}
+
+/// json-reply: stdin is one command's --json line. Prints { ok, code, words, ask }, or null when it is no reply.
+func checkJsonReply(_ args: [String]) -> Never {
+    _ = exactly(0, args, "json-reply")
+    guard let line = inputText().first, let reply = readReply(line) else { emit(nil) }
+    emit(["ok": reply.ok, "code": reply.code, "words": reply.words, "ask": reply.ask])
+}
+
+/// library-clock: stdin is steps, each "<event|front|started|finished|due|due-hidden> <seconds>", given to one RefreshClock in turn.
+/// Prints the answer to each `due` (the window seen) and `due-hidden` (the window not seen), in order.
+func checkLibraryClock(_ args: [String]) -> Never {
+    _ = exactly(0, args, "library-clock")
+    var clock = RefreshClock()
+    var answers: [Bool] = []
+    for line in inputText() {
+        let words = line.split(separator: " ").map(String.init)
+        guard words.count == 2, let now = Double(words[1]) else { fail("\"\(line)\" is not a step and its seconds.") }
+        switch words[0] {
+        case "event": clock.event(now: now)
+        case "front": clock.front(now: now)
+        case "started": clock.started(now: now)
+        case "finished": clock.finished(now: now)
+        case "due": answers.append(clock.due(now: now))
+        case "due-hidden": answers.append(clock.due(now: now, visible: false))
+        default: fail("\"\(words[0])\" is not a step of the clock.")
+        }
+    }
+    emit(answers)
+}
+
+/// window-size <screen>: the window's size on that screen, { width, height, minWidth, minHeight, resizable, autosave }.
+func checkWindowSize(_ args: [String]) -> Never {
+    let size = windowSize(screen: screenOf(exactly(1, args, "window-size")[0]))
+    emit([
+        "width": size.width, "height": size.height, "minWidth": size.minWidth, "minHeight": size.minHeight, "resizable": size.resizable,
+        "autosave": size.autosave as Any? ?? NSNull()
+    ])
+}
+
 // MARK: The commands
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -930,5 +1197,16 @@ case "take-over-next": checkTakeOverNext(rest)
 case "quit-act": checkQuitAct(rest)
 case "to-ask": checkToAsk(rest)
 case "take-over-mark-due": checkTakeOverMarkDue(rest)
+case "fonts": checkFonts(rest)
+case "library": checkLibrary(rest)
+case "library-allowed": checkLibraryAllowed(rest)
+case "library-reply": checkLibraryReply(rest)
+case "library-space": checkLibrarySpace(rest)
+case "run-verb": checkRunVerb(rest)
+case "library-outcome": checkLibraryOutcome(rest)
+case "library-fetch": checkLibraryFetch(rest)
+case "json-reply": checkJsonReply(rest)
+case "library-clock": checkLibraryClock(rest)
+case "window-size": checkWindowSize(rest)
 default: fail("studio-check does not know the command \"\(command)\".")
 }

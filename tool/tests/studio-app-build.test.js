@@ -18,10 +18,13 @@ import { fileURLToPath } from "node:url";
 import { buildOf } from "../build.js";
 import { seal } from "../studio-app/vendor.js";
 import { appCopy } from "./app-copy.js";
+import { FONTS, FONT_LICENSES } from "./studio-app-check.js";
 
 const TOOL = fileURLToPath(new URL("..", import.meta.url));
 const VENDOR_JS = join(TOOL, "studio-app", "vendor.js");
 const FAKE_ENGINE = join(TOOL, "studio-app", "dev", "fake-engine.mjs");
+const FAKE_LIBRARY = join(TOOL, "studio-app", "dev", "fake-library.mjs");
+const FAKE_SETTINGS = join(TOOL, "studio-app", "dev", "fake-settings.mjs");
 const notAMac = process.platform !== "darwin" || !existsSync("/bin/zsh") ? "the app is built on a Mac, which has zsh, plutil, ditto and file" : false;
 const NAME = "Developer ID Application: Test Person (TEAMID)";
 const HASH = "1111111111111111111111111111111111111111";
@@ -204,6 +207,16 @@ const nodeLines = (force) => {
   return first === -1 ? force.slice(0, -1) : force.slice(0, first);
 };
 
+/** Asserts that `app` holds exactly the window's fonts in Contents/Resources/Fonts, each the commit's bytes, and their licences. */
+function hasFonts(app, tool) {
+  const res = join(app, "Contents", "Resources");
+  assert.deepEqual(readdirSync(join(res, "Fonts")).sort(), FONTS);
+  for (const name of FONTS) assert.deepEqual(readFileSync(join(res, "Fonts", name)), readFileSync(join(tool, "brand", "fonts", name)), name);
+  for (const name of FONT_LICENSES) {
+    assert.deepEqual(readFileSync(join(res, "Licenses", name)), readFileSync(join(tool, "brand", "fonts", name)), name);
+  }
+}
+
 describe("build-app.sh: one build, read by many tests", { skip: notAMac }, () => {
   let w;
   let plain;
@@ -252,6 +265,11 @@ describe("build-app.sh: one build, read by many tests", { skip: notAMac }, () =>
     assert.deepEqual(readFileSync(join(res, "AppIcon.icns")), readFileSync(join(w.tool, "studio-app", "AppIcon.icns")));
     assert.equal(plistValue(plain.app, "CFBundleIconFile"), "AppIcon");
     assert.deepEqual(readdirSync(w.tmp), [], "its temporary folder is taken away");
+  });
+
+  it("the bundle holds the library window's fonts and their licences", () => {
+    hasFonts(plain.app, w.tool);
+    hasFonts(signed.app, w.tool);
   });
 
   it("the bundle's own Studio loads, and its engine answers a status", () => {
@@ -476,9 +494,16 @@ describe("build-app.sh: --print, the refusals and the options", { skip: notAMac 
       assert.ok(r.stdout.includes(join(out, `BRIMM-Video-Studio-${VERSION}.zip`)), r.stdout);
       assert.ok(r.stdout.includes(VERSION) && r.stdout.includes("build 7"), r.stdout);
       assert.match(r.stdout, /ad hoc/);
+      assert.match(r.stdout, /^  8\. The library window's fonts, Bodoni Moda and Josefin Sans, from the commit's tool\/brand\/fonts into Contents\/Resources\/Fonts, and their licences\.$/m);
+      assert.match(r.stdout, /^  9\. \(No stand-in engine\.\)$/m);
+      assert.match(r.stdout, /^  12\. The zip/m);
       const withSign = w.build(...w.needed(out), "--print", "--sign");
       assert.equal(withSign.status, 0, withSign.stdout);
       assert.ok(withSign.stdout.includes(NAME), withSign.stdout);
+      assert.match(withSign.stdout, /^  10\. Each program under node.*hardened runtime/m);
+      const withFake = w.build(...w.needed(out), "--print", "--fake-engine");
+      assert.equal(withFake.status, 0, withFake.stdout + withFake.stderr);
+      assert.match(withFake.stdout, /^  9\. The stand-in engine, library and settings in place of Studio's tool/m);
       assert.equal(/^codesign /m.test(w.ran()), false);
       assert.equal(/^(ditto|tar) /m.test(w.ran()), false, w.ran());
       assert.equal(existsSync(out), false);
@@ -818,18 +843,23 @@ describe("build-app.sh: --print, the refusals and the options", { skip: notAMac 
     }
   });
 
-  it("--fake-engine leaves only the stand-in and the real guide's page in the bundle's tool", () => {
+  it("--fake-engine leaves only the stand-ins and the real guide's page in the bundle's tool", () => {
     const w = world();
     try {
       const { app, r } = built(w, "out", "--fake-engine");
       const tool = join(app, "Contents", "Resources", "Studio", "tool");
-      assert.deepEqual(tree(tool), ["package.json", "setup", "setup/engine.js", "setup/sample-guide.html"]);
+      assert.deepEqual(tree(tool), ["edit.js", "package.json", "settings.js", "setup", "setup/engine.js", "setup/sample-guide.html"]);
       assert.deepEqual(readFileSync(join(tool, "setup", "engine.js")), readFileSync(FAKE_ENGINE));
+      // The library window runs the stand-in library as edit.js, and learns where it runs from by the stand-in settings' show.
+      assert.deepEqual(readFileSync(join(tool, "edit.js")), readFileSync(FAKE_LIBRARY));
+      assert.deepEqual(readFileSync(join(tool, "settings.js")), readFileSync(FAKE_SETTINGS));
       const guide = readFileSync(join(tool, "setup", "sample-guide.html"), "utf8");
       for (const words of ["Studio Test Mac", VERSION, 'url("data:font/']) assert.ok(guide.includes(words), words);
       assert.equal(guide.includes("{{"), false);
       assert.ok(existsSync(join(app, "Contents", "Resources", "FAKE-ENGINE.txt")));
       assert.ok(existsSync(join(app, "Contents", "Resources", "Studio", "build.json")));
+      // The stand-in takes Studio's tool away, and with it tool/brand: the fonts were copied before.
+      hasFonts(app, w.tool);
       assert.ok(r.stdout.includes("This build's setup is a stand-in: it is for looking at the windows, and sets up nothing."), r.stdout);
       // The helpers are still there: the bin is the same as a real build's.
       assert.ok(existsSync(join(app, "Contents", "Resources", "node", "bin", "brimm-faces")));

@@ -191,6 +191,14 @@ async function needsIn(temp) {
   return events.find((e) => e.event === "summary" && e.id === "status").needs;
 }
 
+/** A temp folder whose stand-in needs `dev`: the development Mac, as a person marks it by hand. */
+function devMac() {
+  const temp = newTemp();
+  mkdirSync(join(temp, "brimm-fake-engine"));
+  writeFileSync(join(temp, "brimm-fake-engine", "needs"), "dev\n");
+  return temp;
+}
+
 /** Every file and folder under `dir`, as paths relative to it. */
 function listing(dir, at = "") {
   return readdirSync(join(dir, at), { withFileTypes: true }).flatMap((entry) => {
@@ -434,6 +442,28 @@ describe("the stand-in engine", () => {
     assert.equal(events[events.length - 1].outcome, "status");
   });
 
+  it("a status on the development Mac, needs dev, ends with the real engine's dev error and nothing else", async () => {
+    const temp = devMac();
+    const { code, events } = await drive({ run: "status", temp });
+    assert.equal(code, 1);
+    assert.equal(events.length, 1);
+    const [error] = events;
+    assert.deepEqual({ event: error.event, code: error.code, message: error.message }, { event: "error", code: "dev", message: DEV_REFUSAL });
+    assert.equal(eventFault(error), "");
+  });
+
+  it("every run on the development Mac ends with that one dev error, a setup, a repair and an update too, as the real engine's do", async () => {
+    for (const run of ["setup", "repair", "update"]) {
+      const temp = devMac();
+      const { code, events } = run === "setup" ? await setupOf("whole", temp) : await drive({ run, temp });
+      assert.equal(code, 1, run);
+      assert.deepEqual(events.map(({ event, code: c, message }) => ({ event, code: c, message })), [{ event: "error", code: "dev", message: DEV_REFUSAL }], run);
+      assert.equal(eventFault(events[0]), "", run);
+      // The mark is left as the person wrote it.
+      assert.equal(readFileSync(join(temp, "brimm-fake-engine", "needs"), "utf8"), "dev\n", run);
+    }
+  });
+
   it("a repair shows the two steps and the seven bars, and leaves nothing to do", async () => {
     const temp = newTemp();
     const { code, events } = await drive({ run: "repair", temp });
@@ -535,6 +565,13 @@ describe("the stand-in engine and the shell", { skip: noChecker }, () => {
         assert.ok(ran.json.rows.every((r) => r.mark === "done"), JSON.stringify(ran.json.rows));
       }
     }
+  });
+
+  it("the development Mac's status leads the shell to the library", async () => {
+    const { lines } = await drive({ run: "status", temp: devMac() });
+    const ran = check("next-from-status", ["no", "none", "no"], { input: `${lines.join("\n")}\n` });
+    assert.equal(ran.status, 0, ran.stderr);
+    assert.equal(ran.json, "library");
   });
 
   it("the stand-in's guide is where the app looks for it", async () => {
