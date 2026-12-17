@@ -5,7 +5,7 @@
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -346,6 +346,42 @@ function indexesOf(text, word) {
   for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + 1)) found.push(at);
   return found;
 }
+
+/** The fonts folder in tool/brand that the build copies the library window's fonts from. */
+const BRAND_FONTS = fileURLToPath(new URL("../brand/fonts/", import.meta.url));
+
+/** What the library window's six kinds of type must resolve to (library window design, 5.1, "Type"). */
+const LIBRARY_TYPE = {
+  heading: { family: "Bodoni Moda", weight: 600, size: 28 },
+  name: { family: "Bodoni Moda", weight: 600, size: 26 },
+  ui: { family: "Josefin Sans", weight: 400, size: 16 },
+  small: { family: "Josefin Sans", weight: 400, size: 14 },
+  label: { family: "Josefin Sans", weight: 500, size: 12 },
+  button: { family: "Josefin Sans", weight: 500, size: 14 }
+};
+
+describe("the library window's fonts", { skip: noChecker }, () => {
+  it("each kind of type is the brand's family and weight, from the fonts tool/brand holds, never the system's", () => {
+    const fonts = ask("fonts", [BRAND_FONTS]);
+    assert.deepEqual(Object.keys(fonts).sort(), Object.keys(LIBRARY_TYPE).sort());
+    for (const [kind, want] of Object.entries(LIBRARY_TYPE)) {
+      assert.deepEqual(fonts[kind], { ...want, fromFolder: true }, kind);
+    }
+  });
+
+  it("the three files a build puts in the app are enough", () => {
+    // build-app.sh copies only these into Contents/Resources/Fonts (studio-app-build.test.js holds it to them).
+    const dir = folder();
+    for (const name of ["BodoniModa-normal-600.ttf", "JosefinSans-normal-400.ttf", "JosefinSans-normal-500.ttf"]) copyFileSync(join(BRAND_FONTS, name), join(dir, name));
+    const fonts = ask("fonts", [dir]);
+    for (const [kind, want] of Object.entries(LIBRARY_TYPE)) assert.deepEqual(fonts[kind], { ...want, fromFolder: true }, kind);
+  });
+
+  it("with no fonts in the folder, none is taken from it: the check cannot pass on fonts this Mac has of its own", () => {
+    const fonts = ask("fonts", [folder()]);
+    for (const kind of Object.keys(LIBRARY_TYPE)) assert.equal(fonts[kind].fromFolder, false, kind);
+  });
+});
 
 describe("the app's sources", () => {
   it("the app's sources typecheck, and the typecheck prints no warning", { skip: noChecker, timeout: 180000 }, () => {

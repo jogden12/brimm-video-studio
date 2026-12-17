@@ -24,14 +24,15 @@ function topLevel(text, start) {
   return text.slice(at, end < 0 ? undefined : end);
 }
 
-const VIEWS = ["SetupViews.swift", "StatusViews.swift", "AppDelegate.swift"];
+// The library window's two files are held to the same bans as the rest from the day they are made (library window design, 5.1).
+const VIEWS = ["SetupViews.swift", "StatusViews.swift", "AppDelegate.swift", "LibraryViews.swift", "LibraryWindow.swift"];
 const setup = source("SetupViews.swift");
 const status = source("StatusViews.swift");
 const brand = topLevel(setup, "enum Brand");
 
 describe("the app's windows, version 2.0", () => {
   it("has the colours of version 2.0 and none of version 1.0", () => {
-    for (const hex of ["0x173B32", "0xF4EFE6", "0x314F45", "0xABBAAE", "0xB9A6D8", "0xE4DCEF", "0xFFFFFF"]) {
+    for (const hex of ["0x173B32", "0xF4EFE6", "0x314F45", "0xABBAAE", "0xB9A6D8", "0xE4DCEF", "0xFFFFFF", "0x675A7C"]) {
       assert.ok(brand.includes(hex), `${hex} is not in Brand`);
     }
     for (const name of readdirSync(SOURCES).filter((n) => n.endsWith(".swift"))) {
@@ -65,6 +66,35 @@ describe("the app's windows, version 2.0", () => {
       assert.match(brand, new RegExp(`static let ${role} = Color\\(nsColor: ${value}\\)`), role);
     }
     assert.match(brand, /static let sidebarEdge = Color\(nsColor: adaptive\(light: \.clear, dark: lavender\)\)/);
+  });
+
+  it("Plum joins the palette, and the library window's roles are each a light and a dark value, as the design's table gives them", () => {
+    assert.match(brand, /static let plum = hex\(0x675A7C\)/);
+    // Library window design, 5.1, "Colour": a role's ground and its words, light / dark. The 1px lines are Lavender in both.
+    const roles = {
+      chosenView: ["lavender", "pine"],
+      chosenRow: ["lilac", "pine"],
+      sectionLabel: ["plum", "lavender"],
+      nextGround: ["evergreen", "cream"],
+      nextWords: ["cream", "evergreen"],
+      tile: ["lilac", "pine"],
+      tileWords: ["evergreen", "cream"],
+      chosenTile: ["plum", "lavender"],
+      chosenTileWords: ["white", "evergreen"],
+      line: ["lavender", "lavender"]
+    };
+    for (const [role, [light, dark]] of Object.entries(roles)) {
+      assert.match(brand, new RegExp(`static let ${role}Color = adaptive\\(light: ${light}, dark: ${dark}\\)`), role);
+      assert.match(brand, new RegExp(`static let ${role} = Color\\(nsColor: ${role}Color\\)`), role);
+    }
+  });
+
+  it("the library window's six kinds of type are each made from the one font studio-check resolves", () => {
+    const fonts = topLevel(setup, "enum LibraryFont");
+    for (const kind of ["heading", "name", "ui", "small", "label", "button"]) {
+      assert.match(fonts, new RegExp(`static let ${kind} = Font\\(LibraryType\\.${kind}\\.font\\)`), kind);
+    }
+    assert.doesNotMatch(codeOf(fonts), /\.system\(|\.custom\(|italic|bold|semibold/i);
   });
 
   it("the window, the page and the Uninstall sheet take the brand's ground, words and accent", () => {

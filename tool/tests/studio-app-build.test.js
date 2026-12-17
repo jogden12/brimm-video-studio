@@ -204,6 +204,21 @@ const nodeLines = (force) => {
   return first === -1 ? force.slice(0, -1) : force.slice(0, first);
 };
 
+/** The library window's fonts and their licences, as the build copies them from the commit's tool/brand/fonts (library window
+    design, 5.1, "Type"). */
+const FONTS = ["BodoniModa-normal-600.ttf", "JosefinSans-normal-400.ttf", "JosefinSans-normal-500.ttf"];
+const FONT_LICENSES = ["OFL-bodoni-moda.txt", "OFL-josefin-sans.txt"];
+
+/** Asserts that `app` holds exactly the window's fonts in Contents/Resources/Fonts, each the commit's bytes, and their licences. */
+function hasFonts(app, tool) {
+  const res = join(app, "Contents", "Resources");
+  assert.deepEqual(readdirSync(join(res, "Fonts")).sort(), FONTS);
+  for (const name of FONTS) assert.deepEqual(readFileSync(join(res, "Fonts", name)), readFileSync(join(tool, "brand", "fonts", name)), name);
+  for (const name of FONT_LICENSES) {
+    assert.deepEqual(readFileSync(join(res, "Licenses", name)), readFileSync(join(tool, "brand", "fonts", name)), name);
+  }
+}
+
 describe("build-app.sh: one build, read by many tests", { skip: notAMac }, () => {
   let w;
   let plain;
@@ -252,6 +267,11 @@ describe("build-app.sh: one build, read by many tests", { skip: notAMac }, () =>
     assert.deepEqual(readFileSync(join(res, "AppIcon.icns")), readFileSync(join(w.tool, "studio-app", "AppIcon.icns")));
     assert.equal(plistValue(plain.app, "CFBundleIconFile"), "AppIcon");
     assert.deepEqual(readdirSync(w.tmp), [], "its temporary folder is taken away");
+  });
+
+  it("the bundle holds the library window's fonts and their licences", () => {
+    hasFonts(plain.app, w.tool);
+    hasFonts(signed.app, w.tool);
   });
 
   it("the bundle's own Studio loads, and its engine answers a status", () => {
@@ -476,6 +496,9 @@ describe("build-app.sh: --print, the refusals and the options", { skip: notAMac 
       assert.ok(r.stdout.includes(join(out, `BRIMM-Video-Studio-${VERSION}.zip`)), r.stdout);
       assert.ok(r.stdout.includes(VERSION) && r.stdout.includes("build 7"), r.stdout);
       assert.match(r.stdout, /ad hoc/);
+      assert.match(r.stdout, /^  8\. The library window's fonts, Bodoni Moda and Josefin Sans, from the commit's tool\/brand\/fonts into Contents\/Resources\/Fonts, and their licences\.$/m);
+      assert.match(r.stdout, /^  9\. \(No stand-in engine\.\)$/m);
+      assert.match(r.stdout, /^  12\. The zip/m);
       const withSign = w.build(...w.needed(out), "--print", "--sign");
       assert.equal(withSign.status, 0, withSign.stdout);
       assert.ok(withSign.stdout.includes(NAME), withSign.stdout);
@@ -830,6 +853,8 @@ describe("build-app.sh: --print, the refusals and the options", { skip: notAMac 
       assert.equal(guide.includes("{{"), false);
       assert.ok(existsSync(join(app, "Contents", "Resources", "FAKE-ENGINE.txt")));
       assert.ok(existsSync(join(app, "Contents", "Resources", "Studio", "build.json")));
+      // The stand-in takes Studio's tool away, and with it tool/brand: the fonts were copied before.
+      hasFonts(app, w.tool);
       assert.ok(r.stdout.includes("This build's setup is a stand-in: it is for looking at the windows, and sets up nothing."), r.stdout);
       // The helpers are still there: the bin is the same as a real build's.
       assert.ok(existsSync(join(app, "Contents", "Resources", "node", "bin", "brimm-faces")));

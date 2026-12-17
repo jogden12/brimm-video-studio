@@ -72,6 +72,8 @@ describe("build-info.js", () => {
       ["CFBundlePackageType", "APPL"], ["CFBundleInfoDictionaryVersion", "6.0"], ["CFBundleShortVersionString", "1.0.0-beta.1"], ["CFBundleVersion", "3"],
       ["LSMinimumSystemVersion", MIN_MACOS], ["CFBundleURLName", BUNDLE_ID],
       ["NSDownloadsFolderUsageDescription", USAGE], ["NSDesktopFolderUsageDescription", USAGE], ["NSDocumentsFolderUsageDescription", USAGE], ["NSFileProviderDomainUsageDescription", USAGE],
+      // The library window's fonts, which the build copies into Contents/Resources/Fonts, are registered by macOS from there.
+      ["ATSApplicationFontsPath", "Fonts"],
     ];
     for (const [key, value] of pairs) assert.ok(entry(text, key).replace(/\s+/g, "").startsWith(`<key>${key}</key><string>${value}</string>`.replace(/\s+/g, "")), key);
     assert.match(text.replace(/\s+/g, ""), new RegExp(`<key>CFBundleURLSchemes</key><array><string>${URL_SCHEME}</string></array>`));
