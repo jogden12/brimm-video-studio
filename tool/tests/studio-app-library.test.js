@@ -118,6 +118,21 @@ describe("the library line", { skip: noChecker }, () => {
     assert.equal(unforeseen.foot.notice, "Couldn't look again: this list is from 10:42.");
   });
 
+  it("says its first look failed, with its mark, when an unforeseen error or a garbled line comes before any list", () => {
+    // Design 5.2, "Errors": a failed look is always said in words. With no list yet there is no time to give, so the foot says the look
+    // failed instead of nothing.
+    for (const line of [JSON.stringify({ library: 1, error: { code: "internal" } }), JSON.stringify({ library: 1, error: { code: "internal", words: "" } }), "not json", JSON.stringify({ library: 1, views: "many", videos: [] })]) {
+      const answer = shown(line);
+      assert.deepEqual(answer.rows, [], line);
+      assert.equal(answer.foot.notice, "Couldn't look at your videos just now.", line);
+      assert.equal(answer.foot.fault, true, line);
+    }
+    // A good line after it clears the notice.
+    const again = shown("not json", lineOf("layout-a.json"));
+    assert.equal(again.screen, "library");
+    assert.equal(again.foot.notice, null);
+  });
+
   it("keeps the last list on a line it cannot read and says when that list is from", () => {
     for (const bad of ["not json", "[1,2]", JSON.stringify({ library: "one" }), JSON.stringify({ library: 1, views: "many", videos: [] })]) {
       const answer = shown(lineOf("layout-a.json"), bad);
@@ -369,11 +384,22 @@ describe("the window's shell", () => {
     const window = codeOf(swiftSource("LibraryWindow.swift"));
     assert.match(window, /final class LibraryToolbar: NSObject, NSToolbarDelegate/);
     assert.match(window, /\.brandField\(\)/, "the search is a brandField");
-    assert.match(window, /centeredItemIdentifiers/, "the centre is kept for L5");
+    // The centre is left out until L5 brings its Library | Chat switch: an empty item still draws its own glass on macOS 26 and later.
+    assert.doesNotMatch(window, /centeredItemIdentifiers/, "no centre item until L5");
+    assert.doesNotMatch(window, /library\.centre/, "no centre item until L5");
+    assert.match(window, /items: \[NSToolbarItem\.Identifier\] = \[\.flexibleSpace, search, add, newIdea\]/);
     assert.match(window, /\.toolbarStyle = \.unified/);
     assert.match(window, /LibraryWords\.find\b/);
     assert.match(window, /LibraryWords\.addVideos\b[\s\S]*\.disabled\(true\)/, "+ Add videos is there and may not be used in L1");
     assert.match(window, /LibraryWords\.newIdea\b/);
+  });
+
+  it("the title bar's items draw no shared glass behind them on macOS 26 and later, so the title bar stays square and on its ground", () => {
+    const window = codeOf(swiftSource("LibraryWindow.swift"));
+    const made = window.slice(window.indexOf("func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier"), window.indexOf("func focusSearch("));
+    assert.match(made, /if #available\(macOS 26, \*\) \{\s*item\.isBordered = false\s*\}/, "each item is unbordered on macOS 26 and later");
+    // Set once for every item the toolbar makes, before the switch gives it its view.
+    assert.ok(made.indexOf("item.isBordered = false") < made.indexOf("switch itemIdentifier"), "set for every item");
   });
 
   it("the window takes its size, style and toolbar from windowSize at each screen, and RootView no longer fixes one size", () => {

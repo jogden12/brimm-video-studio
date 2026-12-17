@@ -316,6 +316,8 @@ describe("the stand-in library and the window", { skip: noChecker }, () => {
     }
     assert.equal(shown(textIn("three-hundred")).json.rows.length, 300);
     assert.equal(shown(textIn("dropbox-gone")).json.foot.notice, "Studio can't reach your Dropbox folder.");
+    // An error nobody foresaw, before any list, still says the look failed.
+    assert.equal(shown(textIn("error")).json.foot.notice, "Couldn't look at your videos just now.");
     // After a list, an error keeps that list and says when it is from.
     const kept = shown(textIn("layout-a"), textIn("error")).json;
     assert.equal(kept.screen, "error");
