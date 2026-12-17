@@ -464,6 +464,15 @@ describe("the words are the design's", () => {
       );
     });
 
+    it("says a missing drop folder with no folder noted in plain words, with no comma, and with the folder's words after a comma", () => {
+      // No folder noted and none given: "your drop folder", which takes no comma (accessLine's "missing").
+      const bare = { ...ok(), places: { ...ok().places, drop: { state: "missing", code: "ENOENT", at: 1 } } };
+      assert.equal(setupLine(bare, opts()), `${LEAD}Your drop folder is not there now. If it is on another disk, connect the disk, then say "look again".`);
+      // A folder noted: its words, set off by commas.
+      const noted = withPlace(ok(), "drop", { state: "missing", code: "ENOENT" });
+      assert.equal(setupLine(noted, opts()), `${LEAD}Your drop folder, Drop, in your home folder, is not there now. If it is on another disk, connect the disk, then say "look again".`);
+    });
+
     it("says error for any place", () => {
       const note = withPlace(ok(), "episodes", { state: "error", code: "EIO" });
       assert.equal(setupLine(note, opts()), `${LEAD}The import could not look in BRIMM Video in Dropbox (EIO). Ask Jason. (Jason: see ~/Library/Logs/brimm-video.log.)`);

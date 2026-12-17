@@ -349,7 +349,7 @@ describe("library: the form", () => {
     t.done();
   });
 
-  it("fails closed the same for any error but ENOENT, reading the drop folder once for both", async () => {
+  it("gives one dropUnreadable note and drop {waiting: null} for any error reading the drop folder but ENOENT", async () => {
     for (const code of ["EACCES", "ENOTDIR", "EIO", "EPERM"]) {
       const t = setup(); manyVideos(t, 3);
       dropIn(t, "A talk.mov");

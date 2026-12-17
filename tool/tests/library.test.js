@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { REEL_KIT_STATES } from "../guide.js";
+import { OPS, REEL_KIT_STATES, noteKindOf, opsNext } from "../guide.js";
 import { FOLDER_NAME, KINDS as KIND_WORDS, LIFECYCLE, REVEAL_ROLES, ROLES, RUNNABLE, STAGES, TRAILS, VIEWS, WORDS, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, kindWords, lengthWords, lineOf, macViewId, macViews, mayRun, nameOf, notesOf, opsOf, orderRows, otherMacStage, placeOf, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "../library.js";
 import { statusFileName } from "../settings.js";
 import { newPlannedEpisode } from "../episode.js";
@@ -728,6 +728,25 @@ describe("a row's details", () => {
     assert.deepEqual(opsOf({ day: "15 Dec", revision: 3, kind: "finished", note }), { words: "Handed off 15 Dec · revision 3 · waiting in BRIMM Ops", note: null });
     assert.deepEqual(opsOf({ day: "", revision: 1, kind: "short video", note: { kind: "short video", step: "taken", revision: 1, at } }), { words: "Handed off · revision 1 · waiting in BRIMM Ops", note: "Steps done, as you told the guide: 1 of 3" });
     assert.deepEqual(opsOf({ day: "1 Dec", revision: 1, kind: "raw", note: { kind: "episode", step: "nonsense", revision: 1, at } }).note, null);
+  });
+
+  it("counts the same step done as guide.js's next step for BRIMM Ops (opsNext), case by case", () => {
+    // guide.js is a contract file, so notedStep is not exported: opsOf copies it, and this ties the copy to the guide's public opsNext. For a
+    // note of the revision handed off (no session after all), the steps opsNext has passed are the steps opsOf counts done.
+    const steps = [...new Set(Object.values(OPS).flat()), "nothing"];
+    const families = ["episode", "short video", "session", "withdrawal", "other"];
+    let compared = 0;
+    for (const kind of ["finished", "raw", "short video", "session"]) {
+      const own = OPS[noteKindOf(kind)];
+      for (const note of [null, ...families.flatMap((family) => steps.map((step) => ({ kind: family, step, revision: 2, at: "2026-10-20T15:00:00-05:00" })))]) {
+        const next = opsNext({ id: "e-20261020-a1b2c3", revision: 2, kind, emptyAt: null, at: 0, file: "" }, note);
+        assert.equal(next === null || next.again === false, true, `${kind} ${JSON.stringify(note)}`);
+        const done = next === null ? own.length : own.indexOf(next.step);
+        assert.deepEqual(opsOf({ revision: 2, kind, note }).note, done > 0 ? WORDS.opsNote(done, own.length) : null, `${kind} ${JSON.stringify(note)}`);
+        compared += 1;
+      }
+    }
+    assert.equal(compared, 4 * (1 + families.length * steps.length));
   });
 
   it("counts only a note of the hand-off's own kind, as guide.js notedStep does", () => {
