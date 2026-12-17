@@ -1,7 +1,8 @@
 // Upkeep's record and its note, in Studio's support folder beside settings.json (design 5 and 6). The record, upkeep.json, keeps what
 // upkeep's last finish and last update came to: how many times a finish of one build failed, the code an update ended with, and when
-// upkeep's updater last ended with nothing installed (looked); and what Reel Kit's quiet chore last came to (reelKit), which
-// `reelkit status` reads. It holds no highest build: highest-build.json does that. The note, upkeep-note.json, says which build
+// upkeep's updater last ended with nothing installed (looked); what Reel Kit's quiet chore last came to (reelKit), which
+// `reelkit status` reads; and the newer build upkeep's last look found (ready), which the library window offers to restart for while it
+// is open (library window design 5.6). It holds no highest build: highest-build.json does that. The note, upkeep-note.json, says which build
 // began an update that is under way. It is written when the update begins and once more at the hand-over, and its file's time is the
 // time of that write; the Swift half also sets that time, with nothing written, when the updater says it is installing now. A fresh
 // note means the bundle is about to be swapped, so the window stays shut and upkeep waits. Both files are written to a temp name
@@ -9,7 +10,7 @@
 // health.js can import it without a cycle.
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { settingsFile } from "./settings.js";
+import { devMarked, settingsFile } from "./settings.js";
 
 /** The record: upkeep.json, in the folder settings.json is in. */
 export const upkeepFile = (home) => join(dirname(settingsFile(home)), "upkeep.json");
@@ -51,7 +52,7 @@ export const REEL_KIT_REASONS = ["", "room", "slice", "stopped", "busy", "updati
 export const REEL_KIT_TRIES = 3;
 
 /** The record when there is none, or it will not do. */
-const empty = () => ({ version: 1, finish: null, outcome: null, looked: null, reelKit: null });
+const empty = () => ({ version: 1, finish: null, outcome: null, looked: null, reelKit: null, ready: null });
 
 /** Whether `value` is an object that is not an array. */
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -98,13 +99,17 @@ function reelKitOf(reelKit) {
   return fits ? { stage, state, reason, done, total, failures, at, build, wholeAt, credit } : null;
 }
 
-/** The record: { version: 1, finish, outcome, looked, reelKit }, the empty one (each of the four null) when there is none, it cannot be
-    read, or it is not an object of version 1. A field that will not do reads as null. Never throws. */
+/** The record's note of a waiting build (upkeep.js notes it when a look answers newer, and clears it), as it was written, or null when
+    it will not do: `build` the newer build the look found, and `at` when it was first noted. */
+const readyOf = (ready) => (isObject(ready) && isBuild(ready.build) && isTime(ready.at) ? { build: ready.build, at: ready.at } : null);
+
+/** The record: { version: 1, finish, outcome, looked, reelKit, ready }, the empty one (each of the five null) when there is none, it
+    cannot be read, or it is not an object of version 1. A field that will not do, or is not there, reads as null. Never throws. */
 export function readUpkeep(home) {
   try {
     const record = JSON.parse(readFileSync(upkeepFile(home), "utf8"));
     if (!isObject(record) || record.version !== 1) return empty();
-    return { version: 1, finish: finishOf(record.finish), outcome: outcomeOf(record.outcome), looked: lookedOf(record.looked), reelKit: reelKitOf(record.reelKit) };
+    return { version: 1, finish: finishOf(record.finish), outcome: outcomeOf(record.outcome), looked: lookedOf(record.looked), reelKit: reelKitOf(record.reelKit), ready: readyOf(record.ready) };
   } catch (e) {
     return empty();
   }
@@ -131,11 +136,11 @@ function writeWhole(file, text) {
 }
 
 /** Writes the record, on one line ended by a line feed. It stays version 1: a write that spreads what readUpkeep gave keeps each field
-    it does not change, Reel Kit's among them. False when it could not be written. Never throws. */
+    it does not change, Reel Kit's and the waiting build's among them. False when it could not be written. Never throws. */
 export function writeUpkeep(home, record) {
   try {
-    const { finish = null, outcome = null, looked = null, reelKit = null } = record ?? {};
-    return writeWhole(upkeepFile(home), `${JSON.stringify({ version: 1, finish, outcome, looked, reelKit })}\n`);
+    const { finish = null, outcome = null, looked = null, reelKit = null, ready = null } = record ?? {};
+    return writeWhole(upkeepFile(home), `${JSON.stringify({ version: 1, finish, outcome, looked, reelKit, ready })}\n`);
   } catch (e) {
     return false;
   }
@@ -194,4 +199,13 @@ export function updateFault(record, build) {
   const finish = record.finish;
   if (finish && finish.build === outcome.build && finish.at === outcome.at) return "";
   return outcome.code;
+}
+
+/** Whether a restart would update this Mac (the library window's "Restart to update", design 5.6): upkeep's record notes a waiting build
+    newer than `build`, the one this Mac runs (what buildOf gives). Never on a Mac whose `settings` mark it dev, nor on one that runs
+    from a git checkout (the Mac Studio) or cannot read its build file, which upkeep never updates. Never throws. */
+export function updateReady(home, build, settings) {
+  if (devMarked(settings) || build?.mode !== "installed" || build.broken || !isBuild(build.build)) return false;
+  const ready = readUpkeep(home).ready;
+  return ready !== null && ready.build > build.build;
 }

@@ -319,7 +319,7 @@ describe("upkeep's run", () => {
       markUpdating({ home: w.home, now: NOW - 10000 });
       assert.deepEqual((await run(w)).line, { next: "none", updates: "proven" });
       assert.deepEqual(w.log, ["kind", "holder"]);
-      assert.deepEqual(readUpkeep(w.home), { version: 1, finish: null, outcome: null, looked: null, reelKit: null });
+      assert.deepEqual(readUpkeep(w.home), { version: 1, finish: null, outcome: null, looked: null, reelKit: null, ready: null });
     } finally {
       w.cleanup();
     }
@@ -657,6 +657,57 @@ describe("upkeep's run", () => {
     }
   });
 
+  it("a look answering newer notes the build it found, for the window; newest clears it, and so does that build installed", async () => {
+    const at = (ms) => new Date(ms).toISOString();
+    const NEWER_6 = async () => ({ state: "newer", version: "1.0.1", have: "1.0.0", build: 6 });
+    // Newer: the note names the build and when, and the run still chooses the update (the Swift half passes it over while the window
+    // is open).
+    let w = world({ look: NEWER_6 });
+    try {
+      assert.equal((await run(w)).line.next, "update");
+      assert.deepEqual(readUpkeep(w.home).ready, { build: 6, at: at(NOW) });
+      // A later look that finds the same build keeps the note's first time.
+      assert.equal((await run(w, { now: () => NOW + HOUR })).line.next, "update");
+      assert.deepEqual(readUpkeep(w.home).ready, { build: 6, at: at(NOW) });
+      // A later look that finds a later build notes that one.
+      assert.equal((await run(w, { now: () => NOW + 2 * HOUR, look: async () => ({ state: "newer", version: "1.0.2", have: "1.0.0", build: 7 }) })).line.next, "update");
+      assert.deepEqual(readUpkeep(w.home).ready, { build: 7, at: at(NOW + 2 * HOUR) });
+      // Unknown (offline) keeps it; newest clears it.
+      assert.equal((await run(w, { look: async () => ({ state: "unknown" }) })).line.next, "none");
+      assert.deepEqual(readUpkeep(w.home).ready, { build: 7, at: at(NOW + 2 * HOUR) });
+      assert.equal((await run(w, { look: async () => ({ state: "newest", have: "1.0.0" }) })).line.next, "none");
+      assert.equal(readUpkeep(w.home).ready, null);
+      // The rest of the record is kept through both writes.
+      assert.equal(readUpkeep(w.home).reelKit.state, "fresh");
+    } finally {
+      w.cleanup();
+    }
+
+    // A newer answer with no whole build notes nothing.
+    w = world({ look: async () => ({ state: "newer", version: "1.0.1", have: "1.0.0" }) });
+    try {
+      assert.equal((await run(w)).line.next, "update");
+      assert.equal(readUpkeep(w.home).ready, null);
+    } finally {
+      w.cleanup();
+    }
+
+    // The noted build installed, or a later one, clears the note, on a run that looks at nothing (the last look was a minute ago);
+    // an older running build keeps it.
+    for (const [running, kept] of [[5, true], [6, false], [7, false]]) {
+      const build = { ...INSTALLED, build: running };
+      w = world({ build, setUp: running });
+      try {
+        writeUpkeep(w.home, { ...readUpkeep(w.home), looked: { at: at(NOW - 60000) }, ready: { build: 6, at: at(NOW - HOUR) } });
+        assert.equal((await run(w)).line.next, "none", String(running));
+        assert.equal(w.calls.look.length, 0, String(running));
+        assert.deepEqual(readUpkeep(w.home).ready, kept ? { build: 6, at: at(NOW - HOUR) } : null, String(running));
+      } finally {
+        w.cleanup();
+      }
+    }
+  });
+
   it("finishWith keeps the engine's input open, writes nothing to it, and gives the last done or error", async () => {
     const dir = mkdtempSync(join(tmpdir(), "brimm-upkeep-engine-"));
     try {
@@ -903,7 +954,7 @@ describe("upkeep's run", () => {
       const r = await run(w, { kind: made.kind, holder: made.holder, finish: made.finish });
       assert.deepEqual(r.line, { next: "none", updates: "proven" });
       assert.equal(started.length, 0);
-      assert.deepEqual(readUpkeep(w.home), { version: 1, finish: null, outcome: null, looked: null, reelKit: null });
+      assert.deepEqual(readUpkeep(w.home), { version: 1, finish: null, outcome: null, looked: null, reelKit: null, ready: null });
       assert.deepEqual(w.out.errors, []);
     } finally {
       w.cleanup();
