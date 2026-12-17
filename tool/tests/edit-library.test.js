@@ -8,8 +8,11 @@ import { writeAccess } from "../access.js";
 import { UPDATING, markUpdating } from "../busy.js";
 import { HELP, contextFor, editMain, episodeAtForTest, guidePass } from "../edit.js";
 import { localStamp, recordFile } from "../episode.js";
+import { nextFor } from "../guide.js";
+import { readGuideNotes, writeGuideNotes } from "../guide-note.js";
 import { afterAllNoted, wordsFolder } from "../held.js";
-import { VIEWS, WORDS } from "../library.js";
+import { LIFECYCLE, VIEWS, WORDS } from "../library.js";
+import { workFolder } from "../settings.js";
 import { setup, episodeAs } from "./episodes.js";
 import { idOf, manyVideos, snapshotOf, timeGuidePass } from "./library-world.js";
 import { watched } from "./watched-fs.js";
@@ -347,6 +350,193 @@ describe("library: the form", () => {
     await libraryOn(t, ["episodes"], { env: { CLAUDECODE: "1" } });
     assert.equal(existsSync(old), false);
     assert.notDeepEqual(snapshotOf(t.home), before[0]);
+    t.done();
+  });
+});
+
+// Task 10: this Mac's rows and the views. ZZCLIENTZZ stands for a client's name: it is in the folder's name, the file's, the name she gave,
+// the aliases and source the guide's facts hold, and the Reel titles of every gated video below, and nothing the library says may hold it.
+const MAC = "Mac Studio";
+const CLIENT_REEL = [{ n: 1, status: "candidate", from: 1, to: 9, title: "ZZCLIENTZZ tip", why: "It stands alone.", files: [], pushed: [] }];
+/** A video's own fields, its recording named for a client. */
+const clientVideo = (day, what) => ({ video: { file: `ZZCLIENTZZ ${what}.mov`, bytes: 1200, seconds: 600, recorded: `2026-12-${day}`, recordedFrom: "video" }, imported: { on: MAC, at: `2026-12-${day}T10:00:00-05:00` }, label: `Video of ${Number(day)} Dec, 10:00 (${MAC})`, reels: CLIENT_REEL });
+/** An episode of the made-up world, with its recording in its folder. */
+const clientEpisode = (t, id, day, what, record) => {
+  const found = episodeAs(t, { id, name: `2026-12-${day} ZZCLIENTZZ ${what} (${MAC})`, record: { ...clientVideo(day, what), ...record } });
+  writeFileSync(join(found.folder, `ZZCLIENTZZ ${what}.mov`), "a recording");
+  return found;
+};
+/** Every gated row the library lists or passes over, each named for a client, and a drop file: a video waiting for her answer, a session she
+    gave her own name, a session cleared, a video held beside a session, a video left alone, a plan and its footage part, and a video in this
+    Mac's drop folder. Gives the ids. */
+function clientWorld(t) {
+  const ids = { waiting: "e-20261201-a10001", session: "e-20261202-a10002", cleared: "e-20261203-a10003", held: "e-20261204-a10004", left: "e-20261205-a10005", plan: "e-20261206-a10006", part: "e-20261207-a10007" };
+  clientEpisode(t, ids.waiting, "01", "call", { kind: null, answer: { state: "needs your answer", guess: "raw", seen: "wide, 10:00", came: "camera", match: null }, name: { text: "ZZCLIENTZZ call", placeholder: true } });
+  clientEpisode(t, ids.session, "02", "coaching", { ...SESSION, label: "Session, 2026-12-02", name: { text: "ZZCLIENTZZ coaching", placeholder: false }, imported: { on: MAC, at: "2026-12-02T10:00:00-05:00" }, versionOf: ids.held });
+  clientEpisode(t, ids.cleared, "03", "cleared", { kind: "raw", answer: ANSWERED, reading: READ("raw"), name: { text: "ZZCLIENTZZ cleared", placeholder: false }, session: { ...MARK, cleared: { at: "2026-10-20T09:00:00-05:00", on: MAC, to: "raw", confirmed: "dialog" } } });
+  clientEpisode(t, ids.held, "04", "again", { kind: "raw", answer: ANSWERED, reading: READ("raw"), name: { text: "ZZCLIENTZZ again", placeholder: false } });
+  clientEpisode(t, ids.left, "05", "left", { kind: null, answer: { state: "not for brimm-video", guess: null, seen: "", came: null, match: null }, name: { text: "ZZCLIENTZZ left", placeholder: true } });
+  const at = "2026-12-06T10:00:00-05:00";
+  episodeAs(t, { id: ids.plan, name: `2026-12-06 Spring offer (${MAC})`, record: { kind: null, video: null, imported: { on: MAC, at }, files: {}, name: { text: "Spring offer", placeholder: false }, answer: { state: "planned", by: "plan new", on: MAC, at, private: "no" },
+    planned: { route: "script", title: "Spring offer", voice: null, at, on: MAC, set: at, cues: [], shots: [{ n: 1, kind: "talking", what: "Open to the camera." }], lines: ["One."], filmed: null } } });
+  clientEpisode(t, ids.part, "07", "part", { kind: null, answer: { state: "part", guess: null, seen: "wide, 1:00", came: "camera", match: null, by: "footage", on: MAC, at: "2026-12-07T10:00:00-05:00", private: "no" }, name: { text: "ZZCLIENTZZ part", placeholder: true }, partOf: { id: ids.plan, as: "talking", shot: null, client: true } });
+  dropIn(t, "ZZCLIENTZZ new.mov");
+  return ids;
+}
+/** A path no library run may open: a recording, a copy in Original files, or a video in an episode's work folder. */
+const isVideoPath = (t) => (path) => /\.(mov|mp4|m4v)$/i.test(path) || path.includes("/Original files/") || (path.startsWith(workFolder(t.home)) && path.split("/").includes("video"));
+/** A record of the made-up world kept or imported on another Mac (`on`), answered and named, that Mac's spelling as given. */
+const elsewhere = (t, id, day, { imported, local } = {}) =>
+  episodeAs(t, { id, name: `2026-12-${day} Talk on ${day} (${MAC})`, record: { kind: "raw", answer: ANSWERED, reading: READ("raw"), name: { text: `Talk on ${day}`, placeholder: false }, imported: { on: imported, at: `2026-12-${day}T10:00:00-05:00` }, ...(local ? { version: 6, local: { on: local } } : {}) } });
+/** A row's place in the sidebar's order of lifecycle views: a row in none comes after them all. */
+const groupOf = (row) => {
+  const at = LIFECYCLE.findIndex((view) => row.views.includes(view));
+  return at < 0 ? LIFECYCLE.length : at;
+};
+
+describe("library: this Mac's rows and the views", () => {
+  it("never says ZZCLIENTZZ", async () => {
+    const t = setup(); manyVideos(t, 10);
+    const ids = clientWorld(t);
+    const deny = (name, path) => (isVideoPath(t)(path) ? Object.assign(new Error(`EPERM: a video was opened: ${path}`), { code: "EPERM" }) : null);
+    const { result, calls } = await watched(() => libraryOn(t), { names: ["readFileSync", "openSync", "createReadStream"], deny });
+    assert.deepEqual(calls.filter((call) => isVideoPath(t)(call.path)), [], "no video is opened");
+    assert.equal(result.code, 0);
+    assert.ok(result.line && Array.isArray(result.line.videos), result.said.join("\n"));
+    assert.equal(JSON.stringify(result.line).includes("ZZCLIENTZZ"), false, result.said[0]);
+    // The rows it names are there, each named by its label, and the drop file by what it is and its size.
+    const byId = Object.fromEntries(result.line.videos.filter((v) => v.id).map((v) => [v.id, v]));
+    assert.deepEqual([ids.waiting, ids.session, ids.cleared, ids.held].map((id) => byId[id] && byId[id].name), ["Video of 1 Dec, 10:00 (Mac Studio)", "Session, 2026-12-02", "Video of 3 Dec, 10:00 (Mac Studio)", "Video of 4 Dec, 10:00 (Mac Studio)"]);
+    for (const id of [ids.waiting, ids.session, ids.cleared, ids.held]) assert.equal(byId[id].gated, true, id);
+    const drop = result.line.videos.find((v) => v.id === null);
+    assert.deepEqual([drop.name, drop.gated, drop.tile], ["a video of 5 bytes", true, { kind: "unanswered", words: "?" }]);
+    assert.match(drop.key, /^[0-9a-f]{12}$/);
+    t.done();
+  });
+
+  it("changes no file, its bytes or its times", async () => {
+    const t = setup(); manyVideos(t, 10);
+    clientWorld(t);
+    writeGuideNotes(t.home, { version: 1, handoffs: {}, finished: { [idOf(1)]: "2026-10-20T09:00:00-05:00" } });
+    const before = [snapshotOf(t.home), snapshotOf(t.root)];
+    const r = await libraryOn(t);
+    assert.ok(r.line.videos.length > 10, r.said.join("\n"));
+    assert.deepEqual([snapshotOf(t.home), snapshotOf(t.root)], before);
+    t.done();
+  });
+
+  it("puts each unarchived row in at most one lifecycle view, and the counts match", async () => {
+    const t = setup(); manyVideos(t, 20);
+    clientWorld(t);
+    elsewhere(t, "e-20261210-b10010", "10", { imported: "Sallie's laptop" });
+    const { line } = await libraryOn(t);
+    // 20 made-up videos less the archived, left alone and parts (two of each), and the world's waiting, session, cleared, held, plan and drop.
+    assert.equal(line.videos.length, 20 - 6 + 6 + 1);
+    for (const video of line.videos) {
+      assert.ok(video.views.filter((view) => LIFECYCLE.includes(view)).length <= 1, `${video.name}: ${video.views}`);
+      assert.ok(video.views.includes("all"), video.name);
+      assert.equal(video.views.filter((view) => view.startsWith("mac:")).length, 1, video.name);
+    }
+    for (const view of line.views) assert.equal(view.count, line.videos.filter((video) => video.views.includes(view.id)).length, view.id);
+    assert.equal(line.views.find((view) => view.id === "all").count, line.videos.length);
+    t.done();
+  });
+
+  it("lists a session, and a video held beside one, in Sessions and in its lifecycle view", async () => {
+    const t = setup(); manyVideos(t, 10);
+    const ids = clientWorld(t);
+    const { line } = await libraryOn(t);
+    const byId = Object.fromEntries(line.videos.filter((v) => v.id).map((v) => [v.id, v]));
+    for (const id of [ids.session, ids.cleared, ids.held, idOf(5)]) {
+      assert.ok(byId[id].views.includes("sessions"), id);
+      assert.equal(byId[id].views.filter((view) => LIFECYCLE.includes(view)).length, 1, id);
+      assert.equal(byId[id].session, true, id);
+      assert.deepEqual(byId[id].tile, { kind: "session", words: "S" }, id);
+    }
+    assert.equal(byId[ids.held].stage.id, "held-session");
+    for (const id of [ids.waiting, idOf(2), ids.plan]) assert.equal(byId[id].views.includes("sessions"), false, id);
+    assert.equal(line.views.find((view) => view.id === "sessions").count, 4);
+    t.done();
+  });
+
+  it("groups All and each Mac view by lifecycle view in sidebar order", async () => {
+    const t = setup(); manyVideos(t, 20);
+    clientWorld(t);
+    elsewhere(t, "e-20261210-b10010", "10", { imported: "Mac Studio", local: "Sallie's laptop" });
+    elsewhere(t, "e-20261211-b10011", "11", { imported: "Sallie's laptop" });
+    const { line } = await libraryOn(t);
+    for (const view of line.views.filter((v) => v.id === "all" || v.id.startsWith("mac:"))) {
+      const rows = line.videos.filter((video) => video.views.includes(view.id));
+      const groups = rows.map(groupOf);
+      assert.deepEqual(groups, [...groups].sort((a, b) => a - b), view.id);
+      // Within Waiting on you, a video waiting for her answer comes first, as the guide says them.
+      const waiting = rows.filter((row) => row.views.includes("waiting")).map((row) => row.stage.id === "waiting");
+      assert.deepEqual(waiting, [...waiting].sort((a, b) => Number(b) - Number(a)), view.id);
+    }
+    assert.ok(new Set(line.videos.map(groupOf)).size >= 4, "the world reaches four lifecycle views");
+    t.done();
+  });
+
+  it("puts a row in its Mac's view by local.on, else imported.on", async () => {
+    const t = setup(); manyVideos(t, 3);
+    const keptHere = elsewhere(t, "e-20261210-b10010", "10", { imported: "Sallie's laptop", local: MAC });
+    const keptThere = elsewhere(t, "e-20261211-b10011", "11", { imported: MAC, local: "Sallie's laptop" });
+    const importedThere = elsewhere(t, "e-20261212-b10012", "12", { imported: "Sallie's laptop" });
+    const { line } = await libraryOn(t);
+    const macs = line.views.filter((view) => view.id.startsWith("mac:"));
+    assert.deepEqual(macs.map(({ id, words, count }) => ({ id, words, count })), [{ id: "mac:mac-studio", words: "This Mac", count: 4 }, { id: "mac:sallie-s-laptop", words: "Sallie's laptop", count: 2 }]);
+    const byId = Object.fromEntries(line.videos.map((v) => [v.id, v]));
+    assert.deepEqual([keptHere, keptThere, importedThere].map((e) => [byId[e.record.id].views.at(-1), byId[e.record.id].mac]), [["mac:mac-studio", "This Mac"], ["mac:sallie-s-laptop", "Sallie's laptop"], ["mac:sallie-s-laptop", "Sallie's laptop"]]);
+    // A video kept on another Mac is not this Mac's to change: never in Waiting on you, and no button.
+    const there = byId[keptThere.record.id];
+    assert.deepEqual([there.here, there.stage.view, there.button], [false, "progress", null]);
+    assert.equal(byId[keptHere.record.id].here, true);
+    t.done();
+  });
+
+  it("says the guide's sentence word for word, with the library's name", async () => {
+    const t = setup(); manyVideos(t, 20);
+    clientWorld(t);
+    const { line } = await libraryOn(t);
+    const ctx = contextFor({ ...t.ctx.deps, settings: lightOf(t) });
+    const pass = guidePass(ctx, { note: false, whole: true });
+    const notes = readGuideNotes(t.home);
+    let compared = 0;
+    for (const item of pass.items.filter((one) => one.record)) {
+      const row = line.videos.find((video) => video.id === item.record.id);
+      const next = nextFor({ ...item.facts, name: row.name }, notes, ctx.now());
+      assert.deepEqual(row.next, { text: next.text, after: next.after || "" }, row.name);
+      assert.equal(row.stage.id, next.stage, row.name);
+      compared += 1;
+    }
+    assert.ok(compared >= 15, `${compared} rows compared`);
+    assert.ok(line.videos.some((video) => video.next.after), "a row with an after: BRIMM Ops' step");
+    t.done();
+  });
+
+  it("gives a finished video the done stage in Handed off", async () => {
+    const t = setup(); manyVideos(t, 5);   // the 5th is handed off
+    writeGuideNotes(t.home, { version: 1, handoffs: {}, finished: { [idOf(4)]: "2026-10-20T09:00:00-05:00" } });
+    const { line } = await libraryOn(t);
+    const row = line.videos.find((video) => video.id === idOf(4));
+    assert.deepEqual(row.stage, { id: "done", words: "Done", view: "handed" });
+    assert.deepEqual(row.next, { text: "Talk 5 is done: nothing is left to do for it.", after: "" });
+    assert.ok(row.views.includes("handed"));
+    assert.equal(row.button, null);
+    assert.ok(row.trail.every((step) => step.state === "done"), JSON.stringify(row.trail));
+    assert.equal(row.line, "Done · finished video");
+    t.done();
+  });
+
+  it("gives one Mac view, one id and one count for one Mac spelled two ways", async () => {
+    const t = setup();
+    // Episodes are read newest first by name: the 13th's spelling is the first seen.
+    elsewhere(t, "e-20261213-b10013", "13", { imported: "Sallie's laptop" });
+    elsewhere(t, "e-20261212-b10012", "12", { imported: "Sallie’s laptop" });
+    const { line } = await libraryOn(t);
+    const macs = line.views.filter((view) => view.id.startsWith("mac:"));
+    assert.deepEqual(macs.map(({ id, words, count }) => ({ id, words, count })), [{ id: "mac:mac-studio", words: "This Mac", count: 0 }, { id: "mac:sallie-s-laptop", words: "Sallie's laptop", count: 2 }]);
+    assert.deepEqual(line.videos.map((video) => [video.mac, video.views.at(-1)]), [["Sallie's laptop", "mac:sallie-s-laptop"], ["Sallie's laptop", "mac:sallie-s-laptop"]]);
     t.done();
   });
 });

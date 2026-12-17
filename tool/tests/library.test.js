@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { REEL_KIT_STATES } from "../guide.js";
-import { FOLDER_NAME, LIFECYCLE, ROLES, RUNNABLE, STAGES, TRAILS, VIEWS, WORDS, buttonOf, isLibraryGated, lengthWords, lineOf, mayRun, nameOf, placeOf, stageOf, tileOf, trailFor, unreadName } from "../library.js";
+import { FOLDER_NAME, KINDS, LIFECYCLE, ROLES, RUNNABLE, STAGES, TRAILS, VIEWS, WORDS, buttonOf, countsOf, dropKey, isLibraryGated, kindWords, lengthWords, lineOf, macViewId, macViews, mayRun, nameOf, orderRows, placeOf, stageOf, tileOf, trailFor, unreadName, viewsOf } from "../library.js";
 import { statusFileName } from "../settings.js";
 import { newPlannedEpisode } from "../episode.js";
 
@@ -472,5 +472,75 @@ describe("the plan and the spec say the drop folder's rule the code keeps", () =
     assert.ok(spec.split("only while nothing but dotfiles is in the drop folder").length - 1 >= 2, "5.4's table and the settled call 3");
     const appendix = spec.slice(spec.indexOf("## Appendix A"));
     for (const line of [WORDS.dropWaiting(1), WORDS.dropItems(1), "<n> items are waiting in your drop folder."]) assert.ok(appendix.includes(`"${line}"`), line);
+  });
+});
+
+// Task 10: which views a row is in, their counts, the order of the list, each Mac's view, a drop file's key and the kind's words.
+describe("the views", () => {
+  /** A row as libraryRows builds it, as far as the views need it: its stage, whether it is a session's, and (for orderRows) when it came. */
+  const row = (id, over = {}) => ({ name: `Video ${id}`, session: false, at: 0, ...over, stage: stageOf(id, over.stage || {}) });
+
+  it("puts a row in its stage's lifecycle view, Sessions for a session's, All, and its Mac's", () => {
+    assert.deepEqual(viewsOf(row("exported"), "Mac Studio"), ["waiting", "all", "mac:mac-studio"]);
+    assert.deepEqual(viewsOf(row("session-choice", { session: true }), "Sallie's laptop"), ["waiting", "sessions", "all", "mac:sallie-s-laptop"]);
+    assert.deepEqual(viewsOf(row("in-app", { stage: { otherMac: "Sallie's laptop" } }), "Sallie's laptop"), ["progress", "all", "mac:sallie-s-laptop"]);
+    assert.deepEqual(viewsOf(row("done")), ["handed", "all"], "no Mac: no Mac view");
+    // A stage with no lifecycle view (made by a newer Studio, from before the card) is in All and its Mac's view alone.
+    assert.deepEqual(viewsOf(row("newer"), "Mac Studio"), ["all", "mac:mac-studio"]);
+    for (const id of Object.keys(STAGES)) assert.ok(viewsOf(row(id)).filter((v) => LIFECYCLE.includes(v)).length <= 1, id);
+  });
+
+  it("counts each view's rows", () => {
+    const rows = [row("exported"), row("waiting"), row("session-choice", { session: true }), row("in-app")].map((r) => ({ ...r, views: viewsOf(r, "Mac Studio") }));
+    assert.deepEqual(countsOf(rows), { waiting: 3, progress: 1, sessions: 1, all: 4, "mac:mac-studio": 4 });
+    assert.deepEqual(countsOf([]), {});
+  });
+
+  it("gives one Mac view for one Mac spelled two ways, This Mac first, each other by its first spelling as Studio speaks it", () => {
+    assert.equal(macViewId("Sallie's laptop"), macViewId("Sallie’s laptop"));
+    assert.equal(macViewId("Mac Studio"), "mac:mac-studio");
+    assert.deepEqual(macViews(["Sallie’s laptop", "Mac Studio", "Sallie's laptop", "Jason's MacBook", ""], "Mac Studio"), [
+      { id: "mac:mac-studio", words: "This Mac" }, { id: "mac:sallie-s-laptop", words: "Sallie’s laptop" }, { id: "mac:jason-s-macbook", words: "Jason's MacBook" }
+    ]);
+    // This Mac always has its view, even with nothing on it; another Mac is said as Studio speaks it.
+    assert.deepEqual(macViews([], "Sallie's laptop"), [{ id: "mac:sallie-s-laptop", words: "This Mac" }]);
+    assert.deepEqual(macViews(["Mac Studio"], "Sallie's laptop")[1], { id: "mac:mac-studio", words: "the Mac Studio" });
+    assert.deepEqual(macViews(["Sallie’s laptop"], "Sallie's laptop"), [{ id: "mac:sallie-s-laptop", words: "This Mac" }], "this Mac spelled the other way is this Mac");
+  });
+
+  it("orders rows by lifecycle view in sidebar order, then as the guide orders them", () => {
+    const rows = [
+      row("done", { name: "D", at: 5 }), row("in-app", { name: "P1", at: 1 }), row("exported", { name: "W1", at: 1 }),
+      row("waiting", { name: "W0", at: 0 }), row("film", { name: "Pl", at: 9 }), row("newer", { name: "N", at: 9 }),
+      row("in-app", { name: "P2", at: 3 }), row("exported", { name: "W2", at: 3 }), row("exported", { name: "W3", at: 3 })
+    ];
+    // Waiting on you, In progress, Handed off, Planned, then a row in no lifecycle view; in each, waiting for her answer first, then newest,
+    // then by name.
+    assert.deepEqual(orderRows(rows).map((r) => r.name), ["W0", "W2", "W3", "W1", "P2", "P1", "D", "Pl", "N"]);
+    assert.deepEqual(rows.map((r) => r.name)[0], "D", "the rows given are not changed");
+  });
+});
+
+describe("a drop file's key and the kind's words", () => {
+  it("keys a drop file by its device and inode alone: 12 hex characters, the same for the same file", () => {
+    const key = dropKey({ dev: 16777230, ino: 123456 });
+    assert.match(key, /^[0-9a-f]{12}$/);
+    assert.equal(dropKey({ dev: 16777230, ino: 123456 }), key);
+    assert.notEqual(dropKey({ dev: 16777230, ino: 123457 }), key);
+    assert.notEqual(dropKey({ dev: 1, ino: 123456 }), key);
+  });
+
+  it("words each kind, and leaves out one it does not know", () => {
+    assert.deepEqual(Object.keys(KINDS).sort(), ["finished", "raw", "session", "short video"]);
+    assert.equal(kindWords("short video"), "Short video");
+    for (const kind of [null, undefined, "", "planned", "no-such-kind"]) assert.equal(kindWords(kind), "", String(kind));
+    // In a row's line, after the stage: in lower case, as the spec's line says it ("Exported · found in Downloads · short video").
+    assert.equal(kindWords("raw", { inLine: true }), "raw video");
+    for (const kind of Object.keys(KINDS)) {
+      assert.ok(ENGINE.has(kindWords(kind)), `"${kindWords(kind)}" is in the approval list`);
+      assert.ok(ENGINE.has(kindWords(kind, { inLine: true })), `"${kindWords(kind, { inLine: true })}" is in the approval list`);
+    }
+    // Another Mac's view, by its name as Studio speaks it.
+    assert.ok(ENGINE.has("<Mac>"), "another Mac's view");
   });
 });
