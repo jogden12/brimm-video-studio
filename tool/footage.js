@@ -93,13 +93,16 @@ export function plannedOffers(records, { picture = false, sound = true, machine 
     .map(({ record }) => ({ record, option: (aVoice ? voiceoverOption : footageOption)(shownName(record)) }));
 }
 
+/** No folder of Episodes set aside: what every call but the library's gives (episodesIn's `skip`), as finish.js has it. */
+const NO_SKIP = new Set();
+
 /** The episodes in Episodes, each as { name, folder, record }, by the record in force of each: the newest whole record, read past any
     conflicted copy Dropbox has kept, as plan.js reads the plans. An episode with no whole record, one a newer brimm-video wrote and a name
     that starts with a dot (the folder of the import's status files) are passed over. [] when Episodes cannot be read. With `newer`, one a newer
     brimm-video wrote is listed too, flagged `newer: true`, its record as this brimm-video can read it (the id, the rev and little more): it is
     for a caller that makes something of a part and must know of one it cannot use (partsOf). A folder whose name is in `skip` (partsReader's) is
     passed over too, and nothing of it is read. */
-function episodesIn(root, { newer = false, skip = new Set() } = {}) {
+function episodesIn(root, { newer = false, skip = NO_SKIP } = {}) {
   const episodes = episodesFolder(root);
   let names = [];
   try {
@@ -150,7 +153,7 @@ function partsAmong(episodes, id) {
     of `guide … tell` (every 15): a plan each reading every record of Episodes would make the cost of a pass the plans' number of times as much.
     It is made for a pass and let go of with it, so that the next pass looks again. The folders named in `skip` (the library's pass, edit.js
     guidePass: one with a record Dropbox has not brought whole to this Mac) are not read, and none of them is a part. */
-export function partsReader(root, { skip = new Set() } = {}) {
+export function partsReader(root, { skip = NO_SKIP } = {}) {
   let episodes = null;
   return (id) => partsAmong((episodes ??= episodesIn(root, { skip })), id);
 }

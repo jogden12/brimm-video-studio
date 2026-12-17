@@ -652,7 +652,8 @@ async function leaveGateResult(ctx, found, command, lock) {
     With `note: false` (the library's pass, guidePass) nothing is written: a session after all is not noted (noteSessionsAfterAll).
     With `whole: true` every record file of the folder is first asked whether Dropbox has brought it whole to this Mac (recordsWhole),
     and when one is not, { name, folder, arriving: true } is given and nothing of it is read; its `held` then reads Episodes past every
-    folder such a record is in (arrivingIn), unless `links` are given. */
+    folder such a record is in (arrivingIn), unless `links` are given. While any folder is so set aside (finish.js linksOf, `skipped`), an
+    answered video is held: one of its versions may be in it, a session, and it is read as one cannot tell, fail closed. */
 function episodeAt(ctx, name, links = null, { note = true, whole = false } = {}) {
   const folder = join(ctx.episodes, name);
   if (whole && !recordsWhole(ctx, folder)) return { name, folder, arriving: true };
@@ -669,12 +670,17 @@ function episodeAt(ctx, name, links = null, { note = true, whole = false } = {})
     get held() {
       if (held === undefined) {
         const shaped = records.filter(recordShaped);
-        held = !newer && !shaped.some(gated) && shaped.some((r) => recordKind(r) !== null && (links || (links = linksOf(ctx.root, whole ? { skip: arrivingIn(ctx) } : {}))).sessionsBeside(r, folder).length > 0);
+        links = links || linksOf(ctx.root, whole ? { skip: arrivingIn(ctx) } : {});
+        // While a folder is set aside (`links.skipped`), any answered video may be a version of what it holds: held, fail closed.
+        held = !newer && !shaped.some(gated) && shaped.some((r) => recordKind(r) !== null && (links.skipped || links.sessionsBeside(r, folder).length > 0));
       }
       return held;
     }
   };
 }
+
+/** episodeAt, for the tests that reach its `whole` (edit-library.test.js); nothing else calls it so. */
+export { episodeAt as episodeAtForTest };
 
 /** Whether every record file in the episode folder `folder` that readEpisode or episodeAt may read is whole on this Mac (`ctx.isWhole`),
     and not a placeholder Dropbox would have to bring down to be read (spec 2026-12-16, 5.2 "Online-only"): its numbered record files and
@@ -7081,7 +7087,8 @@ function guideItems(ctx) {
     look for the episode that holds a dropped video (filing.js holdingEpisode). */
 export function guidePass(ctx, { note = true, whole = false } = {}) {
   const names = folders(ctx);
-  const skip = whole ? arrivingIn(ctx) : new Set();
+  // Set aside from the one listing of Episodes the pass goes through, so that the two cannot disagree.
+  const skip = whole ? new Set(names.filter((name) => !recordsWhole(ctx, join(ctx.episodes, name)))) : new Set();
   const notes = readGuideNotes(ctx.home);
   // Whether Reel Kit is set up here, read once for the pass (spec 2026-12-10, the Reel Kit offer).
   const kitReady = kitReadyOf(ctx);

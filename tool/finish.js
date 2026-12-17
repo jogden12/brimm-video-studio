@@ -328,7 +328,8 @@ const heldSession = (record) => kindOf(record) !== null && gated(record);
       episode left out by its id. Episodes are grouped so once, the first time it is asked;
     - `sessionsBeside(record, folder)`: those of them that hold a session not cleared (holdsSession). A video one of whose versions
       does is held as a session (edit.js), fail closed, until it is answered as one itself or that mark is cleared.
-    The folders named in `skip` (viewOf) are read as if they were not in Episodes yet: none of their records is read. */
+    The folders named in `skip` (viewOf) are read as if they were not in Episodes yet: none of their records is read. `skipped` says
+    whether any is named, for a caller that must then fail closed (edit.js episodeAt's `held`): one of them may hold a session. */
 export function linksOf(root, { skip = NO_SKIP } = {}) {
   const view = viewOf(root, { skip });
   const through = (id) => view.all().filter((one) => one.record && walk(view, one.record, one.folder).chain.some((link) => link.record.id === id));
@@ -365,7 +366,8 @@ export function linksOf(root, { skip = NO_SKIP } = {}) {
     handedOffThrough: (id) => through(id).filter((one) => handedOff(one.folder, one.record)),
     holdsSession,
     besideOf,
-    sessionsBeside: (record, folder) => besideOf(record, folder).filter(holdsSession)
+    sessionsBeside: (record, folder) => besideOf(record, folder).filter(holdsSession),
+    skipped: skip.size > 0
   };
 }
 
