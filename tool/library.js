@@ -580,7 +580,8 @@ export function notesOf({ dropUnreadable = false, finding = null, switchName = "
     cannot be read (episodesUnreadable, by its error's code) and anything else, said by its code alone as edit.js says it (stopped): none names a
     folder. And a row's details' (plan L1 Task 11): the foot's Play, a file's Show in Finder, and the BRIMM OPS section's note of how many of
     BRIMM Ops' steps she told the guide are done (opsNote), drafted for Jason's approval. And the Next box of a record that can't be read
-    (askJason, Appendix A's "Ask Jason."; plan L1 Task 12): one a newer Studio made has none. */
+    (askJason, Appendix A's "Ask Jason."; plan L1 Task 12): one a newer Studio made has none. And what `reveal` and `which --copy-only` reply
+    while a folder of Episodes still arrives (stillArriving). */
 export const WORDS = Object.freeze({
   talk: (name) => `What's next for “${name}”?`,
   openIn: (name) => `Open “${name}” in HyperFrames`,
@@ -608,4 +609,7 @@ export const WORDS = Object.freeze({
   // What `library fetch` replies when it could not bring a record still arriving down from Dropbox (5.2 "Online-only"; plan L1 Task 13). The
   // window shows it on the row until its next look, which tries again.
   fetchFailed: "Couldn't bring this from Dropbox yet",
+  // What `reveal` and `which --copy-only` reply for an answered video while a folder of Episodes is still arriving from Dropbox (edit.js unsureNow):
+  // that folder may hold a version of it, a session, so nothing of it is shown until the folder is whole.
+  stillArriving: "Dropbox is still bringing a video's record to this Mac: try again in a moment.",
 });

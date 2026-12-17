@@ -663,8 +663,11 @@ async function leaveGateResult(ctx, found, command, lock) {
     With `note: false` (the library's pass, guidePass) nothing is written: a session after all is not noted (noteSessionsAfterAll).
     With `whole: true` every record file of the folder is first asked whether Dropbox has brought it whole to this Mac (recordsWhole),
     and when one is not, { name, folder, arriving: true } is given and nothing of it is read; its `held` then reads Episodes past every
-    folder such a record is in (arrivingIn), unless `links` are given. While any folder is so set aside (finish.js linksOf, `skipped`), an
-    answered video is held: one of its versions may be in it, a session, and it is read as one cannot tell, fail closed. */
+    folder such a record is in (arrivingIn), unless `links` are given. `held` is only ever what the records read prove: a folder set aside
+    proves nothing, so the guide's stage stays its own. `unsure` is what the library fails closed on instead: while any folder is so set aside
+    (finish.js linksOf, `skipped`), an answered video that nothing read holds as a session, and that the gate does not hold, may be a version of
+    what that folder holds, a session, and cannot be told; the library then gates it and names it by its label (edit.js libraryRow), and
+    `reveal` and `which --copy-only` refuse it until the folder is whole (unsureNow). Like `held`, it is false for one a newer brimm-video wrote. */
 function episodeAt(ctx, name, links = null, { note = true, whole = false } = {}) {
   const folder = join(ctx.episodes, name);
   if (whole && !recordsWhole(ctx, folder)) return { name, folder, arriving: true };
@@ -676,16 +679,21 @@ function episodeAt(ctx, name, links = null, { note = true, whole = false } = {})
   const newer = read.newer ? read.record : past && past.newer ? past.record : null;
   if (note) noteSessionsAfterAll(ctx, records);
   let held;
+  let unsure;
+  const shaped = () => records.filter(recordShaped);
+  const linked = () => (links = links || linksOf(ctx.root, whole ? { skip: arrivingIn(ctx) } : {}));
+  // An answered video that the gate does not hold, and that no newer brimm-video wrote: the only one `held` or `unsure` can be.
+  const answered = () => !newer && !shaped().some(gated) && shaped().some((r) => recordKind(r) !== null);
   return {
     name, folder, read, inForce, records, newer,
     get held() {
-      if (held === undefined) {
-        const shaped = records.filter(recordShaped);
-        links = links || linksOf(ctx.root, whole ? { skip: arrivingIn(ctx) } : {});
-        // While a folder is set aside (`links.skipped`), any answered video may be a version of what it holds: held, fail closed.
-        held = !newer && !shaped.some(gated) && shaped.some((r) => recordKind(r) !== null && (links.skipped || links.sessionsBeside(r, folder).length > 0));
-      }
+      if (held === undefined) held = answered() && shaped().some((r) => recordKind(r) !== null && linked().sessionsBeside(r, folder).length > 0);
       return held;
+    },
+    get unsure() {
+      // While a folder is set aside (`links.skipped`), any answered video may be a version of what it holds: unsure, fail closed.
+      if (unsure === undefined) unsure = !this.held && answered() && Boolean(linked().skipped);
+      return unsure;
     }
   };
 }
@@ -6298,13 +6306,16 @@ const OWN_FILE = "Its copy could not be made, so it opened under its file's name
     not opened at all: cantOpen (design 2026-10-26, section 1, "What brimm-video opens and shows").
     `--copy-only`, as the library window's Play runs it (library window design 5.2, 5.4): only the copy is ever opened. Where `which`
     alone would open the video's own file, on any Mac, nothing is opened and cantOpen is said; and the video is named as the library
-    names it (library.js nameOf), a session by its label even once its mark is cleared. */
+    names it (library.js nameOf), a session by its label even once its mark is cleared. While a folder of Episodes is still arriving, an
+    answered video the library does not hold as gated is refused, in library.js WORDS.stillArriving (unsureNow), as the library is unsure of it. */
 export async function whichCommand(ctx, rest) {
   const { words, flags } = flagsOf(rest, []);
   const copyOnly = Boolean(flags["copy-only"]);
   const got = episodeFor(ctx, words, { newerEnds: 1 });
   if (!got.found) return got.code;
   const { found, record } = got;
+  // The window's Play of an answered video waits while a folder of Episodes still arrives, as the library is unsure of it (unsureNow).
+  if (copyOnly && !isLibraryGated(record, { held: Boolean(found.held), part: isPart(record) }) && unsureNow(ctx, found, record)) return refuse(ctx, LIBRARY_WORDS.stillArriving);
   const name = copyOnly ? nameOf({ kind: "video", record, held: Boolean(found.held) }) : namedAs(found, record);
   const video = recordingAt(ctx, { folder: found.folder, record });
   const here = ctx.isWhole(video);
@@ -6335,6 +6346,11 @@ export async function whichCommand(ctx, rest) {
   ctx.say(`Opened ${name} in QuickTime Player on this Mac.${opened ? "" : ` ${OWN_FILE}`}${here ? "" : ` ${ONLINE_ONLY}`}`);
   return 0;
 }
+
+/** Whether the library is unsure of the answered video `record` of the episode `found` (findEpisode's), as episodeAt's `unsure` is: it is not
+    held beside a session, the gate does not hold it, and another folder of Episodes than its own has a record that is not whole on this Mac
+    (arrivingIn), which may hold a version of it, a session. Its own record findEpisode has read. */
+const unsureNow = (ctx, found, record) => !found.held && !gated(record) && recordKind(record) !== null && [...arrivingIn(ctx)].some((name) => name !== found.name);
 
 /** HELP's lines for `command`: from its "  node edit.js <command> " line to the next command's. */
 function helpOf(command) {
@@ -6368,6 +6384,8 @@ const REVEALS = Object.freeze({
     - It is in no gate list, so the gate refuses every video it holds, in its own words (as `free`).
     - It refuses, too, every record the library holds as gated (library.js isLibraryGated), which the gate lets through: a session, cleared or
       not, in NOT_FOR_SESSION's words; a video held beside a session in HELD's; any other in the gate's. Nothing of such a video is shown.
+    - While a folder of Episodes is still arriving, it refuses any other answered video too, in library.js WORDS.stillArriving (unsureNow): the
+      library is unsure of it, and shows nothing of it until the folder is whole.
     - It names the video as the library does (library.js nameOf), and says only what it showed: never a path.
     - A role it does not know, more words or a flag say its lines of HELP and end with 2. A file the record does not have, or one not on this
       Mac, is refused, by what it is. */
@@ -6383,6 +6401,7 @@ async function reveal(ctx, rest) {
   const { found, record } = got;
   const held = Boolean(found.held);
   if (isLibraryGated(record, { held, part: isPart(record) })) return refuse(ctx, isSessionRecord(record) ? NOT_FOR_SESSION : held ? HELD : gateFor("reveal", record) || NOT_FOR_SESSION);
+  if (unsureNow(ctx, found, record)) return refuse(ctx, LIBRARY_WORDS.stillArriving);
   const name = nameOf({ kind: "video", record, held });
   const { what, path: pathOf, video } = REVEALS[role];
   const path = pathOf(ctx, found, record);
@@ -7156,7 +7175,8 @@ function guideItems(ctx) {
 
 /** The guide's pass, as guideItems reads it, with what it passes over handed back, for the library window (spec 2026-12-16, 5.2): { items,
     skipped, arriving, drops, old, dropUnreadable, access, finding, notes, downloads }. `items`, `old` and `access` are guideItems'; an item of Episodes also has
-    `held`, whether it is held beside a session (episodeAt's), which the library names it by; `drops` are the videos in the drop folders
+    `held`, whether it is held beside a session (episodeAt's), and `unsure`, whether a folder set aside may hold it so (episodeAt's), which the
+    library names and gates it by; `drops` are the videos in the drop folders
     (guideDrops), and `dropUnreadable` whether this Mac's own cannot be looked in; `notes` are her notes on this Mac, read once for the pass.
     `skipped` is each episode the guide passes over, once, as { e, record, why }: `e` as episodeAt reads it and `record` its record in force,
     `why` "newer" (a newer brimm-video wrote it), "archived", "left" (she left it alone), "part" (footage for a plan), "before-card" (from
@@ -7215,7 +7235,7 @@ export function guidePass(ctx, { note = true, whole = false } = {}) {
     const facts = { ...guideFacts(ctx, e, links, rates, notes, downloads, footageIn), kitReady };
     // A plan that has a part which shows a client says, after its step, which are waiting for the client's agreement.
     const waiting = facts.planned && Array.isArray(facts.planned.waiting) ? facts.planned.waiting.map((label) => `${label} shows a client: it stays out until you say "the client agreed".`) : [];
-    const item = { facts, next: nextFor(facts, notes, ctx.now()), folder: e.folder, record: r, held: Boolean(e.held), also: [...waiting, ...(facts.checking ? [`${checkSentence(facts.checking)} ${ON_THE_CHECK}`] : []), ...(problemOf.has(r.id) ? [ORIGINALS_PROBLEM(facts.name)] : []), ...(listsOriginal(r) && recordingHeld(links, { folder: e.folder, record: r }) ? [ORIGINALS_SESSION(heldName(r))] : [])] };
+    const item = { facts, next: nextFor(facts, notes, ctx.now()), folder: e.folder, record: r, held: Boolean(e.held), unsure: Boolean(e.unsure), also: [...waiting, ...(facts.checking ? [`${checkSentence(facts.checking)} ${ON_THE_CHECK}`] : []), ...(problemOf.has(r.id) ? [ORIGINALS_PROBLEM(facts.name)] : []), ...(listsOriginal(r) && recordingHeld(links, { folder: e.folder, record: r }) ? [ORIGINALS_SESSION(heldName(r))] : [])] };
     items.push(item);
     episodeOf.set(item, e);
   }
@@ -7312,8 +7332,11 @@ function libraryRow(ctx, item, { notes, now, folders, downloads, partsOf = new M
   const keeper = keeperOf(item);
   const plan = !drop && isPlannedRecord(record);
   const held = !drop && item.held === true;
-  const name = drop ? nameOf({ kind: "drop", video: facts.source.file, bytes: facts.source.bytes }) : nameOf({ kind: plan ? "plan" : "video", record, held });
-  const gated = drop || isLibraryGated(record, { held });
+  // A video a folder still arriving may hold as a session (episodeAt's `unsure`): gated and named as one held beside a session, fail closed,
+  // while its stage, its views and its tile stay its own; it is no session, and its button only copies Talk to Claude's sentence.
+  const unsure = !drop && !held && item.unsure === true;
+  const name = drop ? nameOf({ kind: "drop", video: facts.source.file, bytes: facts.source.bytes }) : nameOf({ kind: plan ? "plan" : "video", record, held: held || unsure });
+  const gated = drop || isLibraryGated(record, { held: held || unsure });
   const session = !drop && (isSessionRecord(record) || held);
   const said = { ...facts, name };
   const next = nextFor(said, notes, now);
@@ -7348,7 +7371,7 @@ function libraryRow(ctx, item, { notes, now, folders, downloads, partsOf = new M
       name,
       gated,
       session,
-      tile: tileOf({ gated, session, seconds }),
+      tile: tileOf({ gated: gated && !unsure, session, seconds }),
       kind: kindWords(kind),
       seconds,
       bytes: drop ? finiteOr(facts.source.bytes) : bytes,
@@ -7359,7 +7382,7 @@ function libraryRow(ctx, item, { notes, now, folders, downloads, partsOf = new M
       line: lineOf({ stage: stage.words, kind: kindWords(kind, { inLine: true }) }),
       next: next.done ? { text: videoLines({ facts: said, next })[0], after: "" } : { text: next.text, after: next.after || "" },
       trail: trailFor(plan ? "plan" : kind === "session" ? "session" : "video", LIBRARY_STAGES[stage.id].at),
-      button: older ? null : buttonOf(id, { id: drop ? null : record.id, name, gated, session, here: !otherMac, otherMac, lead, record: drop ? null : record }),
+      button: older ? null : unsureButton(unsure, name, buttonOf(id, { id: drop ? null : record.id, name, gated, session, here: !otherMac, otherMac, lead, record: drop ? null : record })),
       actions: details.actions,
       views: viewsOf({ stage, session }, keeper),
       files: details.files,
@@ -7371,6 +7394,10 @@ function libraryRow(ctx, item, { notes, now, folders, downloads, partsOf = new M
     }
   };
 }
+
+/** The button of a row the library is unsure of (episodeAt's `unsure`): Talk to Claude's sentence, naming it as the row does, where its stage
+    gives one; none where it gives none. Any other row's is `button` as it is. */
+const unsureButton = (unsure, name, button) => (unsure && button ? { do: "say", label: "Talk to Claude", say: LIBRARY_WORDS.talk(name) } : button);
 
 /** The details of a row the library shows nothing more of: a drop file, and what the library lists of a record it cannot read. */
 const NO_DETAILS = Object.freeze({ actions: [], files: [], projects: [], reelKit: [], ops: null });
@@ -7579,9 +7606,10 @@ function arrivingKey(ctx, folder) {
 /** A row the guide gives no item of (plan L1 Task 12), built field by field in libraryRow's order, at one of library.js's stages (`stage`, its
     id): a video left alone, one from before the card, a record a newer Studio made, one that can't be read and one still arriving from Dropbox.
     `record` is the one its kind, length, size and day are read from, or null when none may be (a newer Studio's, whose fields this one cannot
-    read; none at all); `otherMac` the Mac that keeps it when that is not this one; `next` its Next box's sentence ("" when nothing of it is
+    read; none at all); `plain` whether its tile is the plain one of a gated row (its length's for a row gated only while a folder arrives);
+    `otherMac` the Mac that keeps it when that is not this one; `next` its Next box's sentence ("" when nothing of it is
     hers to do); `trail` its trail's kind. It has no button. Gives { at, keeper, folder, row }, as libraryRow does. */
-function ownRow({ id = null, key, name, gated = true, session = false, record = null, stage: stageId, otherMac = "", keeper = "", next = "", trail = "video", details = NO_DETAILS, problem = null, at = 0, folder = "" }) {
+function ownRow({ id = null, key, name, gated = true, plain = gated, session = false, record = null, stage: stageId, otherMac = "", keeper = "", next = "", trail = "video", details = NO_DETAILS, problem = null, at = 0, folder = "" }) {
   const stage = stageOf(stageId, otherMac ? { otherMac } : {});
   const { kind, seconds, bytes, recorded } = record ? videoFieldsOf(record) : { kind: null, seconds: null, bytes: null, recorded: null };
   return {
@@ -7590,7 +7618,7 @@ function ownRow({ id = null, key, name, gated = true, session = false, record = 
     folder,
     row: {
       id, key, name, gated, session,
-      tile: tileOf({ gated, session, seconds }),
+      tile: tileOf({ gated: plain, session, seconds }),
       kind: kindWords(kind),
       seconds, bytes, recorded,
       mac: "",
@@ -7633,15 +7661,18 @@ function passedOverRows(ctx, pass, { notes, now, folders, downloads, partsOf, kn
     } else if (s.why === "left" || s.why === "before-card") {
       const r = s.record;
       const held = Boolean(s.e.held);
+      // Named and gated as libraryRow does one a folder still arriving may hold as a session (episodeAt's `unsure`).
+      const unsure = !held && Boolean(s.e.unsure);
       const there = keptOn(ctx, s.e);
       const plan = isPlannedRecord(r);
-      const name = nameOf({ kind: plan ? "plan" : "video", record: r, held });
-      const gated = isLibraryGated(r, { held });
+      const name = nameOf({ kind: plan ? "plan" : "video", record: r, held: held || unsure });
+      const gated = isLibraryGated(r, { held: held || unsure });
+      const plain = isLibraryGated(r, { held });
       const session = isSessionRecord(r) || held;
       const facts = { handoff: null, reelKit: [] };
       const details = there ? otherMacDetails({ facts, gated, label: name }, r, there) : libraryDetails(ctx, { name: s.e.name, folder: s.e.folder, facts, gated, label: name }, r, { notes, downloads });
       const at = Date.parse(r.imported !== null && typeof r.imported === "object" ? r.imported.at : "");
-      rows.push(ownRow({ id: r.id, key: r.id, name, gated, session, record: r, stage: s.why === "left" ? "left-alone" : "before-card", otherMac: there, keeper: keeperOf({ record: r, facts: {} }), trail: plan ? "plan" : recordKind(r) === "session" ? "session" : "video", details, at: Number.isFinite(at) ? at : 0, folder: s.e.name }));
+      rows.push(ownRow({ id: r.id, key: r.id, name, gated, plain, session, record: r, stage: s.why === "left" ? "left-alone" : "before-card", otherMac: there, keeper: keeperOf({ record: r, facts: {} }), trail: plan ? "plan" : recordKind(r) === "session" ? "session" : "video", details, at: Number.isFinite(at) ? at : 0, folder: s.e.name }));
     } else if (s.why === "newer") {
       const id = typeof s.record.id === "string" && s.record.id !== "" ? s.record.id : null;
       const at = statOrNull(ctx, s.e.folder);
