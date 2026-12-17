@@ -102,14 +102,15 @@ if (( print_only )); then
   say "  5. Studio's five helpers, compiled with swiftc into node's bin."
   say "  6. Info.plist, with the feed and the update key's public half, checked with plutil."
   say "  7. The app's program, compiled with swiftc from the commit's Sources and linked to Sparkle."
-  if (( fake )); then say "  8. The stand-in engine in place of Studio's tool, with the real guide's page filled with sample details."; else say "  8. (No stand-in engine.)"; fi
+  say "  8. The library window's fonts, Bodoni Moda and Josefin Sans, from the commit's tool/brand/fonts into Contents/Resources/Fonts, and their licences."
+  if (( fake )); then say "  9. The stand-in engine in place of Studio's tool, with the real guide's page filled with sample details."; else say "  9. (No stand-in engine.)"; fi
   if (( sign )); then
-    say "  9. Each program under node, then Sparkle's parts in Sparkle's own order, then the app, signed with the hardened runtime as $identity."
+    say "  10. Each program under node, then Sparkle's parts in Sparkle's own order, then the app, signed with the hardened runtime as $identity."
   else
-    say "  9. Each program under node, then Sparkle's parts in Sparkle's own order, then the app, sealed ad hoc, for this Mac's tests only."
+    say "  10. Each program under node, then Sparkle's parts in Sparkle's own order, then the app, sealed ad hoc, for this Mac's tests only."
   fi
-  say "  10. The signature checked with codesign --verify --deep --strict."
-  say "  11. The zip, with ditto, without resource forks or extended attributes."
+  say "  11. The signature checked with codesign --verify --deep --strict."
+  say "  12. The zip, with ditto, without resource forks or extended attributes."
   say "Nothing was done."
   exit 0
 fi
@@ -168,7 +169,18 @@ swiftc -O -swift-version 5 -target arm64-apple-macos13.0 -module-cache-path $wor
   -Xlinker -rpath -Xlinker @executable_path/../Frameworks -o $built/Contents/MacOS/"BRIMM Video Studio" ${(o)sources} || stop "The app did not compile."
 chmod 755 $built/Contents/MacOS/"BRIMM Video Studio" || stop "The app's program could not be made runnable."
 
-# 8. The stand-in engine, which leaves nothing of Studio's tool but package.json (it marks tool/ as modules), and beside it the real
+# 8. The library window's fonts, from the commit's tool/brand/fonts, before step 9 can take tool/ away: Bodoni Moda (one variable
+# font, so its 600 file is the whole family) and Josefin Sans Regular and Medium, with their licences. Info.plist's
+# ATSApplicationFontsPath has macOS register them for the app alone.
+mkdir -p $res/Fonts || stop "The fonts' folder could not be made."
+for f in BodoniModa-normal-600.ttf JosefinSans-normal-400.ttf JosefinSans-normal-500.ttf; do
+  cp -X $tool/brand/fonts/$f $res/Fonts/$f || stop "The window's fonts could not be copied."
+done
+for f in OFL-bodoni-moda.txt OFL-josefin-sans.txt; do
+  cp -X $tool/brand/fonts/$f $res/Licenses/$f || stop "The fonts' licences could not be copied."
+done
+
+# 9. The stand-in engine, which leaves nothing of Studio's tool but package.json (it marks tool/ as modules), and beside it the real
 # guide's page, filled with sample details by the commit's own setup/guide.js before that is taken away.
 if (( fake )); then
   node $here/sample-guide.js $tool $version $build > $work/sample-guide.html || stop "The real guide's page could not be made with sample details."
@@ -179,7 +191,7 @@ if (( fake )); then
   say "This build's setup is a stand-in: it is for looking at the windows, and sets up nothing." > $res/FAKE-ENGINE.txt || stop "FAKE-ENGINE.txt could not be written."
 fi
 
-# 9. Signing, inside-out: every program and library under node first, sorted by path; then Sparkle's five parts, in the order
+# 10. Signing, inside-out: every program and library under node first, sorted by path; then Sparkle's five parts, in the order
 # Sparkle's own documentation signs them; then the app. Only files under node that can be programs or libraries are asked whether
 # they are Mach-O, as the spike's node-app.sh asks: npm's own thousands of JavaScript files are not. Node alone is given its
 # entitlements, and Sparkle's downloader alone keeps its own. Nothing is signed with --deep.
@@ -204,10 +216,10 @@ for f in ${(o)inside} $parts $built; do
   fi
 done
 
-# 10. The whole bundle's signature.
+# 11. The whole bundle's signature.
 codesign --verify --deep --strict --verbose=2 $built || stop "The signature did not check."
 
-# 11. The zip.
+# 12. The zip.
 ditto -c -k --norsrc --noextattr --keepParent $built $work/app.zip || stop "The zip could not be made."
 
 # Into --out: both go in under hidden names first, then the earlier pair is moved aside, the new pair renamed, and the earlier pair

@@ -1,6 +1,7 @@
 // studio-check: the tests' way into the app's Swift. `studio-check <command> …` prints one JSON value and a line feed and ends with
 // 0, or says why on stderr and ends with 2. Each command is one small function, and the switch at the end names them all: a later
 // task adds its own functions and cases and touches no other.
+import CoreText
 import Foundation
 import PDFKit
 
@@ -862,6 +863,42 @@ func checkTakeOverMarkDue(_ args: [String]) -> Never {
     emit(takeOverMarkDue(lastMarked: ageOf(words[0]), now: secondsOf(words[1])))
 }
 
+/// The weight `font` is drawn at: its 'wght' axis when it is a variable font, else its OS/2 table's weight class, else 0.
+func drawnWeight(_ font: CTFont) -> Int {
+    if let variation = CTFontCopyVariation(font) as? [NSNumber: NSNumber],
+        let weight = variation[NSNumber(value: LibraryType.weightAxis)]
+    {
+        return Int(weight.doubleValue.rounded())
+    }
+    guard let table = CTFontCopyTable(font, CTFontTableTag(kCTFontTableOS2), []) as Data?, table.count >= 6 else { return 0 }
+    return Int(table[table.startIndex + 4]) << 8 | Int(table[table.startIndex + 5])
+}
+
+/// fonts <folder>: registers each TTF in the folder for this process, as Info.plist's ATSApplicationFontsPath has macOS do for the
+/// app's Contents/Resources/Fonts, then, for each of the library window's kinds of type, the family, weight and size it resolves to,
+/// and whether its font is one from the folder (`fromFolder`), so that a font this Mac has of its own never passes for it.
+func checkFonts(_ args: [String]) -> Never {
+    let folder = URL(fileURLWithPath: exactly(1, args, "fonts")[0], isDirectory: true).resolvingSymlinksInPath()
+    guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { fail("fonts could not read the folder.") }
+    for name in names.sorted() where name.lowercased().hasSuffix(".ttf") {
+        // A second file with the same font (BodoniModa-normal-400.ttf and -600.ttf are one file) is refused as already there, which
+        // is no fault: what each kind resolves to is the check.
+        _ = CTFontManagerRegisterFontsForURL(folder.appendingPathComponent(name) as CFURL, .process, nil)
+    }
+    var answer: [String: Any] = [:]
+    for (kind, type) in LibraryType.all {
+        let font = type.font
+        let file = (CTFontCopyAttribute(font, kCTFontURLAttribute) as? URL)?.resolvingSymlinksInPath()
+        answer[kind] = [
+            "family": CTFontCopyFamilyName(font) as String,
+            "weight": drawnWeight(font),
+            "size": Int(CTFontGetSize(font).rounded()),
+            "fromFolder": file?.deletingLastPathComponent().path == folder.path
+        ]
+    }
+    emit(answer)
+}
+
 // MARK: The commands
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -930,5 +967,6 @@ case "take-over-next": checkTakeOverNext(rest)
 case "quit-act": checkQuitAct(rest)
 case "to-ask": checkToAsk(rest)
 case "take-over-mark-due": checkTakeOverMarkDue(rest)
+case "fonts": checkFonts(rest)
 default: fail("studio-check does not know the command \"\(command)\".")
 }

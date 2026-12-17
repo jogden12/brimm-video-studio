@@ -6,8 +6,10 @@ import SwiftUI
 /// The brand's colours: version 2.0 of The BRIMM's design system as it was on 15 Dec 2026 (navy is discontinued, Jason, 15 Dec 2026).
 /// They are kept here, in code, by decision: the app's windows do not read the design file (DESIGN-2026.md), as new projects do, and they
 /// change only with a release (docs/memory/decisions.md, "The style from one file"). Each role has a light and a dark value, chosen by the Mac's appearance, so the window reads in both. Each is an
-/// NSColor first, which the window's own background takes directly, and a SwiftUI Color made from it. The window keeps the system
-/// font on purpose: Bodoni Moda is for headlines on a page or a frame, and a utility window reads best in the Mac's own type.
+/// NSColor first, which the window's own background takes directly, and a SwiftUI Color made from it. The setup, repair, update and
+/// status screens keep the system font: they are a utility's, and read best in the Mac's own type. The library window alone takes
+/// the brand's type, Bodoni Moda for its two headings and Josefin Sans for every other word (`LibraryFont`), and the roles of the
+/// library window design's colour table (5.1), with Plum among the colours.
 enum Brand {
     static let evergreen = hex(0x173B32)
     static let pine = hex(0x314F45)
@@ -16,6 +18,7 @@ enum Brand {
     static let lilac = hex(0xE4DCEF)
     static let lavender = hex(0xB9A6D8)
     static let white = hex(0xFFFFFF)
+    static let plum = hex(0x675A7C)
 
     /// The colour `value`, as 0xRRGGBB in sRGB.
     static func hex(_ value: UInt32) -> NSColor {
@@ -63,6 +66,51 @@ enum Brand {
     static let sidebarMuted = Color(nsColor: sage)
     static let sidebarActive = Color(nsColor: pine)
     static let sidebarEdge = Color(nsColor: adaptive(light: .clear, dark: lavender))
+
+    // The library window's roles, light / dark, as the library window design's table gives them (5.1, "Colour"). The window's ground,
+    // its words and its muted words are the roles above.
+    /// The chosen view in the sidebar: a Lavender ground, or Pine in dark (its words are `text`).
+    static let chosenViewColor = adaptive(light: lavender, dark: pine)
+    static let chosenView = Color(nsColor: chosenViewColor)
+    /// The chosen row in the list: a Lilac ground, or Pine in dark (its words are `text`).
+    static let chosenRowColor = adaptive(light: lilac, dark: pine)
+    static let chosenRow = Color(nsColor: chosenRowColor)
+    /// Section labels and the trail's done steps: Plum, or Lavender in dark.
+    static let sectionLabelColor = adaptive(light: plum, dark: lavender)
+    static let sectionLabel = Color(nsColor: sectionLabelColor)
+    /// The Next box's ground: Evergreen, or Cream in dark.
+    static let nextGroundColor = adaptive(light: evergreen, dark: cream)
+    static let nextGround = Color(nsColor: nextGroundColor)
+    /// The Next box's words: Cream, or Evergreen in dark.
+    static let nextWordsColor = adaptive(light: cream, dark: evergreen)
+    static let nextWords = Color(nsColor: nextWordsColor)
+    /// A plain tile: Lilac, or Pine in dark.
+    static let tileColor = adaptive(light: lilac, dark: pine)
+    static let tile = Color(nsColor: tileColor)
+    /// A plain tile's words: Evergreen, or Cream in dark.
+    static let tileWordsColor = adaptive(light: evergreen, dark: cream)
+    static let tileWords = Color(nsColor: tileWordsColor)
+    /// The chosen row's tile: Plum, or Lavender in dark.
+    static let chosenTileColor = adaptive(light: plum, dark: lavender)
+    static let chosenTile = Color(nsColor: chosenTileColor)
+    /// The chosen tile's words: white, or Evergreen in dark.
+    static let chosenTileWordsColor = adaptive(light: white, dark: evergreen)
+    static let chosenTileWords = Color(nsColor: chosenTileWordsColor)
+    /// The 1px lines between the panes and around the FILES table: Lavender in both appearances.
+    static let lineColor = adaptive(light: lavender, dark: lavender)
+    static let line = Color(nsColor: lineColor)
+}
+
+/// The library window's type, each made from the font of `LibraryType` of the same name (LibraryType.swift), which studio-check
+/// resolves: Bodoni Moda Semibold only for the view's heading (28) and the chosen video's name (26), and Josefin Sans, Regular or
+/// Medium, for every other word. A label and a button are set in capitals with `LibraryType.labelTracking` and `buttonTracking`.
+enum LibraryFont {
+    static let heading = Font(LibraryType.heading.font)
+    static let name = Font(LibraryType.name.font)
+    static let ui = Font(LibraryType.ui.font)
+    static let small = Font(LibraryType.small.font)
+    static let label = Font(LibraryType.label.font)
+    static let button = Font(LibraryType.button.font)
 }
 
 /// The main button: white words on Evergreen (Evergreen on Lavender in dark), square, Pine (Lilac) while pressed, and at 45% when
