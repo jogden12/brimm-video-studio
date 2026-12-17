@@ -12,7 +12,7 @@ import { readSparklePin } from "../studio-app/sparkle.js";
 const STUDIO_APP = fileURLToPath(new URL("../studio-app/", import.meta.url));
 
 /** The Sources files studio-check is made from, in this order, when they are there. The app's own main.swift is never one of them. */
-const SOURCE_NAMES = ["Core.swift", "State.swift", "Flow.swift", "Agent.swift", "EngineClient.swift", "GuidePDF.swift", "Mover.swift", "Uninstall.swift", "Updates.swift", "Upkeep.swift", "TakeOver.swift", "LibraryType.swift"];
+const SOURCE_NAMES = ["Core.swift", "State.swift", "Flow.swift", "Agent.swift", "EngineClient.swift", "GuidePDF.swift", "Mover.swift", "Uninstall.swift", "Updates.swift", "Upkeep.swift", "TakeOver.swift", "LibraryType.swift", "Library.swift"];
 
 /** The library window's fonts and their licences, as build-app.sh copies them from the commit's tool/brand/fonts into
     Contents/Resources/Fonts and Contents/Resources/Licenses (library window design, 5.1, "Type"). The build test holds the bundle
@@ -91,7 +91,8 @@ export function checkerPath() {
  * is 0; a status-0 run whose stdout is not JSON throws an error that names the command and shows what it printed.
  */
 export function check(command, args = [], { input, env, timeout = 60000 } = {}) {
-  const ran = spawnSync(checkerPath(), [command, ...args], { input, env: env ?? process.env, encoding: "utf8", timeout });
+  // A library line of 300 rows is near 1 MB, and `run` prints it again inside JSON: more than spawnSync keeps by default (1 MiB).
+  const ran = spawnSync(checkerPath(), [command, ...args], { input, env: env ?? process.env, encoding: "utf8", timeout, maxBuffer: 64 * 1024 * 1024 });
   let json;
   if (ran.status === 0) {
     try {

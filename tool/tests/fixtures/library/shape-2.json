@@ -1,0 +1,32 @@
+{
+  "library": 2,
+  "at": "2026-12-16T11:05:00-05:00",
+  "mac": "Mac Studio",
+  "dev": true,
+  "studio": { "version": "1.6.0", "build": 14, "commit": "987decd0" },
+  "disk": { "free": 1500000000000 },
+  "update": { "ready": false },
+  "drop": { "waiting": 2, "words": "2 videos are waiting in your drop folder." },
+  "views": [
+    { "id": "waiting", "words": "Waiting on you", "count": 1, "badge": "new in shape 2" },
+    { "id": "archived", "words": "Archived" },
+    { "words": "A view with no id" }
+  ],
+  "colours": { "chosen": "lilac" },
+  "videos": [
+    {
+      "id": "v20261216-0930-f6",
+      "key": "v20261216-0930-f6",
+      "name": "Winter workshop",
+      "gated": false,
+      "session": false,
+      "tile": { "kind": "poster", "words": "1:10", "poster": "/somewhere/poster.jpg" },
+      "stage": { "id": "named", "words": "Ready to edit", "view": "waiting" },
+      "line": "Ready to edit · raw video",
+      "sparkle": [1, 2, 3],
+      "button": { "do": "say", "label": "Talk to Claude", "say": "What's next for “Winter workshop”?" }
+    },
+    { "id": "v20261216-0931-f7", "key": "v20261216-0931-f7", "name": "A row with no line" },
+    { "key": "no-name-here", "line": "A row with no name" }
+  ]
+}

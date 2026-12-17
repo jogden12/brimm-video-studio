@@ -114,5 +114,33 @@
     "Video of <day>",
     "Video"
   ],
-  "window": []
+  "window": [
+    "Find a video",
+    "+ Add videos",
+    "New idea",
+    "I have an idea for a new video.",
+    "Copied: paste it into your Studio chat.",
+    "Choose a video to see where its files are.",
+    "Couldn't look again: this list is from <time>.",
+    "Studio Status…",
+    "Back to the library",
+    "Add videos: open your drop folder",
+    "Open the drop folder",
+    "Look again",
+    "Videos",
+    "Macs",
+    "Other places",
+    "Files",
+    "Where",
+    "Size",
+    "HyperFrames",
+    "Reel Kit",
+    "BRIMM Ops",
+    "In progress",
+    "Next: ",
+    "Play",
+    "Show in Finder",
+    "This Mac: <n> GB free · Studio <v>",
+    "This window and Studio's checkout differ: some details may not show."
+  ]
 }
