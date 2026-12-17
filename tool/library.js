@@ -336,7 +336,9 @@ export function buttonOf(stage, { id = null, name = "", gated: isGated = false, 
     detail line's "recorded", the HYPERFRAMES, REEL KIT and BRIMM OPS sections' names (the window sets them in capitals), a HyperFrames
     project's words and actions, the name of a folder whose record cannot be read (nameOf), and what the sidebar box and `guide drop --json`
     say while a video waits in this Mac's drop folder (dropWaiting), or with no video, anything else but a dotfile (dropItems), or when Studio
-    may not look in it (dropUnreadable): none names a folder. */
+    may not look in it (dropUnreadable), and the library line's errors (edit.js library): BRIMM Video's folder gone (dropboxGone), Episodes that
+    cannot be read (episodesUnreadable, by its error's code) and anything else, said by its code alone as edit.js says it (stopped): none names a
+    folder. */
 export const WORDS = Object.freeze({
   talk: (name) => `What's next for “${name}”?`,
   openIn: (name) => `Open “${name}” in HyperFrames`,
@@ -354,4 +356,7 @@ export const WORDS = Object.freeze({
   dropWaiting: (n) => (n === 1 ? "1 video is waiting in your drop folder." : `${n} videos are waiting in your drop folder.`),
   dropItems: (n) => (n === 1 ? "1 item is waiting in your drop folder." : `${n} items are waiting in your drop folder.`),
   dropUnreadable: "This Mac does not let BRIMM Video Studio look in your drop folder. Allow it in System Settings, under Privacy & Security, Files and Folders, then ask again.",
+  dropboxGone: "BRIMM Video's folder in Dropbox is not where this Mac's settings say it is. Check that Dropbox is open and signed in on this Mac.",
+  episodesUnreadable: (code) => `BRIMM Video Studio could not look in BRIMM Video in Dropbox (${code || "an error"}). Ask Jason.`,
+  stopped: (code) => `The work stopped (${code || "an error"}).`,
 });

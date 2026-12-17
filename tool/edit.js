@@ -84,10 +84,10 @@ import { fileURLToPath } from "node:url";
 import { isMain } from "./is-main.js";
 import { stamp, localDay } from "./shared/text.js";
 import { readEpisode, filesProblems, fileProblems, fileProblemWords, undone, writeEpisode, localStamp, acceptRev, shown as shownAt, claimed, heldElsewhere, heldText, conflictedCopies, conflictedOf, conflictedBy, recordFile, recordNumbers, otherNames, RECORD_DIR, isAnswered, isFromPlan, isPart, isPlannedRecord, shownName, currentReading, answerOf, kindOf as recordKind, namedByFile } from "./episode.js";
-import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess, settingsFile } from "./settings.js";
+import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess, settingsFile, devMarked, rootGone } from "./settings.js";
 import { HELD, MATCHED_SESSION, NOT_FOR_SESSION, SESSION as SESSION_COMMANDS, SESSION_TAUGHT, gateFor, namesNoEpisode, heldGateFor, printWhy, noFootageWhy, gated, leftAlone, sessionNotCleared, heldName, gatedName, gatedAsOf, withShortId } from "./gate.js";
 import { isSeenLine, isZoomName, namesOf, sessionLabel, sizeText, spokenMac, unlabelled, withoutNames } from "./kinds.js";
-import { FOLDER_NAME, WORDS as LIBRARY_WORDS, isLibraryGated, isSessionRecord, nameOf, unreadName } from "./library.js";
+import { FOLDER_NAME, VIEWS as LIBRARY_VIEWS, WORDS as LIBRARY_WORDS, isLibraryGated, isSessionRecord, nameOf, unreadName } from "./library.js";
 import { aboutLeft, progressFolder, readRates, reporter } from "./progress.js";
 import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, ORIGINALS_SESSION, asSession as recordingHeld, listsOriginal } from "./originals.js";
 import { spawnDetached, startDetached, startWhenReady, runDetached, runningCommand, runningRun, readResult, takeEpisodeLock, releaseEpisodeLock } from "./detached.js";
@@ -246,6 +246,8 @@ export const HELP = `The command line for episodes on this Mac. Claude runs it f
                                         files, its copy for HyperFrames or its hand-off, as the library window's Show in
                                         Finder asks: on a Mac whose lock is open, a copy named by its name. Never for a
                                         session, cleared or not, or a video the gate holds
+  node edit.js library                  the library window's read: one line of JSON of this Mac and its videos, which
+                                        names no file, writes nothing and runs while an update is under way
   node edit.js teachings "<session>" [--transcript-only]
                                         her answer for a client or group session: its teachings, which Claude reads once,
                                         detached, only once Jason has turned teachings on for this Mac; or with
@@ -922,6 +924,9 @@ function handOverWords(ctx, code) {
     read nothing but records. Without `ctx.asked`, as in a test or a helper, it is not gated. A gated episode it finds has every
     line the command says after hold nothing of its names (hideNames). */
 export function findEpisode(ctx, said, { plannedAs } = {}) {
+  // A test's stand-in sees each call (ctx.deps.onFindEpisode), so that `library`'s test can pin that it never finds an episode (the ledger's F11).
+  // Nothing else gives one.
+  if (typeof ctx.deps?.onFindEpisode === "function") ctx.deps.onFindEpisode(ctx, said);
   // An import that has not finished has no whole record, and is not an episode yet. The versions of each are read once.
   const links = linksOf(ctx.root);
   const all = folders(ctx).map((name) => episodeAt(ctx, name, links)).filter((e) => e.read.code !== "NONE");
@@ -7239,6 +7244,82 @@ function dropWaiting(ctx) {
   }
 }
 
+/** The library's line (library window design 5.2 Output), its shape's version first: { library: 1, …fields }, an error being
+    { library: 1, error: { code, words } }. */
+const libraryLine = (fields) => JSON.stringify({ library: 1, ...fields });
+
+/** `library`: the library window's read (library window design 5.2; plan L1 Task 9), as one line of JSON, ending with 0 even when it says an
+    error: { library: 1, at, mac, dev, studio: { version, build, commit }, disk: { free }, update: { ready }, drop: { waiting, words }, views,
+    places, notes, watch, videos }. It is built on the guide's own pass, which writes nothing and reads no record still arriving (guidePass with
+    `note: false` and `whole: true`), and never finds an episode (findEpisode writes a record back). `drop` is what waits in this Mac's own drop
+    folder, counted as `guide drop --json` counts it (dropWaiting), so that the window offers to open it exactly when that would: the videos,
+    else any other entry but a dotfile, in the box's words, and `waiting` null, with no words, when Studio may not look in it. `notes` are the
+    lines the guide's overview gives under the drop folder's (overviewLines): that Studio may not look in it, in words that name no folder, and the
+    import's own finding (accessFinding). `watch` is the top folders the window watches, the only paths in the line: Episodes, the work folder,
+    the support folder, the exports folder and every drop folder the guide reads (dropFolders). `views` are the sidebar's videos views (library.js
+    VIEWS), each with the number of videos in it. The rows (`videos`), each Mac's view, the other places, the update note and the commit come in
+    later tasks of the plan: `videos` and `places` are empty, `update.ready` false and `studio.commit` null. Its errors, each in library.js
+    WORDS: `dropbox` when BRIMM Video's folder is not where the settings say (settings.js rootGone), `episodes` when Episodes is there but cannot
+    be listed; runMain gives `settings` and `internal`. Words it does not know get the help, and 2. */
+async function libraryCommand(ctx, rest) {
+  if (rest.length) {
+    ctx.say(HELP);
+    return 2;
+  }
+  const error = (code, words) => {
+    ctx.say(libraryLine({ error: { code, words } }));
+    return 0;
+  };
+  if (rootGone(ctx.root)) return error("dropbox", LIBRARY_WORDS.dropboxGone);
+  try {
+    readdirSync(ctx.episodes);
+  } catch (e) {
+    // No Episodes yet is no error: there is nothing in it.
+    if (!e || e.code !== "ENOENT") return error("episodes", LIBRARY_WORDS.episodesUnreadable(e && e.code));
+  }
+  const pass = guidePass(ctx, { note: false, whole: true });
+  const waiting = dropWaiting(ctx);
+  const videos = [];
+  let free = null;
+  try {
+    const disk = ctx.statfs(ctx.home);
+    const bytes = Number(disk.bavail) * Number(disk.bsize);
+    free = Number.isFinite(bytes) ? bytes : null;
+  } catch (e) {
+    free = null;
+  }
+  const drop = waiting === null
+    ? { waiting: null, words: "" }
+    : { waiting: waiting.videos || waiting.entries, words: waiting.videos ? LIBRARY_WORDS.dropWaiting(waiting.videos) : waiting.entries ? LIBRARY_WORDS.dropItems(waiting.entries) : "" };
+  const watch = [ctx.episodes, workFolder(ctx.home), dirname(settingsFile(ctx.home)), exportsFolderOf(ctx.settings, ctx.home), ...dropFolders(ctx).map(({ folder }) => folder)];
+  ctx.say(libraryLine({
+    at: localStamp(new Date(ctx.now())),
+    mac: ctx.machine,
+    dev: devMarked(ctx.settings),
+    studio: { version: ctx.build.version || "", build: ctx.build.build || 0, commit: null },
+    disk: { free },
+    update: { ready: false },
+    drop,
+    views: LIBRARY_VIEWS.map(({ id, words, empty }) => ({ id, words, empty, count: videos.filter((video) => video.views.includes(id)).length })),
+    places: [],
+    notes: [...(pass.dropUnreadable ? [LIBRARY_WORDS.dropUnreadable] : []), ...(pass.access ? [pass.access] : [])],
+    watch: [...new Set(watch)],
+    videos
+  }));
+  return 0;
+}
+
+/** `library` as runMain runs it, apart from every other command: what nobody foresaw stops it with its own line, which says only the error's
+    code (as runMain says it for any command, since its message may name a file), and it still ends with 0. */
+async function runLibrary(ctx, run, rest) {
+  try {
+    return await run(ctx, rest);
+  } catch (e) {
+    ctx.say(libraryLine({ error: { code: "internal", words: LIBRARY_WORDS.stopped(e && e.code) } }));
+    return 0;
+  }
+}
+
 /** `guide ops`: the BRIMM Ops app (OPS_APP), opened through this Mac's program runner. */
 async function openOps(ctx) {
   const ran = await (ctx.deps.run || runProgram)("/usr/bin/open", ["-a", OPS_APP]);
@@ -7812,8 +7893,9 @@ async function joinCommand(ctx, rest) {
 }
 
 /** The commands, by the word a person's request is run with. `read` is a detached run's alone (`kind` and `teachings` start it),
-    and so are `workcopy` (`kind` and `app` start it) and `join` (`plan … join` starts it): all three are in no help. */
-const COMMANDS = { episodes: (ctx) => episodes(ctx), guide: guideCommand, prompts: promptsCommand, kind: kindCommand, leave: leaveCommand, which: whichCommand, reveal, read, workcopy, join: joinCommand, open, app, bring, status, retry, look, name, title, reel, reels, ask, finish, show, behind: (ctx) => behind(ctx), update: updateCommand, resolve: resolveConflict, free, spell, graphic, teachings: teachingsCommand, principles, ideas, refs, plan, footage, reelkit: (ctx, rest) => reelkitCommand(ctx, rest, { help: HELP, episodeFor, save }), restyle };
+    and so are `workcopy` (`kind` and `app` start it) and `join` (`plan … join` starts it): all three are in no help. `library` is the library
+    window's read, which runMain runs apart (runLibrary). */
+const COMMANDS = { episodes: (ctx) => episodes(ctx), guide: guideCommand, prompts: promptsCommand, kind: kindCommand, leave: leaveCommand, which: whichCommand, reveal, read, workcopy, join: joinCommand, open, app, bring, status, retry, look, name, title, reel, reels, ask, finish, show, behind: (ctx) => behind(ctx), update: updateCommand, resolve: resolveConflict, free, spell, graphic, teachings: teachingsCommand, principles, ideas, refs, plan, footage, reelkit: (ctx, rest) => reelkitCommand(ctx, rest, { help: HELP, episodeFor, save }), restyle, library: libraryCommand };
 /** The commands' names. Sallie's skill runs only these (tests/studio.test.js). */
 export const COMMAND_NAMES = Object.keys(COMMANDS);
 
@@ -7825,6 +7907,8 @@ export const COMMAND_NAMES = Object.keys(COMMANDS);
 export async function editMain(argv, deps = {}) {
   const taken = takeJson(argv);
   if (!taken.json) return runMain(argv, deps, false);
+  // `library` says its own one line, never a reply (library window design 5.2; the ledger's F12): with --json too.
+  if (taken.argv.length === 1 && taken.argv[0] === "library") return runMain(taken.argv, deps, false);
   const say = deps.say || ((line) => process.stdout.write(`${line}\n`));
   const lines = [];
   const code = await runMain(taken.argv, { ...deps, say: (line) => lines.push(line) }, true);
@@ -7847,6 +7931,11 @@ async function runMain(argv, deps, json) {
     return 2;
   }
   const made = contextFor({ ...deps, say });
+  // `library` on a Mac with no settings says so in its own line, and ends with 0 (library window design 5.2 Errors).
+  if (made.why && command === "library" && !json) {
+    say(libraryLine({ error: { code: "settings", words: made.why } }));
+    return 0;
+  }
   if (made.why) {
     // A Mac with no settings for episodes can still have her folder, and the lock on it is looked at all the same, for the checkout
     // this edit.js runs from.
@@ -7864,6 +7953,9 @@ async function runMain(argv, deps, json) {
   // The command and its words are on ctx, so that findEpisode, which every command finds its episode by, asks the gate (gate.js)
   // before the command goes on: the folder a detached run is given by `--now` is found by it too.
   const ctx = { ...made, asked: { command, words: rest }, json };
+  // `library` only reads and starts no work (library window design 5.2): it runs while an update is under way, and a chat's run of it notes no
+  // chat and clears no words files, so it goes before all three, and its words are never handed over (handOverWords).
+  if (command === "library") return runLibrary(ctx, run, rest);
   // While an update of BRIMM Video Studio is under way no command starts (busy.js), but `behind`, `update` and a second half: a run
   // Studio started itself (`--now`, `app --when-ready`), outside Claude Code, which holds a lock that the update waits for. A detached
   // run is started without CLAUDECODE (detached.js spawnDetached), and a chat can type `--now`.

@@ -203,6 +203,8 @@ describe("library: the form", () => {
       throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
     };
     assert.deepEqual((await libraryOn(t, ["library"], { statfs: eio })).line.disk, { free: null });
+    // On any Mac, not only one on the light import, where `guide` only refuses.
+    assert.deepEqual(Object.keys((await libraryOn(t, ["library"], { settings: t.ctx.settings })).line), FIELDS);
     // With --json it says the same one line, never wrapped in a reply.
     const json = await libraryOn(t, ["library", "--json"]);
     assert.deepEqual([json.code, json.said.length, Object.keys(json.line)], [0, 1, FIELDS]);
