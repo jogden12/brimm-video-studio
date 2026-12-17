@@ -773,6 +773,10 @@ describe("library: a row's details", () => {
     writeGuideNotes(t.home, { ...notes, handoffs: {} });
     const plain = (await libraryOn(t)).line.videos.find((video) => video.id === idOf(4));
     assert.deepEqual(plain.ops, { words: "Handed off 5 Oct · revision 1 · waiting in BRIMM Ops", note: null });
+    // A note of another kind of hand-off's steps (a short video's) is not this one's: the guide starts it again at the first step.
+    writeGuideNotes(t.home, { ...notes, handoffs: { [idOf(4)]: { kind: "short video", step: "posted", revision: 1, at: "2026-10-06T09:00:00-05:00" } } });
+    const other = (await libraryOn(t)).line.videos.find((video) => video.id === idOf(4));
+    assert.deepEqual(other.ops, { words: "Handed off 5 Oct · revision 1 · waiting in BRIMM Ops", note: null });
     t.done();
   });
 });

@@ -713,10 +713,25 @@ describe("a row's details", () => {
 
   it("words BRIMM Ops by its hand-off, and her note only for the revision handed off", () => {
     const note = { kind: "episode", step: "posted", revision: 2, at };
-    assert.deepEqual(opsOf({ day: "15 Dec", revision: 2, note }), { words: "Handed off 15 Dec · revision 2 · waiting in BRIMM Ops", note: "Steps done, as you told the guide: 3 of 5" });
-    assert.deepEqual(opsOf({ day: "15 Dec", revision: 3, note }), { words: "Handed off 15 Dec · revision 3 · waiting in BRIMM Ops", note: null });
-    assert.deepEqual(opsOf({ day: "", revision: 1, note: { kind: "short video", step: "taken", revision: 1, at } }), { words: "Handed off · revision 1 · waiting in BRIMM Ops", note: "Steps done, as you told the guide: 1 of 3" });
-    assert.deepEqual(opsOf({ day: "1 Dec", revision: 1, note: { kind: "episode", step: "nonsense", revision: 1, at } }).note, null);
+    assert.deepEqual(opsOf({ day: "15 Dec", revision: 2, kind: "finished", note }), { words: "Handed off 15 Dec · revision 2 · waiting in BRIMM Ops", note: "Steps done, as you told the guide: 3 of 5" });
+    assert.deepEqual(opsOf({ day: "15 Dec", revision: 3, kind: "finished", note }), { words: "Handed off 15 Dec · revision 3 · waiting in BRIMM Ops", note: null });
+    assert.deepEqual(opsOf({ day: "", revision: 1, kind: "short video", note: { kind: "short video", step: "taken", revision: 1, at } }), { words: "Handed off · revision 1 · waiting in BRIMM Ops", note: "Steps done, as you told the guide: 1 of 3" });
+    assert.deepEqual(opsOf({ day: "1 Dec", revision: 1, kind: "raw", note: { kind: "episode", step: "nonsense", revision: 1, at } }).note, null);
+  });
+
+  it("counts only a note of the hand-off's own kind, as guide.js notedStep does", () => {
+    const at = "2026-12-15T10:00:00-05:00";
+    // A raw video is kept as an episode; a note of a short video's steps is another hand-off's.
+    assert.equal(opsOf({ revision: 1, kind: "raw", note: { kind: "short video", step: "posted", revision: 1, at } }).note, null);
+    assert.equal(opsOf({ revision: 1, kind: "short video", note: { kind: "episode", step: "posted", revision: 1, at } }).note, null);
+    assert.equal(opsOf({ revision: 1, kind: "session", note: { kind: "episode", step: "taken", revision: 1, at } }).note, null);
+    assert.equal(opsOf({ revision: 1, kind: "raw", note: { kind: "episode", step: "posted", revision: 1, at } }).note, "Steps done, as you told the guide: 3 of 5");
+    // A session withdrawn is at its first step, as notedStep counts it.
+    assert.equal(opsOf({ revision: 1, kind: "session", note: { kind: "session", step: "withdrawn", revision: 1, at } }).note, "Steps done, as you told the guide: 1 of 2");
+    assert.equal(opsOf({ revision: 1, kind: "session", note: { kind: "session", step: "checked", revision: 1, at } }).note, "Steps done, as you told the guide: 2 of 2");
+    // A hand-off of no kind it knows counts none.
+    assert.equal(opsOf({ revision: 1, note: { kind: "episode", step: "posted", revision: 1, at } }).note, null);
+    assert.equal(opsOf({ revision: 1, kind: "withdrawal", note: { kind: "withdrawal", step: "withdrawn", revision: 1, at } }).note, null);
     for (const words of [opsOf({ day: "<day>", revision: "<n>" }).words]) assert.ok(ENGINE.has(words), words);
   });
 });
