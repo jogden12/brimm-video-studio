@@ -1,0 +1,437 @@
+// The library window's pure parts (spec 2026-12-16-library-window-design, 5.1, 5.2 and Appendix A): the stage table that gives every stage
+// the guide can return its row words, its view and its button, and the library's own stages beside them. Every word it can give is held to
+// the approval list, tests/fixtures/library-words.json, which Jason approves word for word.
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { REEL_KIT_STATES } from "../guide.js";
+import { FOLDER_NAME, LIFECYCLE, ROLES, RUNNABLE, STAGES, TRAILS, VIEWS, WORDS, buttonOf, isLibraryGated, lengthWords, lineOf, mayRun, nameOf, placeOf, stageOf, tileOf, trailFor, unreadName } from "../library.js";
+import { statusFileName } from "../settings.js";
+import { newPlannedEpisode } from "../episode.js";
+
+const TOOL = join(dirname(fileURLToPath(import.meta.url)), "..");
+const GUIDE_SOURCE = readFileSync(join(TOOL, "guide.js"), "utf8");
+const APPROVAL = JSON.parse(readFileSync(join(TOOL, "tests", "fixtures", "library-words.json"), "utf8"));
+const ENGINE = new Set(APPROVAL.engine);
+
+// Every stage the guide can return, found as prompts.test.js finds them: each toDo("…") of guide.js, BRIMM Ops' steps, done, and each Reel
+// Kit state's.
+const STAGES_FOUND = [...new Set([...[...GUIDE_SOURCE.matchAll(/toDo\("([a-z0-9-]+)"/g)].map((m) => m[1]), "ops", "done", ...REEL_KIT_STATES.map((s) => `reel-kit-${s}`)])];
+const OWN = ["done", "left-alone", "before-card", "newer", "unreadable", "record-arriving"];
+
+/** A stage's step on the trail: one step, or one for each kind where the kinds differ (the ledger's F5). */
+const isAt = (at) => (typeof at === "string" && at !== "") || (at !== null && typeof at === "object" && ["video", "session", "plan"].every((k) => typeof at[k] === "string" && at[k]));
+
+/** A stage's row words with each marker left as its marker, as the approval list holds them. */
+const MARKED = { mac: "<Mac>", day: "<day>", revision: "<n>" };
+const wordsOf = (id) => (typeof STAGES[id].words === "function" ? STAGES[id].words(MARKED) : STAGES[id].words);
+
+describe("the stage table", () => {
+  it("covers every stage the guide can return, as prompts.test.js finds them", () => {
+    assert.equal(STAGES_FOUND.length, 55);
+    for (const id of STAGES_FOUND) {
+      const stage = STAGES[id];
+      assert.ok(stage, `${id} is in the table`);
+      assert.ok(typeof wordsOf(id) === "string" && wordsOf(id).trim(), `${id} has row words`);
+      assert.ok(LIFECYCLE.includes(stage.view), `${id}'s view ${stage.view} is a lifecycle view`);
+      assert.notEqual(stage.button, undefined, `${id} has a button rule, or null`);
+      assert.ok(isAt(stage.at), `${id} has its step on the trail, one or one for each kind`);
+    }
+  });
+
+  it("covers the library's own stages", () => {
+    for (const id of OWN) {
+      assert.ok(STAGES[id], `${id} is in the table`);
+      assert.ok(wordsOf(id).trim(), `${id} has row words`);
+      assert.ok(STAGES[id].view === null || LIFECYCLE.includes(STAGES[id].view), `${id}'s view is a lifecycle view or none`);
+      assert.notEqual(STAGES[id].button, undefined);
+      assert.ok(isAt(STAGES[id].at), `${id} has its step on the trail`);
+    }
+    // Made by a newer Studio, or from before the card: in All and its Mac's view only.
+    assert.equal(stageOf("newer").view, null);
+    assert.equal(stageOf("before-card").view, null);
+    assert.equal(stageOf("left-alone").view, "left");
+    assert.equal(stageOf("unreadable").words, "Record can't be read");
+    assert.equal(stageOf("record-arriving").words, "Arriving from Dropbox…");
+    assert.equal(stageOf("record-arriving").view, "progress");
+  });
+
+  it("lists the views in sidebar order, each with its empty line", () => {
+    assert.deepEqual(VIEWS.map((v) => v.id), ["waiting", "progress", "handed", "planned", "sessions", "left", "all"]);
+    assert.deepEqual(LIFECYCLE, ["waiting", "progress", "handed", "planned", "left"]);
+    assert.deepEqual(VIEWS.map((v) => v.words), ["Waiting on you", "In progress", "Handed off", "Planned", "Sessions", "Left alone", "All"]);
+    assert.equal(VIEWS.find((v) => v.id === "all").empty, "No videos yet. Put a video in your drop folder and it shows here.");
+    assert.equal(VIEWS.find((v) => v.id === "waiting").empty, "Nothing is waiting on you.");
+    for (const view of VIEWS) assert.ok(view.empty, `${view.id} has its empty line`);
+  });
+
+  it("puts Appendix A's stages where it says", () => {
+    assert.equal(stageOf("exported").view, "waiting");
+    assert.equal(stageOf("exported").words, "Exported");
+    assert.deepEqual(stageOf("ops", { day: "15 Dec", revision: 2 }), { id: "ops", words: "Handed off 15 Dec · revision 2 · waiting in BRIMM Ops", view: "handed" });
+    assert.equal(stageOf("film").view, "planned");
+    assert.equal(stageOf("film").words, "Planned");
+    assert.equal(stageOf("conflicted").words, "Dropbox kept two copies");
+    assert.equal(stageOf("conflicted").view, "waiting");
+    assert.equal(stageOf("done").view, "handed");
+    // Every item decided, its hand-off still to write: hers to do, by saying "done" (guide.js session-done). Claude's call, for Jason to
+    // overturn, departing from Appendix A's "done, session-done | Done | Handed off".
+    assert.deepEqual(stageOf("session-done"), { id: "session-done", words: "Session: your choice", view: "waiting" });
+    assert.equal(STAGES["session-done"].at, "Chosen");
+    assert.equal(stageOf("waiting").words, "Needs your answer");
+    assert.equal(stageOf("importing").words, "Importing…");
+    assert.equal(stageOf("arriving").words, "Arriving…");
+    assert.equal(stageOf("in-app").view, "progress");
+    assert.equal(stageOf("reel-kit-opened").words, "Open in HyperFrames");
+    assert.equal(stageOf("reel-kit-opened").view, "waiting");
+    assert.equal(stageOf("reel-kit-working").words, "Reel Kit: working");
+    assert.equal(stageOf("reel-kit-storyboard").words, "Reel Kit: your turn");
+    assert.equal(stageOf("reel-kit-render-failed").words, "Reel Kit: stopped");
+    assert.equal(stageOf("answering-elsewhere", { mac: "Mac Studio" }).words, "Being answered on the Mac Studio");
+    assert.equal(stageOf("open-elsewhere", { mac: "Sallie's laptop" }).words, "Open on Sallie's laptop");
+    assert.equal(stageOf("on-other-mac", { otherMac: "Mac Studio" }).words.startsWith("On the Mac Studio"), true);
+    assert.equal(stageOf("clip-next").words, "Ready to edit or hand off");
+    assert.equal(stageOf("session-choice").words, "Session: your choice");
+    assert.equal(stageOf("session-off").words, "Session: readings are off here");
+    // The buttons the table names (Task 7 builds them).
+    assert.deepEqual(STAGES.waiting.button, { label: "Answer…", say: "What's waiting?" });
+    assert.deepEqual(STAGES["in-app"].button, { label: "Open in HyperFrames", run: ["app"] });
+    assert.deepEqual(STAGES.ops.button, { label: "Open BRIMM Ops", run: ["guide", "ops"] });
+    assert.deepEqual(STAGES["session-choice"].button, { label: "Talk to Claude", lead: true });
+    assert.equal(STAGES["app-off"].button, null);
+    assert.deepEqual(STAGES["session-done"].button, { label: "Talk to Claude", lead: true });
+  });
+
+  it("never offers Hand it off… for a session's stage", () => {
+    for (const id of Object.keys(STAGES).filter((s) => s.startsWith("session-"))) assert.notEqual(STAGES[id].button?.label, "Hand it off…", id);
+  });
+
+  it("never puts another Mac's video in Waiting on you", () => {
+    const waiting = Object.keys(STAGES).filter((id) => STAGES[id].view === "waiting");
+    assert.ok(waiting.length > 20);
+    for (const id of waiting) {
+      const there = stageOf(id, { otherMac: "Mac Studio", day: "15 Dec", revision: 2 });
+      assert.equal(there.view, "progress", id);
+      assert.ok(there.words.endsWith(" · on the Mac Studio"), `${id}: ${there.words}`);
+      assert.equal(there.words, `${stageOf(id, { day: "15 Dec", revision: 2 }).words} · on the Mac Studio`);
+    }
+    // Every other view stays as it is, the Mac said after the stage's words.
+    assert.deepEqual(stageOf("in-app", { otherMac: "Sallie's laptop" }), { id: "in-app", words: "In HyperFrames · on Sallie's laptop", view: "progress" });
+    assert.equal(stageOf("done", { otherMac: "Mac Studio" }).view, "handed");
+    assert.equal(stageOf("film", { otherMac: "Mac Studio" }).view, "planned");
+    assert.equal(stageOf("newer", { otherMac: "Mac Studio" }).view, null);
+  });
+
+  it("leaves out a fact it was not given, never saying undefined", () => {
+    assert.equal(stageOf("ops").words, "Handed off · waiting in BRIMM Ops");
+    assert.equal(stageOf("ops", { day: "15 Dec" }).words, "Handed off 15 Dec · waiting in BRIMM Ops");
+    assert.equal(stageOf("ops", { revision: 2 }).words, "Handed off · revision 2 · waiting in BRIMM Ops");
+    assert.equal(stageOf("ops", { day: "", revision: null }).words, "Handed off · waiting in BRIMM Ops");
+    assert.equal(stageOf("answering-elsewhere").words, "Being answered on another Mac");
+    assert.equal(stageOf("open-elsewhere").words, "Open on another Mac");
+    assert.equal(stageOf("on-other-mac").words, "On another Mac");
+    for (const id of Object.keys(STAGES)) {
+      const { words } = stageOf(id);
+      assert.doesNotMatch(words, /undefined|NaN|null|^\s|\s$|\s{2}/, `${id}: "${words}"`);
+      assert.ok(ENGINE.has(words) || (ENGINE.has("another Mac") && ENGINE.has(words.replace("another Mac", "<Mac>"))), `${id}'s words "${words}" are in the approval list`);
+    }
+  });
+
+  it("refuses a stage it does not know", () => {
+    assert.throws(() => stageOf("no-such-stage"), /no-such-stage/);
+  });
+
+  it("uses only words in the approval list", () => {
+    assert.equal(APPROVAL.status, "draft for Jason's approval");
+    assert.ok(Array.isArray(APPROVAL.window));
+    for (const id of Object.keys(STAGES)) {
+      assert.ok(ENGINE.has(wordsOf(id)), `${id}'s words "${wordsOf(id)}" are in the approval list`);
+      const button = STAGES[id].button;
+      if (!button) continue;
+      assert.ok(ENGINE.has(button.label), `${id}'s button "${button.label}" is in the approval list`);
+      if (button.say) assert.ok(ENGINE.has(button.say), `${id}'s sentence "${button.say}" is in the approval list`);
+    }
+    // Another Mac's video: the stage's words, then the Mac, part by part.
+    const there = stageOf("in-app", { otherMac: "Sallie's laptop" }).words.split(" · ");
+    assert.ok(ENGINE.has(there[1].replace("Sallie's laptop", "<Mac>")), `"${there[1]}" is in the approval list`);
+    for (const view of VIEWS) {
+      assert.ok(ENGINE.has(view.words), `"${view.words}" is in the approval list`);
+      assert.ok(ENGINE.has(view.empty), `"${view.empty}" is in the approval list`);
+    }
+    assert.ok(!APPROVAL.engine.some((w) => /undefined|NaN/.test(w)));
+  });
+});
+
+// Task 7: the name rule, tiles, the line, places, the trail and the buttons. ZZCLIENTZZ stands for a client's name: it is in every file name,
+// folder name and session name below, and no word the library makes may hold it.
+const ANSWERED = Object.freeze({ id: "e-20261212-aaaaaa", kind: "short video", label: "Video of 12 Dec, 10:42 (Mac Studio)", video: { file: "ZZCLIENTZZ holiday.mov" }, name: { text: "Holiday hours", placeholder: false }, answer: { state: "answered" } });
+const WAITING = Object.freeze({ id: "e-20261214-bbbbbb", kind: null, label: "Video of 14 Dec, 10:42 (Mac Studio)", video: { file: "ZZCLIENTZZ.mov" }, name: { text: "ZZCLIENTZZ", placeholder: true }, answer: { state: "waiting" } });
+const LEFT = Object.freeze({ ...WAITING, answer: { state: "not for brimm-video" } });
+const SESSION = Object.freeze({ id: "e-20261212-cccccc", kind: "session", label: "Session, 2026-12-12", video: { file: "ZZCLIENTZZ call.mp4" }, name: { text: "ZZCLIENTZZ coaching" }, session: { cleared: null } });
+const CLEARED = Object.freeze({ ...SESSION, session: { cleared: { confirmed: "dialog" } } });
+const PLAN = Object.freeze({ ...newPlannedEpisode({ id: "e-20261104-3fa9c1", machine: "Mac Studio", at: "2026-11-04T09:12:00-05:00", title: "Too many SKUs", route: "script", voice: null, writer: { commit: "c709b57", on: "Mac Studio" } }), rev: 1 });
+const BY_FILE = Object.freeze({ ...ANSWERED, video: { file: "IMG_1234.mov" }, name: { text: "IMG_1234", placeholder: false }, app: { projects: [] } });
+const KNOWN = new Set([statusFileName("Mac Studio"), statusFileName("Sallie's laptop")]);
+const KINDS = ["video", "session", "plan"];
+const GB = Math.round(1.2 * 1024 ** 3);
+
+describe("the name rule", () => {
+  it("names a session by its label even when she gave it a name", () => {
+    assert.equal(nameOf({ kind: "video", record: { label: "Session, 2026-12-12", name: { text: "ZZCLIENTZZ coaching" }, kind: "session" } }), "Session, 2026-12-12");
+    assert.equal(nameOf({ kind: "video", record: SESSION }), "Session, 2026-12-12");
+    assert.equal(nameOf({ kind: "video", record: CLEARED }), "Session, 2026-12-12", "a cleared session too");
+  });
+
+  it("names each kind by the rule", () => {
+    assert.equal(nameOf({ kind: "plan", record: PLAN }), "Too many SKUs", "a plan: its title");
+    assert.equal(nameOf({ kind: "video", record: CLEARED }), "Session, 2026-12-12", "a session: its label");
+    assert.equal(nameOf({ kind: "video", record: ANSWERED, held: true }), "Video of 12 Dec, 10:42 (Mac Studio)", "held beside a session: its label");
+    assert.equal(nameOf({ kind: "video", record: WAITING }), "Video of 14 Dec, 10:42 (Mac Studio)", "another gated video: gatedName");
+    assert.equal(nameOf({ kind: "video", record: LEFT }), "Video of 14 Dec, 10:42 (Mac Studio)", "left alone: gatedName");
+    assert.equal(nameOf({ kind: "video", record: ANSWERED }), "Holiday hours", "any other: shownName");
+    assert.equal(nameOf({ kind: "unread", folder: "2026-12-12 ZZCLIENTZZ holiday (Mac Studio)", knownMacs: KNOWN }), "Video of 2026-12-12 (Mac Studio)", "unread: its day and Mac");
+    assert.equal(nameOf({ kind: "drop", video: "ZZCLIENTZZ.mov", bytes: GB }), "a video of 1.2 GB", "a drop file: unlabelled");
+    assert.equal(nameOf({ kind: "drop", video: "ZZCLIENTZZ.mov" }), "a video", "a drop file with no size");
+    // Without a label, a session and a held video fall back as gate.js names them, never by their own name.
+    const { label, ...unlabelled } = SESSION;
+    assert.equal(nameOf({ kind: "video", record: unlabelled }), "a client or group session (cccccc)");
+    const { label: l2, ...plain } = ANSWERED;
+    assert.equal(nameOf({ kind: "video", record: plain, held: true }), "a video (aaaaaa)");
+    assert.throws(() => nameOf({ kind: "no-such-kind" }), /no-such-kind/);
+  });
+
+  it("names an unread folder by its day alone when its bracket is no Mac Studio knows", () => {
+    assert.equal(nameOf({ kind: "unread", folder: "2026-12-12 Call (ZZCLIENTZZ)", knownMacs: KNOWN }), "Video of 2026-12-12");
+    assert.equal(nameOf({ kind: "unread", folder: "2026-12-12 ZZCLIENTZZ (Mac Studio) (Jason's conflicted copy 2026-12-12)", knownMacs: KNOWN }), "Video of 2026-12-12");
+    // One Mac spelled two ways is one Mac, by statusFileName; the folder's own spelling is said.
+    assert.equal(nameOf({ kind: "unread", folder: "2026-12-12 ZZCLIENTZZ (Sallie’s laptop)-2", knownMacs: KNOWN }), "Video of 2026-12-12 (Sallie’s laptop)");
+    assert.equal(nameOf({ kind: "unread", folder: "2026-12-12 ZZCLIENTZZ (Mac Studio)" }), "Video of 2026-12-12", "no Mac known: the day alone");
+    assert.equal(nameOf({ kind: "unread", folder: "2026-12-12 ZZCLIENTZZ" }), "Video of 2026-12-12");
+    assert.equal(nameOf({ kind: "unread", folder: ".DS_Store", knownMacs: KNOWN }), "Video");
+    assert.equal(nameOf({ kind: "unread", folder: "ZZCLIENTZZ (Mac Studio)", knownMacs: KNOWN }), "Video");
+  });
+
+  it("keeps edit.js's words for an episode whose record cannot be read", () => {
+    assert.equal(unreadName("2026-10-20 Pricing talk (Mac Studio)"), "an episode of 2026-10-20 from the Mac Studio whose record cannot be read");
+    assert.equal(unreadName("2026-10-20 Pricing talk (Sallie's laptop)-2"), "an episode of 2026-10-20 from Sallie's laptop whose record cannot be read");
+    assert.equal(unreadName("not a folder of ours"), "an episode whose record cannot be read");
+    assert.ok(FOLDER_NAME.test("2026-10-20 Pricing talk (Mac Studio)"));
+  });
+
+  it("gates every session, cleared or not, and parts and held versions", () => {
+    assert.equal(isLibraryGated(SESSION), true);
+    assert.equal(isLibraryGated(CLEARED), true, "a cleared session, which gate.js passes");
+    assert.equal(isLibraryGated(WAITING), true);
+    assert.equal(isLibraryGated(LEFT), true);
+    assert.equal(isLibraryGated(ANSWERED, { held: true }), true);
+    assert.equal(isLibraryGated(ANSWERED, { part: true }), true);
+    assert.equal(isLibraryGated(ANSWERED), false);
+    assert.equal(isLibraryGated(ANSWERED, { held: false, part: false }), false);
+    assert.equal(isLibraryGated(PLAN), false);
+  });
+});
+
+describe("tiles, lengths and the line", () => {
+  it("gives ? for unanswered, S for a session or held, else the length", () => {
+    assert.deepEqual(tileOf({ gated: true, session: false, seconds: 48 }), { kind: "unanswered", words: "?" });
+    assert.deepEqual(tileOf({ gated: true, session: true, seconds: 3120 }), { kind: "session", words: "S" });
+    assert.deepEqual(tileOf({ gated: false, session: true, seconds: 48 }), { kind: "session", words: "S" });
+    assert.deepEqual(tileOf({ gated: false, session: false, seconds: 48 }), { kind: "length", words: "0:48" });
+    assert.equal(lengthWords(48), "0:48");
+    assert.equal(lengthWords(845), "14:05");
+    assert.equal(lengthWords(3730), "1:02:10");
+    assert.equal(lengthWords(59.6), "1:00");
+    assert.equal(lengthWords(11.878), "0:12");
+  });
+
+  it("leaves a missing length or size out of the tile and the line, never NaN, 0:00 or undefined", () => {
+    for (const seconds of [null, undefined, Number.NaN, 0, -3, Infinity, "48"]) {
+      assert.equal(lengthWords(seconds), "", String(seconds));
+      assert.deepEqual(tileOf({ gated: false, session: false, seconds }), { kind: "length", words: "" }, String(seconds));
+      const line = lineOf({ stage: "Exported", detail: lengthWords(seconds), place: undefined, kind: "Short video" });
+      assert.equal(line, "Exported · Short video", String(seconds));
+      assert.doesNotMatch(line, /NaN|0:00|undefined|null/);
+    }
+    assert.deepEqual(tileOf({ gated: false, session: false }), { kind: "length", words: "" });
+    assert.equal(lineOf({ stage: "Exported", detail: "found in Downloads", place: "", kind: "short video" }), "Exported · found in Downloads · short video");
+    assert.equal(lineOf({ stage: "Exported", detail: null, place: "This Mac", kind: "" }), "Exported · This Mac");
+    assert.equal(lineOf({ stage: "Needs your answer", detail: "  ", place: null }), "Needs your answer");
+    assert.equal(lineOf({}), "");
+  });
+});
+
+describe("places and roles", () => {
+  it("words each place, and another Mac as Studio speaks it", () => {
+    assert.equal(placeOf("here"), "This Mac");
+    assert.equal(placeOf("dropbox"), "Dropbox");
+    assert.equal(placeOf("dropbox", { cloud: true }), "Dropbox", "the cloud mark is the window's, not a word");
+    assert.equal(placeOf("downloads"), "Downloads");
+    assert.equal(placeOf("other", { mac: "Mac Studio" }), "On the Mac Studio");
+    assert.equal(placeOf("other", { mac: "Sallie's laptop" }), "On Sallie's laptop");
+    assert.equal(placeOf("other"), "On another Mac");
+    assert.equal(placeOf("missing"), "Missing");
+    assert.equal(placeOf("arriving"), "Arriving from Dropbox…");
+    assert.throws(() => placeOf("nowhere"), /nowhere/);
+  });
+
+  it("lists the seven roles in the FILES table's order", () => {
+    assert.deepEqual(ROLES.map((r) => r.id), ["original", "recording", "copy", "words", "exports", "record", "final"]);
+    assert.deepEqual(ROLES.map((r) => r.words), ["Original", "Recording, for editing", "Copy for HyperFrames", "Words and captions", "Exports", "Record", "Final video and hand-off"]);
+  });
+});
+
+describe("the trail", () => {
+  it("marks done, now and later along the trail", () => {
+    assert.deepEqual(trailFor("video", "Exported"), [
+      { words: "Imported", state: "done" }, { words: "Answered", state: "done" }, { words: "Read", state: "done" }, { words: "Named", state: "done" },
+      { words: "In HyperFrames", state: "done" }, { words: "Exported", state: "now" }, { words: "Handed off", state: "later" }
+    ]);
+    assert.deepEqual(trailFor("video", "Imported").map((s) => s.state), ["now", "later", "later", "later", "later", "later", "later"]);
+    assert.deepEqual(trailFor("session", "Chosen"), [
+      { words: "Imported", state: "done" }, { words: "Answered", state: "done" }, { words: "Read", state: "done" }, { words: "Chosen", state: "now" }, { words: "Handed off", state: "later" }
+    ]);
+    assert.deepEqual(trailFor("plan", "Planned").map((s) => [s.words, s.state]), [["Planned", "now"], ["Filmed", "later"], ["In HyperFrames", "later"], ["Exported", "later"], ["Handed off", "later"]]);
+    // Handed off is the end of every trail: nothing on it is left to do.
+    for (const kind of KINDS) assert.ok(trailFor(kind, "Handed off").every((s) => s.state === "done"), kind);
+    assert.deepEqual(TRAILS.video, ["Imported", "Answered", "Read", "Named", "In HyperFrames", "Exported", "Handed off"]);
+  });
+
+  it("gives every stage, for every kind, exactly one now, or every step done once it is handed off", () => {
+    for (const id of Object.keys(STAGES)) {
+      for (const kind of KINDS) {
+        const trail = trailFor(kind, STAGES[id].at);
+        assert.deepEqual(trail.map((s) => s.words), TRAILS[kind], `${id}, ${kind}`);
+        const now = trail.filter((s) => s.state === "now").length;
+        if (id === "done" || id === "ops") assert.ok(trail.every((s) => s.state === "done"), `${id}, ${kind}: all done`);
+        else assert.equal(now, 1, `${id}, ${kind}: one now`);
+      }
+    }
+    // Where the kinds differ the step is the kind's own: a plan's conflict is before its footage, a session open elsewhere is answered.
+    assert.equal(trailFor("plan", STAGES.conflicted.at).find((s) => s.state === "now").words, "Planned");
+    assert.equal(trailFor("session", STAGES["open-elsewhere"].at).find((s) => s.state === "now").words, "Answered");
+    // A step the kind's trail does not have stands at the last step it has before it.
+    assert.equal(trailFor("plan", "Read").find((s) => s.state === "now").words, "Filmed");
+    assert.equal(trailFor("session", "Exported").find((s) => s.state === "now").words, "Chosen");
+    assert.equal(trailFor("video", "Planned").find((s) => s.state === "now").words, "Imported");
+    assert.throws(() => trailFor("drop", "Imported"), /drop/);
+    assert.throws(() => trailFor("video", "Posted"), /Posted/);
+  });
+});
+
+describe("the buttons", () => {
+  const facts = (over = {}) => ({ id: ANSWERED.id, name: "Holiday hours", gated: false, session: false, here: true, otherMac: "", record: ANSWERED, ...over });
+
+  it("copies What's waiting? for Answer…, and names a gated video by its label only", () => {
+    assert.deepEqual(buttonOf("waiting", facts({ id: WAITING.id, name: WAITING.label, gated: true, record: WAITING })), { do: "say", label: "Answer…", say: "What's waiting?" });
+    assert.deepEqual(buttonOf("spellings", facts()), { do: "say", label: "Check spellings", say: "What did Claude find in “Holiday hours”?" });
+    assert.deepEqual(buttonOf("name", facts()), { do: "say", label: "Name…", say: "Give “Holiday hours” its name" });
+    assert.deepEqual(buttonOf("exported", facts()), { do: "say", label: "Hand it off…", say: "Hand off “Holiday hours”" });
+    assert.deepEqual(buttonOf("reading-failed", facts()), { do: "say", label: "Talk to Claude", say: "What's next for “Holiday hours”?" });
+    assert.deepEqual(buttonOf("session-choice", facts({ id: SESSION.id, name: SESSION.label, gated: true, session: true, record: SESSION })), { do: "say", label: "Talk to Claude", say: "What's next for “Session, 2026-12-12”?" });
+    assert.deepEqual(buttonOf("session-choice", facts({ id: SESSION.id, name: SESSION.label, gated: true, session: true, record: SESSION, lead: "Get its teachings" })), { do: "say", label: "Talk to Claude", say: "Get its teachings" }, "the stage's lead prompt, as cardFor gives it");
+    assert.equal(buttonOf("reading", facts()), null);
+    assert.equal(buttonOf("spellings", facts({ name: "Price $& $1 more" })).say, "What did Claude find in “Price $& $1 more”?", "a name is put in as it is");
+    for (const id of Object.keys(STAGES)) {
+      for (const record of [SESSION, CLEARED, WAITING]) {
+        const button = buttonOf(id, facts({ id: record.id, name: record.label, gated: true, session: record.kind === "session", record }));
+        assert.doesNotMatch(JSON.stringify(button), /ZZCLIENTZZ/, `${id}: ${JSON.stringify(button)}`);
+      }
+    }
+  });
+
+  it("never offers Hand it off… for a session", () => {
+    for (const id of Object.keys(STAGES)) {
+      const button = buttonOf(id, facts({ id: SESSION.id, name: SESSION.label, gated: true, session: true, record: SESSION }));
+      assert.ok(!button || !button.label.startsWith("Hand"), `${id}: ${button?.label}`);
+    }
+    assert.deepEqual(buttonOf("exported", facts({ session: true, gated: true })), { do: "say", label: "Talk to Claude", say: "What's next for “Holiday hours”?" });
+  });
+
+  it("never offers Open in HyperFrames for a gated or another Mac's video", () => {
+    assert.deepEqual(buttonOf("open-app", facts()), { do: "run", label: "Open in HyperFrames", run: ["app", ANSWERED.id, "--json"] });
+    assert.deepEqual(buttonOf("in-app", facts()), { do: "run", label: "Open in HyperFrames", run: ["app", ANSWERED.id, "--json"] });
+    for (const id of ["open-app", "in-app"]) {
+      assert.deepEqual(buttonOf(id, facts({ gated: true, name: ANSWERED.label })), { do: "say", label: "Talk to Claude", say: "What's next for “Video of 12 Dec, 10:42 (Mac Studio)”?" }, `${id}, gated`);
+      assert.equal(buttonOf(id, facts({ otherMac: "Mac Studio" })), null, `${id}, another Mac's`);
+      assert.equal(buttonOf(id, facts({ here: false })).do, "say", `${id}, not here`);
+      assert.equal(buttonOf(id, facts({ id: null })).do, "say", `${id}, no id`);
+    }
+    // Another Mac's video has nothing to do on this Mac: no button at all (Appendix A).
+    for (const id of Object.keys(STAGES)) assert.equal(buttonOf(id, facts({ otherMac: "Sallie's laptop" })), null, id);
+  });
+
+  it("says Open “<name>” in HyperFrames for a video still named by its file", () => {
+    assert.deepEqual(buttonOf("open-app", facts({ id: BY_FILE.id, name: "IMG_1234", record: BY_FILE })), { do: "say", label: "Open in HyperFrames", say: "Open “IMG_1234” in HyperFrames" });
+    assert.deepEqual(buttonOf("ops", facts()), { do: "run", label: "Open BRIMM Ops", run: ["guide", "ops", "--json"] });
+  });
+
+  it("gives only runs the window may run", () => {
+    for (const id of Object.keys(STAGES)) {
+      for (const over of [{}, { record: BY_FILE }, { gated: true }, { session: true }, { here: false }]) {
+        const button = buttonOf(id, facts(over));
+        if (button?.do === "run") assert.ok(mayRun(button.run), `${id}: ${button.run.join(" ")}`);
+        if (button) assert.ok(button.do === "run" ? Array.isArray(button.run) && !("say" in button) : typeof button.say === "string" && button.say && !("run" in button), id);
+      }
+    }
+  });
+
+  it("allows only the window's commands", () => {
+    assert.equal(mayRun(["app", "x", "--json"]), true);
+    assert.equal(mayRun(["app", "x", "reel", "2", "--json"]), true);
+    assert.equal(mayRun(["which", "x", "--copy-only", "--json"]), true);
+    for (const role of ["recording", "original", "copy", "final"]) assert.equal(mayRun(["reveal", "x", role, "--json"]), true, role);
+    assert.equal(mayRun(["guide", "ops", "--json"]), true);
+    assert.equal(mayRun(["guide", "drop", "--json"]), true);
+    assert.equal(mayRun(["library", "fetch", "a-0f3c9e21b7d4", "--json"]), true);
+    assert.equal(mayRun(["library", "places", "hyperframes", "open", "k-12ab", "--json"]), true);
+    for (const run of [
+      ["free", "x"], ["guide", "x", "done"], ["library"], ["library", "--json"], ["app", "x"], ["guide", "ops"],
+      // The whole form, never a prefix (the ledger's F7): Finder on Zoom's folder, and which's fall back to the real file.
+      ["guide", "drop", "zoom", "--json"], ["which", "x", "--json"], ["app", "x", "--json", "more"],
+      ["reveal", "x", "words", "--json"], ["reveal", "x", "--json"], ["app", "x", "reel", "0", "--json"], ["app", "x", "reel", "two", "--json"],
+      ["app", "--now", "--json"], ["app", "", "--json"], ["library", "places", "transcripts", "--json"], ["library", "fetch", "a b", "--json"],
+      [], "app x --json", null, ["app", 7, "--json"]
+    ]) assert.equal(mayRun(run), false, JSON.stringify(run));
+    for (const form of RUNNABLE) {
+      assert.ok(Object.isFrozen(form) && form.every((w) => typeof w === "string"), form.join(" "));
+      assert.equal(form.at(-1), "--json", form.join(" "));
+    }
+    assert.ok(Object.isFrozen(RUNNABLE));
+  });
+});
+
+describe("the library's words", () => {
+  const M = { name: "<name>", day: "<day>", n: "<n>", mac: "<Mac>" };
+  const listed = (words, what) => assert.ok(ENGINE.has(words), `${what}: "${words}" is in the approval list`);
+
+  it("holds every word it can emit to the approval list", () => {
+    for (const role of ROLES) listed(role.words, `role ${role.id}`);
+    for (const place of ["here", "dropbox", "downloads", "missing", "arriving"]) listed(placeOf(place), `place ${place}`);
+    listed(placeOf("other").replace("another Mac", "<Mac>"), "place other");
+    for (const kind of KINDS) for (const step of TRAILS[kind]) listed(step, `the ${kind} trail`);
+    for (const id of Object.keys(STAGES)) {
+      for (const over of [{}, { record: BY_FILE }, { gated: true }, { session: true }, { here: false }]) {
+        const button = buttonOf(id, { id: ANSWERED.id, name: M.name, gated: false, session: false, here: true, otherMac: "", record: ANSWERED, ...over });
+        if (!button) continue;
+        listed(button.label, `${id}'s button`);
+        if (button.say) listed(button.say, `${id}'s sentence`);
+      }
+    }
+    // WORDS, each key once: a key added later is held here too.
+    const calls = {
+      talk: WORDS.talk(M.name), openIn: WORDS.openIn(M.name), recorded: WORDS.recorded(M.day),
+      hyperframes: WORDS.hyperframes, reelKit: WORDS.reelKit, brimmOps: WORDS.brimmOps,
+      main: [WORDS.main(), WORDS.main(M.day)], reel: [WORDS.reel(M.n), WORDS.reel(M.n, M.day)], reelSuggested: WORDS.reelSuggested(M.n),
+      open: WORDS.open, makeReel: WORDS.makeReel, makeReelSay: WORDS.makeReelSay(M.n, M.name),
+      unread: [WORDS.unread(M.day, M.mac), WORDS.unread(M.day), WORDS.unread()]
+    };
+    assert.deepEqual(Object.keys(WORDS).sort(), Object.keys(calls).sort());
+    for (const [key, words] of Object.entries(calls)) for (const w of [words].flat()) listed(w, `WORDS.${key}`);
+    assert.equal(WORDS.main("15 Dec"), "Main video, exported 15 Dec");
+    assert.equal(WORDS.reelSuggested(4), "Reel 4 suggested by Claude, not made");
+    assert.equal(WORDS.recorded("12 Dec"), "recorded 12 Dec");
+    assert.ok(Object.isFrozen(WORDS));
+  });
+});
