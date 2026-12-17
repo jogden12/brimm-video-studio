@@ -999,11 +999,13 @@ func checkLibrary(_ args: [String]) -> Never {
     ])
 }
 
-/// library-reply <key> <label>: stdin is a line of `edit.js library`, then, for a button that runs a command, that command's --json
-/// line. Prints what follows the button labelled so on the row `key` (its button, its actions, its files' and its projects', in that
-/// order): { run, copy, foot }: the command it ran or null, the sentence copied or null, and the foot's notice after it.
+/// library-reply <key> <label> [--moved]: stdin is a line of `edit.js library`, then, for a button that runs a command, that command's
+/// --json line. Prints what follows the button labelled so on the row `key` (its button, its actions, its files' and its projects', in
+/// that order): { run, copy, foot }: the command it ran or null, the sentence copied or null, and the foot's notice after it. With
+/// --moved, the reply comes after she has chosen another row.
 func checkLibraryReply(_ args: [String]) -> Never {
-    let words = exactly(2, args, "library-reply")
+    let moved = args.count == 3 && args[2] == "--moved"
+    let words = exactly(2, moved ? Array(args.prefix(2)) : args, "library-reply")
     let lines = inputText()
     guard let first = lines.first else { fail("library-reply needs a line of edit.js library.") }
     var state = LibraryState()
@@ -1012,14 +1014,35 @@ func checkLibraryReply(_ args: [String]) -> Never {
     guard let action = buttonsOf(row).first(where: { $0.label == words[1] }) else { fail("The row has no button \(words[1]).") }
     let reply = lines.count > 1 ? readReply(lines[1]) : nil
     var copied: String?
-    switch outcomeOf(action, row: row, reply: reply) {
+    switch followOf(action, row: row, reply: reply, chosen: !moved) {
     case .say(let sentence):
         copied = sentence
         state.said(LibraryWords.copied)
     case .foot(let foot):
         state.said(foot)
+    case nil:
+        break
     }
     emit(["run": action.run as Any? ?? NSNull(), "copy": copied as Any? ?? NSNull(), "foot": state.footNotice as Any? ?? NSNull()])
+}
+
+/// library-space <step>…: one LibraryFocus, given in turn "focus" and "blur" (a button of the window's taking and losing the focus) and
+/// "space", "space-repeat" and "space-control" (Space pressed, held, or pressed while a control of AppKit's own has the focus). Prints
+/// what each Space does: "control", "held" or "play".
+func checkLibrarySpace(_ args: [String]) -> Never {
+    var focus = LibraryFocus()
+    var answers: [String] = []
+    for step in args {
+        switch step {
+        case "focus": focus.changed(true)
+        case "blur": focus.changed(false)
+        case "space", "space-repeat", "space-control":
+            answers.append(
+                spaceKey(repeated: step == "space-repeat", buttonFocused: focus.any, controlFocused: step == "space-control").rawValue)
+        default: fail("\"\(step)\" is not a step of library-space.")
+        }
+    }
+    emit(answers)
 }
 
 /// run-verb <word>…: how the window's log names that run.
@@ -1178,6 +1201,7 @@ case "fonts": checkFonts(rest)
 case "library": checkLibrary(rest)
 case "library-allowed": checkLibraryAllowed(rest)
 case "library-reply": checkLibraryReply(rest)
+case "library-space": checkLibrarySpace(rest)
 case "run-verb": checkRunVerb(rest)
 case "library-outcome": checkLibraryOutcome(rest)
 case "library-fetch": checkLibraryFetch(rest)

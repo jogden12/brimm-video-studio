@@ -90,10 +90,10 @@ final class LibraryToolbar: NSObject, NSToolbarDelegate {
             item.view = view
         case LibraryToolbar.add:
             item.label = LibraryWords.addVideos
-            item.view = NSHostingView(rootView: LibraryToolbarButton(words: LibraryWords.addVideos, act: {}).disabled(true))
+            item.view = NSHostingView(rootView: LibraryToolbarButton(model: model, words: LibraryWords.addVideos, act: {}).disabled(true))
         case LibraryToolbar.newIdea:
             item.label = LibraryWords.newIdea
-            item.view = NSHostingView(rootView: LibraryToolbarButton(words: LibraryWords.newIdea, act: { [weak self] in self?.model.newIdea() }))
+            item.view = NSHostingView(rootView: LibraryToolbarButton(model: model, words: LibraryWords.newIdea, act: { [weak self] in self?.model.newIdea() }))
         default:
             return nil
         }
@@ -133,6 +133,7 @@ struct LibrarySearchField: View {
 
 /// A title bar button: square, outlined, its words in capitals, and its own words for VoiceOver.
 struct LibraryToolbarButton: View {
+    let model: AppModel
     let words: String
     let act: () -> Void
 
@@ -144,6 +145,7 @@ struct LibraryToolbarButton: View {
         .foregroundColor(Brand.text)
         .tint(Brand.primary)
         .accessibilityLabel(words)
+        .modifier(TellsFocus(model: model))
     }
 }
 
@@ -213,9 +215,10 @@ final class LibraryWatch {
 // MARK: Its keys
 
 /// The library's keys (design 5.1, "Keyboard and access"): ↑ and ↓ move the chosen row in the list, and Space plays it. A field she
-/// types in keeps every key, and so does a key with ⌘, ⌃ or ⌥. Space is taken only when it played: with no row chosen, a chosen row
-/// with no Play, or a control of AppKit's own that has the focus (other than the list's table), it goes on to that control, as Full
-/// Keyboard Access presses a focused button with it; a held Space plays once. Return is never taken: no step that writes runs on it.
+/// types in keeps every key, and so does a key with ⌘, ⌃ or ⌥. Space is taken only when it played (spaceKey): while a button of the
+/// window's has the focus, as it tells the model (TellsFocus), or a control of AppKit's own does (other than the list's table), it goes
+/// on to it, as Full Keyboard Access presses a focused button with it; so it does with no row chosen or a chosen row with no Play; a
+/// held Space plays once. Return is never taken: no step that writes runs on it.
 final class LibraryKeys {
     private var monitor: Any?
 
@@ -226,9 +229,12 @@ final class LibraryKeys {
             if window.firstResponder is NSText { return event }
             switch event.keyCode {
             case 49:
-                if event.isARepeat { return nil }
-                if let control = window.firstResponder as? NSControl, !(control is NSTableView) { return event }
-                return model.playChosen() ? nil : event
+                let control = (window.firstResponder as? NSControl).map { !($0 is NSTableView) } ?? false
+                switch spaceKey(repeated: event.isARepeat, buttonFocused: model.buttonFocus.any, controlFocused: control) {
+                case .control: return event
+                case .held: return nil
+                case .play: return model.playChosen() ? nil : event
+                }
             case 125:
                 model.moveChoice(by: 1)
                 return nil

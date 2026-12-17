@@ -720,6 +720,36 @@ func playOf(_ shown: LibraryShown, key: String?) -> (action: LibraryAction, row:
     return (play, row)
 }
 
+/// Which of the window's own buttons has the keyboard's focus, as each tells it (a SwiftUI button with Full Keyboard Access on is no
+/// control of AppKit's, so the window's first responder cannot say). A count, not a flag: as the focus moves from one button to another,
+/// the one taking it and the one losing it may tell in either order. Never below none.
+struct LibraryFocus {
+    private(set) var count = 0
+
+    /// A button took the focus (true) or lost it (false).
+    mutating func changed(_ focused: Bool) { count = max(count + (focused ? 1 : -1), 0) }
+
+    /// True while a button of the window's has the focus.
+    var any: Bool { count > 0 }
+}
+
+/// What Space does in the library (design 5.1, "Keyboard and access").
+enum SpaceKey: String {
+    /// Goes on to the button or control with the focus, which Full Keyboard Access presses with it.
+    case control
+    /// Held: taken, and nothing more is played.
+    case held
+    /// Plays the chosen row, when it has a Play; otherwise it goes on.
+    case play
+}
+
+/// What Space does: a focused button of the window's, or a focused control of AppKit's own other than the list's table, has it; a held
+/// key plays nothing more; otherwise it plays the chosen row.
+func spaceKey(repeated: Bool, buttonFocused: Bool, controlFocused: Bool) -> SpaceKey {
+    if buttonFocused || controlFocused { return .control }
+    return repeated ? .held : .play
+}
+
 // MARK: The details pane
 
 private let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -799,6 +829,13 @@ func outcomeOf(_ action: LibraryAction, row: LibraryRow, reply: JsonReply?) -> R
     if reply.ask, let sentence = sentenceOf(row) { return .say(sentence) }
     let words = reply.words.filter { !$0.isEmpty }.joined(separator: " ")
     return .foot(words.isEmpty ? nil : words)
+}
+
+/// What follows a row's run when its reply comes, `chosen` saying whether its row is still the chosen one: while it is, outcomeOf; once
+/// she has chosen another row, only a failure is still said, so that a run that failed never ends without a word; nil when nothing is.
+func followOf(_ action: LibraryAction, row: LibraryRow, reply: JsonReply?, chosen: Bool) -> RowOutcome? {
+    guard chosen || reply?.ok == false else { return nil }
+    return outcomeOf(action, row: row, reply: reply)
 }
 
 /// The last line of a command's output that holds anything: the one line `library` and every --json command print.

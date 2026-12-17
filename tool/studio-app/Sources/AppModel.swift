@@ -60,6 +60,9 @@ final class AppModel: ObservableObject {
     var onLooked: (() -> Void)?
     /// Whether the window can be seen: neither minimized nor wholly covered, as the window says. The 60 s look waits on it.
     var libraryVisible = true
+    /// Which of the library's own buttons has the keyboard's focus, as each tells it (TellsFocus), for Space. Not published: no view
+    /// draws it.
+    var buttonFocus = LibraryFocus()
 
     /// When the library looks again (library window design 5.3).
     private(set) var refresh = RefreshClock()
@@ -551,12 +554,12 @@ final class AppModel: ObservableObject {
             let started = runAllowed(words) { [weak self] reply in
                 guard let self else { return }
                 self.rowRunning = false
-                // What follows is said only while its row is still chosen: a reply never speaks of one row while she has chosen another.
-                if self.chosenKey == row.key {
-                    switch outcomeOf(action, row: row, reply: reply) {
-                    case .say(let sentence): self.say(sentence)
-                    case .foot(let words): self.libraryState.said(words)
-                    }
+                // What follows is said while its row is still chosen; once she has chosen another, only a failure is (followOf), so that
+                // a run that failed never ends without a word.
+                switch followOf(action, row: row, reply: reply, chosen: self.chosenKey == row.key) {
+                case .say(let sentence): self.say(sentence)
+                case .foot(let words): self.libraryState.said(words)
+                case nil: break
                 }
                 self.refresh.event(now: self.clock)
             }

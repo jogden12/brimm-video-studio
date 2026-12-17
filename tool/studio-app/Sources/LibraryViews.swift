@@ -58,6 +58,7 @@ private struct ButtonWords: View {
 /// A button of the window's: its words in capitals, the main style when `primary`, else the window's own outlined style, and its
 /// own words for VoiceOver.
 private struct LibraryButton: View {
+    let model: AppModel
     let words: String
     var primary = false
     let act: () -> Void
@@ -67,11 +68,28 @@ private struct LibraryButton: View {
             Button(action: act) { ButtonWords(words: words) }
                 .buttonStyle(MainButtonStyle())
                 .accessibilityLabel(words)
+                .modifier(TellsFocus(model: model))
         } else {
             Button(action: act) { ButtonWords(words: words) }
                 .buttonStyle(SecondaryButtonStyle())
                 .accessibilityLabel(words)
+                .modifier(TellsFocus(model: model))
         }
+    }
+}
+
+/// Tells the model while the button it is on has the keyboard's focus (LibraryFocus), so that Space goes on to that button, as Full
+/// Keyboard Access presses it, and plays no row: a SwiftUI button is no control of AppKit's, so the window's first responder cannot
+/// say. A button that goes while it has the focus says it has lost it.
+struct TellsFocus: ViewModifier {
+    let model: AppModel
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .focused($focused)
+            .onChange(of: focused) { now in model.buttonFocus.changed(now) }
+            .onDisappear { if focused { model.buttonFocus.changed(false) } }
     }
 }
 
@@ -102,7 +120,7 @@ struct LibrarySidebar: View {
                 .padding(12)
             }
             if let words = box.words {
-                DropBox(words: words, offers: box.offers) { model.openDropFolder() }.padding(12)
+                DropBox(model: model, words: words, offers: box.offers) { model.openDropFolder() }.padding(12)
             }
         }
     }
@@ -134,12 +152,14 @@ private struct SidebarEntry: View {
         .accessibilityLabel(view.words)
         .accessibilityValue(view.count.map(String.init) ?? "")
         .accessibilityAddTraits(chosen ? .isSelected : [])
+        .modifier(TellsFocus(model: model))
     }
 }
 
 /// The drop folder's box: a dashed 1px Plum line (Lavender in dark). While nothing but dotfiles is in the drop folder it offers to
 /// open it; while anything waits it says how many, and offers nothing.
 private struct DropBox: View {
+    let model: AppModel
     let words: String
     let offers: Bool
     let act: () -> Void
@@ -152,6 +172,7 @@ private struct DropBox: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(words)
+                .modifier(TellsFocus(model: model))
             } else {
                 Text(words).font(LibraryFont.small).multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(12)
             }
@@ -205,7 +226,7 @@ struct LibraryListPane: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(empty).font(LibraryFont.ui).foregroundColor(Brand.muted).fixedSize(horizontal: false, vertical: true)
                     if shown.offersDrop {
-                        LibraryButton(words: LibraryWords.openDrop) { model.openDropFolder() }
+                        LibraryButton(model: model, words: LibraryWords.openDrop) { model.openDropFolder() }
                     }
                 }
                 .padding(.horizontal, 20)
@@ -256,7 +277,7 @@ private struct LibraryRowView: View {
             }
             Spacer(minLength: 8)
             if let button = row.button, let look {
-                LibraryButton(words: button.label, primary: look == .primary) { model.run(button, on: row) }
+                LibraryButton(model: model, words: button.label, primary: look == .primary) { model.run(button, on: row) }
             }
         }
         .padding(.horizontal, 16)
@@ -317,7 +338,7 @@ struct LibraryDetails: View {
                                     Text(project.words).font(LibraryFont.small).fixedSize(horizontal: false, vertical: true)
                                     Spacer(minLength: 4)
                                     if let action = project.action {
-                                        LibraryButton(words: action.label) { model.run(action, on: row) }
+                                        LibraryButton(model: model, words: action.label) { model.run(action, on: row) }
                                     }
                                 }
                             }
@@ -341,7 +362,7 @@ struct LibraryDetails: View {
                     if !row.actions.isEmpty {
                         HStack(spacing: 8) {
                             ForEach(Array(row.actions.enumerated()), id: \.offset) { _, action in
-                                LibraryButton(words: action.label) { model.run(action, on: row) }
+                                LibraryButton(model: model, words: action.label) { model.run(action, on: row) }
                             }
                         }
                     }
@@ -443,7 +464,7 @@ private struct FilesTable: View {
                     if !file.actions.isEmpty {
                         HStack(spacing: 8) {
                             ForEach(Array(file.actions.enumerated()), id: \.offset) { _, action in
-                                LibraryButton(words: action.label) { model.run(action, on: row) }
+                                LibraryButton(model: model, words: action.label) { model.run(action, on: row) }
                             }
                         }
                     }
@@ -478,7 +499,7 @@ struct LibraryFoot: View {
                 }
             }
             Spacer(minLength: 12)
-            LibraryButton(words: LibraryWords.studioStatus) { model.showStatus() }
+            LibraryButton(model: model, words: LibraryWords.studioStatus) { model.showStatus() }
         }
         .foregroundColor(Brand.text)
         .padding(.horizontal, 16)
