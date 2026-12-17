@@ -450,8 +450,18 @@ describe("the stand-in engine", () => {
     const [error] = events;
     assert.deepEqual({ event: error.event, code: error.code, message: error.message }, { event: "error", code: "dev", message: DEV_REFUSAL });
     assert.equal(eventFault(error), "");
-    // A setup on it still runs: the word is the status's only.
-    assert.equal((await setupOf("whole", temp)).code, 0);
+  });
+
+  it("every run on the development Mac ends with that one dev error, a setup, a repair and an update too, as the real engine's do", async () => {
+    for (const run of ["setup", "repair", "update"]) {
+      const temp = devMac();
+      const { code, events } = run === "setup" ? await setupOf("whole", temp) : await drive({ run, temp });
+      assert.equal(code, 1, run);
+      assert.deepEqual(events.map(({ event, code: c, message }) => ({ event, code: c, message })), [{ event: "error", code: "dev", message: DEV_REFUSAL }], run);
+      assert.equal(eventFault(events[0]), "", run);
+      // The mark is left as the person wrote it.
+      assert.equal(readFileSync(join(temp, "brimm-fake-engine", "needs"), "utf8"), "dev\n", run);
+    }
   });
 
   it("a repair shows the two steps and the seven bars, and leaves nothing to do", async () => {

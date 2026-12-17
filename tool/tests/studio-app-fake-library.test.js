@@ -57,9 +57,13 @@ function lineOf(temp, ...argv) {
 /** The scenario's `library` line, read. */
 const libraryIn = (scenario) => lineOf(tempWith(scenario), "library").json;
 
-/** What the stand-in library has recorded in `temp`: each argv it was run with, in order. */
+/** The folder the stand-in library reads its scenario from in `temp`, which its line's `watch` names. */
+const scenarioFolder = (temp) => join(temp, "brimm-fake-engine", "library");
+
+/** What the stand-in library has recorded in `temp`: each argv it was run with, in order. It is kept beside the scenario's folder, not
+    in it, so that the window's watch on that folder never sees a run. */
 function ranIn(temp) {
-  const text = readFileSync(join(temp, "brimm-fake-engine", "library", "ran.jsonl"), "utf8");
+  const text = readFileSync(join(temp, "brimm-fake-engine", "library-ran", "ran.jsonl"), "utf8");
   return text.split("\n").filter(Boolean).map((line) => JSON.parse(line));
 }
 
@@ -221,23 +225,41 @@ describe("the stand-in library", () => {
   });
 
   it("shows layout A with no scenario, or one it does not know", () => {
-    const layout = libraryIn("layout-a");
-    assert.deepEqual(lineOf(tempWith(), "library").json, layout);
-    assert.deepEqual(libraryIn("no-such-scenario"), layout);
-    assert.deepEqual(libraryIn("  dev  "), libraryIn("dev"));
+    // Each line watches its own temp folder, so the lines are compared without their watch.
+    const unwatched = (line) => ({ ...line, watch: undefined });
+    const layout = unwatched(libraryIn("layout-a"));
+    assert.deepEqual(unwatched(lineOf(tempWith(), "library").json), layout);
+    assert.deepEqual(unwatched(libraryIn("no-such-scenario")), layout);
+    assert.deepEqual(unwatched(libraryIn("  dev  ")), unwatched(libraryIn("dev")));
+  });
+
+  it("watches the scenario's folder in every list, so a scenario written while the window is open shows at once", () => {
+    for (const scenario of LISTS) {
+      const temp = tempWith(scenario);
+      assert.deepEqual(lineOf(temp, "library").json.watch, [scenarioFolder(temp)], scenario);
+    }
+  });
+
+  it("holds no path in any word outside watch", () => {
+    // Only `watch` may hold a path (global constraints): every other string of every line, the gated scenario's hidden fields too.
+    const strings = (value) => (typeof value === "string" ? [value] : value && typeof value === "object" ? Object.values(value).flatMap(strings) : []);
+    for (const scenario of SCENARIOS) {
+      const { watch, ...rest } = libraryIn(scenario);
+      for (const words of strings(rest)) assert.ok(!words.includes("/"), `${scenario}: ${words}`);
+    }
   });
 
   it("it writes only inside its own folder", () => {
     const fresh = tempWith();
     lineOf(fresh, "library");
-    assert.deepEqual(listing(fresh).sort(), ["brimm-fake-engine", "brimm-fake-engine/library", "brimm-fake-engine/library/ran.jsonl"]);
+    assert.deepEqual(listing(fresh).sort(), ["brimm-fake-engine", "brimm-fake-engine/library", "brimm-fake-engine/library-ran", "brimm-fake-engine/library-ran/ran.jsonl"]);
     const temp = tempWith("arriving");
     const before = listing(temp);
     lineOf(temp, "library");
     for (const run of SAMPLE_RUNS) lineOf(temp, ...run);
     lineOf(temp, "library", "places", "hyperframes");
     lineOf(temp, "free", "x", "--json");
-    assert.deepEqual(listing(temp).filter((path) => !before.includes(path)), ["brimm-fake-engine/library/ran.jsonl"]);
+    assert.deepEqual(listing(temp).filter((path) => !before.includes(path)).sort(), ["brimm-fake-engine/library-ran", "brimm-fake-engine/library-ran/ran.jsonl"]);
   });
 });
 
@@ -301,10 +323,35 @@ describe("the stand-in library and the window", { skip: noChecker }, () => {
     assert.equal(kept.foot.notice, "Couldn't look again: this list is from 10:42.");
   });
 
-  it("the gated scenario never shows ZZCLIENTZZ", () => {
+  it("the gated scenario never shows ZZCLIENTZZ, as Node sends it", () => {
     const { stdout, json } = shown(textIn("gated"));
     assert.ok(json.rows.length >= 4);
     assert.equal(stdout.includes(SENTINEL), false, stdout);
+  });
+
+  it("the window's own gate hides a gated row's HyperFrames and Reel Kit sections and its Show in Finder, were Node to send them", () => {
+    // Node sends none of these for a gated row, and the stand-in is faithful to it, so this line adds them by hand: only the window's
+    // own gating (Library.swift's RowReader) stands between them and the screen.
+    const line = JSON.parse(textIn("gated"));
+    const gated = line.videos.filter((row) => row.gated);
+    assert.ok(gated.length >= 4);
+    for (const row of gated) {
+      assert.deepEqual([row.projects, row.reelKit, row.actions.filter((a) => a.run?.[0] === "reveal")], [[], [], []], row.key);
+      const id = row.id ?? "x";
+      row.projects.push({ words: `Reel 1 ${SENTINEL}`, action: { do: "run", label: "Open", run: ["app", id, "--json"] } });
+      row.reelKit.push({ words: SENTINEL });
+      row.actions.push({ do: "run", label: "Show in Finder", run: ["reveal", id, "recording", "--json"] });
+    }
+    const { stdout, json } = shown(JSON.stringify(line));
+    assert.equal(json.screen, "library");
+    assert.equal(stdout.includes(SENTINEL), false, stdout);
+    assert.equal(json.rows.length, line.videos.length);
+    for (const [i, row] of line.videos.entries()) {
+      if (!row.gated) continue;
+      const seen = json.rows[i];
+      assert.deepEqual(seen.runs.filter((run) => run[0] === "reveal" || run[0] === "app"), [], row.key);
+      assert.ok(seen.words.includes(row.name), row.key);
+    }
   });
 
   it("the window reads every reply the stand-in gives", () => {
