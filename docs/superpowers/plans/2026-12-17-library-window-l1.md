@@ -139,14 +139,15 @@ describe("300 made-up videos", () => {
 - [ ] **Step 3: Implement** `async function reveal(ctx, rest)` on `free`'s pattern (3716), with the gated check above, reusing `showInFinder`.
 - [ ] **Step 4: Run** the files above, every walked file and `tests/part-f-fixes.test.js` (README rows) → PASS. **Step 5: Commit** tests first, then `reveal: Show in Finder without the window holding a path`.
 
-### Task 5: `guide drop --json` refuses while a video waits in the drop folder
+### Task 5: `guide drop --json` refuses while anything but a dotfile waits in the drop folder
 
 **Files:** Modify `tool/edit.js` (`guideCommand` 7267-7270). Create the words in `tool/library.js` (`WORDS.dropWaiting(n)`); Task 6 grows that file. Test: `tool/tests/edit-guide.test.js`, new `describe`.
 
-**Interfaces:** Produces `WORDS.dropWaiting(n) -> "1 video is waiting in your drop folder." | "<n> videos are waiting in your drop folder."`; `dropWaiting(ctx) -> number`: `readdirSync(dropFolderOf(ctx.settings, ctx.home)).filter(isMedia).length`, dotfiles left out, 0 on ENOENT, a refusal on EPERM. It counts this Mac's own folder only (the one `guide drop` opens), whatever the file's import state; never `guideDrops`, which walks other Macs' folders (edit.js:988) and skips a file an episode holds. Without `--json`, `guide drop` is today's.
+**Interfaces:** Produces `WORDS.dropWaiting(n) -> "1 video is waiting in your drop folder." | "<n> videos are waiting in your drop folder."`; `WORDS.dropItems(n) -> "1 item is waiting in your drop folder." | "<n> items are waiting in your drop folder."`; `dropWaiting(ctx) -> { videos, entries } | null`: `entries` is every `readdirSync(dropFolderOf(ctx.settings, ctx.home))` name not starting with `.`, `videos` those passing `isMedia`; `{ videos: 0, entries: 0 }` on ENOENT; null otherwise (EPERM among them), which `guide drop --json` refuses with `WORDS.dropUnreadable`. `guide drop --json` opens Finder only while `entries` is 0; otherwise it refuses with `WORDS.dropWaiting(videos)`, or with no video `WORDS.dropItems(entries)`. It counts this Mac's own folder only (the one `guide drop` opens), whatever the file's import state; never `guideDrops`, which walks other Macs' folders (edit.js:988) and skips a file an episode holds. Without `--json`, `guide drop` is today's.
 
 - [ ] **Step 1: Failing tests**
-  - `it("--json opens the drop folder when no video waits there")`: `t.opened` is `[["Finder", <drop folder>]]`, reply `ok: true`.
+  - `it("--json opens the drop folder when nothing but dotfiles is there")`: `t.opened` is `[["Finder", <drop folder>]]`, reply `ok: true`.
+  - `it("--json refuses while a file that is no video, a download still arriving or a folder waits, and opens nothing")`: one such entry → `words: ["1 item is waiting in your drop folder."]`, `t.opened` `[]`; no word holds its name.
   - `it("--json refuses in the box's words while one or more wait, and opens nothing")`: one waiting file named `ZZCLIENTZZ.mov` → `words: ["1 video is waiting in your drop folder."]`, `t.opened` `[]`; two → "2 videos are waiting in your drop folder."; no word holds `ZZCLIENTZZ`.
   - `it("counts a file an episode already holds, and not a file in another Mac's drop folder")`.
   - `it("without --json is unchanged")`: plain `guide drop` with a waiting file still opens Finder and says today's "Opened your drop folder in Finder: …" line (`today-says.json` does not pin `guide`).
@@ -237,13 +238,14 @@ Empty lines (`VIEWS[].empty`): Appendix A's six; All: "No videos yet. Put a vide
 **Files:** Modify `tool/edit.js` (`libraryCommand`, `COMMANDS`, HELP, `editMain` 7689 and 7715-7721), `README.md` (a row for `library`). Tests: `tests/edit-library.test.js`; the test lists that exempt it, not `gate.js`: `edit-gate.test.js:70` `NAMES_NO_EPISODE` gains `"library"`, `edit-plan.test.js:753`'s filter and `local-episode.test.js:172` `SCOPED` leave it out, `edit-updating.test.js:40` excepts it; the COMMAND_NAMES walks of Task 4 (`library: []`).
 
 **Interfaces:**
-- `libraryCommand(ctx, rest) -> 0`. Prints one line: `{ library: 1, at, mac, dev, studio: { version, build, commit: null }, disk: { free }, update: { ready: false }, drop: { waiting, words }, views, places: [], notes, watch, videos }`. `dev` is `devMarked(ctx.settings)`; `drop.waiting` is Task 5's `dropWaiting(ctx)` and `words` its `WORDS.dropWaiting` line ("" at 0); `watch` is `[episodesFolder(root), workFolder(home), support folder, exportsFolderOf(...), ...dropFolders]`; `notes` are `overviewLines`' access and unreadable lines (guide.js:844). L1c fills `places`, `update.ready` and `studio.commit`.
+- `libraryCommand(ctx, rest) -> 0`. Prints one line: `{ library: 1, at, mac, dev, studio: { version, build, commit: null }, disk: { free }, update: { ready: false }, drop: { waiting, words }, views, places: [], notes, watch, videos }`. `dev` is `devMarked(ctx.settings)`; from Task 5's `{ videos, entries } = dropWaiting(ctx)` it sets `drop: { waiting: videos || entries, words: videos ? WORDS.dropWaiting(videos) : entries ? WORDS.dropItems(entries) : "" }`, so the box offers "Open the drop folder" exactly when `guide drop --json` would open it; `watch` is `[episodesFolder(root), workFolder(home), support folder, exportsFolderOf(...), ...dropFolders]`; `notes` are `overviewLines`' access and unreadable lines (guide.js:844). L1c fills `places`, `update.ready` and `studio.commit`.
 - Errors: `{"library":1,"error":{"code":"settings"|"dropbox"|"episodes"|"internal","words":…}}`, exit 0; an unforeseen error gives only its code, as 7727-7733.
 - `library` runs while the update marker is live, on any Mac (not only the light import), and under `CLAUDECODE` writes no chat note and clears no words (it returns before 7713 and 7723 act for it).
 
 - [ ] **Step 1: Failing tests**
   - `it("prints one JSON line and ends with 0")`, `it("with no settings prints the settings error line, still 0")`, `it("runs while an update is under way")`.
   - `it("lists every view in sidebar order with its empty line and a count")`; `it("says how many videos wait in this Mac's drop folder")`.
+  - `it("says how many items wait when none is a video, naming none")`: with only `ZZCLIENTZZ notes.txt` in the drop folder, `drop.waiting` is 1 and `drop.words` is "1 item is waiting in your drop folder."; the line holds no `ZZCLIENTZZ`.
   - `it("calls no findEpisode")` for `library`, `library fetch` and (from Task 22) `library places`: a stand-in `findEpisode` hook that fails the test.
   - `it("under CLAUDECODE writes no chat note and clears no words")`: snapshot unchanged with `env: { CLAUDECODE: "1" }`.
 - [ ] **Step 2: Run** → FAIL. **Step 3: Implement.** **Step 4: Run** `cd tool && node --test tests/edit-library.test.js tests/gate.test.js tests/edit-updating.test.js tests/edit-gate.test.js tests/edit-labels.test.js tests/edit-plan.test.js tests/local-episode.test.js tests/part-f-fixes.test.js` → PASS.

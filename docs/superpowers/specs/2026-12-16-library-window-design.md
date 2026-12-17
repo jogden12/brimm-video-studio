@@ -213,7 +213,7 @@ These are Jason's decisions that the design rests on.
 - The count sits at the right of each entry.
 - The box at the foot:
   - In L1 there is no drop target yet, so it reads "Add videos: open your drop folder" and runs `guide drop`.
-  - That is offered only while no video file waits in the drop folder: a held Zoom download, or one the import couldn't take. Its file name may be a client's. While one waits, the box says how many wait there instead (Appendix A), and `guide drop --json` refuses in the same words, with a test. Opening Finder herself stays hers to do. (Claude's call, after the builder check.)
+  - That is offered only while nothing but dotfiles is in the drop folder: a held Zoom download, one the import couldn't take, a download still arriving, a notes file or a folder may be named for a client. While a video waits, the box says how many videos wait there instead, or with none, how many items (Appendix A), and `guide drop --json` refuses in the same words, with a test. Opening Finder herself stays hers to do. (Claude's call, after the builder check.)
   - From L2 it reads "Drop videos here" and takes drops.
   - It has a dashed 1px Plum line (Lavender in dark).
 
@@ -503,7 +503,7 @@ A step that needs her answer copies a sentence and opens the Claude app. It uses
 | New idea | title bar | copies "I have an idea for a new video." and opens the Claude app | - |
 | Show in Finder | details, FILES | runs a new `reveal "<id>" [<role>] --json`, which shows the file in Finder itself, so the window never holds a path. It follows reveal.js's rule (R12, reveal.js:1-8): on an open-lock Mac it shows a copy named by the video's label in `~/BRIMM Video Work/shown/<id>/`, never a path in an episode folder; a strict-lock Mac reveals the file itself. Every Mac runs the strict lock today (`OPEN_LOCK_CLAUDE` is null, studio.js:47) | `reveal` is in no gate list, so the gate refuses every gated video, as it does `free` (edit.js:3712) |
 | Play | details, only when the recording is whole on this Mac (5.1) | runs `which "<id>" --copy-only --json`, which makes the shown copy `which` makes today (edit.js:6258) | the real file. Under the strict lock `which` falls back to it (edit.js:6246); `--copy-only` can only refuse more, never do more |
-| Open the drop folder | sidebar box, empty list | runs `guide drop --json`, only while no video file waits in the drop folder (5.1) | Finder on a drop folder where a file waits |
+| Open the drop folder | sidebar box, empty list | runs `guide drop --json`, only while nothing but dotfiles is in the drop folder (5.1) | Finder on a drop folder where anything but a dotfile waits |
 | Studio Status… | foot, app menu | shows the status screen | - |
 
 - **`--json`** is handled once, in `edit.js`'s main. It turns any command's output into one line: `{"ok":…,"code":…,"words":[…],"ask":…}`.
@@ -781,7 +781,7 @@ No step is for Jason or Sallie to test. Claude runs every check below, records w
 - Conflicted, unreadable, newer, missing and another Mac's video each give their own row, and none of them writes anything. Another Mac's video takes the stage its record gives, and In progress where that stage's view is Waiting on you.
 - Gate: `library` and `library fetch` stay out of `UNSCOPED` (5.2), so L1 changes no lock file; `reveal` is in no gate list, `archive` and `unarchive` join `UNANSWERED` and `PLANNED` (L4), and `COMMAND_NAMES` is updated, all under gate.test.js's existing checks.
 - `library places` refuses when `CLAUDECODE` is set. `library places hyperframes open` refuses a key no longer listed, and a link.
-- `guide drop --json` refuses while a video file waits in the drop folder.
+- `guide drop --json` refuses while anything but a dotfile waits in the drop folder: a video, a download still arriving, a notes file or a folder.
 - `--json`: one line, no "For Claude:" line, a card becomes `ask`.
 - `--copy-only` refuses when only the real file would open.
 - Speed: 300 made-up videos within the CI bound. Claude also times it on the Mac Studio against the 1-second budget, first, in L1a, before the window is built.
@@ -916,7 +916,7 @@ A builder read this design on 16 Dec and asked 15 questions. Jason answered the 
 
 1. **Online-only records.** The window brings one down itself with `library fetch`, through `readThrough`, with a 20-second quiet limit, outside the main pass, writing nothing. "Arriving from Dropbox…" shows only while that read runs; a failed read has its own line. (5.2 "Online-only"; section 6; Appendix A.)
 2. **Another Mac's video.** Its stage comes from `nextFor` on the record's own facts; a stage that would be Waiting on you goes to In progress. (5.1 views; 5.2; Appendix A.)
-3. **Open the drop folder.** Offered only while no video file waits there; otherwise the box says how many wait, and `guide drop --json` refuses alike. (5.1 sidebar and empty states; 5.4; Appendix A.)
+3. **Open the drop folder.** Offered only while nothing but dotfiles is in the drop folder; otherwise the box says how many videos wait, or with none how many items, and `guide drop --json` refuses alike. (5.1 sidebar and empty states; 5.4; Appendix A.)
 4. **Names in other places.** HyperFrames projects keep their names. Test recordings show "Test recording, <day>", never a file name. (5.7; Appendix A.)
 5. **Places stay out of chats.** `library places` refuses when `CLAUDECODE` is set. (5.2 Form; 5.7; section 6.)
 6. **Opening a HyperFrames place project.** A new `library places hyperframes open <key>`, on the window's list. (5.2; 5.4; 5.7.)
@@ -1000,6 +1000,7 @@ Rows and lines marked * are new or changed after the builder check (Claude's cal
 - A promised file: "Drag the video from Finder, or save it first."
 - The Trash dialog's sentences (5.11).
 - * After the Trash, on a FILES row: "In the Trash".
-- * While a video file waits in the drop folder (L1), in the sidebar box and as `guide drop`'s refusal: "1 video is waiting in your drop folder." / "<n> videos are waiting in your drop folder."
+- * While a video waits in the drop folder (L1), in the sidebar box and as `guide drop`'s refusal: "1 video is waiting in your drop folder." / "<n> videos are waiting in your drop folder."
+- * While no video but some other item (a download still arriving, a notes file, a folder) waits in the drop folder (L1), in the same places: "1 item is waiting in your drop folder." / "<n> items are waiting in your drop folder."
 - * A test recording (Mac Studio only): "Test recording, <day>".
 - *Delete from Dropbox…'s dialog: "This deletes the recording (<size>) from Dropbox." then either "No other copy is left." or "A copy stays on <place>.", then "Dropbox keeps deleted files for a while; after that it is gone." Buttons [Cancel] [Delete]. A FILES row afterwards reads "Deleted".
