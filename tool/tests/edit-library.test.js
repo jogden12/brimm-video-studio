@@ -995,8 +995,9 @@ describe("library: other Macs, problems, and what the guide leaves out", () => {
     const row = rowsById(line)["e-20261215-0d0d0d"];
     assert.deepEqual([row.key, row.name, row.gated, row.tile, row.kind, row.seconds, row.stage, row.problem, row.views, row.next, row.button], [
       "e-20261215-0d0d0d", "Video of 2026-12-15 (Mac Studio)", true, { kind: "unanswered", words: "?" }, "", null,
-      { id: "newer", words: "Made by a newer Studio", view: null }, "newer", ["all", "mac:mac-studio"], { text: "Ask Jason.", after: "" }, null
+      { id: "newer", words: "Made by a newer Studio", view: null }, "newer", ["all", "mac:mac-studio"], { text: "", after: "" }, null
     ]);
+    // Appendix A gives "Ask Jason." only to a record that can't be read: a newer Studio's record has no Next box.
     t.done();
   });
 
