@@ -4,18 +4,21 @@
 //   empty, layout-a, gated, three-hundred, dropbox-gone, arriving, error, other-mac, update-ready or dev
 // (layout A when the file is not there or holds another word). It answers `library` with that scenario's one line, `library places <id>`
 // with no items (L1c fills them), and every command the window may run with a --json reply, and appends each run's argv as one JSON line
-// to ran.jsonl in the same folder, which is all it writes. It opens, moves and reads no video, and never looks at this Mac's settings or
-// folders. Every word it says is the library's own (tool/library.js), copied, and a test holds the two to each other. `watch` is empty,
-// so that its own ran.jsonl never starts another look: the window looks again on coming to the front, so a scenario written while it is
-// open shows when it is brought back. `picture` in the same folder ("light" or "dark") asks the window's picture hook for a picture of
-// the scenario; this stand-in does not read it.
+// to <TMPDIR>/brimm-fake-engine/library-ran/ran.jsonl, beside the scenario's folder, which with the two folders is all it writes. It
+// opens, moves and reads no video, and never looks at this Mac's settings or folders. Every word it says is the library's own
+// (tool/library.js), copied, and a test holds the two to each other. Every list's `watch` is the scenario's folder, which holds only
+// `scenario` and `picture`, so a scenario written while the window is open shows at once; ran.jsonl is kept out of it so that a run never
+// starts another look, and nothing the window makes (its pictures) may be written into it, for the same reason. `picture` in that folder
+// ("light" or "dark") asks the window's picture hook for a picture of the scenario; this stand-in does not read it.
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const FOLDER = join(tmpdir(), "brimm-fake-engine", "library");
 const SCENARIO_FILE = join(FOLDER, "scenario");
-const RAN_FILE = join(FOLDER, "ran.jsonl");
+/** Where each run is recorded: beside the watched folder, never in it. */
+const RAN_FOLDER = join(tmpdir(), "brimm-fake-engine", "library-ran");
+const RAN_FILE = join(RAN_FOLDER, "ran.jsonl");
 const SCENARIOS = ["empty", "layout-a", "gated", "three-hundred", "dropbox-gone", "arriving", "error", "other-mac", "update-ready", "dev"];
 /** When every scenario's Node looked. */
 const AT = "2026-12-16T10:42:00-05:00";
@@ -174,7 +177,7 @@ function listOf(rows, { thisMac = "Sallie's laptop", dev = false, commit = null,
     { id: macView(thisMac), words: "This Mac", count: count(macView(thisMac)) },
     ...others.map((mac) => ({ id: macView(mac), words: spoken(mac), count: count(macView(mac)) }))
   ];
-  return { library: 1, at: AT, mac: thisMac, dev, studio: { version: "1.5.0", build: 11, commit }, disk: { free }, update: { ready }, drop, views, places: [], notes: [], watch: [], videos };
+  return { library: 1, at: AT, mac: thisMac, dev, studio: { version: "1.5.0", build: 11, commit }, disk: { free }, update: { ready }, drop, views, places: [], notes: [], watch: [FOLDER], videos };
 }
 
 const GB = 1000000000;
@@ -222,7 +225,7 @@ function layoutA(otherMac) {
 /** The gated scenario: a session with her own name for it, a video held beside one, one not yet answered, one left alone and a session
     handed off, each with the sentinel in what the window never shows; and one video that is not gated. */
 function gatedRows() {
-  const hidden = (n) => ({ aliases: [`${SENTINEL} call ${n}.mp4`], source: `Zoom with ${SENTINEL}`, poster: `/Users/sallie/BRIMM Video Work/posters/${SENTINEL}-${n}.jpg`, chosenName: `Coaching ${SENTINEL}` });
+  const hidden = (n) => ({ aliases: [`${SENTINEL} call ${n}`], source: `Zoom with ${SENTINEL}`, poster: `${SENTINEL}-${n}`, chosenName: `Coaching ${SENTINEL}` });
   return [
     { id: "s20261212-1000-e5", name: "Session, 2026-12-12", stage: "session-reading", session: true, seconds: 3120, recorded: "2026-12-12", line: ["52 min"], next: "Claude is reading it. Nothing to do yet.", play: true, files: [["recording", "here", gb(4.1)]], hidden: hidden(1) },
     { id: "v20261212-1105-k1", name: "Video of 12 Dec", stage: "held-session", session: true, seconds: 610, recorded: "2026-12-12", line: ["10 min"], play: true, files: [["recording", "here", 900000000]], hidden: hidden(2) },
@@ -330,7 +333,9 @@ function answer(argv, scenario) {
 }
 
 const argv = process.argv.slice(2);
+// The watched folder is made too, so that `watch` never names a folder that is not there.
 mkdirSync(FOLDER, { recursive: true });
+mkdirSync(RAN_FOLDER, { recursive: true });
 appendFileSync(RAN_FILE, `${JSON.stringify(argv)}\n`);
 const { line, code } = answer(argv, scenarioOf());
 process.stdout.write(`${JSON.stringify(line)}\n`);

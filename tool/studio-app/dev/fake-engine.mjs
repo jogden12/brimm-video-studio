@@ -5,8 +5,8 @@
 // and never looks at this Mac's settings, launch agents or folders. It imports only node's own modules, since a --fake-engine build
 // copies it to tool/setup/engine.js of an app that holds nothing else of Studio. A setup first asks which scenario to show. The bars
 // move on a timer, so that a whole run takes about ten seconds; FAKE_ENGINE_FAST=1 takes the waits away, for the tests. `dev` written in
-// the needs file by hand makes this the development Mac: a status run then ends with the real engine's dev error, which leads the app to
-// the library window, and the stand-in library (dev/fake-library.mjs) answers it from the same folder.
+// the needs file by hand makes this the development Mac: every run then ends with the real engine's dev error, as the real engine's do;
+// a status's leads the app to the library window, and the stand-in library (dev/fake-library.mjs) answers it from the same folder.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -607,12 +607,8 @@ function devMarked() {
   }
 }
 
-/** The status: on the development Mac the real engine's dev error and nothing else, as it ends every run there; else the summary. */
+/** The status's summary. */
 function status() {
-  if (devMarked()) {
-    send({ event: "error", code: "dev", message: DEV_REFUSAL, contact: CONTACT });
-    return 1;
-  }
   const word = needs();
   const summary = {
     event: "summary",
@@ -651,6 +647,12 @@ async function main() {
     if (args.code === "protocol") send({ event: "error", code: "protocol", message: SAY.protocol, advice: SAY.reopen, contact: CONTACT, details: args.details });
     else send({ event: "error", code: "arguments", message: SAY.arguments, contact: CONTACT, details: args.details });
     return 2;
+  }
+  // The development Mac ends every run, a status, a setup, a repair and an update alike, with the dev error and nothing else, before
+  // anything is asked or shown (engine.js's unfit). The mark is left as the person wrote it.
+  if (devMarked()) {
+    send({ event: "error", code: "dev", message: DEV_REFUSAL, contact: CONTACT });
+    return 1;
   }
   if (args.run === "status") return status();
   const talk = listen(process.stdin);
