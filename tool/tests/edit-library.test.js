@@ -221,6 +221,23 @@ describe("library: the form", () => {
     t.done();
   });
 
+  it("writes `at` with this Mac's own offset from UTC, never as toISOString's Z", async () => {
+    const t = setup(); manyVideos(t, 3);
+    const was = process.env.TZ;
+    try {
+      for (const tz of ["America/New_York", "Asia/Kolkata", "UTC", "Pacific/Chatham"]) {
+        process.env.TZ = tz;
+        const { line } = await libraryOn(t);
+        assert.match(line.at, /T\d\d:\d\d:\d\d[+-]\d\d:\d\d$/, `${tz}: ${line.at}`);
+        assert.equal(Date.parse(line.at), Math.floor(t.now() / 1000) * 1000, `${tz}: the same moment`);
+      }
+    } finally {
+      if (was === undefined) delete process.env.TZ;
+      else process.env.TZ = was;
+    }
+    t.done();
+  });
+
   it("with no settings prints the settings error line, still 0", async () => {
     const t = setup();
     const home = join(t.dir, "not set up");
