@@ -326,8 +326,13 @@ export function tileOf({ gated: isGated = false, session = false, seconds } = {}
   return { kind: "length", words: lengthWords(seconds) };
 }
 
-/** A row's second line: the stage's words, one detail, the place and the kind, joined by " · ", each part left out when it is empty. */
-export const lineOf = ({ stage, detail, place, kind } = {}) => [stage, detail, place, kind].filter((part) => typeof part === "string" && part.trim() !== "").join(" · ");
+/** A row's second line: the stage's words, one detail, the place and the kind, joined by " · ", each part left out when it is empty, and the
+    kind left out when the stage's words already say it as a whole word ("Session: your choice", never "Session: your choice · session"). */
+export function lineOf({ stage, detail, place, kind } = {}) {
+  const said = (words) => typeof stage === "string" && new RegExp(`(^|[^\\p{L}])${words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}])`, "iu").test(stage);
+  const own = typeof kind === "string" && kind.trim() !== "" && said(kind.trim()) ? "" : kind;
+  return [stage, detail, place, own].filter((part) => typeof part === "string" && part.trim() !== "").join(" · ");
+}
 
 // --- Places and roles (5.1 FILES) ---
 
