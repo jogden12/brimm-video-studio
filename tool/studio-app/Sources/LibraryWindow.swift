@@ -162,6 +162,12 @@ enum LibraryLog {
         libraryLogger.log("look: \(seconds, format: .fixed(precision: 2), privacy: .public) s, \(rows, privacy: .public) rows, \(outcome, privacy: .public), exit \(status, privacy: .public)")
     }
 
+    /// One listing of another place, named by its command's own words ("library places hyperframes"): how long it took, the items it
+    /// read and node's exit status.
+    static func listed(verb: String, seconds: Double, rows: Int, status: Int) {
+        libraryLogger.log("list \(verb, privacy: .public): \(seconds, format: .fixed(precision: 2), privacy: .public) s, \(rows, privacy: .public) rows, exit \(status, privacy: .public)")
+    }
+
     /// One run of a row's command, named by runVerb: how long it took, its reply's code (-1 for no reply) and node's exit status.
     static func ran(verb: String, seconds: Double, code: Int, status: Int) {
         libraryLogger.log("run \(verb, privacy: .public): \(seconds, format: .fixed(precision: 2), privacy: .public) s, code \(code, privacy: .public), exit \(status, privacy: .public)")

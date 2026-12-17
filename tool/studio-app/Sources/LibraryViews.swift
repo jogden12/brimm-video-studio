@@ -14,9 +14,16 @@ struct LibraryPage: View {
             HStack(spacing: 0) {
                 LibrarySidebar(model: model).frame(width: 210)
                 PaneLine()
-                LibraryListPane(model: model, shown: shown).frame(minWidth: 380, maxWidth: .infinity)
-                PaneLine()
-                LibraryDetails(model: model, row: chosenRow(shown, key: model.chosenKey)).frame(width: 360)
+                if let place = placeOf(view: model.chosenView) {
+                    // A place has no details: its listing has the list pane, and the details pane is left empty.
+                    PlaceListPane(model: model, place: place).frame(minWidth: 380, maxWidth: .infinity)
+                    PaneLine()
+                    Color.clear.frame(width: 360)
+                } else {
+                    LibraryListPane(model: model, shown: shown).frame(minWidth: 380, maxWidth: .infinity)
+                    PaneLine()
+                    LibraryDetails(model: model, row: chosenRow(shown, key: model.chosenKey)).frame(width: 360)
+                }
             }
             Rectangle().fill(Brand.line).frame(height: 1)
             LibraryFoot(model: model)
@@ -95,8 +102,8 @@ struct TellsFocus: ViewModifier {
 
 // MARK: The sidebar
 
-/// The sidebar: VIDEOS and MACS, each entry with its count, the chosen one on a Lavender ground (Pine in dark), and the drop folder's
-/// box at its foot.
+/// The sidebar: VIDEOS, MACS and OTHER PLACES, each entry with its count, the chosen one on a Lavender ground (Pine in dark), and the
+/// drop folder's box at its foot. Other places shows only the places on this Mac, as the line gives them (design 5.7).
 struct LibrarySidebar: View {
     @ObservedObject var model: AppModel
 
@@ -104,6 +111,7 @@ struct LibrarySidebar: View {
         let views = model.libraryState.list?.views ?? []
         let videos = views.filter { !$0.id.hasPrefix("mac:") }
         let macs = views.filter { $0.id.hasPrefix("mac:") }
+        let places = otherPlaces(model.libraryState.list)
         let box = model.libraryState.dropBox
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
@@ -115,6 +123,10 @@ struct LibrarySidebar: View {
                     if !macs.isEmpty {
                         SectionLabel(words: LibraryWords.macs).padding(.horizontal, 8).padding(.top, 16).padding(.bottom, 6)
                         ForEach(macs, id: \.id) { view in SidebarEntry(model: model, view: view) }
+                    }
+                    if !places.isEmpty {
+                        SectionLabel(words: LibraryWords.otherPlaces).padding(.horizontal, 8).padding(.top, 16).padding(.bottom, 6)
+                        ForEach(places, id: \.id) { view in SidebarEntry(model: model, view: view) }
                     }
                 }
                 .padding(12)
@@ -184,6 +196,21 @@ private struct DropBox: View {
 
 // MARK: The list
 
+/// The heading over the list pane, the chosen view's or place's words: Bodoni Moda at 28px, the only place it is set at that size.
+private struct ViewHeading: View {
+    let words: String
+
+    var body: some View {
+        Text(words)
+            .font(LibraryFont.heading)
+            .foregroundColor(Brand.text)
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 10)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
 /// One line of the list pane: a group's label, or a row.
 private enum ListItem {
     case label(Int, String)
@@ -215,13 +242,7 @@ struct LibraryListPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(shown.heading)
-                .font(LibraryFont.heading)
-                .foregroundColor(Brand.text)
-                .padding(.horizontal, 20)
-                .padding(.top, 18)
-                .padding(.bottom, 10)
-                .accessibilityAddTraits(.isHeader)
+            ViewHeading(words: shown.heading)
             if let empty = shown.empty {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(empty).font(LibraryFont.ui).foregroundColor(Brand.muted).fixedSize(horizontal: false, vertical: true)
@@ -256,6 +277,48 @@ struct LibraryListPane: View {
                     if let key { proxy.scrollTo("row \(key)") }
                 }
             }
+        }
+    }
+}
+
+/// One place's listing, read-only (design 5.7), under the place's Bodoni heading: each item's words over its second line (the day it last
+/// changed, its number of files, or its size and length), and, on a HyperFrames project only, Open in HyperFrames. An item is never
+/// chosen: there is nothing more of it to show, and no Move, Copy, Archive, Trash or Add.
+struct PlaceListPane: View {
+    @ObservedObject var model: AppModel
+    let place: String
+
+    var body: some View {
+        let heading = otherPlaces(model.libraryState.list).first { $0.id == placeViewPrefix + place }?.words ?? ""
+        let items = model.places.list?.place == place ? model.places.list?.items ?? [] : []
+        VStack(alignment: .leading, spacing: 0) {
+            ViewHeading(words: heading)
+            List {
+                ForEach(items, id: \.key) { item in
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(item.words).font(LibraryFont.uiMedium).foregroundColor(Brand.text).lineLimit(1)
+                            if !item.detail.isEmpty {
+                                Text(item.detail).font(LibraryFont.small).foregroundColor(Brand.muted).lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        if let action = item.action {
+                            LibraryButton(model: model, words: action.label) { model.runPlace(action) }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(height: 64)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(item.words)
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
         }
     }
 }

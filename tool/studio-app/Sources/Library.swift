@@ -50,6 +50,8 @@ enum LibraryWords {
     /// The foot's words while upkeep has found a newer build, and its button, which starts the app's own Check for Updates (design 5.6).
     static let updateReady = "A new version is ready"
     static let restartToUpdate = "Restart to update"
+    /// The button on each of HyperFrames' projects in its place (design 5.7), which runs `library places hyperframes open <key>`.
+    static let openInHyperFrames = "Open in HyperFrames"
 }
 
 // MARK: The window's size
@@ -882,6 +884,133 @@ func lookOutcome(_ read: LibraryRead) -> (outcome: String, rows: Int) {
     case .shape(let shape, let list): return ("shape-\(shape)", list.videos.count)
     case .error(let code, _): return (errorCodes.contains(code) ? "error-\(code)" : "error", 0)
     case .garbled: return ("garbled", 0)
+    }
+}
+
+// MARK: The other places
+
+/// The other places, read-only (design 5.7), by their ids: HyperFrames' projects folder, the transcript tool's folders and the saved test
+/// recordings. The window lists only these.
+let placeIds = ["hyperframes", "transcripts", "tests"]
+
+/// A place's sidebar entry is chosen as this, then its id, so that no place is ever taken for a view of videos.
+let placeViewPrefix = "place:"
+
+/// The place whose sidebar entry is the view `view`, or nil for a view of videos or a place the window does not know.
+func placeOf(view: String) -> String? {
+    guard view.hasPrefix(placeViewPrefix) else { return nil }
+    let id = String(view.dropFirst(placeViewPrefix.count))
+    return placeIds.contains(id) ? id : nil
+}
+
+/// The command the window runs itself to list the place `id`, as it runs `library`, never from a row: `library places <id>`. Nil for a
+/// place it does not know.
+func placeCommand(_ id: String) -> [String]? { placeIds.contains(id) ? ["library", "places", id] : nil }
+
+/// The sidebar's Other places: each place of the line that the window knows, in the line's order, with its count, chosen as its view.
+func otherPlaces(_ list: LibraryList?) -> [LibraryView] {
+    (list?.places ?? []).filter { placeIds.contains($0.id) }.map { LibraryView(id: placeViewPrefix + $0.id, words: $0.words, count: $0.count) }
+}
+
+/// One item of another place's listing, as Node built it: a HyperFrames project by its own name, a dated folder of the transcript tool's,
+/// or a saved test recording, never by a file's name; and, for a project only, its Open in HyperFrames.
+struct PlaceItem: Equatable {
+    let key: String
+    let words: String
+    /// The day it last changed, as Node wrote it: "2026-12-15".
+    let when: String?
+    let count: Int?
+    let bytes: Int?
+    let seconds: Int?
+    let action: LibraryAction?
+
+    /// Its second line: the day it last changed, its number of files, its size and its length, each left out when it has none.
+    var detail: String {
+        [dayWords(when), count.map(String.init), sizeWords(bytes), lengthWords(seconds)].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+/// One place's listing: what a line of `edit.js library places <id>` says, and the commands it held that the window refused, each with
+/// its item.
+struct PlaceList: Equatable {
+    let place: String
+    let items: [PlaceItem]
+    let refused: [[String]]
+}
+
+/// The one command an item of `place` may carry: Open in HyperFrames of its own key, in HyperFrames' place, as allowedRun allows it.
+private func placeMayRun(_ run: [String], place: String, key: String) -> Bool {
+    place == "hyperframes" && run == ["library", "places", "hyperframes", "open", key, "--json"] && allowedRun(run)
+}
+
+/// What a line of `edit.js library places <id>` lists, or nil for a line that is no place's listing, or is of a place the window does
+/// not know. An item without a key or words is left out. An item whose action is any other command than the one its place may carry is
+/// dropped whole, and its command noted; one whose action is no command is dropped too.
+func readPlace(_ line: String) -> PlaceList? {
+    guard let object = objectOf(line) else { return nil }
+    let f = LineFields(object: object)
+    guard f.int("library") != nil, f.isAbsent("error"), let place = f.string("place"), placeIds.contains(place),
+        let items = f.object["items"] as? [Any]
+    else { return nil }
+    var made: [PlaceItem] = []
+    var refused: [[String]] = []
+    for item in items {
+        guard let fields = (item as? [String: Any]).map(LineFields.init), let key = fields.string("key"), let words = fields.string("words")
+        else { continue }
+        var action: LibraryAction?
+        if !fields.isAbsent("action") {
+            guard let run = fields.strings("action") else { continue }
+            guard placeMayRun(run, place: place, key: key) else {
+                refused.append(run)
+                continue
+            }
+            action = LibraryAction(kind: .run(run), label: LibraryWords.openInHyperFrames, say: nil)
+        }
+        made.append(PlaceItem(
+            key: key, words: words, when: fields.string("when"), count: fields.int("count"), bytes: fields.int("bytes"),
+            seconds: fields.double("seconds").flatMap { abs($0) < 1e15 ? Int($0.rounded()) : nil }, action: action))
+    }
+    return PlaceList(place: place, items: made, refused: refused)
+}
+
+/// The window's runs of `library places <id>` (design 5.1, "Sidebar"; 5.7): a place is listed only while it is open, as it is chosen and
+/// again after each look of the library, one run at a time; a listing that comes back once its place is closed is let go.
+struct LibraryPlaces {
+    /// The place open now, or nil while a view of videos is.
+    private(set) var open: String?
+    /// The place whose listing runs now, if any.
+    private(set) var running: String?
+    /// The open place's listing, once one has come back.
+    private(set) var list: PlaceList?
+    /// Whether the open place is to be listed again.
+    private var wanted = false
+
+    /// She chose the sidebar entry `view`: a place opens and is to be listed; anything else closes the place open.
+    mutating func choose(_ view: String) {
+        let place = placeOf(view: view)
+        if place != open { list = nil }
+        open = place
+        wanted = place != nil
+    }
+
+    /// A look of the library ended: the open place is to be listed again.
+    mutating func looked() { wanted = open != nil }
+
+    /// The place to list now, or nil: none while a listing runs, or none is open or to be listed again.
+    var due: String? { running == nil && wanted ? open : nil }
+
+    /// The listing of `place` started.
+    mutating func started(_ place: String) {
+        running = place
+        wanted = false
+    }
+
+    /// The listing of `place` ended with `read`: kept only while that place is still open, and only when it lists that place; a run that
+    /// read nothing keeps the listing before it.
+    mutating func ended(_ place: String, read: PlaceList?) {
+        if running == place { running = nil }
+        guard place == open, let read, read.place == place else { return }
+        list = read
     }
 }
 

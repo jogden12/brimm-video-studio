@@ -56,6 +56,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var chosenKey: String?
     /// The window's runs of `library fetch`, and a failed read's words on its row.
     @Published private(set) var fetches = LibraryFetches()
+    /// The place open in the sidebar's Other places, its runs of `library places <id>`, and its listing.
+    @Published private(set) var places = LibraryPlaces()
     /// Called on the main thread at the end of each look of the library, whatever it read.
     var onLooked: (() -> Void)?
     /// Whether the window can be seen: neither minimized nor wholly covered, as the window says. The 60 s look waits on it.
@@ -514,6 +516,9 @@ final class AppModel: ObservableObject {
         guard chosenView != id else { return }
         chosenView = id
         libraryState.quiet()
+        // A place is listed only while it is open: choosing it lists it, and choosing anything else closes it.
+        places.choose(id)
+        placeLook()
     }
 
     /// Chooses the row `key`.
@@ -565,6 +570,20 @@ final class AppModel: ObservableObject {
             }
             if !started { rowRunning = false }
         }
+    }
+
+    /// Open in HyperFrames, on a project in HyperFrames' place (design 5.7): `library places hyperframes open <key> --json`, if it is on the
+    /// list, off the main thread, its reply's words in the foot. One command of the window's runs at a time.
+    func runPlace(_ action: LibraryAction) {
+        guard screen == .library, let words = action.run, allowedRun(words), !rowRunning else { return }
+        rowRunning = true
+        let started = runAllowed(words) { [weak self] reply in
+            guard let self else { return }
+            self.rowRunning = false
+            let said = reply?.words.filter { !$0.isEmpty }.joined(separator: " ")
+            self.libraryState.said(said)
+        }
+        if !started { rowRunning = false }
     }
 
     /// Open the drop folder, from the sidebar's box or the empty list: `guide drop --json`, which opens it only while nothing but
@@ -627,7 +646,31 @@ final class AppModel: ObservableObject {
                 LibraryLog.looked(seconds: self.clock - began, rows: made.rows, outcome: made.outcome, status: Int(ran.status))
                 self.libraryState.take(read)
                 self.fetchNext()
+                self.places.looked()
+                self.placeLook()
                 self.onLooked?()
+            }
+        }
+    }
+
+    /// Lists the open place, when one is to be listed (LibraryPlaces): `edit.js library places <id>`, the window's own run as `library` is,
+    /// off the main thread, its line read there and kept only while that place is still open. One log line follows.
+    private func placeLook() {
+        guard screen == .library, let place = places.due, let words = placeCommand(place),
+            let command = toolCommand(app: app, script: "edit.js", arguments: words)
+        else { return }
+        let environment = childEnvironment(from: ProcessInfo.processInfo.environment, home: home, app: app)
+        let began = clock
+        let limit = runLimit
+        places.started(place)
+        DispatchQueue.global().async { [weak self] in
+            let ran = runToEnd(command, environment: environment, limit: limit)
+            let read = readPlace(lastLine(ran.out))
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                LibraryLog.listed(verb: words.joined(separator: " "), seconds: self.clock - began, rows: read?.items.count ?? 0, status: Int(ran.status))
+                self.places.ended(place, read: read)
+                self.placeLook()
             }
         }
     }

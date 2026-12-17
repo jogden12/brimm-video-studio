@@ -3,7 +3,8 @@
 // modules. It reads one word, its scenario, from <TMPDIR>/brimm-fake-engine/library/scenario, beside the setup stand-in's needs file:
 //   empty, layout-a, gated, three-hundred, dropbox-gone, arriving, error, other-mac, update-ready or dev
 // (layout A when the file is not there or holds another word). It answers `library` with that scenario's one line, `library places <id>`
-// with no items (L1c fills them), and every command the window may run with a --json reply, and appends each run's argv as one JSON line
+// with layout A's other places (none in any other scenario), and every command the window may run with a --json reply, and appends each
+// run's argv as one JSON line
 // to <TMPDIR>/brimm-fake-engine/library-ran/ran.jsonl, beside the scenario's folder, which with the two folders is all it writes. It
 // opens, moves and reads no video, and never looks at this Mac's settings or folders. Every word it says is the library's own
 // (tool/library.js), copied, and a test holds the two to each other. Every list's `watch` is the scenario's folder, which holds only
@@ -172,8 +173,39 @@ function row(f, thisMac) {
   };
 }
 
+/** library.js OTHER_PLACES: the other places, in the sidebar's order, by their ids and words. */
+const OTHER_PLACES = [
+  { id: "hyperframes", words: "HyperFrames" },
+  { id: "transcripts", words: "Transcript tool" },
+  { id: "tests", words: "Test recordings" }
+];
+
+/** library.js WORDS.zoomCall and WORDS.videoDay: a dated folder of the transcript tool's, by its day and its kind. */
+const zoomCall = (day) => `Zoom call, ${day}`;
+const videoDay = (day) => `Video, ${day}`;
+
+/** The window's Open in HyperFrames of the project `key` in HyperFrames' place (edit.js hyperframesItems). */
+const openProject = (key) => ["library", "places", "hyperframes", "open", key, "--json"];
+
+/** Layout A's other places, as `library places <id>` lists each: three projects she made in HyperFrames, and two dated folders of the
+    transcript tool's. A laptop has no saved test recordings, so that place is not on it (5.7). */
+const LAYOUT_A_PLACES = {
+  hyperframes: [
+    { key: "h-5d2a9c81e7f0", words: "Spring launch teaser", when: "2026-12-15", action: openProject("h-5d2a9c81e7f0") },
+    { key: "h-0c7e4b19a6d3", words: "Brand intro, square", when: "2026-12-09", action: openProject("h-0c7e4b19a6d3") },
+    { key: "h-9a41f2d07b6e", words: "Holiday card", when: "2026-11-28", action: openProject("h-9a41f2d07b6e") }
+  ],
+  transcripts: [
+    { key: "t-2e8b5f0c91a4", words: zoomCall("14 Dec"), count: 2 },
+    { key: "t-71c0d9e4a3b8", words: videoDay("13 Dec"), count: 3 }
+  ]
+};
+
+/** The line's `places`: each of `listed`'s places, in OTHER_PLACES' order, with the number of its items. */
+const placesOf = (listed) => OTHER_PLACES.filter(({ id }) => Object.hasOwn(listed, id)).map(({ id, words }) => ({ id, words, count: listed[id].length }));
+
 /** One whole `library` line: the top fields, the views with their counts, then this Mac's view and each other Mac's, and the rows. */
-function listOf(rows, { thisMac = "Sallie's laptop", dev = false, commit = null, ready = false, free = 212400000000, drop = { waiting: 0, words: "" } } = {}) {
+function listOf(rows, { thisMac = "Sallie's laptop", dev = false, commit = null, ready = false, free = 212400000000, drop = { waiting: 0, words: "" }, places = [] } = {}) {
   const videos = rows.map((f) => row(f, thisMac));
   const others = [...new Set(rows.filter((f) => f.mac !== undefined).map((f) => f.mac))];
   const count = (id) => videos.filter((r) => r.views.includes(id)).length;
@@ -182,7 +214,7 @@ function listOf(rows, { thisMac = "Sallie's laptop", dev = false, commit = null,
     { id: macView(thisMac), words: "This Mac", count: count(macView(thisMac)) },
     ...others.map((mac) => ({ id: macView(mac), words: spoken(mac), count: count(macView(mac)) }))
   ];
-  return { library: 1, at: AT, mac: thisMac, dev, studio: { version: "1.5.0", build: 11, commit }, disk: { free }, update: { ready }, drop, views, places: [], notes: [], watch: [FOLDER], videos };
+  return { library: 1, at: AT, mac: thisMac, dev, studio: { version: "1.5.0", build: 11, commit }, disk: { free }, update: { ready }, drop, views, places, notes: [], watch: [FOLDER], videos };
 }
 
 const GB = 1000000000;
@@ -292,7 +324,7 @@ function libraryLine(scenario) {
     case "update-ready": return listOf(layoutA("Mac Studio"), { ready: true });
     // The development Mac: the Mac Studio, run from Studio's checkout at its commit.
     case "dev": return listOf(layoutA("Sallie's laptop"), { thisMac: "Mac Studio", dev: true, commit: "987decd0", free: gb(1480) });
-    default: return listOf(layoutA("Mac Studio"));
+    default: return listOf(layoutA("Mac Studio"), { places: placesOf(LAYOUT_A_PLACES) });
   }
 }
 
@@ -312,8 +344,8 @@ const RUNNABLE = [
 const isWord = (w) => /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(w);
 const SLOTS = { "<id>": isWord, "<key>": isWord, "<n>": (w) => /^[1-9]\d*$/.test(w), "<role>": (w) => ["recording", "original", "copy", "final"].includes(w) };
 const mayRun = (run) => RUNNABLE.some((form) => form.length === run.length && form.every((w, i) => (Object.hasOwn(SLOTS, w) ? SLOTS[w](run[i]) : w === run[i])));
-/** The other places `library places <id>` lists (L1c). */
-const PLACES = ["hyperframes", "transcripts", "tests"];
+/** The other places `library places <id>` lists. */
+const PLACES = OTHER_PLACES.map(({ id }) => id);
 /** library fetch's line when the record could not be brought down (Task 13's WORDS.fetchFailed). */
 const FETCH_FAILED = "Couldn't bring this from Dropbox yet";
 
@@ -331,7 +363,10 @@ function scenarioOf() {
 function answer(argv, scenario) {
   const reply = (ok, code, words = []) => ({ line: { ok, code, words, ask: null }, code });
   if (argv.length === 1 && argv[0] === "library") return { line: libraryLine(scenario), code: 0 };
-  if (argv.length === 3 && argv[0] === "library" && argv[1] === "places" && PLACES.includes(argv[2])) return { line: { library: 1, place: argv[2], items: [] }, code: 0 };
+  if (argv.length === 3 && argv[0] === "library" && argv[1] === "places" && PLACES.includes(argv[2])) {
+    const items = scenario === "layout-a" ? LAYOUT_A_PLACES[argv[2]] ?? [] : [];
+    return { line: { library: 1, place: argv[2], items }, code: 0 };
+  }
   if (!mayRun(argv)) return reply(false, 2, ["The stand-in does not run this command."]);
   if (scenario === "arriving" && argv[0] === "library" && argv[1] === "fetch") return reply(false, 1, [FETCH_FAILED]);
   return reply(true, 0);

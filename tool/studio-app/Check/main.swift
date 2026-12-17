@@ -951,7 +951,7 @@ func detailsValue(_ row: LibraryRow?) -> Any {
 
 /// library [--view <id>] [--choose <key>] [--search <words>] [--move <n>] [--said <words>]: stdin is lines of `edit.js library`, read
 /// in turn; `--said` gives the foot a button's words after the first. Prints what the window then shows: { screen, views: [{ id, words,
-/// count }], rows: [{ name, line, button, runs, words }], foot: { left, notice, fault }, drop: { words, offer }, refused, shown,
+/// count }], places (the sidebar's Other places, each as its view: { id, words, count }), rows: [{ name, line, button, runs, words }], foot: { left, notice, fault }, drop: { words, offer }, refused, shown,
 /// details, moved, play }. A row's button is its label; `runs` are the commands its buttons run and `words` every word it may draw or
 /// copy. `shown` is the list pane of the view (Waiting on you when none is given): { heading, empty, offer, choose, sections: [{ label,
 /// rows: [{ name, line, button, style, chosen }] }] }; `details` is the chosen row's, or null; `moved` the key ↑ or ↓ chooses `--move`
@@ -982,9 +982,11 @@ func checkLibrary(_ args: [String]) -> Never {
         ["name": row.name, "line": row.line, "button": row.button?.label as Any? ?? NSNull(), "runs": row.runs, "words": row.words]
     }
     let box = state.dropBox
+    let places: [Any] = otherPlaces(list).map { ["id": $0.id, "words": $0.words, "count": $0.count as Any? ?? NSNull()] }
     emit([
         "screen": state.screen?.rawValue as Any? ?? NSNull(),
         "views": views,
+        "places": places,
         "rows": rows,
         "foot": [
             "left": state.footLeft as Any? ?? NSNull(), "notice": state.footNotice as Any? ?? NSNull(), "fault": state.footFault,
@@ -1086,6 +1088,47 @@ func checkLibraryFetch(_ args: [String]) -> Never {
         }
     }
     emit(["next": next, "runs": runs, "lines": shown])
+}
+
+/// library-place: stdin is one line of `edit.js library places <id>`. Prints what the window shows of that place: { place, command, items:
+/// [{ words, detail, button, run }], refused }: the place, the command the window runs to list it, each item with its second line and its
+/// button's label and command (null for none), and the commands it refused. A line that is no place's listing gives no place and no items.
+func checkLibraryPlace(_ args: [String]) -> Never {
+    _ = exactly(0, args, "library-place")
+    guard let list = readPlace(inputText().first ?? "") else {
+        emit(["place": NSNull(), "command": NSNull(), "items": [Any](), "refused": [Any]()])
+    }
+    let items: [Any] = list.items.map { item in
+        [
+            "words": item.words, "detail": item.detail, "button": item.action?.label as Any? ?? NSNull(),
+            "run": item.action?.run as Any? ?? NSNull()
+        ]
+    }
+    emit(["place": list.place, "command": placeCommand(list.place) as Any? ?? NSNull(), "items": items, "refused": list.refused])
+}
+
+/// library-place-runs <step>…: steps given to one LibraryPlaces in turn: "choose <view>", "looked", "next" and "ended <place>" (its run
+/// ended with an empty listing). Prints the command each "next" runs, null for none; a "next" that runs one starts it.
+func checkLibraryPlaceRuns(_ args: [String]) -> Never {
+    var places = LibraryPlaces()
+    var answers: [Any] = []
+    for step in args {
+        let words = step.split(separator: " ", maxSplits: 1).map(String.init)
+        switch (words.first, words.count) {
+        case ("choose", 2): places.choose(words[1])
+        case ("looked", 1): places.looked()
+        case ("next", 1):
+            if let place = places.due, let command = placeCommand(place) {
+                places.started(place)
+                answers.append(command)
+            } else {
+                answers.append(NSNull())
+            }
+        case ("ended", 2): places.ended(words[1], read: PlaceList(place: words[1], items: [], refused: []))
+        default: fail("\"\(step)\" is not a step of library-place-runs.")
+        }
+    }
+    emit(answers)
 }
 
 /// library-allowed: every form of command the window may run from a row.
@@ -1203,6 +1246,8 @@ case "take-over-mark-due": checkTakeOverMarkDue(rest)
 case "fonts": checkFonts(rest)
 case "library": checkLibrary(rest)
 case "library-allowed": checkLibraryAllowed(rest)
+case "library-place": checkLibraryPlace(rest)
+case "library-place-runs": checkLibraryPlaceRuns(rest)
 case "library-reply": checkLibraryReply(rest)
 case "library-space": checkLibrarySpace(rest)
 case "run-verb": checkRunVerb(rest)
