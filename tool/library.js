@@ -575,8 +575,8 @@ export function notesOf({ dropUnreadable = false, finding = null, switchName = "
     may not look in it (dropUnreadable), and the library line's errors (edit.js library): BRIMM Video's folder gone (dropboxGone), Episodes that
     cannot be read (episodesUnreadable, by its error's code) and anything else, said by its code alone as edit.js says it (stopped): none names a
     folder. And a row's details' (plan L1 Task 11): the foot's Play, a file's Show in Finder, and the BRIMM OPS section's note of how many of
-    BRIMM Ops' steps she told the guide are done (opsNote), drafted for Jason's approval. And the Next box of a record that can't be read, or that
-    a newer Studio made (askJason, Appendix A's "Ask Jason."; plan L1 Task 12). */
+    BRIMM Ops' steps she told the guide are done (opsNote), drafted for Jason's approval. And the Next box of a record that can't be read
+    (askJason, Appendix A's "Ask Jason."; plan L1 Task 12): one a newer Studio made has none. */
 export const WORDS = Object.freeze({
   talk: (name) => `What's next for “${name}”?`,
   openIn: (name) => `Open “${name}” in HyperFrames`,

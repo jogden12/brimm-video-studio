@@ -451,7 +451,7 @@ describe("the library's words", () => {
       dropboxGone: WORDS.dropboxGone, episodesUnreadable: WORDS.episodesUnreadable(M.code), stopped: WORDS.stopped(M.code),
       // A row's details (plan L1 Task 11): the foot's Play and a file's Show in Finder, and the BRIMM OPS section's note of her steps.
       play: WORDS.play, showInFinder: WORDS.showInFinder, opsNote: WORDS.opsNote(M.n, M.n),
-      // The Next box of a record that can't be read, or one a newer Studio made (plan L1 Task 12; Appendix A's "Ask Jason.").
+      // The Next box of a record that can't be read (plan L1 Task 12; Appendix A's "Ask Jason.").
       askJason: WORDS.askJason,
       // What `library fetch` replies when it could not bring a record down (plan L1 Task 13; Appendix A).
       fetchFailed: WORDS.fetchFailed

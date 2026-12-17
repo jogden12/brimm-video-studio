@@ -7618,7 +7618,7 @@ function ownRow({ id = null, key, name, gated = true, session = false, record = 
       details as any row's, this Mac's or another's;
     - an older version of a handed-off video (`older`): libraryRow's row of the guide's own item of it, its stage its own, in no lifecycle view;
     - a record a newer Studio made: in All and its Mac's view alone, named only by its folder's day and its Mac (nameOf's "unread"), since its
-      label is one this Studio cannot read, "Ask Jason.";
+      label is one this Studio cannot read, with no Next box (Appendix A gives "Ask Jason." only to a record that can't be read);
     - a folder whose record can't be read, Waiting on you, named by its day and its Mac, "Ask Jason.", keyed "u-" and the dropKey of the folder;
       a stray file in Episodes, which is no folder, is no row;
     - a folder whose record is not whole yet, In progress, named by its day and its Mac, keyed by arrivingKey; nothing of it is read.
@@ -7646,7 +7646,7 @@ function passedOverRows(ctx, pass, { notes, now, folders, downloads, partsOf, kn
       const id = typeof s.record.id === "string" && s.record.id !== "" ? s.record.id : null;
       const at = statOrNull(ctx, s.e.folder);
       if (!id && !at) continue;
-      rows.push(ownRow({ id, key: id || `n-${dropKey(at)}`, ...unread(s.e.name), stage: "newer", next: LIBRARY_WORDS.askJason, problem: "newer", folder: id ? s.e.name : "" }));
+      rows.push(ownRow({ id, key: id || `n-${dropKey(at)}`, ...unread(s.e.name), stage: "newer", problem: "newer", folder: id ? s.e.name : "" }));
     } else if (s.why === "unreadable") {
       const at = statOrNull(ctx, s.e.folder);
       if (!at || typeof at.isDirectory !== "function" || !at.isDirectory()) continue;
