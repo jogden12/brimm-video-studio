@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { writeAccess } from "../access.js";
 import { UPDATING, markUpdating } from "../busy.js";
 import { HELP, contextFor, editMain, episodeAtForTest, guidePass } from "../edit.js";
@@ -23,6 +24,8 @@ import { idOf, manyVideos, snapshotOf, timeGuidePass, timeLibrary } from "./libr
 import { watched } from "./watched-fs.js";
 
 /** The lines Jason approves, word for word (tests/fixtures/library-words.json). */
+/** The checkout this edit.js runs from: the folder above tool/. */
+const THIS_CHECKOUT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const APPROVAL = new Set(JSON.parse(readFileSync(new URL("./fixtures/library-words.json", import.meta.url), "utf8")).engine);
 
 describe("300 made-up videos", () => {
@@ -237,7 +240,8 @@ describe("library: the form", () => {
 
   it("gives studio.commit on a dev Mac from git in the checkout its settings name, and null on any other or when git does not say one (design 5.5)", async () => {
     const t = setup(); manyVideos(t, 3);
-    const dev = { ...lightOf(t), mode: "dev", checkout: "/Users/jason/Claude Code/brimm-video-studio" };
+    // The checkout the settings name is the one this edit.js runs from: the window's routing reached it.
+    const dev = { ...lightOf(t), mode: "dev", checkout: THIS_CHECKOUT };
     const asked = [];
     /** A stand-in for the program runner whose git answers `answer` ({ code, stdout }), and which writes down every git it is asked. */
     const gitSays = (answer) => async (cmd, args, opts = {}) => {
@@ -260,6 +264,25 @@ describe("library: the form", () => {
     asked.length = 0;
     assert.equal(await commitOn({ settings: lightOf(t), run: gitSays({ stdout: "987decd0\n" }) }), null);
     assert.deepEqual(asked, []);
+    t.done();
+  });
+
+  it("gives no studio.commit on a dev Mac when this edit.js is not the checkout's own: the routing did not happen, so the foot names no checkout (design 5.5)", async () => {
+    const t = setup(); manyVideos(t, 3);
+    const asked = [];
+    const run = async (cmd, args) => {
+      if (cmd === "/usr/bin/git") asked.push(args);
+      return { code: 0, stdout: "987decd0\n", stderr: "" };
+    };
+    // The app's own copy, run on the Mac Studio when the window could not learn the checkout: its settings name another folder.
+    for (const checkout of ["/Users/jason/Elsewhere/brimm-video-studio", join(THIS_CHECKOUT, "tool"), dirname(THIS_CHECKOUT)]) {
+      const line = (await libraryOn(t, ["library"], { settings: { ...lightOf(t), mode: "dev", checkout }, run })).line;
+      assert.deepEqual([line.dev, line.studio.commit], [true, null], checkout);
+    }
+    assert.deepEqual(asked, [], "git is never asked of a checkout this edit.js does not run from");
+    // The same checkout named through another spelling of its path is still this one.
+    const line = (await libraryOn(t, ["library"], { settings: { ...lightOf(t), mode: "dev", checkout: `${THIS_CHECKOUT}/tool/..` }, run })).line;
+    assert.equal(line.studio.commit, "987decd0");
     t.done();
   });
 

@@ -5,6 +5,7 @@ import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { editMain } from "../edit.js";
@@ -14,6 +15,7 @@ import { manyVideos, timeLibrary } from "./library-world.js";
 import { check, checkerPath, noChecker } from "./studio-app-check.js";
 
 const FIXTURES = fileURLToPath(new URL("./fixtures/library/", import.meta.url));
+const SETTINGS_JS = fileURLToPath(new URL("../settings.js", import.meta.url));
 const LIBRARY_SWIFT = fileURLToPath(new URL("../studio-app/Sources/Library.swift", import.meta.url));
 const APPROVAL = JSON.parse(readFileSync(fileURLToPath(new URL("./fixtures/library-words.json", import.meta.url)), "utf8"));
 
@@ -324,6 +326,20 @@ describe("the Mac Studio's routing (design 5.5)", { skip: noChecker }, () => {
     }
   });
 
+  it("reads the checkout from what settings.js show itself prints on a dev Mac", () => {
+    const home = mkdtempSync(join(tmpdir(), "brimm-show-"));
+    try {
+      const settings = (...argv) => spawnSync(process.execPath, [SETTINGS_JS, ...argv], { encoding: "utf8", env: { HOME: home, PATH: process.env.PATH } });
+      const written = settings("write", "--machine", "Mac Studio", "--root", join(home, "BRIMM Video"), "--checkout", CHECKOUT, "--mode", "dev");
+      assert.equal(written.status, 0, written.stdout + written.stderr);
+      const shown = settings("show");
+      assert.equal(shown.status, 0, shown.stdout + shown.stderr);
+      assert.equal(ask("checkout-of", shown.stdout), CHECKOUT);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("runs edit.js from the checkout with the app's own node on a Mac whose checkout is known, and the app's own edit.js otherwise", () => {
     const words = ["which", "v20261212-1530-c3", "--copy-only", "--json"];
     assert.deepEqual(ask("studio-command", "", [APP, CHECKOUT, ...words]), { program: NODE, arguments: [`${CHECKOUT}/tool/edit.js`, ...words] });
@@ -342,9 +358,13 @@ describe("the Mac Studio's routing (design 5.5)", { skip: noChecker }, () => {
       .split("\n").filter((line) => !line.trim().startsWith("//") && !line.trim().startsWith("///")).join("\n");
     assert.equal(model.includes('script: "edit.js"'), false, "no edit.js command is made but by studioCommand");
     assert.equal((model.match(/studioCommand\(/g) || []).length >= 4, true, "the look, a row's run, a place's list and the look's learned checkout");
-    // The checkout is learned once, on the Mac the dev refusal leads to the library on (Flow.swift), and only there.
-    assert.match(model, /let learn = !checkoutAsked && state\.failure\?\.code == "dev"/);
+    // The checkout is learned on the Mac the dev refusal leads to the library on (Flow.swift), and only there: asked again at each
+    // look until it is known, so that one failed show never leaves the window on the app's own copy for the rest of its session.
+    assert.match(model, /let learn = checkout == nil && state\.failure\?\.code == "dev"/);
+    assert.equal(model.includes("checkoutAsked"), false, "nothing marks the checkout asked before it is known");
     assert.equal((model.match(/learnedCheckout\(app: app,/g) || []).length, 1, "settings.js show is asked from one place");
+    // A show that did not give the checkout is logged, with its exit status only.
+    assert.match(model, /LibraryLog\.unlearned\(status: /);
     assert.match(model, /toolCommand\(app: app, script: "settings\.js", arguments: \["show"\]\)/);
   });
 
