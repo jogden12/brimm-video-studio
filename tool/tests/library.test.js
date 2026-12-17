@@ -448,3 +448,25 @@ describe("the library's words", () => {
     assert.ok(Object.isFrozen(WORDS));
   });
 });
+
+// The plan and the spec say the drop folder's rule as edit.js keeps it (dropWaiting, guide drop --json): Finder opens only while nothing but
+// dotfiles is there, and the box says how many videos wait, or with none how many items, so the box and the refusal always agree.
+describe("the plan and the spec say the drop folder's rule the code keeps", () => {
+  const DOCS = join(TOOL, "..", "docs", "superpowers");
+  const plan = readFileSync(join(DOCS, "plans", "2026-12-17-library-window-l1.md"), "utf8");
+  const spec = readFileSync(join(DOCS, "specs", "2026-12-16-library-window-design.md"), "utf8");
+
+  it("the plan gives dropWaiting's { videos, entries } and the box's words from it", () => {
+    assert.ok(plan.includes("`dropWaiting(ctx) -> { videos, entries } | null`"), "Task 5's interface");
+    assert.ok(!plan.includes("`dropWaiting(ctx) -> number`"), "the old interface is gone");
+    assert.ok(plan.includes("`drop: { waiting: videos || entries, words: videos ? WORDS.dropWaiting(videos) : entries ? WORDS.dropItems(entries) : \"\" }`"), "Task 9's drop");
+    assert.ok(plan.includes("`ZZCLIENTZZ notes.txt`") && plan.includes(`"${WORDS.dropItems(1)}"`), "Task 9's test of a non-video item");
+  });
+
+  it("the spec offers the drop folder only while nothing but dotfiles is there, and Appendix A has the items lines", () => {
+    assert.ok(!spec.includes("no video file waits"), "the old rule is gone");
+    assert.ok(spec.split("only while nothing but dotfiles is in the drop folder").length - 1 >= 2, "5.4's table and the settled call 3");
+    const appendix = spec.slice(spec.indexOf("## Appendix A"));
+    for (const line of [WORDS.dropWaiting(1), WORDS.dropItems(1), "<n> items are waiting in your drop folder."]) assert.ok(appendix.includes(`"${line}"`), line);
+  });
+});
