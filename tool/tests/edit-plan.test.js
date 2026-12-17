@@ -747,7 +747,9 @@ describe("a planned episode in Episodes, and the commands that are not plan", ()
     // Reel Kit edits a video's parts, never a plan's (plan Task 11): the gate says it isn't made from its footage yet.
     reelkit: ["status", TITLE],
     // `restyle` runs for a plan (gate.js PLANNED), as `app` does, since a plan's project is made with Studio's style files: this plan has none yet.
-    restyle: [TITLE]
+    restyle: [TITLE],
+    // The library window's Show in Finder (plan L1 Task 4) shows a video's file: a plan has none yet.
+    reveal: [TITLE]
   };
   it("refuses every other command in the same words, ends with 1, and starts and writes nothing", async () => {
     const names = COMMAND_NAMES.filter((name) => !UNSCOPED.includes(name) && !["plan", "name", "join", "resolve"].includes(name));

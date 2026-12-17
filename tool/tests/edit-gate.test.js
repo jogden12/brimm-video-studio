@@ -65,7 +65,10 @@ const ASKED = {
   // here follows its edits (tests/edit-reelkit.test.js pins every word's refusals and its words).
   reelkit: ["status", FOLDER],
   // `restyle` names the video whose project it would bring up to the new style; without --apply it writes nothing (tests/restyle.test.js pins its words).
-  restyle: [FOLDER]
+  restyle: [FOLDER],
+  // `reveal` shows a file of the video in Finder, the library window's Show in Finder (plan L1 Task 4): it is in no gate list, and refuses every
+  // session itself, cleared or not (tests/edit-reveal.test.js pins its words).
+  reveal: [FOLDER]
 };
 const NAMES_NO_EPISODE = [];
 /** The commands that name an episode, each of COMMAND_NAMES but those that name none. */
@@ -190,8 +193,9 @@ describe("the gate walks every command that names an episode", () => {
       for (const name of SCOPED) {
         const { t } = episode(record);
         const r = await on(t.ctx.deps, name, ...ASKED[name]);
-        // Reel Kit is refused for every session, cleared or not (plan Decision 9): session clips are not built yet.
-        if (name === "reelkit" && record === CLEARED_RECORD) assert.deepEqual([r.code, r.said], [1, [NOT_FOR_SESSION]], `${what} ${name}`);
+        // Reel Kit is refused for every session, cleared or not (plan Decision 9): session clips are not built yet. So is `reveal`, the library
+        // window's Show in Finder, which the library holds for every session (library.js isLibraryGated).
+        if ((name === "reelkit" || name === "reveal") && record === CLEARED_RECORD) assert.deepEqual([r.code, r.said], [1, [NOT_FOR_SESSION]], `${what} ${name}`);
         else assert.ok(!GATE_REFUSALS.some((why) => r.text.includes(why)), `${what} ${name}: ${r.text}`);
         t.done();
       }

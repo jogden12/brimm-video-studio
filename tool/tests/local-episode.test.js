@@ -166,7 +166,7 @@ const askedOf = (folder) => ({
   ask: [folder], finish: [folder], show: [folder, "transcript"], resolve: [folder], spell: [folder], graphic: [folder, "ideas"],
   teachings: [folder], principles: [folder], ideas: [folder], free: [folder], refs: ["use", folder, "blue carousel"], plan: [folder],
   footage: [folder, "Too many SKUs", "talking", "--client", "no"], join: ["--now", folder, "--parts", "e-20261020-a11111"],
-  reelkit: ["status", folder], restyle: [folder]
+  reelkit: ["status", folder], restyle: [folder], reveal: [folder]
 });
 /** The commands that name an episode: every command but those that name none. */
 const SCOPED = COMMAND_NAMES.filter((name) => !UNSCOPED.includes(name));
