@@ -19,6 +19,7 @@ import { pendingFolder } from "../settings.js";
 import { lockOf, resultFile } from "../detached.js";
 import { ASKING_FILE } from "../reading.js";
 import { setup, episodeAs, otherMac } from "./episodes.js";
+import { WORDS as LIBRARY_WORDS } from "../library.js";
 
 async function on(deps, ...argv) {
   const said = [];
@@ -556,6 +557,85 @@ describe("guide opens a folder, the page, or a file's place in Finder", () => {
     writeGuideNotes(t.home, { version: 1, handoffs: { [raw.record.id]: { kind: "episode", step: "kit", revision: 1, at: "2026-10-20T14:00:00-05:00" } }, finished: {} });
     assert.deepEqual(await on(light(t), "guide", "Raw talk", "show"), { code: 1, said: ["The video of Raw talk (a3a3a3) is not on this Mac: ask Jason."] });
     assert.deepEqual(t.calls, []);
+    t.done();
+  });
+});
+
+// The library window's "Open the drop folder" (library window design 5.1, Appendix A; plan Task 5): `guide drop --json` opens Finder only
+// while no video waits in this Mac's own drop folder, since a file there may be named for a client. While one waits it refuses in the
+// sidebar box's words, which name no file.
+describe("guide drop --json, for the library window", () => {
+  const DROP_OPENED = `Opened your drop folder in Finder: ${DROP_LINE.slice("Your drop folder: ".length)}.`;
+  /** The one line a `--json` run says, read, with its code. */
+  const reply = async (deps, ...argv) => {
+    const r = await on(deps, ...argv, "--json");
+    assert.equal(r.said.length, 1, r.said.join("\n"));
+    return { code: r.code, line: r.said[0], reply: JSON.parse(r.said[0]) };
+  };
+  it("--json opens the drop folder when no video waits there", async () => {
+    const t = setup();
+    const drop = join(t.root, "Drop", "Mac Studio");
+    mkdirSync(drop, { recursive: true });
+    // Nothing the guide counts as a video: a dotfile, a file that is no video, and a download still arriving.
+    for (const name of [".DS_Store", "notes.txt", "Coming.mov.crdownload"]) writeFileSync(join(drop, name), "x");
+    const r = await reply(light(t), "guide", "drop");
+    assert.equal(r.code, 0);
+    assert.deepEqual(r.reply, { ok: true, code: 0, words: [DROP_OPENED], ask: null });
+    assert.deepEqual(t.opened, [["Finder", drop]]);
+    t.done();
+  });
+  it("--json refuses in the box's words while one or more wait, and opens nothing", async () => {
+    const t = setup();
+    dropIn(t, "Mac Studio", "ZZCLIENTZZ.mov");
+    let r = await reply(light(t), "guide", "drop");
+    assert.deepEqual(r.reply, { ok: false, code: 1, words: ["1 video is waiting in your drop folder."], ask: null });
+    assert.equal(r.code, 1);
+    assert.doesNotMatch(r.line, /ZZCLIENTZZ/);
+    dropIn(t, "Mac Studio", "ZZCLIENTZZ second.mp4");
+    r = await reply(light(t), "guide", "drop");
+    assert.deepEqual(r.reply, { ok: false, code: 1, words: ["2 videos are waiting in your drop folder."], ask: null });
+    assert.doesNotMatch(r.line, /ZZCLIENTZZ/);
+    assert.deepEqual([t.opened, t.calls], [[], []]);
+    t.done();
+  });
+  it("counts a file an episode already holds, and not a file in another Mac's drop folder", async () => {
+    const t = setup();
+    mkdirSync(join(t.root, "Drop", "Mac Studio"), { recursive: true });
+    dropIn(t, "Sallie's laptop", "ZZCLIENTZZ.mov");
+    let r = await reply(light(t), "guide", "drop");
+    assert.equal(r.reply.ok, true, r.line);
+    assert.deepEqual(t.opened, [["Finder", join(t.root, "Drop", "Mac Studio")]]);
+    // A file an episode holds, whatever its import state, still waits in the folder Finder would open.
+    dropIn(t, "Mac Studio", "Filed.mov");
+    statusOf(t, { import: "a4", video: "Filed.mov", step: "Waiting for its late check" });
+    episodeAs(t, { ...VIDEOS.waiting, record: { ...VIDEOS.waiting.record, video: { file: "Filed.mov", bytes: 5, seconds: 120, recorded: "2026-10-20", recordedFrom: "import" } } });
+    r = await reply(light(t), "guide", "drop");
+    assert.deepEqual(r.reply.words, ["1 video is waiting in your drop folder."]);
+    assert.equal(t.opened.length, 1);
+    t.done();
+  });
+  it("refuses, naming no folder, when this Mac does not let it look in its drop folder", async () => {
+    const t = setup();
+    const drop = join(t.root, "Drop", "Mac Studio");
+    mkdirSync(drop, { recursive: true });
+    const shut = { names: ["readdirSync"], deny: (name, path) => (path === drop ? Object.assign(new Error(`EPERM: operation not permitted, scandir '${path}'`), { code: "EPERM" }) : null) };
+    const r = (await watched(() => reply(light(t), "guide", "drop"), shut)).result;
+    assert.deepEqual(r.reply, { ok: false, code: 1, words: [LIBRARY_WORDS.dropUnreadable], ask: null });
+    assert.doesNotMatch(r.line, /Dropbox|BRIMM Video|Mac Studio|›/);
+    assert.deepEqual(t.opened, []);
+    t.done();
+  });
+  it("says its folder is not there when it is not, as before", async () => {
+    const t = setup();
+    assert.deepEqual((await reply(light(t), "guide", "drop")).reply, { ok: false, code: 1, words: ["Your drop folder is not there: ask Jason."], ask: null });
+    assert.deepEqual(t.opened, []);
+    t.done();
+  });
+  it("without --json is unchanged", async () => {
+    const t = setup();
+    dropIn(t, "Mac Studio", "ZZCLIENTZZ.mov");
+    assert.deepEqual(await on(light(t), "guide", "drop"), { code: 0, said: [DROP_OPENED] });
+    assert.deepEqual(t.opened, [["Finder", join(t.root, "Drop", "Mac Studio")]]);
     t.done();
   });
 });

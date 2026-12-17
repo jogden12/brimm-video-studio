@@ -433,13 +433,16 @@ describe("the library's words", () => {
       hyperframes: WORDS.hyperframes, reelKit: WORDS.reelKit, brimmOps: WORDS.brimmOps,
       main: [WORDS.main(), WORDS.main(M.day)], reel: [WORDS.reel(M.n), WORDS.reel(M.n, M.day)], reelSuggested: WORDS.reelSuggested(M.n),
       open: WORDS.open, makeReel: WORDS.makeReel, makeReelSay: WORDS.makeReelSay(M.n, M.name),
-      unread: [WORDS.unread(M.day, M.mac), WORDS.unread(M.day), WORDS.unread()]
+      unread: [WORDS.unread(M.day, M.mac), WORDS.unread(M.day), WORDS.unread()],
+      dropWaiting: [WORDS.dropWaiting(1), WORDS.dropWaiting(M.n)], dropUnreadable: WORDS.dropUnreadable
     };
     assert.deepEqual(Object.keys(WORDS).sort(), Object.keys(calls).sort());
     for (const [key, words] of Object.entries(calls)) for (const w of [words].flat()) listed(w, `WORDS.${key}`);
     assert.equal(WORDS.main("15 Dec"), "Main video, exported 15 Dec");
     assert.equal(WORDS.reelSuggested(4), "Reel 4 suggested by Claude, not made");
     assert.equal(WORDS.recorded("12 Dec"), "recorded 12 Dec");
+    assert.equal(WORDS.dropWaiting(1), "1 video is waiting in your drop folder.");
+    assert.equal(WORDS.dropWaiting(2), "2 videos are waiting in your drop folder.");
     assert.ok(Object.isFrozen(WORDS));
   });
 });
