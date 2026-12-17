@@ -16,6 +16,8 @@ struct RootView: View {
             case .setup, .repairing, .updating: SetupPage(model: model)
             case .twoCopies: TwoCopiesPage(model: model)
             case .status: StatusPage(model: model)
+            // Until the library window is drawn (library window design, 5.1), its screen shows the status page.
+            case .library: StatusPage(model: model)
             case .removed: RemovedPage(model: model)
             case .updates: UpdatesPage(model: model)
             }

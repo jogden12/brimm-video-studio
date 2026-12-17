@@ -204,6 +204,7 @@ final class AppModel: ObservableObject {
                 self.other = found
                 self.screen = .twoCopies
             case .status: self.screen = .status
+            case .library: self.screen = .library
             }
         }
     }
@@ -213,7 +214,7 @@ final class AppModel: ObservableObject {
         start(.setup) { _ in }
     }
 
-    /// A repair that ends repaired goes on to a status, so the status window follows.
+    /// A repair that ends repaired goes on to a status, so the library follows.
     private func startRepair() {
         screen = .repairing
         start(.repair) { [weak self] ended in
@@ -305,7 +306,7 @@ final class AppModel: ObservableObject {
 
     func back() { current?.back() }
 
-    /// Cancels the run while it runs. After a setup that installed, it closes the Done step, and the status window follows, even
+    /// Cancels the run while it runs. After a setup that installed, it closes the Done step, and the library follows, even
     /// when the ended engine's client has not yet ended: the decision is taken from the state.
     func cancel() {
         if screen == .setup, state.done?.outcome == "installed" {

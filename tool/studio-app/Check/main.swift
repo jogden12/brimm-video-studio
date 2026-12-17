@@ -576,7 +576,8 @@ func checkUpdateQuit(_ args: [String]) -> Never {
     emit(updateQuit(phaseOf(exactly(1, args, "update-quit")[0])).rawValue)
 }
 
-/// may-check <screen> <now|cancel|wait> <failure code, or -> <fake yes|no> <phase>.
+/// may-check <screen> <now|cancel|wait> <failure code, or -> <fake yes|no> <phase>. A screen is any Screen's raw value, library
+/// among them.
 func checkMayCheck(_ args: [String]) -> Never {
     let words = exactly(5, args, "may-check")
     guard let quit = Quit(rawValue: words[1]) else { fail("\"\(words[1])\" is not now, cancel or wait.") }
