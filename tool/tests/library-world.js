@@ -2,7 +2,8 @@
 // spread of the stages the library lists, on this Mac on the light import (as guide-world.js depsOf; without it `guide` only refuses,
 // edit.js guideCommand). Each record is written through episodes.js episodeAs, and each recording is stood in by a small file. Nothing here
 // touches the real home, Downloads, Dropbox or a program: the root and the home are episodes.js setup's temporary folder.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { editMain } from "../edit.js";
@@ -103,4 +104,19 @@ export async function timeGuidePass(t, over = {}) {
   const start = performance.now();
   const code = await editMain(["guide"], { ...t.ctx.deps, settings: t.ctx.settings, ...over, say: (line) => said.push(line) });
   return { ms: performance.now() - start, code, said };
+}
+
+/** Every file of a folder at any depth with its size, its time and what it holds, and the folders' own times: what "unchanged" means. */
+export function snapshotOf(dir) {
+  const out = {};
+  const walk = (at) => {
+    out[at.slice(dir.length) || "/"] = [statSync(at).mtimeMs];
+    for (const name of readdirSync(at).sort()) {
+      const path = join(at, name);
+      if (statSync(path).isDirectory()) walk(path);
+      else out[path.slice(dir.length)] = [statSync(path).size, statSync(path).mtimeMs, createHash("sha1").update(readFileSync(path)).digest("hex")];
+    }
+  };
+  walk(dir);
+  return out;
 }

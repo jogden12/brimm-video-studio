@@ -558,8 +558,9 @@ export function heldBy({ root, statusFolders = [importingFolder(root)], video, b
     could not be read, or an episode that could be its, one in a folder either Mac would have named for this video (namedFor),
     could not be read (its folder or its records), or has a record that is not whole yet: what holds the video cannot then be
     told, and it is not to be named by its file, since it may be a session's. An episode named for another video that cannot be
-    read changes nothing for this one. */
-export function holdingEpisode({ root, video, bytes }) {
+    read changes nothing for this one. A folder whose name is in `skip` (the library's pass, edit.js guidePass: one with a record
+    Dropbox has not brought whole to this Mac) is not read at all: when it is named for this video, what holds it cannot be told. */
+export function holdingEpisode({ root, video, bytes, skip = new Set() }) {
   const episodes = episodesFolder(root);
   let names = [];
   try {
@@ -573,6 +574,10 @@ export function holdingEpisode({ root, video, bytes }) {
   const stem = basename(video, extname(video));
   let unknown = false;
   for (const name of names.sort()) {
+    if (skip.has(name)) {
+      if (namedFor(name, stem)) unknown = true;
+      continue;
+    }
     const folder = join(episodes, name);
     const read = readEpisode(folder);
     const past = read.code === "CONFLICTED" ? readEpisode(folder, { pastCopies: true }) : null;
