@@ -350,13 +350,14 @@ function indexesOf(text, word) {
 /** The fonts folder in tool/brand that the build copies the library window's fonts from. */
 const BRAND_FONTS = fileURLToPath(new URL("../brand/fonts/", import.meta.url));
 
-/** What the library window's seven kinds of type must resolve to (library window design, 5.1, "Type" and "Rows"). */
+/** What the library window's eight kinds of type must resolve to (library window design, 5.1, "Type" and "Rows"). */
 const LIBRARY_TYPE = {
   heading: { family: "Bodoni Moda", weight: 600, size: 28 },
   name: { family: "Bodoni Moda", weight: 600, size: 26 },
   ui: { family: "Josefin Sans", weight: 400, size: 16 },
   uiMedium: { family: "Josefin Sans", weight: 500, size: 16 },
   small: { family: "Josefin Sans", weight: 400, size: 14 },
+  smallMedium: { family: "Josefin Sans", weight: 500, size: 14 },
   label: { family: "Josefin Sans", weight: 500, size: 12 },
   button: { family: "Josefin Sans", weight: 500, size: 14 }
 };

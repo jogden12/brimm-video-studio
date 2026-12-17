@@ -89,9 +89,9 @@ describe("the app's windows, version 2.0", () => {
     }
   });
 
-  it("the library window's seven kinds of type are each made from the one font studio-check resolves", () => {
+  it("the library window's eight kinds of type are each made from the one font studio-check resolves", () => {
     const fonts = topLevel(setup, "enum LibraryFont");
-    for (const kind of ["heading", "name", "ui", "uiMedium", "small", "label", "button"]) {
+    for (const kind of ["heading", "name", "ui", "uiMedium", "small", "smallMedium", "label", "button"]) {
       assert.match(fonts, new RegExp(`static let ${kind} = Font\\(LibraryType\\.${kind}\\.font\\)`), kind);
     }
     assert.doesNotMatch(codeOf(fonts), /\.system\(|\.custom\(|italic|bold|semibold/i);
@@ -178,7 +178,7 @@ describe("the library window's type", () => {
   it("sets every word in the window's own type, never the system's, never italic and never bolder than Medium", () => {
     for (const [name, code] of [["LibraryViews.swift", views], ["LibraryWindow.swift", window]]) {
       const fonts = [...code.matchAll(/\.font\(([^)]*)/g)].map((m) => m[1]);
-      for (const font of fonts) assert.match(font, /^LibraryFont\.(heading|name|ui|uiMedium|small|label|button)$/, `${name} sets .font(${font})`);
+      for (const font of fonts) assert.match(font, /^LibraryFont\.(heading|name|ui|uiMedium|small|smallMedium|label|button)$/, `${name} sets .font(${font})`);
       assert.doesNotMatch(code, /\.italic|\.bold\(\)|\.fontWeight|\.weight\(\.semibold|\.weight\(\.bold|\.weight\(\.heavy|\.weight\(\.black/, name);
       assert.doesNotMatch(code, /Bodoni|Josefin|\.custom\(|\.system\(/, `${name} names a font of its own`);
     }

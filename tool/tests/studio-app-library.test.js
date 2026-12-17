@@ -256,9 +256,12 @@ describe("a command's --json reply", { skip: noChecker }, () => {
   });
 });
 
+/** The clock's answer to each `due` (or `due-hidden`, the window not seen) among `steps`. */
+const dueAnswersOf = (...steps) => ask("library-clock", steps.map((s) => `${s}\n`).join(""));
+
 describe("when the window looks again", { skip: noChecker }, () => {
   /** The clock's answers to each `due` of `steps`, each step "<what> <seconds>". */
-  const dueAnswers = (...steps) => ask("library-clock", steps.map((s) => `${s}\n`).join(""));
+  const dueAnswers = dueAnswersOf;
 
   it("runs at most once in 2 s, never twice at once, once more after events, on coming to the front, and at 60 s", () => {
     assert.deepEqual(
@@ -410,11 +413,13 @@ describe("the window's shell", () => {
 // --- Task 20: the three panes, the runs and the refresh ---
 
 /** What the window shows of layout A's line in `view`, with `chosen` chosen and `search` in the field. */
-function panes(line, { view, choose, search } = {}) {
+function panes(line, { view, choose, search, move, said } = {}) {
   const args = [];
   if (view !== undefined) args.push("--view", view);
   if (choose !== undefined) args.push("--choose", choose);
   if (search !== undefined) args.push("--search", search);
+  if (move !== undefined) args.push("--move", String(move));
+  if (said !== undefined) args.push("--said", said);
   return ask("library", `${line}\n`, args);
 }
 
@@ -758,5 +763,123 @@ describe("the window's code", () => {
     const app = codeOf(swiftSource("AppDelegate.swift"));
     assert.match(app, /if model\.fake/);
     assert.match(app, /LibraryPictures\(/);
+  });
+});
+
+// --- Task 20, fix round 1: Space, the runs' limit, the choice's scroll and foot, the trail's step, the rows for VoiceOver, the look
+// while hidden, and the logic that had no test ---
+
+describe("the keys, the foot and the clock, after the review", { skip: noChecker }, () => {
+  it("↓ with none chosen gives the first row, ↑ the last, and a move at either end stays", () => {
+    const moved = (by, choose) => panes(lineOf("layout-a.json"), { view: "waiting", ...(choose ? { choose } : {}), move: by }).moved;
+    assert.equal(moved(1), "v20261214-1042-a1");
+    assert.equal(moved(-1), "s20261212-1000-e5");
+    assert.equal(moved(1, "s20261212-1000-e5"), "s20261212-1000-e5");
+    assert.equal(moved(-1, "v20261214-1042-a1"), "v20261214-1042-a1");
+    assert.equal(moved(1, "v20261210-0900-b2"), "v20261212-1530-c3");
+    // A view with no rows moves nowhere.
+    assert.equal(panes(lineOf("layout-a.json"), { view: "planned", move: 1 }).moved, null);
+  });
+
+  it("Space plays only a chosen row's own Play: with none chosen, or a row with no Play, nothing is played and the key is left alone", () => {
+    const play = (choose) => panes(lineOf("layout-a.json"), { view: "waiting", ...(choose ? { choose } : {}) }).play;
+    assert.deepEqual(play("v20261212-1530-c3"), ["which", "v20261212-1530-c3", "--copy-only", "--json"]);
+    assert.equal(play(), null);
+    assert.equal(play("v20261214-1042-a1"), null);
+    assert.equal(play("v20261205-1405-d4"), null);
+  });
+
+  it("a failed look after a button's words says the failure with its mark; a list after them keeps them", () => {
+    const said = "Copied: paste it into your Studio chat.";
+    const once = panes(lineOf("layout-a.json"), { said });
+    assert.deepEqual(once.foot.notice, said);
+    assert.equal(once.foot.fault, false);
+    const failed = ask("library", `${lineOf("layout-a.json")}\n${lineOf("error.json")}\n`, ["--said", said]);
+    assert.equal(failed.foot.notice, "Studio can't reach your Dropbox folder.");
+    assert.equal(failed.foot.fault, true);
+    const garbled = ask("library", `${lineOf("layout-a.json")}\nnot json\n`, ["--said", said]);
+    assert.equal(garbled.foot.fault, true);
+    const listed = ask("library", `${lineOf("layout-a.json")}\n${lineOf("layout-a.json")}\n`, ["--said", said]);
+    assert.equal(listed.foot.notice, said);
+    assert.equal(listed.foot.fault, false);
+  });
+
+  it("says a day only from YYYY-MM-DD, and a length rounded to the second whatever its fraction", () => {
+    const layout = JSON.parse(lineOf("layout-a.json"));
+    const meta = (recorded, seconds) => {
+      const row = { ...layout.videos[2], recorded, seconds };
+      return panes(JSON.stringify({ ...layout, videos: [row] }), { view: "all", choose: row.key }).details.meta;
+    };
+    assert.equal(meta("2026-12-12", 48.4), "Short video · recorded 12 Dec · 0:48");
+    assert.equal(meta("2026-12-12", 47.6), "Short video · recorded 12 Dec · 0:48");
+    assert.equal(meta("2026-12-12", 0.4), "Short video · recorded 12 Dec");
+    for (const bad of ["12 Dec", "2026-13-01", "2026-12-32", "26-12-12", "2026-12", "2026-12-12T10:00", ""]) {
+      assert.equal(meta(bad, 48), "Short video · 0:48", bad);
+    }
+  });
+
+  it("looks every 60 s only while the window can be seen; an event or the front still asks for one while it cannot", () => {
+    assert.deepEqual(
+      dueAnswersOf(
+        "started 0",
+        "finished 1",
+        "due-hidden 61", // hidden: no look for the time alone
+        "due 61", // seen: the 60 s look
+        "event 62",
+        "due-hidden 62" // an event asks for one, hidden or not
+      ),
+      [false, true, true]
+    );
+  });
+});
+
+describe("the window's code, after the review", () => {
+  const model = () => codeOf(swiftSource("AppModel.swift"));
+  const window = () => codeOf(swiftSource("LibraryWindow.swift"));
+
+  it("leaves Space to a focused control and to a row with nothing to play, and never plays again on a held key", () => {
+    const keys = topLevel(window(), "final class LibraryKeys");
+    assert.match(keys, /event\.isARepeat/);
+    assert.match(keys, /model\.playChosen\(\) \? nil : event/);
+    assert.match(keys, /firstResponder as\? NSControl/);
+    assert.match(keys, /is NSTableView/);
+    assert.match(model(), /func playChosen\(\) -> Bool/);
+    assert.match(member(model(), "    func playChosen()"), /playOf\(shown, key: chosenKey\)/);
+  });
+
+  it("gives every row run and fetch a time limit, so a run that hangs frees the window", () => {
+    assert.match(member(model(), "    private func runAllowed("), /runToEnd\(command, environment: environment, limit: /);
+  });
+
+  it("lets go of the foot's words when ↑ or ↓ chooses another row, and says a reply only while its row is chosen", () => {
+    assert.match(member(model(), "    func moveChoice(by step: Int)"), /libraryState\.quiet\(\)/);
+    assert.match(member(model(), "    func run(_ action: LibraryAction"), /self\.chosenKey == row\.key/);
+  });
+
+  it("scrolls the list to the row the keys choose", () => {
+    const views = codeOf(swiftSource("LibraryViews.swift"));
+    const list = topLevel(views, "struct LibraryListPane");
+    assert.match(list, /ScrollViewReader/);
+    assert.match(list, /\.onChange\(of: model\.chosenKey\)/);
+    assert.match(list, /proxy\.scrollTo\("row \\\(key\)"\)/);
+  });
+
+  it("sets the trail's current step at its neighbours' size, in Medium, and lets VoiceOver choose a row", () => {
+    const views = codeOf(swiftSource("LibraryViews.swift"));
+    const trail = topLevel(views, "private struct TrailView");
+    assert.match(trail, /case "now": words = Text\(step\.words\)\.font\(LibraryFont\.smallMedium\)/);
+    assert.doesNotMatch(trail, /LibraryFont\.uiMedium/);
+    const row = topLevel(views, "private struct LibraryRowView");
+    assert.match(row, /\.accessibilityAction \{ model\.choose\(key: row\.key\) \}/);
+    assert.match(row, /\.accessibilityAddTraits\(\.isButton\)/);
+    assert.match(row, /\.accessibilityLabel\(row\.name\)/);
+  });
+
+  it("looks every 60 s only while the window can be seen, as the window tells it", () => {
+    assert.match(model(), /var libraryVisible = true/);
+    assert.match(member(model(), "    private func libraryTick()"), /refresh\.due\(now: clock, visible: libraryVisible\)/);
+    const app = codeOf(swiftSource("AppDelegate.swift"));
+    assert.match(app, /func windowDidChangeOcclusionState\(/);
+    assert.match(app, /occlusionState\.contains\(\.visible\)/);
   });
 });
