@@ -75,6 +75,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var window: NSWindow?
     /// The library's title bar, made once and put on the window while the library is shown.
     private lazy var libraryToolbar = LibraryToolbar(model: model)
+    /// The folders the library's last list names, watched for changes, and the library's keys.
+    private lazy var libraryWatch = LibraryWatch { [weak self] in self?.model.folderChanged() }
+    private var libraryKeys: LibraryKeys?
+    /// The stand-in's pictures, in a stand-in build asked for one.
+    private var pictures: LibraryPictures?
     private var watching: [AnyCancellable] = []
 
     /// A check-for-updates link that came on a screen that passes by itself, kept until a screen that does not.
@@ -122,6 +127,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.$screen.sink { [weak self] screen in self?.screenChanged(screen) }.store(in: &watching)
         model.$state.sink { [weak self] state in self?.stateChanged(state) }.store(in: &watching)
         model.quitMayGo = { [weak self] in self?.quitNow() }
+
+        // The library watches the folders its last list names, and takes its own keys.
+        model.$libraryState.sink { [weak self] state in self?.libraryWatch.watch(state.list?.watch ?? []) }.store(in: &watching)
+        libraryKeys = LibraryKeys(model: model, window: made)
+        if model.fake {
+            pictures = LibraryPictures(window: made)
+            model.onLooked = { [weak self] in self?.pictures?.looked() }
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

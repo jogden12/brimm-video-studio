@@ -914,13 +914,63 @@ func actionValue(_ action: LibraryAction?) -> Any? {
     }
 }
 
-/// library: stdin is lines of `edit.js library`, read in turn. Prints what the window then shows: { screen, views: [{ id, words,
-/// count }], rows: [{ name, line, button, runs, words }], foot: { left, notice }, drop: { words, offer }, refused }. A row's button is
-/// its label; `runs` are the commands its buttons run and `words` every word it may draw or copy.
+/// The value of `--<name> <value>` among `args`, or nil; every word of `args` must be one of `names`' flags and its value.
+func flags(_ args: [String], _ names: [String], _ command: String) -> [String: String] {
+    var found: [String: String] = [:]
+    var at = 0
+    while at < args.count {
+        let flag = args[at]
+        guard flag.hasPrefix("--"), names.contains(String(flag.dropFirst(2))), at + 1 < args.count else {
+            fail("\(command) takes \(names.map { "--\($0) <value>" }.joined(separator: ", ")), and was given \"\(flag)\".")
+        }
+        found[String(flag.dropFirst(2))] = args[at + 1]
+        at += 2
+    }
+    return found
+}
+
+/// A row's details as JSON, or null.
+func detailsValue(_ row: LibraryRow?) -> Any {
+    guard let row else { return NSNull() }
+    let labels = { (actions: [LibraryAction]) in actions.map(\.label) }
+    let files: [Any] = row.files.map { file in
+        [
+            "words": file.words, "where": file.whereWords as Any? ?? NSNull(), "size": sizeWords(file.bytes) as Any? ?? NSNull(), "cloud": file.cloud,
+            "actions": labels(file.actions)
+        ]
+    }
+    let projects: [Any] = row.projects.map { ["words": $0.words, "action": $0.action?.label as Any? ?? NSNull()] }
+    let ops: Any = row.opsWords.map { ["words": $0, "note": row.opsNote as Any? ?? NSNull()] } ?? NSNull()
+    return [
+        "name": row.name, "meta": metaLine(row), "next": row.nextText as Any? ?? NSNull(),
+        "after": row.nextAfter.flatMap { $0.isEmpty ? nil : $0 } as Any? ?? NSNull(),
+        "trail": row.trail.map { ["words": $0.words, "state": $0.state] }, "files": files, "projects": projects, "reelKit": row.reelKit,
+        "ops": ops, "actions": labels(row.actions)
+    ]
+}
+
+/// library [--view <id>] [--choose <key>] [--search <words>]: stdin is lines of `edit.js library`, read in turn. Prints what the
+/// window then shows: { screen, views: [{ id, words, count }], rows: [{ name, line, button, runs, words }], foot: { left, notice },
+/// drop: { words, offer }, refused, shown, details }. A row's button is its label; `runs` are the commands its buttons run and `words`
+/// every word it may draw or copy. `shown` is the list pane of the view (Waiting on you when none is given): { heading, empty, offer,
+/// choose, sections: [{ label, rows: [{ name, line, button, style, chosen }] }] }; `details` is the chosen row's, or null.
 func checkLibrary(_ args: [String]) -> Never {
-    _ = exactly(0, args, "library")
+    let given = flags(args, ["view", "choose", "search"], "library")
     var state = LibraryState()
     for line in inputText() { state.take(readLibrary(line)) }
+    let shown = libraryShown(state.list, view: given["view"] ?? "waiting", search: given["search"] ?? "")
+    let chosen = chosenRow(shown, key: given["choose"])
+    let sections: [Any] = shown.sections.map { section in
+        [
+            "label": section.label as Any? ?? NSNull(),
+            "rows": section.rows.map { row -> [String: Any] in
+                [
+                    "name": row.name, "line": row.line, "button": row.button?.label as Any? ?? NSNull(),
+                    "style": buttonLook(row, chosen: chosen?.key)?.rawValue as Any? ?? NSNull(), "chosen": row.key == chosen?.key
+                ]
+            }
+        ]
+    }
     let list = state.list
     let views: [Any] = (list?.views ?? []).map { ["id": $0.id, "words": $0.words, "count": $0.count as Any? ?? NSNull()] }
     let rows: [Any] = (list?.videos ?? []).map { row in
@@ -933,8 +983,76 @@ func checkLibrary(_ args: [String]) -> Never {
         "rows": rows,
         "foot": ["left": state.footLeft as Any? ?? NSNull(), "notice": state.footNotice as Any? ?? NSNull()],
         "drop": ["words": box.words as Any? ?? NSNull(), "offer": box.offers],
-        "refused": list?.refused ?? []
+        "refused": list?.refused ?? [],
+        "shown": [
+            "heading": shown.heading, "empty": shown.empty as Any? ?? NSNull(), "offer": shown.offersDrop, "sections": sections,
+            "choose": chosen == nil ? LibraryWords.chooseVideo as Any : NSNull()
+        ],
+        "details": detailsValue(chosen)
     ])
+}
+
+/// library-reply <key> <label>: stdin is a line of `edit.js library`, then, for a button that runs a command, that command's --json
+/// line. Prints what follows the button labelled so on the row `key` (its button, its actions, its files' and its projects', in that
+/// order): { run, copy, foot }: the command it ran or null, the sentence copied or null, and the foot's notice after it.
+func checkLibraryReply(_ args: [String]) -> Never {
+    let words = exactly(2, args, "library-reply")
+    let lines = inputText()
+    guard let first = lines.first else { fail("library-reply needs a line of edit.js library.") }
+    var state = LibraryState()
+    state.take(readLibrary(first))
+    guard let row = state.list?.videos.first(where: { $0.key == words[0] }) else { fail("No row has the key \(words[0]).") }
+    guard let action = buttonsOf(row).first(where: { $0.label == words[1] }) else { fail("The row has no button \(words[1]).") }
+    let reply = lines.count > 1 ? readReply(lines[1]) : nil
+    var copied: String?
+    switch outcomeOf(action, row: row, reply: reply) {
+    case .say(let sentence):
+        copied = sentence
+        state.said(LibraryWords.copied)
+    case .foot(let foot):
+        state.said(foot)
+    }
+    emit(["run": action.run as Any? ?? NSNull(), "copy": copied as Any? ?? NSNull(), "foot": state.footNotice as Any? ?? NSNull()])
+}
+
+/// run-verb <word>…: how the window's log names that run.
+func checkRunVerb(_ args: [String]) -> Never { emit(runVerb(args)) }
+
+/// library-outcome: stdin is one line of `edit.js library`. Prints how the window's log names that look: { outcome, rows }.
+func checkLibraryOutcome(_ args: [String]) -> Never {
+    _ = exactly(0, args, "library-outcome")
+    let made = lookOutcome(readLibrary(inputText().first ?? ""))
+    emit(["outcome": made.outcome, "rows": made.rows])
+}
+
+/// library-fetch: stdin is a line of `edit.js library`, then steps given to one LibraryFetches in turn: "next <seconds>",
+/// "started <key> <seconds>", "ended <key> ok" or "ended <key> failed <words>…", and "lines". Prints { next, runs, lines }: the answer to
+/// each `next`, the command each answer would run, and the rows' second lines at the last "lines".
+func checkLibraryFetch(_ args: [String]) -> Never {
+    _ = exactly(0, args, "library-fetch")
+    let lines = inputText()
+    guard let first = lines.first, case .list(let list) = readLibrary(first) else { fail("library-fetch needs a list line first.") }
+    var fetches = LibraryFetches()
+    var next: [Any] = []
+    var runs: [[String]] = []
+    var shown: [String] = []
+    for step in lines.dropFirst() {
+        let words = step.split(separator: " ").map(String.init)
+        switch (words.first, words.count) {
+        case ("next", 2):
+            let key = fetches.next(list, now: Double(words[1]) ?? 0)
+            next.append(key as Any? ?? NSNull())
+            if let key { runs.append(LibraryFetches.command(key)) }
+        case ("started", 3): fetches.started(words[1], now: Double(words[2]) ?? 0)
+        case ("ended", 3...):
+            let ok = words[2] == "ok"
+            let said = words.dropFirst(3).joined(separator: " ")
+            fetches.ended(words[1], reply: JsonReply(ok: ok, code: ok ? 0 : 1, words: said.isEmpty ? [] : [said], ask: false))
+        case ("lines", 1): shown = list.videos.map { fetches.line($0) }
+        default: fail("\"\(step)\" is not a step of library-fetch.")
+        }
+    }
+    emit(["next": next, "runs": runs, "lines": shown])
 }
 
 /// library-allowed: every form of command the window may run from a row.
@@ -1051,6 +1169,10 @@ case "take-over-mark-due": checkTakeOverMarkDue(rest)
 case "fonts": checkFonts(rest)
 case "library": checkLibrary(rest)
 case "library-allowed": checkLibraryAllowed(rest)
+case "library-reply": checkLibraryReply(rest)
+case "run-verb": checkRunVerb(rest)
+case "library-outcome": checkLibraryOutcome(rest)
+case "library-fetch": checkLibraryFetch(rest)
 case "json-reply": checkJsonReply(rest)
 case "library-clock": checkLibraryClock(rest)
 case "window-size": checkWindowSize(rest)

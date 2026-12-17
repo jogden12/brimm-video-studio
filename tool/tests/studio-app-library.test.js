@@ -488,7 +488,8 @@ describe("the three panes", { skip: noChecker }, () => {
     assert.deepEqual(names("short video"), ["Holiday hours"]);
     assert.deepEqual(names("downloads"), ["Holiday hours"]);
     assert.deepEqual(names("Claude is reading"), ["Session, 2026-12-12"]);
-    assert.deepEqual(names("main video"), ["Holiday hours"]);
+    // Its HyperFrames title, "Main video, exported 15 Dec", is the only one of its words that says 15 Dec.
+    assert.deepEqual(names("15 dec"), ["Holiday hours"]);
     assert.deepEqual(names("spring", "sessions"), []);
     // Never a file's place or role: those are no row's words.
     assert.deepEqual(names("dropbox"), []);
@@ -708,7 +709,7 @@ describe("the window's code", () => {
     assert.match(model, /toolCommand\(app: [^,]+, script: "edit\.js", arguments: words\)/);
     assert.match(member(model, "    func run(_ action: LibraryAction"), /allowedRun\(/);
     assert.match(member(model, "    private func runAllowed("), /DispatchQueue\.global\(\)\.async/);
-    assert.match(member(model, "    private func look("), /DispatchQueue\.global\(\)\.async/);
+    assert.match(member(model, "    private func libraryLook("), /DispatchQueue\.global\(\)\.async/);
     const say = member(model, "    func say(_ sentence: String)");
     assert.match(say, /NSPasteboard\.general\.setString\(sentence, forType: \.string\)/);
     assert.match(say, /openClaude\(\)/);

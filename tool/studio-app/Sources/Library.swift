@@ -37,6 +37,8 @@ enum LibraryWords {
     static let next = "Next: "
     static let play = "Play"
     static let showInFinder = "Show in Finder"
+    /// The details' "recorded <day>", as library.js WORDS.recorded says it: "recorded 12 Dec".
+    static func recorded(_ day: String) -> String { "recorded \(day)" }
     /// The foot's notice when the window's last look failed: when the list it still shows is from, as "10:42".
     static func refreshFailed(_ time: String) -> String { "Couldn't look again: this list is from \(time)." }
     /// The foot's left words on a laptop: free space in whole gigabytes, and Studio's version.
@@ -167,11 +169,12 @@ private func objectOf(_ line: String) -> [String: Any]? {
     return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
 }
 
-/// One entry of the sidebar: a view, or another place.
+/// One entry of the sidebar: a view, or another place, with the line it shows when empty, if Node gives one.
 struct LibraryView: Equatable {
     let id: String
     let words: String
     let count: Int?
+    var empty: String? = nil
 }
 
 /// A row's tile: "unanswered" ("?"), "session" ("S") or "length", with the words it shows, if any.
@@ -324,7 +327,7 @@ let libraryShape = 1
 /// Reads one sidebar entry; nil without an id or words.
 private func readView(_ f: LineFields) -> LibraryView? {
     guard let id = f.string("id"), let words = f.string("words") else { return nil }
-    return LibraryView(id: id, words: words, count: f.int("count"))
+    return LibraryView(id: id, words: words, count: f.int("count"), empty: f.string("empty"))
 }
 
 /// Reads a list's items with `read`: in the known shape (`strict`) an item that cannot be read makes the whole list nil, in another
@@ -455,8 +458,11 @@ struct LibraryState {
     private(set) var list: LibraryList?
     /// What the last line was, or nil before any.
     private(set) var screen: Screen?
-    /// The window's own notice, over the line's notes.
+    /// The window's own notice about its last look, over the line's notes.
     private(set) var notice: String?
+    /// What the window last said of a button she chose ("Copied: …", or a command's reply), over the look's notice until a look
+    /// fails or she chooses another.
+    private(set) var saidWords: String?
 
     mutating func take(_ read: LibraryRead) {
         switch read {
@@ -468,15 +474,27 @@ struct LibraryState {
             list = made
             screen = .shape
             notice = LibraryWords.shapeLine
+            saidWords = nil
         case .error(_, let words):
             screen = .error
             // An error nobody foresaw gives only its code, which is no words for her: the foot says when the list is from instead.
             notice = words.isEmpty ? staleNotice : words
+            saidWords = nil
         case .garbled:
             screen = .garbled
             notice = staleNotice
+            saidWords = nil
         }
     }
+
+    /// The foot says `words` of a button she chose; nil says nothing new and keeps what it said.
+    mutating func said(_ words: String?) {
+        guard let words, !words.isEmpty else { return }
+        saidWords = words
+    }
+
+    /// She chose another view or row: what was said of her last button is let go.
+    mutating func quiet() { saidWords = nil }
 
     /// "Couldn't look again: this list is from 10:42.", for the list still shown, or nil with none.
     private var staleNotice: String? {
@@ -484,8 +502,12 @@ struct LibraryState {
         return LibraryWords.refreshFailed(time)
     }
 
-    /// The foot's middle: the window's own notice, else the line's first note, else nothing.
-    var footNotice: String? { notice ?? list?.notes.first }
+    /// The foot's middle, one notice at a time: what was said of her last button, else the window's own notice, else the line's
+    /// first note, else nothing.
+    var footNotice: String? { saidWords ?? notice ?? list?.notes.first }
+
+    /// Whether the foot's notice says the window's last look failed, which it shows with its failure mark.
+    var footFault: Bool { saidWords == nil && notice != nil && (screen == .error || screen == .garbled) }
 
     /// The foot's left: this Mac's free space, in whole gigabytes, and Studio's version.
     var footLeft: String? {
@@ -495,7 +517,10 @@ struct LibraryState {
 
     /// The sidebar box: "Add videos: open your drop folder", offered only while no video file waits in the drop folder; while one
     /// waits, the line's words for how many, offering nothing; and nothing when the folder could not be read.
-    var dropBox: (words: String?, offers: Bool) {
+    var dropBox: (words: String?, offers: Bool) { LibraryState.dropBoxOf(list) }
+
+    /// The sidebar box for `list`, as `dropBox` says it.
+    static func dropBoxOf(_ list: LibraryList?) -> (words: String?, offers: Bool) {
         guard let drop = list?.drop, let waiting = drop.waiting else { return (nil, false) }
         if waiting == 0 { return (LibraryWords.openDropBox, true) }
         return (drop.words.isEmpty ? nil : drop.words, false)
@@ -575,4 +600,267 @@ struct RefreshClock {
         let since = now - lastStart
         return since >= Self.spacing && (wanted || since >= Self.every)
     }
+}
+
+// MARK: The list pane
+
+/// The lifecycle views, in sidebar order: a row is in at most one, by its stage (design 5.1, "Which view a video is in").
+let lifecycleViews = ["waiting", "progress", "handed", "planned", "left"]
+
+/// One group of the list pane: its label, or nil for none, and its rows, in Node's order.
+struct LibrarySection: Equatable {
+    let label: String?
+    let rows: [LibraryRow]
+}
+
+/// What the list pane shows of one view: its heading, its groups, its empty line when the view has no rows at all, and whether that
+/// line offers to open the drop folder.
+struct LibraryShown: Equatable {
+    let heading: String
+    let sections: [LibrarySection]
+    let empty: String?
+    let offersDrop: Bool
+
+    /// Every row shown, in order.
+    var rows: [LibraryRow] { sections.flatMap(\.rows) }
+}
+
+/// The words a row is found by in the search (design 5.1, "Search"; ledger F18): its name, its line, its stage's and its kind's words,
+/// and, for a row that is not gated, its HyperFrames titles. Never a file's role or place, and never a transcript's words.
+func searchWords(_ row: LibraryRow) -> [String] {
+    var words = [row.name, row.line]
+    words += [row.stage?.words, row.kind].compactMap { $0 }
+    if !row.gated { words += row.projects.map(\.words) }
+    return words
+}
+
+/// Whether `row` is found by `search`: every word of the search is in one of its words, whatever its case or accents. An empty search
+/// finds every row.
+func matches(_ row: LibraryRow, search: String) -> Bool {
+    let terms = search.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+    guard !terms.isEmpty else { return true }
+    let words = searchWords(row)
+    return terms.allSatisfy { term in
+        words.contains { $0.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+    }
+}
+
+/// What the list pane shows of `view` in `list`, filtered by `search`:
+/// - Waiting on you: its own rows, then the In progress rows under the label "In progress";
+/// - All and a Mac's view: grouped by lifecycle view in sidebar order, each under that view's words, then the rows in none, under no
+///   label;
+/// - any other view: its rows, under no label.
+/// Within a group the rows keep Node's order, the guide's. A view with no rows of its own says its own empty line; one whose rows the
+/// search hides says none.
+func libraryShown(_ list: LibraryList?, view: String, search: String) -> LibraryShown {
+    let views = list?.views ?? []
+    let entry = views.first { $0.id == view }
+    let videos = list?.videos ?? []
+    let inView = videos.filter { $0.views.contains(view) }
+    let found = inView.filter { matches($0, search: search) }
+    var sections: [LibrarySection] = []
+    if view == "waiting" {
+        let progress = videos.filter { $0.views.contains("progress") && !$0.views.contains("waiting") && matches($0, search: search) }
+        if !found.isEmpty { sections.append(LibrarySection(label: nil, rows: found)) }
+        if !progress.isEmpty { sections.append(LibrarySection(label: LibraryWords.inProgress, rows: progress)) }
+    } else if view == "all" || view.hasPrefix("mac:") {
+        let lifecycle = { (row: LibraryRow) -> String? in lifecycleViews.first { row.views.contains($0) } }
+        for id in lifecycleViews {
+            let rows = found.filter { lifecycle($0) == id }
+            guard !rows.isEmpty else { continue }
+            sections.append(LibrarySection(label: views.first { $0.id == id }?.words ?? id, rows: rows))
+        }
+        let rest = found.filter { lifecycle($0) == nil }
+        if !rest.isEmpty { sections.append(LibrarySection(label: nil, rows: rest)) }
+    } else if !found.isEmpty {
+        sections.append(LibrarySection(label: nil, rows: found))
+    }
+    // Waiting on you with none of its own says its empty line above the In progress rows.
+    let offers = videos.isEmpty && view == "all" && LibraryState.dropBoxOf(list).offers
+    return LibraryShown(heading: entry?.words ?? "", sections: sections, empty: inView.isEmpty ? entry?.empty : nil, offersDrop: offers)
+}
+
+/// A row's button style: the primary on the chosen row, the secondary on every other, so a view has one primary button; nil for a
+/// row with no button.
+enum ButtonLook: String {
+    case primary, secondary
+}
+
+func buttonLook(_ row: LibraryRow, chosen: String?) -> ButtonLook? {
+    guard row.button != nil else { return nil }
+    return row.key == chosen ? .primary : .secondary
+}
+
+/// The row `key` among the rows shown, or nil: a chosen row the view does not show is not chosen there.
+func chosenRow(_ shown: LibraryShown, key: String?) -> LibraryRow? {
+    guard let key else { return nil }
+    return shown.rows.first { $0.key == key }
+}
+
+/// The key of the row `by` rows on from `key` among the rows shown (↑ is -1, ↓ is 1), held at the ends; the first row's when none is
+/// chosen; nil when none is shown.
+func movedChoice(_ shown: LibraryShown, from key: String?, by step: Int) -> String? {
+    let keys = shown.rows.map(\.key)
+    guard !keys.isEmpty else { return nil }
+    guard let key, let at = keys.firstIndex(of: key) else { return step < 0 ? keys.last : keys.first }
+    return keys[min(max(at + step, 0), keys.count - 1)]
+}
+
+// MARK: The details pane
+
+private let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+/// A day as the library says it, from Node's "2026-12-12": "12 Dec". Nil for anything else.
+func dayWords(_ iso: String?) -> String? {
+    guard let iso else { return nil }
+    let parts = iso.split(separator: "-", omittingEmptySubsequences: false)
+    guard parts.count == 3, parts[0].count == 4, Int(parts[0]) != nil, let month = Int(parts[1]), (1...12).contains(month),
+        let day = Int(parts[2]), (1...31).contains(day)
+    else { return nil }
+    return "\(day) \(months[month - 1])"
+}
+
+/// A length in seconds as the tile says it (library.js lengthWords): "0:48", "14:05", "1:02:10". Nil for none, or for 0 or less.
+func lengthWords(_ seconds: Int?) -> String? {
+    guard let seconds, seconds > 0 else { return nil }
+    let (h, m, s) = (seconds / 3600, seconds % 3600 / 60, seconds % 60)
+    let two = { (n: Int) in n < 10 ? "0\(n)" : "\(n)" }
+    return h > 0 ? "\(h):\(two(m)):\(two(s))" : "\(m):\(two(s))"
+}
+
+/// A size as layout A says it, in thousands: "999 B", "40 KB", "310 MB", "1.2 GB", "12.5 GB". Nil for none, or below 0.
+func sizeWords(_ bytes: Int?) -> String? {
+    guard let bytes, bytes >= 0 else { return nil }
+    if bytes < 1000 { return "\(bytes) B" }
+    var value = Double(bytes)
+    for unit in ["KB", "MB", "GB", "TB"] {
+        value /= 1000
+        let wholes = unit == "KB" || unit == "MB"
+        let shown = wholes ? value.rounded() : (value * 10).rounded() / 10
+        if shown < 1000 || unit == "TB" {
+            if wholes || shown == shown.rounded() { return "\(Int(shown)) \(unit)" }
+            return "\(shown) \(unit)"
+        }
+    }
+    return nil
+}
+
+/// The details' second line: "kind · recorded <day> · <length>", each part left out when the record has none.
+func metaLine(_ row: LibraryRow) -> String {
+    [row.kind, dayWords(row.recorded).map(LibraryWords.recorded), lengthWords(row.seconds)]
+        .compactMap { $0 }
+        .filter { !$0.isEmpty }
+        .joined(separator: " · ")
+}
+
+// MARK: A row's run
+
+/// Each of a row's buttons, in the order `runs` gives: its button, its actions, its files' and its projects'.
+func buttonsOf(_ row: LibraryRow) -> [LibraryAction] {
+    [row.button].compactMap { $0 } + row.actions + row.files.flatMap(\.actions) + row.projects.compactMap(\.action)
+}
+
+/// The sentence the row copies when a command it ran asks something of her (design 5.4): its button's, else its first action's that
+/// copies one. Node builds each: the window builds none. Nil when the row has none.
+func sentenceOf(_ row: LibraryRow) -> String? {
+    for action in [row.button].compactMap({ $0 }) + row.actions {
+        if case .say(let sentence) = action.kind { return sentence }
+    }
+    return nil
+}
+
+/// What follows a row's button: a sentence copied, with the Claude app opened and the foot saying so, or words for the foot (nil for
+/// none).
+enum RowOutcome: Equatable {
+    case say(String)
+    case foot(String?)
+}
+
+/// What follows `action` on `row`: a button that copies copies; one that runs a command follows its reply. A reply that asks something
+/// of her copies the row's own sentence instead, when it has one; any other reply puts its words in the foot. A line that is no reply
+/// says nothing.
+func outcomeOf(_ action: LibraryAction, row: LibraryRow, reply: JsonReply?) -> RowOutcome {
+    if case .say(let sentence) = action.kind { return .say(sentence) }
+    guard let reply else { return .foot(nil) }
+    if reply.ask, let sentence = sentenceOf(row) { return .say(sentence) }
+    let words = reply.words.filter { !$0.isEmpty }.joined(separator: " ")
+    return .foot(words.isEmpty ? nil : words)
+}
+
+/// The last line of a command's output that holds anything: the one line `library` and every --json command print.
+func lastLine(_ out: String) -> String {
+    out.split(separator: "\n").last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.map(String.init) ?? ""
+}
+
+// MARK: The window's log
+
+/// A run as the log names it: its form's own words, without its slots and "--json", so never an id, a key or a role ("app reel",
+/// "which --copy-only", "library fetch"); "refused" for a run that is on no form.
+func runVerb(_ run: [String]) -> String {
+    guard let form = allowedForms.first(where: { form in form.count == run.count && zip(form, run).allSatisfy { fits($0, $1) } }) else {
+        return "refused"
+    }
+    return form.filter { !$0.hasPrefix("<") && $0 != "--json" }.joined(separator: " ")
+}
+
+/// The codes `library`'s error line gives (design 5.2, "Errors").
+private let errorCodes: Set<String> = ["settings", "dropbox", "episodes", "internal"]
+
+/// A look's outcome as the log names it: "list", "shape-<n>", "error-<code>" for a code Node gives, "error" for any other, or
+/// "garbled"; and the rows it read.
+func lookOutcome(_ read: LibraryRead) -> (outcome: String, rows: Int) {
+    switch read {
+    case .list(let list): return ("list", list.videos.count)
+    case .shape(let shape, let list): return ("shape-\(shape)", list.videos.count)
+    case .error(let code, _): return (errorCodes.contains(code) ? "error-\(code)" : "error", 0)
+    case .garbled: return ("garbled", 0)
+    }
+}
+
+// MARK: Records still arriving
+
+/// The window's runs of `library fetch` (design 5.2, "Online-only"): one at a time, outside the look, each arriving row's key at most
+/// once in 60 seconds; a read that failed has its reply's words shown on its row until it is tried again.
+struct LibraryFetches {
+    /// The least time between two tries of one key.
+    static let again: TimeInterval = 60
+
+    /// The key whose fetch runs now, if any.
+    private(set) var running: String?
+    private var tried: [String: TimeInterval] = [:]
+    private var failed: [String: String] = [:]
+
+    /// The command that brings `key` down.
+    static func command(_ key: String) -> [String] { ["library", "fetch", key, "--json"] }
+
+    /// The next key to bring down from `list`, or nil: none while one runs, and none tried in the last 60 seconds. Keys no longer
+    /// arriving are forgotten.
+    mutating func next(_ list: LibraryList, now: TimeInterval) -> String? {
+        let arriving = list.videos.filter { $0.problem == "arriving" }.map(\.key)
+        tried = tried.filter { arriving.contains($0.key) }
+        failed = failed.filter { arriving.contains($0.key) }
+        guard running == nil else { return nil }
+        return arriving.first { key in
+            guard allowedRun(Self.command(key)) else { return false }
+            return tried[key].map { now - $0 >= Self.again } ?? true
+        }
+    }
+
+    mutating func started(_ key: String, now: TimeInterval) {
+        running = key
+        tried[key] = now
+        failed[key] = nil
+    }
+
+    /// The fetch of `key` ended with `reply`: a reply that did not end well, with words, shows them on the row.
+    mutating func ended(_ key: String, reply: JsonReply?) {
+        if running == key { running = nil }
+        if let reply, !reply.ok {
+            let words = reply.words.filter { !$0.isEmpty }.joined(separator: " ")
+            if !words.isEmpty { failed[key] = words }
+        }
+    }
+
+    /// The row's second line: a failed read's words while they stand, else Node's.
+    func line(_ row: LibraryRow) -> String { failed[row.key] ?? row.line }
 }

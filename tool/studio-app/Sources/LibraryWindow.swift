@@ -1,9 +1,11 @@
-// The library window's own AppKit parts (library window design, 5.1, "Shell"): the window's size, style and toolbar on each screen,
-// and the library's title bar. On macOS 13 SwiftUI's toolbar cannot reach an AppKit window's title bar, so the title bar is an
-// NSToolbar whose items host small SwiftUI views in the brand's styles. The brand test reads this file: the window's bans hold for
-// every line put in it.
+// The library window's own AppKit parts (library window design, 5.1, "Shell", and 5.3): the window's size, style and toolbar on each
+// screen, the library's title bar, its log, the folders it watches, its keys, and the stand-in's pictures. On macOS 13 SwiftUI's
+// toolbar cannot reach an AppKit window's title bar, so the title bar is an NSToolbar whose items host small SwiftUI views in the
+// brand's styles. The brand test reads this file: the window's bans hold for every line put in it.
 import AppKit
+import CoreServices
 import SwiftUI
+import os
 
 // MARK: The window on each screen
 
@@ -142,5 +144,152 @@ struct LibraryToolbarButton: View {
         .foregroundColor(Brand.text)
         .tint(Brand.primary)
         .accessibilityLabel(words)
+    }
+}
+
+// MARK: The log
+
+/// The library's log, in the Mac's unified log under the app's subsystem (design 5.3): one line for each look and each run, with the
+/// time it took, its row count or its command's own words, and its codes. Never a name, a key or a path: a test reads each line.
+private let libraryLogger = Logger(subsystem: "com.thebrimm.video-studio", category: "library")
+
+enum LibraryLog {
+    /// One look of `edit.js library`: how long it took, the rows it read, its outcome (lookOutcome) and node's exit status.
+    static func looked(seconds: Double, rows: Int, outcome: String, status: Int) {
+        libraryLogger.log("look: \(seconds, format: .fixed(precision: 2), privacy: .public) s, \(rows, privacy: .public) rows, \(outcome, privacy: .public), exit \(status, privacy: .public)")
+    }
+
+    /// One run of a row's command, named by runVerb: how long it took, its reply's code (-1 for no reply) and node's exit status.
+    static func ran(verb: String, seconds: Double, code: Int, status: Int) {
+        libraryLogger.log("run \(verb, privacy: .public): \(seconds, format: .fixed(precision: 2), privacy: .public) s, code \(code, privacy: .public), exit \(status, privacy: .public)")
+    }
+}
+
+// MARK: The folders it watches
+
+/// The folders a list names in `watch`, watched with FSEvents (design 5.3), each with all that is in it. An event is only a sign that
+/// something changed: its paths are never read, shown or logged. The stream is made again only when the folders change.
+final class LibraryWatch {
+    private var stream: FSEventStreamRef?
+    private var folders: [String] = []
+    private let changed: () -> Void
+
+    /// `changed` is called on the main thread at each batch of events.
+    init(changed: @escaping () -> Void) { self.changed = changed }
+
+    deinit { stop() }
+
+    /// Watches `folders` from now on, and no others.
+    func watch(_ folders: [String]) {
+        guard folders != self.folders else { return }
+        stop()
+        self.folders = folders
+        guard !folders.isEmpty else { return }
+        var context = FSEventStreamContext(
+            version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
+        let callback: FSEventStreamCallback = { _, info, _, _, _, _ in
+            guard let info else { return }
+            Unmanaged<LibraryWatch>.fromOpaque(info).takeUnretainedValue().changed()
+        }
+        guard
+            let made = FSEventStreamCreate(
+                nil, callback, &context, folders as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.5,
+                FSEventStreamCreateFlags(kFSEventStreamCreateFlagNone))
+        else { return }
+        FSEventStreamSetDispatchQueue(made, DispatchQueue.main)
+        FSEventStreamStart(made)
+        stream = made
+    }
+
+    private func stop() {
+        guard let stream else { return }
+        FSEventStreamStop(stream)
+        FSEventStreamInvalidate(stream)
+        FSEventStreamRelease(stream)
+        self.stream = nil
+    }
+}
+
+// MARK: Its keys
+
+/// The library's keys (design 5.1, "Keyboard and access"): ↑ and ↓ move the chosen row in the list, and Space plays it. A field she
+/// types in keeps every key, and so does a key with ⌘, ⌃ or ⌥. Return is never taken: no step that writes runs on it.
+final class LibraryKeys {
+    private var monitor: Any?
+
+    init(model: AppModel, window: NSWindow) {
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak model, weak window] event in
+            guard let model, let window, event.window === window, model.screen == .library else { return event }
+            guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return event }
+            if window.firstResponder is NSText { return event }
+            switch event.keyCode {
+            case 49:
+                model.playChosen()
+                return nil
+            case 125:
+                model.moveChoice(by: 1)
+                return nil
+            case 126:
+                model.moveChoice(by: -1)
+                return nil
+            default:
+                return event
+            }
+        }
+    }
+
+    deinit {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+    }
+}
+
+// MARK: The stand-in's pictures
+
+/// The stand-in build's picture of the library (plan Task 21), made only when a stand-in build is asked for one: its folder
+/// <TMPDIR>/brimm-fake-engine/library holds `picture`, "light" or "dark". The window then takes that appearance, and once its first look
+/// has ended, whatever it read, and the panes have been drawn, its whole frame is drawn into
+/// <TMPDIR>/brimm-fake-engine/library-pictures/<scenario>-<light|dark>.png: beside the watched folder, never in it, so that a picture
+/// starts no look.
+final class LibraryPictures {
+    private let window: NSWindow
+    private let folder: String
+    private let appearance: String
+    private let scenario: String
+    private var asked = false
+
+    /// Nil unless a picture is asked for; the window then takes the appearance asked.
+    init?(window: NSWindow, temp: String = NSTemporaryDirectory()) {
+        let folder = (temp as NSString).appendingPathComponent("brimm-fake-engine")
+        let watched = (folder as NSString).appendingPathComponent("library")
+        let word = { (name: String) in
+            (try? String(contentsOfFile: (watched as NSString).appendingPathComponent(name), encoding: .utf8))?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard let appearance = word("picture"), appearance == "light" || appearance == "dark" else { return nil }
+        let named = word("scenario") ?? ""
+        let plain = !named.isEmpty && named.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" }
+        self.window = window
+        self.folder = folder
+        self.appearance = appearance
+        self.scenario = plain ? named : "layout-a"
+        NSApp.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua)
+    }
+
+    /// The first look has ended: the picture is drawn a moment later, once SwiftUI has drawn what it read.
+    func looked() {
+        guard !asked else { return }
+        asked = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.draw() }
+    }
+
+    private func draw() {
+        guard let frame = window.contentView?.superview else { return }
+        let bounds = frame.bounds
+        guard let picture = frame.bitmapImageRepForCachingDisplay(in: bounds) else { return }
+        frame.cacheDisplay(in: bounds, to: picture)
+        guard let png = picture.representation(using: .png, properties: [:]) else { return }
+        let out = (folder as NSString).appendingPathComponent("library-pictures")
+        try? FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
+        try? png.write(to: URL(fileURLWithPath: (out as NSString).appendingPathComponent("\(scenario)-\(appearance).png")))
     }
 }

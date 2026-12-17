@@ -1,24 +1,478 @@
-// The library window's views (library window design, 5.1). The brand test reads this file: the window's bans hold for every line put
-// in it.
+// The library window's views (library window design, 5.1): the sidebar of views, the list of the chosen view, the chosen video's
+// details, and the foot. They draw only what Library.swift gives from Node's line: which rows a view shows, in which groups, which
+// button is the primary one, and every word. The brand test reads this file: the window's bans hold for every line put in it.
 import SwiftUI
 
-/// The library screen. Its three panes and its foot are drawn in the next step; until then it fills the window and offers what the
-/// foot's right side will, "Studio Status…".
+/// The library screen: three panes, a sidebar about 210 wide, the list at least 380 and the details 360, with 1px Lavender lines
+/// between them, and the foot along the bottom. Every word is in Josefin Sans unless it says otherwise.
 struct LibraryPage: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        VStack {
-            Spacer()
-            HStack {
-                Spacer()
-                Button(action: { model.showStatus() }) {
-                    Text(LibraryWords.studioStatus).font(LibraryFont.button).tracking(LibraryType.buttonTracking).textCase(.uppercase)
+        let shown = model.shown
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                LibrarySidebar(model: model).frame(width: 210)
+                PaneLine()
+                LibraryListPane(model: model, shown: shown).frame(minWidth: 380, maxWidth: .infinity)
+                PaneLine()
+                LibraryDetails(model: model, row: chosenRow(shown, key: model.chosenKey)).frame(width: 360)
+            }
+            Rectangle().fill(Brand.line).frame(height: 1)
+            LibraryFoot(model: model)
+        }
+        .font(LibraryFont.ui)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// The 1px line between two panes.
+private struct PaneLine: View {
+    var body: some View { Rectangle().fill(Brand.line).frame(width: 1) }
+}
+
+/// A section label or a table head: Josefin Medium 12 in capitals, 0.20em apart, in Plum (Lavender in dark).
+private struct SectionLabel: View {
+    let words: String
+
+    var body: some View {
+        Text(words)
+            .font(LibraryFont.label)
+            .tracking(LibraryType.labelTracking)
+            .textCase(.uppercase)
+            .foregroundColor(Brand.sectionLabel)
+            .accessibilityLabel(words)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A button's words: Josefin Medium 14 in capitals, 0.10em apart.
+private struct ButtonWords: View {
+    let words: String
+
+    var body: some View {
+        Text(words).font(LibraryFont.button).tracking(LibraryType.buttonTracking).textCase(.uppercase)
+    }
+}
+
+/// A button of the window's: its words in capitals, the main style when `primary`, else the window's own outlined style, and its
+/// own words for VoiceOver.
+private struct LibraryButton: View {
+    let words: String
+    var primary = false
+    let act: () -> Void
+
+    var body: some View {
+        if primary {
+            Button(action: act) { ButtonWords(words: words) }
+                .buttonStyle(MainButtonStyle())
+                .accessibilityLabel(words)
+        } else {
+            Button(action: act) { ButtonWords(words: words) }
+                .buttonStyle(SecondaryButtonStyle())
+                .accessibilityLabel(words)
+        }
+    }
+}
+
+// MARK: The sidebar
+
+/// The sidebar: VIDEOS and MACS, each entry with its count, the chosen one on a Lavender ground (Pine in dark), and the drop folder's
+/// box at its foot.
+struct LibrarySidebar: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        let views = model.libraryState.list?.views ?? []
+        let videos = views.filter { !$0.id.hasPrefix("mac:") }
+        let macs = views.filter { $0.id.hasPrefix("mac:") }
+        let box = model.libraryState.dropBox
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    if !videos.isEmpty {
+                        SectionLabel(words: LibraryWords.videos).padding(.horizontal, 8).padding(.bottom, 6)
+                        ForEach(videos, id: \.id) { view in SidebarEntry(model: model, view: view) }
+                    }
+                    if !macs.isEmpty {
+                        SectionLabel(words: LibraryWords.macs).padding(.horizontal, 8).padding(.top, 16).padding(.bottom, 6)
+                        ForEach(macs, id: \.id) { view in SidebarEntry(model: model, view: view) }
+                    }
                 }
-                .accessibilityLabel(LibraryWords.studioStatus)
+                .padding(12)
+            }
+            if let words = box.words {
+                DropBox(words: words, offers: box.offers) { model.openDropFolder() }.padding(12)
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// One view of the sidebar: its words and, at the right, its count.
+private struct SidebarEntry: View {
+    @ObservedObject var model: AppModel
+    let view: LibraryView
+
+    var body: some View {
+        let chosen = model.chosenView == view.id
+        Button(action: { model.choose(view: view.id) }) {
+            HStack(spacing: 8) {
+                Text(view.words).font(LibraryFont.ui).lineLimit(1)
+                Spacer(minLength: 4)
+                if let count = view.count {
+                    Text(String(count)).font(LibraryFont.small).foregroundColor(chosen ? Brand.text : Brand.muted)
+                }
+            }
+            .foregroundColor(Brand.text)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(chosen ? Brand.chosenView : Color.clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(view.words)
+        .accessibilityValue(view.count.map(String.init) ?? "")
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
+/// The drop folder's box: a dashed 1px Plum line (Lavender in dark). While nothing but dotfiles is in the drop folder it offers to
+/// open it; while anything waits it says how many, and offers nothing.
+private struct DropBox: View {
+    let words: String
+    let offers: Bool
+    let act: () -> Void
+
+    var body: some View {
+        Group {
+            if offers {
+                Button(action: act) {
+                    Text(words).font(LibraryFont.small).multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(12).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(words)
+            } else {
+                Text(words).font(LibraryFont.small).multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(12)
+            }
+        }
+        .foregroundColor(Brand.text)
+        .overlay(Rectangle().strokeBorder(Brand.sectionLabel, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+    }
+}
+
+// MARK: The list
+
+/// One line of the list pane: a group's label, or a row.
+private enum ListItem {
+    case label(Int, String)
+    case row(LibraryRow)
+
+    var id: String {
+        switch self {
+        case .label(let at, _): return "label \(at)"
+        case .row(let row): return "row \(row.key)"
+        }
+    }
+
+    /// The items of `shown`: each group's label, if it has one, then its rows.
+    static func of(_ shown: LibraryShown) -> [ListItem] {
+        var items: [ListItem] = []
+        for (at, section) in shown.sections.enumerated() {
+            if let label = section.label { items.append(.label(at, label)) }
+            items += section.rows.map(ListItem.row)
+        }
+        return items
+    }
+}
+
+/// The list of the chosen view, under its Bodoni heading: its empty line, or its groups of rows. The window draws its own rows in a
+/// plain list, since the system's selection is rounded and every corner here is square.
+struct LibraryListPane: View {
+    @ObservedObject var model: AppModel
+    let shown: LibraryShown
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(shown.heading)
+                .font(LibraryFont.heading)
+                .foregroundColor(Brand.text)
+                .padding(.horizontal, 20)
+                .padding(.top, 18)
+                .padding(.bottom, 10)
+                .accessibilityAddTraits(.isHeader)
+            if let empty = shown.empty {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(empty).font(LibraryFont.ui).foregroundColor(Brand.muted).fixedSize(horizontal: false, vertical: true)
+                    if shown.offersDrop {
+                        LibraryButton(words: LibraryWords.openDrop) { model.openDropFolder() }
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 12)
+            }
+            List {
+                ForEach(ListItem.of(shown), id: \.id) { item in
+                    Group {
+                        switch item {
+                        case .label(_, let words):
+                            SectionLabel(words: words).padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 6)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        case .row(let row):
+                            LibraryRowView(model: model, row: row, look: buttonLook(row, chosen: model.chosenKey))
+                        }
+                    }
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+        }
+    }
+}
+
+/// One row: its tile, its name over its second line, and its one button, the primary one on the chosen row. The chosen row has a
+/// Lilac ground (Pine in dark). Rows are 64 high.
+private struct LibraryRowView: View {
+    @ObservedObject var model: AppModel
+    let row: LibraryRow
+    let look: ButtonLook?
+
+    var body: some View {
+        let chosen = model.chosenKey == row.key
+        HStack(spacing: 12) {
+            Tile(tile: row.tile, chosen: chosen)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(row.name).font(LibraryFont.uiMedium).foregroundColor(Brand.text).lineLimit(1)
+                Text(model.fetches.line(row)).font(LibraryFont.small).foregroundColor(Brand.muted).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if let button = row.button, let look {
+                LibraryButton(words: button.label, primary: look == .primary) { model.run(button, on: row) }
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 64)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(chosen ? Brand.chosenRow : Color.clear)
+        .contentShape(Rectangle())
+        .onTapGesture { model.choose(key: row.key) }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
+/// A row's 72 × 44 tile. In L1 every tile is plain: "?", "S", the video's length, or nothing. Lilac with Evergreen words (Pine with
+/// Cream in dark); the chosen row's is Plum with white words (Lavender with Evergreen in dark).
+private struct Tile: View {
+    let tile: LibraryTile?
+    let chosen: Bool
+
+    var body: some View {
+        Text(tile?.words ?? "")
+            .font(LibraryFont.uiMedium)
+            .foregroundColor(chosen ? Brand.chosenTileWords : Brand.tileWords)
+            .frame(width: 72, height: 44)
+            .background(chosen ? Brand.chosenTile : Brand.tile)
+    }
+}
+
+// MARK: The details
+
+/// The chosen video's details: its name in Bodoni, "kind · recorded <day> · length", the Next box, the trail, FILES, its HYPERFRAMES,
+/// REEL KIT and BRIMM OPS sections, and its buttons. A gated row has no HyperFrames or Reel Kit section and no Show in Finder: Node
+/// sends none, and Library.swift takes none. With none chosen, it asks her to choose.
+struct LibraryDetails: View {
+    @ObservedObject var model: AppModel
+    let row: LibraryRow?
+
+    var body: some View {
+        if let row {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(row.name).font(LibraryFont.name).foregroundColor(Brand.text).fixedSize(horizontal: false, vertical: true)
+                            .accessibilityAddTraits(.isHeader)
+                        let meta = metaLine(row)
+                        if !meta.isEmpty { Text(meta).font(LibraryFont.small).foregroundColor(Brand.muted) }
+                    }
+                    if let next = row.nextText, !next.isEmpty { NextBox(text: next, after: row.nextAfter) }
+                    if !row.trail.isEmpty { TrailView(steps: row.trail) }
+                    if !row.files.isEmpty { FilesTable(model: model, row: row) }
+                    if !row.projects.isEmpty {
+                        DetailSection(words: LibraryWords.hyperFrames) {
+                            ForEach(Array(row.projects.enumerated()), id: \.offset) { _, project in
+                                HStack(spacing: 8) {
+                                    Text(project.words).font(LibraryFont.small).fixedSize(horizontal: false, vertical: true)
+                                    Spacer(minLength: 4)
+                                    if let action = project.action {
+                                        LibraryButton(words: action.label) { model.run(action, on: row) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !row.reelKit.isEmpty {
+                        DetailSection(words: LibraryWords.reelKit) {
+                            ForEach(Array(row.reelKit.enumerated()), id: \.offset) { _, words in
+                                Text(words).font(LibraryFont.small).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    if let ops = row.opsWords {
+                        DetailSection(words: LibraryWords.brimmOps) {
+                            Text(ops).font(LibraryFont.small).fixedSize(horizontal: false, vertical: true)
+                            if let note = row.opsNote, !note.isEmpty {
+                                Text(note).font(LibraryFont.small).foregroundColor(Brand.muted).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    if !row.actions.isEmpty {
+                        HStack(spacing: 8) {
+                            ForEach(Array(row.actions.enumerated()), id: \.offset) { _, action in
+                                LibraryButton(words: action.label) { model.run(action, on: row) }
+                            }
+                        }
+                    }
+                }
+                .foregroundColor(Brand.text)
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } else {
+            Text(LibraryWords.chooseVideo)
+                .font(LibraryFont.ui)
+                .foregroundColor(Brand.muted)
+                .padding(20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+}
+
+/// A section of the details under its label.
+private struct DetailSection<Content: View>: View {
+    let words: String
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionLabel(words: words)
+            content
+        }
+    }
+}
+
+/// The Next box: an Evergreen ground with Cream words (Cream with Evergreen in dark), "Next: " and the guide's sentence word for word,
+/// then what follows it, if anything.
+private struct NextBox: View {
+    let text: String
+    let after: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            (Text(LibraryWords.next) + Text(text)).font(LibraryFont.ui).fixedSize(horizontal: false, vertical: true)
+            if let after, !after.isEmpty {
+                Text(after).font(LibraryFont.small).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .foregroundColor(Brand.nextWords)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Brand.nextGround)
+    }
+}
+
+/// The trail: its steps joined by " › ", those done in Plum (Lavender in dark), the current one in the words colour at Medium, and
+/// those still to come muted. VoiceOver reads it as one line.
+private struct TrailView: View {
+    let steps: [LibraryStep]
+
+    var body: some View {
+        steps.enumerated().reduce(Text(verbatim: "")) { line, item in
+            let (at, step) = item
+            let words: Text
+            switch step.state {
+            case "done": words = Text(step.words).foregroundColor(Brand.sectionLabel)
+            case "now": words = Text(step.words).font(LibraryFont.uiMedium).foregroundColor(Brand.text)
+            default: words = Text(step.words).foregroundColor(Brand.muted)
+            }
+            return at == 0 ? line + words : line + Text(verbatim: " › ").foregroundColor(Brand.muted) + words
+        }
+        .font(LibraryFont.small)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// FILES: one row per role, with WHERE and SIZE, in a 1px Lavender box, and each file's own buttons under it.
+private struct FilesTable: View {
+    @ObservedObject var model: AppModel
+    let row: LibraryRow
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                SectionLabel(words: LibraryWords.files).frame(maxWidth: .infinity, alignment: .leading)
+                SectionLabel(words: LibraryWords.whereLabel).frame(width: 110, alignment: .leading)
+                SectionLabel(words: LibraryWords.size).frame(width: 64, alignment: .trailing)
+            }
+            .padding(8)
+            Rectangle().fill(Brand.line).frame(height: 1)
+            ForEach(Array(row.files.enumerated()), id: \.offset) { _, file in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Text(file.words).frame(maxWidth: .infinity, alignment: .leading)
+                        HStack(spacing: 4) {
+                            Text(file.whereWords ?? "")
+                            if file.cloud { Image(systemName: "icloud").font(LibraryFont.small).accessibilityHidden(true) }
+                        }
+                        .frame(width: 110, alignment: .leading)
+                        Text(sizeWords(file.bytes) ?? "").frame(width: 64, alignment: .trailing)
+                    }
+                    .font(LibraryFont.small)
+                    if !file.actions.isEmpty {
+                        HStack(spacing: 8) {
+                            ForEach(Array(file.actions.enumerated()), id: \.offset) { _, action in
+                                LibraryButton(words: action.label) { model.run(action, on: row) }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+            }
+        }
+        .overlay(Rectangle().stroke(Brand.line, lineWidth: 1))
+    }
+}
+
+// MARK: The foot
+
+/// The foot, one line: this Mac's free space and Studio's version on the left, one notice in the middle, shown with its failure mark
+/// when the last look failed, and Studio Status… on the right.
+struct LibraryFoot: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        let state = model.libraryState
+        HStack(spacing: 12) {
+            if let left = state.footLeft {
+                Text(left).font(LibraryFont.small).foregroundColor(Brand.muted).lineLimit(1)
+            }
+            Spacer(minLength: 12)
+            if let notice = state.footNotice {
+                if state.footFault {
+                    Label(notice, systemImage: "exclamationmark.circle").font(LibraryFont.small).lineLimit(1)
+                } else {
+                    Text(notice).font(LibraryFont.small).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 12)
+            LibraryButton(words: LibraryWords.studioStatus) { model.showStatus() }
+        }
+        .foregroundColor(Brand.text)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
     }
 }

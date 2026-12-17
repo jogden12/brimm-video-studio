@@ -672,12 +672,14 @@ describe("the app's sources", () => {
     assert.ok(!source("AppModel.swift").includes("noUpdatesYet"), "AppModel.swift still says updates are not part of this build");
   });
 
-  it("the app's sources never log", () => {
+  it("the app's sources never log, but for the library's one Logger, whose lines the library test reads (library window design 5.3)", () => {
     for (const name of swiftFiles()) {
       for (const word of ["print(", "NSLog", "os_log", "Logger(", "dump("]) {
-        assert.ok(!source(name).includes(word), `${name} holds ${word}`);
+        const text = name === "LibraryWindow.swift" && word === "Logger(" ? source(name).replace('Logger(subsystem: "com.thebrimm.video-studio", category: "library")', "") : source(name);
+        assert.ok(!text.includes(word), `${name} holds ${word}`);
       }
     }
+    assert.equal(source("LibraryWindow.swift").split("Logger(").length - 1, 1, "LibraryWindow.swift makes one Logger");
   });
 
   it("no source splits lines with FileHandle's own reader", () => {

@@ -49,9 +49,24 @@ final class AppModel: ObservableObject {
     @Published private(set) var fromLibrary = false
     /// What the library's search field holds.
     @Published var search = ""
+    /// What the library's lines have given: the last list, the screen of the last line and the foot's notices.
+    @Published private(set) var libraryState = LibraryState()
+    /// The sidebar's chosen view, and the chosen row's key, or nil for none.
+    @Published private(set) var chosenView = "waiting"
+    @Published private(set) var chosenKey: String?
+    /// The window's runs of `library fetch`, and a failed read's words on its row.
+    @Published private(set) var fetches = LibraryFetches()
+    /// Called on the main thread at the end of each look of the library, whatever it read.
+    var onLooked: (() -> Void)?
 
     /// When the library looks again (library window design 5.3).
     private(set) var refresh = RefreshClock()
+    /// True while a row's command runs: a second is not started under it.
+    private var rowRunning = false
+    /// The library's own timer, which asks the clock twice a second whether a look is due.
+    private var libraryTimer: Timer?
+    /// The longest one look of the library may take, in seconds.
+    private let libraryLimit = 120.0
 
     /// Called when a quit that waits for a check for updates may go on. The delegate sets it to its reply to AppKit.
     var quitMayGo: (() -> Void)?
@@ -127,6 +142,9 @@ final class AppModel: ObservableObject {
         let made = Timer(timeInterval: checkEvery, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(made, forMode: .common)
         timer = made
+        let library = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in self?.libraryTick() }
+        RunLoop.main.add(library, forMode: .common)
+        libraryTimer = library
 
         // What the updater tells. Each is called on the main thread.
         updater.onUnpacked = { [weak self] in
@@ -151,7 +169,10 @@ final class AppModel: ObservableObject {
         }
     }
 
-    deinit { timer?.invalidate() }
+    deinit {
+        timer?.invalidate()
+        libraryTimer?.invalidate()
+    }
 
     /// What the status window offers, and nothing on any other screen.
     var offers: [String] {
@@ -456,12 +477,12 @@ final class AppModel: ObservableObject {
         say(LibraryWords.newIdeaSay)
     }
 
-    /// Copies `sentence` and opens the Claude app, where she pastes it into her Studio chat, and says so.
+    /// Copies `sentence` and opens the Claude app, where she pastes it into her Studio chat, and the foot says so.
     func say(_ sentence: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(sentence, forType: .string)
         openClaude()
-        notice = LibraryWords.copied
+        libraryState.said(LibraryWords.copied)
     }
 
     /// Look again (⌘R): asks the library for a look, which starts when the clock says one is due.
@@ -472,6 +493,143 @@ final class AppModel: ObservableObject {
 
     /// The app came to the front: the library looks again, with the clock's spacing.
     func cameToFront() { refresh.front(now: clock) }
+
+    /// FSEvents said something changed in a folder the library watches: it looks again, with the clock's spacing. The event's path is
+    /// never read.
+    func folderChanged() { refresh.event(now: clock) }
+
+    /// The list pane of the chosen view, as the search filters it.
+    var shown: LibraryShown { libraryShown(libraryState.list, view: chosenView, search: search) }
+
+    /// Chooses the sidebar's view `id`.
+    func choose(view id: String) {
+        guard chosenView != id else { return }
+        chosenView = id
+        libraryState.quiet()
+    }
+
+    /// Chooses the row `key`.
+    func choose(key: String) {
+        guard chosenKey != key else { return }
+        chosenKey = key
+        libraryState.quiet()
+    }
+
+    /// ↑ or ↓: the row before or after the chosen one, among the rows shown.
+    func moveChoice(by step: Int) {
+        guard screen == .library, let key = movedChoice(shown, from: chosenKey, by: step) else { return }
+        chosenKey = key
+    }
+
+    /// Space: plays the chosen row, through its own Play, when it has one.
+    func playChosen() {
+        guard screen == .library, let row = chosenRow(shown, key: chosenKey),
+            let play = row.actions.first(where: { $0.run?.first == "which" })
+        else { return }
+        run(play, on: row)
+    }
+
+    /// A row's button (design 5.4): one that copies copies; one that runs a command runs it, if it is on the list, off the main thread,
+    /// and what follows its reply follows (outcomeOf). One row's command runs at a time.
+    func run(_ action: LibraryAction, on row: LibraryRow) {
+        guard screen == .library else { return }
+        // Its row is chosen first, without letting go of what the foot says, so that the row's own tap, whichever comes first, never
+        // clears what this button says.
+        chosenKey = row.key
+        switch action.kind {
+        case .say(let sentence):
+            say(sentence)
+        case .run(let words):
+            guard allowedRun(words), !rowRunning else { return }
+            rowRunning = true
+            let started = runAllowed(words) { [weak self] reply in
+                guard let self else { return }
+                self.rowRunning = false
+                switch outcomeOf(action, row: row, reply: reply) {
+                case .say(let sentence): self.say(sentence)
+                case .foot(let words): self.libraryState.said(words)
+                }
+                self.refresh.event(now: self.clock)
+            }
+            if !started { rowRunning = false }
+        }
+    }
+
+    /// Open the drop folder, from the sidebar's box or the empty list: `guide drop --json`, which opens it only while nothing but
+    /// dotfiles is there, and says why not otherwise.
+    func openDropFolder() {
+        guard screen == .library, libraryState.dropBox.offers, !rowRunning else { return }
+        rowRunning = true
+        let started = runAllowed(["guide", "drop", "--json"]) { [weak self] reply in
+            guard let self else { return }
+            self.rowRunning = false
+            let words = reply?.words.filter { !$0.isEmpty }.joined(separator: " ")
+            self.libraryState.said(words)
+        }
+        if !started { rowRunning = false }
+    }
+
+    /// Runs `words`, an edit.js command on the window's list, off the main thread, and gives `then` its reply on the main thread, nil
+    /// for a line that is no reply. One log line follows. False, with nothing run, when the command cannot be made.
+    private func runAllowed(_ words: [String], then: @escaping (JsonReply?) -> Void) -> Bool {
+        guard allowedRun(words), let command = toolCommand(app: app, script: "edit.js", arguments: words) else { return false }
+        let environment = childEnvironment(from: ProcessInfo.processInfo.environment, home: home, app: app)
+        let began = clock
+        let verb = runVerb(words)
+        DispatchQueue.global().async { [weak self] in
+            let ran = runToEnd(command, environment: environment)
+            let reply = readReply(lastLine(ran.out))
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                LibraryLog.ran(verb: verb, seconds: self.clock - began, code: reply?.code ?? -1, status: Int(ran.status))
+                then(reply)
+            }
+        }
+        return true
+    }
+
+    /// The library's half-second tick: a look when the clock says one is due, only on the library and never once the app is quitting.
+    private func libraryTick() {
+        guard screen == .library, !quitting, refresh.due(now: clock) else { return }
+        libraryLook()
+    }
+
+    /// Runs `edit.js library` off the main thread, reads its line there, and takes it on the main thread: the last list stays while
+    /// it runs, and a failed look keeps it (LibraryState). Then any arriving record is brought down.
+    private func libraryLook() {
+        guard let command = toolCommand(app: app, script: "edit.js", arguments: ["library"]) else { return }
+        let environment = childEnvironment(from: ProcessInfo.processInfo.environment, home: home, app: app)
+        let began = clock
+        let limit = libraryLimit
+        refresh.started(now: began)
+        DispatchQueue.global().async { [weak self] in
+            let ran = runToEnd(command, environment: environment, limit: limit)
+            let read = readLibrary(lastLine(ran.out))
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.refresh.finished(now: self.clock)
+                let made = lookOutcome(read)
+                LibraryLog.looked(seconds: self.clock - began, rows: made.rows, outcome: made.outcome, status: Int(ran.status))
+                self.libraryState.take(read)
+                self.fetchNext()
+                self.onLooked?()
+            }
+        }
+    }
+
+    /// Brings the next arriving record down, one at a time and outside the look (design 5.2, "Online-only"); a record that came down
+    /// asks for a look.
+    private func fetchNext() {
+        guard let list = libraryState.list, let key = fetches.next(list, now: clock) else { return }
+        fetches.started(key, now: clock)
+        let started = runAllowed(LibraryFetches.command(key)) { [weak self] reply in
+            guard let self else { return }
+            self.fetches.ended(key, reply: reply)
+            if reply?.ok == true { self.refresh.event(now: self.clock) }
+            self.fetchNext()
+        }
+        if !started { fetches.ended(key, reply: nil) }
+    }
 
     // MARK: A check for updates
 
