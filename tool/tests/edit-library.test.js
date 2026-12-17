@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { contextFor, guidePass } from "../edit.js";
+import { contextFor, episodeAtForTest, guidePass } from "../edit.js";
 import { recordFile } from "../episode.js";
 import { afterAllNoted } from "../held.js";
 import { setup, episodeAs } from "./episodes.js";
@@ -60,8 +60,15 @@ describe("guidePass: the guide's pass, for the library", () => {
     const file = recordFile(coming.folder, 1);
     const isWhole = (path) => path !== file;
     const reads = ["readFileSync", "openSync"];
+    const before = [snapshotOf(t.home), snapshotOf(t.root)];
     const { result, calls } = await watched(() => guidePass(ctxOf(t, { isWhole }), { note: false, whole: true }), { names: reads });
     assert.deepEqual(calls.filter((call) => call.path === file), []);
+    // The whole pass writes nothing: not its facts, its drops, the import's finding, Downloads or the hand-offs it reads.
+    assert.deepEqual([snapshotOf(t.home), snapshotOf(t.root)], before);
+    // The 3rd video, whose version the arriving session is, is held beside a session all the same: fail closed while a folder is set aside.
+    const two = result.items.find((item) => item.record && item.record.id === idOf(2));
+    assert.equal(two.facts.heldAsSession, true);
+    assert.equal(two.facts.name.includes("Talk 3"), false);
     assert.deepEqual(result.arriving, [{ name: coming.name, folder: coming.folder }]);
     assert.equal([...result.items.map((item) => item.folder), ...result.skipped.map((s) => s.e.folder)].includes(coming.folder), false);
     assert.ok(result.items.some((item) => item.facts.planned && item.facts.planned.footage), "the plan was given its parts");
@@ -83,8 +90,31 @@ describe("guidePass: the guide's pass, for the library", () => {
     const whole = episodeAs(t, { id: "e-20261021-c3c3c3", name: "2026-10-21 Whole (Mac Studio)", record: SESSION });
     const isWhole = (path) => path !== recordFile(older.folder, 1) && path !== copy;
     const pass = guidePass(ctxOf(t, { isWhole }), { note: false, whole: true });
-    assert.deepEqual(pass.arriving, [older, copied].map(({ name, folder }) => ({ name, folder })).sort((a, b) => (a.name < b.name ? 1 : -1)));
+    // `arriving` is in the guide's folder order, newest first by name (edit.js folders): "… Older …" sorts after "… Copied …", so it comes first.
+    assert.deepEqual(pass.arriving, [older, copied].map(({ name, folder }) => ({ name, folder })));
     assert.deepEqual(pass.items.map((item) => item.record.id), [whole.record.id]);
+    t.done();
+  });
+
+  it("episodeAt with whole reads no record that is not whole, and holds a version beside it", async () => {
+    const t = setup(); manyVideos(t, 3);   // the 2nd is read, the 3rd named: both answered
+    const coming = episodeAs(t, { id: "e-20261021-c4c4c4", name: "2026-10-21 Coming (Mac Studio)", record: { ...SESSION, versionOf: idOf(2) } });
+    const file = recordFile(coming.folder, 1);
+    const ctx = ctxOf(t, { isWhole: (path) => path !== file });
+    const names = ["readFileSync", "openSync"];
+    const nameOf = (i) => `2026-10-${String(1 + i).padStart(2, "0")} Talk ${i + 1} (Mac Studio)`;
+    const { result, calls } = await watched(() => {
+      const arriving = episodeAtForTest(ctx, coming.name, null, { note: false, whole: true });
+      const version = episodeAtForTest(ctx, nameOf(2), null, { note: false, whole: true });
+      return { arriving, held: version.held };
+    }, { names });
+    assert.deepEqual(result.arriving, { name: coming.name, folder: coming.folder, arriving: true });
+    assert.equal(result.held, true);
+    assert.deepEqual(calls.filter((call) => call.path === file), []);
+    // Once it is whole, it is read: the 3rd is held by it, and the 2nd, not its version, is not held.
+    const all = ctxOf(t, { isWhole: () => true });
+    assert.equal(episodeAtForTest(all, coming.name, null, { note: false, whole: true }).inForce.id, coming.record.id);
+    assert.deepEqual([1, 2].map((i) => episodeAtForTest(all, nameOf(i), null, { note: false, whole: true }).held), [false, true]);
     t.done();
   });
 
