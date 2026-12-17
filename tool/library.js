@@ -5,7 +5,7 @@
 //   STAGES           every stage the guide can return, and the library's own: its row words, its view, its button rule and its step on the trail
 //   stageOf(id, …)   a stage's id, words and view for one row, another Mac's video put in In progress rather than Waiting on you
 //   nameOf(item)     the one name rule (5.2), isLibraryGated the library's wider gate, isSessionRecord its session, cleared or not, unreadName and FOLDER_NAME (from edit.js)
-//   tileOf, lengthWords, lineOf, placeOf, ROLES, TRAILS, trailFor, buttonOf, RUNNABLE, mayRun, WORDS
+//   tileOf, lengthWords, lineOf, linePlace, lineDetail, placeOf, ROLES, TRAILS, trailFor, buttonOf, RUNNABLE, mayRun, WORDS
 //   viewsOf, countsOf, orderRows, macViewId, macViews   which views a row is in, their counts, the list's order, and each Mac's view (5.1)
 //   dropKey, KINDS, kindWords                           a drop file's key (5.2), and the words of a video's kind
 //   otherMacStage, rowKey                               another Mac's video's stage from its record alone, and a row's key (5.2; plan L1 Task 12)
@@ -334,6 +334,22 @@ export function lineOf({ stage, detail, place, kind } = {}) {
   return [stage, detail, place, own].filter((part) => typeof part === "string" && part.trim() !== "").join(" · ");
 }
 
+/** The place a row's second line says (5.1 Rows): where its recording is, as its FILES row (`files`, fileRow's) words it, when that is This Mac
+    or Dropbox; "" for a row with no recording, one Missing, and another Mac's video, whose stage's words say its Mac already. */
+export function linePlace(files) {
+  const recording = (Array.isArray(files) ? files : []).find((file) => file && file.role === "recording");
+  return recording && (recording.place === "here" || recording.place === "dropbox") ? recording.where : "";
+}
+
+/** The one detail a row's second line says after its stage's words (5.1 Rows; 5.2 Output's "Exported · found in Downloads · short video"): for
+    an exported video (`stageId` "exported"), where its export was found, as its FILES row's Exports (`files`) places it: in Downloads, or on this
+    Mac in the folder it picked; "" for any other stage, and where the export's place is not known (Downloads would not let it be seen). */
+export function lineDetail(stageId, files) {
+  if (stageId !== "exported") return "";
+  const exports = (Array.isArray(files) ? files : []).find((file) => file && file.role === "exports");
+  return exports && (exports.place === "downloads" || exports.place === "here") ? WORDS.exportsFound(exports.place) : "";
+}
+
 // --- Places and roles (5.1 FILES) ---
 
 /** The place words of a file, by its place: here, dropbox (the window draws the cloud mark for a file online only: `cloud` adds no word),
@@ -581,7 +597,7 @@ export function notesOf({ dropUnreadable = false, finding = null, switchName = "
     folder. And a row's details' (plan L1 Task 11): the foot's Play, a file's Show in Finder, and the BRIMM OPS section's note of how many of
     BRIMM Ops' steps she told the guide are done (opsNote), drafted for Jason's approval. And the Next box of a record that can't be read
     (askJason, Appendix A's "Ask Jason."; plan L1 Task 12): one a newer Studio made has none. And what `reveal` and `which --copy-only` reply
-    while a folder of Episodes still arrives (stillArriving). */
+    while a folder of Episodes still arrives (stillArriving), and where a row's second line says its export was found (exportsFound). */
 export const WORDS = Object.freeze({
   talk: (name) => `What's next for “${name}”?`,
   openIn: (name) => `Open “${name}” in HyperFrames`,
@@ -612,4 +628,6 @@ export const WORDS = Object.freeze({
   // What `reveal` and `which --copy-only` reply for an answered video while a folder of Episodes is still arriving from Dropbox (edit.js unsureNow):
   // that folder may hold a version of it, a session, so nothing of it is shown until the folder is whole.
   stillArriving: "Dropbox is still bringing a video's record to this Mac: try again in a moment.",
+  // Where an exported video's export was found, as a row's second line says it (lineDetail): in Downloads, or on this Mac, in the folder it picked.
+  exportsFound: (place) => (place === "downloads" ? "found in Downloads" : "found on this Mac"),
 });
