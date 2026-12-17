@@ -308,6 +308,29 @@ describe("library places", () => {
     }
   });
 
+  it("lists and opens HyperFrames' projects in a folder inside BRIMM Video, as on the Mac Studio", async () => {
+    // The Mac Studio's projects-folder.json names BRIMM Video's HyperFrames folder (docs/wiki/macs.md: Jason, 2026-11-05): inside root, and
+    // none of Studio's own folders, so its projects are listed and open.
+    const t = setup(); manyVideos(t, 3);
+    const folder = join(t.root, "HyperFrames");
+    folderWith(join(folder, "Holiday hours"), ["index.html"], { when: Date.parse("2026-10-16T09:00:00-05:00") });
+    folderWith(join(folder, "Spring offer"), ["index.html"], { when: Date.parse("2026-10-17T09:00:00-05:00") });
+    const own = folderWith(join(workFolder(t.home), "2026-10-14 Pricing talk (Mac Studio)", "Pricing- what to charge- main"), ["index.html"]);
+    symlinkSync(own, join(folder, "Pricing- what to charge- main"));
+    mkdirSync(join(t.home, "Library", "Application Support", "HyperFrames"), { recursive: true });
+    writeFileSync(join(t.home, "Library", "Application Support", "HyperFrames", "projects-folder.json"), JSON.stringify({ current: folder }));
+    const s = standIns(t);
+    const listed = await on(t, ["library", "places", "hyperframes"], s.deps);
+    assert.deepEqual([listed.code, listed.line.items.map((i) => i.words)], [0, ["Spring offer", "Holiday hours"]]);
+    const top = await on(t, ["library"], s.deps);
+    assert.deepEqual(top.line.places.find((p) => p.id === "hyperframes"), { id: "hyperframes", words: "HyperFrames", count: 2 });
+    const spring = listed.line.items.find((i) => i.words === "Spring offer");
+    const opened = await on(t, spring.action, s.deps);
+    assert.deepEqual([opened.code, opened.line.ok], [0, true]);
+    assert.deepEqual(s.spawns.map(({ cmd, args }) => [cmd, args]), [[process.execPath, [s.deps.app.cli, "open", join(folder, "Spring offer"), "--json"]]]);
+    t.done();
+  });
+
   it("opens no project while BRIMM Video Studio is being updated, and still lists the places", async () => {
     const t = setup(); manyVideos(t, 3);
     transcriptTool(t); testRecordings(t); appProjects(t);
