@@ -502,6 +502,9 @@ describe("library: this Mac's rows and the views", () => {
       assert.deepEqual(byId[id].tile, { kind: "session", words: "S" }, id);
     }
     assert.equal(byId[ids.held].stage.id, "held-session");
+    // A session's line says "session" once: its stage's words say it, so its kind's are left out.
+    for (const video of line.videos) assert.ok((video.line.match(/session/gi) || []).length <= 1, video.line);
+    assert.match(byId[ids.session].line, /^Session: /);
     for (const id of [ids.waiting, idOf(2), ids.plan]) assert.equal(byId[id].views.includes("sessions"), false, id);
     assert.equal(line.views.find((view) => view.id === "sessions").count, 4);
     t.done();

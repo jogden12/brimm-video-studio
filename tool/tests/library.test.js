@@ -269,6 +269,17 @@ describe("tiles, lengths and the line", () => {
     assert.equal(lineOf({ stage: "Needs your answer", detail: "  ", place: null }), "Needs your answer");
     assert.equal(lineOf({}), "");
   });
+
+  it("says a kind once: one the stage's words already say is left out", () => {
+    assert.equal(lineOf({ stage: "Session: your choice", kind: kindWords("session", { inLine: true }) }), "Session: your choice");
+    assert.equal(lineOf({ stage: "Session: readings are off here", kind: "session" }), "Session: readings are off here");
+    assert.equal(lineOf({ stage: "Held beside a session", kind: "session" }), "Held beside a session");
+    assert.equal(lineOf({ stage: "Claude is reading", kind: "session" }), "Claude is reading · session");
+    assert.equal(lineOf({ stage: "Session: your choice · on Sallie's laptop", kind: "session" }), "Session: your choice · on Sallie's laptop");
+    assert.equal(lineOf({ stage: "Exported", kind: "short video" }), "Exported · short video");
+    // Only a whole word counts: "sessions" says no "session".
+    assert.equal(lineOf({ stage: "No sessions", kind: "session" }), "No sessions · session");
+  });
 });
 
 describe("places and roles", () => {
