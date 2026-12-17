@@ -302,6 +302,8 @@ The design is `docs/superpowers/specs/2026-12-16-library-window-design.md`, the 
 - **Older hand-off versions are listed in All and in their Mac's view**, not in All only (the spec's §8.4 default), since each Mac view lists every video that Mac keeps.
 - **A session left as she chose reads "Session: your choice"**, in Waiting on you with its lead button, not Appendix A's "Done". For Jason's word with L1a's new lines.
 
+- **Jason's answers on L1a** (2026-12-17, his "Library words for approval" page): every new line of the library and of the replies, and every window line, approved word for word as drafted (`library-words.json` status "approved by Jason word for word, 17 Dec 2026"). A session's stage stays "Session: your choice", in Waiting on you. The library stays out of `gate.js`. Reel Kit keeps refusing a cleared session. Answered videos show by label while a record arrives. A row's Next may name the exports folder. The two replies that can list folder names stay as they are. The window's calls stand (no full screen, the Videos menu, the Cream title bar on every screen). The library's notes carry no aside for him: `accessLine` with `paths` false leaves out the Get Info aside too. He said to push and open the L1a pull request, and to trash the stray `/tmp/claude-501/x` that broke `guard-open.test.js`.
+
 ## How the work is done
 
 - **Every by-hand step goes on the Studio By-Hand Checks page** (Jason, 2026-10-28), and **Claude runs every Terminal step it can reach** (Jason, 2026-11-02, after placeholders broke nearly every step). Jason is asked only for what needs a person, one plain instruction at a time, with nothing to edit or paste. Why: he follows the steps at the Mac, away from the chat.
