@@ -11,6 +11,7 @@
 //   otherMacStage, rowKey                               another Mac's video's stage from its record alone, and a row's key (5.2; plan L1 Task 12)
 //   dayWords, fileRow, REVEAL_ROLES, playAction, revealAction, projectRows, reelKitRows, opsOf   a row's details (5.1 Details, 5.2)
 //   NOTE_PLACES, notesOf                                the line's notes (5.2 Output): the drop folder that cannot be read, the import's finding
+//   OTHER_PLACES                                        the other places, read-only (5.7): their ids and words
 // Everything here is pure: nothing is read or written, and this file never imports edit.js. Every line she reads is Jason's to approve
 // word for word: tests/fixtures/library-words.json is the list, and tests/library.test.js holds every word here to it.
 import { createHash } from "node:crypto";
@@ -630,4 +631,24 @@ export const WORDS = Object.freeze({
   stillArriving: "Dropbox is still bringing a video's record to this Mac: try again in a moment.",
   // Where an exported video's export was found, as a row's second line says it (lineDetail): in Downloads, or on this Mac, in the folder it picked.
   exportsFound: (place) => (place === "downloads" ? "found in Downloads" : "found on this Mac"),
+  // The other places (5.7; plan L1 Task 22): the sidebar's words for two of them (HyperFrames' is `hyperframes`), a dated folder of the
+  // transcript tool's by its day, as a Zoom call or a video, and a saved test recording by its day, never by a file's name.
+  transcriptTool: "Transcript tool",
+  testRecordings: "Test recordings",
+  zoomCall: (day) => `Zoom call, ${day}`,
+  videoDay: (day) => `Video, ${day}`,
+  testRecording: (day) => `Test recording, ${day}`,
+  // What every form of `library places` says to a chat's run (CLAUDECODE), so that no place's names come into a conversation (5.2 Form), and
+  // what `library places hyperframes open` says of a key HyperFrames' projects folder no longer lists, or of a link.
+  placesInChat: "Other places are shown only in the library window.",
+  projectGone: "That project is no longer in HyperFrames' projects folder.",
 });
+
+/** The other places, read-only (5.7), in the sidebar's order, each by its id and its words: HyperFrames' projects folder, the transcript
+    tool's folders, and the saved test recordings. `edit.js library places <id>` lists one; the library's line gives each that is on this
+    Mac, with its count. */
+export const OTHER_PLACES = Object.freeze([
+  { id: "hyperframes", words: WORDS.hyperframes },
+  { id: "transcripts", words: WORDS.transcriptTool },
+  { id: "tests", words: WORDS.testRecordings },
+].map((p) => Object.freeze(p)));

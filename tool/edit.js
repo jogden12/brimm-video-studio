@@ -87,7 +87,7 @@ import { readEpisode, filesProblems, fileProblems, fileProblemWords, undone, wri
 import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess, settingsFile, devMarked, rootGone, statusFileName, studioStatusFolder } from "./settings.js";
 import { HELD, MATCHED_SESSION, NOT_FOR_SESSION, SESSION as SESSION_COMMANDS, SESSION_TAUGHT, gateFor, namesNoEpisode, heldGateFor, printWhy, noFootageWhy, gated, leftAlone, sessionNotCleared, heldName, gatedName, gatedAsOf, withShortId } from "./gate.js";
 import { isSeenLine, isZoomName, namesOf, sessionLabel, sizeText, spokenMac, unlabelled, withoutNames } from "./kinds.js";
-import { FOLDER_NAME, REVEAL_ROLES, STAGES as LIBRARY_STAGES, VIEWS as LIBRARY_VIEWS, WORDS as LIBRARY_WORDS, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, isSessionRecord, kindWords, lineDetail, lineOf, linePlace, macViewId, macViews, nameOf, notesOf, opsOf, orderRows, otherMacStage, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "./library.js";
+import { FOLDER_NAME, OTHER_PLACES, REVEAL_ROLES, STAGES as LIBRARY_STAGES, VIEWS as LIBRARY_VIEWS, WORDS as LIBRARY_WORDS, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, isSessionRecord, kindWords, lineDetail, lineOf, linePlace, macViewId, macViews, nameOf, notesOf, opsOf, orderRows, otherMacStage, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "./library.js";
 import { aboutLeft, progressFolder, readRates, reporter } from "./progress.js";
 import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, ORIGINALS_SESSION, asSession as recordingHeld, listsOriginal } from "./originals.js";
 import { spawnDetached, startDetached, startWhenReady, runDetached, runningCommand, runningRun, readResult, takeEpisodeLock, releaseEpisodeLock } from "./detached.js";
@@ -136,10 +136,10 @@ import { readGuideNotes, writeGuideNotes } from "./guide-note.js";
 import { STEPS as PROMPT_STEPS, cardFor as promptCardFor, likeCard, notHereLine, notHereList, stepCard } from "./prompts.js";
 import { pageHtml } from "./prompts-page.js";
 import { pageOf, publishLine, stagePage } from "./storyboard-opening.js";
-import { NOT_SET_UP as APP_NOT_SET_UP, KEPT as PROJECT_KEPT, byReelKit, projectDirOf, clipFolders, clipTrouble, clearOpensAfterSpellings, copyAtWork, copyForApp, copyIsMade, footageFailed, guidanceOf, isMain as inUse, mainState, markOpensAfterSpellings, opensAfterSpellingsOf, mediaOf, needsName, notWholeYet, openByItself, openInApp, plainName, projectOnAnotherMac, waitsForSpellings, whenReadyLockOf } from "./app.js";
+import { NOT_SET_UP as APP_NOT_SET_UP, KEPT as PROJECT_KEPT, byReelKit, projectDirOf, clipFolders, clipTrouble, clearOpensAfterSpellings, copyAtWork, copyForApp, copyIsMade, footageFailed, guidanceOf, isMain as inUse, mainState, markOpensAfterSpellings, opensAfterSpellingsOf, mediaOf, needsName, notWholeYet, openByItself, openInApp, openWithNoChat, plainName, projectOnAnotherMac, waitsForSpellings, whenReadyLockOf } from "./app.js";
 import { VOICEOVER, projectCues } from "./project.js";
 import { openVoiceProject, voiceProjectWhy } from "./explainer.js";
-import { NAME_ASK, reelNameCard, reelSuggestion } from "./project-names.js";
+import { NAME_ASK, appProjectsFolder, reelNameCard, reelSuggestion } from "./project-names.js";
 import { PROMPT_CARD, jsonReply, takeJson } from "./json-reply.js";
 import { REEL_COPY_KINDS, madeInApp, makeOneWords, notMadeYet, openReelInApp, openReelWords, reelAsked, reelNotWholeYet, reelStretch, reelWhy } from "./app-reel.js";
 import { historyTail, mainProjectDir, toldTurns, turnTime, versionsOf, whatHappened } from "./app-history.js";
@@ -253,6 +253,13 @@ export const HELP = `The command line for episodes on this Mac. Claude runs it f
                                         has not brought to this Mac yet: its record files are read through, with a 20-second
                                         limit, so that Dropbox brings them down. It reads no video, writes nothing and says
                                         nothing of the record, and runs while an update is under way
+  node edit.js library places hyperframes|transcripts|tests
+                                        the library window's list of one other place, read-only: HyperFrames' projects
+                                        folder, the transcript tool's dated folders, or the saved test recordings, as one
+                                        line of JSON naming no file but a HyperFrames project. Never in a chat
+  node edit.js library places hyperframes open <key>
+                                        open the project of HyperFrames' projects folder with that key in HyperFrames, with
+                                        no chat handed over. Never in a chat
   node edit.js teachings "<session>" [--transcript-only]
                                         her answer for a client or group session: its teachings, which Claude reads once,
                                         detached, only once Jason has turned teachings on for this Mac; or with
@@ -7747,13 +7754,15 @@ const libraryLine = (fields) => JSON.stringify({ library: 1, ...fields });
     the support folder, the exports folder and every drop folder the guide reads (dropFolders). `videos` are the rows (libraryRows), in the
     list's order; `views` the sidebar's videos views (library.js VIEWS) and then each Mac's (library.js macViews: This Mac first), each with
     the number of rows in it. `update.ready` is whether a restart would update this Mac (design 5.6): upkeep's record notes a build newer than
-    the one it runs, by upkeep-record.js's own rule (updateReady), so never on a dev Mac. The other places and the commit come in later tasks
-    of the plan: `places` is empty and `studio.commit` null. Its errors, each in library.js
+    the one it runs, by upkeep-record.js's own rule (updateReady), so never on a dev Mac. `places` are the other places on this Mac
+    (placesHere), each with the number of its items. The commit comes in a later task of the plan: `studio.commit` is null. Its errors, each in library.js
     WORDS: `dropbox` when BRIMM Video's folder is not where the settings say (settings.js rootGone), `episodes` when Episodes is there but cannot
     be listed; runMain gives `settings` and `internal`. `library fetch <key>` brings one record still arriving down (libraryFetch), and
-    replies as any command does under --json. Words it does not know get the help, and 2. */
+    replies as any command does under --json; `library places …` lists one other place, or opens a project of HyperFrames' (libraryPlaces).
+    Words it does not know get the help, and 2. */
 async function libraryCommand(ctx, rest) {
   if (rest[0] === "fetch" && rest.length === 2 && rest[1] !== "") return libraryFetch(ctx, rest[1]);
+  if (rest[0] === "places") return libraryPlaces(ctx, rest.slice(1));
   if (rest.length) {
     ctx.say(HELP);
     return 2;
@@ -7794,7 +7803,7 @@ async function libraryCommand(ctx, rest) {
     update: { ready: updateReady(ctx.home, ctx.build, ctx.settings) },
     drop,
     views: [...LIBRARY_VIEWS.map(({ id, words, empty }) => ({ id, words, empty, count: counts[id] || 0 })), ...macs.map(({ id, words }) => ({ id, words, empty: "", count: counts[id] || 0 }))],
-    places: [],
+    places: placesHere(ctx),
     notes: notesOf({ dropUnreadable: waiting === null, finding: pass.finding ? pass.finding.finding : null, switchName: pass.finding ? pass.finding.switchName : undefined, name: pass.finding ? pass.finding.name : undefined }),
     watch: [...new Set(watch)],
     videos
@@ -7824,6 +7833,235 @@ async function libraryFetch(ctx, key) {
     return 0;
   } catch (e) {
     return failed();
+  }
+}
+
+// --- The other places, read-only (library window design 5.7; plan L1 Task 22) ---
+
+/** The transcript tool's folders beside BRIMM Video, in the order the place lists them, each with the words its dated folders are called by
+    (library.js WORDS): BRIMM VIDEO Transfer's videos, its Zoom Video Transfer's calls, and BRIMM VIDEO MacBook's videos, which Jason's
+    MacBook's transcript tool reads while he is away. */
+const TRANSCRIPT_PLACES = Object.freeze([
+  { parts: ["BRIMM VIDEO Transfer"], words: LIBRARY_WORDS.videoDay },
+  { parts: ["BRIMM VIDEO Transfer", "Zoom Video Transfer"], words: LIBRARY_WORDS.zoomCall },
+  { parts: ["BRIMM VIDEO MacBook"], words: LIBRARY_WORDS.videoDay },
+]);
+/** A name the transcript tool gives a folder it moves a day's files into (its lib.js isDayName, kept in step by hand): the day,
+    "2026-10-13", or the day with a number from 2 after it, "2026-10-13-2", for its second folder of that day. */
+const DAY_FOLDER = /^\d{4}-\d{2}-\d{2}(-([2-9]|[1-9]\d+))?$/;
+/** Where the Mac Studio keeps the recordings kept for tests (5.7): in BRIMM Video Work, never in Dropbox. */
+const savedTestRecordings = (home) => join(workFolder(home), "Saved test recordings");
+/** How long ffprobe may take over a test recording's length, in milliseconds, before the length is left out. */
+const PROBE_MS = 10000;
+
+/** The entries of the folder `folder`, as Dirents (a link is one, never followed), or null when no folder is there; [] when one is there but
+    cannot be listed. */
+function placeEntries(folder) {
+  try {
+    if (!statSync(folder).isDirectory()) return null;
+  } catch {
+    return null;
+  }
+  try {
+    return readdirSync(folder, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+}
+
+/** A place's item's key: a letter for the place and library.js dropKey of the device and inode of `path`, the link itself for a link
+    (lstat), or null when it is gone. It names nothing, and stays the same while the item stays where it is. */
+function placeKey(letter, path) {
+  try {
+    return `${letter}-${dropKey(lstatSync(path))}`;
+  } catch {
+    return null;
+  }
+}
+
+/** The projects HyperFrames' own projects folder holds (appProjectsFolder: its projects-folder.json's, or its default), each { key, name,
+    path }, or null when the folder is not on this Mac. A project is a folder in it, its name not a dotfile's. A link is none: Studio's own
+    projects sit there as links into BRIMM Video Work (app.js), and are listed under their videos instead (5.7), and a link elsewhere could
+    point anywhere, a session's folder too, which the window must never offer to open. */
+function hyperframesProjects(ctx) {
+  const folder = appProjectsFolder(ctx.home);
+  const entries = placeEntries(folder);
+  if (entries === null) return null;
+  return entries.filter((d) => d.isDirectory() && !d.name.startsWith(".")).map(({ name }) => ({ name, path: join(folder, name) }))
+    .map((p) => ({ ...p, key: placeKey("h", p.path) })).filter((p) => p.key);
+}
+
+/** The day, "2026-10-13", in this Mac's zone (ctx.deps.zone, as the library's exports days are), of the moment `ms`. */
+const placeDay = (ctx, ms) => (ctx.deps.zone || LOCAL_ZONE).text(ms).slice(0, 10);
+
+/** When the project at `path` last changed, as `ms`: the newest of its folder's and its own entries' times (lstat), so that a file the app
+    writes again is seen. */
+function projectChanged(path) {
+  let newest = lstatSync(path).mtimeMs;
+  let names = [];
+  try {
+    names = readdirSync(path);
+  } catch {
+    names = [];
+  }
+  for (const name of names) {
+    try {
+      newest = Math.max(newest, lstatSync(join(path, name)).mtimeMs);
+    } catch {
+      // Gone since it was listed: it changes nothing.
+    }
+  }
+  return newest;
+}
+
+/** HyperFrames' place's items, or null: each project by its own name, which she gave it in the app (5.7), with the day it last changed and
+    the window's action that opens it, the one changed last first. */
+function hyperframesItems(ctx) {
+  const projects = hyperframesProjects(ctx);
+  if (projects === null) return null;
+  const items = [];
+  for (const { name, path, key } of projects) {
+    let changed;
+    try {
+      changed = projectChanged(path);
+    } catch {
+      continue;
+    }
+    items.push({ changed, item: { key, words: name, when: placeDay(ctx, changed), action: ["library", "places", "hyperframes", "open", key, "--json"] } });
+  }
+  return items.sort((a, b) => b.changed - a.changed || a.item.words.localeCompare(b.item.words)).map(({ item }) => item);
+}
+
+/** The transcript tool's dated folders on this Mac, each { key, words, folder, order }, or null when none of its folders is here: by their
+    day and their kind (TRANSCRIPT_PLACES), never by what is in them, newest first, a day's later folders before its first. */
+function transcriptFolders(ctx) {
+  const db = dirname(ctx.root);
+  let here = false;
+  const found = [];
+  TRANSCRIPT_PLACES.forEach(({ parts, words }, place) => {
+    const folder = join(db, ...parts);
+    const entries = placeEntries(folder);
+    if (entries === null) return;
+    here = true;
+    for (const d of entries) {
+      if (!d.isDirectory() || !DAY_FOLDER.test(d.name)) continue;
+      const day = dayWords(d.name.slice(0, 10));
+      const key = placeKey("t", join(folder, d.name));
+      if (!day || !key) continue;
+      const n = d.name.length > 10 ? Number(d.name.slice(11)) : 1;
+      found.push({ key, words: words(day), folder: join(folder, d.name), order: [d.name.slice(0, 10), n, place] });
+    }
+  });
+  if (!here) return null;
+  return found.sort(({ order: a }, { order: b }) => (a[0] !== b[0] ? (a[0] < b[0] ? 1 : -1) : b[1] - a[1] || a[2] - b[2]));
+}
+
+/** The transcript tool's place's items, or null: each dated folder by its day and kind, with the number of files in it (a dotfile, Finder's
+    own, is none). Never a file's name, a picture, Show in Finder, or a transcript opened (5.7): no item has an action. */
+function transcriptItems(ctx) {
+  const folders = transcriptFolders(ctx);
+  if (folders === null) return null;
+  return folders.map(({ key, words, folder }) => {
+    let count = 0;
+    try {
+      count = readdirSync(folder, { withFileTypes: true }).filter((d) => d.isFile() && !d.name.startsWith(".")).length;
+    } catch {
+      count = 0;
+    }
+    return { key, words, count };
+  });
+}
+
+/** The saved test recordings on this Mac (savedTestRecordings; 5.7, only where the folder is: the ledger's F21), each { key, path, stat }, the
+    newest first, or null when the folder is not here. A recording is a video file in it, as the import counts one (lib.js isMedia). */
+function testRecordingFiles(ctx) {
+  const folder = savedTestRecordings(ctx.home);
+  const entries = placeEntries(folder);
+  if (entries === null) return null;
+  const files = [];
+  for (const d of entries) {
+    if (!d.isFile() || !isMedia(d.name)) continue;
+    const path = join(folder, d.name);
+    try {
+      const stat = lstatSync(path);
+      files.push({ key: `r-${dropKey(stat)}`, path, stat });
+    } catch {
+      // Gone since it was listed.
+    }
+  }
+  return files.sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs);
+}
+
+/** The length of the video at `file`, in seconds, as ffprobe reads it through this Mac's program runner (ctx.deps.run), or null when there
+    is no ffprobe, or it reads none. */
+async function probedSeconds(ctx, ffprobe, file) {
+  if (!ffprobe) return null;
+  try {
+    const ran = await (ctx.deps.run || runProgram)(ffprobe, ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", file], { out: 200, limit: PROBE_MS });
+    const seconds = Number(String(ran.stdout ?? "").trim());
+    return ran.code === 0 && !ran.outOfTime && Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The test recordings' place's items, or null: each "Test recording, <day>" (never a file's name: a real session may have been kept as a
+    test, 5.7), with its size and its length (probedSeconds), a length ffprobe cannot read left out. */
+async function testItems(ctx) {
+  const files = testRecordingFiles(ctx);
+  if (files === null) return null;
+  const ffprobe = files.length ? (ctx.deps.tools || findPrograms()).ffprobe : "";
+  const items = [];
+  for (const { key, path, stat } of files) {
+    const seconds = await probedSeconds(ctx, ffprobe, path);
+    items.push({ key, words: LIBRARY_WORDS.testRecording(dayWords(placeDay(ctx, stat.mtimeMs))), bytes: stat.size, ...(seconds === null ? {} : { seconds }) });
+  }
+  return items;
+}
+
+/** The library's line's `places` (5.2 Output, 5.7): each other place that is on this Mac (library.js OTHER_PLACES' order), with the number
+    of its items, counted as `library places` lists them but without reading into them: no project's times, no dated folder's files, and no
+    program run. */
+function placesHere(ctx) {
+  const counts = { hyperframes: hyperframesProjects(ctx), transcripts: transcriptFolders(ctx), tests: testRecordingFiles(ctx) };
+  return OTHER_PLACES.filter(({ id }) => counts[id] !== null).map(({ id, words }) => ({ id, words, count: counts[id].length }));
+}
+
+/** `library places <hyperframes|transcripts|tests>`: one other place's items, read-only (library window design 5.7; plan L1 Task 22), as one
+    line of JSON, { library: 1, place, items }, ending with 0; `items` is empty when the place is not on this Mac. Each item is { key, words },
+    with `when` (the day, as the details' days are), `count`, `bytes` and `seconds` where its place has them, and `action`, the window's
+    command, only for a HyperFrames project. `library places hyperframes open <key>` opens one (openPlaceProject). A chat's run of any form
+    (CLAUDECODE) is refused with one line, so that no place's names come into a conversation (5.2 Form): the window runs it without. It reads
+    and writes nothing else, and never finds an episode. Words it does not know get the help, and 2. */
+async function libraryPlaces(ctx, words) {
+  if ((ctx.deps.env || process.env).CLAUDECODE === "1") return refuse(ctx, LIBRARY_WORDS.placesInChat);
+  if (words.length === 3 && words[0] === "hyperframes" && words[1] === "open" && words[2] !== "") return openPlaceProject(ctx, words[2]);
+  const list = { hyperframes: hyperframesItems, transcripts: transcriptItems, tests: testItems };
+  if (words.length !== 1 || !Object.hasOwn(list, words[0])) {
+    ctx.say(HELP);
+    return 2;
+  }
+  const items = await list[words[0]](ctx);
+  ctx.say(libraryLine({ place: words[0], items: items || [] }));
+  return 0;
+}
+
+/** `library places hyperframes open <key>`: the window's Open in HyperFrames in HyperFrames' place (5.7). HyperFrames' projects folder is
+    read again (hyperframesProjects); a key it no longer lists, a link's among them, is refused in library.js WORDS.projectGone, as is one that
+    became a link since; then, as `app` does, a Mac not set up for HyperFrames or without its command line. The project is opened as `app`
+    asks the app, with no chat handed over (app.js openWithNoChat), and the reply is the app's own words. Nothing is written. */
+async function openPlaceProject(ctx, key) {
+  try {
+    const project = (hyperframesProjects(ctx) || []).find((p) => p.key === key);
+    const at = project ? lstatSync(project.path) : null;
+    if (!at || at.isSymbolicLink() || !at.isDirectory()) return refuse(ctx, LIBRARY_WORDS.projectGone);
+    if (!appOf(ctx.settings)) return refuse(ctx, APP_NOT_SET_UP);
+    const deps = { env: ctx.deps.env, ...ctx.deps.app };
+    const cli = deps.cli ?? cliPath(ctx.home);
+    if (!existsSync(cli)) return refuse(ctx, NO_COMMAND_LINE);
+    return openWithNoChat(ctx, { dir: project.path }, { ...deps, cli }).opened ? 0 : 1;
+  } catch (e) {
+    return refuse(ctx, LIBRARY_WORDS.stopped(e && e.code));
   }
 }
 

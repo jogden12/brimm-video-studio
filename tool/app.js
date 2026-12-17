@@ -892,15 +892,33 @@ export function openOnly(ctx, { record, dir }, { cli, spawn = spawnSync, env = p
     setting: wanted, sessionId: chat.sessionId, held: chat.held,
     episode: { session: sessionNotCleared(record), unanswered: kindOf(record) === null }, project: { clip: false }
   });
-  const ran = spawn(node, [cli, "open", dir, "--json"], {
-    env: childEnv({ base: { HOME: programHome(home, env), LANG: env.LANG }, node, handover: handover.allowed, sessionId: chat.sessionId }),
-    encoding: "utf8", timeout: OPEN_MS
-  });
-  const read = readOpen(ran.stdout, ran.status, { handoverWanted: wanted });
+  const read = askToOpen(ctx, dir, { handover: handover.allowed, sessionId: chat.sessionId, wanted }, { cli, spawn, env, node });
   ctx.say(read.words);
   if (wanted && read.opened && !read.handedOver) ctx.say(Object.hasOwn(STAYS, handover.why) ? STAYS[handover.why] : STAYS_OTHERWISE);
   // The buttons Studio cannot control are named whenever the app opened, after the opening and whatever is said of her chat. The app
   // is open whether or not the record can be written, so the reminder does not wait for it.
+  if (read.opened) ctx.say(BUTTONS);
+  return read;
+}
+
+/** The pinned command line's `open <dir> --json`, in the environment childEnv gives it (with the chat `sessionId` only when `handover` is
+    true), read as hyperframes.js readOpen reads it, `wanted` being whether this Mac's setting wanted a handover. It says nothing. */
+function askToOpen(ctx, dir, { handover, sessionId, wanted }, { cli, spawn, env, node }) {
+  const ran = spawn(node, [cli, "open", dir, "--json"], {
+    env: childEnv({ base: { HOME: programHome(ctx.home, env), LANG: env.LANG }, node, handover, sessionId }),
+    encoding: "utf8", timeout: OPEN_MS
+  });
+  return readOpen(ran.stdout, ran.status, { handoverWanted: wanted });
+}
+
+/** Ask the app to open the folder `dir`, as openOnly does, with no chat handed over whatever this Mac's setting says, and say what came of it
+    in her words: the command line's own (readOpen, as for a Mac that wants no handover), then, whenever the app opened, the line about the
+    buttons Studio cannot control (BUTTONS). It is how the library window opens a project of HyperFrames' own projects folder (library window
+    design 5.7: `edit.js library places hyperframes open`), which no record names, so no chat is asked about. Resolves readOpen's
+    { opened, handedOver, words }. `deps` are `cli`, `spawn`, `env` and `node` as openInApp has them. */
+export function openWithNoChat(ctx, { dir }, { cli, spawn = spawnSync, env = process.env, node = process.execPath }) {
+  const read = askToOpen(ctx, dir, { handover: false, sessionId: "", wanted: false }, { cli, spawn, env, node });
+  ctx.say(read.words);
   if (read.opened) ctx.say(BUTTONS);
   return read;
 }
