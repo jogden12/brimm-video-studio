@@ -1,13 +1,14 @@
 // The library window's pure parts (spec 2026-12-16-library-window-design, 5.1, 5.2 and Appendix A): the stage table that gives every stage
 // the guide can return its row words, its view and its button, and the library's own stages beside them. Every word it can give is held to
 // the approval list, tests/fixtures/library-words.json, which Jason approves word for word.
+import { createHash } from "node:crypto";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { REEL_KIT_STATES } from "../guide.js";
-import { FOLDER_NAME, KINDS as KIND_WORDS, LIFECYCLE, REVEAL_ROLES, ROLES, RUNNABLE, STAGES, TRAILS, VIEWS, WORDS, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, kindWords, lengthWords, lineOf, macViewId, macViews, mayRun, nameOf, opsOf, orderRows, placeOf, playAction, projectRows, reelKitRows, revealAction, stageOf, tileOf, trailFor, unreadName, viewsOf } from "../library.js";
+import { FOLDER_NAME, KINDS as KIND_WORDS, LIFECYCLE, REVEAL_ROLES, ROLES, RUNNABLE, STAGES, TRAILS, VIEWS, WORDS, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, kindWords, lengthWords, lineOf, macViewId, macViews, mayRun, nameOf, opsOf, orderRows, otherMacStage, placeOf, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "../library.js";
 import { statusFileName } from "../settings.js";
 import { newPlannedEpisode } from "../episode.js";
 
@@ -438,7 +439,9 @@ describe("the library's words", () => {
       // The library line's errors (plan L1 Task 9): BRIMM Video's folder gone, Episodes that cannot be read, and anything else by its code alone.
       dropboxGone: WORDS.dropboxGone, episodesUnreadable: WORDS.episodesUnreadable(M.code), stopped: WORDS.stopped(M.code),
       // A row's details (plan L1 Task 11): the foot's Play and a file's Show in Finder, and the BRIMM OPS section's note of her steps.
-      play: WORDS.play, showInFinder: WORDS.showInFinder, opsNote: WORDS.opsNote(M.n, M.n)
+      play: WORDS.play, showInFinder: WORDS.showInFinder, opsNote: WORDS.opsNote(M.n, M.n),
+      // The Next box of a record that can't be read, or one a newer Studio made (plan L1 Task 12; Appendix A's "Ask Jason.").
+      askJason: WORDS.askJason
     };
     assert.deepEqual(Object.keys(WORDS).sort(), Object.keys(calls).sort());
     for (const [key, words] of Object.entries(calls)) for (const w of [words].flat()) listed(w, `WORDS.${key}`);
@@ -521,6 +524,45 @@ describe("the views", () => {
     // then by name.
     assert.deepEqual(orderRows(rows).map((r) => r.name), ["W0", "W2", "W3", "W1", "P2", "P1", "D", "Pl", "N"]);
     assert.deepEqual(rows.map((r) => r.name)[0], "D", "the rows given are not changed");
+  });
+});
+
+describe("another Mac's video, and a row's key (plan L1 Task 12)", () => {
+  // What the guide reads of a raw video kept on Sallie's laptop (edit.js guideFacts): its step is there, and this Mac read nothing of its files.
+  const THERE = { name: "Kept", id: "e-20261211-f10011", at: 0, mac: "Sallie's laptop", drop: null, conflicted: false, kind: "raw", waiting: false, heldAsSession: false, elsewhere: false, onOtherMac: true, keeperFirst: false,
+    local: true, readingsOff: true, reading: "done", offersAnswered: true, v2: false, app: false, placeholder: false, upright: false, explainer: false, editedInFinalCut: false, finishRunning: false,
+    checking: null, lateProblem: false, finishFailed: false, gated: false, way: "", copy: null, project: null, reelsExported: [], reelNumbers: [], reelKit: [], kitReady: false, session: null, handoff: null, source: null };
+  const NOTES = { version: 1, handoffs: {}, finished: {} };
+  const record = (over = {}) => ({ id: THERE.id, kind: "raw", answer: { state: "answered" }, ...over });
+  const opened = (key = "main", over = {}) => ({ key, name: `Kept ${key}`, opened: ["2026-12-11T10:00:00-05:00"], state: "opened", ...over });
+
+  it("gives the stage its record gives, In progress where that is Waiting on you, never this Mac's own settings' or renders'", () => {
+    // This Mac's settings (HyperFrames off, readings off, version 1) are not the keeping Mac's.
+    assert.deepEqual(otherMacStage(THERE, NOTES, 0, record()), { id: "open-app", words: "Ready to edit · on Sallie's laptop", view: "progress" });
+    assert.deepEqual(otherMacStage(THERE, NOTES, 0, record({ app: { projects: [opened()] } })), { id: "in-app", words: "In HyperFrames · on Sallie's laptop", view: "progress" });
+    // A project only made, and one kept for an earlier kind or made by Reel Kit, are not opened there.
+    assert.equal(otherMacStage(THERE, NOTES, 0, record({ app: { projects: [opened("main", { opened: [], state: "made" })] } })).id, "open-app");
+    assert.equal(otherMacStage(THERE, NOTES, 0, record({ app: { projects: [opened("main", { maker: "reel-kit", version: 1 }), opened("reel 2")] } })).id, "open-app");
+    // An iPhone clip with its project opened is in HyperFrames too.
+    assert.equal(otherMacStage({ ...THERE, kind: "short video" }, NOTES, 0, record({ kind: "short video", app: { projects: [opened()] } })).id, "in-app");
+    // Its card not answered: its record says so, there.
+    assert.deepEqual(otherMacStage({ ...THERE, kind: null, reading: "", offersAnswered: false }, NOTES, 0, record({ kind: null, answer: { state: "needs your answer" } })), { id: "waiting", words: "Needs your answer · on Sallie's laptop", view: "progress" });
+    // Claude's reading and the spellings, by the record.
+    assert.equal(otherMacStage({ ...THERE, offersAnswered: false }, NOTES, 0, record()).id, "spellings");
+    // Handed off: BRIMM Ops' step at its revision, in Handed off; done once she said it is finished.
+    const handed = { ...THERE, kind: "finished", handoff: { id: THERE.id, revision: 2, at: Date.parse("2026-12-14T13:00:00-05:00"), emptyAt: null, kind: "finished", file: "" } };
+    assert.deepEqual(otherMacStage(handed, NOTES, 0, record({ kind: "finished" })), { id: "ops", words: "Handed off · revision 2 · waiting in BRIMM Ops · on Sallie's laptop", view: "handed" });
+    assert.deepEqual(otherMacStage(handed, { ...NOTES, finished: { [THERE.id]: "2026-12-15T09:00:00-05:00" } }, 0, record({ kind: "finished" })), { id: "done", words: "Done · on Sallie's laptop", view: "handed" });
+  });
+
+  it("keys a row by its record's id, and each other folder that holds the same id by the id and 8 hex characters of its folder's name", () => {
+    const id = "e-20261214-e10014";
+    assert.equal(rowKey(id, "2026-12-14 Talk (Mac Studio)", ["2026-12-14 Talk (Mac Studio)"]), id);
+    const names = ["2026-12-14 Talk (Mac Studio) copy", "2026-12-14 Talk (Mac Studio)", "2026-12-14 Talk (Mac Studio) (Sallie's laptop's conflicted copy 2026-12-14)"];
+    const keys = names.map((name) => rowKey(id, name, names));
+    assert.equal(keys[1], id, "the first folder by name keeps the id");
+    for (const i of [0, 2]) assert.equal(keys[i], `${id}-${createHash("sha256").update(names[i]).digest("hex").slice(0, 8)}`);
+    assert.equal(new Set(keys).size, 3);
   });
 });
 

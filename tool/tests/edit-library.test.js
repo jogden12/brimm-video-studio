@@ -1,8 +1,9 @@
 // The library window's engine (spec 2026-12-16, L1): `edit.js library`, and the guide pass it is built on. Each test has a made-up root
 // and home of its own (episodes.js setup, library-world.js); nothing here touches the real home, Downloads, Dropbox or a program.
+import { createHash } from "node:crypto";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { writeAccess } from "../access.js";
 import { UPDATING, markUpdating } from "../busy.js";
@@ -12,10 +13,10 @@ import { nextFor } from "../guide.js";
 import { readGuideNotes, writeGuideNotes } from "../guide-note.js";
 import { afterAllNoted, wordsFolder } from "../held.js";
 import { PIN } from "../hyperframes.js";
-import { LIFECYCLE, VIEWS, WORDS, mayRun } from "../library.js";
+import { LIFECYCLE, VIEWS, WORDS, dropKey, mayRun } from "../library.js";
 import { projectName } from "../project.js";
 import { downloadsFolder, episodeFilesFolder, episodeWork, workFolder } from "../settings.js";
-import { setup, episodeAs } from "./episodes.js";
+import { setup, episodeAs, otherMac } from "./episodes.js";
 import { idOf, manyVideos, snapshotOf, timeGuidePass } from "./library-world.js";
 import { watched } from "./watched-fs.js";
 
@@ -400,8 +401,10 @@ describe("library: this Mac's rows and the views", () => {
   it("never says ZZCLIENTZZ", async () => {
     const t = setup(); manyVideos(t, 10);
     const ids = clientWorld(t);
+    // And Task 12's: the videos another Mac keeps, and the stray items in Episodes (strayWorld).
+    const stray = strayWorld(t);
     const deny = (name, path) => (isVideoPath(t)(path) ? Object.assign(new Error(`EPERM: a video was opened: ${path}`), { code: "EPERM" }) : null);
-    const { result, calls } = await watched(() => libraryOn(t), { names: ["readFileSync", "openSync", "createReadStream"], deny });
+    const { result, calls } = await watched(() => libraryOn(t, ["library"], { isWhole: stray.isWhole }), { names: ["readFileSync", "openSync", "createReadStream"], deny });
     assert.deepEqual(calls.filter((call) => isVideoPath(t)(call.path)), [], "no video is opened");
     assert.equal(result.code, 0);
     assert.ok(result.line && Array.isArray(result.line.videos), result.said.join("\n"));
@@ -413,6 +416,13 @@ describe("library: this Mac's rows and the views", () => {
     const drop = result.line.videos.find((v) => v.id === null);
     assert.deepEqual([drop.name, drop.gated, drop.tile], ["a video of 5 bytes", true, { kind: "unanswered", words: "?" }]);
     assert.match(drop.key, /^[0-9a-f]{12}$/);
+    // Task 12's rows are there too, each by its label or its day: the laptop's session and its video waiting for an answer, the copied session's
+    // two folders, the newer record, the session still arriving, and the folders whose record can't be read.
+    const all = JSON.stringify(result.line);
+    for (const words of ["conflicted copy", "Call", "notes"]) assert.equal(all.includes(words), false, words);
+    assert.deepEqual([stray.ids.there, stray.ids.unanswered].map((id) => byId[id] && [byId[id].name, byId[id].here]), [["Session, 2026-12-08", false], ["Video of 9 Dec, 10:00 (Sallie's laptop)", false]]);
+    assert.equal(result.line.videos.filter((v) => v.id === stray.ids.copied).length, 2);
+    assert.deepEqual(["newer", "arriving", "unreadable"].map((problem) => result.line.videos.filter((v) => v.problem === problem).length), [1, 1, 2]);
     t.done();
   });
 
@@ -432,8 +442,9 @@ describe("library: this Mac's rows and the views", () => {
     clientWorld(t);
     elsewhere(t, "e-20261210-b10010", "10", { imported: "Sallie's laptop" });
     const { line } = await libraryOn(t);
-    // 20 made-up videos less the archived, left alone and parts (two of each), and the world's waiting, session, cleared, held, plan and drop.
-    assert.equal(line.videos.length, 20 - 6 + 6 + 1);
+    // 20 made-up videos less the archived and the parts (two of each), the world's waiting, session, cleared, held, left alone, plan and drop,
+    // and the video imported on the laptop. A video left alone is a row of Left alone (Task 12).
+    assert.equal(line.videos.length, 20 - 4 + 7 + 1);
     for (const video of line.videos) {
       assert.ok(video.views.filter((view) => LIFECYCLE.includes(view)).length <= 1, `${video.name}: ${video.views}`);
       assert.ok(video.views.includes("all"), video.name);
@@ -724,6 +735,320 @@ describe("library: a row's details", () => {
     writeGuideNotes(t.home, { ...notes, handoffs: {} });
     const plain = (await libraryOn(t)).line.videos.find((video) => video.id === idOf(4));
     assert.deepEqual(plain.ops, { words: "Handed off 5 Oct · revision 1 · waiting in BRIMM Ops", note: null });
+    t.done();
+  });
+});
+
+// Task 12: the videos another Mac keeps, the problems (a conflicted copy, a record that can't be read, a newer one, one still arriving), and
+// what the guide passes over (left alone, from before the card, an older version, a part). Nothing of them is written.
+const LAPTOP = "Sallie's laptop";
+const OPENED_AT = "2026-12-11T10:00:00-05:00";
+/** Her answers on the spellings card of a video answered on `on`. */
+const offeredOn = (on) => ({ spellings: [], answered: { reading: OPENED_AT, at: OPENED_AT, on, applied: [], left: [] } });
+/** A video kept on the Mac `on` (Sallie's laptop unless said), answered, read and named, its recording and its transcript kept there; `over` laid
+    over its record. */
+function keptThere(t, id, day, over = {}, on = LAPTOP) {
+  return episodeAs(t, { id, name: `2026-12-${day} Kept ${day} (${on})`, record: {
+    kind: "raw", answer: { ...ANSWERED, by: on, on }, reading: READ("raw"), name: { text: `Kept ${day}`, placeholder: false }, version: 6, local: { on },
+    video: { file: `Kept ${day}.mov`, bytes: 300, seconds: 60, recorded: `2026-12-${day}`, recordedFrom: "video" }, imported: { on, at: `2026-12-${day}T10:00:00-05:00` },
+    files: { [`Kept ${day}.mov`]: 300, [`Kept ${day}.transcript.txt`]: 40 }, ...over } });
+}
+/** A HyperFrames project of the record `id`, made and opened on the laptop. */
+const projectOn = (id, text, key = "main", over = {}) => ({ key, name: projectName({ name: text, part: key, id }), madeAt: OPENED_AT, on: LAPTOP, from: { file: `${text}.mov`, bytes: 300, modified: OPENED_AT }, workingCopy: { bytes: 16, seconds: 60, fps: 30 }, opened: [OPENED_AT], handover: false, fromSuggestion: key === "main" ? null : Number(key.slice(5)), state: "opened", ...over });
+/** `library` on Sallie's laptop, seeing the same root (episodes.js otherMac): its one line, read as JSON. */
+async function libraryOnLaptop(t) {
+  const laptop = otherMac(t);
+  const said = [];
+  const code = await editMain(["library"], { ...laptop.deps, settings: { ...laptop.settings, import: "light", drop: "Drop", handoffVersion: 2 }, say: (line) => said.push(line) });
+  assert.deepEqual([code, said.length], [0, 1], said.join("\n"));
+  return JSON.parse(said[0]);
+}
+/** The rows of a line by their record's id (a row with no id left out). */
+const rowsById = (line) => Object.fromEntries(line.videos.filter((v) => v.id).map((v) => [v.id, v]));
+/** Every file of the made-up root and home, as snapshotOf takes them. */
+const both = (t) => [snapshotOf(t.home), snapshotOf(t.root)];
+/** A folder made by hand in Episodes, with what it holds. */
+const handMade = (t, name, files = {}) => {
+  const folder = join(t.root, "Episodes", name);
+  mkdirSync(folder, { recursive: true });
+  for (const [file, text] of Object.entries(files)) writeFileSync(join(folder, file), text);
+  return folder;
+};
+/** The two-Mac world and the stray items in Episodes of the sentinel test (Task 10's, extended), each named for a client (ZZCLIENTZZ): a session
+    and a video waiting for its answer, both kept on Sallie's laptop; a stray file, a dotfile, a hand-made folder with no record and Dropbox's
+    conflicted copy of it; a session and Dropbox's conflicted copy of its whole folder; a record written by a newer Studio; and a session whose
+    record Dropbox has not brought whole yet. Gives { ids, isWhole }: `isWhole` the stand-in that says so. */
+function strayWorld(t) {
+  const ids = { there: "e-20261208-a20008", unanswered: "e-20261209-a20009", copied: "e-20261210-a20010", newer: "e-20261211-a20011", arriving: "e-20261213-a20013" };
+  const on = (day, what, over) => episodeAs(t, { id: over.id, name: `2026-12-${day} ZZCLIENTZZ ${what} (${LAPTOP})`, record: { ...clientVideo(day, what), imported: { on: LAPTOP, at: `2026-12-${day}T10:00:00-05:00` }, label: `${over.label || `Video of ${Number(day)} Dec, 10:00 (${LAPTOP})`}`, version: 6, local: { on: LAPTOP }, files: { [`ZZCLIENTZZ ${what}.mov`]: 1200 }, ...over } });
+  const { imported: _, ...session } = SESSION;
+  on("08", "coaching", { ...session, id: ids.there, label: "Session, 2026-12-08", name: { text: "ZZCLIENTZZ coaching", placeholder: false }, session: { ...MARK, on: LAPTOP } });
+  on("09", "call", { id: ids.unanswered, kind: null, answer: { state: "needs your answer", guess: "raw", seen: "wide, 10:00", came: "camera", match: null }, name: { text: "ZZCLIENTZZ call", placeholder: true } });
+  writeFileSync(join(t.root, "Episodes", "2026-12-12 ZZCLIENTZZ notes.txt"), "notes");
+  writeFileSync(join(t.root, "Episodes", ".DS_Store"), "");
+  handMade(t, "2026-12-12 Call (ZZCLIENTZZ)", { "ZZCLIENTZZ call.mov": "a recording" });
+  handMade(t, "2026-12-12 Call (ZZCLIENTZZ) (Sallie's laptop's conflicted copy 2026-12-12)");
+  const copied = clientEpisode(t, ids.copied, "10", "group", { ...SESSION, label: "Session, 2026-12-10", name: { text: "ZZCLIENTZZ group", placeholder: false } });
+  cpSync(copied.folder, `${copied.folder} (Sallie's laptop's conflicted copy 2026-12-10)`, { recursive: true });
+  const newer = handMade(t, `2026-12-11 ZZCLIENTZZ newer (${MAC})`);
+  mkdirSync(join(newer, "record"), { recursive: true });
+  writeFileSync(recordFile(newer, 1), JSON.stringify({ id: ids.newer, rev: 1, version: 99, label: "ZZCLIENTZZ", name: { text: "ZZCLIENTZZ" } }));
+  const coming = clientEpisode(t, ids.arriving, "13", "coming", { ...SESSION, label: "Session, 2026-12-13", name: { text: "ZZCLIENTZZ coming", placeholder: false } });
+  const file = recordFile(coming.folder, 1);
+  return { ids, isWhole: (path) => path !== file };
+}
+
+describe("library: other Macs, problems, and what the guide leaves out", () => {
+  it("gives another Mac's video the stage its record gives, In progress where that is Waiting on you", async () => {
+    const t = setup(); manyVideos(t, 3);
+    const spellings = keptThere(t, "e-20261210-f10010", "10");
+    const project = projectOn("e-20261211-f10011", "Kept 11");
+    const editing = keptThere(t, "e-20261211-f10011", "11", { offers: offeredOn(LAPTOP), app: { toolchain: PIN.version, projects: [project] } });
+    // An export of it in this Mac's Downloads: only its own Mac's renders could say it is exported, and those are not read here.
+    t.exported(`${project.name}.mp4`);
+    const unanswered = keptThere(t, "e-20261212-f10012", "12", { kind: null, answer: { state: "needs your answer", guess: "raw", seen: "wide, 1:00", came: "camera", match: null }, reading: null, name: { text: "Kept 12", placeholder: true }, label: `Video of 12 Dec, 10:00 (${LAPTOP})` });
+    const before = both(t);
+    const { line } = await libraryOn(t);
+    assert.deepEqual(both(t), before, "nothing is written");
+    const byId = rowsById(line);
+    assert.deepEqual([spellings, editing, unanswered].map((e) => byId[e.record.id].stage), [
+      { id: "spellings", words: "Check spellings · on Sallie's laptop", view: "progress" },
+      { id: "in-app", words: "In HyperFrames · on Sallie's laptop", view: "progress" },
+      { id: "waiting", words: "Needs your answer · on Sallie's laptop", view: "progress" }
+    ]);
+    for (const e of [spellings, editing, unanswered]) {
+      const row = byId[e.record.id];
+      // Its Next box keeps the guide's own first answer; nothing of it is hers to do here.
+      assert.deepEqual([row.next, row.here, row.button, row.mac], [{ text: "It is on Sallie's laptop. Carry on there.", after: "" }, false, null, "Sallie's laptop"], row.name);
+      assert.deepEqual(row.views, ["progress", "all", "mac:sallie-s-laptop"], row.name);
+      assert.equal(row.line, `${row.stage.words}${row.kind ? ` · ${row.kind.toLowerCase()}` : ""}`, row.name);
+      assert.equal(row.trail.filter((step) => step.state === "now").length, 1, row.name);
+    }
+    assert.equal(byId[editing.record.id].trail.find((step) => step.state === "now").words, "In HyperFrames");
+    assert.deepEqual([byId[unanswered.record.id].name, byId[unanswered.record.id].gated], ["Video of 12 Dec, 10:00 (Sallie's laptop)", true]);
+    assert.equal(line.views.find((view) => view.id === "waiting").count, line.videos.filter((v) => v.here && v.views.includes("waiting")).length);
+    // Seen from Sallie's laptop, the Mac Studio's own video is the other Mac's.
+    const own = keptThere(t, "e-20261213-f10013", "13", {}, MAC);
+    const theirs = rowsById(await libraryOnLaptop(t))[own.record.id];
+    assert.deepEqual([theirs.stage, theirs.next.text, theirs.here, theirs.mac], [{ id: "spellings", words: "Check spellings · on the Mac Studio", view: "progress" }, "It is on the Mac Studio. Carry on there.", false, "the Mac Studio"]);
+    t.done();
+  });
+
+  it("shows its files as On <Mac> only, with no exports, Reel Kit, note or free space", async () => {
+    const t = setup(); manyVideos(t, 3);
+    const reel = (n, status) => ({ n, status, from: n, to: n + 9, title: `Tip ${n}`, why: "It stands alone.", files: [], pushed: [] });
+    const project = projectOn("e-20261211-f10011", "Kept 11");
+    const kit = projectOn("e-20261211-f10011", "Kept 11", "reel 1", { name: "Kept 11 reel 1 kit", maker: "reel-kit", version: 1 });
+    const editing = keptThere(t, "e-20261211-f10011", "11", { offers: offeredOn(LAPTOP), reels: [reel(1, "picked"), reel(2, "candidate")], app: { toolchain: PIN.version, projects: [project, kit] } });
+    // Its project's folder in this Mac's work folder, and an export of it in Downloads, all the same: neither is its own Mac's.
+    mkdirSync(join(episodeWork(t.home, editing.name), project.name), { recursive: true });
+    t.exported(`${project.name}.mp4`);
+    const handoff = "final/Kept 14.brimm-ops.json";
+    const handed = keptThere(t, "e-20261214-f10014", "14", { kind: "finished", reading: READ("finished"), offers: offeredOn(LAPTOP), finished: { revision: 1, at: "2026-12-14T13:00:00-05:00", on: LAPTOP, handoff, parts: {} } });
+    mkdirSync(join(handed.folder, "final"), { recursive: true });
+    writeFileSync(join(handed.folder, handoff), JSON.stringify({ format: "brimm-video hand-off", version: 2, revision: 1, video: { id: handed.record.id, kind: "finished", name: "Kept 14" }, main: { file: "Kept 14.mov" } }));
+    // Her note on this Mac of how far she is in BRIMM Ops with it: not shown for another Mac's video.
+    writeGuideNotes(t.home, { version: 1, handoffs: { [handed.record.id]: { kind: "episode", step: "kit", revision: 1, at: OPENED_AT } }, finished: {} });
+    const before = both(t);
+    const { line } = await libraryOn(t);
+    assert.deepEqual(both(t), before, "nothing is written");
+    const byId = rowsById(line);
+    const there = (place) => (place === "other" ? "On Sallie's laptop" : "Dropbox");
+    const file = (role, words, place) => ({ role, words, place, where: there(place), cloud: false, bytes: null, actions: [] });
+    const row = byId[editing.record.id];
+    assert.deepEqual(row.files, [file("recording", "Recording, for editing", "other"), file("words", "Words and captions", "other"), file("record", "Record", "dropbox")]);
+    assert.deepEqual([row.actions, row.reelKit, row.ops], [[], [], null]);
+    // Its HyperFrames projects, from its record, with no day of an export and nothing to open here: Reel 1 is a Reel Kit edit.
+    assert.deepEqual(row.projects, [{ words: "Main video", action: null }, { words: "Reel 2 suggested by Claude, not made", action: null }]);
+    const done = byId[handed.record.id];
+    assert.deepEqual(done.stage, { id: "ops", words: "Handed off · revision 1 · waiting in BRIMM Ops · on Sallie's laptop", view: "handed" });
+    assert.deepEqual(done.ops, { words: "Handed off 14 Dec · revision 1 · waiting in BRIMM Ops", note: null });
+    assert.deepEqual(done.files.map((f) => [f.role, f.place, f.bytes]), [["recording", "other", null], ["words", "other", null], ["record", "dropbox", null], ["final", "dropbox", null]]);
+    assert.deepEqual([done.actions, done.reelKit], [[], []]);
+    for (const video of [row, done]) assert.equal(JSON.stringify(video).includes("free"), false, video.name);
+    t.done();
+  });
+
+  it("lists a conflicted episode with the guide's step, Dropbox kept two copies", async () => {
+    const t = setup(); manyVideos(t, 3);
+    const copied = episodeAs(t, { id: "e-20261216-d10016", name: `2026-12-16 Copied (${MAC})`, record: { kind: "raw", answer: ANSWERED, reading: READ("raw"), name: { text: "Copied", placeholder: false } } });
+    writeFileSync(join(copied.folder, "record", "0001 (Sallie's laptop's conflicted copy 2026-12-16).json"), JSON.stringify(copied.record));
+    const before = both(t);
+    const { line } = await libraryOn(t);
+    assert.deepEqual(both(t), before, "nothing is written");
+    const row = rowsById(line)[copied.record.id];
+    assert.deepEqual([row.stage, row.problem, row.key], [{ id: "conflicted", words: "Dropbox kept two copies", view: "waiting" }, "conflicted", copied.record.id]);
+    assert.deepEqual(row.next, { text: 'Dropbox kept two copies of a change to it. Say "sort out the conflict".', after: "" });
+    assert.deepEqual(row.button, { do: "say", label: "Talk to Claude", say: "Sort out the conflict" });
+    assert.ok(line.videos.filter((v) => v.id !== copied.record.id).every((v) => v.problem === null));
+    t.done();
+  });
+
+  it("lists a record that can't be read by its day and Mac, with Ask Jason", async () => {
+    const t = setup(); manyVideos(t, 3);
+    const broken = handMade(t, `2026-12-16 Broken (${MAC})`);
+    mkdirSync(join(broken, "record"), { recursive: true });
+    writeFileSync(recordFile(broken, 1), "{");
+    const before = both(t);
+    const { line } = await libraryOn(t);
+    assert.deepEqual(both(t), before, "nothing is written");
+    const rows = line.videos.filter((v) => v.problem === "unreadable");
+    assert.equal(rows.length, 1);
+    const [row] = rows;
+    assert.deepEqual([row.id, row.name, row.gated, row.tile, row.stage, row.next, row.button, row.views, row.mac], [
+      null, "Video of 2026-12-16 (Mac Studio)", true, { kind: "unanswered", words: "?" }, { id: "unreadable", words: "Record can't be read", view: "waiting" },
+      { text: "Ask Jason.", after: "" }, null, ["waiting", "all", "mac:mac-studio"], "This Mac"
+    ]);
+    assert.match(row.key, /^u-[0-9a-f]{12}$/);
+    assert.deepEqual([row.files, row.projects, row.actions, row.reelKit, row.ops], [[], [], [], [], null]);
+    // The same key on the next look.
+    assert.equal((await libraryOn(t)).line.videos.find((v) => v.problem === "unreadable").key, row.key);
+    t.done();
+  });
+
+  it("lists a record made by a newer Studio in All and its Mac's view only, never by what it says", async () => {
+    const t = setup(); manyVideos(t, 3);
+    const newer = handMade(t, `2026-12-15 Newer (${MAC})`);
+    mkdirSync(join(newer, "record"), { recursive: true });
+    writeFileSync(recordFile(newer, 1), JSON.stringify({ id: "e-20261215-0d0d0d", rev: 1, version: 99, label: "A label a newer Studio wrote", kind: "raw", video: { seconds: 60 } }));
+    const before = both(t);
+    const { line } = await libraryOn(t);
+    assert.deepEqual(both(t), before, "nothing is written");
+    const row = rowsById(line)["e-20261215-0d0d0d"];
+    assert.deepEqual([row.key, row.name, row.gated, row.tile, row.kind, row.seconds, row.stage, row.problem, row.views, row.next, row.button], [
+      "e-20261215-0d0d0d", "Video of 2026-12-15 (Mac Studio)", true, { kind: "unanswered", words: "?" }, "", null,
+      { id: "newer", words: "Made by a newer Studio", view: null }, "newer", ["all", "mac:mac-studio"], { text: "Ask Jason.", after: "" }, null
+    ]);
+    t.done();
+  });
+
+  it("lists a record not yet whole as arriving, named by its day and Mac, keyed by its newest record file", async () => {
+    const t = setup(); manyVideos(t, 3);
+    const coming = episodeAs(t, { id: "e-20261218-c0c0c0", name: `2026-12-18 ZZCLIENTZZ coming (${MAC})`, record: SESSION });
+    writeFileSync(recordFile(coming.folder, 2), JSON.stringify({ ...coming.record, rev: 2 }));
+    const newest = recordFile(coming.folder, 2);
+    const isWhole = (path) => path !== newest;
+    const before = both(t);
+    const { result, calls } = await watched(() => libraryOn(t, ["library"], { isWhole }), { names: ["readFileSync", "openSync"] });
+    assert.deepEqual(both(t), before, "nothing is written");
+    assert.deepEqual(calls.filter((call) => call.path.startsWith(coming.folder)), [], "nothing of it is read");
+    const rows = result.line.videos.filter((v) => v.problem === "arriving");
+    assert.equal(rows.length, 1);
+    const [row] = rows;
+    assert.deepEqual([row.id, row.key, row.name, row.gated, row.stage, row.views, row.button, row.files], [
+      null, `a-${dropKey(statSync(newest))}`, "Video of 2026-12-18 (Mac Studio)", true, { id: "record-arriving", words: "Arriving from Dropbox…", view: "progress" },
+      ["progress", "all", "mac:mac-studio"], null, []
+    ]);
+    assert.equal(JSON.stringify(result.line).includes("ZZCLIENTZZ"), false);
+    assert.equal(rowsById(result.line)[coming.record.id], undefined);
+    t.done();
+  });
+
+  it("lists a video left alone in Left alone, by its label", async () => {
+    const t = setup(); manyVideos(t, 10);   // the 9th is left alone
+    const before = both(t);
+    const { line } = await libraryOn(t);
+    assert.deepEqual(both(t), before, "nothing is written");
+    const row = rowsById(line)[idOf(8)];
+    assert.deepEqual([row.name, row.gated, row.tile, row.stage, row.views, row.button, row.next, row.problem], [
+      "Video of 9 Oct, 09:00 (Mac Studio)", true, { kind: "unanswered", words: "?" }, { id: "left-alone", words: "Left alone", view: "left" },
+      ["left", "all", "mac:mac-studio"], null, { text: "", after: "" }, null
+    ]);
+    assert.equal(line.views.find((view) => view.id === "left").count, 1);
+    t.done();
+  });
+
+  it("lists a video from before the card in All and its Mac's view", async () => {
+    const t = setup(); manyVideos(t, 3);
+    const old = episodeAs(t, { id: "e-20261014-eeeeee", name: `2026-10-14 Old talk (${MAC})` });
+    const before = both(t);
+    const { line } = await libraryOn(t);
+    assert.deepEqual(both(t), before, "nothing is written");
+    const row = rowsById(line)[old.record.id];
+    assert.deepEqual([row.stage, row.views, row.button, row.problem], [{ id: "before-card", words: "From an earlier Studio", view: null }, ["all", "mac:mac-studio"], null, null]);
+    t.done();
+  });
+
+  it("lists an older version of a handed-off video in All and its Mac's view, with its own stage", async () => {
+    const t = setup(); manyVideos(t, 10);   // the 5th is handed off
+    const handoff = "final/Talk 5 again.brimm-ops.json";
+    const later = episodeAs(t, { id: "e-20261021-a5a5a5", name: `2026-10-21 Talk 5 again (${MAC})`, record: { kind: "finished", answer: ANSWERED, reading: READ("finished"), name: { text: "Talk 5 again", placeholder: false }, versionOf: idOf(4), finished: { revision: 2, at: "2026-10-21T13:00:00-05:00", on: MAC, handoff, parts: {} } } });
+    mkdirSync(join(later.folder, "final"), { recursive: true });
+    writeFileSync(join(later.folder, handoff), JSON.stringify({ format: "brimm-video hand-off", version: 2, revision: 2, video: { id: idOf(4), kind: "finished", name: "Talk 5 again" }, main: { file: "Talk 5 again.mov" } }));
+    const before = both(t);
+    const { line } = await libraryOn(t);
+    assert.deepEqual(both(t), before, "nothing is written");
+    const byId = rowsById(line);
+    assert.deepEqual([byId[idOf(4)].stage, byId[idOf(4)].views], [{ id: "ops", words: "Handed off · revision 1 · waiting in BRIMM Ops", view: null }, ["all", "mac:mac-studio"]]);
+    assert.deepEqual([byId[later.record.id].stage.view, byId[later.record.id].views], ["handed", ["handed", "all", "mac:mac-studio"]]);
+    assert.equal(line.views.find((view) => view.id === "handed").count, 1);
+    t.done();
+  });
+
+  it("lists a footage part by its label in its plan's row, never as a row", async () => {
+    const t = setup(); manyVideos(t, 10);   // the 7th is a plan, the 8th its footage, the 10th archived
+    const before = both(t);
+    const { line } = await libraryOn(t);
+    assert.deepEqual(both(t), before, "nothing is written");
+    const byId = rowsById(line);
+    assert.deepEqual(byId[idOf(6)].parts, ["Video of 8 Oct, 09:00 (Mac Studio)"]);
+    assert.deepEqual([byId[idOf(7)], byId[idOf(9)]], [undefined, undefined], "neither a part nor an archived video is a row");
+    for (const video of line.videos.filter((v) => v.id !== idOf(6))) assert.deepEqual(video.parts, [], video.name);
+    t.done();
+  });
+
+  it("lists a stray item in Episodes as unreadable or not at all, never by its name", async () => {
+    const t = setup(); manyVideos(t, 3);
+    const stray = strayWorld(t);
+    handMade(t, "Untitled folder");
+    handMade(t, "2026-12-14 Lost (Sallie's laptop)");
+    const before = both(t);
+    const r = await libraryOn(t, ["library"], { isWhole: stray.isWhole });
+    assert.deepEqual(both(t), before, "nothing is written");
+    assert.deepEqual([r.code, r.said.length], [0, 1], r.said.join("\n"));
+    const unread = r.line.videos.filter((v) => v.problem === "unreadable");
+    // The hand-made folder and Dropbox's copy of it by their day; one with no day as a video; one in brackets Studio knows by its Mac too. Neither
+    // the stray file nor the dotfile is a row.
+    assert.deepEqual(unread.map((v) => [v.name, v.mac]).sort(), [["Video", ""], ["Video of 2026-12-12", ""], ["Video of 2026-12-12", ""], ["Video of 2026-12-14 (Sallie's laptop)", "Sallie's laptop"]]);
+    assert.equal(new Set(unread.map((v) => v.key)).size, 4);
+    for (const v of unread) assert.deepEqual(v.views.filter((view) => view.startsWith("mac:")), v.mac ? ["mac:sallie-s-laptop"] : [], v.name);
+    const all = JSON.stringify(r.line);
+    for (const words of ["ZZCLIENTZZ", "conflicted copy", "Untitled", "Lost", "notes", ".DS_Store", "Call"]) assert.equal(all.includes(words), false, words);
+    // Dropbox's copy of a whole folder is listed, with its own key.
+    const copies = r.line.videos.filter((v) => v.id === stray.ids.copied);
+    assert.deepEqual([copies.length, copies.map((v) => v.name)], [2, ["Session, 2026-12-10", "Session, 2026-12-10"]]);
+    t.done();
+  });
+
+  it("gives every row its own key when two folders hold one record id", async () => {
+    const t = setup(); manyVideos(t, 3);
+    const id = "e-20261214-e10014";
+    const first = episodeAs(t, { id, name: `2026-12-14 Talk (${MAC})`, record: { kind: "raw", answer: ANSWERED, reading: READ("raw"), name: { text: "Talk", placeholder: false } } });
+    const copy = `${first.name} (Sallie's laptop's conflicted copy 2026-12-14)`;
+    const hand = `${first.name} copy`;
+    for (const name of [copy, hand]) cpSync(first.folder, join(t.root, "Episodes", name), { recursive: true });
+    const { line } = await libraryOn(t);
+    const rows = line.videos.filter((v) => v.id === id);
+    const hash = (name) => createHash("sha256").update(name).digest("hex").slice(0, 8);
+    assert.deepEqual(rows.map((v) => v.key).sort(), [id, `${id}-${hash(copy)}`, `${id}-${hash(hand)}`].sort());
+    assert.equal(new Set(line.videos.map((v) => v.key)).size, line.videos.length, "every key is its own");
+    // The same keys on the next look.
+    assert.deepEqual((await libraryOn(t)).line.videos.filter((v) => v.id === id).map((v) => v.key).sort(), rows.map((v) => v.key).sort());
+    t.done();
+  });
+
+  it("keys a growing drop file the same on two passes, and lists no dotfile or non-video", async () => {
+    const t = setup(); manyVideos(t, 3);
+    dropIn(t, "New talk.mov"); dropIn(t, ".hidden.mov"); dropIn(t, "notes.txt"); dropIn(t, "Big talk.mov.crdownload");
+    const drops = async () => (await libraryOn(t)).line.videos.filter((v) => v.id === null);
+    const first = await drops();
+    assert.equal(first.length, 1, JSON.stringify(first.map((v) => v.name)));
+    const file = join(t.root, "Drop", "Mac Studio", "New talk.mov");
+    assert.equal(first[0].key, dropKey(statSync(file)));
+    appendFileSync(file, "x".repeat(4096));
+    const second = await drops();
+    assert.deepEqual([second.length, second[0].key], [1, first[0].key]);
+    assert.notEqual(second[0].name, first[0].name, "its size has changed, its key has not");
     t.done();
   });
 });
