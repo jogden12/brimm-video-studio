@@ -17,6 +17,7 @@ import { PIN } from "../hyperframes.js";
 import { LIFECYCLE, VIEWS, WORDS, dropKey, mayRun } from "../library.js";
 import { projectName } from "../project.js";
 import { downloadsFolder, episodeFilesFolder, episodeWork, statusFileName, workFolder } from "../settings.js";
+import { writeUpkeep } from "../upkeep-record.js";
 import { setup, episodeAs, otherMac } from "./episodes.js";
 import { idOf, manyVideos, snapshotOf, timeGuidePass, timeLibrary } from "./library-world.js";
 import { watched } from "./watched-fs.js";
@@ -248,6 +249,27 @@ describe("library: the form", () => {
       if (was === undefined) delete process.env.TZ;
       else process.env.TZ = was;
     }
+    t.done();
+  });
+
+  it("says update.ready only while upkeep's note names a build newer than the one this Mac runs, never on a dev Mac (design 5.6)", async () => {
+    const t = setup(); manyVideos(t, 3);
+    const installed = (build) => ({ mode: "installed", version: "1.5.0", build, commit: "", short: "abc1234", feed: "https://example.invalid/appcast.xml", channel: "stable", support: "", broken: false });
+    const ready = async (over) => (await libraryOn(t, ["library"], over)).line.update;
+    const note = (build) => assert.equal(writeUpkeep(t.home, { ready: build === null ? null : { build, at: "2026-10-20T19:00:00.000Z" } }), true);
+    // No note: nothing waits.
+    assert.deepEqual(await ready({ build: installed(11) }), { ready: false });
+    note(12);
+    assert.deepEqual(await ready({ build: installed(11) }), { ready: true });
+    // The same build, or an older one, noted: nothing to restart for.
+    assert.deepEqual(await ready({ build: installed(12) }), { ready: false });
+    assert.deepEqual(await ready({ build: installed(13) }), { ready: false });
+    // A dev Mac: one run from a checkout (no build number), or one whose settings mark it dev, is never offered it.
+    assert.deepEqual(await ready({}), { ready: false });
+    assert.deepEqual(await ready({ build: installed(11), settings: { ...lightOf(t), mode: "dev" } }), { ready: false });
+    // The note cleared: nothing waits again.
+    note(null);
+    assert.deepEqual(await ready({ build: installed(11) }), { ready: false });
     t.done();
   });
 

@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { RUNNABLE, ROLES, STAGES, VIEWS, buttonOf, mayRun, placeOf, stageOf, tileOf, trailFor } from "../library.js";
+import { RUNNABLE, ROLES, STAGES, VIEWS, WORDS, buttonOf, mayRun, placeOf, playAction, revealAction, stageOf, tileOf, trailFor } from "../library.js";
 import { check, checkerPath, noChecker } from "./studio-app-check.js";
 
 const LIBRARY = fileURLToPath(new URL("../studio-app/dev/fake-library.mjs", import.meta.url));
@@ -132,6 +132,16 @@ describe("the stand-in library", () => {
         assert.equal(row.views.at(-2), "all", at);
         assert.match(row.views.at(-1), /^mac:/, at);
         for (const run of runsOf(row)) assert.ok(mayRun(run), `${at}: ${JSON.stringify(run)}`);
+        // Every run carries the sentence the window copies when its reply asks her something, as library.js builds it: Play and Show in
+        // Finder Talk to Claude's, a project's Open its "Open … in HyperFrames".
+        for (const action of row.actions) {
+          const own = action.label === WORDS.play ? playAction(row.id, row.name) : revealAction(row.id, action.run[2], row.name);
+          assert.deepEqual(action, own, at);
+        }
+        for (const project of row.projects.filter((p) => p.action?.do === "run")) assert.equal(project.action.say, WORDS.openIn(row.name), at);
+        for (const action of [row.button, ...row.actions, ...row.projects.map((p) => p.action)].filter((a) => a && a.do === "run")) {
+          assert.equal(typeof action.say, "string", `${at}: ${action.label}`);
+        }
         // A gated row has no Show in Finder, and no HyperFrames or Reel Kit section.
         if (row.gated) {
           assert.deepEqual(runsOf(row).filter((run) => run[0] === "reveal" || run[0] === "app"), [], at);
@@ -323,6 +333,18 @@ describe("the stand-in library and the window", { skip: noChecker }, () => {
     assert.equal(kept.screen, "error");
     assert.equal(kept.rows.length, libraryIn("layout-a").videos.length);
     assert.equal(kept.foot.notice, "Couldn't look again: this list is from 10:42.");
+  });
+
+  it("the foot offers Restart to update in the update-ready scenario, and in no other", () => {
+    const update = { words: "A new version is ready", button: "Restart to update" };
+    assert.deepEqual(shown(textIn("update-ready")).json.foot.update, update);
+    const { stdout } = shown(textIn("update-ready"));
+    for (const words of Object.values(update)) assert.ok(stdout.includes(words), words);
+    for (const scenario of LISTS.filter((s) => s !== "update-ready")) {
+      const ran = shown(textIn(scenario));
+      assert.equal(ran.json.foot.update, null, scenario);
+      for (const words of Object.values(update)) assert.equal(ran.stdout.includes(words), false, `${scenario}: ${words}`);
+    }
   });
 
   it("the gated scenario never shows ZZCLIENTZZ, as Node sends it", () => {

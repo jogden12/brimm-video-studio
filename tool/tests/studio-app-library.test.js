@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { RUNNABLE } from "../library.js";
+import { setup } from "./episodes.js";
+import { manyVideos, timeLibrary } from "./library-world.js";
 import { check, checkerPath, noChecker } from "./studio-app-check.js";
 
 const FIXTURES = fileURLToPath(new URL("./fixtures/library/", import.meta.url));
@@ -80,7 +82,7 @@ describe("the library line", { skip: noChecker }, () => {
     assert.equal(answer.screen, "library");
     assert.deepEqual(answer.views, LAYOUT_A_VIEWS);
     assert.deepEqual(rowsOf(answer), LAYOUT_A_ROWS);
-    assert.deepEqual(answer.foot, { left: "This Mac: 212 GB free · Studio 1.5.0", notice: null, fault: false });
+    assert.deepEqual(answer.foot, { left: "This Mac: 212 GB free · Studio 1.5.0", notice: null, fault: false, update: null });
     // Nothing waits in the drop folder, so the box offers to open it.
     assert.deepEqual(answer.drop, { words: "Add videos: open your drop folder", offer: true });
     assert.deepEqual(answer.refused, []);
@@ -92,6 +94,18 @@ describe("the library line", { skip: noChecker }, () => {
     assert.deepEqual(waiting.drop, { words: "2 videos are waiting in your drop folder.", offer: false });
     const unread = shown(JSON.stringify({ ...layout, drop: { waiting: null, words: "" } }));
     assert.deepEqual(unread.drop, { words: null, offer: false });
+  });
+
+  it("says in the foot that a new version is ready, with Restart to update, only while the line's update.ready is true (design 5.6)", () => {
+    const layout = JSON.parse(lineOf("layout-a.json"));
+    const update = { words: "A new version is ready", button: "Restart to update" };
+    assert.deepEqual(shown(JSON.stringify({ ...layout, update: { ready: true } })).foot.update, update);
+    assert.equal(shown(JSON.stringify({ ...layout, update: { ready: false } })).foot.update, null);
+    assert.equal(shown(JSON.stringify({ ...layout, update: {} })).foot.update, null);
+    // The Mac Studio, run from its checkout, never has the note or the button, whatever a line says.
+    assert.equal(shown(JSON.stringify({ ...layout, dev: true, update: { ready: true } })).foot.update, null);
+    // A failed look keeps the list it shows, and with it what the foot says of the update.
+    assert.deepEqual(shown(JSON.stringify({ ...layout, update: { ready: true } }), lineOf("error.json")).foot.update, update);
   });
 
   it("gives the foot the first of the line's notes while the window has none of its own", () => {
@@ -250,6 +264,30 @@ describe("the library line", { skip: noChecker }, () => {
       assert.equal(answer.rows[299].name, "Made-up video number 300");
       assert.deepEqual(answer.refused, []);
     });
+  });
+});
+
+describe("from edit.js library to the window, end to end", { skip: noChecker }, () => {
+  it("edit.js library over the made-up world, piped into studio-check library, draws the library with every row and refuses nothing", async () => {
+    const t = setup();
+    try {
+      manyVideos(t, 30);
+      // `edit.js library` as the window runs it, with the stand-ins the library's tests use (library-world.js timeLibrary): its one line,
+      // as it prints it.
+      const { code, said, line } = await timeLibrary(t);
+      assert.deepEqual([code, said.length], [0, 1], said.slice(0, 3).join(" | "));
+      assert.ok(line && Array.isArray(line.videos) && line.videos.length > 0, said[0]);
+      const ran = check("library", ["--view", "all"], { input: `${said[0]}\n` });
+      assert.equal(ran.status, 0, ran.stderr);
+      assert.equal(ran.json.screen, "library");
+      assert.equal(ran.json.rows.length, line.videos.length);
+      assert.deepEqual(ran.json.rows.map((row) => row.name), line.videos.map((row) => row.name));
+      assert.deepEqual(ran.json.views.map((view) => [view.id, view.count]), line.views.map((view) => [view.id, view.count]));
+      assert.deepEqual(ran.json.refused, []);
+      assert.equal(ran.json.foot.update, null);
+    } finally {
+      t.done();
+    }
   });
 });
 
@@ -645,6 +683,35 @@ describe("a row's run and what follows it", { skip: noChecker }, () => {
     assert.deepEqual(after(lineOf("layout-a.json"), "v20261205-1405-d4", "Open in HyperFrames", "not json"), { run, copy: null, foot: null });
   });
 
+  it("with ask in a reply, copies the run's own say, which Node sends on every run, before the row's sentence", () => {
+    const layout = JSON.parse(lineOf("layout-a.json"));
+    const [, spring, , pricing] = layout.videos;
+    spring.actions[0].say = "What's next for “Spring offer”?";
+    pricing.button.say = "Open “Pricing your first offer” in HyperFrames";
+    const line = JSON.stringify(layout);
+    const asked = replyLine({ ok: false, code: 1, words: ["Pick a name first."], ask: { question: "What do you want to call this video? HyperFrames shows that name." } });
+    assert.deepEqual(after(line, "v20261205-1405-d4", "Open in HyperFrames", asked), {
+      run: ["app", "v20261205-1405-d4", "--json"],
+      copy: "Open “Pricing your first offer” in HyperFrames",
+      foot: "Copied: paste it into your Studio chat.",
+    });
+    assert.deepEqual(after(line, "v20261210-0900-b2", "Play", asked), {
+      run: ["which", "v20261210-0900-b2", "--copy-only", "--json"],
+      copy: "What's next for “Spring offer”?",
+      foot: "Copied: paste it into your Studio chat.",
+    });
+    // A reply that asks nothing copies nothing: its words go to the foot.
+    assert.deepEqual(after(line, "v20261205-1405-d4", "Open in HyperFrames", replyLine({ words: ["Opening HyperFrames."] })), {
+      run: ["app", "v20261205-1405-d4", "--json"],
+      copy: null,
+      foot: "Opening HyperFrames.",
+    });
+    // A run's say is among the words the row may copy.
+    const rows = shown(line).rows;
+    assert.ok(rows[3].words.includes("Open “Pricing your first offer” in HyperFrames"), rows[3].words.join(" | "));
+    assert.ok(rows[1].words.includes("What's next for “Spring offer”?"), rows[1].words.join(" | "));
+  });
+
   it("finds a details button, a file's and a project's by its label", () => {
     assert.deepEqual(after(lineOf("layout-a.json"), "v20261212-1530-c3", "Show in Finder", replyLine({ words: ["Shown in Finder."] })), {
       run: ["reveal", "v20261212-1530-c3", "recording", "--json"],
@@ -880,6 +947,14 @@ describe("the window's code, after the review", () => {
   it("lets go of the foot's words when ↑ or ↓ chooses another row, and says a reply only while its row is chosen", () => {
     assert.match(member(model(), "    func moveChoice(by step: Int)"), /libraryState\.quiet\(\)/);
     assert.match(member(model(), "    func run(_ action: LibraryAction"), /self\.chosenKey == row\.key/);
+  });
+
+  it("offers Restart to update in the foot only while the list says a new version is ready, through the app's own Check for Updates", () => {
+    const views = codeOf(swiftSource("LibraryViews.swift"));
+    const foot = topLevel(views, "struct LibraryFoot");
+    assert.match(foot, /if state\.footUpdate \{/);
+    assert.match(foot, /Text\(LibraryWords\.updateReady\)/);
+    assert.match(foot, /LibraryButton\(model: model, words: LibraryWords\.restartToUpdate\) \{ model\.checkForUpdates\(\) \}/);
   });
 
   it("scrolls the list to the row the keys choose", () => {
