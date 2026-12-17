@@ -8406,8 +8406,9 @@ async function runMain(argv, deps, json) {
     return 2;
   }
   const made = contextFor({ ...deps, say });
-  // `library` on a Mac with no settings says so in its own line, and ends with 0 (library window design 5.2 Errors).
-  if (made.why && command === "library" && !json) {
+  // `library` on a Mac with no settings says so in its own line, and ends with 0 (library window design 5.2 Errors). `library fetch` is a
+  // row's command, and replies as any command does.
+  if (made.why && command === "library" && rest.length === 0 && !json) {
     say(libraryLine({ error: { code: "settings", words: made.why } }));
     return 0;
   }
@@ -8455,7 +8456,7 @@ async function runMain(argv, deps, json) {
     // Something nobody foresaw stopped a command, on any Mac whatever its file says of the import (every import is light; Phase 3, L1d),
     // where any video's file may be named for a client: its error may name the video's file or folder, as a path does, so only its
     // code is said, through the filter, and the command ends there.
-    ctx.say(`The work stopped (${(e && e.code) || "an error"}).`);
+    ctx.say(LIBRARY_WORDS.stopped(e && e.code));
     code = 1;
   }
   // A session's words the command said on an open-lock Mac go into the chat's words file, and the chat is told the file.
