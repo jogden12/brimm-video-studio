@@ -165,7 +165,8 @@ describe("the library line", { skip: noChecker }, () => {
     const answer = shown(lineOf("shape-2.json"));
     assert.equal(answer.screen, "shape");
     assert.equal(answer.foot.notice, "This window and Studio's checkout differ: some details may not show.");
-    assert.equal(answer.foot.left, "This Mac: 1500 GB free · Studio 1.6.0");
+    // The fixture is the Mac Studio, run from its checkout: the foot names the checkout's commit (design 5.5).
+    assert.equal(answer.foot.left, "Mac Studio · checkout 987decd0");
     // A view with no id is left out; one with no count is kept without one.
     assert.deepEqual(answer.views, [
       { id: "waiting", words: "Waiting on you", count: 1 },
@@ -863,10 +864,10 @@ describe("the window's code", () => {
     assert.doesNotMatch(codeOf(window), /eventPaths\s*\)|unsafeBitCast\(eventPaths/);
   });
 
-  it("runs edit.js through toolCommand off the main thread, only what allowedRun lets it, and copies through say", () => {
+  it("runs edit.js through studioCommand off the main thread, only what allowedRun lets it, and copies through say", () => {
     const model = codeOf(swiftSource("AppModel.swift"));
-    assert.match(model, /toolCommand\(app: [^,]+, script: "edit\.js", arguments: \["library"\]\)/);
-    assert.match(model, /toolCommand\(app: [^,]+, script: "edit\.js", arguments: words\)/);
+    assert.match(model, /studioCommand\(app: [^,]+, checkout: [^,]+, words: \["library"\]\)/);
+    assert.match(model, /studioCommand\(app: [^,]+, checkout: checkout, words: words\)/);
     assert.match(member(model, "    func run(_ action: LibraryAction"), /allowedRun\(/);
     assert.match(member(model, "    private func runAllowed("), /DispatchQueue\.global\(\)\.async/);
     assert.match(member(model, "    private func libraryLook("), /DispatchQueue\.global\(\)\.async/);
@@ -1309,7 +1310,7 @@ describe("the window's code for the other places", () => {
     const look = member(model, "    private func placeLook(");
     assert.match(look, /places\.due/);
     assert.match(look, /placeCommand\(/);
-    assert.match(look, /toolCommand\(app: app, script: "edit\.js", arguments: words\)/);
+    assert.match(look, /studioCommand\(app: app, checkout: checkout, words: words\)/);
     assert.match(look, /DispatchQueue\.global\(\)\.async/);
     assert.match(look, /runToEnd\(command, environment: environment, limit: /);
     assert.match(look, /readPlace\(/);
