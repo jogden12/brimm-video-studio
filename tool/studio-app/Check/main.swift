@@ -900,6 +900,77 @@ func checkFonts(_ args: [String]) -> Never {
     emit(answer)
 }
 
+// MARK: Library.swift
+
+/// stdin's lines as text, without empty ones.
+func inputText() -> [String] { inputLines().map { String(decoding: $0, as: UTF8.self) } }
+
+/// A button as JSON: { label, run } or { label, say }.
+func actionValue(_ action: LibraryAction?) -> Any? {
+    guard let action else { return nil }
+    switch action.kind {
+    case .run(let run): return ["label": action.label, "run": run]
+    case .say(let sentence): return ["label": action.label, "say": sentence]
+    }
+}
+
+/// library: stdin is lines of `edit.js library`, read in turn. Prints what the window then shows: { screen, views: [{ id, words,
+/// count }], rows: [{ name, line, button, runs, words }], foot: { left, notice }, drop: { words, offer }, refused }. A row's button is
+/// its label; `runs` are the commands its buttons run and `words` every word it may draw or copy.
+func checkLibrary(_ args: [String]) -> Never {
+    _ = exactly(0, args, "library")
+    var state = LibraryState()
+    for line in inputText() { state.take(readLibrary(line)) }
+    let list = state.list
+    let views: [Any] = (list?.views ?? []).map { ["id": $0.id, "words": $0.words, "count": $0.count as Any? ?? NSNull()] }
+    let rows: [Any] = (list?.videos ?? []).map { row in
+        ["name": row.name, "line": row.line, "button": row.button?.label as Any? ?? NSNull(), "runs": row.runs, "words": row.words]
+    }
+    let box = state.dropBox
+    emit([
+        "screen": state.screen?.rawValue as Any? ?? NSNull(),
+        "views": views,
+        "rows": rows,
+        "foot": ["left": state.footLeft as Any? ?? NSNull(), "notice": state.footNotice as Any? ?? NSNull()],
+        "drop": ["words": box.words as Any? ?? NSNull(), "offer": box.offers],
+        "refused": list?.refused ?? []
+    ])
+}
+
+/// library-allowed: every form of command the window may run from a row.
+func checkLibraryAllowed(_ args: [String]) -> Never {
+    _ = exactly(0, args, "library-allowed")
+    emit(allowedForms)
+}
+
+/// json-reply: stdin is one command's --json line. Prints { ok, code, words, ask }, or null when it is no reply.
+func checkJsonReply(_ args: [String]) -> Never {
+    _ = exactly(0, args, "json-reply")
+    guard let line = inputText().first, let reply = readReply(line) else { emit(nil) }
+    emit(["ok": reply.ok, "code": reply.code, "words": reply.words, "ask": reply.ask])
+}
+
+/// library-clock: stdin is steps, each "<event|front|started|finished|due> <seconds>", given to one RefreshClock in turn. Prints the
+/// answer to each `due`, in order.
+func checkLibraryClock(_ args: [String]) -> Never {
+    _ = exactly(0, args, "library-clock")
+    var clock = RefreshClock()
+    var answers: [Bool] = []
+    for line in inputText() {
+        let words = line.split(separator: " ").map(String.init)
+        guard words.count == 2, let now = Double(words[1]) else { fail("\"\(line)\" is not a step and its seconds.") }
+        switch words[0] {
+        case "event": clock.event(now: now)
+        case "front": clock.front(now: now)
+        case "started": clock.started(now: now)
+        case "finished": clock.finished(now: now)
+        case "due": answers.append(clock.due(now: now))
+        default: fail("\"\(words[0])\" is not a step of the clock.")
+        }
+    }
+    emit(answers)
+}
+
 // MARK: The commands
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -969,5 +1040,9 @@ case "quit-act": checkQuitAct(rest)
 case "to-ask": checkToAsk(rest)
 case "take-over-mark-due": checkTakeOverMarkDue(rest)
 case "fonts": checkFonts(rest)
+case "library": checkLibrary(rest)
+case "library-allowed": checkLibraryAllowed(rest)
+case "json-reply": checkJsonReply(rest)
+case "library-clock": checkLibraryClock(rest)
 default: fail("studio-check does not know the command \"\(command)\".")
 }
