@@ -283,13 +283,14 @@ describe("reveal", () => {
     const listed = new Set(words.engine);
     assert.ok(listed.has("Shown in Finder: <what>."), "the approval list holds reveal's line");
     assert.ok(listed.has("<What> is not on this Mac: ask Jason."), "and its line for a file not here");
+    assert.ok(listed.has(cantOpen("<name>")), "and its line for a copy the open lock cannot make");
     /** The <what> phrases on the list: each names the video by <name>. */
     const whats = words.engine.filter((w) => w.startsWith("the ") && w.includes("<name>"));
     const capital = (w) => w[0].toUpperCase() + w.slice(1);
     /** Whether `line`, which names the video `name`, is a line of the list once its name and its <what> are put back as markers. */
     const onList = (line, name) => {
       const marked = line.split(name).join("<name>");
-      return whats.some((w) => listed.has(marked.replace(w, "<what>")) || listed.has(marked.replace(capital(w), "<What>")));
+      return listed.has(marked) || whats.some((w) => listed.has(marked.replace(w, "<what>")) || listed.has(marked.replace(capital(w), "<What>")));
     };
     const said = [];
     const t = setup();
@@ -301,8 +302,15 @@ describe("reveal", () => {
     episodeFor(bare, { record: PLAIN, files: FILES });
     for (const role of ["original", "copy", "final"]) said.push(...(await on(lockOf(bare, "strict"), "reveal", ID, role)).said);
     bare.done();
-    assert.equal(said.length, 7, said.join("\n"));
+    // The open lock: a copy shown, and, when its copy cannot be made (online-only here), cantOpen.
+    const open = setup();
+    episodeFor(open, { record: PLAIN, files: FILES });
+    said.push(...(await on(lockOf(open, "open"), "reveal", ID)).said);
+    said.push(...(await on(lockOf(open, "open", { isWhole: () => false }), "reveal", ID)).said);
+    open.done();
+    assert.equal(said.length, 9, said.join("\n"));
     assert.ok(said.some((line) => line.startsWith("Shown in Finder: ")) && said.some((line) => line.endsWith(" is not on this Mac: ask Jason.")), said.join("\n"));
+    assert.ok(said.includes(cantOpen("Pricing talk")), said.join("\n"));
     for (const line of said) assert.ok(onList(line, "Pricing talk"), `"${line}" is on the approval list, part by part`);
     // Every <what> reveal says is on the list.
     for (const what of ["the recording of <name>", "the original of <name>", "the copy of <name> for HyperFrames", "the hand-off of <name>"]) assert.ok(listed.has(what), what);
