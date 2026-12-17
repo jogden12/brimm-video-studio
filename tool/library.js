@@ -8,13 +8,14 @@
 //   tileOf, lengthWords, lineOf, placeOf, ROLES, TRAILS, trailFor, buttonOf, RUNNABLE, mayRun, WORDS
 //   viewsOf, countsOf, orderRows, macViewId, macViews   which views a row is in, their counts, the list's order, and each Mac's view (5.1)
 //   dropKey, KINDS, kindWords                           a drop file's key (5.2), and the words of a video's kind
+//   dayWords, fileRow, REVEAL_ROLES, playAction, revealAction, projectRows, reelKitRows, opsOf   a row's details (5.1 Details, 5.2)
 // Everything here is pure: nothing is read or written, and this file never imports edit.js. Every line she reads is Jason's to approve
 // word for word: tests/fixtures/library-words.json is the list, and tests/library.test.js holds every word here to it.
 import { createHash } from "node:crypto";
-import { needsName } from "./app.js";
+import { KEPT, byReelKit, needsName } from "./app.js";
 import { kindOf, shownName } from "./episode.js";
 import { gated, gatedName, heldName, isLabelled } from "./gate.js";
-import { ordered } from "./guide.js";
+import { OPS, ordered } from "./guide.js";
 import { spokenMac, unlabelled } from "./kinds.js";
 import { statusFileName } from "./settings.js";
 
@@ -356,8 +357,8 @@ export const RUNNABLE = Object.freeze([
   ["library", "places", "hyperframes", "open", "<key>", "--json"],
 ].map((form) => Object.freeze(form)));
 
-/** The roles `reveal` shows a file of (Task 4). */
-const REVEAL_ROLES = Object.freeze(["recording", "original", "copy", "final"]);
+/** The roles `reveal` shows a file of (Task 4): the only FILES rows that offer Show in Finder. */
+export const REVEAL_ROLES = Object.freeze(["recording", "original", "copy", "final"]);
 /** An id or a key as the window passes one: letters, digits, dots, dashes and underscores, never starting with a dash, so never a flag. */
 const isWord = (w) => /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(w);
 const SLOTS = Object.freeze({ "<id>": isWord, "<key>": isWord, "<n>": (w) => /^[1-9]\d*$/.test(w), "<role>": (w) => REVEAL_ROLES.includes(w) });
@@ -398,6 +399,96 @@ export function buttonOf(stage, { id = null, name = "", gated: isGated = false, 
   return { do: "say", label: rule.label, say: WORDS.talk(name) };
 }
 
+// --- A row's details (5.1 Details, 5.2 Output; plan L1 Task 11) ---
+
+const MONTHS = Object.freeze(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]);
+
+/** A day as the details say it, "15 Dec", read from the text of a moment or a day as the record keeps it ("2026-12-15T10:00:00-05:00",
+    "2026-12-15"), as kinds.js reads a label's day: from the text, never turned into a time, so it is the day of the Mac that wrote it. ""
+    for anything that is not one. */
+export function dayWords(at) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T|$)/.exec(typeof at === "string" ? at : "");
+  if (!m || !MONTHS[Number(m[2]) - 1] || Number(m[3]) < 1 || Number(m[3]) > 31) return "";
+  return `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]}`;
+}
+
+/** One row of the FILES table (5.1): its role and the role's words (ROLES), its place and the place's words (placeOf; `mac` for "other"),
+    whether Dropbox keeps it online only (`cloud`, which the window draws as a mark and says no word of), its size in bytes, and its actions.
+    `place` null leaves the place out, with no words: where an export is, when Downloads cannot be read (5.2 Speed). A size that is not a
+    number is null, never NaN (Review Focus 2). */
+export function fileRow(role, { place = null, mac = "", cloud = false, bytes = null, actions = [] } = {}) {
+  const found = ROLES.find((r) => r.id === role);
+  if (!found) throw new Error(`The library has no role "${role}".`);
+  const size = typeof bytes === "number" && Number.isFinite(bytes) && bytes >= 0 ? bytes : null;
+  return { role, words: found.words, place, where: place === null ? "" : placeOf(place, { mac }), cloud: Boolean(cloud), bytes: size, actions };
+}
+
+/** The foot's Play (5.1, 5.4): the recording, through `which --copy-only`, which only ever opens a copy named as the library names it. */
+export const playAction = (id) => ({ do: "run", label: WORDS.play, run: ["which", id, "--copy-only", "--json"] });
+
+/** A FILES row's Show in Finder (5.4): `reveal`, which shows Finder the file itself, so the window never holds a path. Only for the roles
+    reveal takes (REVEAL_ROLES); any other throws. */
+export function revealAction(id, role) {
+  if (!REVEAL_ROLES.includes(role)) throw new Error(`reveal shows no "${role}".`);
+  return { do: "run", label: WORDS.showInFinder, run: ["reveal", id, role, "--json"] };
+}
+
+const REEL_KEY = /^reel ([1-9]\d*)$/;
+/** A part's words, "Main video" or "Reel <n>", with the day it was exported when one is known. */
+const partWords = (key, day = "") => (key === "main" ? WORDS.main(day) : WORDS.reel(REEL_KEY.exec(key)[1], day));
+
+/** The HYPERFRAMES section (5.1) of the video `record` (id `id`, named `name` by nameOf): its HyperFrames projects in use, the main video's
+    first and then each Reel's by its number, with the Reels Claude suggested and no project was made of under them in that order. A project
+    kept for an earlier kind is left out, as is a Reel she dropped, and a Reel Kit edit (byReelKit), which REEL KIT lists: a Reel with one is
+    not suggested again. A made project's words say the day it was exported (`exported`, by its key: what this Mac saw of it), and its action
+    opens it in HyperFrames, through `app` (its Reel's form for a Reel), when its folder is on this Mac (`openable`), else it has none. A video
+    still named by its file (`named` false: app.js needsName, so `app` would ask her its name first) copies "Open “<name>” in HyperFrames"
+    instead. A suggested Reel copies "Make Reel <n> of “<name>”" for her chat. Gives [{ words, action }]; nothing of a Reel's title, which
+    may hold a name. */
+export function projectRows({ record, id, name, exported = new Map(), openable = () => false, named = true } = {}) {
+  const projects = Array.isArray(record?.app?.projects) ? record.app.projects.filter((p) => p !== null && typeof p === "object" && typeof p.key === "string") : [];
+  const reels = Array.isArray(record?.reels) ? record.reels.filter((r) => r !== null && typeof r === "object" && Number.isInteger(r.n) && r.n >= 1) : [];
+  const dropped = new Set(reels.filter((r) => r.status === "dropped").map((r) => r.n));
+  const numberOf = (key) => (key === "main" ? 0 : Number(REEL_KEY.exec(key)[1]));
+  const made = new Map();
+  for (const p of projects) {
+    if (byReelKit(p) || p.state === KEPT || !(p.key === "main" || REEL_KEY.test(p.key)) || dropped.has(numberOf(p.key))) continue;
+    made.set(p.key, p);
+  }
+  const kit = new Set(projects.filter(byReelKit).map((p) => p.key));
+  const open = (key) => (named
+    ? { do: "run", label: WORDS.open, run: key === "main" ? ["app", id, "--json"] : ["app", id, "reel", String(numberOf(key)), "--json"] }
+    : { do: "say", label: WORDS.open, say: WORDS.openIn(name) });
+  const rows = [...made].map(([key, p]) => ({ n: numberOf(key), words: partWords(key, exported.get(key) || ""), action: openable(p) ? open(key) : null }));
+  for (const r of reels) {
+    const key = `reel ${r.n}`;
+    if ((r.status === "candidate" || r.status === "picked") && !made.has(key) && !kit.has(key) && !rows.some((row) => row.n === r.n)) {
+      rows.push({ n: r.n, words: WORDS.reelSuggested(r.n), action: { do: "say", label: WORDS.makeReel, say: WORDS.makeReelSay(r.n, name) } });
+    }
+  }
+  return rows.sort((a, b) => a.n - b.n).map(({ words, action }) => ({ words, action }));
+}
+
+/** The REEL KIT section (5.1): each edit as the guide reads it (edit.js guideReelKit, guide.js reelKitEdits: { key, state, … }), by its part
+    and its stage's row words ("Main video · Reel Kit: your turn"); a state the library has no stage for is one that can't be read. */
+export function reelKitRows(edits) {
+  return (Array.isArray(edits) ? edits : [])
+    .filter((e) => e !== null && typeof e === "object" && (e.key === "main" || REEL_KEY.test(String(e.key))))
+    .map((e) => {
+      const stage = Object.hasOwn(STAGES, `reel-kit-${e.state}`) ? STAGES[`reel-kit-${e.state}`] : STAGES["reel-kit-unread"];
+      return { words: lineOf({ stage: partWords(e.key), detail: stage.words }) };
+    });
+}
+
+/** The BRIMM OPS section (5.1, until L6): the hand-off's day and revision, "waiting in BRIMM Ops", as the `ops` stage words them; and her
+    note in the guide (guide-note.js, `note`: { kind, step, revision }) as how many of BRIMM Ops' steps for its kind (guide.js OPS) she told
+    the guide are done, only while it is of the revision handed off (a newer one is taken again from the first step). Gives { words, note }. */
+export function opsOf({ day = "", revision, note = null } = {}) {
+  const steps = note !== null && typeof note === "object" && Object.hasOwn(OPS, note.kind) && note.kind !== "withdrawal" ? OPS[note.kind] : null;
+  const done = steps ? steps.indexOf(note.step) + 1 : 0;
+  return { words: stageOf("ops", { day: day || undefined, revision }).words, note: done > 0 && note.revision === revision ? WORDS.opsNote(done, steps.length) : null };
+}
+
 // --- Words (Appendix A, 5.1) ---
 
 /** The library's other words, each on the approval list: the sentences that name a video (built here only, and sent in a row's `say`), the
@@ -406,7 +497,8 @@ export function buttonOf(stage, { id = null, name = "", gated: isGated = false, 
     say while a video waits in this Mac's drop folder (dropWaiting), or with no video, anything else but a dotfile (dropItems), or when Studio
     may not look in it (dropUnreadable), and the library line's errors (edit.js library): BRIMM Video's folder gone (dropboxGone), Episodes that
     cannot be read (episodesUnreadable, by its error's code) and anything else, said by its code alone as edit.js says it (stopped): none names a
-    folder. */
+    folder. And a row's details' (plan L1 Task 11): the foot's Play, a file's Show in Finder, and the BRIMM OPS section's note of how many of
+    BRIMM Ops' steps she told the guide are done (opsNote), drafted for Jason's approval. */
 export const WORDS = Object.freeze({
   talk: (name) => `What's next for “${name}”?`,
   openIn: (name) => `Open “${name}” in HyperFrames`,
@@ -427,4 +519,7 @@ export const WORDS = Object.freeze({
   dropboxGone: "BRIMM Video's folder in Dropbox is not where this Mac's settings say it is. Check that Dropbox is open and signed in on this Mac.",
   episodesUnreadable: (code) => `BRIMM Video Studio could not look in BRIMM Video in Dropbox (${code || "an error"}). Ask Jason.`,
   stopped: (code) => `The work stopped (${code || "an error"}).`,
+  play: "Play",
+  showInFinder: "Show in Finder",
+  opsNote: (done, of) => `Steps done, as you told the guide: ${done} of ${of}`,
 });

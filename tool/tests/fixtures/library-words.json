@@ -134,7 +134,10 @@
     "the recording of <name>",
     "the original of <name>",
     "the copy of <name> for HyperFrames",
-    "the hand-off of <name>"
+    "the hand-off of <name>",
+    "Play",
+    "Show in Finder",
+    "Steps done, as you told the guide: <n> of <n>"
   ],
   "window": []
 }
