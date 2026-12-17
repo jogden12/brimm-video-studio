@@ -54,6 +54,11 @@ const STAGES = {
   "record-arriving": { words: "Arriving from Dropbox…", view: "progress", at: "Imported", button: null }
 };
 
+/** library.js WORDS.talk and WORDS.openIn: the sentences a row copies, Talk to Claude's and Open in HyperFrames'. Every run carries one as its
+    `say`, which the window copies when the command's reply asks her something (buttonOf, playAction, revealAction, projectRows). */
+const talkSay = (name) => `What's next for “${name}”?`;
+const openInSay = (name) => `Open “${name}” in HyperFrames`;
+
 /** library.js TRAILS, and every step in one order (trailFor). */
 const TRAILS = {
   video: ["Imported", "Answered", "Read", "Named", "In HyperFrames", "Exported", "Handed off"],
@@ -108,10 +113,10 @@ function trailOf(kind, at) {
 function buttonOf(stage, { id, name, gated, session, otherMac }) {
   const rule = STAGES[stage].button;
   if (!rule || otherMac) return null;
-  const talk = { do: "say", label: "Talk to Claude", say: `What's next for “${name}”?` };
+  const talk = { do: "say", label: "Talk to Claude", say: talkSay(name) };
   if (session && rule.label.startsWith("Hand")) return talk;
-  if (rule.app) return gated || !id ? talk : { do: "run", label: rule.label, run: ["app", id, "--json"] };
-  if (rule.run) return { do: "run", label: rule.label, run: rule.run };
+  if (rule.app) return gated || !id ? talk : { do: "run", label: rule.label, run: ["app", id, "--json"], say: openInSay(name) };
+  if (rule.run) return { do: "run", label: rule.label, run: rule.run, say: talkSay(name) };
   if (rule.talk) return talk;
   return { do: "say", label: rule.label, say: rule.say.replace("<name>", () => name) };
 }
@@ -136,8 +141,8 @@ function row(f, thisMac) {
   const id = f.id ?? null;
   const tile = session ? { kind: "session", words: "S" } : gated ? { kind: "unanswered", words: "?" } : { kind: "length", words: lengthWords(f.seconds) };
   const actions = [];
-  if (f.play && id) actions.push({ do: "run", label: "Play", run: ["which", id, "--copy-only", "--json"] });
-  if (f.reveal && id && !gated) actions.push({ do: "run", label: "Show in Finder", run: ["reveal", id, f.reveal, "--json"] });
+  if (f.play && id) actions.push({ do: "run", label: "Play", run: ["which", id, "--copy-only", "--json"], say: talkSay(f.name) });
+  if (f.reveal && id && !gated) actions.push({ do: "run", label: "Show in Finder", run: ["reveal", id, f.reveal, "--json"], say: talkSay(f.name) });
   return {
     id,
     key: f.key ?? id,
@@ -160,7 +165,7 @@ function row(f, thisMac) {
     actions,
     views: [...(stage.view ? [stage.view] : []), ...(session ? ["sessions"] : []), "all", macView(here ? thisMac : otherMac)],
     files: (f.files ?? []).map(([role, place, bytes, cloud = false]) => ({ role, words: ROLES[role], place, where: placeWords(place, mac), cloud, bytes: bytes ?? null, actions: [] })),
-    projects: gated ? [] : (f.projects ?? []),
+    projects: gated ? [] : (f.projects ?? []).map((p) => (p.action?.do === "run" ? { ...p, action: { ...p.action, say: openInSay(f.name) } } : p)),
     reelKit: gated ? [] : (f.reelKit ?? []),
     ops: f.ops ?? null,
     problem: f.problem ?? null

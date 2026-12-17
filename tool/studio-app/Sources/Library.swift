@@ -47,6 +47,9 @@ enum LibraryWords {
     static func footLaptop(_ gb: Int, _ version: String) -> String { "This Mac: \(gb) GB free · Studio \(version)" }
     /// The foot's notice when the line's shape is not the one this window knows.
     static let shapeLine = "This window and Studio's checkout differ: some details may not show."
+    /// The foot's words while upkeep has found a newer build, and its button, which starts the app's own Check for Updates (design 5.6).
+    static let updateReady = "A new version is ready"
+    static let restartToUpdate = "Restart to update"
 }
 
 // MARK: The window's size
@@ -205,7 +208,9 @@ struct LibraryStep: Equatable {
     let state: String
 }
 
-/// What a button does: runs an edit.js command that is on the list, or copies a sentence and opens the Claude app.
+/// What a button does: runs an edit.js command that is on the list, or copies a sentence and opens the Claude app. A run carries the
+/// sentence Node built for it (`say`), which the window copies instead when the command's reply asks her something; nil when the line
+/// held none.
 struct LibraryAction: Equatable {
     enum Kind: Equatable {
         case run([String])
@@ -214,6 +219,7 @@ struct LibraryAction: Equatable {
 
     let kind: Kind
     let label: String
+    let say: String?
 
     /// The command it runs, or nil for one that copies a sentence.
     var run: [String]? {
@@ -284,6 +290,7 @@ struct LibraryRow: Equatable {
         for action in buttons {
             said.append(action.label)
             if case .say(let sentence) = action.kind { said.append(sentence) }
+            if let sentence = action.say { said.append(sentence) }
         }
         for file in files { said += [file.words, file.whereWords].compactMap { $0 } }
         said += projects.map(\.words) + reelKit
@@ -368,10 +375,10 @@ private struct RowReader {
                 refused.append(run)
                 return nil
             }
-            return LibraryAction(kind: .run(run), label: label)
+            return LibraryAction(kind: .run(run), label: label, say: f.string("say"))
         case "say":
             guard let sentence = f.string("say") else { return nil }
-            return LibraryAction(kind: .say(sentence), label: label)
+            return LibraryAction(kind: .say(sentence), label: label, say: nil)
         default:
             return nil
         }
@@ -518,6 +525,13 @@ struct LibraryState {
 
     /// Whether the foot's notice says the window's last look failed, which it shows with its failure mark.
     var footFault: Bool { saidWords == nil && notice != nil && (screen == .error || screen == .garbled) }
+
+    /// Whether the foot says a new version is ready and offers Restart to update: while the list says so (`update.ready`), never on a
+    /// Mac run from its checkout (the Mac Studio, design 5.6), whatever a line says.
+    var footUpdate: Bool {
+        guard let list else { return false }
+        return list.updateReady && !list.dev
+    }
 
     /// The foot's left: this Mac's free space, in whole gigabytes, and Studio's version.
     var footLeft: String? {
@@ -807,8 +821,8 @@ func buttonsOf(_ row: LibraryRow) -> [LibraryAction] {
     [row.button].compactMap { $0 } + row.actions + row.files.flatMap(\.actions) + row.projects.compactMap(\.action)
 }
 
-/// The sentence the row copies when a command it ran asks something of her (design 5.4): its button's, else its first action's that
-/// copies one. Node builds each: the window builds none. Nil when the row has none.
+/// The sentence the row copies when a command it ran, whose line held no `say` of its own, asks something of her (design 5.4): its
+/// button's, else its first action's that copies one. Node builds each: the window builds none. Nil when the row has none.
 func sentenceOf(_ row: LibraryRow) -> String? {
     for action in [row.button].compactMap({ $0 }) + row.actions {
         if case .say(let sentence) = action.kind { return sentence }
@@ -824,12 +838,12 @@ enum RowOutcome: Equatable {
 }
 
 /// What follows `action` on `row`: a button that copies copies; one that runs a command follows its reply. A reply that asks something
-/// of her copies the row's own sentence instead, when it has one; any other reply puts its words in the foot. A line that is no reply
-/// says nothing.
+/// of her copies the run's own sentence instead (its `say`, which Node sends on every run), else the row's, when it has one; any other
+/// reply puts its words in the foot. A line that is no reply says nothing.
 func outcomeOf(_ action: LibraryAction, row: LibraryRow, reply: JsonReply?) -> RowOutcome {
     if case .say(let sentence) = action.kind { return .say(sentence) }
     guard let reply else { return .foot(nil) }
-    if reply.ask, let sentence = sentenceOf(row) { return .say(sentence) }
+    if reply.ask, let sentence = action.say ?? sentenceOf(row) { return .say(sentence) }
     let words = reply.words.filter { !$0.isEmpty }.joined(separator: " ")
     return .foot(words.isEmpty ? nil : words)
 }

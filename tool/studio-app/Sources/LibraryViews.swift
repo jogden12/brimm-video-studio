@@ -480,7 +480,8 @@ private struct FilesTable: View {
 // MARK: The foot
 
 /// The foot, one line: this Mac's free space and Studio's version on the left, one notice in the middle, shown with its failure mark
-/// when the last look failed, and Studio Status… on the right.
+/// when the last look failed, and Studio Status… on the right, after "A new version is ready" and Restart to update while upkeep has
+/// found a newer build (design 5.6). Restart to update starts the app's own Check for Updates, which waits until nothing is at work.
 struct LibraryFoot: View {
     @ObservedObject var model: AppModel
 
@@ -499,6 +500,10 @@ struct LibraryFoot: View {
                 }
             }
             Spacer(minLength: 12)
+            if state.footUpdate {
+                Text(LibraryWords.updateReady).font(LibraryFont.small).lineLimit(1)
+                LibraryButton(model: model, words: LibraryWords.restartToUpdate) { model.checkForUpdates() }
+            }
             LibraryButton(model: model, words: LibraryWords.studioStatus) { model.showStatus() }
         }
         .foregroundColor(Brand.text)

@@ -986,7 +986,10 @@ func checkLibrary(_ args: [String]) -> Never {
         "screen": state.screen?.rawValue as Any? ?? NSNull(),
         "views": views,
         "rows": rows,
-        "foot": ["left": state.footLeft as Any? ?? NSNull(), "notice": state.footNotice as Any? ?? NSNull(), "fault": state.footFault],
+        "foot": [
+            "left": state.footLeft as Any? ?? NSNull(), "notice": state.footNotice as Any? ?? NSNull(), "fault": state.footFault,
+            "update": state.footUpdate ? ["words": LibraryWords.updateReady, "button": LibraryWords.restartToUpdate] as Any : NSNull()
+        ],
         "drop": ["words": box.words as Any? ?? NSNull(), "offer": box.offers],
         "refused": list?.refused ?? [],
         "shown": [

@@ -162,6 +162,7 @@ import { projectFolderOf, readState, seenUpright, slugOf } from "./reel-kit-proj
 import { renderWhy, renderedChanged, renderingBy } from "./reel-kit-render.js";
 import { footageToUse, footageWithheld, planProject } from "./plan-project.js";
 import { ON_OTHER_MAC, ORIGINALS_FOLDER, fileAt, filePlace, folderAt, keptOnAMac, notWholeHere, onOtherMac, recordingAt, recordingStat, roleOf } from "./where.js";
+import { updateReady } from "./upkeep-record.js";
 
 /** The path of a file of the episode `found` (where.js fileAt): in its folder in Dropbox, or in its video/ folder on this Mac when its record keeps its own files there. */
 const fileOf = (ctx, found, rel) => fileAt(ctx, { folder: found.folder, record: found.record ?? found.read?.record }, rel);
@@ -7745,8 +7746,9 @@ const libraryLine = (fields) => JSON.stringify({ library: 1, ...fields });
     but a new node, a refused Downloads among them. `watch` is the top folders the window watches, the only paths in the line: Episodes, the work folder,
     the support folder, the exports folder and every drop folder the guide reads (dropFolders). `videos` are the rows (libraryRows), in the
     list's order; `views` the sidebar's videos views (library.js VIEWS) and then each Mac's (library.js macViews: This Mac first), each with
-    the number of rows in it. A row's details, what the guide passes over, the other places, the update note and the commit come in later tasks
-    of the plan: `places` is empty, `update.ready` false and `studio.commit` null. Its errors, each in library.js
+    the number of rows in it. `update.ready` is whether a restart would update this Mac (design 5.6): upkeep's record notes a build newer than
+    the one it runs, by upkeep-record.js's own rule (updateReady), so never on a dev Mac. The other places and the commit come in later tasks
+    of the plan: `places` is empty and `studio.commit` null. Its errors, each in library.js
     WORDS: `dropbox` when BRIMM Video's folder is not where the settings say (settings.js rootGone), `episodes` when Episodes is there but cannot
     be listed; runMain gives `settings` and `internal`. `library fetch <key>` brings one record still arriving down (libraryFetch), and
     replies as any command does under --json. Words it does not know get the help, and 2. */
@@ -7789,7 +7791,7 @@ async function libraryCommand(ctx, rest) {
     dev: devMarked(ctx.settings),
     studio: { version: ctx.build.version || "", build: ctx.build.build || 0, commit: null },
     disk: { free },
-    update: { ready: false },
+    update: { ready: updateReady(ctx.home, ctx.build, ctx.settings) },
     drop,
     views: [...LIBRARY_VIEWS.map(({ id, words, empty }) => ({ id, words, empty, count: counts[id] || 0 })), ...macs.map(({ id, words }) => ({ id, words, empty: "", count: counts[id] || 0 }))],
     places: [],
