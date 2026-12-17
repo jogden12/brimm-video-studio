@@ -9,6 +9,7 @@ import { performance } from "node:perf_hooks";
 import { editMain } from "../edit.js";
 import { PIN } from "../hyperframes.js";
 import { projectName } from "../project.js";
+import { episodeWork } from "../settings.js";
 import { episodeAs } from "./episodes.js";
 
 /** The stages the made-up videos are spread over, in the order they are written, so that a plan is written before the footage that is a part
@@ -72,8 +73,10 @@ function recordOf(i, stage, plan) {
     (waiting, read, named, in HyperFrames, handed off, session, plan, footage part, left alone, archived), each part footage for the plan
     written just before it; without, every one named and waiting for HyperFrames. A handed-off video has its hand-off (version 2) in final/,
     and each video that has a recording has a small file in its place. `t.ctx.settings` becomes the light import's, as timeGuidePass gives
-    them. Gives the videos' ids, how many are archived and how many are parts (neither of which the library lists as a video of its own). */
-export function manyVideos(t, n, { mix = true } = {}) {
+    them. With `projects`, each video in HyperFrames also has its project's folder in this Mac's work folder (settings.js episodeWork), as
+    the app leaves one, so that the library looks in it for exports (exports.js exportsFound). Gives the videos' ids, how many are archived
+    and how many are parts (neither of which the library lists as a video of its own). */
+export function manyVideos(t, n, { mix = true, projects = false } = {}) {
   t.ctx.settings = { ...t.ctx.settings, import: "light", drop: "Drop" };
   const ids = [];
   let archived = 0;
@@ -88,6 +91,11 @@ export function manyVideos(t, n, { mix = true } = {}) {
     if (stage === "handed") {
       mkdirSync(join(found.folder, "final"), { recursive: true });
       writeFileSync(join(found.folder, record.finished.handoff), JSON.stringify({ format: "brimm-video hand-off", version: 2, revision: 1, video: { id, kind: "finished", name: record.name.text }, main: { file: `${record.name.text}.mov` } }));
+    }
+    if (stage === "hyperframes" && projects) {
+      const dir = join(episodeWork(t.home, found.name), record.app.projects[0].name);
+      mkdirSync(join(dir, "renders"), { recursive: true });
+      writeFileSync(join(dir, "index.html"), "<!doctype html>");
     }
     if (stage === "plan") plan = id;
     if (stage === "archived") archived += 1;
@@ -104,6 +112,22 @@ export async function timeGuidePass(t, over = {}) {
   const start = performance.now();
   const code = await editMain(["guide"], { ...t.ctx.deps, settings: t.ctx.settings, ...over, say: (line) => said.push(line) });
   return { ms: performance.now() - start, code, said };
+}
+
+/** One `library` on the world of `t`, as the window runs it: how long it took, in ms, its code, what it said and its one line read as JSON
+    (null unless it said one line of JSON). `over` lays other deps on it, as the timing script's real isWhole and its settings with the HyperFrames app on. */
+export async function timeLibrary(t, over = {}) {
+  const said = [];
+  const start = performance.now();
+  const code = await editMain(["library"], { ...t.ctx.deps, settings: t.ctx.settings, ...over, say: (line) => said.push(line) });
+  const ms = performance.now() - start;
+  let line = null;
+  try {
+    line = said.length === 1 ? JSON.parse(said[0]) : null;
+  } catch {
+    line = null;
+  }
+  return { ms, code, said, line };
 }
 
 /** Every file of a folder at any depth with its size, its time and what it holds, and the folders' own times: what "unchanged" means. */
