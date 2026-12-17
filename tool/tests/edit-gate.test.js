@@ -204,12 +204,13 @@ describe("the gate walks every command that names an episode", () => {
       }
     }
   });
-  it("lets a cleared session as edit.js writes it through every command but reveal, which refuses it in NOT_FOR_SESSION", async () => {
+  it("lets a cleared session as edit.js writes it through every command but reelkit and reveal, which refuse it in NOT_FOR_SESSION", async () => {
     for (const name of SCOPED) {
-      if (name === "reelkit") continue; // Reel Kit's own check of a session (reel-kit-project.js) is not this test's.
       const { t } = episode(CLEARED_AS_WRITTEN);
-      const r = await on(t.ctx.deps, name, ...ASKED[name]);
-      if (name === "reveal") assert.deepEqual([r.code, r.said], [1, [NOT_FOR_SESSION]], name);
+      // Reel Kit is refused for every session, cleared or not (plan Decision 9), by its mark as well as its kind (library.js isSessionRecord):
+      // asked to start an edit, which is where reel-kit-project.js startWhy holds it.
+      const r = await on(t.ctx.deps, name, ...(name === "reelkit" ? ["start", FOLDER, "main", "--mode", "hifi", "--yes"] : ASKED[name]));
+      if (name === "reelkit" || name === "reveal") assert.deepEqual([r.code, r.said], [1, [NOT_FOR_SESSION]], name);
       else assert.ok(!GATE_REFUSALS.some((why) => r.text.includes(why)), `${name}: ${r.text}`);
       t.done();
     }
