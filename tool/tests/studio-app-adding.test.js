@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { check, checkerPath, noChecker } from "./studio-app-check.js";
+import { check, checkerPath, noChecker, SOURCE_NAMES } from "./studio-app-check.js";
 
 const FIXTURES = fileURLToPath(new URL("./fixtures/add/", import.meta.url));
 const LIBRARY = fileURLToPath(new URL("./fixtures/library/", import.meta.url));
@@ -116,6 +116,13 @@ describe("the Add sheet", { skip: noChecker }, () => {
     assert.equal(garbled.screen, "garbled");
     assert.deepEqual(garbled.lines, []);
     assert.equal(garbled.enabled, false);
+    // An item on two lines, or twice on one, is garbled: the sheet would count and send it twice.
+    const mixed = JSON.parse(lineOf("mixed.json"));
+    const twice = [
+      { ...mixed, lines: [mixed.lines[0], { ...mixed.lines[1], items: [1, 0] }, mixed.lines[2]] },
+      { ...mixed, lines: [{ ...mixed.lines[0], items: [0, 0] }, mixed.lines[1], mixed.lines[2]] }
+    ];
+    for (const look of twice) assert.equal(ask("add-look", JSON.stringify(look), []).screen, "garbled", JSON.stringify(look.lines.map((l) => l.items)));
     for (const line of ["", "not json", JSON.stringify({ add: 2, videos: 0, items: [], lines: [], copy: "" }), JSON.stringify({ ...JSON.parse(lineOf("mixed.json")), lines: [{ ...JSON.parse(lineOf("mixed.json")).lines[0], items: [5] }] })]) {
       assert.equal(ask("add-look", line, []).screen, "garbled", line);
     }
@@ -131,6 +138,10 @@ describe("the Add sheet", { skip: noChecker }, () => {
         { index: 2, path: MIXED_PATHS[2], key: "c4d5e6f7a8b9", bytes: 1100000000, how: "copy", anyway: true }
       ]
     });
+    // Paths that are not one for each of the look's items send no request: a path could go with another video's key.
+    for (const paths of [MIXED_PATHS.slice(0, 2), [...MIXED_PATHS, "/Users/sallie/Downloads/More.mov"], []]) {
+      assert.equal(ask("add-request", lineOf("mixed.json"), [...pathArgs(paths), "--anyway", "2"]), null, `${paths.length} paths`);
+    }
     // Without Add it anyway, the duplicate is not sent.
     const without = JSON.parse(ask("add-request", lineOf("mixed.json"), [...pathArgs(MIXED_PATHS), "--how", "0=copy"]));
     assert.deepEqual(without.files.map(({ index, how }) => ({ index, how })), [{ index: 0, how: "copy" }, { index: 1, how: "copy" }]);
@@ -307,5 +318,34 @@ describe("add.js as a child of the app", { skip: noChecker }, () => {
     const ran = check("add-client", ["/nonexistent/brimm-node", ECHO], { input: REQUEST, timeout: 20000 });
     assert.equal(ran.status, 0, ran.stderr);
     assert.deepEqual(ran.json, { started: false, lines: [], code: null, ends: 0 });
+  });
+});
+
+// The sources, as text: no checker is needed, so these hold on every machine.
+describe("the sources of adding", () => {
+  it("keeps studio-check's header true: a later task adds its own functions, cases and an import it needs", () => {
+    const header = readFileSync(fileURLToPath(new URL("../studio-app/Check/main.swift", import.meta.url)), "utf8").split("\nimport ")[0];
+    assert.match(header.replace(/\n\/\/ /g, " "), /a later task adds its own functions, cases and an import it needs/);
+  });
+
+  it("is started through LineChild, which alone owns the child's launch and pipes, as EngineClient is", () => {
+    const sources = fileURLToPath(new URL("../studio-app/Sources/", import.meta.url));
+    const read = (name) => readFileSync(join(sources, name), "utf8");
+    assert.ok(SOURCE_NAMES.includes("LineChild.swift"), "LineChild.swift is compiled into studio-check");
+    assert.ok(SOURCE_NAMES.indexOf("LineChild.swift") < SOURCE_NAMES.indexOf("EngineClient.swift"));
+    const child = read("LineChild.swift");
+    assert.match(child, /^import Foundation$/m);
+    assert.equal(/^import (?!Foundation$)/m.test(child), false, "LineChild.swift imports only Foundation");
+    for (const made of ["Process()", "Pipe()", "LineSplitter()", "terminationHandler", "128 +", "func readToEnd"]) assert.ok(child.includes(made), `LineChild.swift has ${made}`);
+    for (const name of ["AddClient.swift", "EngineClient.swift"]) {
+      const source = read(name);
+      assert.ok(source.includes("LineChild("), `${name} wraps LineChild`);
+      for (const own of ["Process()", "Pipe()", "terminationHandler", "func readToEnd", "func finishIfDone"]) assert.equal(source.includes(own), false, `${name} still has ${own}`);
+    }
+    // AddClient keeps its writing queue and its one close of stdin; EngineClient keeps its answers.
+    assert.match(read("AddClient.swift"), /private let writing = DispatchQueue/);
+    assert.match(read("AddClient.swift"), /func closeInput\(\)/);
+    assert.match(read("EngineClient.swift"), /private func send\(/);
+    assert.match(read("EngineClient.swift"), /func answer\(/);
   });
 });
