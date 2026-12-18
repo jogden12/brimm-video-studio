@@ -10,9 +10,9 @@ Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cu
 - No lock file changed (`lockPathsIn` of the branch's diff is `[]`), no contract file, no launch agent. The import's duplicate check changes code `com.thebrimm.unedited` already runs: it reaches the Mac Studio only when the live checkout is pulled, and the laptops with the release. Nothing calls `add.js` until L2b's window does.
 - Lane A also changed `tests/edit-labels.test.js` (test data only: distinct bytes, since two files of one size and length are now one video).
 - Open:
-  - Jason's word on the `add` lines in `tool/tests/fixtures/library-words.json` (`pending`), and on Claude's calls (decisions.md, "The library window, L2a").
-  - The coordinator pushes `claude/library-l2a` and opens its PR on Jason's yes; merge on his yes. Then L2b (`claude/library-l2b`, cut from l2a: lanes C and D joined, lane E, Tasks 10-17).
-  - Parked for the final review (ledger), still open: add-world stand-ins, the `videos` count including turned-away items, untested drop-not-a-folder and stat-fail branches. (Fixed in the final review's round: look walking Episodes once per file, "length when it's here" for a whole unreadable file.)
+  - Done 18 Dec: Jason approved the 31 `add` lines word for word (the library's name now in curly quotes; no `pending` section), allowed the hard link that puts the copy in place, and had the title count only videos that can be added (decisions.md, "L2 (adding videos): Jason's answers, 18 Dec 2026"). Claude's calls (decisions.md, "The library window, L2a") stand unless he overturns one.
+  - The coordinator pushes `claude/library-l2a` and opens its PR (Jason approved the push, 18 Dec); merge on his yes. L2b's stand-in (`dev/fake-add.mjs`, on `claude/library-l2b`) still counts turned-away videos in its title and says the name unquoted: to match there. Then L2b (`claude/library-l2b`, cut from l2a: lanes C and D joined, lane E, Tasks 10-17).
+  - Parked for the final review (ledger), still open: add-world stand-ins, untested drop-not-a-folder and stat-fail branches. (Fixed in the final review's round: look walking Episodes once per file, "length when it's here" for a whole unreadable file.)
 
 ## 2026-12-17: the library window, L1c (other places, the update note, the Mac Studio), on `claude/library-l1c`, not pushed, not merged
 
