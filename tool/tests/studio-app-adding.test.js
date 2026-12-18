@@ -516,6 +516,8 @@ describe("the Add sheet's view", () => {
     assert.match(showIt, /addSheet = nil/);
     assert.match(showIt, /choose\(view: "all"\)/);
     assert.match(showIt, /chosenKey = key/);
+    // All shows only what Find matches: the search is cleared first, so that the video's row is there to be chosen.
+    assert.ok(showIt.indexOf('search = ""') >= 0 && showIt.indexOf('search = ""') < showIt.indexOf("chosenKey = key"), "Show it leaves the search");
     assert.doesNotMatch(showIt, /AddClient|request\(\)|startAdding/);
     assert.match(member(text, "    func cancelSheet()"), /addSheet = nil/);
     // Add closes the sheet and runs add.js add with the sheet's request, routed as look is: at once, or, while one runs, at its end
