@@ -17,6 +17,7 @@ import { ORIGINALS_WAIT } from "../access.js";
 import { uneditedFolder } from "../unedited.js";
 import { LATE_CHECK_MS } from "../dropbox.js";
 import { readOriginalsNote } from "../originals.js";
+import { wordFile, wordWhole } from "../dropbox-word.js";
 import { episodeFilesFolder, readSettings, workFolder, writeSettings } from "../settings.js";
 import { noProgress } from "../progress.js";
 import { probed } from "./fixtures.js";
@@ -183,9 +184,16 @@ describe("L3's done-when on a made-up Mac", () => {
     assert.ok(readdirSync(join(folder, "record")).every((n) => /^\d{4}\.json$/.test(n)), readdirSync(join(folder, "record")).join(", "));
     const everywhere = listAll(t.root);
     assert.deepEqual(everywhere.filter((rel) => NEVER_IN_DROPBOX.test(rel)), []);
-    // Nothing of it is anywhere else in BRIMM Video: every file there is the episode's, Jason's word, an import's status, or the design file.
-    const elsewhere = everywhere.filter((rel) => !rel.startsWith(`Episodes/${name}/`) && !rel.startsWith(".studio-checks/") && !rel.startsWith("Episodes/.importing/"));
+    // Nothing of it is anywhere else in BRIMM Video, by name or in what a file holds: every file there is Jason's word or the design file.
+    const elsewhere = everywhere.filter((rel) => !rel.startsWith(`Episodes/${name}/`));
     assert.ok(elsewhere.every((rel) => !rel.includes(SENTINEL)), elsewhere.join(", "));
+    for (const rel of elsewhere) assert.ok(!readFileSync(join(t.root, rel), "utf8").includes(SENTINEL), rel);
+    // Jason's word, as give writes it, is the one file in .studio-checks; this Mac, with a drop folder of its own, leaves no import's status in Episodes/.importing.
+    assert.deepEqual(elsewhere.filter((rel) => rel.startsWith(".studio-checks/")), [".studio-checks/dropbox-word.json"]);
+    assert.equal(wordWhole(JSON.parse(readFileSync(wordFile(t.root), "utf8"))), true);
+    assert.deepEqual(elsewhere.filter((rel) => rel.startsWith("Episodes/.importing/")), []);
+    // The hand-off names no one the session's own files name as a speaker.
+    assert.ok(!readFileSync(join(folder, "final", `${session}.brimm-ops.json`), "utf8").includes(SENTINEL));
     // The record lists the copy, and this Mac noted it uploaded.
     const record = t.record(name);
     assert.equal(record.files[`Original files/${file}`], "the whole recording".length);
