@@ -738,17 +738,42 @@ describe("the Add sheet's view", () => {
 
   it("draws a Copy that cannot be changed as its word alone, muted, with no box like a choice's (final review)", () => {
     const text = view();
-    const how = text.slice(text.indexOf("private struct HowChoice"), text.indexOf("private struct HowToggle"));
+    const how = text.slice(text.indexOf("private struct HowChoice"), text.indexOf("private struct FixedCopy"));
     const fixed = how.slice(how.indexOf("if fixed {"), how.indexOf("} else {"));
     assert.ok(fixed.length > 0, "HowChoice has no fixed branch");
     assert.match(fixed, /FixedCopy\(\)/);
-    assert.doesNotMatch(fixed, /HowToggle|SquareMark/);
-    const mark = text.slice(text.indexOf("private struct FixedCopy"), text.indexOf("private struct HowToggle"));
+    assert.doesNotMatch(fixed, /HowPart|SquareMark/);
+    const mark = text.slice(text.indexOf("private struct FixedCopy"), text.indexOf("private struct HowPart"));
     assert.ok(mark.includes("Text(LibraryWords.copy)"), "the fixed Copy is not its word");
     assert.ok(mark.includes("foregroundColor(Brand.muted)"), "the fixed Copy is not muted");
     assert.doesNotMatch(mark, /SquareMark|Button\(|stroke\(/);
     // It still tells VoiceOver it is Copy, and chosen.
     assert.match(mark, /\.accessibilityAddTraits\(\.isSelected\)/);
+  });
+
+  it("draws Move and Copy as one square control of two parts, the chosen part filled (Jason, 18 Dec 2026)", () => {
+    const text = view();
+    const how = text.slice(text.indexOf("private struct HowChoice"), text.indexOf("private struct FixedCopy"));
+    const choice = how.slice(how.indexOf("} else {"));
+    assert.ok(choice.length > 0, "HowChoice has no choice branch");
+    // The two parts sit side by side with no gap, a 1px rule between them and a 1px square frame round both, in the accent colour.
+    assert.match(choice, /HStack\(spacing: 0\) \{\s*HowPart\(words: LibraryWords\.move, on: chosen == \.move, act: \{ model\.setHow\(line: line, \.move\) \}\)\s*Rectangle\(\)\.fill\(Brand\.primary\)\.frame\(width: 1\)\s*HowPart\(words: LibraryWords\.copy, on: chosen == \.copy, act: \{ model\.setHow\(line: line, \.copy\) \}\)\s*\}/);
+    assert.match(choice, /\.overlay\(Rectangle\(\)\.stroke\(Brand\.primary, lineWidth: 1\)\)/);
+    assert.doesNotMatch(choice, /SquareMark/);
+    // Each part is a button whose ground is the accent and words the accent's own while chosen, else the sheet's ground and words.
+    const part = text.slice(text.indexOf("private struct HowPart"), text.indexOf("private struct AnywayBox"));
+    assert.ok(part.length > 0, "there is no HowPart");
+    assert.match(part, /Button\(action: act\)/);
+    assert.match(part, /\.foregroundColor\(on \? Brand\.onPrimary : Brand\.text\)/);
+    assert.match(part, /\.background\(on \? Brand\.primary : Brand\.background\)/);
+    assert.match(part, /\.font\(LibraryFont\.small\)/);
+    assert.doesNotMatch(part, /SquareMark|stroke\(/);
+    // VoiceOver still hears Move and Copy, and which is chosen.
+    assert.match(part, /\.accessibilityLabel\(words\)/);
+    assert.match(part, /\.accessibilityAddTraits\(on \? \.isSelected : \[\]\)/);
+    // The square mark is now Add it anyway's box alone, always a tick.
+    assert.doesNotMatch(text, /HowToggle|tick: false/);
+    assert.match(text.slice(text.indexOf("private struct AnywayBox")), /SquareMark\(on: on\)/);
   });
 
   it("keys its lines by their index, never by their place, since a place can have two lines", () => {
