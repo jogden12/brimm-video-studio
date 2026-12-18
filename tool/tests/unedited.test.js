@@ -19,7 +19,9 @@ import { probed, told, TOLD, SRT, PAUSES } from "./fixtures.js";
 import { progressFolder, noProgress } from "../progress.js";
 import { seenFile, writeSettings, pendingFolder, importingFolderOf, statusFoldersOf, episodeFilesFolder } from "../settings.js";
 import { lastWritten, readEpisode, recordFile, recordText, writeEpisode } from "../episode.js";
-import { dropIdOf, fileId, importIdOf, noteSeen, writePending } from "../filing.js";
+import { dropIdOf, fileId, heldBy, importIdOf, noteSeen, writePending } from "../filing.js";
+import { markOf, writeMark } from "../duplicates.js";
+import { dropKey } from "../drop-key.js";
 import { readStatusesIn, removeStatusIn, writeStatusIn } from "../importing.js";
 import { importingFolder } from "../settings.js";
 import { fingerprintOf } from "../versions.js";
@@ -3457,6 +3459,117 @@ describe("an episode filed on a Mac with a drop folder of its own (Phase 3, L3)"
     const hold = (folders) => importHold({ root: t.root, statusFolders: folders, home: t.home, machine: "Mac Studio", record, now: NOW }).state;
     assert.equal(hold(statusFoldersOf(t.deps.settings, t.home)), "running");
     assert.equal(hold([t.statuses]), "");
+    t.done();
+  });
+
+  // --- L2: a copy found by its size and length, whatever its name (spec 2026-12-16, 5.9) ---
+
+  /** A copy of Talk.mov under a client's name, which nothing she can see may show. */
+  const RENAMED = "Renamed ZZCLIENTZZ.mov";
+  const HELD = /^already imported as Video of 13 Oct, 10:00 \(Mac Studio\) \(.{6}\)\. It stays in the drop folder for you to delete\.$/;
+  /** A local world with Talk.mov imported, and the same bytes put in the drop folder as RENAMED: its path. */
+  const imported = async (script) => {
+    const t = local(script);
+    t.put("Talk.mov");
+    const [first] = await uneditedFolder(t.drop, t.deps);
+    assert.deepEqual([first.ok, first.folder], [true, FOLDER], t.logs.join("\n"));
+    return { t, renamed: t.put(RENAMED) };
+  };
+  const probes = (t) => t.calls.filter(({ cmd }) => cmd === "FFPROBE").length;
+  const duplicates = (t) => readStatusesIn([t.statuses]).map(({ status }) => status).filter((status) => status && status.duplicate === true);
+  it("holds a renamed copy of an imported video, in the same words as a same-name copy", async () => {
+    const { t } = await imported();
+    const [r] = await uneditedFolder(t.drop, t.deps);
+    assert.deepEqual([r.ok, r.name, r.folder], [true, RENAMED, undefined], t.logs.join("\n"));
+    assert.match(r.held, HELD);
+    // A copy under its own name is held by the episode in those words.
+    assert.equal(heldBy({ root: t.root, statusFolders: statusFoldersOf(t.deps.settings, t.home), video: "Talk.mov", bytes: "video".length, local: true }), r.held);
+    assert.deepEqual(t.folders(), [FOLDER]);
+    assert.deepEqual(namesOf(t.drop), [RENAMED]);
+    assert.equal(t.logs.some((line) => line.includes("ZZCLIENTZZ")), false, t.logs.join("\n"));
+    t.done();
+  });
+  it("probes a held copy once, and holds it by its status after that", async () => {
+    const { t } = await imported();
+    const before = probes(t);
+    const [r] = await uneditedFolder(t.drop, t.deps);
+    assert.equal(probes(t), before + 1);
+    const [status, ...others] = duplicates(t);
+    assert.equal(others.length, 0);
+    assert.deepEqual([status.video, status.bytes, status.step, status.held, status.duplicate], [RENAMED, "video".length, "Held", r.held, true]);
+    // The status carries the import's own label, which the log names it by.
+    assert.match(status.label, /^Video of 13 Oct, 10:00 \(Mac Studio\)/);
+    assert.ok(t.logs.includes(`${status.label}: ${r.held}`), t.logs.join("\n"));
+    const calls = t.calls.length;
+    const [again] = await uneditedFolder(t.drop, t.deps);
+    assert.deepEqual([again.ok, again.name, again.held], [true, RENAMED, r.held]);
+    assert.equal(t.calls.length, calls);
+    assert.deepEqual(duplicates(t).map((s) => [s.video, s.label]), [[RENAMED, status.label]]);
+    assert.deepEqual(t.folders(), [FOLDER]);
+    assert.equal(t.logs.some((line) => line.includes("ZZCLIENTZZ")), false, t.logs.join("\n"));
+    t.done();
+  });
+  it("lets the duplicate hold go when the file leaves or changes size", async () => {
+    const gone = await imported();
+    await uneditedFolder(gone.t.drop, gone.t.deps);
+    assert.equal(duplicates(gone.t).length, 1);
+    rmSync(gone.renamed);
+    await uneditedFolder(gone.t.drop, gone.t.deps);
+    assert.deepEqual(duplicates(gone.t), []);
+    gone.t.done();
+    const grown = await imported();
+    await uneditedFolder(grown.t.drop, grown.t.deps);
+    assert.equal(duplicates(grown.t).length, 1);
+    writeFileSync(grown.renamed, "video!");
+    const [r] = await uneditedFolder(grown.t.drop, grown.t.deps);
+    assert.deepEqual(duplicates(grown.t), []);
+    // Another recording now, of another size: it is imported.
+    assert.deepEqual([r.ok, r.held, grown.t.folders().length], [true, undefined, 2], grown.t.logs.join("\n"));
+    grown.t.done();
+  });
+  it("checks a silent footage clip too", async () => {
+    const { t } = await imported({ probed: probed({ picture: { width: 1080, height: 1920 }, sound: null, duration: "8.000000" }) });
+    const [r] = await uneditedFolder(t.drop, t.deps);
+    assert.deepEqual([r.ok, r.name, r.folder], [true, RENAMED, undefined], t.logs.join("\n"));
+    assert.match(r.held, HELD);
+    assert.deepEqual(t.folders(), [FOLDER]);
+    assert.deepEqual(namesOf(t.drop), [RENAMED]);
+    t.done();
+  });
+  it("imports a copy whose length differs by more than a tenth of a second", async () => {
+    const { t } = await imported({ probed: probed({ duration: "48.200000" }) });
+    assert.equal(t.record().video.seconds, 48.2);
+    const run = t.deps.run;
+    t.deps.run = async (cmd, args, asked) => {
+      const r = await run(cmd, args, asked);
+      if (cmd === "FFPROBE") writeFileSync(args[args.indexOf("-o") + 1], probed({ duration: "48.500000" }));
+      return r;
+    };
+    const [r] = await uneditedFolder(t.drop, t.deps);
+    assert.deepEqual([r.ok, r.held, t.folders().length, namesOf(t.drop)], [true, undefined, 2, []], t.logs.join("\n"));
+    t.done();
+  });
+  it("imports a marked copy once, and spends the mark", async () => {
+    const { t, renamed } = await imported();
+    const ids = statSync(renamed);
+    assert.equal(writeMark(t.home, dropKey(ids)), true);
+    const [r] = await uneditedFolder(t.drop, t.deps);
+    assert.deepEqual([r.ok, r.held, t.folders().length, namesOf(t.drop)], [true, undefined, 2, []], t.logs.join("\n"));
+    assert.equal(markOf(t.home, renamed, { stat: () => ids }), null);
+    // The same bytes under a third name, with no mark, are held.
+    t.put("Third.mov");
+    const [third] = await uneditedFolder(t.drop, t.deps);
+    assert.deepEqual([third.ok, third.name, t.folders().length], [true, "Third.mov", 2]);
+    assert.match(third.held, /^already imported as /);
+    t.done();
+  });
+  it("lets a mark lapse after a day", async () => {
+    const { t, renamed } = await imported();
+    writeMark(t.home, dropKey(statSync(renamed)), { now: t.deps.clock() });
+    await t.deps.wait(25 * 60 * 60 * 1000);
+    const [r] = await uneditedFolder(t.drop, t.deps);
+    assert.deepEqual([r.ok, r.name, t.folders()], [true, RENAMED, [FOLDER]], t.logs.join("\n"));
+    assert.match(r.held, HELD);
     t.done();
   });
 });
