@@ -149,19 +149,20 @@ function detailOf(videos) {
   return `${count} · ${sizeText(bytes)} · ${WORDS.lengthLater}`;
 }
 
-/** The scenario's look at `paths`. Each video is turned away first, then a duplicate, and the rest are grouped; the lines go as the
-    sketch has them: one line per place in the sheet's order, then each duplicate, then each turned away. */
+/** The scenario's look at `paths`. Each video is turned away first, then a duplicate, and the rest are grouped. The lines go as add.js look
+    gives them: place by place in the sheet's order, each place's videos to add first, then its duplicates, then those it turned away. */
 function lookOf(scenario, paths) {
   const videos = paths.map((_, i) => VIDEOS[scenario][i] ?? null);
   const at = videos.flatMap((v, i) => (v ? [{ v, i }] : []));
-  const lines = [
-    ...PLACE_ORDER.flatMap((place) => {
-      const here = at.filter(({ v }) => !v.refused && !v.duplicate && v.place === place);
-      return here.length ? [lineOf(place, { detail: detailOf(here.map(({ v }) => v)), items: here.map(({ i }) => i) })] : [];
-    }),
-    ...at.filter(({ v }) => !v.refused && v.duplicate).map(({ v, i }) => lineOf(v.place, { detail: WORDS.count(1), note: WORDS.already(v.duplicate.name), items: [i], duplicate: v.duplicate })),
-    ...at.filter(({ v }) => v.refused).map(({ v, i }) => lineOf(v.place, { detail: "", note: v.refused, items: [i], refused: true }))
-  ];
+  const lines = PLACE_ORDER.flatMap((place) => {
+    const here = at.filter(({ v }) => v.place === place);
+    const adding = here.filter(({ v }) => !v.refused && !v.duplicate);
+    return [
+      ...(adding.length ? [lineOf(place, { detail: detailOf(adding.map(({ v }) => v)), items: adding.map(({ i }) => i) })] : []),
+      ...here.filter(({ v }) => !v.refused && v.duplicate).map(({ v, i }) => lineOf(place, { detail: WORDS.count(1), note: WORDS.already(v.duplicate.name), items: [i], duplicate: v.duplicate })),
+      ...here.filter(({ v }) => v.refused).map(({ v, i }) => lineOf(place, { detail: "", note: v.refused, items: [i], refused: true }))
+    ];
+  });
   return {
     add: 1,
     videos: at.filter(({ v }) => v.media !== false).length,
@@ -201,6 +202,8 @@ function addAtOnce(scenario, files) {
     } else {
       emit({ event: "progress", index: file.index, done: 0, total, words: progressWords(video, 0, total) });
       emit({ event: "progress", index: file.index, done: total, total, words: progressWords(video, total, total) });
+      // A file Dropbox brought down is then copied in, in Adding's words, as add.js says it.
+      if (progressWords(video, total, total) !== WORDS.adding(partWords(total, total))) emit({ event: "progress", index: file.index, done: total, total, words: WORDS.adding(partWords(total, total)) });
       // A Move by rename keeps the file's inode, and so its key; a copy is a new file.
       const moved = file.how === "move" && video.place !== "drive";
       emit({ event: "added", index: file.index, key: moved ? file.key ?? video.key : copyKey(video.key), words: WORDS.added });
@@ -242,6 +245,15 @@ function scenarioOf() {
   }
 }
 
+/** The files of an add request when every one is whole in shape, as add.js filesOf asks: else null, and nothing is added. */
+function filesOf(request) {
+  if (!request || !Array.isArray(request.files)) return null;
+  const shaped = (f) =>
+    f !== null && typeof f === "object" && Number.isInteger(f.index) && f.index >= 0 && typeof f.path === "string" && f.path !== "" &&
+    typeof f.key === "string" && Number.isInteger(f.bytes) && f.bytes >= 0 && (f.how === "move" || f.how === "copy") && typeof f.anyway === "boolean";
+  return request.files.every(shaped) ? request.files : null;
+}
+
 /** The run's request line, parsed, or null. */
 function parsed(line) {
   try {
@@ -259,7 +271,8 @@ function record(argv, request) {
 }
 
 const argv = process.argv.slice(2);
-const verb = argv[0];
+/** look or add, or null for any other command or more than one word. */
+const verb = argv.length === 1 && (argv[0] === "look" || argv[0] === "add") ? argv[0] : null;
 const scenario = scenarioOf();
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 /** Set once done is said, and by then stdin is let go. */
@@ -282,6 +295,14 @@ function stop() {
   finish();
 }
 
+// Any other command is add.js's internal error, said at once without reading stdin, and ends 2.
+if (!verb) {
+  record(argv, null);
+  emit({ add: 1, error: { code: "internal", words: WORDS.lookFailed } });
+  process.exitCode = 2;
+  finish();
+}
+
 // add.js stops on SIGTERM and SIGINT as on the end of stdin (plan Task 8): the app's Stop and quit sends SIGTERM.
 if (verb === "add") for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, stop);
 
@@ -296,17 +317,12 @@ input.on("line", (line) => {
   const request = parsed(line);
   record(argv, request);
   if (verb === "look") {
-    const paths = Array.isArray(request?.paths) ? request.paths : null;
+    const paths = Array.isArray(request?.paths) && request.paths.every((p) => typeof p === "string") ? request.paths : null;
     emit(paths ? lookOf(scenario, paths) : { add: 1, error: { code: "internal", words: WORDS.lookFailed } });
     finish();
     return;
   }
-  if (verb !== "add") {
-    process.exitCode = 2;
-    finish();
-    return;
-  }
-  const files = Array.isArray(request?.files) ? request.files.filter((f) => f && Number.isInteger(f.index)) : [];
+  const files = filesOf(request) ?? [];
   if (scenario === "progress" && files.length > 0) {
     stopRun = addSlowly(files);
     return;
@@ -318,7 +334,6 @@ input.on("close", () => {
   if (finished) return;
   if (first) record(argv, null);
   if (verb === "add") return stop();
-  if (verb === "look" && first) emit({ add: 1, error: { code: "internal", words: WORDS.lookFailed } });
-  if (verb !== "look") process.exitCode = 2;
+  if (first) emit({ add: 1, error: { code: "internal", words: WORDS.lookFailed } });
   finished = true;
 });
