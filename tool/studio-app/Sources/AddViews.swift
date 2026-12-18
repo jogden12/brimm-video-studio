@@ -105,7 +105,7 @@ private struct AddLineView: View {
     }
 }
 
-/// A line's Move and Copy, as two square choices; on a fixed line, Copy alone, chosen, which cannot be changed.
+/// A line's Move and Copy, as two square choices; on a fixed line, Copy alone, which cannot be changed, drawn unlike a choice.
 private struct HowChoice: View {
     let model: AppModel
     let line: Int
@@ -115,7 +115,7 @@ private struct HowChoice: View {
     var body: some View {
         HStack(spacing: 14) {
             if fixed {
-                HowToggle(words: LibraryWords.copy, on: true, act: nil)
+                FixedCopy()
             } else {
                 HowToggle(words: LibraryWords.move, on: chosen == .move, act: { model.setHow(line: line, .move) })
                 HowToggle(words: LibraryWords.copy, on: chosen == .copy, act: { model.setHow(line: line, .copy) })
@@ -124,33 +124,35 @@ private struct HowChoice: View {
     }
 }
 
-/// One square choice and its word: a button while it can be chosen, else only its mark.
+/// Copy on a line that is only copied: its word alone, muted, with no box, so that it never looks like a choice she could change.
+/// VoiceOver hears Copy, chosen; the line's note says why.
+private struct FixedCopy: View {
+    var body: some View {
+        Text(LibraryWords.copy)
+            .font(LibraryFont.small)
+            .foregroundColor(Brand.muted)
+            .accessibilityLabel(LibraryWords.copy)
+            .accessibilityAddTraits(.isSelected)
+    }
+}
+
+/// One square choice and its word, as a button.
 private struct HowToggle: View {
     let words: String
     let on: Bool
-    let act: (() -> Void)?
+    let act: () -> Void
 
     var body: some View {
-        if let act {
-            Button(action: act) {
-                HStack(spacing: 6) {
-                    SquareMark(on: on, tick: false)
-                    Text(words).font(LibraryFont.small)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(words)
-            .accessibilityAddTraits(on ? .isSelected : [])
-        } else {
+        Button(action: act) {
             HStack(spacing: 6) {
                 SquareMark(on: on, tick: false)
                 Text(words).font(LibraryFont.small)
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(words)
-            .accessibilityAddTraits(on ? .isSelected : [])
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(words)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 

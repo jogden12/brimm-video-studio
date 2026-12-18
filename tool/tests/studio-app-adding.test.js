@@ -662,6 +662,21 @@ describe("the Add sheet's view", () => {
     }
   });
 
+  it("draws a Copy that cannot be changed as its word alone, muted, with no box like a choice's (final review)", () => {
+    const text = view();
+    const how = text.slice(text.indexOf("private struct HowChoice"), text.indexOf("private struct HowToggle"));
+    const fixed = how.slice(how.indexOf("if fixed {"), how.indexOf("} else {"));
+    assert.ok(fixed.length > 0, "HowChoice has no fixed branch");
+    assert.match(fixed, /FixedCopy\(\)/);
+    assert.doesNotMatch(fixed, /HowToggle|SquareMark/);
+    const mark = text.slice(text.indexOf("private struct FixedCopy"), text.indexOf("private struct HowToggle"));
+    assert.ok(mark.includes("Text(LibraryWords.copy)"), "the fixed Copy is not its word");
+    assert.ok(mark.includes("foregroundColor(Brand.muted)"), "the fixed Copy is not muted");
+    assert.doesNotMatch(mark, /SquareMark|Button\(|stroke\(/);
+    // It still tells VoiceOver it is Copy, and chosen.
+    assert.match(mark, /\.accessibilityAddTraits\(\.isSelected\)/);
+  });
+
   it("keys its lines by their index, never by their place, since a place can have two lines", () => {
     assert.match(view(), /ForEach\(Array\(sheet\.look\.lines\.indices\), id: \\\.self\)/);
     assert.doesNotMatch(view(), /id: \\\.(words|place|detail)\b/);
