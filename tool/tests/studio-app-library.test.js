@@ -1165,6 +1165,13 @@ describe("the window's code", () => {
     assert.match(pictures, /model\.startAdding\(\)/);
     assert.match(pictures, /model\.\$adds\b/);
     assert.match(pictures, /-rows-\\\(appearance\)\.png/);
+    // progress drops its paths again while its first Add runs and chooses Add once more, so that its rows picture shows a row add.js
+    // has not reached yet and an Add waiting its turn (Jason's L2b answers, 18 Dec 2026).
+    assert.match(pictures, /if addScenario == "progress", let drop \{\s*queueSecond\(drop\)/);
+    const second = pictures.slice(pictures.indexOf("private func queueSecond("));
+    assert.match(second, /model\.dropped\(drop\)/);
+    assert.match(second, /model\.startAdding\(\)/);
+    assert.equal((pictures.match(/model\.startAdding\(\)/g) ?? []).length, 2);
     const app = codeOf(swiftSource("AppDelegate.swift"));
     assert.match(app, /LibraryPictures\(window: made, model: model\)/);
   });
