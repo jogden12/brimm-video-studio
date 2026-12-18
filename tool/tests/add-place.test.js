@@ -156,8 +156,8 @@ describe("ADD_WORDS: every line add.js can say", () => {
   };
 
   it("holds every word it can say to the approval list, both ways", () => {
+    // lookFailed's settings and internal are one line, so the lines are compared as sets.
     const lines = said(ADD_WORDS);
-    assert.equal(new Set(lines).size, lines.length, "no line is held twice");
     assert.deepEqual([...new Set(lines)].sort(), [...new Set(WORDS.add)].sort());
     // Each one is pending until Jason says it is the line, word for word.
     for (const line of WORDS.add) assert.ok(WORDS.pending.includes(line), `"${line}" is pending`);
