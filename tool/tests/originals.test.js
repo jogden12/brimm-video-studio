@@ -866,6 +866,22 @@ describe("L3: two stages, the upload and the release", () => {
     t.done();
   });
 
+  it("the note is written through a temporary file of this process's own, so another writer's is never touched", () => {
+    const t = world();
+    const file = originalsNote(t.home);
+    mkdirSync(dirname(file), { recursive: true });
+    // Another process part way through its own write of the note.
+    const theirs = `${file}.99999999.writing`;
+    writeFileSync(theirs, "theirs");
+    writeFileSync(`${file}.writing`, "an old writer's");
+    noteUploaded(t.home, ID, 13, 5000);
+    assert.equal(readFileSync(theirs, "utf8"), "theirs");
+    assert.equal(readFileSync(`${file}.writing`, "utf8"), "an old writer's");
+    assert.equal(existsSync(`${file}.${process.pid}.writing`), false);
+    assert.deepEqual(readOriginalsNote(t.home).uploaded, { [ID]: { bytes: 13, at: 5000 } });
+    t.done();
+  });
+
   it("the note of what is uploaded is written whole, and a note that can't be read counts as empty", () => {
     const t = world();
     const found = local(t, { record: { local: { on: STUDIO, original: { file: FILE, bytes: 13, mtimeMs: 1000 } } } });
