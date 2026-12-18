@@ -105,7 +105,9 @@ private struct AddLineView: View {
     }
 }
 
-/// A line's Move and Copy, as two square choices; on a fixed line, Copy alone, which cannot be changed, drawn unlike a choice.
+/// A line's Move and Copy, as one square control of two parts (Jason, 18 Dec 2026): side by side with no gap, a 1px rule between
+/// them and a 1px square frame round both, in the accent colour, the chosen part filled. On a fixed line, Copy alone, which cannot be
+/// changed, drawn unlike a choice.
 private struct HowChoice: View {
     let model: AppModel
     let line: Int
@@ -113,13 +115,17 @@ private struct HowChoice: View {
     let fixed: Bool
 
     var body: some View {
-        HStack(spacing: 14) {
-            if fixed {
-                FixedCopy()
-            } else {
-                HowToggle(words: LibraryWords.move, on: chosen == .move, act: { model.setHow(line: line, .move) })
-                HowToggle(words: LibraryWords.copy, on: chosen == .copy, act: { model.setHow(line: line, .copy) })
+        if fixed {
+            FixedCopy()
+        } else {
+            HStack(spacing: 0) {
+                HowPart(words: LibraryWords.move, on: chosen == .move, act: { model.setHow(line: line, .move) })
+                Rectangle().fill(Brand.primary).frame(width: 1)
+                HowPart(words: LibraryWords.copy, on: chosen == .copy, act: { model.setHow(line: line, .copy) })
             }
+            .fixedSize()
+            .overlay(Rectangle().stroke(Brand.primary, lineWidth: 1))
+            .accessibilityElement(children: .contain)
         }
     }
 }
@@ -136,19 +142,23 @@ private struct FixedCopy: View {
     }
 }
 
-/// One square choice and its word, as a button.
-private struct HowToggle: View {
+/// One part of the Move and Copy control, as a button: while chosen, its ground is the accent (Evergreen, Lavender in dark) and its
+/// words the accent's own (white, Evergreen in dark); else the sheet's ground and words.
+private struct HowPart: View {
     let words: String
     let on: Bool
     let act: () -> Void
 
     var body: some View {
         Button(action: act) {
-            HStack(spacing: 6) {
-                SquareMark(on: on, tick: false)
-                Text(words).font(LibraryFont.small)
-            }
-            .contentShape(Rectangle())
+            Text(words)
+                .font(LibraryFont.small)
+                .foregroundColor(on ? Brand.onPrimary : Brand.text)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 5)
+                .frame(minWidth: 64)
+                .background(on ? Brand.primary : Brand.background)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(words)
@@ -164,7 +174,7 @@ private struct AnywayBox: View {
     var body: some View {
         Button(action: act) {
             HStack(spacing: 6) {
-                SquareMark(on: on, tick: true)
+                SquareMark(on: on)
                 Text(LibraryWords.addAnyway).font(LibraryFont.small)
             }
             .contentShape(Rectangle())
@@ -175,21 +185,15 @@ private struct AnywayBox: View {
     }
 }
 
-/// A square mark, 14 × 14, outlined 1px in the strong line colour: while on, a square of the accent inside it (a choice), or a tick
-/// (a box).
+/// A square box, 14 × 14, outlined 1px in the strong line colour, with a tick in the accent while on.
 private struct SquareMark: View {
     let on: Bool
-    let tick: Bool
 
     var body: some View {
         ZStack {
             Rectangle().stroke(Brand.lineStrong, lineWidth: 1)
             if on {
-                if tick {
-                    Image(systemName: "checkmark").font(LibraryFont.label).foregroundColor(Brand.primary)
-                } else {
-                    Rectangle().fill(Brand.primary).padding(3)
-                }
+                Image(systemName: "checkmark").font(LibraryFont.label).foregroundColor(Brand.primary)
             }
         }
         .frame(width: 14, height: 14)
