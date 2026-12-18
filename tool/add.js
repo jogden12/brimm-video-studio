@@ -1,15 +1,22 @@
 // Videos dropped into the app, put into this Mac's drop folder (spec 2026-12-16-library-window-design 5.9, plan L2). Only the app runs it:
 // it refuses under Claude Code, and is in no gate.js list and in no lock of her chat's.
 // It answers where a dropped file really is, links followed, and whether it is moved or copied by default; it holds every line add.js can
-// say, each on the approval list (tests/fixtures/library-words.json, `add`), which Jason approves word for word; and `look` gives the sheet's
-// lines for the files the window was given, with no name of a file or a folder in any of them.
+// say, each on the approval list (tests/fixtures/library-words.json, `add`), which Jason approves word for word; `look` gives the sheet's
+// lines for the files the window was given, with no name of a file or a folder in any of them; and `add` puts each file in the drop folder,
+// written whole in a hidden folder of its own there and then renamed in under its own name, never through a link.
 //   node add.js look    reads one line, {"paths":[…]}, and prints one line, {"add":1,…} (look), or {"add":1,"error":{code,words}}
-import { existsSync, lstatSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+//   node add.js add     reads one line, {"files":[{index,path,key,bytes,how,anyway}]}, and prints one event a line, `done` last
+import { spawn } from "node:child_process";
+import {
+  closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, read, readFileSync, readdirSync, realpathSync, renameSync,
+  rmSync, rmdirSync, statSync, statfsSync, unlinkSync, write
+} from "node:fs";
+import { basename, dirname, extname, join } from "node:path";
+import { promisify } from "node:util";
 import { chainUp, claudeAbove, processTable, readProcesses } from "./chain.js";
 import { dropKey } from "./drop-key.js";
-import { isWhole } from "./dropbox.js";
-import { matchingEpisode, sessionHoldOf } from "./duplicates.js";
+import { cloneFile, cloneIn, isWhole, readThrough } from "./dropbox.js";
+import { matchingEpisode, sessionHoldOf, writeMark } from "./duplicates.js";
 import { ZOOM_HELD, holdsZoom } from "./filing.js";
 import { linksOf } from "./finish.js";
 import { homeRefusal, studioHome } from "./home.js";
@@ -18,9 +25,11 @@ import { sizeText, unlabelled } from "./kinds.js";
 import { isMedia } from "./lib.js";
 import { lengthWords, nameOf, rowKey } from "./library.js";
 import { realOf } from "./places.js";
+import { pinned } from "./reel-kit-state.js";
 import { footageSeconds } from "./reel-kit-hf.js";
-import { cloudFolder, downloadsFolder, dropFolderOf, readSettings, workFolder } from "./settings.js";
-import { readerOf } from "./setup/protocol.js";
+import { isRunning, takeLock } from "./run.js";
+import { cloudFolder, downloadsFolder, dropFolderOf, isLocal, readSettings, runsFolder, settingsFile, workFolder } from "./settings.js";
+import { jsonLine, readerOf } from "./setup/protocol.js";
 import { findPrograms } from "./unedited.js";
 
 /** Deeply frozen: no caller changes a line. */
@@ -275,14 +284,527 @@ export function look(paths, ctx) {
   return { add: 1, videos, items, lines, copy: ADD_WORDS.copyNote };
 }
 
+// --- add: each video whole in the drop folder (5.9) ---
+
+/** What is kept free on the drop folder's disk beyond a copy: 1 GiB. */
+export const ROOM_SPARE = 1024 ** 3;
+/** How often a copy says how far it has got, at most: every 64 MiB, and at its end. */
+export const PROGRESS_BYTES = 64 * 1024 ** 2;
+/** How much a stream copy reads and writes at a time. */
+const CHUNK = 8 * 1024 ** 2;
+const NO_FOLLOW = constants.O_NOFOLLOW ?? 0;
+const readAt = promisify(read);
+const writeAt = promisify(write);
+
+/** A half-made folder's name, `.brimm-adding-<pid>-<n>`: a dotname, so the import, the library and the guide all pass it over (lib.js isMedia). */
+const HALF = /^\.brimm-adding-(\d+)-(\d+)$/;
+/** A run's work folder in runsFolder, for a drop folder in Dropbox: `add-<pid>`. */
+const WORK = /^add-(\d+)$/;
+/** The one name a file has in a half-made folder: `video<ext>`. */
+const HALF_FILE = /^video(\.[^/]*)?$/;
+/** How many names a file may take in the drop folder: its own, then "<stem> 2<ext>" and so on, up to "<stem> 99<ext>". */
+const NAMES = 99;
+/** The code of the error addFiles throws when another add holds adding.lock. */
+const BUSY = "EADDBUSY";
+/** The code of an error of add.js's own: a folder or a file it made is no longer the one it made. */
+const NOT_OURS = "EUNPINNED";
+
+/** A file's device and inode, "<dev>:<ino>". */
+const idOf = (s) => `${s.dev}:${s.ino}`;
+/** An error with the code `code`. */
+const fault = (code) => Object.assign(new Error(code), { code });
+
+/** How far a copy has got, as a row says it: "1.2 of 4.2 GB", both in the unit of the total, each as kinds.js sizeText writes a size. */
+export function partWords(done, total) {
+  const units = ["bytes", "KB", "MB", "GB", "TB"];
+  let u = 0;
+  for (let n = total; n >= 1024 && u < units.length - 1; n /= 1024) u += 1;
+  const number = (bytes) => {
+    const n = bytes / 1024 ** u;
+    return u === 0 ? `${n}` : `${n < 10 ? n.toFixed(1) : Math.round(n)}`;
+  };
+  return `${number(done)} of ${number(total)} ${units[u]}`;
+}
+
+/** The folder at `dir` as add.js writes in it: { dir, id }, its device and inode, when lstat shows a folder and no link at its path; else
+    null (not there, a link, or no folder). */
+function folderAt(dir) {
+  try {
+    const s = lstatSync(dir);
+    return s.isDirectory() ? { dir, id: idOf(s) } : null;
+  } catch (e) {
+    if (coded(e)) return null;
+    throw e;
+  }
+}
+
+/** Run `fn`, letting an error the system gave go: what it was doing is left as it is. */
+const quietly = (fn) => {
+  try {
+    fn();
+  } catch (e) {
+    if (!coded(e)) throw e;
+  }
+};
+
+/** Inside a pin: whether the half-made folder `half` ({ name, id }) is still the folder add.js made, no link. Throws NOT_OURS if not. */
+function checkHalf(half) {
+  const s = lstatSync(half.name);
+  if (!s.isDirectory() || idOf(s) !== half.id) throw fault(NOT_OURS);
+}
+
+/** Inside a pin: whether the file at `name` is still the file add.js made, `id`, a regular file and no link. Throws NOT_OURS if not. */
+function checkMade(name, id) {
+  const s = lstatSync(name);
+  if (!s.isFile() || idOf(s) !== id) throw fault(NOT_OURS);
+}
+
+/** Inside a pin: remove the half-made folder at `path` when lstat shows a folder, not a link, holding only regular files named video<ext>:
+    each is unlinked, if it is still the file looked at, and the folder rmdir'd. Anything else is left. */
+function removeHalf(path) {
+  if (!lstatSync(path).isDirectory()) return;
+  const inside = readdirSync(path).map((name) => [`${path}/${name}`, name, lstatSync(`${path}/${name}`)]);
+  if (!inside.every(([, name, s]) => HALF_FILE.test(name) && s.isFile())) return;
+  for (const [at, , s] of inside) {
+    checkMade(at, idOf(s));
+    unlinkSync(at);
+  }
+  rmdirSync(path);
+}
+
+/** The sweep, at the start of every add: what a run that is no longer running left half-made. In a drop folder of this Mac's own (never one
+    in Dropbox, where none is made: the plan's ruling F9), each `.brimm-adding-<pid>-*` folder whose pid is not running is removed by
+    removeHalf; in runsFolder, each `add-<pid>` folder whose pid is not running has its half-made folders removed the same way, and is then
+    rmdir'd. Nothing else is touched. */
+function sweep(run) {
+  const dead = (pid) => pid !== process.pid && !run.alive(pid);
+  if (run.drop && run.local) {
+    quietly(() =>
+      pinned(run.drop.dir, () => {
+        for (const name of readdirSync(".")) {
+          const m = HALF.exec(name);
+          if (m && dead(Number(m[1]))) quietly(() => removeHalf(name));
+        }
+      }, { root: run.drop.id })
+    );
+  }
+  const runs = folderAt(runsFolder(run.home));
+  if (!runs) return;
+  quietly(() =>
+    pinned(runs.dir, () => {
+      for (const name of readdirSync(".")) {
+        const m = WORK.exec(name);
+        if (!m || !dead(Number(m[1]))) continue;
+        quietly(() => {
+          if (!lstatSync(name).isDirectory()) return;
+          for (const inner of readdirSync(name)) if (HALF.test(inner)) quietly(() => removeHalf(`${name}/${inner}`));
+          rmdirSync(name);
+        });
+      }
+    }, { root: runs.id })
+  );
+}
+
+/** Inside a pin: the first name in the folder the process is in that nothing has: `name` itself, then "<stem> 2<ext>" up to "<stem>
+    99<ext>". lstat, so a link, even one to nothing, takes its name. Throws EEXIST when all are taken. Node has no RENAME_EXCL: a name taken
+    between this look and the rename is the known risk (the plan's Global Constraints). */
+function freeName(name) {
+  const ext = extname(name);
+  const stem = ext ? name.slice(0, -ext.length) : name;
+  for (let n = 1; n <= NAMES; n++) {
+    const candidate = n === 1 ? name : `${stem} ${n}${ext}`;
+    try {
+      lstatSync(candidate);
+    } catch (e) {
+      if (e?.code === "ENOENT") return candidate;
+      throw e;
+    }
+  }
+  throw fault("EEXIST");
+}
+
+/** Inside a pin: a new private half-made folder, `.brimm-adding-<pid>-<n>`, made by mkdirSync (which is exclusive: a name taken is passed
+    over) and looked at: { name, id }. */
+function makeHalf(next) {
+  for (;;) {
+    const name = `.brimm-adding-${process.pid}-${next()}`;
+    try {
+      mkdirSync(name, { mode: 0o700 });
+    } catch (e) {
+      if (e?.code === "EEXIST") continue;
+      throw e;
+    }
+    const s = lstatSync(name);
+    if (!s.isDirectory()) throw fault(NOT_OURS);
+    return { name, id: idOf(s) };
+  }
+}
+
+/** A stream copy of the file at `real` into `to`, a name in the half-made folder `half` of the folder `into` pins: the original is opened
+    O_RDONLY|O_NOFOLLOW and must be `own` (its fstat's device and inode), and the copy is made O_CREAT|O_EXCL|O_NOFOLLOW inside the pin and
+    written through its descriptor after it, to the original's end, so a file that grows is copied whole and its size then tells. `made(s)`
+    is given the new file's fstat once it is made, so that what is removed afterwards is only it. `tell(done)` is called as it goes; `stopping()`
+    is asked between reads. Gives "copied", "stopped", or the failure's code: "changed" (the original is not the one looked at), `readCode` (it
+    could not be read), "room" (the disk filled) or "drop" (the copy could not be written). */
+async function streamCopy({ real, own, into, half, to, made, tell, stopping, readCode }) {
+  let src = null;
+  let dst = null;
+  try {
+    try {
+      src = openSync(real, constants.O_RDONLY | NO_FOLLOW);
+    } catch (e) {
+      if (!coded(e)) throw e;
+      return e.code === "ENOENT" || e.code === "ELOOP" ? "changed" : readCode;
+    }
+    const s = fstatSync(src);
+    if (s.dev !== own.dev || s.ino !== own.ino) return "changed";
+    into(() => {
+      checkHalf(half);
+      dst = openSync(to, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NO_FOLLOW, 0o600);
+      made(fstatSync(dst));
+    });
+    const buffer = Buffer.allocUnsafe(CHUNK);
+    let done = 0;
+    for (;;) {
+      if (stopping()) return "stopped";
+      let got;
+      try {
+        ({ bytesRead: got } = await readAt(src, buffer, 0, CHUNK, null));
+      } catch (e) {
+        if (coded(e)) return readCode;
+        throw e;
+      }
+      if (got === 0) break;
+      for (let at = 0; at < got; ) {
+        try {
+          at += (await writeAt(dst, buffer, at, got - at, null)).bytesWritten;
+        } catch (e) {
+          if (coded(e)) return e.code === "ENOSPC" ? "room" : "drop";
+          throw e;
+        }
+      }
+      done += got;
+      tell(done);
+    }
+    tell(done, true);
+    return "copied";
+  } finally {
+    if (src !== null) closeSync(src);
+    if (dst !== null) closeSync(dst);
+  }
+}
+
+/** Add one file of the request, `file` ({ index, path, key, bytes, how, anyway }), by the steps of plan L2 Task 6, telling the window as it
+    goes. Gives "added", "failed" or "stopped". Copy only: Move (Task 7) is copied for now, and its original left where it is. */
+async function addOne(file, run) {
+  const { ctx, deps, emit } = run;
+  const { index } = file;
+  const failed = (code, words = ADD_WORDS.failed[code]) => {
+    emit({ event: "failed", index, code, words });
+    return "failed";
+  };
+
+  // 1. Look again, as the sheet looked: what look would turn away, a duplicate not added anyway, and a Move its line could not offer.
+  let seen;
+  let real;
+  let own;
+  try {
+    seen = look([file.path], ctx);
+    if (!seen.error) {
+      real = (deps.realpath || realpathSync.native)(file.path);
+      own = statSync(real);
+    }
+  } catch (e) {
+    // Gone since the look, or anything else: nothing is said of it but that it changed, or can't be read.
+    return failed(e?.code === "ENOENT" ? "changed" : "read");
+  }
+  if (seen.error) return failed("drop");
+  const [line] = seen.lines;
+  const [item] = seen.items;
+  if (!line || line.refused || (line.duplicate && !file.anyway) || (file.how === "move" && line.fixed)) return failed("refused", line ? line.note : "");
+  // 2. The file the look saw, at the size it saw: a file still growing is not taken.
+  if (!item || item.key !== file.key || item.bytes !== file.bytes) return failed("changed");
+  if (!run.drop) return failed("drop");
+  const base = run.local ? run.drop : run.workFolder();
+  if (!base) return failed("drop");
+
+  const fromDropbox = line.place === "dropbox";
+  const readCode = fromDropbox ? "dropbox" : "read";
+  const stat = deps.stat || statSync;
+  const whole = deps.isWhole || ((path) => isWhole(path));
+  const sameDisk = () => stat(real).dev === stat(base.dir).dev;
+  const roomy = () => {
+    const s = (deps.statfs || statfsSync)(run.drop.dir);
+    return s.bavail * s.bsize >= file.bytes + ROOM_SPARE;
+  };
+  const every = deps.progressBytes || PROGRESS_BYTES;
+  let saidAt = -1;
+  let saidWords = "";
+  const tell = (done, say, force = false) => {
+    const at = Math.max(0, Math.min(done, file.bytes));
+    const words = say(partWords(at, file.bytes));
+    if (at === saidAt && words === saidWords) return;
+    if (!force && saidAt >= 0 && at < file.bytes && at - saidAt < every) return;
+    [saidAt, saidWords] = [at, words];
+    emit({ event: "progress", index, done: at, total: file.bytes, words });
+  };
+
+  // 3. Room, before a reader starts or a byte is written: a clone of a whole file on the drop folder's own disk needs none.
+  const here = whole(real);
+  if (!(here && sameDisk()) && !roomy()) return failed("room");
+  tell(0, here || !fromDropbox ? ADD_WORDS.adding : ADD_WORDS.bringing);
+
+  // 4. A file not whole here is read through first: Dropbox brings it down, with its own words; any other is being added.
+  if (!here) {
+    const say = fromDropbox ? ADD_WORDS.bringing : ADD_WORDS.adding;
+    const tapped = (program, args, options) => {
+      const child = (deps.spawn || spawn)(program, args, options);
+      let held = "";
+      child.stdout?.on("data", (chunk) => {
+        const lines = (held + chunk).split("\n");
+        held = lines.pop();
+        for (const one of lines) if (/^\s*\d+\s*$/.test(one)) tell(Number(one), say);
+      });
+      return child;
+    };
+    try {
+      await (deps.readAll || readThrough)(real, { spawn: tapped });
+    } catch (e) {
+      return failed(readCode);
+    }
+    if (!whole(real)) return failed(readCode);
+  }
+  // The original is still the file looked at, just before anything is made from it.
+  try {
+    if (idOf(statSync(real)) !== idOf(own)) return failed("changed");
+  } catch (e) {
+    if (!coded(e)) throw e;
+    return failed("changed");
+  }
+
+  // 5-9. Made whole in a private half-made folder, checked, then renamed in (or, for a drop folder in Dropbox, cloned in).
+  const into = (fn) => pinned(base.dir, fn, { root: base.id });
+  const name = basename(real);
+  const to = () => `${half.name}/video${extname(name)}`;
+  let half = null;
+  let made = null;
+  /** What was made and not given over is removed: the file only when it is still the one made, and the folder only when it is empty. */
+  const cleanUp = () => {
+    if (!half) return;
+    quietly(() =>
+      into(() => {
+        checkHalf(half);
+        if (made) {
+          quietly(() => {
+            checkMade(to(), idOf(made));
+            unlinkSync(to());
+          });
+        }
+        rmdirSync(half.name);
+      })
+    );
+    [half, made] = [null, null];
+  };
+  try {
+    into(() => {
+      half = makeHalf(run.next);
+    });
+
+    // 6. A clone on the same disk, into a name that is not there; else, or when the clone fails, a stream copy, once there is room (F8).
+    let copied = false;
+    if (sameDisk()) {
+      try {
+        into(() => {
+          checkHalf(half);
+          try {
+            (deps.clone || cloneFile)(real, to());
+          } finally {
+            quietly(() => {
+              const s = lstatSync(to());
+              if (s.isFile()) made = { dev: s.dev, ino: s.ino };
+            });
+          }
+        });
+        copied = made !== null;
+      } catch (e) {
+        if (e?.code === NOT_OURS || e?.code === "ENOENT") throw e;
+      }
+      if (!copied) {
+        cleanUp();
+        into(() => {
+          half = makeHalf(run.next);
+        });
+        if (!roomy()) {
+          cleanUp();
+          return failed("room");
+        }
+      } else tell(file.bytes, ADD_WORDS.adding, true);
+    }
+    if (!copied) {
+      const ended = await streamCopy({
+        real, own, into, half, to: to(), readCode, stopping: run.stopping,
+        made: (s) => (made = { dev: s.dev, ino: s.ino }),
+        tell: (done, force) => tell(done, ADD_WORDS.adding, force)
+      });
+      if (ended === "stopped") {
+        cleanUp();
+        emit({ event: "stopped", index, words: ADD_WORDS.stopped });
+        return "stopped";
+      }
+      if (ended !== "copied") {
+        cleanUp();
+        return failed(ended);
+      }
+    }
+
+    // 7. The made file, opened with no link followed: still the one made, and of the size the look saw.
+    let size = -1;
+    into(() => {
+      checkHalf(half);
+      const fd = openSync(to(), constants.O_RDONLY | NO_FOLLOW);
+      try {
+        const s = fstatSync(fd);
+        if (idOf(s) !== idOf(made)) throw fault(NOT_OURS);
+        size = s.size;
+      } finally {
+        closeSync(fd);
+      }
+    });
+    if (size !== file.bytes) {
+      cleanUp();
+      return failed("changed");
+    }
+
+    const now = deps.now ? deps.now() : Date.now();
+    let key;
+    if (run.local) {
+      // 8. Added anyway: the mark, on the made file's own inode, which the rename keeps, before the import can see it.
+      if (file.anyway) writeMark(run.home, dropKey(made), { now });
+      // 9. Renamed in under the first free name, and the empty half-made folder removed.
+      into(() => {
+        checkHalf(half);
+        checkMade(to(), idOf(made));
+        const free = freeName(name);
+        renameSync(to(), free);
+        made = null;
+        key = dropKey(lstatSync(free));
+        quietly(() => rmdirSync(half.name));
+      });
+      half = null;
+    } else {
+      // A drop folder in Dropbox: the whole work copy is cloned in under the first free name (dropbox.js cloneIn), the mark keyed by the
+      // clone's own inode, and the work copy then removed.
+      const drop = folderAt(run.drop.dir);
+      if (!drop || drop.id !== run.drop.id) {
+        cleanUp();
+        return failed("drop");
+      }
+      let free = null;
+      pinned(drop.dir, () => {
+        free = freeName(name);
+      }, { root: drop.id });
+      into(() => {
+        checkHalf(half);
+        checkMade(to(), idOf(made));
+      });
+      const at = join(drop.dir, free);
+      (deps.cloneIn || cloneIn)(join(base.dir, to()), at);
+      key = dropKey(lstatSync(at));
+      if (file.anyway) writeMark(run.home, key, { now });
+      cleanUp();
+    }
+    emit({ event: "added", index, key, words: ADD_WORDS.added });
+    return "added";
+  } catch (e) {
+    cleanUp();
+    return failed(e?.code === "ENOSPC" ? "room" : "drop");
+  }
+}
+
+/** Add the files of `request` ({ files: [{ index, path, key, bytes, how, anyway }] }, each `key` and `bytes` look's) to this Mac's drop
+    folder, one after another, telling `emit` of each in add's events (plan L2 Task 6), with `done` last. It first takes adding.lock, in Studio's
+    support folder, so that one add runs at a time (throwing BUSY when another holds it), and sweeps what a dead run left (sweep). Between
+    files, and as it copies, it asks `stopping()`; once it is true, no other file is begun. `ctx` is { home, settings, env, deps }: look's, and
+    `deps.isRunning`, `deps.statfs`, `deps.clone`, `deps.cloneIn`, `deps.readAll`, `deps.spawn`, `deps.progressBytes` and `deps.now` are a
+    test's stand-ins. */
+export async function addFiles(request, ctx, { emit, stopping = () => false } = {}) {
+  const { home, settings } = ctx;
+  const deps = ctx.deps || {};
+  const alive = deps.isRunning || isRunning;
+  const lock = join(dirname(settingsFile(home)), "adding.lock");
+  mkdirSync(dirname(lock), { recursive: true });
+  if (takeLock(lock, alive)) throw fault(BUSY);
+  let n = 0;
+  const run = { ctx, deps, emit, stopping, home, alive, local: isLocal(settings), drop: null, work: null, next: () => (n += 1) };
+  run.workFolder = () => {
+    if (run.work) return run.work;
+    const dir = join(runsFolder(home), `add-${process.pid}`);
+    quietly(() => mkdirSync(dir, { recursive: true, mode: 0o700 }));
+    return (run.work = folderAt(dir));
+  };
+  try {
+    quietly(() => {
+      run.drop = folderAt(dropFolderOf(settings, home));
+    });
+    sweep(run);
+    const counts = { added: 0, failed: 0 };
+    let stopped = false;
+    for (const file of request.files) {
+      if (stopping()) {
+        stopped = true;
+        break;
+      }
+      const outcome = await addOne(file, run);
+      if (outcome === "stopped") {
+        stopped = true;
+        break;
+      }
+      counts[outcome] += 1;
+    }
+    if (run.work) quietly(() => rmdirSync(run.work.dir));
+    emit({ event: "done", added: counts.added, failed: counts.failed, stopped });
+  } finally {
+    quietly(() => {
+      if (readFileSync(lock, "utf8") === String(process.pid)) rmSync(lock, { force: true });
+    });
+  }
+}
+
+/** The files of an add request, each { index, path, key, bytes, how, anyway } and nothing else: null for a line that is no such request. */
+function filesOf(request) {
+  if (!request || !Array.isArray(request.files)) return null;
+  const shaped = (f) =>
+    f !== null && typeof f === "object" && Number.isInteger(f.index) && f.index >= 0 && typeof f.path === "string" && f.path !== "" &&
+    typeof f.key === "string" && Number.isInteger(f.bytes) && f.bytes >= 0 && (f.how === "move" || f.how === "copy") && typeof f.anyway === "boolean";
+  return request.files.every(shaped) ? request.files.map(({ index, path, key, bytes, how, anyway }) => ({ index, path, key, bytes, how, anyway })) : null;
+}
+
+/** `node add.js add` once it may run: reads the request from `stdin` and adds its files (addFiles), each event a line through `say`. A line
+    that is no request adds nothing; settings that cannot be read fail each file with "drop". Resolves to the exit code: 0, or 3 when another
+    add holds adding.lock (nothing is said). */
+async function addCommand(home, { env, stdin, say, deps }) {
+  const files = filesOf(await readerOf(stdin).next());
+  const done = { event: "done", added: 0, failed: 0, stopped: false };
+  if (!files) {
+    say(done);
+    return 0;
+  }
+  const { settings } = readSettings(home);
+  if (!settings) {
+    for (const { index } of files) say({ event: "failed", index, code: "drop", words: ADD_WORDS.failed.drop });
+    say({ ...done, failed: files.length });
+    return 0;
+  }
+  try {
+    await addFiles({ files }, { home, settings, env, deps }, { emit: say });
+    return 0;
+  } catch (e) {
+    if (e?.code === BUSY) return 3;
+    throw e;
+  }
+}
+
 // --- addMain: the command the app runs ---
-
-/** The characters JSON.stringify writes as they are and that some readers take as a line's end (setup/protocol.js emitter). */
-const SEPARATORS = /[\u0085\u2028\u2029]/g;
-
-/** `value` as one line of JSON, U+0085, U+2028 and U+2029 written as JSON's escapes of them, as setup/protocol.js emitter writes an event,
-    so that the app, reading a line at a time, reads one line. (Task 6 exports emitter's own as protocol.js jsonLine; this gives way to it.) */
-const oneLine = (value) => JSON.stringify(value).replace(SEPARATORS, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
 /** Whether add.js runs under Claude Code: `env`'s CLAUDECODE is "1", or a `claude` is above this process in its chain (chain.js), since a
     command can take CLAUDECODE out of its own environment, as loosened.js lockLoosened asks. `deps.ps` and `deps.pid` are a test's stand-ins
@@ -295,16 +817,18 @@ function underClaude(env, deps) {
 
 /** What `node add.js` does: resolves to its exit code. Only the app runs it.
     - Under Claude Code (underClaude) it prints nothing and ends 2.
+    - `add`: reads one line from `stdin`, {"files":[…]}, and adds them (addFiles), printing each event as one line to `stdout`, `done` last,
+      and ends 0; it ends 3, printing nothing, when another add is at work, and 1, with no done, on anything it did not expect.
     - `look`: reads one line from `stdin`, {"paths":[…]}, and prints one line to `stdout`, look's, and ends 0. An error prints
       { add: 1, error: { code, words } } and ends 0: "drop" when the drop folder cannot be reached, "settings" when this Mac's settings cannot
       be read, and "internal" for a line that is no request or anything else that goes wrong, of which nothing is said, on stdout or stderr.
     - A BRIMM_VIDEO_HOME that is not a whole path (home.js homeRefusal), and a command that is not one of add.js's, print the error line
-      ("settings", "internal") and end 2.
+      ("settings", "internal"; nothing for add) and end 2.
     `home` is Studio's home (home.js studioHome of `env` when not given); `deps` are a test's stand-ins, as look takes them. */
 export async function addMain(argv, { home, env = process.env, stdin = process.stdin, stdout = process.stdout, deps = {} } = {}) {
   const say = (value) => {
     try {
-      stdout.write(`${oneLine(value)}\n`);
+      stdout.write(`${jsonLine(value)}\n`);
     } catch (e) {
       // Nothing more can be said: the app has gone.
     }
@@ -314,16 +838,18 @@ export async function addMain(argv, { home, env = process.env, stdin = process.s
   } catch (e) {
     return 2;
   }
+  const command = argv.length === 1 && (argv[0] === "look" || argv[0] === "add") ? argv[0] : null;
   try {
     if (home === undefined && homeRefusal(env)) {
-      say(lookError("settings"));
+      if (command !== "add") say(lookError("settings"));
       return 2;
     }
     const at = home !== undefined ? home : studioHome(env);
-    if (argv.length !== 1 || argv[0] !== "look") {
+    if (!command) {
       say(lookError("internal"));
       return 2;
     }
+    if (command === "add") return await addCommand(at, { env, stdin, say, deps });
     const request = await readerOf(stdin).next();
     const paths = request && Array.isArray(request.paths) && request.paths.every((p) => typeof p === "string") ? request.paths : null;
     if (!paths) {
@@ -338,6 +864,8 @@ export async function addMain(argv, { home, env = process.env, stdin = process.s
     say(look(paths, { home: at, settings, env, deps }));
     return 0;
   } catch (e) {
+    // Of add, nothing is said: an end with no done tells the window its rows did not finish.
+    if (command === "add") return 1;
     say(lookError("internal"));
     return 0;
   }

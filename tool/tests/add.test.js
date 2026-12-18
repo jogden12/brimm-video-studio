@@ -364,8 +364,10 @@ describe("add: each video whole in the drop folder", () => {
     const t = addWorld();
     episodeOf(t, { id: "e-20261206-a10006", day: "06", bytes: 64, seconds: 48 });
     const src = t.put("downloads", "Talk.mov", 64);
+    const note = look([src], t.ctx).lines[0].note;
+    assert.match(note, /^Already in your library as /);
     const refused = await addOn(t, requestFor(t, [src]));
-    assert.deepEqual(refused.events[0], { event: "failed", index: 0, code: "refused", words: "Already in your library as Talk 06" });
+    assert.deepEqual(refused.events[0], { event: "failed", index: 0, code: "refused", words: note });
     assert.deepEqual(readdirSync(t.drop), []);
 
     const marked = [];
@@ -506,12 +508,12 @@ describe("add: each video whole in the drop folder", () => {
       t.put("downloads", "ZZCLIENTZZ notes.txt", 10)
     ];
     const files = paths.map((path, index) => {
-      const s = statSync(path);
+      const s = t.ctx.deps.stat(path);
       return { index, path, key: dropKey(s), bytes: s.size, how: "copy", anyway: false };
     });
     appendFileSync(paths[3], "more");
     const run = await addOn(t, files);
-    assert.ok(run.events.filter((e) => e.event === "added").length >= 3);
+    assert.deepEqual(run.events.map((e) => e.event).filter((e) => e !== "progress"), ["added", "added", "added", "failed", "failed", "done"]);
     assert.ok(!run.out.includes("ZZCLIENTZZ"), run.out);
     assert.ok(!run.err.includes("ZZCLIENTZZ"), run.err);
     assert.ok(!run.out.includes("/"), "no path in any event");

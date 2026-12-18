@@ -132,15 +132,17 @@ export function eventFault(event) {
 /** The characters that JSON.stringify writes as they are and that some readers take as a line's end: U+0085, U+2028 and U+2029. */
 const SEPARATORS = /[\u0085\u2028\u2029]/g;
 
-/** A function that writes one event as one JSON line. It throws on a faulty event before it writes anything. U+0085, U+2028 and
-    U+2029 are written as JSON's escapes of them, the same value, so that a reader that ends a line at one of them (Swift's
-    `FileHandle.bytes.lines` does) still reads one line per event. */
+/** `value` as one line of JSON, with no line feed: U+0085, U+2028 and U+2029 are written as JSON's escapes of them, the same value, so
+    that a reader that ends a line at one of them (Swift's `FileHandle.bytes.lines` does) still reads one line. The line emitter writes, and
+    add.js writes its events with it (they are not the setup protocol's, which eventFault holds emitter to). */
+export const jsonLine = (value) => JSON.stringify(value).replace(SEPARATORS, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
+/** A function that writes one event as one JSON line (jsonLine). It throws on a faulty event before it writes anything. */
 export function emitter(output) {
   return (event) => {
     const fault = eventFault(event);
     if (fault) throw new Error(`The engine made a faulty event. ${fault}`);
-    const line = JSON.stringify(event).replace(SEPARATORS, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
-    output.write(`${line}\n`);
+    output.write(`${jsonLine(event)}\n`);
   };
 }
 
