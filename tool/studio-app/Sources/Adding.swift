@@ -53,8 +53,9 @@ struct AddLine {
     let duplicate: (name: String, show: String?)?
 }
 
-/// What one look says: how many of the paths are videos (the sheet's title), an item for each path (nil for one that is no file, or
-/// a second path to a file already given), the sheet's lines, and the line under them for Copy.
+/// What one look says: how many videos can be added, a duplicate among them and none turned away (the sheet's title; Jason, 18 Dec
+/// 2026), an item for each path (nil for one that is no file, or a second path to a file already given), the sheet's lines, and the
+/// line under them for Copy.
 struct AddLook {
     let videos: Int
     let items: [AddItem?]
@@ -198,7 +199,8 @@ struct AddSheet {
     /// How many videos would be added.
     var count: Int { counted.count }
 
-    /// The sheet's title, for every video look found.
+    /// The sheet's title, for every video look found that can be added, so that it and the button agree once each duplicate is added
+    /// anyway; a drop of only videos turned away reads Add 0 videos in both.
     var title: String { LibraryWords.addTitle(look.videos) }
 
     /// The sheet's button, for the videos that would be added.
