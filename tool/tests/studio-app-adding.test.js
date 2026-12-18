@@ -419,6 +419,59 @@ describe("the Add sheet", { skip: noChecker }, () => {
       assert.ok(ended.rows.every((r) => r.words === "Stopped." && !r.running));
     });
 
+    describe("Stop on a row (Jason, 18 Dec 2026: stop only that add when it's waiting)", () => {
+      const STOP_ALL = "Stop all adding";
+      const STOP = "Stop adding";
+      const stopsOf = (answer) => answer.rows.map((r) => [r.run, r.index, r.stop]);
+
+      it("offers Stop all adding on the running Add's rows, Stop adding on a waiting Add's, and nothing on a row that has ended", () => {
+        assert.deepEqual(stopsOf(queue(["chose", "chose", "chose"])), [
+          [1, 0, STOP_ALL], [1, 1, STOP_ALL],
+          [2, 0, STOP], [2, 1, STOP],
+          [3, 0, STOP], [3, 1, STOP]
+        ]);
+        const added = JSON.stringify({ event: "added", index: 0, key: "5e6f7a8b9c0d", words: "Added" });
+        assert.deepEqual(stopsOf(queue(["chose", `event ${added}`, "chose", "stop 2"])), [
+          [1, 0, null], [1, 1, STOP_ALL],
+          [2, 0, null], [2, 1, null]
+        ]);
+      });
+
+      it("stops only that waiting Add: its rows say Stopped., and the running Add and the other waiting ones go on", () => {
+        const answer = queue(["chose", "chose", "chose", "stop 2"]);
+        assert.equal(answer.running, 1);
+        assert.deepEqual(answer.queued, [3]);
+        assert.equal(answer.adding, true);
+        assert.deepEqual(rowsOf(answer), [
+          [1, 0, WAITING, true], [1, 1, WAITING, true],
+          [2, 0, "Stopped.", false], [2, 1, "Stopped.", false],
+          [3, 0, WAITING, true], [3, 1, WAITING, true]
+        ]);
+        // The running Add was not asked to stop: its end with done starts the next waiting Add, which is not stopped either.
+        const next = queue(["chose", "chose", "chose", "stop 2", `event ${DONE}`, "end", "end 3"]);
+        assert.deepEqual(next.started, [1, 3]);
+        assert.deepEqual(next.said, ["Another add is still finishing. Try again in a moment."]);
+        assert.deepEqual(next.rows.filter((r) => r.run === 3).map((r) => r.words), [
+          "Another add is still finishing. Try again in a moment.",
+          "Another add is still finishing. Try again in a moment."
+        ]);
+      });
+
+      it("stops every Add from the running Add's rows, as Stop adding did before", () => {
+        assert.deepEqual(queue(["chose", "chose", "chose", "stop 1"]), queue(["chose", "chose", "chose", "stop"]));
+        const ended = queue(["chose", "chose", "stop 1", "end 143"]);
+        assert.deepEqual(ended.started, [1]);
+        assert.equal(ended.adding, false);
+        assert.deepEqual(ended.said, []);
+        assert.ok(ended.rows.every((r) => r.words === "Stopped." && !r.running));
+      });
+
+      it("changes nothing for a run that has ended or was never chosen", () => {
+        const base = ["chose", `event ${DONE}`, "end", "chose"];
+        for (const run of ["1", "9"]) assert.deepEqual(queue([...base, `stop ${run}`]), queue(base), run);
+      });
+    });
+
     it("keeps the rows of earlier runs still running or added under a new Add, and lets a failed or stopped one go", () => {
       const added = JSON.stringify({ event: "added", index: 0, key: "5e6f7a8b9c0d", words: "Added" });
       const failed = JSON.stringify({ event: "failed", index: 1, code: "room", words: "Couldn't add it: there isn't room on this Mac." });

@@ -496,11 +496,15 @@ describe("the app's sources", () => {
     for (const words of ["adder = nil", "LibraryLog.added(", "adds.ended(", "startAdd(", "onAddingDone?()"]) assert.ok(ended.includes(words), `addEnded never holds ${words}`);
     assert.ok(ended.indexOf("LibraryLog.added(") < ended.indexOf("adds.ended("), "the log's code is read once the run's events are let go");
     assert.ok(ended.indexOf("adds.ended(") < ended.indexOf("startAdd("), "addEnded starts no queued run");
-    // Each event goes through the queue, and Stop empties the queue before it asks add.js to stop.
+    // Each event goes through the queue, and Stop and quit's stop empties the queue before it asks add.js to stop.
     assert.ok(body(text, "private func addSaid(").includes("adds.took(event, now: clock)"), "add.js's events change no row");
     const stop = body(text, "func stopAdding()");
     assert.ok(stop.indexOf("adds.stopAll()") >= 0 && stop.indexOf("adds.stopAll()") < stop.indexOf(".cancel()"), "stopAdding leaves the queue");
     assert.ok(body(text, "func stopAddingNow()").includes(".stop()"), "stopAddingNow never SIGTERMs add.js");
+    // A row's Stop goes through the queue's stop(run:), and asks add.js to stop only when that stopped the running Add (Jason, 18 Dec
+    // 2026: stop only that add when it's waiting).
+    const row = body(text, "func stopAdding(run: Int)");
+    assert.match(row, /if adds\.stop\(run: run\) == \.all \{\s*adder\?\.cancel\(\)\s*\}/);
     // The drops that waited are made one drop by Adding.swift's rule, which studio-check's drops-flushed runs.
     assert.ok(body(text, "func flushDrops()").includes("dropsFlushed(pendingDrops)"), "flushDrops keeps its own rule");
   });

@@ -493,8 +493,9 @@ describe("the window's words", () => {
       "Quit when done",
       // A row still running when its run ends (plan ruling F11, Task 16): add's line, said by the window too.
       "Stopped.",
-      // Jason's L2b answers (18 Dec 2026): a row add.js has not reached yet.
-      "Waiting to be added"
+      // Jason's L2b answers (18 Dec 2026): a row add.js has not reached yet, and Stop on the running Add's rows.
+      "Waiting to be added",
+      "Stop all adding"
     ];
     for (const line of added) {
       assert.ok(window.includes(line), line);
@@ -1050,7 +1051,7 @@ describe("the window's code", () => {
     assert.doesNotMatch(entry, /view\.count\.map|if let count = view\.count/);
   });
 
-  it("draws the rows being added first in In progress and All, each with a plain tile, its name, its words and Stop adding while running (plan L2 Task 16)", () => {
+  it("draws the rows being added first in In progress and All, each with a plain tile, its name, its words and its Stop while running (plan L2 Task 16; Jason, 18 Dec 2026)", () => {
     const views = codeOf(swiftSource("LibraryViews.swift"));
     const list = topLevel(views, "struct LibraryListPane");
     assert.match(list, /addingShown\(model\.adding, list: model\.libraryState\.list, now: /);
@@ -1064,7 +1065,10 @@ describe("the window's code", () => {
     assert.match(row, /Tile\(tile: nil, chosen: false\)/);
     assert.match(row, /Text\(row\.name\)\.font\(LibraryFont\.uiMedium\)/);
     assert.match(row, /Text\(row\.words\)\.font\(LibraryFont\.small\)/);
-    assert.match(row, /if row\.running \{\s*LibraryButton\(model: model, words: LibraryWords\.stopAdding\) \{ model\.stopAdding\(\) \}/);
+    // Its Stop's words are the queue's (stopWords: Stop all adding on the running Add's rows, Stop adding on a waiting one's), and it
+    // stops by the row's own run.
+    assert.match(row, /if let words = model\.adds\.stopWords\(row\) \{\s*LibraryButton\(model: model, words: words\) \{ model\.stopAdding\(run: row\.run\) \}/);
+    assert.doesNotMatch(row, /LibraryWords\.stop(Adding|All)\b|model\.stopAdding\(\)/);
     assert.doesNotMatch(row, /LibraryFont\.(heading|name)\b/);
     // The model takes an added row away once listed or after a minute, so the list is drawn again.
     assert.match(member(codeOf(swiftSource("AppModel.swift")), "    private func libraryTick()"), /addingShown\(adding, list: libraryState\.list, now: clock\)/);
