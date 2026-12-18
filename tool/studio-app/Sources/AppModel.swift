@@ -27,12 +27,12 @@ private func stopBackgroundJob(app: String, fake: Bool, environment: [String: St
 }
 
 /// The checkout the app's own `settings.js show` says Studio runs from (checkoutOf), run with the app's own node, or nil when show
-/// fails or does not say it (design 5.5, "The app learns that path from its own copy's settings.js show"). It waits for the run, so it
-/// is never called on the main thread.
-private func learnedCheckout(app: String, environment: [String: String]) -> String? {
-    guard let command = toolCommand(app: app, script: "settings.js", arguments: ["show"]) else { return nil }
+/// fails or does not say it (design 5.5, "The app learns that path from its own copy's settings.js show"), with show's exit status
+/// (-1 when no command could be made). It waits for the run, so it is never called on the main thread.
+private func learnedCheckout(app: String, environment: [String: String]) -> (checkout: String?, status: Int) {
+    guard let command = toolCommand(app: app, script: "settings.js", arguments: ["show"]) else { return (nil, -1) }
     let ran = runToEnd(command, environment: environment, limit: 30)
-    return ran.status == 0 ? checkoutOf(show: ran.out) : nil
+    return (ran.status == 0 ? checkoutOf(show: ran.out) : nil, Int(ran.status))
 }
 
 /// The windows' model. It is made, used and changed on the main thread only.
@@ -80,11 +80,9 @@ final class AppModel: ObservableObject {
     /// True while a row's command runs: a second is not started under it.
     private var rowRunning = false
     /// On the Mac Studio, marked for development, the checkout its settings name, which every edit.js command the window runs comes from
-    /// (design 5.5, studioCommand), learned once, before the first look, from the app's own `settings.js show`; nil on any other Mac, or
-    /// when show did not say it, and then the window runs the app's own copy.
+    /// (design 5.5, studioCommand), learned before a look from the app's own `settings.js show`, and asked again at each look until it is
+    /// known; nil on any other Mac, or while show has not said it, and then the window runs the app's own copy.
     private var checkout: String?
-    /// Whether the checkout has been asked for: only once.
-    private var checkoutAsked = false
     /// The library's own timer, which asks the clock twice a second whether a look is due.
     private var libraryTimer: Timer?
     /// The longest one look of the library may take, in seconds.
@@ -651,19 +649,23 @@ final class AppModel: ObservableObject {
         let began = clock
         let limit = libraryLimit
         let app = self.app
-        // The Mac Studio's checkout is learned before the first look, off the main thread as the look is; the look then runs from it.
-        let learn = !checkoutAsked && state.failure?.code == "dev"
-        checkoutAsked = true
-        let known = checkout
+        // The Mac Studio's checkout is learned before a look, off the main thread as the look is, and asked again at each look until it
+        // is known, so that one failed show never leaves the window on the app's own copy; the look then runs from it.
+        let learn = checkout == nil && state.failure?.code == "dev"
         refresh.started(now: began)
         DispatchQueue.global().async { [weak self] in
-            let from = learn ? learnedCheckout(app: app, environment: environment) : known
+            let learned: (checkout: String?, status: Int) = learn ? learnedCheckout(app: app, environment: environment) : (nil, 0)
+            let from = learned.checkout
             let command = learn ? studioCommand(app: app, checkout: from, words: ["library"]) ?? own : own
             let ran = runToEnd(command, environment: environment, limit: limit)
             let read = readLibrary(lastLine(ran.out))
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                if learn { self.checkout = from }
+                if learn, let from {
+                    self.checkout = from
+                } else if learn {
+                    LibraryLog.unlearned(status: learned.status)
+                }
                 self.refresh.finished(now: self.clock)
                 let made = lookOutcome(read)
                 LibraryLog.looked(seconds: self.clock - began, rows: made.rows, outcome: made.outcome, status: Int(ran.status))

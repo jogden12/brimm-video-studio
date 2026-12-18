@@ -7756,7 +7756,8 @@ const libraryLine = (fields) => JSON.stringify({ library: 1, ...fields });
     the number of rows in it. `update.ready` is whether a restart would update this Mac (design 5.6): upkeep's record notes a build newer than
     the one it runs, by upkeep-record.js's own rule (updateReady), so never on a dev Mac. `places` are the other places on this Mac
     (placesHere), each with the number of its items. `studio.commit` is, on a Mac marked for development (the Mac Studio, design 5.5), the
-    commit of the checkout its settings name, as git says it (checkoutCommit), and null on any other Mac. Its errors, each in library.js
+    commit of the checkout its settings name, as git says it, when this edit.js is that checkout's own (checkoutCommit), and null on any
+    other Mac. Its errors, each in library.js
     WORDS: `dropbox` when BRIMM Video's folder is not where the settings say (settings.js rootGone), `episodes` when Episodes is there but cannot
     be listed; runMain gives `settings` and `internal`. `library fetch <key>` brings one record still arriving down (libraryFetch), and
     replies as any command does under --json; `library places …` lists one other place, or opens a project of HyperFrames' (libraryPlaces).
@@ -7813,14 +7814,26 @@ async function libraryCommand(ctx, rest) {
 }
 
 /** The longest git may take to say the checkout's commit for the library's foot, in milliseconds: it reads one file, and the library is
-    looked at again every few seconds. */
+    looked at again every minute, and at once on a change. */
 const COMMIT_MS = 5000;
+
+/** Whether two paths name one folder, each followed through its links; false when either cannot be. */
+function sameFolder(a, b) {
+  try {
+    return realpathSync(a) === realpathSync(b);
+  } catch {
+    return false;
+  }
+}
 
 /** The commit of the checkout this Mac's settings name (`checkout`, the folder its launch agent and the window run from on the Mac
     Studio, library window design 5.5), as `git -C <checkout> rev-parse --short=8 HEAD` says it through this Mac's program runner
-    (ctx.deps.run), for the library's foot: "Mac Studio · checkout 987decd0". Null when git fails, runs out of time, cannot be started,
-    or says anything but a commit, whose words are never passed on. */
+    (ctx.deps.run), for the library's foot: "Mac Studio · checkout 987decd0". Null when this edit.js is not that checkout's own
+    (thisCheckout): the window did not route its run there (it could not learn the checkout), so the foot names no checkout rather than
+    one whose code is not in use. Null too when git fails, runs out of time, cannot be started, or says anything but a commit, whose words
+    are never passed on. */
 async function checkoutCommit(ctx) {
+  if (!sameFolder(thisCheckout(), ctx.settings.checkout)) return null;
   try {
     const ran = await (ctx.deps.run || runProgram)("/usr/bin/git", ["-C", ctx.settings.checkout, "rev-parse", "--short=8", "HEAD"], { limit: COMMIT_MS, out: 100 });
     const commit = String(ran.stdout || "").trim();

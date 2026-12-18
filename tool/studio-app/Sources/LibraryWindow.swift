@@ -168,6 +168,12 @@ enum LibraryLog {
         libraryLogger.log("list \(verb, privacy: .public): \(seconds, format: .fixed(precision: 2), privacy: .public) s, \(rows, privacy: .public) rows, exit \(status, privacy: .public)")
     }
 
+    /// A `settings.js show` on the development Mac that did not give the checkout (design 5.5): its exit status (-1 when it could not be
+    /// run). That look, and every run until a later look learns it, uses the app's own copy.
+    static func unlearned(status: Int) {
+        libraryLogger.log("checkout not learned: the app's own copy runs, exit \(status, privacy: .public)")
+    }
+
     /// One run of a row's command, named by runVerb: how long it took, its reply's code (-1 for no reply) and node's exit status.
     static func ran(verb: String, seconds: Double, code: Int, status: Int) {
         libraryLogger.log("run \(verb, privacy: .public): \(seconds, format: .fixed(precision: 2), privacy: .public) s, code \(code, privacy: .public), exit \(status, privacy: .public)")
