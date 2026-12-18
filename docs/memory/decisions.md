@@ -327,6 +327,8 @@ The design is `docs/superpowers/specs/2026-12-16-library-window-design.md`, the 
 - **Every dated folder of BRIMM VIDEO MacBook reads "Video, <day>"**, as the spec's example gives; only Zoom Video Transfer's read "Zoom call, <day>". If Jason's MacBook's transcript tool also takes Zoom calls, its words are his to choose.
 - **A place item's `action` is the bare run array** (`["library", "places", "hyperframes", "open", "<key>", "--json"]`), unlike a row's action object with its label: the window gives it the approved label "Open in HyperFrames" itself, and `placeMayRun` pins the array to that item's own key before `allowedRun` is asked. Both sides agree, and `tests/edit-library-places.test.js` and `studio-check` hold them to it.
 
+- **Jason's answer on L1c** (17 Dec, in chat: "yes"): the 10 new lines are approved word for word: the seven place lines (Transcript tool, Test recordings, "Zoom call, <day>", "Video, <day>", "Test recording, <day>", "Other places are shown only in the library window.", "That project is no longer in HyperFrames' projects folder.") and the foot's "Mac Studio · checkout <commit>", "A new version is ready" and "Restart to update". The replies list also gains busy.js's two update lines, which Studio already says. L1c is pushed with a PR stacked on L1a's.
+
 ## How the work is done
 
 - **Every by-hand step goes on the Studio By-Hand Checks page** (Jason, 2026-10-28), and **Claude runs every Terminal step it can reach** (Jason, 2026-11-02, after placeholders broke nearly every step). Jason is asked only for what needs a person, one plain instruction at a time, with nothing to edit or paste. Why: he follows the steps at the Mac, away from the chat.
