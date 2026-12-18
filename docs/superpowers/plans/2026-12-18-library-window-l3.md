@@ -878,6 +878,8 @@ These tests pin the join, so they are expected to pass at once. A failure is a b
 
 ## Jason's open calls (asked in L3a's PR)
 
+**Answered 18 Dec 2026 (Jason, in chat):** A, at their hand-off (the default); B, one file in Dropbox (the default); C, sessions only (the default); build agent per task, in lanes. D and E stand as written and are said again in each PR and at the release.
+
 - **A. Backfill.** Should recordings imported before L3, sessions among them, go up now? The default is no: they go at their hand-off, as today's videos do, and from L3 an old session goes at its hand-off too (call 1). Say if an old session should instead stay on the Mac after its hand-off.
 - **B. Where the word lives.** One file in Dropbox (the default), or a per-Mac setting like the training gate, which means a write on each Mac every 90 days?
 - **C. Online-only on the other Macs.** Only sessions (the default), or every video's original?
