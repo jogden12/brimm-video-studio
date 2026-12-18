@@ -340,17 +340,25 @@ describe("the Mac Studio's routing (design 5.5)", { skip: noChecker }, () => {
     }
   });
 
-  it("runs edit.js from the checkout with the app's own node on a Mac whose checkout is known, and the app's own edit.js otherwise", () => {
+  it("runs edit.js from the checkout with the app's own node on the development Mac, nothing there while its checkout is unknown, and the app's own edit.js on a laptop", () => {
     const words = ["which", "v20261212-1530-c3", "--copy-only", "--json"];
-    assert.deepEqual(ask("studio-command", "", [APP, CHECKOUT, ...words]), { program: NODE, arguments: [`${CHECKOUT}/tool/edit.js`, ...words] });
-    assert.deepEqual(ask("studio-command", "", [APP, CHECKOUT, "library"]), { program: NODE, arguments: [`${CHECKOUT}/tool/edit.js`, "library"] });
+    assert.deepEqual(ask("studio-command", "", [APP, "dev", CHECKOUT, ...words]), { program: NODE, arguments: [`${CHECKOUT}/tool/edit.js`, ...words] });
+    assert.deepEqual(ask("studio-command", "", [APP, "dev", CHECKOUT, "library"]), { program: NODE, arguments: [`${CHECKOUT}/tool/edit.js`, "library"] });
     const own = { program: NODE, arguments: [`${APP}/Contents/Resources/Studio/tool/edit.js`, "library"] };
-    assert.deepEqual(ask("studio-command", "", [APP, "none", "library"]), own);
-    // A checkout that is not a whole path is no checkout.
-    assert.deepEqual(ask("studio-command", "", [APP, "Claude Code/brimm-video-studio", "library"]), own);
+    assert.deepEqual(ask("studio-command", "", [APP, "laptop", "none", "library"]), own);
+    // On the development Mac, while its checkout is not known, nothing runs: never the app's own copy there (design 5.5), for a look,
+    // a row's button, a place's listing or its Open.
+    for (const run of [["library"], words, ["app", "v20261212-1530-c3", "--json"], ["library", "places", "tests"], ["library", "places", "hyperframes", "open", "k1", "--json"], ["guide", "drop", "--json"]]) {
+      assert.equal(ask("studio-command", "", [APP, "dev", "none", ...run]), null, run.join(" "));
+    }
+    // A checkout that is not a whole path is no checkout: on the development Mac, nothing runs; on a laptop, its own copy.
+    assert.equal(ask("studio-command", "", [APP, "dev", "Claude Code/brimm-video-studio", "library"]), null);
+    assert.deepEqual(ask("studio-command", "", [APP, "laptop", "Claude Code/brimm-video-studio", "library"]), own);
+    // A laptop never learns a checkout, and runs its own copy whatever it is given.
+    assert.deepEqual(ask("studio-command", "", [APP, "laptop", CHECKOUT, "library"]), own);
     // An app the engine could not run from gives no command, checkout or none.
-    assert.equal(ask("studio-command", "", ["/Volumes/a:b/BRIMM Video Studio.app", CHECKOUT, "library"]), null);
-    assert.equal(ask("studio-command", "", ["Applications/BRIMM Video Studio.app", "none", "library"]), null);
+    assert.equal(ask("studio-command", "", ["/Volumes/a:b/BRIMM Video Studio.app", "dev", CHECKOUT, "library"]), null);
+    assert.equal(ask("studio-command", "", ["Applications/BRIMM Video Studio.app", "laptop", "none", "library"]), null);
   });
 
   it("the window runs every edit.js command through studioCommand, and asks settings.js show for the checkout only on the development Mac", () => {
@@ -360,7 +368,16 @@ describe("the Mac Studio's routing (design 5.5)", { skip: noChecker }, () => {
     assert.equal((model.match(/studioCommand\(/g) || []).length >= 4, true, "the look, a row's run, a place's list and the look's learned checkout");
     // The checkout is learned on the Mac the dev refusal leads to the library on (Flow.swift), and only there: asked again at each
     // look until it is known, so that one failed show never leaves the window on the app's own copy for the rest of its session.
-    assert.match(model, /let learn = checkout == nil && state\.failure\?\.code == "dev"/);
+    assert.match(model, /private var onDevMac: Bool \{ state\.failure\?\.code == "dev" \}/);
+    assert.match(model, /let learn = dev && checkout == nil/);
+    // Every command the window runs is made knowing whether this is the development Mac, so that none falls back to the app's own copy
+    // there; and the look has no fallback of its own.
+    const calls = model.match(/studioCommand\([^)]*\)/g) || [];
+    assert.equal(calls.length >= 4, true);
+    for (const call of calls) assert.match(call, /dev: (dev|onDevMac),/, call);
+    assert.equal(/\?\? own/.test(model), false, "no look falls back to the app's own copy");
+    // A look that could not learn the checkout runs nothing, and the foot says the look failed, in its approved words.
+    assert.match(model, /self\.libraryState\.lookFailed\(\)/);
     assert.equal(model.includes("checkoutAsked"), false, "nothing marks the checkout asked before it is known");
     assert.equal((model.match(/learnedCheckout\(app: app,/g) || []).length, 1, "settings.js show is asked from one place");
     // A show that did not give the checkout is logged, with its exit status only.
@@ -886,8 +903,8 @@ describe("the window's code", () => {
 
   it("runs edit.js through studioCommand off the main thread, only what allowedRun lets it, and copies through say", () => {
     const model = codeOf(swiftSource("AppModel.swift"));
-    assert.match(model, /studioCommand\(app: [^,]+, checkout: [^,]+, words: \["library"\]\)/);
-    assert.match(model, /studioCommand\(app: [^,]+, checkout: checkout, words: words\)/);
+    assert.match(model, /studioCommand\(app: [^,]+, dev: [^,]+, checkout: [^,]+, words: \["library"\]\)/);
+    assert.match(model, /studioCommand\(app: [^,]+, dev: onDevMac, checkout: checkout, words: words\)/);
     assert.match(member(model, "    func run(_ action: LibraryAction"), /allowedRun\(/);
     assert.match(member(model, "    private func runAllowed("), /DispatchQueue\.global\(\)\.async/);
     assert.match(member(model, "    private func libraryLook("), /DispatchQueue\.global\(\)\.async/);
@@ -1254,24 +1271,48 @@ describe("the other places", { skip: noChecker }, () => {
     assert.deepEqual(shown(lineOf("layout-a.json")).places, []);
   });
 
-  /** What the window runs to list a place at each `next` among `steps`: "choose <view>", "looked", "next", "ended <place>". */
+  /** What the window runs to list a place at each `next` among `steps`: "choose <view> [count]" (its count in the line, none when
+   * absent), "looked [count]" (a look ended, with the open place's count in its line), "again" (Look again), "next <seconds> [hidden]"
+   * (the window's tick at that time, seen or hidden) and "ended <place>". */
   const placeRuns = (...steps) => ask("library-place-runs", "", steps);
+  const LIST = (id) => ["library", "places", id];
 
-  it("lists a place only while it is open: when it is chosen and after each look, one run at a time", () => {
-    // Nothing is listed while a view of videos is open, whatever the looks.
-    assert.deepEqual(placeRuns("next", "looked", "next", "choose waiting", "looked", "next"), [null, null, null]);
-    // Choosing a place lists it once; a look while it is open lists it again, once the run before has ended.
-    assert.deepEqual(placeRuns("choose place:hyperframes", "next", "next", "looked", "next", "ended hyperframes", "next", "next"), [
-      ["library", "places", "hyperframes"],
-      null,
-      null,
-      ["library", "places", "hyperframes"],
-      null,
-    ]);
-    // Choosing another view closes the place: a look lists nothing, and a run that ends after it shows nothing.
-    assert.deepEqual(placeRuns("choose place:transcripts", "next", "choose all", "ended transcripts", "looked", "next"), [["library", "places", "transcripts"], null]);
+  it("lists a place only while it is open, as it is chosen, one run at a time", () => {
+    // Nothing is listed while a view of videos is open, whatever the looks and ticks.
+    assert.deepEqual(placeRuns("next 0", "looked", "next 1", "choose waiting", "looked 3", "next 100"), [null, null, null]);
+    // Choosing a place lists it once; no second run starts under the first.
+    assert.deepEqual(placeRuns("choose place:hyperframes 3", "next 0", "next 1", "ended hyperframes", "next 2"), [LIST("hyperframes"), null, null]);
+    // Choosing another view closes the place: nothing more is listed, and a run that ends after it shows nothing.
+    assert.deepEqual(placeRuns("choose place:transcripts 1", "next 0", "choose all", "ended transcripts", "looked 2", "next 70"), [LIST("transcripts"), null]);
     // A place it does not know is never listed.
-    assert.deepEqual(placeRuns("choose place:downloads", "next", "looked", "next"), [null, null]);
+    assert.deepEqual(placeRuns("choose place:downloads 1", "next 0", "looked 2", "next 70"), [null, null]);
+  });
+
+  it("lists an open place again after a look only when its count in the line changed, never for a look alone", () => {
+    // Looks whose count is the same, as FSEvents asks for during an import, list nothing: Test recordings are not probed again.
+    assert.deepEqual(placeRuns("choose place:tests 2", "next 0", "ended tests", "looked 2", "next 2", "looked 2", "next 4", "looked 2", "next 6"), [LIST("tests"), null, null, null]);
+    // A count that changed lists it once, after the run before has ended.
+    assert.deepEqual(placeRuns("choose place:tests 2", "next 0", "looked 3", "next 1", "ended tests", "next 2", "next 3"), [LIST("tests"), null, LIST("tests"), null]);
+    // A place that left the line counts as changed; so does one that came back.
+    assert.deepEqual(placeRuns("choose place:hyperframes 3", "next 0", "ended hyperframes", "looked", "next 2", "ended hyperframes", "looked 3", "next 4"), [LIST("hyperframes"), LIST("hyperframes"), LIST("hyperframes")]);
+    // A place chosen with no count in the line is listed again once the line gives one.
+    assert.deepEqual(placeRuns("choose place:transcripts", "next 0", "ended transcripts", "looked", "next 2", "looked 1", "next 4"), [LIST("transcripts"), null, LIST("transcripts")]);
+  });
+
+  it("never lists a place for a look while the window is hidden: a changed count waits until it can be seen", () => {
+    assert.deepEqual(placeRuns("choose place:tests 2", "next 0", "ended tests", "looked 2", "next 2 hidden", "looked 3", "next 4 hidden", "next 70 hidden", "next 200 hidden", "next 201"), [LIST("tests"), null, null, null, null, LIST("tests")]);
+  });
+
+  it("lists an open place again at most once every 60 s while the window can be seen, and never so while it is hidden", () => {
+    assert.deepEqual(placeRuns("choose place:transcripts 1", "next 0", "ended transcripts", "next 30", "next 59", "next 60 hidden", "next 61", "ended transcripts", "next 100", "next 120", "next 121"), [
+      LIST("transcripts"), null, null, null, LIST("transcripts"), null, null, LIST("transcripts"),
+    ]);
+  });
+
+  it("lists an open place again on Look again, at once, seen or hidden", () => {
+    assert.deepEqual(placeRuns("choose place:hyperframes 3", "next 0", "ended hyperframes", "next 1", "again", "next 2", "ended hyperframes", "again", "next 3 hidden"), [LIST("hyperframes"), null, LIST("hyperframes"), LIST("hyperframes")]);
+    // Look again with no place open lists nothing.
+    assert.deepEqual(placeRuns("choose waiting", "again", "next 0"), [null]);
   });
 });
 
@@ -1330,13 +1371,19 @@ describe("the window's code for the other places", () => {
     const look = member(model, "    private func placeLook(");
     assert.match(look, /places\.due/);
     assert.match(look, /placeCommand\(/);
-    assert.match(look, /studioCommand\(app: app, checkout: checkout, words: words\)/);
+    assert.match(look, /studioCommand\(app: app, dev: onDevMac, checkout: checkout, words: words\)/);
+    assert.match(look, /places\.due\(now: clock, visible: libraryVisible\)/);
+    assert.match(look, /places\.started\(place, now: /);
     assert.match(look, /DispatchQueue\.global\(\)\.async/);
     assert.match(look, /runToEnd\(command, environment: environment, limit: /);
     assert.match(look, /readPlace\(/);
-    assert.match(member(model, "    func choose(view id: String)"), /places\.choose\(id\)/);
     assert.match(member(model, "    func choose(view id: String)"), /placeLook\(\)/);
-    assert.match(member(model, "    private func libraryLook("), /self\.places\.looked\(\)/);
+    // A look lists the open place again only when its count in the line changed; Look again lists it; the tick lists it at most every
+    // 60 s while the window can be seen.
+    assert.match(member(model, "    private func libraryLook("), /self\.places\.looked\(count: placeCount\(self\.libraryState\.list, place: self\.places\.open\)\)/);
+    assert.match(member(model, "    func lookAgain("), /places\.again\(\)/);
+    assert.match(member(model, "    private func libraryTick("), /placeLook\(\)/);
+    assert.match(member(model, "    func choose(view id: String)"), /places\.choose\(id, count: placeCount\(libraryState\.list, place: placeOf\(view: id\)\)\)/);
     const open = member(model, "    func runPlace(");
     assert.match(open, /allowedRun\(/);
     assert.match(open, /runAllowed\(/);
