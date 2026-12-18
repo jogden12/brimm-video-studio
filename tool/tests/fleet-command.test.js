@@ -6,6 +6,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { WORD_WORDS, wordFile } from "../dropbox-word.js";
 import { CHECKS } from "../health-status.js";
 import { settingsFile, writeSettings } from "../settings.js";
 import { command, STATUS_MAX_BYTES } from "../studio-app/fleet.js";
@@ -51,6 +52,13 @@ const deps = {
   }
 };
 
+/** Jason's Dropbox word, given at `at` (NOW unless a test gives another), written into the made-up BRIMM Video as dropbox-word.js
+    writes it: so that a test that pins the whole report reads it with no note (the plan's ruling F3: the test's own clock). */
+const giveWord = (at = "2026-12-08T12:00:00Z") => {
+  mkdirSync(join(root, ".studio-checks"), { recursive: true });
+  writeFileSync(wordFile(root), `${JSON.stringify({ version: 1, given: true, aiOff: true, onlySallieAndJason: true, at }, null, 2)}\n`);
+};
+
 // Each test starts from the same world: the list, the releases, the appcast and both Macs' status files, and nothing else.
 beforeEach(() => {
   rmSync(rel, { recursive: true, force: true });
@@ -69,6 +77,7 @@ describe("fleet.js's report", () => {
   it("holds promotion to the lowest of the get-studio.sh beside it, the world's unless a stand-in's is given", async () => {
     const args = ["--json", "--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")];
     const later = { ...deps, now: NOW + 2 * 3600000 };
+    giveWord();
     // The world's lowest is build 6: build 6, proved and a day old, is ready.
     const world = lowestOf(readFileSync(join(TOOL_CHECKOUT, "tool", "studio-app", "get-studio.sh"), "utf8"));
     assert.equal(world, 6, "get-studio.sh's lowest");
@@ -83,6 +92,7 @@ describe("fleet.js's report", () => {
     assert.ok(!read.some((p) => p.endsWith("get-studio.sh")), "get-studio.sh is not read through the reads of the releases and status files");
   });
   it("prints the lines, and --json the same report", async () => {
+    giveWord();
     const r = await command(["--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")], deps);
     assert.equal(r.status, 0);
     assert.equal(r.text, ["Jason's MacBook: healthy, build 6.", "Sallie's laptop: healthy, build 5.", "Build 6 waits for: the day after it was published (from 2026-12-08T13)."].join("\n") + "\n");
@@ -131,6 +141,7 @@ describe("fleet.js's report", () => {
   it("reads a status file with the advisory checks and one from a laptop on build 10 without them, and tells the kit without holding promotion", async () => {
     const args = ["--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")];
     const later = { ...deps, now: Date.UTC(2026, 11, 15, 14), lowest: 1 };
+    giveWord();
     writeFileSync(join(root, ".studio-status", "jason-s-macbook.json"), `${JSON.stringify(status({ written: "2026-12-15T13", checks: { ...status().checks, design: "ok", kit: "fail:behind" } }), null, 2)}\n`);
     copyFileSync(BUILD_10_FILE, join(root, ".studio-status", "sallie-s-laptop.json"));
     assert.equal((await command(args, later)).text, ["Jason's MacBook: healthy, build 6. Note: kit behind.", "Sallie's laptop: healthy, build 10.", "Build 6 is ready to promote."].join("\n") + "\n");
@@ -167,6 +178,7 @@ describe("fleet.js's report", () => {
     assert.deepEqual(r.text.split("\n").slice(0, 2), ["Jason's MacBook: unhealthy: its status file cannot be read.", "Sallie's laptop: unhealthy: its status file cannot be read."]);
   });
   it("says shipped.json cannot be used when it is not JSON, in place of promotion's line, and --json carries the fault", async () => {
+    giveWord();
     writeFileSync(join(rel, "shipped.json"), "{ not json");
     const args = ["--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")];
     const r = await command(args, deps);
@@ -177,6 +189,7 @@ describe("fleet.js's report", () => {
     assert.equal(j.promote, null);
   });
   it("says shipped.json cannot be used when it fails shippedFault", async () => {
+    giveWord();
     const wrong = { version: 2, releases: SHIPPED };
     writeFileSync(join(rel, "shipped.json"), JSON.stringify(wrong));
     const r = await command(["--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")], deps);
@@ -184,6 +197,7 @@ describe("fleet.js's report", () => {
     assert.equal(r.text.split("\n").at(-2), `shipped.json in the releases folder cannot be used: ${shippedFault(wrong)}`);
   });
   it("counts no shipped.json as nothing released yet, not as a fault", async () => {
+    giveWord();
     rmSync(join(rel, "shipped.json"));
     const args = ["--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")];
     const r = await command(args, deps);
@@ -227,6 +241,45 @@ describe("fleet.js's report", () => {
       const r = await command(["--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")], deps);
       assert.equal(r.text.split("\n")[0], "The update feed could not be read, so which build is newest is not known.");
     }
+  });
+  it("notes once, after the Macs, that Jason's Dropbox check has not been given when BRIMM Video holds no word", async () => {
+    const r = await command(["--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")], deps);
+    assert.equal(r.status, 0);
+    assert.equal(r.text, ["Jason's MacBook: healthy, build 6.", "Sallie's laptop: healthy, build 5.", "Note: Jason's Dropbox check has not been given; recordings stay on each Mac.", "Build 6 waits for: the day after it was published (from 2026-12-08T13)."].join("\n") + "\n");
+    assert.equal(r.text.split(WORD_WORDS.noteNone).length - 1, 1, "noteNone once");
+  });
+  it("notes the word as it stands at the report's time: due in so many days, lapsed, not given when it can't be read, and nothing when current", async () => {
+    const args = ["--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")];
+    const noteOf = async (over = deps) => (await command(args, over)).text.split("\n")[2];
+    giveWord("2026-09-19T12:00:00Z");
+    assert.equal(await noteOf(), "Note: Jason's Dropbox check lapses in 10 days.");
+    giveWord("2026-09-10T12:00:00Z");
+    assert.equal(await noteOf(), "Note: Jason's Dropbox check lapses in 1 day.");
+    giveWord("2026-09-01T12:00:00Z");
+    assert.equal(await noteOf(), "Note: Jason's Dropbox check has lapsed; recordings stay on each Mac.");
+    giveWord("2026-12-09T12:00:00Z");
+    assert.equal(await noteOf(), WORD_WORDS.noteNone, "a word from the future counts as not given");
+    giveWord();
+    assert.equal(await noteOf({ ...deps, isWhole: (p) => p !== wordFile(root) }), WORD_WORDS.noteNone, "a word not whole on this Mac counts as not given");
+    writeFileSync(join(root, ".studio-checks", "dropbox-word (Jason's conflicted copy 2026-12-08).json"), "{}");
+    assert.equal(await noteOf(), WORD_WORDS.noteNone, "a conflicted copy beside it counts as not given");
+    rmSync(join(root, ".studio-checks"), { recursive: true });
+    giveWord();
+    assert.equal(await noteOf(), "Build 6 waits for: the day after it was published (from 2026-12-08T13).");
+  });
+  it("never carries the word's note in --json or canary, which give what they gave before it", async () => {
+    const args = ["--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")];
+    const before = (await command(["--json", ...args], deps)).text;
+    const j = JSON.parse(before);
+    assert.deepEqual(Object.keys(j), ["feedRead", "shippedFault", "macs", "promote"]);
+    assert.equal(/Dropbox/.test(before), false);
+    giveWord();
+    assert.equal((await command(["--json", ...args], deps)).text, before, "--json is the same with the word given or not");
+    rmSync(join(root, ".studio-checks"), { recursive: true });
+    const canary = ["canary", "--build", "6", "--commit", "b".repeat(40), "--published", "2026-12-07T13:30:00.000Z", "--releases", rel, "--root", root];
+    assert.deepEqual(await command(canary, deps), { text: "Jason's MacBook reports build 6, finished, with every check passed.\n", status: 0 });
+    rmSync(join(root, ".studio-status", "jason-s-macbook.json"));
+    assert.deepEqual(await command(canary, deps), { text: "No early Mac has reported build 6 yet.\n", status: 1 });
   });
   it("says the feed could not be read, and still reports", async () => {
     const r = await command(["--releases", rel, "--root", root], deps);

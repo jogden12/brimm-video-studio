@@ -4,13 +4,15 @@
 // with pure functions, which take what has already been read and checked and touch no file, clock or network; readStatuses and
 // command, at the end, do the reading, through what they are given. Whatever it prints holds no text taken from a file but the
 // names listed in fleet.json and the values of a status that passed statusFault. A status file is read only for a Mac on the list,
-// and the folder of status files is never listed.
+// and the folder of status files is never listed. The human report also says, in one line after the Macs, when Jason's Dropbox word
+// (dropbox-word.js) is due, from this Mac's own BRIMM Video; --json and canary never carry that line.
 //
 //   node fleet.js [--json] [--releases <folder>] [--root <folder>] [--appcast <file>]
 //   node fleet.js canary --build <n> --commit <40 hex> --published <time> [--releases <folder>] [--root <folder>]
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { isWhole, readThrough } from "../dropbox.js";
+import { readWordSync, WORD_SOON_DAYS, WORD_WORDS, wordState } from "../dropbox-word.js";
 import { ADVISORY, CHECKS, hourOf, hourStart, statusFault } from "../health-status.js";
 import { studioHome } from "../home.js";
 import { isMain } from "../is-main.js";
@@ -18,6 +20,8 @@ import { machineFault, readSettings, statusFileName, studioStatusFolder } from "
 import { APPCAST_MAX_CHARS, appcastItems, newestFor, USER_AGENT } from "../update-check.js";
 import { FEED } from "./build-info.js";
 import { lowestOf, readShipped } from "./ship.js";
+
+const DAY_MS = 86400000;
 
 /** A Mac is quiet when it has sent no report for 3 days. */
 export const QUIET_MS = 259200000;
@@ -97,6 +101,19 @@ const notesOf = (status) => advisoryOf(status).filter((name) => status.checks[na
 
 /** Notes as a line words them: "Note: kit behind." */
 const noteWords = (notes) => `Note: ${notes.map((note) => note.replace(":", " ")).join("; ")}.`;
+
+/** The note on Jason's Dropbox word at `now` (ms), from `read` (dropbox-word.js readWordSync), or null when there is nothing to say:
+    noteSoon with the days left, rounded up (noteSoonOne for 1), once it is current and lapses in WORD_SOON_DAYS days or fewer;
+    noteLapsed once it has lapsed; and noteNone when it has not been given, was taken back, can't be read on this Mac, has a conflicted
+    copy beside it, or is from the future (all of which count as not given). */
+export function wordNote(read, now) {
+  const { state, until } = wordState(read, now);
+  if (state === "lapsed") return WORD_WORDS.noteLapsed;
+  if (state !== "ok") return WORD_WORDS.noteNone;
+  const days = Math.ceil((until - now) / DAY_MS);
+  if (days > WORD_SOON_DAYS) return null;
+  return days === 1 ? WORD_WORDS.noteSoonOne : WORD_WORDS.noteSoon.replace("<n>", String(days));
+}
 
 /** One Mac's standing, from the list's entry and what was read of its status file (null for none, { unreadable: true } or
     { status }): healthy, unhealthy, behind or quiet, what it was before it went quiet, its reasons, its skipped checks, its
@@ -179,13 +196,14 @@ const WAIT_WORDS = {
   day: (from) => `the day after it was published (from ${from})`
 };
 
-/** The lines Jason reads: the feed's line first when it could not be read, then one line per Mac in the list's order, then the
-    promotion's line when there is one. When shipped.json could not be used (`shippedFault`), its line takes promotion's place,
-    since which builds are unpromoted is then not known. */
-export function linesOf(report, { feedRead = true, shippedFault = null } = {}) {
+/** The lines Jason reads: the feed's line first when it could not be read, then one line per Mac in the list's order, then the note
+    on Jason's Dropbox word when there is one (`word`, wordNote's), then the promotion's line when there is one. When shipped.json
+    could not be used (`shippedFault`), its line takes promotion's place, since which builds are unpromoted is then not known. */
+export function linesOf(report, { feedRead = true, shippedFault = null, word = null } = {}) {
   const lines = [];
   if (!feedRead) lines.push("The update feed could not be read, so which build is newest is not known.");
   for (const mac of report.macs) lines.push(lineOf(mac));
+  if (word !== null) lines.push(word);
   const promote = report.promote;
   if (shippedFault) lines.push(`shipped.json in the releases folder cannot be used: ${shippedFault}`);
   else if (promote !== null) lines.push(promote.ready ? `Build ${promote.build} is ready to promote.` : `Build ${promote.build} waits for: ${promote.waits.map((wait) => WAIT_WORDS[wait](promote.from)).join("; ")}.`);
@@ -384,8 +402,10 @@ export async function command(argv, deps = {}) {
   const shippedFault = ledger.fault ?? null;
   const { items, feedRead } = await itemsOf(values["--appcast"], read);
   const made = report({ list, statuses, items, shipped, now: read.now, lowest: deps.lowest !== undefined ? deps.lowest : ownLowest() });
-  const text = json ? `${JSON.stringify({ feedRead, shippedFault, ...made })}\n` : `${linesOf(made, { feedRead, shippedFault }).join("\n")}\n`;
-  return { text, status: 0 };
+  if (json) return { text: `${JSON.stringify({ feedRead, shippedFault, ...made })}\n`, status: 0 };
+  // The word is read from this Mac's BRIMM Video, a file not whole here counting as not given; only the human report says it.
+  const word = wordNote(readWordSync(root, { whole: read.isWhole }), read.now);
+  return { text: `${linesOf(made, { feedRead, shippedFault, word }).join("\n")}\n`, status: 0 };
 }
 
 if (isMain(import.meta.url)) {
