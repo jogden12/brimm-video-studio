@@ -221,7 +221,9 @@
     "Stop and quit",
     "Quit when done",
     "Couldn't look at these videos. Ask Jason.",
-    "Stopped."
+    "Stopped.",
+    "Another add is still finishing. Try again in a moment.",
+    "Couldn't add this video. Ask Jason."
   ],
   "replies": [
     "a video of <size>",
@@ -413,6 +415,8 @@
     "Stop now and the copy that isn't finished is removed, or quit once adding is done.",
     "Stop and quit",
     "Quit when done",
-    "No videos yet. Drop one here, or choose Add videos."
+    "No videos yet. Drop one here, or choose Add videos.",
+    "Another add is still finishing. Try again in a moment.",
+    "Couldn't add this video. Ask Jason."
   ]
 }

@@ -72,6 +72,10 @@ enum LibraryWords {
     static let stopAdding = "Stop adding"
     /// A row still running when its run of add.js ends: add.js's own line, said by the window for the rows it never reached.
     static let stopped = "Stopped."
+    /// A row still running, and the foot, when its run of add.js ends with no done though she stopped nothing: another add.js still
+    /// holds adding.lock (it ended 3), or add.js could not start or threw.
+    static let addBusy = "Another add is still finishing. Try again in a moment."
+    static let addFailed = "Couldn't add this video. Ask Jason."
     /// The Videos menu's item, ⌘O, which opens the same panel as + Add videos.
     static let addVideosMenu = "Add videos…"
     /// What a quit asks while videos are being added: its title, its words and its two choices.

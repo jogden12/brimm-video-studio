@@ -1371,9 +1371,10 @@ func checkDropReady(_ args: [String]) -> Never {
 }
 
 /// adding-queue, with add-look's flags: stdin's first line is the look; the queue of Adds after each line after it in turn: "chose"
-/// (Add, on the sheet the look and the flags make), "event <line>" (one of add.js add's lines, taken at 1000), "end" (the running run's add.js ended) or "stop" (Stop adding).
-/// Prints { rows: [{ run, index, words, running }], queued: [run], running, started: [run], adding }: `started` the runs handed back
-/// to start, in order.
+/// (Add, on the sheet the look and the flags make), "event <line>" (one of add.js add's lines, taken at 1000), "end [<status>]" (the
+/// running run's add.js ended, with 0 when no status is given) or "stop" (Stop adding). Prints { rows: [{ run, index, words, running
+/// }], queued: [run], running, started: [run], adding, said: [words] }: `started` the runs handed back to start, in order, and `said`
+/// the words each end gave the foot.
 func checkAddingQueue(_ args: [String]) -> Never {
     let lines = inputText()
     guard let sheet = addSheetOf(args, "adding-queue", look: lines.first ?? "").sheet, let request = sheet.request() else {
@@ -1381,22 +1382,27 @@ func checkAddingQueue(_ args: [String]) -> Never {
     }
     var queue = AddingQueue()
     var started: [Int] = []
+    var said: [String] = []
     for line in lines.dropFirst() {
         if line == "chose" {
             if let start = queue.chose(sheet, request: request) { started.append(start.run) }
         } else if line.hasPrefix("event ") {
             if let event = readAddEvent(String(line.dropFirst(6))) { queue.took(event, now: 1000) }
-        } else if line == "end" {
-            if let next = queue.ended() { started.append(next.run) }
+        } else if line == "end" || line.hasPrefix("end ") {
+            guard let status = line == "end" ? 0 : Int32(line.dropFirst(4)) else { fail("\"\(line)\" is not end <status>.") }
+            let end = queue.ended(status: status)
+            if let words = end.said { said.append(words) }
+            if let next = end.next { started.append(next.run) }
         } else if line == "stop" {
             queue.stopAll()
         } else {
-            fail("\"\(line)\" is not chose, event <line>, end or stop.")
+            fail("\"\(line)\" is not chose, event <line>, end [<status>] or stop.")
         }
     }
     emit([
         "rows": queue.rows.map { ["run": $0.run, "index": $0.index, "words": $0.words, "running": $0.running] },
-        "queued": queue.queued.map(\.run), "running": queue.running as Any? ?? NSNull(), "started": started, "adding": queue.isAdding
+        "queued": queue.queued.map(\.run), "running": queue.running as Any? ?? NSNull(), "started": started, "adding": queue.isAdding,
+        "said": said
     ])
 }
 

@@ -275,7 +275,7 @@ describe("the Add sheet", { skip: noChecker }, () => {
       ]);
     });
 
-    it("says Stopped. on every row still running when a run ends with no done, as add.js's code 3 for adding.lock", () => {
+    it("says Stopped. on every row still running when a stopped run ends with no done", () => {
       const ended = after([EVENTS()[0], "end"]);
       assert.deepEqual(ended.map((r) => [r.index, r.words, r.running, r.addedAt]), [
         [0, "Stopped.", false, null],
@@ -358,6 +358,49 @@ describe("the Add sheet", { skip: noChecker }, () => {
       const answer = queue(["chose", `event ${added}`, `event ${failed}`, "end", "chose"]);
       assert.deepEqual(rowsOf(answer), [[1, 0, "Added", false], [2, 0, "", true], [2, 1, "", true]]);
       assert.deepEqual(answer.started, [1, 2]);
+    });
+
+    describe("a run that ends with no done (swift-add-end-words)", () => {
+      const BUSY = "Another add is still finishing. Try again in a moment.";
+      const FAILED = "Couldn't add this video. Ask Jason.";
+      const words = (answer) => answer.rows.filter((r) => r.run === 1).map((r) => r.words);
+
+      it("says the adding.lock's words on its rows and in the foot when add.js ends 3, since she stopped nothing", () => {
+        const answer = queue(["chose", "end 3"]);
+        assert.deepEqual(words(answer), [BUSY, BUSY]);
+        assert.deepEqual(answer.said, [BUSY]);
+      });
+
+      it("says Ask Jason when add.js could not start (-1) or threw (1)", () => {
+        for (const status of ["-1", "1"]) {
+          const answer = queue(["chose", `event ${PROGRESS(0)}`, `end ${status}`]);
+          assert.deepEqual(words(answer), [FAILED, FAILED], status);
+          assert.deepEqual(answer.said, [FAILED], status);
+        }
+      });
+
+      it("says Stopped. and nothing in the foot when she asked it to stop, or when add.js said done", () => {
+        for (const ops of [["chose", "stop", "end 143"], ["chose", "stop", "end 3"], ["chose", `event ${DONE}`, "end 0"]]) {
+          const answer = queue(ops);
+          assert.deepEqual(words(answer), ["Stopped.", "Stopped."], ops.join(", "));
+          assert.deepEqual(answer.said, [], ops.join(", "));
+        }
+      });
+
+      it("says nothing in the foot when every row of the run had already ended", () => {
+        const added = (index) => JSON.stringify({ event: "added", index, key: `5e6f7a8b9c0${index}`, words: "Added" });
+        const answer = queue(["chose", `event ${added(0)}`, `event ${added(1)}`, "end 1"]);
+        assert.deepEqual(words(answer), ["Added", "Added"]);
+        assert.deepEqual(answer.said, []);
+      });
+
+      it("forgets a stop once the next run starts", () => {
+        // Run 1 is stopped while run 2 waits; the stop drops run 2, and run 3, chosen after, ends 3 with no stop of its own.
+        const answer = queue(["chose", "stop", "chose", "end 143", "end 3"]);
+        assert.deepEqual(answer.started, [1, 2]);
+        assert.deepEqual(answer.rows.map((r) => [r.run, r.words]), [[1, "Stopped."], [1, "Stopped."], [2, BUSY], [2, BUSY]]);
+        assert.deepEqual(answer.said, [BUSY]);
+      });
     });
   });
 

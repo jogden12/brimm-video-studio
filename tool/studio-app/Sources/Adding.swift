@@ -340,16 +340,25 @@ func addingAfter(_ rows: [AddingRow], _ event: AddEvent, now: Double) -> [Adding
     }
 }
 
-/// The rows of one run once it has ended, with done or without (add.js ended 3 for adding.lock, or was killed): each still running,
-/// begun or not, says "Stopped." (the plan's ruling F11), since no word of add.js will come for it now.
-func addingEnded(_ rows: [AddingRow]) -> [AddingRow] {
+/// The rows of one run once it has ended, with done or without: each still running, begun or not, says `words`, since no word of
+/// add.js will come for it now. "Stopped." by default (the plan's ruling F11), for a run that said done or that she stopped; a run
+/// that ended with no done though she stopped nothing says addEndWords' failure.
+func addingEnded(_ rows: [AddingRow], words: String = LibraryWords.stopped) -> [AddingRow] {
     rows.map { row in
         guard row.running else { return row }
         var ended = row
-        ended.words = LibraryWords.stopped
+        ended.words = words
         ended.running = false
         return ended
     }
+}
+
+/// What the rows still running say when their run of add.js ends with `status`: "Stopped." when it said done or she asked it to
+/// stop; else, since she stopped nothing and "Stopped." would be untrue, addBusy when another add.js held adding.lock (3), and
+/// addFailed for anything else (it could not start, -1, or threw, 1).
+func addEndWords(status: Int32, done: Bool, stopAsked: Bool) -> String {
+    if done || stopAsked { return LibraryWords.stopped }
+    return status == 3 ? LibraryWords.addBusy : LibraryWords.addFailed
 }
 
 /// The code the log gives one run of `add.js add`, from its events: done's counts and whether it stopped, or "no done", then each
@@ -406,6 +415,8 @@ struct AddingQueue {
     private(set) var runs = 0
     /// The events the running run has sent, which the log's code is made of.
     private(set) var events: [AddEvent] = []
+    /// Whether she asked the running run to stop (stopAll), so that its end with no done says "Stopped." truly.
+    private(set) var stopAsked = false
 
     /// Whether add.js add runs, or a run waits its turn.
     var isAdding: Bool { running != nil || !queued.isEmpty }
@@ -437,24 +448,34 @@ struct AddingQueue {
         rows = changing(run: running) { addingAfter($0, event, now: now) }
     }
 
-    /// The running run's add.js has ended: its rows still running end (addingEnded), and the first run waiting starts. Gives back that
-    /// run and its request, or nil when none waits.
-    mutating func ended() -> (run: Int, request: String)? {
-        if let running { rows = changing(run: running, addingEnded) }
+    /// The running run's add.js has ended with `status`: its rows still running end with addEndWords, and the first run waiting
+    /// starts. Gives back the words for the foot (addEndWords' failure, when a row still ran and the words are not "Stopped."), and
+    /// the run to start and its request, or nil when none waits.
+    mutating func ended(status: Int32) -> (said: String?, next: (run: Int, request: String)?) {
+        var said: String?
+        if let running {
+            let done = events.contains { if case .done = $0 { return true } else { return false } }
+            let words = addEndWords(status: status, done: done, stopAsked: stopAsked)
+            if words != LibraryWords.stopped && rows.contains(where: { $0.run == running && $0.running }) { said = words }
+            rows = changing(run: running) { addingEnded($0, words: words) }
+        }
         running = nil
         events = []
-        guard !queued.isEmpty else { return nil }
+        stopAsked = false
+        guard !queued.isEmpty else { return (said, nil) }
         let next = queued.removeFirst()
         begin(next.run)
-        return next
+        return (said, next)
     }
 
-    /// Stop adding: the runs waiting their turn are dropped, and their rows say "Stopped."; the running run ends when its add.js does.
+    /// Stop adding: the runs waiting their turn are dropped, and their rows say "Stopped."; the running run ends when its add.js does,
+    /// and its rows say "Stopped." then, with done or without.
     mutating func stopAll() {
         for waiting in queued {
-            rows = changing(run: waiting.run, addingEnded)
+            rows = changing(run: waiting.run) { addingEnded($0) }
         }
         queued = []
+        if running != nil { stopAsked = true }
     }
 
     /// The rows, but an added one once `list` holds its key, or a minute after it was added (addingShown).
@@ -462,10 +483,11 @@ struct AddingQueue {
         rows = addingShown(rows, list: list, now: now)
     }
 
-    /// Run `run` is now running, with no events yet.
+    /// Run `run` is now running, with no events yet and no stop asked of it.
     private mutating func begin(_ run: Int) {
         running = run
         events = []
+        stopAsked = false
     }
 
     /// The rows, with run `run`'s changed by `change`, which gives them back as many and in their order; every other row as it was.

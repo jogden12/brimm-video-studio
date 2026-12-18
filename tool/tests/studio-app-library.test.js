@@ -498,6 +498,12 @@ describe("the window's words", () => {
       assert.ok(window.includes(line), line);
       assert.ok(APPROVAL.pending.includes(line), `"${line}" is pending`);
     }
+    // A run of add.js add that ends with no done when she stopped nothing (final review, swift-add-end-words): the lock still held,
+    // or add.js that could not start or threw. The window's own lines, each pending.
+    for (const line of ["Another add is still finishing. Try again in a moment.", "Couldn't add this video. Ask Jason."]) {
+      assert.ok(window.includes(line), line);
+      assert.ok(APPROVAL.pending.includes(line), `"${line}" is pending`);
+    }
     // A look that cannot run, or says nothing the window can read, is said in add.js's own line (Task 14): pending once, as add's.
     assert.ok(window.includes("Couldn't look at these videos. Ask Jason."));
     assert.ok(APPROVAL.add.includes("Couldn't look at these videos. Ask Jason."));

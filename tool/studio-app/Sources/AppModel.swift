@@ -799,21 +799,24 @@ final class AppModel: ObservableObject {
         if case .added = event { refresh.event(now: clock) }
     }
 
-    /// add.js add ended, with `status`, or never started (-1). Its log line is written, every row of its run still running says
-    /// "Stopped." (with done or without: a code 3 for adding.lock sends none), and the next queued run starts; when none waits, a
-    /// quit that waits for adding is told.
+    /// add.js add ended, with `status`, or never started (-1). Its log line is written; every row of its run still running says
+    /// "Stopped." when it said done or she stopped it, else what went wrong (addEndWords), which the foot says too; and the next
+    /// queued run starts. When none waits, a quit that waits for adding is told.
     private func addEnded(_ status: Int32) {
         adder = nil
         LibraryLog.added(seconds: clock - addBegan, code: addRunCode(adds.events), status: Int(status))
-        if let next = adds.ended() {
+        let end = adds.ended(status: status)
+        if let said = end.said { libraryState.said(said) }
+        if let next = end.next {
             startAdd(next.request)
             return
         }
         onAddingDone?()
     }
 
-    /// Stop adding, on a row, or Stop and quit: the Adds waiting their turn are dropped (their rows say "Stopped."), and add.js add is
-    /// asked to stop by closing its stdin. It removes only its own half-made file and folder, says stopped and done, and ends.
+    /// Stop adding, on a row, or Stop and quit: the Adds waiting their turn are dropped (their rows say "Stopped."), the running one is
+    /// marked as stopped by her, and add.js add is asked to stop by closing its stdin. It removes only its own half-made file and
+    /// folder, says stopped and done, and ends.
     func stopAdding() {
         adds.stopAll()
         adder?.cancel()
