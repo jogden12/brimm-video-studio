@@ -143,9 +143,15 @@ test("reads this Mac's macOS version from its own file", () => {
 });
 
 test("says a newer one is ready, and the newest, by build number", async () => {
-  assert.deepEqual(await run(homeDir(), feed(appcast({ build: 150, version: "1.5.0" })).fetch), { state: "newer", version: "1.5.0", have: "1.4.2" });
+  assert.deepEqual(await run(homeDir(), feed(appcast({ build: 150, version: "1.5.0" })).fetch), { state: "newer", version: "1.5.0", have: "1.4.2", build: 150 });
   assert.deepEqual(await run(homeDir(), feed(appcast({ build: 142, version: "1.4.2" })).fetch), { state: "newest", have: "1.4.2" });
   assert.deepEqual(await run(homeDir(), feed(appcast()).fetch), { state: "newest", have: "1.4.2" });
+});
+
+test("a newer answer carries the build it found, which upkeep notes for the window; the newest carries none", async () => {
+  const two = appcast({ build: 150, version: "1.5.0" }, { build: 151, version: "1.5.1" });
+  assert.equal((await run(homeDir(), feed(two).fetch)).build, 151);
+  assert.equal("build" in (await run(homeDir(), feed(appcast({ build: 142, version: "1.4.2" })).fetch)), false);
 });
 
 test("asks the feed as it is, with a plain user agent, no query string, and nothing else", async () => {
@@ -172,7 +178,7 @@ test("keeps its answer for a day", async () => {
 });
 
 test("an early Mac counts an item tagged beta, and a proven Mac does not, whatever the build says", async () => {
-  const NEWER = { state: "newer", version: "1.5.0", have: "1.4.2" };
+  const NEWER = { state: "newer", version: "1.5.0", have: "1.4.2", build: 150 };
   const NEWEST = { state: "newest", have: "1.4.2" };
   for (const build of [BUILD, { ...BUILD, channel: "beta" }]) {
     const answer = (extra) => run(homeDir(), feed(appcast({ build: 150, version: "1.5.0", channel: "beta" })).fetch, { build, ...extra });
@@ -227,7 +233,7 @@ test("offline, it says a newer one it already knows of, and otherwise that it co
   const a = homeDir();
   writeCache(a, known(150));
   const before = readFileSync(updateCheckFile(a), "utf8");
-  assert.deepEqual(await run(a, down.fetch), { state: "newer", version: "1.5.0", have: "1.4.2" });
+  assert.deepEqual(await run(a, down.fetch), { state: "newer", version: "1.5.0", have: "1.4.2", build: 150 });
   assert.equal(readFileSync(updateCheckFile(a), "utf8"), before);
   const b = homeDir();
   writeCache(b, known(142));
@@ -257,7 +263,7 @@ test("a body longer than 262,144 characters is no answer", async () => {
   const good = appcast({ build: 150, version: "1.5.0" });
   const most = good + " ".repeat(APPCAST_MAX_CHARS - good.length);
   assert.equal(most.length, APPCAST_MAX_CHARS);
-  assert.deepEqual(await run(homeDir(), feed(most).fetch), { state: "newer", version: "1.5.0", have: "1.4.2" });
+  assert.deepEqual(await run(homeDir(), feed(most).fetch), { state: "newer", version: "1.5.0", have: "1.4.2", build: 150 });
   const home = homeDir();
   assert.deepEqual(await run(home, feed(most + " ").fetch), { state: "unknown" });
   assert.equal(existsSync(updateCheckFile(home)), false);

@@ -128,15 +128,43 @@ describe("what comes next", { skip: noChecker }, () => {
     assert.equal(next("no", "repair", "no", "none", "yes"), "twoCopies");
     assert.equal(next("no", "repair", "no", "repair", "no"), "repair");
     assert.equal(next("no", "repair", "no", "repair", "yes"), "twoCopies");
-    assert.equal(next("no", "nothing", "no", "update", "no"), "status");
+    assert.equal(next("no", "nothing", "no", "update", "no"), "library");
   });
 
-  it("a Mac that needs nothing shows its status, and repairs only when asked", () => {
-    assert.equal(next("no", "nothing", "no", "none", "no"), "status");
-    assert.equal(next("no", "nothing", "no", "setup", "no"), "status");
+  it("a Mac that needs nothing shows the library, and repairs only when asked", () => {
+    assert.equal(next("no", "nothing", "no", "none", "no"), "library");
+    assert.equal(next("no", "nothing", "no", "setup", "no"), "library");
+    assert.equal(next("no", "nothing", "no", "update", "no"), "library");
+    assert.equal(next("no", "nothing", "no", "none", "yes"), "library");
     assert.equal(next("no", "nothing", "no", "repair", "no"), "repair");
     assert.equal(next("no", "none", "no", "repair", "no"), "refused");
     assert.equal(next("no", "none", "no", "none", "no"), "refused");
+  });
+
+  /** next-from-status's answer for a status run that ended with an error coded `code`, with the command's three words. */
+  const afterFailure = (code, words = ["no", "none", "no"]) => {
+    const input = `${JSON.stringify({ event: "error", code, message: "It stopped." })}\n`;
+    return ask("next-from-status", words, { input });
+  };
+
+  it("a status the development Mac refused with dev leads to the library; any other failure is refused", () => {
+    assert.equal(afterFailure("dev"), "library");
+    assert.equal(afterFailure("dev", ["no", "repair", "no"]), "library");
+    assert.equal(afterFailure("dev", ["no", "none", "yes"]), "library");
+    for (const code of ["settings", "no-settings", "damaged", "busy", "engine", "arguments", "protocol", "root", "install", "download"]) {
+      assert.equal(afterFailure(code), "refused", code);
+    }
+    // A translocated copy still moves first.
+    assert.equal(afterFailure("dev", ["yes", "none", "no"]), "move");
+  });
+
+  it("only the code dev leads a failed status to the library: an empty code, or a status that ended with no done, is refused", () => {
+    assert.equal(afterFailure(""), "refused");
+    assert.equal(afterFailure("DEV"), "refused");
+    const summary = JSON.stringify({ event: "summary", id: "status", ok: true, lines: [], needs: "nothing" });
+    const done = JSON.stringify({ event: "done", outcome: "status", summary: "Set up.", studio: "/x", notes: [] });
+    assert.equal(ask("next-from-status", ["no", "none", "no"], { input: `${summary}\n` }), "refused");
+    assert.equal(ask("next-from-status", ["no", "none", "no"], { input: `${summary}\n${done}\n` }), "library");
   });
 });
 

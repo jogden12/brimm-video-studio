@@ -20,6 +20,7 @@ import {
   readUpkeep,
   removeNote,
   updateFault,
+  updateReady,
   upkeepFile,
   upkeepNoteFile,
   writeUpkeep
@@ -28,7 +29,7 @@ import { upkeepMain } from "../upkeep.js";
 
 const NOW = Date.parse("2026-12-05T14:00:00.000Z");
 const INSTALLED = { mode: "installed", version: "1.0.0", build: 5, commit: "0123456789abcdef0123456789abcdef01234567", short: "0123456", feed: "https://updates.example.invalid/appcast.xml", channel: "stable", support: "", broken: false };
-const EMPTY = { version: 1, finish: null, outcome: null, looked: null, reelKit: null };
+const EMPTY = { version: 1, finish: null, outcome: null, looked: null, reelKit: null, ready: null };
 const USAGE = "Say: node upkeep.js, or node upkeep.js begin, or node upkeep.js handed, or node upkeep.js ended --code <code>";
 
 /** Runs `fn` with a new home folder, and takes the folder away after. */
@@ -78,7 +79,7 @@ describe("upkeep's record and its note", () => {
 
   it("a record that was written reads back as it was", () => {
     withHome((home) => {
-      const record = { version: 1, finish: { build: 5, failures: 2, unrecorded: false, at: "2026-12-05T13:00:00.000Z" }, outcome: { code: "timeout", build: 5, at: "2026-12-05T12:00:00.000Z" }, looked: { at: "2026-12-05T12:00:00.000Z" }, reelKit: null };
+      const record = { version: 1, finish: { build: 5, failures: 2, unrecorded: false, at: "2026-12-05T13:00:00.000Z" }, outcome: { code: "timeout", build: 5, at: "2026-12-05T12:00:00.000Z" }, looked: { at: "2026-12-05T12:00:00.000Z" }, reelKit: null, ready: { build: 6, at: "2026-12-05T12:30:00.000Z" } };
       assert.equal(writeUpkeep(home, record), true);
       assert.deepEqual(readUpkeep(home), record);
       assert.equal(readFileSync(upkeepFile(home), "utf8").endsWith("\n"), true);
@@ -93,7 +94,7 @@ describe("upkeep's record and its note", () => {
       // Each other write spreads the record it read, as upkeep's run, `ended` and a finish do: Reel Kit's is kept, field for field.
       const at = new Date(NOW).toISOString();
       assert.equal(writeUpkeep(home, { ...readUpkeep(home), outcome: { code: "ok", build: 5, at }, looked: { at } }), true);
-      assert.deepEqual(readUpkeep(home), { version: 1, finish: null, outcome: { code: "ok", build: 5, at }, looked: { at }, reelKit });
+      assert.deepEqual(readUpkeep(home), { version: 1, finish: null, outcome: { code: "ok", build: 5, at }, looked: { at }, reelKit, ready: null });
       const ended = run(home, ["ended", "--code", "download"]);
       assert.equal(ended.code, 0);
       assert.deepEqual(readUpkeep(home).reelKit, reelKit);
@@ -275,6 +276,49 @@ describe("upkeep's record and its note", () => {
         assert.deepEqual(readUpkeep(home).outcome, { code: "ok", build: 5, at: later }, code);
         assert.deepEqual(readUpkeep(home).looked, { at: later }, code);
       }
+    });
+  });
+
+  it("keeps the note of a waiting build through every other write, and reads one that will not do as null", () => {
+    withHome((home) => {
+      const ready = { build: 6, at: "2026-12-05T13:45:00.000Z" };
+      assert.equal(writeUpkeep(home, { ...readUpkeep(home), ready }), true);
+      assert.deepEqual(readUpkeep(home).ready, ready);
+      // Each other write spreads the record it read, as upkeep's run, `ended`, a finish and Reel Kit's chore do: the note is kept.
+      const at = new Date(NOW).toISOString();
+      assert.equal(writeUpkeep(home, { ...readUpkeep(home), outcome: { code: "ok", build: 5, at }, looked: { at } }), true);
+      assert.deepEqual(readUpkeep(home).ready, ready);
+      assert.equal(run(home, ["ended", "--code", "download"]).code, 0);
+      assert.deepEqual(readUpkeep(home).ready, ready);
+      assert.equal(run(home, ["ended", "--code", "window"]).code, 0);
+      assert.deepEqual(readUpkeep(home).ready, ready);
+      // A record written before the note was kept reads as one with none.
+      const { ready: _gone, ...older } = readUpkeep(home);
+      writeFileSync(upkeepFile(home), `${JSON.stringify(older)}\n`);
+      assert.equal(readUpkeep(home).ready, null);
+      // One that will not do reads as null, and the rest of the record as it was.
+      const kept = readUpkeep(home);
+      for (const bad of [{ build: 0, at: ready.at }, { build: "6", at: ready.at }, { build: 6.5, at: ready.at }, { build: 6 }, { build: 6, at: "yesterday" }, { build: 6, at: "2026-12-05T13:45:00Z" }, "6", 6, [], null]) {
+        writeFileSync(upkeepFile(home), `${JSON.stringify({ ...kept, ready: bad })}\n`);
+        assert.deepEqual(readUpkeep(home), { ...kept, ready: null }, JSON.stringify(bad));
+      }
+    });
+  });
+
+  it("updateReady is true only while the running build is older than the noted one, never on a dev Mac or a checkout", () => {
+    withHome((home) => {
+      const at = "2026-12-05T13:45:00.000Z";
+      assert.equal(updateReady(home, INSTALLED, {}), false);
+      writeUpkeep(home, { ...readUpkeep(home), ready: { build: 6, at } });
+      assert.equal(updateReady(home, INSTALLED, {}), true);
+      assert.equal(updateReady(home, { ...INSTALLED, build: 6 }, {}), false);
+      assert.equal(updateReady(home, { ...INSTALLED, build: 7 }, {}), false);
+      // A Mac marked to run from a dev checkout, a git checkout and a build file that cannot be read are never offered a restart.
+      assert.equal(updateReady(home, INSTALLED, { mode: "dev" }), false);
+      assert.equal(updateReady(home, { mode: "dev" }, {}), false);
+      assert.equal(updateReady(home, { ...INSTALLED, broken: true }, {}), false);
+      assert.equal(updateReady(home, { mode: "installed" }, {}), false);
+      assert.equal(updateReady(home, INSTALLED, undefined), true);
     });
   });
 

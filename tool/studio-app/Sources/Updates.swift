@@ -79,14 +79,16 @@ func updateQuit(_ phase: UpdatePhase) -> UpdateQuit {
 
 /// Whether Check for Updates may be chosen. `failure` is the code of the run's failure, `colon` for the shell's own refusal of a
 /// colon in the app's path, and nil when nothing failed. Never in a stand-in build and never while a check is under way. Otherwise
-/// on the status screen, on the setup screen while a run is at a question, on the updating and repairing screens once their run has
-/// failed, and on the refused screen only with a code that cannot be the development Mac's. The development Mac refuses with dev,
+/// on the status screen, on the library only when nothing failed (the development Mac reaches it with dev), on the setup screen
+/// while a run is at a question, on the updating and repairing screens once their run has failed, and on the refused screen only
+/// with a code that cannot be the development Mac's. The development Mac refuses with dev,
 /// but also with settings when its settings cannot be read, and with no code when the status could not be started, so none of
 /// those offers a check; nor does a colon in the app's path. Every other screen gives false.
 func mayCheckForUpdates(screen: Screen, quit: Quit, failure: String?, fake: Bool, phase: UpdatePhase) -> Bool {
     if fake || phase != .none { return false }
     switch screen {
     case .status: return true
+    case .library: return failure == nil
     case .setup: return quit == .cancel
     case .updating, .repairing: return quit == .now && failure != nil
     case .refused:

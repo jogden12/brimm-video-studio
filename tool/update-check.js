@@ -180,15 +180,16 @@ async function readFeed(feed, fetch, timeoutMs) {
   }
 }
 
-/** Whether the items hold a newer build than this Mac's: { state: "newer", version, have } or { state: "newest", have }. This Mac's
-    `updates` (settings.js's updatesOf) chooses the channel: an early Mac counts items tagged "beta", any other counts only untagged ones. */
+/** Whether the items hold a newer build than this Mac's: { state: "newer", version, have, build } or { state: "newest", have }, `build`
+    the newer one's build number, which upkeep notes for the library window (upkeep-record.js `ready`). This Mac's `updates`
+    (settings.js's updatesOf) chooses the channel: an early Mac counts items tagged "beta", any other counts only untagged ones. */
 function answerFrom(items, build, system, updates) {
   const usable = items.filter((it) => it && Number.isSafeInteger(it.build) && it.build > 0 && typeof it.version === "string" && VERSION.test(it.version) && typeof it.channel === "string" && typeof it.minimumSystemVersion === "string");
   const best = newestFor(usable, { channel: updates === "early" ? "beta" : "stable", system });
-  return best && best.build > build.build ? { state: "newer", version: best.version, have: build.version } : { state: "newest", have: build.version };
+  return best && best.build > build.build ? { state: "newer", version: best.version, have: build.version, build: best.build } : { state: "newest", have: build.version };
 }
 
-/** Checks the feed at most once in its longest age, a day unless told: { state: "newer", version, have }, { state: "newest", have } or
+/** Checks the feed at most once in its longest age, a day unless told: { state: "newer", version, have, build }, { state: "newest", have } or
     { state: "unknown" }. Nothing is fetched for a git checkout or a build file that cannot be read. Offline, it still says "newer" if a kept
     answer, of any age, shows one. Never throws. */
 export async function checkForUpdate({ build, home, now, updates = "proven", maxAgeMs = UPDATE_EVERY_MS, fetch = globalThis.fetch, timeoutMs = UPDATE_TIMEOUT_MS, system = systemVersion() }) {

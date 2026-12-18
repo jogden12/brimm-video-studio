@@ -1,0 +1,317 @@
+// The library window's own AppKit parts (library window design, 5.1, "Shell", and 5.3): the window's size, style and toolbar on each
+// screen, the library's title bar, its log, the folders it watches, its keys, and the stand-in's pictures. On macOS 13 SwiftUI's
+// toolbar cannot reach an AppKit window's title bar, so the title bar is an NSToolbar whose items host small SwiftUI views in the
+// brand's styles. The brand test reads this file: the window's bans hold for every line put in it.
+import AppKit
+import CoreServices
+import SwiftUI
+import os
+
+// MARK: The window on each screen
+
+/// Gives `window` its size, style and toolbar for a screen of `size`: the library is resizable, carries `toolbar` and has its frame
+/// saved under its own name; every other screen is fixed, with no toolbar. The library's saved frame is taken back when it is shown
+/// again, and its first frame is centred; a fixed screen keeps the window's top edge and its centre.
+func shape(_ window: NSWindow, as size: WindowSize, toolbar: NSToolbar) {
+    let content = NSSize(width: size.width, height: size.height)
+    let least = NSSize(width: size.minWidth, height: size.minHeight)
+    if let name = size.autosave {
+        window.styleMask.insert(.resizable)
+        window.toolbarStyle = .unified
+        if window.toolbar !== toolbar { window.toolbar = toolbar }
+        window.contentMinSize = least
+        window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        guard window.frameAutosaveName != name else { return }
+        if !window.setFrameUsingName(name) {
+            window.setContentSize(content)
+            window.center()
+        }
+        window.setFrameAutosaveName(name)
+    } else {
+        // The library's frame is saved before its name is let go, so a fixed screen's frame is never saved under it.
+        if !window.frameAutosaveName.isEmpty {
+            window.saveFrame(usingName: window.frameAutosaveName)
+            window.setFrameAutosaveName("")
+        }
+        window.toolbar = nil
+        window.styleMask.remove(.resizable)
+        window.contentMinSize = least
+        window.contentMaxSize = content
+        let old = window.frame
+        var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: content))
+        frame.origin = NSPoint(x: old.midX - frame.width / 2, y: old.maxY - frame.height)
+        window.setFrame(window.constrainFrameRect(frame, to: window.screen), display: true)
+    }
+}
+
+// MARK: The library's title bar
+
+/// The library's title bar (library window design, 5.1): the window's title on the left; and on the right the search field,
+/// "+ Add videos", which may not be used until L2 gives it a drop target, and "New idea". The centre is left empty, with no item, until
+/// L5 puts its Library | Chat switch there: on macOS 26 and later even an empty item draws a bar of glass.
+final class LibraryToolbar: NSObject, NSToolbarDelegate {
+    private static let search = NSToolbarItem.Identifier("library.search")
+    private static let add = NSToolbarItem.Identifier("library.add")
+    private static let newIdea = NSToolbarItem.Identifier("library.newIdea")
+    private static let items: [NSToolbarItem.Identifier] = [.flexibleSpace, search, add, newIdea]
+
+    private let model: AppModel
+    let toolbar: NSToolbar
+    /// The search item's view, kept so that Find can give its field the focus.
+    private var searchView: NSView?
+
+    init(model: AppModel) {
+        self.model = model
+        toolbar = NSToolbar(identifier: "Library")
+        super.init()
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = false
+        toolbar.autosavesConfiguration = false
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { LibraryToolbar.items }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { LibraryToolbar.items }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool)
+        -> NSToolbarItem?
+    {
+        let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+        // On macOS 26 and later the toolbar puts its items on a shared, rounded glass ground; an unbordered item keeps the title bar's
+        // own square Cream (or Evergreen) ground behind its brand view.
+        if #available(macOS 26, *) {
+            item.isBordered = false
+        }
+        switch itemIdentifier {
+        case LibraryToolbar.search:
+            item.label = LibraryWords.find
+            let view = NSHostingView(rootView: LibrarySearchField(model: model))
+            searchView = view
+            item.view = view
+        case LibraryToolbar.add:
+            item.label = LibraryWords.addVideos
+            item.view = NSHostingView(rootView: LibraryToolbarButton(model: model, words: LibraryWords.addVideos, act: {}).disabled(true))
+        case LibraryToolbar.newIdea:
+            item.label = LibraryWords.newIdea
+            item.view = NSHostingView(rootView: LibraryToolbarButton(model: model, words: LibraryWords.newIdea, act: { [weak self] in self?.model.newIdea() }))
+        default:
+            return nil
+        }
+        return item
+    }
+
+    /// Find (⌘F): gives the search field the focus.
+    func focusSearch(in window: NSWindow) {
+        guard let field = searchView.flatMap(firstTextField) else { return }
+        window.makeFirstResponder(field)
+    }
+
+    /// The first text field in `view`, itself or below it.
+    private func firstTextField(_ view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.isEditable { return field }
+        for child in view.subviews {
+            if let field = firstTextField(child) { return field }
+        }
+        return nil
+    }
+}
+
+/// The title bar's search field: a square brand field reading "Find a video", which filters the list shown.
+struct LibrarySearchField: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        TextField(LibraryWords.find, text: $model.search)
+            .font(LibraryFont.ui)
+            .brandField()
+            .frame(width: 240)
+            .foregroundColor(Brand.text)
+            .tint(Brand.primary)
+            .accessibilityLabel(LibraryWords.find)
+    }
+}
+
+/// A title bar button: square, outlined, its words in capitals, and its own words for VoiceOver.
+struct LibraryToolbarButton: View {
+    let model: AppModel
+    let words: String
+    let act: () -> Void
+
+    var body: some View {
+        Button(action: act) {
+            Text(words).font(LibraryFont.button).tracking(LibraryType.buttonTracking).textCase(.uppercase)
+        }
+        .buttonStyle(SecondaryButtonStyle())
+        .foregroundColor(Brand.text)
+        .tint(Brand.primary)
+        .accessibilityLabel(words)
+        .modifier(TellsFocus(model: model))
+    }
+}
+
+// MARK: The log
+
+/// The library's log, in the Mac's unified log under the app's subsystem (design 5.3): one line for each look and each run, with the
+/// time it took, its row count or its command's own words, and its codes. Never a name, a key or a path: a test reads each line.
+private let libraryLogger = Logger(subsystem: "com.thebrimm.video-studio", category: "library")
+
+enum LibraryLog {
+    /// One look of `edit.js library`: how long it took, the rows it read, its outcome (lookOutcome) and node's exit status.
+    static func looked(seconds: Double, rows: Int, outcome: String, status: Int) {
+        libraryLogger.log("look: \(seconds, format: .fixed(precision: 2), privacy: .public) s, \(rows, privacy: .public) rows, \(outcome, privacy: .public), exit \(status, privacy: .public)")
+    }
+
+    /// One listing of another place, named by its command's own words ("library places hyperframes"): how long it took, the items it
+    /// read and node's exit status.
+    static func listed(verb: String, seconds: Double, rows: Int, status: Int) {
+        libraryLogger.log("list \(verb, privacy: .public): \(seconds, format: .fixed(precision: 2), privacy: .public) s, \(rows, privacy: .public) rows, exit \(status, privacy: .public)")
+    }
+
+    /// A `settings.js show` on the development Mac that did not give the checkout (design 5.5): its exit status (-1 when it could not be
+    /// run). That look, and every run until a later look learns it, runs nothing: never the app's own copy (studioCommand).
+    static func unlearned(status: Int) {
+        libraryLogger.log("checkout not learned: nothing runs, exit \(status, privacy: .public)")
+    }
+
+    /// One run of a row's command, named by runVerb: how long it took, its reply's code (-1 for no reply) and node's exit status.
+    static func ran(verb: String, seconds: Double, code: Int, status: Int) {
+        libraryLogger.log("run \(verb, privacy: .public): \(seconds, format: .fixed(precision: 2), privacy: .public) s, code \(code, privacy: .public), exit \(status, privacy: .public)")
+    }
+}
+
+// MARK: The folders it watches
+
+/// The folders a list names in `watch`, watched with FSEvents (design 5.3), each with all that is in it. An event is only a sign that
+/// something changed: its paths are never read, shown or logged. The stream is made again only when the folders change.
+final class LibraryWatch {
+    private var stream: FSEventStreamRef?
+    private var folders: [String] = []
+    private let changed: () -> Void
+
+    /// `changed` is called on the main thread at each batch of events.
+    init(changed: @escaping () -> Void) { self.changed = changed }
+
+    deinit { stop() }
+
+    /// Watches `folders` from now on, and no others.
+    func watch(_ folders: [String]) {
+        guard folders != self.folders else { return }
+        stop()
+        self.folders = folders
+        guard !folders.isEmpty else { return }
+        var context = FSEventStreamContext(
+            version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
+        let callback: FSEventStreamCallback = { _, info, _, _, _, _ in
+            guard let info else { return }
+            Unmanaged<LibraryWatch>.fromOpaque(info).takeUnretainedValue().changed()
+        }
+        guard
+            let made = FSEventStreamCreate(
+                nil, callback, &context, folders as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.5,
+                FSEventStreamCreateFlags(kFSEventStreamCreateFlagNone))
+        else { return }
+        FSEventStreamSetDispatchQueue(made, DispatchQueue.main)
+        FSEventStreamStart(made)
+        stream = made
+    }
+
+    private func stop() {
+        guard let stream else { return }
+        FSEventStreamStop(stream)
+        FSEventStreamInvalidate(stream)
+        FSEventStreamRelease(stream)
+        self.stream = nil
+    }
+}
+
+// MARK: Its keys
+
+/// The library's keys (design 5.1, "Keyboard and access"): ↑ and ↓ move the chosen row in the list, and Space plays it. A field she
+/// types in keeps every key, and so does a key with ⌘, ⌃ or ⌥. Space is taken only when it played (spaceKey): while a button of the
+/// window's has the focus, as it tells the model (TellsFocus), or a control of AppKit's own does (other than the list's table), it goes
+/// on to it, as Full Keyboard Access presses a focused button with it; so it does with no row chosen or a chosen row with no Play; a
+/// held Space plays once. Return is never taken: no step that writes runs on it.
+final class LibraryKeys {
+    private var monitor: Any?
+
+    init(model: AppModel, window: NSWindow) {
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak model, weak window] event in
+            guard let model, let window, event.window === window, model.screen == .library else { return event }
+            guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return event }
+            if window.firstResponder is NSText { return event }
+            switch event.keyCode {
+            case 49:
+                let control = (window.firstResponder as? NSControl).map { !($0 is NSTableView) } ?? false
+                switch spaceKey(repeated: event.isARepeat, buttonFocused: model.buttonFocus.any, controlFocused: control) {
+                case .control: return event
+                case .held: return nil
+                case .play: return model.playChosen() ? nil : event
+                }
+            case 125:
+                model.moveChoice(by: 1)
+                return nil
+            case 126:
+                model.moveChoice(by: -1)
+                return nil
+            default:
+                return event
+            }
+        }
+    }
+
+    deinit {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+    }
+}
+
+// MARK: The stand-in's pictures
+
+/// The stand-in build's picture of the library (plan Task 21), made only when a stand-in build is asked for one: its folder
+/// <TMPDIR>/brimm-fake-engine/library holds `picture`, "light" or "dark". The window then takes that appearance, and once its first look
+/// has ended, whatever it read, and the panes have been drawn, its whole frame is drawn into
+/// <TMPDIR>/brimm-fake-engine/library-pictures/<scenario>-<light|dark>.png: beside the watched folder, never in it, so that a picture
+/// starts no look.
+final class LibraryPictures {
+    private let window: NSWindow
+    private let folder: String
+    private let appearance: String
+    private let scenario: String
+    private var asked = false
+
+    /// Nil unless a picture is asked for; the window then takes the appearance asked.
+    init?(window: NSWindow, temp: String = NSTemporaryDirectory()) {
+        let folder = (temp as NSString).appendingPathComponent("brimm-fake-engine")
+        let watched = (folder as NSString).appendingPathComponent("library")
+        let word = { (name: String) in
+            (try? String(contentsOfFile: (watched as NSString).appendingPathComponent(name), encoding: .utf8))?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard let appearance = word("picture"), appearance == "light" || appearance == "dark" else { return nil }
+        let named = word("scenario") ?? ""
+        let plain = !named.isEmpty && named.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" }
+        self.window = window
+        self.folder = folder
+        self.appearance = appearance
+        self.scenario = plain ? named : "layout-a"
+        NSApp.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua)
+    }
+
+    /// The first look has ended: the picture is drawn a moment later, once SwiftUI has drawn what it read.
+    func looked() {
+        guard !asked else { return }
+        asked = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.draw() }
+    }
+
+    private func draw() {
+        guard let frame = window.contentView?.superview else { return }
+        let bounds = frame.bounds
+        guard let picture = frame.bitmapImageRepForCachingDisplay(in: bounds) else { return }
+        frame.cacheDisplay(in: bounds, to: picture)
+        guard let png = picture.representation(using: .png, properties: [:]) else { return }
+        let out = (folder as NSString).appendingPathComponent("library-pictures")
+        try? FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
+        try? png.write(to: URL(fileURLWithPath: (out as NSString).appendingPathComponent("\(scenario)-\(appearance).png")))
+    }
+}

@@ -26,9 +26,21 @@ private func stopBackgroundJob(app: String, fake: Bool, environment: [String: St
     uninstall(app: app, fake: fake) { runToEnd($0, environment: environment) }
 }
 
+/// The checkout the app's own `settings.js show` says Studio runs from (checkoutOf), run with the app's own node, or nil when show
+/// fails or does not say it (design 5.5, "The app learns that path from its own copy's settings.js show"), with show's exit status
+/// (-1 when no command could be made). It waits for the run, so it is never called on the main thread.
+private func learnedCheckout(app: String, environment: [String: String]) -> (checkout: String?, status: Int) {
+    guard let command = toolCommand(app: app, script: "settings.js", arguments: ["show"]) else { return (nil, -1) }
+    let ran = runToEnd(command, environment: environment, limit: 30)
+    return (ran.status == 0 ? checkoutOf(show: ran.out) : nil, Int(ran.status))
+}
+
 /// The windows' model. It is made, used and changed on the main thread only.
 final class AppModel: ObservableObject {
-    @Published private(set) var screen: Screen = .checking
+    @Published private(set) var screen: Screen = .checking {
+        // Back to the library is offered only on the screen Studio Status… showed: any other screen forgets it.
+        didSet { if screen != .status && screen != .refused { fromLibrary = false } }
+    }
     /// What the engine's events of the run now shown have made.
     @Published private(set) var state = SetupState()
     /// One line under the buttons.
@@ -42,6 +54,44 @@ final class AppModel: ObservableObject {
     /// Where a check for updates is, and the line its page shows: busy.js's own line while something is at work.
     @Published private(set) var update: UpdatePhase = .none
     @Published private(set) var updateLine = ""
+    /// Whether the status or refused screen now shown was reached from the library by Studio Status…, so it offers Back to the library.
+    @Published private(set) var fromLibrary = false
+    /// What the library's search field holds.
+    @Published var search = ""
+    /// What the library's lines have given: the last list, the screen of the last line and the foot's notices.
+    @Published private(set) var libraryState = LibraryState()
+    /// The sidebar's chosen view, and the chosen row's key, or nil for none.
+    @Published private(set) var chosenView = "waiting"
+    @Published private(set) var chosenKey: String?
+    /// The window's runs of `library fetch`, and a failed read's words on its row.
+    @Published private(set) var fetches = LibraryFetches()
+    /// The place open in the sidebar's Other places, its runs of `library places <id>`, and its listing.
+    @Published private(set) var places = LibraryPlaces()
+    /// Called on the main thread at the end of each look of the library, whatever it read.
+    var onLooked: (() -> Void)?
+    /// Whether the window can be seen: neither minimized nor wholly covered, as the window says. The 60 s look waits on it.
+    var libraryVisible = true
+    /// Which of the library's own buttons has the keyboard's focus, as each tells it (TellsFocus), for Space. Not published: no view
+    /// draws it.
+    var buttonFocus = LibraryFocus()
+
+    /// When the library looks again (library window design 5.3).
+    private(set) var refresh = RefreshClock()
+    /// True while a row's command runs: a second is not started under it.
+    private var rowRunning = false
+    /// On the Mac Studio, marked for development, the checkout its settings name, which every edit.js command the window runs comes from
+    /// (design 5.5, studioCommand), learned before a look from the app's own `settings.js show`, and asked again at each look until it is
+    /// known; nil on any other Mac, or while show has not said it, and then the Mac Studio's window runs nothing at all.
+    private var checkout: String?
+    /// Whether this is the Mac marked for development, the Mac Studio, whose refusal, coded dev, led to the library (Flow.swift).
+    private var onDevMac: Bool { state.failure?.code == "dev" }
+    /// The library's own timer, which asks the clock twice a second whether a look is due.
+    private var libraryTimer: Timer?
+    /// The longest one look of the library may take, in seconds.
+    private let libraryLimit = 120.0
+    /// The longest one of the window's own runs may take, in seconds: a row's command or a `library fetch`. Longer than a look, since
+    /// `app` may make a project and copy its video in; it is only there so that a run that hangs frees the window.
+    private let runLimit = 600.0
 
     /// Called when a quit that waits for a check for updates may go on. The delegate sets it to its reply to AppKit.
     var quitMayGo: (() -> Void)?
@@ -117,6 +167,9 @@ final class AppModel: ObservableObject {
         let made = Timer(timeInterval: checkEvery, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(made, forMode: .common)
         timer = made
+        let library = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in self?.libraryTick() }
+        RunLoop.main.add(library, forMode: .common)
+        libraryTimer = library
 
         // What the updater tells. Each is called on the main thread.
         updater.onUnpacked = { [weak self] in
@@ -141,7 +194,10 @@ final class AppModel: ObservableObject {
         }
     }
 
-    deinit { timer?.invalidate() }
+    deinit {
+        timer?.invalidate()
+        libraryTimer?.invalidate()
+    }
 
     /// What the status window offers, and nothing on any other screen.
     var offers: [String] {
@@ -204,6 +260,7 @@ final class AppModel: ObservableObject {
                 self.other = found
                 self.screen = .twoCopies
             case .status: self.screen = .status
+            case .library: self.screen = .library
             }
         }
     }
@@ -213,7 +270,7 @@ final class AppModel: ObservableObject {
         start(.setup) { _ in }
     }
 
-    /// A repair that ends repaired goes on to a status, so the status window follows.
+    /// A repair that ends repaired goes on to a status, so the library follows.
     private func startRepair() {
         screen = .repairing
         start(.repair) { [weak self] ended in
@@ -305,7 +362,7 @@ final class AppModel: ObservableObject {
 
     func back() { current?.back() }
 
-    /// Cancels the run while it runs. After a setup that installed, it closes the Done step, and the status window follows, even
+    /// Cancels the run while it runs. After a setup that installed, it closes the Done step, and the library follows, even
     /// when the ended engine's client has not yet ended: the decision is taken from the state.
     func cancel() {
         if screen == .setup, state.done?.outcome == "installed" {
@@ -420,6 +477,255 @@ final class AppModel: ObservableObject {
                 }
             }
         }
+    }
+
+    // MARK: The library
+
+    /// Studio Status…, from the library (library window design 5.1): today's status screen; or, on a Mac marked for development, whose
+    /// status the dev refusal ended, today's refused screen with its development sentence. Either offers Back to the library.
+    func showStatus() {
+        guard screen == .library else { return }
+        notice = guideNotice
+        screen = state.failure != nil ? .refused : .status
+        fromLibrary = true
+    }
+
+    /// Back to the library, from the screen Studio Status… showed.
+    func backToLibrary() {
+        guard fromLibrary, screen == .status || screen == .refused else { return }
+        screen = .library
+    }
+
+    /// New idea: copies its sentence and opens the Claude app (library window design 5.4).
+    func newIdea() {
+        guard screen == .library else { return }
+        say(LibraryWords.newIdeaSay)
+    }
+
+    /// Copies `sentence` and opens the Claude app, where she pastes it into her Studio chat, and the foot says so.
+    func say(_ sentence: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(sentence, forType: .string)
+        openClaude()
+        libraryState.said(LibraryWords.copied)
+    }
+
+    /// Look again (⌘R): asks the library for a look, which starts when the clock says one is due.
+    func lookAgain() {
+        guard screen == .library else { return }
+        refresh.event(now: clock)
+        // The open place is listed again too, at the next tick.
+        places.again()
+    }
+
+    /// The app came to the front: the library looks again, with the clock's spacing.
+    func cameToFront() { refresh.front(now: clock) }
+
+    /// FSEvents said something changed in a folder the library watches: it looks again, with the clock's spacing. The event's path is
+    /// never read.
+    func folderChanged() { refresh.event(now: clock) }
+
+    /// The list pane of the chosen view, as the search filters it.
+    var shown: LibraryShown { libraryShown(libraryState.list, view: chosenView, search: search) }
+
+    /// Chooses the sidebar's view `id`.
+    func choose(view id: String) {
+        guard chosenView != id else { return }
+        chosenView = id
+        libraryState.quiet()
+        // A place is listed only while it is open: choosing it lists it, and choosing anything else closes it.
+        places.choose(id, count: placeCount(libraryState.list, place: placeOf(view: id)))
+        placeLook()
+    }
+
+    /// Chooses the row `key`.
+    func choose(key: String) {
+        guard chosenKey != key else { return }
+        chosenKey = key
+        libraryState.quiet()
+    }
+
+    /// ↑ or ↓: the row before or after the chosen one, among the rows shown.
+    func moveChoice(by step: Int) {
+        guard screen == .library, let key = movedChoice(shown, from: chosenKey, by: step), key != chosenKey else { return }
+        chosenKey = key
+        libraryState.quiet()
+    }
+
+    /// Space: plays the chosen row, through its own Play, when it has one. True when it played, so that Space is taken; false when
+    /// there was nothing to play, and Space goes on to whatever has the focus.
+    func playChosen() -> Bool {
+        guard screen == .library, let play = playOf(shown, key: chosenKey) else { return false }
+        run(play.action, on: play.row)
+        return true
+    }
+
+    /// A row's button (design 5.4): one that copies copies; one that runs a command runs it, if it is on the list, off the main thread,
+    /// and what follows its reply follows (outcomeOf). One row's command runs at a time.
+    func run(_ action: LibraryAction, on row: LibraryRow) {
+        guard screen == .library else { return }
+        // Its row is chosen first, without letting go of what the foot says, so that the row's own tap, whichever comes first, never
+        // clears what this button says.
+        chosenKey = row.key
+        switch action.kind {
+        case .say(let sentence):
+            say(sentence)
+        case .run(let words):
+            guard allowedRun(words), !rowRunning else { return }
+            rowRunning = true
+            let started = runAllowed(words) { [weak self] reply in
+                guard let self else { return }
+                self.rowRunning = false
+                // What follows is said while its row is still chosen; once she has chosen another, only a failure is (followOf), so that
+                // a run that failed never ends without a word.
+                switch followOf(action, row: row, reply: reply, chosen: self.chosenKey == row.key) {
+                case .say(let sentence): self.say(sentence)
+                case .foot(let words): self.libraryState.said(words)
+                case nil: break
+                }
+                self.refresh.event(now: self.clock)
+            }
+            if !started { rowRunning = false }
+        }
+    }
+
+    /// Open in HyperFrames, on a project in HyperFrames' place (design 5.7): `library places hyperframes open <key> --json`, if it is on the
+    /// list, off the main thread, its reply's words in the foot. One command of the window's runs at a time.
+    func runPlace(_ action: LibraryAction) {
+        guard screen == .library, let words = action.run, allowedRun(words), !rowRunning else { return }
+        rowRunning = true
+        let started = runAllowed(words) { [weak self] reply in
+            guard let self else { return }
+            self.rowRunning = false
+            let said = reply?.words.filter { !$0.isEmpty }.joined(separator: " ")
+            self.libraryState.said(said)
+        }
+        if !started { rowRunning = false }
+    }
+
+    /// Open the drop folder, from the sidebar's box or the empty list: `guide drop --json`, which opens it only while nothing but
+    /// dotfiles is there, and says why not otherwise.
+    func openDropFolder() {
+        guard screen == .library, libraryState.dropBox.offers, !rowRunning else { return }
+        rowRunning = true
+        let started = runAllowed(["guide", "drop", "--json"]) { [weak self] reply in
+            guard let self else { return }
+            self.rowRunning = false
+            let words = reply?.words.filter { !$0.isEmpty }.joined(separator: " ")
+            self.libraryState.said(words)
+        }
+        if !started { rowRunning = false }
+    }
+
+    /// Runs `words`, an edit.js command on the window's list, off the main thread, and gives `then` its reply on the main thread, nil
+    /// for a line that is no reply. One log line follows. False, with nothing run, when the command cannot be made. A run is stopped at
+    /// runLimit, so that one that hangs frees the row buttons and the fetches.
+    private func runAllowed(_ words: [String], then: @escaping (JsonReply?) -> Void) -> Bool {
+        guard allowedRun(words), let command = studioCommand(app: app, dev: onDevMac, checkout: checkout, words: words) else { return false }
+        let environment = childEnvironment(from: ProcessInfo.processInfo.environment, home: home, app: app)
+        let began = clock
+        let verb = runVerb(words)
+        let limit = runLimit
+        DispatchQueue.global().async { [weak self] in
+            let ran = runToEnd(command, environment: environment, limit: limit)
+            let reply = readReply(lastLine(ran.out))
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                LibraryLog.ran(verb: verb, seconds: self.clock - began, code: reply?.code ?? -1, status: Int(ran.status))
+                then(reply)
+            }
+        }
+        return true
+    }
+
+    /// The library's half-second tick: a look when the clock says one is due, only on the library and never once the app is quitting.
+    /// The 60 s look waits while the window cannot be seen; a look asked for, by FSEvents or the app coming to the front, does not. Then
+    /// the open place's listing, when one is due (LibraryPlaces).
+    private func libraryTick() {
+        guard screen == .library, !quitting else { return }
+        if refresh.due(now: clock, visible: libraryVisible) { libraryLook() }
+        placeLook()
+    }
+
+    /// Runs `edit.js library` off the main thread, reads its line there, and takes it on the main thread: the last list stays while
+    /// it runs, and a failed look keeps it (LibraryState). Then any arriving record is brought down.
+    private func libraryLook() {
+        // The Mac Studio's checkout is learned before a look, off the main thread as the look is, and asked again at each look until it
+        // is known; the look then runs from it. Until then nothing runs there, never the app's own copy (studioCommand): the foot says
+        // the look failed, and the next look asks show again.
+        let dev = onDevMac
+        let learn = dev && checkout == nil
+        let known = checkout
+        guard learn || studioCommand(app: app, dev: dev, checkout: known, words: ["library"]) != nil else { return }
+        let environment = childEnvironment(from: ProcessInfo.processInfo.environment, home: home, app: app)
+        let began = clock
+        let limit = libraryLimit
+        let app = self.app
+        refresh.started(now: began)
+        DispatchQueue.global().async { [weak self] in
+            let learned: (checkout: String?, status: Int) = learn ? learnedCheckout(app: app, environment: environment) : (known, 0)
+            guard let command = studioCommand(app: app, dev: dev, checkout: learned.checkout, words: ["library"]) else {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    if learned.checkout == nil { LibraryLog.unlearned(status: learned.status) }
+                    self.refresh.finished(now: self.clock)
+                    self.libraryState.lookFailed()
+                    self.onLooked?()
+                }
+                return
+            }
+            let ran = runToEnd(command, environment: environment, limit: limit)
+            let read = readLibrary(lastLine(ran.out))
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if learn { self.checkout = learned.checkout }
+                self.refresh.finished(now: self.clock)
+                let made = lookOutcome(read)
+                LibraryLog.looked(seconds: self.clock - began, rows: made.rows, outcome: made.outcome, status: Int(ran.status))
+                self.libraryState.take(read)
+                self.fetchNext()
+                // The open place is listed again only when its count in the line changed (LibraryPlaces), never for a look alone.
+                self.places.looked(count: placeCount(self.libraryState.list, place: self.places.open))
+                self.placeLook()
+                self.onLooked?()
+            }
+        }
+    }
+
+    /// Lists the open place, when one is to be listed (LibraryPlaces): `edit.js library places <id>`, the window's own run as `library` is,
+    /// off the main thread, its line read there and kept only while that place is still open. One log line follows.
+    private func placeLook() {
+        guard screen == .library, let place = places.due(now: clock, visible: libraryVisible), let words = placeCommand(place),
+            let command = studioCommand(app: app, dev: onDevMac, checkout: checkout, words: words)
+        else { return }
+        let environment = childEnvironment(from: ProcessInfo.processInfo.environment, home: home, app: app)
+        let began = clock
+        let limit = runLimit
+        places.started(place, now: began)
+        DispatchQueue.global().async { [weak self] in
+            let ran = runToEnd(command, environment: environment, limit: limit)
+            let read = readPlace(lastLine(ran.out))
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                LibraryLog.listed(verb: words.joined(separator: " "), seconds: self.clock - began, rows: read?.items.count ?? 0, status: Int(ran.status))
+                self.places.ended(place, read: read)
+                self.placeLook()
+            }
+        }
+    }
+
+    /// Brings the next arriving record down, one at a time and outside the look (design 5.2, "Online-only"); a record that came down
+    /// asks for a look.
+    private func fetchNext() {
+        guard let list = libraryState.list, let key = fetches.next(list, now: clock) else { return }
+        fetches.started(key, now: clock)
+        let started = runAllowed(LibraryFetches.command(key)) { [weak self] reply in
+            guard let self else { return }
+            self.fetches.ended(key, reply: reply)
+            if reply?.ok == true { self.refresh.event(now: self.clock) }
+            self.fetchNext()
+        }
+        if !started { fetches.ended(key, reply: nil) }
     }
 
     // MARK: A check for updates

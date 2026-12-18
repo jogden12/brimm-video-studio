@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { writeAccess } from "../access.js";
 import { UPDATING, markUpdating } from "../busy.js";
 import { HELP, contextFor, editMain, episodeAtForTest, guidePass } from "../edit.js";
@@ -17,11 +18,14 @@ import { PIN } from "../hyperframes.js";
 import { LIFECYCLE, VIEWS, WORDS, dropKey, mayRun } from "../library.js";
 import { projectName } from "../project.js";
 import { downloadsFolder, episodeFilesFolder, episodeWork, statusFileName, workFolder } from "../settings.js";
+import { writeUpkeep } from "../upkeep-record.js";
 import { setup, episodeAs, otherMac } from "./episodes.js";
 import { idOf, manyVideos, snapshotOf, timeGuidePass, timeLibrary } from "./library-world.js";
 import { watched } from "./watched-fs.js";
 
 /** The lines Jason approves, word for word (tests/fixtures/library-words.json). */
+/** The checkout this edit.js runs from: the folder above tool/. */
+const THIS_CHECKOUT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const APPROVAL = new Set(JSON.parse(readFileSync(new URL("./fixtures/library-words.json", import.meta.url), "utf8")).engine);
 
 describe("300 made-up videos", () => {
@@ -234,6 +238,54 @@ describe("library: the form", () => {
     t.done();
   });
 
+  it("gives studio.commit on a dev Mac from git in the checkout its settings name, and null on any other or when git does not say one (design 5.5)", async () => {
+    const t = setup(); manyVideos(t, 3);
+    // The checkout the settings name is the one this edit.js runs from: the window's routing reached it.
+    const dev = { ...lightOf(t), mode: "dev", checkout: THIS_CHECKOUT };
+    const asked = [];
+    /** A stand-in for the program runner whose git answers `answer` ({ code, stdout }), and which writes down every git it is asked. */
+    const gitSays = (answer) => async (cmd, args, opts = {}) => {
+      if (cmd === "/usr/bin/git") {
+        asked.push({ args, out: opts.out, limit: opts.limit });
+        return { code: 0, stderr: "", ...answer };
+      }
+      return { code: 0, stderr: "" };
+    };
+    const commitOn = async (over) => (await libraryOn(t, ["library"], over)).line.studio.commit;
+    assert.equal(await commitOn({ settings: dev, run: gitSays({ stdout: "987decd0\n" }) }), "987decd0");
+    assert.deepEqual(asked.map(({ args }) => args), [["-C", dev.checkout, "rev-parse", "--short=8", "HEAD"]]);
+    assert.ok(asked[0].out > 0 && asked[0].limit > 0, "git's answer is read, and git is given a time limit");
+    // Git that fails, that runs out of time, or that says no commit: no commit, and never its words.
+    assert.equal(await commitOn({ settings: dev, run: gitSays({ code: 128, stdout: "fatal: not a git repository\n" }) }), null);
+    assert.equal(await commitOn({ settings: dev, run: gitSays({ outOfTime: true, stdout: "" }) }), null);
+    assert.equal(await commitOn({ settings: dev, run: gitSays({ stdout: "fatal: ZZCLIENTZZ\n" }) }), null);
+    assert.equal(await commitOn({ settings: dev, run: async () => { throw new Error("no git"); } }), null);
+    // A Mac not marked for development is never asked: its commit is null.
+    asked.length = 0;
+    assert.equal(await commitOn({ settings: lightOf(t), run: gitSays({ stdout: "987decd0\n" }) }), null);
+    assert.deepEqual(asked, []);
+    t.done();
+  });
+
+  it("gives no studio.commit on a dev Mac when this edit.js is not the checkout's own: the routing did not happen, so the foot names no checkout (design 5.5)", async () => {
+    const t = setup(); manyVideos(t, 3);
+    const asked = [];
+    const run = async (cmd, args) => {
+      if (cmd === "/usr/bin/git") asked.push(args);
+      return { code: 0, stdout: "987decd0\n", stderr: "" };
+    };
+    // The app's own copy, run on the Mac Studio when the window could not learn the checkout: its settings name another folder.
+    for (const checkout of ["/Users/jason/Elsewhere/brimm-video-studio", join(THIS_CHECKOUT, "tool"), dirname(THIS_CHECKOUT)]) {
+      const line = (await libraryOn(t, ["library"], { settings: { ...lightOf(t), mode: "dev", checkout }, run })).line;
+      assert.deepEqual([line.dev, line.studio.commit], [true, null], checkout);
+    }
+    assert.deepEqual(asked, [], "git is never asked of a checkout this edit.js does not run from");
+    // The same checkout named through another spelling of its path is still this one.
+    const line = (await libraryOn(t, ["library"], { settings: { ...lightOf(t), mode: "dev", checkout: `${THIS_CHECKOUT}/tool/..` }, run })).line;
+    assert.equal(line.studio.commit, "987decd0");
+    t.done();
+  });
+
   it("writes `at` with this Mac's own offset from UTC, never as toISOString's Z", async () => {
     const t = setup(); manyVideos(t, 3);
     const was = process.env.TZ;
@@ -248,6 +300,27 @@ describe("library: the form", () => {
       if (was === undefined) delete process.env.TZ;
       else process.env.TZ = was;
     }
+    t.done();
+  });
+
+  it("says update.ready only while upkeep's note names a build newer than the one this Mac runs, never on a dev Mac (design 5.6)", async () => {
+    const t = setup(); manyVideos(t, 3);
+    const installed = (build) => ({ mode: "installed", version: "1.5.0", build, commit: "", short: "abc1234", feed: "https://example.invalid/appcast.xml", channel: "stable", support: "", broken: false });
+    const ready = async (over) => (await libraryOn(t, ["library"], over)).line.update;
+    const note = (build) => assert.equal(writeUpkeep(t.home, { ready: build === null ? null : { build, at: "2026-10-20T19:00:00.000Z" } }), true);
+    // No note: nothing waits.
+    assert.deepEqual(await ready({ build: installed(11) }), { ready: false });
+    note(12);
+    assert.deepEqual(await ready({ build: installed(11) }), { ready: true });
+    // The same build, or an older one, noted: nothing to restart for.
+    assert.deepEqual(await ready({ build: installed(12) }), { ready: false });
+    assert.deepEqual(await ready({ build: installed(13) }), { ready: false });
+    // A dev Mac: one run from a checkout (no build number), or one whose settings mark it dev, is never offered it.
+    assert.deepEqual(await ready({}), { ready: false });
+    assert.deepEqual(await ready({ build: installed(11), settings: { ...lightOf(t), mode: "dev" } }), { ready: false });
+    // The note cleared: nothing waits again.
+    note(null);
+    assert.deepEqual(await ready({ build: installed(11) }), { ready: false });
     t.done();
   });
 
@@ -400,6 +473,22 @@ describe("library: the form", () => {
       const fetched = await libraryOn(t, ["library", "fetch", key, "--json"], { isWhole, readAll, onFindEpisode });
       assert.deepEqual([fetched.line.ok, found], [key === arriving, []], key);
     }
+    // Nor does `library places` (Task 22), in any of its forms: a listing, an open of a project listed and of a key no longer listed.
+    const project = join(t.home, ".hyperframes-studio", "Holiday hours");
+    mkdirSync(project, { recursive: true });
+    mkdirSync(join(t.home, "BRIMM Video Work", "Saved test recordings"), { recursive: true });
+    writeFileSync(join(t.home, "BRIMM Video Work", "Saved test recordings", "Test.mov"), "a test");
+    mkdirSync(join(dirname(t.root), "BRIMM VIDEO Transfer", "2026-10-13"), { recursive: true });
+    const spawn = () => ({ status: 0, stdout: JSON.stringify({ opened: true }), stderr: "" });
+    const app = { cli: process.execPath, node: process.execPath, spawn };
+    const settings = { ...lightOf(t), app: "hyperframes" };
+    // ffprobe's stand-in, for the test recording's length.
+    const run = async () => ({ code: 0, stdout: "1.000000\n", stderr: "" });
+    const listed = await libraryOn(t, ["library", "places", "hyperframes"], { onFindEpisode });
+    for (const words of [["library", "places", "transcripts"], ["library", "places", "tests"], listed.line.items[0].action, ["library", "places", "hyperframes", "open", "h-000000000000", "--json"]]) {
+      await libraryOn(t, words, { onFindEpisode, app, settings, run });
+    }
+    assert.deepEqual([listed.line.items.length, found], [1, []]);
     // The stand-in is called: a command that finds its episode calls it, so the test above would have seen it.
     await libraryOn(t, ["which", idOf(2)], { onFindEpisode });
     assert.deepEqual(found, [idOf(2)]);

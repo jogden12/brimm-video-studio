@@ -4,7 +4,9 @@
 // sample-guide.html, the real guide's page filled with sample details, which a --fake-engine build puts there. It starts no program
 // and never looks at this Mac's settings, launch agents or folders. It imports only node's own modules, since a --fake-engine build
 // copies it to tool/setup/engine.js of an app that holds nothing else of Studio. A setup first asks which scenario to show. The bars
-// move on a timer, so that a whole run takes about ten seconds; FAKE_ENGINE_FAST=1 takes the waits away, for the tests.
+// move on a timer, so that a whole run takes about ten seconds; FAKE_ENGINE_FAST=1 takes the waits away, for the tests. `dev` written in
+// the needs file by hand makes this the development Mac: every run then ends with the real engine's dev error, as the real engine's do;
+// a status's leads the app to the library window, and the stand-in library (dev/fake-library.mjs) answers it from the same folder.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -596,6 +598,16 @@ async function update(talk) {
   return 0;
 }
 
+/** Whether this Mac is marked as the development Mac: the needs file holds `dev`, which only a person writes there, by hand. */
+function devMarked() {
+  try {
+    return readFileSync(NEEDS_FILE, "utf8").trim() === "dev";
+  } catch {
+    return false;
+  }
+}
+
+/** The status's summary. */
 function status() {
   const word = needs();
   const summary = {
@@ -635,6 +647,12 @@ async function main() {
     if (args.code === "protocol") send({ event: "error", code: "protocol", message: SAY.protocol, advice: SAY.reopen, contact: CONTACT, details: args.details });
     else send({ event: "error", code: "arguments", message: SAY.arguments, contact: CONTACT, details: args.details });
     return 2;
+  }
+  // The development Mac ends every run, a status, a setup, a repair and an update alike, with the dev error and nothing else, before
+  // anything is asked or shown (engine.js's unfit). The mark is left as the person wrote it.
+  if (devMarked()) {
+    send({ event: "error", code: "dev", message: DEV_REFUSAL, contact: CONTACT });
+    return 1;
   }
   if (args.run === "status") return status();
   const talk = listen(process.stdin);

@@ -5,10 +5,11 @@
 // tests/stand-ins/hyperframes.mjs.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HELP, editMain } from "../edit.js";
+import { UPDATING, UPDATING_UNTOLD, updatingFile } from "../busy.js";
+import { editMain } from "../edit.js";
 import { shownName } from "../episode.js";
 import { heldName } from "../gate.js";
 import { labelFor, numbered, unlabelled } from "../kinds.js";
@@ -180,11 +181,32 @@ describe("the library's replies, on the approval list", () => {
     await run(["reveal", idOf(4), "final"], namesOf(rows.find((r) => r.id === idOf(4))), arriving);
     await run(["which", idOf(1), "--copy-only"], namesOf(rows.find((r) => r.id === idOf(1))), arriving);
     assert.ok(coming.folder);
-    // The form L1c builds (plan Task 22): no row offers it yet, and it says the help.
-    assert.ok(!rows.some((row) => runsOf(row).some((form) => form[0] === "library" && form[1] === "places")), "no row offers library places yet");
-    const places = await reply(deps, ["library", "places", "hyperframes", "open", "x", "--json"]);
-    assert.deepEqual([places.code, places.words], [2, [HELP]]);
-    forms.add("library places");
+    // HyperFrames' place (plan Task 22): no row offers it, only the place's own list. A key no longer listed, a project opened, the same on a
+    // Mac not set up for HyperFrames and with no command line, and any of them in a chat.
+    assert.ok(!rows.some((row) => runsOf(row).some((form) => form[0] === "library" && form[1] === "places")), "no row offers library places");
+    await run(["library", "places", "hyperframes", "open", "h-000000000000"], []);
+    mkdirSync(join(t.home, ".hyperframes-studio", "Holiday hours"), { recursive: true });
+    const listed = [];
+    await editMain(["library", "places", "hyperframes"], { ...deps, say: (line) => listed.push(line) });
+    const placeKey = JSON.parse(listed[0]).items[0].key;
+    const placeNames = ["Holiday hours"];
+    await run(["library", "places", "hyperframes", "open", placeKey], placeNames, { ...deps, settings: { ...deps.settings, app: "hyperframes" }, app: { ...deps.app, cli: STAND_IN } });
+    await run(["library", "places", "hyperframes", "open", placeKey], placeNames, { ...deps, settings: { ...deps.settings, app: undefined } });
+    await run(["library", "places", "hyperframes", "open", placeKey], placeNames, { ...deps, settings: { ...deps.settings, app: "hyperframes" }, app: { ...deps.app, cli: "/no/such/cli.mjs" } });
+    await run(["library", "places", "hyperframes", "open", placeKey], placeNames, { ...deps, env: { CLAUDECODE: "1" } });
+    // While BRIMM Video Studio is being updated (its marker live, by the made-up Mac's clock), and when whether it is cannot be told.
+    const marker = updatingFile(t.home);
+    mkdirSync(dirname(marker), { recursive: true });
+    writeFileSync(marker, "{}");
+    utimesSync(marker, new Date(deps.now()), new Date(deps.now()));
+    assert.deepEqual((await run(["library", "places", "hyperframes", "open", placeKey], placeNames)).words, [UPDATING]);
+    chmodSync(dirname(marker), 0o000);
+    try {
+      assert.deepEqual((await run(["library", "places", "hyperframes", "open", placeKey], placeNames)).words, [UPDATING_UNTOLD]);
+    } finally {
+      chmodSync(dirname(marker), 0o755);
+    }
+    rmSync(marker);
     t.done();
 
     // The made-up episode HyperFrames can open (phase4.js): opened, not installed, failing, exported into a folder this Mac picked, not set up,

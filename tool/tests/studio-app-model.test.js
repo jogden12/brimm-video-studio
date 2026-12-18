@@ -5,11 +5,11 @@
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { MODULES, check, checkerPath, noChecker, sparkleForTests } from "./studio-app-check.js";
+import { FONTS, MODULES, check, checkerPath, noChecker, sparkleForTests } from "./studio-app-check.js";
 
 const APP_NAME = "BRIMM Video Studio.app";
 const NOT_MOVED = "BRIMM Video Studio could not be moved to your Applications folder. Drag it there in Finder, then open it again.";
@@ -347,6 +347,44 @@ function indexesOf(text, word) {
   return found;
 }
 
+/** The fonts folder in tool/brand that the build copies the library window's fonts from. */
+const BRAND_FONTS = fileURLToPath(new URL("../brand/fonts/", import.meta.url));
+
+/** What the library window's eight kinds of type must resolve to (library window design, 5.1, "Type" and "Rows"). */
+const LIBRARY_TYPE = {
+  heading: { family: "Bodoni Moda", weight: 600, size: 28 },
+  name: { family: "Bodoni Moda", weight: 600, size: 26 },
+  ui: { family: "Josefin Sans", weight: 400, size: 16 },
+  uiMedium: { family: "Josefin Sans", weight: 500, size: 16 },
+  small: { family: "Josefin Sans", weight: 400, size: 14 },
+  smallMedium: { family: "Josefin Sans", weight: 500, size: 14 },
+  label: { family: "Josefin Sans", weight: 500, size: 12 },
+  button: { family: "Josefin Sans", weight: 500, size: 14 }
+};
+
+describe("the library window's fonts", { skip: noChecker }, () => {
+  it("each kind of type is the brand's family and weight, from the fonts tool/brand holds, never the system's", () => {
+    const fonts = ask("fonts", [BRAND_FONTS]);
+    assert.deepEqual(Object.keys(fonts).sort(), Object.keys(LIBRARY_TYPE).sort());
+    for (const [kind, want] of Object.entries(LIBRARY_TYPE)) {
+      assert.deepEqual(fonts[kind], { ...want, fromFolder: true }, kind);
+    }
+  });
+
+  it("the three files a build puts in the app are enough", () => {
+    // build-app.sh copies only FONTS into Contents/Resources/Fonts (studio-app-build.test.js holds it to the same list).
+    const dir = folder();
+    for (const name of FONTS) copyFileSync(join(BRAND_FONTS, name), join(dir, name));
+    const fonts = ask("fonts", [dir]);
+    for (const [kind, want] of Object.entries(LIBRARY_TYPE)) assert.deepEqual(fonts[kind], { ...want, fromFolder: true }, kind);
+  });
+
+  it("with no fonts in the folder, none is taken from it: the check cannot pass on fonts this Mac has of its own", () => {
+    const fonts = ask("fonts", [folder()]);
+    for (const kind of Object.keys(LIBRARY_TYPE)) assert.equal(fonts[kind].fromFolder, false, kind);
+  });
+});
+
 describe("the app's sources", () => {
   it("the app's sources typecheck, and the typecheck prints no warning", { skip: noChecker, timeout: 180000 }, () => {
     typecheck();
@@ -635,12 +673,14 @@ describe("the app's sources", () => {
     assert.ok(!source("AppModel.swift").includes("noUpdatesYet"), "AppModel.swift still says updates are not part of this build");
   });
 
-  it("the app's sources never log", () => {
+  it("the app's sources never log, but for the library's one Logger, whose lines the library test reads (library window design 5.3)", () => {
     for (const name of swiftFiles()) {
       for (const word of ["print(", "NSLog", "os_log", "Logger(", "dump("]) {
-        assert.ok(!source(name).includes(word), `${name} holds ${word}`);
+        const text = name === "LibraryWindow.swift" && word === "Logger(" ? source(name).replace('Logger(subsystem: "com.thebrimm.video-studio", category: "library")', "") : source(name);
+        assert.ok(!text.includes(word), `${name} holds ${word}`);
       }
     }
+    assert.equal(source("LibraryWindow.swift").split("Logger(").length - 1, 1, "LibraryWindow.swift makes one Logger");
   });
 
   it("no source splits lines with FileHandle's own reader", () => {

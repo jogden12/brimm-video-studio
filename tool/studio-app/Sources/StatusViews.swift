@@ -1,13 +1,15 @@
-// The window's one view, which switches on the model's screen, and every screen but setup, repair and update: checking, the move to
-// Applications, two copies, the status window and its Uninstall, removed, refused, and Check for Updates.
+// The window's one view, which switches on the model's screen, and every screen but setup, repair, update and the library: checking,
+// the move to Applications, two copies, the status window and its Uninstall, removed, refused, and Check for Updates.
 import AppKit
 import SwiftUI
 
-/// The window's one view.
+/// The window's one view. Every screen but the library keeps today's fixed size; the library fills the window, which may be resized
+/// (library window design 5.1, "Screens and sizes").
 struct RootView: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
+        let size = windowSize(screen: model.screen)
         Group {
             switch model.screen {
             case .checking: CheckingPage()
@@ -16,11 +18,13 @@ struct RootView: View {
             case .setup, .repairing, .updating: SetupPage(model: model)
             case .twoCopies: TwoCopiesPage(model: model)
             case .status: StatusPage(model: model)
+            case .library: LibraryPage(model: model)
             case .removed: RemovedPage(model: model)
             case .updates: UpdatesPage(model: model)
             }
         }
-        .frame(width: 760, height: 560)
+        .frame(width: size.resizable ? nil : CGFloat(size.width), height: size.resizable ? nil : CGFloat(size.height))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .buttonStyle(SecondaryButtonStyle())
         .foregroundColor(Brand.text)
         .tint(Brand.primary)
@@ -124,6 +128,7 @@ struct StatusPage: View {
                 ForEach(offers, id: \.self) { offer in button(offer) }
             }
             .disabled(model.working)
+            if model.fromLibrary { Button(LibraryWords.backToLibrary) { model.backToLibrary() }.buttonStyle(MainButtonStyle()).disabled(model.working) }
             if model.working { Working(text: "Stopping the background job…") }
             if let notice = model.notice { Text(notice).foregroundColor(Brand.muted) }
         }
@@ -198,6 +203,7 @@ struct RemovedPage: View {
 /// A Mac the app will not set up: the failure, with only Close. A status that ended without saying what this Mac needs is shown
 /// with the engine's own last-resort words. Since this screen offers no Repair, a failure of code `engine` (the shell's own crash
 /// failure, or the engine's catch-all) is shown with the advice to download the app again, never with an advice to choose Repair.
+/// Reached by Studio Status… on a Mac marked for development, it also offers Back to the library.
 struct RefusedPage: View {
     @ObservedObject var model: AppModel
 
@@ -208,6 +214,7 @@ struct RefusedPage: View {
             ? Failure(code: given.code, message: given.message, advice: damagedAdvice, contact: given.contact, details: given.details) : given
         Page {
             FailureView(model: model, failure: shown, offersRepair: false)
+            if model.fromLibrary { Button(LibraryWords.backToLibrary) { model.backToLibrary() }.buttonStyle(MainButtonStyle()) }
         }
     }
 }

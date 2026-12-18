@@ -1,0 +1,68 @@
+{
+  "library": 1,
+  "at": "2026-12-16T10:42:00-05:00",
+  "mac": "Sallie's laptop",
+  "dev": false,
+  "studio": { "version": "1.5.0", "build": 11, "commit": null },
+  "disk": { "free": 212400000000 },
+  "update": { "ready": false },
+  "drop": { "waiting": 0, "words": "" },
+  "views": [{ "id": "sessions", "words": "Sessions", "count": 1 }, { "id": "all", "words": "All", "count": 2 }],
+  "places": [],
+  "notes": [],
+  "watch": ["/Users/sallie/Dropbox/BRIMM VIDEO/Episodes/2026-12-12 Call (ZZCLIENTZZ)", "/Users/sallie/Movies/ZZCLIENTZZ drop"],
+  "videos": [
+    {
+      "id": "s20261212-1000-e5",
+      "key": "s20261212-1000-e5",
+      "name": "Session, 2026-12-12",
+      "gated": true,
+      "session": true,
+      "poster": "/Users/sallie/BRIMM Video Work/posters/ZZCLIENTZZ.jpg",
+      "aliases": ["ZZCLIENTZZ call.mp4"],
+      "tile": { "kind": "session", "words": "S" },
+      "kind": "Session",
+      "recorded": "2026-12-12",
+      "here": true,
+      "stage": { "id": "reading", "words": "Claude is reading", "view": "progress" },
+      "line": "Claude is reading · 52 min",
+      "next": { "text": "Claude is reading it. Nothing to do yet.", "after": "" },
+      "trail": [{ "words": "Imported", "state": "done" }, { "words": "Read", "state": "now" }],
+      "button": null,
+      "actions": [
+        { "do": "run", "label": "Play", "run": ["which", "s20261212-1000-e5", "--copy-only", "--json"] },
+        { "do": "run", "label": "Show in Finder: ZZCLIENTZZ", "run": ["reveal", "s20261212-1000-e5", "recording", "--json"] }
+      ],
+      "views": ["progress", "sessions", "all"],
+      "files": [
+        { "role": "recording", "words": "Recording, for editing", "place": "here", "where": "This Mac", "cloud": false, "bytes": 4100000000, "actions": [
+          { "do": "run", "label": "Show ZZCLIENTZZ in Finder", "run": ["reveal", "s20261212-1000-e5", "recording", "--json"] }
+        ] }
+      ],
+      "projects": [{ "words": "Main video for ZZCLIENTZZ", "action": { "do": "run", "label": "Open", "run": ["app", "s20261212-1000-e5", "--json"] } }],
+      "reelKit": [{ "words": "Reel Kit edit for ZZCLIENTZZ: storyboard ready" }],
+      "ops": null,
+      "problem": null
+    },
+    {
+      "id": "v20261212-1530-c3",
+      "key": "v20261212-1530-c3",
+      "name": "Holiday hours",
+      "gated": false,
+      "session": false,
+      "tile": { "kind": "length", "words": "0:48" },
+      "kind": "Short video",
+      "here": true,
+      "stage": { "id": "exported", "words": "Exported", "view": "waiting" },
+      "line": "Exported · found in Downloads · short video",
+      "button": { "do": "say", "label": "Hand it off…", "say": "Hand off “Holiday hours”" },
+      "actions": [{ "do": "run", "label": "Show in Finder", "run": ["reveal", "v20261212-1530-c3", "recording", "--json"] }],
+      "views": ["waiting", "all"],
+      "files": [],
+      "projects": [{ "words": "Main video, exported 15 Dec", "action": { "do": "run", "label": "Open", "run": ["app", "v20261212-1530-c3", "--json"] } }],
+      "reelKit": [{ "words": "Reel Kit edit: storyboard ready" }],
+      "ops": { "words": "Handed off 15 Dec · waiting in BRIMM Ops", "note": null },
+      "problem": null
+    }
+  ]
+}

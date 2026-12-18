@@ -698,6 +698,26 @@ const reelKitLine = (got) => {
   return `Reel Kit: ${got.stage || "-"} ${got.state}${more.length ? ` (${more.join(", ")})` : ""}`;
 };
 
+/** Upkeep's note of a waiting build (upkeep-record.js `ready`; library window design 5.6), after a look answered `answer`: a newer
+    answer with a whole build notes that build and the time, unless the same build is noted already, whose first time is kept; the
+    newest clears it; any other answer (unknown, offline) leaves it. The note is written whether or not the window is open: the Swift
+    half passes the update over while it is, and the window offers "Restart to update" from the note. */
+function noteReady(home, answer, now) {
+  const record = readUpkeep(home);
+  if (answer?.state === "newest") {
+    if (record.ready) writeUpkeep(home, { ...record, ready: null });
+    return;
+  }
+  if (answer?.state !== "newer" || !Number.isSafeInteger(answer.build) || answer.build <= 0 || record.ready?.build === answer.build) return;
+  writeUpkeep(home, { ...record, ready: { build: answer.build, at: new Date(now).toISOString() } });
+}
+
+/** Clears upkeep's note of a waiting build once that build, or a later one, is `build`, the one this Mac runs. */
+function clearInstalledReady(home, build) {
+  const record = readUpkeep(home);
+  if (record.ready && record.ready.build <= build.build) writeUpkeep(home, { ...record, ready: null });
+}
+
 /** The run, without its line: the `next` it ends with, by design sections 5 and 6. `found` keeps what the run learned of the
     settings, for the line. */
 async function decide(deps, found) {
@@ -708,6 +728,7 @@ async function decide(deps, found) {
   if (!isInstalled(build) || build.broken) return "none";
   if (kind?.kind !== "installed") return "none";
   if (deps.holder() !== 0) return "none";
+  clearInstalledReady(home, build);
 
   // The note: an update upkeep began, whose bundle may have been swapped since. It is fresh while its time is less than
   // UPKEEP_NOTE_FRESH_MS from now either way, as the window counts it (Upkeep.swift's windowWaits): one written while the clock was
@@ -780,6 +801,7 @@ async function decide(deps, found) {
   if (deps.quiet() !== "") return "none";
   if (lookDue) {
     const answer = await deps.look({ updates: updatesOf(found.settings) });
+    noteReady(home, answer, now());
     if (answer?.state === "newer") return "update";
   }
   if (!choreDue) return "none";

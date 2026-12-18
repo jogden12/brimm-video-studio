@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { OPS, REEL_KIT_STATES, noteKindOf, opsNext } from "../guide.js";
-import { FOLDER_NAME, KINDS as KIND_WORDS, LIFECYCLE, REVEAL_ROLES, ROLES, RUNNABLE, STAGES, TRAILS, VIEWS, WORDS, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, kindWords, lengthWords, lineOf, macViewId, macViews, mayRun, nameOf, notesOf, opsOf, orderRows, otherMacStage, placeOf, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "../library.js";
+import { FOLDER_NAME, KINDS as KIND_WORDS, LIFECYCLE, OTHER_PLACES, REVEAL_ROLES, ROLES, RUNNABLE, STAGES, TRAILS, VIEWS, WORDS, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, kindWords, lengthWords, lineOf, macViewId, macViews, mayRun, nameOf, notesOf, opsOf, orderRows, otherMacStage, placeOf, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "../library.js";
 import { statusFileName } from "../settings.js";
 import { newPlannedEpisode } from "../episode.js";
 
@@ -460,7 +460,12 @@ describe("the library's words", () => {
       // What reveal and which --copy-only say while a folder of Episodes is still arriving, for an answered video (the L1a final fix wave, 1).
       stillArriving: WORDS.stillArriving,
       // Where an exported video's export was found, as a row's second line says it (the L1a final fix wave, 2).
-      exportsFound: [WORDS.exportsFound("downloads"), WORDS.exportsFound("here")]
+      exportsFound: [WORDS.exportsFound("downloads"), WORDS.exportsFound("here")],
+      // The other places (plan L1 Task 22): their words in the sidebar, a dated folder of the transcript tool's and a test recording by its day,
+      // and what `library places` says to a chat and of a project no longer in HyperFrames' projects folder.
+      transcriptTool: WORDS.transcriptTool, testRecordings: WORDS.testRecordings,
+      zoomCall: WORDS.zoomCall(M.day), videoDay: WORDS.videoDay(M.day), testRecording: WORDS.testRecording(M.day),
+      placesInChat: WORDS.placesInChat, projectGone: WORDS.projectGone
     };
     assert.deepEqual(Object.keys(WORDS).sort(), Object.keys(calls).sort());
     for (const [key, words] of Object.entries(calls)) for (const w of [words].flat()) listed(w, `WORDS.${key}`);
@@ -477,6 +482,8 @@ describe("the library's words", () => {
     assert.equal(readFileSync(join(TOOL, "edit.js"), "utf8").includes("The work stopped ("), false, "edit.js says WORDS.stopped, never its own copy");
     assert.equal(WORDS.opsNote(2, 5), "Steps done, as you told the guide: 2 of 5");
     assert.equal(WORDS.fetchFailed, "Couldn't bring this from Dropbox yet");
+    assert.deepEqual([WORDS.zoomCall("13 Oct"), WORDS.videoDay("13 Oct"), WORDS.testRecording("18 Oct")], ["Zoom call, 13 Oct", "Video, 13 Oct", "Test recording, 18 Oct"]);
+    assert.deepEqual(OTHER_PLACES.map(({ id, words }) => [id, words]), [["hyperframes", "HyperFrames"], ["transcripts", "Transcript tool"], ["tests", "Test recordings"]]);
     assert.ok(Object.isFrozen(WORDS));
   });
 });
