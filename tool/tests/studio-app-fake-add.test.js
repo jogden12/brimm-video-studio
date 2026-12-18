@@ -252,8 +252,8 @@ describe("the stand-in add.js", () => {
     assert.ok(said.includes("Stopped."), "progress ends with Stopped.");
   });
 
-  it("gives progress every 200 ms while stdin is open, and ends with stopped and done within 1 s of its end", async () => {
-    for (const end of ["close", "cancel"]) {
+  it("gives progress every 200 ms while stdin is open, and ends with stopped and done within 1 s of its end, a cancel or SIGTERM", async () => {
+    for (const end of ["close", "cancel", "SIGTERM"]) {
       const { look, paths, temp } = lookIn("progress");
       const request = requestOf(look, paths);
       assert.equal(request.files.length, 2);
@@ -272,6 +272,7 @@ describe("the stand-in add.js", () => {
             clearTimeout(timer);
             stoppedAt = Date.now();
             if (end === "cancel") child.stdin.write(`${JSON.stringify({ cancel: true })}\n`);
+            else if (end === "SIGTERM") child.kill("SIGTERM");
             else child.stdin.end();
             resolve();
           }
