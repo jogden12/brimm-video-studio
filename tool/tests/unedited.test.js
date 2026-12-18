@@ -5,7 +5,7 @@
 import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { chmodSync, copyFileSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { chmodSync, constants as fsConstants, copyFileSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,7 +20,9 @@ import { progressFolder, noProgress } from "../progress.js";
 import { seenFile, writeSettings, pendingFolder, importingFolderOf, statusFoldersOf, episodeFilesFolder } from "../settings.js";
 import { lastWritten, readEpisode, recordFile, recordText, writeEpisode } from "../episode.js";
 import { dropIdOf, fileId, heldBy, importIdOf, noteSeen, writePending } from "../filing.js";
-import { markOf, writeMark } from "../duplicates.js";
+import { addAnywayFile, markOf, writeMark } from "../duplicates.js";
+import { addFiles, look } from "../add.js";
+import { editMain } from "../edit.js";
 import { dropKey } from "../drop-key.js";
 import { readStatusesIn, removeStatusIn, writeStatusIn } from "../importing.js";
 import { importingFolder } from "../settings.js";
@@ -3613,6 +3615,123 @@ describe("an episode filed on a Mac with a drop folder of its own (Phase 3, L3)"
     assert.equal(t.folders().length, 2);
     assert.deepEqual(during, [[[], [RENAMED]]]);
     assert.deepEqual(held(), []);
+    assert.equal(t.logs.some((line) => line.includes("ZZCLIENTZZ")), false, t.logs.join("\n"));
+    t.done();
+  });
+
+  // --- L2a's join: a video added by add.js is imported as a Finder drop of it is (spec 2026-12-16, 5.9; plan L2 Task 9) ---
+
+  /** A made-up Downloads, Dropbox and drive in the world's home, and add.js's ctx for them: the drive is another device by the stand-in
+      `stat` (as add-world.js gives one), ffprobe reads every file as the import's probe does, and the time is the world's clock. */
+  const adding = (t) => {
+    const places = { downloads: join(t.home, "Downloads"), dropbox: join(t.home, "Library", "CloudStorage", "Dropbox-Test", "Camera Uploads"), drive: join(t.home, "Drive") };
+    for (const dir of Object.values(places)) mkdirSync(dir, { recursive: true });
+    const drive = realpathSync.native(places.drive);
+    const driveDev = statSync(t.home).dev + 7;
+    const stat = (path, opts) => {
+      const st = statSync(path, opts);
+      const real = realpathSync.native(path);
+      return real === drive || real.startsWith(`${drive}/`) ? Object.assign(Object.create(Object.getPrototypeOf(st)), st, { dev: driveDev }) : st;
+    };
+    const deps = {
+      stat,
+      realpath: realpathSync.native,
+      isWhole: () => true,
+      ffprobe: "FFPROBE",
+      run: () => ({ status: 0, stdout: "120\n", stderr: "" }),
+      statfs: () => ({ bsize: 4096, bavail: 2 ** 28, blocks: 2 ** 29 }),
+      clone: (from, to) => copyFileSync(from, to, fsConstants.COPYFILE_EXCL),
+      canTrash: () => true,
+      trash: () => assert.fail("nothing is put in the Trash here"),
+      readAll: async () => assert.fail("every file here is whole"),
+      now: () => t.deps.clock()
+    };
+    return { places, ctx: { home: t.home, settings: t.deps.settings, env: {}, deps } };
+  };
+  /** The rows editMain(["library"]) lists, as one line of JSON. */
+  const listed = async (t) => {
+    const said = [];
+    const code = await editMain(["library"], { home: t.home, build: { mode: "dev" }, settings: { ...t.deps.settings, import: "light", handoffVersion: 2 }, isWhole: () => true, say: (line) => said.push(line) });
+    assert.deepEqual([code, said.length], [0, 1], said.join("\n"));
+    return said[0];
+  };
+  /** Look at `paths`, then add every file on the lines to add, each as its line says (or `how`), added anyway when `anyway`. While a
+      half-made folder is in the drop folder, the import runs and the library is listed (`during`), so that one being made is passed over. */
+  const added = async (t, add, paths, { how = null, anyway = false } = {}) => {
+    const seen = look(paths, add.ctx);
+    assert.equal(seen.error, undefined);
+    const files = seen.lines.filter((line) => !line.refused && (anyway || !line.duplicate)).flatMap((line) => line.items.map((index) => ({ index, path: paths[index], key: seen.items[index].key, bytes: seen.items[index].bytes, how: how || line.how, anyway })));
+    const events = [];
+    const during = [];
+    let half = null;
+    await addFiles({ files }, add.ctx, {
+      emit: (event) => {
+        events.push(event);
+        const made = readdirSync(t.drop).filter((n) => n.startsWith(".brimm-adding-"));
+        if (made.length && !half) {
+          half = made;
+          during.push(uneditedFolder(t.drop, t.deps), listed(t));
+        }
+      }
+    });
+    const [results = [], library = ""] = await Promise.all(during);
+    return { seen, events, half, results, library };
+  };
+  /** The drop folder, the episodes and the files of the one episode, as a Finder drop of Talk.mov leaves them in a world of its own. */
+  const finderEnd = async () => {
+    const f = local();
+    f.put("Talk.mov");
+    await uneditedFolder(f.drop, f.deps);
+    const end = [namesOf(f.drop), f.folders(), namesOf(f.video())];
+    f.done();
+    return end;
+  };
+  const HALF = /\.brimm-adding-/;
+  for (const [place, how, half] of [["downloads", "move", false], ["dropbox", "copy", true], ["drive", "copy", true]]) {
+    it(`ends as today's import does: ${place}`, async () => {
+      const t = local();
+      const add = adding(t);
+      const source = join(add.places[place], "Talk.mov");
+      writeFileSync(source, "video");
+      const r = await added(t, add, [source]);
+      assert.deepEqual(r.seen.lines.map((line) => [line.place, line.how, line.items]), [[place, how, [0]]]);
+      assert.deepEqual(r.events.map((e) => e.event).filter((e) => e !== "progress"), ["added", "done"], JSON.stringify(r.events));
+      // A Move from Downloads is one rename, with no half-made folder; a Copy is made whole in one, and the import ran beside it.
+      assert.equal(Boolean(r.half), half, JSON.stringify(r.half));
+      assert.equal(existsSync(source), how === "copy");
+      const [last] = await uneditedFolder(t.drop, t.deps);
+      const results = [...r.results, ...(last ? [last] : [])];
+      assert.deepEqual(results.filter((one) => one.folder).map((one) => [one.ok, one.name, one.folder]), [[true, "Talk.mov", FOLDER]], t.logs.join("\n"));
+      assert.deepEqual([namesOf(t.drop), t.folders(), namesOf(t.video())], await finderEnd());
+      const library = await listed(t);
+      for (const [what, text] of [["results", JSON.stringify(results)], ["log", t.logs.join("\n")], ["library while adding", r.library], ["library", library], ["statuses", JSON.stringify(readStatusesIn([t.statuses]))]]) {
+        assert.equal(HALF.test(text), false, `no half-made folder in the ${what}: ${text}`);
+      }
+      t.done();
+    });
+  }
+  it("files a renamed copy added anyway, once", async () => {
+    const t = local();
+    const add = adding(t);
+    const first = join(add.places.downloads, "Talk.mov");
+    writeFileSync(first, "video");
+    await added(t, add, [first]);
+    await uneditedFolder(t.drop, t.deps);
+    assert.deepEqual(t.folders(), [FOLDER], t.logs.join("\n"));
+    // The same video under a client's name: the sheet says it is already in the library, and it is added anyway.
+    const copy = join(add.places.downloads, RENAMED);
+    writeFileSync(copy, "video");
+    const r = await added(t, add, [copy], { anyway: true });
+    assert.deepEqual(r.seen.lines.map((line) => [line.place, Boolean(line.duplicate)]), [["downloads", true]]);
+    assert.deepEqual(r.events.map((e) => e.event).filter((e) => e !== "progress"), ["added", "done"], JSON.stringify(r.events));
+    const [second] = await uneditedFolder(t.drop, t.deps);
+    assert.deepEqual([second.ok, second.name, second.held, t.folders().length, namesOf(t.drop)], [true, RENAMED, undefined, 2, []], t.logs.join("\n"));
+    assert.deepEqual(JSON.parse(readFileSync(addAnywayFile(t.home), "utf8")).marks, [], "the mark is spent");
+    // Dropped again, it is held: the mark was for one import.
+    t.put("Again.mov");
+    const [again] = await uneditedFolder(t.drop, t.deps);
+    assert.deepEqual([again.ok, again.name, t.folders().length, namesOf(t.drop)], [true, "Again.mov", 2, ["Again.mov"]], t.logs.join("\n"));
+    assert.match(again.held, /^already imported as /);
     assert.equal(t.logs.some((line) => line.includes("ZZCLIENTZZ")), false, t.logs.join("\n"));
     t.done();
   });
