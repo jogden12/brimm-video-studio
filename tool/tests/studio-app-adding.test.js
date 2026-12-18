@@ -343,7 +343,7 @@ describe("the sources of adding", () => {
       for (const own of ["Process()", "Pipe()", "terminationHandler", "func readToEnd", "func finishIfDone"]) assert.equal(source.includes(own), false, `${name} still has ${own}`);
     }
     // AddClient keeps its writing queue and its one close of stdin; EngineClient keeps its answers.
-    assert.match(read("AddClient.swift"), /private let writing = DispatchQueue/);
+    assert.match(read("AddClient.swift"), /private let writing(: | = )DispatchQueue/);
     assert.match(read("AddClient.swift"), /func closeInput\(\)/);
     assert.match(read("EngineClient.swift"), /private func send\(/);
     assert.match(read("EngineClient.swift"), /func answer\(/);
