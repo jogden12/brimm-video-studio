@@ -5,12 +5,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { ADD_WORDS, addMain, look, partWords } from "../add.js";
 import { dropKey } from "../drop-key.js";
-import { markOf } from "../duplicates.js";
+import { addAnywayFile, markOf } from "../duplicates.js";
 import { ZOOM_HELD } from "../filing.js";
 import { sizeText } from "../kinds.js";
 import { isMedia } from "../lib.js";
@@ -217,6 +217,9 @@ describe("add: each video whole in the drop folder", () => {
     const bigRun = await addOn(t, requestFor(t, [big]), { deps: { readAll: reader.readAll, spawn: reader.spawn } });
     assert.equal(bigRun.events[0].done, 0);
     assert.ok(bigRun.events.some((e) => e.event === "progress" && e.words === "Adding · 1.2 of 4.2 GB"), JSON.stringify(bigRun.events));
+    // Its 4.2 GB is only the stand-in stat's: the file itself is small, so the made copy is not the look's size, and the run ends "changed".
+    assert.equal(bigRun.events.find((e) => e.event === "failed")?.code, "changed");
+    assert.equal(bigRun.events.some((e) => e.event === "added"), false);
     t.done();
   });
 
@@ -541,5 +544,186 @@ describe("add: each video whole in the drop folder", () => {
       assert.ok(!run.out.includes("ZZCLIENTZZ") && !run.err.includes("ZZCLIENTZZ"));
     }
     t.done();
+  });
+
+  it("fails, adding nothing, when the mark for Add it anyway can't be written", async () => {
+    const t = addWorld();
+    episodeOf(t, { id: "e-20261206-a10006", day: "06", bytes: 64, seconds: 48 });
+    const src = t.put("downloads", "Talk.mov", 64);
+    const files = requestFor(t, [src], { anyway: true });
+    const before = stateOf(src);
+    // A folder where the marks file goes: the support folder can't take the mark.
+    mkdirSync(addAnywayFile(t.home), { recursive: true });
+    const run = await addOn(t, files);
+    assert.deepEqual(run.events.filter((e) => e.event !== "progress"), [
+      { event: "failed", index: 0, code: "drop", words: ADD_WORDS.failed.drop },
+      { event: "done", added: 0, failed: 1, stopped: false }
+    ]);
+    assert.deepEqual(listing(t.drop), [], "nothing enters the drop folder, half-made or whole");
+    assert.deepEqual(stateOf(src), before);
+
+    // A drop folder in Dropbox: the mark is known to be writable before anything is cloned in, since nothing is removed from Dropbox.
+    const d = addWorld({ local: false });
+    const near = d.put("downloads", "Talk.mov", 64);
+    const dropFiles = requestFor(d, [near], { anyway: true });
+    mkdirSync(addAnywayFile(d.home), { recursive: true });
+    const dropRun = await addOn(d, dropFiles);
+    assert.deepEqual(dropRun.events.filter((e) => e.event !== "progress"), [
+      { event: "failed", index: 0, code: "drop", words: ADD_WORDS.failed.drop },
+      { event: "done", added: 0, failed: 1, stopped: false }
+    ]);
+    assert.deepEqual(d.clonedIn, [], "nothing is cloned into Dropbox");
+    assert.deepEqual(listing(d.drop), []);
+    const runs = runsFolder(d.home);
+    assert.deepEqual(existsSync(runs) ? readdirSync(runs).filter((n) => n.startsWith("add-")) : [], [], "no work copy is left");
+    t.done();
+    d.done();
+  });
+
+  it("says each step's progress afresh: a copy after Dropbox brought the file down", async () => {
+    const t = addWorld();
+    const MB = 1024 ** 2;
+    const src = t.put("dropbox", "Long.mov", 20 * MB);
+    // A Dropbox on another volume (Task 4): its file is brought down, then copied by a stream copy, not cloned.
+    t.onDevice(t.places.dropbox, t.driveDev + 1);
+    let whole = false;
+    t.ctx.deps.isWhole = () => whole;
+    const files = requestFor(t, [src]);
+    const reader = readerSaying(t, [20 * MB], { then: () => (whole = true) });
+    const run = await addOn(t, files, { deps: { readAll: reader.readAll, spawn: reader.spawn, progressBytes: MB } });
+    const said = run.events.filter((e) => e.event === "progress");
+    const brought = said.findIndex((e) => e.words.startsWith("Bringing it from Dropbox · ") && e.done === e.total);
+    assert.ok(brought >= 0, JSON.stringify(said));
+    assert.ok(said.slice(brought + 1).some((e) => e.words.startsWith("Adding · ") && e.done > 0 && e.done < e.total), JSON.stringify(said.map((e) => e.words)));
+    assert.equal(run.events.filter((e) => e.event === "added").length, 1);
+    assert.deepEqual(t.clones, []);
+    t.done();
+  });
+
+  it("fails one file, and goes on to the next, when its disk or the drop folder's room can't be looked at", async () => {
+    const t = addWorld();
+    const far = t.put("drive", "Far.mov", 64);
+    const near = t.put("downloads", "Near.mov", 64);
+    const files = requestFor(t, [far, near]);
+    const statfs = () => {
+      throw Object.assign(new Error("EIO"), { code: "EIO" });
+    };
+    const run = await addOn(t, files, { deps: { statfs } });
+    assert.equal(run.code, 0);
+    assert.deepEqual(run.events.filter((e) => e.event !== "progress").map((e) => [e.event, e.index, e.code]), [
+      ["failed", 0, "drop"], ["added", 1, undefined], ["done", undefined, undefined]
+    ]);
+    assert.deepEqual(run.events.at(-1), { event: "done", added: 1, failed: 1, stopped: false });
+
+    // The original removed just as its disk is looked at: it changed.
+    const t2 = addWorld();
+    const gone = t2.put("downloads", "Gone.mov", 64);
+    const goneReal = realOf(gone);
+    const kept = t2.put("drive", "Kept.mov", 64);
+    const files2 = requestFor(t2, [gone, kept]);
+    let asked = 0;
+    const isWhole = (path) => {
+      if (realOf(path) === goneReal && ++asked === 2) unlinkSync(gone);
+      return true;
+    };
+    const run2 = await addOn(t2, files2, { deps: { isWhole } });
+    assert.equal(run2.code, 0);
+    assert.deepEqual(run2.events.filter((e) => e.event !== "progress").map((e) => [e.event, e.index, e.code]), [
+      ["failed", 0, "changed"], ["added", 1, undefined], ["done", undefined, undefined]
+    ]);
+    assert.deepEqual(listing(t2.drop), ["Kept.mov"]);
+    t.done();
+    t2.done();
+  });
+
+  it("ends 1, not 3, when adding.lock can't be written at all", async () => {
+    const t = addWorld();
+    const src = t.put("drive", "Talk.mov", 64);
+    const lock = join(dirname(settingsFile(t.home)), "adding.lock");
+    // A folder where the lock goes: no other add holds it, and it can't be taken.
+    mkdirSync(lock, { recursive: true });
+    const run = await addOn(t, requestFor(t, [src]));
+    assert.deepEqual([run.code, run.out, run.err], [1, "", ""]);
+    assert.deepEqual(readdirSync(t.drop), []);
+    t.done();
+  });
+
+  it("ends 1 on a fault of its own, removing what it half made, and fails a clone into Dropbox that cloneIn refuses", async () => {
+    const t = addWorld();
+    const src = t.put("drive", "Talk.mov", 64);
+    const files = requestFor(t, [src]);
+    const now = () => {
+      throw new TypeError("a fault of Studio's own");
+    };
+    const run = await addOn(t, files, { deps: { now } });
+    assert.equal(run.code, 1);
+    assert.deepEqual(run.events.filter((e) => e.event !== "progress"), [], "no failed line blames the drop folder, and no done");
+    assert.deepEqual(listing(t.drop), []);
+    assert.equal(existsSync(join(dirname(settingsFile(t.home)), "adding.lock")), false, "its lock is given up");
+
+    // cloneIn says why in words of its own, with no code: that is the drop folder's failure, not a fault.
+    const d = addWorld({ local: false });
+    const near = d.put("downloads", "Talk.mov", 64);
+    const cloneIn = () => {
+      throw new Error("Talk.mov could not be put into the folder: it is not there. Nothing was copied.");
+    };
+    const dropRun = await addOn(d, requestFor(d, [near]), { deps: { cloneIn } });
+    assert.equal(dropRun.code, 0);
+    assert.deepEqual(dropRun.events.filter((e) => e.event !== "progress"), [
+      { event: "failed", index: 0, code: "drop", words: ADD_WORDS.failed.drop },
+      { event: "done", added: 0, failed: 1, stopped: false }
+    ]);
+    assert.deepEqual(listing(d.drop), []);
+    const runs = runsFolder(d.home);
+    assert.deepEqual(existsSync(runs) ? readdirSync(runs).filter((n) => n.startsWith("add-")) : [], []);
+    t.done();
+    d.done();
+  });
+
+  it("copies a file whose clone fails part way, in a fresh half-made folder, once there is room (F8)", async () => {
+    const t = addWorld();
+    const src = t.put("downloads", "Talk.mov", "a talk ".repeat(20));
+    const before = stateOf(src);
+    const files = requestFor(t, [src]);
+    const atClone = [];
+    const clone = (from, to) => {
+      writeFileSync(to, "a ta");
+      atClone.push(listing(t.drop));
+      throw new Error("cp: the clone stopped part way");
+    };
+    const during = [];
+    const run = await addOn(t, files, {
+      deps: { clone },
+      onEvent: (e) => {
+        if (e.event === "progress" && e.done > 0) during.push(listing(t.drop));
+      }
+    });
+    assert.equal(atClone.length, 1);
+    assert.equal(atClone[0].length, 1, "one half-made folder while the clone is made");
+    assert.ok(during.length > 0);
+    for (const seen of during) {
+      assert.equal(seen.length, 1, `one half-made folder at a time: ${JSON.stringify(seen)}`);
+      assert.match(seen[0].split("/")[0], HALF);
+      assert.notEqual(seen[0].split("/")[0], atClone[0][0].split("/")[0], "the stream copy has a fresh half-made folder");
+    }
+    assert.equal(run.events.filter((e) => e.event === "added").length, 1);
+    assert.deepEqual(listing(t.drop), ["Talk.mov"]);
+    assert.equal(readFileSync(join(t.drop, "Talk.mov"), "utf8"), before.bytes);
+    assert.deepEqual(stateOf(src), before);
+
+    // No room: a clone needs none, so the only room check is the one after the clone failed, and it refuses, leaving nothing.
+    const t2 = addWorld();
+    const src2 = t2.put("downloads", "Talk.mov", "a talk ".repeat(20));
+    const files2 = requestFor(t2, [src2]);
+    t2.free = 0;
+    const run2 = await addOn(t2, files2, { deps: { clone } });
+    assert.deepEqual(run2.events.filter((e) => e.event !== "progress"), [
+      { event: "failed", index: 0, code: "room", words: ADD_WORDS.failed.room },
+      { event: "done", added: 0, failed: 1, stopped: false }
+    ]);
+    assert.deepEqual(listing(t2.drop), []);
+    assert.ok(existsSync(src2));
+    t.done();
+    t2.done();
   });
 });
