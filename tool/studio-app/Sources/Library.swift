@@ -65,6 +65,9 @@ enum LibraryWords {
     static let addAnyway = "Add it anyway"
     /// The foot's words for a drop that holds no file, only a promise of one, such as a picture from Photos or a mail's attachment.
     static let promised = "Drag the video from Finder, or save it first."
+    /// The foot's words when add.js look could not be run, or said nothing the window can read: add.js's own line for a look that
+    /// failed with nothing hers to try.
+    static let lookFailed = "Couldn't look at these videos. Ask Jason."
     /// The button on a row while its video is being added.
     static let stopAdding = "Stop adding"
     /// The Videos menu's item, ⌘O, which opens the same panel as + Add videos.

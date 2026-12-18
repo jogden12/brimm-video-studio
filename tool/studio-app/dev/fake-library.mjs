@@ -36,7 +36,7 @@ const VIEWS = [
   { id: "planned", words: "Planned", empty: "No planned videos." },
   { id: "sessions", words: "Sessions", empty: "No sessions." },
   { id: "left", words: "Left alone", empty: "Nothing left alone." },
-  { id: "all", words: "All", empty: "No videos yet. Put a video in your drop folder and it shows here." }
+  { id: "all", words: "All", empty: "No videos yet. Drop one here, or choose Add videos." }
 ];
 
 /** The stages the scenarios use, from library.js STAGES: words, view, the trail's step, and the button's rule (`say`, with "<name>" for

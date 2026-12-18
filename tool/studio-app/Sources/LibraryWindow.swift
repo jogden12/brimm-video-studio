@@ -47,8 +47,8 @@ func shape(_ window: NSWindow, as size: WindowSize, toolbar: NSToolbar) {
 // MARK: The library's title bar
 
 /// The library's title bar (library window design, 5.1): the window's title on the left; and on the right the search field,
-/// "+ Add videos", which may not be used until L2 gives it a drop target, and "New idea". The centre is left empty, with no item, until
-/// L5 puts its Library | Chat switch there: on macOS 26 and later even an empty item draws a bar of glass.
+/// "+ Add videos", which opens the Open panel (design 5.9), and "New idea". The centre is left empty, with no item, until L5 puts its
+/// Library | Chat switch there: on macOS 26 and later even an empty item draws a bar of glass.
 final class LibraryToolbar: NSObject, NSToolbarDelegate {
     private static let search = NSToolbarItem.Identifier("library.search")
     private static let add = NSToolbarItem.Identifier("library.add")
@@ -91,7 +91,7 @@ final class LibraryToolbar: NSObject, NSToolbarDelegate {
             item.view = view
         case LibraryToolbar.add:
             item.label = LibraryWords.addVideos
-            item.view = NSHostingView(rootView: LibraryToolbarButton(model: model, words: LibraryWords.addVideos, act: {}).disabled(true))
+            item.view = NSHostingView(rootView: LibraryToolbarButton(model: model, words: LibraryWords.addVideos, act: { [weak self] in self?.model.addVideos() }))
         case LibraryToolbar.newIdea:
             item.label = LibraryWords.newIdea
             item.view = NSHostingView(rootView: LibraryToolbarButton(model: model, words: LibraryWords.newIdea, act: { [weak self] in self?.model.newIdea() }))

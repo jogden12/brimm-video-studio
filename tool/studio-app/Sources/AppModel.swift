@@ -4,6 +4,7 @@
 // only calls them and publishes what they give.
 import AppKit
 import Combine
+import UniformTypeIdentifiers
 
 /// What the window says when the app is in a folder with a colon in its name, where the engine cannot be started. Finder shows a
 /// colon in a name as a slash.
@@ -74,6 +75,17 @@ final class AppModel: ObservableObject {
     /// Which of the library's own buttons has the keyboard's focus, as each tells it (TellsFocus), for Space. Not published: no view
     /// draws it.
     var buttonFocus = LibraryFocus()
+    /// The Add sheet, from add.js look, while it is up (library window design 5.9). Drops that came while it was up are looked at
+    /// once it closes.
+    @Published private(set) var addSheet: AddSheet? {
+        didSet { if addSheet == nil && oldValue != nil { flushDrops() } }
+    }
+    /// The paths dropped while the window could not look at them (dropReady), in the order they came: held for this run only, and
+    /// nothing is written.
+    private(set) var pendingDrops: [String] = []
+    /// add.js look, from its start until its end: a drop that comes meanwhile waits in pendingDrops (the plan's ruling F21), and the
+    /// client is kept here, since its own callbacks hold it weakly.
+    private var addLook: AddClient?
 
     /// When the library looks again (library window design 5.3).
     private(set) var refresh = RefreshClock()
@@ -603,8 +615,85 @@ final class AppModel: ObservableObject {
         if !started { rowRunning = false }
     }
 
-    /// Open the drop folder, from the sidebar's box or the empty list: `guide drop --json`, which opens it only while nothing but
-    /// dotfiles is there, and says why not otherwise.
+    // MARK: Adding videos (library window design 5.9)
+
+    /// + Add videos and Add videos… (⌘O), and the sidebar box's click: an Open panel of movies only, several at once. The files chosen
+    /// are a drop.
+    func addVideos() {
+        guard screen == .library else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [.movie]
+        guard panel.runModal() == .OK else { return }
+        dropped(panel.urls.map(\.path))
+    }
+
+    /// Videos dropped on the window or its box, on the Dock icon, or chosen in the Open panel. While the window may not look at them
+    /// (dropReady: not on the library, a sheet or a look under way, or the Mac Studio's checkout not yet learned), they wait in
+    /// pendingDrops. Otherwise `add.js look` is run through an AddClient with {"paths":[…]}, and its line becomes the Add sheet; its
+    /// error's words, or the window's own when it could not run or said nothing it can read, go in the foot. The paths are never
+    /// drawn: the sheet keeps them only to send back to add.js.
+    func dropped(_ paths: [String]) {
+        guard !paths.isEmpty else { return }
+        guard dropReady(screen: screen, onDevMac: onDevMac, checkout: checkout, sheetOpen: addSheet != nil || addLook != nil) else {
+            pendingDrops.append(contentsOf: paths)
+            return
+        }
+        guard let command = addCommand(app: app, dev: onDevMac, checkout: checkout, verb: .look),
+            let request = try? JSONSerialization.data(withJSONObject: ["paths": paths], options: [.withoutEscapingSlashes])
+        else {
+            libraryState.said(LibraryWords.lookFailed)
+            return
+        }
+        let client = AddClient(command: command, environment: childEnvironment(from: ProcessInfo.processInfo.environment, home: home, app: app))
+        // look prints one line: the first is the one read.
+        var said: String?
+        client.onLine = { line in if said == nil { said = line } }
+        client.onEnd = { [weak self] _ in
+            guard let self else { return }
+            self.addLook = nil
+            let read = said.map { readAddLook($0) } ?? .garbled
+            switch read {
+            case .look(let look):
+                self.addSheet = AddSheet(look: look, paths: paths)
+            case .error(let words):
+                self.libraryState.said(words)
+            case .garbled:
+                self.libraryState.said(LibraryWords.lookFailed)
+            }
+            // Drops that came during the look: looked at now, unless the sheet it made is up.
+            self.flushDrops()
+        }
+        addLook = client
+        guard client.start(request: String(decoding: request, as: UTF8.self)) else {
+            addLook = nil
+            libraryState.said(LibraryWords.lookFailed)
+            return
+        }
+    }
+
+    /// The drops that waited, once the window may look at them: all of them, in order and without repeats, as one drop. Asked at each
+    /// screen, when the Mac Studio's checkout is learned, and when a look ends or the sheet closes.
+    func flushDrops() {
+        guard !pendingDrops.isEmpty,
+            dropReady(screen: screen, onDevMac: onDevMac, checkout: checkout, sheetOpen: addSheet != nil || addLook != nil)
+        else { return }
+        var seen = Set<String>()
+        let paths = pendingDrops.filter { seen.insert($0).inserted }
+        pendingDrops = []
+        dropped(paths)
+    }
+
+    /// A drop that held only a promise of a file, as Photos or Mail make: the foot says to drag it from Finder or save it first.
+    func promised() {
+        guard screen == .library else { return }
+        libraryState.said(LibraryWords.promised)
+    }
+
+    /// Open the drop folder, from the empty list: `guide drop --json`, which opens it only while nothing but dotfiles is there, and says
+    /// why not otherwise.
     func openDropFolder() {
         guard screen == .library, libraryState.dropBox.offers, !rowRunning else { return }
         rowRunning = true
@@ -678,7 +767,11 @@ final class AppModel: ObservableObject {
             let read = readLibrary(lastLine(ran.out))
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                if learn { self.checkout = learned.checkout }
+                if learn {
+                    self.checkout = learned.checkout
+                    // On the Mac Studio, drops wait until the checkout add.js runs from is known.
+                    self.flushDrops()
+                }
                 self.refresh.finished(now: self.clock)
                 let made = lookOutcome(read)
                 LibraryLog.looked(seconds: self.clock - began, rows: made.rows, outcome: made.outcome, status: Int(ran.status))

@@ -10,11 +10,12 @@ let setupFinishing = "Setup is finishing. BRIMM Video Studio closes when it is d
 let cancelWaitLimit: TimeInterval = 5
 
 /// The menu items the delegate acts on: Check for Updates… and Studio Status… in the app's own menu, Find a video in the Edit menu,
-/// and New idea and Look again in the Videos menu. Each has the delegate as its target.
+/// and Add videos…, New idea and Look again in the Videos menu. Each has the delegate as its target.
 struct MenuChoices {
     let updates: NSMenuItem
     let status: NSMenuItem
     let find: NSMenuItem
+    let addVideos: NSMenuItem
     let newIdea: NSMenuItem
     let lookAgain: NSMenuItem
 }
@@ -53,6 +54,7 @@ private func makeMainMenu(_ choices: MenuChoices) -> (main: NSMenu, window: NSMe
 
     let videosItem = NSMenuItem()
     let videos = NSMenu(title: LibraryWords.videos)
+    videos.addItem(choices.addVideos)
     videos.addItem(choices.newIdea)
     videos.addItem(choices.lookAgain)
     videosItem.submenu = videos
@@ -97,9 +99,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             updates: NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdatesChosen(_:)), keyEquivalent: ""),
             status: NSMenuItem(title: LibraryWords.studioStatus, action: #selector(statusChosen(_:)), keyEquivalent: ""),
             find: NSMenuItem(title: LibraryWords.find, action: #selector(findChosen(_:)), keyEquivalent: "f"),
+            addVideos: NSMenuItem(title: LibraryWords.addVideosMenu, action: #selector(addVideosChosen(_:)), keyEquivalent: "o"),
             newIdea: NSMenuItem(title: LibraryWords.newIdea, action: #selector(newIdeaChosen(_:)), keyEquivalent: "n"),
             lookAgain: NSMenuItem(title: LibraryWords.lookAgain, action: #selector(lookAgainChosen(_:)), keyEquivalent: "r"))
-        for item in [items.updates, items.status, items.find, items.newIdea, items.lookAgain] { item.target = self }
+        for item in [items.updates, items.status, items.find, items.addVideos, items.newIdea, items.lookAgain] { item.target = self }
         let menus = makeMainMenu(items)
         NSApp.mainMenu = menus.main
         NSApp.windowsMenu = menus.window
@@ -149,10 +152,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     // MARK: Check for Updates
 
-    /// Each link is taken through urlAction. It brings the window to the front, and checks for updates where a check may be chosen.
-    /// One that comes on a screen that passes by itself, such as the first status, is kept and acted on at the screen after, or once
-    /// its run has ended. In a stand-in build the model says that it does not look for updates.
+    /// Each file, a video dropped on the Dock icon or opened with the app (it declares that it opens movies), is a drop of the
+    /// window's (library window design 5.9): it brings the window to the front, and the model holds the files until the library can
+    /// look at them. Each link is taken through urlAction. It brings the window to the front, and checks for updates where a check
+    /// may be chosen. One that comes on a screen that passes by itself, such as the first status, is kept and acted on at the screen
+    /// after, or once its run has ended. In a stand-in build the model says that it does not look for updates.
     func application(_ application: NSApplication, open urls: [URL]) {
+        let files = urls.filter(\.isFileURL).map(\.path)
+        if !files.isEmpty {
+            front()
+            model.dropped(files)
+        }
         for url in urls where urlAction(url.absoluteString) == "check-for-updates" {
             if model.mayCheck || model.fake {
                 front()
@@ -174,7 +184,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
         case #selector(checkForUpdatesChosen(_:)): return model.mayCheck
-        case #selector(statusChosen(_:)), #selector(findChosen(_:)), #selector(newIdeaChosen(_:)), #selector(lookAgainChosen(_:)):
+        case #selector(statusChosen(_:)), #selector(findChosen(_:)), #selector(newIdeaChosen(_:)), #selector(lookAgainChosen(_:)),
+            #selector(addVideosChosen(_:)):
             return model.screen == .library
         default: return true
         }
@@ -195,14 +206,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         libraryToolbar.focusSearch(in: window)
     }
 
+    /// Add videos… (⌘O): the Open panel of + Add videos.
+    @objc private func addVideosChosen(_ sender: Any?) { model.addVideos() }
+
     @objc private func newIdeaChosen(_ sender: Any?) { model.newIdea() }
 
     @objc private func lookAgainChosen(_ sender: Any?) { model.lookAgain() }
 
-    /// Each screen as it comes: the window takes its size, style and toolbar, and a check-for-updates link kept for a screen that
-    /// does not pass by itself is acted on.
+    /// Each screen as it comes: the window takes its size, style and toolbar, videos dropped before the library was up are looked
+    /// at once it is, and a check-for-updates link kept for a screen that does not pass by itself is acted on.
     private func screenChanged(_ screen: Screen) {
         if let window { shape(window, as: windowSize(screen: screen), toolbar: libraryToolbar.toolbar) }
+        // The screen is not yet set while its change is told, so the drops are asked for once it is.
+        DispatchQueue.main.async { [weak self] in self?.model.flushDrops() }
         guard updatesAsked, !keepsUpdatesAsk(screen: screen) else { return }
         updatesAsked = false
         // The screen is not yet set while its change is told, so the link is acted on once it is.

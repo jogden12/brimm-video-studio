@@ -1,10 +1,13 @@
 // The library window's views (library window design, 5.1): the sidebar of views, the list of the chosen view, the chosen video's
 // details, and the foot. They draw only what Library.swift gives from Node's line: which rows a view shows, in which groups, which
 // button is the primary one, and every word. The brand test reads this file: the window's bans hold for every line put in it.
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The library screen: three panes, a sidebar about 210 wide, the list at least 380 and the details 360, with 1px Lavender lines
-/// between them, and the foot along the bottom. Every word is in Josefin Sans unless it says otherwise.
+/// between them, and the foot along the bottom. Every word is in Josefin Sans unless it says otherwise. The whole window takes drops
+/// of videos (design 5.9).
 struct LibraryPage: View {
     @ObservedObject var model: AppModel
 
@@ -30,6 +33,69 @@ struct LibraryPage: View {
         }
         .font(LibraryFont.ui)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onDrop(of: LibraryDropDelegate.types, delegate: LibraryDropDelegate(model: model))
+    }
+}
+
+// MARK: Drops (design 5.9)
+
+/// Whether a drag is over the sidebar's box, so that its dashed line turns Lavender. SwiftUI's @State is a macro the Command Line
+/// Tools cannot expand, so it is an object.
+final class DropTargeted: ObservableObject {
+    @Published var on = false
+}
+
+/// The paths a drop's file URLs give, kept by their order in the drop as each is read.
+private final class DroppedPaths {
+    var paths: [String?]
+    init(_ count: Int) { paths = Array(repeating: nil, count: count) }
+}
+
+/// A drop on the window or on its sidebar box: files only. It reads the paths of the drop's file URLs and every item's types, and
+/// asks dropKind what the drop holds: files are the model's drop, a promise of a file only (from Photos or Mail) gets its one line in
+/// the foot, and anything else is passed over.
+struct LibraryDropDelegate: DropDelegate {
+    let model: AppModel
+    /// The box's, to turn its line Lavender while a drag is over it; nil for the whole window.
+    var targeted: DropTargeted?
+
+    /// What the window takes: file URLs, and AppKit's own promise types, so that a promise is heard, and turned away with its line.
+    static let types: [UTType] = [.fileURL] + NSFilePromiseReceiver.readableDraggedTypes.compactMap { UTType($0) }
+
+    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: LibraryDropDelegate.types) }
+
+    func dropEntered(info: DropInfo) { targeted?.on = true }
+
+    func dropExited(info: DropInfo) { targeted?.on = false }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .copy) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        targeted?.on = false
+        let types = info.itemProviders(for: LibraryDropDelegate.types).flatMap(\.registeredTypeIdentifiers)
+        let files = info.itemProviders(for: [.fileURL])
+        let read = DroppedPaths(files.count)
+        let group = DispatchGroup()
+        for (at, provider) in files.enumerated() {
+            group.enter()
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                // A file reference URL is turned into its path; anything that is not a file's is passed over.
+                let path = url.flatMap { ($0 as NSURL).filePathURL?.path }
+                DispatchQueue.main.async {
+                    read.paths[at] = path
+                    group.leave()
+                }
+            }
+        }
+        let model = self.model
+        group.notify(queue: .main) {
+            switch dropKind(paths: read.paths.compactMap { $0 }, types: types, promiseTypes: NSFilePromiseReceiver.readableDraggedTypes) {
+            case .files(let paths): model.dropped(paths)
+            case .promised: model.promised()
+            case .nothing: break
+            }
+        }
+        return true
     }
 }
 
@@ -132,7 +198,7 @@ struct LibrarySidebar: View {
                 .padding(12)
             }
             if let words = box.words {
-                DropBox(model: model, words: words, offers: box.offers) { model.openDropFolder() }.padding(12)
+                DropBox(model: model, words: words, offers: box.offers) { model.addVideos() }.padding(12)
             }
         }
     }
@@ -168,13 +234,15 @@ private struct SidebarEntry: View {
     }
 }
 
-/// The drop folder's box: a dashed 1px Plum line (Lavender in dark). While nothing but dotfiles is in the drop folder it offers to
-/// open it; while anything waits it says how many, and offers nothing.
+/// The drop folder's box: a dashed 1px Plum line (Lavender in dark), which turns Lavender while a drag is over it. It always takes
+/// drops. While nothing but dotfiles is in the drop folder it reads "Drop videos here" and its click opens Add videos, never the drop
+/// folder; while anything waits it says how many, and offers nothing.
 private struct DropBox: View {
     let model: AppModel
     let words: String
     let offers: Bool
     let act: () -> Void
+    @StateObject private var targeted = DropTargeted()
 
     var body: some View {
         Group {
@@ -190,7 +258,8 @@ private struct DropBox: View {
             }
         }
         .foregroundColor(Brand.text)
-        .overlay(Rectangle().strokeBorder(Brand.sectionLabel, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+        .overlay(Rectangle().strokeBorder(targeted.on ? Brand.line : Brand.sectionLabel, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+        .onDrop(of: LibraryDropDelegate.types, delegate: LibraryDropDelegate(model: model, targeted: targeted))
     }
 }
 
