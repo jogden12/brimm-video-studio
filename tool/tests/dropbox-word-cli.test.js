@@ -1,5 +1,6 @@
 // `node dropbox-word.js` run for real (plan 2026-12-18-library-window-l3, Task 6), in a made-up home whose settings name a made-up
-// BRIMM Video folder, with BRIMM_VIDEO_HOME set, so that it never kicks this Mac's own launch agent, and CLAUDECODE taken out. Under
+// BRIMM Video folder, with BRIMM_VIDEO_HOME set, so that it never kicks this Mac's own launch agent (the guard, kickFor, is tested in
+// dropbox-word.test.js), and CLAUDECODE taken out. Under
 // Claude (a claude above this test, as when Claude runs the suite) `give` is refused; elsewhere (CI) it writes the word. `show` reads,
 // and is never refused.
 import { describe, it } from "node:test";
@@ -19,7 +20,7 @@ const TOOL = fileURLToPath(new URL("..", import.meta.url));
 const DAY = 24 * 60 * 60 * 1000;
 
 describe("node dropbox-word.js", () => {
-  it("gives the word only outside Claude, never kicks launchctl here, and shows it", () => {
+  it("gives the word only outside Claude, and shows it", () => {
     const dir = mkdtempSync(join(tmpdir(), "brimm-word-cli-"));
     try {
       const root = join(dir, "BRIMM Video");
@@ -28,7 +29,8 @@ describe("node dropbox-word.js", () => {
       writeSettings(home, { machine: "Mac Studio", root, checkout: "/checkout" });
       const set = readSettings(home).settings.root;
       assert.ok(realOf(set).startsWith(`${realOf(dir)}/`), "the settings' root is the world's own");
-      // A launchctl on PATH that leaves a mark when it is run: none ever is.
+      // A launchctl on PATH that leaves a mark when it is run: none ever is. The kick runs /bin/launchctl by its full path, so this
+      // catches only a change to a bare `launchctl`; it is not a test of the BRIMM_VIDEO_HOME guard, which is kickFor's test.
       const bin = join(dir, "bin");
       const mark = join(dir, "launchctl ran");
       mkdirSync(bin);
@@ -58,7 +60,7 @@ describe("node dropbox-word.js", () => {
       const shown = word("show");
       const until = localStamp(new Date(Date.parse(at) + 90 * DAY)).slice(0, 10);
       assert.deepEqual([shown.status, shown.stdout], [0, `${WORD_WORDS.current.replace("<date>", until)}\n`], shown.stderr);
-      assert.equal(existsSync(mark), false, "launchctl was run");
+      assert.equal(existsSync(mark), false, "a bare launchctl was run");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -4,7 +4,7 @@
 // (no claude above) and for the kick, since a claude is above the suite whenever Claude runs it.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { textWriter } from "../dropbox.js";
@@ -12,7 +12,7 @@ import { AGENT_LABEL, KICK_TIMEOUT_MS } from "../busy.js";
 import { localStamp } from "../episode.js";
 import { runsFolder, writeSettings } from "../settings.js";
 import {
-  WORD_AT, WORD_DAYS, WORD_SOON_DAYS, WORD_WORDS, bringWordDown, kickAgent, readWordSync, wordCurrent, wordFile, wordMain, wordState, wordWhole
+  WORD_AT, WORD_DAYS, WORD_SOON_DAYS, WORD_WORDS, bringWordDown, kickAgent, kickFor, readWordSync, wordCurrent, wordFile, wordMain, wordState, wordWhole
 } from "../dropbox-word.js";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -140,6 +140,7 @@ describe("wordState: what the word is on this Mac", () => {
     assert.equal(wordWhole({ ...givenAt(NOW), at: "2026-13-45T99:00:00-05:00" }), false);
     assert.equal(wordWhole(null), false);
     assert.equal(wordWhole([]), false);
+    assert.equal(wordWhole({ ...givenAt(NOW), extra: 1 }), false, "a key outside the given shape is refused");
   });
 });
 
@@ -208,6 +209,17 @@ describe("the words", () => {
     const ran = [];
     kickAgent({ spawn: (program, args, opts) => ran.push([program, args, opts]), uid: 501 });
     assert.deepEqual(ran, [["/bin/launchctl", ["kickstart", `gui/501/${AGENT_LABEL}`], { stdio: "ignore", timeout: KICK_TIMEOUT_MS }]]);
+  });
+
+  it("passes no kick when BRIMM_VIDEO_HOME is set, and kickAgent otherwise", () => {
+    const kicks = [];
+    const spy = () => kicks.push("kick");
+    assert.equal(kickFor({ BRIMM_VIDEO_HOME: "/x" }, spy), undefined);
+    assert.deepEqual(kicks, []);
+    const kick = kickFor({}, spy);
+    assert.equal(typeof kick, "function");
+    kick();
+    assert.deepEqual(kicks, ["kick"]);
   });
 });
 
@@ -347,6 +359,33 @@ describe("wordMain", () => {
       assert.equal(ran.code, 0);
       assert.equal(ran.said.length, 2);
     } finally {
+      t.done();
+    }
+  });
+
+  it("a work folder that can't be taken away is passed over: the word is written, and said", async () => {
+    const t = world();
+    let stuck;
+    try {
+      // The real writer, then a folder in the work folder that can't be emptied, so that taking the work folder away throws.
+      const writer = (opts) => {
+        const write = textWriter(opts);
+        return (to, text, how) => {
+          const done = write(to, text, how);
+          stuck = join(opts.work, "stuck");
+          mkdirSync(stuck, { recursive: true });
+          writeFileSync(join(stuck, "left"), "");
+          chmodSync(stuck, 0o555);
+          return done;
+        };
+      };
+      const ran = await run(t, ["give", "--ai-off", "--only-sallie-and-jason"], { writer });
+      assert.deepEqual([ran.code, ran.said, ran.kicks], [
+        0, [fill(WORD_WORDS.given, { date: dayOf(NOW + 90 * DAY) }), WORD_WORDS.givenAfter], ["kick"]
+      ]);
+      assert.equal(wordWhole(JSON.parse(readFileSync(wordFile(t.root), "utf8"))), true);
+    } finally {
+      if (stuck && existsSync(stuck)) chmodSync(stuck, 0o755);
       t.done();
     }
   });
