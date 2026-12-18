@@ -349,3 +349,95 @@ describe("the sources of adding", () => {
     assert.match(read("EngineClient.swift"), /func answer\(/);
   });
 });
+
+// The Add sheet's view and the model's actions on it (plan L2 Task 15), as text: what it draws is add-look's, above.
+describe("the Add sheet's view", () => {
+  const sources = fileURLToPath(new URL("../studio-app/Sources/", import.meta.url));
+  /** A Swift source without its comments, so that only code is asked. */
+  const code = (name) =>
+    readFileSync(name.startsWith("/") ? name : join(sources, name), "utf8")
+      .split("\n")
+      .map((line) => line.replace(/\/\/.*$/, ""))
+      .join("\n");
+  /** The text of `text` from `start` to the end of the member that begins there: the next line that is four spaces and a brace. */
+  function member(text, start) {
+    const at = text.indexOf(start);
+    assert.ok(at >= 0, `there is no ${start}`);
+    const end = text.indexOf("\n    }\n", at);
+    return text.slice(at, end < 0 ? undefined : end);
+  }
+  const view = () => code("AddViews.swift");
+  const model = () => code("AppModel.swift");
+
+  it("draws no path: the paths go back to add.js and are never read for the screen", () => {
+    assert.match(view(), /struct AddSheetView: View \{\n    @ObservedObject var model: AppModel\n/);
+    assert.doesNotMatch(view(), /\.paths\b/);
+  });
+
+  it("asks showable before it draws Show it, with the library's own row keys", () => {
+    const text = view();
+    const asked = text.indexOf(".showable(");
+    assert.ok(asked >= 0, "AddViews.swift never asks showable");
+    assert.ok(asked < text.indexOf("LibraryWords.showIt"), "Show it is drawn before showable is asked");
+    assert.match(text, /\.showable\(\w+, listed: /);
+    assert.match(text, /model\.showIt\(/);
+  });
+
+  it("draws each line's control by the one rule studio-check's add-look prints", () => {
+    const adding = code("Adding.swift");
+    assert.match(adding, /enum AddControl: String \{\n    case choice, fixed, anyway, none\n\}/);
+    assert.match(adding, /func control\(_ line: Int\) -> AddControl/);
+    assert.match(adding, /func shownChoice\(_ line: Int\) -> AddHow\?/);
+    const check = code(fileURLToPath(new URL("../studio-app/Check/main.swift", import.meta.url)));
+    for (const [name, text] of [["AddViews.swift", view()], ["Check/main.swift", check]]) {
+      assert.match(text, /\.control\(/, `${name} does not ask control`);
+      assert.match(text, /\.shownChoice\(/, `${name} does not ask shownChoice`);
+    }
+    // A choice is drawn for each of Move and Copy, an Add it anyway box only on a duplicate's line, and its note under it.
+    for (const want of ["case .choice", "case .fixed", "case .anyway", "case .none", "LibraryWords.move", "LibraryWords.copy", "LibraryWords.addAnyway", "model.setHow(line: ", "model.setAnyway(line: "]) {
+      assert.ok(view().includes(want), `AddViews.swift has no ${want}`);
+    }
+  });
+
+  it("keys its lines by their index, never by their place, since a place can have two lines", () => {
+    assert.match(view(), /ForEach\(Array\(sheet\.look\.lines\.indices\), id: \\\.self\)/);
+    assert.doesNotMatch(view(), /id: \\\.(words|place|detail)\b/);
+  });
+
+  it("ends with the notes, Cancel and the Add button, which is the main one and off while nothing would be added", () => {
+    const text = view();
+    assert.match(text, /ForEach\(Array\(sheet\.notes\(\)\.enumerated\(\)\), id: \\\.offset\)/);
+    assert.match(text, /LibraryWords\.cancel\)[\s\S]*model\.cancelSheet\(\)/);
+    assert.match(text, /\.keyboardShortcut\(\.cancelAction\)/);
+    assert.match(text, /sheet\.button[\s\S]*model\.startAdding\(\)[\s\S]*\.buttonStyle\(MainButtonStyle\(\)\)[\s\S]*\.disabled\(sheet\.count == 0\)/);
+  });
+
+  it("is put up over the library while the model has a sheet, and its close is Cancel", () => {
+    const views = code("LibraryViews.swift");
+    const page = views.slice(views.indexOf("struct LibraryPage"), views.indexOf("\n}\n", views.indexOf("struct LibraryPage")));
+    assert.match(page, /\.sheet\(isPresented: Binding\(get: \{ model\.addSheet != nil \}, set: \{ if !\$0 \{ model\.cancelSheet\(\) \} \}\)\) \{\n\s*AddSheetView\(model: model\)/);
+  });
+
+  it("changes the sheet only through the model: a choice, Add it anyway, Show it, Cancel and Add", () => {
+    const text = model();
+    const setHow = member(text, "    func setHow(line: Int, _ how: AddHow)");
+    assert.match(setHow, /control\(line\) == \.choice/);
+    const setAnyway = member(text, "    func setAnyway(line: Int, _ on: Bool)");
+    assert.match(setAnyway, /control\(line\) == \.anyway/);
+    // Show it adds nothing: it closes the sheet and chooses the video in All.
+    const showIt = member(text, "    func showIt(_ key: String)");
+    assert.match(showIt, /addSheet = nil/);
+    assert.match(showIt, /choose\(view: "all"\)/);
+    assert.match(showIt, /chosenKey = key/);
+    assert.doesNotMatch(showIt, /AddClient|request\(\)|startAdding/);
+    assert.match(member(text, "    func cancelSheet()"), /addSheet = nil/);
+    // Add closes the sheet and runs add.js add with the sheet's request, routed as look is.
+    const start = member(text, "    func startAdding()");
+    assert.match(start, /sheet\.count > 0/);
+    assert.match(start, /\.request\(\)/);
+    assert.match(start, /addCommand\(app: app, dev: onDevMac, checkout: checkout, verb: \.add\)/);
+    assert.match(start, /AddClient\(command: /);
+    assert.match(start, /addSheet = nil/);
+    assert.match(start, /\.start\(request: /);
+  });
+});
