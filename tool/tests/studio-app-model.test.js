@@ -525,6 +525,9 @@ describe("the app's sources", () => {
     for (const words of ["updatesAsked", "mayCheck", "checkForUpdates()", "keepsUpdatesAsk("]) assert.ok(changed.includes(words), `stateChanged never names ${words}`);
     const link = body(text, "func application(_ application: NSApplication, open urls: [URL])");
     assert.ok(link.includes("model.fake"), "a link in a stand-in build never says it does not look for updates");
+    // A video dropped on the Dock icon comes as a file URL: it goes to the window's drop (library window design 5.9).
+    assert.ok(link.includes("isFileURL") && link.includes("model.dropped("), "a file dropped on the Dock icon is not added");
+    assert.ok(link.includes("urlAction(url.absoluteString)"), "the links are no longer taken through urlAction");
   });
 
   it("a look that never ends is given up, and its late answer is dropped", () => {

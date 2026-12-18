@@ -159,6 +159,7 @@ describe("the stand-in library", () => {
     const empty = libraryIn("empty");
     assert.deepEqual(empty.videos, []);
     assert.equal(empty.drop.waiting, 0);
+    assert.equal(empty.views.find((v) => v.id === "all").empty, "No videos yet. Drop one here, or choose Add videos.");
     const layout = libraryIn("layout-a");
     assert.ok(layout.videos.length >= 8, "layout A has a row of each kind");
     assert.equal(layout.dev, false);

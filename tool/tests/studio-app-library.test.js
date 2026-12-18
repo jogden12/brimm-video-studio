@@ -556,7 +556,11 @@ describe("the window's shell", () => {
     assert.match(window, /items: \[NSToolbarItem\.Identifier\] = \[\.flexibleSpace, search, add, newIdea\]/);
     assert.match(window, /\.toolbarStyle = \.unified/);
     assert.match(window, /LibraryWords\.find\b/);
-    assert.match(window, /LibraryWords\.addVideos\b[\s\S]*\.disabled\(true\)/, "+ Add videos is there and may not be used in L1");
+    // + Add videos opens the Open panel from L2 (library window design 5.9).
+    const add = window.slice(window.indexOf("case LibraryToolbar.add:"), window.indexOf("case LibraryToolbar.newIdea:"));
+    assert.match(add, /LibraryWords\.addVideos\b/);
+    assert.doesNotMatch(add, /\.disabled\(true\)/, "+ Add videos may be used");
+    assert.match(add, /model\.addVideos\(\)/, "+ Add videos opens the Open panel");
     assert.match(window, /LibraryWords\.newIdea\b/);
   });
 
@@ -597,8 +601,87 @@ describe("the window's shell", () => {
     assert.match(app, /title: LibraryWords\.find, action: [^\n]*keyEquivalent: "f"/);
     assert.match(app, /title: LibraryWords\.newIdea, action: [^\n]*keyEquivalent: "n"/);
     assert.match(app, /title: LibraryWords\.lookAgain, action: [^\n]*keyEquivalent: "r"/);
+    // Add videos… (⌘O) is in the Videos menu, on the library only, and opens the same panel as + Add videos.
+    assert.match(app, /title: LibraryWords\.addVideosMenu, action: #selector\(addVideosChosen\(_:\)\), keyEquivalent: "o"/);
+    assert.match(app, /videos\.addItem\(choices\.addVideos\)/);
+    assert.match(member(app, "    func validateMenuItem("), /#selector\(addVideosChosen\(_:\)\)[^\n]*\n\s*return model\.screen == \.library/);
+    assert.match(app, /@objc private func addVideosChosen\(_ sender: Any\?\) \{ model\.addVideos\(\) \}/);
     assert.match(member(app, "    func applicationDidBecomeActive("), /model\.cameToFront\(\)/);
     assert.match(member(codeOf(swiftSource("AppModel.swift")), "    func cameToFront()"), /refresh\.front\(now: /);
+  });
+});
+
+// --- L2 Task 14: the ways in (library window design 5.9) ---
+
+describe("the ways in: the window, the box, the Dock icon and ⌘O", () => {
+  /** The text of `text` from `start` to the brace that closes the block it opens. */
+  function block(text, start) {
+    const at = text.indexOf(start);
+    assert.ok(at >= 0, `there is no ${start}`);
+    let depth = 0;
+    for (let i = text.indexOf("{", at); i < text.length; i += 1) {
+      if (text[i] === "{") depth += 1;
+      else if (text[i] === "}" && (depth -= 1) === 0) return text.slice(at, i + 1);
+    }
+    return text.slice(at);
+  }
+
+  it("+ Add videos and ⌘O open an Open panel of movies only, several at once, whose paths are a drop", () => {
+    const model = codeOf(swiftSource("AppModel.swift"));
+    const add = block(model, "    func addVideos()");
+    for (const words of ["NSOpenPanel()", "canChooseFiles = true", "canChooseDirectories = false", "allowsMultipleSelection = true", "allowedContentTypes = [.movie]", "dropped("]) {
+      assert.ok(add.includes(words), `addVideos has no ${words}`);
+    }
+    assert.match(add, /guard screen == \.library/);
+  });
+
+  it("a file dropped on the Dock icon is a drop, and the links still go through urlAction", () => {
+    const app = codeOf(swiftSource("AppDelegate.swift"));
+    const open = block(app, "    func application(_ application: NSApplication, open urls: [URL])");
+    assert.match(open, /isFileURL/);
+    assert.match(open, /model\.dropped\(/);
+    assert.match(open, /for url in urls where urlAction\(url\.absoluteString\) == "check-for-updates"/);
+  });
+
+  it("a drop waits until the library can look at it, and is looked at once it can", () => {
+    const model = codeOf(swiftSource("AppModel.swift"));
+    const dropped = block(model, "    func dropped(_ paths: [String])");
+    const ready = dropped.indexOf("dropReady(");
+    assert.ok(ready >= 0, "dropped never asks dropReady");
+    assert.ok(ready < dropped.indexOf("addCommand("), "dropped makes add.js's command before it asks dropReady");
+    assert.match(dropped, /pendingDrops/);
+    assert.match(dropped, /verb: \.look/);
+    assert.match(dropped, /AddClient\(/);
+    assert.match(dropped, /readAddLook\(/);
+    assert.match(dropped, /libraryState\.said\(/);
+    // A drop during a look waits too (the plan's ruling F21): a look is the sheet's first half.
+    assert.match(model, /sheetOpen: addSheet != nil \|\| /);
+    assert.match(model, /@Published private\(set\) var addSheet: AddSheet\?/);
+    const flush = block(model, "    func flushDrops()");
+    assert.ok(flush.indexOf("dropReady(") >= 0 && flush.indexOf("dropReady(") < flush.indexOf("dropped("), "flushDrops gives the drops on before it asks dropReady");
+    // Where a drop may become lookable: a new screen, the checkout learned, and the end of a look or a sheet.
+    assert.match(block(codeOf(swiftSource("AppDelegate.swift")), "    private func screenChanged("), /model\.flushDrops\(\)/);
+    assert.match(block(model, "if learn {"), /flushDrops\(\)/);
+    assert.match(block(model, "    func promised()"), /libraryState\.said\(LibraryWords\.promised\)/);
+    // AppModel starts no process of its own: add.js is AddClient's.
+    assert.doesNotMatch(model, /Process\(\)/);
+  });
+
+  it("the whole window and the sidebar box take drops, files only, and the box's click opens Add videos, never the drop folder", () => {
+    const views = codeOf(swiftSource("LibraryViews.swift"));
+    assert.match(topLevel(views, "struct LibraryPage"), /\.onDrop\(of: /);
+    assert.match(views, /NSFilePromiseReceiver\.readableDraggedTypes/);
+    assert.match(views, /dropKind\(paths: /);
+    assert.match(views, /struct LibraryDropDelegate: DropDelegate/);
+    const sidebar = topLevel(views, "struct LibrarySidebar");
+    assert.match(sidebar, /model\.addVideos\(\)/);
+    assert.doesNotMatch(sidebar, /openDropFolder/, "the box opens the drop folder");
+    // While targeted, the box's dashed line turns Lavender (Brand.line, Lavender in both appearances), through a small ObservableObject
+    // (no @State).
+    const box = topLevel(views, "private struct DropBox");
+    assert.match(box, /targeted\.on \? Brand\.line : Brand\.sectionLabel/);
+    assert.match(views, /final class DropTargeted: ObservableObject/);
+    assert.doesNotMatch(views, /@State\b/);
   });
 });
 
@@ -706,8 +789,10 @@ describe("the three panes", { skip: noChecker }, () => {
     assert.equal(planned.shown.empty, "No planned videos.");
     assert.equal(planned.shown.offer, false);
     const none = panes(JSON.stringify({ ...layout, videos: [] }), { view: "all" });
-    assert.equal(none.shown.empty, "No videos yet. Put a video in your drop folder and it shows here.");
+    assert.equal(none.shown.empty, "No videos yet. Drop one here, or choose Add videos.");
     assert.equal(none.shown.offer, true);
+    // With nothing waiting, the box takes drops and its click opens Add videos.
+    assert.deepEqual(none.drop, { words: "Drop videos here", offer: true });
     const waitingDrop = panes(JSON.stringify({ ...layout, videos: [], drop: { waiting: 2, words: "2 videos are waiting in your drop folder." } }), { view: "all" });
     assert.equal(waitingDrop.shown.offer, false);
     // A search that finds nothing says no empty line of the view's: the view is not empty.
