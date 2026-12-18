@@ -563,6 +563,9 @@ function goneFrom(real) {
   }
 }
 
+/** The added row's words for a Move whose original stays: a drive's row says so; any other place's reads "Added". */
+const keptWords = (line) => (line.place === "drive" ? ADD_WORDS.addedKept : ADD_WORDS.added);
+
 /** Move, once the copy is whole and in the drop folder (plan L2 Task 7): the original, looked at again (stillOwn), is put in the Trash
     (take-over-copies.js trashCopy, or `deps.trash`), never unlinked. Gives the added row's words: "Added" when it went, when it is gone
     already (deleted, or its drive ejected, during the copy), or when it is not a drive's (a file of this Mac's own disk always reaches the
@@ -572,7 +575,7 @@ function goneFrom(real) {
     unlink, and never a file in Dropbox, which stillOwn turns away). */
 function trashOriginal({ run, line, real, own }) {
   const { ctx, deps } = run;
-  const kept = line.place === "drive" ? ADD_WORDS.addedKept : ADD_WORDS.added;
+  const kept = keptWords(line);
   if (!stillOwn(real, own, ctx)) return goneFrom(real) ? ADD_WORDS.added : kept;
   let gone;
   try {
@@ -809,7 +812,10 @@ async function addOne(file, run) {
       cleanUp();
       return failed("changed");
     }
-    // A stop that came as it was made, a clone (which cannot be stopped part way) or the last of a copy: it is removed the same way.
+    // A stop that came as it was made, a clone (which cannot be stopped part way) or the last of a copy: it is removed the same way. The
+    // clone (`cp -c`, spawnSync) and every step since are synchronous, so a signal or stdin line that came meanwhile is only heard once
+    // add.js yields: one turn of the event loop here hears it, as addFiles does between files.
+    await new Promise((resolve) => setImmediate(resolve));
     if (run.stopping()) {
       cleanUp();
       return stopped();
@@ -876,9 +882,11 @@ async function addOne(file, run) {
       if (!marked) return failed("drop");
     }
     // Move: only now, the copy whole and in, the original goes to the Trash (trashOriginal). After a stop it is kept, and a drive's row
-    // says so.
-    const kept = line.place === "drive" ? ADD_WORDS.addedKept : ADD_WORDS.added;
-    emit({ event: "added", index, key, words: !moving ? ADD_WORDS.added : run.stopping() ? kept : trashOriginal({ run, line, real, own }) });
+    // says so (plan L2 Task 8). Today nothing yields between the stop check after step 7 and here, so a stop is heard either there (the
+    // made file is removed) or after the Trash (the Move is whole); the `run.stopping()` branch is a guard, reachable only if an await is
+    // ever added before the Trash.
+    const words = !moving ? ADD_WORDS.added : run.stopping() ? keptWords(line) : trashOriginal({ run, line, real, own });
+    emit({ event: "added", index, key, words });
     return "added";
   } catch (e) {
     cleanUp();
