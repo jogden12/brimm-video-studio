@@ -38,6 +38,9 @@ const ANSWERED = { state: "answered", guess: null, seen: "", came: "camera", by:
 const UNANSWERED_RECORD = { version: 3, kind: null, answer: ANSWER, label: "Video of 20 Oct, 15:00 (Mac Studio)" };
 const SESSION_RECORD = { version: 3, kind: "session", answer: ANSWERED, label: "Session, 2026-10-20", session: { marked: AT, on: "Mac Studio", teachings: null, cleared: null } };
 const CLEARED_RECORD = { ...SESSION_RECORD, session: { ...SESSION_RECORD.session, cleared: { at: AT, on: "Mac Studio", to: "Sallie Ogden", confirmed: "dialog" } } };
+/** A cleared session as edit.js writes it (`kind … --clear-session`): of the kind the video really is, never "session" (CLEAR_BY_KIND), with
+    its mark kept and cleared. */
+const CLEARED_AS_WRITTEN = { ...CLEARED_RECORD, kind: "finished", answer: { ...ANSWERED, private: "no" }, session: { ...CLEARED_RECORD.session, cleared: { ...CLEARED_RECORD.session.cleared, to: "finished" } } };
 const FINISHED_RECORD = { version: 3, kind: "finished", answer: ANSWERED };
 const LEFT_RECORD = { version: 3, kind: null, answer: { ...ANSWER, state: "not for brimm-video" }, label: "Video of 20 Oct, 15:00 (Mac Studio)" };
 
@@ -65,9 +68,14 @@ const ASKED = {
   // here follows its edits (tests/edit-reelkit.test.js pins every word's refusals and its words).
   reelkit: ["status", FOLDER],
   // `restyle` names the video whose project it would bring up to the new style; without --apply it writes nothing (tests/restyle.test.js pins its words).
-  restyle: [FOLDER]
+  restyle: [FOLDER],
+  // `reveal` shows a file of the video in Finder, the library window's Show in Finder (plan L1 Task 4): it is in no gate list, and refuses every
+  // session itself, cleared or not (tests/edit-reveal.test.js pins its words).
+  reveal: [FOLDER]
 };
-const NAMES_NO_EPISODE = [];
+// `library` (the library window's read, plan L1 Task 9) names no episode and never finds one (it calls no findEpisode; edit-library.test.js pins
+// it), and is kept out of gate.js UNSCOPED, a lock file whose list also feeds open-lock.js's held commands: the walk exempts it here instead.
+const NAMES_NO_EPISODE = ["library"];
 /** The commands that name an episode, each of COMMAND_NAMES but those that name none. */
 const SCOPED = COMMAND_NAMES.filter((name) => !UNSCOPED.includes(name) && !NAMES_NO_EPISODE.includes(name));
 
@@ -190,11 +198,23 @@ describe("the gate walks every command that names an episode", () => {
       for (const name of SCOPED) {
         const { t } = episode(record);
         const r = await on(t.ctx.deps, name, ...ASKED[name]);
-        // Reel Kit is refused for every session, cleared or not (plan Decision 9): session clips are not built yet.
-        if (name === "reelkit" && record === CLEARED_RECORD) assert.deepEqual([r.code, r.said], [1, [NOT_FOR_SESSION]], `${what} ${name}`);
+        // Reel Kit is refused for every session, cleared or not (plan Decision 9): session clips are not built yet. So is `reveal`, the library
+        // window's Show in Finder, which the library holds for every session (library.js isLibraryGated).
+        if ((name === "reelkit" || name === "reveal") && record === CLEARED_RECORD) assert.deepEqual([r.code, r.said], [1, [NOT_FOR_SESSION]], `${what} ${name}`);
         else assert.ok(!GATE_REFUSALS.some((why) => r.text.includes(why)), `${what} ${name}: ${r.text}`);
         t.done();
       }
+    }
+  });
+  it("lets a cleared session as edit.js writes it through every command but reelkit and reveal, which refuse it in NOT_FOR_SESSION", async () => {
+    for (const name of SCOPED) {
+      const { t } = episode(CLEARED_AS_WRITTEN);
+      // Reel Kit is refused for every session, cleared or not (plan Decision 9), by its mark as well as its kind (library.js isSessionRecord):
+      // asked to start an edit, which is where reel-kit-project.js startWhy holds it.
+      const r = await on(t.ctx.deps, name, ...(name === "reelkit" ? ["start", FOLDER, "main", "--mode", "hifi", "--yes"] : ASKED[name]));
+      if (name === "reelkit" || name === "reveal") assert.deepEqual([r.code, r.said], [1, [NOT_FOR_SESSION]], name);
+      else assert.ok(!GATE_REFUSALS.some((why) => r.text.includes(why)), `${name}: ${r.text}`);
+      t.done();
     }
   });
   it("leaves the commands that name no episode, and the old spelling of free, which says the help and names no episode, alone", async () => {

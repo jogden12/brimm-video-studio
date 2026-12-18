@@ -36,6 +36,7 @@ import { isPart, isPlannedRecord, kindOf, localStamp, shownName } from "./episod
 import { mayGoIn } from "./footage.js";
 import { HELD, NOT_FOR_SESSION, gateFor, gated } from "./gate.js";
 import { UPRIGHT_RULE, projectName, sharedRules } from "./project.js";
+import { isSessionRecord } from "./library.js";
 import { kitDir, reelKitEnv, reelKitHome, venvPython } from "./reel-kit.js";
 import { compositionFingerprint, pinned, readCapped, readState, readStateHere, stateFile } from "./reel-kit-state.js";
 import { reelKitReady, runCaptured } from "./reel-kit-install.js";
@@ -270,7 +271,8 @@ export function reelKitNotes({ key, name, mode, version }) {
 
 /** Why an edit of the episode with `record` may not be opened in the HyperFrames app, in her words, or "" (plan Task 17, Decision 9), as
     startWhy refuses a start: a part of a planned video, a video held as a session (`held`, which must be given, true or false), any
-    record the gate holds (gate.js gated) and a planned video, in the gate's words, and any session, cleared or not. A session never
+    record the gate holds (gate.js gated) and a planned video, in the gate's words, and any session, cleared or not, by its kind or its mark
+    (library.js isSessionRecord: a cleared one is written of the kind the video really is). A session never
     reaches the app: the app transcribes every video it opens in the cloud. What the edit itself is (built, on this Mac) is the
     command's to say. */
 export function appWhy({ record, held }) {
@@ -279,7 +281,7 @@ export function appWhy({ record, held }) {
   if (isPart(record)) return PART_FOOTAGE;
   if (held) return HELD;
   if (gated(record) || isPlannedRecord(record)) return gateFor(APP_GATE_COMMAND, record) || NOT_FOR_SESSION;
-  if (kindOf(record) === "session") return NOT_FOR_SESSION;
+  if (isSessionRecord(record)) return NOT_FOR_SESSION;
   return "";
 }
 
@@ -334,7 +336,7 @@ export function startWhy({ record, key, mode, title, home, folder, held, planned
   if (isPart(record)) return mayGoIn({ record }, planned) ? PART_FOOTAGE : CLIENT_WAITS;
   if (held) return HELD;
   if (gated(record) || isPlannedRecord(record)) return gateFor(GATE_COMMAND, record) || NOT_FOR_SESSION;
-  if (kindOf(record) === "session") return NOT_FOR_SESSION;
+  if (isSessionRecord(record)) return NOT_FOR_SESSION;
   const part = partOf(key);
   if (!part) throw new Error(`startWhy: ${JSON.stringify(key)} is not "main" or "reel <n>"`);
   if (part !== "main" && !reelOf(record, part.reel)) return noSuchReel(part.reel, (Array.isArray(record.reels) ? record.reels : []).map((r) => r.n));

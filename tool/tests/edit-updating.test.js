@@ -35,9 +35,10 @@ function updating() {
 }
 
 describe("edit.js while an update is under way", () => {
-  it("every command but behind and update is refused", async () => {
+  it("every command but behind, update and library is refused", async () => {
     const t = updating();
-    for (const name of COMMAND_NAMES.filter((n) => n !== "behind" && n !== "update")) {
+    // `library` (plan L1 Task 9) only reads, and starts no work: the library window keeps its list while an update waits (edit-library.test.js).
+    for (const name of COMMAND_NAMES.filter((n) => n !== "behind" && n !== "update" && n !== "library")) {
       const r = await on(t, [name]);
       assert.deepEqual([r.code, r.said, r.ran], [1, [UPDATING], []], name);
     }

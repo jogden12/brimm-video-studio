@@ -137,7 +137,13 @@ const TODAY_ASKED = {
   reelkit: [["status"], []],
   // Bringing a project up to the new style, new with the design file (spec 2026-12-15): there is no output of today's to pin, and
   // tests/restyle.test.js pins its words. The walk below runs it for a video waiting for its answer and for a session, where the gate answers.
-  restyle: []
+  restyle: [],
+  // The library window's Show in Finder (plan L1 Task 4), new since: tests/edit-reveal.test.js pins its words. The walk below runs it for a video
+  // waiting for its answer and for a session, where the gate answers.
+  reveal: [],
+  // The library window's read (plan L1 Task 9), new since: tests/edit-library.test.js pins its line. The walk below runs it for a video waiting
+  // for its answer and for a session.
+  library: []
 };
 
 /** What every command of TODAY_ASKED says on today's Mac with its import set to `setting`, each on a Mac of its own, by
@@ -1301,7 +1307,11 @@ describe("the walk: every command, for a video imported lightly from a file name
     // and the gate answers for a video waiting and a session.
     reelkit: [["status"], ["install", label], [], ["status", label], ["start", label, "reel", "1", "--mode", "lofi"], ["note", label, "x", "p01", "Shorter."], ["go", label, "x"]],
     // Bringing a project up to the new style (spec 2026-12-15): the gate answers for a video waiting and a session, with or without --apply.
-    restyle: [[label], [label, "--apply"], [label, "reel", "1"], [label, "explainer"], ["2026"], ["nothing fits this"], []]
+    restyle: [[label], [label, "--apply"], [label, "reel", "1"], [label, "explainer"], ["2026"], ["nothing fits this"], []],
+    // The library window's Show in Finder (plan L1 Task 4): the gate answers for a video waiting, and reveal itself for a session, cleared or not.
+    reveal: [[label], [label, "original"], [label, "final"], [label, "words"], []],
+    // The library window's read (plan L1 Task 9): its one line names no video by its file, a session or one waiting for its answer least of all.
+    library: [[]]
   });
   it("has every command's words, so a command added later is walked", () => {
     for (const name of COMMAND_NAMES) assert.ok(name in walkWords(LABEL), `${name}: give it its words in walkWords`);

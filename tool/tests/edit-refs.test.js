@@ -5,7 +5,6 @@
 // read-only meanwhile. No test runs sips, the app, HyperFrames or Claude: the programs are stand-ins (tests/episodes.js).
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,6 +18,7 @@ import { guardDecision, studioFolder } from "../studio.js";
 import { reelCopyKey, reelCopyPaths, workCopyKey, workCopyPaths } from "../workcopy.js";
 import { FOLDER, NAME, listAll, reread } from "./episodes.js";
 import { episode, episodeFiles } from "./phase4.js";
+import { snapshotOf } from "./library-world.js";
 
 const STAND_IN = fileURLToPath(new URL("./stand-ins/hyperframes.mjs", import.meta.url));
 const GUIDANCE = fileURLToPath(new URL("./fixtures/hyperframes-0.8.208/init/CLAUDE.md", import.meta.url));
@@ -91,20 +91,6 @@ function world({ record = RAW, set = true, pictures = PICTURES, programs = {}, p
   // A project made on another Mac has no folder here.
   for (const [, name, over] of projects) if (!over?.on || over.on === "Mac Studio") projectFolder(work, name);
   return { t, found, folder, work, looking: join(studioFolder(t.home), "Looking") };
-}
-/** Every file of a folder at any depth with its size, its time and what it holds, and the folders' own times: what "unchanged" means. */
-function snapshotOf(dir) {
-  const out = {};
-  const walk = (at) => {
-    out[at.slice(dir.length) || "/"] = [statSync(at).mtimeMs];
-    for (const name of readdirSync(at).sort()) {
-      const path = join(at, name);
-      if (statSync(path).isDirectory()) walk(path);
-      else out[path.slice(dir.length)] = [statSync(path).size, statSync(path).mtimeMs, createHash("sha1").update(readFileSync(path)).digest("hex")];
-    }
-  };
-  walk(dir);
-  return out;
 }
 /** Make a folder and everything in it read-only while `work` runs, so that a write into it fails where it is tried, and give it back after. */
 async function readOnly(dir, work) {
@@ -648,7 +634,11 @@ describe("Studio never writes into the reference folder", () => {
     // Reel Kit's setup on this Mac (plan Task 6) never reads the reference folder, nor do its edits (plan Task 11).
     reelkit: [["status"], [], ["status", FOLDER]],
     // Bringing a project up to the new style (spec 2026-12-15) writes only Studio's style files in a project, and never reads the reference folder.
-    restyle: [[FOLDER], [FOLDER, "reel", "2"], [FOLDER, "--apply"], [FOLDER, "reel", "2", "--apply"]]
+    restyle: [[FOLDER], [FOLDER, "reel", "2"], [FOLDER, "--apply"], [FOLDER, "reel", "2", "--apply"]],
+    // The library window's Show in Finder (plan L1 Task 4) shows a file of the episode in Finder, and never reads the reference folder.
+    reveal: [[FOLDER], [FOLDER, "original"], [FOLDER, "copy"], [FOLDER, "final"]],
+    // The library window's read (plan L1 Task 9) writes nothing anywhere, and never reads the reference folder.
+    library: [[]]
   };
   it("has the words of every command here, so that a command added later is walked", () => {
     for (const name of COMMAND_NAMES) assert.ok(name in WALK, `${name}: give it its words in WALK`);

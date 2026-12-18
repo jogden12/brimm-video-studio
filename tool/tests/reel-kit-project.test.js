@@ -14,7 +14,7 @@ import { kitDir, reelKitHome, venvPython } from "../reel-kit.js";
 import { markReady } from "./reel-kit-ready.js";
 import { enqueue } from "../reel-kit-worker.js";
 import {
-  FINISHED_MAIN, MODES, entryOf, linkProject, modeLeans, modeOf, projectFolderOf, readState, scaffold, slugOf, startWhy, stateFile, titleWhy, versionFor, writeState
+  FINISHED_MAIN, MODES, appWhy, entryOf, linkProject, modeLeans, modeOf, projectFolderOf, readState, scaffold, slugOf, startWhy, stateFile, titleWhy, versionFor, writeState
 } from "../reel-kit-project.js";
 import { ensureHerPack, herPack } from "../reel-kit-style.js";
 import { dropFolderOf, episodeWork, machineFault, workFolder } from "../settings.js";
@@ -24,7 +24,7 @@ import { makeWorkCopy, workCopyDir } from "../workcopy.js";
 import { FOLDER, ID, listAll } from "./episodes.js";
 import { probed } from "./fixtures.js";
 import { EPISODE, episode } from "./phase4.js";
-import { ANSWERED, CLEARED, LEFT, RAW, SESSION, UNANSWERED } from "./workcopy-world.js";
+import { ANSWERED, CLEARED, LEFT, RAW, SESSION, UNANSWERED, WAS_SESSION } from "./workcopy-world.js";
 
 const STAND_IN = fileURLToPath(new URL("./stand-ins/reel-kit.mjs", import.meta.url));
 const ASK = "Hi-fi, lo-fi or showcase?";
@@ -125,6 +125,10 @@ describe("what Reel Kit refuses", () => {
     assert.equal(why(SESSION), NOT_FOR_SESSION);
     // Any session, whether its mark is cleared or not (Decision 9): session clips are not built yet.
     assert.equal(why({ ...SESSION, session: { ...SESSION.session, cleared: CLEARED } }), NOT_FOR_SESSION);
+    // A cleared session as edit.js writes it (kind … --clear-session): of the kind the video really is, its mark kept and cleared. Its mark alone
+    // says it was a session (library.js isSessionRecord), and neither an edit nor the app is let in.
+    assert.equal(why(WAS_SESSION), NOT_FOR_SESSION);
+    assert.equal(appWhy({ record: WAS_SESSION, held: false }), NOT_FOR_SESSION);
     // Whether it is held as a session must be said: left out, it can't let one through.
     for (const held of [undefined, null, "no", 0]) assert.throws(() => startWhy({ record: RAW, key: "main", mode: "lofi", title: "Pricing", home: "/nowhere", folder: FOLDER, held }), /held/, String(held));
     // A video held as a session: one of its other versions is a session not cleared.

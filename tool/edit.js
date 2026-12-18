@@ -84,9 +84,10 @@ import { fileURLToPath } from "node:url";
 import { isMain } from "./is-main.js";
 import { stamp, localDay } from "./shared/text.js";
 import { readEpisode, filesProblems, fileProblems, fileProblemWords, undone, writeEpisode, localStamp, acceptRev, shown as shownAt, claimed, heldElsewhere, heldText, conflictedCopies, conflictedOf, conflictedBy, recordFile, recordNumbers, otherNames, RECORD_DIR, isAnswered, isFromPlan, isPart, isPlannedRecord, shownName, currentReading, answerOf, kindOf as recordKind, namedByFile } from "./episode.js";
-import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess, settingsFile } from "./settings.js";
-import { MATCHED_SESSION, SESSION as SESSION_COMMANDS, SESSION_TAUGHT, gateFor, namesNoEpisode, heldGateFor, printWhy, noFootageWhy, gated, leftAlone, sessionNotCleared, heldName, gatedName, gatedAsOf, withShortId } from "./gate.js";
+import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess, settingsFile, devMarked, rootGone, statusFileName, studioStatusFolder } from "./settings.js";
+import { HELD, MATCHED_SESSION, NOT_FOR_SESSION, SESSION as SESSION_COMMANDS, SESSION_TAUGHT, gateFor, namesNoEpisode, heldGateFor, printWhy, noFootageWhy, gated, leftAlone, sessionNotCleared, heldName, gatedName, gatedAsOf, withShortId } from "./gate.js";
 import { isSeenLine, isZoomName, namesOf, sessionLabel, sizeText, spokenMac, unlabelled, withoutNames } from "./kinds.js";
+import { FOLDER_NAME, REVEAL_ROLES, STAGES as LIBRARY_STAGES, VIEWS as LIBRARY_VIEWS, WORDS as LIBRARY_WORDS, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, isSessionRecord, kindWords, lineDetail, lineOf, linePlace, macViewId, macViews, nameOf, notesOf, opsOf, orderRows, otherMacStage, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "./library.js";
 import { aboutLeft, progressFolder, readRates, reporter } from "./progress.js";
 import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, ORIGINALS_SESSION, asSession as recordingHeld, listsOriginal } from "./originals.js";
 import { spawnDetached, startDetached, startWhenReady, runDetached, runningCommand, runningRun, readResult, takeEpisodeLock, releaseEpisodeLock } from "./detached.js";
@@ -101,7 +102,7 @@ import { BRINGING, REEL_KEY, SAY_AGAIN, exportAgainWords, keepOldWords, nextHand
 import { checkingNow, problemFlagged } from "./finish-check.js";
 import { endedSinceYes, endedWithoutHandoff } from "./finish-ended.js";
 import { handoffIn, videoSeconds } from "./finish-time.js";
-import { DOWNLOADS_UNREADABLE, NEVER_OPENED, downloadsOnce, exportsFound, exportsUnreadable, lookForExports, readRegular } from "./exports.js";
+import { DOWNLOADS_UNREADABLE, LOCAL_ZONE, NEVER_OPENED, downloadsOnce, exportsFound, exportsUnreadable, lookForExports, readRegular } from "./exports.js";
 import { mainWordsSaid, projectWords, projectWordsIn, reelTitleAsk } from "./on-screen.js";
 import { videoClock } from "./video-clock.js";
 import { timelineAt } from "./clock.js";
@@ -135,10 +136,11 @@ import { readGuideNotes, writeGuideNotes } from "./guide-note.js";
 import { STEPS as PROMPT_STEPS, cardFor as promptCardFor, likeCard, notHereLine, notHereList, stepCard } from "./prompts.js";
 import { pageHtml } from "./prompts-page.js";
 import { pageOf, publishLine, stagePage } from "./storyboard-opening.js";
-import { NOT_SET_UP as APP_NOT_SET_UP, KEPT as PROJECT_KEPT, byReelKit, projectDirOf, clipFolders, clipTrouble, clearOpensAfterSpellings, copyAtWork, copyIsMade, footageFailed, guidanceOf, isMain as inUse, mainState, markOpensAfterSpellings, opensAfterSpellingsOf, mediaOf, needsName, notWholeYet, openByItself, openInApp, plainName, projectOnAnotherMac, waitsForSpellings, whenReadyLockOf } from "./app.js";
+import { NOT_SET_UP as APP_NOT_SET_UP, KEPT as PROJECT_KEPT, byReelKit, projectDirOf, clipFolders, clipTrouble, clearOpensAfterSpellings, copyAtWork, copyForApp, copyIsMade, footageFailed, guidanceOf, isMain as inUse, mainState, markOpensAfterSpellings, opensAfterSpellingsOf, mediaOf, needsName, notWholeYet, openByItself, openInApp, plainName, projectOnAnotherMac, waitsForSpellings, whenReadyLockOf } from "./app.js";
 import { VOICEOVER, projectCues } from "./project.js";
 import { openVoiceProject, voiceProjectWhy } from "./explainer.js";
 import { NAME_ASK, reelNameCard, reelSuggestion } from "./project-names.js";
+import { PROMPT_CARD, jsonReply, takeJson } from "./json-reply.js";
 import { REEL_COPY_KINDS, madeInApp, makeOneWords, notMadeYet, openReelInApp, openReelWords, reelAsked, reelNotWholeYet, reelStretch, reelWhy } from "./app-reel.js";
 import { historyTail, mainProjectDir, toldTurns, turnTime, versionsOf, whatHappened } from "./app-history.js";
 import { recordingPlacementsIn, timelineTranscript } from "./on-timeline.js";
@@ -239,6 +241,17 @@ export const HELP = `The command line for episodes on this Mac. Claude runs it f
                                         on this Mac yet is read here only with --here, which brings it all over first
   node edit.js leave "<video>"          leave a video that is not for BRIMM Video Studio: it is not asked about again
   node edit.js which "<video>"          open the video in QuickTime Player on this Mac, to see which one it is
+  node edit.js reveal "<video>" [recording|original|copy|final]
+                                        show in Finder its recording (when no role is given), its original in Original
+                                        files, its copy for HyperFrames or its hand-off, as the library window's Show in
+                                        Finder asks: on a Mac whose lock is open, a copy named by its name. Never for a
+                                        session, cleared or not, or a video the gate holds
+  node edit.js library                  the library window's read: one line of JSON of this Mac and its videos, which
+                                        names no file, writes nothing and runs while an update is under way
+  node edit.js library fetch <key>      the library window's bring of the record of the video with that key, one Dropbox
+                                        has not brought to this Mac yet: its record files are read through, with a 20-second
+                                        limit, so that Dropbox brings them down. It reads no video, writes nothing and says
+                                        nothing of the record, and runs while an update is under way
   node edit.js teachings "<session>" [--transcript-only]
                                         her answer for a client or group session: its teachings, which Claude reads once,
                                         detached, only once Jason has turned teachings on for this Mac; or with
@@ -646,28 +659,70 @@ async function leaveGateResult(ctx, found, command, lock) {
     a session though none of its records is gated: one of them is answered, and one of its other versions (finish.js linksOf,
     sessionsBeside), in its record or a conflicted copy of it, is a session not cleared. It is read only when it is asked, through
     `links` when it is given (one reading of Episodes for every episode a command looks at), and is false for one a newer
-    brimm-video wrote. */
-function episodeAt(ctx, name, links = null) {
+    brimm-video wrote.
+    With `note: false` (the library's pass, guidePass) nothing is written: a session after all is not noted (noteSessionsAfterAll).
+    With `whole: true` every record file of the folder is first asked whether Dropbox has brought it whole to this Mac (recordsWhole),
+    and when one is not, { name, folder, arriving: true } is given and nothing of it is read; its `held` then reads Episodes past every
+    folder such a record is in (arrivingIn), unless `links` are given. `held` is only ever what the records read prove: a folder set aside
+    proves nothing, so the guide's stage stays its own. `unsure` is what the library fails closed on instead: while any folder is so set aside
+    (finish.js linksOf, `skipped`), an answered video that nothing read holds as a session, and that the gate does not hold, may be a version of
+    what that folder holds, a session, and cannot be told; the library then gates it and names it by its label (edit.js libraryRow), and
+    `reveal` and `which --copy-only` refuse it until the folder is whole (unsureNow). Like `held`, it is false for one a newer brimm-video wrote. */
+function episodeAt(ctx, name, links = null, { note = true, whole = false } = {}) {
   const folder = join(ctx.episodes, name);
+  if (whole && !recordsWhole(ctx, folder)) return { name, folder, arriving: true };
   const read = readEpisode(folder);
   const past = read.code === "CONFLICTED" ? readEpisode(folder, { pastCopies: true }) : null;
   const inForce = read.record || (past ? past.record : undefined);
   const copies = past ? conflictedCopies(folder).filter((c) => /^record\/\d{4}\.json$/.test(conflictedOf(c))).map((c) => recordAt(join(folder, c))) : [];
   const records = (read.record ? [read.record] : past ? [inForce, ...copies] : []).filter((r) => r !== null && typeof r === "object" && !Array.isArray(r));
   const newer = read.newer ? read.record : past && past.newer ? past.record : null;
-  noteSessionsAfterAll(ctx, records);
+  if (note) noteSessionsAfterAll(ctx, records);
   let held;
+  let unsure;
+  const shaped = () => records.filter(recordShaped);
+  const linked = () => (links = links || linksOf(ctx.root, whole ? { skip: arrivingIn(ctx) } : {}));
+  // An answered video that the gate does not hold, and that no newer brimm-video wrote: the only one `held` or `unsure` can be.
+  const answered = () => !newer && !shaped().some(gated) && shaped().some((r) => recordKind(r) !== null);
   return {
     name, folder, read, inForce, records, newer,
     get held() {
-      if (held === undefined) {
-        const shaped = records.filter(recordShaped);
-        held = !newer && !shaped.some(gated) && shaped.some((r) => recordKind(r) !== null && (links || (links = linksOf(ctx.root))).sessionsBeside(r, folder).length > 0);
-      }
+      if (held === undefined) held = answered() && shaped().some((r) => recordKind(r) !== null && linked().sessionsBeside(r, folder).length > 0);
       return held;
+    },
+    get unsure() {
+      // While a folder is set aside (`links.skipped`), any answered video may be a version of what it holds: unsure, fail closed.
+      if (unsure === undefined) unsure = !this.held && answered() && Boolean(linked().skipped);
+      return unsure;
     }
   };
 }
+
+/** episodeAt, for the tests that reach its `whole` (edit-library.test.js); nothing else calls it so. */
+export { episodeAt as episodeAtForTest };
+
+/** Whether every record file in the episode folder `folder` that readEpisode or episodeAt may read is whole on this Mac (`ctx.isWhole`),
+    and not a placeholder Dropbox would have to bring down to be read (spec 2026-12-16, 5.2 "Online-only"): its numbered record files and
+    the conflicted copies Dropbox kept of them, which are all in its record folder. Its record folder is listed, and no file is read. A
+    folder with no record folder, or one that cannot be listed, has no record to bring: it is whole, and reads as unreadable. */
+const recordsWhole = (ctx, folder) => recordFilesIn(folder).every((file) => ctx.isWhole(file));
+
+/** The paths of the record files in the episode folder `folder` that readEpisode or episodeAt may read: its numbered record files and the
+    conflicted copies Dropbox kept of them, all in its record folder, which is listed; no file is read. None for a folder with no record
+    folder, or one that cannot be listed. */
+function recordFilesIn(folder) {
+  let names;
+  try {
+    names = readdirSync(join(folder, RECORD_DIR));
+  } catch (e) {
+    return [];
+  }
+  return names.filter((n) => /^record\/\d{4}\.json$/.test(conflictedOf(`${RECORD_DIR}/${n}`))).map((n) => join(folder, RECORD_DIR, n));
+}
+
+/** The names of the folders in Episodes with a record file that is not whole on this Mac (recordsWhole): those the library's pass sets
+    aside, and reads nothing of, as finish.js linksOf and footage.js partsReader take them (`skip`). */
+const arrivingIn = (ctx) => new Set(folders(ctx).filter((name) => !recordsWhole(ctx, join(ctx.episodes, name))));
 
 /** Note each of `records` that is a session after all (its `session.emptyRevision` is set: it was read as another kind, and answered
     a session since) the first time this Mac reads it at that revision, with the time it is read (held.js noteAfterAll; design
@@ -710,23 +765,14 @@ const keptOn = (ctx, e) => {
   return shaped.some(here) ? "" : shaped.map((r) => onOtherMac(ctx, r)).find(Boolean) || "";
 };
 
-// isLabelled, heldName, gatedName and gatedAsOf, how a gated record or one held as a session is named, are gate.js's: the
+// heldName, gatedName and gatedAsOf, how a gated record or one held as a session is named, are gate.js's: the
 // installer's check of the old drop folder (switch.js) names a video by them too.
 
 /** How the record of the episode `found` (findEpisode's) is named in what a command says of it: as gatedName names it. */
 const namedAs = (found, record) => gatedName(record, Boolean(found && found.held));
 
-/** An episode whose record cannot be read at all, as it is named on every Mac: by the day and the Mac its
-    folder's name begins and ends with (names.js episodeFolderName), as "an episode of 2026-10-22 from the Mac Studio whose
-    record cannot be read", and never by the rest, which is the video's file's name. */
-function unreadName(name) {
-  const m = FOLDER_NAME.exec(name);
-  return `an episode${m ? ` of ${m[1]} from ${spokenMac(m[2])}` : ""} whose record cannot be read`;
-}
-
-/** An episode folder's name, as names.js episodeFolderName makes it: the day, the video's name and, in brackets, the Mac, with a
-    number after it when the name was taken. */
-const FOLDER_NAME = /^(\d{4}-\d{2}-\d{2}) .*\(([^()]+)\)(?:-\d+)?$/;
+// unreadName, how an episode whose record cannot be read is named on every Mac, and FOLDER_NAME, an episode folder's name, are library.js's:
+// the library window names such a folder by the same day and Mac.
 
 /** How an episode is named in a list of several, and wherever edit.js would name it by its folder: a gated one by its label and
     its short id, since two labels may be the same (shownName); one a newer brimm-video wrote by its short id alone
@@ -895,6 +941,9 @@ function handOverWords(ctx, code) {
     read nothing but records. Without `ctx.asked`, as in a test or a helper, it is not gated. A gated episode it finds has every
     line the command says after hold nothing of its names (hideNames). */
 export function findEpisode(ctx, said, { plannedAs } = {}) {
+  // A test's stand-in sees each call (ctx.deps.onFindEpisode), so that `library`'s test can pin that it never finds an episode (the ledger's F11).
+  // Nothing else gives one.
+  if (typeof ctx.deps?.onFindEpisode === "function") ctx.deps.onFindEpisode(ctx, said);
   // An import that has not finished has no whole record, and is not an episode yet. The versions of each are read once.
   const links = linksOf(ctx.root);
   const all = folders(ctx).map((name) => episodeAt(ctx, name, links)).filter((e) => e.read.code !== "NONE");
@@ -1964,7 +2013,7 @@ function accessFindingOf(ctx) {
   const words = finding.place === "drop" ? `your drop folder, ${dropWords(ctx.settings, ctx.machine, home)}` : folder ? placeWordsOf(finding.place, folder, home) : "";
   // The lines name the program as macOS does: the app on an installed Mac, node on a dev Mac.
   const opts = { placeWords: words, switchName: folder ? switchFor(folder, home) : "its switches", name: lookerOf(ctx.build) };
-  return { finding, line: accessLine(finding, opts), step: stepLine(finding, opts) };
+  return { finding, line: accessLine(finding, opts), step: stepLine(finding, opts), switchName: opts.switchName, name: opts.name };
 }
 
 /** Ask the launch agent to look in this Mac's drop folder now, as it does when something lands there: with its own
@@ -6254,13 +6303,20 @@ const OWN_FILE = "Its copy could not be made, so it opened under its file's name
     have Dropbox bring it all over first), the video's own file is opened, and she is told its name shows in the title bar; QuickTime
     Player then has Dropbox bring it over, which is said. It says nothing else of the video. On an open-lock Mac the clone is made in
     ~/BRIMM Video Work/shown/<its id>/ (madeShownDir), and a video the gate holds, or one held as a session, that it cannot clone is
-    not opened at all: cantOpen (design 2026-10-26, section 1, "What brimm-video opens and shows"). */
+    not opened at all: cantOpen (design 2026-10-26, section 1, "What brimm-video opens and shows").
+    `--copy-only`, as the library window's Play runs it (library window design 5.2, 5.4): only the copy is ever opened. Where `which`
+    alone would open the video's own file, on any Mac, nothing is opened and cantOpen is said; and the video is named as the library
+    names it (library.js nameOf), a session by its label even once its mark is cleared. While a folder of Episodes is still arriving, an
+    answered video the library does not hold as gated is refused, in library.js WORDS.stillArriving (unsureNow), as the library is unsure of it. */
 export async function whichCommand(ctx, rest) {
-  const { words } = flagsOf(rest, []);
+  const { words, flags } = flagsOf(rest, []);
+  const copyOnly = Boolean(flags["copy-only"]);
   const got = episodeFor(ctx, words, { newerEnds: 1 });
   if (!got.found) return got.code;
   const { found, record } = got;
-  const name = namedAs(found, record);
+  // The window's Play of an answered video waits while a folder of Episodes still arrives, as the library is unsure of it (unsureNow).
+  if (copyOnly && !isLibraryGated(record, { held: Boolean(found.held), part: isPart(record) }) && unsureNow(ctx, found, record)) return refuse(ctx, LIBRARY_WORDS.stillArriving);
+  const name = copyOnly ? nameOf({ kind: "video", record, held: Boolean(found.held) }) : namedAs(found, record);
   const video = recordingAt(ctx, { folder: found.folder, record });
   const here = ctx.isWhole(video);
   let opened = "";
@@ -6278,6 +6334,8 @@ export async function whichCommand(ctx, rest) {
       // The video itself is opened instead, and she is told so.
     }
   }
+  // The window's Play never opens the video's own file, on any Mac.
+  if (!opened && copyOnly) return refuse(ctx, cantOpen(name));
   // On an open-lock Mac a video the gate holds, or one held as a session, is never opened under its file's name (R12).
   if (!opened && lockFor(ctx.settings, ctx.deps) === "open" && (gated(record) || found.held)) return refuse(ctx, cantOpen(name));
   try {
@@ -6286,6 +6344,74 @@ export async function whichCommand(ctx, rest) {
     return refuse(ctx, `${name}: ${e.message}`);
   }
   ctx.say(`Opened ${name} in QuickTime Player on this Mac.${opened ? "" : ` ${OWN_FILE}`}${here ? "" : ` ${ONLINE_ONLY}`}`);
+  return 0;
+}
+
+/** Whether the library is unsure of the answered video `record` of the episode `found` (findEpisode's), as episodeAt's `unsure` is: it is not
+    held beside a session, the gate does not hold it, and another folder of Episodes than its own has a record that is not whole on this Mac
+    (arrivingIn), which may hold a version of it, a session. Its own record findEpisode has read. */
+const unsureNow = (ctx, found, record) => !found.held && !gated(record) && recordKind(record) !== null && [...arrivingIn(ctx)].some((name) => name !== found.name);
+
+/** HELP's lines for `command`: from its "  node edit.js <command> " line to the next command's. */
+function helpOf(command) {
+  const lines = HELP.split("\n");
+  const at = lines.findIndex((line) => line.startsWith(`  node edit.js ${command} `));
+  const end = lines.findIndex((line, i) => i > at && line.startsWith("  node edit.js "));
+  return lines.slice(at, end < 0 ? undefined : end).join("\n");
+}
+
+/** The files `reveal` shows, by their role in the library window's FILES (library.js ROLES; RUNNABLE's "<role>"): what it says each is, of
+    the video called `name`; its path on this Mac, or "" when the record has none; and whether it is a video, which an open-lock Mac shows
+    as a clone, made only of one whole here (as `which` and the guide's video to post). */
+const REVEALS = Object.freeze({
+  recording: { what: (name) => `the recording of ${name}`, path: (ctx, found, record) => recordingAt(ctx, { folder: found.folder, record }), video: true },
+  original: { what: (name) => `the original of ${name}`, path: (ctx, found, record) => (listsOriginal(record) ? fileAt(ctx, { folder: found.folder, record }, `${ORIGINALS_FOLDER}/${record.video.file}`) : ""), video: true },
+  copy: { what: (name) => `the copy of ${name} for HyperFrames`, path: (ctx, found, record) => copyForApp(ctx, { found, record }), video: true },
+  final: {
+    what: (name) => `the hand-off of ${name}`,
+    path: (ctx, found, record) => {
+      const rel = record.finished && typeof record.finished === "object" ? record.finished.handoff : undefined;
+      return typeof rel === "string" && rel !== "" ? fileAt(ctx, { folder: found.folder, record }, rel) : "";
+    },
+    video: false
+  }
+});
+
+/** `reveal "<video>" [recording|original|copy|final]`: the library window's Show in Finder (library window design 5.4). Finder is shown the
+    file by this command, so the window never holds a path. The recording when no role is given. It follows reveal.js's rule (R12) through
+    showInFinder: a strict-lock Mac reveals the file itself; an open-lock Mac a copy of it named by the video's name, in
+    ~/BRIMM Video Work/shown/<its id>/, and says cantOpen when that copy cannot be made (a video not whole here is never cloned).
+    - It is in no gate list, so the gate refuses every video it holds, in its own words (as `free`).
+    - It refuses, too, every record the library holds as gated (library.js isLibraryGated), which the gate lets through: a session, cleared or
+      not, in NOT_FOR_SESSION's words; a video held beside a session in HELD's; any other in the gate's. Nothing of such a video is shown.
+    - While a folder of Episodes is still arriving, it refuses any other answered video too, in library.js WORDS.stillArriving (unsureNow): the
+      library is unsure of it, and shows nothing of it until the folder is whole.
+    - It names the video as the library does (library.js nameOf), and says only what it showed: never a path.
+    - A role it does not know, more words or a flag say its lines of HELP and end with 2. A file the record does not have, or one not on this
+      Mac, is refused, by what it is. */
+async function reveal(ctx, rest) {
+  const { words, flags } = flagsOf(rest, []);
+  const [said, role = "recording", ...more] = words;
+  if (Object.keys(flags).length || more.length || !Object.hasOwn(REVEALS, role)) {
+    ctx.say(helpOf("reveal"));
+    return 2;
+  }
+  const got = episodeFor(ctx, said === undefined ? [] : [said], { newerEnds: 1 });
+  if (!got.found) return got.code;
+  const { found, record } = got;
+  const held = Boolean(found.held);
+  if (isLibraryGated(record, { held, part: isPart(record) })) return refuse(ctx, isSessionRecord(record) ? NOT_FOR_SESSION : held ? HELD : gateFor("reveal", record) || NOT_FOR_SESSION);
+  if (unsureNow(ctx, found, record)) return refuse(ctx, LIBRARY_WORDS.stillArriving);
+  const name = nameOf({ kind: "video", record, held });
+  const { what, path: pathOf, video } = REVEALS[role];
+  const path = pathOf(ctx, found, record);
+  if (!path || !existsSync(path)) return refuse(ctx, `${capital(what(name))} is not on this Mac: ask Jason.`);
+  const clone = video ? (from, to) => {
+    if (!ctx.isWhole(from)) throw new Error("it is not whole on this Mac");
+    cloneWhole(ctx, from, to);
+  } : undefined;
+  if (!(await showInFinder(ctx, { record, label: name, path, clone }))) return refuse(ctx, cantOpen(name));
+  ctx.say(`Shown in Finder: ${what(name)}.`);
   return 0;
 }
 
@@ -6958,8 +7084,9 @@ function panelRuns(ctx) {
     time since taken off. And when it should be Ready, from the same run (guide.js readyIn), on this Mac's clock to the nearest
     minute (clockNear). Gives { videos, unreadable }: `unreadable` is whether macOS does not let this Mac's chat look in this Mac's own drop
     folder (EPERM: a folder its own permissions shut, EACCES, or one that is not there is passed over, as another Mac's is), which
-    the overview says under the drop folder's line (Phase 3, L1c). */
-function guideDrops(ctx, access = null) {
+    the overview says under the drop folder's line (Phase 3, L1c). The folders of Episodes named in `skip` (guidePass's, for the library) are
+    not read when the episode that holds a video is looked for (filing.js holdingEpisode). */
+function guideDrops(ctx, access = null, skip = undefined) {
   const now = ctx.now();
   // The finding that blocks a video (the caller's, once per pass): for a place that is the drop folder or Episodes, every arriving video of
   // this Mac; for the videos the import never took, only those. A Downloads finding, a new node and a missing folder block nothing.
@@ -6988,7 +7115,7 @@ function guideDrops(ctx, access = null) {
       const blocked = state === "arriving" && mac === ctx.machine && blocking && (!unseenNames || unseenNames.has(video));
       if (blocked) state = "blocked";
       if (state !== "retry") {
-        const holding = holdingEpisode({ root: ctx.root, video, bytes: found.size });
+        const holding = holdingEpisode({ root: ctx.root, video, bytes: found.size, skip });
         if (holding && !holding.unknown) continue;
       }
       const here = mac === ctx.machine;
@@ -7042,10 +7169,35 @@ function kitReadyOf(ctx) {
 }
 
 function guideItems(ctx) {
+  const { items, old, dropUnreadable, access } = guidePass(ctx);
+  return { items, old, unreadable: dropUnreadable, access };
+}
+
+/** The guide's pass, as guideItems reads it, with what it passes over handed back, for the library window (spec 2026-12-16, 5.2): { items,
+    skipped, arriving, drops, old, dropUnreadable, access, finding, notes, downloads }. `items`, `old` and `access` are guideItems'; an item of Episodes also has
+    `held`, whether it is held beside a session (episodeAt's), and `unsure`, whether a folder set aside may hold it so (episodeAt's), which the
+    library names and gates it by; `drops` are the videos in the drop folders
+    (guideDrops), and `dropUnreadable` whether this Mac's own cannot be looked in; `notes` are her notes on this Mac, read once for the pass.
+    `skipped` is each episode the guide passes over, once, as { e, record, why }: `e` as episodeAt reads it and `record` its record in force,
+    `why` "newer" (a newer brimm-video wrote it), "archived", "left" (she left it alone), "part" (footage for a plan), "before-card" (from
+    before the switch: no answer; counted in `old`) or "older"
+    (a version whose hand-off is not the newest under its id, and whose own step is BRIMM Ops' or none; with the `item` the guide made of it,
+    its facts and its own step, for the library's row of it); and one with no record that can be
+    read, "unreadable", as { e: { name, folder }, record: null, code }, `code` readEpisode's ("NONE" for a folder with no whole record). With `note: false` nothing is written (episodeAt's `note`). With `whole: true`
+    Episodes is listed first, and each folder with a record file that is not whole on this Mac (recordsWhole) is set aside in `arriving`, as
+    { name, folder }: nothing of it is read, by this pass, its links (finish.js linksOf), the parts of the plans (footage.js partsReader) or the
+    look for the episode that holds a dropped video (filing.js holdingEpisode). `downloads` is the pass's one listing of Downloads (and its
+    `exports`, of the exports folder this Mac picked: exports.js downloadsOnce), for the library's details to look in without listing it
+    again; `finding` the import's finding as accessFinding gives it, or null, which the library's notes say in their own words
+    (library.js notesOf). */
+export function guidePass(ctx, { note = true, whole = false } = {}) {
+  const names = folders(ctx);
+  // Set aside from the one listing of Episodes the pass goes through, so that the two cannot disagree.
+  const skip = whole ? new Set(names.filter((name) => !recordsWhole(ctx, join(ctx.episodes, name)))) : new Set();
   const notes = readGuideNotes(ctx.home);
   // Whether Reel Kit is set up here, read once for the pass (spec 2026-12-10, the Reel Kit offer).
   const kitReady = kitReadyOf(ctx);
-  const links = linksOf(ctx.root);
+  const links = linksOf(ctx.root, { skip });
   const rates = readRates(progressFolder(ctx.home));
   // Downloads is listed once for the pass, by the first video that looks in it for an export, and given to every other (exports.js downloadsOnce;
   // plan PR 17, the review of PR 10, M5): a pass is one `guide`, one look of `guide wait` (every 5 seconds) or one of `guide … tell` (every 15), and a
@@ -7054,27 +7206,38 @@ function guideItems(ctx) {
   const downloads = downloadsOnce({ home: ctx.home, exports: exportsFolderOf(ctx.settings, ctx.home), readdir: ctx.deps.readdir });
   // The parts of the plans (PR H5a) are read from Episodes once for the pass too, by the first plan that has parts to count and then given to every
   // other, so that a pass costs the same whatever the number of plans (footage.js partsReader).
-  const footageIn = partsReader(ctx.root);
+  const footageIn = partsReader(ctx.root, { skip });
   // The videos whose recording's move or check found a problem with its copy in Original files (L6), by the video whose hand-off owed it.
   const problemOf = new Set(readPendingsOf(ctx.home, "original").filter((p) => p.problem && p.machine === ctx.machine && resolve(String(p.root)) === resolve(ctx.root)).map((p) => (p.of && p.of.id) || p.id));
   // The import's finding, read once for the pass (`guide wait` reads every 5 seconds).
   const finding = accessFinding(ctx);
-  const drops = guideDrops(ctx, finding);
+  const drops = guideDrops(ctx, finding, skip);
   const items = drops.videos.map((facts) => ({ facts, next: nextFor(facts, notes, ctx.now()), folder: null, record: null }));
+  const skipped = [];
+  const arriving = [];
+  // The episode each item of Episodes was read from, for one passed over below as an older version.
+  const episodeOf = new Map();
   let old = 0;
-  for (const name of folders(ctx)) {
-    const e = episodeAt(ctx, name, links);
+  for (const name of names) {
+    if (skip.has(name)) {
+      arriving.push({ name, folder: join(ctx.episodes, name) });
+      continue;
+    }
+    const e = episodeAt(ctx, name, links, { note });
     const r = e.inForce;
     // A part (PR H5a) is footage for a plan, which the guide says: it is guided nowhere on its own.
-    if (!r || e.newer || r.archived || leftAlone(r) || isPart(r)) continue;
-    if (r.answer === null || typeof r.answer !== "object") {
-      old += 1;
+    const why = !r ? "unreadable" : e.newer ? "newer" : r.archived ? "archived" : leftAlone(r) ? "left" : isPart(r) ? "part" : r.answer === null || typeof r.answer !== "object" ? "before-card" : "";
+    if (why === "before-card") old += 1;
+    if (why) {
+      skipped.push(r ? { e, record: r, why } : { e: { name: e.name, folder: e.folder }, record: null, why, code: e.read.code });
       continue;
     }
     const facts = { ...guideFacts(ctx, e, links, rates, notes, downloads, footageIn), kitReady };
     // A plan that has a part which shows a client says, after its step, which are waiting for the client's agreement.
     const waiting = facts.planned && Array.isArray(facts.planned.waiting) ? facts.planned.waiting.map((label) => `${label} shows a client: it stays out until you say "the client agreed".`) : [];
-    items.push({ facts, next: nextFor(facts, notes, ctx.now()), folder: e.folder, record: r, also: [...waiting, ...(facts.checking ? [`${checkSentence(facts.checking)} ${ON_THE_CHECK}`] : []), ...(problemOf.has(r.id) ? [ORIGINALS_PROBLEM(facts.name)] : []), ...(listsOriginal(r) && recordingHeld(links, { folder: e.folder, record: r }) ? [ORIGINALS_SESSION(heldName(r))] : [])] });
+    const item = { facts, next: nextFor(facts, notes, ctx.now()), folder: e.folder, record: r, held: Boolean(e.held), unsure: Boolean(e.unsure), also: [...waiting, ...(facts.checking ? [`${checkSentence(facts.checking)} ${ON_THE_CHECK}`] : []), ...(problemOf.has(r.id) ? [ORIGINALS_PROBLEM(facts.name)] : []), ...(listsOriginal(r) && recordingHeld(links, { folder: e.folder, record: r }) ? [ORIGINALS_SESSION(heldName(r))] : [])] };
+    items.push(item);
+    episodeOf.set(item, e);
   }
   const newest = new Map();
   for (const item of items) {
@@ -7083,7 +7246,9 @@ function guideItems(ctx) {
     if (h && (!best || h.revision > best.facts.handoff.revision || (h.revision === best.facts.handoff.revision && h.at > best.facts.handoff.at))) newest.set(h.id, item);
   }
   const own = (item) => !item.next.done && item.next.stage !== "ops";
-  return { items: items.filter((item) => !item.facts.handoff || newest.get(item.facts.handoff.id) === item || own(item)), old, unreadable: drops.unreadable, access: finding && finding.line && saysInOverview(finding.finding) ? finding.line : "" };
+  const kept = (item) => !item.facts.handoff || newest.get(item.facts.handoff.id) === item || own(item);
+  for (const item of items.filter((one) => !kept(one))) skipped.push({ e: episodeOf.get(item), record: item.record, why: "older", item });
+  return { items: items.filter(kept), skipped, arriving, drops: drops.videos, old, dropUnreadable: drops.unreadable, access: finding && finding.line && saysInOverview(finding.finding) ? finding.line : "", finding, notes, downloads };
 }
 
 /** A folder opened in Finder for the guide, as `which` opens QuickTime Player, and said as `what` is, in Finder words (`words`).
@@ -7098,6 +7263,577 @@ function openFolder(ctx, folder, what, words, missing) {
   }
   ctx.say(`Opened ${what} in Finder: ${words}.`);
   return 0;
+}
+
+/** What waits in this Mac's own drop folder, the one `guide drop` opens, as { videos, entries }: `entries` counts every entry but a dotfile (a
+    download still arriving, a notes file and a folder among them, any of which may be named for a client), and `videos` those the guide counts
+    as a video (lib.js isMedia), whatever their import's state, one an episode holds among them. Never another Mac's folder (guideDrops walks
+    those). None of either when the folder is not there; null when it cannot be read, as when macOS does not let Studio look in it (EPERM), so
+    that a caller fails closed. */
+function dropWaiting(ctx) {
+  try {
+    const names = readdirSync(dropFolderOf(ctx.settings, ctx.home)).filter((name) => !String(name).startsWith("."));
+    return { videos: names.filter(isMedia).length, entries: names.length };
+  } catch (e) {
+    return e && e.code === "ENOENT" ? { videos: 0, entries: 0 } : null;
+  }
+}
+
+/** The Mac that keeps what the guide's pass item `item` is of (library window design 5.1, "Each Mac view"): a record's `local.on`, else its
+    `imported.on`; a drop file's drop folder's Mac; "" when none is said. */
+function keeperOf(item) {
+  const r = item.record;
+  if (!r) return item.facts.source && typeof item.facts.source.mac === "string" ? item.facts.source.mac : "";
+  const said = (part) => (part !== null && typeof part === "object" && typeof part.on === "string" ? part.on : "");
+  return said(r.local) || said(r.imported);
+}
+
+/** A drop file's key (library.js dropKey), from its device and inode, as it is in the drop folder of its Mac that guideDrops read it from
+    (`folders`, dropFolders'); null when it is no longer there. */
+function dropKeyOf(ctx, source, folders) {
+  for (const { mac, folder } of folders) {
+    if (mac !== source.mac) continue;
+    const found = ctx.stat(join(folder, source.file));
+    if (found && Number.isFinite(found.dev) && Number.isFinite(found.ino)) return dropKey(found);
+  }
+  return null;
+}
+
+/** A number the record holds, or null for anything else (Review Focus 2: no NaN, no "undefined"). */
+const finiteOr = (n) => (typeof n === "number" && Number.isFinite(n) ? n : null);
+
+/** What a row says of its record's video (5.2 Output): its kind's words, its length, its size and the day it was recorded, each null when the
+    record has none (Review Focus 2). */
+function videoFieldsOf(record) {
+  const video = record !== null && typeof record === "object" && record.video !== null && typeof record.video === "object" ? record.video : {};
+  return {
+    kind: record ? recordKind(record) : null,
+    seconds: finiteOr(video.seconds),
+    bytes: finiteOr(video.bytes),
+    recorded: typeof video.recorded === "string" && /^\d{4}-\d{2}-\d{2}$/.test(video.recorded) ? video.recorded : null
+  };
+}
+
+/** One row of the library (library window design 5.2 Output), from one item of the guide's pass, built field by field: never from `facts`
+    whole, whose `aliases`, `name` and `source` hold the file's name and a session's own name. It is named by library.js nameOf; its stage is the
+    guide's (`done` for a video she said is finished), from nextFor called again with that name, so that no sentence of the guide can carry
+    another; its Next box is that sentence word for word, or for a finished one videoLines' "<name> is done", and its button, trail and line are
+    library.js's. A video another Mac keeps takes the stage its record gives (library.js otherMacStage), never Waiting on you, keeps the guide's
+    own "Carry on there." in its Next box, has no button, and its details are what its record says (otherMacDetails); this Mac's video's details
+    (FILES, HYPERFRAMES, REEL KIT, BRIMM OPS and Play) are libraryDetails'. A conflicted one's `problem` is "conflicted" (plan L1 Task 12). A
+    plan lists its footage parts by their labels (`parts`, from `partsOf`, by the plan's id). An `older` version (a hand-off that is not the newest
+    under its id) keeps its own stage but is in no lifecycle view (only All, Sessions for a session, and its Mac's), and has no button: nothing of
+    it is hers to do. Its `key` is its record's id
+    until libraryRows makes it the folder's own (rowKey); its `mac`, the words of its Mac's view, is given by libraryRows once every row is built.
+    Gives { at, keeper, folder, row }: `folder` the name of its episode folder, or "" for a drop file. */
+function libraryRow(ctx, item, { notes, now, folders, downloads, partsOf = new Map(), older = false }) {
+  const { facts, record } = item;
+  const drop = Boolean(facts.drop);
+  const keeper = keeperOf(item);
+  const plan = !drop && isPlannedRecord(record);
+  const held = !drop && item.held === true;
+  // A video a folder still arriving may hold as a session (episodeAt's `unsure`): gated and named as one held beside a session, fail closed,
+  // while its stage, its views and its tile stay its own; it is no session, and its button only copies Talk to Claude's sentence.
+  const unsure = !drop && !held && item.unsure === true;
+  const name = drop ? nameOf({ kind: "drop", video: facts.source.file, bytes: facts.source.bytes }) : nameOf({ kind: plan ? "plan" : "video", record, held: held || unsure });
+  const gated = drop || isLibraryGated(record, { held: held || unsure });
+  const session = !drop && (isSessionRecord(record) || held);
+  const said = { ...facts, name };
+  const next = nextFor(said, notes, now);
+  const id = next.done ? "done" : next.stage;
+  // The Mac it is on when that is not this one: a drop file in another Mac's drop folder, or an episode kept there (guideFacts' onOtherMac).
+  const otherMac = drop ? (facts.drop.here ? "" : facts.mac) : facts.onOtherMac ? facts.mac : "";
+  // BRIMM Ops' step is worded with its hand-off's revision; its day comes with the BRIMM OPS section's words (plan L1 Task 11). Another Mac's
+  // episode takes the stage its record gives; the guide's own words of a drop file on another Mac, or of a video open or being answered there,
+  // name that Mac already.
+  const revision = facts.handoff && Number.isInteger(facts.handoff.revision) ? facts.handoff.revision : undefined;
+  const own = !drop && facts.onOtherMac ? otherMacStage(facts, notes, now, record) : stageOf(id, otherMac ? { otherMac, revision } : { mac: facts.mac, revision });
+  const stage = older ? { ...own, view: null } : own;
+  const { kind, seconds, bytes } = drop ? { kind: null, seconds: null, bytes: null } : videoFieldsOf(record);
+  const rule = LIBRARY_STAGES[id];
+  const folder = drop ? "" : basename(item.folder);
+  const details = drop ? NO_DETAILS : otherMac ? otherMacDetails({ facts, gated, label: name }, record, otherMac) : libraryDetails(ctx, { name: folder, folder: item.folder, facts, gated, label: name }, record, { notes, downloads });
+  let lead = "";
+  if (rule.button && rule.button.lead) {
+    try {
+      lead = promptCardFor({ ...said, stage: id }).questions[0].options[0].label;
+    } catch {
+      lead = "";
+    }
+  }
+  return {
+    at: facts.at,
+    keeper,
+    folder,
+    row: {
+      id: drop ? null : record.id,
+      key: drop ? dropKeyOf(ctx, facts.source, folders) : record.id,
+      name,
+      gated,
+      session,
+      tile: tileOf({ gated: gated && !unsure, session, seconds }),
+      kind: kindWords(kind),
+      seconds,
+      bytes: drop ? finiteOr(facts.source.bytes) : bytes,
+      recorded: drop ? null : videoFieldsOf(record).recorded,
+      mac: "",
+      here: !otherMac,
+      stage,
+      // The stage's words, its one detail, where its recording is and its kind; another Mac's video's stage's words say its Mac (stageOf).
+      line: lineOf({ stage: stage.words, detail: otherMac ? "" : lineDetail(stage.id, details.files), place: otherMac ? "" : linePlace(details.files), kind: kindWords(kind, { inLine: true }) }),
+      next: next.done ? { text: videoLines({ facts: said, next })[0], after: "" } : { text: next.text, after: next.after || "" },
+      trail: trailFor(plan ? "plan" : kind === "session" ? "session" : "video", LIBRARY_STAGES[stage.id].at),
+      button: older ? null : unsureButton(unsure, name, buttonOf(id, { id: drop ? null : record.id, name, gated, session, here: !otherMac, otherMac, lead, record: drop ? null : record })),
+      actions: details.actions,
+      views: viewsOf({ stage, session }, keeper),
+      files: details.files,
+      projects: details.projects,
+      reelKit: details.reelKit,
+      ops: details.ops,
+      parts: plan ? [...(partsOf.get(record.id) || [])] : [],
+      problem: id === "conflicted" ? "conflicted" : null
+    }
+  };
+}
+
+/** The button of a row the library is unsure of (episodeAt's `unsure`): Talk to Claude's sentence, naming it as the row does, where its stage
+    gives one; none where it gives none. Any other row's is `button` as it is. */
+const unsureButton = (unsure, name, button) => (unsure && button ? { do: "say", label: "Talk to Claude", say: LIBRARY_WORDS.talk(name) } : button);
+
+/** The details of a row the library shows nothing more of: a drop file, and what the library lists of a record it cannot read. */
+const NO_DETAILS = Object.freeze({ actions: [], files: [], projects: [], reelKit: [], ops: null });
+
+/** A row's details for a video another Mac keeps (`mac`) (library window design 5.2, "What every Mac knows"), from its record alone: nothing of
+    this Mac's disk is read for it. FILES lists where its record says each file is, without a size (sizes are walked only for this Mac's videos):
+    its recording and its words and captions on that Mac ("On <Mac>"), its record, its original and its hand-off in Dropbox; never a copy for
+    HyperFrames or an export, which are that Mac's alone. HYPERFRAMES lists its projects as its record says them, with no day of an export and
+    nothing to open or make here. No Reel Kit, no Play, no Show in Finder, and BRIMM OPS without her note, which is this Mac's. A gated video shows
+    its files alone. `e` is { facts, gated, label }. */
+function otherMacDetails(e, record, mac) {
+  if (!record || typeof record !== "object") return NO_DETAILS;
+  const placeOfFile = (rel) => (filePlace(record, rel) === "local" ? "other" : "dropbox");
+  const files = [];
+  const video = record.video !== null && typeof record.video === "object" && typeof record.video.file === "string" && record.video.file !== "" ? record.video : null;
+  if (video && listsOriginal(record)) files.push(fileRow("original", { place: "dropbox" }));
+  if (video) files.push(fileRow("recording", { place: placeOfFile(video.file), mac }));
+  const own = Object.keys(record.files !== null && typeof record.files === "object" ? record.files : {}).filter((rel) => !rel.includes("/") && WORDS_ROLES.has(roleOf(rel)));
+  if (own.length) files.push(fileRow("words", { place: placeOfFile(own[0]), mac }));
+  files.push(fileRow("record", { place: "dropbox" }));
+  const done = record.finished !== null && typeof record.finished === "object" ? record.finished : null;
+  if (done && typeof done.handoff === "string" && done.handoff !== "") files.push(fileRow("final", { place: placeOfFile(done.handoff), mac }));
+  if (e.gated) return { ...NO_DETAILS, files };
+  const projects = projectRows({ record, id: record.id, name: e.label, named: !needsName(record) }).map(({ words }) => ({ words, action: null }));
+  const handoff = e.facts.handoff;
+  return { actions: [], files, projects, reelKit: [], ops: handoff ? opsOf({ day: dayWords(done ? done.at : ""), revision: handoff.revision, kind: handoff.kind, note: null }) : null };
+}
+
+/** The roles of a record's own files that the FILES table counts as "Words and captions" (where.js roleOf). */
+const WORDS_ROLES = new Set(["transcript", "words", "captions", "rough cut's captions"]);
+
+/** A row's details (library window design 5.1 Details, 5.2; plan L1 Task 11), for a video in Episodes that this Mac keeps (`e`: its folder's
+    `name` and `folder`, the guide's `facts`, whether the library holds it `gated`, and the `label` it names it by), from its `record` and the
+    pass (`pass`: her `notes`, and its one listing of `downloads`). It reads nothing but each file's size and place (ctx.stat, once a path, and
+    ctx.isWhole where Dropbox may keep it online only), the export records in its projects' renders/ (exports.js exportsFound, as the guide
+    reads them), and its Reel Kit edits' studio.json (guideReelKit): never a video. Gives { actions, files, projects, reelKit, ops }:
+    - `files`, the FILES rows (library.js ROLES' order), each where the record says it is: Original (its copy in Original files, when the record
+      lists one), Recording (recordingAt), Copy for HyperFrames (app.js copyForApp, as `reveal … copy` shows it), Words and captions (the
+      record's own files of WORDS_ROLES), Exports (what `finish` would take now, in Downloads or on this Mac; one whose place Downloads, or the
+      picked exports folder, will not let be seen has no place), Record (its record file in force) and Final video and hand-off. A file the
+      record expects that is not there is Missing, and the row stays. A row that reveal shows offers Show in Finder, unless the video is gated.
+    - `actions`, the foot's: Play, only when the recording is whole on this Mac.
+    - `projects` (HYPERFRAMES, library.js projectRows), `reelKit` (REEL KIT) and `ops` (BRIMM OPS, once a hand-off is written): none for a
+      gated video, of which nothing more is read. */
+function libraryDetails(ctx, e, record, pass) {
+  const none = { actions: [], files: [], projects: [], reelKit: [], ops: null };
+  if (!record || typeof record !== "object" || !e.folder) return none;
+  const { id } = record;
+  const found = { name: e.name, folder: e.folder };
+  // Each path is stat'ed once, however many times it is asked about.
+  const stats = new Map();
+  const statOf = (path) => {
+    if (!path) return null;
+    if (!stats.has(path)) {
+      let got = null;
+      try {
+        got = ctx.stat(path) || null;
+      } catch {
+        got = null;
+      }
+      stats.set(path, got);
+    }
+    return stats.get(path);
+  };
+  const wholes = new Map();
+  const wholeAt = (path) => {
+    if (!wholes.has(path)) {
+      let whole = false;
+      try {
+        whole = Boolean(ctx.isWhole(path));
+      } catch {
+        whole = false;
+      }
+      wholes.set(path, whole);
+    }
+    return wholes.get(path);
+  };
+  const files = [];
+  const actions = [];
+  /** The row of `role` for the files at `paths`, kept here (`local`) or in Dropbox: Missing when one is not there, else its sizes added up,
+      and online only (`cloud`) when Dropbox has not brought one of them here. */
+  const row = (role, paths, local) => {
+    const each = paths.map(statOf);
+    const missing = each.some((s) => s === null);
+    const place = missing ? "missing" : local ? "here" : "dropbox";
+    const cloud = !missing && !local && paths.some((path) => !wholeAt(path));
+    const bytes = missing ? null : each.reduce((sum, s) => sum + s.size, 0);
+    files.push(fileRow(role, { place, cloud, bytes, actions: !e.gated && !missing && REVEAL_ROLES.includes(role) ? [revealAction(id, role, e.label)] : [] }));
+  };
+  const video = record.video !== null && typeof record.video === "object" && typeof record.video.file === "string" && record.video.file !== "" ? record.video : null;
+  if (video && listsOriginal(record)) row("original", [join(e.folder, ORIGINALS_FOLDER, video.file)], false);
+  if (video) {
+    const path = recordingAt(ctx, { folder: e.folder, record });
+    const local = filePlace(record, video.file) === "local" && path === fileAt(ctx, { folder: e.folder, record }, video.file);
+    row("recording", [path], local);
+    if (statOf(path) && wholeAt(path)) actions.push(playAction(id, e.label));
+    let copy = "";
+    try {
+      copy = copyForApp(ctx, { found, record });
+    } catch {
+      copy = "";
+    }
+    if (copy && statOf(copy)) row("copy", [copy], true);
+  }
+  const own = Object.keys(record.files !== null && typeof record.files === "object" ? record.files : {}).filter((rel) => !rel.includes("/") && WORDS_ROLES.has(roleOf(rel)));
+  if (own.length) row("words", own.map((rel) => fileAt(ctx, { folder: e.folder, record }, rel)), filePlace(record, own[0]) === "local");
+  // What `finish` would take now, and when each part was exported, for HYPERFRAMES: looked for only for a video the library does not hold,
+  // with a project whose folder is on this Mac, in the pass's one listing of Downloads.
+  const exported = new Map();
+  // The day of a moment, in this Mac's zone (ctx.deps.zone, as the exports were read: exports.js beganAt), never the process's.
+  const zone = ctx.deps.zone || LOCAL_ZONE;
+  const dayOf = (ms) => dayWords(zone.text(ms).slice(0, 10));
+  const projects = Array.isArray(record.app?.projects) ? record.app.projects : [];
+  if (!e.gated && projects.length) {
+    try {
+      const seen = exportsFound({ home: ctx.home, exports: exportsFolderOf(ctx.settings, ctx.home), name: e.name, record, zone, readdir: ctx.deps.readdir, listDownloads: pass.downloads, listExports: pass.downloads.exports });
+      if (seen.input.parts.some((part) => part.here)) {
+        if (seen.unreadable || seen.exportsUnreadable) {
+          files.push(fileRow("exports", { place: null }));
+        } else {
+          const taken = lookForExports(seen.input, {}).parts.filter((part) => part.video);
+          for (const part of taken) exported.set(part.key, dayOf(part.video.began ? part.video.began.ms : part.video.mtimeMs));
+          if (taken.length) files.push(fileRow("exports", { place: taken.every((part) => part.video.where === "Downloads") ? "downloads" : "here", bytes: taken.reduce((sum, part) => sum + part.video.bytes, 0) }));
+        }
+      }
+    } catch {
+      // An export that cannot be looked for is none seen: the library only reads.
+    }
+  }
+  const rev = Number.isInteger(record.rev) ? record.rev : recordNumbers(e.folder)[0];
+  if (Number.isInteger(rev)) row("record", [recordFile(e.folder, rev)], false);
+  const done = record.finished !== null && typeof record.finished === "object" ? record.finished : null;
+  if (done && typeof done.handoff === "string" && done.handoff !== "") {
+    const parts = Object.values(done.parts !== null && typeof done.parts === "object" ? done.parts : {}).map((part) => (part && typeof part.file === "string" ? part.file : "")).filter(Boolean);
+    row("final", [...new Set([done.handoff, ...parts])].map((rel) => fileAt(ctx, { folder: e.folder, record }, rel)), false);
+  }
+  if (e.gated) return { actions, files, projects: [], reelKit: [], ops: null };
+  // A part handed off says when the export it took was made, unless this Mac saw a newer one.
+  for (const [key, part] of Object.entries(done && done.parts !== null && typeof done.parts === "object" ? done.parts : {})) {
+    const p = projects.find((project) => project && project.key === key && project.name === part?.project);
+    if (p && !exported.has(key) && part.source && Number.isFinite(part.source.mtimeMs)) exported.set(key, dayOf(part.source.mtimeMs));
+  }
+  const work = episodeWork(ctx.home, e.name);
+  const openable = (p) => {
+    const at = plainName(p.name) ? statOf(join(work, p.name)) : null;
+    return Boolean(at) && typeof at.isDirectory === "function" && at.isDirectory();
+  };
+  const hasKit = projects.some(byReelKit);
+  let edits = [];
+  try {
+    edits = hasKit ? guideReelKit(ctx, { name: e.name }, record) : Array.isArray(e.facts.reelKit) ? e.facts.reelKit : [];
+  } catch {
+    edits = [];
+  }
+  const handoff = e.facts.handoff;
+  return {
+    actions,
+    files,
+    projects: projectRows({ record, id, name: e.label, exported, openable, named: !needsName(record) }),
+    reelKit: reelKitRows(edits),
+    ops: handoff ? opsOf({ day: dayWords(done ? done.at : ""), revision: handoff.revision, kind: handoff.kind, note: Object.hasOwn(pass.notes.handoffs, handoff.id) ? pass.notes.handoffs[handoff.id] : null }) : null
+  };
+}
+
+/** The status file names (settings.js statusFileName) of the Macs Studio knows, by which library.js nameOf says the Mac in a folder's brackets
+    (`knownMacs`): this Mac's, the Mac each of `records` is kept or was imported on, and each Mac with a status file in BRIMM Video's
+    .studio-status (health.js). */
+function knownMacsOf(ctx, records) {
+  const known = new Set([statusFileName(ctx.machine)]);
+  for (const r of records) {
+    for (const part of [r.local, r.imported]) if (part !== null && typeof part === "object" && typeof part.on === "string" && part.on !== "") known.add(statusFileName(part.on));
+  }
+  try {
+    for (const name of readdirSync(studioStatusFolder(ctx.root))) if (!name.startsWith(".") && name.endsWith(".json")) known.add(name);
+  } catch {
+    // No Mac has a status file yet.
+  }
+  return known;
+}
+
+/** The Mac in the brackets of the name of a folder of Episodes (library.js FOLDER_NAME) when Studio knows it (`known`: knownMacsOf), else "": a
+    bracket that is no Mac (a client's name, the words of Dropbox's conflicted copy) is never said. */
+function folderMac(name, known) {
+  const mac = FOLDER_NAME.exec(String(name))?.[2] ?? "";
+  return mac && known.has(statusFileName(mac)) ? mac : "";
+}
+
+/** A path's stat, or null when it is not there or cannot be looked at. */
+function statOrNull(ctx, path) {
+  try {
+    return ctx.stat(path) || null;
+  } catch {
+    return null;
+  }
+}
+
+/** The key of a folder of Episodes whose record is not whole on this Mac yet (plan L1 Task 12): "a-" and library.js dropKey of the device and
+    inode of its newest record file (a stat, which costs nothing on a placeholder), or of the folder's when it has no numbered record file; null
+    when it is gone. It names nothing, and stays the same while Dropbox brings the file down. `library fetch` finds a key the same way. */
+function arrivingKey(ctx, folder) {
+  const newest = recordNumbers(folder)[0];
+  const at = statOrNull(ctx, Number.isInteger(newest) ? recordFile(folder, newest) : folder);
+  return at && Number.isFinite(at.dev) && Number.isFinite(at.ino) ? `a-${dropKey(at)}` : null;
+}
+
+/** A row the guide gives no item of (plan L1 Task 12), built field by field in libraryRow's order, at one of library.js's stages (`stage`, its
+    id): a video left alone, one from before the card, a record a newer Studio made, one that can't be read and one still arriving from Dropbox.
+    `record` is the one its kind, length, size and day are read from, or null when none may be (a newer Studio's, whose fields this one cannot
+    read; none at all); `plain` whether its tile is the plain one of a gated row (its length's for a row gated only while a folder arrives);
+    `otherMac` the Mac that keeps it when that is not this one; `next` its Next box's sentence ("" when nothing of it is
+    hers to do); `trail` its trail's kind. It has no button. Gives { at, keeper, folder, row }, as libraryRow does. */
+function ownRow({ id = null, key, name, gated = true, plain = gated, session = false, record = null, stage: stageId, otherMac = "", keeper = "", next = "", trail = "video", details = NO_DETAILS, problem = null, at = 0, folder = "" }) {
+  const stage = stageOf(stageId, otherMac ? { otherMac } : {});
+  const { kind, seconds, bytes, recorded } = record ? videoFieldsOf(record) : { kind: null, seconds: null, bytes: null, recorded: null };
+  return {
+    at,
+    keeper,
+    folder,
+    row: {
+      id, key, name, gated, session,
+      tile: tileOf({ gated: plain, session, seconds }),
+      kind: kindWords(kind),
+      seconds, bytes, recorded,
+      mac: "",
+      here: !otherMac,
+      stage,
+      line: lineOf({ stage: stage.words, place: otherMac ? "" : linePlace(details.files), kind: kindWords(kind, { inLine: true }) }),
+      next: { text: next, after: "" },
+      trail: trailFor(trail, LIBRARY_STAGES[stageId].at),
+      button: null,
+      actions: details.actions,
+      views: viewsOf({ stage, session }, keeper),
+      files: details.files,
+      projects: details.projects,
+      reelKit: details.reelKit,
+      ops: details.ops,
+      parts: [],
+      problem
+    }
+  };
+}
+
+/** The rows of what the guide's pass passes over (guidePass `skipped` and `arriving`; plan L1 Task 12), each built field by field, never by a
+    folder's name:
+    - a video she left alone, in Left alone, and one from before the card, in All and its Mac's view alone: by the name rule (nameOf), its
+      details as any row's, this Mac's or another's;
+    - an older version of a handed-off video (`older`): libraryRow's row of the guide's own item of it, its stage its own, in no lifecycle view;
+    - a record a newer Studio made: in All and its Mac's view alone, named only by its folder's day and its Mac (nameOf's "unread"), since its
+      label is one this Studio cannot read, with no Next box (Appendix A gives "Ask Jason." only to a record that can't be read);
+    - a folder whose record can't be read, Waiting on you, named by its day and its Mac, "Ask Jason.", keyed "u-" and the dropKey of the folder:
+      one that can't be listed, one whose record files are there and none can be read, and one whose conflicted copies leave nothing in force;
+      a stray file in Episodes, which is no folder, is no row;
+    - a folder whose record is not whole yet, and one with no record yet (no record file at all: an import still under way, a folder Dropbox
+      brought before its record, a folder made by hand), In progress, named by its day and its Mac, keyed by arrivingKey; nothing more of it is read.
+    A footage part is no row, but is listed in its plan's (libraryRow's `parts`), and an archived video is not listed in L1. `known` are the
+    Macs Studio knows (knownMacsOf). */
+function passedOverRows(ctx, pass, { notes, now, folders, downloads, partsOf, known }) {
+  const rows = [];
+  const unread = (name) => ({ name: nameOf({ kind: "unread", folder: name, knownMacs: known }), keeper: folderMac(name, known) });
+  for (const s of pass.skipped) {
+    if (s.why === "older" && s.item) {
+      rows.push(libraryRow(ctx, s.item, { notes, now, folders, downloads, partsOf, older: true }));
+    } else if (s.why === "left" || s.why === "before-card") {
+      const r = s.record;
+      const held = Boolean(s.e.held);
+      // Named and gated as libraryRow does one a folder still arriving may hold as a session (episodeAt's `unsure`).
+      const unsure = !held && Boolean(s.e.unsure);
+      const there = keptOn(ctx, s.e);
+      const plan = isPlannedRecord(r);
+      const name = nameOf({ kind: plan ? "plan" : "video", record: r, held: held || unsure });
+      const gated = isLibraryGated(r, { held: held || unsure });
+      const plain = isLibraryGated(r, { held });
+      const session = isSessionRecord(r) || held;
+      const facts = { handoff: null, reelKit: [] };
+      const details = there ? otherMacDetails({ facts, gated, label: name }, r, there) : libraryDetails(ctx, { name: s.e.name, folder: s.e.folder, facts, gated, label: name }, r, { notes, downloads });
+      const at = Date.parse(r.imported !== null && typeof r.imported === "object" ? r.imported.at : "");
+      rows.push(ownRow({ id: r.id, key: r.id, name, gated, plain, session, record: r, stage: s.why === "left" ? "left-alone" : "before-card", otherMac: there, keeper: keeperOf({ record: r, facts: {} }), trail: plan ? "plan" : recordKind(r) === "session" ? "session" : "video", details, at: Number.isFinite(at) ? at : 0, folder: s.e.name }));
+    } else if (s.why === "newer") {
+      const id = typeof s.record.id === "string" && s.record.id !== "" ? s.record.id : null;
+      const at = statOrNull(ctx, s.e.folder);
+      if (!id && !at) continue;
+      rows.push(ownRow({ id, key: id || `n-${dropKey(at)}`, ...unread(s.e.name), stage: "newer", problem: "newer", folder: id ? s.e.name : "" }));
+    } else if (s.why === "unreadable") {
+      const at = statOrNull(ctx, s.e.folder);
+      if (!at || typeof at.isDirectory !== "function" || !at.isDirectory()) continue;
+      // A folder with no record yet (readEpisode's NONE, and no record file in it, a record being written aside): an import still under way, or
+      // a folder Dropbox brought before its record. It is arriving, as one whose record is not whole yet, not one that can't be read.
+      if (s.code === "NONE" && recordFilesIn(s.e.folder).length === 0) {
+        const key = arrivingKey(ctx, s.e.folder);
+        if (key) rows.push(ownRow({ key, ...unread(s.e.name), stage: "record-arriving", problem: "arriving" }));
+        continue;
+      }
+      rows.push(ownRow({ key: `u-${dropKey(at)}`, ...unread(s.e.name), stage: "unreadable", next: LIBRARY_WORDS.askJason, problem: "unreadable" }));
+    }
+  }
+  for (const a of pass.arriving || []) {
+    const key = arrivingKey(ctx, a.folder);
+    if (key) rows.push(ownRow({ key, ...unread(a.name), stage: "record-arriving", problem: "arriving" }));
+  }
+  return rows;
+}
+
+/** The library's rows (library window design 5.1, 5.2; plan L1 Tasks 10 and 12) from the guide's own pass (guidePass): one for each item it
+    guides, a video in a drop folder (whose key is its device and inode; one gone since the pass read it is left out) or an episode, and one for
+    each it passes over but a footage part, which its plan's row lists, and an archived video (passedOverRows); in the list's order (library.js
+    orderRows); and the MACS views (library.js macViews), This Mac first and then each other Mac the rows are kept on, in the order the pass read
+    them. A row's key is its record's id, unless more than one folder holds that id (library.js rowKey). Gives { rows, macs }. */
+function libraryRows(ctx, pass) {
+  const now = ctx.now();
+  const notes = pass.notes || readGuideNotes(ctx.home);
+  const folders = dropFolders(ctx);
+  const downloads = pass.downloads || downloadsOnce({ home: ctx.home, exports: exportsFolderOf(ctx.settings, ctx.home), readdir: ctx.deps.readdir });
+  const skipped = pass.skipped || [];
+  // Each plan's footage parts, by their labels (heldName: a part with no label as "a video (<short id>)"), in the pass's order.
+  const partsOf = new Map();
+  for (const s of skipped.filter((one) => one.why === "part")) partsOf.set(s.record.partOf.id, [...(partsOf.get(s.record.partOf.id) || []), heldName(s.record)]);
+  const known = knownMacsOf(ctx, [...pass.items.map((item) => item.record), ...skipped.filter((s) => s.why !== "newer").map((s) => s.record)].filter((r) => r !== null && typeof r === "object" && !Array.isArray(r)));
+  const built = [
+    ...pass.items.map((item) => libraryRow(ctx, item, { notes, now, folders, downloads, partsOf })),
+    ...passedOverRows(ctx, pass, { notes, now, folders, downloads, partsOf, known })
+  ].filter(({ row }) => row.key !== null);
+  // The folders that hold each record id: a key of its own for each but the first by name.
+  const holding = new Map();
+  for (const { row, folder } of built) if (row.id && folder) holding.set(row.id, [...(holding.get(row.id) || []), folder]);
+  for (const { row, folder } of built) if (row.id && folder) row.key = rowKey(row.id, folder, holding.get(row.id));
+  const macs = macViews(built.map(({ keeper }) => keeper), ctx.machine);
+  const macWords = new Map(macs.map(({ id, words }) => [id, words]));
+  const rows = orderRows(built.map(({ at, keeper, row }) => ({ ...row, mac: keeper ? macWords.get(macViewId(keeper)) : "", at }))).map(({ at, ...row }) => row);
+  return { rows, macs };
+}
+
+/** The library's line (library window design 5.2 Output), its shape's version first: { library: 1, …fields }, an error being
+    { library: 1, error: { code, words } }. */
+const libraryLine = (fields) => JSON.stringify({ library: 1, ...fields });
+
+/** `library`: the library window's read (library window design 5.2; plan L1 Task 9), as one line of JSON, ending with 0 even when it says an
+    error: { library: 1, at, mac, dev, studio: { version, build, commit }, disk: { free }, update: { ready }, drop: { waiting, words }, views,
+    places, notes, watch, videos }. It is built on the guide's own pass, which writes nothing and reads no record still arriving (guidePass with
+    `note: false` and `whole: true`), and never finds an episode (findEpisode writes a record back). `drop` is what waits in this Mac's own drop
+    folder, counted as `guide drop --json` counts it (dropWaiting), so that the window offers to open it exactly when that would: the videos,
+    else any other entry but a dotfile, in the box's words, and `waiting` null, with no words, when Studio may not look in it. `notes` are what
+    the guide's overview says under the drop folder's (overviewLines), in the library's words (library.js notesOf), naming no folder and no
+    log: that Studio may not look in it, from the same reading as `drop` (any error but ENOENT), and the import's own finding (accessFinding)
+    but a new node, a refused Downloads among them. `watch` is the top folders the window watches, the only paths in the line: Episodes, the work folder,
+    the support folder, the exports folder and every drop folder the guide reads (dropFolders). `videos` are the rows (libraryRows), in the
+    list's order; `views` the sidebar's videos views (library.js VIEWS) and then each Mac's (library.js macViews: This Mac first), each with
+    the number of rows in it. A row's details, what the guide passes over, the other places, the update note and the commit come in later tasks
+    of the plan: `places` is empty, `update.ready` false and `studio.commit` null. Its errors, each in library.js
+    WORDS: `dropbox` when BRIMM Video's folder is not where the settings say (settings.js rootGone), `episodes` when Episodes is there but cannot
+    be listed; runMain gives `settings` and `internal`. `library fetch <key>` brings one record still arriving down (libraryFetch), and
+    replies as any command does under --json. Words it does not know get the help, and 2. */
+async function libraryCommand(ctx, rest) {
+  if (rest[0] === "fetch" && rest.length === 2 && rest[1] !== "") return libraryFetch(ctx, rest[1]);
+  if (rest.length) {
+    ctx.say(HELP);
+    return 2;
+  }
+  const error = (code, words) => {
+    ctx.say(libraryLine({ error: { code, words } }));
+    return 0;
+  };
+  if (rootGone(ctx.root)) return error("dropbox", LIBRARY_WORDS.dropboxGone);
+  try {
+    readdirSync(ctx.episodes);
+  } catch (e) {
+    // No Episodes yet is no error: there is nothing in it.
+    if (!e || e.code !== "ENOENT") return error("episodes", LIBRARY_WORDS.episodesUnreadable(e && e.code));
+  }
+  const pass = guidePass(ctx, { note: false, whole: true });
+  const waiting = dropWaiting(ctx);
+  const { rows: videos, macs } = libraryRows(ctx, pass);
+  const counts = countsOf(videos);
+  let free = null;
+  try {
+    const disk = ctx.statfs(ctx.home);
+    const bytes = Number(disk.bavail) * Number(disk.bsize);
+    free = Number.isFinite(bytes) ? bytes : null;
+  } catch (e) {
+    free = null;
+  }
+  const drop = waiting === null
+    ? { waiting: null, words: "" }
+    : { waiting: waiting.videos || waiting.entries, words: waiting.videos ? LIBRARY_WORDS.dropWaiting(waiting.videos) : waiting.entries ? LIBRARY_WORDS.dropItems(waiting.entries) : "" };
+  const watch = [ctx.episodes, workFolder(ctx.home), dirname(settingsFile(ctx.home)), exportsFolderOf(ctx.settings, ctx.home), ...dropFolders(ctx).map(({ folder }) => folder)];
+  ctx.say(libraryLine({
+    at: localStamp(new Date(ctx.now())),
+    mac: ctx.machine,
+    dev: devMarked(ctx.settings),
+    studio: { version: ctx.build.version || "", build: ctx.build.build || 0, commit: null },
+    disk: { free },
+    update: { ready: false },
+    drop,
+    views: [...LIBRARY_VIEWS.map(({ id, words, empty }) => ({ id, words, empty, count: counts[id] || 0 })), ...macs.map(({ id, words }) => ({ id, words, empty: "", count: counts[id] || 0 }))],
+    places: [],
+    notes: notesOf({ dropUnreadable: waiting === null, finding: pass.finding ? pass.finding.finding : null, switchName: pass.finding ? pass.finding.switchName : undefined, name: pass.finding ? pass.finding.name : undefined }),
+    watch: [...new Set(watch)],
+    videos
+  }));
+  return 0;
+}
+
+/** How long `library fetch` lets Dropbox send nothing of a record file before it gives the read up (spec 2026-12-16, 5.2 "Online-only"):
+    20 seconds, not the reader's usual two minutes (dropbox.js READ_QUIET_MS), so that the window's next look is never far behind. */
+const FETCH_QUIET_MS = 20000;
+
+/** `library fetch <key>`: the library window's bring of one record Dropbox has not brought whole to this Mac yet (library window design 5.2
+    "Online-only"; plan L1 Task 13). The folder of Episodes whose record is not whole and whose key (arrivingKey) is `key`, as the library's
+    pass lists it, has each of its record files that is not whole yet (recordFilesIn, ctx.isWhole) read through, one after the other, by the
+    reader (dropbox.js readThrough, or a test's `readAll`), each with a quiet limit of FETCH_QUIET_MS: Dropbox then brings it down. It reads
+    only record files, never a video, writes nothing, never finds an episode, and says nothing of the record: nothing when every file came
+    down (0), and when one did not, or no folder arriving has that key (one brought down since, one gone, a key that is none), only
+    WORDS.fetchFailed (1), never why, which may name a file. The window shows those words on the row until its next look. */
+async function libraryFetch(ctx, key) {
+  const failed = () => refuse(ctx, LIBRARY_WORDS.fetchFailed);
+  try {
+    if (rootGone(ctx.root)) return failed();
+    const folder = folders(ctx).map((name) => join(ctx.episodes, name)).find((at) => !recordsWhole(ctx, at) && arrivingKey(ctx, at) === key);
+    if (!folder) return failed();
+    const read = ctx.deps.readAll || readThrough;
+    for (const file of recordFilesIn(folder).filter((at) => !ctx.isWhole(at))) await read(file, { quietMs: FETCH_QUIET_MS });
+    return 0;
+  } catch (e) {
+    return failed();
+  }
+}
+
+/** `library` as runMain runs it, apart from every other command: what nobody foresaw stops it with its own line, which says only the error's
+    code (as runMain says it for any command, since its message may name a file), and it still ends with 0. */
+async function runLibrary(ctx, run, rest) {
+  try {
+    return await run(ctx, rest);
+  } catch (e) {
+    ctx.say(libraryLine({ error: { code: "internal", words: LIBRARY_WORDS.stopped(e && e.code) } }));
+    return 0;
+  }
 }
 
 /** `guide ops`: the BRIMM Ops app (OPS_APP), opened through this Mac's program runner. */
@@ -7267,6 +8003,15 @@ const tellRound = (word) => (/^[1-9][0-9]*$/.test(word) && Number(word) <= TELL_
 export async function guideCommand(ctx, rest) {
   if (!lightImport(ctx.settings)) return refuse(ctx, NOT_SET_UP);
   const is = (...words) => rest.length === words.length && words.every((word, i) => rest[i] === word);
+  // The library window's "Open the drop folder" (library window design 5.1): Finder is opened on this Mac's drop folder only while nothing
+  // but dotfiles is there, since any entry may be named for a client; otherwise it says how many videos wait, as the sidebar box does, or
+  // with none, how many items. Her own `guide drop` opens it as before.
+  if (is("drop") && ctx.json) {
+    const waiting = dropWaiting(ctx);
+    if (waiting === null) return refuse(ctx, LIBRARY_WORDS.dropUnreadable);
+    if (waiting.videos > 0) return refuse(ctx, LIBRARY_WORDS.dropWaiting(waiting.videos));
+    if (waiting.entries > 0) return refuse(ctx, LIBRARY_WORDS.dropItems(waiting.entries));
+  }
   if (is("drop")) return openFolder(ctx, dropFolderOf(ctx.settings, ctx.home), "your drop folder", dropWords(ctx.settings, ctx.machine, ctx.home), "Your drop folder is not there: ask Jason.");
   if (is("drop", "zoom")) return openFolder(ctx, join(dirname(ctx.root), "BRIMM VIDEO Transfer", "Zoom Video Transfer"), "Zoom Video Transfer", ZOOM_WORDS, "Zoom Video Transfer is not on this Mac: ask Jason.");
   if (is("ops")) return openOps(ctx);
@@ -7292,8 +8037,6 @@ export async function guideCommand(ctx, rest) {
   return 0;
 }
 
-/** What a prompt card is printed after, as the guide's card is after NEXT_CARD: her skill asks the JSON after it word for word. */
-const PROMPT_CARD = "Prompt card: ";
 /** What `prompts page` says once the guide is staged for the side panel, before the line for her chat with its publish (publishLine). */
 const PAGE_READY = "The guide is ready for the side panel.";
 /** Her guide as a page in her folder (storyboard-opening.js stagePage): one page, by its slug, so that it goes to the same page each time. */
@@ -7666,14 +8409,31 @@ async function joinCommand(ctx, rest) {
 }
 
 /** The commands, by the word a person's request is run with. `read` is a detached run's alone (`kind` and `teachings` start it),
-    and so are `workcopy` (`kind` and `app` start it) and `join` (`plan … join` starts it): all three are in no help. */
-const COMMANDS = { episodes: (ctx) => episodes(ctx), guide: guideCommand, prompts: promptsCommand, kind: kindCommand, leave: leaveCommand, which: whichCommand, read, workcopy, join: joinCommand, open, app, bring, status, retry, look, name, title, reel, reels, ask, finish, show, behind: (ctx) => behind(ctx), update: updateCommand, resolve: resolveConflict, free, spell, graphic, teachings: teachingsCommand, principles, ideas, refs, plan, footage, reelkit: (ctx, rest) => reelkitCommand(ctx, rest, { help: HELP, episodeFor, save }), restyle };
+    and so are `workcopy` (`kind` and `app` start it) and `join` (`plan … join` starts it): all three are in no help. `library` is the library
+    window's read, which runMain runs apart (runLibrary). */
+const COMMANDS = { episodes: (ctx) => episodes(ctx), guide: guideCommand, prompts: promptsCommand, kind: kindCommand, leave: leaveCommand, which: whichCommand, reveal, read, workcopy, join: joinCommand, open, app, bring, status, retry, look, name, title, reel, reels, ask, finish, show, behind: (ctx) => behind(ctx), update: updateCommand, resolve: resolveConflict, free, spell, graphic, teachings: teachingsCommand, principles, ideas, refs, plan, footage, reelkit: (ctx, rest) => reelkitCommand(ctx, rest, { help: HELP, episodeFor, save }), restyle, library: libraryCommand };
 /** The commands' names. Sallie's skill runs only these (tests/studio.test.js). */
 export const COMMAND_NAMES = Object.keys(COMMANDS);
 
 /** What `node edit.js` does. Resolves 0 when it did what it was asked, 1 when it refused or something failed, and 2 when it
-    was asked wrongly or this Mac is not set up. */
+    was asked wrongly or this Mac is not set up.
+    With `--json` anywhere in its words (json-reply.js; library window design 5.2), the command runs without that word and says nothing
+    as it goes: what it would have said, the refusals and the line for a Mac with no settings among them, is said once at the end, as one
+    line of JSON, { ok, code, words, ask } (jsonReply), and `ctx.json` is true meanwhile. It ends with the command's own code. */
 export async function editMain(argv, deps = {}) {
+  const taken = takeJson(argv);
+  if (!taken.json) return runMain(argv, deps, false);
+  // `library` says its own one line, never a reply (library window design 5.2; the ledger's F12): with --json too.
+  if (taken.argv.length === 1 && taken.argv[0] === "library") return runMain(taken.argv, deps, false);
+  const say = deps.say || ((line) => process.stdout.write(`${line}\n`));
+  const lines = [];
+  const code = await runMain(taken.argv, { ...deps, say: (line) => lines.push(line) }, true);
+  say(JSON.stringify(jsonReply(lines, code)));
+  return code;
+}
+
+/** editMain's work, for `argv` without `--json`; `json` is whether it was given. */
+async function runMain(argv, deps, json) {
   const say = deps.say || ((line) => process.stdout.write(`${line}\n`));
   const [command, ...rest] = argv;
   if (command === "--help" || command === "-h") {
@@ -7687,6 +8447,12 @@ export async function editMain(argv, deps = {}) {
     return 2;
   }
   const made = contextFor({ ...deps, say });
+  // `library` on a Mac with no settings says so in its own line, and ends with 0 (library window design 5.2 Errors). `library fetch` is a
+  // row's command, and replies as any command does.
+  if (made.why && command === "library" && rest.length === 0 && !json) {
+    say(libraryLine({ error: { code: "settings", words: made.why } }));
+    return 0;
+  }
   if (made.why) {
     // A Mac with no settings for episodes can still have her folder, and the lock on it is looked at all the same, for the checkout
     // this edit.js runs from.
@@ -7703,7 +8469,10 @@ export async function editMain(argv, deps = {}) {
   }
   // The command and its words are on ctx, so that findEpisode, which every command finds its episode by, asks the gate (gate.js)
   // before the command goes on: the folder a detached run is given by `--now` is found by it too.
-  const ctx = { ...made, asked: { command, words: rest } };
+  const ctx = { ...made, asked: { command, words: rest }, json };
+  // `library` only reads and starts no work (library window design 5.2): it runs while an update is under way, and a chat's run of it notes no
+  // chat and clears no words files, so it goes before all three, and its words are never handed over (handOverWords).
+  if (command === "library") return runLibrary(ctx, run, rest);
   // While an update of BRIMM Video Studio is under way no command starts (busy.js), but `behind`, `update` and a second half: a run
   // Studio started itself (`--now`, `app --when-ready`), outside Claude Code, which holds a lock that the update waits for. A detached
   // run is started without CLAUDECODE (detached.js spawnDetached), and a chat can type `--now`.
@@ -7728,7 +8497,7 @@ export async function editMain(argv, deps = {}) {
     // Something nobody foresaw stopped a command, on any Mac whatever its file says of the import (every import is light; Phase 3, L1d),
     // where any video's file may be named for a client: its error may name the video's file or folder, as a path does, so only its
     // code is said, through the filter, and the command ends there.
-    ctx.say(`The work stopped (${(e && e.code) || "an error"}).`);
+    ctx.say(LIBRARY_WORDS.stopped(e && e.code));
     code = 1;
   }
   // A session's words the command said on an open-lock Mac go into the chat's words file, and the chat is told the file.
@@ -7741,13 +8510,14 @@ if (isMain(import.meta.url)) {
   const refusedHome = homeRefusal();
   const open = !refusedHome && effectiveLock(readSettings(homeOf({})).settings ?? null) === "open";
   const sandboxed = open ? sandboxedWhy({ env: process.env, pid: process.pid, spawn: spawnSync }) : "";
-  if (refusedHome) {
-    process.stdout.write(`${refusedHome}\n`);
-    process.exitCode = 2;
-  } else if (sandboxed) {
-    process.stdout.write(`${sandboxed}\n`);
-    process.exitCode = 1;
-  } else {
+  // A refusal here is said as editMain says it: as one line of JSON under `--json`.
+  const refuseWith = (line, code) => {
+    process.stdout.write(`${takeJson(process.argv.slice(2)).json ? JSON.stringify(jsonReply([line], code)) : line}\n`);
+    process.exitCode = code;
+  };
+  if (refusedHome) refuseWith(refusedHome, 2);
+  else if (sandboxed) refuseWith(sandboxed, 1);
+  else {
     editMain(process.argv.slice(2)).then((code) => {
       process.exitCode = code;
     });

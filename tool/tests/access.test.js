@@ -341,6 +341,24 @@ describe("the words are the design's", () => {
     );
   });
 
+  it("accessLine with paths false names no file and has no aside for Jason", () => {
+    const plain = { placeWords: "your drop folder", paths: false };
+    assert.equal(accessLine({ kind: "error", place: "drop", code: "EIO" }, plain), "The import could not look in your drop folder (EIO). Ask Jason.");
+    assert.equal(accessLine({ kind: "error", place: "drop", code: "" }, plain), "The import could not look in your drop folder. Ask Jason.");
+    assert.equal(
+      accessLine({ kind: "unseen", videos: ["x", "y"] }, plain),
+      'The import has not taken 2 videos in your drop folder, and no import is running. Say "look again". If they still wait, ask Jason.',
+    );
+    // A place said without where it is takes no comma before "is not there now".
+    assert.equal(accessLine({ kind: "missing", place: "drop" }, plain), 'Your drop folder is not there now. If it is on another disk, connect the disk, then say "look again".');
+    // Nor the aside that sends Jason to Get Info (Jason, 17 Dec: none in her window).
+    assert.equal(accessLine({ kind: "locked", place: "drop", code: "EACCES" }, plain), "The import cannot open your drop folder: the folder's own permissions shut it. Ask Jason.");
+    // Every other line is the same with paths false.
+    for (const finding of [{ kind: "asking", place: "drop" }, { kind: "refused", place: "drop", code: "EPERM" }, { kind: "newNode" }]) {
+      assert.equal(accessLine(finding, { placeWords: drop, switchName: sw, paths: false }), accessLine(finding, { placeWords: drop, switchName: sw }), finding.kind);
+    }
+  });
+
   it("stepLine", () => {
     assert.equal(
       stepLine({ kind: "unseen", videos: ["x"] }, {}),
@@ -446,6 +464,15 @@ describe("the words are the design's", () => {
         setupLine(locked, opts()),
         `${LEAD}The import cannot open BRIMM Video in Dropbox: the folder's own permissions shut it. Ask Jason. (Jason: node gets EACCES there; see Get Info, Sharing & Permissions.)`,
       );
+    });
+
+    it("says a missing drop folder with no folder noted in plain words, with no comma, and with the folder's words after a comma", () => {
+      // No folder noted and none given: "your drop folder", which takes no comma (accessLine's "missing").
+      const bare = { ...ok(), places: { ...ok().places, drop: { state: "missing", code: "ENOENT", at: 1 } } };
+      assert.equal(setupLine(bare, opts()), `${LEAD}Your drop folder is not there now. If it is on another disk, connect the disk, then say "look again".`);
+      // A folder noted: its words, set off by commas.
+      const noted = withPlace(ok(), "drop", { state: "missing", code: "ENOENT" });
+      assert.equal(setupLine(noted, opts()), `${LEAD}Your drop folder, Drop, in your home folder, is not there now. If it is on another disk, connect the disk, then say "look again".`);
     });
 
     it("says error for any place", () => {
