@@ -492,7 +492,9 @@ describe("the window's words", () => {
       "Stop and quit",
       "Quit when done",
       // A row still running when its run ends (plan ruling F11, Task 16): add's line, said by the window too.
-      "Stopped."
+      "Stopped.",
+      // Jason's L2b answers (18 Dec 2026): a row add.js has not reached yet.
+      "Waiting to be added"
     ];
     for (const line of added) {
       assert.ok(window.includes(line), line);

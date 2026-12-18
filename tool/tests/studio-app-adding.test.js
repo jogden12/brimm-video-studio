@@ -35,6 +35,8 @@ const pathArgs = (paths) => paths.flatMap((path) => ["--path", path]);
 
 const DOWNLOADS_MOVE = "Move: Studio takes it out of Downloads once its own copy is whole.";
 const COPY_NOTE = "Copy: the original stays where it is.";
+/** A row add.js has not reached yet (Jason, 18 Dec 2026). */
+const WAITING = "Waiting to be added";
 
 describe("the Add sheet", { skip: noChecker }, () => {
   before(() => {
@@ -222,11 +224,12 @@ describe("the Add sheet", { skip: noChecker }, () => {
     assert.deepEqual(ask("studio-command", "", [APP, "laptop", CHECKOUT, "library"]), { program: NODE, arguments: [`${APP}/Contents/Resources/Studio/tool/edit.js`, "library"] });
   });
 
-  it("makes a row for each video at once, and drops it once listed or after a minute", () => {
+  it("makes a row for each video at once, Waiting to be added until add.js reaches it, and drops it once listed or after a minute", () => {
     const rows = ask("adding-rows", lineOf("mixed.json"), pathArgs(MIXED_PATHS));
+    // A row add.js has not reached yet says so, never nothing (Jason, 18 Dec 2026).
     assert.deepEqual(rows, [
-      { index: 0, name: "a video of 310 MB", words: "", key: null, running: true, addedAt: null },
-      { index: 1, name: "a video of 4.2 GB", words: "", key: null, running: true, addedAt: null }
+      { index: 0, name: "a video of 310 MB", words: WAITING, key: null, running: true, addedAt: null },
+      { index: 1, name: "a video of 4.2 GB", words: WAITING, key: null, running: true, addedAt: null }
     ]);
     assert.deepEqual(ask("adding-rows", lineOf("mixed.json"), ["--anyway", "2"]).map((row) => row.index), [0, 1, 2]);
     assert.deepEqual(ask("adding-rows", lineOf("refused.json"), []), []);
@@ -296,9 +299,11 @@ describe("the Add sheet", { skip: noChecker }, () => {
     };
     const row = (rows, index) => rows.find((r) => r.index === index);
 
-    it("gives \"\", then add.js's progress, then Added, then nothing once the list holds its key", () => {
+    it("gives Waiting to be added, then add.js's progress, then Added, then nothing once the list holds its key", () => {
       const events = EVENTS();
-      assert.equal(row(after([]), 0).words, "");
+      assert.equal(row(after([]), 0).words, WAITING);
+      // A row add.js has not reached yet keeps it while another row moves.
+      assert.equal(row(after(events.slice(0, 1)), 1).words, WAITING);
       assert.equal(row(after(events.slice(0, 1)), 0).words, "Adding · 1.2 of 4.2 GB");
       assert.deepEqual(row(after(events.slice(0, 2)), 0), {
         index: 0,
@@ -364,17 +369,17 @@ describe("the Add sheet", { skip: noChecker }, () => {
       assert.equal(answer.adding, true);
       // Each run's rows come at once, numbered by the run.
       assert.deepEqual(rowsOf(answer), [
-        [1, 0, "", true], [1, 1, "", true],
-        [2, 0, "", true], [2, 1, "", true],
-        [3, 0, "", true], [3, 1, "", true]
+        [1, 0, WAITING, true], [1, 1, WAITING, true],
+        [2, 0, WAITING, true], [2, 1, WAITING, true],
+        [3, 0, WAITING, true], [3, 1, WAITING, true]
       ]);
     });
 
     it("gives each event to the running run's rows only, though the runs share their indexes", () => {
       const answer = queue(["chose", "chose", `event ${PROGRESS(0)}`]);
       assert.deepEqual(rowsOf(answer), [
-        [1, 0, "Adding · run 0", true], [1, 1, "", true],
-        [2, 0, "", true], [2, 1, "", true]
+        [1, 0, "Adding · run 0", true], [1, 1, WAITING, true],
+        [2, 0, WAITING, true], [2, 1, WAITING, true]
       ]);
     });
 
@@ -386,8 +391,8 @@ describe("the Add sheet", { skip: noChecker }, () => {
       // Run 1's done ended its rows; run 2's first event went to run 2's row 0, not run 1's.
       assert.deepEqual(rowsOf(answer), [
         [1, 0, "Stopped.", false], [1, 1, "Stopped.", false],
-        [2, 0, "Adding · run 0", true], [2, 1, "", true],
-        [3, 0, "", true], [3, 1, "", true]
+        [2, 0, "Adding · run 0", true], [2, 1, WAITING, true],
+        [3, 0, WAITING, true], [3, 1, WAITING, true]
       ]);
       // The last run ends, and nothing is left to add.
       const done = queue(["chose", "chose", "end", "end"]);
@@ -403,7 +408,7 @@ describe("the Add sheet", { skip: noChecker }, () => {
       assert.equal(stopped.running, 1);
       assert.equal(stopped.adding, true);
       assert.deepEqual(rowsOf(stopped), [
-        [1, 0, "", true], [1, 1, "", true],
+        [1, 0, WAITING, true], [1, 1, WAITING, true],
         [2, 0, "Stopped.", false], [2, 1, "Stopped.", false],
         [3, 0, "Stopped.", false], [3, 1, "Stopped.", false]
       ]);
@@ -418,7 +423,7 @@ describe("the Add sheet", { skip: noChecker }, () => {
       const added = JSON.stringify({ event: "added", index: 0, key: "5e6f7a8b9c0d", words: "Added" });
       const failed = JSON.stringify({ event: "failed", index: 1, code: "room", words: "Couldn't add it: there isn't room on this Mac." });
       const answer = queue(["chose", `event ${added}`, `event ${failed}`, "end", "chose"]);
-      assert.deepEqual(rowsOf(answer), [[1, 0, "Added", false], [2, 0, "", true], [2, 1, "", true]]);
+      assert.deepEqual(rowsOf(answer), [[1, 0, "Added", false], [2, 0, WAITING, true], [2, 1, WAITING, true]]);
       assert.deepEqual(answer.started, [1, 2]);
     });
 
