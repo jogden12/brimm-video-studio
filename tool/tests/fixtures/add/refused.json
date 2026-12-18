@@ -1,0 +1,49 @@
+{
+  "add": 1,
+  "videos": 2,
+  "items": [
+    { "key": "0a1b2c3d4e5f", "name": "a file of 2 KB", "bytes": 2048, "seconds": null },
+    { "key": "6a7b8c9d0e1f", "name": "a video of 900 MB", "bytes": 900000000, "seconds": 3000 },
+    null,
+    { "key": "a1b2c3d4e5f6", "name": "a video of 310 MB", "bytes": 310000000, "seconds": 48 }
+  ],
+  "lines": [
+    {
+      "place": "other",
+      "words": "From another folder",
+      "detail": "",
+      "note": "Only videos can be added.",
+      "how": "copy",
+      "fixed": true,
+      "move": "",
+      "items": [0],
+      "duplicate": null,
+      "refused": true
+    },
+    {
+      "place": "downloads",
+      "words": "From Downloads",
+      "detail": "",
+      "note": "Zoom downloads are taken from a later version. Put this one in BRIMM VIDEO Transfer.",
+      "how": "copy",
+      "fixed": true,
+      "move": "",
+      "items": [1],
+      "duplicate": null,
+      "refused": true
+    },
+    {
+      "place": "desktop",
+      "words": "From the Desktop",
+      "detail": "1 video",
+      "note": "Already in your library as Holiday hours",
+      "how": "move",
+      "fixed": false,
+      "move": "Move: Studio takes it off the Desktop once its own copy is whole.",
+      "items": [3],
+      "duplicate": { "name": "Holiday hours", "show": "v20261212-1530-c3" },
+      "refused": false
+    }
+  ],
+  "copy": "Copy: the original stays where it is."
+}

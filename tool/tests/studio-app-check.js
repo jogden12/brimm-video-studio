@@ -12,7 +12,7 @@ import { readSparklePin } from "../studio-app/sparkle.js";
 const STUDIO_APP = fileURLToPath(new URL("../studio-app/", import.meta.url));
 
 /** The Sources files studio-check is made from, in this order, when they are there. The app's own main.swift is never one of them. */
-const SOURCE_NAMES = ["Core.swift", "State.swift", "Flow.swift", "Agent.swift", "EngineClient.swift", "GuidePDF.swift", "Mover.swift", "Uninstall.swift", "Updates.swift", "Upkeep.swift", "TakeOver.swift", "LibraryType.swift", "Library.swift"];
+const SOURCE_NAMES = ["Core.swift", "State.swift", "Flow.swift", "Agent.swift", "EngineClient.swift", "GuidePDF.swift", "Mover.swift", "Uninstall.swift", "Updates.swift", "Upkeep.swift", "TakeOver.swift", "LibraryType.swift", "Library.swift", "Adding.swift", "AddClient.swift"];
 
 /** The library window's fonts and their licences, as build-app.sh copies them from the commit's tool/brand/fonts into
     Contents/Resources/Fonts and Contents/Resources/Licenses (library window design, 5.1, "Type"). The build test holds the bundle

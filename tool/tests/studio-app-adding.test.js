@@ -1,0 +1,232 @@
+// What the Add sheet and the adding rows show, from tool/studio-app/Sources/Adding.swift, asked through studio-check (library window
+// design 5.9, plan L2 Task 12): add.js look's line read into a sheet, the choices on it, the request it sends, the events add.js sends
+// back, the rows they make, what a drop is, when a drop may be looked at, where add.js runs from and what a quit during a copy asks.
+// Nothing here runs add.js: each line is a fixture in tests/fixtures/add/.
+import { before, describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { check, checkerPath, noChecker } from "./studio-app-check.js";
+
+const FIXTURES = fileURLToPath(new URL("./fixtures/add/", import.meta.url));
+const LIBRARY = fileURLToPath(new URL("./fixtures/library/", import.meta.url));
+
+/** A fixture as the one line add.js prints. */
+const lineOf = (name) => JSON.stringify(JSON.parse(readFileSync(join(FIXTURES, name), "utf8")));
+const libraryLine = (name) => JSON.stringify(JSON.parse(readFileSync(join(LIBRARY, name), "utf8")));
+
+/** studio-check's answer to `command` with stdin `input`, which must have ended with 0. */
+function ask(command, input = "", args = []) {
+  const ran = check(command, args, { input });
+  assert.equal(ran.status, 0, `studio-check ${command} ended with ${ran.status}: ${ran.stderr}`);
+  return ran.json;
+}
+
+const APP = "/Applications/BRIMM Video Studio.app";
+const NODE = `${APP}/Contents/Resources/node/bin/node`;
+const CHECKOUT = "/Users/jasonogden/Claude Code/brimm-video-studio";
+
+/** The paths the window passed to look, one for each of the fixture's items. */
+const MIXED_PATHS = ["/Users/sallie/Downloads/Talk.mov", "/Users/sallie/Dropbox/Offer.mov", "/Users/sallie/Dropbox/Spring.mov"];
+const pathArgs = (paths) => paths.flatMap((path) => ["--path", path]);
+
+const DOWNLOADS_MOVE = "Move: Studio takes it out of Downloads once its own copy is whole.";
+const COPY_NOTE = "Copy: the original stays where it is.";
+
+describe("the Add sheet", { skip: noChecker }, () => {
+  before(() => {
+    if (!noChecker) checkerPath();
+  });
+
+  it("draws the sketch's sheet", () => {
+    const sheet = ask("add-look", lineOf("mixed.json"), pathArgs(MIXED_PATHS));
+    assert.equal(sheet.screen, "sheet");
+    assert.equal(sheet.title, "Add 3 videos");
+    assert.equal(sheet.button, "Add 2 videos");
+    assert.equal(sheet.enabled, true);
+    assert.deepEqual(sheet.lines, [
+      { words: "From Downloads", detail: "1 video · 0:48 · 310 MB", note: "", control: "choice", choice: "move", show: null },
+      { words: "From Dropbox", detail: "1 video · 4.2 GB · length when it's here", note: "Files in Dropbox are always copied.", control: "fixed", choice: "copy", show: null },
+      { words: "From Dropbox", detail: "1 video", note: "Already in your library as Spring offer", control: "anyway", choice: null, show: null }
+    ]);
+    assert.deepEqual(sheet.notes, [DOWNLOADS_MOVE, COPY_NOTE]);
+  });
+
+  it("follows her choice of Move or Copy, and never changes a fixed line", () => {
+    const sheet = ask("add-look", lineOf("mixed.json"), [...pathArgs(MIXED_PATHS), "--how", "0=copy", "--how", "1=move"]);
+    assert.equal(sheet.lines[0].choice, "copy");
+    assert.equal(sheet.lines[1].choice, "copy");
+    assert.deepEqual(sheet.notes, [COPY_NOTE]);
+  });
+
+  it("counts a duplicate only once Add it anyway is on, and shows its choice then", () => {
+    const sheet = ask("add-look", lineOf("mixed.json"), [...pathArgs(MIXED_PATHS), "--anyway", "2"]);
+    assert.equal(sheet.title, "Add 3 videos");
+    assert.equal(sheet.button, "Add 3 videos");
+    assert.equal(sheet.lines[2].control, "anyway");
+    // Its place is Dropbox, so it is only copied.
+    assert.equal(sheet.lines[2].choice, "copy");
+    assert.deepEqual(sheet.notes, [DOWNLOADS_MOVE, COPY_NOTE]);
+    // A duplicate whose place offers Move counts its Move line once it is on, and not before.
+    const off = ask("add-look", lineOf("refused.json"), []);
+    assert.deepEqual(off.notes, []);
+    const on = ask("add-look", lineOf("refused.json"), ["--anyway", "2"]);
+    assert.equal(on.lines[2].choice, "move");
+    assert.deepEqual(on.notes, ["Move: Studio takes it off the Desktop once its own copy is whole."]);
+    assert.equal(on.button, "Add 1 video");
+  });
+
+  it("offers Show it only for a listed video", () => {
+    const listed = ask("add-look", lineOf("mixed.json"), ["--listed", "v20261214-1042-a1", "--listed", "v20261210-0900-b2"]);
+    assert.equal(listed.lines[2].show, "v20261210-0900-b2");
+    // Only a duplicate line ever offers it.
+    assert.deepEqual(listed.lines.slice(0, 2).map((line) => line.show), [null, null]);
+    const unlisted = ask("add-look", lineOf("mixed.json"), ["--listed", "v20261214-1042-a1"]);
+    assert.equal(unlisted.lines[2].show, null);
+  });
+
+  it("disables Add when nothing would be added", () => {
+    const sheet = ask("add-look", lineOf("refused.json"), []);
+    assert.equal(sheet.screen, "sheet");
+    assert.equal(sheet.title, "Add 2 videos");
+    assert.equal(sheet.enabled, false);
+    assert.equal(sheet.button, "Add 0 videos");
+    assert.deepEqual(
+      sheet.lines.map(({ control, choice, note }) => ({ control, choice, note })),
+      [
+        { control: "none", choice: null, note: "Only videos can be added." },
+        { control: "none", choice: null, note: "Zoom downloads are taken from a later version. Put this one in BRIMM VIDEO Transfer." },
+        { control: "anyway", choice: null, note: "Already in your library as Holiday hours" }
+      ]
+    );
+    // A refused line never counts, whatever is chosen for it.
+    assert.equal(ask("add-look", lineOf("refused.json"), ["--anyway", "0", "--how", "1=move"]).enabled, false);
+  });
+
+  it("says a look's error in its own words, and a line it cannot read as garbled", () => {
+    const error = ask("add-look", lineOf("error.json"), []);
+    assert.equal(error.screen, "error");
+    assert.equal(error.words, "Couldn't look at these videos: your drop folder can't be reached.");
+    assert.deepEqual(error.lines, []);
+    assert.equal(error.enabled, false);
+    const garbled = ask("add-look", lineOf("garbled.json"), []);
+    assert.equal(garbled.screen, "garbled");
+    assert.deepEqual(garbled.lines, []);
+    assert.equal(garbled.enabled, false);
+    for (const line of ["", "not json", JSON.stringify({ add: 2, videos: 0, items: [], lines: [], copy: "" }), JSON.stringify({ ...JSON.parse(lineOf("mixed.json")), lines: [{ ...JSON.parse(lineOf("mixed.json")).lines[0], items: [5] }] })]) {
+      assert.equal(ask("add-look", line, []).screen, "garbled", line);
+    }
+  });
+
+  it("sends each file's size with it", () => {
+    const sent = ask("add-request", lineOf("mixed.json"), [...pathArgs(MIXED_PATHS), "--anyway", "2"]);
+    assert.ok(!sent.includes("\n"), "the request is one line");
+    assert.deepEqual(JSON.parse(sent), {
+      files: [
+        { index: 0, path: MIXED_PATHS[0], key: "3f1a9c0b2d4e", bytes: 310000000, how: "move", anyway: false },
+        { index: 1, path: MIXED_PATHS[1], key: "8b2c7d1e0f9a", bytes: 4200000000, how: "copy", anyway: false },
+        { index: 2, path: MIXED_PATHS[2], key: "c4d5e6f7a8b9", bytes: 1100000000, how: "copy", anyway: true }
+      ]
+    });
+    // Without Add it anyway, the duplicate is not sent.
+    const without = JSON.parse(ask("add-request", lineOf("mixed.json"), [...pathArgs(MIXED_PATHS), "--how", "0=copy"]));
+    assert.deepEqual(without.files.map(({ index, how }) => ({ index, how })), [{ index: 0, how: "copy" }, { index: 1, how: "copy" }]);
+  });
+
+  it("never shows ZZCLIENTZZ", () => {
+    const paths = ["/Users/sallie/Downloads/ZZCLIENTZZ talk.mov", "/Users/sallie/Dropbox/ZZCLIENTZZ/Offer.mov", "/Volumes/ZZCLIENTZZ/Spring.mov"];
+    for (const args of [[], ["--anyway", "2"], ["--listed", "v20261210-0900-b2", "--anyway", "2", "--how", "0=copy"]]) {
+      const drawn = JSON.stringify(ask("add-look", lineOf("mixed.json"), [...pathArgs(paths), ...args]));
+      assert.ok(!drawn.includes("ZZCLIENTZZ"), drawn);
+      assert.ok(!drawn.includes("/Users") && !drawn.includes("/Volumes"), drawn);
+      const rows = JSON.stringify(ask("adding-rows", lineOf("mixed.json"), [...pathArgs(paths), ...args]));
+      assert.ok(!rows.includes("ZZCLIENTZZ"), rows);
+    }
+    // The request is the one thing that carries them: to add.js, never to the screen.
+    assert.ok(ask("add-request", lineOf("mixed.json"), pathArgs(paths)).includes("ZZCLIENTZZ"));
+  });
+
+  it("routes add.js as edit.js on the Mac Studio, and runs nothing before the checkout is known", () => {
+    assert.deepEqual(ask("add-command", "", ["/A.app", "dev", "/c", "look"]), { program: "/A.app/Contents/Resources/node/bin/node", arguments: ["/c/tool/add.js", "look"] });
+    assert.deepEqual(ask("add-command", "", [APP, "dev", CHECKOUT, "add"]), { program: NODE, arguments: [`${CHECKOUT}/tool/add.js`, "add"] });
+    assert.equal(ask("add-command", "", [APP, "dev", "none", "look"]), null);
+    assert.equal(ask("add-command", "", [APP, "dev", "Claude Code/brimm-video-studio", "add"]), null);
+    const own = { program: NODE, arguments: [`${APP}/Contents/Resources/Studio/tool/add.js`, "look"] };
+    assert.deepEqual(ask("add-command", "", [APP, "laptop", "none", "look"]), own);
+    assert.deepEqual(ask("add-command", "", [APP, "laptop", CHECKOUT, "look"]), own);
+    assert.equal(ask("add-command", "", ["/Volumes/a:b/BRIMM Video Studio.app", "laptop", "none", "look"]), null);
+    assert.notEqual(check("add-command", [APP, "laptop", "none", "sweep"]).status, 0);
+  });
+
+  it("keeps studioCommand as it was", () => {
+    const words = ["which", "v20261212-1530-c3", "--copy-only", "--json"];
+    assert.deepEqual(ask("studio-command", "", [APP, "dev", CHECKOUT, ...words]), { program: NODE, arguments: [`${CHECKOUT}/tool/edit.js`, ...words] });
+    assert.deepEqual(ask("studio-command", "", [APP, "laptop", "none", "library"]), { program: NODE, arguments: [`${APP}/Contents/Resources/Studio/tool/edit.js`, "library"] });
+    assert.equal(ask("studio-command", "", [APP, "dev", "none", "library"]), null);
+    assert.deepEqual(ask("studio-command", "", [APP, "laptop", CHECKOUT, "library"]), { program: NODE, arguments: [`${APP}/Contents/Resources/Studio/tool/edit.js`, "library"] });
+  });
+
+  it("makes a row for each video at once, and drops it once listed or after a minute", () => {
+    const rows = ask("adding-rows", lineOf("mixed.json"), pathArgs(MIXED_PATHS));
+    assert.deepEqual(rows, [
+      { index: 0, name: "a video of 310 MB", words: "", key: null, running: true, addedAt: null },
+      { index: 1, name: "a video of 4.2 GB", words: "", key: null, running: true, addedAt: null }
+    ]);
+    assert.deepEqual(ask("adding-rows", lineOf("mixed.json"), ["--anyway", "2"]).map((row) => row.index), [0, 1, 2]);
+    assert.deepEqual(ask("adding-rows", lineOf("refused.json"), []), []);
+
+    const made = [
+      { index: 0, name: "a video of 310 MB", words: "Added", key: "v20261210-0900-b2", running: false, addedAt: 1000 },
+      { index: 1, name: "a video of 4.2 GB", words: "Added", key: "5e6f7a8b9c0d", running: false, addedAt: 1000 },
+      { index: 2, name: "a video of 1.1 GB", words: "Added", key: "5e6f7a8b9c0e", running: false, addedAt: 939 },
+      { index: 3, name: "a video of 2 GB", words: "Adding · 1.2 of 2 GB", key: null, running: true, addedAt: null },
+      { index: 4, name: "a video of 3 GB", words: "Stopped.", key: null, running: false, addedAt: null }
+    ];
+    const input = `${JSON.stringify(made)}\n${libraryLine("layout-a.json")}\n`;
+    // The first is listed by its key, and the third was added 61 s ago: both go. The rest stay.
+    assert.deepEqual(ask("adding-shown", input, ["1000"]).map((row) => row.index), [1, 3, 4]);
+    // With no list, only the minute drops one.
+    assert.deepEqual(ask("adding-shown", `${JSON.stringify(made)}\n`, ["1000"]).map((row) => row.index), [0, 1, 3, 4]);
+    assert.deepEqual(ask("adding-shown", `${JSON.stringify(made)}\n`, ["1060"]).map((row) => row.index), [3, 4]);
+  });
+
+  it("reads each event", () => {
+    const events = ask("add-event", readFileSync(join(FIXTURES, "events.jsonl"), "utf8"));
+    assert.deepEqual(events, [
+      { event: "progress", index: 0, words: "Adding · 1.2 of 4.2 GB" },
+      { event: "added", index: 0, key: "5e6f7a8b9c0d", words: "Added" },
+      { event: "progress", index: 1, words: "Bringing it from Dropbox · 0 of 310 MB" },
+      { event: "failed", index: 1, words: "Couldn't add it: Dropbox didn't bring it to this Mac." },
+      { event: "stopped", index: 2, words: "Stopped." },
+      null,
+      null,
+      { event: "done", added: 1, failed: 1, stopped: true }
+    ]);
+  });
+
+  it("tells files from a promise", () => {
+    assert.deepEqual(ask("drop-kind", "", ["--path", "/Users/sallie/Downloads/Talk.mov", "--type", "public.file-url"]), { kind: "files", paths: ["/Users/sallie/Downloads/Talk.mov"] });
+    // AppKit's own list of promise types is the one asked.
+    assert.deepEqual(ask("drop-kind", "", ["--type", "com.apple.NSFilePromiseItemMetaData"]), { kind: "promised", paths: [] });
+    assert.deepEqual(ask("drop-kind", "", ["--type", "public.utf8-plain-text"]), { kind: "nothing", paths: [] });
+    assert.deepEqual(ask("drop-kind", "", []), { kind: "nothing", paths: [] });
+    // A file and a promise together: the files are taken.
+    assert.deepEqual(ask("drop-kind", "", ["--path", "/a.mov", "--type", "com.apple.NSFilePromiseItemMetaData"]).kind, "files");
+  });
+
+  it("looks at a drop only once the library is up", () => {
+    const ready = (...words) => ask("drop-ready", "", words);
+    assert.equal(ready("setup", "laptop", "none", "none"), false);
+    assert.equal(ready("library", "dev", "none", "none"), false);
+    assert.equal(ready("library", "laptop", "none", "sheet"), false);
+    assert.equal(ready("library", "dev", "/c", "sheet"), false);
+    assert.equal(ready("library", "dev", "/c", "none"), true);
+    assert.equal(ready("library", "laptop", "none", "none"), true);
+  });
+
+  it("asks before quitting only while adding", () => {
+    assert.equal(ask("add-quit", "", ["yes"]), "ask");
+    assert.equal(ask("add-quit", "", ["no"]), "go");
+  });
+});
