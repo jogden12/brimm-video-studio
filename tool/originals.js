@@ -117,15 +117,36 @@ export function originalUploading(home, id) {
 /** The pending that owes the recording of `one`, for the video `of` ({ id, name }) whose hand-off owed it. */
 const owedPending = (ctx, one, of) => ({ version: 1, kind: "original", id: one.record.id, name: one.name, folder: one.folder, root: ctx.root, machine: ctx.machine, of, file: one.record.video.file, owed: true, entries: [], work: null, lastCopy: ctx.now() });
 
-/** Owe each recording a video's hand-off owes (originalsOf, not moved yet) that has no pending: a pending written as owed, due at once. With `ask`, the launch agent is asked
-    to run when anything was written. A pending already there, or a recording already moved, changes nothing. A write that throws is logged and the next is written.
-    Synchronous. `ctx` is { home, root, machine, now, agentRunning, kickstart }. */
-export function oweOriginals(ctx, { folder, record }, { ask = true } = {}) {
+/** The pending of the release of `one`, moved already (it holds `local.original`): written as the move leaves it, waiting for its check (algorithm O). */
+const releasePending = (ctx, one, of) => {
+  const original = one.record.local.original;
+  const from = join(episodeFilesFolder(ctx.home, one.name), one.record.video.file);
+  const to = join(one.folder, ORIGINALS_FOLDER, one.record.video.file);
+  return { ...owedPending(ctx, one, of), stage: "release", owed: false, rev: one.record.rev, entries: [{ from, to, bytes: original.bytes }], macCopy: { size: original.bytes, mtimeMs: original.mtimeMs }, lastCopy: ctx.now() };
+};
+
+/** The release pending `one` is owed for the video `of`: moved already, as the move leaves it (owed: false); not moved (a video imported before L3, or one whose
+    record lists its copy without `local.original`), owed, for the move first (owed: true). */
+const releaseOf = (ctx, one, of) => {
+  const original = one.record.local.original;
+  return moved(one.record) && typeof original === "object" && original !== null && Number.isInteger(original.bytes) ? releasePending(ctx, one, of) : { ...owedPending(ctx, one, of), stage: "release" };
+};
+
+/** Whether the Mac's copy of the recording of `one` is still in its video/ folder. */
+const onThisMac = (home, one) => existsSync(join(episodeFilesFolder(home, one.name), one.record.video.file));
+
+/** At a video's hand-off, owe the release of each of its recordings (originalsOf) whose Mac copy is still there and that has no pending: a pending of the release
+    stage, due at once. One moved already (by its upload) is written as the move leaves it, waiting for its check; one not moved (a video imported before L3) is owed,
+    and moved first. A recording with a pending is left alone: an upload under way carries on as the release itself. With `ask`, the launch agent is asked to run when
+    anything was written. A write that throws is logged by the label and the next is written. Synchronous. `ctx` is { home, root, machine, now, agentRunning, kickstart }.
+    Gives { owed }, the ids written. */
+export function releaseOriginals(ctx, { folder, record }, { ask = true } = {}) {
   const owed = [];
-  for (const one of originalsOf(ctx, { folder, record }).filter((o) => !moved(o.record))) {
-    if (readPendingAt(ctx.home, pendingFile(one.record.id)) !== null) continue;
+  for (const one of originalsOf(ctx, { folder, record })) {
     try {
-      writePending(ctx.home, owedPending(ctx, one, { id: record.id, name: basename(folder) }));
+      if (!onThisMac(ctx.home, one)) continue;
+      if (readPendingAt(ctx.home, pendingFile(one.record.id)) !== null) continue;
+      writePending(ctx.home, releaseOf(ctx, one, { id: record.id, name: basename(folder) }));
       owed.push(one.record.id);
     } catch (e) {
       logTo(ctx.home)(`${nameIn(one.record)}: its recording could not be noted to go into Original files (${e.code || "an error"}). The launch agent notes it at its next run.`);
@@ -151,16 +172,43 @@ export function oweAtImport(ctx, { folder, name, record }) {
   }
 }
 
-/** At a run's start, owe the recording of each handed-off video kept on this Mac that is still in video/, not moved, and owed by no pending: a hand-off writer that stopped
-    before it owed, or whose owe could not be written. A part is owed when the video made of its plan has a hand-off. It asks no agent: it is the agent. */
-export function oweForgotten({ episode: { root, machine, home }, clock = Date.now, log = () => {} }) {
+/** The moment L3 reached this Mac: the note's `from`, written as `now` when it is null (at the first run's start), and kept after. A write that fails leaves it
+    null, so the next run writes it; `now` is given meanwhile. */
+export function startMark(home, now) {
+  const note = readOriginalsNote(home);
+  if (note.from !== null) return note.from;
+  const file = originalsNote(home);
+  const writing = `${file}.${process.pid}.writing`;
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(writing, JSON.stringify({ ...note, from: now }, null, 2) + "\n");
+    renameSync(writing, file);
+  } catch (e) {
+    rmSync(writing, { force: true });
+  }
+  return now;
+}
+
+/** At a run's start, owe what an import or a hand-off missed (a writer that stopped before it owed, or whose owe could not be written), for each video kept on this
+    Mac whose Mac copy is still in video/, that is not archived, and that no pending owes:
+    (a) the upload of a recording not moved, imported on or after `from` (startMark), as the import owes it (oweAtImport): never a video made from a plan, whose
+        originals are its parts. Videos imported before L3 reached this Mac are not uploaded;
+    (b) the release of a recording whose video is handed off (releaseDue; for a part, its plan's video), as the hand-off owes it (releaseOriginals). One not moved is
+        owed only when that hand-off was on or after `from`: what was handed off before L3 reached this Mac (every session among them) stays as it is. One moved
+        is always owed its release.
+    It asks no agent: it is the agent. Gives { owed, released }, the ids of the uploads and of the releases written. */
+export function oweMissing({ episode: { root, machine, home }, clock = Date.now, log = () => {} }) {
   const owed = [];
+  const released = [];
+  const from = startMark(home, clock());
   let names;
   try {
     names = readdirSync(workFolder(home));
   } catch (e) {
-    return { owed };
+    return { owed, released };
   }
+  const since = (at) => Date.parse(at) >= from;
+  const ctx = { home, root, machine, now: clock };
   let links = null;
   for (const name of names) {
     if (name.startsWith(".")) continue;
@@ -169,27 +217,37 @@ export function oweForgotten({ episode: { root, machine, home }, clock = Date.no
       const folder = join(episodesFolder(root), name);
       const read = readEpisode(folder);
       const record = read.record;
-      if (!record || read.newer || record.archived || !keptOnAMac(record) || record.local.on !== machine || moved(record) || !record.video || typeof record.video.file !== "string") continue;
-      if (!existsSync(join(episodeFilesFolder(home, name), record.video.file))) continue;
+      if (!record || read.newer || record.archived || !keptOnAMac(record) || record.local.on !== machine || !record.video || typeof record.video.file !== "string" || !record.video.file) continue;
+      const one = { name, folder, record };
+      if (!onThisMac(home, one)) continue;
       if (readPendingAt(home, pendingFile(record.id)) !== null) continue;
-      links ??= linksOf(root);
-      let of;
+      const isMoved = moved(record);
+      // (b) The release, owed by the video's hand-off: for a part, its plan's video's. A video made from a plan releases its parts, never its own recording.
+      let video = null;
       if (isPart(record)) {
-        const video = links.find(record.partOf.id);
-        if (!video || !Number.isInteger(video.record.finished && video.record.finished.revision)) continue;
-        of = { id: video.record.id, name: basename(video.folder) };
-      } else {
-        if (isFromPlan(record) || !Number.isInteger(record.finished && record.finished.revision)) continue;
-        of = { id: record.id, name };
+        links ??= linksOf(root);
+        const plan = links.find(record.partOf.id);
+        if (plan && releaseDue(root, record)) video = { id: plan.record.id, name: basename(plan.folder), at: plan.record.finished.at };
+      } else if (!isFromPlan(record) && releaseDue(root, record)) {
+        video = { id: record.id, name, at: record.finished.at };
       }
-      writePending(home, owedPending({ root, machine, now: clock }, { name, folder, record }, of));
+      if (video) {
+        if (!isMoved && !since(video.at)) continue;
+        writePending(home, releaseOf(ctx, one, { id: video.id, name: video.name }));
+        released.push(record.id);
+        log(`${nameIn(record)}: its recording is noted to go into Original files.`);
+        continue;
+      }
+      // (a) The upload, as the import owes it.
+      if (isMoved || isFromPlan(record) || !(record.imported && since(record.imported.at))) continue;
+      writePending(home, { ...owedPending(ctx, one, { id: record.id, name }), stage: "upload", label: nameIn(record) });
       owed.push(record.id);
       log(`${nameIn(record)}: its recording is noted to go into Original files.`);
     } catch (e) {
       log(`an episode's recording could not be noted to go into Original files (${e.code || "an error"}). The launch agent notes it at its next run.`);
     }
   }
-  return { owed };
+  return { owed, released };
 }
 
 const whoOf = (p) => p.label || `an episode (${String(p.id).slice(-6)})`;
@@ -414,7 +472,7 @@ export function checkOriginal(p, deps) {
         if (putAway()) log(`${shown}: Dropbox has its copy in Original files uploaded. The recording stays on this Mac until its hand-off.`);
         return;
       }
-      // `p` is the pending from here on, for every write below (putOff, wait, putAway). A part's release is owed by its plan's video's hand-off, as oweOriginals writes it.
+      // `p` is the pending from here on, for every write below (putOff, wait, putAway). A part's release is owed by its plan's video's hand-off, as releaseOriginals writes it.
       const video = isPart(read.record) ? linksOf(p.root).find(read.record.partOf.id) : null;
       p = { ...base(p), stage: "release", ...(video ? { of: { id: video.record.id, name: basename(video.folder) } } : {}) };
       writePending(home, p);

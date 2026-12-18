@@ -762,7 +762,10 @@ describe("L3: two stages, the upload and the release", () => {
     // O1's world, its pending written before L3: no stage key.
     const t = world();
     const found = local(t);
-    moveIt(t, found);
+    releaseOriginals(t.ctx2, found);
+    const { stage: _stage, ...before } = pendingOf(t);
+    writePending(t.home, before);
+    look(t, depsOf(t));
     assert.equal("stage" in pendingOf(t), false);
     assert.equal(originalUploading(t.home, ID), false);
     t.advance(LATE_CHECK_MS);

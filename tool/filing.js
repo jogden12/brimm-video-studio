@@ -31,7 +31,7 @@ import { isZoomName, namesOf, withoutNames, zoomTimeOf } from "./kinds.js";
 import { gated, gatedAsOf, isLabelled, withShortId } from "./gate.js";
 import { keptOnAMac } from "./where.js";
 // originals.js imports this file, as finish.js does: checkOriginal is a function declaration, bound before any module of the cycle runs.
-import { checkOriginal, oweForgotten } from "./originals.js";
+import { checkOriginal, oweMissing } from "./originals.js";
 // finish.js, finish-check.js and finish-ended.js each import this file, directly or through detached.js: their names are used only inside functions.
 import { linksOf } from "./finish.js";
 import { clearChecking, clearProblem, flagProblem, problemNotice } from "./finish-check.js";
@@ -1985,9 +1985,10 @@ export async function importEpisodes(dir, deps, importOne) {
   lookEpisodes();
   const before = labelsNow();
   for (const video of clearCrashes({ statusFolders: statusReadFolders(episode), machine: episode.machine, ...(deps.alive ? { alive: deps.alive } : {}) })) log(`${named(video, before)}: an import of it on this Mac stopped before it was done, so it is imported again.`);
-  // A hand-off writer that stopped before it owed its video's recordings (or whose owe could not be written) is made good here (L6).
+  // What an import or a hand-off writer that stopped before it owed (or whose owe could not be written) missed is owed here (L6; L3: oweMissing), and the
+  // moment L3 reached this Mac is marked at its first run.
   try {
-    oweForgotten({ episode, clock, log });
+    oweMissing({ episode, clock, log });
   } catch (e) {
     log(`Recordings owed to Original files could not be looked for (${e.code || "an error"}).`);
   }
