@@ -1545,7 +1545,8 @@ describe("L3: the run's start owes what a hand-off or an import missed (oweMissi
     moveIt(t, found);
     const moved_ = reread(found);
     rmSync(join(pendingFolder(t.home), `original/${ID}.json`));
-    startMark(t.home, t.now());
+    // Handed off after L3 reached this Mac: one moved is owed by the same limit as one not moved.
+    startMark(t.home, FROM);
     assert.deepEqual(runStart(t), { owed: [], released: [ID] });
     const p = pendingOf(t);
     assert.deepEqual([p.stage, p.owed, p.rev, p.entries, p.macCopy], ["release", false, moved_.rev, [{ from: join(found.video, FILE), to: originalOf(found), bytes: moved_.local.original.bytes }], { size: moved_.local.original.bytes, mtimeMs: moved_.local.original.mtimeMs }]);
@@ -1610,6 +1611,71 @@ describe("L3: the run's start owes what a hand-off or an import missed (oweMissi
     assert.equal(existsSync(join(pendingFolder(u.home), "original")), false);
     u.done();
     t.done();
+  });
+
+  it("a recording moved before L3, its video now a session and its copy in Original files removed, gets no clone and keeps its Mac copy", () => {
+    // Moved at a hand-off before L3; the old check put its release away when the video became a session, and kept the Mac's copy; Jason then
+    // removed the copy in Original files by hand.
+    const t = world();
+    const found = local(t);
+    moveIt(t, found);
+    rmSync(join(pendingFolder(t.home), `original/${ID}.json`));
+    writeRecord(found, 4, sessionRecord(found));
+    rmSync(originalOf(found));
+    const clones = t.clones.length;
+    // The first run with L3: it reaches this Mac now, long after that hand-off.
+    assert.deepEqual(runStart(t), { owed: [], released: [] });
+    assert.equal(pendingOf(t), null);
+    t.advance(LATE_CHECK_MS);
+    assert.deepEqual(runStart(t), { owed: [], released: [] });
+    assert.equal(t.clones.length, clones);
+    assert.equal(existsSync(originalOf(found)), false);
+    assert.equal(textOf(found.video, FILE), RECORDING);
+    t.done();
+  });
+
+  it("a release a check put away on purpose, keeping the Mac's copy, is not owed again at the next run's start", () => {
+    const KEPT = `${SHOWN}: its recording on this Mac changed after it was copied into Original files, so it is kept on this Mac.`;
+    const STAYS = `${SHOWN}: its recording could not be taken off this Mac (EACCES), so it stays there.`;
+    // The Mac's copy changed after the move: the check keeps it.
+    const t = world();
+    startMark(t.home, FROM);
+    const found = local(t);
+    moveIt(t, found);
+    utimesSync(join(found.video, FILE), new Date(t.now() + 5000), new Date(t.now() + 5000));
+    t.advance(LATE_CHECK_MS);
+    look(t, depsOf(t));
+    assert.equal(count(t, KEPT), 1);
+    assert.equal(pendingOf(t), null);
+    for (let run = 0; run < 2; run += 1) {
+      assert.deepEqual(runStart(t), { owed: [], released: [] });
+      assert.equal(pendingOf(t), null);
+      t.advance(LATE_CHECK_MS);
+    }
+    assert.equal(count(t, KEPT), 1);
+    assert.equal(textOf(found.video, FILE), RECORDING);
+    t.done();
+    // The Mac's copy could not be taken off (a folder she locked): the check keeps it, and it is not owed again once the folder is open either.
+    const u = world();
+    startMark(u.home, FROM);
+    const other = local(u);
+    moveIt(u, other);
+    u.advance(LATE_CHECK_MS);
+    chmodSync(other.video, 0o555);
+    try {
+      look(u, depsOf(u));
+    } finally {
+      chmodSync(other.video, 0o755);
+    }
+    assert.equal(count(u, STAYS), 1, u.logs.join("\n"));
+    assert.equal(pendingOf(u), null);
+    for (let run = 0; run < 2; run += 1) {
+      assert.deepEqual(runStart(u), { owed: [], released: [] });
+      assert.equal(pendingOf(u), null);
+      u.advance(LATE_CHECK_MS);
+    }
+    assert.equal(textOf(other.video, FILE), RECORDING);
+    u.done();
   });
 
   it("writes from once, at the first run", () => {
