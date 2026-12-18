@@ -3,6 +3,7 @@
 // file in Dropbox is never moved, renamed, trashed or unlinked. Each test has a made-up home of its own (add-world.js); nothing here touches
 // the real Downloads, Desktop, Dropbox, a drive, a drop folder, the Trash, ps or a program, which are stand-ins.
 import { describe, it } from "node:test";
+import { spawn } from "node:child_process";
 import assert from "node:assert/strict";
 import fs, { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -12,7 +13,7 @@ import { ADD_WORDS, addMain, look } from "../add.js";
 import { dropKey } from "../drop-key.js";
 import { addAnywayFile, markOf } from "../duplicates.js";
 import { realOf } from "../places.js";
-import { runsFolder, settingsFile } from "../settings.js";
+import { dropFolderOf, readSettings, runsFolder, settingsFile, writeSettings } from "../settings.js";
 import { addWorld } from "./add-world.js";
 import { episodeAs } from "./episodes.js";
 import { watched } from "./watched-fs.js";
@@ -476,6 +477,45 @@ describe("add: Move", () => {
     ]);
     const runs = runsFolder(t.home);
     assert.deepEqual(existsSync(runs) ? readdirSync(runs).filter((n) => n.startsWith("add-")) : [], [], "no work copy is left");
+    t.done();
+  });
+
+  it("treats a drop folder of this Mac's own that is in Dropbox as one in Dropbox: cloneIn, no half-made folder there, no sweep there", async () => {
+    // Settings allow a dropPath inside Dropbox (settings.js says only that it is in a cloud folder): it is written as BRIMM Video's folder is.
+    const t = addWorld();
+    const dropbox = realOf(t.dropboxFolder);
+    const drop = join(t.dropboxFolder, "Shared with editor", "Drop");
+    mkdirSync(drop, { recursive: true });
+    writeSettings(t.home, { root: t.root, drop: "Drop", dropPath: drop });
+    t.ctx.settings = readSettings(t.home).settings;
+    assert.equal(realOf(dropFolderOf(t.ctx.settings, t.home)), realOf(drop));
+    // A dead run's half-made folder there, as no add of today makes, is left as it is.
+    const ended = spawn(process.execPath, ["-e", ""]);
+    await new Promise((resolve) => ended.on("close", resolve));
+    const dead = join(drop, `.brimm-adding-${ended.pid}-1`);
+    mkdirSync(dead);
+    writeFileSync(join(dead, "video.mov"), "half");
+    const copied = t.put("drive", "Talk.mov", "the drive's talk");
+    const moved = t.put("downloads", "Other.mov", "a talk from Downloads");
+    const halves = [];
+    const {
+      result: { result: run, seen },
+      into
+    } = await renamesInto(() =>
+      watchedAbs(() => addOn(t, [...requestFor(t, [copied]), ...requestFor(t, [moved]).map((f) => ({ ...f, index: 1 }))], {
+        onEvent: () => halves.push(...readdirSync(drop).filter((n) => HALF.test(n) && n !== basename(dead)))
+      }), [...REMOVERS, "mkdirSync", "openSync"], (name, abs) => {
+        if (REMOVERS.includes(name) && abs.startsWith(dropbox)) throw new Error(`${name} of a Dropbox path`);
+      })
+    );
+    assert.deepEqual(told(run).map((e) => e.event), ["added", "added", "done"], JSON.stringify(run.events));
+    assert.deepEqual(halves, [], "no half-made folder is made in the drop folder");
+    assert.deepEqual(seen.filter((c) => REMOVERS.includes(c.name) && c.abs.startsWith(dropbox)), [], "nothing in Dropbox is renamed, linked or removed");
+    assert.deepEqual(seen.filter((c) => ["mkdirSync", "openSync"].includes(c.name) && c.abs.startsWith(realOf(drop))), [], "nothing is made or written in the drop folder but through cloneIn");
+    assert.deepEqual(into.filter((to) => to.startsWith(dropbox)), [], "no rename into Dropbox");
+    assert.deepEqual(t.clonedIn.map(([, to]) => realOf(to)), [realOf(join(drop, "Talk.mov")), realOf(join(drop, "Other.mov"))], "each goes in through cloneIn");
+    assert.deepEqual(t.trashed, [realOf(moved)], "the Move's original goes to the Trash once its clone is in");
+    assert.deepEqual([readdirSync(dead), readFileSync(join(dead, "video.mov"), "utf8")], [["video.mov"], "half"], "the sweep leaves the drop folder in Dropbox alone");
     t.done();
   });
 

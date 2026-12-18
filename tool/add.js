@@ -960,6 +960,7 @@ export async function addFiles(request, ctx, { emit, stopping = () => false, onS
     throw pid && alive(pid) ? fault(BUSY) : new Error("adding.lock could not be taken");
   }
   let n = 0;
+  // `local`: the drop folder is this Mac's own (isLocal) and not in Dropbox, which is told once the folder is found, below.
   const run = { ctx, deps, emit, stopping, onStop, home, alive, local: isLocal(settings), drop: null, work: null, next: () => (n += 1) };
   run.workFolder = () => {
     if (run.work) return run.work;
@@ -971,6 +972,10 @@ export async function addFiles(request, ctx, { emit, stopping = () => false, onS
     quietly(() => {
       run.drop = folderAt(dropFolderOf(settings, home));
     });
+    // A drop folder of this Mac's own is still in Dropbox when its dropPath is there (settings.js allows one, with a note): it is written as
+    // one in Dropbox is, by where it really is and not by the setting alone, so that no half-made file is made in it, nothing in it is ever
+    // renamed over, unlinked or swept, and a Move goes in through cloneIn (spec 5.9).
+    run.local = run.local && run.drop !== null && placeOf(realOf(run.drop.dir), ctx) !== "dropbox";
     sweep(run);
     const counts = { added: 0, failed: 0 };
     let stopped = false;
