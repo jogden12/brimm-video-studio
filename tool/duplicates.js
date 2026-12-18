@@ -4,6 +4,7 @@
 //   sessionHoldOf({ … })            the one rule that holds an answered video as a session, or is unsure of it (edit.js episodeAt)
 //   recordFilesIn(folder)           the record files of an episode folder that a read may read
 //   matchingEpisode({ … })          the episode that already holds a video of this size and length, wherever it came from
+//   episodeIndex({ root, whole })   the same, for many videos, from one walk over Episodes
 //   writeMark, markOf, spendMark    the one-day mark "Add it anyway" leaves on a file, so the import takes it once all the same
 //   knownMacsOf({ machine, root }, records)   the Macs Studio knows, by which library.js nameOf says the Mac in a folder's name
 // This file is a leaf: it imports only episode.js, dropbox.js, settings.js, gate.js and drop-key.js, and never library.js, filing.js,
@@ -26,10 +27,11 @@ const recordShaped = (r) => r !== null && typeof r === "object" && typeof r.id =
     { name, folder, read, past, inForce, records }, where `read` is readEpisode's, `past` the read past the copies of a conflicted folder
     (null for one that is not), `inForce` the record in force (the whole one, else the one past the copies, else null) and `records` that
     one and each conflicted copy of a record, those shaped as a record. Episodes is listed when this is called: readdirSync's error is
-    thrown then, and each caller says what it means (holdingEpisode: ENOENT, no episodes; anything else, what holds a video cannot be told). */
-export function episodeFolders(root, { skip = new Set() } = {}) {
+    thrown then, and each caller says what it means (holdingEpisode: ENOENT, no episodes; anything else, what holds a video cannot be told).
+    `names`, when given, is Episodes as the caller listed it, so that it is not listed twice (episodeIndex). */
+export function episodeFolders(root, { skip = new Set(), names: listed = null } = {}) {
   const episodes = episodesFolder(root);
-  const names = readdirSync(episodes).filter((n) => !n.startsWith(".")).sort();
+  const names = (listed || readdirSync(episodes)).filter((n) => !n.startsWith(".")).sort();
   return (function* walk() {
     for (const name of names) {
       if (skip.has(name)) {
@@ -104,26 +106,33 @@ export const SAME_SECONDS = 0.1;
     `read` are the records in force of every folder read but one a newer brimm-video wrote: what knownMacsOf is given, as the library gives it
     its pass's, to name a newer record by its folder's day and its Mac.
     Episodes not there holds nothing (null); Episodes that cannot be listed may hold it ({ unknown: true }). */
-export function matchingEpisode({ root, bytes, seconds, whole = isWhole }) {
+export const matchingEpisode = ({ root, bytes, seconds, whole = isWhole }) => episodeIndex({ root, whole })(bytes, seconds);
+
+/** matchingEpisode for many videos at once, as the sheet asks it of every file dropped: Episodes in the root `root` listed once, the folders
+    `whole` says are not whole set aside from that one listing, and each other folder read once; gives `(bytes, seconds) => answer`, each answer
+    matchingEpisode's. */
+export function episodeIndex({ root, whole = isWhole }) {
   const episodes = episodesFolder(root);
   let walk;
   let skip;
   try {
     const names = readdirSync(episodes).filter((n) => !n.startsWith("."));
     skip = new Set(names.filter((name) => !recordFilesIn(join(episodes, name)).every((file) => whole(file))));
-    walk = episodeFolders(root, { skip });
+    walk = episodeFolders(root, { skip, names });
   } catch (e) {
-    return e.code === "ENOENT" ? null : { unknown: true };
+    const answer = e.code === "ENOENT" ? null : { unknown: true };
+    return () => answer;
   }
+  const read = [...walk].filter((one) => !one.skipped);
+  return (bytes, seconds) => matchIn(read, skip, bytes, seconds);
+}
+
+/** The answer of matchingEpisode for a video of `bytes` bytes that runs `seconds` seconds, from the folders `read` (episodeFolders', none set
+    aside) and the names set aside (`skip`). */
+function matchIn(read, skip, bytes, seconds) {
   const known = seconds !== null && seconds !== undefined;
   const same = (r) => r.video !== null && typeof r.video === "object" && r.video.bytes === bytes && (!known || Math.abs(r.video.seconds - seconds) <= SAME_SECONDS);
-  let found = null;
-  const read = [];
-  for (const one of walk) {
-    if (one.skipped) continue;
-    read.push(one);
-    if (!found && one.records.some(same)) found = one;
-  }
+  const found = read.find((one) => one.records.some(same)) || null;
   if (!found) return skip.size > 0 ? { unknown: true } : null;
   const { name, folder, records, inForce } = found;
   const record = records.find(gated) || inForce || records.find(same);

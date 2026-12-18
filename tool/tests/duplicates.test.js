@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { contextFor, episodeAtForTest } from "../edit.js";
 import { recordFile } from "../episode.js";
 import { linksOf } from "../finish.js";
-import { MARK_MS, SAME_SECONDS, addAnywayFile, episodeFolders, markOf, matchingEpisode, recordFilesIn, sessionHoldOf, spendMark, writeMark } from "../duplicates.js";
+import { MARK_MS, SAME_SECONDS, addAnywayFile, episodeFolders, episodeIndex, markOf, matchingEpisode, recordFilesIn, sessionHoldOf, spendMark, writeMark } from "../duplicates.js";
 import { dropKey } from "../drop-key.js";
 import { settingsFile } from "../settings.js";
 import { watched } from "./watched-fs.js";
@@ -194,6 +194,28 @@ describe("matchingEpisode: a copy of a video already in Episodes", () => {
     assert.deepEqual([...found.skip], [arriving.name]);
     // Once its record is whole, it is read and matched.
     assert.equal(matchingEpisode({ root: t.root, bytes: 1000, seconds: 48.2, whole: () => true }).name, arriving.name);
+    t.done();
+  });
+
+  it("answers from one walk over Episodes as matchingEpisode does, for every size and length asked of it", async () => {
+    const t = setup();
+    episodeAs(t, { id: "e-20261021-a1a1a1", name: "2026-10-21 Talk (Mac Studio)", record: { video: videoOf(1000, 48.2) } });
+    episodeAs(t, { id: "e-20261021-b2b2b2", name: "2026-10-21 Other (Mac Studio)", record: { video: videoOf(2000, 30, "Other.mov") } });
+    const arriving = episodeAs(t, { id: "e-20261021-c3c3c3", name: "2026-10-21 Arriving (Mac Studio)", record: { video: videoOf(3000, 12) } });
+    const asks = [[1000, 48.25], [1000, null], [2000, 30], [2000, 31], [3000, 12], [4000, null]];
+    for (const whole of [() => true, (path) => !path.startsWith(arriving.folder)]) {
+      // Episodes is listed once, and each record file read once, however many are asked.
+      const { result: index, calls } = await watched(() => {
+        const at = episodeIndex({ root: t.root, whole });
+        return asks.map(([bytes, seconds]) => at(bytes, seconds));
+      }, { names: ["readdirSync", "readFileSync"] });
+      assert.deepEqual(index, asks.map(([bytes, seconds]) => matchingEpisode({ root: t.root, bytes, seconds, whole })));
+      assert.equal(calls.filter((c) => c.name === "readdirSync" && c.path === join(t.root, "Episodes")).length, 1, "Episodes is listed once");
+      const reads = calls.filter((c) => c.name === "readFileSync" && c.path.includes("/record/")).map((c) => c.path);
+      assert.equal(new Set(reads).size, reads.length, `each record file is read once: ${reads.join(", ")}`);
+    }
+    // Episodes not there holds nothing; one that cannot be listed may hold anything.
+    assert.equal(episodeIndex({ root: join(t.dir, "nowhere") })(1000, null), null);
     t.done();
   });
 

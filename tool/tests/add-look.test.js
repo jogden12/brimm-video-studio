@@ -278,6 +278,34 @@ describe("look: the sheet's lines", () => {
     t.done();
   });
 
+  it("walks Episodes once for all the files it is given, reading each record file once, and reads the links once for all its duplicates", async () => {
+    const t = addWorld();
+    for (let i = 1; i <= 4; i++) episodeOf(t, { id: `e-2026120${i}-a1000${i}`, day: `0${i}`, bytes: 100 * i, seconds: 10 * i });
+    const episodes = join(t.root, "Episodes");
+    const lookAt = async (named) => {
+      const paths = named.map(([name, bytes, seconds]) => {
+        const path = t.put("downloads", name, bytes);
+        t.seconds.set(realOf(path), seconds);
+        return path;
+      });
+      const { result, calls } = await watched(() => look(paths, t.ctx), { names: ["readdirSync", "readFileSync"] });
+      const listed = calls.filter((c) => c.name === "readdirSync" && c.path === episodes).length;
+      const reads = calls.filter((c) => c.name === "readFileSync" && c.path.startsWith(`${episodes}/`) && c.path.includes("/record/")).map((c) => c.path);
+      return { result, listed, reads };
+    };
+    // Three files, none a copy: Episodes listed once, and each record file read once.
+    const none = await lookAt([["Five.mov", 500, 50], ["Six.mov", 600, 60], ["Seven.mov", 700, 70]]);
+    assert.deepEqual(none.result.lines.filter((one) => one.duplicate), []);
+    assert.equal(none.listed, 1, "Episodes is listed once");
+    assert.equal(new Set(none.reads).size, none.reads.length, `each record file is read once: ${none.reads.join("\n")}`);
+    assert.equal(none.reads.length, 4);
+    // Two copies: the one walk, and the links (finish.js linksOf) read once for both, each its own listing of Episodes.
+    const two = await lookAt([["One.mov", 100, 10], ["Two.mov", 200, 20]]);
+    assert.deepEqual(two.result.lines.filter((one) => one.duplicate).map((one) => one.items), [[0], [1]]);
+    assert.equal(two.listed, 2, "Episodes is listed for the walk, and once for the links of every duplicate");
+    t.done();
+  });
+
   it("opens no video to look", async () => {
     const t = addWorld();
     const whole = t.put("downloads", "Talk.mov");
