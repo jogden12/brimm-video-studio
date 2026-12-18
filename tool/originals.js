@@ -83,18 +83,20 @@ export function readOriginalsNote(home) {
   return { version: 1, from: null, uploaded: {} };
 }
 
-/** Note that the copy in Original files of the recording of `id`, at `bytes`, is whole and uploaded. The note is written whole (`.writing`, then renamed). A write that
+/** Note that the copy in Original files of the recording of `id`, at `bytes`, is whole and uploaded. The note is written whole (`.<pid>.writing`, then renamed). A write that
     fails leaves the note as it was, and throws. */
 export function noteUploaded(home, id, bytes, now) {
   const note = readOriginalsNote(home);
   note.uploaded[id] = { bytes, at: now };
   const file = originalsNote(home);
+  // A temporary name of this process's own (as detached.js writeWhole has it), so two writers never share or clobber it.
+  const writing = `${file}.${process.pid}.writing`;
   try {
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(`${file}.writing`, JSON.stringify(note, null, 2) + "\n");
-    renameSync(`${file}.writing`, file);
+    writeFileSync(writing, JSON.stringify(note, null, 2) + "\n");
+    renameSync(writing, file);
   } catch (e) {
-    rmSync(`${file}.writing`, { force: true });
+    rmSync(writing, { force: true });
     throw e;
   }
 }
@@ -321,7 +323,9 @@ export function checkOriginal(p, deps) {
       }
       // 11. The pending, last.
       writePending(home, { ...base(p), owed: false, rev: wrote.rev, entries: [{ from, to, bytes: fid.size }], macCopy: fid, lastCopy: clock() });
-      log(`${shown}: its recording is copied into Original files in Dropbox. ${stageOf(p) === "upload" ? "It stays on this Mac until its hand-off." : "It leaves this Mac once Dropbox has it uploaded."}`);
+      // An upload whose video was handed off since it was owed is a release at its next look, and says so now.
+      const kept = stageOf(p) === "upload" && !releaseDue(p.root, wrote);
+      log(`${shown}: its recording is copied into Original files in Dropbox. ${kept ? "It stays on this Mac until its hand-off." : "It leaves this Mac once Dropbox has it uploaded."}`);
     } finally {
       releaseEpisodeLock(lockOf(home, p.name), took.text);
     }
@@ -394,12 +398,14 @@ export function checkOriginal(p, deps) {
         if (putAway()) log(`${shown}: Dropbox has its copy in Original files uploaded. The recording stays on this Mac until its hand-off.`);
         return;
       }
-      // `p` is the pending from here on, for every write below (putOff, wait, putAway).
-      p = { ...base(p), stage: "release" };
+      // `p` is the pending from here on, for every write below (putOff, wait, putAway). A part's release is owed by its plan's video's hand-off, as oweOriginals writes it.
+      const video = isPart(read.record) ? linksOf(p.root).find(read.record.partOf.id) : null;
+      p = { ...base(p), stage: "release", ...(video ? { of: { id: video.record.id, name: basename(video.folder) } } : {}) };
       writePending(home, p);
     }
-    // 8. No run at work on it.
-    const names = [...new Set([p.name, ...(p.of && typeof p.of.name === "string" ? [p.of.name] : [])])];
+    // 8. No run at work on it, nor on the video it was owed for, nor, for a part, on its plan's video (whatever its pending's `of` says).
+    const plan = isPart(read.record) ? linksOf(p.root).find(read.record.partOf.id) : null;
+    const names = [...new Set([p.name, ...(p.of && typeof p.of.name === "string" ? [p.of.name] : []), ...(plan ? [basename(plan.folder)] : [])])];
     if (names.some((n) => runningRun(home, n, alive, workCopyLockOf(home, n)))) return putOff();
     mkdirSync(episodeWork(home, p.name), { recursive: true });
     const took = takeEpisodeLock(lockOf(home, p.name), ORIGINALS_COMMAND, alive);
