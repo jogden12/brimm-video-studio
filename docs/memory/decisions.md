@@ -13,10 +13,10 @@ Choices made for Studio, newest first within each heading, with who decided and 
 
 ## Where files live (Phase 3, the local working folder, merged #47 on 2026-11-07)
 
-- **Only records, the hand-off from `final/` and `Original files` go through Dropbox** (Jason, 2026-11-05: "the working folder is local, and the export folder is on dropbox. the video file does not hit dropbox until it is edited and ready to post"). Why: every copy into Dropbox carried a 15-minute late check, which held up each edit.
+- **Records, the hand-off from `final/` and `Original files` go through Dropbox** (Jason, 2026-11-05: "the working folder is local, and the export folder is on dropbox. the video file does not hit dropbox until it is edited and ready to post", kept as said; changed by his answer 4 of 2026-12-15: `Original files` from the import). Why: every copy into Dropbox carried a 15-minute late check, which held up each edit.
 - **Edits are never handed between Macs**: each video is edited start to finish on the Mac that took it in (`release` is gone).
 - **Each Mac picks its own drop folder and exports folder.** A drop folder may be anywhere, with a warning (never a refusal) for a cloud folder; an exports folder may be anywhere, cloud fine. Default drop folder: `~/BRIMM Video Work/Drop`.
-- **After the hand-off every recording moves right away into the episode's `Original files` in Dropbox**, and the Mac's copy is deleted only once Dropbox says it is uploaded. A footage part's recording goes into its own episode's folder. Parts that show a client move too; only sessions stay out of Dropbox.
+- **Every recording is copied into the episode's `Original files` in Dropbox at its import, sessions too** (Jason, 2026-12-15 answer 4; 2026-12-16 questions 2(b), 2(e) and 9), while his Dropbox check is current. For a session only the recording goes. The Mac's copy is deleted after the hand-off once Dropbox says it is uploaded, a session's too; on the other Macs a session's original is kept online-only. A footage part's recording goes into its own episode's folder.
 - **Episodes filed before the switch keep the old Dropbox way**, waits included, until each is handed off. The old Dropbox-wait code can go once neither Mac has such an episode (the Mac Studio had none from 2026-11-09).
 - **A kept video opens in HyperFrames by itself only once its spellings card is answered** (marker `opens-after-spellings.json`).
 - **Projects Studio makes stay in `~/BRIMM Video Work`; the app's own projects folder is in Dropbox** (Jason, 2026-11-05; #37). Opening a Studio project in the app puts a link in the app's folder; the files stay local.
@@ -370,6 +370,24 @@ From his L2 words page, 18 Dec 2026.
 - **Words: all 31 L2a lines approved word for word**, with the quote's change. `library-words.json` has no `pending` section; its status is "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026".
 - **L2b:** Stop stops only an add still waiting; the running rows carry "Stop all adding". A row not yet begun reads "Waiting to be added". Move | Copy is one two-part control. Move's line shows whenever Move is offered.
 - **Both PRs (L2a and L2b) are approved to push.**
+
+## Library L3a (18 Dec 2026)
+
+Originals at import, and Jason's Dropbox word (`claude/library-l3a`, plan `docs/superpowers/plans/2026-12-18-library-window-l3.md` Tasks 0-10). Jason answered open calls A, B and C on 18 Dec 2026, each with its default (calls 1, 2 and 8 below); he may overturn any call.
+
+1. **No backfill.** Only videos imported after L3 reaches a Mac go up at import; each Mac notes when that was (`originals.json` `from`). Recordings already on a Mac stay there until their hand-off, as before, and then go by the hand-off rule, an old session's too. A session handed off before L3, whose recording never moved, is never owed by the run's catch-up. (Open call A: "at their hand-off".)
+2. **The word lives once, in Dropbox,** at `BRIMM Video/.studio-checks/dropbox-word.json`, read by every Mac. One renewal every 90 days covers all three Macs, and Sallie's laptop needs nothing. A placeholder is brought down once a run, and anything unclear (not whole, a conflicted copy beside it, a time in the future) reads as not given. (Open call B: one file in Dropbox.)
+3. **Jason gives the word himself.** `dropbox-word.js` refuses under Claude, so the record is his own act, never a chat's; it is outside `edit.js`, so her chat can't run it.
+4. **One notice per state**, never repeated while the state lasts, and no guide line. The import's own "folder gone" notice keeps its hourly rule, and the originals' "gone" notice is not posted while that one is within its hour. A check waiting on the word never holds the run or keeps the Mac awake: it is looked at once at each run's start, and `give` kicks the Mac Studio's agent.
+5. **Label-only names** for every originals line, the notices included, even for videos that are not gated (`originals.js` `nameIn`). An answered video's notice now names its label, not its title.
+6. **The upload never deletes.** The release, owed at the hand-off, is the only stage that deletes the Mac's copy. A pending written before L3 has no stage and is a release, so an old build's pending keeps its meaning.
+7. **An uploaded note** (`originals.json`, in the support folder) is kept for L4's Trash and Delete from Dropbox… and for the library. Nothing is added to the record, which stays layout 6.
+8. **Question 9's online-only is asked only for sessions and videos held beside or matched to one** (`keepOthersOnline`). Other videos' originals on other Macs are left as Dropbox keeps them. (Open call C: sessions only.)
+9. **`install.sh`'s cloud warning stays as it is.** It is about a drop folder in another cloud, and stays true.
+
+**Two places the spec (`docs/superpowers/specs/2026-12-16-library-window-design.md`) was wrong, put right by the plan:**
+- **The lock.** §7 said "No lock pass". L3a changes her skill's line on originals (`tool/studio/SKILL.md`, `SKILL-open.md`, under `LOCK_FOLDER`), and L3b changes `tool/where.js` (in `LOCK_FILES`), so the release needs Jason's lock pass or his `--lock-checked`, and her folder is re-written at the Mac Studio's pull.
+- **brimm-operations.** §7 said L1 to L3 need no change there. Its guide quoted the retired `ORIGINALS_SESSION` sentence and said Original files came "after the hand-off" (`docs/guide/brimm-ops-guide.html:547`, `:555`; `app/tests/guide-card.test.js:59`), so L3a goes with a brimm-operations PR on `claude/originals-at-import`, merged in step, and L3b with a second.
 
 ## How the work is done
 
