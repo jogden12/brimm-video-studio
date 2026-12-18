@@ -243,7 +243,7 @@ A recording with Sallie on camera can go to Reel Kit after its card, beside the 
 
 ## Keeping an episode's folder on this Mac
 
-These two steps are only for an episode from before the switch, and on a Mac whose drop folder is in Dropbox. A video kept on this Mac needs neither: its files are in its folder on this Mac, and after its hand-off Studio copies its recording into Dropbox, in Original files, by itself, and takes the Mac's copy away once Dropbox says it is uploaded. She does nothing for it. If the guide says its recording stays on this Mac, tell her so, and to ask Jason.
+These two steps are only for an episode from before the switch, and on a Mac whose drop folder is in Dropbox. A video kept on this Mac needs neither: its files are in its folder on this Mac, Studio copies its recording into Dropbox, in Original files, by itself as soon as it is taken in, a session's too, and takes the Mac's copy away after its hand-off once Dropbox says it is uploaded. She does nothing for it. If the guide says its recording stays on this Mac, tell her so, and to ask Jason.
 
 1. At the first open of an episode on this Mac: in Finder, Control-click the episode's folder and choose Make available offline (`open` says where).
 2. When the finish is done and she has taken the hand-off in BRIMM Ops, and Dropbox shows the folder is up to date: in Finder, Control-click the episode's folder and choose Make online-only, to free space on her laptop.
