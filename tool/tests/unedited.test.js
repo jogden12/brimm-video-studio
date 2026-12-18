@@ -3653,6 +3653,34 @@ describe("an episode filed on a Mac with a drop folder of its own (Phase 3, L3)"
     }
     t.done();
   });
+  it("names a renamed copy of a video whose record a newer Studio wrote by its folder's day and Mac alone, as the library does, never by its folder's name", async () => {
+    const t = local();
+    const ANSWERED = { state: "answered", guess: null, seen: "", came: "camera", by: "Mac Studio", on: "Mac Studio", at: "2026-12-02T08:00:00-05:00", private: "no" };
+    // An answered video named for a client by its folder, whose record a newer Studio wrote: its label and gating are in a layout this Studio
+    // cannot read.
+    const newer = episodeAs(t, { id: "e-20261202-a1b2c3", name: "2026-12-02 ZZCLIENTZZ coaching edit (Mac Studio)", record: {
+      kind: "raw", answer: ANSWERED, label: "Video of 2 Dec, 10:00 (Mac Studio)", name: { text: "ZZCLIENTZZ coaching", placeholder: false },
+      video: { file: "ZZCLIENTZZ coaching.mov", bytes: "video".length, seconds: 120, recorded: "2026-12-02", recordedFrom: "video" }, imported: { on: "Mac Studio", at: "2026-12-02T10:00:00-05:00" }
+    } });
+    const file = recordFile(newer.folder, 1);
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), version: 99 }, null, 2) + "\n");
+    t.put("clip.mov");
+    const [r] = await uneditedFolder(t.drop, t.deps);
+    assert.deepEqual([r.ok, r.name, r.folder], [true, "clip.mov", undefined], t.logs.join("\n"));
+    assert.equal(r.held, "already imported as Video of 2026-12-02 (Mac Studio). It stays in the drop folder for you to delete.");
+    const [status] = duplicates(t);
+    assert.equal(status.held, r.held);
+    const settings = { ...t.deps.settings, import: "light", handoffVersion: 2 };
+    const said = [];
+    for (const command of ["episodes", "library"]) {
+      const code = await editMain([command], { home: t.home, build: { mode: "dev" }, settings, isWhole: () => true, say: (line) => said.push(line) });
+      assert.equal(code, 0, said.join("\n"));
+    }
+    for (const [what, text] of [["status", JSON.stringify(readStatusesIn([t.statuses]))], ["log", t.logs.join("\n")], ["episodes and library", said.join("\n")]]) {
+      assert.equal(text.includes("ZZCLIENTZZ"), false, `no folder's name in the ${what}: ${text}`);
+    }
+    t.done();
+  });
   it("imports a marked copy once, and spends the mark", async () => {
     const { t, renamed } = await imported();
     const ids = statSync(renamed);

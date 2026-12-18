@@ -15,7 +15,8 @@ import { isMedia } from "./lib.js";
 import { LATE_CHECK_MS, cloneFile, cloneIn, isWhole, lateCheck, onSameDisk, replaceIn, sameBytes, startsAlike, textWriter } from "./dropbox.js";
 import { RECORD_DIR, recordFile, conflictedCopies, conflictedOf, lastWritten, newEpisode, newId, localStamp, readEpisode, recordNumbers, writeEpisode, shownName } from "./episode.js";
 import { episodeFolderName, fileSafe } from "./names.js";
-import { episodeFolders, markOf as addAnywayMark, matchingEpisode, sessionHoldOf } from "./duplicates.js";
+import { episodeFolders, knownMacsOf, markOf as addAnywayMark, matchingEpisode, sessionHoldOf } from "./duplicates.js";
+import { nameOf } from "./library.js";
 import { putHereNow } from "./put-here.js";
 import { downloadsFolder, dropFolderOf, episodeFilesFolder, episodeWork, episodesFolder, importingFolder, pendingFolder, rootGone, runsFolder, sameFolder, seenFile, workFolder } from "./settings.js";
 // detached.js takes caffeinate and thisCheckout from here: each is used only when called, as kinds.js's are, so the cycle costs nothing at load.
@@ -630,8 +631,11 @@ export function holdWords(held, { gatedAs = (record) => (gated(record) ? shownNa
     library names it (spec 5.9): a gated record by its label, and so, by the one rule that holds an answered video as a session or is unsure of
     it (duplicates.js sessionHoldOf, as edit.js episodeAt and add.js ask it), a video held beside a session, or one that may be while a folder
     is set aside. A renamed copy brings in its episode's folder's name, which she never dropped and which may be a client's, so it fails closed
-    as the library does. `root` is the root of Episodes; `local` as holdWords'. */
-export function duplicateHoldWords(match, { root, local = false }) {
+    as the library does. A record a newer Studio wrote (`match.newer`) is named as the library and the sheet (add.js) name it: by its folder's day
+    and its Mac alone (library.js nameOf "unread", the Macs known by duplicates.js knownMacsOf), since its label and its gating are in a layout
+    this Studio cannot read. `root` is the root of Episodes; `machine` this Mac's name; `local` as holdWords'. */
+export function duplicateHoldWords(match, { root, machine = "", local = false }) {
+  if (match.newer) return holdWords({ name: nameOf({ kind: "unread", folder: match.name, knownMacs: knownMacsOf({ machine, root }, match.read) }), record: match.record }, { gatedAs: () => "", local });
   let links = null;
   const linked = () => (links = links || linksOf(root, { skip: match.skip }));
   const hold = sessionHoldOf({ records: match.records, newer: match.newer, folder: match.folder, linked });

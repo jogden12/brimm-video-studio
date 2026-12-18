@@ -747,7 +747,7 @@ async function workOn(file, deps) {
       // (`whole`) is for the dropped video alone.
       const match = mark ? null : matchingEpisode({ root: episode.root, bytes: statSync(file).size, seconds: facts.duration, whole: () => true });
       if (match && !match.unknown) {
-        const held = duplicateHoldWords(match, { root: episode.root, local: Boolean(episode.local) });
+        const held = duplicateHoldWords(match, { root: episode.root, machine: episode.machine, local: Boolean(episode.local) });
         progress.drop();
         hold(basename(file), dirname(file), deps, undefined, { held, label, duplicate: true, seconds: facts.duration });
         log(`${shown}: ${held}`);
