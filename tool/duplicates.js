@@ -137,6 +137,10 @@ export const MARK_MS = 86400000;
     device and inode, so no name or path is ever written) and `at` when it was marked, in milliseconds. */
 export const addAnywayFile = (home) => join(dirname(settingsFile(home)), "add-anyway.json");
 
+/** Whether a mark made at `at` still holds at `now`: for a day from when it was made, and not at all when it is dated after now, as a clock
+    set back would leave one, so that no mark outlives its day. */
+const holds = (at, now) => now >= at && now - at < MARK_MS;
+
 /** The marks in the marks file: none when it is not there or cannot be read. */
 function readMarks(home) {
   try {
@@ -164,14 +168,14 @@ function writeMarks(home, marks) {
 }
 
 /** Mark the file whose dropKey is `key` to be imported once though Episodes holds a copy of it ("Add it anyway"), at `now`. Marks older
-    than a day are dropped, and a key marked again is held once, from now. True when the mark is written. */
+    than a day, and any dated after now, are dropped, and a key marked again is held once, from now. True when the mark is written. */
 export function writeMark(home, key, { now = Date.now() } = {}) {
-  const marks = readMarks(home).filter((m) => m.key !== key && now - m.at < MARK_MS);
+  const marks = readMarks(home).filter((m) => m.key !== key && holds(m.at, now));
   return writeMarks(home, [...marks, { key, at: now }]);
 }
 
-/** The key of the file at `path` (dropKey of `stat`'s answer) when it was marked less than a day before `now`, else null. A file that
-    cannot be looked at has no mark. */
+/** The key of the file at `path` (dropKey of `stat`'s answer) when it was marked less than a day before `now`, and not after it, else null.
+    A file that cannot be looked at has no mark. */
 export function markOf(home, path, { now = Date.now(), stat = statSync } = {}) {
   let key;
   try {
@@ -179,7 +183,7 @@ export function markOf(home, path, { now = Date.now(), stat = statSync } = {}) {
   } catch (e) {
     return null;
   }
-  return readMarks(home).some((m) => m.key === key && now - m.at < MARK_MS) ? key : null;
+  return readMarks(home).some((m) => m.key === key && holds(m.at, now)) ? key : null;
 }
 
 /** Spend the mark `key`, once the import has taken its file: the next copy of it is held again. */

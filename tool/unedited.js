@@ -56,7 +56,7 @@ import { cameFrom, guessKind, labelFor, namesOf, numbered, seenLine, withoutName
 import { fingerprintOf, matchVersion } from "./versions.js";
 import { LEFT, leftAlone, sessionNotCleared } from "./gate.js";
 import { STUDIO_NAME } from "./name.js";
-import { readStatusesIn, importState, shownStep } from "./importing.js";
+import { readStatusesIn, removeStatusIn, importState, shownStep } from "./importing.js";
 import { markOf, matchingEpisode, spendMark } from "./duplicates.js";
 import { ORIGINALS_FOLDER, fileAt, filePlace, folderAt, keptOnAMac, notWholeHere, recordingAt } from "./where.js";
 import { putHereNow } from "./put-here.js";
@@ -720,6 +720,19 @@ async function workOn(file, deps) {
     // video she marked "Add it anyway" is imported, once.
     if (episode && !into && facts) {
       mark = markOf(episode.home, file, { now: (deps.clock || Date.now)() });
+      // This Mac's earlier hold of it as a copy goes once it is added anyway: a drop folder in Dropbox keeps the file after its import, for
+      // the late check, and its status would otherwise stay beside the episode it becomes. Not taking it away stops nothing.
+      if (mark) {
+        try {
+          for (const { status, folder } of readStatusesIn(statusReadFolders(episode))) {
+            if (!status || status.duplicate !== true || status.video !== basename(file) || status.machine !== episode.machine) continue;
+            if ((status.import || "") === importIdOf(arrived)) continue;
+            removeStatusIn(folder, status.video, episode.machine, status.import || "");
+          }
+        } catch (e) {
+          log(`${shown}: its earlier hold as a copy could not be taken away (${plain(String(e.code || e.message))}).`);
+        }
+      }
       const match = mark ? null : matchingEpisode({ root: episode.root, bytes: statSync(file).size, seconds: facts.duration });
       if (match && !match.unknown) {
         const held = holdWords({ name: match.name, record: match.record }, { local: Boolean(episode.local) });
