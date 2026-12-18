@@ -1,9 +1,11 @@
 // What the Add sheet and the adding rows show, from tool/studio-app/Sources/Adding.swift, asked through studio-check (library window
 // design 5.9, plan L2 Task 12): add.js look's line read into a sheet, the choices on it, the request it sends, the events add.js sends
 // back, the rows they make, what a drop is, when a drop may be looked at, where add.js runs from and what a quit during a copy asks.
-// Nothing here runs add.js: each line is a fixture in tests/fixtures/add/.
+// Nothing here runs add.js: each line is a fixture in tests/fixtures/add/, and AddClient.swift (Task 13) runs the stand-in
+// tests/stand-ins/add-echo.mjs in its place.
 import { before, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -228,5 +230,66 @@ describe("the Add sheet", { skip: noChecker }, () => {
   it("asks before quitting only while adding", () => {
     assert.equal(ask("add-quit", "", ["yes"]), "ask");
     assert.equal(ask("add-quit", "", ["no"]), "go");
+  });
+});
+
+describe("add.js as a child of the app", { skip: noChecker }, () => {
+  const ECHO = fileURLToPath(new URL("./stand-ins/add-echo.mjs", import.meta.url));
+  const SENTINEL = "ZZCLIENTZZ";
+  const REQUEST = JSON.stringify({
+    files: [
+      { index: 0, path: `/Users/sallie/Downloads/${SENTINEL} Talk.mov`, key: "1a2b3c", bytes: 310000000, how: "move", anyway: false },
+      { index: 1, path: `/Users/sallie/Desktop/${SENTINEL} Offer.mov`, key: "4d5e6f", bytes: 4200000000, how: "copy", anyway: false }
+    ]
+  });
+  const DONE_STOPPED = { event: "done", added: 0, failed: 0, stopped: true };
+
+  /** studio-check add-client on the stand-in, with `flags` after its arguments and the request on stdin, which must have ended 0. */
+  function client(flags) {
+    const ran = check("add-client", [process.execPath, ECHO, ...flags], { input: REQUEST, timeout: 20000 });
+    assert.equal(ran.status, 0, `studio-check add-client ended with ${ran.status}: ${ran.stderr}`);
+    // Whatever the child wrote on stderr is drained and dropped: nothing studio-check prints holds it.
+    assert.equal(ran.stdout.includes(SENTINEL), false, ran.stdout);
+    assert.equal(ran.stderr.includes(SENTINEL), false, ran.stderr);
+    return ran.json;
+  }
+
+  before(() => {
+    if (!noChecker) checkerPath();
+  });
+
+  it("reads lines as they come, and a cancel ends it with done stopped", () => {
+    // The stand-in itself does write the sentinel on stderr, so the client's silence below means something.
+    const alone = spawnSync(process.execPath, [ECHO], { input: `${REQUEST}\n`, encoding: "utf8", timeout: 20000 });
+    assert.equal(alone.status, 0);
+    assert.ok(alone.stderr.includes(SENTINEL));
+
+    // The cancel comes after the first line, so the run ends only if that line came before the end; the stand-in then sees its
+    // stdin close and says done stopped.
+    const ran = client(["--cancel-after", "1"]);
+    assert.equal(ran.started, true);
+    assert.equal(ran.code, 0);
+    const lines = ran.lines.map((line) => JSON.parse(line));
+    assert.deepEqual(
+      lines.slice(0, -1).map((line) => [line.event, line.index]),
+      [["progress", 0], ["progress", 1]]
+    );
+    assert.deepEqual(lines.at(-1), DONE_STOPPED);
+    assert.equal(ran.ends, 1);
+  });
+
+  it("stops the child with SIGTERM, and tells its end once", () => {
+    const ran = client(["--stop-after", "1"]);
+    assert.equal(ran.started, true);
+    // The stand-in has no SIGTERM handler, so the signal ends it: 128 plus 15.
+    assert.equal(ran.code, 143);
+    assert.equal(ran.lines.some((line) => JSON.parse(line).event === "done"), false);
+    assert.equal(ran.ends, 1);
+  });
+
+  it("says it did not start when the program cannot be run, and tells no end", () => {
+    const ran = check("add-client", ["/nonexistent/brimm-node", ECHO], { input: REQUEST, timeout: 20000 });
+    assert.equal(ran.status, 0, ran.stderr);
+    assert.deepEqual(ran.json, { started: false, lines: [], code: null, ends: 0 });
   });
 });
