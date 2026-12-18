@@ -1712,6 +1712,28 @@ describe("L3: the run's start owes what a hand-off or an import missed (oweMissi
     u.done();
   });
 
+  it("is made at the run's start: from is marked at the first run, and what a hand-off or an import missed after it is owed", async () => {
+    const t = world();
+    const drop = join(t.dir, "a drop folder of this test");
+    mkdirSync(drop, { recursive: true });
+    // The original checks are left out of these runs, so the pendings the run's start writes are seen as it wrote them.
+    const deps = { episode: { root: t.root, machine: STUDIO, home: t.home }, clock: () => t.now(), wait: async () => {}, keepAwake: () => {}, log: (line) => t.logs.push(line), notify: (text) => t.notices.push(text), isWhole: () => true, onlineOnly: () => true, readThrough: async () => {}, checks: { original: null } };
+    await filing.importEpisodes(drop, deps, async () => assert.fail("nothing is waiting"));
+    assert.equal(readOriginalsNote(t.home).from, t.now());
+    // Since then: a video moved and handed off, whose hand-off writer stopped before it owed its release; and a video imported, whose upload was not owed.
+    const AFTER = new Date(t.now() + 60 * 60 * 1000).toISOString();
+    const found = local(t, { record: { finished: { ...FINISHED("Pricing talk"), at: AFTER } } });
+    moveIt(t, found);
+    rmSync(join(pendingFolder(t.home), `original/${ID}.json`));
+    const later = local(t, { id: LATER_ID, name: LATER_FOLDER, stem: "Later talk", handoff: false, record: { imported: { on: STUDIO, at: AFTER }, label: "Video of 14 Oct, 10:00 (Mac Studio)" } });
+    t.logs = [];
+    await filing.importEpisodes(drop, deps, async () => assert.fail("nothing is waiting"));
+    assert.deepEqual([pendingOf(t, ID).stage, pendingOf(t, ID).owed], ["release", false]);
+    assert.deepEqual([pendingOf(t, LATER_ID).stage, pendingOf(t, LATER_ID).owed], ["upload", true]);
+    for (const one of [found, later]) assert.equal(count(t, `${nameIn(reread(one))}: its recording is noted to go into Original files.`), 1, t.logs.join("\n"));
+    t.done();
+  });
+
   it("writes from once, at the first run", () => {
     const t = world();
     assert.equal(readOriginalsNote(t.home).from, null);
@@ -1982,6 +2004,83 @@ describe("L3: the upload waits for Jason's word and for Dropbox, with one notice
     assert.deepEqual(t.notices, [ORIGINALS_WAIT.gone]);
     assert.equal(existsSync(join(found.video, FILE)), true);
     t.done();
+  });
+
+  it("makes no folder when the episode's folder goes between the look and the clone, or the put-back", () => {
+    const FOLDER_LATER = ": its check waits: its folder in Episodes cannot be read now. It is looked at again later.";
+    /** A rootGone that stays false, and takes the episode's folder away at its second ask: after step 1's look, at the look before the upload. */
+    const goesAway = (found) => {
+      let asks = 0;
+      return () => {
+        if ((asks += 1) === 2) rmSync(found.folder, { recursive: true, force: true });
+        return false;
+      };
+    };
+    // The move.
+    const t = world();
+    const found = local(t, { handoff: false });
+    oweUpload(t, found);
+    look(t, depsOf(t, { rootGone: goesAway(found) }));
+    assert.equal(existsSync(found.folder), false, "the episode's folder is not made again");
+    assert.ok(!t.clones.some(([, to]) => to === originalOf(found)));
+    const p = pendingOf(t);
+    assert.deepEqual([p.stage, p.owed, p.problem], ["upload", true, undefined]);
+    assert.equal(t.logs.filter((l) => l.endsWith(FOLDER_LATER)).length, 1, t.logs.join("\n"));
+    assert.equal(existsSync(join(found.video, FILE)), true);
+    t.done();
+    // The put-back of a copy Dropbox lost.
+    const u = world();
+    const other = local(u);
+    moveIt(u, other);
+    rmSync(originalOf(other));
+    const clones = u.clones.length;
+    u.advance(LATE_CHECK_MS);
+    look(u, depsOf(u, { rootGone: goesAway(other) }));
+    assert.equal(existsSync(other.folder), false, "the episode's folder is not made again");
+    assert.equal(u.clones.length, clones);
+    const q = pendingOf(u);
+    assert.deepEqual([q.stage, q.owed, q.problem], ["release", false, undefined]);
+    assert.equal(u.logs.filter((l) => l.endsWith(FOLDER_LATER)).length, 1, u.logs.join("\n"));
+    assert.equal(textOf(other.video, FILE), RECORDING);
+    u.done();
+  });
+
+  it("clears the notice's mark once a clone or a put-back is made, so that the next wait is told", () => {
+    const SECOND_ID = "e-20261014-dddddd";
+    const second = (t) => {
+      const found = local(t, { id: SECOND_ID, name: "2026-10-14 Second talk (Mac Studio)", stem: "Second talk", handoff: false, record: { label: "Video of 14 Oct, 10:00 (Mac Studio)" } });
+      oweUpload(t, found);
+      return found;
+    };
+    // The move: Dropbox is gone at the first look, back at the next, which clones.
+    const t = world();
+    const found = local(t, { handoff: false });
+    oweUpload(t, found);
+    look(t, depsOf(t, { rootGone: () => true }));
+    assert.equal(told(t).key, "gone");
+    look(t, depsOf(t));
+    assert.equal(textOf(originalOf(found)), RECORDING);
+    assert.equal(told(t), undefined);
+    // Dropbox goes again in the same run: the next upload's wait is told.
+    second(t);
+    look(t, depsOf(t, { rootGone: () => true }), SECOND_ID);
+    assert.deepEqual(t.notices, [ORIGINALS_WAIT.gone, ORIGINALS_WAIT.gone]);
+    t.done();
+    // The put-back: Dropbox is gone at the release's look, back at the next, which puts the lost copy back.
+    const u = world();
+    const other = local(u);
+    moveIt(u, other);
+    rmSync(originalOf(other));
+    u.advance(LATE_CHECK_MS);
+    look(u, depsOf(u, { rootGone: () => true }));
+    assert.equal(told(u).key, "gone");
+    look(u, depsOf(u, { uploaded: () => null }));
+    assert.equal(textOf(originalOf(other)), RECORDING);
+    assert.equal(told(u), undefined);
+    second(u);
+    look(u, depsOf(u, { rootGone: () => true }), SECOND_ID);
+    assert.deepEqual(u.notices, [ORIGINALS_WAIT.gone, ORIGINALS_WAIT.gone]);
+    u.done();
   });
 
   it("takes the clone away when Dropbox goes before the record write", () => {
