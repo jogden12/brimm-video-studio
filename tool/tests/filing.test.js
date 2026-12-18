@@ -7,6 +7,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ZOOM_HELD, holdsZoom } from "../filing.js";
 import { episodeMode, episodeKind, fileEpisode, fileId, findFolder, finishLate, commitOf, isGitCheckout, thisCheckout, importEpisodes, clearRuns, clearCrashes, heldBy, dueAt, lateCheckLockOf, takeLateCheckLock, releaseLateCheckLock, LOCK_AGAIN_MS } from "../filing.js";
 import { episodeWork } from "../settings.js";
 import { LATE_CHECK_MS } from "../dropbox.js";
@@ -644,6 +645,11 @@ describe("what the lead's review of PR 11 found in the runs' own folders", () =>
 
 describe("Zoom's files in a light drop folder, held until phase Z", () => {
   const HELD = "Zoom downloads are taken from a later version. Put this one in BRIMM VIDEO Transfer.";
+  it("exports the Zoom rule and its words", () => {
+    assert.equal(holdsZoom("GMT20261212-101500_Recording.mp4"), true);
+    assert.equal(holdsZoom("Talk.mov"), false);
+    assert.equal(ZOOM_HELD, HELD);
+  });
   /** A recording and the separate sound and picture of a meeting, as Zoom names them. */
   const ZOOM = ["GMT20261013-142933_Recording_gvo_1280x720.mp4", "audio1449382767.m4a", "video1449382767.mp4"];
   const bytesOf = (name) => Buffer.byteLength(`the bytes of ${name}`);
