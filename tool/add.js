@@ -15,7 +15,6 @@ import {
 } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
 import { promisify } from "node:util";
-import { chainUp, claudeAbove, processTable, readProcesses } from "./chain.js";
 import { dropKey } from "./drop-key.js";
 import { cloneFile, cloneIn, isWhole, readThrough } from "./dropbox.js";
 import { episodeIndex, knownMacsOf, sessionHoldOf, spendMark, writeMark } from "./duplicates.js";
@@ -33,6 +32,7 @@ import { isRunning, takeLock } from "./run.js";
 import { cloudFolder, downloadsFolder, dropFolderOf, isLocal, readSettings, runsFolder, settingsFile, workFolder } from "./settings.js";
 import { jsonLine, readerOf } from "./setup/protocol.js";
 import { trashCopy } from "./take-over-copies.js";
+import { underClaude } from "./under-claude.js";
 import { findPrograms } from "./unedited.js";
 
 /** Deeply frozen: no caller changes a line. */
@@ -1087,15 +1087,6 @@ function stopperOf() {
     }
   };
   return stop;
-}
-
-/** Whether add.js runs under Claude Code: `env`'s CLAUDECODE is "1", or a `claude` is above this process in its chain (chain.js), since a
-    command can take CLAUDECODE out of its own environment, as loosened.js lockLoosened asks. `deps.ps` and `deps.pid` are a test's stand-ins
-    for the process table and this process. */
-function underClaude(env, deps) {
-  if (env.CLAUDECODE === "1") return true;
-  const table = (deps.ps || readProcesses)();
-  return table !== null && claudeAbove(chainUp(processTable(table), deps.pid !== undefined ? deps.pid : process.pid)) !== null;
 }
 
 /** What `node add.js` does: resolves to its exit code. Only the app runs it.
