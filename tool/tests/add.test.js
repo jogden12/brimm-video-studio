@@ -369,7 +369,7 @@ describe("add: each video whole in the drop folder", () => {
     episodeOf(t, { id: "e-20261206-a10006", day: "06", bytes: 64, seconds: 48 });
     const src = t.put("downloads", "Talk.mov", 64);
     const note = look([src], t.ctx).lines[0].note;
-    assert.match(note, /^Already in your library as /);
+    assert.match(note, /^Already in your library as “.+”$/);
     const refused = await addOn(t, requestFor(t, [src]));
     assert.deepEqual(refused.events[0], { event: "failed", index: 0, code: "refused", words: note });
     assert.deepEqual(readdirSync(t.drop), []);

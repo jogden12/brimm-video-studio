@@ -99,7 +99,7 @@ describe("look: the sheet's lines", () => {
     assert.deepEqual(got.lines, [
       { place: "downloads", words: "From Downloads", detail: "1 video · 0:48 · 310 MB", note: "", how: "move", fixed: false, move: ADD_WORDS.moveNote.downloads, items: [0], duplicate: null, refused: false },
       { place: "dropbox", words: "From Dropbox", detail: "1 video · 4.2 GB · length when it's here", note: "Files in Dropbox are always copied.", how: "copy", fixed: true, move: "", items: [1], duplicate: null, refused: false },
-      { place: "dropbox", words: "From Dropbox", detail: "1 video", note: "Already in your library as Spring offer", how: "copy", fixed: true, move: "", items: [2], duplicate: { name: "Spring offer", show: offer.record.id }, refused: false }
+      { place: "dropbox", words: "From Dropbox", detail: "1 video", note: "Already in your library as “Spring offer”", how: "copy", fixed: true, move: "", items: [2], duplicate: { name: "Spring offer", show: offer.record.id }, refused: false }
     ]);
     // ffprobe read the length of each file whole on this Mac, never of the one Dropbox keeps online only.
     assert.deepEqual(t.probed.map(realOf).sort(), [realOf(downloads), realOf(copy)].sort());

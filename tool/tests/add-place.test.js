@@ -159,8 +159,8 @@ describe("ADD_WORDS: every line add.js can say", () => {
     // lookFailed's settings and internal are one line, so the lines are compared as sets.
     const lines = said(ADD_WORDS);
     assert.deepEqual([...new Set(lines)].sort(), [...new Set(WORDS.add)].sort());
-    // Each one is pending until Jason says it is the line, word for word.
-    for (const line of WORDS.add) assert.ok(WORDS.pending.includes(line), `"${line}" is pending`);
+    // Jason approved every one word for word (18 Dec 2026): none is pending.
+    assert.equal("pending" in WORDS, false);
   });
 
   it("gives each place its line, its Move, and each failure its words", () => {
@@ -173,7 +173,7 @@ describe("ADD_WORDS: every line add.js can say", () => {
     assert.equal(ADD_WORDS.count(3), "3 videos");
     assert.equal(ADD_WORDS.adding("1.2 of 4.2 GB"), "Adding · 1.2 of 4.2 GB");
     assert.equal(ADD_WORDS.bringing("1.2 of 4.2 GB"), "Bringing it from Dropbox · 1.2 of 4.2 GB");
-    assert.equal(ADD_WORDS.already("Spring offer"), "Already in your library as Spring offer");
+    assert.equal(ADD_WORDS.already("Spring offer"), "Already in your library as “Spring offer”");
     assert.ok(Object.isFrozen(ADD_WORDS) && Object.isFrozen(ADD_WORDS.places) && Object.isFrozen(ADD_WORDS.failed), "no caller changes a line");
   });
 });
