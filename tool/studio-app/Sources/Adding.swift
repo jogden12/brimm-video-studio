@@ -204,19 +204,15 @@ struct AddSheet {
     /// The sheet's button, for the videos that would be added.
     var button: String { LibraryWords.addTitle(count) }
 
-    /// The lines under the sheet's lines: the Move line of each place whose videos would be moved, once each, then the Copy line when
-    /// any would be copied.
+    /// The lines under the sheet's lines: the Move line of each place that offers Move on a line that would be added, once each,
+    /// whichever side is chosen (Jason, 18 Dec 2026), then the Copy line when any would be copied.
     func notes() -> [String] {
         var said: [String] = []
         var copies = false
         for line in look.lines.indices where counts(line) {
-            switch choice(line) {
-            case .move:
-                let words = look.lines[line].move
-                if !words.isEmpty && !said.contains(words) { said.append(words) }
-            case .copy:
-                copies = true
-            }
+            let given = look.lines[line]
+            if !given.fixed && !given.move.isEmpty && !said.contains(given.move) { said.append(given.move) }
+            if choice(line) == .copy { copies = true }
         }
         return copies ? said + [look.copy] : said
     }
