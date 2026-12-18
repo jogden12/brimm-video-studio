@@ -4,7 +4,8 @@
 // the real Downloads, Desktop, Dropbox, a drive, a drop folder, the Trash, ps or a program, which are stand-ins.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import fs, { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import { ADD_WORDS, addMain, look } from "../add.js";
@@ -131,6 +132,41 @@ async function watchedAbs(run, names, check = () => {}) {
   });
   return { result, seen };
 }
+
+/** Run `run`, writing down where every renameSync goes: gives { result, into }, `into` being each rename's destination, made absolute where
+    the call was made and its folder's real path (as watchedAbs makes a source's). watched (watched-fs.js) sees a rename by its source alone,
+    so a rename from outside Dropbox into it would pass by it unseen. fs is put back when the run ends, however it ends. */
+async function renamesInto(run) {
+  const real = fs.renameSync;
+  const into = [];
+  fs.renameSync = function (...args) {
+    if (typeof args[1] === "string") {
+      const at = resolve(process.cwd(), args[1]);
+      into.push(join(realOf(dirname(at)), basename(at)));
+    }
+    return real.apply(this, args);
+  };
+  syncBuiltinESMExports();
+  try {
+    return { result: await run(), into };
+  } finally {
+    fs.renameSync = real;
+    syncBuiltinESMExports();
+  }
+}
+
+/** fs's own rename and link, as they were when this file was loaded: a test's own change of the world, made while fs is watched, is not
+    seen as add.js's. */
+const FS = { renameSync: fs.renameSync, symlinkSync: fs.symlinkSync };
+
+/** Put the folder `dir` into the made-up Dropbox, and a link to it where it was: from now on, a path through `dir` is a path in Dropbox, the
+    same file by its device and inode. */
+const intoDropbox = (t, dir) => {
+  const to = join(t.dropboxFolder, `Moved ${basename(dir)}`);
+  FS.renameSync(dir, to);
+  FS.symlinkSync(to, dir);
+  return to;
+};
 
 describe("add: Move", () => {
   it("moves from Downloads by one rename, keeping the inode", async () => {
@@ -322,7 +358,84 @@ describe("add: Move", () => {
     assert.equal(readFileSync(src, "utf8"), "something else");
     assert.deepEqual(told(run)[0], { event: "added", index: 0, key: dropKey(lstatSync(join(t.drop, "Talk.mov"))), words: ADD_WORDS.addedKept });
     assert.equal(readFileSync(join(t.drop, "Talk.mov"), "utf8"), "drive bytes");
+
+    // The original gone between the copy and the Trash (deleted, or its drive ejected): it is not said to be still on the drive.
+    const t2 = addWorld();
+    const gone = t2.put("drive", "Talk.mov", "drive bytes");
+    const { result: run2 } = await watchedAbs(() => addOn(t2, requestFor(t2, [gone], { how: "move" })), ["renameSync"], (name, abs) => {
+      if (HALF.test(abs.split("/").at(-2) || "") && existsSync(gone)) unlinkSync(gone);
+    });
+    assert.deepEqual(t2.trashed, [], "nothing is there to go to the Trash");
+    assert.deepEqual(told(run2)[0], { event: "added", index: 0, key: dropKey(lstatSync(join(t2.drop, "Talk.mov"))), words: ADD_WORDS.added });
+    assert.equal(readFileSync(join(t2.drop, "Talk.mov"), "utf8"), "drive bytes");
     t.done();
+    t2.done();
+  });
+
+  it("asks of the file itself, at each step of a Move, whether it is in Dropbox", async () => {
+    // Each case puts the source's folder into Dropbox, a link to it left where it was, once look has placed the file elsewhere: so the
+    // line's own Dropbox refusal is passed, and only the check of the file itself is left to keep it.
+    const noDropbox = (dropbox) => (name, abs) => {
+      if (abs.startsWith(dropbox)) throw new Error(`${name} of a Dropbox path`);
+    };
+
+    // After the re-look and before anything is made (addOne): refused with the Dropbox note.
+    const a = addWorld();
+    const aDropbox = realOf(a.dropboxFolder);
+    const aSrc = a.put("downloads", "Sub/Talk.mov", "a talk");
+    const aFiles = requestFor(a, [aSrc]);
+    assert.equal(aFiles[0].how, "move");
+    let aMoved = null;
+    // ffprobe is the last thing the re-look asks of the file.
+    const run = (cmd, args) => {
+      const said = a.ctx.deps.run(cmd, args);
+      if (!aMoved) aMoved = intoDropbox(a, dirname(aSrc));
+      return said;
+    };
+    const { result: aRun, seen: aSeen } = await watchedAbs(() => addOn(a, aFiles, { deps: { run } }), REMOVERS, noDropbox(aDropbox));
+    assert.ok(aMoved, "the folder went into Dropbox during the re-look");
+    assert.deepEqual(told(aRun), [
+      { event: "failed", index: 0, code: "refused", words: ADD_WORDS.dropboxNote },
+      { event: "done", added: 0, failed: 1, stopped: false }
+    ]);
+    assert.deepEqual(aSeen.filter((c) => c.abs.startsWith(aDropbox)), []);
+    assert.equal(readFileSync(join(aMoved, "Talk.mov"), "utf8"), "a talk", "the file in Dropbox stays");
+    assert.deepEqual([a.trashed, readdirSync(a.drop)], [[], []]);
+    a.done();
+
+    // Inside the pin, just before the one rename (moveIn): not moved.
+    const b = addWorld();
+    const bDropbox = realOf(b.dropboxFolder);
+    const support = realOf(dirname(settingsFile(b.home)));
+    const bSrc = b.put("downloads", "Sub/Talk.mov", "a talk");
+    let bMoved = null;
+    const { result: bRun, seen: bSeen } = await watchedAbs(() => addOn(b, requestFor(b, [bSrc], { anyway: true })), REMOVERS, (name, abs) => {
+      // The mark's own write is the last step before the pin.
+      if (!bMoved && abs.startsWith(support)) bMoved = intoDropbox(b, dirname(bSrc));
+      noDropbox(bDropbox)(name, abs);
+    });
+    assert.ok(bMoved, "the folder went into Dropbox as the mark was written");
+    assert.deepEqual(told(bRun)[0], { event: "failed", index: 0, code: "changed", words: ADD_WORDS.failed.changed });
+    assert.deepEqual(bSeen.filter((c) => c.abs.startsWith(bDropbox)), []);
+    assert.equal(readFileSync(join(bMoved, "Talk.mov"), "utf8"), "a talk", "the file in Dropbox stays");
+    assert.deepEqual([b.trashed, readdirSync(b.drop)], [[], []]);
+    b.done();
+
+    // After the copy is in, just before the Trash (trashOriginal): the original is kept, and the row says so.
+    const c = addWorld();
+    const cDropbox = realOf(c.dropboxFolder);
+    const cSrc = c.put("drive", "Sub/Talk.mov", "drive bytes");
+    let cMoved = null;
+    const { result: cRun, seen: cSeen } = await watchedAbs(() => addOn(c, requestFor(c, [cSrc], { how: "move" })), REMOVERS, (name, abs) => {
+      noDropbox(cDropbox)(name, abs);
+      if (!cMoved && name === "renameSync" && HALF.test(abs.split("/").at(-2) || "")) cMoved = intoDropbox(c, dirname(cSrc));
+    });
+    assert.ok(cMoved, "the folder went into Dropbox as the copy was renamed in");
+    assert.deepEqual(told(cRun)[0], { event: "added", index: 0, key: dropKey(lstatSync(join(c.drop, "Talk.mov"))), words: ADD_WORDS.addedKept });
+    assert.deepEqual(cSeen.filter((one) => one.abs.startsWith(cDropbox)), []);
+    assert.deepEqual(c.trashed, [], "nothing in Dropbox goes to the Trash");
+    assert.equal(readFileSync(join(cMoved, "Talk.mov"), "utf8"), "drive bytes", "the file in Dropbox stays");
+    c.done();
   });
 
   it("moves from Downloads into a drop folder in Dropbox through cloneIn, then to the Trash", async () => {
@@ -340,10 +453,17 @@ describe("add: Move", () => {
       atTrash.push({ cloned: t.clonedIn.length, whole: existsSync(final) && readFileSync(final, "utf8") === "a talk" });
       return t.ctx.deps.trash(path);
     };
-    const { result: run, seen } = await watchedAbs(() => addOn(t, files, { deps: { trash } }), REMOVERS, (name, abs) => {
-      if (abs.startsWith(dropbox)) throw new Error(`${name} of a Dropbox path`);
-    });
+    const {
+      result: { result: run, seen },
+      into
+    } = await renamesInto(() =>
+      watchedAbs(() => addOn(t, files, { deps: { trash } }), REMOVERS, (name, abs) => {
+        if (abs.startsWith(dropbox)) throw new Error(`${name} of a Dropbox path`);
+      })
+    );
     assert.deepEqual(seen.filter((c) => c.abs.startsWith(dropbox)), [], "nothing in Dropbox is renamed or removed");
+    assert.ok(into.length > 0, "the renames were seen");
+    assert.deepEqual(into.filter((to) => to.startsWith(dropbox)), [], "no rename into the Dropbox folder");
     assert.deepEqual(t.clonedIn.map(([, to]) => to), [final], "the copy goes in through cloneIn");
     assert.deepEqual(atTrash, [{ cloned: 1, whole: true }], "the Trash comes once, after the clone is in and whole");
     assert.deepEqual(t.trashed, [srcReal]);
@@ -369,10 +489,16 @@ describe("add: Move", () => {
       paths.push(link);
       const before = snapshot(dropbox);
       for (const anyway of [false, true]) {
-        const { result: run, seen } = await watchedAbs(() => addOn(t, forged(t, paths, { anyway })), REMOVERS, (name, abs) => {
-          if (abs.startsWith(dropbox)) throw new Error(`${name} of a Dropbox path`);
-        });
+        const {
+          result: { result: run, seen },
+          into
+        } = await renamesInto(() =>
+          watchedAbs(() => addOn(t, forged(t, paths, { anyway })), REMOVERS, (name, abs) => {
+            if (abs.startsWith(dropbox)) throw new Error(`${name} of a Dropbox path`);
+          })
+        );
         assert.deepEqual(seen.filter((c) => c.abs.startsWith(dropbox)), [], `local ${local}, anyway ${anyway}`);
+        assert.deepEqual(into.filter((to) => to.startsWith(dropbox)), [], `no rename into the Dropbox folder: local ${local}, anyway ${anyway}`);
         assert.deepEqual(told(run).map((e) => [e.event, e.code]), [...paths.map(() => ["failed", "refused"]), ["done", undefined]], `local ${local}, anyway ${anyway}`);
       }
       assert.deepEqual(t.trashed, [], "nothing is put in the Trash");
