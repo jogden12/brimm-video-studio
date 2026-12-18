@@ -178,6 +178,12 @@ enum LibraryLog {
     static func ran(verb: String, seconds: Double, code: Int, status: Int) {
         libraryLogger.log("run \(verb, privacy: .public): \(seconds, format: .fixed(precision: 2), privacy: .public) s, code \(code, privacy: .public), exit \(status, privacy: .public)")
     }
+
+    /// One run of `add.js add` (design 5.9): how long it took, its code (addRunCode: done's counts and add.js's own failure codes,
+    /// never its words) and node's exit status (-1 when it could not be started; 3 when another add held adding.lock).
+    static func added(seconds: Double, code: String, status: Int) {
+        libraryLogger.log("add: \(seconds, format: .fixed(precision: 2), privacy: .public) s, \(code, privacy: .public), exit \(status, privacy: .public)")
+    }
 }
 
 // MARK: The folders it watches

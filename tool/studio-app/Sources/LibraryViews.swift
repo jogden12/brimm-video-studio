@@ -307,16 +307,20 @@ private enum ListItem {
     }
 }
 
-/// The list of the chosen view, under its Bodoni heading: its empty line, or its groups of rows. The window draws its own rows in a
+/// The list of the chosen view, under its Bodoni heading: its empty line, or its groups of rows. In In progress and All, the rows of
+/// the videos being added come first (design 5.9), and the empty line only when there are none. The window draws its own rows in a
 /// plain list, since the system's selection is rounded and every corner here is square.
 struct LibraryListPane: View {
     @ObservedObject var model: AppModel
     let shown: LibraryShown
 
     var body: some View {
+        let adding = ["progress", "all"].contains(model.chosenView)
+            ? addingShown(model.adding, list: model.libraryState.list, now: Date().timeIntervalSinceReferenceDate)
+            : []
         VStack(alignment: .leading, spacing: 0) {
             ViewHeading(words: shown.heading)
-            if let empty = shown.empty {
+            if let empty = shown.empty, adding.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(empty).font(LibraryFont.ui).foregroundColor(Brand.muted).fixedSize(horizontal: false, vertical: true)
                     if shown.offersDrop {
@@ -329,6 +333,12 @@ struct LibraryListPane: View {
             // The list follows the row ↑ and ↓ choose, so a row chosen off screen is scrolled to.
             ScrollViewReader { proxy in
                 List {
+                    ForEach(adding, id: \.id) { row in
+                        AddingRowView(model: model, row: row)
+                            .listRowInsets(EdgeInsets())
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                    }
                     ForEach(ListItem.of(shown), id: \.id) { item in
                         Group {
                             switch item {
@@ -427,6 +437,33 @@ private struct LibraryRowView: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .accessibilityAction { model.choose(key: row.key) }
+    }
+}
+
+/// A row of a video being added: a plain tile, its name ("a video of 310 MB", never a file's), its words (add.js's, "" until it says
+/// any), and Stop adding while it runs, which stops the whole run and the Adds waiting their turn. It is never chosen: it is no
+/// video of the library's yet. Rows are 64 high.
+private struct AddingRowView: View {
+    @ObservedObject var model: AppModel
+    let row: AddingRow
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Tile(tile: nil, chosen: false)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(row.name).font(LibraryFont.uiMedium).foregroundColor(Brand.text).lineLimit(1)
+                Text(row.words).font(LibraryFont.small).foregroundColor(Brand.muted).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if row.running {
+                LibraryButton(model: model, words: LibraryWords.stopAdding) { model.stopAdding() }
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 64)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(row.name)
     }
 }
 

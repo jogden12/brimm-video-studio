@@ -245,11 +245,12 @@ struct AddSheet {
 // MARK: What add sends back
 
 /// One event of `add.js add`, for the video at `index` of the look: its progress words, added (with the drop key of the file now in
-/// the drop folder, which is its library row's key), failed, or stopped, each with its words; and last, done, with its counts.
+/// the drop folder, which is its library row's key), failed (with add.js's own code, "room" or "changed", which the log keeps), or
+/// stopped, each with its words; and last, done, with its counts.
 enum AddEvent: Equatable {
     case progress(Int, String)
     case added(Int, String, String)
-    case failed(Int, String)
+    case failed(Int, String, code: String?)
     case stopped(Int, String)
     case done(added: Int, failed: Int, stopped: Bool)
 }
@@ -269,7 +270,10 @@ func readAddEvent(_ line: String) -> AddEvent? {
     case "added":
         guard let key = f.string("key") else { return nil }
         return .added(index, key, words)
-    case "failed": return .failed(index, words)
+    case "failed":
+        if f.isAbsent("code") { return .failed(index, words, code: nil) }
+        guard let code = f.string("code") else { return nil }
+        return .failed(index, words, code: code)
     case "stopped": return .stopped(index, words)
     default: return nil
     }
@@ -278,7 +282,8 @@ func readAddEvent(_ line: String) -> AddEvent? {
 // MARK: The rows while adding
 
 /// A row of a video being added: its item's index and name, its words ("" until add.js says any), the key of its library row once
-/// added, whether it is still running, and when it was added.
+/// added, whether it is still running, when it was added, and the run of `add.js add` it belongs to (the window counts them), since
+/// two runs' rows can have the same index.
 struct AddingRow: Equatable {
     let index: Int
     let name: String
@@ -286,6 +291,10 @@ struct AddingRow: Equatable {
     var key: String?
     var running: Bool
     var addedAt: Double?
+    var run = 0
+
+    /// The row's own id in the list: its run and its index, never a name or a place.
+    var id: String { "adding \(run) \(index)" }
 }
 
 /// A row for each video the sheet would add, made at once, before add.js says anything.
@@ -293,6 +302,73 @@ func addingRows(_ sheet: AddSheet) -> [AddingRow] {
     sheet.counted.compactMap { counted in
         sheet.look.items[counted.item].map { AddingRow(index: counted.item, name: $0.name, words: "", key: nil, running: true, addedAt: nil) }
     }
+}
+
+/// The rows of one run after add.js's `event`, at `now`: a row still running takes a progress's, a failure's or a stop's words, and an
+/// added one its words, its key and `now`; done ends the run (addingEnded). An event for a row that has ended, or for no row, changes
+/// nothing. The rows stay as many and in their order.
+func addingAfter(_ rows: [AddingRow], _ event: AddEvent, now: Double) -> [AddingRow] {
+    func change(_ index: Int, _ made: (inout AddingRow) -> Void) -> [AddingRow] {
+        rows.map { row in
+            guard row.index == index, row.running else { return row }
+            var changed = row
+            made(&changed)
+            return changed
+        }
+    }
+    switch event {
+    case .progress(let index, let words):
+        return change(index) { $0.words = words }
+    case .added(let index, let key, let words):
+        return change(index) { row in
+            row.words = words
+            row.key = key
+            row.running = false
+            row.addedAt = now
+        }
+    case .failed(let index, let words, _), .stopped(let index, let words):
+        return change(index) { row in
+            row.words = words
+            row.running = false
+        }
+    case .done:
+        return addingEnded(rows)
+    }
+}
+
+/// The rows of one run once it has ended, with done or without (add.js ended 3 for adding.lock, or was killed): each still running,
+/// begun or not, says "Stopped." (the plan's ruling F11), since no word of add.js will come for it now.
+func addingEnded(_ rows: [AddingRow]) -> [AddingRow] {
+    rows.map { row in
+        guard row.running else { return row }
+        var ended = row
+        ended.words = LibraryWords.stopped
+        ended.running = false
+        return ended
+    }
+}
+
+/// The code the log gives one run of `add.js add`, from its events: done's counts and whether it stopped, or "no done", then each
+/// failure's own code once, in the order they came. A code that is not a short word of small letters is "other": the log never holds
+/// add.js's words, a name or a path.
+func addRunCode(_ events: [AddEvent]) -> String {
+    var parts: [String] = []
+    if let done = events.lazy.compactMap({ event -> (Int, Int, Bool)? in
+        if case .done(let added, let failed, let stopped) = event { return (added, failed, stopped) }
+        return nil
+    }).first {
+        parts = ["added \(done.0)", "failed \(done.1)"] + (done.2 ? ["stopped"] : [])
+    } else {
+        parts = ["no done"]
+    }
+    var codes: [String] = []
+    for event in events {
+        guard case .failed(_, _, let given) = event, let given else { continue }
+        let plain = given.count <= 20 && !given.isEmpty && given.unicodeScalars.allSatisfy { $0.value >= 97 && $0.value <= 122 }
+        let code = plain ? given : "other"
+        if !codes.contains(code) { codes.append(code) }
+    }
+    return (parts + codes).joined(separator: ", ")
 }
 
 /// How long an added row stays when the library never lists it by its key, in seconds: a video held, or filed at once, may never be.

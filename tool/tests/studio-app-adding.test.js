@@ -512,8 +512,9 @@ describe("the Add sheet's view", () => {
     assert.match(showIt, /chosenKey = key/);
     assert.doesNotMatch(showIt, /AddClient|request\(\)|startAdding/);
     assert.match(member(text, "    func cancelSheet()"), /addSheet = nil/);
-    // Add closes the sheet and runs add.js add with the sheet's request, routed as look is.
-    const start = member(text, "    func startAdding()");
+    // Add closes the sheet and runs add.js add with the sheet's request, routed as look is: at once, or, while one runs, at its end
+    // (Task 16), through startAdd either way.
+    const start = `${member(text, "    func startAdding()")}\n${member(text, "    private func startAdd(")}`;
     assert.match(start, /sheet\.count > 0/);
     assert.match(start, /\.request\(\)/);
     assert.match(start, /addCommand\(app: app, dev: onDevMac, checkout: checkout, verb: \.add\)/);

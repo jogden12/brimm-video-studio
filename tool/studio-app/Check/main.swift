@@ -1286,10 +1286,14 @@ func checkAddingRows(_ args: [String]) -> Never {
     emit(addingRows(sheet).map(addingRowValue))
 }
 
-/// adding-shown <now>: stdin's first line is a JSON list of rows, as adding-rows prints them; a second line, when there is one, is
-/// `edit.js library`'s line. Prints the rows shown at `now`.
+/// adding-shown <now> [<at>]: stdin's first line is a JSON list of rows, as adding-rows prints them. Each line after it is taken in
+/// turn: one of add.js add's events goes through addingAfter at `at` (`now` when it is not given), and a line that holds an event
+/// it cannot read changes nothing; "end" is a run's end (addingEnded); any other is `edit.js library`'s line. Prints the rows shown at
+/// `now`.
 func checkAddingShown(_ args: [String]) -> Never {
-    guard let now = Double(exactly(1, args, "adding-shown")[0]) else { fail("\"\(args[0])\" is not a time.") }
+    guard (1...2).contains(args.count) else { fail("adding-shown takes <now> and maybe <at>, and was given \(args.count) words.") }
+    guard let now = Double(args[0]) else { fail("\"\(args[0])\" is not a time.") }
+    guard let at = args.count == 2 ? Double(args[1]) : now else { fail("\"\(args[1])\" is not a time.") }
     let lines = inputText()
     guard let first = lines.first, let given = (try? JSONSerialization.jsonObject(with: Data(first.utf8))) as? [[String: Any]] else {
         fail("adding-shown's first line is not a list of rows.")
@@ -1301,19 +1305,35 @@ func checkAddingShown(_ args: [String]) -> Never {
         }
         return AddingRow(index: index, name: name, words: words, key: f.string("key"), running: running, addedAt: f.double("addedAt"))
     }
+    var shown = rows
     var state = LibraryState()
-    if lines.count > 1 { state.take(readLibrary(lines[1])) }
-    emit(addingShown(rows, list: state.list, now: now).map(addingRowValue))
+    for line in lines.dropFirst() {
+        if line == "end" {
+            shown = addingEnded(shown)
+        } else if let object = objectOf(line), object["event"] != nil {
+            if let event = readAddEvent(line) { shown = addingAfter(shown, event, now: at) }
+        } else {
+            state.take(readLibrary(line))
+        }
+    }
+    emit(addingShown(shown, list: state.list, now: now).map(addingRowValue))
 }
 
-/// add-event: stdin is add.js add's lines. Prints each as { event, index, … } with its words, or null for a line that is no event.
+/// add-run-code: stdin is add.js add's lines. Prints the code the log gives that run (addRunCode), from the lines that are events.
+func checkAddRunCode(_ args: [String]) -> Never {
+    _ = exactly(0, args, "add-run-code")
+    emit(addRunCode(inputText().compactMap(readAddEvent)))
+}
+
+/// add-event: stdin is add.js add's lines. Prints each as { event, index, … } with its words (and a failure's code, or null), or null
+/// for a line that is no event.
 func checkAddEvent(_ args: [String]) -> Never {
     _ = exactly(0, args, "add-event")
     let events: [Any] = inputText().map { line in
         switch readAddEvent(line) {
         case .progress(let index, let words): return ["event": "progress", "index": index, "words": words]
         case .added(let index, let key, let words): return ["event": "added", "index": index, "key": key, "words": words]
-        case .failed(let index, let words): return ["event": "failed", "index": index, "words": words]
+        case .failed(let index, let words, let code): return ["event": "failed", "index": index, "code": code as Any? ?? NSNull(), "words": words]
         case .stopped(let index, let words): return ["event": "stopped", "index": index, "words": words]
         case .done(let added, let failed, let stopped): return ["event": "done", "added": added, "failed": failed, "stopped": stopped]
         case nil: return NSNull()
@@ -1491,6 +1511,7 @@ case "add-look": checkAddLook(rest)
 case "add-request": checkAddRequest(rest)
 case "adding-rows": checkAddingRows(rest)
 case "adding-shown": checkAddingShown(rest)
+case "add-run-code": checkAddRunCode(rest)
 case "add-event": checkAddEvent(rest)
 case "add-command": checkAddCommand(rest)
 case "drop-kind": checkDropKind(rest)

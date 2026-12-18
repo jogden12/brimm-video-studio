@@ -70,6 +70,8 @@ enum LibraryWords {
     static let lookFailed = "Couldn't look at these videos. Ask Jason."
     /// The button on a row while its video is being added.
     static let stopAdding = "Stop adding"
+    /// A row still running when its run of add.js ends: add.js's own line, said by the window for the rows it never reached.
+    static let stopped = "Stopped."
     /// The Videos menu's item, ⌘O, which opens the same panel as + Add videos.
     static let addVideosMenu = "Add videos…"
     /// What a quit asks while videos are being added: its title, its words and its two choices.

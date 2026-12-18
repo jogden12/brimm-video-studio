@@ -93,6 +93,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Whether AppKit was told .terminateLater and waits for its reply. A logout, a restart or a shutdown then waits for the run
     /// instead of being cancelled.
     private var replyOwed = false
+    /// Whether AppKit was told .terminateLater while videos were being added, and waits for adding to end (or for Stop and quit's
+    /// limit) before today's rule is asked.
+    private var addWaiting = false
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         let items = MenuChoices(
@@ -251,7 +254,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     // MARK: Quitting
 
-    /// Closing the window is quitting, by the same rule.
+    /// Closing the window is quitting, by the same rule: through applicationShouldTerminate, which asks first while videos are being
+    /// added.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         NSApp.terminate(nil)
         return false
@@ -264,8 +268,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// the common modes, so they still come. Once a quit has been asked, the model starts no new run. Where no run holds the quit, a
     /// check for updates is asked: none or installing quits; waiting ends the check first and quits once the marker is taken away;
     /// from Offered on, the quit waits on the updates page until nothing is at work, or until the update is skipped.
+    ///
+    /// First, while videos are being added (design 5.9), it asks: Stop and quit stops adding (add.js removes its own half-made copy)
+    /// and goes on when add.js has ended, or after cancelWaitLimit, when add.js is sent SIGTERM; Quit when done goes on when the last
+    /// Add, queued ones too, has ended. AppKit is told .terminateLater either way, so a logout waits too, and today's rule is asked
+    /// then (addingDone). Return is Quit when done's, so Return never stops a copy.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if mayQuit { return .terminateNow }
+        // A quit already waits for adding to end.
+        if addWaiting { return .terminateLater }
+        if addQuit(adding: model.isAdding) == .ask {
+            let alert = NSAlert()
+            alert.messageText = LibraryWords.quitTitle
+            alert.informativeText = LibraryWords.quitText
+            alert.addButton(withTitle: LibraryWords.quitStop)
+            alert.addButton(withTitle: LibraryWords.quitWait)
+            alert.buttons[0].keyEquivalent = ""
+            alert.buttons[1].keyEquivalent = "\r"
+            front()
+            let stop = alert.runModal() == .alertFirstButtonReturn
+            addWaiting = true
+            // No new Add starts from now on; those queued still run for Quit when done.
+            model.quitAsked()
+            model.onAddingDone = { [weak self] in self?.addingDone() }
+            if stop {
+                model.stopAdding()
+                DispatchQueue.main.asyncAfter(deadline: .now() + cancelWaitLimit) { [weak self] in self?.addWaitEnded() }
+            }
+            // Adding may have ended while the alert was up.
+            if !model.isAdding { DispatchQueue.main.async { [weak self] in self?.addingDone() } }
+            return .terminateLater
+        }
+        return quitByRule()
+    }
+
+    /// Today's rule for a quit, asked at once when no video is being added, and once adding has ended when one was.
+    private func quitByRule() -> NSApplication.TerminateReply {
         model.quitAsked()
         switch model.quit {
         case .now:
@@ -297,6 +335,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             model.notice = setupFinishing
             return .terminateLater
         }
+    }
+
+    /// Adding has ended, after a quit that waited for it: today's rule is asked, and AppKit, which waits, is given its reply now if
+    /// the rule says the app may end at once, and else when what the rule waits for has ended.
+    private func addingDone() {
+        guard addWaiting, !mayQuit else { return }
+        addWaiting = false
+        model.onAddingDone = nil
+        if quitByRule() == .terminateNow {
+            replyOwed = true
+            quitNow()
+        }
+    }
+
+    /// Stop and quit's limit is up and add.js has not ended: it is sent SIGTERM, which it takes as a stop, and the quit goes on.
+    private func addWaitEnded() {
+        guard addWaiting, !mayQuit else { return }
+        model.stopAddingNow()
+        addingDone()
     }
 
     /// The five seconds after a cancel are up: the app quits, unless the run has since reached the installer, which it then waits for.
