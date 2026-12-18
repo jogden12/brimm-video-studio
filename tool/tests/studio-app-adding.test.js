@@ -287,6 +287,22 @@ describe("add.js as a child of the app", { skip: noChecker }, () => {
     assert.equal(ran.ends, 1);
   });
 
+  it("writes a request bigger than a pipe's buffer off the main queue, so a child that never reads it can still be stopped", () => {
+    // About 1.5 MB, far past a pipe's 64 KB: written on the main queue, the write would block it, the first line would never be
+    // told, and the stop would never come.
+    const files = Array.from({ length: 10000 }, (_, index) => ({
+      index, path: `/Users/sallie/Downloads/Talk ${index}.mov`, key: `k${index}`, bytes: 310000000, how: "copy", anyway: false
+    }));
+    const big = JSON.stringify({ files });
+    assert.ok(big.length > 1000000);
+    const ran = check("add-client", [process.execPath, ECHO, "--deaf", "--stop-after", "1"], { input: big, timeout: 20000 });
+    assert.equal(ran.status, 0, `studio-check add-client ended with ${ran.status}: ${ran.stderr}`);
+    assert.equal(ran.json.started, true);
+    assert.deepEqual(ran.json.lines.map((line) => JSON.parse(line).event), ["progress"]);
+    assert.equal(ran.json.code, 143);
+    assert.equal(ran.json.ends, 1);
+  });
+
   it("says it did not start when the program cannot be run, and tells no end", () => {
     const ran = check("add-client", ["/nonexistent/brimm-node", ECHO], { input: REQUEST, timeout: 20000 });
     assert.equal(ran.status, 0, ran.stderr);
