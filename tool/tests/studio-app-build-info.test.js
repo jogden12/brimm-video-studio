@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildOf } from "../build.js";
 import { CHECK_FOR_UPDATES_URL } from "../edit.js";
-import { APP_NAME, BUNDLE_ID, FEED, MIN_MACOS, SUPPORT, URL_SCHEME, buildJson, infoPlist } from "../studio-app/build-info.js";
+import { APP_NAME, BUNDLE_ID, FEED, MIN_MACOS, SUPPORT, URL_SCHEME, VOLUME_USAGE, buildJson, infoPlist } from "../studio-app/build-info.js";
 
 const FILE = fileURLToPath(new URL("../studio-app/build-info.js", import.meta.url));
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
@@ -92,6 +92,72 @@ describe("build-info.js", () => {
       assert.equal(ran.status, 0, ran.stdout + ran.stderr);
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("the Info.plist says the app opens movies, as a viewer that is never the Mac's default player", { skip: process.platform !== "darwin" && "plutil is the Mac's" }, () => {
+    const root = mkdtempSync(join(tmpdir(), "build-info-"));
+    try {
+      const file = join(root, "Info.plist");
+      writeFileSync(file, infoPlist({ version: "1.0.0-beta.1", build: 3, icon: true, publicKey: KEY }));
+      const lint = spawnSync("/usr/bin/plutil", ["-lint", file], { encoding: "utf8" });
+      assert.equal(lint.status, 0, lint.stdout + lint.stderr);
+      const raw = (key) => {
+        const ran = spawnSync("/usr/bin/plutil", ["-extract", key, "raw", "-o", "-", file], { encoding: "utf8" });
+        assert.equal(ran.status, 0, `${key}: ${ran.stderr}`);
+        return ran.stdout.trim();
+      };
+      // One document type, and one content type in it.
+      assert.equal(raw("CFBundleDocumentTypes"), "1");
+      assert.equal(raw("CFBundleDocumentTypes.0.LSItemContentTypes"), "1");
+      assert.equal(raw("CFBundleDocumentTypes.0.CFBundleTypeName"), "Movie");
+      assert.equal(raw("CFBundleDocumentTypes.0.CFBundleTypeRole"), "Viewer");
+      assert.equal(raw("CFBundleDocumentTypes.0.LSHandlerRank"), "Alternate");
+      assert.equal(raw("CFBundleDocumentTypes.0.LSItemContentTypes.0"), "public.movie");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("the Info.plist asks for drives and network volumes in VOLUME_USAGE's words", { skip: process.platform !== "darwin" && "plutil is the Mac's" }, () => {
+    assert.equal(VOLUME_USAGE, "BRIMM Video Studio reads the videos you add from here, to copy them into your drop folder.");
+    const root = mkdtempSync(join(tmpdir(), "build-info-"));
+    try {
+      const file = join(root, "Info.plist");
+      writeFileSync(file, infoPlist({ version: "1.0.0-beta.1", build: 3, publicKey: KEY }));
+      const lint = spawnSync("/usr/bin/plutil", ["-lint", file], { encoding: "utf8" });
+      assert.equal(lint.status, 0, lint.stdout + lint.stderr);
+      for (const key of ["NSRemovableVolumesUsageDescription", "NSNetworkVolumesUsageDescription"]) {
+        const ran = spawnSync("/usr/bin/plutil", ["-extract", key, "raw", "-o", "-", file], { encoding: "utf8" });
+        assert.equal(ran.status, 0, `${key}: ${ran.stderr}`);
+        assert.equal(ran.stdout.replace(/\n$/, ""), VOLUME_USAGE, key);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("the volume questions are VOLUME_USAGE word for word, and the folder questions keep their own words", () => {
+    assert.equal(VOLUME_USAGE, "BRIMM Video Studio reads the videos you add from here, to copy them into your drop folder.");
+    for (const icon of [false, true]) {
+      const text = infoPlist({ version: "1.0.0-beta.1", build: 3, icon, publicKey: KEY });
+      for (const key of ["NSRemovableVolumesUsageDescription", "NSNetworkVolumesUsageDescription"]) {
+        assert.ok(entry(text, key).startsWith(`<key>${key}</key>\n\t<string>${VOLUME_USAGE}</string>\n`), key);
+      }
+      for (const key of ["NSDownloadsFolderUsageDescription", "NSDesktopFolderUsageDescription", "NSDocumentsFolderUsageDescription", "NSFileProviderDomainUsageDescription"]) {
+        assert.ok(entry(text, key).startsWith(`<key>${key}</key>\n\t<string>${USAGE}</string>\n`), key);
+      }
+    }
+  });
+
+  it("the app is never the Mac's owner or default for any file: no LSHandlerRank of Owner or Default", () => {
+    for (const icon of [false, true]) {
+      const text = infoPlist({ version: "1.0.0-beta.1", build: 3, icon, publicKey: KEY });
+      const ranks = [...text.matchAll(/<key>LSHandlerRank<\/key>\s*<string>([^<]*)<\/string>/g)].map((m) => m[1]);
+      assert.deepEqual(ranks, ["Alternate"]);
+      assert.ok(!/<string>\s*(Owner|Default)\s*<\/string>/.test(text), "Owner or Default appears as a value");
+      // The movie type, read as text, so it is held on Linux too.
+      assert.match(text.replace(/\s+/g, ""), /<key>CFBundleDocumentTypes<\/key><array><dict><key>CFBundleTypeName<\/key><string>Movie<\/string><key>CFBundleTypeRole<\/key><string>Viewer<\/string><key>LSHandlerRank<\/key><string>Alternate<\/string><key>LSItemContentTypes<\/key><array><string>public\.movie<\/string><\/array><\/dict><\/array>/);
     }
   });
 
