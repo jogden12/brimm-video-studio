@@ -32,6 +32,7 @@ import { accessLog, placeWordsOf } from "../access.js";
 import { UPDATING, UPDATING_HOLD_MS, markUpdating, updatingWaitedFile } from "../busy.js";
 import { NEWER_SAY } from "../build.js";
 import { episodeAs } from "./episodes.js";
+import { watched } from "./watched-fs.js";
 
 const FACTS = { duration: 23.423, width: 1280, height: 720, fps: "30000/1001", sound: true, soundStart: 0, device: { make: "", model: "" } };
 /** Where ffmpeg heard silence in the made-up recording. */
@@ -3511,6 +3512,22 @@ describe("an episode filed on a Mac with a drop folder of its own (Phase 3, L3)"
     assert.deepEqual(t.folders(), [FOLDER]);
     assert.equal(t.logs.some((line) => line.includes("ZZCLIENTZZ")), false, t.logs.join("\n"));
     t.done();
+  });
+  it("looks at Episodes once a run for all its duplicate holds, however many there are", async () => {
+    /** The times a run lists Episodes, with `n` renamed copies held. */
+    const listings = async (n) => {
+      const { t } = await imported();
+      for (let k = 1; k < n; k++) t.put(`Copy ${k} ZZCLIENTZZ.mov`);
+      await uneditedFolder(t.drop, t.deps);
+      assert.equal(duplicates(t).length, n, t.logs.join("\n"));
+      const { result, calls } = await watched(() => uneditedFolder(t.drop, t.deps), { names: ["readdirSync"] });
+      assert.equal(result.filter((r) => r.held).length, n, t.logs.join("\n"));
+      assert.equal(duplicates(t).length, n);
+      const count = calls.filter(({ path }) => path === t.episodes).length;
+      t.done();
+      return count;
+    };
+    assert.equal(await listings(3), await listings(1));
   });
   it("lets the duplicate hold go when the file leaves or changes size", async () => {
     const gone = await imported();

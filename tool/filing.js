@@ -15,7 +15,7 @@ import { isMedia } from "./lib.js";
 import { LATE_CHECK_MS, cloneFile, cloneIn, isWhole, lateCheck, onSameDisk, replaceIn, sameBytes, startsAlike, textWriter } from "./dropbox.js";
 import { RECORD_DIR, recordFile, conflictedCopies, conflictedOf, lastWritten, newEpisode, newId, localStamp, readEpisode, recordNumbers, writeEpisode, shownName } from "./episode.js";
 import { episodeFolderName, fileSafe } from "./names.js";
-import { episodeFolders, knownMacsOf, markOf as addAnywayMark, matchingEpisode, sessionHoldOf } from "./duplicates.js";
+import { episodeFolders, episodeIndex, knownMacsOf, markOf as addAnywayMark, sessionHoldOf } from "./duplicates.js";
 import { nameOf } from "./library.js";
 import { putHereNow } from "./put-here.js";
 import { downloadsFolder, dropFolderOf, episodeFilesFolder, episodeWork, episodesFolder, importingFolder, pendingFolder, rootGone, runsFolder, sameFolder, seenFile, workFolder } from "./settings.js";
@@ -1667,10 +1667,15 @@ export function hold(name, dir, deps, told = new Set(), { held = ZOOM_HELD, labe
     status for as long as the file is there at its size. A copy of a video Episodes holds (`duplicate`) is held so too while an episode
     still holds a video of its size and length (duplicates.js matchingEpisode, every record read as the import reads them), or what holds
     it cannot be told; once none does, as a same-name copy is looked at again on every run (heldBy, episodeHolding), its status goes, and
-    the next look imports it. No ffprobe is needed: the status keeps the length it was found by. Any other hold is looked at again. */
+    the next look imports it. No ffprobe is needed: the status keeps the length it was found by. Episodes is walked once a run, when the first
+    such hold is looked at, for all of them (duplicates.js episodeIndex). Any other hold is looked at again. */
 function releaseHeld(dir, deps) {
   const { episode, log = () => {} } = deps;
-  const stillHeld = (status) => matchingEpisode({ root: episode.root, bytes: status.bytes, seconds: Number.isFinite(status.seconds) ? status.seconds : null, whole: () => true }) !== null;
+  let index = null;
+  const stillHeld = (status) => {
+    index = index || episodeIndex({ root: episode.root, whole: () => true });
+    return index(status.bytes, Number.isFinite(status.seconds) ? status.seconds : null) !== null;
+  };
   releaseHolds(episode, (status) => {
     const size = statSync(join(dir, status.video), { throwIfNoEntry: false })?.size;
     if (size !== status.bytes) return false;
