@@ -145,7 +145,7 @@ describe("the stage table", () => {
   });
 
   it("uses only words in the approval list", () => {
-    assert.equal(APPROVAL.status, "L1 approved by Jason word for word, 17 Dec 2026; the lines in pending await his word");
+    assert.equal(APPROVAL.status, "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026");
     assert.ok(Array.isArray(APPROVAL.window));
     for (const id of Object.keys(STAGES)) {
       assert.ok(ENGINE.has(wordsOf(id)), `${id}'s words "${wordsOf(id)}" are in the approval list`);

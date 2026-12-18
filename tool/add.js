@@ -53,7 +53,7 @@ export const ADD_WORDS = frozen({
   count: (n) => (n === 1 ? "1 video" : `${n} videos`),
   lengthLater: "length when it's here",
   dropboxNote: "Files in Dropbox are always copied.",
-  already: (name) => `Already in your library as ${name}`,
+  already: (name) => `Already in your library as “${name}”`,
   // The import's own line, said where the import says it (filing.js), so it lives in one place (the plan's ruling F3).
   zoom: ZOOM_HELD,
   onlyVideos: "Only videos can be added.",
