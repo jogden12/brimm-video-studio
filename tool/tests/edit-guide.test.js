@@ -420,6 +420,31 @@ describe("guide, from the drop folders", () => {
     ]);
     t.done();
   });
+  it("leaves out a copy the import holds by its size and length, as it leaves out one an episode holds under its own name", async () => {
+    const t = setup();
+    const ALREADY = "already imported as 2026-10-20 Coaching call Jane Doe (Mac Studio). It stays in the drop folder for you to delete.";
+    // A copy found by its size and its length whatever its name (spec 5.9): the import held it, and its status says it is a duplicate.
+    dropIn(t, "Mac Studio", "Renamed copy.mov");
+    statusOf(t, { import: "d1", video: "Renamed copy.mov", label: "Video of 20 Oct, 14:40 (Mac Studio)", step: "Held", held: ALREADY, duplicate: true });
+    // A copy under its own name, held by its episode.
+    dropIn(t, "Mac Studio", "Filed.mov");
+    episodeAs(t, { ...VIDEOS.waiting, record: { ...VIDEOS.waiting.record, video: { file: "Filed.mov", bytes: 5, seconds: 120, recorded: "2026-10-20", recordedFrom: "import" } } });
+    // A Zoom download held by its status, which is no copy: still said.
+    dropIn(t, "Mac Studio", "GMT20261020-140000_Recording.mp4");
+    statusOf(t, { import: "d2", video: "GMT20261020-140000_Recording.mp4", label: "GMT20261020-140000_Recording", step: "Held", held: "Zoom downloads are taken from a later version. Put this one in BRIMM VIDEO Transfer." });
+    // Dropped again under the copy's name, longer: the hold was of the first, so this one is another recording, coming in.
+    dropIn(t, "Mac Studio", "Grown copy.mov", "a longer video");
+    statusOf(t, { import: "d3", video: "Grown copy.mov", label: "Video of 20 Oct, 14:45 (Mac Studio)", step: "Held", held: ALREADY, duplicate: true });
+    const r = await on(light(t), "guide");
+    assert.equal(r.code, 0);
+    assert.deepEqual(r.said.slice(0, 3), [DROP_LINE, "Under way:", '  Video of 20 Oct, 09:00 (Mac Studio) (aaaaaa): It is waiting for your answer. Say "what\'s waiting?" to see its card.']);
+    assert.deepEqual(r.said.slice(3).sort(), [
+      '  A video of 14 bytes: It is coming into your drop folder. Wait for the "Ready" notice.',
+      "  GMT20261020-140000_Recording: It is a Zoom download, and those go in Dropbox › The BRIMM DB › BRIMM VIDEO Transfer › Zoom Video Transfer. Move it there in Finder."
+    ]);
+    assert.doesNotMatch(r.said.join("\n"), /Renamed|Filed|14:40|already imported/);
+    t.done();
+  });
   it("tells apart two videos of one size with no label yet by when they came, and finds each by its name", async () => {
     const t = setup();
     const dir = join(t.root, "Drop", "Mac Studio");

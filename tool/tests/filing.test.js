@@ -793,6 +793,50 @@ describe("heldBy, for a video whose episode has a conflicted copy of its record"
   });
 });
 
+describe("heldBy, for a video marked to be added anyway (L2, spec 5.9)", () => {
+  const ZOOM = "GMT20261013-142933_Recording_gvo_1280x720.mp4";
+  const DUPLICATE = "already imported as Video of 13 Oct, 10:00 (Mac Studio) (3fa9c1). It stays in the drop folder for you to delete.";
+  /** A root whose Episodes holds Talk.mov at 5 bytes, imported on this Mac, and whose statuses `statuses` are written in Episodes/.importing. */
+  function world(statuses = []) {
+    const dir = mkdtempSync(join(tmpdir(), "brimm-anyway-"));
+    const root = join(dir, "BRIMM Video");
+    const folder = join(root, "Episodes", "2026-10-13 Talk (Mac Studio)");
+    mkdirSync(join(folder, "record"), { recursive: true });
+    const at = "2026-10-13T10:00:00-04:00";
+    // A video not yet answered, filed on this Mac, as a local import writes it: named by its label.
+    const answer = { state: "needs your answer", guess: null, seen: "", came: null, match: null };
+    const record = { ...newEpisode({ id: "e-20261013-3fa9c1", machine: "Mac Studio", at, video: { file: "Talk.mov", bytes: 5, seconds: 120, created: null }, kind: null, label: "Video of 13 Oct, 10:00 (Mac Studio)", answer, writer: { commit: "abc1234", on: "Mac Studio" } }), rev: 1, version: 6, local: { on: "Mac Studio" } };
+    writeFileSync(recordFile(folder, 1), recordText(record));
+    for (const status of statuses) writeStatusIn(importingFolder(root), { version: 1, machine: "Mac Studio", pid: process.pid, video: "Talk.mov", bytes: 5, seconds: null, at: new Date().toISOString(), ...status }, (to, text) => {
+      mkdirSync(dirname(to), { recursive: true });
+      writeFileSync(to, text);
+    });
+    return { root, done: () => rmSync(dir, { recursive: true, force: true }) };
+  }
+  it("honours a mark over a same-name copy too, never over a failed import", () => {
+    const same = world();
+    assert.equal(heldBy({ root: same.root, video: "Talk.mov", bytes: 5 }), DUPLICATE);
+    assert.equal(heldBy({ root: same.root, video: "Talk.mov", bytes: 5, anyway: true }), "");
+    same.done();
+    // A copy held by the import as a duplicate is let go by the mark, and held without it.
+    const duplicate = world([{ step: "Held", held: DUPLICATE, label: "Video of 13 Oct, 10:00 (Mac Studio) (2)", duplicate: true }]);
+    assert.equal(heldBy({ root: duplicate.root, video: "Talk.mov", bytes: 5 }), DUPLICATE);
+    assert.equal(heldBy({ root: duplicate.root, video: "Talk.mov", bytes: 5, anyway: true }), "");
+    duplicate.done();
+    // A failed import, a problem, an import running and a Zoom hold still hold the video, mark or no mark.
+    for (const [status, says] of [
+      [{ step: "Reading the sound", failed: "the transcriber stopped" }, /^its import failed on Mac Studio: the transcriber stopped\. /],
+      [{ step: "Late check", problem: "a copy is not the same" }, /^copied in, but Dropbox found a problem/],
+      [{ step: "Reading the sound" }, /^it is being imported on Mac Studio\.$/],
+      [{ step: "Held", held: ZOOM_HELD, label: "GMT20261013-142933_Recording" }, new RegExp(`^${ZOOM_HELD.replace(/\./g, "\\.")}$`)]
+    ]) {
+      const t = world([status]);
+      assert.match(heldBy({ root: t.root, video: "Talk.mov", bytes: 5, anyway: true }), says);
+      t.done();
+    }
+  });
+});
+
 describe("which commit a record names when the episode's checkout is made up", () => {
   it("is this checkout's commit, or the one given, never that of the path the episode names", () => {
     const dir = mkdtempSync(join(tmpdir(), "brimm-filing-"));

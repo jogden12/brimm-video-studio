@@ -15,7 +15,7 @@ import { isMedia } from "./lib.js";
 import { LATE_CHECK_MS, cloneFile, cloneIn, isWhole, lateCheck, onSameDisk, replaceIn, sameBytes, startsAlike, textWriter } from "./dropbox.js";
 import { RECORD_DIR, recordFile, conflictedCopies, conflictedOf, lastWritten, newEpisode, newId, localStamp, readEpisode, recordNumbers, writeEpisode, shownName } from "./episode.js";
 import { episodeFolderName, fileSafe } from "./names.js";
-import { episodeFolders } from "./duplicates.js";
+import { episodeFolders, markOf as addAnywayMark } from "./duplicates.js";
 import { putHereNow } from "./put-here.js";
 import { downloadsFolder, dropFolderOf, episodeFilesFolder, episodeWork, episodesFolder, importingFolder, pendingFolder, rootGone, runsFolder, sameFolder, seenFile, workFolder } from "./settings.js";
 // detached.js takes caffeinate and thisCheckout from here: each is used only when called, as kinds.js's are, so the cycle costs nothing at load.
@@ -533,20 +533,24 @@ export function statusReporter(inner, { folder, machine, video, bytes, importId 
     ffprobe has read the length, the name must match too, and two recordings of one name and one size to the byte are not
     met in practice. Matching the length as well would mean an ffprobe of every video in the drop folder at every run.
     `statusFolders` are the folders its statuses are read in (settings.js statusFoldersOf): this Mac's own and Episodes/.importing, where another Mac
-    may still write; Episodes/.importing alone when none is given. */
-export function heldBy({ root, statusFolders = [importingFolder(root)], video, bytes, now = Date.now(), gatedAs, local = false }) {
+    may still write; Episodes/.importing alone when none is given.
+    `anyway` is true for a file she marked "Add it anyway" (duplicates.js markOf, spec 5.9): no episode holds it then, and nor does a status
+    of the import's that held it as a copy of an episode's video (`duplicate`). An import that failed, a problem, an import running and a
+    Zoom download still hold it. */
+export function heldBy({ root, statusFolders = [importingFolder(root)], video, bytes, now = Date.now(), gatedAs, local = false, anyway = false }) {
   // A status that failed or found a problem says most, then one that says the video is held, then an episode that holds the
   // video, then an import running. A running import, and a hold, keep only a video of their own size: one dropped again under
   // the same name, as a corrected export, is another recording.
   const own = (status) => !["running", "held"].includes(importState(status, now)) || status.bytes === bytes;
-  const held = readStatusesIn(statusFolders, now).filter(({ status }) => status && status.video === video && holdsVideo(status, now) && own(status)).map(({ status }) => status);
+  const marked = (status) => anyway && status.duplicate === true;
+  const held = readStatusesIn(statusFolders, now).filter(({ status }) => status && status.video === video && holdsVideo(status, now) && own(status) && !marked(status)).map(({ status }) => status);
   const failed = held.find((status) => importState(status, now) === "failed");
   if (failed) return `its import failed on ${failed.machine}: ${String(failed.failed).replace(/\.$/, "")}. Say "try it again" to import it again.`;
   const problem = held.find((status) => importState(status, now) === "problem");
   if (problem) return `copied in, but Dropbox found a problem with a copy of it: ${String(problem.problem).replace(/\.$/, "")}.`;
   const left = held.find((status) => importState(status, now) === "held");
   if (left) return String(left.held);
-  const episode = episodeHolding({ root, video, bytes, gatedAs, local });
+  const episode = anyway ? "" : episodeHolding({ root, video, bytes, gatedAs, local });
   if (episode) return episode;
   if (held.length) return `it is being imported on ${held[0].machine}.`;
   return "";
@@ -606,9 +610,17 @@ function cannotTell(folder, read) {
     (holdingEpisode). "" when none does. The episode is named by its folder, but a video not yet answered, or a session, by its
     label and short id (shownName): its folder holds the file's name, which may be a client's. `gatedAs` gives the name of a
     record named so ("" for one named by its folder): edit.js gives one that names a video held as a session so too. */
-export function episodeHolding({ root, video, bytes, gatedAs = (record) => (gated(record) ? shownName(record) : ""), local = false }) {
+export function episodeHolding({ root, video, bytes, gatedAs, local = false }) {
   const held = holdingEpisode({ root, video, bytes });
   if (!held || held.unknown) return "";
+  return holdWords(held, { gatedAs, local });
+}
+
+/** Why the episode `held` ({ name, record }, as holdingEpisode or duplicates.js matchingEpisode gives it) holds a video in the drop folder, in
+    plain words: by its folder's name, or a video not yet answered, or a session, by its label and short id (`gatedAs`, as episodeHolding's).
+    A copy found by its name and one found by its size and length are said alike, so edit.js finds the name in both
+    (`/already imported as (.*?)\. It stays/`). `local` is true on a Mac with a drop folder of its own. */
+export function holdWords(held, { gatedAs = (record) => (gated(record) ? shownName(record) : ""), local = false } = {}) {
   const as = gatedAs(held.record);
   const stays = held.record.local || local ? "It stays in the drop folder for you to delete." : "It stays in the drop folder until Dropbox's check of its copies passes, or for a person to delete.";
   return `already imported as ${as ? withShortId(as, held.record) : held.name}. ${stays}`;
@@ -1612,33 +1624,36 @@ export const ZOOM_HELD = "Zoom downloads are taken from a later version. Put thi
     import asks, so a watched folder that is not this Mac's drop folder and the one-file command line never hold anything. */
 export const holdsZoom = (name) => isZoomName(name);
 
-/** Hold the video `name` in the drop folder `dir`: write the status that says why it is not imported, as a new file by the
-    rule, so that both Macs' `episodes` say it. Its label is its Zoom time alone (kinds.js zoomTimeOf), by which every command on
-    either Mac names it, and so does the log: a download renamed with a client's words after Zoom's own name is never named by
-    them. It is held whether or not the status could be written, and the log says so, once, when it could not. */
-function hold(name, dir, deps, told) {
+/** Hold the video `name` in the drop folder `dir`: write the status that says why it is not imported (`held`), as a new file by the
+    rule, so that both Macs' `episodes` say it. Its label (`label`) names it to every command on either Mac, and in the log: a Zoom
+    download's is its Zoom time alone (kinds.js zoomTimeOf), so one renamed with a client's words after Zoom's own name is never named by
+    them; a copy of a video Episodes already holds (`duplicate`, which its status says, spec 5.9) is named by the import's label. It is
+    held whether or not the status could be written, and the log says so, once, when it could not. Gives `held`. */
+export function hold(name, dir, deps, told = new Set(), { held = ZOOM_HELD, label = zoomTimeOf(name), duplicate = false } = {}) {
   const { episode, log = () => {}, clock = Date.now } = deps;
   const work = join(runsFolder(episode.home), `held-${process.pid}-${clock()}`);
   try {
     const bytes = statSync(join(dir, name), { throwIfNoEntry: false })?.size ?? 0;
-    writeStatusIn(statusWriteFolder(episode), { version: 1, machine: episode.machine, pid: process.pid, video: name, bytes, seconds: null, step: "Held", at: localStamp(new Date(clock())), held: ZOOM_HELD, label: zoomTimeOf(name) }, textWriter({ work, ...ruleOpts(deps) }));
+    writeStatusIn(statusWriteFolder(episode), { version: 1, machine: episode.machine, pid: process.pid, video: name, bytes, seconds: null, step: "Held", at: localStamp(new Date(clock())), held, label, ...(duplicate ? { duplicate: true } : {}) }, textWriter({ work, ...ruleOpts(deps) }));
   } catch (e) {
-    if (!told.has(`status:${name}`)) log(`${zoomTimeOf(name)}: its status could not be written (${String(withoutNames(e.message, namesOf(name), [zoomTimeOf(name)])).replace(/\.$/, "")}). It is held all the same.`);
+    if (!told.has(`status:${name}`)) log(`${label}: its status could not be written (${String(withoutNames(e.message, namesOf(name), [label])).replace(/\.$/, "")}). It is held all the same.`);
     told.add(`status:${name}`);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
-  return ZOOM_HELD;
+  return held;
 }
 
 /** Take away this Mac's status of each video it held that it holds no longer: the file has left the drop folder `dir`, as
-    when it is put in BRIMM VIDEO Transfer, or is another file of that name (its size is not the status's). */
+    when it is put in BRIMM VIDEO Transfer, or is another file of that name (its size is not the status's). A Zoom download, and a copy of
+    a video Episodes holds (`duplicate`), are held by their status for as long as the file is there at its size; any other hold is
+    looked at again. */
 function releaseHeld(dir, deps) {
   const { episode, log = () => {} } = deps;
   for (const { status, folder } of readStatusesIn(statusReadFolders(episode))) {
     if (!status || !status.held || status.machine !== episode.machine) continue;
     const size = statSync(join(dir, status.video), { throwIfNoEntry: false })?.size;
-    if (holdsZoom(status.video) && size === status.bytes) continue;
+    if ((holdsZoom(status.video) || status.duplicate === true) && size === status.bytes) continue;
     try {
       removeStatusIn(folder, status.video, episode.machine, status.import || "");
     } catch (e) {
@@ -1869,7 +1884,9 @@ export async function importEpisodes(dir, deps, importOne) {
       // and none to say failed.
       if (!statSync(join(dir, name), { throwIfNoEntry: false })) continue;
       const id = key(name);
-      let held = heldBy({ root: episode.root, statusFolders: statusReadFolders(episode), video: name, bytes: statSync(join(dir, name), { throwIfNoEntry: false })?.size ?? 0, local: Boolean(episode.local) });
+      // A file she marked "Add it anyway" in the last day is taken once though Episodes holds a copy of it (spec 5.9).
+      const anyway = Boolean(addAnywayMark(episode.home, join(dir, name), { now: clock() }));
+      let held = heldBy({ root: episode.root, statusFolders: statusReadFolders(episode), video: name, bytes: statSync(join(dir, name), { throwIfNoEntry: false })?.size ?? 0, local: Boolean(episode.local), anyway });
       // A light import takes no Zoom download yet: it is left in the folder, and its status says why.
       if (!held && holdsZoom(name)) held = hold(name, dir, deps, told);
       if (held) {
