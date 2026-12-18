@@ -1172,6 +1172,9 @@ describe("the window's code", () => {
     assert.match(second, /model\.dropped\(drop\)/);
     assert.match(second, /model\.startAdding\(\)/);
     assert.equal((pictures.match(/model\.startAdding\(\)/g) ?? []).length, 2);
+    // Each wait is met once: a published value already there when a wait begins is met at once, before the wait could be let go, so
+    // a sink that only lets itself go would draw and stop twice.
+    for (const wait of pictures.matchAll(/model\.\$(adds|addSheet)\b[^\n]*/g)) assert.match(wait[0], /\.first\(where: /, wait[0]);
     const app = codeOf(swiftSource("AppDelegate.swift"));
     assert.match(app, /LibraryPictures\(window: made, model: model\)/);
   });
