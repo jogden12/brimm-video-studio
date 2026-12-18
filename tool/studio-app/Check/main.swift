@@ -1372,6 +1372,52 @@ func checkAddQuit(_ args: [String]) -> Never {
     }
 }
 
+// MARK: AddClient.swift
+
+/// The client that add-client runs, kept here for the whole run.
+var addClient: AddClient?
+
+/// add-client <program> <arguments…> [--cancel-after <n> | --stop-after <n>]: starts the program through an AddClient with the
+/// checker's own environment, and with the checker's stdin, read to its end, as the request. At the n-th line it cancels (closes the
+/// child's stdin) or stops (SIGTERM) it. Half a second after the first end it prints { started, lines, code, ends }: the lines in
+/// the order they came, the end's status and how many ends came. When the program cannot be started it prints started false, no
+/// lines and a null code, half a second on, to show that no end came. The child's stderr is never printed.
+func checkAddClient(_ args: [String]) -> Never {
+    var words = atLeast(1, args, "add-client")
+    var after: (count: Int, stop: Bool)?
+    if words.count >= 3, ["--cancel-after", "--stop-after"].contains(words[words.count - 2]) {
+        guard let count = Int(words[words.count - 1]), count >= 1 else { fail("\"\(words[words.count - 1])\" is not a count of lines.") }
+        after = (count, words[words.count - 2] == "--stop-after")
+        words.removeLast(2)
+    }
+    let request = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    let client = AddClient(command: Command(program: words[0], arguments: Array(words.dropFirst())), environment: ProcessInfo.processInfo.environment)
+    var lines: [String] = []
+    var code: Int32?
+    var ends = 0
+    let report = { (started: Bool) in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            emit(["started": started, "lines": lines, "code": code.map { Int($0) } as Any? ?? NSNull(), "ends": ends])
+        }
+    }
+    client.onLine = { line in
+        lines.append(line)
+        guard let after, lines.count == after.count else { return }
+        if after.stop { client.stop() } else { client.cancel() }
+    }
+    client.onEnd = { status in
+        ends += 1
+        code = status
+        if ends == 1 { report(true) }
+    }
+    if client.start(request: request) {
+        addClient = client
+    } else {
+        report(false)
+    }
+    dispatchMain()
+}
+
 // MARK: The commands
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -1464,5 +1510,6 @@ case "add-command": checkAddCommand(rest)
 case "drop-kind": checkDropKind(rest)
 case "drop-ready": checkDropReady(rest)
 case "add-quit": checkAddQuit(rest)
+case "add-client": checkAddClient(rest)
 default: fail("studio-check does not know the command \"\(command)\".")
 }
