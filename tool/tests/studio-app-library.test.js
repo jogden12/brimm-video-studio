@@ -1110,6 +1110,40 @@ describe("the window's code", () => {
     assert.match(app, /if model\.fake/);
     assert.match(app, /LibraryPictures\(/);
   });
+
+  // Plan L2, Task 17 Step 1: the Add sheet's and the rows' pictures.
+  it("drops only the made-up paths of add/drop, under that folder, draws the sheet and progress's rows, and writes only library-pictures", () => {
+    const window = codeOf(swiftSource("LibraryWindow.swift"));
+    const pictures = window.slice(window.indexOf("final class LibraryPictures"));
+    assert.ok(pictures.length > 0 && window.includes("final class LibraryPictures"));
+    // The folders and files it names are these and no others: it reads the stand-in library's folder and add's, and writes
+    // library-pictures. Every other path it makes is a name joined to one of these.
+    const literal = [...pictures.matchAll(/appendingPathComponent\("([^"\\]*)"\)/g)].map((m) => m[1]);
+    assert.deepEqual([...new Set(literal)].sort(), ["add", "brimm-fake-engine", "library", "library-pictures"]);
+    const asked = [...pictures.matchAll(/\b(?:text|word)\((watched|added), "([^"]*)"\)/g)].map((m) => `${m[1]}/${m[2]}`);
+    assert.deepEqual([...new Set(asked)].sort(), ["added/drop", "added/scenario", "watched/picture", "watched/scenario"]);
+    assert.equal((pictures.match(/contentsOfFile:/g) ?? []).length, 1, "one reader, of a file it names");
+    // Its one write is a PNG into library-pictures; it removes, moves, copies and starts nothing.
+    assert.equal((pictures.match(/\.write\(to:/g) ?? []).length, 1);
+    assert.equal((pictures.match(/createDirectory\(/g) ?? []).length, 1);
+    assert.doesNotMatch(pictures, /removeItem|moveItem|copyItem|createFile|FileHandle|Process\(|NSWorkspace/);
+    // A line of add/drop is dropped only when it is a path under add's folder, with no "..": a real path is never sent.
+    assert.match(pictures, /standardizingPath/);
+    assert.match(pictures, /hasPrefix\(/);
+    assert.match(pictures, /"\.\."/);
+    // After the first look it drops them, draws the sheet the window holds, and for progress adds and draws the rows after the
+    // first event, in In progress, where the rows are.
+    assert.match(pictures, /model\.dropped\(/);
+    assert.match(pictures, /window\.attachedSheet/);
+    assert.match(pictures, /-sheet-\\\(appearance\)\.png/);
+    assert.match(pictures, /addScenario == "progress"/);
+    assert.match(pictures, /model\.choose\(view: "progress"\)/);
+    assert.match(pictures, /model\.startAdding\(\)/);
+    assert.match(pictures, /model\.\$adding/);
+    assert.match(pictures, /-rows-\\\(appearance\)\.png/);
+    const app = codeOf(swiftSource("AppDelegate.swift"));
+    assert.match(app, /LibraryPictures\(window: made, model: model\)/);
+  });
 });
 
 // --- Task 20, fix round 1: Space, the runs' limit, the choice's scroll and foot, the trail's step, the rows for VoiceOver, the look
