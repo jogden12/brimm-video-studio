@@ -4,7 +4,8 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { CHECKS, statusFault } from "../health-status.js";
-import { fleetFault, linesOf, proves, promoteOf, report, standing } from "../studio-app/fleet.js";
+import { WORD_SOON_DAYS, WORD_WORDS } from "../dropbox-word.js";
+import { fleetFault, linesOf, proves, promoteOf, report, standing, wordNote } from "../studio-app/fleet.js";
 
 /** A status file as a laptop on build 10 (1.4.0) writes it, before the advisory checks: the thirteen checks and no others. */
 const BUILD_10 = JSON.parse(readFileSync(new URL("./fixtures/status/build-10.json", import.meta.url), "utf8"));
@@ -201,5 +202,57 @@ describe("linesOf", () => {
     const r = report({ list: LIST, statuses: { "Sallie's laptop": { status: sallie() } }, items: ITEMS, shipped: SHIPPED, now: NOW, lowest: 1 });
     assert.equal(r.macs[0].tell, true);
     assert.deepEqual(linesOf(r), ["Jason's MacBook: quiet, no status file.", "Sallie's laptop: healthy, build 5.", "Build 6 waits for: an early Mac's report; the day after it was published (from 2026-12-08T13)."]);
+  });
+});
+
+describe("wordNote: Jason's Dropbox check, when it is due", () => {
+  const DAY = 86400000;
+  const GIVEN = "2026-12-08T12:00:00Z";
+  const word = (over = {}) => ({ word: { version: 1, given: true, aiOff: true, onlySallieAndJason: true, at: GIVEN, ...over } });
+  /** The time at which the word given at GIVEN has `left` days to run (it lapses 90 days after it was given). */
+  const leftOf = (left) => Date.parse(GIVEN) + (90 - left) * DAY;
+  it("begins WORD_SOON_DAYS days before it lapses", () => assert.equal(WORD_SOON_DAYS, 14));
+  it("says nothing with 20 days left, nor with a moment more than 14", () => {
+    assert.equal(wordNote(word(), leftOf(20)), null);
+    assert.equal(wordNote(word(), leftOf(14) - 1), null);
+    assert.equal(wordNote(word(), Date.parse(GIVEN)), null);
+  });
+  it("says how many days are left from 14 days, rounded up", () => {
+    assert.equal(wordNote(word(), leftOf(14)), "Note: Jason's Dropbox check lapses in 14 days.");
+    assert.equal(wordNote(word(), leftOf(14) + 1), "Note: Jason's Dropbox check lapses in 14 days.");
+    assert.equal(wordNote(word(), leftOf(13.5)), "Note: Jason's Dropbox check lapses in 14 days.");
+    assert.equal(wordNote(word(), leftOf(2)), "Note: Jason's Dropbox check lapses in 2 days.");
+    assert.equal(wordNote(word(), leftOf(14)), WORD_WORDS.noteSoon.replace("<n>", "14"));
+  });
+  it("says 1 day, not 1 days, with a day or less left", () => {
+    assert.equal(wordNote(word(), leftOf(1)), "Note: Jason's Dropbox check lapses in 1 day.");
+    assert.equal(wordNote(word(), leftOf(0.5)), WORD_WORDS.noteSoonOne);
+    assert.equal(wordNote(word(), leftOf(0) - 1), WORD_WORDS.noteSoonOne);
+  });
+  it("says it has lapsed from the moment it lapses", () => {
+    assert.equal(wordNote(word(), leftOf(0)), "Note: Jason's Dropbox check has lapsed; recordings stay on each Mac.");
+    assert.equal(wordNote(word(), leftOf(-200)), WORD_WORDS.noteLapsed);
+  });
+  it("says it has not been given when there is none, it was taken back, or it is not whole", () => {
+    const none = "Note: Jason's Dropbox check has not been given; recordings stay on each Mac.";
+    assert.equal(wordNote({ fault: "none" }, leftOf(20)), none);
+    assert.equal(wordNote({ word: { version: 1, given: false, at: GIVEN } }, leftOf(20)), none);
+    assert.equal(wordNote(word({ aiOff: false }), leftOf(20)), none);
+    assert.equal(wordNote(null, leftOf(20)), WORD_WORDS.noteNone);
+  });
+  it("says it has not been given when it can't be read here, has a conflicted copy beside it, or is from the future", () => {
+    assert.equal(wordNote({ fault: "unread" }, leftOf(20)), WORD_WORDS.noteNone);
+    assert.equal(wordNote({ fault: "conflicted" }, leftOf(20)), WORD_WORDS.noteNone);
+    assert.equal(wordNote(word(), Date.parse(GIVEN) - 1), WORD_WORDS.noteNone);
+  });
+});
+
+describe("linesOf with the word's note", () => {
+  it("puts the note on its own line after the Macs, before promotion's, and nothing for none", () => {
+    const statuses = { "Jason's MacBook": { status: status() }, "Sallie's laptop": { status: sallie() } };
+    const r = report({ list: LIST, statuses, items: ITEMS, shipped: SHIPPED, now: NOW, lowest: 1 });
+    assert.deepEqual(linesOf(r, { word: WORD_WORDS.noteNone }), ["Jason's MacBook: healthy, build 6.", "Sallie's laptop: healthy, build 5.", WORD_WORDS.noteNone, "Build 6 waits for: the day after it was published (from 2026-12-08T13)."]);
+    assert.deepEqual(linesOf(r, { word: null }), linesOf(r));
+    assert.deepEqual(linesOf(r, { word: WORD_WORDS.noteLapsed, shippedFault: "shipped.json cannot be read." }).slice(2), [WORD_WORDS.noteLapsed, "shipped.json in the releases folder cannot be used: shipped.json cannot be read."]);
   });
 });
