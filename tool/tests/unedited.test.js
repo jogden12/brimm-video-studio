@@ -3813,6 +3813,27 @@ describe("an episode filed on a Mac with a drop folder of its own (Phase 3, L3)"
     return end;
   };
   const HALF = /\.brimm-adding-/;
+  it("passes over a half-made folder in the drop folder: the import and the library run while it is there, and see nothing of it", async () => {
+    const t = local();
+    const before = await listed(t);
+    // What add.js leaves while it writes a file, of a run still running (this one), so that nothing sweeps it.
+    const half = join(t.drop, `.brimm-adding-${process.pid}-1`);
+    mkdirSync(half);
+    writeFileSync(join(half, "video.mov"), "x".repeat(64));
+    const results = await uneditedFolder(t.drop, t.deps);
+    const during = await listed(t);
+    assert.deepEqual(results, [], t.logs.join("\n"));
+    assert.deepEqual(existsSync(t.episodes) ? t.folders() : [], []);
+    assert.deepEqual(readStatusesIn([t.statuses]), []);
+    assert.equal(existsSync(seenFile(t.home)) ? HALF.test(readFileSync(seenFile(t.home), "utf8")) || readFileSync(seenFile(t.home), "utf8").includes("video.mov") : false, false);
+    // The disk's free space moves on its own; the rest is the same.
+    const shown = (line) => ({ ...JSON.parse(line), disk: null });
+    assert.deepEqual(shown(during), shown(before), "no row, and the drop box counts what it counted");
+    assert.deepEqual([shown(during).drop.waiting, shown(during).videos], [0, []]);
+    assert.equal(t.logs.some((line) => HALF.test(line) || line.includes("video.mov")), false, t.logs.join("\n"));
+    assert.deepEqual([readdirSync(t.drop), readdirSync(half)], [[basename(half)], ["video.mov"]], "and it is left as it was");
+    t.done();
+  });
   for (const [place, how, half] of [["downloads", "move", false], ["dropbox", "copy", true], ["drive", "copy", true]]) {
     it(`ends as today's import does: ${place}`, async () => {
       const t = local();
