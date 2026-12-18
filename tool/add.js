@@ -16,7 +16,7 @@ import { promisify } from "node:util";
 import { chainUp, claudeAbove, processTable, readProcesses } from "./chain.js";
 import { dropKey } from "./drop-key.js";
 import { cloneFile, cloneIn, isWhole, readThrough } from "./dropbox.js";
-import { matchingEpisode, sessionHoldOf, writeMark } from "./duplicates.js";
+import { matchingEpisode, sessionHoldOf, spendMark, writeMark } from "./duplicates.js";
 import { ZOOM_HELD, holdsZoom } from "./filing.js";
 import { linksOf } from "./finish.js";
 import { homeRefusal, studioHome } from "./home.js";
@@ -540,18 +540,31 @@ async function addOne(file, run) {
   const every = deps.progressBytes || PROGRESS_BYTES;
   let saidAt = -1;
   let saidWords = "";
+  let saidSay = null;
+  /** Say how far `say`'s step has got, at most every `every` bytes: a new step's words (a copy after Dropbox brought the file down), or
+      progress that went back (a copy that starts after a read), are said at once. */
   const tell = (done, say, force = false) => {
     const at = Math.max(0, Math.min(done, file.bytes));
     const words = say(partWords(at, file.bytes));
     if (at === saidAt && words === saidWords) return;
-    if (!force && saidAt >= 0 && at < file.bytes && at - saidAt < every) return;
-    [saidAt, saidWords] = [at, words];
+    const fresh = say !== saidSay || at < saidAt;
+    if (!force && !fresh && saidAt >= 0 && at < file.bytes && at - saidAt < every) return;
+    [saidAt, saidWords, saidSay] = [at, words, say];
     emit({ event: "progress", index, done: at, total: file.bytes, words });
   };
 
   // 3. Room, before a reader starts or a byte is written: a clone of a whole file on the drop folder's own disk needs none.
-  const here = whole(real);
-  if (!(here && sameDisk()) && !roomy()) return failed("room");
+  // The original gone as its disk is looked at has changed; any other error the system gives is the drop folder's.
+  let here;
+  let room;
+  try {
+    here = whole(real);
+    room = (here && sameDisk()) || roomy();
+  } catch (e) {
+    if (!coded(e)) throw e;
+    return failed(existsSync(real) ? "drop" : "changed");
+  }
+  if (!room) return failed("room");
   tell(0, here || !fromDropbox ? ADD_WORDS.adding : ADD_WORDS.bringing);
 
   // 4. A file not whole here is read through first: Dropbox brings it down, with its own words; any other is being added.
@@ -679,7 +692,12 @@ async function addOne(file, run) {
     let key;
     if (run.local) {
       // 8. Added anyway: the mark, on the made file's own inode, which the rename keeps, before the import can see it.
-      if (file.anyway) writeMark(run.home, dropKey(made), { now });
+      // A mark that can't be written fails the file now, while nothing has entered the drop folder: added without it, the import would
+      // hold it as a copy, and "Add it anyway" would have done nothing.
+      if (file.anyway && !writeMark(run.home, dropKey(made), { now })) {
+        cleanUp();
+        return failed("drop");
+      }
       // 9. Renamed in under the first free name, and the empty half-made folder removed.
       into(() => {
         checkHalf(half);
@@ -707,17 +725,37 @@ async function addOne(file, run) {
         checkHalf(half);
         checkMade(to(), idOf(made));
       });
+      // The mark is keyed by the clone's inode, which only the clone gives, and nothing is ever removed from Dropbox: so that the marks
+      // file is known to take a mark before anything is cloned in, the work copy's own key is marked first, and spent once the clone's is.
+      const workKey = dropKey(made);
+      if (file.anyway && !writeMark(run.home, workKey, { now })) {
+        cleanUp();
+        return failed("drop");
+      }
       const at = join(drop.dir, free);
-      (deps.cloneIn || cloneIn)(join(base.dir, to()), at);
+      try {
+        (deps.cloneIn || cloneIn)(join(base.dir, to()), at);
+      } catch (e) {
+        // cloneIn says why in its own words, with no code, and leaves nothing under the name: the drop folder's failure.
+        if (file.anyway) spendMark(run.home, workKey);
+        cleanUp();
+        return failed("drop");
+      }
       key = dropKey(lstatSync(at));
-      if (file.anyway) writeMark(run.home, key, { now });
+      const marked = !file.anyway || writeMark(run.home, key, { now });
+      if (file.anyway) spendMark(run.home, workKey);
       cleanUp();
+      // The clone is in, and stays (nothing is removed from Dropbox), but unmarked the import holds it as a copy: not added as asked.
+      if (!marked) return failed("drop");
     }
     emit({ event: "added", index, key, words: ADD_WORDS.added });
     return "added";
   } catch (e) {
     cleanUp();
-    return failed(e?.code === "ENOSPC" ? "room" : "drop");
+    // A fault of Studio's own is no drop folder's: it ends the run (addMain ends 1), so it is not hidden behind a line that isn't true.
+    if (!coded(e)) throw e;
+    // Every other error the system gave is the drop folder's, freeName's EEXIST among them (all 99 names taken), which has no line of its own.
+    return failed(e.code === "ENOSPC" ? "room" : "drop");
   }
 }
 
@@ -733,7 +771,16 @@ export async function addFiles(request, ctx, { emit, stopping = () => false } = 
   const alive = deps.isRunning || isRunning;
   const lock = join(dirname(settingsFile(home)), "adding.lock");
   mkdirSync(dirname(lock), { recursive: true });
-  if (takeLock(lock, alive)) throw fault(BUSY);
+  if (takeLock(lock, alive)) {
+    // BUSY only when another add, still running, holds the lock; a lock that can't be written at all is no other add's, and ends 1.
+    let pid = 0;
+    try {
+      pid = Number(readFileSync(lock, "utf8")) || 0;
+    } catch (e) {
+      if (!coded(e)) throw e;
+    }
+    throw pid && alive(pid) ? fault(BUSY) : new Error("adding.lock could not be taken");
+  }
   let n = 0;
   const run = { ctx, deps, emit, stopping, home, alive, local: isLocal(settings), drop: null, work: null, next: () => (n += 1) };
   run.workFolder = () => {
