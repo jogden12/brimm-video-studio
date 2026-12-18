@@ -3,6 +3,7 @@
 // toolbar cannot reach an AppKit window's title bar, so the title bar is an NSToolbar whose items host small SwiftUI views in the
 // brand's styles. The brand test reads this file: the window's bans hold for every line put in it.
 import AppKit
+import Combine
 import CoreServices
 import SwiftUI
 import os
@@ -273,51 +274,118 @@ final class LibraryKeys {
 
 // MARK: The stand-in's pictures
 
-/// The stand-in build's picture of the library (plan Task 21), made only when a stand-in build is asked for one: its folder
+/// The stand-in build's picture of the library (plan L1 Task 21), made only when a stand-in build is asked for one: its folder
 /// <TMPDIR>/brimm-fake-engine/library holds `picture`, "light" or "dark". The window then takes that appearance, and once its first look
 /// has ended, whatever it read, and the panes have been drawn, its whole frame is drawn into
 /// <TMPDIR>/brimm-fake-engine/library-pictures/<scenario>-<light|dark>.png: beside the watched folder, never in it, so that a picture
 /// starts no look.
+///
+/// The Add sheet's pictures (plan L2 Task 17): when <TMPDIR>/brimm-fake-engine/add/drop is there too, its lines, made-up paths under
+/// that add folder (a line that is not is passed over), are dropped on the window after its first look, in place of the library's
+/// picture. The stand-in add.js answers them by its own scenario, add/scenario, and never looks at a path. Once the sheet is up, the
+/// sheet alone is drawn into library-pictures/<add scenario>-sheet-<light|dark>.png; for `progress`, In progress is chosen, Add is
+/// chosen, and after add.js's first event the window is drawn into library-pictures/progress-rows-<light|dark>.png.
 final class LibraryPictures {
     private let window: NSWindow
+    private let model: AppModel
     private let folder: String
     private let appearance: String
     private let scenario: String
+    /// add/drop's made-up paths, nil when it is not there, and add's scenario.
+    private let drop: [String]?
+    private let addScenario: String
     private var asked = false
+    private var watching: [AnyCancellable] = []
 
     /// Nil unless a picture is asked for; the window then takes the appearance asked.
-    init?(window: NSWindow, temp: String = NSTemporaryDirectory()) {
+    init?(window: NSWindow, model: AppModel, temp: String = NSTemporaryDirectory()) {
         let folder = (temp as NSString).appendingPathComponent("brimm-fake-engine")
         let watched = (folder as NSString).appendingPathComponent("library")
-        let word = { (name: String) in
-            (try? String(contentsOfFile: (watched as NSString).appendingPathComponent(name), encoding: .utf8))?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+        let added = (folder as NSString).appendingPathComponent("add")
+        let text = { (dir: String, name: String) in
+            try? String(contentsOfFile: (dir as NSString).appendingPathComponent(name), encoding: .utf8)
         }
-        guard let appearance = word("picture"), appearance == "light" || appearance == "dark" else { return nil }
-        let named = word("scenario") ?? ""
-        let plain = !named.isEmpty && named.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" }
+        let word = { (dir: String, name: String) in text(dir, name)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard let appearance = word(watched, "picture"), appearance == "light" || appearance == "dark" else { return nil }
         self.window = window
+        self.model = model
         self.folder = folder
         self.appearance = appearance
-        self.scenario = plain ? named : "layout-a"
+        self.scenario = Self.plain(word(watched, "scenario")) ?? "layout-a"
+        self.drop = text(added, "drop").map { Self.madeUp($0, under: added) }
+        self.addScenario = Self.plain(word(added, "scenario")) ?? "mixed"
         NSApp.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua)
     }
 
-    /// The first look has ended: the picture is drawn a moment later, once SwiftUI has drawn what it read.
+    /// `named` when it is a plain name (a to z, 0 to 9 and "-"), else nil.
+    private static func plain(_ named: String?) -> String? {
+        guard let named, !named.isEmpty,
+            named.unicodeScalars.allSatisfy({ ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" })
+        else { return nil }
+        return named
+    }
+
+    /// The lines of `text` that are paths under `folder`, with no "..": only the made-up paths a picture's drop is written with.
+    private static func madeUp(_ text: String, under folder: String) -> [String] {
+        let top = (folder as NSString).standardizingPath + "/"
+        return text.split(separator: "\n").map { String($0) }.filter { line in
+            !line.split(separator: "/").contains("..") && (line as NSString).standardizingPath.hasPrefix(top)
+        }
+    }
+
+    /// The first look has ended: the picture is drawn a moment later, once SwiftUI has drawn what it read; or, with a drop to make,
+    /// the drop is made.
     func looked() {
         guard !asked else { return }
         asked = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.draw() }
+        guard let drop else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self else { return }
+                drawWindow(as: "\(scenario)-\(appearance).png")
+            }
+            return
+        }
+        // Each published value comes before it is set, so the value given is the one used. The sheet is drawn once, a moment after
+        // it is up.
+        model.$addSheet.sink { [weak self] sheet in
+            guard let self, sheet != nil else { return }
+            self.watching.removeAll()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.drawSheet() }
+        }.store(in: &watching)
+        model.dropped(drop)
     }
 
-    private func draw() {
+    /// The sheet the window holds, alone; then, for progress, the Add that makes its rows.
+    private func drawSheet() {
+        guard let sheet = window.attachedSheet, let frame = sheet.contentView?.superview else { return }
+        write(frame, as: "\(addScenario)-sheet-\(appearance).png")
+        guard addScenario == "progress" else { return }
+        model.choose(view: "progress")
+        model.$adding.sink { [weak self] rows in
+            guard let self, rows.contains(where: { !$0.words.isEmpty }) else { return }
+            self.watching.removeAll()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                guard let self else { return }
+                drawWindow(as: "\(addScenario)-rows-\(appearance).png")
+            }
+        }.store(in: &watching)
+        model.startAdding()
+    }
+
+    /// The window's whole frame, as a PNG named `name` in library-pictures.
+    private func drawWindow(as name: String) {
         guard let frame = window.contentView?.superview else { return }
-        let bounds = frame.bounds
-        guard let picture = frame.bitmapImageRepForCachingDisplay(in: bounds) else { return }
-        frame.cacheDisplay(in: bounds, to: picture)
+        write(frame, as: name)
+    }
+
+    /// `view`'s whole frame, as a PNG named `name` in library-pictures.
+    private func write(_ view: NSView, as name: String) {
+        let bounds = view.bounds
+        guard let picture = view.bitmapImageRepForCachingDisplay(in: bounds) else { return }
+        view.cacheDisplay(in: bounds, to: picture)
         guard let png = picture.representation(using: .png, properties: [:]) else { return }
         let out = (folder as NSString).appendingPathComponent("library-pictures")
         try? FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
-        try? png.write(to: URL(fileURLWithPath: (out as NSString).appendingPathComponent("\(scenario)-\(appearance).png")))
+        try? png.write(to: URL(fileURLWithPath: (out as NSString).appendingPathComponent(name)))
     }
 }

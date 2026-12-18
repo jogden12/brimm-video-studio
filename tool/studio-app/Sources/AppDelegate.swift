@@ -138,7 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.$libraryState.sink { [weak self] state in self?.libraryWatch.watch(state.list?.watch ?? []) }.store(in: &watching)
         libraryKeys = LibraryKeys(model: model, window: made)
         if model.fake {
-            pictures = LibraryPictures(window: made)
+            pictures = LibraryPictures(window: made, model: model)
             model.onLooked = { [weak self] in self?.pictures?.looked() }
         }
     }
