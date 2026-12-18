@@ -284,8 +284,9 @@ final class LibraryKeys {
 /// that add folder (a line that is not is passed over), are dropped on the window after its first look, in place of the library's
 /// picture. The stand-in add.js answers them by its own scenario, add/scenario, and never looks at a path. Once the sheet is up, the
 /// sheet alone is drawn into library-pictures/<add scenario>-sheet-<light|dark>.png; for `progress` and `failed`, In progress is
-/// chosen, Add is chosen, and after add.js's first event the window is drawn into library-pictures/<add scenario>-rows-<light|dark>.png;
-/// `progress` is then stopped, and once its rows have ended the window is drawn into library-pictures/progress-stopped-<light|dark>.png.
+/// chosen, Add is chosen (for `progress`, the paths are then dropped again and Add chosen once more, so that a second Add waits its
+/// turn), and after add.js's first event the window is drawn into library-pictures/<add scenario>-rows-<light|dark>.png; `progress` is
+/// then stopped, and once its rows have ended the window is drawn into library-pictures/progress-stopped-<light|dark>.png.
 final class LibraryPictures {
     private let window: NSWindow
     private let model: AppModel
@@ -362,6 +363,32 @@ final class LibraryPictures {
         write(frame, as: "\(addScenario)-sheet-\(appearance).png")
         guard ["progress", "failed"].contains(addScenario) else { return }
         model.choose(view: "progress")
+        model.startAdding()
+        if addScenario == "progress", let drop {
+            queueSecond(drop)
+        } else {
+            drawRows()
+        }
+    }
+
+    /// progress's second Add: the same paths are dropped again while the first Add runs, and once their sheet is up, Add is chosen,
+    /// so that it waits its turn; then the rows are drawn.
+    private func queueSecond(_ drop: [String]) {
+        model.$addSheet.sink { [weak self] sheet in
+            guard let self, sheet != nil else { return }
+            self.watching.removeAll()
+            // The sheet is set once its value has been published, so Add is chosen a moment later.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                model.startAdding()
+                drawRows()
+            }
+        }.store(in: &watching)
+        model.dropped(drop)
+    }
+
+    /// The rows, drawn a moment after add.js's first words; for progress, then stopped.
+    private func drawRows() {
         model.$adds.sink { [weak self] adds in
             guard let self, adds.rows.contains(where: { $0.words != LibraryWords.waiting }) else { return }
             self.watching.removeAll()
@@ -371,7 +398,6 @@ final class LibraryPictures {
                 if addScenario == "progress" { drawStopped() }
             }
         }.store(in: &watching)
-        model.startAdding()
     }
 
     /// progress's Add, stopped as Stop adding stops it: once every row has ended, the window is drawn again, its rows saying Stopped.
