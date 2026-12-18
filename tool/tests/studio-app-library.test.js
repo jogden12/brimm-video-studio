@@ -382,6 +382,10 @@ describe("the Mac Studio's routing (design 5.5)", { skip: noChecker }, () => {
     assert.equal((model.match(/learnedCheckout\(app: app,/g) || []).length, 1, "settings.js show is asked from one place");
     // A show that did not give the checkout is logged, with its exit status only.
     assert.match(model, /LibraryLog\.unlearned\(status: /);
+    // The log says what is so: on the development Mac, nothing runs until the checkout is known, never the app's own copy.
+    const log = codeOf(swiftSource("LibraryWindow.swift"));
+    assert.match(log, /"checkout not learned: nothing runs, exit \\\(status, privacy: \.public\)"/);
+    assert.doesNotMatch(log, /own copy runs/);
     assert.match(model, /toolCommand\(app: app, script: "settings\.js", arguments: \["show"\]\)/);
   });
 
