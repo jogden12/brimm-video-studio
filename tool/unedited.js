@@ -739,7 +739,7 @@ async function workOn(file, deps) {
       if (match && !match.unknown) {
         const held = duplicateHoldWords(match, { root: episode.root, local: Boolean(episode.local) });
         progress.drop();
-        hold(basename(file), dirname(file), deps, undefined, { held, label, duplicate: true });
+        hold(basename(file), dirname(file), deps, undefined, { held, label, duplicate: true, seconds: facts.duration });
         log(`${shown}: ${held}`);
         return { ok: true, name, held };
       }

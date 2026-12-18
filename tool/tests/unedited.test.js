@@ -3530,6 +3530,24 @@ describe("an episode filed on a Mac with a drop folder of its own (Phase 3, L3)"
     assert.deepEqual([r.ok, r.held, grown.t.folders().length], [true, undefined, 2], grown.t.logs.join("\n"));
     grown.t.done();
   });
+  it("looks again at a duplicate hold on each run, as at a same-name copy's: once no episode holds the video, it is imported", async () => {
+    const { t } = await imported();
+    const [r] = await uneditedFolder(t.drop, t.deps);
+    assert.match(String(r.held), HELD, t.logs.join("\n"));
+    const [status] = duplicates(t);
+    // The hold keeps the length it was found by, so that it is looked at again with no ffprobe.
+    assert.equal(status.seconds, 120);
+    const calls = t.calls.length;
+    const [still] = await uneditedFolder(t.drop, t.deps);
+    assert.deepEqual([still.held, t.calls.length], [r.held, calls], "while the episode holds it, it is held by its status, with no ffprobe");
+    // The episode goes, as when it is removed by hand in Dropbox.
+    rmSync(join(t.episodes, FOLDER), { recursive: true, force: true });
+    const [again] = await uneditedFolder(t.drop, t.deps);
+    assert.deepEqual([again.ok, again.name, again.held, namesOf(t.drop)], [true, RENAMED, undefined, []], t.logs.join("\n"));
+    assert.deepEqual(t.folders(), [again.folder]);
+    assert.deepEqual(duplicates(t), []);
+    t.done();
+  });
   it("checks a silent footage clip too", async () => {
     const { t } = await imported({ probed: probed({ picture: { width: 1080, height: 1920 }, sound: null, duration: "8.000000" }) });
     const [r] = await uneditedFolder(t.drop, t.deps);
