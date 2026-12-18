@@ -22,8 +22,8 @@ const MAC = "Mac Studio";
 const ANSWERED = { state: "answered", guess: null, seen: "", came: "camera", by: MAC, on: MAC, at: "2026-10-20T08:00:00-05:00", private: "no" };
 const READ = (kind) => ({ kind, model: "m", at: "2026-10-20T08:05:00-05:00", on: MAC, account: "a", outcome: "read" });
 const HALF = /^\.brimm-adding-\d+-\d+$/;
-/** The fs functions that rename or remove. */
-const REMOVERS = ["renameSync", "unlinkSync", "rmSync", "rmdirSync"];
+/** The fs functions that rename, link or remove. */
+const REMOVERS = ["renameSync", "linkSync", "unlinkSync", "rmSync", "rmdirSync"];
 
 /** An episode in the world's Episodes whose recording is `bytes` bytes and runs `seconds` seconds. */
 const episodeOf = (t, { id, day, bytes, seconds }) =>
@@ -275,10 +275,10 @@ describe("add: Move", () => {
       order.push({ step: "trash", path, inDrop: listing(t.drop), whole: existsSync(final) && readFileSync(final, "utf8") === before.bytes });
       return t.ctx.deps.trash(path);
     };
-    const { result: run } = await watchedAbs(() => addOn(t, files, { deps: { trash } }), ["renameSync"], (name, abs) => {
-      if (HALF.test(abs.split("/").at(-2) || "")) order.push({ step: "rename" });
+    const { result: run } = await watchedAbs(() => addOn(t, files, { deps: { trash } }), ["renameSync", "linkSync"], (name, abs) => {
+      if (HALF.test(abs.split("/").at(-2) || "")) order.push({ step: "in" });
     });
-    assert.deepEqual(order.map((o) => o.step), ["rename", "trash"], "the Trash comes after the rename in, never before");
+    assert.deepEqual(order.map((o) => o.step), ["in", "trash"], "the Trash comes after the copy is put in place, never before");
     assert.equal(order[1].path, srcReal, "the original, by its real path");
     assert.deepEqual(order[1].inDrop, ["Talk.mov"]);
     assert.equal(order[1].whole, true, "the copy is whole when the original goes");
@@ -354,7 +354,7 @@ describe("add: Move", () => {
     const src = t.put("drive", "Talk.mov", "drive bytes");
     const files = requestFor(t, [src], { how: "move" });
     // Between the copy and the Trash, another file is put at the original's path.
-    const { result: run } = await watchedAbs(() => addOn(t, files), ["renameSync"], (name, abs) => {
+    const { result: run } = await watchedAbs(() => addOn(t, files), ["renameSync", "linkSync"], (name, abs) => {
       if (HALF.test(abs.split("/").at(-2) || "")) swap(src, "something else");
     });
     assert.deepEqual(t.trashed, [], "the file now there is not the one copied, and is left");
@@ -365,7 +365,7 @@ describe("add: Move", () => {
     // The original gone between the copy and the Trash (deleted, or its drive ejected): it is not said to be still on the drive.
     const t2 = addWorld();
     const gone = t2.put("drive", "Talk.mov", "drive bytes");
-    const { result: run2 } = await watchedAbs(() => addOn(t2, requestFor(t2, [gone], { how: "move" })), ["renameSync"], (name, abs) => {
+    const { result: run2 } = await watchedAbs(() => addOn(t2, requestFor(t2, [gone], { how: "move" })), ["renameSync", "linkSync"], (name, abs) => {
       if (HALF.test(abs.split("/").at(-2) || "") && existsSync(gone)) unlinkSync(gone);
     });
     assert.deepEqual(t2.trashed, [], "nothing is there to go to the Trash");
@@ -431,9 +431,9 @@ describe("add: Move", () => {
     let cMoved = null;
     const { result: cRun, seen: cSeen } = await watchedAbs(() => addOn(c, requestFor(c, [cSrc], { how: "move" })), REMOVERS, (name, abs) => {
       noDropbox(cDropbox)(name, abs);
-      if (!cMoved && name === "renameSync" && HALF.test(abs.split("/").at(-2) || "")) cMoved = intoDropbox(c, dirname(cSrc));
+      if (!cMoved && ["renameSync", "linkSync"].includes(name) && HALF.test(abs.split("/").at(-2) || "")) cMoved = intoDropbox(c, dirname(cSrc));
     });
-    assert.ok(cMoved, "the folder went into Dropbox as the copy was renamed in");
+    assert.ok(cMoved, "the folder went into Dropbox as the copy was put in place");
     assert.deepEqual(told(cRun)[0], { event: "added", index: 0, key: dropKey(lstatSync(join(c.drop, "Talk.mov"))), words: ADD_WORDS.addedKept });
     assert.deepEqual(cSeen.filter((one) => one.abs.startsWith(cDropbox)), []);
     assert.deepEqual(c.trashed, [], "nothing in Dropbox goes to the Trash");
