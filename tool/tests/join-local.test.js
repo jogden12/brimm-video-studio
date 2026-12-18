@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { dirname, join } from "node:path";
 import { editMain } from "../edit.js";
 import { episodeFault, isFromPlan, isPlannedRecord, layoutOf, newEpisode, readEpisode, recordFile, recordText } from "../episode.js";
-import { readPendings } from "../filing.js";
+import { readPendings, readPendingsOf } from "../filing.js";
 import { readResult } from "../detached.js";
 import { episodeFilesFolder } from "../settings.js";
 import { fileSafe } from "../names.js";
@@ -162,6 +162,24 @@ describe("the join of a plan kept on this Mac", () => {
     // The parts stay their own episodes.
     assert.ok(existsSync(join(a.own, "Take 1.mov")) && existsSync(join(b.own, "Take 2.mov")));
     t.done();
+  });
+  it("owes nothing for the join's video or a HeyGen voice (L3 of the library window): no recording of a plan's video is owed to Original files", async () => {
+    // The joined video goes through the import's filing `into` the plan (unedited.js importInto), as a HeyGen voice does (join.js): its originals are its parts.
+    const t = world();
+    await planned(t);
+    const a = part(t, 1, { words: SCRIPT[0].split(" ") });
+    const b = part(t, 2, { words: SCRIPT[1].split(" ") });
+    assert.equal((await joinRun(t, [a.record.id, b.record.id])).code, 0);
+    assert.ok(existsSync(join(episodeFilesFolder(t.home, FOLDER(t)), "Too many SKUs.mov")));
+    assert.deepEqual(readPendingsOf(t.home, "original"), []);
+    assert.ok(!existsSync(join(folderOf(t), "Original files")));
+    t.done();
+    const u = world();
+    await planned(u);
+    const one = part(u, 1, { words: SCRIPT[0].split(" ") });
+    assert.equal((await joinRun(u, [one.record.id])).code, 0);
+    assert.deepEqual(readPendingsOf(u.home, "original"), []);
+    u.done();
   });
   it("starts the reading and the copy of the joined video at once, from the plan's video/", async () => {
     const t = world();

@@ -74,6 +74,10 @@ export async function agentRun(w, { at, over = {} }) {
     log: (line) => logs.push(line),
     notify: (text) => notices.push(text),
     alive: () => false,
+    // Dropbox's flag and its online-only ask (L3 of the library window): stand-ins that answer nothing unless a test gives its own, so no test asks a
+    // compiled helper beside node.
+    uploaded: () => null,
+    onlineOnly: () => null,
     ...over,
     // L6: a local finish's `original` pending holds no run of these tests open unless a test turns the check on.
     checks: { original: null, ...(over.checks || {}) }

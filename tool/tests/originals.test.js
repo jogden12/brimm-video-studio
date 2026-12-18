@@ -10,12 +10,12 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSy
 import { basename, dirname, join } from "node:path";
 import { acceptRev, layoutOf, newEpisode, newPlannedEpisode, readEpisode, recordFile, recordText } from "../episode.js";
 import { LATE_CHECK_MS } from "../dropbox.js";
-import { FOLDER_GONE, LOCK_AGAIN_MS, WAIT_LOOK_FOR_MS, WAIT_LOOK_MS, fileId, pendingKeyOf, readEveryPending, readPendingAt, writePending } from "../filing.js";
+import { FOLDER_GONE, LOCK_AGAIN_MS, WAIT_LOOK_FOR_MS, WAIT_LOOK_MS, dueAt, fileId, pendingKeyOf, readEveryPending, readPendingAt, writePending } from "../filing.js";
 import { lockOf, releaseEpisodeLock, takeEpisodeLock } from "../detached.js";
 import { episodeFilesFolder, episodeWork, pendingFolder, runsFolder } from "../settings.js";
 import { footageCopyPaths, workCopyKey, workCopyLockOf } from "../workcopy.js";
 import { planProject } from "../plan-project.js";
-import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, UPLOAD_LOOK_MS, checkOriginal, listsOriginal, moved, nameIn, noteUploaded, originalUploaded, originalUploading, originalsNote, oweForgotten, oweOriginals, originalsOf, readOriginalsNote, releaseDue, stageOf } from "../originals.js";
+import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, UPLOAD_LOOK_MS, checkOriginal, listsOriginal, moved, nameIn, noteUploaded, originalUploaded, originalUploading, originalsNote, oweAtImport, oweForgotten, oweOriginals, originalsOf, readOriginalsNote, releaseDue, stageOf } from "../originals.js";
 import { linksOf } from "../finish.js";
 import * as filing from "../filing.js";
 import { logTo } from "../filing.js";
@@ -1371,6 +1371,63 @@ describe("L6b: the copy in Original files made online-only", () => {
     } }));
     assert.equal(free, true);
     assert.equal(count(t, MADE), 1);
+    t.done();
+  });
+});
+
+describe("L3: the import owes the upload (oweAtImport)", () => {
+  const ctxOf = (t) => ({ home: t.home, root: t.root, machine: STUDIO, now: () => t.now() });
+  const owedFile = (t, id = ID) => join(pendingFolder(t.home), `original/${id}.json`);
+
+  it("owes the recording of a video kept on this Mac at the upload stage, due at once, and asks no agent", () => {
+    const t = world();
+    const found = local(t, { handoff: false });
+    assert.deepEqual(oweAtImport(ctxOf(t), { folder: found.folder, name: FOLDER, record: found.record }), { owed: true });
+    const p = readPendingAt(t.home, `original/${ID}.json`);
+    assert.deepEqual(p, {
+      version: 1, kind: "original", stage: "upload", id: ID, name: FOLDER, folder: found.folder, root: t.root, machine: STUDIO, of: { id: ID, name: FOLDER },
+      file: "Pricing talk.mov", label: `Video of 14 Oct, 09:00 (Mac Studio) (${ID.slice(-6)})`, owed: true, entries: [], work: null, lastCopy: t.now()
+    });
+    assert.equal(dueAt(p), t.now());
+    assert.equal(stageOf(p), "upload");
+    assert.deepEqual(t.kicks, []);
+    t.done();
+  });
+
+  it("owes nothing for a video kept on another Mac or in Dropbox, one with no recording named, or one owed already", () => {
+    const t = world();
+    const away = local(t, { handoff: false, on: MACBOOK });
+    assert.deepEqual(oweAtImport(ctxOf(t), { folder: away.folder, name: FOLDER, record: away.record }), { owed: false });
+    assert.equal(existsSync(owedFile(t)), false);
+    t.done();
+    const u = world();
+    const before = local(u, { handoff: false, on: null });
+    assert.deepEqual(oweAtImport(ctxOf(u), { folder: before.folder, name: FOLDER, record: before.record }), { owed: false });
+    assert.deepEqual(oweAtImport(ctxOf(u), { folder: before.folder, name: FOLDER, record: { ...before.record, local: { on: STUDIO }, video: null } }), { owed: false });
+    assert.equal(existsSync(owedFile(u)), false);
+    u.done();
+    const v = world();
+    const found = local(v, { handoff: false });
+    oweAtImport(ctxOf(v), { folder: found.folder, name: FOLDER, record: found.record });
+    const text = readFileSync(owedFile(v), "utf8");
+    v.advance(60 * 1000);
+    assert.deepEqual(oweAtImport(ctxOf(v), { folder: found.folder, name: FOLDER, record: found.record }), { owed: false });
+    assert.equal(readFileSync(owedFile(v), "utf8"), text);
+    v.done();
+  });
+
+  it("a write that fails is logged by the label alone, and never throws", () => {
+    const t = world();
+    const CLIENT = "ZZCLIENTZZ";
+    const found = local(t, { handoff: false, name: `2026-10-14 ${CLIENT} call (Mac Studio)`, stem: `${CLIENT} call`, record: { kind: "session", answer: { ...ANSWERED, private: "yes" }, name: { text: `Session with ${CLIENT}`, placeholder: false }, session: { marked: "2026-10-14T08:00:00-05:00", on: STUDIO, teachings: null, cleared: null } } });
+    // The folder of `original` pendings cannot be made: a file stands in its place.
+    mkdirSync(pendingFolder(t.home), { recursive: true });
+    writeFileSync(join(pendingFolder(t.home), "original"), "not a folder");
+    assert.deepEqual(oweAtImport(ctxOf(t), { folder: found.folder, name: basename(found.folder), record: found.record }), { owed: false });
+    const lines = t.fileLog();
+    assert.equal(lines.length, 1, lines.join("\n"));
+    assert.match(lines[0], /^Video of 14 Oct, 09:00 \(Mac Studio\) \(3fa9c1\): its recording could not be noted to go into Original files \(E[A-Z]+\)\./);
+    assert.ok(!lines[0].includes(CLIENT), lines[0]);
     t.done();
   });
 });
