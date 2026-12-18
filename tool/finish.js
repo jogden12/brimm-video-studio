@@ -1663,14 +1663,13 @@ export async function finishFinished(ctx, found, { record = found.record } = {})
     rmSync(work, { recursive: true, force: true });
   }
   // The recordings dropped for this video are released into Original files (L6, L3): owed now that its record holds the hand-off, and the launch agent is asked once,
-  // for this and for a check that was reopened.
-  let owed = { owed: [] };
+  // for a check that was reopened, or else by releaseOriginals, for what it owed or for an upload past its hour of looks.
   try {
-    owed = releaseOriginals(ctx, { folder, record: wrote }, { ask: false });
+    releaseOriginals(ctx, { folder, record: wrote }, { ask: !reopened });
   } catch (e) {
     logTo(ctx.home)(`${shownName(wrote)}: its recording could not be noted to go into Original files (${e.code || "an error"}). The launch agent notes it at its next run.`);
   }
-  if (reopened || owed.owed.length) askAgent(ctx, shownName(wrote));
+  if (reopened) askAgent(ctx, shownName(wrote));
   // Shown in Finder for her to drop in BRIMM Ops, only now that the record says it is the hand-off: on an open-lock Mac a
   // copy of it (reveal.js), and `shown` is false when that copy could not be made.
   let shown = true;

@@ -159,21 +159,27 @@ const onThisMac = (home, one) => existsSync(join(episodeFilesFolder(home, one.na
 /** At a video's hand-off, owe the release of each of its recordings (originalsOf) whose Mac copy is still there and that has no pending: a pending of the release
     stage, due at once. One moved already (by its upload) is written as the move leaves it, waiting for its check; one not moved (a video imported before L3) is owed,
     and moved first. A recording with a pending is left alone: an upload under way carries on as the release itself. With `ask`, the launch agent is asked to run when
-    anything was written. A write that throws is logged by the label and the next is written. Synchronous. `ctx` is { home, root, machine, now, agentRunning, kickstart }.
+    anything was written, or when an upload left alone is past its hour of looks (its `lookUntil` gone by), which no run looks at again until the agent next starts.
+    A write that throws is logged by the label and the next is written. Synchronous. `ctx` is { home, root, machine, now, agentRunning, kickstart }.
     Gives { owed }, the ids written. */
 export function releaseOriginals(ctx, { folder, record }, { ask = true } = {}) {
   const owed = [];
+  let waiting = false;
   for (const one of originalsOf(ctx, { folder, record })) {
     try {
       if (!onThisMac(ctx.home, one)) continue;
-      if (readPendingAt(ctx.home, pendingFile(one.record.id)) !== null) continue;
+      const p = readPendingAt(ctx.home, pendingFile(one.record.id));
+      if (p !== null) {
+        if (stageOf(p) === "upload" && Number.isFinite(p.lookUntil) && p.lookUntil <= ctx.now()) waiting = true;
+        continue;
+      }
       writePending(ctx.home, releaseOf(ctx, one, { id: record.id, name: basename(folder) }));
       owed.push(one.record.id);
     } catch (e) {
       logTo(ctx.home)(`${nameIn(one.record)}: its recording could not be noted to go into Original files (${e.code || "an error"}). The launch agent notes it at its next run.`);
     }
   }
-  if (ask && owed.length) askAgent(ctx, nameIn(record));
+  if (ask && (owed.length || waiting)) askAgent(ctx, nameIn(record));
   return { owed };
 }
 
