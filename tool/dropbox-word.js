@@ -143,8 +143,10 @@ const dayOf = (ms) => localStamp(new Date(ms)).slice(0, 10);
 const GIVE_FLAGS = ["--ai-off", "--only-sallie-and-jason"];
 
 /** What `node dropbox-word.js` does: resolves to its exit code.
-    - `give --ai-off --only-sallie-and-jason` (both flags, in either order) writes the given word, says `given` and `givenAfter`, kicks
-      the import (a kick that fails is passed over), and ends 0. Without both flags it says `help` and ends 2.
+    - `give --ai-off --only-sallie-and-jason` (both flags, in either order) writes the given word, reads it back as every Mac does, says
+      `given` and `givenAfter`, kicks the import (a kick that fails is passed over), and ends 0. A word written that does not read back as
+      current (a conflicted copy beside it in .studio-checks, or a file not whole here) says `unread`, kicks nothing, and ends 1. Without
+      both flags it says `help` and ends 2.
     - `take-back` writes the taken-back word, says `takenBack`, and ends 0.
     - Each of these is refused under Claude (`notClaude`, 2), and when this Mac's settings can't be read or BRIMM Video's folder is gone
       (`noRoot`, 1). A write that throws says `notWritten` with its code, and ends 1.
@@ -198,6 +200,9 @@ export async function wordMain(argv, { home, env = process.env, ps, pid, now = D
     say(WORD_WORDS.takenBack);
     return 0;
   }
+  // Read back as every Mac reads it: a word this Mac can't read as current (a conflicted copy beside it, or a file not whole here) is not
+  // given, whatever was written, so it is said unread, and nothing is asked to look.
+  if (wordState(readWordSync(root, whole ? { whole } : {}), time).state !== "ok") return ended(WORD_WORDS.unread, 1);
   say(filled(WORD_WORDS.given, { date: dayOf(Date.parse(at) + WORD_DAYS * DAY_MS) }));
   say(WORD_WORDS.givenAfter);
   try {
