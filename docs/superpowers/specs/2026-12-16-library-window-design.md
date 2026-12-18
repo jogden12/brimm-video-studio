@@ -688,6 +688,8 @@ The contract files do not change.
 - No poster exists for any video the gate names by its label.
 - Nothing else of a session is in Dropbox: not its transcript, not Zoom's own files, not who was who.
 
+*Note, 18 Dec 2026 (plan `docs/superpowers/plans/2026-12-18-library-window-l3.md`, L3a).* Two places in §7 below were wrong for L3, and the plan put them right. (1) **The lock:** L3 changes her skill's line on originals (`tool/studio/SKILL.md`, `SKILL-open.md`, under `LOCK_FOLDER`) and `tool/where.js` (in `LOCK_FILES`), so L3's release needs Jason's lock pass or his `--lock-checked`, and her folder is re-written when the Mac Studio pulls. (2) **brimm-operations:** its guide quoted the retired `ORIGINALS_SESSION` sentence and said Original files came after the hand-off (`docs/guide/brimm-ops-guide.html:547`, `:555`; `app/tests/guide-card.test.js:59`), so L3a and L3b each go with a brimm-operations PR, merged in step. Jason's word on Dropbox (5.10's "like the training gate") is one file in Dropbox, read by every Mac (his answer B, 18 Dec 2026).
+
 ### 5.11 L4: Looking after files
 
 **Archive and Unarchive**
@@ -882,10 +884,13 @@ No step is for Jason or Sallie to test. Claude runs every check below, records w
 
 **No lock pass.** No step changes her folder's lock. The new scripts are deliberately not in the lock, and `edit.js *` already covers `library`, `reveal`, `archive` and `unarchive`. So no release here needs the lock pass (studio-app.md:51).
 
+*Note, 18 Dec 2026:* this is wrong for L3. L3 changes her skill's line on originals and `tool/where.js`, both under the lock, so L3's release needs the lock pass or `--lock-checked` (see the note at the end of 5.10).
+
 **Undoing a bad release.** It is undone by releasing a good commit again as the next build (studio-app.md:52).
 
 **brimm-operations**
 - L1 to L3 need no change there. The contract files and `guide.js` are untouched.
+- *Note, 18 Dec 2026:* L3 does need a change there. Its guide quotes the retired `ORIGINALS_SESSION` sentence and says Original files come after the hand-off, so L3a and L3b each go with a small brimm-operations PR, merged in step (see the note at the end of 5.10). The contract files and `guide.js` are still untouched.
 - L4's `NOT_HERE` line changes together with the prompt guide in brimm-operations' guide.
 
 ## 8. Left to the builder
