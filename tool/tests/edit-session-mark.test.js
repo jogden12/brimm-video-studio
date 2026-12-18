@@ -23,6 +23,7 @@ import { setup, listAll } from "./episodes.js";
 import { OWN_COMMIT, WITHOUT_COMMIT } from "./own-checkout.js";
 import * as filing from "../filing.js";
 import { makeLocal } from "./local-world.js";
+import { checkOriginal } from "../originals.js";
 
 /** Run a command of edit.js by its deps: { code, said, text }, with each line it said. */
 async function on(deps, ...argv) {
@@ -1454,5 +1455,34 @@ describe("a session's hand-off on a video kept on this Mac (Phase 3, L5)", () =>
     assert.deepEqual(waits.slice(0, 2), [filing.LOCK_LOOK_MS, filing.LOCK_LOOK_MS]);
     assert.equal(mac.t.inFinal(mac.found).length, 1);
     mac.t.done();
+  });
+  it("a session's hand-off owes the release of its recording already in Original files", async () => {
+    const mac = await decidedSession();
+    makeLocal(mac);
+    const { t } = mac;
+    const found = { ...mac.found, record: reread(mac.found) };
+    const key = `original/${ID}.json`;
+    // Its import's upload (L3): moved into Original files, and its check made and put away once Dropbox has it.
+    filing.writePending(t.home, { version: 1, kind: "original", stage: "upload", id: ID, name: FOLDER, folder: found.folder, root: t.root, machine: "Mac Studio", of: { id: ID, name: FOLDER }, file: VIDEO, label: "Video of 20 Oct, 10:00 (Mac Studio) (77ab12)", owed: true, entries: [], work: null, lastCopy: t.now() });
+    const deps = { episode: { root: t.root, machine: "Mac Studio", home: t.home, checkout: "/checkout" }, commit: "c709b57", log: () => {}, notify: () => {}, clock: () => t.now(), alive: () => false, clone: t.ctx.deps.clone, sameDisk: () => true, isWhole: () => true, uploaded: () => true, onlineOnly: () => true };
+    checkOriginal(filing.readPendingAt(t.home, key), deps);
+    checkOriginal(filing.readPendingAt(t.home, key), deps);
+    assert.equal(filing.readPendingAt(t.home, key), null);
+    const original = reread(found).local.original;
+    assert.ok(original);
+    const kicks = t.kicks.length;
+    const r = await on(t.ctx.deps, "finish", LABEL);
+    assert.equal(r.code, 0, r.text);
+    assert.ok(reread(found).finished);
+    const p = filing.readPendingAt(t.home, key);
+    const own = join(episodeFilesFolder(t.home, FOLDER), VIDEO);
+    assert.deepEqual([p.stage, p.owed, p.of, p.macCopy, p.entries], ["release", false, { id: ID, name: FOLDER }, { size: original.bytes, mtimeMs: original.mtimeMs }, [{ from: own, to: join(found.folder, "Original files", VIDEO), bytes: original.bytes }]]);
+    assert.equal(t.kicks.length - kicks, 1);
+    // Its check takes the Mac's copy off, and only the recording: its transcript and its teachings stay.
+    checkOriginal(p, deps);
+    assert.equal(existsSync(own), false);
+    assert.equal(existsSync(join(episodeFilesFolder(t.home, FOLDER), `${STEM}.transcript.txt`)), true);
+    assert.deepEqual(readdirSync(join(found.folder, "Original files")), [VIDEO]);
+    t.done();
   });
 });

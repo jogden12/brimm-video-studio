@@ -24,7 +24,7 @@ import { reelCopyKey, reelCopyPaths, workCopyKey, workCopyPaths } from "../workc
 import { LATE_CHECK_MS } from "../dropbox.js";
 import { readPendingAt, writePending } from "../filing.js";
 import { lockOf, takeEpisodeLock } from "../detached.js";
-import { ORIGINALS_PROBLEM, checkOriginal, oweOriginals } from "../originals.js";
+import { ORIGINALS_PROBLEM, checkOriginal, releaseOriginals } from "../originals.js";
 import { changedSince, copyIsMade, fromOf } from "../app.js";
 import { readResult } from "../detached.js";
 import { TEACHINGS_FORMAT } from "../teachings.js";
@@ -1055,7 +1055,7 @@ describe("L6: after the recording's move", () => {
     const ctx = { home: w.home, root: w.root, machine: STUDIO, now: () => at, agentRunning: () => false, kickstart: () => {} };
     let at = w.now();
     const deps = () => ({ episode: { root: w.root, machine: STUDIO, home: w.home, checkout: "/checkout" }, commit: "c709b57", log: () => {}, notify: () => {}, clock: () => at, alive: () => false, clone: w.ctx.deps.clone, sameDisk: () => true, isWhole: () => true, uploaded: () => true, onlineOnly: () => true });
-    oweOriginals(ctx, { folder: found.folder, record: now });
+    releaseOriginals(ctx, { folder: found.folder, record: now });
     const key = `original/${now.id}.json`;
     checkOriginal(readPendingAt(w.home, key), deps());
     if (!keep) {
@@ -1110,7 +1110,7 @@ describe("L6: after the recording's move", () => {
     let at = w.now();
     const ctx = { home: w.home, root: w.root, machine: STUDIO, now: () => at, agentRunning: () => false, kickstart: () => {} };
     const deps = () => ({ episode: { root: w.root, machine: STUDIO, home: w.home, checkout: "/checkout" }, commit: "c709b57", log: () => {}, notify: () => {}, clock: () => at, alive: () => false, clone: w.ctx.deps.clone, sameDisk: () => true, isWhole: () => true, uploaded: () => true, onlineOnly: () => true });
-    oweOriginals(ctx, { folder: found.folder, record });
+    releaseOriginals(ctx, { folder: found.folder, record });
     checkOriginal(readPendingAt(w.home, `original/${record.id}.json`), deps());
     at += LATE_CHECK_MS;
     checkOriginal(readPendingAt(w.home, `original/${record.id}.json`), deps());
@@ -1297,7 +1297,7 @@ describe("L6: the words of the move", () => {
     const record = readEpisode(found.folder).record;
     const at = w.now();
     const ctx = { home: w.home, root: w.root, machine: STUDIO, now: () => at, agentRunning: () => false, kickstart: () => {} };
-    oweOriginals(ctx, { folder: found.folder, record });
+    releaseOriginals(ctx, { folder: found.folder, record });
     checkOriginal(readPendingAt(w.home, `original/${record.id}.json`), { episode: { root: w.root, machine: STUDIO, home: w.home, checkout: "/checkout" }, commit: "c709b57", log: () => {}, notify: () => {}, clock: () => at, alive: () => false, clone: w.ctx.deps.clone, sameDisk: () => true, isWhole: () => true, uploaded: () => true, onlineOnly: () => true });
     return { ...found, record: readEpisode(found.folder).record };
   }
