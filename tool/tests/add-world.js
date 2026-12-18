@@ -1,7 +1,9 @@
 // A made-up Mac for the tests of add.js (plan L2, lane B): episodes.js' setup(), with BRIMM Video kept in a made-up Dropbox in the home
 // (~/Library/CloudStorage/Dropbox-Test, as health-world.js keeps it), a drop folder of this Mac's own in BRIMM Video Work as makeLocal gives
 // one, and the places a video is dropped from: Downloads, the Desktop, another folder and a drive. Nothing here touches the real home,
-// Downloads, the Desktop, Dropbox, a drive, a drop folder, the Trash, ps or a program. Not a test: node --test runs only *.test.js.
+// Downloads, the Desktop, Dropbox, a drive, a drop folder, the Trash, ps, a program or this process's signals. Not a test: node --test
+// runs only *.test.js.
+import { EventEmitter } from "node:events";
 import { mkdirSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { cloneIn } from "../dropbox.js";
@@ -121,7 +123,9 @@ export function addWorld({ dropbox = true, dropDev = null, local = true } = {}) 
     },
     // The process table, as ps gives it: this process under launchd, with no claude above it.
     ps: () => [`    1     0 ${START} /sbin/launchd`, `${String(process.pid).padStart(5)}     1 ${START} node add.js`, ""].join("\n"),
-    now: () => t.now()
+    now: () => t.now(),
+    // The signals add.js listens for, SIGTERM and SIGINT: a stand-in, so that a test never sets a handler on this process.
+    signals: new EventEmitter()
   };
 
   t.root = root;

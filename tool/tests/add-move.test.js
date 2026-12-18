@@ -68,8 +68,10 @@ async function addOn(t, files, { deps = {}, onEvent = () => {} } = {}) {
       return true;
     }
   };
-  stdin.end(`${JSON.stringify({ files })}\n`);
+  // The app keeps stdin open while it runs, and its end is a stop (add-cancel.test.js): it is ended only once add.js has.
+  stdin.write(`${JSON.stringify({ files })}\n`);
   const code = await addMain(["add"], { home: t.home, env: { ...t.ctx.env }, stdin, stdout, deps: { ...t.ctx.deps, ...deps } });
+  stdin.end();
   return { code, events, out: out.join("") };
 }
 

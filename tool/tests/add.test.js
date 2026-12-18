@@ -83,8 +83,10 @@ async function addOn(t, files, opts = {}) {
   process.stderr.write = (chunk) => (err.push(String(chunk)), true);
   console.error = (...args) => err.push(args.join(" "));
   try {
-    stdin.end(`${line !== undefined ? line : JSON.stringify({ files })}\n`);
+    // The app keeps stdin open while it runs, and its end is a stop (add-cancel.test.js): it is ended only once add.js has.
+    stdin.write(`${line !== undefined ? line : JSON.stringify({ files })}\n`);
     const code = await addMain(["add"], { home: t.home, env: { ...t.ctx.env, ...env }, stdin, stdout, deps: { ...t.ctx.deps, ...deps } });
+    stdin.end();
     return { code, events, out: out.join(""), err: err.join("") };
   } finally {
     process.stderr.write = realErr;
