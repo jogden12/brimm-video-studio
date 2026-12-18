@@ -293,18 +293,10 @@ export function keepOthersOnline({ episode: { root, machine }, isWhole: whole = 
     return { asked: 0 };
   }
   const ask = onlineOnly || ((path, said) => makeOnlineOnly(path, { swift: (tools && tools.swift) || "", bin: tools && tools.bin, said }));
-  // The look at the other versions is made once in a call: one that fails is not made again for each record, which then fails as it did.
+  // The look at the other versions, made once in a call. linksOf never throws: a listing of Episodes that fails reads as no episodes (finish.js
+  // episodesIn), so a video held beside a session then passes as beside none, unlogged, and is asked for at the next run.
   let links = null;
-  let linksFault = null;
-  const linked = () => {
-    if (linksFault) throw linksFault;
-    try {
-      return (links ??= linksOf(root));
-    } catch (e) {
-      linksFault = e;
-      throw e;
-    }
-  };
+  const linked = () => (links ??= linksOf(root));
   let asked = 0;
   for (const name of names) {
     if (name.startsWith(".")) continue;

@@ -1831,34 +1831,6 @@ describe("L3: a session's original stays online-only on the other Macs (keepOthe
     t.done();
   });
 
-  it("a look at the other versions that fails is made once in a call, not again for each record", () => {
-    const t = world();
-    // Two videos on the MacBook that are no session themselves: each asks whether it is held beside one.
-    kept(t, { id: "e-20261014-cccccc", name: "2026-10-14 One talk (MacBook)", stem: "One talk" });
-    kept(t, { id: "e-20261014-dddddd", name: "2026-10-14 Two talk (MacBook)", stem: "Two talk" });
-    const real = fs.readdirSync;
-    let lists = 0;
-    let refused = 0;
-    fs.readdirSync = (path, ...rest) => {
-      if (String(path) === episodesFolder(t.root) && (lists += 1) > 1) {
-        refused += 1;
-        throw Object.assign(new Error(`${path}: refused`), { code: "EIO" });
-      }
-      return real(path, ...rest);
-    };
-    syncBuiltinESMExports();
-    let done;
-    try {
-      done = keep(t, { onlineOnly: () => assert.fail("nothing is asked") });
-    } finally {
-      fs.readdirSync = real;
-      syncBuiltinESMExports();
-    }
-    assert.deepEqual(done, { asked: 0 });
-    assert.equal(refused, 1, t.logs.join("\n"));
-    t.done();
-  });
-
   it("is asked at the run's start, and a copy that cannot be looked at there is logged by the label", async () => {
     const t = world();
     const s = kept(t, { id: SESSION_ID, name: SESSION_FOLDER, stem: "Coaching call Jane Doe", record: SESSION_ON });
