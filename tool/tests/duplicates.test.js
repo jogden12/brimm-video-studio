@@ -135,7 +135,7 @@ describe("duplicates.js is a leaf", () => {
 });
 
 /** A video as the import's record gives one: a file of `bytes` bytes that runs `seconds` seconds. */
-const videoOf = (bytes, seconds, file = "Talk.mov") => ({ file, bytes, seconds, created: "2026-10-21T09:00:00-05:00" });
+const videoOf = (bytes, seconds, file = "Talk.mov") => ({ file, bytes, seconds, recorded: "2026-10-21", recordedFrom: "video" });
 
 describe("matchingEpisode: a copy of a video already in Episodes", () => {
   it("matches a renamed copy by size and length", () => {
@@ -253,12 +253,12 @@ describe("matchingEpisode: a copy of a video already in Episodes", () => {
     const t = setup();
     const now = Date.parse("2026-12-17T10:00:00-05:00");
     writeMark(t.home, "aaaaaaaaaaaa", { now });
-    writeMark(t.home, "bbbbbbbbbbbb", { now: now + 3600000 });
+    writeMark(t.home, "bbbbbbbbbbbb", { now: now + 2 * 3600000 });
     writeMark(t.home, "cccccccccccc", { now: now + 25 * 3600000 });
     assert.deepEqual(JSON.parse(readFileSync(addAnywayFile(t.home), "utf8")).marks.map((m) => m.key), ["bbbbbbbbbbbb", "cccccccccccc"]);
     // A mark written again for the same key is held once, from the later time.
-    writeMark(t.home, "cccccccccccc", { now: now + 26 * 3600000 });
-    assert.deepEqual(JSON.parse(readFileSync(addAnywayFile(t.home), "utf8")).marks, [{ key: "bbbbbbbbbbbb", at: now + 3600000 }, { key: "cccccccccccc", at: now + 26 * 3600000 }]);
+    writeMark(t.home, "cccccccccccc", { now: now + 25.5 * 3600000 });
+    assert.deepEqual(JSON.parse(readFileSync(addAnywayFile(t.home), "utf8")).marks, [{ key: "bbbbbbbbbbbb", at: now + 2 * 3600000 }, { key: "cccccccccccc", at: now + 25.5 * 3600000 }]);
     // A marks file that cannot be read holds no mark, and the next mark is written over it whole.
     writeFileSync(addAnywayFile(t.home), "not json");
     writeMark(t.home, "dddddddddddd", { now });

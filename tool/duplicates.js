@@ -3,13 +3,17 @@
 //   episodeFolders(root, { skip })   one walk over Episodes, each folder read as filing.js holdingEpisode has always read it
 //   sessionHoldOf({ … })            the one rule that holds an answered video as a session, or is unsure of it (edit.js episodeAt)
 //   recordFilesIn(folder)           the record files of an episode folder that a read may read
+//   matchingEpisode({ … })          the episode that already holds a video of this size and length, wherever it came from
+//   writeMark, markOf, spendMark    the one-day mark "Add it anyway" leaves on a file, so the import takes it once all the same
 // This file is a leaf: it imports only episode.js, dropbox.js, settings.js, gate.js and drop-key.js, and never library.js, filing.js,
 // edit.js, finish.js or unedited.js, so that filing.js may import it with no cycle. What it needs of finish.js (linksOf) is given by its caller.
-import { readdirSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { dropKey } from "./drop-key.js";
+import { isWhole } from "./dropbox.js";
 import { RECORD_DIR, conflictedOf, kindOf, readEpisode, recordCopies } from "./episode.js";
 import { gated } from "./gate.js";
-import { episodesFolder } from "./settings.js";
+import { episodesFolder, settingsFile } from "./settings.js";
 
 /** Whether a record, or a conflicted copy of one, is shaped as a record: an object with an id and a version. What is not (`{}`, a file by the
     name of a record) says nothing of the video and is not asked (edit.js recordShaped, filing.js holdingEpisode). */
@@ -79,4 +83,107 @@ export function recordFilesIn(folder) {
     return [];
   }
   return names.filter((n) => /^record\/\d{4}\.json$/.test(conflictedOf(`${RECORD_DIR}/${n}`))).map((n) => join(folder, RECORD_DIR, n));
+}
+
+/** How far apart, in seconds, two lengths of one video may be (spec 5.9): ffprobe reads a copy's length as it read the first. */
+export const SAME_SECONDS = 0.1;
+
+/** The episode in Episodes in the root `root` that already holds a video of `bytes` bytes that runs `seconds` seconds (spec 5.9), by its
+    size and length and never by its name, so that a renamed copy, or one that went out and came back, is found:
+    { name, folder, record, twins, records, newer, skip }, else { unknown: true } when none does but one cannot be told, else null.
+    - A record, or a conflicted copy of one, matches when its `video.bytes` is `bytes`, and `seconds` is null (not known: an online-only
+      file is not read to learn it) or its `video.seconds` is within SAME_SECONDS of it. A plan (`video: null`) never matches.
+    - A folder with a record file (recordFilesIn) that `whole` says is not whole on this Mac is not read at all, since reading it would
+      bring it down (edit.js arrivingIn). When nothing else matches, it may hold the video, and the answer is { unknown: true }.
+    - `record` is the first gated copy, else the record in force, as holdingEpisode gives it, so that a video held as a session is named so.
+    - `twins` are the names of the other folders whose record in force has the same id (a conflicted copy of the folder, or a copy made by
+      hand), as library.js rowKey takes them. `records` are the folder's records as episodeFolders read them, `newer` the record a newer
+      brimm-video wrote (else null), and `skip` the folders set aside: what sessionHoldOf and finish.js linksOf need to name it as the
+      library does.
+    Episodes not there holds nothing (null); Episodes that cannot be listed may hold it ({ unknown: true }). */
+export function matchingEpisode({ root, bytes, seconds, whole = isWhole }) {
+  const episodes = episodesFolder(root);
+  let walk;
+  let skip;
+  try {
+    const names = readdirSync(episodes).filter((n) => !n.startsWith("."));
+    skip = new Set(names.filter((name) => !recordFilesIn(join(episodes, name)).every((file) => whole(file))));
+    walk = episodeFolders(root, { skip });
+  } catch (e) {
+    return e.code === "ENOENT" ? null : { unknown: true };
+  }
+  const known = seconds !== null && seconds !== undefined;
+  const same = (r) => r.video !== null && typeof r.video === "object" && r.video.bytes === bytes && (!known || Math.abs(r.video.seconds - seconds) <= SAME_SECONDS);
+  let found = null;
+  const read = [];
+  for (const one of walk) {
+    if (one.skipped) continue;
+    read.push(one);
+    if (!found && one.records.some(same)) found = one;
+  }
+  if (!found) return skip.size > 0 ? { unknown: true } : null;
+  const { name, folder, records, inForce } = found;
+  const record = records.find(gated) || inForce || records.find(same);
+  const id = (inForce || record).id;
+  const twins = typeof id === "string" ? read.filter((one) => one !== found && one.inForce && one.inForce.id === id).map((one) => one.name) : [];
+  const newer = found.read.newer ? found.read.record : found.past && found.past.newer ? found.past.record : null;
+  return { name, folder, record, twins, records, newer, skip };
+}
+
+/** How long the mark "Add it anyway" leaves on a file holds (spec 5.9): a day, long enough for the import to reach it. */
+export const MARK_MS = 86400000;
+
+/** The marks file, on this Mac's own disk beside Studio's settings: { version: 1, marks: [{ key, at }] }, each `key` a file's dropKey (its
+    device and inode, so no name or path is ever written) and `at` when it was marked, in milliseconds. */
+export const addAnywayFile = (home) => join(dirname(settingsFile(home)), "add-anyway.json");
+
+/** The marks in the marks file: none when it is not there or cannot be read. */
+function readMarks(home) {
+  try {
+    const held = JSON.parse(readFileSync(addAnywayFile(home), "utf8"));
+    if (!held || held.version !== 1 || !Array.isArray(held.marks)) return [];
+    return held.marks.filter((m) => m !== null && typeof m === "object" && typeof m.key === "string" && Number.isFinite(m.at));
+  } catch (e) {
+    return [];
+  }
+}
+
+/** Write `marks` whole, under another name and then renamed, as filing.js noteSeen writes its note: true when written. A file that
+    cannot be written leaves the old one, and no half-written one. */
+function writeMarks(home, marks) {
+  const file = addAnywayFile(home);
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(`${file}.writing`, JSON.stringify({ version: 1, marks }, null, 2) + "\n");
+    renameSync(`${file}.writing`, file);
+    return true;
+  } catch (e) {
+    rmSync(`${file}.writing`, { force: true });
+    return false;
+  }
+}
+
+/** Mark the file whose dropKey is `key` to be imported once though Episodes holds a copy of it ("Add it anyway"), at `now`. Marks older
+    than a day are dropped, and a key marked again is held once, from now. True when the mark is written. */
+export function writeMark(home, key, { now = Date.now() } = {}) {
+  const marks = readMarks(home).filter((m) => m.key !== key && now - m.at < MARK_MS);
+  return writeMarks(home, [...marks, { key, at: now }]);
+}
+
+/** The key of the file at `path` (dropKey of `stat`'s answer) when it was marked less than a day before `now`, else null. A file that
+    cannot be looked at has no mark. */
+export function markOf(home, path, { now = Date.now(), stat = statSync } = {}) {
+  let key;
+  try {
+    key = dropKey(stat(path));
+  } catch (e) {
+    return null;
+  }
+  return readMarks(home).some((m) => m.key === key && now - m.at < MARK_MS) ? key : null;
+}
+
+/** Spend the mark `key`, once the import has taken its file: the next copy of it is held again. */
+export function spendMark(home, key) {
+  const marks = readMarks(home);
+  if (marks.some((m) => m.key === key)) writeMarks(home, marks.filter((m) => m.key !== key));
 }
