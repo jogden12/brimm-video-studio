@@ -199,7 +199,8 @@ function duplicateOf(match, { root, machine, shared = { links: null } }) {
       no Move and no duplicate. A duplicate's line says "1 video" and the library's name.
     - `move` is the place's Move line, or "" on a fixed line; `note` is the Dropbox line's "always copied", a duplicate's or a refusal's line,
       else "".
-    - `videos` counts the items whose own file's name is a video's (lib.js isMedia); `copy` is the Copy line.
+    - `videos`, the sheet's title, counts the items that can be added, a duplicate among them: none turned away (Jason, 18 Dec 2026), so
+      the title and the button agree; `copy` is the Copy line.
     `ctx` is { home, settings, env, deps }: `deps.stat`, `deps.realpath`, `deps.isWhole`, `deps.canTrash`, `deps.ffprobe` and `deps.run` are
     a test's stand-ins. An error that is no file's or folder's is thrown. */
 export function look(paths, ctx) {
@@ -269,7 +270,6 @@ export function look(paths, ctx) {
     }
     const item = s && s.isFile() ? { key: dropKey(s), name: unlabelled(name, s.size), bytes: s.size, seconds: null } : null;
     items.push(item);
-    if (item && isMedia(name)) videos += 1;
     const place = placeOf(spelled, ctx);
     const refused = !isMedia(name) || (s && !s.isFile()) ? ADD_WORDS.onlyVideos
       : studio.some((dir) => under(spelled, dir)) ? ADD_WORDS.inStudio
@@ -280,6 +280,7 @@ export function look(paths, ctx) {
       placed.push({ i, place, by: { how: "copy", fixed: true }, refused });
       continue;
     }
+    videos += 1;
     const by = how(place, { link, canTrash });
     if (whole(real)) item.seconds = lengthOf(real);
     else arriving.add(item);
