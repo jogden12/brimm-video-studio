@@ -113,7 +113,8 @@ const VIDEOS = {
     { key: "4c8e1a7f2b90", place: "drive", bytes: bytesOf(4.2, GB), seconds: 1500 },
     { key: "e2b5d9036a8c", place: "other", bytes: bytesOf(640, MB), seconds: 72 }
   ],
-  failed: [{ key: "9b3f7c1e0d52", place: "drive", bytes: bytesOf(40, GB), seconds: 2712 }]
+  // Larger than the room the stand-in library's foot shows (layout A: 212 GB free), so that its failure agrees with the foot.
+  failed: [{ key: "9b3f7c1e0d52", place: "drive", bytes: bytesOf(240, GB), seconds: 2712 }]
 };
 
 /** The places' order on the sheet. */

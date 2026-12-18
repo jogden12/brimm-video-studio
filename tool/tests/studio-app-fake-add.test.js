@@ -12,6 +12,7 @@ import { sizeText } from "../kinds.js";
 import { lengthWords } from "../library.js";
 
 const ADD = fileURLToPath(new URL("../studio-app/dev/fake-add.mjs", import.meta.url));
+const LIBRARY = fileURLToPath(new URL("../studio-app/dev/fake-library.mjs", import.meta.url));
 const WORDS = JSON.parse(readFileSync(new URL("./fixtures/library-words.json", import.meta.url), "utf8"));
 
 const SCENARIOS = ["mixed", "refused", "progress", "failed"];
@@ -233,6 +234,18 @@ describe("the stand-in add.js", () => {
       assert.deepEqual(shaped(events), { event: "done", added: 0, failed: 1, stopped: false });
       assert.deepEqual(events.find((e) => e.event === "failed"), { event: "failed", index: 0, code: "room", words: "Couldn't add it: there isn't room on this Mac." });
     }
+  });
+
+  it("says there is no room only for a video larger than the room the stand-in library's foot shows, so the rows picture agrees", () => {
+    // The pictures use the stand-in library's layout A, whose foot says how much room this Mac has.
+    const temp = tempWith("failed");
+    mkdirSync(join(temp, "brimm-fake-engine", "library"), { recursive: true });
+    writeFileSync(join(temp, "brimm-fake-engine", "library", "scenario"), "layout-a\n");
+    const library = spawnSync(process.execPath, [LIBRARY, "library"], { env: { ...process.env, TMPDIR: temp }, encoding: "utf8" });
+    assert.equal(library.status, 0, library.stderr);
+    const free = JSON.parse(library.stdout.trim().split("\n").at(-1)).disk.free;
+    const { look } = lookIn("failed", temp);
+    assert.ok(look.items[0].bytes > free, `${sizeText(look.items[0].bytes)} fits in the ${sizeText(free)} the foot shows`);
   });
 
   it("says only the approval list's add lines", () => {

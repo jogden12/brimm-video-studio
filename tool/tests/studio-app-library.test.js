@@ -1151,7 +1151,11 @@ describe("the window's code", () => {
     assert.match(pictures, /model\.dropped\(/);
     assert.match(pictures, /window\.attachedSheet/);
     assert.match(pictures, /-sheet-\\\(appearance\)\.png/);
-    assert.match(pictures, /addScenario == "progress"/);
+    // The rows are drawn for progress and failed, so a failure's words are seen on a row beside Stop adding; progress is then stopped,
+    // and its rows drawn again once they say Stopped.
+    assert.match(pictures, /\["progress", "failed"\]\.contains\(addScenario\)/);
+    assert.match(pictures, /model\.stopAdding\(\)/);
+    assert.match(pictures, /-stopped-\\\(appearance\)\.png/);
     assert.match(pictures, /model\.choose\(view: "progress"\)/);
     assert.match(pictures, /model\.startAdding\(\)/);
     assert.match(pictures, /model\.\$adds\b/);

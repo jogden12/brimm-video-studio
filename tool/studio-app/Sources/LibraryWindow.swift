@@ -283,8 +283,9 @@ final class LibraryKeys {
 /// The Add sheet's pictures (plan L2 Task 17): when <TMPDIR>/brimm-fake-engine/add/drop is there too, its lines, made-up paths under
 /// that add folder (a line that is not is passed over), are dropped on the window after its first look, in place of the library's
 /// picture. The stand-in add.js answers them by its own scenario, add/scenario, and never looks at a path. Once the sheet is up, the
-/// sheet alone is drawn into library-pictures/<add scenario>-sheet-<light|dark>.png; for `progress`, In progress is chosen, Add is
-/// chosen, and after add.js's first event the window is drawn into library-pictures/progress-rows-<light|dark>.png.
+/// sheet alone is drawn into library-pictures/<add scenario>-sheet-<light|dark>.png; for `progress` and `failed`, In progress is
+/// chosen, Add is chosen, and after add.js's first event the window is drawn into library-pictures/<add scenario>-rows-<light|dark>.png;
+/// `progress` is then stopped, and once its rows have ended the window is drawn into library-pictures/progress-stopped-<light|dark>.png.
 final class LibraryPictures {
     private let window: NSWindow
     private let model: AppModel
@@ -355,11 +356,11 @@ final class LibraryPictures {
         model.dropped(drop)
     }
 
-    /// The sheet the window holds, alone; then, for progress, the Add that makes its rows.
+    /// The sheet the window holds, alone; then, for progress and failed, the Add that makes their rows.
     private func drawSheet() {
         guard let sheet = window.attachedSheet, let frame = sheet.contentView?.superview else { return }
         write(frame, as: "\(addScenario)-sheet-\(appearance).png")
-        guard addScenario == "progress" else { return }
+        guard ["progress", "failed"].contains(addScenario) else { return }
         model.choose(view: "progress")
         model.$adds.sink { [weak self] adds in
             guard let self, adds.rows.contains(where: { !$0.words.isEmpty }) else { return }
@@ -367,9 +368,23 @@ final class LibraryPictures {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
                 guard let self else { return }
                 drawWindow(as: "\(addScenario)-rows-\(appearance).png")
+                if addScenario == "progress" { drawStopped() }
             }
         }.store(in: &watching)
         model.startAdding()
+    }
+
+    /// progress's Add, stopped as Stop adding stops it: once every row has ended, the window is drawn again, its rows saying Stopped.
+    private func drawStopped() {
+        model.$adds.sink { [weak self] adds in
+            guard let self, !adds.rows.isEmpty, adds.rows.allSatisfy({ !$0.running }) else { return }
+            self.watching.removeAll()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                guard let self else { return }
+                drawWindow(as: "\(addScenario)-stopped-\(appearance).png")
+            }
+        }.store(in: &watching)
+        model.stopAdding()
     }
 
     /// The window's whole frame, as a PNG named `name` in library-pictures.
