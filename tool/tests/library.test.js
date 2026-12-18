@@ -148,8 +148,29 @@ describe("the stage table", () => {
   });
 
   it("uses only words in the approval list", () => {
-    assert.equal(APPROVAL.status, "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026");
+    assert.equal(APPROVAL.status, "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026; the lines in pending await his word");
     assert.ok(Array.isArray(APPROVAL.window));
+    // Each line awaiting his word (plan L3, Task 0) is a line of some section, word for word, marker in place.
+    assert.ok(Array.isArray(APPROVAL.pending) && APPROVAL.pending.length > 0, "the list has a pending list");
+    const sectioned = new Set(Object.entries(APPROVAL).filter(([key]) => key !== "status" && key !== "pending").flatMap(([, section]) => (Array.isArray(section) ? section : Object.values(section))));
+    for (const line of APPROVAL.pending) {
+      assert.equal(typeof line, "string", "each pending entry is a line");
+      assert.ok(sectioned.has(line), `"${line}" is in some section`);
+    }
+    // The dropbox section (plan L3, "Words for Jason's approval"): each line by its key, a marker kept in place, and each awaiting his word.
+    const DROPBOX_KEYS = ["wordWaiting", "rootGone", "help", "given", "givenAfter", "current", "lapsed", "none", "unread", "takenBack", "notClaude", "noRoot", "notWritten", "noteSoon", "noteSoonOne", "noteLapsed", "noteNone"];
+    assert.ok(APPROVAL.dropbox !== null && typeof APPROVAL.dropbox === "object" && !Array.isArray(APPROVAL.dropbox), "dropbox is keyed");
+    assert.deepEqual(Object.keys(APPROVAL.dropbox), DROPBOX_KEYS);
+    for (const [key, line] of Object.entries(APPROVAL.dropbox)) {
+      assert.equal(typeof line, "string", key);
+      assert.doesNotMatch(line, /undefined|NaN|^\s|\s$|\s{2}/, key);
+      assert.ok(APPROVAL.pending.includes(line), `dropbox.${key} awaits his word`);
+    }
+    assert.equal(APPROVAL.dropbox.given, "Recorded: Dropbox's AI features are off, and only you and Sallie can open the episode folders. Good until <date>.");
+    assert.equal(APPROVAL.dropbox.notWritten, "It could not be written (<code>). Nothing changed.");
+    assert.equal(APPROVAL.dropbox.noteSoon, "Note: Jason's Dropbox check lapses in <n> days.");
+    assert.equal(APPROVAL.dropbox.noteSoonOne, "Note: Jason's Dropbox check lapses in 1 day.");
+    assert.equal(new Set(APPROVAL.pending).size, APPROVAL.pending.length, "each pending line once");
     for (const id of Object.keys(STAGES)) {
       assert.ok(ENGINE.has(wordsOf(id)), `${id}'s words "${wordsOf(id)}" are in the approval list`);
       const button = STAGES[id].button;
