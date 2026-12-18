@@ -13,8 +13,9 @@ import { localDay } from "./shared/text.js";
 import { createdOf, waitingToCut } from "./cuts.js";
 import { isMedia } from "./lib.js";
 import { LATE_CHECK_MS, cloneFile, cloneIn, isWhole, lateCheck, onSameDisk, replaceIn, sameBytes, startsAlike, textWriter } from "./dropbox.js";
-import { RECORD_DIR, recordFile, conflictedCopies, conflictedOf, lastWritten, newEpisode, newId, localStamp, readEpisode, recordCopies, recordNumbers, writeEpisode, shownName } from "./episode.js";
+import { RECORD_DIR, recordFile, conflictedCopies, conflictedOf, lastWritten, newEpisode, newId, localStamp, readEpisode, recordNumbers, writeEpisode, shownName } from "./episode.js";
 import { episodeFolderName, fileSafe } from "./names.js";
+import { episodeFolders } from "./duplicates.js";
 import { putHereNow } from "./put-here.js";
 import { downloadsFolder, dropFolderOf, episodeFilesFolder, episodeWork, episodesFolder, importingFolder, pendingFolder, rootGone, runsFolder, sameFolder, seenFile, workFolder } from "./settings.js";
 // detached.js takes caffeinate and thisCheckout from here: each is used only when called, as kinds.js's are, so the cycle costs nothing at load.
@@ -561,28 +562,22 @@ export function heldBy({ root, statusFolders = [importingFolder(root)], video, b
     read changes nothing for this one. A folder whose name is in `skip` (the library's pass, edit.js guidePass: one with a record
     Dropbox has not brought whole to this Mac) is not read at all: when it is named for this video, what holds it cannot be told. */
 export function holdingEpisode({ root, video, bytes, skip = new Set() }) {
-  const episodes = episodesFolder(root);
-  let names = [];
+  // One walk over Episodes, shared with the library and add.js (duplicates.js episodeFolders): each folder read as it always was here.
+  let walk;
   try {
-    names = readdirSync(episodes).filter((n) => !n.startsWith("."));
+    walk = episodeFolders(root, { skip });
   } catch (e) {
     return e.code === "ENOENT" ? null : { unknown: true };
   }
   // A planned episode (PR H4) has no video (`video` is null), so it holds no file and is never the episode a file in a drop folder is in.
   const holds = (r) => r && typeof r === "object" && r.video && r.video.file === video && r.video.bytes === bytes;
-  const shaped = (r) => r !== null && typeof r === "object" && typeof r.id === "string" && Number.isInteger(r.version);
   const stem = basename(video, extname(video));
   let unknown = false;
-  for (const name of names.sort()) {
-    if (skip.has(name)) {
+  for (const { name, skipped, folder, read, past, inForce, records } of walk) {
+    if (skipped) {
       if (namedFor(name, stem)) unknown = true;
       continue;
     }
-    const folder = join(episodes, name);
-    const read = readEpisode(folder);
-    const past = read.code === "CONFLICTED" ? readEpisode(folder, { pastCopies: true }) : null;
-    const inForce = read.record || (past && past.record) || null;
-    const records = [inForce, ...(past ? recordCopies(folder) : [])].filter(shaped);
     if (records.some(holds)) return { name, record: records.find(gated) || inForce || records.find(holds) };
     if (!inForce && namedFor(name, stem) && cannotTell(folder, past || read)) unknown = true;
   }
@@ -1611,11 +1606,11 @@ export function caffeinate(pid) {
 
 /** What the light import says of a Zoom download it leaves in the drop folder, in its status and its log, until phase Z of
     the design (2026-10-22) teaches the import Zoom's downloads. */
-const ZOOM_HELD = "Zoom downloads are taken from a later version. Put this one in BRIMM VIDEO Transfer.";
+export const ZOOM_HELD = "Zoom downloads are taken from a later version. Put this one in BRIMM VIDEO Transfer.";
 
 /** Whether the import leaves the video `name` where it is, held: a file that Zoom's names say is its download. Only an episode
     import asks, so a watched folder that is not this Mac's drop folder and the one-file command line never hold anything. */
-const holdsZoom = (name) => isZoomName(name);
+export const holdsZoom = (name) => isZoomName(name);
 
 /** Hold the video `name` in the drop folder `dir`: write the status that says why it is not imported, as a new file by the
     rule, so that both Macs' `episodes` say it. Its label is its Zoom time alone (kinds.js zoomTimeOf), by which every command on

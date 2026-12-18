@@ -163,6 +163,7 @@ import { renderWhy, renderedChanged, renderingBy } from "./reel-kit-render.js";
 import { footageToUse, footageWithheld, planProject } from "./plan-project.js";
 import { ON_OTHER_MAC, ORIGINALS_FOLDER, fileAt, filePlace, folderAt, keptOnAMac, notWholeHere, onOtherMac, recordingAt, recordingStat, roleOf } from "./where.js";
 import { updateReady } from "./upkeep-record.js";
+import { recordFilesIn, sessionHoldOf } from "./duplicates.js";
 
 /** The path of a file of the episode `found` (where.js fileAt): in its folder in Dropbox, or in its video/ folder on this Mac when its record keeps its own files there. */
 const fileOf = (ctx, found, rel) => fileAt(ctx, { folder: found.folder, record: found.record ?? found.read?.record }, rel);
@@ -686,22 +687,16 @@ function episodeAt(ctx, name, links = null, { note = true, whole = false } = {})
   const records = (read.record ? [read.record] : past ? [inForce, ...copies] : []).filter((r) => r !== null && typeof r === "object" && !Array.isArray(r));
   const newer = read.newer ? read.record : past && past.newer ? past.record : null;
   if (note) noteSessionsAfterAll(ctx, records);
-  let held;
-  let unsure;
-  const shaped = () => records.filter(recordShaped);
   const linked = () => (links = links || linksOf(ctx.root, whole ? { skip: arrivingIn(ctx) } : {}));
-  // An answered video that the gate does not hold, and that no newer brimm-video wrote: the only one `held` or `unsure` can be.
-  const answered = () => !newer && !shaped().some(gated) && shaped().some((r) => recordKind(r) !== null);
+  // `held` and `unsure` by the one rule add.js names a duplicate by too (duplicates.js sessionHoldOf), each worked out when first read.
+  const hold = sessionHoldOf({ records, newer, folder, linked });
   return {
     name, folder, read, inForce, records, newer,
     get held() {
-      if (held === undefined) held = answered() && shaped().some((r) => recordKind(r) !== null && linked().sessionsBeside(r, folder).length > 0);
-      return held;
+      return hold.held;
     },
     get unsure() {
-      // While a folder is set aside (`links.skipped`), any answered video may be a version of what it holds: unsure, fail closed.
-      if (unsure === undefined) unsure = !this.held && answered() && Boolean(linked().skipped);
-      return unsure;
+      return hold.unsure;
     }
   };
 }
@@ -714,19 +709,6 @@ export { episodeAt as episodeAtForTest };
     the conflicted copies Dropbox kept of them, which are all in its record folder. Its record folder is listed, and no file is read. A
     folder with no record folder, or one that cannot be listed, has no record to bring: it is whole, and reads as unreadable. */
 const recordsWhole = (ctx, folder) => recordFilesIn(folder).every((file) => ctx.isWhole(file));
-
-/** The paths of the record files in the episode folder `folder` that readEpisode or episodeAt may read: its numbered record files and the
-    conflicted copies Dropbox kept of them, all in its record folder, which is listed; no file is read. None for a folder with no record
-    folder, or one that cannot be listed. */
-function recordFilesIn(folder) {
-  let names;
-  try {
-    names = readdirSync(join(folder, RECORD_DIR));
-  } catch (e) {
-    return [];
-  }
-  return names.filter((n) => /^record\/\d{4}\.json$/.test(conflictedOf(`${RECORD_DIR}/${n}`))).map((n) => join(folder, RECORD_DIR, n));
-}
 
 /** The names of the folders in Episodes with a record file that is not whole on this Mac (recordsWhole): those the library's pass sets
     aside, and reads nothing of, as finish.js linksOf and footage.js partsReader take them (`skip`). */
