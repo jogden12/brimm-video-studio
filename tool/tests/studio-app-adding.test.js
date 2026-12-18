@@ -139,6 +139,28 @@ describe("the Add sheet", { skip: noChecker }, () => {
     assert.deepEqual(outcome(lineOf("garbled.json"), MIXED_PATHS), { sheet: false, words: "Couldn't look at these videos. Ask Jason." });
   });
 
+  it("reads a video dropped with a folder as add.js says it: the folder's line turned away names its null item", () => {
+    // Real look gives a folder, or a path it cannot read, a null item and a refused line naming it (add.js look; final review,
+    // tests-ux-11). That line is read, offers nothing, and is neither counted nor sent.
+    const paths = ["/Users/sallie/Downloads/Talk.mov", "/Users/sallie/Movies/A folder"];
+    const sheet = ask("add-look", lineOf("folder.json"), pathArgs(paths));
+    assert.equal(sheet.screen, "sheet");
+    assert.deepEqual(sheet.lines.map((line) => [line.words, line.note, line.control, line.choice]), [
+      ["From Downloads", "", "choice", "move"],
+      ["From another folder", "Only videos can be added.", "none", null]
+    ]);
+    assert.equal(sheet.title, "Add 1 video");
+    assert.equal(sheet.button, "Add 1 video");
+    assert.equal(sheet.enabled, true);
+    assert.deepEqual(JSON.parse(ask("add-request", lineOf("folder.json"), pathArgs(paths))).files.map((file) => file.index), [0]);
+    assert.deepEqual(ask("adding-rows", lineOf("folder.json"), pathArgs(paths)).map((row) => row.index), [0]);
+    assert.deepEqual(ask("look-outcome", lineOf("folder.json"), pathArgs(paths)), { sheet: true, words: null });
+    // A line that is not turned away may not name a null item.
+    const look = JSON.parse(lineOf("folder.json"));
+    look.lines[1] = { ...look.lines[1], refused: false, note: "", how: "move", fixed: false, move: "Move: Studio takes it out of its folder once its own copy is whole." };
+    assert.equal(ask("add-look", JSON.stringify(look), pathArgs(paths)).screen, "garbled");
+  });
+
   it("sends each file's size with it", () => {
     const sent = ask("add-request", lineOf("mixed.json"), [...pathArgs(MIXED_PATHS), "--anyway", "2"]);
     assert.ok(!sent.includes("\n"), "the request is one line");

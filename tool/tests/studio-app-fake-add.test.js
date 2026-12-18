@@ -145,7 +145,8 @@ describe("the stand-in add.js", () => {
         for (const key of ["fixed", "refused"]) assert.equal(typeof line[key], "boolean");
         for (const key of ["words", "detail", "note", "move"]) assert.equal(typeof line[key], "string");
         assert.ok(line.items.length > 0, scenario);
-        for (const index of line.items) assert.ok(look.items[index], `${scenario}: line names item ${index}`);
+        // Only a line turned away may name a null item, as real look does for a folder or a path it cannot read.
+        for (const index of line.items) assert.ok(line.refused || look.items[index], `${scenario}: line names item ${index}`);
         placed.push(...line.items);
         const items = line.items.map((index) => look.items[index]);
         if (line.refused) {
