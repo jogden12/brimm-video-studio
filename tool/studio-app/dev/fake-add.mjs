@@ -33,7 +33,7 @@ const WORDS = {
   count: (n) => (n === 1 ? "1 video" : `${n} videos`),
   lengthLater: "length when it's here",
   dropboxNote: "Files in Dropbox are always copied.",
-  already: (name) => `Already in your library as ${name}`,
+  already: (name) => `Already in your library as “${name}”`,
   zoom: "Zoom downloads are taken from a later version. Put this one in BRIMM VIDEO Transfer.",
   onlyVideos: "Only videos can be added.",
   inStudio: "This one is already in Studio's folders.",
@@ -167,7 +167,8 @@ function lookOf(scenario, paths) {
   });
   return {
     add: 1,
-    videos: at.filter(({ v }) => v.media !== false).length,
+    // The videos that can be added, a duplicate among them, and none turned away, as add.js look counts them (Jason, 18 Dec 2026).
+    videos: at.filter(({ v }) => !v.refused).length,
     items: videos.map((v) => (v ? { key: v.key, name: nameOf(v), bytes: v.bytes, seconds: v.seconds } : null)),
     lines,
     copy: WORDS.copyNote
