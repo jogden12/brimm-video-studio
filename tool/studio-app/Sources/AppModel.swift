@@ -811,12 +811,20 @@ final class AppModel: ObservableObject {
         onAddingDone?()
     }
 
-    /// Stop adding, on a row, or Stop and quit: the Adds waiting their turn are dropped (their rows say "Stopped."), the running one is
+    /// Stop and quit, or Stop all adding: the Adds waiting their turn are dropped (their rows say "Stopped."), the running one is
     /// marked as stopped by her, and add.js add is asked to stop by closing its stdin. It removes only its own half-made file and
     /// folder, says stopped and done, and ends.
     func stopAdding() {
         adds.stopAll()
         adder?.cancel()
+    }
+
+    /// The Stop on a row of run `run` (Jason, 18 Dec 2026): an Add waiting its turn is dropped alone, and nothing else stops; on the
+    /// running Add's rows, Stop all adding, which asks add.js to stop as stopAdding does.
+    func stopAdding(run: Int) {
+        if adds.stop(run: run) == .all {
+            adder?.cancel()
+        }
     }
 
     /// When a stop has not ended add.js in time (a quit's cancelWaitLimit): SIGTERM, which add.js takes as it takes its stdin's end.

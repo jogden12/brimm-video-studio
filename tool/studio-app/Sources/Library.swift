@@ -68,8 +68,10 @@ enum LibraryWords {
     /// The foot's words when add.js look could not be run, or said nothing the window can read: add.js's own line for a look that
     /// failed with nothing hers to try.
     static let lookFailed = "Couldn't look at these videos. Ask Jason."
-    /// The button on a row while its video is being added.
+    /// The button on a row of an Add waiting its turn: it stops only that Add.
     static let stopAdding = "Stop adding"
+    /// The button on a row of the Add running now: it stops it and every Add waiting (Jason, 18 Dec 2026).
+    static let stopAll = "Stop all adding"
     /// A row still running when its run of add.js ends: add.js's own line, said by the window for the rows it never reached.
     static let stopped = "Stopped."
     /// A row add.js has not reached yet, in the running Add or one waiting its turn (Jason, 18 Dec 2026).

@@ -224,7 +224,8 @@
     "Stopped.",
     "Another add is still finishing. Try again in a moment.",
     "Couldn't add this video. Ask Jason.",
-    "Waiting to be added"
+    "Waiting to be added",
+    "Stop all adding"
   ],
   "replies": [
     "a video of <size>",

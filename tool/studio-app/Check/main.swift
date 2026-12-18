@@ -1412,9 +1412,10 @@ func checkDropReady(_ args: [String]) -> Never {
 
 /// adding-queue, with add-look's flags: stdin's first line is the look; the queue of Adds after each line after it in turn: "chose"
 /// (Add, on the sheet the look and the flags make), "event <line>" (one of add.js add's lines, taken at 1000), "end [<status>]" (the
-/// running run's add.js ended, with 0 when no status is given) or "stop" (Stop adding). Prints { rows: [{ run, index, words, running
-/// }], queued: [run], running, started: [run], adding, said: [words] }: `started` the runs handed back to start, in order, and `said`
-/// the words each end gave the foot.
+/// running run's add.js ended, with 0 when no status is given), "stop" (Stop and quit's stopAll) or "stop <run>" (Stop on a row of
+/// that run). Prints { rows: [{ run, index, words, running, stop }], queued: [run], running, started: [run], adding, said: [words] }:
+/// a row's `stop` the words of its Stop (stopWords), or null; `started` the runs handed back to start, in order, and `said` the
+/// words each end gave the foot.
 func checkAddingQueue(_ args: [String]) -> Never {
     let lines = inputText()
     guard let sheet = addSheetOf(args, "adding-queue", look: lines.first ?? "").sheet, let request = sheet.request() else {
@@ -1435,12 +1436,17 @@ func checkAddingQueue(_ args: [String]) -> Never {
             if let next = end.next { started.append(next.run) }
         } else if line == "stop" {
             queue.stopAll()
+        } else if line.hasPrefix("stop ") {
+            guard let run = Int(line.dropFirst(5)) else { fail("\"\(line)\" is not stop <run>.") }
+            _ = queue.stop(run: run)
         } else {
-            fail("\"\(line)\" is not chose, event <line>, end [<status>] or stop.")
+            fail("\"\(line)\" is not chose, event <line>, end [<status>], stop or stop <run>.")
         }
     }
     emit([
-        "rows": queue.rows.map { ["run": $0.run, "index": $0.index, "words": $0.words, "running": $0.running] },
+        "rows": queue.rows.map { row -> [String: Any] in
+            ["run": row.run, "index": row.index, "words": row.words, "running": row.running, "stop": queue.stopWords(row) as Any? ?? NSNull()]
+        },
         "queued": queue.queued.map(\.run), "running": queue.running as Any? ?? NSNull(), "started": started, "adding": queue.isAdding,
         "said": said
     ])

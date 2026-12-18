@@ -442,8 +442,9 @@ private struct LibraryRowView: View {
 }
 
 /// A row of a video being added: a plain tile, its name ("a video of 310 MB", never a file's), its words (add.js's, Waiting to be
-/// added until it says any), and Stop adding while it runs, which stops the whole run and the Adds waiting their turn. It is never
-/// chosen: it is no video of the library's yet. Rows are 64 high.
+/// added until it says any), and its Stop while it runs (AddingQueue.stopWords): Stop all adding on the running Add's rows, which
+/// stops it and the Adds waiting their turn, and Stop adding on a waiting Add's rows, which stops only that Add. It is never chosen:
+/// it is no video of the library's yet. Rows are 64 high.
 private struct AddingRowView: View {
     @ObservedObject var model: AppModel
     let row: AddingRow
@@ -456,8 +457,8 @@ private struct AddingRowView: View {
                 Text(row.words).font(LibraryFont.small).foregroundColor(Brand.muted).lineLimit(1)
             }
             Spacer(minLength: 8)
-            if row.running {
-                LibraryButton(model: model, words: LibraryWords.stopAdding) { model.stopAdding() }
+            if let words = model.adds.stopWords(row) {
+                LibraryButton(model: model, words: words) { model.stopAdding(run: row.run) }
             }
         }
         .padding(.horizontal, 16)

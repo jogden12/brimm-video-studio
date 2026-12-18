@@ -435,6 +435,12 @@ func sidebarCount(_ count: Int?, adding: Int) -> Int? {
 
 // MARK: The queue of Adds
 
+/// What Stop on a row did: stopped only its Add, which was waiting its turn (`waiting`); stopped the running Add and every Add waiting
+/// (`all`), so that add.js must be asked to stop; or nothing, for a run that has ended or was never chosen.
+enum AddStop: Equatable {
+    case waiting, all, none
+}
+
 /// The Adds she has chosen and their rows (design 5.9): one `add.js add` runs at a time (a second would end 3 for adding.lock), and
 /// each Add chosen while one runs waits its turn. Each Add is a run, numbered from 1 in the order chosen, and its rows carry its
 /// number, since two runs' rows can have the same index. This holds only the arithmetic; the window holds one, starts a client for
@@ -503,8 +509,30 @@ struct AddingQueue {
         return (said, next)
     }
 
-    /// Stop adding: the runs waiting their turn are dropped, and their rows say "Stopped."; the running run ends when its add.js does,
-    /// and its rows say "Stopped." then, with done or without.
+    /// The words of the Stop on `row` (Jason, 18 Dec 2026): Stop all adding on a row of the running run, Stop adding on a row of a
+    /// run waiting its turn, and none on a row that has ended.
+    func stopWords(_ row: AddingRow) -> String? {
+        guard row.running else { return nil }
+        if row.run == running { return LibraryWords.stopAll }
+        return queued.contains { $0.run == row.run } ? LibraryWords.stopAdding : nil
+    }
+
+    /// Stop, on a row of run `run`: a run waiting its turn is dropped alone, and only its rows say "Stopped.", while the running run
+    /// and the other waiting runs go on; the running run's Stop is stopAll. Gives back which it was, so that the window asks add.js
+    /// to stop only for `all`.
+    mutating func stop(run: Int) -> AddStop {
+        if let at = queued.firstIndex(where: { $0.run == run }) {
+            queued.remove(at: at)
+            rows = changing(run: run) { addingEnded($0) }
+            return .waiting
+        }
+        guard running == run else { return .none }
+        stopAll()
+        return .all
+    }
+
+    /// Stop all adding, or Stop and quit: the runs waiting their turn are dropped, and their rows say "Stopped."; the running run ends
+    /// when its add.js does, and its rows say "Stopped." then, with done or without.
     mutating func stopAll() {
         for waiting in queued {
             rows = changing(run: waiting.run) { addingEnded($0) }
