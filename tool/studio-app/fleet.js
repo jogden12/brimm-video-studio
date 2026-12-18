@@ -12,7 +12,7 @@
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { isWhole, readThrough } from "../dropbox.js";
-import { readWordSync, WORD_SOON_DAYS, WORD_WORDS, wordState } from "../dropbox-word.js";
+import { bringWordDown, readWordSync, WORD_SOON_DAYS, WORD_WORDS, wordState } from "../dropbox-word.js";
 import { ADVISORY, CHECKS, hourOf, hourStart, statusFault } from "../health-status.js";
 import { studioHome } from "../home.js";
 import { isMain } from "../is-main.js";
@@ -403,7 +403,9 @@ export async function command(argv, deps = {}) {
   const { items, feedRead } = await itemsOf(values["--appcast"], read);
   const made = report({ list, statuses, items, shipped, now: read.now, lowest: deps.lowest !== undefined ? deps.lowest : ownLowest() });
   if (json) return { text: `${JSON.stringify({ feedRead, shippedFault, ...made })}\n`, status: 0 };
-  // The word is read from this Mac's BRIMM Video, a file not whole here counting as not given; only the human report says it.
+  // The word is read from this Mac's BRIMM Video, brought down first when Dropbox holds it here as a placeholder; a file still not whole here counts
+  // as not given. Only the human report says it.
+  await bringWordDown(root, { readThrough: read.readThrough, whole: read.isWhole });
   const word = wordNote(readWordSync(root, { whole: read.isWhole }), read.now);
   return { text: `${linesOf(made, { feedRead, shippedFault, word }).join("\n")}\n`, status: 0 };
 }

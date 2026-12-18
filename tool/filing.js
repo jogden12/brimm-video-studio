@@ -25,7 +25,8 @@ import { releaseEpisodeLock, runningCommand, takeEpisodeLock } from "./detached.
 import { askedAt, endedSinceYes } from "./finish-ended.js";
 import { holdsVideo, importState, leftByCrash, readStatusesIn, removeStatusIn, writeStatusIn } from "./importing.js";
 import { isRunning } from "./run.js";
-import { lookAt, lookLog, lookerOf, noteState, placeWordsOf, postIfDue, readAccess } from "./access.js";
+import { lookAt, lookLog, lookerOf, noteState, placeWordsOf, postIfDue, postOriginalsWaitIfDue, readAccess } from "./access.js";
+import { bringWordDown, readWordSync, wordCurrent } from "./dropbox-word.js";
 // kinds.js takes episodeKind from here: each is used only when called, so neither needs the other to have been read first.
 import { isZoomName, namesOf, withoutNames, zoomTimeOf } from "./kinds.js";
 import { gated, gatedAsOf, isLabelled, withShortId } from "./gate.js";
@@ -1992,11 +1993,26 @@ export async function importEpisodes(dir, deps, importOne) {
   } catch (e) {
     log(`Recordings owed to Original files could not be looked for (${e.code || "an error"}).`);
   }
-  // A session's recording that another Mac took in, and Dropbox brought down whole here, is asked to stay online-only on this Mac (L3, question 9).
+  // A session's recording that another Mac took in, and Dropbox brought down whole here, is asked to stay online-only on this Mac (L3, question 9); the
+  // run says how many were asked for.
   try {
-    keepOthersOnline({ episode, isWhole: deps.isWhole, onlineOnly: deps.onlineOnly, log, tools: deps.tools });
+    const { asked } = keepOthersOnline({ episode, isWhole: deps.isWhole, onlineOnly: deps.onlineOnly, log, tools: deps.tools });
+    if (asked > 0) log(`Recordings in Original files that another Mac took in, asked to stay online-only on this Mac: ${asked}.`);
   } catch (e) {
     log(`Sessions' recordings in Original files could not be looked at to keep them online-only on this Mac (${e.code || "an error"}).`);
+  }
+  // Jason's Dropbox word (dropbox-word.js), which every upload into Original files waits for: brought down once here when Dropbox holds it as a
+  // placeholder, before any check reads it; a read that fails leaves it unread, and the run goes on. Once BRIMM Video's folder is there and the word
+  // is current, the mark of a notice that an upload waited is taken away, so that the next wait is told (access.js postOriginalsWaitIfDue).
+  try {
+    await bringWordDown(episode.root, { ...(deps.readThrough ? { readThrough: deps.readThrough } : {}), ...(deps.isWhole ? { whole: deps.isWhole } : {}) });
+  } catch (e) {
+    log(`Jason's Dropbox check could not be brought down to this Mac (${e.code || "an error"}).`);
+  }
+  try {
+    if (!rootGone(episode.root) && wordCurrent(readWordSync(episode.root, deps.isWhole ? { whole: deps.isWhole } : {}), clock())) postOriginalsWaitIfDue(null, { home: episode.home });
+  } catch (e) {
+    // Read again at the next run's start.
   }
   finishDue(true);
   await importWaiting(true);

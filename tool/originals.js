@@ -7,12 +7,16 @@
 // only its recording: its transcript, its words and every other file made from it stay where they are. Nothing in Original files is removed because a video
 // is a session. Every notice and log line here names a video by its label (nameIn), never by its name or its file's, which may be a client's; so Dropbox's
 // own lines, which name the file and its folder, are not logged from here. The upload, the move and the check are filing.js' pendings of the kind
-// `original`, made by `checkOriginal` under the episode's late-check lock.
+// `original`, made by `checkOriginal` under the episode's late-check lock. Nothing goes up into Dropbox (the clone, the put-back) unless BRIMM Video's
+// folder is there and Jason's Dropbox word is current (dropbox-word.js); until then the recording waits on this Mac, with one notice (access.js
+// postOriginalsWaitIfDue). Taking the Mac's copy off needs no word: it uploads nothing. Nothing here makes BRIMM Video's folder or Episodes.
 // This module and filing.js, finish.js and footage.js import each other: every name is used only inside a function, but `checkOriginal`, a function
 // declaration (bound before any module of the cycle runs), which filing.js' CHECKS names at its top level.
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
+import { postOriginalsWaitIfDue } from "./access.js";
 import { cloneIn, isWhole, makeOnlineOnly, replaceIn, sameBytes, textWriter, uploadedOf } from "./dropbox.js";
+import { readWordSync, wordCurrent } from "./dropbox-word.js";
 import { acceptRev, isFromPlan, isPart, lastWritten, readEpisode, recordNumbers, undone, writeEpisode } from "./episode.js";
 import { FOLDER_GONE, LOCK_AGAIN_MS, WAIT_LOOK_FOR_MS, WAIT_LOOK_MS, askAgent, commitOf, thisCheckout, dueAt, fileId, judgeEntry, logTo, putOwnRecordBack, ruleOpts, readEveryPending, readPendingAt, recordHolds, removePending, sameFile, settleReading, writePending } from "./filing.js";
 import { linksOf, matchedSession } from "./finish.js";
@@ -20,7 +24,7 @@ import { partsOf } from "./footage.js";
 import { heldName, withShortId } from "./gate.js";
 import { isSessionRecord } from "./library-gate.js";
 import { releaseEpisodeLock, takeEpisodeLock, lockOf, runningRun } from "./detached.js";
-import { episodeFilesFolder, episodeWork, episodesFolder, runsFolder, settingsFile, workFolder } from "./settings.js";
+import { episodeFilesFolder, episodeWork, episodesFolder, rootGone, runsFolder, settingsFile, workFolder } from "./settings.js";
 import { workCopyLockOf } from "./workcopy.js";
 import { ORIGINALS_FOLDER, keptOnAMac } from "./where.js";
 
@@ -267,8 +271,18 @@ export function keepOthersOnline({ episode: { root, machine }, isWhole: whole = 
     return { asked: 0 };
   }
   const ask = onlineOnly || ((path, said) => makeOnlineOnly(path, { swift: (tools && tools.swift) || "", bin: tools && tools.bin, said }));
+  // The look at the other versions is made once in a call: one that fails is not made again for each record, which then fails as it did.
   let links = null;
-  const linked = () => (links ??= linksOf(root));
+  let linksFault = null;
+  const linked = () => {
+    if (linksFault) throw linksFault;
+    try {
+      return (links ??= linksOf(root));
+    } catch (e) {
+      linksFault = e;
+      throw e;
+    }
+  };
   let asked = 0;
   for (const name of names) {
     if (name.startsWith(".")) continue;
@@ -307,8 +321,11 @@ const whoOf = (p) => p.label || `an episode (${String(p.id).slice(-6)})`;
     either stage; for any other, algorithm O (the check, and at the release the Mac's copy taken off). An upload never takes it off: once the copy is uploaded, it is put
     away, or, once the video is handed off (releaseDue), written as the release and carried on as one in the same check. Synchronous; gives nothing; writes or removes
     its own pending. A throw that is not caught here is finishDue's.
-    `deps` are filing.js' check deps: `episode` ({ root, machine, home, checkout }), `log`, `notify`, `clock`, `alive`, `once`, `tools`, and `clone`, `sameDisk`, `isWhole`, `commit` and
-    `uploaded` ((path) => true | false | null) when a test gives them. */
+    Before anything else, at either stage, and again before each write into Dropbox (the clone, the put-back, the record), BRIMM Video's folder is asked
+    for (settings.js rootGone): while it is gone, the check waits and makes no folder. Before the clone and the put-back Jason's word is asked for too
+    (dropbox-word.js wordCurrent): while it is not current, the check waits for the next run, and holds no run open. Either says so once (waitFor).
+    `deps` are filing.js' check deps: `episode` ({ root, machine, home, checkout }), `log`, `notify`, `clock`, `alive`, `once`, `tools`, and `clone`, `sameDisk`, `isWhole`, `commit`,
+    `uploaded` ((path) => true | false | null), `rootGone` ((root) => boolean) and `word` (a readWordSync result) when a test gives them. */
 export function checkOriginal(p, deps) {
   const home = deps.episode.home;
   const machine = deps.episode.machine;
@@ -318,8 +335,13 @@ export function checkOriginal(p, deps) {
   const once = deps.once || log;
   const notify = deps.notify || (() => {});
   const whole = deps.isWhole || isWhole;
-  // Dropbox's own lines name the file and its folder, which may be a client's: they are not logged. Each failure is said by a line of this check, by the label.
-  const opts = ruleOpts({ ...deps, log: () => {} });
+  const gone = deps.rootGone || rootGone;
+  // Dropbox's own lines name the file and its folder, which may be a client's: a line that names either is not logged. Each such failure is said by a
+  // line of this check, by the label. A line by the label (putOwnRecordBack's) is.
+  const named = [p.file, basename(String(p.file || ""), extname(String(p.file || ""))), basename(String(p.folder || "")), p.name].filter((n) => typeof n === "string" && n !== "");
+  const opts = ruleOpts({ ...deps, log: (line) => {
+    if (!named.some((n) => String(line).includes(n))) log(line);
+  } });
   const rel = `${ORIGINALS_FOLDER}/${p.file}`;
   const from = join(episodeFilesFolder(home, p.name), p.file);
   const to = join(p.folder, ORIGINALS_FOLDER, p.file);
@@ -355,18 +377,63 @@ export function checkOriginal(p, deps) {
     log(FOLDER_GONE(who));
     notify(FOLDER_GONE(who));
   };
+  /** The upload waits on this Mac, owed as it is, with no problem, said once by the label, and its notice posted once while `state` lasts (access.js
+      postOriginalsWaitIfDue). "gone": BRIMM Video's folder is not there, and Dropbox may be back within the hour, so it is looked at again in the run, as
+      `wait` does. "word": Jason's word is not current, which only he changes, so the run looks at it no more (its hour of looks ends now, as filing.js
+      writes a check that waits on another version): each run's start looks once, and his `give` asks the launch agent to run. */
+  const waitFor = (state) => {
+    if (state === "gone") {
+      writePending(home, { ...p, nextLook: clock() + WAIT_LOOK_MS, lookUntil: Number.isFinite(p.lookUntil) ? p.lookUntil : clock() + WAIT_LOOK_FOR_MS });
+      once(`${shown}: its recording stays on this Mac for now: BRIMM Video's folder in Dropbox can't be found. It is looked at again later.`);
+    } else {
+      const { nextLook: _nextLook, ...rest } = p;
+      writePending(home, { ...rest, lookUntil: clock() });
+      once(`${shown}: its recording stays on this Mac for now: Jason's check of Dropbox is not current. It is looked at again at the next run.`);
+    }
+    postOriginalsWaitIfDue(state, { notify, clock, home });
+  };
+  /** Jason's word as this Mac has it: a test's, or read from BRIMM Video (a file that can't be read is not given). */
+  const word = () => {
+    if (deps.word !== undefined) return deps.word;
+    try {
+      return readWordSync(p.root, { whole });
+    } catch (e) {
+      return { fault: "unread" };
+    }
+  };
+  /** What holds an upload into Original files now: "gone", "word", or null when nothing does. */
+  const held = () => (gone(p.root) ? "gone" : !wordCurrent(word(), clock()) ? "word" : null);
+  /** Whether the episode's folder in Episodes is a folder now. */
+  const isFolder = () => {
+    try {
+      return Boolean(statSync(p.folder, { throwIfNoEntry: false })?.isDirectory());
+    } catch (e) {
+      return false;
+    }
+  };
+  /** Make Original files/ in the episode's folder, alone, under a folder that is there: never a folder above it. */
+  const originalsFolder = () => {
+    try {
+      mkdirSync(join(p.folder, ORIGINALS_FOLDER));
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+    }
+  };
+  const folderLater = `${who}: its check waits: its folder in Episodes cannot be read now. It is looked at again later.`;
+  // BRIMM Video's folder, at every stage, before Episodes is looked at: while Dropbox is signed out or has moved, nothing is looked for in it.
+  if (gone(p.root)) return waitFor("gone");
   // 1. The folder, as the checks of final/ have it.
   let list;
   try {
     list = readdirSync(episodesFolder(p.root));
   } catch (e) {
-    return wait(`${who}: its check waits: its folder in Episodes cannot be read now. It is looked at again later.`);
+    return wait(folderLater);
   }
   try {
     const folder = list.some((n) => n.normalize("NFC") === basename(p.folder).normalize("NFC")) ? statSync(p.folder, { throwIfNoEntry: false }) : undefined;
     if (!(folder && folder.isDirectory())) return goneAway();
   } catch (e) {
-    return wait(`${who}: its check waits: its folder in Episodes cannot be read now. It is looked at again later.`);
+    return wait(folderLater);
   }
   // 2. The record in force.
   const recordLater = `${who}: its check waits: the episode's record cannot be read now. It is looked at again later.`;
@@ -380,6 +447,15 @@ export function checkOriginal(p, deps) {
     const copy = statSync(to, { throwIfNoEntry: false });
     // A placeholder is not read, so it is not known to be ours.
     return Boolean(mine && copy && copy.size === mine.size && whole(to) && sameBytes(to, from));
+  };
+  /** Take this move's own copy in Original files away again (only one that is ours). */
+  const takeCopyAway = () => {
+    if (!ours()) return;
+    try {
+      rmSync(to, { force: true });
+    } catch (err) {
+      log(`${shown}: a copy of its recording in Original files could not be taken away (${code(err)}). Ask Jason.`);
+    }
   };
   return p.owed === true ? move() : check();
 
@@ -417,31 +493,33 @@ export function checkOriginal(p, deps) {
         if (Number.isInteger(p.rev) && lastWritten(home, p.id) === p.rev) acceptRev(home, p.id, read.record.rev);
         else return wait(`${shown}: its recording waits: Dropbox undid this Mac's last change to it, which the next command on it says first. It is looked at again later.`);
       }
-      // 9. The copy.
+      // 9. The copy: only while BRIMM Video's folder is there and Jason's word is current; Original files/ made alone, in the episode's folder.
+      const holds = held();
+      if (holds) return waitFor(holds);
+      if (!isFolder()) return wait(folderLater);
       if (statSync(to, { throwIfNoEntry: false })) {
         if (!ours()) return problem("Original files in Dropbox holds another file of its name.");
       } else {
         try {
-          mkdirSync(dirname(to), { recursive: true });
+          originalsFolder();
           cloneIn(from, to, opts);
         } catch (e) {
           return problem(`it could not be copied into Original files (${code(e)}).`);
         }
       }
-      // 10. The record, last.
+      postOriginalsWaitIfDue(null, { notify, clock, home });
+      // 10. The record, last: not while BRIMM Video's folder or the episode's is gone, since writing it would make them (episode.js writeEpisode makes record/).
+      if (gone(p.root) || !isFolder()) {
+        takeCopyAway();
+        return waitFor("gone");
+      }
       const next = { ...read.record, files: { ...read.record.files, [rel]: fid.size }, local: { ...read.record.local, original: { file: p.file, bytes: fid.size, mtimeMs: fid.mtimeMs } } };
       const work = join(runsFolder(home), `originals-${process.pid}-${clock()}`);
       let wrote;
       try {
         wrote = writeEpisode(p.folder, next, { expectRev: read.record.rev, writeText: textWriter({ work, ...opts }), writer: { commit: deps.commit || commitOf(thisCheckout()), on: machine }, home });
       } catch (e) {
-        if (ours()) {
-          try {
-            rmSync(to, { force: true });
-          } catch (err) {
-            log(`${shown}: a copy of its recording in Original files could not be taken away (${code(err)}). Ask Jason.`);
-          }
-        }
+        takeCopyAway();
         return wait(`${shown}: its copy in Original files could not be listed in its record (${code(e)}), so it is taken away again. It is looked at again later.`);
       } finally {
         rmSync(work, { recursive: true, force: true });
@@ -456,16 +534,21 @@ export function checkOriginal(p, deps) {
     }
   }
 
-  /** Put the copy in Original files back from the recording on this Mac, and start its 15 minutes again. */
+  /** Put the copy in Original files back from the recording on this Mac, and start its 15 minutes again: an upload, so only while BRIMM Video's folder
+      is there and Jason's word is current, with Original files/ made alone, in the episode's folder. */
   function putBack(what) {
     const e = p.entries[0];
+    const holds = held();
+    if (holds) return waitFor(holds);
+    if (!isFolder()) return wait(folderLater);
     try {
-      mkdirSync(dirname(e.to), { recursive: true });
+      originalsFolder();
       if (existsSync(e.to)) replaceIn(e.from, e.to, opts);
       else cloneIn(e.from, e.to, opts);
     } catch (err) {
       return problem(`its copy in Original files could not be put back in Dropbox (${code(err)}).`);
     }
+    postOriginalsWaitIfDue(null, { notify, clock, home });
     writePending(home, { ...base(p), lastCopy: clock() });
     log(`${shown}: its copy in Original files was not whole in Dropbox (${what}), so it is put back from the recording on this Mac.`);
   }
@@ -567,7 +650,8 @@ export function checkOriginal(p, deps) {
     try {
       made = (deps.onlineOnly || ((path, said) => makeOnlineOnly(path, { swift: (deps.tools && deps.tools.swift) || "", bin: deps.tools && deps.tools.bin, said })))(e.to, (m) => { if (m) why = String(m); });
     } catch (err) {
-      why = (err && err.message) || why;
+      // By its code, never its message, which may name the file.
+      why = (err && typeof err.code === "string" && err.code) || "an error";
     }
     if (made === true) log(`${shown}: its recording in Original files is made online-only.`);
     else log(`${shown}: its recording in Original files could not be made online-only (${why}); it stays on this Mac's disk until Dropbox frees it.`);

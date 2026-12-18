@@ -351,6 +351,45 @@ export function postRootGoneIfDue(gone, { notify, clock = Date.now, home } = {})
   return true;
 }
 
+/** The notices for recordings that stay on this Mac because their upload into Original files waits (L3 of the library window): for Jason's
+    Dropbox word (dropbox-word.js) not current, and for BRIMM Video's folder gone. Word for word as library-words.json's `dropbox` has them. */
+export const ORIGINALS_WAIT = Object.freeze({
+  word: "New recordings are staying on this Mac for now: Jason's check of Dropbox is due. Ask Jason.",
+  gone: "New recordings are staying on this Mac for now: BRIMM Video's folder in Dropbox can't be found. Check that Dropbox is open and signed in on this Mac."
+});
+
+/** Post ORIGINALS_WAIT[state] once while `state` ("word" or "gone") lasts, and never again until it changes, as postNewNodeIfDue posts once per
+    node (not the hourly rule). For "gone", when the import's own folder-gone notice was posted within its hour (`told.root`), the mark is
+    written and nothing is posted: one outage, one notice. A null `state` takes the mark away, so that the next wait is told. The mark is
+    `told.originals = { key: state, at }`, in the note in `home`. `notify` failing costs only the notice, and leaves no mark. Gives whether it
+    was posted. */
+export function postOriginalsWaitIfDue(state, { notify, clock = Date.now, home } = {}) {
+  const note = readAccess(home);
+  const told = note.told;
+  if (state === null) {
+    if ("originals" in told) {
+      delete told.originals;
+      writeAccess(home, note);
+    }
+    return false;
+  }
+  if (told.originals && told.originals.key === state) return false;
+  const now = clock();
+  if (state === "gone" && told.root && now - told.root.at <= BANNER_AGAIN_MS) {
+    told.originals = { key: state, at: now };
+    writeAccess(home, note);
+    return false;
+  }
+  try {
+    notify(ORIGINALS_WAIT[state]);
+  } catch {
+    return false;
+  }
+  told.originals = { key: state, at: now };
+  writeAccess(home, note);
+  return true;
+}
+
 /** Where each place is now, from this Mac's settings: {} when none can be read. */
 function placesFromSettings(home) {
   try {
