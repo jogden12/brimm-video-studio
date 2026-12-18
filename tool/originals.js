@@ -73,9 +73,10 @@ export function releaseDue(root, record) {
   return finished(record);
 }
 
-/** This Mac's note of the originals uploaded, beside its settings: { version: 1, from: number | null, uploaded: { [id]: { bytes, at } }, kept: { [id]: { ino, size, mtimeMs } } }.
-    `kept` holds each recording whose release a check put away on purpose with the Mac's copy kept (it changed after the move, or could not be taken off), as that
-    copy was then (filing.js fileId): the run's start does not owe its release again while the Mac's copy is still that file. */
+/** This Mac's note of the originals uploaded, beside its settings: { version: 1, from: number | null, uploaded: { [id]: { bytes, at } }, kept: { [id]: { ino, size, mtimeMs, at? } } }.
+    `kept` holds each recording whose release a check put away on purpose with the Mac's copy kept, as that copy was then (filing.js fileId): the run's start
+    does not owe its release again while the Mac's copy is still that file. One kept because it changed after the move has no `at`, and is kept for good; one
+    kept because it could not be taken off (a folder she locked) has `at`, when, and is owed again KEPT_RETRY_MS after it. A note written before `at` has none. */
 export const originalsNote = (home) => join(dirname(settingsFile(home)), "originals.json");
 
 /** The note as it is; one that is not there or cannot be read counts as { from: null, uploaded: {}, kept: {} }. */
@@ -112,15 +113,23 @@ export function noteUploaded(home, id, bytes, now) {
   writeOriginalsNote(home, note);
 }
 
-/** Note that a check put the release of the recording of `id` away on purpose and kept the Mac's copy at `path`, as that copy is now. Nothing is noted when it is
-    not there. A write that fails leaves the note as it was, and throws. */
-export function noteKept(home, id, path) {
+/** How long the release of a Mac copy that could not be taken off is not owed again by a run's start: a day from when its check kept it. */
+export const KEPT_RETRY_MS = 24 * 60 * 60 * 1000;
+
+/** Note that a check put the release of the recording of `id` away on purpose and kept the Mac's copy at `path`, as that copy is now: with `at`, when, for a copy
+    that could not be taken off, owed again KEPT_RETRY_MS after it; without, for one that changed, kept for good. Nothing is noted when it is not there. A write
+    that fails leaves the note as it was, and throws. */
+export function noteKept(home, id, path, at) {
   const now = fileId(path);
   if (!now) return;
   const note = readOriginalsNote(home);
-  note.kept[id] = now;
+  note.kept[id] = Number.isFinite(at) ? { ...now, at } : now;
   writeOriginalsNote(home, note);
 }
+
+/** Whether the run's start leaves the release of a recording alone as kept: the note's `kept` mark for it is there, the Mac's copy at `path` is still the file it
+    kept, and it was kept for good (no `at`, as every mark written before `at` was), or less than KEPT_RETRY_MS ago. */
+const stillKept = (mark, path, now) => Boolean(mark) && sameFile(path, mark) && !(Number.isFinite(mark.at) && now - mark.at >= KEPT_RETRY_MS);
 
 /** Whether this Mac has noted the recording of `record` uploaded at the bytes its record holds (`local.original.bytes`). */
 export function originalUploaded(home, record) {
@@ -219,12 +228,13 @@ export function startMark(home, now) {
     (b) the release of a recording whose video is handed off (releaseDue; for a part, its plan's video), as the hand-off owes it (releaseOriginals), moved or not,
         only when that hand-off was on or after `from`: what was handed off before L3 reached this Mac (every session among them, and one whose copy was moved
         then) stays as it is. Nor is one owed whose release a check put away on purpose, keeping the Mac's copy, while that copy is the file it kept (the note's
-        `kept`): its check would only keep it again.
+        `kept`): its check would only keep it again. A copy kept because it could not be taken off is owed again KEPT_RETRY_MS after its check kept it.
     It asks no agent: it is the agent. Gives { owed, released }, the ids of the uploads and of the releases written. */
 export function oweMissing({ episode: { root, machine, home }, clock = Date.now, log = () => {} }) {
   const owed = [];
   const released = [];
-  const from = startMark(home, clock());
+  const now = clock();
+  const from = startMark(home, now);
   const kept = readOriginalsNote(home).kept;
   let names;
   try {
@@ -258,7 +268,7 @@ export function oweMissing({ episode: { root, machine, home }, clock = Date.now,
       }
       if (video) {
         if (!since(video.at)) continue;
-        if (kept[record.id] && sameFile(join(episodeFilesFolder(home, name), record.video.file), kept[record.id])) continue;
+        if (stillKept(kept[record.id], join(episodeFilesFolder(home, name), record.video.file), now)) continue;
         writePending(home, releaseOf(ctx, one, { id: video.id, name: video.name }));
         released.push(record.id);
         log(`${nameIn(record)}: its recording is noted to go into Original files.`);
@@ -581,11 +591,12 @@ export function checkOriginal(p, deps) {
       if (putAway()) log(`${shown}: its recording is no longer on this Mac, so nothing is copied or taken off.`);
       return;
     }
-    /** The Mac's copy is kept on purpose: noted (noteKept), so that the run's start does not owe its release again while it is this file. A note that
-        cannot be written leaves it owed once more at the next run's start, whose check keeps it again. */
-    const keptHere = () => {
+    /** The Mac's copy is kept on purpose: noted (noteKept), so that the run's start does not owe its release again while it is this file, for good, or with
+        `at` (a copy that could not be taken off) until KEPT_RETRY_MS after it. A note that cannot be written leaves it owed once more at the next run's
+        start, whose check keeps it again. */
+    const keptHere = (at) => {
       try {
-        noteKept(home, p.id, e.from);
+        noteKept(home, p.id, e.from, at);
       } catch (err) {
         // Owed once more at the next run's start.
       }
@@ -659,7 +670,7 @@ export function checkOriginal(p, deps) {
         rmSync(e.from, { force: true });
       } catch (err) {
         log(`${shown}: its recording could not be taken off this Mac (${code(err)}), so it stays there.`);
-        keptHere();
+        keptHere(clock());
         putAway();
         return;
       }
