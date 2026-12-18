@@ -19,6 +19,10 @@ final class AddClient {
 
     private var process: Process?
     private var input: FileHandle?
+    /// The request is written here, never on main: a request bigger than a pipe's buffer (64 KB) blocks until add.js reads it, and
+    /// a live add.js that never read it would otherwise freeze the window. Every close of the input comes on this queue too, so it
+    /// always comes after the write.
+    private let writing = DispatchQueue(label: "com.thebrimm.video-studio.add-stdin")
     private var started = false
     private var exited = false
     private var exitStatus: Int32 = 0
@@ -87,14 +91,15 @@ final class AddClient {
         var line = Data(request.utf8)
         if line.last != 10 { line.append(10) }
         // A write that fails, because add.js has already ended, is passed over: its end is told by onEnd.
-        try? input?.write(contentsOf: line)
+        let handle = stdin.fileHandleForWriting
+        writing.async { try? handle.write(contentsOf: line) }
         return true
     }
 
-    /// Asks add.js to stop by closing its stdin: it removes its own half-made file, says stopped and done, and ends.
+    /// Asks add.js to stop by closing its stdin: it removes its own half-made file, says stopped and done, and ends. The close comes
+    /// after the request has been written whole; if add.js never reads it, stop() is what ends it.
     func cancel() {
-        try? input?.close()
-        input = nil
+        closeInput()
     }
 
     /// Sends add.js SIGTERM, which it takes as it takes the end of its stdin. For when a cancel has not ended it in time.
@@ -127,10 +132,16 @@ final class AddClient {
     private func finishIfDone() {
         guard exited, outputRead, !finished else { return }
         finished = true
-        try? input?.close()
-        input = nil
+        closeInput()
         process = nil
         onEnd(exitStatus)
+    }
+
+    /// Closes add.js's stdin once, on the writing queue, after the request's write.
+    private func closeInput() {
+        guard let handle = input else { return }
+        input = nil
+        writing.async { try? handle.close() }
     }
 
     /// Reads `handle` until its end, giving each piece to `take` as it comes.
