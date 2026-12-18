@@ -8,7 +8,8 @@
 //   failed    one file from a drive, which add refuses for want of room;
 // (mixed when the file is not there or holds another word). The picture hook drops as many made-up paths as the scenario has videos (3, 3,
 // 2 and 1); a path past those has a null item. `look` reads one line, {"paths":[…]}, and answers in look's shape (plan Task 5); `add` reads
-// the request, {"files":[…]}, and answers with add's events (Task 6). It appends each run's argv and request as one JSON line to
+// the request, {"files":[…]}, and answers with add's events (Task 6). It appends each run's argv and its request's shape (look's count
+// of paths; add's files without their paths, so never a file's or folder's name) as one JSON line to
 // <TMPDIR>/brimm-fake-engine/library-ran/ran.jsonl, beside the stand-in library's runs, which is all it writes. It opens, moves and reads no
 // video, never looks at a path it is given, and never looks at this Mac's settings or folders. Every word it says is add's own, copied from
 // tool/tests/fixtures/library-words.json `add`, and a test holds the two to each other; nothing it says names a file or a folder.
@@ -264,10 +265,21 @@ function parsed(line) {
   }
 }
 
-/** Appends this run's argv and request to ran.jsonl. */
+/** What ran.jsonl keeps of a request: look's count of paths, and add's files without their paths, so that no file's or folder's name
+    is ever written; null for a request of neither shape. */
+function shapeOf(request) {
+  if (!request) return null;
+  if (Array.isArray(request.paths)) return { paths: request.paths.length };
+  if (Array.isArray(request.files)) {
+    return { files: request.files.map((file) => (file !== null && typeof file === "object" && !Array.isArray(file) ? (({ path, ...rest }) => rest)(file) : null)) };
+  }
+  return null;
+}
+
+/** Appends this run's argv and its request's shape (shapeOf) to ran.jsonl. */
 function record(argv, request) {
   mkdirSync(RAN_FOLDER, { recursive: true });
-  appendFileSync(RAN_FILE, `${JSON.stringify({ argv, request })}\n`);
+  appendFileSync(RAN_FILE, `${JSON.stringify({ argv, request: shapeOf(request) })}\n`);
 }
 
 const argv = process.argv.slice(2);

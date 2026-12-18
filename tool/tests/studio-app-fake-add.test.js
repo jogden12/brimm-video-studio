@@ -306,7 +306,7 @@ describe("the stand-in add.js", () => {
     assert.deepEqual(ran.lines, ['{"event":"done","added":0,"failed":0,"stopped":true}']);
   });
 
-  it("writes only ran.jsonl, beside the scenario's folder, with each run's argv and request", () => {
+  it("writes only ran.jsonl, beside the scenario's folder, with each run's argv and its request's shape, never a path", () => {
     const fresh = tempWith();
     const paths = pathsOf(fresh, 3);
     assert.equal(runOf(fresh, ["look"], `${JSON.stringify({ paths })}\n`).status, 0);
@@ -318,11 +318,15 @@ describe("the stand-in add.js", () => {
       const request = requestOf(look, dropped, { all: true });
       addIn(scenario, temp, request);
       assert.deepEqual(listing(temp).filter((path) => !before.includes(path)).sort(), ["brimm-fake-engine/library-ran", "brimm-fake-engine/library-ran/ran.jsonl"], scenario);
-      const ran = readFileSync(join(temp, "brimm-fake-engine", "library-ran", "ran.jsonl"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+      const text = readFileSync(join(temp, "brimm-fake-engine", "library-ran", "ran.jsonl"), "utf8");
+      const ran = text.split("\n").filter(Boolean).map((line) => JSON.parse(line));
+      // look's request is kept as its count of paths, and add's as its files without their paths: no file or folder name is written.
       assert.deepEqual(ran, [
-        { argv: ["look"], request: { paths: dropped } },
-        { argv: ["add"], request }
+        { argv: ["look"], request: { paths: dropped.length } },
+        { argv: ["add"], request: { files: request.files.map(({ path, ...rest }) => rest) } }
       ]);
+      assert.ok(!text.includes(SENTINEL), `${scenario}: ran.jsonl names ${SENTINEL}`);
+      for (const path of dropped) assert.ok(!text.includes(path) && !text.includes(JSON.stringify(path).slice(1, -1)), `${scenario}: ran.jsonl holds a dropped path`);
     }
   });
 
