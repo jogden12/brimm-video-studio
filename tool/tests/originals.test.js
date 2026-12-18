@@ -15,7 +15,7 @@ import { lockOf, releaseEpisodeLock, takeEpisodeLock } from "../detached.js";
 import { episodeFilesFolder, episodeWork, pendingFolder, runsFolder } from "../settings.js";
 import { footageCopyPaths, workCopyKey, workCopyLockOf } from "../workcopy.js";
 import { planProject } from "../plan-project.js";
-import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, UPLOAD_LOOK_MS, checkOriginal, listsOriginal, moved, nameIn, oweForgotten, oweOriginals, originalsOf } from "../originals.js";
+import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, UPLOAD_LOOK_MS, checkOriginal, listsOriginal, moved, nameIn, noteUploaded, originalUploaded, originalUploading, originalsNote, oweForgotten, oweOriginals, originalsOf, readOriginalsNote, releaseDue, stageOf } from "../originals.js";
 import { linksOf } from "../finish.js";
 import * as filing from "../filing.js";
 import { logTo } from "../filing.js";
@@ -641,6 +641,216 @@ describe("L3: sessions go too", () => {
       assert.equal(existsSync(originalOf(found)), true, how);
       t.done();
     }
+  });
+});
+
+/** The pending an import writes (L3, Task 3's oweAtImport): its recording owed as an upload, due at once. */
+function oweUpload(t, found) {
+  writePending(t.home, { version: 1, kind: "original", stage: "upload", id: found.id, name: found.name, folder: found.folder, root: t.root, machine: STUDIO, of: { id: found.id, name: found.name }, file: found.file, label: found.record.label, owed: true, entries: [], work: null, lastCopy: t.now() });
+}
+/** The keys of the pendings written while `fn` runs, each with what it held, read as it was put in place. */
+function pendingsWritten(t, fn) {
+  const real = fs.renameSync;
+  const written = [];
+  const into = pendingFolder(t.home);
+  fs.renameSync = (from, to, ...rest) => {
+    if (String(to).startsWith(into)) written.push({ key: String(to).slice(into.length + 1), held: JSON.parse(readFileSync(from, "utf8")) });
+    return real(from, to, ...rest);
+  };
+  syncBuiltinESMExports();
+  try {
+    fn();
+  } finally {
+    fs.renameSync = real;
+    syncBuiltinESMExports();
+  }
+  return written;
+}
+const KEPT = `${SHOWN}: Dropbox has its copy in Original files uploaded. The recording stays on this Mac until its hand-off.`;
+
+describe("L3: two stages, the upload and the release", () => {
+  it("upload never deletes the Mac's copy, even once uploaded and whole", () => {
+    const t = world();
+    const found = local(t, { handoff: false });
+    oweUpload(t, found);
+    assert.equal(originalUploading(t.home, ID), true);
+    const freed = [];
+    const deps = (over = {}) => depsOf(t, { onlineOnly: (path) => { freed.push(path); return true; }, ...over });
+    look(t, deps());
+    const p = pendingOf(t);
+    assert.deepEqual([p.stage, p.owed, p.label], ["upload", false, "Video of 14 Oct, 09:00 (Mac Studio)"]);
+    assert.equal(textOf(originalOf(found)), RECORDING);
+    assert.equal(count(t, `${SHOWN}: its recording is copied into Original files in Dropbox. It stays on this Mac until its hand-off.`), 1);
+    assert.equal(originalUploaded(t.home, reread(found)), false);
+    t.advance(LATE_CHECK_MS);
+    look(t, deps({ uploaded: () => true }));
+    assert.equal(textOf(join(found.video, FILE)), RECORDING);
+    assert.equal(textOf(originalOf(found)), RECORDING);
+    assert.deepEqual(freed, []);
+    assert.equal(pendingOf(t), null);
+    assert.equal(originalUploading(t.home, ID), false);
+    assert.equal(originalUploaded(t.home, reread(found)), true);
+    assert.deepEqual(JSON.parse(readFileSync(originalsNote(t.home), "utf8")), { version: 1, from: null, uploaded: { [ID]: { bytes: Buffer.byteLength(RECORDING), at: t.now() } } });
+    assert.equal(count(t, KEPT), 1);
+    assert.equal(count(t, TAKEN), 0);
+    t.done();
+  });
+
+  it("upload looks again while Dropbox has not uploaded it", () => {
+    const t = world();
+    const found = local(t, { handoff: false });
+    oweUpload(t, found);
+    look(t, depsOf(t));
+    t.advance(LATE_CHECK_MS);
+    look(t, depsOf(t, { uploaded: () => null }));
+    const p = pendingOf(t);
+    assert.deepEqual([p.stage, p.owed, p.nextLook], ["upload", false, t.now() + UPLOAD_LOOK_MS]);
+    assert.equal(textOf(join(found.video, FILE)), RECORDING);
+    assert.equal(originalUploading(t.home, ID), true);
+    assert.equal(originalUploaded(t.home, reread(found)), false);
+    assert.equal(existsSync(originalsNote(t.home)), false);
+    t.done();
+  });
+
+  it("an upload that finds the hand-off carries on as the release", () => {
+    const t = world();
+    const found = local(t, { handoff: false });
+    oweUpload(t, found);
+    look(t, depsOf(t));
+    t.advance(LATE_CHECK_MS);
+    look(t, depsOf(t, { uploaded: () => false }));
+    assert.equal(pendingOf(t).stage, "upload");
+    // The hand-off, five minutes after the import: Dropbox has not said the copy is uploaded. It owes nothing more.
+    writeRecord(found, 4, { ...reread(found), finished: FINISHED("Pricing talk") });
+    assert.deepEqual(oweOriginals(t.ctx2, { ...found, record: reread(found) }), { owed: [] });
+    assert.deepEqual(readdirSync(join(pendingFolder(t.home), "original")), [`${ID}.json`]);
+    t.advance(UPLOAD_LOOK_MS);
+    const freed = [];
+    const written = pendingsWritten(t, () => look(t, depsOf(t, { uploaded: () => true, onlineOnly: (path) => { freed.push(path); return true; } })));
+    // In that same check: the release written, under the one pending's own key, then the Mac's copy deleted, once.
+    assert.deepEqual(written.map((w) => [w.key, w.held.stage, w.held.owed]), [[`original/${ID}.json`, "release", false]]);
+    assert.equal(existsSync(join(found.video, FILE)), false);
+    assert.equal(textOf(originalOf(found)), RECORDING);
+    assert.deepEqual(freed, [originalOf(found)]);
+    assert.equal(pendingOf(t), null);
+    assert.equal(existsSync(join(pendingFolder(t.home), "original", `${ID}.json`)), false);
+    assert.equal(count(t, TAKEN), 1);
+    assert.equal(originalUploaded(t.home, reread(found)), true);
+    t.done();
+  });
+
+  it("reads a pending with no stage as a release", () => {
+    assert.deepEqual([stageOf({}), stageOf({ stage: "release" }), stageOf({ stage: "upload" }), stageOf({ stage: "uploads" })], ["release", "release", "upload", "release"]);
+    // O1's world, its pending written before L3: no stage key.
+    const t = world();
+    const found = local(t);
+    moveIt(t, found);
+    assert.equal("stage" in pendingOf(t), false);
+    assert.equal(originalUploading(t.home, ID), false);
+    t.advance(LATE_CHECK_MS);
+    look(t, depsOf(t, { uploaded: () => true }));
+    assert.equal(existsSync(join(found.video, FILE)), false);
+    assert.equal(pendingOf(t), null);
+    assert.equal(count(t, TAKEN), 1);
+    assert.equal(originalUploaded(t.home, reread(found)), true);
+    t.done();
+  });
+
+  it("puts a short copy back during upload, and keeps the Mac's copy", () => {
+    // J2, the copy not there; J3, the copy at another size.
+    for (const harm of [(to) => rmSync(to), (to) => writeFileSync(to, "the rec")]) {
+      const t = world();
+      const found = local(t, { handoff: false });
+      oweUpload(t, found);
+      look(t, depsOf(t));
+      harm(originalOf(found));
+      t.advance(LATE_CHECK_MS);
+      const freed = [];
+      const deps = depsOf(t, { onlineOnly: (path) => { freed.push(path); return true; } });
+      look(t, deps);
+      assert.equal(textOf(originalOf(found)), RECORDING);
+      const p = pendingOf(t);
+      assert.deepEqual([p.stage, p.owed, p.lastCopy], ["upload", false, t.now()]);
+      assert.equal(t.logs.filter((l) => l.startsWith(`${SHOWN}: its copy in Original files was not whole in Dropbox (`)).length, 1);
+      assert.equal(textOf(join(found.video, FILE)), RECORDING);
+      t.advance(LATE_CHECK_MS);
+      look(t, deps);
+      assert.equal(pendingOf(t), null);
+      assert.equal(textOf(join(found.video, FILE)), RECORDING);
+      assert.deepEqual(freed, []);
+      assert.equal(originalUploaded(t.home, reread(found)), true);
+      t.done();
+    }
+  });
+
+  it("a part's upload releases when its plan's video is handed off", () => {
+    // No video made of its plan yet: the upload ends, and the part's copy stays on this Mac.
+    const t = world();
+    const a = part(t, 1);
+    oweUpload(t, a);
+    look(t, depsOf(t), a.id);
+    t.advance(LATE_CHECK_MS);
+    assert.equal(releaseDue(t.root, reread(a)), false);
+    look(t, depsOf(t), a.id);
+    assert.equal(pendingOf(t, a.id), null);
+    assert.equal(textOf(join(a.video, a.file)), RECORDING);
+    assert.equal(originalUploaded(t.home, reread(a)), true);
+    t.done();
+    // Its plan's video handed off while the upload waits for Dropbox: the part's copy goes, and the plan's video stays.
+    const u = world();
+    const b = part(u, 1);
+    oweUpload(u, b);
+    look(u, depsOf(u), b.id);
+    u.advance(LATE_CHECK_MS);
+    look(u, depsOf(u, { uploaded: () => false }), b.id);
+    assert.equal(textOf(join(b.video, b.file)), RECORDING);
+    const plan = planMade(u, [b]);
+    assert.equal(releaseDue(u.root, reread(b)), true);
+    u.advance(UPLOAD_LOOK_MS);
+    look(u, depsOf(u), b.id);
+    assert.equal(existsSync(join(b.video, b.file)), false);
+    assert.equal(existsSync(join(plan.video, plan.file)), true);
+    assert.equal(pendingOf(u, b.id), null);
+    assert.equal(count(u, "Video of 14 Oct, 01:00 (Mac Studio) (a11111): Dropbox has its copy in Original files uploaded, so the recording is taken off this Mac."), 1);
+    u.done();
+  });
+
+  it("releaseDue asks for a whole hand-off: the video's own, or for a part its plan's video's", () => {
+    const t = world();
+    const found = local(t);
+    assert.equal(releaseDue(t.root, found.record), true);
+    assert.equal(releaseDue(t.root, { ...found.record, finished: undefined }), false);
+    assert.equal(releaseDue(t.root, { ...found.record, finished: { ...FINISHED("Pricing talk"), revision: "1" } }), false);
+    const a = part(t, 2);
+    assert.equal(releaseDue(t.root, a.record), false);
+    // A part's own `finished` is not asked.
+    assert.equal(releaseDue(t.root, { ...a.record, finished: FINISHED("Take 2") }), false);
+    planMade(t, [a]);
+    assert.equal(releaseDue(t.root, a.record), true);
+    t.done();
+  });
+
+  it("the note of what is uploaded is written whole, and a note that can't be read counts as empty", () => {
+    const t = world();
+    const found = local(t, { record: { local: { on: STUDIO, original: { file: FILE, bytes: 13, mtimeMs: 1000 } } } });
+    assert.equal(originalsNote(t.home), join(t.home, "Library", "Application Support", "BRIMM Video", "originals.json"));
+    assert.equal(originalUploaded(t.home, found.record), false);
+    mkdirSync(dirname(originalsNote(t.home)), { recursive: true });
+    writeFileSync(originalsNote(t.home), "{ half");
+    assert.deepEqual(readOriginalsNote(t.home), { version: 1, from: null, uploaded: {} });
+    noteUploaded(t.home, ID, 13, 5000);
+    noteUploaded(t.home, "e-20261014-eeeeee", 7, 6000);
+    assert.deepEqual(JSON.parse(readFileSync(originalsNote(t.home), "utf8")), { version: 1, from: null, uploaded: { [ID]: { bytes: 13, at: 5000 }, "e-20261014-eeeeee": { bytes: 7, at: 6000 } } });
+    assert.deepEqual(readdirSync(dirname(originalsNote(t.home))).filter((n) => n.endsWith(".writing")), []);
+    assert.equal(originalUploaded(t.home, found.record), true);
+    // At other bytes than the record's, or for a record with no original, it is not uploaded.
+    assert.equal(originalUploaded(t.home, { ...found.record, local: { on: STUDIO, original: { file: FILE, bytes: 14, mtimeMs: 1000 } } }), false);
+    assert.equal(originalUploaded(t.home, { ...found.record, local: { on: STUDIO } }), false);
+    // A note's `from` is kept as it is.
+    writeFileSync(originalsNote(t.home), JSON.stringify({ version: 1, from: 4000, uploaded: {} }));
+    noteUploaded(t.home, ID, 13, 7000);
+    assert.deepEqual(readOriginalsNote(t.home), { version: 1, from: 4000, uploaded: { [ID]: { bytes: 13, at: 7000 } } });
+    t.done();
   });
 });
 
