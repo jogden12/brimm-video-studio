@@ -496,6 +496,10 @@ describe("the window's words", () => {
       assert.ok(window.includes(line), line);
       assert.ok(APPROVAL.pending.includes(line), `"${line}" is pending`);
     }
+    // A look that cannot run, or says nothing the window can read, is said in add.js's own line (Task 14): pending once, as add's.
+    assert.ok(window.includes("Couldn't look at these videos. Ask Jason."));
+    assert.ok(APPROVAL.add.includes("Couldn't look at these videos. Ask Jason."));
+    assert.ok(APPROVAL.pending.includes("Couldn't look at these videos. Ask Jason."));
     // "Drop videos here" retires the box's old line.
     assert.ok(!window.includes("Add videos: open your drop folder"));
   });
@@ -654,6 +658,7 @@ describe("the ways in: the window, the box, the Dock icon and ⌘O", () => {
     assert.match(dropped, /AddClient\(/);
     assert.match(dropped, /readAddLook\(/);
     assert.match(dropped, /libraryState\.said\(/);
+    assert.match(dropped, /LibraryWords\.lookFailed/);
     // A drop during a look waits too (the plan's ruling F21): a look is the sheet's first half.
     assert.match(model, /sheetOpen: addSheet != nil \|\| /);
     assert.match(model, /@Published private\(set\) var addSheet: AddSheet\?/);
