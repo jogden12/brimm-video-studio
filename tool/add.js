@@ -516,6 +516,8 @@ function stillOwn(real, own, ctx) {
     "added" or "failed". */
 function moveIn({ file, run, real, own, name, into, failed }) {
   const { ctx, deps, emit } = run;
+  // The key of `own`, the real stat: step 2 proved look's key is file.key, and the inode check before this proved `own` is that file, so on
+  // a Mac (where look's stat is this statSync) it is look's key. Only a stand-in stat that fakes a device could make the two differ.
   const key = dropKey(own);
   const marked = file.anyway;
   if (marked && !writeMark(run.home, key, { now: deps.now ? deps.now() : Date.now() })) return failed("drop");
@@ -549,14 +551,29 @@ function moveIn({ file, run, real, own, name, into, failed }) {
   return "added";
 }
 
+/** Whether nothing is at `real` now (lstat, no link followed): a file gone since it was copied, deleted or its drive ejected. Any other
+    answer the system gives is taken as something still there. */
+function goneFrom(real) {
+  try {
+    lstatSync(real);
+    return false;
+  } catch (e) {
+    if (!coded(e)) throw e;
+    return e.code === "ENOENT" || e.code === "ENOTDIR";
+  }
+}
+
 /** Move, once the copy is whole and in the drop folder (plan L2 Task 7): the original, looked at again (stillOwn), is put in the Trash
-    (take-over-copies.js trashCopy, or `deps.trash`), never unlinked. Gives the added row's words: "Added" when it went, or when it is not a
-    drive's (a file of this Mac's own disk always reaches the home's Trash); "Added. The original is still on the drive." when a drive's
-    original stays, because its Trash refused it or it is no longer the file copied. */
+    (take-over-copies.js trashCopy, or `deps.trash`), never unlinked. Gives the added row's words: "Added" when it went, when it is gone
+    already (deleted, or its drive ejected, during the copy), or when it is not a drive's (a file of this Mac's own disk always reaches the
+    home's Trash); "Added. The original is still on the drive." when a drive's original stays, because its Trash refused it or the file
+    there now is not the one copied. The original is checked by device and inode just before the Trash, which then takes it by path; a
+    swap in that instant sends the swapped file to the Trash (a known risk, as there is no RENAME_EXCL: only ever the Trash, never an
+    unlink, and never a file in Dropbox, which stillOwn turns away). */
 function trashOriginal({ run, line, real, own }) {
   const { ctx, deps } = run;
   const kept = line.place === "drive" ? ADD_WORDS.addedKept : ADD_WORDS.added;
-  if (!stillOwn(real, own, ctx)) return kept;
+  if (!stillOwn(real, own, ctx)) return goneFrom(real) ? ADD_WORDS.added : kept;
   let gone;
   try {
     gone = (deps.trash || ((path) => trashCopy(path, { home: run.home })))(real);
@@ -688,7 +705,7 @@ async function addOne(file, run) {
 
   // 5-9. Made whole in a private half-made folder, checked, then renamed in (or, for a drop folder in Dropbox, cloned in); for a Move, the
   // original then goes to the Trash.
-  const to =() => `${half.name}/video${extname(name)}`;
+  const to = () => `${half.name}/video${extname(name)}`;
   let half = null;
   let made = null;
   /** What was made and not given over is removed: the file only when it is still the one made, and the folder only when it is empty. */
