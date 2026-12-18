@@ -1,18 +1,20 @@
-// The recordings moved into Original files after the hand-off (Phase 3, the local working folder; L6, design D6). At the hand-off of a video kept on
-// a Mac, every recording she dropped for it (a plan's parts, a part that shows a client included) is copied into its own episode's Original files/
+// The recordings moved into Original files (Phase 3, the local working folder; L6, design D6; L3 of the library window). At the hand-off of a video kept
+// on a Mac, every recording she dropped for it (a plan's parts, a part that shows a client included) is copied into its own episode's Original files/
 // in Dropbox, behind her, by the launch agent. The Mac's copy is deleted only once the copy in Dropbox is whole, the record in force lists it, and
-// Dropbox says it is uploaded. A session's recording, or one held beside a session, never moves. Every file made from a recording stays where it
-// is. The move and the check are filing.js' pendings of the kind `original`, made by `checkOriginal` under the episode's late-check lock.
+// Dropbox says it is uploaded. A session's recording goes as any other does, and only its recording: its transcript, its words and every other file
+// made from it stay where they are. Nothing in Original files is removed because a video is a session. Every notice and log line here names a video
+// by its label (nameIn), never by its name or its file's, which may be a client's; so Dropbox's own lines, which name the file and its folder, are not
+// logged from here. The move and the check are filing.js' pendings of the kind `original`, made by `checkOriginal` under the episode's late-check lock.
 // This module and filing.js, finish.js and footage.js import each other: every name is used only inside a function, but `checkOriginal`, a function
 // declaration (bound before any module of the cycle runs), which filing.js' CHECKS names at its top level.
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { cloneIn, isWhole, makeOnlineOnly, replaceIn, sameBytes, textWriter, uploadedOf } from "./dropbox.js";
-import { acceptRev, isFromPlan, isPart, kindOf, lastWritten, readEpisode, recordNumbers, shownName, undone, writeEpisode } from "./episode.js";
+import { acceptRev, isFromPlan, isPart, lastWritten, readEpisode, recordNumbers, undone, writeEpisode } from "./episode.js";
 import { FOLDER_GONE, LOCK_AGAIN_MS, WAIT_LOOK_FOR_MS, WAIT_LOOK_MS, askAgent, commitOf, thisCheckout, dueAt, fileId, judgeEntry, logTo, putOwnRecordBack, ruleOpts, readEveryPending, readPendingAt, recordHolds, removePending, sameFile, settleReading, writePending } from "./filing.js";
-import { linksOf, matchedSession } from "./finish.js";
+import { linksOf } from "./finish.js";
 import { partsOf } from "./footage.js";
-import { gated, heldName, withShortId } from "./gate.js";
+import { heldName, withShortId } from "./gate.js";
 import { releaseEpisodeLock, takeEpisodeLock, lockOf, runningRun } from "./detached.js";
 import { episodeFilesFolder, episodeWork, episodesFolder, runsFolder, workFolder } from "./settings.js";
 import { workCopyLockOf } from "./workcopy.js";
@@ -27,8 +29,6 @@ export const UPLOAD_LOOK_MS = 10 * 60 * 1000;
 export const ORIGINALS_RUNNING = "Its recording is being copied into Dropbox.";
 /** The notice, posted once, and the guide's line, when the copy in Original files could not be kept whole in Dropbox. */
 export const ORIGINALS_PROBLEM = (name) => `The recording of ${name} stays on this Mac: Dropbox didn't keep its copy whole. Ask Jason.`;
-/** The guide's and `episodes`' line for a video that became a session after its recording was copied. */
-export const ORIGINALS_SESSION = (label) => `The recording of ${label} was copied into Dropbox, in Original files, before it became a session. Dropbox keeps it there and in its history. Jason removes it by hand if he wants.`;
 
 /** Whether a record lists its recording in Original files/ at a whole number of bytes. */
 export const listsOriginal = (record) => Boolean(record) && typeof record.video === "object" && record.video !== null && Number.isInteger((record.files || {})[`${ORIGINALS_FOLDER}/${record.video.file}`]);
@@ -36,21 +36,16 @@ export const listsOriginal = (record) => Boolean(record) && typeof record.video 
 /** Whether a record's recording has moved into Original files/: it is kept on a Mac and holds `local.original`, or lists the copy. */
 export const moved = (record) => keptOnAMac(record) && ((typeof record.local.original === "object" && record.local.original !== null) || listsOriginal(record));
 
-/** Whether the gate holds a recording as a session: a part when the video its import matched is a session not cleared, or it is held beside one (a part is gated as
-    a video with no kind always, so only these hold it); any other video when gated, a session, held beside one, or matching one. `links` is finish.js linksOf. */
-export function asSession(links, { folder, record }) {
-  if (isPart(record)) return matchedSession(links, record, { folder }) || links.sessionsBeside(record, folder).length > 0;
-  return gated(record) || kindOf(record) === "session" || links.sessionsBeside(record, folder).length > 0 || matchedSession(links, record, { folder });
-}
+/** How every notice and log line here names the video of `record`: by its label with its short id (gate.js heldName, withShortId), or as "a video (<short id>)" for
+    want of a label. Never by its name or its file's: a session's own chosen name may be a client's. */
+export const nameIn = (record) => withShortId(heldName(record), record);
 
-/** The recordings a video's hand-off owes, as { name, folder, record }: for a video made from a plan, each of its parts (partsOf); for any other, itself. Of those, each
-    kept on this Mac (`ctx.machine`) with a recording named, not moved yet, and not held as a session. `ctx` is { root, machine }. */
+/** The recordings of a video, as { name, folder, record }: for a video made from a plan, each of its parts (partsOf); for any other, itself. Of those, each kept on this
+    Mac (`ctx.machine`) with a recording named. A session's are among them as any other's, and so is one moved already: whether one is owed now is its caller's to say.
+    `ctx` is { root, machine }. */
 export function originalsOf(ctx, { folder, record }) {
   const all = isFromPlan(record) ? partsOf(ctx.root, record.id) : [{ name: basename(folder), folder, record }];
-  const mine = all.filter((one) => keptOnAMac(one.record) && one.record.local.on === ctx.machine && one.record.video && typeof one.record.video.file === "string" && !moved(one.record));
-  if (!mine.length) return [];
-  const links = linksOf(ctx.root);
-  return mine.filter((one) => !asSession(links, one));
+  return all.filter((one) => keptOnAMac(one.record) && one.record.local.on === ctx.machine && one.record.video && typeof one.record.video.file === "string");
 }
 
 const pendingFile = (id) => `original/${id}.json`;
@@ -58,21 +53,21 @@ const pendingFile = (id) => `original/${id}.json`;
 /** The pending that owes the recording of `one`, for the video `of` ({ id, name }) whose hand-off owed it. */
 const owedPending = (ctx, one, of) => ({ version: 1, kind: "original", id: one.record.id, name: one.name, folder: one.folder, root: ctx.root, machine: ctx.machine, of, file: one.record.video.file, owed: true, entries: [], work: null, lastCopy: ctx.now() });
 
-/** Owe each recording a video's hand-off owes (originalsOf) that has no pending: a pending written as owed, due at once. With `ask`, the launch agent is asked to run when
-    anything was written. A pending already there, or a recording already moved, changes nothing. A write that throws is logged and the next is written. Synchronous. `ctx` is
-    { home, root, machine, now, agentRunning, kickstart }. */
+/** Owe each recording a video's hand-off owes (originalsOf, not moved yet) that has no pending: a pending written as owed, due at once. With `ask`, the launch agent is asked
+    to run when anything was written. A pending already there, or a recording already moved, changes nothing. A write that throws is logged and the next is written.
+    Synchronous. `ctx` is { home, root, machine, now, agentRunning, kickstart }. */
 export function oweOriginals(ctx, { folder, record }, { ask = true } = {}) {
   const owed = [];
-  for (const one of originalsOf(ctx, { folder, record })) {
+  for (const one of originalsOf(ctx, { folder, record }).filter((o) => !moved(o.record))) {
     if (readPendingAt(ctx.home, pendingFile(one.record.id)) !== null) continue;
     try {
       writePending(ctx.home, owedPending(ctx, one, { id: record.id, name: basename(folder) }));
       owed.push(one.record.id);
     } catch (e) {
-      logTo(ctx.home)(`${shownName(one.record)}: its recording could not be noted to go into Original files (${e.code || "an error"}). The launch agent notes it at its next run.`);
+      logTo(ctx.home)(`${nameIn(one.record)}: its recording could not be noted to go into Original files (${e.code || "an error"}). The launch agent notes it at its next run.`);
     }
   }
-  if (ask && owed.length) askAgent(ctx, shownName(record));
+  if (ask && owed.length) askAgent(ctx, nameIn(record));
   return { owed };
 }
 
@@ -101,15 +96,15 @@ export function oweForgotten({ episode: { root, machine, home }, clock = Date.no
       let of;
       if (isPart(record)) {
         const video = links.find(record.partOf.id);
-        if (!video || !Number.isInteger(video.record.finished && video.record.finished.revision) || asSession(links, { folder, record })) continue;
+        if (!video || !Number.isInteger(video.record.finished && video.record.finished.revision)) continue;
         of = { id: video.record.id, name: basename(video.folder) };
       } else {
-        if (isFromPlan(record) || !Number.isInteger(record.finished && record.finished.revision) || asSession(links, { folder, record })) continue;
+        if (isFromPlan(record) || !Number.isInteger(record.finished && record.finished.revision)) continue;
         of = { id: record.id, name };
       }
       writePending(home, owedPending({ root, machine, now: clock }, { name, folder, record }, of));
       owed.push(record.id);
-      log(`${shownName(record)}: its recording is noted to go into Original files.`);
+      log(`${nameIn(record)}: its recording is noted to go into Original files.`);
     } catch (e) {
       log(`an episode's recording could not be noted to go into Original files (${e.code || "an error"}). The launch agent notes it at its next run.`);
     }
@@ -132,7 +127,8 @@ export function checkOriginal(p, deps) {
   const once = deps.once || log;
   const notify = deps.notify || (() => {});
   const whole = deps.isWhole || isWhole;
-  const opts = ruleOpts({ ...deps, log });
+  // Dropbox's own lines name the file and its folder, which may be a client's: they are not logged. Each failure is said by a line of this check, by the label.
+  const opts = ruleOpts({ ...deps, log: () => {} });
   const rel = `${ORIGINALS_FOLDER}/${p.file}`;
   const from = join(episodeFilesFolder(home, p.name), p.file);
   const to = join(p.folder, ORIGINALS_FOLDER, p.file);
@@ -186,48 +182,15 @@ export function checkOriginal(p, deps) {
   const unreadable = (found) => !found.record || found.newer || (recordNumbers(p.folder)[0] || 0) > found.record.rev;
   let read = readEpisode(p.folder);
   if (unreadable(read)) return wait(recordLater);
-  shown = shownName(read.record);
-  // 3. The gate, asked before anything else is done (ruling 5).
-  const links = linksOf(p.root);
-  const held = asSession(links, { folder: p.folder, record: read.record });
+  shown = nameIn(read.record);
+  // 3. A session's recording goes as any other's does: the gate is not asked.
   const ours = () => {
     const mine = statSync(from, { throwIfNoEntry: false });
     const copy = statSync(to, { throwIfNoEntry: false });
     // A placeholder is not read, so it is not known to be ours.
     return Boolean(mine && copy && copy.size === mine.size && whole(to) && sameBytes(to, from));
   };
-  // A session's recording stays on this Mac. A clone of it this move made and the record never listed is taken away; one that is not known to be ours (a
-  // placeholder, or the Mac's copy gone) is left, and the log says it is there, so that Jason removes it by hand if he wants (D6).
-  const clearUnlisted = () => {
-    if (!existsSync(to) || listsOriginal(read.record)) return;
-    // The video is held beside a session here, so it is named as the gate names it (its file's name may be a client's), not by `shown`.
-    const as = withShortId(heldName(read.record), read.record);
-    if (!ours()) {
-      const mine = statSync(from, { throwIfNoEntry: false });
-      const copy = statSync(to, { throwIfNoEntry: false });
-      const alike = Boolean(mine && copy && copy.size === mine.size);
-      log(`${as}: ${alike ? "a copy of its recording" : "a file of its recording's name"} is in Original files in Dropbox, and the record does not list it. Jason removes it by hand if he wants.`);
-      return;
-    }
-    try {
-      rmSync(to, { force: true });
-    } catch (e) {
-      log(`${as}: a copy of its recording in Original files could not be taken away (${code(e)}). Ask Jason.`);
-    }
-  };
-  if (p.owed === true) {
-    if (held) {
-      clearUnlisted();
-      if (putAway()) log(`${withShortId(heldName(read.record), read.record)}: it is held as a session now, so its recording stays on this Mac.`);
-      return;
-    }
-    return move();
-  }
-  if (held) {
-    if (putAway()) log(ORIGINALS_SESSION(heldName(read.record)));
-    return;
-  }
-  return check();
+  return p.owed === true ? move() : check();
 
   /** Algorithm M, steps 4-11. */
   function move() {
@@ -262,12 +225,6 @@ export function checkOriginal(p, deps) {
       if (undone(read.record, home)) {
         if (Number.isInteger(p.rev) && lastWritten(home, p.id) === p.rev) acceptRev(home, p.id, read.record.rev);
         else return wait(`${shown}: its recording waits: Dropbox undid this Mac's last change to it, which the next command on it says first. It is looked at again later.`);
-      }
-      // The gate again, under the lock with a fresh look: a session mark may have come while the earlier writes were settled (ruling 5).
-      if (asSession(linksOf(p.root), { folder: p.folder, record: read.record })) {
-        clearUnlisted();
-        if (putAway()) log(`${withShortId(heldName(read.record), read.record)}: it is held as a session now, so its recording stays on this Mac.`);
-        return;
       }
       // 9. The copy.
       if (statSync(to, { throwIfNoEntry: false })) {
@@ -366,13 +323,9 @@ export function checkOriginal(p, deps) {
     if (!took.taken) return putOff();
     let deleted = false;
     try {
-      // 9. Under the lock: the gate again with a fresh look (a session mark may have come while the copy was read and the flag asked), and the Mac's copy is deleted if it is still the one that was copied.
+      // 9. Under the lock, with a fresh look at the record: the Mac's copy is deleted if it is still the one that was copied.
       const latest = readEpisode(p.folder);
       if (unreadable(latest)) return wait(recordLater);
-      if (asSession(linksOf(p.root), { folder: p.folder, record: latest.record })) {
-        if (putAway()) log(ORIGINALS_SESSION(heldName(latest.record)));
-        return;
-      }
       // The record in force still lists the copy at the move's bytes: if Dropbox lost the move's record meanwhile, nothing is taken off; the copy is owed again.
       const L = latest.record;
       if (L.files[rel] !== e.bytes || !(typeof L.local === "object" && L.local !== null && typeof L.local.original === "object" && L.local.original !== null)) {

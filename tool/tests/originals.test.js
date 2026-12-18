@@ -484,7 +484,7 @@ describe("L3: sessions go too", () => {
     look(v, depsOf(v));
     assert.equal(textOf(originalOf(stopped)), RECORDING);
     assert.equal(reread(stopped).files["Original files/Pricing talk.mov"], Buffer.byteLength(RECORDING));
-    assert.deepEqual(v.clones, []);
+    assert.deepEqual(v.clones.filter(([, to]) => to.includes("/Original files/")), []);
     v.done();
   });
 
