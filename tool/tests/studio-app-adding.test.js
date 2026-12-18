@@ -61,7 +61,14 @@ describe("the Add sheet", { skip: noChecker }, () => {
     const sheet = ask("add-look", lineOf("mixed.json"), [...pathArgs(MIXED_PATHS), "--how", "0=copy", "--how", "1=move"]);
     assert.equal(sheet.lines[0].choice, "copy");
     assert.equal(sheet.lines[1].choice, "copy");
-    assert.deepEqual(sheet.notes, [COPY_NOTE]);
+    // A place that offers Move keeps its Move line whichever side is chosen (Jason, 18 Dec 2026), and Copy's line follows Copy.
+    assert.deepEqual(sheet.notes, [DOWNLOADS_MOVE, COPY_NOTE]);
+    const all = ask("add-look", lineOf("refused.json"), ["--anyway", "2", "--how", "2=copy"]);
+    assert.deepEqual(all.notes, ["Move: Studio takes it off the Desktop once its own copy is whole.", COPY_NOTE]);
+    // A place only copied has no Move line to show.
+    const fixed = JSON.parse(lineOf("mixed.json"));
+    const dropbox = JSON.stringify({ ...fixed, lines: [fixed.lines[1]] });
+    assert.deepEqual(ask("add-look", dropbox, []).notes, [COPY_NOTE]);
   });
 
   it("counts a duplicate only once Add it anyway is on, and shows its choice then", () => {
