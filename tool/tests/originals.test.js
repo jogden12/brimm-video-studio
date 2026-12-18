@@ -850,6 +850,8 @@ describe("L3: two stages, the upload and the release", () => {
     writeFileSync(originalsNote(t.home), JSON.stringify({ version: 1, from: 4000, uploaded: {} }));
     noteUploaded(t.home, ID, 13, 7000);
     assert.deepEqual(readOriginalsNote(t.home), { version: 1, from: 4000, uploaded: { [ID]: { bytes: 13, at: 7000 } } });
+    writeFileSync(originalsNote(t.home), JSON.stringify({ version: 1, from: 4000 }));
+    assert.deepEqual(readOriginalsNote(t.home), { version: 1, from: 4000, uploaded: {} });
     t.done();
   });
 });

@@ -1,13 +1,16 @@
-// The recordings moved into Original files (Phase 3, the local working folder; L6, design D6; L3 of the library window). At the hand-off of a video kept
-// on a Mac, every recording she dropped for it (a plan's parts, a part that shows a client included) is copied into its own episode's Original files/
-// in Dropbox, behind her, by the launch agent. The Mac's copy is deleted only once the copy in Dropbox is whole, the record in force lists it, and
-// Dropbox says it is uploaded. A session's recording goes as any other does, and only its recording: its transcript, its words and every other file
-// made from it stay where they are. Nothing in Original files is removed because a video is a session. Every notice and log line here names a video
-// by its label (nameIn), never by its name or its file's, which may be a client's; so Dropbox's own lines, which name the file and its folder, are not
-// logged from here. The move and the check are filing.js' pendings of the kind `original`, made by `checkOriginal` under the episode's late-check lock.
+// The recordings moved into Original files (Phase 3, the local working folder; L6, design D6; L3 of the library window), in two stages. The upload: a
+// recording kept on a Mac is copied into its own episode's Original files/ in Dropbox, behind her, by the launch agent, and the Mac keeps its copy. The
+// release, at the hand-off of the video (for a part, of its plan's video): every recording she dropped for it (a plan's parts, a part that shows a client
+// included) is copied there if it is not yet, and the Mac's copy is deleted only once the copy in Dropbox is whole, the record in force lists it, and Dropbox
+// says it is uploaded. Only the release deletes; an upload that finds the hand-off made carries on as the release. A pending written before L3 has no
+// stage and is a release. What is uploaded is noted in this Mac's originals.json, for the library and L4. A session's recording goes as any other does, and
+// only its recording: its transcript, its words and every other file made from it stay where they are. Nothing in Original files is removed because a video
+// is a session. Every notice and log line here names a video by its label (nameIn), never by its name or its file's, which may be a client's; so Dropbox's
+// own lines, which name the file and its folder, are not logged from here. The upload, the move and the check are filing.js' pendings of the kind
+// `original`, made by `checkOriginal` under the episode's late-check lock.
 // This module and filing.js, finish.js and footage.js import each other: every name is used only inside a function, but `checkOriginal`, a function
 // declaration (bound before any module of the cycle runs), which filing.js' CHECKS names at its top level.
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { cloneIn, isWhole, makeOnlineOnly, replaceIn, sameBytes, textWriter, uploadedOf } from "./dropbox.js";
 import { acceptRev, isFromPlan, isPart, lastWritten, readEpisode, recordNumbers, undone, writeEpisode } from "./episode.js";
@@ -16,7 +19,7 @@ import { linksOf } from "./finish.js";
 import { partsOf } from "./footage.js";
 import { heldName, withShortId } from "./gate.js";
 import { releaseEpisodeLock, takeEpisodeLock, lockOf, runningRun } from "./detached.js";
-import { episodeFilesFolder, episodeWork, episodesFolder, runsFolder, workFolder } from "./settings.js";
+import { episodeFilesFolder, episodeWork, episodesFolder, runsFolder, settingsFile, workFolder } from "./settings.js";
 import { workCopyLockOf } from "./workcopy.js";
 import { ORIGINALS_FOLDER, keptOnAMac } from "./where.js";
 
@@ -49,6 +52,65 @@ export function originalsOf(ctx, { folder, record }) {
 }
 
 const pendingFile = (id) => `original/${id}.json`;
+
+/** The stage of an `original` pending: "upload" (at import; it never deletes the Mac's copy) or "release" (at the hand-off; it deletes it once uploaded). A pending
+    written before L3 has no stage, and is a release, as it was. */
+export const stageOf = (p) => (p.stage === "upload" ? "upload" : "release");
+
+/** Whether the Mac's copy of a recording is to be released: for a part, the video made of its plan is handed off (an integer `finished.revision`); for any other
+    record, it is itself. Not finish.js handedOff, which asks whether a hand-off was ever begun. */
+export function releaseDue(root, record) {
+  const finished = (r) => Boolean(r) && Number.isInteger(r.finished && r.finished.revision);
+  if (isPart(record)) {
+    const video = linksOf(root).find(record.partOf.id);
+    return Boolean(video) && finished(video.record);
+  }
+  return finished(record);
+}
+
+/** This Mac's note of the originals uploaded, beside its settings: { version: 1, from: number | null, uploaded: { [id]: { bytes, at } } }. */
+export const originalsNote = (home) => join(dirname(settingsFile(home)), "originals.json");
+
+/** The note as it is; one that is not there or cannot be read counts as { from: null, uploaded: {} }. */
+export function readOriginalsNote(home) {
+  try {
+    const note = JSON.parse(readFileSync(originalsNote(home), "utf8"));
+    const isMap = (x) => Boolean(x) && typeof x === "object" && !Array.isArray(x);
+    if (isMap(note)) return { version: 1, from: Number.isFinite(note.from) ? note.from : null, uploaded: isMap(note.uploaded) ? note.uploaded : {} };
+  } catch (e) {
+    // Not there, or half written: nothing is noted.
+  }
+  return { version: 1, from: null, uploaded: {} };
+}
+
+/** Note that the copy in Original files of the recording of `id`, at `bytes`, is whole and uploaded. The note is written whole (`.writing`, then renamed). A write that
+    fails leaves the note as it was, and throws. */
+export function noteUploaded(home, id, bytes, now) {
+  const note = readOriginalsNote(home);
+  note.uploaded[id] = { bytes, at: now };
+  const file = originalsNote(home);
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(`${file}.writing`, JSON.stringify(note, null, 2) + "\n");
+    renameSync(`${file}.writing`, file);
+  } catch (e) {
+    rmSync(`${file}.writing`, { force: true });
+    throw e;
+  }
+}
+
+/** Whether this Mac has noted the recording of `record` uploaded at the bytes its record holds (`local.original.bytes`). */
+export function originalUploaded(home, record) {
+  const original = record && record.local && record.local.original;
+  const entry = readOriginalsNote(home).uploaded[record && record.id];
+  return Boolean(original && entry) && Number.isInteger(entry.bytes) && entry.bytes === original.bytes;
+}
+
+/** Whether the recording of `id` is being uploaded: its pending is there, at the upload stage. */
+export function originalUploading(home, id) {
+  const p = readPendingAt(home, pendingFile(id));
+  return p !== null && stageOf(p) === "upload";
+}
 
 /** The pending that owes the recording of `one`, for the video `of` ({ id, name }) whose hand-off owed it. */
 const owedPending = (ctx, one, of) => ({ version: 1, kind: "original", id: one.record.id, name: one.name, folder: one.folder, root: ctx.root, machine: ctx.machine, of, file: one.record.video.file, owed: true, entries: [], work: null, lastCopy: ctx.now() });
@@ -114,8 +176,10 @@ export function oweForgotten({ episode: { root, machine, home }, clock = Date.no
 
 const whoOf = (p) => p.label || `an episode (${String(p.id).slice(-6)})`;
 
-/** Make the check of an `original` pending, under the episode's late-check lock (filing.js finishDue), with the pending read again: algorithm M (the move) for one owed, algorithm O
-    (the check, and the Mac's copy taken off) for any other. Synchronous; gives nothing; writes or removes its own pending. A throw that is not caught here is finishDue's.
+/** Make the check of an `original` pending, under the episode's late-check lock (filing.js finishDue), with the pending read again: algorithm M (the move) for one owed, at
+    either stage; for any other, algorithm O (the check, and at the release the Mac's copy taken off). An upload never takes it off: once the copy is uploaded, it is put
+    away, or, once the video is handed off (releaseDue), written as the release and carried on as one in the same check. Synchronous; gives nothing; writes or removes
+    its own pending. A throw that is not caught here is finishDue's.
     `deps` are filing.js' check deps: `episode` ({ root, machine, home, checkout }), `log`, `notify`, `clock`, `alive`, `once`, `tools`, and `clone`, `sameDisk`, `isWhole`, `commit` and
     `uploaded` ((path) => true | false | null) when a test gives them. */
 export function checkOriginal(p, deps) {
@@ -257,7 +321,7 @@ export function checkOriginal(p, deps) {
       }
       // 11. The pending, last.
       writePending(home, { ...base(p), owed: false, rev: wrote.rev, entries: [{ from, to, bytes: fid.size }], macCopy: fid, lastCopy: clock() });
-      log(`${shown}: its recording is copied into Original files in Dropbox. It leaves this Mac once Dropbox has it uploaded.`);
+      log(`${shown}: its recording is copied into Original files in Dropbox. ${stageOf(p) === "upload" ? "It stays on this Mac until its hand-off." : "It leaves this Mac once Dropbox has it uploaded."}`);
     } finally {
       releaseEpisodeLock(lockOf(home, p.name), took.text);
     }
@@ -315,6 +379,25 @@ export function checkOriginal(p, deps) {
       return;
     }
     if (judged.put) return putBack(judged.put);
+    // Whole and uploaded: noted, at either stage (originals.json), once at these bytes.
+    const noted = readOriginalsNote(home).uploaded[p.id];
+    if (!(noted && noted.bytes === e.bytes)) {
+      try {
+        noteUploaded(home, p.id, e.bytes, clock());
+      } catch (err) {
+        log(`${shown}: its copy in Original files is uploaded, but this could not be noted on this Mac (${code(err)}).`);
+      }
+    }
+    // The upload never takes the Mac's copy off. Once the video is handed off, it is the release, written so, and goes straight on.
+    if (stageOf(p) === "upload") {
+      if (!releaseDue(p.root, read.record)) {
+        if (putAway()) log(`${shown}: Dropbox has its copy in Original files uploaded. The recording stays on this Mac until its hand-off.`);
+        return;
+      }
+      // `p` is the pending from here on, for every write below (putOff, wait, putAway).
+      p = { ...base(p), stage: "release" };
+      writePending(home, p);
+    }
     // 8. No run at work on it.
     const names = [...new Set([p.name, ...(p.of && typeof p.of.name === "string" ? [p.of.name] : [])])];
     if (names.some((n) => runningRun(home, n, alive, workCopyLockOf(home, n)))) return putOff();
