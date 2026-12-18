@@ -139,6 +139,12 @@ private func addLineOf(_ f: LineFields, items: [AddItem?]) -> AddLine? {
 
 // MARK: The sheet
 
+/// What a line of the Add sheet offers: Move or Copy (`choice`); Copy alone (`fixed`); a video already in the library, with Add it anyway
+/// (`anyway`); or nothing, for a line turned away (`none`).
+enum AddControl: String {
+    case choice, fixed, anyway, none
+}
+
 /// The Add sheet: the look, the paths the window gave it (in the look's item order, sent back in the request and never drawn), her
 /// choice of Move or Copy on each line that offers one, and the duplicate lines she turned Add it anyway on for.
 struct AddSheet {
@@ -152,6 +158,24 @@ struct AddSheet {
         let given = look.lines[line]
         if given.fixed || given.refused { return .copy }
         return how[line] ?? given.how
+    }
+
+    /// What line `line` offers: nothing when it is turned away, Add it anyway on a duplicate, Copy alone on a fixed line, else Move or
+    /// Copy. The sheet draws by it, and studio-check's add-look prints it.
+    func control(_ line: Int) -> AddControl {
+        let given = look.lines[line]
+        if given.refused { return .none }
+        if given.duplicate != nil { return .anyway }
+        return given.fixed ? .fixed : .choice
+    }
+
+    /// The choice line `line` shows: none on a line turned away, nor on a duplicate until Add it anyway is on; else its choice.
+    func shownChoice(_ line: Int) -> AddHow? {
+        switch control(line) {
+        case .none: return nil
+        case .anyway: return anyway.contains(line) ? choice(line) : nil
+        case .choice, .fixed: return choice(line)
+        }
     }
 
     /// Whether line `line`'s videos would be added: not turned away, and not a duplicate unless Add it anyway is on.

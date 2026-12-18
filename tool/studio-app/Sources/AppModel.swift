@@ -86,6 +86,8 @@ final class AppModel: ObservableObject {
     /// add.js look, from its start until its end: a drop that comes meanwhile waits in pendingDrops (the plan's ruling F21), and the
     /// client is kept here, since its own callbacks hold it weakly.
     private var addLook: AddClient?
+    /// add.js add, from its start until its end, kept here since its own callbacks hold it weakly.
+    private var adder: AddClient?
 
     /// When the library looks again (library window design 5.3).
     private(set) var refresh = RefreshClock()
@@ -690,6 +692,56 @@ final class AppModel: ObservableObject {
     func promised() {
         guard screen == .library else { return }
         libraryState.said(LibraryWords.promised)
+    }
+
+    // MARK: The Add sheet (design 5.9)
+
+    /// Move or Copy on line `line` of the sheet, which only a line that offers both takes.
+    func setHow(line: Int, _ how: AddHow) {
+        guard var sheet = addSheet, sheet.look.lines.indices.contains(line), sheet.control(line) == .choice || sheet.control(line) == .anyway,
+            !sheet.look.lines[line].fixed
+        else { return }
+        sheet.how[line] = how
+        addSheet = sheet
+    }
+
+    /// Add it anyway, on or off, on line `line`, a video already in the library.
+    func setAnyway(line: Int, _ on: Bool) {
+        guard var sheet = addSheet, sheet.look.lines.indices.contains(line), sheet.control(line) == .anyway else { return }
+        if on { sheet.anyway.insert(line) } else { sheet.anyway.remove(line) }
+        addSheet = sheet
+    }
+
+    /// Show it, on a video already in the library: the sheet closes and nothing is added; the video's row is chosen in All.
+    func showIt(_ key: String) {
+        guard addSheet != nil else { return }
+        addSheet = nil
+        choose(view: "all")
+        chosenKey = key
+        libraryState.quiet()
+    }
+
+    /// Cancel, Escape, or the sheet closed by the system: nothing is added.
+    func cancelSheet() {
+        addSheet = nil
+    }
+
+    /// Add n videos: the sheet closes, and `add.js add` is run through an AddClient with the sheet's request, routed as look is. Nothing
+    /// starts when nothing would be added, or when the request cannot be made.
+    func startAdding() {
+        guard let sheet = addSheet, sheet.count > 0, adder == nil, let request = sheet.request(),
+            let command = addCommand(app: app, dev: onDevMac, checkout: checkout, verb: .add)
+        else { return }
+        addSheet = nil
+        let client = AddClient(command: command, environment: childEnvironment(from: ProcessInfo.processInfo.environment, home: home, app: app))
+        client.onEnd = { [weak self] status in self?.addEnded(status) }
+        adder = client
+        if !client.start(request: request) { addEnded(-1) }
+    }
+
+    /// add.js add ended, with `status`, or never started (-1).
+    private func addEnded(_ status: Int32) {
+        adder = nil
     }
 
     /// Open the drop folder, from the empty list: `guide drop --json`, which opens it only while nothing but dotfiles is there, and says

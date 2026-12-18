@@ -1253,25 +1253,11 @@ func checkAddLook(_ args: [String]) -> Never {
         if case .error = read { screen = "error" } else { screen = "garbled" }
         emit(["screen": screen, "title": NSNull(), "words": words, "lines": [Any](), "notes": [Any](), "button": NSNull(), "enabled": false])
     }
+    // Each line's control and choice are the sheet's own (AddSheet.control, shownChoice), which AddViews.swift draws by.
     let lines: [Any] = sheet.look.lines.enumerated().map { at, line in
-        let control: String
-        let choice: Any
-        if line.refused {
-            control = "none"
-            choice = NSNull()
-        } else if line.duplicate != nil {
-            control = "anyway"
-            choice = sheet.anyway.contains(at) ? sheet.choice(at).rawValue : NSNull()
-        } else if line.fixed {
-            control = "fixed"
-            choice = AddHow.copy.rawValue
-        } else {
-            control = "choice"
-            choice = sheet.choice(at).rawValue
-        }
-        return [
-            "words": line.words, "detail": line.detail, "note": line.note, "control": control, "choice": choice,
-            "show": sheet.showable(at, listed: listed) as Any? ?? NSNull()
+        [
+            "words": line.words, "detail": line.detail, "note": line.note, "control": sheet.control(at).rawValue,
+            "choice": sheet.shownChoice(at)?.rawValue as Any? ?? NSNull(), "show": sheet.showable(at, listed: listed) as Any? ?? NSNull()
         ]
     }
     emit([

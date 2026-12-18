@@ -34,6 +34,10 @@ struct LibraryPage: View {
         .font(LibraryFont.ui)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onDrop(of: LibraryDropDelegate.types, delegate: LibraryDropDelegate(model: model))
+        // The Add sheet, while add.js look's answer is up; closed any way but Add, it adds nothing.
+        .sheet(isPresented: Binding(get: { model.addSheet != nil }, set: { if !$0 { model.cancelSheet() } })) {
+            AddSheetView(model: model)
+        }
     }
 }
 
@@ -119,8 +123,8 @@ private struct SectionLabel: View {
     }
 }
 
-/// A button's words: Josefin Medium 14 in capitals, 0.10em apart.
-private struct ButtonWords: View {
+/// A button's words: Josefin Medium 14 in capitals, 0.10em apart. The Add sheet's buttons take them too.
+struct ButtonWords: View {
     let words: String
 
     var body: some View {
