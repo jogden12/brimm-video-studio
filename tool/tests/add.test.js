@@ -364,7 +364,7 @@ describe("add: each video whole in the drop folder", () => {
     t.done();
   });
 
-  it("refuses a duplicate without anyway, and with anyway writes the mark before the rename", async () => {
+  it("refuses a duplicate without anyway, and with anyway writes the mark before it is given its name", async () => {
     const t = addWorld();
     episodeOf(t, { id: "e-20261206-a10006", day: "06", bytes: 64, seconds: 48 });
     const src = t.put("downloads", "Talk.mov", 64);
@@ -376,9 +376,9 @@ describe("add: each video whole in the drop folder", () => {
 
     const marked = [];
     const { result: run } = await watched(() => addOn(t, requestFor(t, [src], { anyway: true })), {
-      names: ["renameSync"],
+      names: ["linkSync"],
       deny: (name, path) => {
-        // The rename into the drop folder is made inside it, from the half-made folder: the mark is there already.
+        // The link into the drop folder is made inside it, from the half-made folder: the mark is there already.
         if (HALF.test(path.split("/")[0])) marked.push(markOf(t.home, path, { now: t.now() }));
         return null;
       }
@@ -386,7 +386,7 @@ describe("add: each video whole in the drop folder", () => {
     const final = join(t.drop, "Talk.mov");
     const added = run.events.find((e) => e.event === "added");
     assert.equal(added.key, dropKey(lstatSync(final)));
-    assert.deepEqual(marked, [added.key], "the mark is written before the rename");
+    assert.deepEqual(marked, [added.key], "the mark is written before it is given its name");
     assert.equal(markOf(t.home, final, { now: t.now() }), added.key, "the import's world sees the mark");
     t.done();
   });

@@ -3,15 +3,16 @@
 // It answers where a dropped file really is, links followed, and whether it is moved or copied by default; it holds every line add.js can
 // say, each on the approval list (tests/fixtures/library-words.json, `add`), which Jason approves word for word; `look` gives the sheet's
 // lines for the files the window was given, with no name of a file or a folder in any of them; and `add` puts each file in the drop folder,
-// written whole in a hidden folder of its own there and then renamed in under its own name, never through a link. A Move on the drop
-// folder's own disk is one rename of the original; any other Move puts the original in the Trash once its copy is whole, never unlinked,
-// and nothing in Dropbox is ever moved, renamed, trashed or unlinked.
+// written whole in a hidden folder of its own there and then given its own name, never through a link and never over a name another file
+// takes meanwhile (giveName). A Move on the drop folder's own disk is the original itself, given its name there and its old one taken away;
+// any other Move puts the original in the Trash once its copy is whole, never unlinked, and nothing in Dropbox is ever moved, renamed,
+// trashed or unlinked.
 //   node add.js look    reads one line, {"paths":[…]}, and prints one line, {"add":1,…} (look), or {"add":1,"error":{code,words}}
 //   node add.js add     reads one line, {"files":[{index,path,key,bytes,how,anyway}]}, and prints one event a line, `done` last
 import { spawn } from "node:child_process";
 import {
-  closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, read, readFileSync, readdirSync, realpathSync, renameSync,
-  rmSync, rmdirSync, statSync, statfsSync, unlinkSync, write
+  closeSync, constants, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, read, readFileSync, readdirSync, realpathSync,
+  renameSync, rmSync, rmdirSync, statSync, statfsSync, unlinkSync, write
 } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
 import { promisify } from "node:util";
@@ -409,8 +410,7 @@ function sweep(run) {
 }
 
 /** Inside a pin: the first name in the folder the process is in that nothing has: `name` itself, then "<stem> 2<ext>" up to "<stem>
-    99<ext>". lstat, so a link, even one to nothing, takes its name. Throws EEXIST when all are taken. Node has no RENAME_EXCL: a name taken
-    between this look and the rename is the known risk (the plan's Global Constraints). */
+    99<ext>". lstat, so a link, even one to nothing, takes its name. Throws EEXIST when all are taken. Only a look: giveName makes the name. */
 function freeName(name) {
   const ext = extname(name);
   const stem = ext ? name.slice(0, -ext.length) : name;
@@ -421,6 +421,30 @@ function freeName(name) {
     } catch (e) {
       if (e?.code === "ENOENT") return candidate;
       throw e;
+    }
+  }
+  throw fault("EEXIST");
+}
+
+/** What link(2) gives on a disk that makes no hard link: there, a file is renamed in, as before. */
+const NO_HARD_LINKS = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "EMLINK"]);
+
+/** Inside a pin: give the file at `from` the first free name for `name` in the folder the process is in (freeName), made exclusively. Node
+    has no RENAME_EXCL, and a rename would replace a file that took the name between the look and it, as one Finder moves in meanwhile: so
+    the file is hard-linked under the name, which link(2) refuses (EEXIST) when the name is taken, and the next free name is tried. Gives
+    { free, linked }: `linked` true when `from` still has its own name too, for the caller to take away once it has checked the file; false
+    on a disk that makes no hard link, where the file is renamed in, a name taken in that instant being the known risk there. */
+function giveName(from, name) {
+  for (let n = 1; n <= NAMES; n++) {
+    const free = freeName(name);
+    try {
+      linkSync(from, free);
+      return { free, linked: true };
+    } catch (e) {
+      if (e?.code === "EEXIST") continue;
+      if (!NO_HARD_LINKS.has(e?.code)) throw e;
+      renameSync(from, free);
+      return { free, linked: false };
     }
   }
   throw fault("EEXIST");
@@ -510,10 +534,11 @@ function stillOwn(real, own, ctx) {
   }
 }
 
-/** Move by one rename (plan L2 Task 7): the original, on the drop folder's own disk, renamed into the drop folder (this Mac's own) under the
-    first free name, inside the pin, so it keeps its inode and no half-made file is made. With `anyway`, the mark is written first, keyed by
-    the original's own inode, which the rename keeps. The original is looked at once more inside the pin, just before the rename. Gives
-    "added" or "failed". */
+/** Move with no copy (plan L2 Task 7): the original, on the drop folder's own disk, given the first free name in the drop folder (this Mac's
+    own) inside the pin (giveName: hard-linked there, so that no file that takes the name meanwhile is replaced, and its own name in its
+    folder then taken away), so it keeps its inode and no half-made file is made. With `anyway`, the mark is written first, keyed by the
+    original's own inode, which the move keeps. The original is looked at once more inside the pin, just before it is linked, and again
+    before its old name goes: a file put in its place in between is left where it is. Gives "added" or "failed". */
 function moveIn({ file, run, real, own, name, into, failed }) {
   const { ctx, deps, emit } = run;
   // The key of `own`, the real stat: step 2 proved look's key is file.key, and the inode check before this proved `own` is that file, so on
@@ -529,11 +554,21 @@ function moveIn({ file, run, real, own, name, into, failed }) {
         changed = true;
         return;
       }
-      const free = freeName(name);
-      renameSync(real, free);
+      const { free, linked } = giveName(real, name);
+      // The link keeps the inode: what is in the drop folder now is the file that was looked at. One that is not, swapped in just before it
+      // was linked, is not added: its new name, made just now and no other file's, is taken away, and it stays where it was.
+      if (dropKey(lstatSync(free)) !== key) {
+        if (!linked) {
+          moved = true;
+          throw fault(NOT_OURS);
+        }
+        unlinkSync(free);
+        changed = true;
+        return;
+      }
       moved = true;
-      // The rename keeps the inode: what is in the drop folder now is the file that was looked at.
-      if (dropKey(lstatSync(free)) !== key) throw fault(NOT_OURS);
+      // The original's own name goes only while it is still the file linked in: one inode under its new name, as a rename leaves it.
+      if (linked && stillOwn(real, own, ctx)) unlinkSync(real);
     });
   } catch (e) {
     if (!moved && marked) quietly(() => spendMark(run.home, key));
@@ -588,8 +623,8 @@ function trashOriginal({ run, line, real, own }) {
 }
 
 /** Add one file of the request, `file` ({ index, path, key, bytes, how, anyway }), by the steps of plan L2 Task 6, telling the window as it
-    goes. Gives "added", "failed" or "stopped". A Move (Task 7) on the drop folder's own disk, into a drop folder of this Mac's own, is one
-    rename (moveIn); any other Move is the Copy, and then the original goes to the Trash (trashOriginal). */
+    goes. Gives "added", "failed" or "stopped". A Move (Task 7) on the drop folder's own disk, into a drop folder of this Mac's own, is the
+    original itself given its new name (moveIn); any other Move is the Copy, and then the original goes to the Trash (trashOriginal). */
 async function addOne(file, run) {
   const { ctx, deps, emit } = run;
   const { index } = file;
@@ -710,7 +745,7 @@ async function addOne(file, run) {
 
   const into = (fn) => pinned(base.dir, fn, { root: base.id });
   const name = basename(real);
-  // Move, the original on the drop folder's own disk, the drop folder this Mac's own: the original itself goes in, by one rename.
+  // Move, the original on the drop folder's own disk, the drop folder this Mac's own: the original itself goes in, with no copy (moveIn).
   if (moving && run.local) {
     let near;
     try {
@@ -831,14 +866,18 @@ async function addOne(file, run) {
         cleanUp();
         return failed("drop");
       }
-      // 9. Renamed in under the first free name, and the empty half-made folder removed.
+      // 9. Given the first free name (giveName: a name taken meanwhile is never replaced), and the half-made folder emptied and removed.
       into(() => {
         checkHalf(half);
         checkMade(to(), idOf(made));
-        const free = freeName(name);
-        renameSync(to(), free);
+        const { free, linked } = giveName(to(), name);
+        const given = idOf(made);
         made = null;
-        key = dropKey(lstatSync(free));
+        const s = lstatSync(free);
+        if (idOf(s) !== given) throw fault(NOT_OURS);
+        key = dropKey(s);
+        // Its name in the private half-made folder, which only this run writes in, goes; one left by a failure is the sweep's.
+        if (linked) quietly(() => unlinkSync(to()));
         quietly(() => rmdirSync(half.name));
       });
       half = null;
