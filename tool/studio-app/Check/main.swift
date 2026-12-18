@@ -1,6 +1,7 @@
 // studio-check: the tests' way into the app's Swift. `studio-check <command> …` prints one JSON value and a line feed and ends with
 // 0, or says why on stderr and ends with 2. Each command is one small function, and the switch at the end names them all: a later
-// task adds its own functions and cases and touches no other.
+// task adds its own functions, cases and an import it needs (Adding's added AppKit, for the drop's promise types), and touches no other.
+import AppKit
 import CoreText
 import Foundation
 import PDFKit
@@ -1200,6 +1201,322 @@ func checkWindowSize(_ args: [String]) -> Never {
     ])
 }
 
+// MARK: Adding videos (library window design 5.9, plan L2 Task 12)
+
+/// Every `--<name> <value>` among `args`, each name's values in order; every word of `args` must be one of `names`' flags and its value.
+func manyFlags(_ args: [String], _ names: [String], _ command: String) -> [String: [String]] {
+    var found: [String: [String]] = [:]
+    var at = 0
+    while at < args.count {
+        let flag = args[at]
+        guard flag.hasPrefix("--"), names.contains(String(flag.dropFirst(2))), at + 1 < args.count else {
+            fail("\(command) takes \(names.map { "--\($0) <value>" }.joined(separator: ", ")), each as often as needed, and was given \"\(flag)\".")
+        }
+        found[String(flag.dropFirst(2)), default: []].append(args[at + 1])
+        at += 2
+    }
+    return found
+}
+
+/// The look on stdin's first line (or `look`, when the caller has read stdin), and the sheet made of it with the choices `args` give: `--path <path>` for each item, in order;
+/// `--how <line>=<move|copy>`; `--anyway <line>`; and `--listed <key>`, a row key the library lists. The sheet is nil when the look
+/// is not one.
+func addSheetOf(_ args: [String], _ command: String, look: String? = nil) -> (read: AddLookRead, sheet: AddSheet?, listed: Set<String>) {
+    let given = manyFlags(args, ["path", "how", "anyway", "listed"], command)
+    let read = readAddLook(look ?? inputText().first ?? "")
+    guard case .look(let look) = read else { return (read, nil, []) }
+    var sheet = AddSheet(look: look, paths: given["path"] ?? [])
+    for choice in given["how"] ?? [] {
+        let parts = choice.split(separator: "=", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let line = Int(parts[0]), look.lines.indices.contains(line), let how = AddHow(rawValue: parts[1]) else {
+            fail("\"\(choice)\" is not <line>=<move|copy> for a line of this look.")
+        }
+        sheet.how[line] = how
+    }
+    for word in given["anyway"] ?? [] {
+        guard let line = Int(word), look.lines.indices.contains(line) else { fail("\"\(word)\" is not a line of this look.") }
+        sheet.anyway.insert(line)
+    }
+    return (read, sheet, Set(given["listed"] ?? []))
+}
+
+/// add-look [--path <p>]… [--how <line>=<move|copy>]… [--anyway <line>]… [--listed <key>]…: stdin is add.js look's line. Prints what
+/// the sheet draws, { screen: "sheet"|"error"|"garbled", title, words, lines: [{ words, detail, note, control, choice, show }], notes,
+/// button, enabled }. `words` is an error's words. A line's control is "choice" (Move or Copy), "fixed" (Copy alone), "anyway" (a
+/// video already in the library, with Add it anyway) or "none" (turned away); its choice is null where none shows.
+func checkAddLook(_ args: [String]) -> Never {
+    let (read, made, listed) = addSheetOf(args, "add-look")
+    guard let sheet = made else {
+        var words: Any = NSNull()
+        if case .error(let said) = read { words = said }
+        let screen: String
+        if case .error = read { screen = "error" } else { screen = "garbled" }
+        emit(["screen": screen, "title": NSNull(), "words": words, "lines": [Any](), "notes": [Any](), "button": NSNull(), "enabled": false])
+    }
+    // Each line's control and choice are the sheet's own (AddSheet.control, shownChoice), which AddViews.swift draws by.
+    let lines: [Any] = sheet.look.lines.enumerated().map { at, line in
+        [
+            "words": line.words, "detail": line.detail, "note": line.note, "control": sheet.control(at).rawValue,
+            "choice": sheet.shownChoice(at)?.rawValue as Any? ?? NSNull(), "show": sheet.showable(at, listed: listed) as Any? ?? NSNull()
+        ]
+    }
+    emit([
+        "screen": "sheet", "title": sheet.title, "words": NSNull(), "lines": lines, "notes": sheet.notes(), "button": sheet.button,
+        "enabled": sheet.count > 0
+    ])
+}
+
+/// look-outcome [--path <p>]…: stdin is add.js look's line. Prints what the window makes of it for a drop of those paths (lookOutcome):
+/// { sheet: true, words: null } for the sheet, or { sheet: false, words } for the foot's words.
+func checkLookOutcome(_ args: [String]) -> Never {
+    let paths = manyFlags(args, ["path"], "look-outcome")["path"] ?? []
+    switch lookOutcome(readAddLook(inputText().first ?? ""), paths: paths) {
+    case .sheet: emit(["sheet": true, "words": NSNull()])
+    case .say(let words): emit(["sheet": false, "words": words])
+    }
+}
+
+/// add-request, with add-look's flags: the one line the sheet sends `add.js add`, as a JSON string.
+func checkAddRequest(_ args: [String]) -> Never {
+    guard let sheet = addSheetOf(args, "add-request").sheet else { fail("add-request was given no look.") }
+    emit(sheet.request())
+}
+
+/// An AddingRow as JSON's { index, name, words, key, running, addedAt }.
+func addingRowValue(_ row: AddingRow) -> Any {
+    [
+        "index": row.index, "name": row.name, "words": row.words, "key": row.key as Any? ?? NSNull(), "running": row.running,
+        "addedAt": row.addedAt as Any? ?? NSNull()
+    ]
+}
+
+/// adding-rows, with add-look's flags: the rows the sheet's Add makes at once.
+func checkAddingRows(_ args: [String]) -> Never {
+    guard let sheet = addSheetOf(args, "adding-rows").sheet else { fail("adding-rows was given no look.") }
+    emit(addingRows(sheet).map(addingRowValue))
+}
+
+/// adding-shown <now> [<at>]: stdin's first line is a JSON list of rows, as adding-rows prints them. Each line after it is taken in
+/// turn: one of add.js add's events goes through addingAfter at `at` (`now` when it is not given), and a line that holds an event
+/// it cannot read changes nothing; "end" is a run's end (addingEnded); any other is `edit.js library`'s line. Prints the rows shown at
+/// `now`.
+func checkAddingShown(_ args: [String]) -> Never {
+    guard (1...2).contains(args.count) else { fail("adding-shown takes <now> and maybe <at>, and was given \(args.count) words.") }
+    guard let now = Double(args[0]) else { fail("\"\(args[0])\" is not a time.") }
+    guard let at = args.count == 2 ? Double(args[1]) : now else { fail("\"\(args[1])\" is not a time.") }
+    let lines = inputText()
+    guard let first = lines.first, let given = (try? JSONSerialization.jsonObject(with: Data(first.utf8))) as? [[String: Any]] else {
+        fail("adding-shown's first line is not a list of rows.")
+    }
+    let rows: [AddingRow] = given.map { object in
+        let f = LineFields(object: object)
+        guard let index = f.int("index"), let name = f.string("name"), let words = f.string("words"), let running = f.bool("running") else {
+            fail("a row is not whole: \(object)")
+        }
+        return AddingRow(index: index, name: name, words: words, key: f.string("key"), running: running, addedAt: f.double("addedAt"))
+    }
+    var shown = rows
+    var state = LibraryState()
+    for line in lines.dropFirst() {
+        if line == "end" {
+            shown = addingEnded(shown)
+        } else if let object = objectOf(line), object["event"] != nil {
+            if let event = readAddEvent(line) { shown = addingAfter(shown, event, now: at) }
+        } else {
+            state.take(readLibrary(line))
+        }
+    }
+    emit(addingShown(shown, list: state.list, now: now).map(addingRowValue))
+}
+
+/// adding-count <view> <now> <count|none>: stdin's first line is a JSON list of rows, as adding-rows prints them, and a second, when
+/// there is one, is `edit.js library`'s line. Prints { adding, count }: the rows view `view` draws first at `now` (addingCount), and
+/// its sidebar count with Node's `count` (sidebarCount).
+func checkAddingCount(_ args: [String]) -> Never {
+    let words = exactly(3, args, "adding-count")
+    guard let now = Double(words[1]) else { fail("\"\(words[1])\" is not a time.") }
+    let count: Int?
+    if words[2] == "none" {
+        count = nil
+    } else {
+        guard let given = Int(words[2]) else { fail("\"\(words[2])\" is neither a count nor none.") }
+        count = given
+    }
+    let lines = inputText()
+    guard let first = lines.first, let given = (try? JSONSerialization.jsonObject(with: Data(first.utf8))) as? [[String: Any]] else {
+        fail("adding-count's first line is not a list of rows.")
+    }
+    let rows: [AddingRow] = given.map { object in
+        let f = LineFields(object: object)
+        guard let index = f.int("index"), let name = f.string("name"), let said = f.string("words"), let running = f.bool("running") else {
+            fail("a row is not whole: \(object)")
+        }
+        return AddingRow(index: index, name: name, words: said, key: f.string("key"), running: running, addedAt: f.double("addedAt"))
+    }
+    var state = LibraryState()
+    if lines.count > 1 { state.take(readLibrary(lines[1])) }
+    let adding = addingCount(view: words[0], rows: rows, list: state.list, now: now)
+    emit(["adding": adding, "count": sidebarCount(count, adding: adding) as Any? ?? NSNull()])
+}
+
+/// add-run-code: stdin is add.js add's lines. Prints the code the log gives that run (addRunCode), from the lines that are events.
+func checkAddRunCode(_ args: [String]) -> Never {
+    _ = exactly(0, args, "add-run-code")
+    emit(addRunCode(inputText().compactMap(readAddEvent)))
+}
+
+/// add-event: stdin is add.js add's lines. Prints each as { event, index, … } with its words (and a failure's code, or null), or null
+/// for a line that is no event.
+func checkAddEvent(_ args: [String]) -> Never {
+    _ = exactly(0, args, "add-event")
+    let events: [Any] = inputText().map { line in
+        switch readAddEvent(line) {
+        case .progress(let index, let words): return ["event": "progress", "index": index, "words": words]
+        case .added(let index, let key, let words): return ["event": "added", "index": index, "key": key, "words": words]
+        case .failed(let index, let words, let code): return ["event": "failed", "index": index, "code": code as Any? ?? NSNull(), "words": words]
+        case .stopped(let index, let words): return ["event": "stopped", "index": index, "words": words]
+        case .done(let added, let failed, let stopped): return ["event": "done", "added": added, "failed": failed, "stopped": stopped]
+        case nil: return NSNull()
+        }
+    }
+    emit(events)
+}
+
+/// add-command <app> <dev|laptop> <checkout|none> <look|add>: add.js's command line, { program, arguments }, or null.
+func checkAddCommand(_ args: [String]) -> Never {
+    let words = exactly(4, args, "add-command")
+    guard ["dev", "laptop"].contains(words[1]) else { fail("\"\(words[1])\" is neither dev nor laptop.") }
+    guard let verb = AddVerb(rawValue: words[3]) else { fail("\"\(words[3])\" is neither look nor add.") }
+    emit(commandValue(addCommand(app: words[0], dev: words[1] == "dev", checkout: words[2] == "none" ? nil : words[2], verb: verb)))
+}
+
+/// drop-kind [--path <p>]… [--type <t>]… [--promise <t>]…: what a drop holds, { kind: "files"|"promised"|"nothing", paths }. The
+/// promise types are AppKit's own, NSFilePromiseReceiver.readableDraggedTypes, unless --promise gives others.
+func checkDropKind(_ args: [String]) -> Never {
+    let given = manyFlags(args, ["path", "type", "promise"], "drop-kind")
+    let promises = given["promise"] ?? NSFilePromiseReceiver.readableDraggedTypes
+    switch dropKind(paths: given["path"] ?? [], types: given["type"] ?? [], promiseTypes: promises) {
+    case .files(let paths): emit(["kind": "files", "paths": paths])
+    case .promised: emit(["kind": "promised", "paths": [String]()])
+    case .nothing: emit(["kind": "nothing", "paths": [String]()])
+    }
+}
+
+/// drop-ready <screen> <dev|laptop> <checkout|none> <sheet|none>: whether the window may look at a drop now.
+func checkDropReady(_ args: [String]) -> Never {
+    let words = exactly(4, args, "drop-ready")
+    guard ["dev", "laptop"].contains(words[1]) else { fail("\"\(words[1])\" is neither dev nor laptop.") }
+    guard ["sheet", "none"].contains(words[3]) else { fail("\"\(words[3])\" is neither sheet nor none.") }
+    emit(dropReady(screen: screenOf(words[0]), onDevMac: words[1] == "dev", checkout: words[2] == "none" ? nil : words[2], sheetOpen: words[3] == "sheet"))
+}
+
+/// adding-queue, with add-look's flags: stdin's first line is the look; the queue of Adds after each line after it in turn: "chose"
+/// (Add, on the sheet the look and the flags make), "event <line>" (one of add.js add's lines, taken at 1000), "end [<status>]" (the
+/// running run's add.js ended, with 0 when no status is given), "stop" (Stop and quit's stopAll) or "stop <run>" (Stop on a row of
+/// that run). Prints { rows: [{ run, index, words, running, stop }], queued: [run], running, started: [run], adding, said: [words] }:
+/// a row's `stop` the words of its Stop (stopWords), or null; `started` the runs handed back to start, in order, and `said` the
+/// words each end gave the foot.
+func checkAddingQueue(_ args: [String]) -> Never {
+    let lines = inputText()
+    guard let sheet = addSheetOf(args, "adding-queue", look: lines.first ?? "").sheet, let request = sheet.request() else {
+        fail("adding-queue was given no look with a path for each item.")
+    }
+    var queue = AddingQueue()
+    var started: [Int] = []
+    var said: [String] = []
+    for line in lines.dropFirst() {
+        if line == "chose" {
+            if let start = queue.chose(sheet, request: request) { started.append(start.run) }
+        } else if line.hasPrefix("event ") {
+            if let event = readAddEvent(String(line.dropFirst(6))) { queue.took(event, now: 1000) }
+        } else if line == "end" || line.hasPrefix("end ") {
+            guard let status = line == "end" ? 0 : Int32(line.dropFirst(4)) else { fail("\"\(line)\" is not end <status>.") }
+            let end = queue.ended(status: status)
+            if let words = end.said { said.append(words) }
+            if let next = end.next { started.append(next.run) }
+        } else if line == "stop" {
+            queue.stopAll()
+        } else if line.hasPrefix("stop ") {
+            guard let run = Int(line.dropFirst(5)) else { fail("\"\(line)\" is not stop <run>.") }
+            _ = queue.stop(run: run)
+        } else {
+            fail("\"\(line)\" is not chose, event <line>, end [<status>], stop or stop <run>.")
+        }
+    }
+    emit([
+        "rows": queue.rows.map { row -> [String: Any] in
+            ["run": row.run, "index": row.index, "words": row.words, "running": row.running, "stop": queue.stopWords(row) as Any? ?? NSNull()]
+        },
+        "queued": queue.queued.map(\.run), "running": queue.running as Any? ?? NSNull(), "started": started, "adding": queue.isAdding,
+        "said": said
+    ])
+}
+
+/// drops-flushed [--path <p>]…: the drops that waited, as one drop is made of them (dropsFlushed).
+func checkDropsFlushed(_ args: [String]) -> Never {
+    emit(dropsFlushed(manyFlags(args, ["path"], "drops-flushed")["path"] ?? []))
+}
+
+/// add-look-limit <n>: the longest add.js look at n dropped paths may take, in seconds.
+func checkAddLookLimit(_ args: [String]) -> Never {
+    guard let paths = Int(exactly(1, args, "add-look-limit")[0]) else { fail("\"\(args[0])\" is not a count of paths.") }
+    emit(addLookLimit(paths: paths))
+}
+
+/// add-quit <yes|no>: what a quit does while videos are (yes) or are not (no) being added: "go" or "ask".
+func checkAddQuit(_ args: [String]) -> Never {
+    switch addQuit(adding: yesNo(exactly(1, args, "add-quit")[0])) {
+    case .go: emit("go")
+    case .ask: emit("ask")
+    }
+}
+
+// MARK: AddClient.swift
+
+/// The client that add-client runs, kept here for the whole run.
+var addClient: AddClient?
+
+/// add-client <program> <arguments…> [--cancel-after <n> | --stop-after <n>]: starts the program through an AddClient with the
+/// checker's own environment, and with the checker's stdin, read to its end, as the request. At the n-th line it cancels (closes the
+/// child's stdin) or stops (SIGTERM) it. Half a second after the first end it prints { started, lines, code, ends }: the lines in
+/// the order they came, the end's status and how many ends came. When the program cannot be started it prints started false, no
+/// lines and a null code, half a second on, to show that no end came. The child's stderr is never printed.
+func checkAddClient(_ args: [String]) -> Never {
+    var words = atLeast(1, args, "add-client")
+    var after: (count: Int, stop: Bool)?
+    if words.count >= 3, ["--cancel-after", "--stop-after"].contains(words[words.count - 2]) {
+        guard let count = Int(words[words.count - 1]), count >= 1 else { fail("\"\(words[words.count - 1])\" is not a count of lines.") }
+        after = (count, words[words.count - 2] == "--stop-after")
+        words.removeLast(2)
+    }
+    let request = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    let client = AddClient(command: Command(program: words[0], arguments: Array(words.dropFirst())), environment: ProcessInfo.processInfo.environment)
+    var lines: [String] = []
+    var code: Int32?
+    var ends = 0
+    let report = { (started: Bool) in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            emit(["started": started, "lines": lines, "code": code.map { Int($0) } as Any? ?? NSNull(), "ends": ends])
+        }
+    }
+    client.onLine = { line in
+        lines.append(line)
+        guard let after, lines.count == after.count else { return }
+        if after.stop { client.stop() } else { client.cancel() }
+    }
+    client.onEnd = { status in
+        ends += 1
+        code = status
+        if ends == 1 { report(true) }
+    }
+    if client.start(request: request) {
+        addClient = client
+    } else {
+        report(false)
+    }
+    dispatchMain()
+}
+
 // MARK: The commands
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -1283,5 +1600,21 @@ case "checkout-of": checkCheckoutOf(rest)
 case "studio-command": checkStudioCommand(rest)
 case "library-clock": checkLibraryClock(rest)
 case "window-size": checkWindowSize(rest)
+case "add-look": checkAddLook(rest)
+case "add-request": checkAddRequest(rest)
+case "look-outcome": checkLookOutcome(rest)
+case "adding-rows": checkAddingRows(rest)
+case "adding-shown": checkAddingShown(rest)
+case "adding-count": checkAddingCount(rest)
+case "add-run-code": checkAddRunCode(rest)
+case "add-event": checkAddEvent(rest)
+case "add-command": checkAddCommand(rest)
+case "drop-kind": checkDropKind(rest)
+case "drop-ready": checkDropReady(rest)
+case "add-quit": checkAddQuit(rest)
+case "add-look-limit": checkAddLookLimit(rest)
+case "adding-queue": checkAddingQueue(rest)
+case "drops-flushed": checkDropsFlushed(rest)
+case "add-client": checkAddClient(rest)
 default: fail("studio-check does not know the command \"\(command)\".")
 }

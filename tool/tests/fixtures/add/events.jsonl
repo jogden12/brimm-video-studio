@@ -1,0 +1,8 @@
+{"event":"progress","index":0,"done":1200000000,"total":4200000000,"words":"Adding · 1.2 of 4.2 GB"}
+{"event":"added","index":0,"key":"5e6f7a8b9c0d","words":"Added"}
+{"event":"progress","index":1,"done":0,"total":310000000,"words":"Bringing it from Dropbox · 0 of 310 MB"}
+{"event":"failed","index":1,"code":"dropbox","words":"Couldn't add it: Dropbox didn't bring it to this Mac."}
+{"event":"stopped","index":2,"words":"Stopped."}
+{"event":"progress","index":"two","words":"Adding · 1.2 of 4.2 GB"}
+{"event":"renamed","index":0,"words":"Added"}
+{"event":"done","added":1,"failed":1,"stopped":true}

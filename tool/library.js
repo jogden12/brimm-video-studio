@@ -31,7 +31,7 @@ export const VIEWS = Object.freeze([
   { id: "planned", words: "Planned", empty: "No planned videos." },
   { id: "sessions", words: "Sessions", empty: "No sessions." },
   { id: "left", words: "Left alone", empty: "Nothing left alone." },
-  { id: "all", words: "All", empty: "No videos yet. Put a video in your drop folder and it shows here." },
+  { id: "all", words: "All", empty: "No videos yet. Drop one here, or choose Add videos." },
 ].map((v) => Object.freeze(v)));
 
 /** The views every unarchived video is in at most one of, by its stage (5.1). Sessions and All are not among them. */

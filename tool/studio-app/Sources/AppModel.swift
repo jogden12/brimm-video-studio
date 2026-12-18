@@ -4,6 +4,7 @@
 // only calls them and publishes what they give.
 import AppKit
 import Combine
+import UniformTypeIdentifiers
 
 /// What the window says when the app is in a folder with a colon in its name, where the engine cannot be started. Finder shows a
 /// colon in a name as a slash.
@@ -74,6 +75,33 @@ final class AppModel: ObservableObject {
     /// Which of the library's own buttons has the keyboard's focus, as each tells it (TellsFocus), for Space. Not published: no view
     /// draws it.
     var buttonFocus = LibraryFocus()
+    /// The Add sheet, from add.js look, while it is up (library window design 5.9). Drops that came while it was up are looked at
+    /// once it closes.
+    @Published private(set) var addSheet: AddSheet? {
+        didSet { if addSheet == nil && oldValue != nil { flushDrops() } }
+    }
+    /// The paths dropped while the window could not look at them (dropReady), in the order they came: held for this run only, and
+    /// nothing is written.
+    private(set) var pendingDrops: [String] = []
+    /// add.js look, from its start until its end or its limit: a drop that comes meanwhile waits in pendingDrops (the plan's ruling
+    /// F21), and the client is kept here, since its own callbacks hold it weakly.
+    private var addLook: AddClient?
+    /// Each look given up at its limit (lookGivenUp), kept from then until its end, which may never come.
+    private var givenUpLooks: [ObjectIdentifier: AddClient] = [:]
+    /// add.js add, from its start until its end, kept here since its own callbacks hold it weakly.
+    private var adder: AddClient?
+    /// The Adds she has chosen and their rows (design 5.9, Adding.swift's AddingQueue): one add.js add runs at a time, and each Add
+    /// chosen while one runs waits its turn.
+    @Published private(set) var adds = AddingQueue()
+    /// The rows of the videos being added, drawn first in In progress and All: each run's, made at once when Add is chosen. An added
+    /// row goes once the library lists it, or after a minute (addingShown); a failed or stopped one stays until the next Add.
+    var adding: [AddingRow] { adds.rows }
+    /// Whether add.js add runs, or a run waits its turn.
+    var isAdding: Bool { adds.isAdding }
+    /// Called on the main thread when the last run of add.js add has ended and none waits: a quit that waits for it then goes on.
+    var onAddingDone: (() -> Void)?
+    /// When the running run of add.js add began, for its log line.
+    private var addBegan = 0.0
 
     /// When the library looks again (library window design 5.3).
     private(set) var refresh = RefreshClock()
@@ -127,8 +155,8 @@ final class AppModel: ObservableObject {
         let chosen: Run?
     }
     private var beginAsked: BeginAsked?
-    /// True once the app has been asked to quit: no run starts after that.
-    private var quitting = false
+    /// True once the app has been asked to quit: no run starts after that, and the Add sheet's Add is off.
+    @Published private(set) var quitting = false
     /// The sentence that the last guide could not be made into a PDF, kept for the screens that follow until a guide is made.
     private var guideNotice: String?
     private var timer: Timer?
@@ -603,8 +631,209 @@ final class AppModel: ObservableObject {
         if !started { rowRunning = false }
     }
 
-    /// Open the drop folder, from the sidebar's box or the empty list: `guide drop --json`, which opens it only while nothing but
-    /// dotfiles is there, and says why not otherwise.
+    // MARK: Adding videos (library window design 5.9)
+
+    /// + Add videos and Add videos… (⌘O), and the sidebar box's click: an Open panel of movies only, several at once. The files chosen
+    /// are a drop.
+    func addVideos() {
+        guard screen == .library else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [.movie]
+        guard panel.runModal() == .OK else { return }
+        dropped(panel.urls.map(\.path))
+    }
+
+    /// Videos dropped on the window or its box, on the Dock icon, or chosen in the Open panel. While the window may not look at them
+    /// (dropReady: not on the library, a sheet or a look under way, or the Mac Studio's checkout not yet learned), they wait in
+    /// pendingDrops. Otherwise `add.js look` is run through an AddClient with {"paths":[…]}, and its line becomes the Add sheet; its
+    /// error's words, or the window's own when it could not run or said nothing it can read, go in the foot. A look that outlasts
+    /// addLookLimit is given up (lookGivenUp). The paths are never drawn: the sheet keeps them only to send back to add.js.
+    func dropped(_ paths: [String]) {
+        guard !paths.isEmpty else { return }
+        guard dropReady(screen: screen, onDevMac: onDevMac, checkout: checkout, sheetOpen: addSheet != nil || addLook != nil) else {
+            pendingDrops.append(contentsOf: paths)
+            return
+        }
+        guard let command = addCommand(app: app, dev: onDevMac, checkout: checkout, verb: .look),
+            let request = try? JSONSerialization.data(withJSONObject: ["paths": paths], options: [.withoutEscapingSlashes])
+        else {
+            libraryState.said(LibraryWords.lookFailed)
+            return
+        }
+        let client = AddClient(command: command, environment: childEnvironment(from: ProcessInfo.processInfo.environment, home: home, app: app))
+        // look prints one line: the first is the one read.
+        var said: String?
+        client.onLine = { line in if said == nil { said = line } }
+        client.onEnd = { [weak self] _ in
+            guard let self else { return }
+            self.addLook = nil
+            switch lookOutcome(said.map { readAddLook($0) } ?? .garbled, paths: paths) {
+            case .sheet(let sheet):
+                self.addSheet = sheet
+            case .say(let words):
+                self.libraryState.said(words)
+            }
+            // Drops that came during the look: looked at now, unless the sheet it made is up.
+            self.flushDrops()
+        }
+        addLook = client
+        guard client.start(request: String(decoding: request, as: UTF8.self)) else {
+            addLook = nil
+            libraryState.said(LibraryWords.lookFailed)
+            return
+        }
+        // A look that outlasts its limit, on a drive that slept or went away, is given up, so that drops are never held for good.
+        let limit = addLookLimit(paths: paths.count)
+        DispatchQueue.main.asyncAfter(deadline: .now() + limit) { [weak self, weak client] in
+            guard let self, let client, self.addLook === client else { return }
+            self.lookGivenUp(client)
+        }
+    }
+
+    /// add.js look has outlasted its limit: its late line and end are dropped, it is sent SIGTERM (look sets no handler, so it ends),
+    /// and it is kept in givenUpLooks until its end. The window does not wait for that end, since a look stuck in the kernel may never
+    /// send it: the foot says the look failed, and the drops that waited are looked at now.
+    private func lookGivenUp(_ client: AddClient) {
+        guard addLook === client else { return }
+        let id = ObjectIdentifier(client)
+        client.onLine = { _ in }
+        client.onEnd = { [weak self] _ in self?.givenUpLooks[id] = nil }
+        givenUpLooks[id] = client
+        client.stop()
+        addLook = nil
+        libraryState.said(LibraryWords.lookFailed)
+        flushDrops()
+    }
+
+    /// The drops that waited, once the window may look at them: all of them, in order and without repeats, as one drop. Asked at each
+    /// screen, when the Mac Studio's checkout is learned, and when a look ends or the sheet closes.
+    func flushDrops() {
+        guard !pendingDrops.isEmpty,
+            dropReady(screen: screen, onDevMac: onDevMac, checkout: checkout, sheetOpen: addSheet != nil || addLook != nil)
+        else { return }
+        let paths = dropsFlushed(pendingDrops)
+        pendingDrops = []
+        dropped(paths)
+    }
+
+    /// A drop that held only a promise of a file, as Photos or Mail make: the foot says to drag it from Finder or save it first.
+    func promised() {
+        guard screen == .library else { return }
+        libraryState.said(LibraryWords.promised)
+    }
+
+    // MARK: The Add sheet (design 5.9)
+
+    /// Move or Copy on line `line` of the sheet, which only a line that offers both takes.
+    func setHow(line: Int, _ how: AddHow) {
+        guard var sheet = addSheet, sheet.look.lines.indices.contains(line), sheet.control(line) == .choice || sheet.control(line) == .anyway,
+            !sheet.look.lines[line].fixed
+        else { return }
+        sheet.how[line] = how
+        addSheet = sheet
+    }
+
+    /// Add it anyway, on or off, on line `line`, a video already in the library.
+    func setAnyway(line: Int, _ on: Bool) {
+        guard var sheet = addSheet, sheet.look.lines.indices.contains(line), sheet.control(line) == .anyway else { return }
+        if on { sheet.anyway.insert(line) } else { sheet.anyway.remove(line) }
+        addSheet = sheet
+    }
+
+    /// Show it, on a video already in the library: the sheet closes and nothing is added; the search is cleared, since All shows only
+    /// what it matches, and the video's row is chosen in All.
+    func showIt(_ key: String) {
+        guard addSheet != nil else { return }
+        addSheet = nil
+        choose(view: "all")
+        search = ""
+        chosenKey = key
+        libraryState.quiet()
+    }
+
+    /// Cancel, Escape, or the sheet closed by the system: nothing is added.
+    func cancelSheet() {
+        addSheet = nil
+    }
+
+    /// Add n videos: the sheet closes, a row for each video comes at once, under the rows of earlier Adds that are still running or
+    /// were added (a failed or stopped one goes now), and `add.js add` is run through an AddClient with the sheet's request, routed as
+    /// look is. While one runs, the run waits its turn in the queue (AddingQueue): one add.js add runs at a time (it would end 3 for
+    /// adding.lock). Nothing starts when nothing would be added, when the request cannot be made, or once the app is quitting.
+    func startAdding() {
+        guard let sheet = addSheet, sheet.count > 0, !quitting, let request = sheet.request(),
+            addCommand(app: app, dev: onDevMac, checkout: checkout, verb: .add) != nil
+        else { return }
+        addSheet = nil
+        if let begun = adds.chose(sheet, request: request) {
+            startAdd(begun.request)
+        }
+    }
+
+    /// Runs `add.js add` with `request`, the queue's running run's. Each line it prints goes to addSaid, and its end to addEnded,
+    /// which comes at once (-1) when it cannot be started.
+    private func startAdd(_ request: String) {
+        addBegan = clock
+        guard let command = addCommand(app: app, dev: onDevMac, checkout: checkout, verb: .add) else {
+            addEnded(-1)
+            return
+        }
+        let client = AddClient(command: command, environment: childEnvironment(from: ProcessInfo.processInfo.environment, home: home, app: app))
+        client.onLine = { [weak self] line in self?.addSaid(line) }
+        client.onEnd = { [weak self] status in self?.addEnded(status) }
+        adder = client
+        if !client.start(request: request) { addEnded(-1) }
+    }
+
+    /// One line of add.js add: an event changes the running run's rows (AddingQueue.took); a video added is a sign for the library to
+    /// look again, so that its row comes and the adding row goes. A line that is no event is passed over.
+    private func addSaid(_ line: String) {
+        guard let event = readAddEvent(line) else { return }
+        adds.took(event, now: clock)
+        if case .added = event { refresh.event(now: clock) }
+    }
+
+    /// add.js add ended, with `status`, or never started (-1). Its log line is written; every row of its run still running says
+    /// "Stopped." when it said done or she stopped it, else what went wrong (addEndWords), which the foot says too; and the next
+    /// queued run starts. When none waits, a quit that waits for adding is told.
+    private func addEnded(_ status: Int32) {
+        adder = nil
+        LibraryLog.added(seconds: clock - addBegan, code: addRunCode(adds.events), status: Int(status))
+        let end = adds.ended(status: status)
+        if let said = end.said { libraryState.said(said) }
+        if let next = end.next {
+            startAdd(next.request)
+            return
+        }
+        onAddingDone?()
+    }
+
+    /// Stop and quit, or Stop all adding: the Adds waiting their turn are dropped (their rows say "Stopped."), the running one is
+    /// marked as stopped by her, and add.js add is asked to stop by closing its stdin. It removes only its own half-made file and
+    /// folder, says stopped and done, and ends.
+    func stopAdding() {
+        adds.stopAll()
+        adder?.cancel()
+    }
+
+    /// The Stop on a row of run `run` (Jason, 18 Dec 2026): an Add waiting its turn is dropped alone, and nothing else stops; on the
+    /// running Add's rows, Stop all adding, which asks add.js to stop as stopAdding does.
+    func stopAdding(run: Int) {
+        if adds.stop(run: run) == .all {
+            adder?.cancel()
+        }
+    }
+
+    /// When a stop has not ended add.js in time (a quit's cancelWaitLimit): SIGTERM, which add.js takes as it takes its stdin's end.
+    func stopAddingNow() {
+        adder?.stop()
+    }
+
+    /// Open the drop folder, from the empty list: `guide drop --json`, which opens it only while nothing but dotfiles is there, and says
+    /// why not otherwise.
     func openDropFolder() {
         guard screen == .library, libraryState.dropBox.offers, !rowRunning else { return }
         rowRunning = true
@@ -643,6 +872,8 @@ final class AppModel: ObservableObject {
     /// the open place's listing, when one is due (LibraryPlaces).
     private func libraryTick() {
         guard screen == .library, !quitting else { return }
+        // An added row goes once the library lists it, or after a minute: the list is drawn again then.
+        if addingShown(adding, list: libraryState.list, now: clock) != adding { adds.keepShown(list: libraryState.list, now: clock) }
         if refresh.due(now: clock, visible: libraryVisible) { libraryLook() }
         placeLook()
     }
@@ -678,7 +909,11 @@ final class AppModel: ObservableObject {
             let read = readLibrary(lastLine(ran.out))
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                if learn { self.checkout = learned.checkout }
+                if learn {
+                    self.checkout = learned.checkout
+                    // On the Mac Studio, drops wait until the checkout add.js runs from is known.
+                    self.flushDrops()
+                }
                 self.refresh.finished(now: self.clock)
                 let made = lookOutcome(read)
                 LibraryLog.looked(seconds: self.clock - began, rows: made.rows, outcome: made.outcome, status: Int(ran.status))

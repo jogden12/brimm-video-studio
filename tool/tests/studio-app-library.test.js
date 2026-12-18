@@ -86,8 +86,8 @@ describe("the library line", { skip: noChecker }, () => {
     assert.deepEqual(answer.views, LAYOUT_A_VIEWS);
     assert.deepEqual(rowsOf(answer), LAYOUT_A_ROWS);
     assert.deepEqual(answer.foot, { left: "This Mac: 212 GB free · Studio 1.5.0", notice: null, fault: false, update: null });
-    // Nothing waits in the drop folder, so the box offers to open it.
-    assert.deepEqual(answer.drop, { words: "Add videos: open your drop folder", offer: true });
+    // Nothing waits in the drop folder, so the box takes drops and offers Add videos.
+    assert.deepEqual(answer.drop, { words: "Drop videos here", offer: true });
     assert.deepEqual(answer.refused, []);
   });
 
@@ -474,6 +474,44 @@ describe("the window's words", () => {
     for (const line of ["Find a video", "Studio Status…", "Next: ", "This Mac: <n> GB free · Studio <v>", "Couldn't look again: this list is from <time>."]) {
       assert.ok(window.includes(line), line);
     }
+    // L2's lines (plan Task 12): the box, the Add sheet, the rows' Stop, the Videos menu and a quit during a copy, each also pending.
+    const added = [
+      "Drop videos here",
+      "Add 1 video",
+      "Add <n> videos",
+      "Move",
+      "Copy",
+      "Cancel",
+      "Show it",
+      "Add it anyway",
+      "Drag the video from Finder, or save it first.",
+      "Stop adding",
+      "Add videos…",
+      "Studio is still adding videos.",
+      "Stop now and the copy that isn't finished is removed, or quit once adding is done.",
+      "Stop and quit",
+      "Quit when done",
+      // A row still running when its run ends (plan ruling F11, Task 16): add's line, said by the window too.
+      "Stopped.",
+      // Jason's L2b answers (18 Dec 2026): a row add.js has not reached yet, and Stop on the running Add's rows.
+      "Waiting to be added",
+      "Stop all adding"
+    ];
+    for (const line of added) {
+      assert.ok(window.includes(line), line);
+    }
+    // A run of add.js add that ends with no done when she stopped nothing (final review, swift-add-end-words): the lock still held,
+    // or add.js that could not start or threw. The window's own lines, approved by Jason (18 Dec 2026).
+    for (const line of ["Another add is still finishing. Try again in a moment.", "Couldn't add this video. Ask Jason."]) {
+      assert.ok(window.includes(line), line);
+    }
+    // A look that cannot run, or says nothing the window can read, is said in add.js's own line (Task 14), as add's.
+    assert.ok(window.includes("Couldn't look at these videos. Ask Jason."));
+    assert.ok(APPROVAL.add.includes("Couldn't look at these videos. Ask Jason."));
+    // Jason approved every L2 line word for word (18 Dec 2026): none is pending.
+    assert.equal("pending" in APPROVAL, false);
+    // "Drop videos here" retires the box's old line.
+    assert.ok(!window.includes("Add videos: open your drop folder"));
   });
 });
 
@@ -532,7 +570,11 @@ describe("the window's shell", () => {
     assert.match(window, /items: \[NSToolbarItem\.Identifier\] = \[\.flexibleSpace, search, add, newIdea\]/);
     assert.match(window, /\.toolbarStyle = \.unified/);
     assert.match(window, /LibraryWords\.find\b/);
-    assert.match(window, /LibraryWords\.addVideos\b[\s\S]*\.disabled\(true\)/, "+ Add videos is there and may not be used in L1");
+    // + Add videos opens the Open panel from L2 (library window design 5.9).
+    const add = window.slice(window.indexOf("case LibraryToolbar.add:"), window.indexOf("case LibraryToolbar.newIdea:"));
+    assert.match(add, /LibraryWords\.addVideos\b/);
+    assert.doesNotMatch(add, /\.disabled\(true\)/, "+ Add videos may be used");
+    assert.match(add, /model\.addVideos\(\)/, "+ Add videos opens the Open panel");
     assert.match(window, /LibraryWords\.newIdea\b/);
   });
 
@@ -573,8 +615,88 @@ describe("the window's shell", () => {
     assert.match(app, /title: LibraryWords\.find, action: [^\n]*keyEquivalent: "f"/);
     assert.match(app, /title: LibraryWords\.newIdea, action: [^\n]*keyEquivalent: "n"/);
     assert.match(app, /title: LibraryWords\.lookAgain, action: [^\n]*keyEquivalent: "r"/);
+    // Add videos… (⌘O) is in the Videos menu, on the library only, and opens the same panel as + Add videos.
+    assert.match(app, /title: LibraryWords\.addVideosMenu, action: #selector\(addVideosChosen\(_:\)\), keyEquivalent: "o"/);
+    assert.match(app, /videos\.addItem\(choices\.addVideos\)/);
+    assert.match(member(app, "    func validateMenuItem("), /#selector\(addVideosChosen\(_:\)\)[^\n]*\n\s*return model\.screen == \.library/);
+    assert.match(app, /@objc private func addVideosChosen\(_ sender: Any\?\) \{ model\.addVideos\(\) \}/);
     assert.match(member(app, "    func applicationDidBecomeActive("), /model\.cameToFront\(\)/);
     assert.match(member(codeOf(swiftSource("AppModel.swift")), "    func cameToFront()"), /refresh\.front\(now: /);
+  });
+});
+
+// --- L2 Task 14: the ways in (library window design 5.9) ---
+
+describe("the ways in: the window, the box, the Dock icon and ⌘O", () => {
+  /** The text of `text` from `start` to the brace that closes the block it opens. */
+  function block(text, start) {
+    const at = text.indexOf(start);
+    assert.ok(at >= 0, `there is no ${start}`);
+    let depth = 0;
+    for (let i = text.indexOf("{", at); i < text.length; i += 1) {
+      if (text[i] === "{") depth += 1;
+      else if (text[i] === "}" && (depth -= 1) === 0) return text.slice(at, i + 1);
+    }
+    return text.slice(at);
+  }
+
+  it("+ Add videos and ⌘O open an Open panel of movies only, several at once, whose paths are a drop", () => {
+    const model = codeOf(swiftSource("AppModel.swift"));
+    const add = block(model, "    func addVideos()");
+    for (const words of ["NSOpenPanel()", "canChooseFiles = true", "canChooseDirectories = false", "allowsMultipleSelection = true", "allowedContentTypes = [.movie]", "dropped("]) {
+      assert.ok(add.includes(words), `addVideos has no ${words}`);
+    }
+    assert.match(add, /guard screen == \.library/);
+  });
+
+  it("a file dropped on the Dock icon is a drop, and the links still go through urlAction", () => {
+    const app = codeOf(swiftSource("AppDelegate.swift"));
+    const open = block(app, "    func application(_ application: NSApplication, open urls: [URL])");
+    assert.match(open, /isFileURL/);
+    assert.match(open, /model\.dropped\(/);
+    assert.match(open, /for url in urls where urlAction\(url\.absoluteString\) == "check-for-updates"/);
+  });
+
+  it("a drop waits until the library can look at it, and is looked at once it can", () => {
+    const model = codeOf(swiftSource("AppModel.swift"));
+    const dropped = block(model, "    func dropped(_ paths: [String])");
+    const ready = dropped.indexOf("dropReady(");
+    assert.ok(ready >= 0, "dropped never asks dropReady");
+    assert.ok(ready < dropped.indexOf("addCommand("), "dropped makes add.js's command before it asks dropReady");
+    assert.match(dropped, /pendingDrops/);
+    assert.match(dropped, /verb: \.look/);
+    assert.match(dropped, /AddClient\(/);
+    assert.match(dropped, /readAddLook\(/);
+    assert.match(dropped, /libraryState\.said\(/);
+    assert.match(dropped, /LibraryWords\.lookFailed/);
+    // A drop during a look waits too (the plan's ruling F21): a look is the sheet's first half.
+    assert.match(model, /sheetOpen: addSheet != nil \|\| /);
+    assert.match(model, /@Published private\(set\) var addSheet: AddSheet\?/);
+    const flush = block(model, "    func flushDrops()");
+    assert.ok(flush.indexOf("dropReady(") >= 0 && flush.indexOf("dropReady(") < flush.indexOf("dropped("), "flushDrops gives the drops on before it asks dropReady");
+    // Where a drop may become lookable: a new screen, the checkout learned, and the end of a look or a sheet.
+    assert.match(block(codeOf(swiftSource("AppDelegate.swift")), "    private func screenChanged("), /model\.flushDrops\(\)/);
+    assert.match(block(model, "if learn {"), /flushDrops\(\)/);
+    assert.match(block(model, "    func promised()"), /libraryState\.said\(LibraryWords\.promised\)/);
+    // AppModel starts no process of its own: add.js is AddClient's.
+    assert.doesNotMatch(model, /Process\(\)/);
+  });
+
+  it("the whole window and the sidebar box take drops, files only, and the box's click opens Add videos, never the drop folder", () => {
+    const views = codeOf(swiftSource("LibraryViews.swift"));
+    assert.match(topLevel(views, "struct LibraryPage"), /\.onDrop\(of: /);
+    assert.match(views, /NSFilePromiseReceiver\.readableDraggedTypes/);
+    assert.match(views, /dropKind\(paths: /);
+    assert.match(views, /struct LibraryDropDelegate: DropDelegate/);
+    const sidebar = topLevel(views, "struct LibrarySidebar");
+    assert.match(sidebar, /model\.addVideos\(\)/);
+    assert.doesNotMatch(sidebar, /openDropFolder/, "the box opens the drop folder");
+    // While targeted, the box's dashed line turns Lavender (Brand.line, Lavender in both appearances), through a small ObservableObject
+    // (no @State).
+    const box = topLevel(views, "private struct DropBox");
+    assert.match(box, /targeted\.on \? Brand\.line : Brand\.sectionLabel/);
+    assert.match(views, /final class DropTargeted: ObservableObject/);
+    assert.doesNotMatch(views, /@State\b/);
   });
 });
 
@@ -682,8 +804,10 @@ describe("the three panes", { skip: noChecker }, () => {
     assert.equal(planned.shown.empty, "No planned videos.");
     assert.equal(planned.shown.offer, false);
     const none = panes(JSON.stringify({ ...layout, videos: [] }), { view: "all" });
-    assert.equal(none.shown.empty, "No videos yet. Put a video in your drop folder and it shows here.");
+    assert.equal(none.shown.empty, "No videos yet. Drop one here, or choose Add videos.");
     assert.equal(none.shown.offer, true);
+    // With nothing waiting, the box takes drops and its click opens Add videos.
+    assert.deepEqual(none.drop, { words: "Drop videos here", offer: true });
     const waitingDrop = panes(JSON.stringify({ ...layout, videos: [], drop: { waiting: 2, words: "2 videos are waiting in your drop folder." } }), { view: "all" });
     assert.equal(waitingDrop.shown.offer, false);
     // A search that finds nothing says no empty line of the view's: the view is not empty.
@@ -905,6 +1029,51 @@ describe("the window's code", () => {
     assert.doesNotMatch(codeOf(window), /eventPaths\s*\)|unsafeBitCast\(eventPaths/);
   });
 
+  it("logs one line per run of add.js add with its time, code and exit only, each public (plan L2 Task 16)", () => {
+    const window = codeOf(swiftSource("LibraryWindow.swift"));
+    const added = member(window, "    static func added(seconds: Double, code: String, status: Int)");
+    const logLines = added.split("\n").filter((line) => /\blog\("/.test(line));
+    assert.equal(logLines.length, 1, "added logs one line");
+    const parts = [...logLines[0].matchAll(/\\\(((?:[^()]|\([^()]*\))*)\)/g)].map((m) => m[1]);
+    assert.deepEqual(parts.map((part) => part.split(",")[0].trim()), ["seconds", "code", "status"]);
+    for (const part of parts) assert.match(part, /privacy: \.public/);
+    // Its code is Adding.swift's, made of counts and add.js's own codes: never words, a key or a path.
+    const model = codeOf(swiftSource("AppModel.swift"));
+    assert.match(model, /LibraryLog\.added\(seconds: clock - addBegan, code: addRunCode\(adds\.events\), status: Int\(status\)\)/);
+  });
+
+  it("counts the rows being added in the sidebar as the list draws them (final review, tests-ux-6)", () => {
+    const views = codeOf(swiftSource("LibraryViews.swift"));
+    const entry = topLevel(views, "private struct SidebarEntry");
+    assert.match(entry, /sidebarCount\(view\.count, adding: addingCount\(view: view\.id, rows: model\.adding, list: model\.libraryState\.list, now: /);
+    assert.match(entry, /if let count \{/);
+    assert.match(entry, /\.accessibilityValue\(count\.map\(String\.init\) \?\? ""\)/);
+    assert.doesNotMatch(entry, /view\.count\.map|if let count = view\.count/);
+  });
+
+  it("draws the rows being added first in In progress and All, each with a plain tile, its name, its words and its Stop while running (plan L2 Task 16; Jason, 18 Dec 2026)", () => {
+    const views = codeOf(swiftSource("LibraryViews.swift"));
+    const list = topLevel(views, "struct LibraryListPane");
+    assert.match(list, /addingShown\(model\.adding, list: model\.libraryState\.list, now: /);
+    assert.match(list, /\["progress", "all"\]\.contains\(model\.chosenView\)/);
+    // The rows being added come before the list's own.
+    const each = list.indexOf("ForEach(adding");
+    assert.ok(each >= 0 && each < list.indexOf("ForEach(ListItem.of(shown)"), "the rows being added are not drawn first");
+    // Keyed by their run and index, never by a name or a place.
+    assert.match(list, /ForEach\(adding, id: \\\.id\)/);
+    const row = topLevel(views, "private struct AddingRowView");
+    assert.match(row, /Tile\(tile: nil, chosen: false\)/);
+    assert.match(row, /Text\(row\.name\)\.font\(LibraryFont\.uiMedium\)/);
+    assert.match(row, /Text\(row\.words\)\.font\(LibraryFont\.small\)/);
+    // Its Stop's words are the queue's (stopWords: Stop all adding on the running Add's rows, Stop adding on a waiting one's), and it
+    // stops by the row's own run.
+    assert.match(row, /if let words = model\.adds\.stopWords\(row\) \{\s*LibraryButton\(model: model, words: words\) \{ model\.stopAdding\(run: row\.run\) \}/);
+    assert.doesNotMatch(row, /LibraryWords\.stop(Adding|All)\b|model\.stopAdding\(\)/);
+    assert.doesNotMatch(row, /LibraryFont\.(heading|name)\b/);
+    // The model takes an added row away once listed or after a minute, so the list is drawn again.
+    assert.match(member(codeOf(swiftSource("AppModel.swift")), "    private func libraryTick()"), /addingShown\(adding, list: libraryState\.list, now: clock\)/);
+  });
+
   it("runs edit.js through studioCommand off the main thread, only what allowedRun lets it, and copies through say", () => {
     const model = codeOf(swiftSource("AppModel.swift"));
     assert.match(model, /studioCommand\(app: [^,]+, dev: [^,]+, checkout: [^,]+, words: \["library"\]\)/);
@@ -960,6 +1129,54 @@ describe("the window's code", () => {
     const app = codeOf(swiftSource("AppDelegate.swift"));
     assert.match(app, /if model\.fake/);
     assert.match(app, /LibraryPictures\(/);
+  });
+
+  // Plan L2, Task 17 Step 1: the Add sheet's and the rows' pictures.
+  it("drops only the made-up paths of add/drop, under that folder, draws the sheet and progress's rows, and writes only library-pictures", () => {
+    const window = codeOf(swiftSource("LibraryWindow.swift"));
+    const pictures = window.slice(window.indexOf("final class LibraryPictures"));
+    assert.ok(pictures.length > 0 && window.includes("final class LibraryPictures"));
+    // The folders and files it names are these and no others: it reads the stand-in library's folder and add's, and writes
+    // library-pictures. Every other path it makes is a name joined to one of these.
+    const literal = [...pictures.matchAll(/appendingPathComponent\("([^"\\]*)"\)/g)].map((m) => m[1]);
+    assert.deepEqual([...new Set(literal)].sort(), ["add", "brimm-fake-engine", "library", "library-pictures"]);
+    const asked = [...pictures.matchAll(/\b(?:text|word)\((watched|added), "([^"]*)"\)/g)].map((m) => `${m[1]}/${m[2]}`);
+    assert.deepEqual([...new Set(asked)].sort(), ["added/drop", "added/scenario", "watched/picture", "watched/scenario"]);
+    assert.equal((pictures.match(/contentsOfFile:/g) ?? []).length, 1, "one reader, of a file it names");
+    // Its one write is a PNG into library-pictures; it removes, moves, copies and starts nothing.
+    assert.equal((pictures.match(/\.write\(to:/g) ?? []).length, 1);
+    assert.equal((pictures.match(/createDirectory\(/g) ?? []).length, 1);
+    assert.doesNotMatch(pictures, /removeItem|moveItem|copyItem|createFile|FileHandle|Process\(|NSWorkspace/);
+    // A line of add/drop is dropped only when it is a path under add's folder, with no "..": a real path is never sent.
+    assert.match(pictures, /standardizingPath/);
+    assert.match(pictures, /hasPrefix\(/);
+    assert.match(pictures, /"\.\."/);
+    // After the first look it drops them, draws the sheet the window holds, and for progress adds and draws the rows after the
+    // first event, in In progress, where the rows are.
+    assert.match(pictures, /model\.dropped\(/);
+    assert.match(pictures, /window\.attachedSheet/);
+    assert.match(pictures, /-sheet-\\\(appearance\)\.png/);
+    // The rows are drawn for progress and failed, so a failure's words are seen on a row beside Stop adding; progress is then stopped,
+    // and its rows drawn again once they say Stopped.
+    assert.match(pictures, /\["progress", "failed"\]\.contains\(addScenario\)/);
+    assert.match(pictures, /model\.stopAdding\(\)/);
+    assert.match(pictures, /-stopped-\\\(appearance\)\.png/);
+    assert.match(pictures, /model\.choose\(view: "progress"\)/);
+    assert.match(pictures, /model\.startAdding\(\)/);
+    assert.match(pictures, /model\.\$adds\b/);
+    assert.match(pictures, /-rows-\\\(appearance\)\.png/);
+    // progress drops its paths again while its first Add runs and chooses Add once more, so that its rows picture shows a row add.js
+    // has not reached yet and an Add waiting its turn (Jason's L2b answers, 18 Dec 2026).
+    assert.match(pictures, /if addScenario == "progress", let drop \{\s*queueSecond\(drop\)/);
+    const second = pictures.slice(pictures.indexOf("private func queueSecond("));
+    assert.match(second, /model\.dropped\(drop\)/);
+    assert.match(second, /model\.startAdding\(\)/);
+    assert.equal((pictures.match(/model\.startAdding\(\)/g) ?? []).length, 2);
+    // Each wait is met once: a published value already there when a wait begins is met at once, before the wait could be let go, so
+    // a sink that only lets itself go would draw and stop twice.
+    for (const wait of pictures.matchAll(/model\.\$(adds|addSheet)\b[^\n]*/g)) assert.match(wait[0], /\.first\(where: /, wait[0]);
+    const app = codeOf(swiftSource("AppDelegate.swift"));
+    assert.match(app, /LibraryPictures\(window: made, model: model\)/);
   });
 });
 

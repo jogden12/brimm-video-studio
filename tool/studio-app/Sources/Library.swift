@@ -20,8 +20,8 @@ enum LibraryWords {
     static let chooseVideo = "Choose a video to see where its files are."
     static let studioStatus = "Studio Status…"
     static let backToLibrary = "Back to the library"
-    /// The sidebar box, while no video file waits in the drop folder.
-    static let openDropBox = "Add videos: open your drop folder"
+    /// The sidebar box, while no video file waits in the drop folder: it takes drops, and a click opens Add videos (design 5.9).
+    static let dropHere = "Drop videos here"
     static let openDrop = "Open the drop folder"
     static let lookAgain = "Look again"
     static let videos = "Videos"
@@ -54,6 +54,39 @@ enum LibraryWords {
     static let restartToUpdate = "Restart to update"
     /// The button on each of HyperFrames' projects in its place (design 5.7), which runs `library places hyperframes open <key>`.
     static let openInHyperFrames = "Open in HyperFrames"
+    /// The Add sheet's title, for every video add.js looked at, and its button, for the videos it would add (design 5.9).
+    static func addTitle(_ n: Int) -> String { n == 1 ? "Add 1 video" : "Add \(n) videos" }
+    /// A line's two choices on the Add sheet; a line that is only copied shows Copy alone.
+    static let move = "Move"
+    static let copy = "Copy"
+    static let cancel = "Cancel"
+    /// On a line of a video already in the library: show that video's row instead, or add this copy all the same.
+    static let showIt = "Show it"
+    static let addAnyway = "Add it anyway"
+    /// The foot's words for a drop that holds no file, only a promise of one, such as a picture from Photos or a mail's attachment.
+    static let promised = "Drag the video from Finder, or save it first."
+    /// The foot's words when add.js look could not be run, or said nothing the window can read: add.js's own line for a look that
+    /// failed with nothing hers to try.
+    static let lookFailed = "Couldn't look at these videos. Ask Jason."
+    /// The button on a row of an Add waiting its turn: it stops only that Add.
+    static let stopAdding = "Stop adding"
+    /// The button on a row of the Add running now: it stops it and every Add waiting (Jason, 18 Dec 2026).
+    static let stopAll = "Stop all adding"
+    /// A row still running when its run of add.js ends: add.js's own line, said by the window for the rows it never reached.
+    static let stopped = "Stopped."
+    /// A row add.js has not reached yet, in the running Add or one waiting its turn (Jason, 18 Dec 2026).
+    static let waiting = "Waiting to be added"
+    /// A row still running, and the foot, when its run of add.js ends with no done though she stopped nothing: another add.js still
+    /// holds adding.lock (it ended 3), or add.js could not start or threw.
+    static let addBusy = "Another add is still finishing. Try again in a moment."
+    static let addFailed = "Couldn't add this video. Ask Jason."
+    /// The Videos menu's item, ⌘O, which opens the same panel as + Add videos.
+    static let addVideosMenu = "Add videos…"
+    /// What a quit asks while videos are being added: its title, its words and its two choices.
+    static let quitTitle = "Studio is still adding videos."
+    static let quitText = "Stop now and the copy that isn't finished is removed, or quit once adding is done."
+    static let quitStop = "Stop and quit"
+    static let quitWait = "Quit when done"
 }
 
 // MARK: The window's size
@@ -114,17 +147,22 @@ func checkoutOf(show: String) -> String? {
     return nil
 }
 
-/// The command line of the edit.js command `words` that the window runs (design 5.5). On the Mac Studio, marked for development
-/// (`dev`): the app's own node with tool/edit.js of the checkout the window has learned (`checkout`, a whole path), so that the window
-/// and the import read and write with one code; and nil while that checkout is not known, so that nothing there ever runs the app's
-/// own copy, which would be a second version of Studio writing records on one Mac. On any other Mac: the app's own edit.js
-/// (toolCommand), whatever `checkout` is. Nil wherever the app's own command line is nil.
+/// The command line of the edit.js command `words` that the window runs (design 5.5), as `studioScript` gives it.
 func studioCommand(app: String, dev: Bool, checkout: String?, words: [String]) -> Command? {
-    guard let own = toolCommand(app: app, script: "edit.js", arguments: words) else { return nil }
+    studioScript(app: app, dev: dev, checkout: checkout, script: "edit.js", arguments: words)
+}
+
+/// The command line of `script`, a script of Studio's tool folder, with `arguments`, that the window runs (design 5.5). On the Mac
+/// Studio, marked for development (`dev`): the app's own node with tool/`script` of the checkout the window has learned (`checkout`,
+/// a whole path), so that the window and the import read and write with one code; and nil while that checkout is not known, so that
+/// nothing there ever runs the app's own copy, which would be a second version of Studio writing records on one Mac. On any other
+/// Mac: the app's own script (toolCommand), whatever `checkout` is. Nil wherever the app's own command line is nil.
+func studioScript(app: String, dev: Bool, checkout: String?, script: String, arguments: [String]) -> Command? {
+    guard let own = toolCommand(app: app, script: script, arguments: arguments) else { return nil }
     guard dev else { return own }
     guard let checkout, checkout.hasPrefix("/") else { return nil }
-    let script = ((checkout as NSString).appendingPathComponent("tool") as NSString).appendingPathComponent("edit.js")
-    return Command(program: own.program, arguments: [script] + words)
+    let path = ((checkout as NSString).appendingPathComponent("tool") as NSString).appendingPathComponent(script)
+    return Command(program: own.program, arguments: [path] + arguments)
 }
 
 /// The roles `reveal` shows a file of.
@@ -167,8 +205,9 @@ func allowedRun(_ run: [String]) -> Bool {
 
 // MARK: Reading a line
 
-/// A JSON object's fields, read by type. Each read gives nil for a field that is missing or of another type.
-private struct LineFields {
+/// A JSON object's fields, read by type. Each read gives nil for a field that is missing or of another type. Adding.swift reads
+/// add.js's lines with it too.
+struct LineFields {
     let object: [String: Any]
 
     func string(_ name: String) -> String? { object[name] as? String }
@@ -211,7 +250,7 @@ private struct LineFields {
 }
 
 /// The JSON object `line` holds, or nil.
-private func objectOf(_ line: String) -> [String: Any]? {
+func objectOf(_ line: String) -> [String: Any]? {
     guard let data = line.data(using: .utf8) else { return nil }
     return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
 }
@@ -584,14 +623,14 @@ struct LibraryState {
         return LibraryWords.footLaptop(free / 1_000_000_000, version)
     }
 
-    /// The sidebar box: "Add videos: open your drop folder", offered only while no video file waits in the drop folder; while one
-    /// waits, the line's words for how many, offering nothing; and nothing when the folder could not be read.
+    /// The sidebar box: "Drop videos here", offering Add videos, only while no video file waits in the drop folder; while one waits,
+    /// the line's words for how many, offering nothing; and nothing when the folder could not be read.
     var dropBox: (words: String?, offers: Bool) { LibraryState.dropBoxOf(list) }
 
     /// The sidebar box for `list`, as `dropBox` says it.
     static func dropBoxOf(_ list: LibraryList?) -> (words: String?, offers: Bool) {
         guard let drop = list?.drop, let waiting = drop.waiting else { return (nil, false) }
-        if waiting == 0 { return (LibraryWords.openDropBox, true) }
+        if waiting == 0 { return (LibraryWords.dropHere, true) }
         return (drop.words.isEmpty ? nil : drop.words, false)
     }
 }

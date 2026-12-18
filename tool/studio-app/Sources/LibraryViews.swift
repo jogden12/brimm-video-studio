@@ -1,10 +1,13 @@
 // The library window's views (library window design, 5.1): the sidebar of views, the list of the chosen view, the chosen video's
 // details, and the foot. They draw only what Library.swift gives from Node's line: which rows a view shows, in which groups, which
 // button is the primary one, and every word. The brand test reads this file: the window's bans hold for every line put in it.
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The library screen: three panes, a sidebar about 210 wide, the list at least 380 and the details 360, with 1px Lavender lines
-/// between them, and the foot along the bottom. Every word is in Josefin Sans unless it says otherwise.
+/// between them, and the foot along the bottom. Every word is in Josefin Sans unless it says otherwise. The whole window takes drops
+/// of videos (design 5.9).
 struct LibraryPage: View {
     @ObservedObject var model: AppModel
 
@@ -30,6 +33,73 @@ struct LibraryPage: View {
         }
         .font(LibraryFont.ui)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onDrop(of: LibraryDropDelegate.types, delegate: LibraryDropDelegate(model: model))
+        // The Add sheet, while add.js look's answer is up; closed any way but Add, it adds nothing.
+        .sheet(isPresented: Binding(get: { model.addSheet != nil }, set: { if !$0 { model.cancelSheet() } })) {
+            AddSheetView(model: model)
+        }
+    }
+}
+
+// MARK: Drops (design 5.9)
+
+/// Whether a drag is over the sidebar's box, so that its dashed line turns Lavender. SwiftUI's @State is a macro the Command Line
+/// Tools cannot expand, so it is an object.
+final class DropTargeted: ObservableObject {
+    @Published var on = false
+}
+
+/// The paths a drop's file URLs give, kept by their order in the drop as each is read.
+private final class DroppedPaths {
+    var paths: [String?]
+    init(_ count: Int) { paths = Array(repeating: nil, count: count) }
+}
+
+/// A drop on the window or on its sidebar box: files only. It reads the paths of the drop's file URLs and every item's types, and
+/// asks dropKind what the drop holds: files are the model's drop, a promise of a file only (from Photos or Mail) gets its one line in
+/// the foot, and anything else is passed over.
+struct LibraryDropDelegate: DropDelegate {
+    let model: AppModel
+    /// The box's, to turn its line Lavender while a drag is over it; nil for the whole window.
+    var targeted: DropTargeted?
+
+    /// What the window takes: file URLs, and AppKit's own promise types, so that a promise is heard, and turned away with its line.
+    static let types: [UTType] = [.fileURL] + NSFilePromiseReceiver.readableDraggedTypes.compactMap { UTType($0) }
+
+    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: LibraryDropDelegate.types) }
+
+    func dropEntered(info: DropInfo) { targeted?.on = true }
+
+    func dropExited(info: DropInfo) { targeted?.on = false }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .copy) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        targeted?.on = false
+        let types = info.itemProviders(for: LibraryDropDelegate.types).flatMap(\.registeredTypeIdentifiers)
+        let files = info.itemProviders(for: [.fileURL])
+        let read = DroppedPaths(files.count)
+        let group = DispatchGroup()
+        for (at, provider) in files.enumerated() {
+            group.enter()
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                // A file reference URL is turned into its path; anything that is not a file's is passed over.
+                let path = url.flatMap { ($0 as NSURL).filePathURL?.path }
+                DispatchQueue.main.async {
+                    read.paths[at] = path
+                    group.leave()
+                }
+            }
+        }
+        let model = self.model
+        group.notify(queue: .main) {
+            switch dropKind(paths: read.paths.compactMap { $0 }, types: types, promiseTypes: NSFilePromiseReceiver.readableDraggedTypes) {
+            case .files(let paths): model.dropped(paths)
+            case .promised: model.promised()
+            case .nothing: break
+            }
+        }
+        return true
     }
 }
 
@@ -53,8 +123,8 @@ private struct SectionLabel: View {
     }
 }
 
-/// A button's words: Josefin Medium 14 in capitals, 0.10em apart.
-private struct ButtonWords: View {
+/// A button's words: Josefin Medium 14 in capitals, 0.10em apart. The Add sheet's buttons take them too.
+struct ButtonWords: View {
     let words: String
 
     var body: some View {
@@ -132,24 +202,25 @@ struct LibrarySidebar: View {
                 .padding(12)
             }
             if let words = box.words {
-                DropBox(model: model, words: words, offers: box.offers) { model.openDropFolder() }.padding(12)
+                DropBox(model: model, words: words, offers: box.offers) { model.addVideos() }.padding(12)
             }
         }
     }
 }
 
-/// One view of the sidebar: its words and, at the right, its count.
+/// One view of the sidebar: its words and, at the right, its count, with the rows being added that its list draws first.
 private struct SidebarEntry: View {
     @ObservedObject var model: AppModel
     let view: LibraryView
 
     var body: some View {
         let chosen = model.chosenView == view.id
+        let count = sidebarCount(view.count, adding: addingCount(view: view.id, rows: model.adding, list: model.libraryState.list, now: Date().timeIntervalSinceReferenceDate))
         Button(action: { model.choose(view: view.id) }) {
             HStack(spacing: 8) {
                 Text(view.words).font(LibraryFont.ui).lineLimit(1)
                 Spacer(minLength: 4)
-                if let count = view.count {
+                if let count {
                     Text(String(count)).font(LibraryFont.small).foregroundColor(chosen ? Brand.text : Brand.muted)
                 }
             }
@@ -162,19 +233,21 @@ private struct SidebarEntry: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(view.words)
-        .accessibilityValue(view.count.map(String.init) ?? "")
+        .accessibilityValue(count.map(String.init) ?? "")
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .modifier(TellsFocus(model: model))
     }
 }
 
-/// The drop folder's box: a dashed 1px Plum line (Lavender in dark). While nothing but dotfiles is in the drop folder it offers to
-/// open it; while anything waits it says how many, and offers nothing.
+/// The drop folder's box: a dashed 1px Plum line (Lavender in dark), which turns Lavender while a drag is over it. It always takes
+/// drops. While nothing but dotfiles is in the drop folder it reads "Drop videos here" and its click opens Add videos, never the drop
+/// folder; while anything waits it says how many, and offers nothing.
 private struct DropBox: View {
     let model: AppModel
     let words: String
     let offers: Bool
     let act: () -> Void
+    @StateObject private var targeted = DropTargeted()
 
     var body: some View {
         Group {
@@ -190,7 +263,8 @@ private struct DropBox: View {
             }
         }
         .foregroundColor(Brand.text)
-        .overlay(Rectangle().strokeBorder(Brand.sectionLabel, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+        .overlay(Rectangle().strokeBorder(targeted.on ? Brand.line : Brand.sectionLabel, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+        .onDrop(of: LibraryDropDelegate.types, delegate: LibraryDropDelegate(model: model, targeted: targeted))
     }
 }
 
@@ -234,16 +308,20 @@ private enum ListItem {
     }
 }
 
-/// The list of the chosen view, under its Bodoni heading: its empty line, or its groups of rows. The window draws its own rows in a
+/// The list of the chosen view, under its Bodoni heading: its empty line, or its groups of rows. In In progress and All, the rows of
+/// the videos being added come first (design 5.9), and the empty line only when there are none. The window draws its own rows in a
 /// plain list, since the system's selection is rounded and every corner here is square.
 struct LibraryListPane: View {
     @ObservedObject var model: AppModel
     let shown: LibraryShown
 
     var body: some View {
+        let adding = ["progress", "all"].contains(model.chosenView)
+            ? addingShown(model.adding, list: model.libraryState.list, now: Date().timeIntervalSinceReferenceDate)
+            : []
         VStack(alignment: .leading, spacing: 0) {
             ViewHeading(words: shown.heading)
-            if let empty = shown.empty {
+            if let empty = shown.empty, adding.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(empty).font(LibraryFont.ui).foregroundColor(Brand.muted).fixedSize(horizontal: false, vertical: true)
                     if shown.offersDrop {
@@ -256,6 +334,12 @@ struct LibraryListPane: View {
             // The list follows the row ↑ and ↓ choose, so a row chosen off screen is scrolled to.
             ScrollViewReader { proxy in
                 List {
+                    ForEach(adding, id: \.id) { row in
+                        AddingRowView(model: model, row: row)
+                            .listRowInsets(EdgeInsets())
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                    }
                     ForEach(ListItem.of(shown), id: \.id) { item in
                         Group {
                             switch item {
@@ -354,6 +438,34 @@ private struct LibraryRowView: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .accessibilityAction { model.choose(key: row.key) }
+    }
+}
+
+/// A row of a video being added: a plain tile, its name ("a video of 310 MB", never a file's), its words (add.js's, Waiting to be
+/// added until it says any), and its Stop while it runs (AddingQueue.stopWords): Stop all adding on the running Add's rows, which
+/// stops it and the Adds waiting their turn, and Stop adding on a waiting Add's rows, which stops only that Add. It is never chosen:
+/// it is no video of the library's yet. Rows are 64 high.
+private struct AddingRowView: View {
+    @ObservedObject var model: AppModel
+    let row: AddingRow
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Tile(tile: nil, chosen: false)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(row.name).font(LibraryFont.uiMedium).foregroundColor(Brand.text).lineLimit(1)
+                Text(row.words).font(LibraryFont.small).foregroundColor(Brand.muted).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if let words = model.adds.stopWords(row) {
+                LibraryButton(model: model, words: words) { model.stopAdding(run: row.run) }
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 64)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(row.name)
     }
 }
 

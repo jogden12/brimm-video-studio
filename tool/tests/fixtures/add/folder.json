@@ -1,0 +1,35 @@
+{
+  "add": 1,
+  "videos": 1,
+  "items": [
+    { "key": "3f1a9c0b2d4e", "name": "a video of 310 MB", "bytes": 310000000, "seconds": 48 },
+    null
+  ],
+  "lines": [
+    {
+      "place": "downloads",
+      "words": "From Downloads",
+      "detail": "1 video · 0:48 · 310 MB",
+      "note": "",
+      "how": "move",
+      "fixed": false,
+      "move": "Move: Studio takes it out of Downloads once its own copy is whole.",
+      "items": [0],
+      "duplicate": null,
+      "refused": false
+    },
+    {
+      "place": "other",
+      "words": "From another folder",
+      "detail": "",
+      "note": "Only videos can be added.",
+      "how": "copy",
+      "fixed": true,
+      "move": "",
+      "items": [1],
+      "duplicate": null,
+      "refused": true
+    }
+  ],
+  "copy": "Copy: the original stays where it is."
+}

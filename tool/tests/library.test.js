@@ -63,7 +63,10 @@ describe("the stage table", () => {
     assert.deepEqual(VIEWS.map((v) => v.id), ["waiting", "progress", "handed", "planned", "sessions", "left", "all"]);
     assert.deepEqual(LIFECYCLE, ["waiting", "progress", "handed", "planned", "left"]);
     assert.deepEqual(VIEWS.map((v) => v.words), ["Waiting on you", "In progress", "Handed off", "Planned", "Sessions", "Left alone", "All"]);
-    assert.equal(VIEWS.find((v) => v.id === "all").empty, "No videos yet. Put a video in your drop folder and it shows here.");
+    assert.equal(VIEWS.find((v) => v.id === "all").empty, "No videos yet. Drop one here, or choose Add videos.");
+    // All's empty line from L2 is in engine, approved by Jason (18 Dec 2026), and the L1 line is gone from the list.
+    assert.ok(ENGINE.has("No videos yet. Drop one here, or choose Add videos."));
+    assert.ok(!ENGINE.has("No videos yet. Put a video in your drop folder and it shows here."));
     assert.equal(VIEWS.find((v) => v.id === "waiting").empty, "Nothing is waiting on you.");
     for (const view of VIEWS) assert.ok(view.empty, `${view.id} has its empty line`);
   });

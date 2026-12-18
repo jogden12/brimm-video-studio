@@ -17,6 +17,10 @@ export const MIN_MACOS = "13.0";
 /** The sentence every usage line of Info.plist says. */
 const USAGE = `${APP_NAME} looks in this folder for new videos and for the videos HyperFrames exports.`;
 
+/** What macOS shows when the app first reads a video she adds from a drive or a network volume (library window L2). USAGE speaks
+    of the drop folder and exports, which is not true of a drive. Held word for word by its test; listed for Jason's word in L2b. */
+export const VOLUME_USAGE = `${APP_NAME} reads the videos you add from here, to copy them into your drop folder.`;
+
 /** The fault in a version or a build, as a sentence that names the option and never its value, or "". build.json and Info.plist
     both ask it, so the two refuse in the same words. */
 function versionBuildFault(version, build) {
@@ -65,10 +69,14 @@ export function infoPlist({ version, build, icon, publicKey }) {
     str("ATSApplicationFontsPath", "Fonts"),
     `\t<key>CFBundleURLTypes</key>\n\t<array>\n\t\t<dict>\n\t\t\t<key>CFBundleURLName</key>\n\t\t\t<string>${escaped(BUNDLE_ID)}</string>\n\t\t\t<key>CFBundleURLSchemes</key>\n\t\t\t<array>\n\t\t\t\t<string>${escaped(URL_SCHEME)}</string>\n\t\t\t</array>\n\t\t</dict>\n\t</array>\n`,
     icon ? str("CFBundleIconFile", "AppIcon") : "",
+    // Finder's Open With and a drop on the Dock icon offer the app for a movie. Alternate: it is never the Mac's default player.
+    `\t<key>CFBundleDocumentTypes</key>\n\t<array>\n\t\t<dict>\n\t\t\t<key>CFBundleTypeName</key>\n\t\t\t<string>Movie</string>\n\t\t\t<key>CFBundleTypeRole</key>\n\t\t\t<string>Viewer</string>\n\t\t\t<key>LSHandlerRank</key>\n\t\t\t<string>Alternate</string>\n\t\t\t<key>LSItemContentTypes</key>\n\t\t\t<array>\n\t\t\t\t<string>public.movie</string>\n\t\t\t</array>\n\t\t</dict>\n\t</array>\n`,
     str("NSDownloadsFolderUsageDescription", USAGE),
     str("NSDesktopFolderUsageDescription", USAGE),
     str("NSDocumentsFolderUsageDescription", USAGE),
     str("NSFileProviderDomainUsageDescription", USAGE),
+    str("NSRemovableVolumesUsageDescription", VOLUME_USAGE),
+    str("NSNetworkVolumesUsageDescription", VOLUME_USAGE),
     str("SUFeedURL", FEED),
     str("SUPublicEDKey", publicKey),
     bool("SUEnableAutomaticChecks", false),

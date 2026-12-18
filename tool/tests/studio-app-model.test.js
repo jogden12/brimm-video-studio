@@ -457,6 +457,92 @@ describe("the app's sources", () => {
     assert.ok(closure(model, "onSkipped = {").includes("replyToQuit"), "a skip never replies to a quit that waits");
   });
 
+  it("a quit while videos are being added asks first, then follows today's rule (plan L2 Task 16)", () => {
+    const text = source("AppDelegate.swift");
+    const asked = text.slice(text.indexOf("func applicationShouldTerminate"), text.indexOf("private func cancelWaitEnded"));
+    const ask = asked.indexOf("if addQuit(adding: model.isAdding) == .ask");
+    assert.ok(ask >= 0, "applicationShouldTerminate never asks addQuit(adding: model.isAdding)");
+    assert.ok(ask < asked.indexOf("switch model.quit"), "addQuit is asked after today's rule");
+    assert.ok(!asked.includes("switch addQuit"), "applicationShouldTerminate switches on addQuit");
+    // The alert says the four quit lines, in the window's own words.
+    const alert = asked.slice(ask, asked.indexOf("switch model.quit"));
+    for (const words of ["NSAlert()", "LibraryWords.quitTitle", "LibraryWords.quitText", "LibraryWords.quitStop", "LibraryWords.quitWait"]) {
+      assert.ok(alert.includes(words), `the quit's alert never names ${words}`);
+    }
+    assert.ok(alert.indexOf("LibraryWords.quitStop") < alert.indexOf("LibraryWords.quitWait"), "Stop and quit is not the first button");
+    // Stop and quit stops adding, waits for its end or the cancel's limit, and SIGTERMs it then.
+    for (const words of ["model.stopAdding()", "cancelWaitLimit", "return .terminateLater"]) assert.ok(alert.includes(words), `a quit while adding never holds ${words}`);
+    assert.ok(!alert.includes(".terminateNow"), "a quit while adding ends at once");
+    assert.ok(!text.includes(".terminateCancel"), "AppDelegate.swift cancels a quit");
+    assert.ok(body(text, "private func addWaitEnded()").includes("model.stopAddingNow()"), "the limit never stops add.js");
+    // Once adding has ended, today's rule runs, as it would have at once.
+    const ended = body(text, "private func addingDone()");
+    assert.ok(ended.includes("quitByRule()"), "the end of adding never asks today's rule");
+    assert.ok(ended.includes("quitNow()"), "the end of adding never quits");
+    // Closing the window is quitting, through it.
+    assert.match(body(text, "func windowShouldClose("), /NSApp\.terminate\(nil\)/);
+  });
+
+  it("one add.js add runs at a time: the model holds Adding.swift's AddingQueue and starts a client for each run it hands back (plan L2 Task 16)", () => {
+    const text = source("AppModel.swift");
+    assert.match(text, /@Published private\(set\) var adds = AddingQueue\(\)/);
+    assert.match(text, /var adding: \[AddingRow\] \{ adds\.rows \}/);
+    assert.match(text, /var isAdding: Bool \{ adds\.isAdding \}/);
+    // The queue's arithmetic is AddingQueue's alone, which studio-check's adding-queue runs: none of it is the model's own.
+    for (const gone of ["queuedAdds", "addRuns", "addingRun", "addEvents", "func changing(", "stride("]) assert.ok(!codeOf(text).includes(gone), `the model still holds ${gone}`);
+    const start = body(text, "func startAdding()");
+    assert.match(start, /if let begun = adds\.chose\(sheet, request: request\) \{\s*startAdd\(begun\.request\)\s*\}/);
+    const ended = body(text, "private func addEnded(");
+    for (const words of ["adder = nil", "LibraryLog.added(", "adds.ended(", "startAdd(", "onAddingDone?()"]) assert.ok(ended.includes(words), `addEnded never holds ${words}`);
+    assert.ok(ended.indexOf("LibraryLog.added(") < ended.indexOf("adds.ended("), "the log's code is read once the run's events are let go");
+    assert.ok(ended.indexOf("adds.ended(") < ended.indexOf("startAdd("), "addEnded starts no queued run");
+    // Each event goes through the queue, and Stop and quit's stop empties the queue before it asks add.js to stop.
+    assert.ok(body(text, "private func addSaid(").includes("adds.took(event, now: clock)"), "add.js's events change no row");
+    const stop = body(text, "func stopAdding()");
+    assert.ok(stop.indexOf("adds.stopAll()") >= 0 && stop.indexOf("adds.stopAll()") < stop.indexOf(".cancel()"), "stopAdding leaves the queue");
+    assert.ok(body(text, "func stopAddingNow()").includes(".stop()"), "stopAddingNow never SIGTERMs add.js");
+    // A row's Stop goes through the queue's stop(run:), and asks add.js to stop only when that stopped the running Add (Jason, 18 Dec
+    // 2026: stop only that add when it's waiting).
+    const row = body(text, "func stopAdding(run: Int)");
+    assert.match(row, /if adds\.stop\(run: run\) == \.all \{\s*adder\?\.cancel\(\)\s*\}/);
+    // The drops that waited are made one drop by Adding.swift's rule, which studio-check's drops-flushed runs.
+    assert.ok(body(text, "func flushDrops()").includes("dropsFlushed(pendingDrops)"), "flushDrops keeps its own rule");
+  });
+
+  it("a look's sheet is put up only through lookOutcome, and its Add is off once the app is quitting", () => {
+    const text = source("AppModel.swift");
+    const dropped = body(text, "func dropped(_ paths: [String])");
+    assert.match(dropped, /switch lookOutcome\(said\.map \{ readAddLook\(\$0\) \} \?\? \.garbled, paths: paths\)/);
+    assert.ok(!dropped.includes("AddSheet(look:"), "the look's onEnd makes a sheet of its own");
+    // The views can see that the app is quitting, so that Add, which would start nothing, is drawn off.
+    assert.match(text, /@Published private\(set\) var quitting = false/);
+  });
+
+  it("a look at a drop is given up at its limit: SIGTERMed, its late line dropped, the foot told, and the drops that waited looked at", () => {
+    const text = source("AppModel.swift");
+    const dropped = body(text, "func dropped(_ paths: [String])");
+    // The limit is sized to the drop (ffprobe's own 10 s for each file) and armed once the look has started.
+    assert.ok(dropped.includes("let limit = addLookLimit(paths: paths.count)"), "the look has no limit sized to the drop");
+    const started = dropped.indexOf("client.start(request:");
+    const armed = dropped.indexOf("DispatchQueue.main.asyncAfter(deadline: .now() + limit)");
+    assert.ok(started >= 0 && armed > started, "the look's limit is not armed after it starts");
+    // The timer holds the look weakly and gives up only the look it was armed for.
+    const timer = dropped.slice(armed);
+    assert.match(timer, /\[weak self, weak client\]/);
+    assert.match(timer, /self\.addLook === client/);
+    assert.match(timer, /lookGivenUp\(client\)/);
+    // Given up: its late line and end are dropped, it is SIGTERMed and kept until its end, and the window does not wait for that end,
+    // since a look stuck in the kernel may never send it.
+    const given = body(text, "private func lookGivenUp(_ client: AddClient)");
+    for (const words of ["client.onLine = { _ in }", "client.stop()", "addLook = nil", "libraryState.said(LibraryWords.lookFailed)", "flushDrops()", "givenUpLooks[id] = client"]) {
+      assert.ok(given.includes(words), `lookGivenUp never holds ${words}`);
+    }
+    assert.ok(given.indexOf("client.onLine = { _ in }") < given.indexOf("client.stop()"), "its late line could still be read");
+    assert.ok(given.indexOf("addLook = nil") < given.indexOf("flushDrops()"), "the drops that waited are asked before the look is let go");
+    assert.match(given, /client\.onEnd = \{ \[weak self\] _ in self\?\.givenUpLooks\[id\] = nil \}/);
+    assert.match(text, /private var givenUpLooks: \[ObjectIdentifier: AddClient\] = \[:\]/);
+  });
+
   it("an update window's cycle that failed ends the check, and answers a quit that waits", () => {
     const text = source("AppModel.swift");
     const ended = closure(text, "onEnded = {");
@@ -525,6 +611,9 @@ describe("the app's sources", () => {
     for (const words of ["updatesAsked", "mayCheck", "checkForUpdates()", "keepsUpdatesAsk("]) assert.ok(changed.includes(words), `stateChanged never names ${words}`);
     const link = body(text, "func application(_ application: NSApplication, open urls: [URL])");
     assert.ok(link.includes("model.fake"), "a link in a stand-in build never says it does not look for updates");
+    // A video dropped on the Dock icon comes as a file URL: it goes to the window's drop (library window design 5.9).
+    assert.ok(link.includes("isFileURL") && link.includes("model.dropped("), "a file dropped on the Dock icon is not added");
+    assert.ok(link.includes("urlAction(url.absoluteString)"), "the links are no longer taken through urlAction");
   });
 
   it("a look that never ends is given up, and its late answer is dropped", () => {
