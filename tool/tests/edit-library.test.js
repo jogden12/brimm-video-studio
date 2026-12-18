@@ -17,7 +17,8 @@ import { afterAllNoted, wordsFolder } from "../held.js";
 import { PIN } from "../hyperframes.js";
 import { LIFECYCLE, VIEWS, WORDS, dropKey, mayRun } from "../library.js";
 import { projectName } from "../project.js";
-import { downloadsFolder, episodeFilesFolder, episodeWork, statusFileName, workFolder } from "../settings.js";
+import { writeStatusIn } from "../importing.js";
+import { downloadsFolder, episodeFilesFolder, episodeWork, importingFolder, statusFileName, workFolder } from "../settings.js";
 import { writeUpkeep } from "../upkeep-record.js";
 import { setup, episodeAs, otherMac } from "./episodes.js";
 import { idOf, manyVideos, snapshotOf, timeGuidePass, timeLibrary } from "./library-world.js";
@@ -63,6 +64,11 @@ const dropIn = (t, name) => {
   mkdirSync(join(t.root, "Drop", "Mac Studio"), { recursive: true });
   writeFileSync(join(t.root, "Drop", "Mac Studio", name), "video");
 };
+/** The import's status that holds `name` in this Mac's drop folder at its size (filing.js hold): `over` gives its label, its words and, for a copy
+    of a video Episodes holds, `duplicate`. */
+const heldStatus = (t, name, over) => writeStatusIn(importingFolder(t.root), { version: 1, machine: "Mac Studio", pid: 1, video: name, bytes: 5, seconds: null, step: "Held", at: "2026-10-20T14:58:00-05:00", ...over }, (to, text) => writeFileSync(to, text));
+/** A duplicate hold's words, as filing.js holdWords says them. */
+const ALREADY = "already imported as 2026-10-20 Talk (Mac Studio). It stays in the drop folder for you to delete.";
 
 describe("guidePass: the guide's pass, for the library", () => {
   it("guidePass with note false leaves held/ untouched for a session after all", () => {
@@ -401,6 +407,36 @@ describe("library: the form", () => {
     dropIn(one, "A talk.mov"); dropIn(one, "notes.txt");
     assert.deepEqual((await libraryOn(one)).line.drop, { waiting: 1, words: "1 video is waiting in your drop folder." });
     t.done(); one.done();
+  });
+
+  it("lists no row for a copy held as a duplicate, and keeps the Zoom hold's row", async () => {
+    const t = setup();
+    // A copy of a video Episodes holds, found by its size and length whatever its name (spec 5.9): the import held it as a duplicate.
+    dropIn(t, "ZZCLIENTZZ copy.mov");
+    heldStatus(t, "ZZCLIENTZZ copy.mov", { import: "d1", label: "Video of 20 Oct, 14:40 (Mac Studio)", held: ALREADY, duplicate: true });
+    // A Zoom download, held by a status that is no duplicate's.
+    dropIn(t, "GMT20261020-140000_Recording.mp4");
+    heldStatus(t, "GMT20261020-140000_Recording.mp4", { import: "d2", label: "GMT20261020-140000_Recording", held: "Zoom downloads are taken from a later version. Put this one in BRIMM VIDEO Transfer." });
+    const { code, said, line } = await libraryOn(t);
+    assert.equal(code, 0);
+    const drops = line.videos.filter((video) => video.id === null);
+    assert.deepEqual(drops.map((video) => [video.name, video.stage.id]), [["a Zoom download of 5 bytes", "zoom"]]);
+    assert.doesNotMatch(said[0], /ZZCLIENTZZ|14:40|already imported/);
+    // The same name at another size is another recording: the hold was of the first, so it has a row, coming in.
+    writeFileSync(join(t.root, "Drop", "Mac Studio", "ZZCLIENTZZ copy.mov"), "a longer video");
+    const again = (await libraryOn(t)).line.videos.filter((video) => video.id === null);
+    assert.deepEqual(again.map((video) => video.stage.id).sort(), ["arriving", "zoom"]);
+    t.done();
+  });
+
+  it("still counts it in the drop folder's box", async () => {
+    const t = setup();
+    dropIn(t, "ZZCLIENTZZ copy.mov");
+    heldStatus(t, "ZZCLIENTZZ copy.mov", { import: "d1", label: "Video of 20 Oct, 14:40 (Mac Studio)", held: ALREADY, duplicate: true });
+    const { line } = await libraryOn(t);
+    assert.deepEqual(line.videos.filter((video) => video.id === null), []);
+    assert.deepEqual(line.drop, { waiting: 1, words: "1 video is waiting in your drop folder." });
+    t.done();
   });
 
   it("says how many items wait when none is a video, naming none", async () => {
