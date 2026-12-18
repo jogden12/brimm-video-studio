@@ -594,6 +594,10 @@ async function addOne(file, run) {
     emit({ event: "failed", index, code, words });
     return "failed";
   };
+  const stopped = () => {
+    emit({ event: "stopped", index, words: ADD_WORDS.stopped });
+    return "stopped";
+  };
 
   // 1. Look again, as the sheet looked: what look would turn away, a duplicate not added anyway, and a Move its line could not offer.
   let seen;
@@ -664,8 +668,9 @@ async function addOne(file, run) {
   // 4. A file not whole here is read through first: Dropbox brings it down, with its own words; any other is being added.
   if (!here) {
     const say = fromDropbox ? ADD_WORDS.bringing : ADD_WORDS.adding;
+    let reader = null;
     const tapped = (program, args, options) => {
-      const child = (deps.spawn || spawn)(program, args, options);
+      const child = (reader = (deps.spawn || spawn)(program, args, options));
       let held = "";
       child.stdout?.on("data", (chunk) => {
         const lines = (held + chunk).split("\n");
@@ -674,11 +679,22 @@ async function addOne(file, run) {
       });
       return child;
     };
+    // A stop ends the reader: nothing is made yet, so nothing is left behind.
+    const off = run.onStop(() => {
+      try {
+        reader?.kill("SIGTERM");
+      } catch (e) {
+        // A reader that cannot be signalled has ended already.
+      }
+    });
     try {
       await (deps.readAll || readThrough)(real, { spawn: tapped });
     } catch (e) {
-      return failed(readCode);
+      return run.stopping() ? stopped() : failed(readCode);
+    } finally {
+      off();
     }
+    if (run.stopping()) return stopped();
     if (!whole(real)) return failed(readCode);
   }
   // The original is still the file looked at, just before anything is made from it.
@@ -768,8 +784,7 @@ async function addOne(file, run) {
       });
       if (ended === "stopped") {
         cleanUp();
-        emit({ event: "stopped", index, words: ADD_WORDS.stopped });
-        return "stopped";
+        return stopped();
       }
       if (ended !== "copied") {
         cleanUp();
@@ -793,6 +808,11 @@ async function addOne(file, run) {
     if (size !== file.bytes) {
       cleanUp();
       return failed("changed");
+    }
+    // A stop that came as it was made, a clone (which cannot be stopped part way) or the last of a copy: it is removed the same way.
+    if (run.stopping()) {
+      cleanUp();
+      return stopped();
     }
 
     const now = deps.now ? deps.now() : Date.now();
@@ -855,8 +875,10 @@ async function addOne(file, run) {
       // The clone is in, and stays (nothing is removed from Dropbox), but unmarked the import holds it as a copy: not added as asked.
       if (!marked) return failed("drop");
     }
-    // Move: only now, the copy whole and in, the original goes to the Trash (trashOriginal).
-    emit({ event: "added", index, key, words: moving ? trashOriginal({ run, line, real, own }) : ADD_WORDS.added });
+    // Move: only now, the copy whole and in, the original goes to the Trash (trashOriginal). After a stop it is kept, and a drive's row
+    // says so.
+    const kept = line.place === "drive" ? ADD_WORDS.addedKept : ADD_WORDS.added;
+    emit({ event: "added", index, key, words: !moving ? ADD_WORDS.added : run.stopping() ? kept : trashOriginal({ run, line, real, own }) });
     return "added";
   } catch (e) {
     cleanUp();
@@ -870,10 +892,11 @@ async function addOne(file, run) {
 /** Add the files of `request` ({ files: [{ index, path, key, bytes, how, anyway }] }, each `key` and `bytes` look's) to this Mac's drop
     folder, one after another, telling `emit` of each in add's events (plan L2 Task 6), with `done` last. It first takes adding.lock, in Studio's
     support folder, so that one add runs at a time (throwing BUSY when another holds it), and sweeps what a dead run left (sweep). Between
-    files, and as it copies, it asks `stopping()`; once it is true, no other file is begun. `ctx` is { home, settings, env, deps }: look's, and
-    `deps.isRunning`, `deps.statfs`, `deps.clone`, `deps.cloneIn`, `deps.readAll`, `deps.spawn`, `deps.progressBytes` and `deps.now` are a
+    files, and as it copies, it asks `stopping()`; once it is true, no other file is begun. `onStop(fn)` calls `fn` once a stop comes (at
+    once if it has come) and gives back what takes `fn` off: a reader bringing a Dropbox file down is stopped by it. `ctx` is { home,
+    settings, env, deps }: look's, and `deps.isRunning`, `deps.statfs`, `deps.clone`, `deps.cloneIn`, `deps.readAll`, `deps.spawn`, `deps.progressBytes` and `deps.now` are a
     test's stand-ins. */
-export async function addFiles(request, ctx, { emit, stopping = () => false } = {}) {
+export async function addFiles(request, ctx, { emit, stopping = () => false, onStop = () => () => {} } = {}) {
   const { home, settings } = ctx;
   const deps = ctx.deps || {};
   const alive = deps.isRunning || isRunning;
@@ -890,7 +913,7 @@ export async function addFiles(request, ctx, { emit, stopping = () => false } = 
     throw pid && alive(pid) ? fault(BUSY) : new Error("adding.lock could not be taken");
   }
   let n = 0;
-  const run = { ctx, deps, emit, stopping, home, alive, local: isLocal(settings), drop: null, work: null, next: () => (n += 1) };
+  const run = { ctx, deps, emit, stopping, onStop, home, alive, local: isLocal(settings), drop: null, work: null, next: () => (n += 1) };
   run.workFolder = () => {
     if (run.work) return run.work;
     const dir = join(runsFolder(home), `add-${process.pid}`);
@@ -905,6 +928,8 @@ export async function addFiles(request, ctx, { emit, stopping = () => false } = 
     const counts = { added: 0, failed: 0 };
     let stopped = false;
     for (const file of request.files) {
+      // What came in while the last file was added (a cancel line, the end of stdin, a signal) is heard before the next is begun.
+      await new Promise((resolve) => setImmediate(resolve));
       if (stopping()) {
         stopped = true;
         break;
@@ -917,7 +942,8 @@ export async function addFiles(request, ctx, { emit, stopping = () => false } = 
       counts[outcome] += 1;
     }
     if (run.work) quietly(() => rmdirSync(run.work.dir));
-    emit({ event: "done", added: counts.added, failed: counts.failed, stopped });
+    // A stop that came during the last file, after it was given over, is a stop too: its run did not end as asked.
+    emit({ event: "done", added: counts.added, failed: counts.failed, stopped: stopped || stopping() });
   } finally {
     quietly(() => {
       if (readFileSync(lock, "utf8") === String(process.pid)) rmSync(lock, { force: true });
@@ -935,11 +961,29 @@ function filesOf(request) {
 }
 
 /** `node add.js add` once it may run: reads the request from `stdin` and adds its files (addFiles), each event a line through `say`. A line
-    that is no request adds nothing; settings that cannot be read fail each file with "drop". Resolves to the exit code: 0, or 3 when another
-    add holds adding.lock (nothing is said). */
-async function addCommand(home, { env, stdin, say, deps }) {
-  const files = filesOf(await readerOf(stdin).next());
+    that is no request adds nothing; settings that cannot be read fail each file with "drop". After the request, stdin is read on: a line
+    {"cancel":true}, or its end, is a stop (`stop`, stopperOf), as SIGTERM and SIGINT are; a stop before any request ends at once with
+    `done` `stopped: true`. Resolves to the exit code: 0, or 3 when another add holds adding.lock (nothing is said). */
+async function addCommand(home, { env, stdin, say, deps, stop }) {
+  const reader = readerOf(stdin);
+  const cancels = (line) => line === null || line.cancel === true;
+  let off = () => {};
+  const first = await Promise.race([reader.next(), new Promise((resolve) => (off = stop.on(() => resolve(null))))]);
+  off();
   const done = { event: "done", added: 0, failed: 0, stopped: false };
+  if (stop.stopping || cancels(first)) {
+    stop.set();
+    say({ ...done, stopped: true });
+    return 0;
+  }
+  // The rest of stdin, heard as the files are added: the app sends {"cancel":true}, or closes stdin when it quits or crashes.
+  (async () => {
+    for (;;) {
+      const line = await reader.next();
+      if (cancels(line)) return stop.set();
+    }
+  })();
+  const files = filesOf(first);
   if (!files) {
     say(done);
     return 0;
@@ -951,7 +995,7 @@ async function addCommand(home, { env, stdin, say, deps }) {
     return 0;
   }
   try {
-    await addFiles({ files }, { home, settings, env, deps }, { emit: say });
+    await addFiles({ files }, { home, settings, env, deps }, { emit: say, stopping: () => stop.stopping, onStop: stop.on });
     return 0;
   } catch (e) {
     if (e?.code === BUSY) return 3;
@@ -960,6 +1004,30 @@ async function addCommand(home, { env, stdin, say, deps }) {
 }
 
 // --- addMain: the command the app runs ---
+
+/** A stop, which a cancel line, the end of stdin, SIGTERM and SIGINT all make: { stopping, set(), on(fn) }. `set()` makes `stopping` true
+    and calls, once, each `fn` given to `on`; `on(fn)` calls `fn` at once when the stop has come, and gives back what takes `fn` off. */
+function stopperOf() {
+  const waiting = new Set();
+  const stop = {
+    stopping: false,
+    set() {
+      if (stop.stopping) return;
+      stop.stopping = true;
+      for (const fn of [...waiting]) fn();
+      waiting.clear();
+    },
+    on(fn) {
+      if (stop.stopping) {
+        fn();
+        return () => {};
+      }
+      waiting.add(fn);
+      return () => waiting.delete(fn);
+    }
+  };
+  return stop;
+}
 
 /** Whether add.js runs under Claude Code: `env`'s CLAUDECODE is "1", or a `claude` is above this process in its chain (chain.js), since a
     command can take CLAUDECODE out of its own environment, as loosened.js lockLoosened asks. `deps.ps` and `deps.pid` are a test's stand-ins
@@ -973,7 +1041,10 @@ function underClaude(env, deps) {
 /** What `node add.js` does: resolves to its exit code. Only the app runs it.
     - Under Claude Code (underClaude) it prints nothing and ends 2.
     - `add`: reads one line from `stdin`, {"files":[…]}, and adds them (addFiles), printing each event as one line to `stdout`, `done` last,
-      and ends 0; it ends 3, printing nothing, when another add is at work, and 1, with no done, on anything it did not expect.
+      and ends 0; it ends 3, printing nothing, when another add is at work, and 1, with no done, on anything it did not expect. A line
+      {"cancel":true}, the end of stdin, and SIGTERM or SIGINT on `deps.signals` (this process when not given) stop it (addCommand): the file
+      under way is removed, no other is begun, and it ends 0 with `done` `stopped: true`. Its handlers are set before anything is awaited,
+      and taken off when it ends. An error on `stdout` (an EPIPE once the app has gone) is let go, so that it still cleans up.
     - `look`: reads one line from `stdin`, {"paths":[…]}, and prints one line to `stdout`, look's, and ends 0. An error prints
       { add: 1, error: { code, words } } and ends 0: "drop" when the drop folder cannot be reached, "settings" when this Mac's settings cannot
       be read, and "internal" for a line that is no request or anything else that goes wrong, of which nothing is said, on stdout or stderr.
@@ -981,6 +1052,26 @@ function underClaude(env, deps) {
       ("settings", "internal"; nothing for add) and end 2.
     `home` is Studio's home (home.js studioHome of `env` when not given); `deps` are a test's stand-ins, as look takes them. */
 export async function addMain(argv, { home, env = process.env, stdin = process.stdin, stdout = process.stdout, deps = {} } = {}) {
+  const command = argv.length === 1 && (argv[0] === "look" || argv[0] === "add") ? argv[0] : null;
+  if (command !== "add") return commandMain(argv, command, { home, env, stdin, stdout, deps });
+  // Set before the first await (the plan's ruling F2): a SIGTERM that comes later is a stop, not the end of the process.
+  const stop = stopperOf();
+  const signals = deps.signals || process;
+  const onSignal = () => stop.set();
+  signals.on("SIGTERM", onSignal);
+  signals.on("SIGINT", onSignal);
+  // Left on once it ends: a pipe's EPIPE comes after the write that met it, which may be the last.
+  if (typeof stdout.on === "function") stdout.on("error", () => {});
+  try {
+    return await commandMain(argv, command, { home, env, stdin, stdout, deps, stop });
+  } finally {
+    signals.off("SIGTERM", onSignal);
+    signals.off("SIGINT", onSignal);
+  }
+}
+
+/** What addMain does once add's stop is set up: `command` is "look", "add" or null, and `stop` (stopperOf) is add's. */
+async function commandMain(argv, command, { home, env, stdin, stdout, deps, stop }) {
   const say = (value) => {
     try {
       stdout.write(`${jsonLine(value)}\n`);
@@ -993,7 +1084,6 @@ export async function addMain(argv, { home, env = process.env, stdin = process.s
   } catch (e) {
     return 2;
   }
-  const command = argv.length === 1 && (argv[0] === "look" || argv[0] === "add") ? argv[0] : null;
   try {
     if (home === undefined && homeRefusal(env)) {
       if (command !== "add") say(lookError("settings"));
@@ -1004,7 +1094,7 @@ export async function addMain(argv, { home, env = process.env, stdin = process.s
       say(lookError("internal"));
       return 2;
     }
-    if (command === "add") return await addCommand(at, { env, stdin, say, deps });
+    if (command === "add") return await addCommand(at, { env, stdin, say, deps, stop });
     const request = await readerOf(stdin).next();
     const paths = request && Array.isArray(request.paths) && request.paths.every((p) => typeof p === "string") ? request.paths : null;
     if (!paths) {
