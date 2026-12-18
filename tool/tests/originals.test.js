@@ -815,6 +815,42 @@ describe("L3: two stages, the upload and the release", () => {
     u.done();
   });
 
+  it("a part's upload that carries on as the release waits for a run at work on its plan's video (O7b)", () => {
+    const t = world();
+    const a = part(t, 1);
+    oweUpload(t, a);
+    look(t, depsOf(t), a.id);
+    t.advance(LATE_CHECK_MS);
+    look(t, depsOf(t, { uploaded: () => false }), a.id);
+    const plan = planMade(t, [a]);
+    mkdirSync(episodeWork(t.home, plan.name), { recursive: true });
+    const work = takeEpisodeLock(workCopyLockOf(t.home, plan.name), "workcopy", () => true);
+    assert.equal(work.taken, true);
+    t.advance(UPLOAD_LOOK_MS);
+    look(t, depsOf(t), a.id);
+    assert.equal(textOf(join(a.video, a.file)), RECORDING);
+    const p = pendingOf(t, a.id);
+    assert.deepEqual([p.stage, p.nextLook], ["release", t.now() + LOCK_AGAIN_MS]);
+    assert.deepEqual(p.of, { id: plan.record.id, name: plan.name });
+    releaseEpisodeLock(workCopyLockOf(t.home, plan.name), work.text);
+    look(t, depsOf(t), a.id);
+    assert.equal(existsSync(join(a.video, a.file)), false);
+    assert.equal(existsSync(join(plan.video, plan.file)), true);
+    assert.equal(pendingOf(t, a.id), null);
+    t.done();
+  });
+
+  it("an upload whose video is handed off before the move says it leaves this Mac once uploaded", () => {
+    const t = world();
+    const found = local(t);
+    oweUpload(t, found);
+    look(t, depsOf(t));
+    assert.equal(pendingOf(t).stage, "upload");
+    assert.equal(count(t, MOVED), 1);
+    assert.equal(count(t, `${SHOWN}: its recording is copied into Original files in Dropbox. It stays on this Mac until its hand-off.`), 0);
+    t.done();
+  });
+
   it("releaseDue asks for a whole hand-off: the video's own, or for a part its plan's video's", () => {
     const t = world();
     const found = local(t);
