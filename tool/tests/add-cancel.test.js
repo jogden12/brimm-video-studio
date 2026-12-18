@@ -185,8 +185,10 @@ describe("add: stopping", () => {
     const drop = listing(t.drop);
     const original = stateOf(src);
     let signals = null;
+    // The stop comes while `cp -c` runs. A real signal or stdin line can only be heard on a later turn of the event loop, never in the
+    // middle of the clone's own synchronous call, so it is sent the way the world sends it: queued, and heard once add.js next yields.
     const clone = (from, to) => {
-      signals.emit("SIGTERM");
+      setImmediate(() => signals.emit("SIGTERM"));
       return t.ctx.deps.clone(from, to);
     };
     const run = await addOn(t, null, {
@@ -309,6 +311,7 @@ describe("add: stopping", () => {
     assert.equal(run.code, 0);
     assert.deepEqual(listing(t.drop), drop);
     assert.deepEqual(stateOf(src), original);
+    assert.equal(existsSync(lockOf(t)), false, "adding.lock is given up");
     t.done();
   });
 
