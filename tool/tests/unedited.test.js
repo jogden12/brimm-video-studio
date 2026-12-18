@@ -20,7 +20,7 @@ import { progressFolder, noProgress } from "../progress.js";
 import { seenFile, writeSettings, pendingFolder, importingFolderOf, statusFoldersOf, episodeFilesFolder } from "../settings.js";
 import { lastWritten, layoutOf, readEpisode, recordFile, recordText, writeEpisode } from "../episode.js";
 import { readOriginalsNote } from "../originals.js";
-import { dropIdOf, fileId, heldBy, importIdOf, noteSeen, writePending } from "../filing.js";
+import { dropIdOf, fileId, heldBy, importIdOf, isOpen, noteSeen, writePending } from "../filing.js";
 import { addAnywayFile, markOf, writeMark } from "../duplicates.js";
 import { addFiles, look } from "../add.js";
 import { editMain } from "../edit.js";
@@ -29,10 +29,10 @@ import { readStatusesIn, removeStatusIn, writeStatusIn } from "../importing.js";
 import { importingFolder } from "../settings.js";
 import { fingerprintOf } from "../versions.js";
 import { zoomTimeOf } from "../kinds.js";
-import { accessLog, placeWordsOf } from "../access.js";
+import { ORIGINALS_WAIT, accessLog, placeWordsOf } from "../access.js";
 import { UPDATING, UPDATING_HOLD_MS, markUpdating, updatingWaitedFile } from "../busy.js";
 import { NEWER_SAY } from "../build.js";
-import { episodeAs } from "./episodes.js";
+import { episodeAs, giveWord } from "./episodes.js";
 import { watched } from "./watched-fs.js";
 
 const FACTS = { duration: 23.423, width: 1280, height: 720, fps: "30000/1001", sound: true, soundStart: 0, device: { make: "", model: "" } };
@@ -1426,8 +1426,9 @@ describe("what the tool says of itself", () => {
 /** A test of the episode import: setup's folder and stand-ins, with this Mac's settings, BRIMM Video in the test's folder and
     this Mac's drop folder in it, a recording of two minutes, so that it makes an episode and not a short video, and a clone
     that copies and is listed in `clones`. `drop(name)` puts a video in the drop folder. Nothing is moved in an episode's
-    import, so the stand-in for a move fails the test. The time is `start`, 10:00 on 13 Oct unless a test gives another. */
-function episodic({ start = "2026-10-13T10:00:00", local = false, ...script } = {}) {
+    import, so the stand-in for a move fails the test. The time is `start`, 10:00 on 13 Oct unless a test gives another. Jason's
+    Dropbox word is given at `start` (episodes.js giveWord) unless `word` is "none" (L3 of the library window, Task 8). */
+function episodic({ start = "2026-10-13T10:00:00", local = false, word = "given", ...script } = {}) {
   const t = setup({ probed: probed({ duration: "120.000000" }), ...script });
   const root = join(t.dir, "BRIMM Video");
   // A Mac with a drop folder of its own (Phase 3, L3) watches Drop in its work folder, and its settings hold that dropPath.
@@ -1435,6 +1436,7 @@ function episodic({ start = "2026-10-13T10:00:00", local = false, ...script } = 
   mkdirSync(drop, { recursive: true });
   // BRIMM Video's folder is there, as Dropbox keeps it, on a Mac with a drop folder of its own too, with no Episodes in it yet.
   mkdirSync(root, { recursive: true });
+  if (word === "given") giveWord(root, Date.parse(start));
   const clones = [];
   t.deps.settings = { version: 1, machine: "Mac Studio", root, checkout: "/checkout", ...(local ? { drop: "Drop", dropPath: drop } : {}) };
   // A status file is deleted by the next one, so what each held is kept as it was cloned in.
@@ -3129,6 +3131,41 @@ describe("an episode filed on a Mac with a drop folder of its own (Phase 3, L3)"
       assert.equal(readOriginalsNote(t.home).uploaded[t.record().id].bytes, "the whole talk".length);
       t.done();
     });
+    it("a run with no word ends after one look, and leaves the upload owed", async () => {
+      const t = local({ word: "none" });
+      t.put("Talk.mov", "the whole talk");
+      const [r] = await uneditedFolder(t.drop, t.deps);
+      assert.deepEqual([r.ok, r.folder], [true, FOLDER]);
+      const record = t.record();
+      const line = `Video of 13 Oct, 10:00 (Mac Studio) (${record.id.slice(-6)}): its recording stays on this Mac for now: Jason's check of Dropbox is not current. It is looked at again at the next run.`;
+      assert.equal(t.logs.filter((l) => l === line).length, 1, t.logs.join("\n"));
+      const p = pendingOf(t);
+      assert.deepEqual([p.stage, p.owed, p.problem, p.nextLook], ["upload", true, undefined, undefined]);
+      // Nothing of it held the loop: its hour of looks is gone.
+      assert.equal(isOpen(p, t.deps.clock()), false);
+      assert.deepEqual(namesOf(join(t.episodes, FOLDER)), ["record"]);
+      // A second run's start looks at it once more.
+      await uneditedFolder(t.drop, t.deps);
+      assert.equal(t.logs.filter((l) => l === line).length, 2, t.logs.join("\n"));
+      assert.equal(pendingOf(t).owed, true);
+      t.done();
+    });
+    it("the import and its record go on while the word has lapsed", async () => {
+      const t = local({ word: "none" });
+      giveWord(t.root, Date.parse("2026-10-13T10:00:00") - 91 * 24 * 60 * 60 * 1000);
+      const notices = [];
+      t.deps.notify = (text) => notices.push(text);
+      t.put("Talk.mov", "the whole talk");
+      const [r] = await uneditedFolder(t.drop, t.deps);
+      assert.deepEqual([r.ok, r.folder], [true, FOLDER]);
+      // Its record is in Dropbox, and its Ready banner is posted, as today; only its upload waits, with one notice.
+      assert.deepEqual(namesOf(join(t.episodes, FOLDER)), ["record"]);
+      assert.equal(t.record().answer.state, "needs your answer");
+      assert.deepEqual(notices, [READY, ORIGINALS_WAIT.word]);
+      assert.deepEqual([pendingOf(t).stage, pendingOf(t).owed], ["upload", true]);
+      assert.equal(readFileSync(join(t.video(), "Talk.mov"), "utf8"), "the whole talk");
+      t.done();
+    });
     it("owes a silent clip and a footage part too", async () => {
       const t = local({ probed: probed({ picture: { width: 1080, height: 1920 }, sound: null, duration: "8.000000" }) });
       t.deps.checks = { original: null };
@@ -3179,8 +3216,10 @@ describe("an episode filed on a Mac with a drop folder of its own (Phase 3, L3)"
     await uneditedFolder(t.drop, t.deps);
     assert.deepEqual(notices, [ROOT_GONE_NOTICE, ROOT_GONE_NOTICE]);
     assert.equal(existsSync(t.root), false);
-    // Once Dropbox puts the folder back, with no Episodes in it yet, the next run takes the video in, and posts only its Ready.
+    // Once Dropbox puts the folder back, with no Episodes in it yet, the next run takes the video in, and posts only its Ready. Jason's word went
+    // with the folder, and comes back with it.
     mkdirSync(t.root);
+    giveWord(t.root, t.deps.clock());
     const [again] = await uneditedFolder(t.drop, t.deps);
     assert.deepEqual([again.ok, again.folder, namesOf(t.drop)], [true, FOLDER, []], t.logs.join("\n"));
     assert.deepEqual(notices, [ROOT_GONE_NOTICE, ROOT_GONE_NOTICE, READY]);

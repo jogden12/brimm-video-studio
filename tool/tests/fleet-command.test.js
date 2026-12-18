@@ -54,7 +54,7 @@ const deps = {
 
 /** Jason's Dropbox word, given at `at` (NOW unless a test gives another), written into the made-up BRIMM Video as dropbox-word.js
     writes it: so that a test that pins the whole report reads it with no note (the plan's ruling F3: the test's own clock). */
-const giveWord = (at = "2026-12-08T12:00:00Z") => {
+const giveWord = (at = new Date(NOW).toISOString()) => {
   mkdirSync(join(root, ".studio-checks"), { recursive: true });
   writeFileSync(wordFile(root), `${JSON.stringify({ version: 1, given: true, aiOff: true, onlySallieAndJason: true, at }, null, 2)}\n`);
 };
@@ -266,6 +266,18 @@ describe("fleet.js's report", () => {
     rmSync(join(root, ".studio-checks"), { recursive: true });
     giveWord();
     assert.equal(await noteOf(), "Build 6 waits for: the day after it was published (from 2026-12-08T13).");
+  });
+  it("brings a placeholder word down before it reads it", async () => {
+    const args = ["--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")];
+    giveWord();
+    let down = false;
+    const asked = [];
+    const placeholder = { ...deps, isWhole: (p) => p !== wordFile(root) || down, readThrough: async (p) => { asked.push(p); down = true; } };
+    assert.equal((await command(args, placeholder)).text.split("\n")[2], "Build 6 waits for: the day after it was published (from 2026-12-08T13).");
+    assert.deepEqual(asked, [wordFile(root)]);
+    // One that cannot be brought down reads as not given, and the report is still made.
+    const refused = { ...deps, isWhole: (p) => p !== wordFile(root), readThrough: async () => { throw new Error("timed out"); } };
+    assert.equal((await command(args, refused)).text.split("\n")[2], WORD_WORDS.noteNone);
   });
   it("never carries the word's note in --json or canary, which give what they gave before it", async () => {
     const args = ["--releases", rel, "--root", root, "--appcast", join(rel, "appcast.xml")];

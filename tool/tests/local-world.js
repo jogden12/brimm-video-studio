@@ -8,7 +8,7 @@ import { LOCAL_VERSION, readEpisode, recordFile, recordText } from "../episode.j
 import { importEpisodes, readPendingAt } from "../filing.js";
 import { episodeFilesFolder, settingsFile, workFolder, writeSettings } from "../settings.js";
 import { filePlace } from "../where.js";
-import { FOLDER, ID, reread } from "./episodes.js";
+import { FOLDER, ID, reread, takeWord } from "./episodes.js";
 import { exportOf, whisper } from "./exports-world.js";
 import { guideWorld } from "./guide-world.js";
 
@@ -43,9 +43,11 @@ export function makeLocal(w) {
 }
 
 /** A raw video or an iPhone clip kept on this Mac, with the exports of its HyperFrames projects in Downloads, and finish asked with a yes.
-    `before(w)`, when given, runs once it is kept on this Mac and before its exports and the yes (L3: its recording moved into Original files first). */
-export async function localExported(kind = "raw", { before, ...opts } = {}) {
+    `before(w)`, when given, runs once it is kept on this Mac and before its exports and the yes (L3: its recording moved into Original files first).
+    Jason's Dropbox word is given at the world's clock (episodes.js setup) unless `word` is "none" (L3, Task 8). */
+export async function localExported(kind = "raw", { before, word = "given", ...opts } = {}) {
   const w = guideWorld({ kind, projects: kind === "raw" ? ["main", "reel 2"] : ["main"], programs: { WHISPER: whisper() }, ...opts });
+  if (word === "none") takeWord(w.t.root);
   makeLocal(w);
   if (before) {
     before(w);

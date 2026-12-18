@@ -21,7 +21,10 @@ import * as filing from "../filing.js";
 import { logTo } from "../filing.js";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { setup } from "./episodes.js";
+import { giveWord, setup, takeWord } from "./episodes.js";
+import { ORIGINALS_WAIT, readAccess, writeAccess } from "../access.js";
+import { wordFile } from "../dropbox-word.js";
+import { episodesFolder } from "../settings.js";
 import { agentRun, finishRun, localExported, makeLocal } from "./local-world.js";
 import { finishedWorld } from "./reels-world.js";
 import { on, seeing } from "./checking-world.js";
@@ -383,6 +386,9 @@ describe("L6: the move", () => {
         assert.equal(textOf(recordFile(found.folder, 3)), recordText(rec3));
         assert.equal(reread(found).rev, 4);
         assert.ok(reread(found).local.original);
+        // Its line, by the label alone, is said; Dropbox's own lines, which name the file and its folder, are not.
+        assert.equal(count(t, "an episode (3fa9c1): its record 0003.json was lost in Dropbox, so it is put back from its copy on this Mac."), 1, t.logs.join("\n"));
+        for (const line of t.logs) assert.ok(!line.includes(FOLDER) && !line.includes("Pricing talk"), line);
       } else {
         assert.equal(reread(found).rev, 2);
         assert.equal(existsSync(originalOf(found)), false);
@@ -1414,7 +1420,8 @@ describe("L6b: the copy in Original files made online-only", () => {
   });
 
   it("a copy that cannot be made online-only is logged, and the check is still done", () => {
-    for (const [onlineOnly, why] of [[() => false, "no answer"], [(path, said) => { said("NSCocoaErrorDomain 256"); return false; }, "NSCocoaErrorDomain 256"], [() => { throw new Error("x"); }, "x"]]) {
+    // A throw is said by its code, never its message, which may name the file.
+    for (const [onlineOnly, why] of [[() => false, "no answer"], [(path, said) => { said("NSCocoaErrorDomain 256"); return false; }, "NSCocoaErrorDomain 256"], [(path) => { throw new Error(`${path} is in use`); }, "an error"], [(path) => { throw Object.assign(new Error(`${path} is in use`), { code: "EBUSY" }); }, "EBUSY"]]) {
       const t = world();
       const found = local(t);
       moveIt(t, found);
@@ -1570,6 +1577,18 @@ describe("L3: the run's start owes what a hand-off or an import missed (oweMissi
     v.done();
   });
 
+  it("the run's start owes the release of a part whose words matched a session, once its plan's video is handed off", () => {
+    const t = world();
+    const a = part(t, 1, { match: SESSION_ID });
+    assert.equal(reread(a).answer.match, SESSION_ID);
+    const plan = planMade(t, [a]);
+    startMark(t.home, FROM);
+    assert.deepEqual(runStart(t), { owed: [], released: [a.id] });
+    const p = pendingOf(t, a.id);
+    assert.deepEqual([p.stage, p.owed, p.of], ["release", true, { id: PLAN_ID, name: plan.name }]);
+    t.done();
+  });
+
   it("the run's start owes nothing for a session handed off before L3", () => {
     const t = world();
     const s = session(t);
@@ -1711,6 +1730,34 @@ describe("L3: a session's original stays online-only on the other Macs (keepOthe
     t.done();
   });
 
+  it("a look at the other versions that fails is made once in a call, not again for each record", () => {
+    const t = world();
+    // Two videos on the MacBook that are no session themselves: each asks whether it is held beside one.
+    kept(t, { id: "e-20261014-cccccc", name: "2026-10-14 One talk (MacBook)", stem: "One talk" });
+    kept(t, { id: "e-20261014-dddddd", name: "2026-10-14 Two talk (MacBook)", stem: "Two talk" });
+    const real = fs.readdirSync;
+    let lists = 0;
+    let refused = 0;
+    fs.readdirSync = (path, ...rest) => {
+      if (String(path) === episodesFolder(t.root) && (lists += 1) > 1) {
+        refused += 1;
+        throw Object.assign(new Error(`${path}: refused`), { code: "EIO" });
+      }
+      return real(path, ...rest);
+    };
+    syncBuiltinESMExports();
+    let done;
+    try {
+      done = keep(t, { onlineOnly: () => assert.fail("nothing is asked") });
+    } finally {
+      fs.readdirSync = real;
+      syncBuiltinESMExports();
+    }
+    assert.deepEqual(done, { asked: 0 });
+    assert.equal(refused, 1, t.logs.join("\n"));
+    t.done();
+  });
+
   it("is asked at the run's start, and a copy that cannot be looked at there is logged by the label", async () => {
     const t = world();
     const s = kept(t, { id: SESSION_ID, name: SESSION_FOLDER, stem: "Coaching call Jane Doe", record: SESSION_ON });
@@ -1720,11 +1767,250 @@ describe("L3: a session's original stays online-only on the other Macs (keepOthe
     const deps = { episode: { root: t.root, machine: STUDIO, home: t.home }, clock: () => t.now(), wait: async () => {}, keepAwake: () => {}, log: (line) => t.logs.push(line), isWhole: () => true, onlineOnly: (path) => { asked.push(path); return true; } };
     await filing.importEpisodes(drop, deps, async () => assert.fail("nothing is waiting"));
     assert.deepEqual(asked, [originalOf(s)]);
+    // The run's start says how many it asked for.
+    assert.equal(count(t, "Recordings in Original files that another Mac took in, asked to stay online-only on this Mac: 1."), 1, t.logs.join("\n"));
     // A copy whose look throws: the run goes on, and its line names the video by its label alone.
     const lines = [];
     await filing.importEpisodes(drop, { ...deps, log: (line) => lines.push(line), isWhole: () => { throw Object.assign(new Error(`${originalOf(s)} is unreadable`), { code: "EIO" }); } }, async () => assert.fail("nothing is waiting"));
     assert.ok(lines.some((l) => l.startsWith(`${nameIn(s.record)}: its recording in Original files could not be made online-only on this Mac`)), lines.join("\n"));
     for (const line of lines) assert.ok(!line.includes("Coaching call"), line);
+    t.done();
+  });
+});
+
+describe("L3: the upload waits for Jason's word and for Dropbox, with one notice (Task 8)", () => {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  /** The line a check says while the word is not current, and while BRIMM Video's folder is gone: by the label, ending so. */
+  const WORD_LINE = ": its recording stays on this Mac for now: Jason's check of Dropbox is not current. It is looked at again at the next run.";
+  const GONE_LINE = ": its recording stays on this Mac for now: BRIMM Video's folder in Dropbox can't be found. It is looked at again later.";
+  const said = (t, end) => t.logs.filter((l) => l.endsWith(end)).length;
+  const told = (t) => readAccess(t.home).told.originals;
+  /** The launch agent's run on world() `t`, at its clock: the run's start, its checks and its loop, with nothing in its drop folder. The flag says
+      uploaded, so a copy made is put away in the run. */
+  const runOf = async (t, over = {}) => {
+    const drop = join(t.dir, "a drop folder of this test");
+    mkdirSync(drop, { recursive: true });
+    let now = t.now();
+    await filing.importEpisodes(drop, {
+      episode: { root: t.root, machine: STUDIO, home: t.home }, clock: () => now, wait: async (ms) => { now += ms; }, keepAwake: () => {},
+      log: (line) => t.logs.push(line), notify: (text) => t.notices.push(text), alive: (pid) => pid === process.pid, clone: t.ctx.deps.clone, sameDisk: () => true,
+      commit: "c709b57", isWhole: () => true, readThrough: async () => {}, uploaded: () => true, onlineOnly: () => true, ...over
+    }, async () => assert.fail("nothing is waiting"));
+    return now;
+  };
+  /** Whatever is in the folder `dir` (none when it is not there), sorted. */
+  const names = (dir) => (existsSync(dir) ? readdirSync(dir).sort() : []);
+  /** What `fn` lists with readdirSync of a path under `under`, while it runs. */
+  const listsUnder = (under, fn) => {
+    const real = fs.readdirSync;
+    const seen = [];
+    fs.readdirSync = (path, ...rest) => {
+      if (String(path).startsWith(under)) seen.push(String(path));
+      return real(path, ...rest);
+    };
+    syncBuiltinESMExports();
+    try {
+      fn();
+    } finally {
+      fs.readdirSync = real;
+      syncBuiltinESMExports();
+    }
+    return seen;
+  };
+
+  for (const [state, make] of [
+    ["none", (t) => takeWord(t.root)],
+    ["lapsed", (t) => giveWord(t.root, t.now() - 91 * DAY_MS)],
+    ["unread", (t) => ({ isWhole: (path) => path !== wordFile(t.root) })],
+    ["conflicted", (t) => writeFileSync(join(dirname(wordFile(t.root)), "dropbox-word (Jason's conflicted copy 2026-10-20).json"), "{}")],
+    ["future", (t) => giveWord(t.root, t.now() + DAY_MS)]
+  ]) {
+    it(`waits for Jason's word: no clone, one notice, the pending kept (${state})`, async () => {
+      const t = world();
+      const found = local(t, { handoff: false });
+      oweUpload(t, found);
+      const over = make(t) || {};
+      const clones = t.clones.length;
+      for (let run = 0; run < 3; run += 1) {
+        look(t, depsOf(t, over));
+        t.advance(LATE_CHECK_MS);
+      }
+      assert.deepEqual(t.notices, [ORIGINALS_WAIT.word]);
+      assert.equal(t.clones.length, clones);
+      assert.equal(existsSync(join(found.folder, "Original files")), false);
+      assert.equal(reread(found).rev, found.record.rev);
+      const p = pendingOf(t);
+      assert.deepEqual([p.stage, p.owed, p.problem, p.nextLook], ["upload", true, undefined, undefined]);
+      assert.ok(Number.isFinite(p.lookUntil) && p.lookUntil < t.now(), JSON.stringify(p));
+      assert.equal(said(t, WORD_LINE), 3, t.logs.join("\n"));
+      assert.deepEqual(t.logs.filter((l) => l.endsWith(WORD_LINE)), Array(3).fill(`${SHOWN}${WORD_LINE}`));
+      assert.equal(told(t).key, "word");
+      // Given now: the next run's start clones it, and the notice's mark is taken away.
+      takeWord(t.root);
+      giveWord(t.root, t.now());
+      await runOf(t);
+      assert.equal(textOf(originalOf(found)), RECORDING);
+      assert.equal(told(t), undefined);
+      assert.deepEqual(t.notices, [ORIGINALS_WAIT.word]);
+      t.done();
+    });
+  }
+
+  it("posts one notice when Dropbox is gone before the check, and makes no folder", () => {
+    const t = world();
+    const found = local(t, { handoff: false });
+    oweUpload(t, found);
+    rmSync(t.root, { recursive: true, force: true });
+    const listed = listsUnder(t.root, () => {
+      look(t, depsOf(t));
+      t.advance(WAIT_LOOK_MS);
+      look(t, depsOf(t));
+    });
+    assert.deepEqual(t.notices, [ORIGINALS_WAIT.gone]);
+    assert.equal(existsSync(t.root), false, "no BRIMM Video, Episodes or Original files folder is made");
+    // Step 1's look at Episodes is never reached.
+    assert.deepEqual(listed, []);
+    const p = pendingOf(t);
+    assert.deepEqual([p.stage, p.owed, p.problem, p.nextLook], ["upload", true, undefined, t.now() + WAIT_LOOK_MS]);
+    assert.ok(Number.isFinite(p.lookUntil));
+    assert.deepEqual(t.logs.filter((l) => l.endsWith(GONE_LINE)), Array(2).fill(`Video of 14 Oct, 09:00 (Mac Studio)${GONE_LINE}`));
+    assert.equal(told(t).key, "gone");
+    t.done();
+  });
+
+  it("makes no folder when Dropbox has gone between the look and the clone", () => {
+    const t = world();
+    const found = local(t, { handoff: false });
+    oweUpload(t, found);
+    const there = names(t.dir);
+    // Dropbox signs out once step 1 has looked at Episodes: BRIMM Video's folder goes with it.
+    let seen = false;
+    const real = fs.readdirSync;
+    fs.readdirSync = (path, ...rest) => {
+      if (String(path) === episodesFolder(t.root)) seen = true;
+      return real(path, ...rest);
+    };
+    syncBuiltinESMExports();
+    try {
+      look(t, depsOf(t, { rootGone: (root) => {
+        if (!seen) return false;
+        rmSync(root, { recursive: true, force: true });
+        return true;
+      } }));
+    } finally {
+      fs.readdirSync = real;
+      syncBuiltinESMExports();
+    }
+    assert.ok(seen, "step 1 looked at Episodes");
+    assert.ok(there.includes("BRIMM Video"));
+    assert.deepEqual(names(t.dir), there.filter((n) => n !== "BRIMM Video"), "nothing is made under BRIMM Video's parent");
+    const p = pendingOf(t);
+    assert.deepEqual([p.stage, p.owed, p.problem], ["upload", true, undefined]);
+    assert.deepEqual(t.notices, [ORIGINALS_WAIT.gone]);
+    assert.equal(existsSync(join(found.video, FILE)), true);
+    t.done();
+  });
+
+  it("takes the clone away when Dropbox goes before the record write", () => {
+    const t = world();
+    const found = local(t, { handoff: false });
+    oweUpload(t, found);
+    const records = names(join(found.folder, "record"));
+    // Dropbox is said gone once the clone is made: just before the record is written.
+    look(t, depsOf(t, { rootGone: () => existsSync(originalOf(found)) }));
+    assert.equal(existsSync(originalOf(found)), false, "the clone is taken away");
+    assert.ok(t.clones.some(([, to]) => to === originalOf(found)), "it was made");
+    assert.deepEqual(names(join(found.folder, "record")), records, "no record is written");
+    assert.equal(reread(found).rev, found.record.rev);
+    const p = pendingOf(t);
+    assert.deepEqual([p.stage, p.owed, p.problem], ["upload", true, undefined]);
+    assert.deepEqual(t.notices, [ORIGINALS_WAIT.gone]);
+    assert.equal(existsSync(join(found.video, FILE)), true);
+    t.done();
+  });
+
+  it("says nothing more when the import has just said Dropbox is gone", () => {
+    const t = world();
+    const found = local(t, { handoff: false });
+    oweUpload(t, found);
+    const note = readAccess(t.home);
+    writeAccess(t.home, { ...note, told: { ...note.told, root: { key: "gone", at: t.now() - 1000 } } });
+    rmSync(t.root, { recursive: true, force: true });
+    look(t, depsOf(t));
+    assert.deepEqual(t.notices, []);
+    assert.deepEqual(told(t), { key: "gone", at: t.now() });
+    assert.equal(pendingOf(t).owed, true);
+    t.done();
+  });
+
+  it("clears the mark at a run's start once Dropbox and the word are back", async () => {
+    const t = world();
+    const note = readAccess(t.home);
+    writeAccess(t.home, { ...note, told: { ...note.told, originals: { key: "gone", at: t.now() - 1000 } } });
+    await runOf(t);
+    assert.equal(told(t), undefined);
+    assert.deepEqual(t.notices, []);
+    // The next outage is told.
+    const found = local(t, { handoff: false });
+    oweUpload(t, found);
+    rmSync(t.root, { recursive: true, force: true });
+    look(t, depsOf(t));
+    assert.deepEqual(t.notices, [ORIGINALS_WAIT.gone]);
+    t.done();
+  });
+
+  it("brings the word down once at the run's start", async () => {
+    const t = world();
+    const found = local(t, { handoff: false });
+    oweUpload(t, found);
+    const asked = [];
+    // The word's file is a placeholder on this Mac, and Dropbox does not bring it down: the read is refused.
+    await runOf(t, {
+      isWhole: (path) => path !== wordFile(t.root),
+      readThrough: async (path) => {
+        asked.push(path);
+        throw Object.assign(new Error("timed out"), { code: "ETIMEDOUT" });
+      }
+    });
+    assert.deepEqual(asked, [wordFile(t.root)]);
+    // The run went on: its check was made, and waits for the word.
+    assert.deepEqual(t.notices, [ORIGINALS_WAIT.word]);
+    assert.equal(pendingOf(t).owed, true);
+    t.done();
+  });
+
+  it("a release deletes the Mac's copy while the word has lapsed", () => {
+    const t = world();
+    const found = local(t);
+    moveIt(t, found);
+    giveWord(t.root, t.now() - 91 * DAY_MS);
+    t.advance(LATE_CHECK_MS);
+    look(t, depsOf(t));
+    assert.equal(existsSync(join(found.video, FILE)), false);
+    assert.equal(count(t, TAKEN), 1);
+    assert.equal(pendingOf(t), null);
+    assert.deepEqual(t.notices, []);
+    t.done();
+  });
+
+  it("a put-back waits for the word too", () => {
+    const t = world();
+    const found = local(t);
+    moveIt(t, found);
+    rmSync(originalOf(found));
+    takeWord(t.root);
+    t.advance(LATE_CHECK_MS);
+    look(t, depsOf(t));
+    assert.equal(existsSync(originalOf(found)), false, "nothing is put back");
+    assert.equal(textOf(found.video, FILE), RECORDING);
+    const p = pendingOf(t);
+    assert.deepEqual([p.stage, p.owed, p.problem, p.nextLook], ["release", false, undefined, undefined]);
+    assert.deepEqual(t.notices, [ORIGINALS_WAIT.word]);
+    // Given: the copy is put back.
+    giveWord(t.root, t.now());
+    look(t, depsOf(t, { uploaded: () => null }));
+    assert.equal(textOf(originalOf(found)), RECORDING);
+    assert.equal(told(t), undefined);
     t.done();
   });
 });
