@@ -254,8 +254,31 @@ describe("look: the sheet's lines", () => {
     assert.equal(got.items[2], null);
     for (const i of [0, 1, 3, 4, 5, 6]) assert.equal(got.items[i].seconds, null, String(i));
     assert.equal(got.items[0].name, "a Zoom download of 64 bytes");
-    // Videos are the items whose own file's name is a video's: the Zoom download and the three in Studio's folders.
-    assert.equal(got.videos, 4);
+    // The title counts only videos that can be added (Jason, 18 Dec 2026): every one here is turned away, so none.
+    assert.equal(got.videos, 0);
+    t.done();
+  });
+
+  it("counts in the title only the videos that can be added, a duplicate among them, so the title and the button agree", () => {
+    const t = addWorld();
+    episodeOf(t, { id: "e-20261206-a10006", day: "06", bytes: 1200, seconds: 48 });
+    const talk = t.put("downloads", "Talk.mov");
+    const copy = t.put("desktop", "Spring offer final.mov", 1200);
+    const zoom = t.put("downloads", "GMT20261020-150000_Recording_1920x1080.mp4");
+    const notes = t.put("downloads", "Notes.txt");
+    const waiting = t.put("drop", "Waiting.mov");
+    const gone = join(t.places.downloads, "Gone.mov");
+    const got = look([talk, copy, zoom, notes, waiting, gone], t.ctx);
+    assert.deepEqual(got.lines.map((line) => [line.items, Boolean(line.duplicate), line.refused]), [
+      [[0], false, false],
+      [[2], false, true],
+      [[3], false, true],
+      [[5], false, true],
+      [[1], true, false],
+      [[4], false, true]
+    ]);
+    // Talk.mov and the duplicate, which "Add it anyway" adds; not the Zoom download, the note, the one in the drop folder or the one gone.
+    assert.equal(got.videos, 2);
     t.done();
   });
 
