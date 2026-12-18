@@ -1329,6 +1329,36 @@ func checkAddingShown(_ args: [String]) -> Never {
     emit(addingShown(shown, list: state.list, now: now).map(addingRowValue))
 }
 
+/// adding-count <view> <now> <count|none>: stdin's first line is a JSON list of rows, as adding-rows prints them, and a second, when
+/// there is one, is `edit.js library`'s line. Prints { adding, count }: the rows view `view` draws first at `now` (addingCount), and
+/// its sidebar count with Node's `count` (sidebarCount).
+func checkAddingCount(_ args: [String]) -> Never {
+    let words = exactly(3, args, "adding-count")
+    guard let now = Double(words[1]) else { fail("\"\(words[1])\" is not a time.") }
+    let count: Int?
+    if words[2] == "none" {
+        count = nil
+    } else {
+        guard let given = Int(words[2]) else { fail("\"\(words[2])\" is neither a count nor none.") }
+        count = given
+    }
+    let lines = inputText()
+    guard let first = lines.first, let given = (try? JSONSerialization.jsonObject(with: Data(first.utf8))) as? [[String: Any]] else {
+        fail("adding-count's first line is not a list of rows.")
+    }
+    let rows: [AddingRow] = given.map { object in
+        let f = LineFields(object: object)
+        guard let index = f.int("index"), let name = f.string("name"), let said = f.string("words"), let running = f.bool("running") else {
+            fail("a row is not whole: \(object)")
+        }
+        return AddingRow(index: index, name: name, words: said, key: f.string("key"), running: running, addedAt: f.double("addedAt"))
+    }
+    var state = LibraryState()
+    if lines.count > 1 { state.take(readLibrary(lines[1])) }
+    let adding = addingCount(view: words[0], rows: rows, list: state.list, now: now)
+    emit(["adding": adding, "count": sidebarCount(count, adding: adding) as Any? ?? NSNull()])
+}
+
 /// add-run-code: stdin is add.js add's lines. Prints the code the log gives that run (addRunCode), from the lines that are events.
 func checkAddRunCode(_ args: [String]) -> Never {
     _ = exactly(0, args, "add-run-code")
@@ -1569,6 +1599,7 @@ case "add-request": checkAddRequest(rest)
 case "look-outcome": checkLookOutcome(rest)
 case "adding-rows": checkAddingRows(rest)
 case "adding-shown": checkAddingShown(rest)
+case "adding-count": checkAddingCount(rest)
 case "add-run-code": checkAddRunCode(rest)
 case "add-event": checkAddEvent(rest)
 case "add-command": checkAddCommand(rest)

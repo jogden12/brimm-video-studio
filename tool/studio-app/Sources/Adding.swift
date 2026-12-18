@@ -417,6 +417,20 @@ func addingShown(_ rows: [AddingRow], list: LibraryList?, now: Double) -> [Addin
     }
 }
 
+/// How many rows being added the sidebar's view `view` counts: in In progress and All, where they are drawn first, those shown at
+/// `now` (addingShown), so that the count and the list agree; none in any other view.
+func addingCount(view: String, rows: [AddingRow], list: LibraryList?, now: Double) -> Int {
+    guard view == "progress" || view == "all" else { return 0 }
+    return addingShown(rows, list: list, now: now).count
+}
+
+/// A sidebar view's count: Node's `count` and the rows being added it draws; nil, for no count, only when Node gives none and no row
+/// is being added there.
+func sidebarCount(_ count: Int?, adding: Int) -> Int? {
+    if count == nil && adding == 0 { return nil }
+    return (count ?? 0) + adding
+}
+
 // MARK: The queue of Adds
 
 /// The Adds she has chosen and their rows (design 5.9): one `add.js add` runs at a time (a second would end 3 for adding.lock), and

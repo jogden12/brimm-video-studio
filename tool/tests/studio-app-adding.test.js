@@ -236,6 +236,26 @@ describe("the Add sheet", { skip: noChecker }, () => {
     assert.deepEqual(ask("add-event", `${JSON.stringify({ event: "failed", index: 0, code: 3, words: "x" })}\n`), [null]);
   });
 
+  it("counts the rows being added in In progress's and All's sidebar counts, as their lists draw them, and nowhere else", () => {
+    const running = (index) => ({ index, name: "a video of 310 MB", words: "", key: null, running: true, addedAt: null });
+    const listed = { index: 2, name: "a video of 1.1 GB", words: "Added", key: "v20261210-0900-b2", running: false, addedAt: 990 };
+    const rows = JSON.stringify([running(0), running(1), listed]);
+    /** The sidebar count of `view`, whose own count is `count`, with the rows and layout A's list. */
+    const counted = (view, count, withList = true) =>
+      ask("adding-count", withList ? `${rows}\n${libraryLine("layout-a.json")}\n` : `${rows}\n`, [view, "1000", count]);
+    // Two running rows add two to In progress and All; the added row the list already holds adds nothing.
+    assert.deepEqual(counted("progress", "4"), { adding: 2, count: 6 });
+    assert.deepEqual(counted("all", "58"), { adding: 2, count: 60 });
+    // Until the list holds it, the added row is drawn, and so counted.
+    assert.deepEqual(counted("progress", "4", false), { adding: 3, count: 7 });
+    // Other views draw no adding rows, and their counts are Node's.
+    assert.deepEqual(counted("waiting", "3"), { adding: 0, count: 3 });
+    assert.deepEqual(counted("waiting", "none"), { adding: 0, count: null });
+    // A view with no count of its own shows the adding rows' alone.
+    assert.deepEqual(counted("all", "none"), { adding: 2, count: 2 });
+    assert.deepEqual(ask("adding-count", "[]\n", ["all", "1000", "none"]), { adding: 0, count: null });
+  });
+
   describe("the rows as add.js's events come (Task 16)", () => {
     const EVENTS = () => readFileSync(join(FIXTURES, "events.jsonl"), "utf8").trim().split("\n");
     /** The rows shown at `now` after the rows the sheet made with `args`, then each of `lines` in turn, the events taken at 1000. */

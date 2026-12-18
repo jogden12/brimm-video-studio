@@ -1040,6 +1040,15 @@ describe("the window's code", () => {
     assert.match(model, /LibraryLog\.added\(seconds: clock - addBegan, code: addRunCode\(adds\.events\), status: Int\(status\)\)/);
   });
 
+  it("counts the rows being added in the sidebar as the list draws them (final review, tests-ux-6)", () => {
+    const views = codeOf(swiftSource("LibraryViews.swift"));
+    const entry = topLevel(views, "private struct SidebarEntry");
+    assert.match(entry, /sidebarCount\(view\.count, adding: addingCount\(view: view\.id, rows: model\.adding, list: model\.libraryState\.list, now: /);
+    assert.match(entry, /if let count \{/);
+    assert.match(entry, /\.accessibilityValue\(count\.map\(String\.init\) \?\? ""\)/);
+    assert.doesNotMatch(entry, /view\.count\.map|if let count = view\.count/);
+  });
+
   it("draws the rows being added first in In progress and All, each with a plain tile, its name, its words and Stop adding while running (plan L2 Task 16)", () => {
     const views = codeOf(swiftSource("LibraryViews.swift"));
     const list = topLevel(views, "struct LibraryListPane");

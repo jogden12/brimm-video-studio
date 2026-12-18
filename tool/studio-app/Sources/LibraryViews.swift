@@ -208,18 +208,19 @@ struct LibrarySidebar: View {
     }
 }
 
-/// One view of the sidebar: its words and, at the right, its count.
+/// One view of the sidebar: its words and, at the right, its count, with the rows being added that its list draws first.
 private struct SidebarEntry: View {
     @ObservedObject var model: AppModel
     let view: LibraryView
 
     var body: some View {
         let chosen = model.chosenView == view.id
+        let count = sidebarCount(view.count, adding: addingCount(view: view.id, rows: model.adding, list: model.libraryState.list, now: Date().timeIntervalSinceReferenceDate))
         Button(action: { model.choose(view: view.id) }) {
             HStack(spacing: 8) {
                 Text(view.words).font(LibraryFont.ui).lineLimit(1)
                 Spacer(minLength: 4)
-                if let count = view.count {
+                if let count {
                     Text(String(count)).font(LibraryFont.small).foregroundColor(chosen ? Brand.text : Brand.muted)
                 }
             }
@@ -232,7 +233,7 @@ private struct SidebarEntry: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(view.words)
-        .accessibilityValue(view.count.map(String.init) ?? "")
+        .accessibilityValue(count.map(String.init) ?? "")
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .modifier(TellsFocus(model: model))
     }
