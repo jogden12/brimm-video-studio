@@ -733,7 +733,11 @@ async function workOn(file, deps) {
           log(`${shown}: its earlier hold as a copy could not be taken away (${plain(String(e.code || e.message))}).`);
         }
       }
-      const match = mark ? null : matchingEpisode({ root: episode.root, bytes: statSync(file).size, seconds: facts.duration });
+      // Every record is read, as holdingEpisode reads one on every run: an episode keeps its older records as its history, and on a Mac where
+      // Dropbox keeps files online only those stay placeholders, so a folder set aside for one would hide nearly every episode, and a renamed
+      // copy would become a second video. Only the interactive look (add.js) has a reason not to bring a record down. This Mac's whole check
+      // (`whole`) is for the dropped video alone.
+      const match = mark ? null : matchingEpisode({ root: episode.root, bytes: statSync(file).size, seconds: facts.duration, whole: () => true });
       if (match && !match.unknown) {
         const held = holdWords({ name: match.name, record: match.record }, { local: Boolean(episode.local) });
         progress.drop();

@@ -5,7 +5,7 @@
 import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { chmodSync, constants as fsConstants, copyFileSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
+import { chmodSync, constants as fsConstants, copyFileSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -3564,6 +3564,46 @@ describe("an episode filed on a Mac with a drop folder of its own (Phase 3, L3)"
     assert.deepEqual([r.ok, r.name, r.folder], [true, RENAMED, undefined], t.logs.join("\n"));
     assert.match(r.held, HELD);
     assert.deepEqual([t.folders(), namesOf(t.drop)], [[FOLDER], [RENAMED]]);
+    t.done();
+  });
+  /** Give the imported episode a second record, rev 2, so that its first stays as its history, as every episode with more than one record keeps
+      it: its folder. */
+  const twoRecords = (t) => {
+    const folder = join(t.episodes, FOLDER);
+    writeFileSync(recordFile(folder, 2), JSON.stringify({ ...t.record(), rev: 2 }, null, 2) + "\n");
+    assert.equal(t.record().rev, 2);
+    return folder;
+  };
+  it("holds a renamed copy of an episode whose older record is not on this Mac, as Dropbox keeps it online only", async () => {
+    // The older record's file is one this Mac's whole check cannot say is here (a link to nothing stands in for Dropbox's placeholder,
+    // which stat cannot give whole either); the newer one, which every read of the episode reads, is whole.
+    const { t } = await imported();
+    const folder = twoRecords(t);
+    rmSync(recordFile(folder, 1));
+    symlinkSync(join(t.home, "not here"), recordFile(folder, 1));
+    const [r] = await uneditedFolder(t.drop, t.deps);
+    assert.deepEqual([r.ok, r.name, r.folder], [true, RENAMED, undefined], t.logs.join("\n"));
+    assert.match(r.held, HELD);
+    assert.deepEqual([t.folders(), namesOf(t.drop)], [[FOLDER], [RENAMED]]);
+    t.done();
+  });
+  it("reads every record of Episodes to find a copy, whatever this Mac's whole check says of them: the import sets no folder aside", async () => {
+    // Only the interactive look (add.js) has a reason not to bring a record down; the background import reads records as holdingEpisode does.
+    const { t } = await imported();
+    const folder = twoRecords(t);
+    const asked = [];
+    const whole = t.deps.isWhole;
+    t.deps.isWhole = (path) => {
+      if (path.startsWith(`${folder}/`)) {
+        asked.push(path);
+        return false;
+      }
+      return whole ? whole(path) : true;
+    };
+    const [r] = await uneditedFolder(t.drop, t.deps);
+    assert.deepEqual([r.ok, r.name, r.folder], [true, RENAMED, undefined], t.logs.join("\n"));
+    assert.match(r.held, HELD);
+    assert.deepEqual([asked, t.folders()], [[], [FOLDER]]);
     t.done();
   });
   it("imports a marked copy once, and spends the mark", async () => {
