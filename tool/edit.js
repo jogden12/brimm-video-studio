@@ -7105,6 +7105,10 @@ function guideDrops(ctx, access = null, skip = undefined) {
       const blocked = state === "arriving" && mac === ctx.machine && blocking && (!unseenNames || unseenNames.has(video));
       if (blocked) state = "blocked";
       if (state !== "retry") {
+        // A copy of a video Episodes holds is left out, as the import leaves it: one under its own name by its episode, and one found by its
+        // size and length whatever its name by the import's hold of it (`duplicate`, spec 5.9), which `mine` keeps only at its own size. A
+        // Zoom download's hold is no copy's, and keeps its row. The drop folder's box (dropWaiting) still counts the file.
+        if (mine.some(({ status }) => status.duplicate === true && importState(status, now) === "held")) continue;
         const holding = holdingEpisode({ root: ctx.root, video, bytes: found.size, skip });
         if (holding && !holding.unknown) continue;
       }
