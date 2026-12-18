@@ -169,9 +169,9 @@ enum LibraryLog {
     }
 
     /// A `settings.js show` on the development Mac that did not give the checkout (design 5.5): its exit status (-1 when it could not be
-    /// run). That look, and every run until a later look learns it, uses the app's own copy.
+    /// run). That look, and every run until a later look learns it, runs nothing: never the app's own copy (studioCommand).
     static func unlearned(status: Int) {
-        libraryLogger.log("checkout not learned: the app's own copy runs, exit \(status, privacy: .public)")
+        libraryLogger.log("checkout not learned: nothing runs, exit \(status, privacy: .public)")
     }
 
     /// One run of a row's command, named by runVerb: how long it took, its reply's code (-1 for no reply) and node's exit status.
