@@ -3,14 +3,20 @@
 // (episodes.js setup); nothing here touches the real home, Downloads or Dropbox.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { contextFor, episodeAtForTest } from "../edit.js";
 import { recordFile } from "../episode.js";
 import { linksOf } from "../finish.js";
-import { episodeFolders, recordFilesIn, sessionHoldOf } from "../duplicates.js";
+import { MARK_MS, SAME_SECONDS, addAnywayFile, episodeFolders, markOf, matchingEpisode, recordFilesIn, sessionHoldOf, spendMark, writeMark } from "../duplicates.js";
+import { dropKey } from "../drop-key.js";
+import { settingsFile } from "../settings.js";
+import { watched } from "./watched-fs.js";
 import { setup, episodeAs } from "./episodes.js";
 import { idOf, manyVideos } from "./library-world.js";
+
+/** The approval list of the library's lines, which Jason approves word for word. */
+const WORDS = JSON.parse(readFileSync(new URL("./fixtures/library-words.json", import.meta.url), "utf8"));
 
 const ANSWERED = { state: "answered", guess: null, seen: "", came: "camera", by: "Mac Studio", on: "Mac Studio", at: "2026-10-20T08:00:00-05:00", private: "no" };
 const MARK = { marked: "2026-10-20T08:00:00-05:00", on: "Mac Studio", teachings: null, cleared: null };
@@ -125,5 +131,154 @@ describe("duplicates.js is a leaf", () => {
     const leaves = ["./episode.js", "./dropbox.js", "./settings.js", "./gate.js", "./drop-key.js"];
     assert.deepEqual(own.filter((at) => !leaves.includes(at)), []);
     assert.deepEqual(from(source("drop-key.js")), ["node:crypto"]);
+  });
+});
+
+/** A video as the import's record gives one: a file of `bytes` bytes that runs `seconds` seconds. */
+const videoOf = (bytes, seconds, file = "Talk.mov") => ({ file, bytes, seconds, created: "2026-10-21T09:00:00-05:00" });
+
+describe("matchingEpisode: a copy of a video already in Episodes", () => {
+  it("matches a renamed copy by size and length", () => {
+    const t = setup();
+    const one = episodeAs(t, { id: "e-20261021-a1a1a1", name: "2026-10-21 Talk (Mac Studio)", record: { video: videoOf(1000, 48.2) } });
+    episodeAs(t, { id: "e-20261021-b2b2b2", name: "2026-10-21 Other (Mac Studio)", record: { video: videoOf(2000, 48.2, "Other.mov") } });
+    const found = matchingEpisode({ root: t.root, bytes: 1000, seconds: 48.25 });
+    assert.equal(found.name, one.name);
+    assert.equal(found.folder, one.folder);
+    assert.equal(found.record.id, one.record.id);
+    assert.deepEqual(found.twins, []);
+    assert.equal(SAME_SECONDS, 0.1);
+    // A length more than a tenth of a second off, or one byte more, is another video.
+    assert.equal(matchingEpisode({ root: t.root, bytes: 1000, seconds: 48.4 }), null);
+    assert.equal(matchingEpisode({ root: t.root, bytes: 1001, seconds: 48.2 }), null);
+    t.done();
+  });
+
+  it("matches by size alone when the length is not known", () => {
+    const t = setup();
+    const one = episodeAs(t, { id: "e-20261021-a1a1a1", name: "2026-10-21 Talk (Mac Studio)", record: { video: videoOf(1000, 48.2) } });
+    assert.equal(matchingEpisode({ root: t.root, bytes: 1000, seconds: null }).name, one.name);
+    assert.equal(matchingEpisode({ root: t.root, bytes: 999, seconds: null }), null);
+    t.done();
+  });
+
+  it("never matches a plan", () => {
+    const t = setup();
+    episodeAs(t, { id: "e-20261021-a1a1a1", name: "2026-10-21 A plan (Mac Studio)", record: { video: null } });
+    assert.equal(matchingEpisode({ root: t.root, bytes: 1, seconds: null }), null);
+    assert.equal(matchingEpisode({ root: t.root, bytes: 1, seconds: 10 }), null);
+    t.done();
+  });
+
+  it("gives null when there is no Episodes folder", () => {
+    const t = setup();
+    assert.equal(matchingEpisode({ root: join(t.dir, "nowhere"), bytes: 1000, seconds: null }), null);
+    t.done();
+  });
+
+  it("reads no record that is not whole, and says unknown", async () => {
+    const t = setup();
+    episodeAs(t, { id: "e-20261021-b2b2b2", name: "2026-10-21 Other (Mac Studio)", record: { video: videoOf(2000, 30) } });
+    const arriving = episodeAs(t, { id: "e-20261021-a1a1a1", name: "2026-10-21 ZZCLIENTZZ arriving (Mac Studio)", record: { video: videoOf(1000, 48.2) } });
+    const asked = [];
+    const whole = (path) => (asked.push(path), !path.startsWith(arriving.folder));
+    const { result, calls } = await watched(() => matchingEpisode({ root: t.root, bytes: 1000, seconds: 48.2, whole }), { names: ["readFileSync", "openSync"] });
+    assert.deepEqual(result, { unknown: true });
+    assert.ok(asked.includes(recordFile(arriving.folder, 1)), "its record file is asked of");
+    assert.deepEqual(calls.filter((c) => c.path.startsWith(arriving.folder)), []);
+    assert.ok(calls.some((c) => c.path.startsWith(join(t.root, "Episodes", "2026-10-21 Other (Mac Studio)"))), "the whole folder is read");
+    // A match elsewhere is still a match, and it names the folder set aside, as the library's pass does.
+    const found = matchingEpisode({ root: t.root, bytes: 2000, seconds: 30, whole });
+    assert.equal(found.name, "2026-10-21 Other (Mac Studio)");
+    assert.deepEqual([...found.skip], [arriving.name]);
+    // Once its record is whole, it is read and matched.
+    assert.equal(matchingEpisode({ root: t.root, bytes: 1000, seconds: 48.2, whole: () => true }).name, arriving.name);
+    t.done();
+  });
+
+  it("names the gated copy first, and gives the twins", () => {
+    const t = setup();
+    const one = episodeAs(t, { id: "e-20261021-a1a1a1", name: "2026-10-21 A ZZCLIENTZZ (Mac Studio)", record: { video: videoOf(1000, 48.2) } });
+    // Dropbox kept a conflicted copy of its record, in which she answered it a session.
+    writeFileSync(join(one.folder, "record", "0001 (Sallie's laptop's conflicted copy 2026-10-21).json"), JSON.stringify({ ...one.record, ...SESSION, video: videoOf(1000, 48.2) }));
+    // A copy of the whole folder made by hand: the same video, the same id.
+    const hand = join(t.root, "Episodes", "2026-10-21 B hand copy (Mac Studio)");
+    cpSync(one.folder, hand, { recursive: true });
+    episodeAs(t, { id: "e-20261021-c3c3c3", name: "2026-10-21 C another (Mac Studio)", record: { video: videoOf(5000, 12) } });
+    const found = matchingEpisode({ root: t.root, bytes: 1000, seconds: 48.2 });
+    assert.equal(found.name, one.name);
+    assert.equal(found.record.kind, "session");
+    assert.equal(found.record.id, one.record.id);
+    assert.deepEqual(found.twins, ["2026-10-21 B hand copy (Mac Studio)"]);
+    // What the library's name for it needs: the folder's records (its record in force and the copy), and no newer brimm-video's.
+    assert.ok(found.records.length >= 2);
+    assert.ok(found.records.some((r) => r.kind === "session"));
+    assert.equal(found.newer, null);
+    assert.deepEqual([...found.skip], []);
+    t.done();
+  });
+
+  it("keeps a mark for a day, by the file's device and inode, and spends it once", () => {
+    const t = setup();
+    const drop = join(t.dir, "Drop");
+    mkdirSync(drop, { recursive: true });
+    const file = join(drop, "ZZCLIENTZZ talk.mov");
+    writeFileSync(file, "a video");
+    const key = dropKey(statSync(file));
+    const now = Date.parse("2026-12-17T10:00:00-05:00");
+    assert.equal(MARK_MS, 86400000);
+    assert.equal(addAnywayFile(t.home), join(dirname(settingsFile(t.home)), "add-anyway.json"));
+    assert.equal(markOf(t.home, file, { now }), null, "no mark before one is written");
+    writeMark(t.home, key, { now });
+    assert.equal(markOf(t.home, file, { now: now + 3600000 }), key);
+    // The same file under another name is the same file.
+    const renamed = join(drop, "Talk 2.mov");
+    renameSync(file, renamed);
+    assert.equal(markOf(t.home, renamed, { now: now + 3600000 }), key);
+    assert.equal(markOf(t.home, renamed, { now: now + 25 * 3600000 }), null, "a mark lapses after a day");
+    // The file is written whole, and holds no path or name: only keys and times.
+    const text = readFileSync(addAnywayFile(t.home), "utf8");
+    assert.deepEqual(JSON.parse(text), { version: 1, marks: [{ key, at: now }] });
+    for (const told of ["ZZCLIENTZZ", "talk", "Talk", drop, t.home]) assert.ok(!text.includes(told), `the marks file holds no "${told}"`);
+    assert.ok(!existsSync(`${addAnywayFile(t.home)}.writing`));
+    spendMark(t.home, key);
+    assert.equal(markOf(t.home, renamed, { now: now + 3600000 }), null, "a mark is spent once");
+    assert.deepEqual(JSON.parse(readFileSync(addAnywayFile(t.home), "utf8")), { version: 1, marks: [] });
+    // A file that is not there has no mark.
+    assert.equal(markOf(t.home, join(drop, "gone.mov"), { now }), null);
+    t.done();
+  });
+
+  it("drops marks older than a day when it writes one", () => {
+    const t = setup();
+    const now = Date.parse("2026-12-17T10:00:00-05:00");
+    writeMark(t.home, "aaaaaaaaaaaa", { now });
+    writeMark(t.home, "bbbbbbbbbbbb", { now: now + 3600000 });
+    writeMark(t.home, "cccccccccccc", { now: now + 25 * 3600000 });
+    assert.deepEqual(JSON.parse(readFileSync(addAnywayFile(t.home), "utf8")).marks.map((m) => m.key), ["bbbbbbbbbbbb", "cccccccccccc"]);
+    // A mark written again for the same key is held once, from the later time.
+    writeMark(t.home, "cccccccccccc", { now: now + 26 * 3600000 });
+    assert.deepEqual(JSON.parse(readFileSync(addAnywayFile(t.home), "utf8")).marks, [{ key: "bbbbbbbbbbbb", at: now + 3600000 }, { key: "cccccccccccc", at: now + 26 * 3600000 }]);
+    // A marks file that cannot be read holds no mark, and the next mark is written over it whole.
+    writeFileSync(addAnywayFile(t.home), "not json");
+    writeMark(t.home, "dddddddddddd", { now });
+    assert.deepEqual(JSON.parse(readFileSync(addAnywayFile(t.home), "utf8")), { version: 1, marks: [{ key: "dddddddddddd", at: now }] });
+    t.done();
+  });
+});
+
+describe("the approval list's lines for L2", () => {
+  it("lists every pending line in a section, once", () => {
+    assert.equal(WORDS.status, "L1 approved by Jason word for word, 17 Dec 2026; the lines in pending await his word");
+    assert.ok(Array.isArray(WORDS.add) && WORDS.add.length > 0, "the list has an add section");
+    assert.ok(Array.isArray(WORDS.pending) && WORDS.pending.length > 0, "the list has a pending section");
+    assert.equal(new Set(WORDS.pending).size, WORDS.pending.length, "pending lists no line twice");
+    // A line said by two speakers (a ruling of the plan's pre-flight, F11) may sit in two sections; each is in one at least.
+    const sections = ["engine", "window", "add", "replies"];
+    for (const line of WORDS.pending) assert.ok(sections.some((s) => (WORDS[s] || []).includes(line)), `"${line}" is in a section`);
+    // Every add line awaits his word.
+    for (const line of WORDS.add) assert.ok(WORDS.pending.includes(line), `"${line}" is pending`);
+    assert.equal(new Set(WORDS.add).size, WORDS.add.length, "each add line once");
+    assert.ok(!WORDS.add.some((w) => /undefined|NaN|^\s|\s$|\s{2}/.test(w)));
   });
 });
