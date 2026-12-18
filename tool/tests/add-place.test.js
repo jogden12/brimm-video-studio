@@ -159,8 +159,8 @@ describe("ADD_WORDS: every line add.js can say", () => {
     // lookFailed's settings and internal are one line, so the lines are compared as sets.
     const lines = said(ADD_WORDS);
     assert.deepEqual([...new Set(lines)].sort(), [...new Set(WORDS.add)].sort());
-    // Jason approved every one word for word (18 Dec 2026): none is pending.
-    assert.equal("pending" in WORDS, false);
+    // Jason approved every one word for word (18 Dec 2026): none is pending again (plan L3, Task 0).
+    assert.ok(!(WORDS.pending ?? []).some((line) => WORDS.add.includes(line)));
   });
 
   it("gives each place its line, its Move, and each failure its words", () => {
