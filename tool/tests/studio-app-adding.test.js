@@ -287,6 +287,86 @@ describe("the Add sheet", { skip: noChecker }, () => {
     });
   });
 
+  describe("the queue of Adds: one add.js add at a time (AddingQueue)", () => {
+    const PROGRESS = (index) => JSON.stringify({ event: "progress", index, done: 1, total: 4, words: `Adding · run ${index}` });
+    const DONE = JSON.stringify({ event: "done", added: 0, failed: 0, stopped: false });
+    /** The queue after each of `ops` in turn ("chose", "event <line>", "end", "stop"), every Add made with mixed's sheet. */
+    const queue = (ops) => ask("adding-queue", [lineOf("mixed.json"), ...ops].map((op) => `${op}\n`).join(""), pathArgs(MIXED_PATHS));
+    const rowsOf = (answer) => answer.rows.map((r) => [r.run, r.index, r.words, r.running]);
+
+    it("starts the first Add at once, and queues each Add chosen while one runs", () => {
+      const answer = queue(["chose", "chose", "chose"]);
+      assert.deepEqual(answer.started, [1]);
+      assert.equal(answer.running, 1);
+      assert.deepEqual(answer.queued, [2, 3]);
+      assert.equal(answer.adding, true);
+      // Each run's rows come at once, numbered by the run.
+      assert.deepEqual(rowsOf(answer), [
+        [1, 0, "", true], [1, 1, "", true],
+        [2, 0, "", true], [2, 1, "", true],
+        [3, 0, "", true], [3, 1, "", true]
+      ]);
+    });
+
+    it("gives each event to the running run's rows only, though the runs share their indexes", () => {
+      const answer = queue(["chose", "chose", `event ${PROGRESS(0)}`]);
+      assert.deepEqual(rowsOf(answer), [
+        [1, 0, "Adding · run 0", true], [1, 1, "", true],
+        [2, 0, "", true], [2, 1, "", true]
+      ]);
+    });
+
+    it("starts the next queued run at the running one's end, in order, and its events go to its own rows", () => {
+      const answer = queue(["chose", "chose", "chose", `event ${PROGRESS(1)}`, `event ${DONE}`, "end", `event ${PROGRESS(0)}`]);
+      assert.deepEqual(answer.started, [1, 2]);
+      assert.equal(answer.running, 2);
+      assert.deepEqual(answer.queued, [3]);
+      // Run 1's done ended its rows; run 2's first event went to run 2's row 0, not run 1's.
+      assert.deepEqual(rowsOf(answer), [
+        [1, 0, "Stopped.", false], [1, 1, "Stopped.", false],
+        [2, 0, "Adding · run 0", true], [2, 1, "", true],
+        [3, 0, "", true], [3, 1, "", true]
+      ]);
+      // The last run ends, and nothing is left to add.
+      const done = queue(["chose", "chose", "end", "end"]);
+      assert.deepEqual(done.started, [1, 2]);
+      assert.equal(done.running, null);
+      assert.deepEqual(done.queued, []);
+      assert.equal(done.adding, false);
+    });
+
+    it("drops the queued runs at a stop, whose rows say Stopped., and lets the running run end by add.js", () => {
+      const stopped = queue(["chose", "chose", "chose", "stop"]);
+      assert.deepEqual(stopped.queued, []);
+      assert.equal(stopped.running, 1);
+      assert.equal(stopped.adding, true);
+      assert.deepEqual(rowsOf(stopped), [
+        [1, 0, "", true], [1, 1, "", true],
+        [2, 0, "Stopped.", false], [2, 1, "Stopped.", false],
+        [3, 0, "Stopped.", false], [3, 1, "Stopped.", false]
+      ]);
+      // The running run's end starts nothing, and its rows say Stopped. too.
+      const ended = queue(["chose", "chose", "stop", "end"]);
+      assert.deepEqual(ended.started, [1]);
+      assert.equal(ended.adding, false);
+      assert.ok(ended.rows.every((r) => r.words === "Stopped." && !r.running));
+    });
+
+    it("keeps the rows of earlier runs still running or added under a new Add, and lets a failed or stopped one go", () => {
+      const added = JSON.stringify({ event: "added", index: 0, key: "5e6f7a8b9c0d", words: "Added" });
+      const failed = JSON.stringify({ event: "failed", index: 1, code: "room", words: "Couldn't add it: there isn't room on this Mac." });
+      const answer = queue(["chose", `event ${added}`, `event ${failed}`, "end", "chose"]);
+      assert.deepEqual(rowsOf(answer), [[1, 0, "Added", false], [2, 0, "", true], [2, 1, "", true]]);
+      assert.deepEqual(answer.started, [1, 2]);
+    });
+  });
+
+  it("looks at the drops that waited once each, in the order they came", () => {
+    const flushed = (...paths) => ask("drops-flushed", "", pathArgs(paths));
+    assert.deepEqual(flushed("/a.mov", "/b.mov", "/a.mov", "/c.mov", "/b.mov"), ["/a.mov", "/b.mov", "/c.mov"]);
+    assert.deepEqual(flushed(), []);
+  });
+
   it("gives the log a code of counts and add.js's own failure codes, never its words", () => {
     const code = (lines) => ask("add-run-code", lines.map((line) => `${line}\n`).join(""));
     const events = readFileSync(join(FIXTURES, "events.jsonl"), "utf8").trim().split("\n");

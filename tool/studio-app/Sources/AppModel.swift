@@ -90,22 +90,18 @@ final class AppModel: ObservableObject {
     private var givenUpLooks: [ObjectIdentifier: AddClient] = [:]
     /// add.js add, from its start until its end, kept here since its own callbacks hold it weakly.
     private var adder: AddClient?
-    /// The rows of the videos being added (design 5.9), drawn first in In progress and All: each run's, made at once when Add is
-    /// chosen. An added row goes once the library lists it, or after a minute (addingShown); a failed or stopped one stays until the
-    /// next Add.
-    @Published private(set) var adding: [AddingRow] = []
-    /// The request of each Add chosen while add.js add ran, in order: one runs at a time, and the next starts at the running one's end.
-    private(set) var queuedAdds: [String] = []
-    /// Whether add.js add runs, or waits its turn.
-    var isAdding: Bool { adder != nil || !queuedAdds.isEmpty }
+    /// The Adds she has chosen and their rows (design 5.9, Adding.swift's AddingQueue): one add.js add runs at a time, and each Add
+    /// chosen while one runs waits its turn.
+    @Published private(set) var adds = AddingQueue()
+    /// The rows of the videos being added, drawn first in In progress and All: each run's, made at once when Add is chosen. An added
+    /// row goes once the library lists it, or after a minute (addingShown); a failed or stopped one stays until the next Add.
+    var adding: [AddingRow] { adds.rows }
+    /// Whether add.js add runs, or a run waits its turn.
+    var isAdding: Bool { adds.isAdding }
     /// Called on the main thread when the last run of add.js add has ended and none waits: a quit that waits for it then goes on.
     var onAddingDone: (() -> Void)?
-    /// How many Adds have been chosen, which numbers each run's rows; the run now running; when it began; and the events it has sent,
-    /// which the log's code is made of.
-    private var addRuns = 0
-    private var addingRun = 0
+    /// When the running run of add.js add began, for its log line.
     private var addBegan = 0.0
-    private var addEvents: [AddEvent] = []
 
     /// When the library looks again (library window design 5.3).
     private(set) var refresh = RefreshClock()
@@ -721,8 +717,7 @@ final class AppModel: ObservableObject {
         guard !pendingDrops.isEmpty,
             dropReady(screen: screen, onDevMac: onDevMac, checkout: checkout, sheetOpen: addSheet != nil || addLook != nil)
         else { return }
-        var seen = Set<String>()
-        let paths = pendingDrops.filter { seen.insert($0).inserted }
+        let paths = dropsFlushed(pendingDrops)
         pendingDrops = []
         dropped(paths)
     }
@@ -769,34 +764,22 @@ final class AppModel: ObservableObject {
 
     /// Add n videos: the sheet closes, a row for each video comes at once, under the rows of earlier Adds that are still running or
     /// were added (a failed or stopped one goes now), and `add.js add` is run through an AddClient with the sheet's request, routed as
-    /// look is. While one runs, the request waits in queuedAdds: one add.js add runs at a time (it would end 3 for adding.lock). Nothing
-    /// starts when nothing would be added, when the request cannot be made, or once the app is quitting.
+    /// look is. While one runs, the run waits its turn in the queue (AddingQueue): one add.js add runs at a time (it would end 3 for
+    /// adding.lock). Nothing starts when nothing would be added, when the request cannot be made, or once the app is quitting.
     func startAdding() {
         guard let sheet = addSheet, sheet.count > 0, !quitting, let request = sheet.request(),
             addCommand(app: app, dev: onDevMac, checkout: checkout, verb: .add) != nil
         else { return }
         addSheet = nil
-        addRuns += 1
-        let run = addRuns
-        let made = addingRows(sheet).map { row -> AddingRow in
-            var numbered = row
-            numbered.run = run
-            return numbered
+        if let begun = adds.chose(sheet, request: request) {
+            startAdd(begun.request)
         }
-        adding = adding.filter { $0.running || $0.addedAt != nil } + made
-        if isAdding {
-            queuedAdds.append(request)
-            return
-        }
-        startAdd(request, run: run)
     }
 
-    /// Runs `add.js add` with `request`, whose rows are run `run`'s. Each line it prints goes to addSaid, and its end to addEnded,
+    /// Runs `add.js add` with `request`, the queue's running run's. Each line it prints goes to addSaid, and its end to addEnded,
     /// which comes at once (-1) when it cannot be started.
-    private func startAdd(_ request: String, run: Int) {
-        addingRun = run
+    private func startAdd(_ request: String) {
         addBegan = clock
-        addEvents = []
         guard let command = addCommand(app: app, dev: onDevMac, checkout: checkout, verb: .add) else {
             addEnded(-1)
             return
@@ -808,53 +791,31 @@ final class AppModel: ObservableObject {
         if !client.start(request: request) { addEnded(-1) }
     }
 
-    /// One line of add.js add: an event changes the running run's rows (addingAfter); a video added is a sign for the library to look
-    /// again, so that its row comes and the adding row goes. A line that is no event is passed over.
+    /// One line of add.js add: an event changes the running run's rows (AddingQueue.took); a video added is a sign for the library to
+    /// look again, so that its row comes and the adding row goes. A line that is no event is passed over.
     private func addSaid(_ line: String) {
         guard let event = readAddEvent(line) else { return }
-        addEvents.append(event)
-        adding = changing(run: addingRun) { addingAfter($0, event, now: clock) }
+        adds.took(event, now: clock)
         if case .added = event { refresh.event(now: clock) }
     }
 
     /// add.js add ended, with `status`, or never started (-1). Its log line is written, every row of its run still running says
-    /// "Stopped." (with done or without: a code 3 for adding.lock sends none), and the next queued request starts; when none waits,
-    /// a quit that waits for adding is told.
+    /// "Stopped." (with done or without: a code 3 for adding.lock sends none), and the next queued run starts; when none waits, a
+    /// quit that waits for adding is told.
     private func addEnded(_ status: Int32) {
         adder = nil
-        LibraryLog.added(seconds: clock - addBegan, code: addRunCode(addEvents), status: Int(status))
-        adding = changing(run: addingRun, addingEnded)
-        addEvents = []
-        if !queuedAdds.isEmpty {
-            // The queue holds the latest runs, in order: the first waiting is the run just after those it does not hold.
-            let next = addRuns - queuedAdds.count + 1
-            let request = queuedAdds.removeFirst()
-            startAdd(request, run: next)
+        LibraryLog.added(seconds: clock - addBegan, code: addRunCode(adds.events), status: Int(status))
+        if let next = adds.ended() {
+            startAdd(next.request)
             return
         }
         onAddingDone?()
     }
 
-    /// `adding`, with run `run`'s rows changed by `change`, which gives them back as many and in their order; every other row as it was.
-    private func changing(run: Int, _ change: ([AddingRow]) -> [AddingRow]) -> [AddingRow] {
-        let changed = change(adding.filter { $0.run == run })
-        guard changed.count == adding.filter({ $0.run == run }).count else { return adding }
-        var at = 0
-        return adding.map { row in
-            guard row.run == run else { return row }
-            defer { at += 1 }
-            return changed[at]
-        }
-    }
-
     /// Stop adding, on a row, or Stop and quit: the Adds waiting their turn are dropped (their rows say "Stopped."), and add.js add is
     /// asked to stop by closing its stdin. It removes only its own half-made file and folder, says stopped and done, and ends.
     func stopAdding() {
-        let waiting = queuedAdds.count
-        queuedAdds = []
-        for run in stride(from: addRuns - waiting + 1, through: addRuns, by: 1) {
-            adding = changing(run: run, addingEnded)
-        }
+        adds.stopAll()
         adder?.cancel()
     }
 
@@ -904,8 +865,7 @@ final class AppModel: ObservableObject {
     private func libraryTick() {
         guard screen == .library, !quitting else { return }
         // An added row goes once the library lists it, or after a minute: the list is drawn again then.
-        let kept = addingShown(adding, list: libraryState.list, now: clock)
-        if kept != adding { adding = kept }
+        if addingShown(adding, list: libraryState.list, now: clock) != adding { adds.keepShown(list: libraryState.list, now: clock) }
         if refresh.due(now: clock, visible: libraryVisible) { libraryLook() }
         placeLook()
     }

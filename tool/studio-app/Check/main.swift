@@ -1218,12 +1218,12 @@ func manyFlags(_ args: [String], _ names: [String], _ command: String) -> [Strin
     return found
 }
 
-/// The look on stdin's first line, and the sheet made of it with the choices `args` give: `--path <path>` for each item, in order;
+/// The look on stdin's first line (or `look`, when the caller has read stdin), and the sheet made of it with the choices `args` give: `--path <path>` for each item, in order;
 /// `--how <line>=<move|copy>`; `--anyway <line>`; and `--listed <key>`, a row key the library lists. The sheet is nil when the look
 /// is not one.
-func addSheetOf(_ args: [String], _ command: String) -> (read: AddLookRead, sheet: AddSheet?, listed: Set<String>) {
+func addSheetOf(_ args: [String], _ command: String, look: String? = nil) -> (read: AddLookRead, sheet: AddSheet?, listed: Set<String>) {
     let given = manyFlags(args, ["path", "how", "anyway", "listed"], command)
-    let read = readAddLook(inputText().first ?? "")
+    let read = readAddLook(look ?? inputText().first ?? "")
     guard case .look(let look) = read else { return (read, nil, []) }
     var sheet = AddSheet(look: look, paths: given["path"] ?? [])
     for choice in given["how"] ?? [] {
@@ -1368,6 +1368,41 @@ func checkDropReady(_ args: [String]) -> Never {
     guard ["dev", "laptop"].contains(words[1]) else { fail("\"\(words[1])\" is neither dev nor laptop.") }
     guard ["sheet", "none"].contains(words[3]) else { fail("\"\(words[3])\" is neither sheet nor none.") }
     emit(dropReady(screen: screenOf(words[0]), onDevMac: words[1] == "dev", checkout: words[2] == "none" ? nil : words[2], sheetOpen: words[3] == "sheet"))
+}
+
+/// adding-queue, with add-look's flags: stdin's first line is the look; the queue of Adds after each line after it in turn: "chose"
+/// (Add, on the sheet the look and the flags make), "event <line>" (one of add.js add's lines, taken at 1000), "end" (the running run's add.js ended) or "stop" (Stop adding).
+/// Prints { rows: [{ run, index, words, running }], queued: [run], running, started: [run], adding }: `started` the runs handed back
+/// to start, in order.
+func checkAddingQueue(_ args: [String]) -> Never {
+    let lines = inputText()
+    guard let sheet = addSheetOf(args, "adding-queue", look: lines.first ?? "").sheet, let request = sheet.request() else {
+        fail("adding-queue was given no look with a path for each item.")
+    }
+    var queue = AddingQueue()
+    var started: [Int] = []
+    for line in lines.dropFirst() {
+        if line == "chose" {
+            if let start = queue.chose(sheet, request: request) { started.append(start.run) }
+        } else if line.hasPrefix("event ") {
+            if let event = readAddEvent(String(line.dropFirst(6))) { queue.took(event, now: 1000) }
+        } else if line == "end" {
+            if let next = queue.ended() { started.append(next.run) }
+        } else if line == "stop" {
+            queue.stopAll()
+        } else {
+            fail("\"\(line)\" is not chose, event <line>, end or stop.")
+        }
+    }
+    emit([
+        "rows": queue.rows.map { ["run": $0.run, "index": $0.index, "words": $0.words, "running": $0.running] },
+        "queued": queue.queued.map(\.run), "running": queue.running as Any? ?? NSNull(), "started": started, "adding": queue.isAdding
+    ])
+}
+
+/// drops-flushed [--path <p>]…: the drops that waited, as one drop is made of them (dropsFlushed).
+func checkDropsFlushed(_ args: [String]) -> Never {
+    emit(dropsFlushed(manyFlags(args, ["path"], "drops-flushed")["path"] ?? []))
 }
 
 /// add-look-limit <n>: the longest add.js look at n dropped paths may take, in seconds.
@@ -1524,6 +1559,8 @@ case "drop-kind": checkDropKind(rest)
 case "drop-ready": checkDropReady(rest)
 case "add-quit": checkAddQuit(rest)
 case "add-look-limit": checkAddLookLimit(rest)
+case "adding-queue": checkAddingQueue(rest)
+case "drops-flushed": checkDropsFlushed(rest)
 case "add-client": checkAddClient(rest)
 default: fail("studio-check does not know the command \"\(command)\".")
 }

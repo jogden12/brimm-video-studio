@@ -389,6 +389,99 @@ func addingShown(_ rows: [AddingRow], list: LibraryList?, now: Double) -> [Addin
     }
 }
 
+// MARK: The queue of Adds
+
+/// The Adds she has chosen and their rows (design 5.9): one `add.js add` runs at a time (a second would end 3 for adding.lock), and
+/// each Add chosen while one runs waits its turn. Each Add is a run, numbered from 1 in the order chosen, and its rows carry its
+/// number, since two runs' rows can have the same index. This holds only the arithmetic; the window holds one, starts a client for
+/// each run it hands back, and gives it add.js's events and ends. studio-check's adding-queue runs it.
+struct AddingQueue {
+    /// Every run's rows, made at once when Add is chosen.
+    private(set) var rows: [AddingRow] = []
+    /// The runs waiting their turn, in the order chosen, each with its request.
+    private(set) var queued: [(run: Int, request: String)] = []
+    /// The run add.js add is running now, or nil.
+    private(set) var running: Int?
+    /// How many Adds have been chosen.
+    private(set) var runs = 0
+    /// The events the running run has sent, which the log's code is made of.
+    private(set) var events: [AddEvent] = []
+
+    /// Whether add.js add runs, or a run waits its turn.
+    var isAdding: Bool { running != nil || !queued.isEmpty }
+
+    /// Add chosen on `sheet`, whose request is `request`: its rows come at once, under the rows of earlier runs that are still
+    /// running or were added (a failed or stopped one goes now). Gives back the run to start now and its request, or nil when a run is
+    /// under way and this one waits.
+    mutating func chose(_ sheet: AddSheet, request: String) -> (run: Int, request: String)? {
+        runs += 1
+        let run = runs
+        let made = addingRows(sheet).map { row -> AddingRow in
+            var numbered = row
+            numbered.run = run
+            return numbered
+        }
+        rows = rows.filter { $0.running || $0.addedAt != nil } + made
+        if isAdding {
+            queued.append((run: run, request: request))
+            return nil
+        }
+        begin(run)
+        return (run: run, request: request)
+    }
+
+    /// One of add.js's events, for the running run's rows (addingAfter) at `now`. With no run under way, nothing changes.
+    mutating func took(_ event: AddEvent, now: Double) {
+        guard let running else { return }
+        events.append(event)
+        rows = changing(run: running) { addingAfter($0, event, now: now) }
+    }
+
+    /// The running run's add.js has ended: its rows still running end (addingEnded), and the first run waiting starts. Gives back that
+    /// run and its request, or nil when none waits.
+    mutating func ended() -> (run: Int, request: String)? {
+        if let running { rows = changing(run: running, addingEnded) }
+        running = nil
+        events = []
+        guard !queued.isEmpty else { return nil }
+        let next = queued.removeFirst()
+        begin(next.run)
+        return next
+    }
+
+    /// Stop adding: the runs waiting their turn are dropped, and their rows say "Stopped."; the running run ends when its add.js does.
+    mutating func stopAll() {
+        for waiting in queued {
+            rows = changing(run: waiting.run, addingEnded)
+        }
+        queued = []
+    }
+
+    /// The rows, but an added one once `list` holds its key, or a minute after it was added (addingShown).
+    mutating func keepShown(list: LibraryList?, now: Double) {
+        rows = addingShown(rows, list: list, now: now)
+    }
+
+    /// Run `run` is now running, with no events yet.
+    private mutating func begin(_ run: Int) {
+        running = run
+        events = []
+    }
+
+    /// The rows, with run `run`'s changed by `change`, which gives them back as many and in their order; every other row as it was.
+    private func changing(run: Int, _ change: ([AddingRow]) -> [AddingRow]) -> [AddingRow] {
+        let own = rows.filter { $0.run == run }
+        let changed = change(own)
+        guard changed.count == own.count else { return rows }
+        var at = 0
+        return rows.map { row in
+            guard row.run == run else { return row }
+            defer { at += 1 }
+            return changed[at]
+        }
+    }
+}
+
 // MARK: Drops
 
 /// What a drop holds: files, by their paths; only a promise of a file, which the window does not take; or nothing it can use.
@@ -404,6 +497,12 @@ func dropKind(paths: [String], types: [String], promiseTypes: [String]) -> DropK
     if !paths.isEmpty { return .files(paths) }
     if types.contains(where: promiseTypes.contains) { return .promised }
     return .nothing
+}
+
+/// The drops that waited, to be looked at as one: each path once, where it first came.
+func dropsFlushed(_ drops: [String]) -> [String] {
+    var seen = Set<String>()
+    return drops.filter { seen.insert($0).inserted }
 }
 
 /// Whether the window may look at a drop now: only on the library, with no sheet up, and, on the Mac Studio, once its checkout is

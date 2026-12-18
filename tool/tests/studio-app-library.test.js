@@ -1031,7 +1031,7 @@ describe("the window's code", () => {
     for (const part of parts) assert.match(part, /privacy: \.public/);
     // Its code is Adding.swift's, made of counts and add.js's own codes: never words, a key or a path.
     const model = codeOf(swiftSource("AppModel.swift"));
-    assert.match(model, /LibraryLog\.added\(seconds: clock - addBegan, code: addRunCode\(addEvents\), status: Int\(status\)\)/);
+    assert.match(model, /LibraryLog\.added\(seconds: clock - addBegan, code: addRunCode\(adds\.events\), status: Int\(status\)\)/);
   });
 
   it("draws the rows being added first in In progress and All, each with a plain tile, its name, its words and Stop adding while running (plan L2 Task 16)", () => {
@@ -1139,7 +1139,7 @@ describe("the window's code", () => {
     assert.match(pictures, /addScenario == "progress"/);
     assert.match(pictures, /model\.choose\(view: "progress"\)/);
     assert.match(pictures, /model\.startAdding\(\)/);
-    assert.match(pictures, /model\.\$adding/);
+    assert.match(pictures, /model\.\$adds\b/);
     assert.match(pictures, /-rows-\\\(appearance\)\.png/);
     const app = codeOf(swiftSource("AppDelegate.swift"));
     assert.match(app, /LibraryPictures\(window: made, model: model\)/);

@@ -361,8 +361,8 @@ final class LibraryPictures {
         write(frame, as: "\(addScenario)-sheet-\(appearance).png")
         guard addScenario == "progress" else { return }
         model.choose(view: "progress")
-        model.$adding.sink { [weak self] rows in
-            guard let self, rows.contains(where: { !$0.words.isEmpty }) else { return }
+        model.$adds.sink { [weak self] adds in
+            guard let self, adds.rows.contains(where: { !$0.words.isEmpty }) else { return }
             self.watching.removeAll()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
                 guard let self else { return }
