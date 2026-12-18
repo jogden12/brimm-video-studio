@@ -60,11 +60,15 @@ export const wordFile = (root) => join(checksFolder(root), "dropbox-word.json");
 /** A time with its offset, as localStamp writes it: the same pattern as settings.js's teachingsWhole (private there), held equal by a test. */
 export const WORD_AT = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$/;
 
+/** The keys of the word as `give` writes it, and no others. */
+const WORD_KEYS = ["version", "given", "aiOff", "onlySallieAndJason", "at"];
+
 /** Whether `w` is the word as `give` writes it: version 1, given, AI features off, only Sallie and Jason, and the moment as a time
-    with its offset. Each is checked strictly; a taken-back word is not given. */
+    with its offset, and no other key. Each is checked strictly; a taken-back word is not given. */
 export function wordWhole(w) {
   return (
     Boolean(w) && typeof w === "object" && !Array.isArray(w) &&
+    Object.keys(w).every((key) => WORD_KEYS.includes(key)) &&
     w.version === 1 && w.given === true && w.aiOff === true && w.onlySallieAndJason === true &&
     typeof w.at === "string" && WORD_AT.test(w.at) && Number.isFinite(Date.parse(w.at))
   );
@@ -125,6 +129,11 @@ export function kickAgent({ spawn = spawnSync, uid = process.getuid() } = {}) {
   spawn("/bin/launchctl", ["kickstart", `gui/${uid}/${AGENT}`], { stdio: "ignore", timeout: KICK_MS });
 }
 
+/** The kick the isMain block gives wordMain, from the environment: none when BRIMM_VIDEO_HOME is set, since the app never sets it and
+    every test and by-hand run with a home of its own does, so none of them asks this Mac's own job to look (as busy.js and upkeep.js
+    do); else one that calls `kick` (kickAgent). */
+export const kickFor = (env, kick = kickAgent) => (env.BRIMM_VIDEO_HOME ? undefined : () => kick());
+
 /** A line with its markers filled in. */
 const filled = (line, marks) => Object.entries(marks).reduce((text, [mark, value]) => text.replace(`<${mark}>`, String(value)), line);
 /** A day as the lines show it: as localStamp gives it, to the day. */
@@ -179,7 +188,11 @@ export async function wordMain(argv, { home, env = process.env, ps, pid, now = D
   } catch (e) {
     return ended(filled(WORD_WORDS.notWritten, { code: typeof e?.code === "string" ? e.code : "unknown" }), 1);
   } finally {
-    rmSync(work, { recursive: true, force: true });
+    try {
+      rmSync(work, { recursive: true, force: true });
+    } catch (e) {
+      // Left behind: filing.js clearRuns takes a leftover word-<pid>-<time> folder away, and the word's own outcome stands.
+    }
   }
   if (!giveAsked) {
     say(WORD_WORDS.takenBack);
@@ -228,10 +241,8 @@ if (isMain(import.meta.url)) {
     process.stderr.write(`${refusal}\n`);
     process.exitCode = 2;
   } else {
-    // Only a run that names no other home kicks the import: the app never sets BRIMM_VIDEO_HOME, and every test and by-hand run with a
-    // home of its own does, so none of them asks this Mac's own job to look (as busy.js and upkeep.js do).
-    const kick = process.env.BRIMM_VIDEO_HOME ? undefined : () => kickAgent();
-    wordMain(process.argv.slice(2), { home: studioHome(), kick }).then(
+    // Only a run that names no other home kicks the import (kickFor).
+    wordMain(process.argv.slice(2), { home: studioHome(), kick: kickFor(process.env) }).then(
       (code) => {
         process.exitCode = code;
       },
