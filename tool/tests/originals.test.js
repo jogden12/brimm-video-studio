@@ -155,6 +155,28 @@ describe("L6: the owe", () => {
     u.done();
   });
 
+  it("asks the agent once when a recording's upload under way is past its hour of looks, and not while it is still looked at", () => {
+    // Moved by its upload, which waits for Dropbox when she hands it off: its run looks again within the hour, so the hand-off asks nothing.
+    const t = world();
+    const found = local(t);
+    oweUpload(t, found);
+    look(t, depsOf(t));
+    look(t, depsOf(t, { uploaded: () => false }));
+    const text = readFileSync(join(pendingFolder(t.home), "original", `${ID}.json`), "utf8");
+    assert.ok(Number.isFinite(pendingOf(t).lookUntil));
+    assert.deepEqual(releaseOriginals(t.ctx2, found), { owed: [] });
+    assert.deepEqual(t.kicks, []);
+    // Past its hour, no run looks at it until the agent next starts: the hand-off asks it once, and leaves the upload to release itself.
+    t.advance(WAIT_LOOK_FOR_MS + 1);
+    assert.deepEqual(releaseOriginals(t.ctx2, found), { owed: [] });
+    assert.deepEqual(t.kicks, ["kickstart"]);
+    assert.equal(readFileSync(join(pendingFolder(t.home), "original", `${ID}.json`), "utf8"), text);
+    // Not when the caller asks for itself.
+    releaseOriginals(t.ctx2, found, { ask: false });
+    assert.deepEqual(t.kicks, ["kickstart"]);
+    t.done();
+  });
+
   it("M2: owing again changes nothing; a recording already moved is owed its release, and one no longer on this Mac nothing", () => {
     const t = world();
     const found = local(t);
@@ -1298,6 +1320,18 @@ describe("L6: through L5's worlds", () => {
     assert.equal(r.code, 0, r.text);
     const p = originalPending(w);
     assert.deepEqual([p.stage, p.owed, p.of.id], ["release", true, ID]);
+    assert.deepEqual(w.t.kicks, ["kickstart"]);
+    w.t.done();
+  });
+  it("X7: the first hand-off from its spellings asks the agent once when the recording's upload is past its hour of looks", async () => {
+    const w = await finishedWorld({ projects: ["reel 1", "reel 2"], handoff: false, over: { reading: READING("finished"), offers: { spellings: [] } } });
+    makeLocal(w);
+    // Its upload, moved, waits for Dropbox past the hour its run looked at it.
+    writePending(w.t.home, { version: 1, kind: "original", stage: "upload", id: ID, name: FOLDER, folder: w.found.folder, root: w.t.root, machine: STUDIO, of: { id: ID, name: FOLDER }, file: fileOf(w), label: reread(w.found).label, owed: false, entries: [], work: null, lastCopy: w.t.now() - WAIT_LOOK_FOR_MS - 2, lookUntil: w.t.now() - 1 });
+    const text = readFileSync(join(pendingFolder(w.t.home), "original", `${ID}.json`), "utf8");
+    const r = await on(seeing(w), "spell", FOLDER, "offers", "all");
+    assert.equal(r.code, 0, r.text);
+    assert.equal(readFileSync(join(pendingFolder(w.t.home), "original", `${ID}.json`), "utf8"), text);
     assert.deepEqual(w.t.kicks, ["kickstart"]);
     w.t.done();
   });
