@@ -78,8 +78,9 @@ extension LineFields {
     }
 }
 
-/// The look `line` holds, add.js's `{"add":1,…}`. Any field missing or of another type, a line's item out of range, or an item that
-/// is not there on a line that is not turned away, makes the whole line garbled: the sheet never shows half a look.
+/// The look `line` holds, add.js's `{"add":1,…}`. Any field missing or of another type, a line's item out of range, an item that is
+/// not there on a line that is not turned away, or an item on two lines (or twice on one), makes the whole line garbled: the sheet
+/// never shows half a look, and never counts or sends one video twice.
 func readAddLook(_ line: String) -> AddLookRead {
     guard let object = objectOf(line) else { return .garbled }
     let f = LineFields(object: object)
@@ -101,8 +102,12 @@ func readAddLook(_ line: String) -> AddLookRead {
         items.append(AddItem(key: key, name: name, bytes: bytes))
     }
     var lines: [AddLine] = []
+    var placed = Set<Int>()
     for given in givenLines {
         guard let fields = (given as? [String: Any]).map(LineFields.init), let line = addLineOf(fields, items: items) else { return .garbled }
+        for index in line.items {
+            guard placed.insert(index).inserted else { return .garbled }
+        }
         lines.append(line)
     }
     return .look(AddLook(videos: videos, items: items, lines: lines, copy: copy))
@@ -196,17 +201,19 @@ struct AddSheet {
     }
 
     /// The one line `add.js add` reads: each video that would be added, with its index, its path, its item's key and size, its choice
-    /// and whether it is added anyway.
-    func request() -> String {
+    /// and whether it is added anyway. Nil when the paths are not one for each of the look's items, since a path could then go with
+    /// another video's key.
+    func request() -> String? {
+        guard paths.count == look.items.count else { return nil }
         var files: [[String: Any]] = []
-        for (line, index) in counted where index < paths.count {
+        for (line, index) in counted {
             guard let item = look.items[index] else { continue }
             files.append([
                 "index": index, "path": paths[index], "key": item.key, "bytes": item.bytes, "how": choice(line).rawValue,
                 "anyway": look.lines[line].duplicate != nil && anyway.contains(line)
             ])
         }
-        guard let data = try? JSONSerialization.data(withJSONObject: ["files": files], options: [.sortedKeys, .withoutEscapingSlashes]) else { return "" }
+        guard let data = try? JSONSerialization.data(withJSONObject: ["files": files], options: [.sortedKeys, .withoutEscapingSlashes]) else { return nil }
         return String(decoding: data, as: UTF8.self)
     }
 }

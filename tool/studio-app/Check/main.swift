@@ -1,6 +1,6 @@
 // studio-check: the tests' way into the app's Swift. `studio-check <command> …` prints one JSON value and a line feed and ends with
 // 0, or says why on stderr and ends with 2. Each command is one small function, and the switch at the end names them all: a later
-// task adds its own functions and cases and touches no other.
+// task adds its own functions, cases and an import it needs (Adding's added AppKit, for the drop's promise types), and touches no other.
 import AppKit
 import CoreText
 import Foundation
