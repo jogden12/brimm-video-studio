@@ -16,3 +16,17 @@ jobs:
       - name: Run the tests
         run: node --test
         working-directory: tool
+
+  # The same tests on a Mac (Jason's decision, 15 Dec 2026), so one that passes only on Linux, or only on the Mac Studio,
+  # shows before a merge. The repo is public, so this runner costs nothing. A Mac runner is slower, hence the longer limit.
+  test-macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Run the tests
+        run: node --test
+        working-directory: tool

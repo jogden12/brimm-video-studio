@@ -40,6 +40,10 @@ const hook = (input, node = process.execPath, folder = join(HOOK_HOME, "BRIMM Vi
 
 /** zsh and bash, either of which may run her session's commands, each without this Mac's own start-up files. */
 const SHELLS = [["/bin/zsh", ["-f", "-c"]], ["/bin/bash", ["-c"]]];
+/** The shells' stdin, stdout and stderr: no stdin. Node's pipes are sockets, and the Mac's bash takes a socket on its stdin for
+    a remote shell and reads ~/.bashrc even with -c. GitHub's Mac has a ~/.bashrc that runs brew, which, with no HOME, says so
+    on stderr; with stdin closed off, bash reads no ~/.bashrc anywhere. */
+const NO_INPUT = ["ignore", "pipe", "pipe"];
 /** Runs `check` once for each shell, as a step of its own. A Mac has both shells, but the Linux that runs these tests on
     GitHub has no /bin/zsh: there the zsh step is skipped, saying why, and the bash step still runs. Each shell is a step of
     its own because a test that calls t.skip is counted as skipped even when it then fails, so a skip of the zsh half inside
@@ -55,7 +59,7 @@ const tailOf = (command) => command.slice(command.indexOf('/tool/edit.js"') + '/
 /** The words `shell` would give edit.js for `command`, with printf standing in for node and edit.js: the rest of the command
     is run as it is, and printf gives back each word it is given on a line of its own. */
 const shellWords = ([shell, flags], command) => {
-  const r = spawnSync(shell, [...flags, `printf '%s\\n'${tailOf(command)}`], { encoding: "utf8", env: { PATH: process.env.PATH } });
+  const r = spawnSync(shell, [...flags, `printf '%s\\n'${tailOf(command)}`], { encoding: "utf8", env: { PATH: process.env.PATH }, stdio: NO_INPUT });
   assert.equal(r.status, 0, `${shell}: ${r.stderr}`);
   return r.stdout.split("\n").slice(0, -1);
 };
@@ -80,7 +84,7 @@ const shellWordsOfAll = ([shell, flags], commands, dir) => {
   const END = "\u0001"; // A line that ends each command's words: no word made by randomCommand holds this letter.
   const quoted = (text) => `'${text.replaceAll("'", `'"'"'`)}'`;
   const script = commands.map((c) => `eval ${quoted(`printf '%s\\n'${tailOf(c)}`)} < /dev/null; printf '%s\\n' '${END}'`).join("\n");
-  const r = spawnSync(shell, [...flags, script], { cwd: dir, encoding: "utf8", env: { PATH: dir } });
+  const r = spawnSync(shell, [...flags, script], { cwd: dir, encoding: "utf8", env: { PATH: dir }, stdio: NO_INPUT });
   return r.stdout.split(`${END}\n`).slice(0, -1).map((words) => words.split("\n").slice(0, -1));
 };
 /** A source of numbers from 0 up to 1, the same ones on every run from the same seed (mulberry32), so a failure can be
@@ -1040,11 +1044,11 @@ describe("the guard and node's path in double quotes (design 2026-11-09, part 6)
       assert.deepEqual(answer(quoted, node), OWN);
       assert.deepEqual(answer(bare, node), NOT_OWN);
       await inEachShell(t, ([shell, flags]) => {
-        const r = spawnSync(shell, [...flags, quoted], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
+        const r = spawnSync(shell, [...flags, quoted], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" }, stdio: NO_INPUT });
         assert.equal(r.status, 0, `${shell}: ${r.stderr}`);
         assert.equal(r.stderr, "", shell);
         assert.deepEqual(r.stdout.split("\n").slice(0, -1), [`${CHECKOUT}/tool/edit.js`, "open", "Pricing talk"]);
-        const b = spawnSync(shell, [...flags, bare], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
+        const b = spawnSync(shell, [...flags, bare], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" }, stdio: NO_INPUT });
         assert.notEqual(b.status, 0, shell);
         assert.equal(b.stdout, "", shell);
       });
@@ -1068,12 +1072,12 @@ describe("the guard and node's path in double quotes (design 2026-11-09, part 6)
       await inEachShell(t, ([shell, flags]) => {
         const env = { PATH: "/usr/bin:/bin" };
         rmSync(marker, { force: true });
-        const r = spawnSync(shell, [...flags, quoted], { encoding: "utf8", env });
+        const r = spawnSync(shell, [...flags, quoted], { encoding: "utf8", env, stdio: NO_INPUT });
         assert.equal(r.status, 0, `${shell}: ${r.stderr}`);
         assert.equal(r.stderr, "", shell);
         assert.deepEqual(r.stdout.split("\n").slice(0, -1), [`${CHECKOUT}/tool/edit.js`, "open", "Pricing talk"]);
         assert.equal(existsSync(marker), false, `${shell}: the recorder ran for the quoted command`);
-        const b = spawnSync(shell, [...flags, bare], { encoding: "utf8", env });
+        const b = spawnSync(shell, [...flags, bare], { encoding: "utf8", env, stdio: NO_INPUT });
         assert.equal(b.stdout, "", `${shell}: the node ran`);
         assert.equal(existsSync(marker), true, `${shell}: the recorder did not run for the bare command`);
         assert.deepEqual(readFileSync(marker, "utf8").split("\n").slice(0, 2), ["Video", "Studio.app/Contents/Resources/bin/node"], shell);
