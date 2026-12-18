@@ -3141,7 +3141,7 @@ describe("an episode filed on a Mac with a drop folder of its own (Phase 3, L3)"
       const part = {
         ...record, rev: record.rev + 1,
         answer: { ...record.answer, state: "part", by: "Mac Studio", on: "Mac Studio", at: "2026-10-13T10:05:00-05:00", private: "no" },
-        partOf: { id: "e-20261013-400000", as: "b-roll", shot: null, client: false }
+        partOf: { id: "e-20261013-400000", as: "b-roll", shot: 2, client: false }
       };
       writeFileSync(recordFile(join(t.episodes, FOLDER), part.rev), recordText({ ...part, version: layoutOf(part) }));
       assert.equal(t.record().rev, part.rev);
@@ -3232,7 +3232,8 @@ describe("an episode filed on a Mac with a drop folder of its own (Phase 3, L3)"
     assert.deepEqual(seen.map(([text, , there]) => [text, there]), [[READY, false]]);
     // The run waits for its record's check after the banner (Phase 3, L5), and makes it: no wait of a minute or more comes before the banner.
     assert.deepEqual(t.waits.slice(0, seen[0][1]).filter((ms) => ms >= 60000), []);
-    assert.equal(t.logs[t.logs.length - 1], "Video of 13 Oct, 10:00 (Mac Studio): its first record is whole in Dropbox.");
+    // Its record's check is made in the run; its recording's upload (L3 of the library window) is still looked at after it.
+    assert.ok(t.logs.includes("Video of 13 Oct, 10:00 (Mac Studio): its first record is whole in Dropbox."), t.logs.join("\n"));
     assert.deepEqual(namesOf(pendingFolder(t.home)).filter((n) => n.endsWith(".json")), []);
     t.done();
   });
@@ -3468,7 +3469,8 @@ describe("an episode filed on a Mac with a drop folder of its own (Phase 3, L3)"
     const [r] = await uneditedFolder(t.drop, t.deps);
     assert.deepEqual([r.ok, r.folder], [true, `${FOLDER}-2`]);
     assert.deepEqual([t.record().id, t.record().rev], [first.id, first.rev]);
-    assert.equal(namesOf(join(t.episodes, FOLDER, "record")).length, 1);
+    // Its first record, and the one that lists its recording in Original files (L3 of the library window): none is added or replaced.
+    assert.deepEqual(namesOf(join(t.episodes, FOLDER, "record")), ["0001.json", "0002.json"]);
     t.done();
   });
   it("a drop file that cannot be deleted stays, held by its episode, in the words the import gives, and is not imported again", async () => {
@@ -4160,6 +4162,9 @@ describe("a local import's record pending, its record checked behind (Phase 3, L
 
   it("I5 its check puts back a lost first record, end to end", async () => {
     const t = local();
+    // Its recording's upload (L3 of the library window) is not made here: it would write a later record before this check, and a first record lost
+    // beside a later one is not put back.
+    t.deps.checks = { original: null };
     t.put("Talk.mov");
     let text = "";
     withWait(t, () => {
@@ -4176,6 +4181,9 @@ describe("a local import's record pending, its record checked behind (Phase 3, L
 
   it("B0-F6 the checks behind are still made when the Mac's drop folder is missing", async () => {
     const t = local();
+    // Its recording's upload (L3 of the library window) is not made here: it would write a later record before this check, and a first record lost
+    // beside a later one is not put back.
+    t.deps.checks = { original: null };
     t.put("Talk.mov");
     let held = null;
     withWait(t, () => {
@@ -4198,6 +4206,9 @@ describe("a local import's record pending, its record checked behind (Phase 3, L
 
   it("I6 an import stopped after its clone and before it noted its record still has a lost first record put back", async () => {
     const t = local();
+    // Its recording's upload (L3 of the library window) is not made here: it would write a later record before this check, and a first record lost
+    // beside a later one is not put back.
+    t.deps.checks = { original: null };
     t.put("Talk.mov");
     let text = "";
     let noted = null;
@@ -4221,6 +4232,9 @@ describe("a local import's record pending, its record checked behind (Phase 3, L
   it("I7 a local import of a video with no sound writes its record pending too, through its own filing", async () => {
     const SILENT = probed({ picture: { width: 1080, height: 1920 }, sound: null, duration: "8.000000" });
     const t = local({ probed: SILENT });
+    // Its recording's upload (L3 of the library window) is not made here: it would write a later record before this check, and a first record lost
+    // beside a later one is not put back.
+    t.deps.checks = { original: null };
     const file = t.put("Talk.mov");
     const arrived = fileId(file);
     const clone = t.deps.clone;

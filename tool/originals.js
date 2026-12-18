@@ -135,6 +135,22 @@ export function oweOriginals(ctx, { folder, record }, { ask = true } = {}) {
   return { owed };
 }
 
+/** At the import of a video kept on this Mac (`ctx.machine`) with a recording named, owe its recording at the upload stage: a pending written as owed, due at once,
+    for the video itself, named by its label (nameIn). Never for a video filed into a plan (the join's, a HeyGen voice): its caller files only what was dropped.
+    A pending already there changes nothing. It asks no agent: the import is the agent. A write that throws is logged by the label; it never throws.
+    `ctx` is { home, root, machine, now }. Gives { owed }. */
+export function oweAtImport(ctx, { folder, name, record }) {
+  try {
+    if (!(keptOnAMac(record) && record.local.on === ctx.machine && record.video && typeof record.video.file === "string" && record.video.file)) return { owed: false };
+    if (readPendingAt(ctx.home, pendingFile(record.id)) !== null) return { owed: false };
+    writePending(ctx.home, { ...owedPending(ctx, { name, folder, record }, { id: record.id, name }), stage: "upload", label: nameIn(record) });
+    return { owed: true };
+  } catch (e) {
+    logTo(ctx.home)(`${record && record.id ? nameIn(record) : "a video"}: its recording could not be noted to go into Original files (${e.code || "an error"}). The launch agent notes it at its next run.`);
+    return { owed: false };
+  }
+}
+
 /** At a run's start, owe the recording of each handed-off video kept on this Mac that is still in video/, not moved, and owed by no pending: a hand-off writer that stopped
     before it owed, or whose owe could not be written. A part is owed when the video made of its plan has a hand-off. It asks no agent: it is the agent. */
 export function oweForgotten({ episode: { root, machine, home }, clock = Date.now, log = () => {} }) {
