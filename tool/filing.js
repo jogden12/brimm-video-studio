@@ -31,7 +31,7 @@ import { isZoomName, namesOf, withoutNames, zoomTimeOf } from "./kinds.js";
 import { gated, gatedAsOf, isLabelled, withShortId } from "./gate.js";
 import { keptOnAMac } from "./where.js";
 // originals.js imports this file, as finish.js does: checkOriginal is a function declaration, bound before any module of the cycle runs.
-import { checkOriginal, oweMissing } from "./originals.js";
+import { checkOriginal, keepOthersOnline, oweMissing } from "./originals.js";
 // finish.js, finish-check.js and finish-ended.js each import this file, directly or through detached.js: their names are used only inside functions.
 import { linksOf } from "./finish.js";
 import { clearChecking, clearProblem, flagProblem, problemNotice } from "./finish-check.js";
@@ -1991,6 +1991,12 @@ export async function importEpisodes(dir, deps, importOne) {
     oweMissing({ episode, clock, log });
   } catch (e) {
     log(`Recordings owed to Original files could not be looked for (${e.code || "an error"}).`);
+  }
+  // A session's recording that another Mac took in, and Dropbox brought down whole here, is asked to stay online-only on this Mac (L3, question 9).
+  try {
+    keepOthersOnline({ episode, isWhole: deps.isWhole, onlineOnly: deps.onlineOnly, log, tools: deps.tools });
+  } catch (e) {
+    log(`Sessions' recordings in Original files could not be looked at to keep them online-only on this Mac (${e.code || "an error"}).`);
   }
   finishDue(true);
   await importWaiting(true);

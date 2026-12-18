@@ -15,9 +15,10 @@ import { basename, dirname, join, resolve } from "node:path";
 import { cloneIn, isWhole, makeOnlineOnly, replaceIn, sameBytes, textWriter, uploadedOf } from "./dropbox.js";
 import { acceptRev, isFromPlan, isPart, lastWritten, readEpisode, recordNumbers, undone, writeEpisode } from "./episode.js";
 import { FOLDER_GONE, LOCK_AGAIN_MS, WAIT_LOOK_FOR_MS, WAIT_LOOK_MS, askAgent, commitOf, thisCheckout, dueAt, fileId, judgeEntry, logTo, putOwnRecordBack, ruleOpts, readEveryPending, readPendingAt, recordHolds, removePending, sameFile, settleReading, writePending } from "./filing.js";
-import { linksOf } from "./finish.js";
+import { linksOf, matchedSession } from "./finish.js";
 import { partsOf } from "./footage.js";
 import { heldName, withShortId } from "./gate.js";
+import { isSessionRecord } from "./library-gate.js";
 import { releaseEpisodeLock, takeEpisodeLock, lockOf, runningRun } from "./detached.js";
 import { episodeFilesFolder, episodeWork, episodesFolder, runsFolder, settingsFile, workFolder } from "./settings.js";
 import { workCopyLockOf } from "./workcopy.js";
@@ -248,6 +249,56 @@ export function oweMissing({ episode: { root, machine, home }, clock = Date.now,
     }
   }
   return { owed, released };
+}
+
+/** At a run's start, ask Dropbox to keep online-only on this Mac (`episode.machine`) the copy in Original files of each recording that is a session's, or of a
+    video held beside one, that another Mac took in (spec 5.10, question 9): each record of Episodes kept on another Mac (keptOnAMac, `local.on` not this Mac's)
+    that is a session, its mark cleared or not (isSessionRecord), or that one of its other versions holds as a session (finish.js linksOf sessionsBeside), or whose
+    words matched one (matchedSession), and that lists its copy (listsOriginal). A copy Dropbox holds whole on this Mac (`isWhole`) is asked for once; one already
+    online-only, or not brought down, is not whole, and is not asked for. Episodes are walked once, with one linksOf for the call. It logs by the label alone
+    (nameIn), never Dropbox's own words, which may name the file; it posts no notice, and writes no record and no pending. A copy that cannot be made online-only
+    is asked for again at the next run. `onlineOnly` is (path, said) => true | false | null, Dropbox's helper (makeOnlineOnly) unless a test gives one. Gives
+    { asked }, how many copies were asked for. */
+export function keepOthersOnline({ episode: { root, machine }, isWhole: whole = isWhole, onlineOnly, log = () => {}, tools }) {
+  let names;
+  try {
+    names = readdirSync(episodesFolder(root));
+  } catch (e) {
+    return { asked: 0 };
+  }
+  const ask = onlineOnly || ((path, said) => makeOnlineOnly(path, { swift: (tools && tools.swift) || "", bin: tools && tools.bin, said }));
+  let links = null;
+  const linked = () => (links ??= linksOf(root));
+  let asked = 0;
+  for (const name of names) {
+    if (name.startsWith(".")) continue;
+    const folder = join(episodesFolder(root), name);
+    // Whether the record is one whose copy is to be online-only here: only then is a failure said by its label.
+    let record = null;
+    let ours = false;
+    try {
+      const read = readEpisode(folder);
+      record = read.record;
+      if (!record || read.newer || !keptOnAMac(record) || record.local.on === machine || !listsOriginal(record)) continue;
+      if (!(isSessionRecord(record) || linked().sessionsBeside(record, folder).length > 0 || matchedSession(linked(), record, { folder }))) continue;
+      ours = true;
+      const copy = join(folder, ORIGINALS_FOLDER, record.video.file);
+      if (!whole(copy)) continue;
+      asked += 1;
+      // Dropbox's own words (`said`) may name the file: they are not logged.
+      if (ask(copy, () => {}) === true) {
+        log(`${nameIn(record)}: its recording in Original files is kept online-only on this Mac.`);
+        continue;
+      }
+    } catch (e) {
+      if (!ours) {
+        log(`an episode's recording in Original files could not be looked at to keep it online-only on this Mac (${e.code || "an error"}).`);
+        continue;
+      }
+    }
+    log(`${nameIn(record)}: its recording in Original files could not be made online-only on this Mac; it is asked again at its next run.`);
+  }
+  return { asked };
 }
 
 const whoOf = (p) => p.label || `an episode (${String(p.id).slice(-6)})`;
