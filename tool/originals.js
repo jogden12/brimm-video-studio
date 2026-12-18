@@ -73,28 +73,27 @@ export function releaseDue(root, record) {
   return finished(record);
 }
 
-/** This Mac's note of the originals uploaded, beside its settings: { version: 1, from: number | null, uploaded: { [id]: { bytes, at } } }. */
+/** This Mac's note of the originals uploaded, beside its settings: { version: 1, from: number | null, uploaded: { [id]: { bytes, at } }, kept: { [id]: { ino, size, mtimeMs } } }.
+    `kept` holds each recording whose release a check put away on purpose with the Mac's copy kept (it changed after the move, or could not be taken off), as that
+    copy was then (filing.js fileId): the run's start does not owe its release again while the Mac's copy is still that file. */
 export const originalsNote = (home) => join(dirname(settingsFile(home)), "originals.json");
 
-/** The note as it is; one that is not there or cannot be read counts as { from: null, uploaded: {} }. */
+/** The note as it is; one that is not there or cannot be read counts as { from: null, uploaded: {}, kept: {} }. */
 export function readOriginalsNote(home) {
   try {
     const note = JSON.parse(readFileSync(originalsNote(home), "utf8"));
     const isMap = (x) => Boolean(x) && typeof x === "object" && !Array.isArray(x);
-    if (isMap(note)) return { version: 1, from: Number.isFinite(note.from) ? note.from : null, uploaded: isMap(note.uploaded) ? note.uploaded : {} };
+    if (isMap(note)) return { version: 1, from: Number.isFinite(note.from) ? note.from : null, uploaded: isMap(note.uploaded) ? note.uploaded : {}, kept: isMap(note.kept) ? note.kept : {} };
   } catch (e) {
     // Not there, or half written: nothing is noted.
   }
-  return { version: 1, from: null, uploaded: {} };
+  return { version: 1, from: null, uploaded: {}, kept: {} };
 }
 
-/** Note that the copy in Original files of the recording of `id`, at `bytes`, is whole and uploaded. The note is written whole (`.<pid>.writing`, then renamed). A write that
-    fails leaves the note as it was, and throws. */
-export function noteUploaded(home, id, bytes, now) {
-  const note = readOriginalsNote(home);
-  note.uploaded[id] = { bytes, at: now };
+/** Write the note whole: through a temporary name of this process's own (as detached.js writeWhole has it), so two writers never share or clobber it, then
+    renamed. A write that fails leaves the note as it was, and throws. */
+function writeOriginalsNote(home, note) {
   const file = originalsNote(home);
-  // A temporary name of this process's own (as detached.js writeWhole has it), so two writers never share or clobber it.
   const writing = `${file}.${process.pid}.writing`;
   try {
     mkdirSync(dirname(file), { recursive: true });
@@ -104,6 +103,23 @@ export function noteUploaded(home, id, bytes, now) {
     rmSync(writing, { force: true });
     throw e;
   }
+}
+
+/** Note that the copy in Original files of the recording of `id`, at `bytes`, is whole and uploaded. A write that fails leaves the note as it was, and throws. */
+export function noteUploaded(home, id, bytes, now) {
+  const note = readOriginalsNote(home);
+  note.uploaded[id] = { bytes, at: now };
+  writeOriginalsNote(home, note);
+}
+
+/** Note that a check put the release of the recording of `id` away on purpose and kept the Mac's copy at `path`, as that copy is now. Nothing is noted when it is
+    not there. A write that fails leaves the note as it was, and throws. */
+export function noteKept(home, id, path) {
+  const now = fileId(path);
+  if (!now) return;
+  const note = readOriginalsNote(home);
+  note.kept[id] = now;
+  writeOriginalsNote(home, note);
 }
 
 /** Whether this Mac has noted the recording of `record` uploaded at the bytes its record holds (`local.original.bytes`). */
@@ -182,14 +198,10 @@ export function oweAtImport(ctx, { folder, name, record }) {
 export function startMark(home, now) {
   const note = readOriginalsNote(home);
   if (note.from !== null) return note.from;
-  const file = originalsNote(home);
-  const writing = `${file}.${process.pid}.writing`;
   try {
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(writing, JSON.stringify({ ...note, from: now }, null, 2) + "\n");
-    renameSync(writing, file);
+    writeOriginalsNote(home, { ...note, from: now });
   } catch (e) {
-    rmSync(writing, { force: true });
+    // Left null: the next run writes it.
   }
   return now;
 }
@@ -198,14 +210,16 @@ export function startMark(home, now) {
     Mac whose Mac copy is still in video/, that is not archived, and that no pending owes:
     (a) the upload of a recording not moved, imported on or after `from` (startMark), as the import owes it (oweAtImport): never a video made from a plan, whose
         originals are its parts. Videos imported before L3 reached this Mac are not uploaded;
-    (b) the release of a recording whose video is handed off (releaseDue; for a part, its plan's video), as the hand-off owes it (releaseOriginals). One not moved is
-        owed only when that hand-off was on or after `from`: what was handed off before L3 reached this Mac (every session among them) stays as it is. One moved
-        is always owed its release.
+    (b) the release of a recording whose video is handed off (releaseDue; for a part, its plan's video), as the hand-off owes it (releaseOriginals), moved or not,
+        only when that hand-off was on or after `from`: what was handed off before L3 reached this Mac (every session among them, and one whose copy was moved
+        then) stays as it is. Nor is one owed whose release a check put away on purpose, keeping the Mac's copy, while that copy is the file it kept (the note's
+        `kept`): its check would only keep it again.
     It asks no agent: it is the agent. Gives { owed, released }, the ids of the uploads and of the releases written. */
 export function oweMissing({ episode: { root, machine, home }, clock = Date.now, log = () => {} }) {
   const owed = [];
   const released = [];
   const from = startMark(home, clock());
+  const kept = readOriginalsNote(home).kept;
   let names;
   try {
     names = readdirSync(workFolder(home));
@@ -237,7 +251,8 @@ export function oweMissing({ episode: { root, machine, home }, clock = Date.now,
         video = { id: record.id, name, at: record.finished.at };
       }
       if (video) {
-        if (!isMoved && !since(video.at)) continue;
+        if (!since(video.at)) continue;
+        if (kept[record.id] && sameFile(join(episodeFilesFolder(home, name), record.video.file), kept[record.id])) continue;
         writePending(home, releaseOf(ctx, one, { id: video.id, name: video.name }));
         released.push(record.id);
         log(`${nameIn(record)}: its recording is noted to go into Original files.`);
@@ -567,7 +582,17 @@ export function checkOriginal(p, deps) {
       if (putAway()) log(`${shown}: its recording is no longer on this Mac, so nothing is copied or taken off.`);
       return;
     }
+    /** The Mac's copy is kept on purpose: noted (noteKept), so that the run's start does not owe its release again while it is this file. A note that
+        cannot be written leaves it owed once more at the next run's start, whose check keeps it again. */
+    const keptHere = () => {
+      try {
+        noteKept(home, p.id, e.from);
+      } catch (err) {
+        // Owed once more at the next run's start.
+      }
+    };
     const changed = () => {
+      keptHere();
       if (putAway()) log(`${shown}: its recording on this Mac changed after it was copied into Original files, so it is kept on this Mac.`);
     };
     if (!sameFile(e.from, p.macCopy)) return changed();
@@ -635,6 +660,7 @@ export function checkOriginal(p, deps) {
         rmSync(e.from, { force: true });
       } catch (err) {
         log(`${shown}: its recording could not be taken off this Mac (${code(err)}), so it stays there.`);
+        keptHere();
         putAway();
         return;
       }

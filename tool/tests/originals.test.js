@@ -714,7 +714,7 @@ describe("L3: two stages, the upload and the release", () => {
     assert.equal(pendingOf(t), null);
     assert.equal(originalUploading(t.home, ID), false);
     assert.equal(originalUploaded(t.home, reread(found)), true);
-    assert.deepEqual(JSON.parse(readFileSync(originalsNote(t.home), "utf8")), { version: 1, from: null, uploaded: { [ID]: { bytes: Buffer.byteLength(RECORDING), at: t.now() } } });
+    assert.deepEqual(JSON.parse(readFileSync(originalsNote(t.home), "utf8")), { version: 1, from: null, uploaded: { [ID]: { bytes: Buffer.byteLength(RECORDING), at: t.now() } }, kept: {} });
     assert.equal(count(t, KEPT), 1);
     assert.equal(count(t, TAKEN), 0);
     t.done();
@@ -916,10 +916,10 @@ describe("L3: two stages, the upload and the release", () => {
     assert.equal(originalUploaded(t.home, found.record), false);
     mkdirSync(dirname(originalsNote(t.home)), { recursive: true });
     writeFileSync(originalsNote(t.home), "{ half");
-    assert.deepEqual(readOriginalsNote(t.home), { version: 1, from: null, uploaded: {} });
+    assert.deepEqual(readOriginalsNote(t.home), { version: 1, from: null, uploaded: {}, kept: {} });
     noteUploaded(t.home, ID, 13, 5000);
     noteUploaded(t.home, "e-20261014-eeeeee", 7, 6000);
-    assert.deepEqual(JSON.parse(readFileSync(originalsNote(t.home), "utf8")), { version: 1, from: null, uploaded: { [ID]: { bytes: 13, at: 5000 }, "e-20261014-eeeeee": { bytes: 7, at: 6000 } } });
+    assert.deepEqual(JSON.parse(readFileSync(originalsNote(t.home), "utf8")), { version: 1, from: null, uploaded: { [ID]: { bytes: 13, at: 5000 }, "e-20261014-eeeeee": { bytes: 7, at: 6000 } }, kept: {} });
     assert.deepEqual(readdirSync(dirname(originalsNote(t.home))).filter((n) => n.endsWith(".writing")), []);
     assert.equal(originalUploaded(t.home, found.record), true);
     // At other bytes than the record's, or for a record with no original, it is not uploaded.
@@ -928,9 +928,9 @@ describe("L3: two stages, the upload and the release", () => {
     // A note's `from` is kept as it is.
     writeFileSync(originalsNote(t.home), JSON.stringify({ version: 1, from: 4000, uploaded: {} }));
     noteUploaded(t.home, ID, 13, 7000);
-    assert.deepEqual(readOriginalsNote(t.home), { version: 1, from: 4000, uploaded: { [ID]: { bytes: 13, at: 7000 } } });
+    assert.deepEqual(readOriginalsNote(t.home), { version: 1, from: 4000, uploaded: { [ID]: { bytes: 13, at: 7000 } }, kept: {} });
     writeFileSync(originalsNote(t.home), JSON.stringify({ version: 1, from: 4000 }));
-    assert.deepEqual(readOriginalsNote(t.home), { version: 1, from: 4000, uploaded: {} });
+    assert.deepEqual(readOriginalsNote(t.home), { version: 1, from: 4000, uploaded: {}, kept: {} });
     t.done();
   });
 });
@@ -1689,7 +1689,7 @@ describe("L3: the run's start owes what a hand-off or an import missed (oweMissi
     assert.equal(readOriginalsNote(t.home).from, first);
     // What is noted uploaded is kept, and `from` is kept by a later note.
     noteUploaded(t.home, ID, 13, t.now());
-    assert.deepEqual(readOriginalsNote(t.home), { version: 1, from: first, uploaded: { [ID]: { bytes: 13, at: t.now() } } });
+    assert.deepEqual(readOriginalsNote(t.home), { version: 1, from: first, uploaded: { [ID]: { bytes: 13, at: t.now() } }, kept: {} });
     assert.equal(startMark(t.home, t.now() + 1), first);
     assert.deepEqual(readOriginalsNote(t.home).uploaded, { [ID]: { bytes: 13, at: t.now() } });
     t.done();
