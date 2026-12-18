@@ -664,7 +664,17 @@ async function workOn(file, deps) {
       hook that was told of the record's work copy. Any other Mac keeps the run's folder and its late check. */
   const afterFiling = (filed) => {
     // A file she marked "Add it anyway" is taken once: its mark is spent, whichever way it was filed, so the next copy of it is held again.
-    if (mark) spendMark(episode.home, mark);
+    // Its filing is done whatever comes of the spend: a mark that cannot be spent lapses in a day (duplicates.js spendMark never throws, and
+    // anything that did would otherwise say that a video in Episodes failed to be filed).
+    if (mark) {
+      let spent = false;
+      try {
+        spent = spendMark(episode.home, mark);
+      } catch (e) {
+        spent = false;
+      }
+      if (!spent) log(`${shown}: its mark "Add it anyway" could not be spent, so it lapses in a day.`);
+    }
     if (episode.local && !into) {
       progress.drop();
       keepWork = Boolean(deps.onRecordCopy);

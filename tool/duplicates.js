@@ -152,26 +152,102 @@ function readMarks(home) {
   }
 }
 
-/** Write `marks` whole, under another name and then renamed, as filing.js noteSeen writes its note: true when written. A file that
-    cannot be written leaves the old one, and no half-written one. */
+/** Write `marks` whole, under a name of this process's own and then renamed, as filing.js noteSeen writes its note: true when written. A
+    file that cannot be written leaves the old one, and no half-written one; nothing here throws. Called only with the marks lock held. */
 function writeMarks(home, marks) {
   const file = addAnywayFile(home);
+  const writing = `${file}.${process.pid}.writing`;
   try {
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(`${file}.writing`, JSON.stringify({ version: 1, marks }, null, 2) + "\n");
-    renameSync(`${file}.writing`, file);
+    writeFileSync(writing, JSON.stringify({ version: 1, marks }, null, 2) + "\n");
+    renameSync(writing, file);
     return true;
   } catch (e) {
-    rmSync(`${file}.writing`, { force: true });
+    try {
+      rmSync(writing, { force: true });
+    } catch (left) {
+      // What is in the way (a folder, a file that cannot be removed) stays, and the mark is not written.
+    }
     return false;
   }
 }
 
+/** The lock add.js and the import each hold while they read, change and write the marks file, so that one never writes over the other's
+    change: `add-anyway.lock` beside it, made exclusively and holding the pid of the process that holds it. */
+const marksLock = (home) => join(dirname(addAnywayFile(home)), "add-anyway.lock");
+/** How long a write or a spend waits for the lock, and how long it sleeps between tries. */
+const LOCK_MS = 2000;
+const LOCK_STEP_MS = 5;
+/** A lock that names no process, as one whose maker stopped between making it and writing its pid, is taken over once it is this old. */
+const EMPTY_LOCK_MS = 10000;
+/** Sleep `ms`, holding the thread: the marks are read and written synchronously. */
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+/** Whether the process `pid` is running (run.js isRunning, which this leaf does not import). */
+const running = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+};
+
+/** Run `change` with the marks lock held, and give what it gives; false when the lock cannot be taken within `lockMs` (another process holds
+    it) or cannot be made at all. A lock whose process is no longer running, or this process's own left by an earlier one of its pid, is taken
+    over, as run.js takeLock takes one over. The lock is taken away after, only when it is still this process's. Nothing here throws. */
+function withMarks(home, change, { lockMs = LOCK_MS } = {}) {
+  const lock = marksLock(home);
+  try {
+    mkdirSync(dirname(lock), { recursive: true });
+  } catch (e) {
+    return false;
+  }
+  const until = Date.now() + lockMs;
+  for (;;) {
+    try {
+      writeFileSync(lock, String(process.pid), { flag: "wx" });
+      break;
+    } catch (e) {
+      if (e.code !== "EEXIST") return false;
+    }
+    let pid = 0;
+    let age = 0;
+    try {
+      pid = Number(readFileSync(lock, "utf8")) || 0;
+      age = Date.now() - statSync(lock).mtimeMs;
+    } catch (e) {
+      continue;
+    }
+    if (pid ? pid === process.pid || !running(pid) : age > EMPTY_LOCK_MS) {
+      try {
+        rmSync(lock, { force: true });
+      } catch (e) {
+        return false;
+      }
+      continue;
+    }
+    if (Date.now() >= until) return false;
+    pause(LOCK_STEP_MS);
+  }
+  try {
+    return change();
+  } finally {
+    try {
+      if (readFileSync(lock, "utf8") === String(process.pid)) rmSync(lock, { force: true });
+    } catch (e) {
+      // A lock that cannot be read or taken away now is taken over by the next once this process has ended.
+    }
+  }
+}
+
 /** Mark the file whose dropKey is `key` to be imported once though Episodes holds a copy of it ("Add it anyway"), at `now`. Marks older
-    than a day, and any dated after now, are dropped, and a key marked again is held once, from now. True when the mark is written. */
-export function writeMark(home, key, { now = Date.now() } = {}) {
-  const marks = readMarks(home).filter((m) => m.key !== key && holds(m.at, now));
-  return writeMarks(home, [...marks, { key, at: now }]);
+    than a day, and any dated after now, are dropped, and a key marked again is held once, from now. True when the mark is written; false
+    when it is not (the marks file, or its lock, cannot be had). Never throws. */
+export function writeMark(home, key, { now = Date.now(), lockMs = LOCK_MS } = {}) {
+  return withMarks(home, () => {
+    const marks = readMarks(home).filter((m) => m.key !== key && holds(m.at, now));
+    return writeMarks(home, [...marks, { key, at: now }]);
+  }, { lockMs });
 }
 
 /** The key of the file at `path` (dropKey of `stat`'s answer) when it was marked less than a day before `now`, and not after it, else null.
@@ -186,8 +262,11 @@ export function markOf(home, path, { now = Date.now(), stat = statSync } = {}) {
   return readMarks(home).some((m) => m.key === key && holds(m.at, now)) ? key : null;
 }
 
-/** Spend the mark `key`, once the import has taken its file: the next copy of it is held again. */
-export function spendMark(home, key) {
-  const marks = readMarks(home);
-  if (marks.some((m) => m.key === key)) writeMarks(home, marks.filter((m) => m.key !== key));
+/** Spend the mark `key`, once the import has taken its file: the next copy of it is held again. True when no mark of `key` is left; false
+    when it could not be taken away (it then lapses in a day). Never throws. */
+export function spendMark(home, key, { lockMs = LOCK_MS } = {}) {
+  return withMarks(home, () => {
+    const marks = readMarks(home);
+    return marks.some((m) => m.key === key) ? writeMarks(home, marks.filter((m) => m.key !== key)) : true;
+  }, { lockMs });
 }

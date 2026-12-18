@@ -3,7 +3,8 @@
 // (episodes.js setup); nothing here touches the real home, Downloads or Dropbox.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { contextFor, episodeAtForTest } from "../edit.js";
 import { recordFile } from "../episode.js";
@@ -280,6 +281,81 @@ describe("matchingEpisode: a copy of a video already in Episodes", () => {
     // Writing another mark drops one dated after now, as it drops one older than a day.
     writeMark(t.home, "eeeeeeeeeeee", { now });
     assert.deepEqual(JSON.parse(readFileSync(addAnywayFile(t.home), "utf8")).marks, [{ key: "eeeeeeeeeeee", at: now }]);
+    t.done();
+  });
+});
+
+describe("the marks file, written by add.js and the import at once", () => {
+  /** Run `n` node processes at once, each given its number and running `body` (a module's text, with `writeMark`, `spendMark`, `home` and
+      `i` in scope); resolves each one's standard output, and fails on any that ends with an error. */
+  const atOnce = (home, n, body) => Promise.all(Array.from({ length: n }, (_, i) => new Promise((resolve, reject) => {
+    const code = `import { writeMark, spendMark } from ${JSON.stringify(new URL("../duplicates.js", import.meta.url).href)};\nconst home = ${JSON.stringify(home)};\nconst i = ${i};\n${body}`;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (chunk) => (out += chunk));
+    child.stderr.on("data", (chunk) => (err += chunk));
+    child.on("close", (status) => (status === 0 ? resolve(out) : reject(new Error(`process ${i} ended ${status}: ${err}`))));
+  })));
+
+  it("loses no mark and keeps no spent one when several processes write and spend marks at once", async () => {
+    const t = setup();
+    const now = Date.now();
+    const spent = Array.from({ length: 40 }, (_, k) => `spent${String(k).padStart(7, "0")}`);
+    for (const key of spent) assert.equal(writeMark(t.home, key, { now }), true);
+    const said = await atOnce(t.home, 8, `
+      const told = [];
+      if (i < 4) for (let k = 0; k < 15; k++) told.push(writeMark(home, "new" + i + "-" + String(k).padStart(5, "0"), { now: ${now} }));
+      else for (let k = 0; k < 10; k++) told.push(spendMark(home, "spent" + String((i - 4) * 10 + k).padStart(7, "0")));
+      console.log(JSON.stringify(told));
+    `);
+    for (const line of said) assert.ok(JSON.parse(line).every((one) => one === true), line);
+    const keys = JSON.parse(readFileSync(addAnywayFile(t.home), "utf8")).marks.map((m) => m.key).sort();
+    const written = Array.from({ length: 4 }, (_, i) => Array.from({ length: 15 }, (_, k) => `new${i}-${String(k).padStart(5, "0")}`)).flat().sort();
+    assert.deepEqual(keys, written);
+    // Nothing is left beside it: no file half-written, and no lock.
+    assert.deepEqual(readdirSync(dirname(addAnywayFile(t.home))).filter((n) => n.startsWith("add-anyway") && n !== "add-anyway.json"), []);
+    t.done();
+  });
+
+  it("takes over a lock left by a process that is no longer running, and waits for one that is, then says false", async () => {
+    const t = setup();
+    const now = Date.now();
+    const lock = join(dirname(addAnywayFile(t.home)), "add-anyway.lock");
+    mkdirSync(dirname(lock), { recursive: true });
+    // A process that has ended: its lock is taken over.
+    const ended = spawn(process.execPath, ["-e", ""]);
+    await new Promise((resolve) => ended.on("close", resolve));
+    writeFileSync(lock, String(ended.pid));
+    assert.equal(writeMark(t.home, "aaaaaaaaaaaa", { now }), true);
+    assert.equal(existsSync(lock), false);
+    // A process still running holds it: the mark is not written, and nothing is changed.
+    const running = spawn(process.execPath, ["-e", "setTimeout(() => {}, 20000)"]);
+    try {
+      writeFileSync(lock, String(running.pid));
+      assert.equal(writeMark(t.home, "bbbbbbbbbbbb", { now, lockMs: 50 }), false);
+      assert.equal(spendMark(t.home, "aaaaaaaaaaaa", { lockMs: 50 }), false);
+      assert.deepEqual(JSON.parse(readFileSync(addAnywayFile(t.home), "utf8")).marks.map((m) => m.key), ["aaaaaaaaaaaa"]);
+      assert.equal(readFileSync(lock, "utf8"), String(running.pid), "another's lock is left as it is");
+    } finally {
+      running.kill();
+    }
+    t.done();
+  });
+
+  it("says false, and never throws, when what it writes through cannot be written or taken away", () => {
+    const t = setup();
+    const file = addAnywayFile(t.home);
+    mkdirSync(dirname(file), { recursive: true });
+    assert.equal(writeMark(t.home, "aaaaaaaaaaaa", { now: Date.now() }), true);
+    // A leftover in the way that is a folder with something in it: the write fails, and so does taking it away.
+    for (const name of [`${file}.writing`, `${file}.${process.pid}.writing`]) {
+      mkdirSync(name, { recursive: true });
+      writeFileSync(join(name, "inside"), "x");
+    }
+    assert.equal(writeMark(t.home, "bbbbbbbbbbbb", { now: Date.now() }), false);
+    assert.equal(spendMark(t.home, "aaaaaaaaaaaa"), false);
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).marks.map((m) => m.key), ["aaaaaaaaaaaa"]);
     t.done();
   });
 });

@@ -3,7 +3,7 @@
 // recording in fixtures.js. None of the real programs is run here, and neither is Final Cut Pro. Claude is never asked
 // anything from here: what it would say is written down in each test.
 import { describe, it } from "node:test";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { chmodSync, constants as fsConstants, copyFileSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -3665,6 +3665,26 @@ describe("an episode filed on a Mac with a drop folder of its own (Phase 3, L3)"
     const [third] = await uneditedFolder(t.drop, t.deps);
     assert.deepEqual([third.ok, third.name, t.folders().length], [true, "Third.mov", 2]);
     assert.match(third.held, /^already imported as /);
+    t.done();
+  });
+  it("files a marked copy once when its mark cannot be spent, and says the mark lapses in a day", async () => {
+    const { t, renamed } = await imported();
+    const ids = statSync(renamed);
+    assert.equal(writeMark(t.home, dropKey(ids), { now: t.deps.clock() }), true);
+    // add.js, still running, holds the marks file's lock for the whole of the import.
+    const lock = join(dirname(addAnywayFile(t.home)), "add-anyway.lock");
+    const holder = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"]);
+    try {
+      writeFileSync(lock, String(holder.pid));
+      t.logs.length = 0;
+      const [r] = await uneditedFolder(t.drop, t.deps);
+      assert.deepEqual([r.ok, r.held, t.folders().length, namesOf(t.drop)], [true, undefined, 2, []], t.logs.join("\n"));
+      assert.ok(t.logs.some((line) => line.endsWith(`: its mark "Add it anyway" could not be spent, so it lapses in a day.`)), t.logs.join("\n"));
+      assert.equal(t.logs.some((line) => line.includes("ZZCLIENTZZ") || /fail/i.test(line)), false, t.logs.join("\n"));
+    } finally {
+      holder.kill();
+    }
+    assert.equal(markOf(t.home, renamed, { stat: () => ids, now: t.deps.clock() }), dropKey(ids), "the mark stays, to lapse");
     t.done();
   });
   it("files a marked copy once when its earlier hold cannot be taken away, and says so with no name of its file", async () => {
