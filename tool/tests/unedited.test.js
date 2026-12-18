@@ -3649,6 +3649,25 @@ describe("an episode filed on a Mac with a drop folder of its own (Phase 3, L3)"
     assert.match(third.held, /^already imported as /);
     t.done();
   });
+  it("files a marked copy once when its earlier hold cannot be taken away, and says so with no name of its file", async () => {
+    const { t, renamed } = await imported();
+    const [first] = await uneditedFolder(t.drop, t.deps);
+    assert.match(String(first.held), /^already imported as /, t.logs.join("\n"));
+    assert.equal(duplicates(t).length, 1);
+    assert.equal(writeMark(t.home, dropKey(statSync(renamed)), { now: t.deps.clock() }), true);
+    // This Mac's status folder can be read and not changed: the hold stays where it is.
+    chmodSync(t.statuses, 0o555);
+    try {
+      t.logs.length = 0;
+      const [r] = await uneditedFolder(t.drop, t.deps);
+      assert.deepEqual([r.ok, r.held, t.folders().length, namesOf(t.drop)], [true, undefined, 2, []], t.logs.join("\n"));
+      assert.ok(t.logs.some((line) => /: its earlier hold as a copy could not be taken away \(EACCES\)\.$/.test(line)), t.logs.join("\n"));
+      assert.equal(t.logs.some((line) => line.includes("ZZCLIENTZZ")), false, t.logs.join("\n"));
+    } finally {
+      chmodSync(t.statuses, 0o755);
+    }
+    t.done();
+  });
   it("lets a mark lapse after a day", async () => {
     const { t, renamed } = await imported();
     writeMark(t.home, dropKey(statSync(renamed)), { now: t.deps.clock() });

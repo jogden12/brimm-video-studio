@@ -1663,19 +1663,34 @@ export function hold(name, dir, deps, told = new Set(), { held = ZOOM_HELD, labe
     looked at again. */
 function releaseHeld(dir, deps) {
   const { episode, log = () => {} } = deps;
-  for (const { status, folder } of readStatusesIn(statusReadFolders(episode))) {
-    if (!status || !status.held || status.machine !== episode.machine) continue;
+  releaseHolds(episode, (status) => {
     const size = statSync(join(dir, status.video), { throwIfNoEntry: false })?.size;
-    if ((holdsZoom(status.video) || status.duplicate === true) && size === status.bytes) continue;
+    return (holdsZoom(status.video) || status.duplicate === true) && size === status.bytes;
+  }, (status, e) => {
+    // A Zoom download is named by its Zoom time alone, or its label, and why holds no name of its file.
+    const who = status.label || zoomTimeOf(status.video) || status.video;
+    log(`${who}: the status that said it was held could not be taken away (${String(who === status.video ? e.message : withoutNames(e.message, namesOf(status.video), [who])).replace(/\.$/, "")}).`);
+  });
+}
+
+/** The one walk that takes away this Mac's holds (`episode.machine`'s statuses with `held`), each in the folder it is in (statusReadFolders):
+    each that `keep(status)` does not keep is removed, and `failed(status, e)` is told of one that could not be. A folder that cannot be read
+    throws, as readStatusesIn does. releaseHeld and releaseDuplicateHold both walk by it, so the two never differ in what they find. */
+export function releaseHolds(episode, keep, failed) {
+  for (const { status, folder } of readStatusesIn(statusReadFolders(episode))) {
+    if (!status || !status.held || status.machine !== episode.machine || keep(status)) continue;
     try {
       removeStatusIn(folder, status.video, episode.machine, status.import || "");
     } catch (e) {
-      // A Zoom download is named by its Zoom time alone, or its label, and why holds no name of its file.
-      const who = status.label || zoomTimeOf(status.video) || status.video;
-      log(`${who}: the status that said it was held could not be taken away (${String(who === status.video ? e.message : withoutNames(e.message, namesOf(status.video), [who])).replace(/\.$/, "")}).`);
+      failed(status, e);
     }
   }
 }
+
+/** Take away this Mac's hold of the video `video` as a copy of a video Episodes holds (`duplicate`), once she has added it anyway (spec 5.9):
+    a drop folder in Dropbox keeps the file after its import, for the late check, and its status would otherwise stay beside the episode it
+    becomes. Every other hold stays. As releaseHolds: `failed` is told of a status that could not be taken away, and an unreadable folder throws. */
+export const releaseDuplicateHold = (video, episode, failed) => releaseHolds(episode, (status) => !(status.duplicate === true && status.video === video), failed);
 
 /** What the log says of a late check that threw, whether of a kind's or an import's: it stays pending, and the next run makes it again. */
 const checkPutOff = (label, e) => `${label}: its check could not be made (${e.code || "an error"}). The next run makes it again.`;
