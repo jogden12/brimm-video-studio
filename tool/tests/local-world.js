@@ -42,10 +42,15 @@ export function makeLocal(w) {
   return w;
 }
 
-/** A raw video or an iPhone clip kept on this Mac, with the exports of its HyperFrames projects in Downloads, and finish asked with a yes. */
-export async function localExported(kind = "raw", opts = {}) {
+/** A raw video or an iPhone clip kept on this Mac, with the exports of its HyperFrames projects in Downloads, and finish asked with a yes.
+    `before(w)`, when given, runs once it is kept on this Mac and before its exports and the yes (L3: its recording moved into Original files first). */
+export async function localExported(kind = "raw", { before, ...opts } = {}) {
   const w = guideWorld({ kind, projects: kind === "raw" ? ["main", "reel 2"] : ["main"], programs: { WHISPER: whisper() }, ...opts });
   makeLocal(w);
+  if (before) {
+    before(w);
+    w.found = { ...w.found, record: reread(w.found) };
+  }
   exportOf(w, "main");
   if (kind === "raw") exportOf(w, "reel 2");
   const code = await finishEpisode(w.t.ctx, w.found, { yes: true });
@@ -74,6 +79,10 @@ export async function agentRun(w, { at, over = {} }) {
     log: (line) => logs.push(line),
     notify: (text) => notices.push(text),
     alive: () => false,
+    // Dropbox's flag and its online-only ask (L3 of the library window): stand-ins that answer nothing unless a test gives its own, so no test asks a
+    // compiled helper beside node.
+    uploaded: () => null,
+    onlineOnly: () => null,
     ...over,
     // L6: a local finish's `original` pending holds no run of these tests open unless a test turns the check on.
     checks: { original: null, ...(over.checks || {}) }
