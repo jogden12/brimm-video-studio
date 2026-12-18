@@ -114,12 +114,15 @@ func checkoutOf(show: String) -> String? {
     return nil
 }
 
-/// The command line of the edit.js command `words` that the window runs (design 5.5): on the Mac Studio, whose checkout the window
-/// has learned (`checkout`, a whole path), the app's own node with the checkout's tool/edit.js, so that the window and the import
-/// read and write with one code; else the app's own edit.js (toolCommand). Nil where the app's own command line is nil.
-func studioCommand(app: String, checkout: String?, words: [String]) -> Command? {
+/// The command line of the edit.js command `words` that the window runs (design 5.5). On the Mac Studio, marked for development
+/// (`dev`): the app's own node with tool/edit.js of the checkout the window has learned (`checkout`, a whole path), so that the window
+/// and the import read and write with one code; and nil while that checkout is not known, so that nothing there ever runs the app's
+/// own copy, which would be a second version of Studio writing records on one Mac. On any other Mac: the app's own edit.js
+/// (toolCommand), whatever `checkout` is. Nil wherever the app's own command line is nil.
+func studioCommand(app: String, dev: Bool, checkout: String?, words: [String]) -> Command? {
     guard let own = toolCommand(app: app, script: "edit.js", arguments: words) else { return nil }
-    guard let checkout, checkout.hasPrefix("/") else { return own }
+    guard dev else { return own }
+    guard let checkout, checkout.hasPrefix("/") else { return nil }
     let script = ((checkout as NSString).appendingPathComponent("tool") as NSString).appendingPathComponent("edit.js")
     return Command(program: own.program, arguments: [script] + words)
 }
@@ -544,6 +547,10 @@ struct LibraryState {
 
     /// She chose another view or row: what was said of her last button is let go.
     mutating func quiet() { saidWords = nil }
+
+    /// No look could run (on the Mac Studio, while its checkout is not known): the foot says the look failed, in the words a garbled
+    /// line gives, and the last list stays.
+    mutating func lookFailed() { take(.garbled) }
 
     /// "Couldn't look again: this list is from 10:42.", for the list still shown, or nil with none.
     private var staleNotice: String? {
@@ -1009,8 +1016,17 @@ func readPlace(_ line: String) -> PlaceList? {
     return PlaceList(place: place, items: made, refused: refused)
 }
 
-/// The window's runs of `library places <id>` (design 5.1, "Sidebar"; 5.7): a place is listed only while it is open, as it is chosen and
-/// again after each look of the library, one run at a time; a listing that comes back once its place is closed is let go.
+/// The count the library's line `list` gives the place `place` in its places, or nil when it gives none or there is no place.
+func placeCount(_ list: LibraryList?, place: String?) -> Int? {
+    guard let place else { return nil }
+    return list?.places.first { $0.id == place }?.count
+}
+
+/// The window's runs of `library places <id>` (design 5.1, "Sidebar"; 5.3; 5.7): a place is listed only while it is open, one run at a
+/// time: as it is chosen and on Look again; after a look whose line gives it another count, once the window can be seen; and otherwise
+/// at most once every 60 s while the window can be seen. A look alone never lists it again, so that a look FSEvents asks for, every
+/// 2 s during an import and hidden window included, never probes each of the Test recordings again. A listing that comes back once its
+/// place is closed is let go.
 struct LibraryPlaces {
     /// The place open now, or nil while a view of videos is.
     private(set) var open: String?
@@ -1018,27 +1034,54 @@ struct LibraryPlaces {
     private(set) var running: String?
     /// The open place's listing, once one has come back.
     private(set) var list: PlaceList?
-    /// Whether the open place is to be listed again.
-    private var wanted = false
+    /// Whether she asked for the open place to be listed: she chose it, or Look again.
+    private var asked = false
+    /// Whether a look's line gave the open place another count than the one it had when last seen.
+    private var changed = false
+    /// The open place's count in the last line seen, nil for none.
+    private var seen: Int?
+    /// When the open place's last listing started, or nil before one.
+    private var listedAt: TimeInterval?
 
-    /// She chose the sidebar entry `view`: a place opens and is to be listed; anything else closes the place open.
-    mutating func choose(_ view: String) {
+    /// She chose the sidebar entry `view`, whose count in the line is `count`: a place opens and is to be listed; anything else closes the
+    /// place open.
+    mutating func choose(_ view: String, count: Int?) {
         let place = placeOf(view: view)
         if place != open { list = nil }
         open = place
-        wanted = place != nil
+        asked = place != nil
+        changed = false
+        seen = count
+        listedAt = nil
     }
 
-    /// A look of the library ended: the open place is to be listed again.
-    mutating func looked() { wanted = open != nil }
+    /// A look of the library ended, its line giving the open place `count`: the place is to be listed again only when that changed.
+    mutating func looked(count: Int?) {
+        guard open != nil, count != seen else { return }
+        seen = count
+        changed = true
+    }
 
-    /// The place to list now, or nil: none while a listing runs, or none is open or to be listed again.
-    var due: String? { running == nil && wanted ? open : nil }
+    /// Look again: the open place is to be listed again, at once.
+    mutating func again() { asked = open != nil }
 
-    /// The listing of `place` started.
-    mutating func started(_ place: String) {
+    /// The place to list now, at `now`, the window seen or not (`visible`), or nil: none while a listing runs or none is open. One asked
+    /// for is listed seen or not; one whose count changed, or last listed 60 s ago or more, only while the window can be seen.
+    func due(now: TimeInterval, visible: Bool) -> String? {
+        guard running == nil, let open else { return nil }
+        if asked { return open }
+        guard visible else { return nil }
+        if changed { return open }
+        guard let listedAt, now - listedAt >= RefreshClock.every else { return nil }
+        return open
+    }
+
+    /// The listing of `place` started at `now`.
+    mutating func started(_ place: String, now: TimeInterval) {
         running = place
-        wanted = false
+        asked = false
+        changed = false
+        listedAt = now
     }
 
     /// The listing of `place` ended with `read`: kept only while that place is still open, and only when it lists that place; a run that

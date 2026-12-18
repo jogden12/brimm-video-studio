@@ -81,8 +81,10 @@ final class AppModel: ObservableObject {
     private var rowRunning = false
     /// On the Mac Studio, marked for development, the checkout its settings name, which every edit.js command the window runs comes from
     /// (design 5.5, studioCommand), learned before a look from the app's own `settings.js show`, and asked again at each look until it is
-    /// known; nil on any other Mac, or while show has not said it, and then the window runs the app's own copy.
+    /// known; nil on any other Mac, or while show has not said it, and then the Mac Studio's window runs nothing at all.
     private var checkout: String?
+    /// Whether this is the Mac marked for development, the Mac Studio, whose refusal, coded dev, led to the library (Flow.swift).
+    private var onDevMac: Bool { state.failure?.code == "dev" }
     /// The library's own timer, which asks the clock twice a second whether a look is due.
     private var libraryTimer: Timer?
     /// The longest one look of the library may take, in seconds.
@@ -512,6 +514,8 @@ final class AppModel: ObservableObject {
     func lookAgain() {
         guard screen == .library else { return }
         refresh.event(now: clock)
+        // The open place is listed again too, at the next tick.
+        places.again()
     }
 
     /// The app came to the front: the library looks again, with the clock's spacing.
@@ -530,7 +534,7 @@ final class AppModel: ObservableObject {
         chosenView = id
         libraryState.quiet()
         // A place is listed only while it is open: choosing it lists it, and choosing anything else closes it.
-        places.choose(id)
+        places.choose(id, count: placeCount(libraryState.list, place: placeOf(view: id)))
         placeLook()
     }
 
@@ -617,7 +621,7 @@ final class AppModel: ObservableObject {
     /// for a line that is no reply. One log line follows. False, with nothing run, when the command cannot be made. A run is stopped at
     /// runLimit, so that one that hangs frees the row buttons and the fetches.
     private func runAllowed(_ words: [String], then: @escaping (JsonReply?) -> Void) -> Bool {
-        guard allowedRun(words), let command = studioCommand(app: app, checkout: checkout, words: words) else { return false }
+        guard allowedRun(words), let command = studioCommand(app: app, dev: onDevMac, checkout: checkout, words: words) else { return false }
         let environment = childEnvironment(from: ProcessInfo.processInfo.environment, home: home, app: app)
         let began = clock
         let verb = runVerb(words)
@@ -635,43 +639,53 @@ final class AppModel: ObservableObject {
     }
 
     /// The library's half-second tick: a look when the clock says one is due, only on the library and never once the app is quitting.
-    /// The 60 s look waits while the window cannot be seen; a look asked for, by FSEvents or the app coming to the front, does not.
+    /// The 60 s look waits while the window cannot be seen; a look asked for, by FSEvents or the app coming to the front, does not. Then
+    /// the open place's listing, when one is due (LibraryPlaces).
     private func libraryTick() {
-        guard screen == .library, !quitting, refresh.due(now: clock, visible: libraryVisible) else { return }
-        libraryLook()
+        guard screen == .library, !quitting else { return }
+        if refresh.due(now: clock, visible: libraryVisible) { libraryLook() }
+        placeLook()
     }
 
     /// Runs `edit.js library` off the main thread, reads its line there, and takes it on the main thread: the last list stays while
     /// it runs, and a failed look keeps it (LibraryState). Then any arriving record is brought down.
     private func libraryLook() {
-        guard let own = studioCommand(app: app, checkout: checkout, words: ["library"]) else { return }
+        // The Mac Studio's checkout is learned before a look, off the main thread as the look is, and asked again at each look until it
+        // is known; the look then runs from it. Until then nothing runs there, never the app's own copy (studioCommand): the foot says
+        // the look failed, and the next look asks show again.
+        let dev = onDevMac
+        let learn = dev && checkout == nil
+        let known = checkout
+        guard learn || studioCommand(app: app, dev: dev, checkout: known, words: ["library"]) != nil else { return }
         let environment = childEnvironment(from: ProcessInfo.processInfo.environment, home: home, app: app)
         let began = clock
         let limit = libraryLimit
         let app = self.app
-        // The Mac Studio's checkout is learned before a look, off the main thread as the look is, and asked again at each look until it
-        // is known, so that one failed show never leaves the window on the app's own copy; the look then runs from it.
-        let learn = checkout == nil && state.failure?.code == "dev"
         refresh.started(now: began)
         DispatchQueue.global().async { [weak self] in
-            let learned: (checkout: String?, status: Int) = learn ? learnedCheckout(app: app, environment: environment) : (nil, 0)
-            let from = learned.checkout
-            let command = learn ? studioCommand(app: app, checkout: from, words: ["library"]) ?? own : own
+            let learned: (checkout: String?, status: Int) = learn ? learnedCheckout(app: app, environment: environment) : (known, 0)
+            guard let command = studioCommand(app: app, dev: dev, checkout: learned.checkout, words: ["library"]) else {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    if learned.checkout == nil { LibraryLog.unlearned(status: learned.status) }
+                    self.refresh.finished(now: self.clock)
+                    self.libraryState.lookFailed()
+                    self.onLooked?()
+                }
+                return
+            }
             let ran = runToEnd(command, environment: environment, limit: limit)
             let read = readLibrary(lastLine(ran.out))
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                if learn, let from {
-                    self.checkout = from
-                } else if learn {
-                    LibraryLog.unlearned(status: learned.status)
-                }
+                if learn { self.checkout = learned.checkout }
                 self.refresh.finished(now: self.clock)
                 let made = lookOutcome(read)
                 LibraryLog.looked(seconds: self.clock - began, rows: made.rows, outcome: made.outcome, status: Int(ran.status))
                 self.libraryState.take(read)
                 self.fetchNext()
-                self.places.looked()
+                // The open place is listed again only when its count in the line changed (LibraryPlaces), never for a look alone.
+                self.places.looked(count: placeCount(self.libraryState.list, place: self.places.open))
                 self.placeLook()
                 self.onLooked?()
             }
@@ -681,13 +695,13 @@ final class AppModel: ObservableObject {
     /// Lists the open place, when one is to be listed (LibraryPlaces): `edit.js library places <id>`, the window's own run as `library` is,
     /// off the main thread, its line read there and kept only while that place is still open. One log line follows.
     private func placeLook() {
-        guard screen == .library, let place = places.due, let words = placeCommand(place),
-            let command = studioCommand(app: app, checkout: checkout, words: words)
+        guard screen == .library, let place = places.due(now: clock, visible: libraryVisible), let words = placeCommand(place),
+            let command = studioCommand(app: app, dev: onDevMac, checkout: checkout, words: words)
         else { return }
         let environment = childEnvironment(from: ProcessInfo.processInfo.environment, home: home, app: app)
         let began = clock
         let limit = runLimit
-        places.started(place)
+        places.started(place, now: began)
         DispatchQueue.global().async { [weak self] in
             let ran = runToEnd(command, environment: environment, limit: limit)
             let read = readPlace(lastLine(ran.out))

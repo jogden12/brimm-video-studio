@@ -1107,19 +1107,29 @@ func checkLibraryPlace(_ args: [String]) -> Never {
     emit(["place": list.place, "command": placeCommand(list.place) as Any? ?? NSNull(), "items": items, "refused": list.refused])
 }
 
-/// library-place-runs <step>…: steps given to one LibraryPlaces in turn: "choose <view>", "looked", "next" and "ended <place>" (its run
-/// ended with an empty listing). Prints the command each "next" runs, null for none; a "next" that runs one starts it.
+/// library-place-runs <step>…: steps given to one LibraryPlaces in turn: "choose <view> [count]" (the place's count in the line, none
+/// when left out), "looked [count]" (a look ended, its line giving the open place that count), "again" (Look again), "next <seconds>
+/// [hidden]" (the window's tick at that time, seen unless hidden) and "ended <place>" (its run ended with an empty listing). Prints the
+/// command each "next" runs, null for none; a "next" that runs one starts it.
 func checkLibraryPlaceRuns(_ args: [String]) -> Never {
     var places = LibraryPlaces()
     var answers: [Any] = []
+    /// A step's count: the number given, or nil when none is.
+    func count(_ words: [String]) -> Int? {
+        guard words.count > 1 else { return nil }
+        guard let made = Int(words[1]) else { fail("\"\(words[1])\" is not a count.") }
+        return made
+    }
     for step in args {
-        let words = step.split(separator: " ", maxSplits: 1).map(String.init)
+        let words = step.split(separator: " ").map(String.init)
         switch (words.first, words.count) {
-        case ("choose", 2): places.choose(words[1])
-        case ("looked", 1): places.looked()
-        case ("next", 1):
-            if let place = places.due, let command = placeCommand(place) {
-                places.started(place)
+        case ("choose", 2), ("choose", 3): places.choose(words[1], count: words.count == 3 ? count(Array(words.dropFirst())) : nil)
+        case ("looked", 1), ("looked", 2): places.looked(count: count(words))
+        case ("again", 1): places.again()
+        case ("next", 2), ("next", 3):
+            guard let now = Double(words[1]), words.count == 2 || words[2] == "hidden" else { fail("\"\(step)\" is not a step of library-place-runs.") }
+            if let place = places.due(now: now, visible: words.count == 2), let command = placeCommand(place) {
+                places.started(place, now: now)
                 answers.append(command)
             } else {
                 answers.append(NSNull())
@@ -1143,10 +1153,13 @@ func checkCheckoutOf(_ args: [String]) -> Never {
     emit(checkoutOf(show: String(decoding: readInput(), as: UTF8.self)))
 }
 
-/// studio-command <app> <checkout|none> <words…>: the command line the window runs `words` with, as { program, arguments }, or null.
+/// studio-command <app> <dev|laptop> <checkout|none> <words…>: the command line the window runs `words` with on the development Mac
+/// or any other, as { program, arguments }, or null.
 func checkStudioCommand(_ args: [String]) -> Never {
-    let words = atLeast(3, args, "studio-command")
-    emit(commandValue(studioCommand(app: words[0], checkout: words[1] == "none" ? nil : words[1], words: Array(words.dropFirst(2)))))
+    let words = atLeast(4, args, "studio-command")
+    guard ["dev", "laptop"].contains(words[1]) else { fail("\"\(words[1])\" is neither dev nor laptop.") }
+    emit(commandValue(studioCommand(
+        app: words[0], dev: words[1] == "dev", checkout: words[2] == "none" ? nil : words[2], words: Array(words.dropFirst(3)))))
 }
 
 /// json-reply: stdin is one command's --json line. Prints { ok, code, words, ask }, or null when it is no reply.
