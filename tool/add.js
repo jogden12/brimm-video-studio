@@ -18,7 +18,7 @@ import { promisify } from "node:util";
 import { chainUp, claudeAbove, processTable, readProcesses } from "./chain.js";
 import { dropKey } from "./drop-key.js";
 import { cloneFile, cloneIn, isWhole, readThrough } from "./dropbox.js";
-import { matchingEpisode, sessionHoldOf, spendMark, writeMark } from "./duplicates.js";
+import { episodeIndex, knownMacsOf, sessionHoldOf, spendMark, writeMark } from "./duplicates.js";
 import { ZOOM_HELD, holdsZoom } from "./filing.js";
 import { linksOf } from "./finish.js";
 import { homeRefusal, studioHome } from "./home.js";
@@ -158,21 +158,30 @@ const trashThere = () => existsSync("/usr/bin/trash");
 const lookError = (code) => ({ add: 1, error: { code, words: ADD_WORDS.lookFailed[code] } });
 
 /** A line's detail for the files `of` (look's items): the count, the length in all and the size in all, when every length is known; else the
-    count, the size and "length when it's here". */
-function detailOf(of) {
+    count and the size, and "length when it's here" only when a file whose length is not known is not here yet (`arriving`, the items not whole
+    on this Mac): a whole file ffprobe can't read, or one on a Mac with no ffprobe, will never have its length, and every line must be true
+    when she reads it. */
+function detailOf(of, arriving) {
   const bytes = of.reduce((sum, item) => sum + item.bytes, 0);
   if (of.every((item) => item.seconds !== null)) return [ADD_WORDS.count(of.length), lengthWords(of.reduce((sum, item) => sum + item.seconds, 0)), sizeText(bytes)].join(SEP);
-  return [ADD_WORDS.count(of.length), sizeText(bytes), ADD_WORDS.lengthLater].join(SEP);
+  const later = of.some((item) => item.seconds === null && arriving.has(item));
+  return [ADD_WORDS.count(of.length), sizeText(bytes), ...(later ? [ADD_WORDS.lengthLater] : [])].join(SEP);
 }
 
 /** What the sheet says of the episode `match` (duplicates.js matchingEpisode) that already holds a dropped video: { name, show }. The name is
     the library's (library.js nameOf), by the one rule that holds an answered video as a session or is unsure of it (duplicates.js
-    sessionHoldOf, as edit.js episodeAt asks it), so that a gated video is named by its label; `show` is its row's key (library.js rowKey). */
-function duplicateOf(match, root) {
-  let links = null;
-  const linked = () => (links = links || linksOf(root, { skip: match.skip }));
+    sessionHoldOf, as edit.js episodeAt asks it), so that a gated video is named by its label, and a record a newer Studio wrote by its
+    folder's day and its Mac alone (duplicates.js knownMacsOf, as edit.js passedOverRows names it); `show` is its row's key (library.js
+    rowKey). `root` is BRIMM Video's folder and `machine` this Mac's name, from its settings; `shared.links` holds linksOf's answer for
+    every duplicate of one look, each match of which comes from one walk with one set of folders set aside. */
+function duplicateOf(match, { root, machine, shared = { links: null } }) {
+  const show = rowKey(match.record.id, match.name, match.twins);
+  // A record a newer Studio wrote is named as the library names it: by its folder's day and its Mac alone, since its label and its gating are
+  // in a layout this Studio cannot read (edit.js passedOverRows).
+  if (match.newer) return { name: nameOf({ kind: "unread", folder: match.name, knownMacs: knownMacsOf({ machine, root }, match.read) }), show };
+  const linked = () => (shared.links = shared.links || linksOf(root, { skip: match.skip }));
   const hold = sessionHoldOf({ records: match.records, newer: match.newer, folder: match.folder, linked });
-  return { name: nameOf({ kind: "video", record: match.record, held: hold.held || hold.unsure }), show: rowKey(match.record.id, match.name, match.twins) };
+  return { name: nameOf({ kind: "video", record: match.record, held: hold.held || hold.unsure }), show };
 }
 
 /** The sheet's lines for the files at `paths` (spec 5.9; plan L2 Task 5): { add: 1, videos, items, lines, copy }, or { add: 1, error: { code:
@@ -218,6 +227,12 @@ export function look(paths, ctx) {
 
   const seen = new Set();
   const items = [];
+  /** The items not whole on this Mac, whose length is read once they are here (detailOf). */
+  const arriving = new Set();
+  /** Episodes, walked once for every file (duplicates.js episodeIndex), the first time a file is asked of; and finish.js linksOf's answer,
+      read once for every duplicate (duplicateOf). */
+  let index = null;
+  const shared = { links: null };
   let videos = 0;
   /** What each path came to: { i, place, by, refused } or { i, place, by, duplicate }, or { i, place, by } for one to add. */
   const placed = [];
@@ -266,10 +281,12 @@ export function look(paths, ctx) {
       continue;
     }
     const by = how(place, { link, canTrash });
-    item.seconds = whole(real) ? lengthOf(real) : null;
-    const match = matchingEpisode({ root: settings.root, bytes: item.bytes, seconds: item.seconds, whole });
+    if (whole(real)) item.seconds = lengthOf(real);
+    else arriving.add(item);
+    index = index || episodeIndex({ root: settings.root, whole });
+    const match = index(item.bytes, item.seconds);
     // { unknown: true } is no match here: the import's own check comes later.
-    placed.push(match && !match.unknown ? { i, place, by, duplicate: duplicateOf(match, settings.root) } : { i, place, by });
+    placed.push(match && !match.unknown ? { i, place, by, duplicate: duplicateOf(match, { root: settings.root, machine: settings.machine, shared }) } : { i, place, by });
   }
 
   const lineOf = ({ place, by }, fields) => ({ place, words: ADD_WORDS.places[place], detail: "", note: "", how: by.how, fixed: by.fixed, move: by.fixed ? "" : ADD_WORDS.moveNote[place] || "", items: [], duplicate: null, refused: false, ...fields });
@@ -279,7 +296,7 @@ export function look(paths, ctx) {
     for (const fixed of [false, true]) {
       const group = here.filter((one) => !one.refused && !one.duplicate && one.by.fixed === fixed);
       if (group.length === 0) continue;
-      lines.push(lineOf(group[0], { detail: detailOf(group.map((one) => items[one.i])), note: fixed && place === "dropbox" ? ADD_WORDS.dropboxNote : "", items: group.map((one) => one.i) }));
+      lines.push(lineOf(group[0], { detail: detailOf(group.map((one) => items[one.i]), arriving), note: fixed && place === "dropbox" ? ADD_WORDS.dropboxNote : "", items: group.map((one) => one.i) }));
     }
     for (const one of here.filter((each) => each.duplicate)) lines.push(lineOf(one, { detail: ADD_WORDS.count(1), note: ADD_WORDS.already(one.duplicate.name), items: [one.i], duplicate: one.duplicate }));
     for (const one of here.filter((each) => each.refused)) lines.push(lineOf(one, { note: one.refused, items: [one.i], refused: true }));
@@ -921,6 +938,7 @@ export async function addFiles(request, ctx, { emit, stopping = () => false, onS
     throw pid && alive(pid) ? fault(BUSY) : new Error("adding.lock could not be taken");
   }
   let n = 0;
+  // `local`: the drop folder is this Mac's own (isLocal) and not in Dropbox, which is told once the folder is found, below.
   const run = { ctx, deps, emit, stopping, onStop, home, alive, local: isLocal(settings), drop: null, work: null, next: () => (n += 1) };
   run.workFolder = () => {
     if (run.work) return run.work;
@@ -932,6 +950,10 @@ export async function addFiles(request, ctx, { emit, stopping = () => false, onS
     quietly(() => {
       run.drop = folderAt(dropFolderOf(settings, home));
     });
+    // A drop folder of this Mac's own is still in Dropbox when its dropPath is there (settings.js allows one, with a note): it is written as
+    // one in Dropbox is, by where it really is and not by the setting alone, so that no half-made file is made in it, nothing in it is ever
+    // renamed over, unlinked or swept, and a Move goes in through cloneIn (spec 5.9).
+    run.local = run.local && run.drop !== null && placeOf(realOf(run.drop.dir), ctx) !== "dropbox";
     sweep(run);
     const counts = { added: 0, failed: 0 };
     let stopped = false;

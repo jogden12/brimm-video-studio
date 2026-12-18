@@ -3,12 +3,13 @@
 // (episodes.js setup); nothing here touches the real home, Downloads or Dropbox.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { contextFor, episodeAtForTest } from "../edit.js";
 import { recordFile } from "../episode.js";
 import { linksOf } from "../finish.js";
-import { MARK_MS, SAME_SECONDS, addAnywayFile, episodeFolders, markOf, matchingEpisode, recordFilesIn, sessionHoldOf, spendMark, writeMark } from "../duplicates.js";
+import { MARK_MS, SAME_SECONDS, addAnywayFile, episodeFolders, episodeIndex, markOf, matchingEpisode, recordFilesIn, sessionHoldOf, spendMark, writeMark } from "../duplicates.js";
 import { dropKey } from "../drop-key.js";
 import { settingsFile } from "../settings.js";
 import { watched } from "./watched-fs.js";
@@ -196,6 +197,28 @@ describe("matchingEpisode: a copy of a video already in Episodes", () => {
     t.done();
   });
 
+  it("answers from one walk over Episodes as matchingEpisode does, for every size and length asked of it", async () => {
+    const t = setup();
+    episodeAs(t, { id: "e-20261021-a1a1a1", name: "2026-10-21 Talk (Mac Studio)", record: { video: videoOf(1000, 48.2) } });
+    episodeAs(t, { id: "e-20261021-b2b2b2", name: "2026-10-21 Other (Mac Studio)", record: { video: videoOf(2000, 30, "Other.mov") } });
+    const arriving = episodeAs(t, { id: "e-20261021-c3c3c3", name: "2026-10-21 Arriving (Mac Studio)", record: { video: videoOf(3000, 12) } });
+    const asks = [[1000, 48.25], [1000, null], [2000, 30], [2000, 31], [3000, 12], [4000, null]];
+    for (const whole of [() => true, (path) => !path.startsWith(arriving.folder)]) {
+      // Episodes is listed once, and each record file read once, however many are asked.
+      const { result: index, calls } = await watched(() => {
+        const at = episodeIndex({ root: t.root, whole });
+        return asks.map(([bytes, seconds]) => at(bytes, seconds));
+      }, { names: ["readdirSync", "readFileSync"] });
+      assert.deepEqual(index, asks.map(([bytes, seconds]) => matchingEpisode({ root: t.root, bytes, seconds, whole })));
+      assert.equal(calls.filter((c) => c.name === "readdirSync" && c.path === join(t.root, "Episodes")).length, 1, "Episodes is listed once");
+      const reads = calls.filter((c) => c.name === "readFileSync" && c.path.includes("/record/")).map((c) => c.path);
+      assert.equal(new Set(reads).size, reads.length, `each record file is read once: ${reads.join(", ")}`);
+    }
+    // Episodes not there holds nothing; one that cannot be listed may hold anything.
+    assert.equal(episodeIndex({ root: join(t.dir, "nowhere") })(1000, null), null);
+    t.done();
+  });
+
   it("names the gated copy first, and gives the twins", () => {
     const t = setup();
     const one = episodeAs(t, { id: "e-20261021-a1a1a1", name: "2026-10-21 A ZZCLIENTZZ (Mac Studio)", record: { video: videoOf(1000, 48.2) } });
@@ -280,6 +303,106 @@ describe("matchingEpisode: a copy of a video already in Episodes", () => {
     // Writing another mark drops one dated after now, as it drops one older than a day.
     writeMark(t.home, "eeeeeeeeeeee", { now });
     assert.deepEqual(JSON.parse(readFileSync(addAnywayFile(t.home), "utf8")).marks, [{ key: "eeeeeeeeeeee", at: now }]);
+    t.done();
+  });
+});
+
+describe("the marks file, written by add.js and the import at once", () => {
+  /** Run `n` node processes at once, each given its number and running `body` (a module's text, with `writeMark`, `spendMark`, `home` and
+      `i` in scope); resolves each one's standard output, and fails on any that ends with an error. */
+  const atOnce = (home, n, body) => Promise.all(Array.from({ length: n }, (_, i) => new Promise((resolve, reject) => {
+    const code = `import { writeMark, spendMark } from ${JSON.stringify(new URL("../duplicates.js", import.meta.url).href)};\nconst home = ${JSON.stringify(home)};\nconst i = ${i};\n${body}`;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (chunk) => (out += chunk));
+    child.stderr.on("data", (chunk) => (err += chunk));
+    child.on("close", (status) => (status === 0 ? resolve(out) : reject(new Error(`process ${i} ended ${status}: ${err}`))));
+  })));
+
+  it("loses no mark and keeps no spent one when several processes write and spend marks at once", async () => {
+    const t = setup();
+    const now = Date.now();
+    const spent = Array.from({ length: 40 }, (_, k) => `spent${String(k).padStart(7, "0")}`);
+    for (const key of spent) assert.equal(writeMark(t.home, key, { now }), true);
+    const said = await atOnce(t.home, 8, `
+      const told = [];
+      if (i < 4) for (let k = 0; k < 15; k++) told.push(writeMark(home, "new" + i + "-" + String(k).padStart(5, "0"), { now: ${now} }));
+      else for (let k = 0; k < 10; k++) told.push(spendMark(home, "spent" + String((i - 4) * 10 + k).padStart(7, "0")));
+      console.log(JSON.stringify(told));
+    `);
+    for (const line of said) assert.ok(JSON.parse(line).every((one) => one === true), line);
+    const keys = JSON.parse(readFileSync(addAnywayFile(t.home), "utf8")).marks.map((m) => m.key).sort();
+    const written = Array.from({ length: 4 }, (_, i) => Array.from({ length: 15 }, (_, k) => `new${i}-${String(k).padStart(5, "0")}`)).flat().sort();
+    assert.deepEqual(keys, written);
+    // Nothing is left beside it: no file half-written, and no lock.
+    assert.deepEqual(readdirSync(dirname(addAnywayFile(t.home))).filter((n) => n.startsWith("add-anyway") && n !== "add-anyway.json"), []);
+    t.done();
+  });
+
+  it("takes over a lock left by a process that is no longer running, and waits for one that is, then says false", async () => {
+    const t = setup();
+    const now = Date.now();
+    const lock = join(dirname(addAnywayFile(t.home)), "add-anyway.lock");
+    mkdirSync(dirname(lock), { recursive: true });
+    // A process that has ended: its lock is taken over.
+    const ended = spawn(process.execPath, ["-e", ""]);
+    await new Promise((resolve) => ended.on("close", resolve));
+    writeFileSync(lock, String(ended.pid));
+    assert.equal(writeMark(t.home, "aaaaaaaaaaaa", { now }), true);
+    assert.equal(existsSync(lock), false);
+    // A process still running holds it: the mark is not written, and nothing is changed.
+    const running = spawn(process.execPath, ["-e", "setTimeout(() => {}, 20000)"]);
+    try {
+      writeFileSync(lock, String(running.pid));
+      assert.equal(writeMark(t.home, "bbbbbbbbbbbb", { now, lockMs: 50 }), false);
+      assert.equal(spendMark(t.home, "aaaaaaaaaaaa", { lockMs: 50 }), false);
+      assert.deepEqual(JSON.parse(readFileSync(addAnywayFile(t.home), "utf8")).marks.map((m) => m.key), ["aaaaaaaaaaaa"]);
+      assert.equal(readFileSync(lock, "utf8"), String(running.pid), "another's lock is left as it is");
+    } finally {
+      running.kill();
+    }
+    t.done();
+  });
+
+  it("says false within its wait, and never loops, when the lock is there but cannot be read (a folder in its place)", async () => {
+    const t = setup();
+    const lock = join(dirname(addAnywayFile(t.home)), "add-anyway.lock");
+    mkdirSync(lock, { recursive: true });
+    // Run in a process of its own, ended after a few seconds, so that a write that never gives up fails here and does not hang the suite.
+    const code = `import { writeMark, spendMark } from ${JSON.stringify(new URL("../duplicates.js", import.meta.url).href)};
+      const home = ${JSON.stringify(t.home)};
+      const timed = (run) => { const at = Date.now(); const said = run(); return { said, ms: Date.now() - at }; };
+      console.log(JSON.stringify([timed(() => writeMark(home, "aaaaaaaaaaaa", { now: Date.now(), lockMs: 50 })), timed(() => spendMark(home, "aaaaaaaaaaaa", { lockMs: 50 }))]));`;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    child.stdout.on("data", (chunk) => (out += chunk));
+    const killer = setTimeout(() => child.kill("SIGKILL"), 5000);
+    const status = await new Promise((resolve) => child.on("close", (code, signal) => resolve(signal || code)));
+    clearTimeout(killer);
+    assert.equal(status, 0, "writeMark and spendMark came back");
+    for (const { said, ms } of JSON.parse(out)) {
+      assert.equal(said, false);
+      assert.ok(ms < 50 + 1000, `came back in ${ms} ms`);
+    }
+    assert.equal(existsSync(addAnywayFile(t.home)), false, "nothing is written");
+    assert.ok(statSync(lock).isDirectory(), "the folder in its place is left as it is");
+    t.done();
+  });
+
+  it("says false, and never throws, when what it writes through cannot be written or taken away", () => {
+    const t = setup();
+    const file = addAnywayFile(t.home);
+    mkdirSync(dirname(file), { recursive: true });
+    assert.equal(writeMark(t.home, "aaaaaaaaaaaa", { now: Date.now() }), true);
+    // A leftover in the way that is a folder with something in it: the write fails, and so does taking it away.
+    for (const name of [`${file}.writing`, `${file}.${process.pid}.writing`]) {
+      mkdirSync(name, { recursive: true });
+      writeFileSync(join(name, "inside"), "x");
+    }
+    assert.equal(writeMark(t.home, "bbbbbbbbbbbb", { now: Date.now() }), false);
+    assert.equal(spendMark(t.home, "aaaaaaaaaaaa"), false);
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).marks.map((m) => m.key), ["aaaaaaaaaaaa"]);
     t.done();
   });
 });

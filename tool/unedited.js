@@ -49,14 +49,14 @@ import { stillsArgs } from "./reframe.js";
 import { reelCandidates, reelsFile, readReels, mergeCandidates, REELS_FILE } from "./reel-candidates.js";
 import { reporter, progressFolder, noProgress } from "./progress.js";
 import { isWhole, readThrough, textWriter, replaceIn, sameBytes, startsAlike, LATE_CHECK_MS } from "./dropbox.js";
-import { heldFolderOf, episodeMode, episodeKind, fileEpisode, hold, holdWords, pendingFor, statusReporter, statusWriteFolder, statusReadFolders, importEpisodes, writePending, removePending, readPendings, dueAt, fileId, importIdOf, commitOf, thisCheckout, readSeen, seenKey } from "./filing.js";
+import { heldFolderOf, episodeMode, episodeKind, fileEpisode, hold, duplicateHoldWords, releaseDuplicateHold, pendingFor, statusReporter, statusWriteFolder, statusReadFolders, importEpisodes, writePending, removePending, readPendings, dueAt, fileId, importIdOf, commitOf, thisCheckout, readSeen, seenKey } from "./filing.js";
 import { readSettings, runsFolder, episodeWork, episodesFolder, importingFolder, importingFolderOf, statusFoldersOf, isLocal, needsFilesAccess, episodeFilesFolder, rootGone } from "./settings.js";
 import { shownName, localStamp, readEpisode, writeEpisode, undone, heldText, heldElsewhere, RECORD_DIR, recordNumbers, conflictedCopies, conflictedOf, kindOf } from "./episode.js";
 import { cameFrom, guessKind, labelFor, namesOf, numbered, seenLine, withoutNames } from "./kinds.js";
 import { fingerprintOf, matchVersion } from "./versions.js";
 import { LEFT, leftAlone, sessionNotCleared } from "./gate.js";
 import { STUDIO_NAME } from "./name.js";
-import { readStatusesIn, removeStatusIn, importState, shownStep } from "./importing.js";
+import { readStatusesIn, importState, shownStep } from "./importing.js";
 import { markOf, matchingEpisode, spendMark } from "./duplicates.js";
 import { ORIGINALS_FOLDER, fileAt, filePlace, folderAt, keptOnAMac, notWholeHere, recordingAt } from "./where.js";
 import { putHereNow } from "./put-here.js";
@@ -664,7 +664,17 @@ async function workOn(file, deps) {
       hook that was told of the record's work copy. Any other Mac keeps the run's folder and its late check. */
   const afterFiling = (filed) => {
     // A file she marked "Add it anyway" is taken once: its mark is spent, whichever way it was filed, so the next copy of it is held again.
-    if (mark) spendMark(episode.home, mark);
+    // Its filing is done whatever comes of the spend: a mark that cannot be spent lapses in a day (duplicates.js spendMark never throws, and
+    // anything that did would otherwise say that a video in Episodes failed to be filed).
+    if (mark) {
+      let spent = false;
+      try {
+        spent = spendMark(episode.home, mark);
+      } catch (e) {
+        spent = false;
+      }
+      if (!spent) log(`${shown}: its mark "Add it anyway" could not be spent, so it lapses in a day.`);
+    }
     if (episode.local && !into) {
       progress.drop();
       keepWork = Boolean(deps.onRecordCopy);
@@ -723,21 +733,23 @@ async function workOn(file, deps) {
       // This Mac's earlier hold of it as a copy goes once it is added anyway: a drop folder in Dropbox keeps the file after its import, for
       // the late check, and its status would otherwise stay beside the episode it becomes. Not taking it away stops nothing.
       if (mark) {
+        // `log` takes the file's names out of what it says (`plain`).
+        const notTaken = (e) => log(`${shown}: its earlier hold as a copy could not be taken away (${String(e.code || e.message)}).`);
         try {
-          for (const { status, folder } of readStatusesIn(statusReadFolders(episode))) {
-            if (!status || status.duplicate !== true || status.video !== basename(file) || status.machine !== episode.machine) continue;
-            if ((status.import || "") === importIdOf(arrived)) continue;
-            removeStatusIn(folder, status.video, episode.machine, status.import || "");
-          }
+          releaseDuplicateHold(basename(file), episode, (status, e) => notTaken(e));
         } catch (e) {
-          log(`${shown}: its earlier hold as a copy could not be taken away (${plain(String(e.code || e.message))}).`);
+          notTaken(e);
         }
       }
-      const match = mark ? null : matchingEpisode({ root: episode.root, bytes: statSync(file).size, seconds: facts.duration });
+      // Every record is read, as holdingEpisode reads one on every run: an episode keeps its older records as its history, and on a Mac where
+      // Dropbox keeps files online only those stay placeholders, so a folder set aside for one would hide nearly every episode, and a renamed
+      // copy would become a second video. Only the interactive look (add.js) has a reason not to bring a record down. This Mac's whole check
+      // (`whole`) is for the dropped video alone.
+      const match = mark ? null : matchingEpisode({ root: episode.root, bytes: statSync(file).size, seconds: facts.duration, whole: () => true });
       if (match && !match.unknown) {
-        const held = holdWords({ name: match.name, record: match.record }, { local: Boolean(episode.local) });
+        const held = duplicateHoldWords(match, { root: episode.root, machine: episode.machine, local: Boolean(episode.local) });
         progress.drop();
-        hold(basename(file), dirname(file), deps, undefined, { held, label, duplicate: true });
+        hold(basename(file), dirname(file), deps, undefined, { held, label, duplicate: true, seconds: facts.duration });
         log(`${shown}: ${held}`);
         return { ok: true, name, held };
       }

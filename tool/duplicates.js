@@ -4,7 +4,9 @@
 //   sessionHoldOf({ … })            the one rule that holds an answered video as a session, or is unsure of it (edit.js episodeAt)
 //   recordFilesIn(folder)           the record files of an episode folder that a read may read
 //   matchingEpisode({ … })          the episode that already holds a video of this size and length, wherever it came from
+//   episodeIndex({ root, whole })   the same, for many videos, from one walk over Episodes
 //   writeMark, markOf, spendMark    the one-day mark "Add it anyway" leaves on a file, so the import takes it once all the same
+//   knownMacsOf({ machine, root }, records)   the Macs Studio knows, by which library.js nameOf says the Mac in a folder's name
 // This file is a leaf: it imports only episode.js, dropbox.js, settings.js, gate.js and drop-key.js, and never library.js, filing.js,
 // edit.js, finish.js or unedited.js, so that filing.js may import it with no cycle. What it needs of finish.js (linksOf) is given by its caller.
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -13,7 +15,7 @@ import { dropKey } from "./drop-key.js";
 import { isWhole } from "./dropbox.js";
 import { RECORD_DIR, conflictedOf, kindOf, readEpisode, recordCopies } from "./episode.js";
 import { gated } from "./gate.js";
-import { episodesFolder, settingsFile } from "./settings.js";
+import { episodesFolder, settingsFile, statusFileName, studioStatusFolder } from "./settings.js";
 
 /** Whether a record, or a conflicted copy of one, is shaped as a record: an object with an id and a version. What is not (`{}`, a file by the
     name of a record) says nothing of the video and is not asked (edit.js recordShaped, filing.js holdingEpisode). */
@@ -25,10 +27,11 @@ const recordShaped = (r) => r !== null && typeof r === "object" && typeof r.id =
     { name, folder, read, past, inForce, records }, where `read` is readEpisode's, `past` the read past the copies of a conflicted folder
     (null for one that is not), `inForce` the record in force (the whole one, else the one past the copies, else null) and `records` that
     one and each conflicted copy of a record, those shaped as a record. Episodes is listed when this is called: readdirSync's error is
-    thrown then, and each caller says what it means (holdingEpisode: ENOENT, no episodes; anything else, what holds a video cannot be told). */
-export function episodeFolders(root, { skip = new Set() } = {}) {
+    thrown then, and each caller says what it means (holdingEpisode: ENOENT, no episodes; anything else, what holds a video cannot be told).
+    `names`, when given, is Episodes as the caller listed it, so that it is not listed twice (episodeIndex). */
+export function episodeFolders(root, { skip = new Set(), names: listed = null } = {}) {
   const episodes = episodesFolder(root);
-  const names = readdirSync(episodes).filter((n) => !n.startsWith(".")).sort();
+  const names = (listed || readdirSync(episodes)).filter((n) => !n.startsWith(".")).sort();
   return (function* walk() {
     for (const name of names) {
       if (skip.has(name)) {
@@ -100,34 +103,60 @@ export const SAME_SECONDS = 0.1;
       hand), as library.js rowKey takes them. `records` are the folder's records as episodeFolders read them, `newer` the record a newer
       brimm-video wrote (else null), and `skip` the folders set aside: what sessionHoldOf and finish.js linksOf need to name it as the
       library does.
+    `read` are the records in force of every folder read but one a newer brimm-video wrote: what knownMacsOf is given, as the library gives it
+    its pass's, to name a newer record by its folder's day and its Mac.
     Episodes not there holds nothing (null); Episodes that cannot be listed may hold it ({ unknown: true }). */
-export function matchingEpisode({ root, bytes, seconds, whole = isWhole }) {
+export const matchingEpisode = ({ root, bytes, seconds, whole = isWhole }) => episodeIndex({ root, whole })(bytes, seconds);
+
+/** matchingEpisode for many videos at once, as the sheet asks it of every file dropped: Episodes in the root `root` listed once, the folders
+    `whole` says are not whole set aside from that one listing, and each other folder read once; gives `(bytes, seconds) => answer`, each answer
+    matchingEpisode's. */
+export function episodeIndex({ root, whole = isWhole }) {
   const episodes = episodesFolder(root);
   let walk;
   let skip;
   try {
     const names = readdirSync(episodes).filter((n) => !n.startsWith("."));
     skip = new Set(names.filter((name) => !recordFilesIn(join(episodes, name)).every((file) => whole(file))));
-    walk = episodeFolders(root, { skip });
+    walk = episodeFolders(root, { skip, names });
   } catch (e) {
-    return e.code === "ENOENT" ? null : { unknown: true };
+    const answer = e.code === "ENOENT" ? null : { unknown: true };
+    return () => answer;
   }
+  const read = [...walk].filter((one) => !one.skipped);
+  return (bytes, seconds) => matchIn(read, skip, bytes, seconds);
+}
+
+/** The answer of matchingEpisode for a video of `bytes` bytes that runs `seconds` seconds, from the folders `read` (episodeFolders', none set
+    aside) and the names set aside (`skip`). */
+function matchIn(read, skip, bytes, seconds) {
   const known = seconds !== null && seconds !== undefined;
   const same = (r) => r.video !== null && typeof r.video === "object" && r.video.bytes === bytes && (!known || Math.abs(r.video.seconds - seconds) <= SAME_SECONDS);
-  let found = null;
-  const read = [];
-  for (const one of walk) {
-    if (one.skipped) continue;
-    read.push(one);
-    if (!found && one.records.some(same)) found = one;
-  }
+  const found = read.find((one) => one.records.some(same)) || null;
   if (!found) return skip.size > 0 ? { unknown: true } : null;
   const { name, folder, records, inForce } = found;
   const record = records.find(gated) || inForce || records.find(same);
   const id = (inForce || record).id;
   const twins = typeof id === "string" ? read.filter((one) => one !== found && one.inForce && one.inForce.id === id).map((one) => one.name) : [];
   const newer = found.read.newer ? found.read.record : found.past && found.past.newer ? found.past.record : null;
-  return { name, folder, record, twins, records, newer, skip };
+  const isNewer = (one) => Boolean(one.read.newer || (one.past && one.past.newer));
+  return { name, folder, record, twins, records, newer, skip, read: read.filter((one) => one.inForce && !isNewer(one)).map((one) => one.inForce) };
+}
+
+/** The status file names (settings.js statusFileName) of the Macs Studio knows, by which library.js nameOf says the Mac in a folder's brackets
+    (`knownMacs`): this Mac's (`machine`), the Mac each of `records` is kept or was imported on, and each Mac with a status file in BRIMM
+    Video's .studio-status (health.js), in the root `root`. edit.js's library and add.js's sheet both ask it, so that both name a folder alike. */
+export function knownMacsOf({ machine, root }, records) {
+  const known = new Set([statusFileName(machine)]);
+  for (const r of records) {
+    for (const part of [r.local, r.imported]) if (part !== null && typeof part === "object" && typeof part.on === "string" && part.on !== "") known.add(statusFileName(part.on));
+  }
+  try {
+    for (const name of readdirSync(studioStatusFolder(root))) if (!name.startsWith(".") && name.endsWith(".json")) known.add(name);
+  } catch {
+    // No Mac has a status file yet.
+  }
+  return known;
 }
 
 /** How long the mark "Add it anyway" leaves on a file holds (spec 5.9): a day, long enough for the import to reach it. */
@@ -152,26 +181,106 @@ function readMarks(home) {
   }
 }
 
-/** Write `marks` whole, under another name and then renamed, as filing.js noteSeen writes its note: true when written. A file that
-    cannot be written leaves the old one, and no half-written one. */
+/** Write `marks` whole, under a name of this process's own and then renamed, as filing.js noteSeen writes its note: true when written. A
+    file that cannot be written leaves the old one, and no half-written one; nothing here throws. Called only with the marks lock held. */
 function writeMarks(home, marks) {
   const file = addAnywayFile(home);
+  const writing = `${file}.${process.pid}.writing`;
   try {
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(`${file}.writing`, JSON.stringify({ version: 1, marks }, null, 2) + "\n");
-    renameSync(`${file}.writing`, file);
+    writeFileSync(writing, JSON.stringify({ version: 1, marks }, null, 2) + "\n");
+    renameSync(writing, file);
     return true;
   } catch (e) {
-    rmSync(`${file}.writing`, { force: true });
+    try {
+      rmSync(writing, { force: true });
+    } catch (left) {
+      // What is in the way (a folder, a file that cannot be removed) stays, and the mark is not written.
+    }
     return false;
   }
 }
 
+/** The lock add.js and the import each hold while they read, change and write the marks file, so that one never writes over the other's
+    change: `add-anyway.lock` beside it, made exclusively and holding the pid of the process that holds it. */
+const marksLock = (home) => join(dirname(addAnywayFile(home)), "add-anyway.lock");
+/** How long a write or a spend waits for the lock, and how long it sleeps between tries. */
+const LOCK_MS = 2000;
+const LOCK_STEP_MS = 5;
+/** A lock that names no process, as one whose maker stopped between making it and writing its pid, is taken over once it is this old. */
+const EMPTY_LOCK_MS = 10000;
+/** Sleep `ms`, holding the thread: the marks are read and written synchronously. */
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+/** Whether the process `pid` is running (run.js isRunning, which this leaf does not import). */
+const running = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+};
+
+/** Run `change` with the marks lock held, and give what it gives; false when the lock cannot be taken within `lockMs` (another process holds
+    it) or cannot be made at all. A lock whose process is no longer running, or this process's own left by an earlier one of its pid, is taken
+    over, as run.js takeLock takes one over. The lock is taken away after, only when it is still this process's. Nothing here throws. */
+function withMarks(home, change, { lockMs = LOCK_MS } = {}) {
+  const lock = marksLock(home);
+  try {
+    mkdirSync(dirname(lock), { recursive: true });
+  } catch (e) {
+    return false;
+  }
+  const until = Date.now() + lockMs;
+  for (;;) {
+    try {
+      writeFileSync(lock, String(process.pid), { flag: "wx" });
+      break;
+    } catch (e) {
+      if (e.code !== "EEXIST") return false;
+    }
+    let pid = 0;
+    let age = 0;
+    try {
+      pid = Number(readFileSync(lock, "utf8")) || 0;
+      age = Date.now() - statSync(lock).mtimeMs;
+    } catch (e) {
+      // Gone between the try and the read, or there but not readable (a folder in its place, or no leave to read it): wait and try again,
+      // and give up at the deadline as for a lock another holds, so that this never loops for ever.
+      if (Date.now() >= until) return false;
+      pause(LOCK_STEP_MS);
+      continue;
+    }
+    if (pid ? pid === process.pid || !running(pid) : age > EMPTY_LOCK_MS) {
+      try {
+        rmSync(lock, { force: true });
+      } catch (e) {
+        return false;
+      }
+      continue;
+    }
+    if (Date.now() >= until) return false;
+    pause(LOCK_STEP_MS);
+  }
+  try {
+    return change();
+  } finally {
+    try {
+      if (readFileSync(lock, "utf8") === String(process.pid)) rmSync(lock, { force: true });
+    } catch (e) {
+      // A lock that cannot be read or taken away now is taken over by the next once this process has ended.
+    }
+  }
+}
+
 /** Mark the file whose dropKey is `key` to be imported once though Episodes holds a copy of it ("Add it anyway"), at `now`. Marks older
-    than a day, and any dated after now, are dropped, and a key marked again is held once, from now. True when the mark is written. */
-export function writeMark(home, key, { now = Date.now() } = {}) {
-  const marks = readMarks(home).filter((m) => m.key !== key && holds(m.at, now));
-  return writeMarks(home, [...marks, { key, at: now }]);
+    than a day, and any dated after now, are dropped, and a key marked again is held once, from now. True when the mark is written; false
+    when it is not (the marks file, or its lock, cannot be had). Never throws. */
+export function writeMark(home, key, { now = Date.now(), lockMs = LOCK_MS } = {}) {
+  return withMarks(home, () => {
+    const marks = readMarks(home).filter((m) => m.key !== key && holds(m.at, now));
+    return writeMarks(home, [...marks, { key, at: now }]);
+  }, { lockMs });
 }
 
 /** The key of the file at `path` (dropKey of `stat`'s answer) when it was marked less than a day before `now`, and not after it, else null.
@@ -186,8 +295,11 @@ export function markOf(home, path, { now = Date.now(), stat = statSync } = {}) {
   return readMarks(home).some((m) => m.key === key && holds(m.at, now)) ? key : null;
 }
 
-/** Spend the mark `key`, once the import has taken its file: the next copy of it is held again. */
-export function spendMark(home, key) {
-  const marks = readMarks(home);
-  if (marks.some((m) => m.key === key)) writeMarks(home, marks.filter((m) => m.key !== key));
+/** Spend the mark `key`, once the import has taken its file: the next copy of it is held again. True when no mark of `key` is left; false
+    when it could not be taken away (it then lapses in a day). Never throws. */
+export function spendMark(home, key, { lockMs = LOCK_MS } = {}) {
+  return withMarks(home, () => {
+    const marks = readMarks(home);
+    return marks.some((m) => m.key === key) ? writeMarks(home, marks.filter((m) => m.key !== key)) : true;
+  }, { lockMs });
 }

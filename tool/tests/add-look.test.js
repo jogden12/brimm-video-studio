@@ -3,13 +3,14 @@
 // touches the real Downloads, Desktop, Dropbox, a drive, a drop folder, ps or ffprobe.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { join } from "node:path";
 import { ADD_WORDS, addMain, look } from "../add.js";
 import { dropKey } from "../drop-key.js";
 import { recordFile } from "../episode.js";
 import { editMain } from "../edit.js";
+import { sizeText } from "../kinds.js";
 import { realOf } from "../places.js";
 import { addWorld } from "./add-world.js";
 import { episodeAs } from "./episodes.js";
@@ -182,6 +183,43 @@ describe("look: the sheet's lines", () => {
     t.done();
   });
 
+  it("says \"length when it's here\" only of a file that is not here yet: a whole file ffprobe can't read gives its count and size", () => {
+    for (const [why, deps] of [["ffprobe can't read it", { run: () => ({ status: 1, stdout: "", stderr: "Invalid data found" }) }], ["no ffprobe", { ffprobe: null }]]) {
+      const t = addWorld();
+      const whole = t.put("downloads", "Talk.mov", 640);
+      const [line] = look([whole], { ...t.ctx, deps: { ...t.ctx.deps, ...deps } }).lines;
+      assert.equal(line.detail, [ADD_WORDS.count(1), sizeText(640)].join(" · "), why);
+      // One not here yet, beside it, still gets the line: its length comes once it is.
+      const coming = t.put("downloads", "Coming.mov", 360);
+      const both = look([whole, coming], { ...t.ctx, deps: { ...t.ctx.deps, ...deps, isWhole: (path) => realOf(path) !== realOf(coming) } }).lines;
+      assert.deepEqual(both.map((one) => one.detail), [[ADD_WORDS.count(2), sizeText(1000), ADD_WORDS.lengthLater].join(" · ")], why);
+      t.done();
+    }
+  });
+
+  it("names a duplicate a newer Studio wrote as the library does: by its folder's day and Mac alone", async () => {
+    const t = addWorld();
+    const id = "e-20261208-a10008";
+    // An answered video whose record a newer Studio wrote: its label and its gating are in a layout this Studio cannot read.
+    const newer = episodeOf(t, { id, day: "08", bytes: 808, seconds: 80, record: { name: { text: "ZZCLIENTZZ coaching", placeholder: false } } });
+    const file = recordFile(newer.folder, 1);
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), version: 99 }, null, 2) + "\n");
+    const dropped = t.put("downloads", "Clip.mov", 808);
+    t.seconds.set(realOf(dropped), 80);
+    const got = look([dropped], t.ctx);
+    const said = [];
+    const code = await editMain(["library"], { ...t.editCtx.deps, settings: { ...t.editCtx.settings, import: "light", handoffVersion: 2 }, isWhole: () => true, say: (line) => said.push(line) });
+    assert.deepEqual([code, said.length], [0, 1], said.join("\n"));
+    const row = JSON.parse(said[0]).videos.find((v) => v.id === id);
+    assert.ok(row, said[0]);
+    const [line] = got.lines;
+    assert.ok(line.duplicate, JSON.stringify(got));
+    assert.deepEqual(line.duplicate, { name: row.name, show: row.key });
+    assert.equal(line.note, ADD_WORDS.already(row.name));
+    assert.equal(JSON.stringify(got).includes("ZZCLIENTZZ"), false, JSON.stringify(got));
+    t.done();
+  });
+
   it("turns away a Zoom download, a non-video, a folder and a file already in the drop folder, before reading any length", () => {
     const t = addWorld();
     const zoom = t.put("downloads", "GMT20261020-150000_Recording_1920x1080.mp4");
@@ -237,6 +275,34 @@ describe("look: the sheet's lines", () => {
       ["desktop", [1], "Studio can't read this video.", true]
     ]);
     assert.deepEqual(t.probed, []);
+    t.done();
+  });
+
+  it("walks Episodes once for all the files it is given, reading each record file once, and reads the links once for all its duplicates", async () => {
+    const t = addWorld();
+    for (let i = 1; i <= 4; i++) episodeOf(t, { id: `e-2026120${i}-a1000${i}`, day: `0${i}`, bytes: 100 * i, seconds: 10 * i });
+    const episodes = join(t.root, "Episodes");
+    const lookAt = async (named) => {
+      const paths = named.map(([name, bytes, seconds]) => {
+        const path = t.put("downloads", name, bytes);
+        t.seconds.set(realOf(path), seconds);
+        return path;
+      });
+      const { result, calls } = await watched(() => look(paths, t.ctx), { names: ["readdirSync", "readFileSync"] });
+      const listed = calls.filter((c) => c.name === "readdirSync" && c.path === episodes).length;
+      const reads = calls.filter((c) => c.name === "readFileSync" && c.path.startsWith(`${episodes}/`) && c.path.includes("/record/")).map((c) => c.path);
+      return { result, listed, reads };
+    };
+    // Three files, none a copy: Episodes listed once, and each record file read once.
+    const none = await lookAt([["Five.mov", 500, 50], ["Six.mov", 600, 60], ["Seven.mov", 700, 70]]);
+    assert.deepEqual(none.result.lines.filter((one) => one.duplicate), []);
+    assert.equal(none.listed, 1, "Episodes is listed once");
+    assert.equal(new Set(none.reads).size, none.reads.length, `each record file is read once: ${none.reads.join("\n")}`);
+    assert.equal(none.reads.length, 4);
+    // Two copies: the one walk, and the links (finish.js linksOf) read once for both, each its own listing of Episodes.
+    const two = await lookAt([["One.mov", 100, 10], ["Two.mov", 200, 20]]);
+    assert.deepEqual(two.result.lines.filter((one) => one.duplicate).map((one) => one.items), [[0], [1]]);
+    assert.equal(two.listed, 2, "Episodes is listed for the walk, and once for the links of every duplicate");
     t.done();
   });
 
