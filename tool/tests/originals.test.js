@@ -15,7 +15,7 @@ import { lockOf, releaseEpisodeLock, takeEpisodeLock } from "../detached.js";
 import { episodeFilesFolder, episodeWork, pendingFolder, runsFolder } from "../settings.js";
 import { footageCopyPaths, workCopyKey, workCopyLockOf } from "../workcopy.js";
 import { planProject } from "../plan-project.js";
-import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, UPLOAD_LOOK_MS, checkOriginal, listsOriginal, moved, nameIn, noteUploaded, originalUploaded, originalUploading, originalsNote, oweAtImport, oweMissing, releaseOriginals, startMark, originalsOf, readOriginalsNote, releaseDue, stageOf } from "../originals.js";
+import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, UPLOAD_LOOK_MS, checkOriginal, keepOthersOnline, listsOriginal, moved, nameIn, noteUploaded, originalUploaded, originalUploading, originalsNote, oweAtImport, oweMissing, releaseOriginals, startMark, originalsOf, readOriginalsNote, releaseDue, stageOf } from "../originals.js";
 import { linksOf } from "../finish.js";
 import * as filing from "../filing.js";
 import { logTo } from "../filing.js";
@@ -1607,6 +1607,124 @@ describe("L3: the run's start owes what a hand-off or an import missed (oweMissi
     assert.deepEqual(readOriginalsNote(t.home), { version: 1, from: first, uploaded: { [ID]: { bytes: 13, at: t.now() } } });
     assert.equal(startMark(t.home, t.now() + 1), first);
     assert.deepEqual(readOriginalsNote(t.home).uploaded, { [ID]: { bytes: 13, at: t.now() } });
+    t.done();
+  });
+});
+
+describe("L3: a session's original stays online-only on the other Macs (keepOthersOnline)", () => {
+  const MARK = { marked: "2026-10-14T08:00:00-05:00", on: MACBOOK, teachings: null, cleared: null };
+  const CLEARED = { ...MARK, cleared: { at: "2026-10-14T10:00:00-05:00", on: MACBOOK, to: "raw", confirmed: "dialog" } };
+  const SESSION_ON = { kind: "session", answer: { ...ANSWERED, private: "yes" }, name: { text: "Session, 2026-10-14", placeholder: false }, session: MARK };
+  /** An episode kept on `on` whose record lists its recording in Original files, which Dropbox holds (unless `listed` is false: the record lists none). */
+  const kept = (t, { id, name, stem, record = {}, on = MACBOOK, listed = true, own } = {}) => {
+    const found = local(t, { id, name, stem, record, on, ...(own ? { own } : {}) });
+    if (!listed) return found;
+    mkdirSync(join(found.folder, "Original files"), { recursive: true });
+    writeFileSync(originalOf(found), RECORDING);
+    writeRecord(found, 3, { ...found.record, files: { ...found.record.files, [`Original files/${found.file}`]: Buffer.byteLength(RECORDING) } });
+    return { ...found, record: reread(found) };
+  };
+  const keep = (t, over = {}) => keepOthersOnline({ episode: { root: t.root, machine: STUDIO, home: t.home }, isWhole: () => true, log: (line) => t.logs.push(line), tools: {}, ...over });
+  const recordsOf = (found) => readdirSync(join(found.folder, "record")).sort();
+
+  it("asks for a session's original on another Mac to be online-only", () => {
+    const t = world();
+    // A session kept on the MacBook; one whose mark is cleared; a video held beside a session (a version of it); a video whose words matched one.
+    const s = kept(t, { id: SESSION_ID, name: SESSION_FOLDER, stem: "Coaching call Jane Doe", record: SESSION_ON });
+    const cleared = kept(t, { id: "e-20261014-cccccc", name: "2026-10-14 Cleared call (MacBook)", stem: "Cleared call", record: { kind: "raw", session: CLEARED } });
+    const held = kept(t, { id: "e-20261014-dddddd", name: "2026-10-14 Jane Doe pricing (MacBook)", stem: "Jane Doe pricing", record: { versionOf: SESSION_ID } });
+    const matched = kept(t, { id: "e-20261014-eeeeee", name: "2026-10-14 Matched talk (MacBook)", stem: "Matched talk", record: { answer: { ...ANSWERED, match: SESSION_ID } } });
+    const asked = [];
+    const done = keep(t, { onlineOnly: (path) => { asked.push(path); return true; } });
+    assert.deepEqual(done, { asked: 4 });
+    assert.deepEqual(asked.sort(), [s, cleared, held, matched].map(originalOf).sort());
+    for (const one of [s, cleared, held, matched]) assert.equal(count(t, `${nameIn(one.record)}: its recording in Original files is kept online-only on this Mac.`), 1);
+    assert.deepEqual(t.notices, []);
+    t.done();
+  });
+
+  it("leaves this Mac's own and non-session originals alone", () => {
+    const t = world();
+    // A session kept on this Mac; a video on the MacBook that is no session and held beside none; a session on the MacBook whose record lists no
+    // copy in Original files; a session from before the switch, kept in Dropbox.
+    kept(t, { id: SESSION_ID, name: SESSION_FOLDER, stem: "Coaching call Jane Doe", record: { ...SESSION_ON, session: { ...MARK, on: STUDIO } }, on: STUDIO });
+    kept(t, { id: ID, name: FOLDER, stem: "Pricing talk" });
+    kept(t, { id: "e-20261014-cccccc", name: "2026-10-14 Unlisted call (MacBook)", stem: "Unlisted call", record: SESSION_ON, listed: false });
+    kept(t, { id: "e-20261014-dddddd", name: "2026-10-14 Old call (MacBook)", stem: "Old call", record: SESSION_ON, on: null });
+    const asked = [];
+    assert.deepEqual(keep(t, { onlineOnly: (path) => { asked.push(path); return true; } }), { asked: 0 });
+    assert.deepEqual(asked, []);
+    assert.deepEqual(t.logs, []);
+    t.done();
+  });
+
+  it("never asks for one that is already online-only", () => {
+    const t = world();
+    const s = kept(t, { id: SESSION_ID, name: SESSION_FOLDER, stem: "Coaching call Jane Doe", record: SESSION_ON });
+    const looked = [];
+    const asked = [];
+    assert.deepEqual(keep(t, { isWhole: (path) => { looked.push(path); return false; }, onlineOnly: (path) => { asked.push(path); return true; } }), { asked: 0 });
+    assert.deepEqual(looked, [originalOf(s)]);
+    assert.deepEqual(asked, []);
+    // Nor for one Dropbox has not brought down at all: Dropbox's own isWhole is false for a file that is not there.
+    rmSync(originalOf(s));
+    assert.deepEqual(keep(t, { isWhole: undefined, onlineOnly: (path) => { asked.push(path); return true; } }), { asked: 0 });
+    assert.deepEqual(asked, []);
+    // A whole copy is asked for, by Dropbox's own isWhole, once in a run.
+    writeFileSync(originalOf(s), RECORDING);
+    assert.deepEqual(keep(t, { isWhole: undefined, onlineOnly: (path) => { asked.push(path); return true; } }), { asked: 1 });
+    assert.deepEqual(asked, [originalOf(s)]);
+    t.done();
+  });
+
+  it("logs by label only", () => {
+    const CLIENT = "ZZCLIENTZZ";
+    const t = world();
+    const client = (id, n) => {
+      const stem = `Coaching call ${CLIENT} ${n}`;
+      return kept(t, {
+        id, name: `2026-10-14 Coaching call ${CLIENT} ${n} (MacBook)`, stem, own: { ...OWN(stem), [`${stem}.vtt`]: "WEBVTT\n" },
+        record: { ...SESSION_ON, label: `Video of 14 Oct, 1${n}:00 (MacBook)`, name: { text: `Session with ${CLIENT} ${n}`, placeholder: false } }
+      });
+    };
+    const made = client("e-20261014-cccc01", 1);
+    const refused = client("e-20261014-cccc02", 2);
+    const threw = client("e-20261014-cccc03", 3);
+    const before = [made, refused, threw].map(recordsOf);
+    const onlineOnly = (path, said) => {
+      if (path === originalOf(made)) return true;
+      if (path === originalOf(refused)) {
+        said(`${path} could not be made online-only`);
+        return false;
+      }
+      throw new Error(`${path} is in use`);
+    };
+    assert.deepEqual(keep(t, { onlineOnly }), { asked: 3 });
+    assert.equal(count(t, `${nameIn(made.record)}: its recording in Original files is kept online-only on this Mac.`), 1);
+    for (const one of [refused, threw]) assert.equal(count(t, `${nameIn(one.record)}: its recording in Original files could not be made online-only on this Mac; it is asked again at its next run.`), 1, t.logs.join("\n"));
+    assert.equal(t.logs.length, 3, t.logs.join("\n"));
+    for (const line of t.logs) assert.doesNotMatch(line, /ZZCLIENTZZ/);
+    // It never posts a notice, and it writes no record and no pending.
+    assert.deepEqual(t.notices, []);
+    assert.deepEqual([made, refused, threw].map(recordsOf), before);
+    assert.equal(existsSync(pendingFolder(t.home)), false);
+    t.done();
+  });
+
+  it("is asked at the run's start, and a copy that cannot be looked at there is logged by the label", async () => {
+    const t = world();
+    const s = kept(t, { id: SESSION_ID, name: SESSION_FOLDER, stem: "Coaching call Jane Doe", record: SESSION_ON });
+    const drop = join(t.home, "a drop folder of this test");
+    mkdirSync(drop, { recursive: true });
+    const asked = [];
+    const deps = { episode: { root: t.root, machine: STUDIO, home: t.home }, clock: () => t.now(), wait: async () => {}, keepAwake: () => {}, log: (line) => t.logs.push(line), isWhole: () => true, onlineOnly: (path) => { asked.push(path); return true; } };
+    await filing.importEpisodes(drop, deps, async () => assert.fail("nothing is waiting"));
+    assert.deepEqual(asked, [originalOf(s)]);
+    // A copy whose look throws: the run goes on, and its line names the video by its label alone.
+    const lines = [];
+    await filing.importEpisodes(drop, { ...deps, log: (line) => lines.push(line), isWhole: () => { throw Object.assign(new Error(`${originalOf(s)} is unreadable`), { code: "EIO" }); } }, async () => assert.fail("nothing is waiting"));
+    assert.ok(lines.some((l) => l.startsWith(`${nameIn(s.record)}: its recording in Original files could not be made online-only on this Mac`)), lines.join("\n"));
+    for (const line of lines) assert.ok(!line.includes("Coaching call"), line);
     t.done();
   });
 });
