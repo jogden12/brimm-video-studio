@@ -244,9 +244,8 @@ export function rowKey(id, folder, folders = []) {
 
 // --- A drop file's key, and the kind's words (5.2) ---
 
-/** A drop file's key (5.2): 12 hex characters of the sha256 of its device and inode, "<dev>:<ino>". It names nothing, and stays the same
-    for the same file while it grows and when it is renamed. */
-export const dropKey = ({ dev, ino }) => createHash("sha256").update(`${dev}:${ino}`).digest("hex").slice(0, 12);
+/** A drop file's key (5.2), from drop-key.js, a leaf, so that the import and add.js key a file by the same rule without reaching this file. */
+export { dropKey } from "./drop-key.js";
 
 /** The words of a video's kind (record.kind), as the row's `kind` and the details say it (5.1, 5.2: "Short video"). A video not yet answered,
     left alone or a plan has no kind, and no words. Drafted from 5.1's lines ("raw video", "short video"), for Jason's approval. */

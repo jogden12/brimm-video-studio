@@ -84,7 +84,7 @@ import { fileURLToPath } from "node:url";
 import { isMain } from "./is-main.js";
 import { stamp, localDay } from "./shared/text.js";
 import { readEpisode, filesProblems, fileProblems, fileProblemWords, undone, writeEpisode, localStamp, acceptRev, shown as shownAt, claimed, heldElsewhere, heldText, conflictedCopies, conflictedOf, conflictedBy, recordFile, recordNumbers, otherNames, RECORD_DIR, isAnswered, isFromPlan, isPart, isPlannedRecord, shownName, currentReading, answerOf, kindOf as recordKind, namedByFile } from "./episode.js";
-import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess, settingsFile, devMarked, rootGone, statusFileName, studioStatusFolder } from "./settings.js";
+import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess, settingsFile, devMarked, rootGone, statusFileName } from "./settings.js";
 import { HELD, MATCHED_SESSION, NOT_FOR_SESSION, SESSION as SESSION_COMMANDS, SESSION_TAUGHT, gateFor, namesNoEpisode, heldGateFor, printWhy, noFootageWhy, gated, leftAlone, sessionNotCleared, heldName, gatedName, gatedAsOf, withShortId } from "./gate.js";
 import { isSeenLine, isZoomName, namesOf, sessionLabel, sizeText, spokenMac, unlabelled, withoutNames } from "./kinds.js";
 import { FOLDER_NAME, OTHER_PLACES, REVEAL_ROLES, STAGES as LIBRARY_STAGES, VIEWS as LIBRARY_VIEWS, WORDS as LIBRARY_WORDS, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, isSessionRecord, kindWords, lineDetail, lineOf, linePlace, macViewId, macViews, nameOf, notesOf, opsOf, orderRows, otherMacStage, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "./library.js";
@@ -163,6 +163,7 @@ import { renderWhy, renderedChanged, renderingBy } from "./reel-kit-render.js";
 import { footageToUse, footageWithheld, planProject } from "./plan-project.js";
 import { ON_OTHER_MAC, ORIGINALS_FOLDER, fileAt, filePlace, folderAt, keptOnAMac, notWholeHere, onOtherMac, recordingAt, recordingStat, roleOf } from "./where.js";
 import { updateReady } from "./upkeep-record.js";
+import { knownMacsOf, recordFilesIn, sessionHoldOf } from "./duplicates.js";
 
 /** The path of a file of the episode `found` (where.js fileAt): in its folder in Dropbox, or in its video/ folder on this Mac when its record keeps its own files there. */
 const fileOf = (ctx, found, rel) => fileAt(ctx, { folder: found.folder, record: found.record ?? found.read?.record }, rel);
@@ -686,22 +687,16 @@ function episodeAt(ctx, name, links = null, { note = true, whole = false } = {})
   const records = (read.record ? [read.record] : past ? [inForce, ...copies] : []).filter((r) => r !== null && typeof r === "object" && !Array.isArray(r));
   const newer = read.newer ? read.record : past && past.newer ? past.record : null;
   if (note) noteSessionsAfterAll(ctx, records);
-  let held;
-  let unsure;
-  const shaped = () => records.filter(recordShaped);
   const linked = () => (links = links || linksOf(ctx.root, whole ? { skip: arrivingIn(ctx) } : {}));
-  // An answered video that the gate does not hold, and that no newer brimm-video wrote: the only one `held` or `unsure` can be.
-  const answered = () => !newer && !shaped().some(gated) && shaped().some((r) => recordKind(r) !== null);
+  // `held` and `unsure` by the one rule add.js names a duplicate by too (duplicates.js sessionHoldOf), each worked out when first read.
+  const hold = sessionHoldOf({ records, newer, folder, linked });
   return {
     name, folder, read, inForce, records, newer,
     get held() {
-      if (held === undefined) held = answered() && shaped().some((r) => recordKind(r) !== null && linked().sessionsBeside(r, folder).length > 0);
-      return held;
+      return hold.held;
     },
     get unsure() {
-      // While a folder is set aside (`links.skipped`), any answered video may be a version of what it holds: unsure, fail closed.
-      if (unsure === undefined) unsure = !this.held && answered() && Boolean(linked().skipped);
-      return unsure;
+      return hold.unsure;
     }
   };
 }
@@ -714,19 +709,6 @@ export { episodeAt as episodeAtForTest };
     the conflicted copies Dropbox kept of them, which are all in its record folder. Its record folder is listed, and no file is read. A
     folder with no record folder, or one that cannot be listed, has no record to bring: it is whole, and reads as unreadable. */
 const recordsWhole = (ctx, folder) => recordFilesIn(folder).every((file) => ctx.isWhole(file));
-
-/** The paths of the record files in the episode folder `folder` that readEpisode or episodeAt may read: its numbered record files and the
-    conflicted copies Dropbox kept of them, all in its record folder, which is listed; no file is read. None for a folder with no record
-    folder, or one that cannot be listed. */
-function recordFilesIn(folder) {
-  let names;
-  try {
-    names = readdirSync(join(folder, RECORD_DIR));
-  } catch (e) {
-    return [];
-  }
-  return names.filter((n) => /^record\/\d{4}\.json$/.test(conflictedOf(`${RECORD_DIR}/${n}`))).map((n) => join(folder, RECORD_DIR, n));
-}
 
 /** The names of the folders in Episodes with a record file that is not whole on this Mac (recordsWhole): those the library's pass sets
     aside, and reads nothing of, as finish.js linksOf and footage.js partsReader take them (`skip`). */
@@ -7123,6 +7105,10 @@ function guideDrops(ctx, access = null, skip = undefined) {
       const blocked = state === "arriving" && mac === ctx.machine && blocking && (!unseenNames || unseenNames.has(video));
       if (blocked) state = "blocked";
       if (state !== "retry") {
+        // A copy of a video Episodes holds is left out, as the import leaves it: one under its own name by its episode, and one found by its
+        // size and length whatever its name by the import's hold of it (`duplicate`, spec 5.9), which `mine` keeps only at its own size. A
+        // Zoom download's hold is no copy's, and keeps its row. The drop folder's box (dropWaiting) still counts the file.
+        if (mine.some(({ status }) => status.duplicate === true && importState(status, now) === "held")) continue;
         const holding = holdingEpisode({ root: ctx.root, video, bytes: found.size, skip });
         if (holding && !holding.unknown) continue;
       }
@@ -7569,22 +7555,6 @@ function libraryDetails(ctx, e, record, pass) {
     reelKit: reelKitRows(edits),
     ops: handoff ? opsOf({ day: dayWords(done ? done.at : ""), revision: handoff.revision, kind: handoff.kind, note: Object.hasOwn(pass.notes.handoffs, handoff.id) ? pass.notes.handoffs[handoff.id] : null }) : null
   };
-}
-
-/** The status file names (settings.js statusFileName) of the Macs Studio knows, by which library.js nameOf says the Mac in a folder's brackets
-    (`knownMacs`): this Mac's, the Mac each of `records` is kept or was imported on, and each Mac with a status file in BRIMM Video's
-    .studio-status (health.js). */
-function knownMacsOf(ctx, records) {
-  const known = new Set([statusFileName(ctx.machine)]);
-  for (const r of records) {
-    for (const part of [r.local, r.imported]) if (part !== null && typeof part === "object" && typeof part.on === "string" && part.on !== "") known.add(statusFileName(part.on));
-  }
-  try {
-    for (const name of readdirSync(studioStatusFolder(ctx.root))) if (!name.startsWith(".") && name.endsWith(".json")) known.add(name);
-  } catch {
-    // No Mac has a status file yet.
-  }
-  return known;
 }
 
 /** The Mac in the brackets of the name of a folder of Episodes (library.js FOLDER_NAME) when Studio knows it (`known`: knownMacsOf), else "": a

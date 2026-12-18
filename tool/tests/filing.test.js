@@ -7,6 +7,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ZOOM_HELD, holdsZoom } from "../filing.js";
 import { episodeMode, episodeKind, fileEpisode, fileId, findFolder, finishLate, commitOf, isGitCheckout, thisCheckout, importEpisodes, clearRuns, clearCrashes, heldBy, dueAt, lateCheckLockOf, takeLateCheckLock, releaseLateCheckLock, LOCK_AGAIN_MS } from "../filing.js";
 import { episodeWork } from "../settings.js";
 import { LATE_CHECK_MS } from "../dropbox.js";
@@ -644,6 +645,11 @@ describe("what the lead's review of PR 11 found in the runs' own folders", () =>
 
 describe("Zoom's files in a light drop folder, held until phase Z", () => {
   const HELD = "Zoom downloads are taken from a later version. Put this one in BRIMM VIDEO Transfer.";
+  it("exports the Zoom rule and its words", () => {
+    assert.equal(holdsZoom("GMT20261212-101500_Recording.mp4"), true);
+    assert.equal(holdsZoom("Talk.mov"), false);
+    assert.equal(ZOOM_HELD, HELD);
+  });
   /** A recording and the separate sound and picture of a meeting, as Zoom names them. */
   const ZOOM = ["GMT20261013-142933_Recording_gvo_1280x720.mp4", "audio1449382767.m4a", "video1449382767.mp4"];
   const bytesOf = (name) => Buffer.byteLength(`the bytes of ${name}`);
@@ -784,6 +790,50 @@ describe("heldBy, for a video whose episode has a conflicted copy of its record"
     writeFileSync(join(folder, "record", "0001 (Sallie's laptop's conflicted copy 2026-10-22).json"), recordText(record));
     assert.equal(heldBy({ root, video: "Coaching call Jane Doe.mp4", bytes: 5 }), "already imported as a client or group session (3fa9c1). It stays in the drop folder until Dropbox's check of its copies passes, or for a person to delete.");
     rmSync(dirname(root), { recursive: true, force: true });
+  });
+});
+
+describe("heldBy, for a video marked to be added anyway (L2, spec 5.9)", () => {
+  const ZOOM = "GMT20261013-142933_Recording_gvo_1280x720.mp4";
+  const DUPLICATE = "already imported as Video of 13 Oct, 10:00 (Mac Studio) (3fa9c1). It stays in the drop folder for you to delete.";
+  /** A root whose Episodes holds Talk.mov at 5 bytes, imported on this Mac, and whose statuses `statuses` are written in Episodes/.importing. */
+  function world(statuses = []) {
+    const dir = mkdtempSync(join(tmpdir(), "brimm-anyway-"));
+    const root = join(dir, "BRIMM Video");
+    const folder = join(root, "Episodes", "2026-10-13 Talk (Mac Studio)");
+    mkdirSync(join(folder, "record"), { recursive: true });
+    const at = "2026-10-13T10:00:00-04:00";
+    // A video not yet answered, filed on this Mac, as a local import writes it: named by its label.
+    const answer = { state: "needs your answer", guess: null, seen: "", came: null, match: null };
+    const record = { ...newEpisode({ id: "e-20261013-3fa9c1", machine: "Mac Studio", at, video: { file: "Talk.mov", bytes: 5, seconds: 120, created: null }, kind: null, label: "Video of 13 Oct, 10:00 (Mac Studio)", answer, writer: { commit: "abc1234", on: "Mac Studio" } }), rev: 1, version: 6, local: { on: "Mac Studio" } };
+    writeFileSync(recordFile(folder, 1), recordText(record));
+    for (const status of statuses) writeStatusIn(importingFolder(root), { version: 1, machine: "Mac Studio", pid: process.pid, video: "Talk.mov", bytes: 5, seconds: null, at: new Date().toISOString(), ...status }, (to, text) => {
+      mkdirSync(dirname(to), { recursive: true });
+      writeFileSync(to, text);
+    });
+    return { root, done: () => rmSync(dir, { recursive: true, force: true }) };
+  }
+  it("honours a mark over a same-name copy too, never over a failed import", () => {
+    const same = world();
+    assert.equal(heldBy({ root: same.root, video: "Talk.mov", bytes: 5 }), DUPLICATE);
+    assert.equal(heldBy({ root: same.root, video: "Talk.mov", bytes: 5, anyway: true }), "");
+    same.done();
+    // A copy held by the import as a duplicate is let go by the mark, and held without it.
+    const duplicate = world([{ step: "Held", held: DUPLICATE, label: "Video of 13 Oct, 10:00 (Mac Studio) (2)", duplicate: true }]);
+    assert.equal(heldBy({ root: duplicate.root, video: "Talk.mov", bytes: 5 }), DUPLICATE);
+    assert.equal(heldBy({ root: duplicate.root, video: "Talk.mov", bytes: 5, anyway: true }), "");
+    duplicate.done();
+    // A failed import, a problem, an import running and a Zoom hold still hold the video, mark or no mark.
+    for (const [status, says] of [
+      [{ step: "Reading the sound", failed: "the transcriber stopped" }, /^its import failed on Mac Studio: the transcriber stopped\. /],
+      [{ step: "Late check", problem: "a copy is not the same" }, /^copied in, but Dropbox found a problem/],
+      [{ step: "Reading the sound" }, /^it is being imported on Mac Studio\.$/],
+      [{ step: "Held", held: ZOOM_HELD, label: "GMT20261013-142933_Recording" }, new RegExp(`^${ZOOM_HELD.replace(/\./g, "\\.")}$`)]
+    ]) {
+      const t = world([status]);
+      assert.match(heldBy({ root: t.root, video: "Talk.mov", bytes: 5, anyway: true }), says);
+      t.done();
+    }
   });
 });
 

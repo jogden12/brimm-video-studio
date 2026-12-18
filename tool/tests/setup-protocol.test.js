@@ -2,7 +2,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { PassThrough, Writable } from "node:stream";
-import { EVENTS, STEPS, PARTS, CODES, RUNS, PROTOCOL, eventFault, emitter, readerOf, lineFault, answerFault, argsOf } from "../setup/protocol.js";
+import { EVENTS, STEPS, PARTS, CODES, RUNS, PROTOCOL, eventFault, emitter, jsonLine, readerOf, lineFault, answerFault, argsOf } from "../setup/protocol.js";
 
 /** A stream that keeps everything written to it. */
 function sink() {
@@ -110,6 +110,19 @@ describe("the setup protocol", () => {
     assert.equal(lines.length, 2);
     assert.deepEqual(JSON.parse(lines[0]), step);
     assert.deepEqual(JSON.parse(lines[1]), done);
+  });
+
+  it("jsonLine is emitter's line", () => {
+    for (const event of [step, done, { ...step, title: "a\u2028b\u2029c\u0085d", body: ["x\u2028y"] }]) {
+      assert.equal(eventFault(event), "");
+      const out = sink();
+      emitter(out)(event);
+      assert.equal(out.text(), `${jsonLine(event)}\n`);
+    }
+    const line = jsonLine({ event: "progress", index: 0, words: "a\u2028b" });
+    assert.equal(/[\u0085\u2028\u2029]/.test(line), false);
+    assert.ok(line.includes(String.raw`"words":"a\u2028b"`));
+    assert.deepEqual(JSON.parse(line), { event: "progress", index: 0, words: "a\u2028b" });
   });
 
   it("the emitter throws on a faulty event before it writes", () => {
