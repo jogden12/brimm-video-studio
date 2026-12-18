@@ -218,12 +218,13 @@ const TEACHINGS = { on: true, at: "2026-10-15T09:00:00-05:00", accounts: { cli: 
     import light: ffprobe, ffmpeg and the transcriber are stand-ins that read the made-up recording of fixtures.js, two minutes
     long, Claude is not on the Mac, and the clock moves only when the run waits, so its late check is made in the same run.
     `script.fail` makes a step fail as a real program would, naming the file: "probe", "sound" or "whisper"; `script.before`
-    is called with each program and its arguments before the stand-in answers; and `script.deps` are laid over the deps. Gives
+    is called with each program and its arguments before the stand-in answers; `script.bytes` are the file's, "video" unless given (a
+    recording of other bytes is another, which the import does not hold as a copy); and `script.deps` are laid over the deps. Gives
     back what the import logged and noticed, and its deps. */
 async function importLightly(t, video = VIDEO, script = {}) {
   const drop = join(t.root, "Unedited Video", "Mac Studio");
   mkdirSync(drop, { recursive: true });
-  writeFileSync(join(drop, video), "video");
+  writeFileSync(join(drop, video), script.bytes === undefined ? "video" : script.bytes);
   const logs = [];
   const notes = [];
   const at = Date.parse("2026-10-20T15:00:00");
@@ -1236,14 +1237,14 @@ describe("the light import's log, status files and notices", () => {
 });
 
 describe("the light import's match of a new version", () => {
-  /** A light import of Talk.mov, its record then written as `over` says, and the same words dropped again as Talk again.mov:
-      the episode the new drop's card offers, or null. */
+  /** A light import of Talk.mov, its record then written as `over` says, and the same words dropped again as Talk again.mov, a new
+      export of other bytes: the episode the new drop's card offers, or null. */
   async function matchAfter(over) {
     const t = setup();
     await importLightly(t, "Talk.mov");
     const folder = lightFolder(t, "Talk.mov");
     rewrite(folder, over);
-    await importLightly(t, "Talk again.mov");
+    await importLightly(t, "Talk again.mov", { bytes: "video again" });
     const match = readEpisode(lightFolder(t, "Talk again.mov")).record.answer.match;
     const id = readEpisode(folder).record.id;
     t.done();

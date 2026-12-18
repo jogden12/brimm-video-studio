@@ -1787,7 +1787,7 @@ describe("the late check of an episode's import", () => {
     t.put("Talk.mov");
     let waits = 0;
     t.hooks.push((ms) => {
-      if (ms === 60000 && ++waits === 3) t.put("Other.mov", "other");
+      if (ms === 60000 && ++waits === 3) t.put("Other.mov", "another video");
     });
     const results = await uneditedFolder(t.drop, t.deps);
     assert.deepEqual(results.map((r) => [r.ok, r.folder]), [[true, FOLDER], [true, "2026-10-13 Other (Mac Studio)"]]);
@@ -1877,7 +1877,7 @@ describe("what the final review found in the episode import", () => {
   it("looks again each minute at a video it held at first, so one whose status was taken away meanwhile is imported", async () => {
     const t = episodic();
     t.put("Talk.mov");
-    t.put("Other.mov", "other");
+    t.put("Other.mov", "another video");
     const folder = join(t.episodes, ".importing");
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, "Other.mov (Mac Studio) 1.json"), JSON.stringify({ version: 1, machine: "Mac Studio", pid: 99999999, video: "Other.mov", bytes: 5, seconds: 120, step: "Reading the sound", at: new Date().toISOString(), failed: "the transcriber stopped" }));
@@ -2075,7 +2075,7 @@ describe("what the lead's review of PR 11 found in the import", () => {
   });
   it("17. keeps writing a filed video's waiting status while another video is imported", async () => {
     const t = episodic();
-    t.put("Other.mov", "other");
+    t.put("Other.mov", "another video");
     t.put("Talk.mov");
     // The timers of the run, each until it is cancelled.
     const ticks = [];
@@ -2143,7 +2143,7 @@ describe("a failed import taken again by a run that is still at work (retry with
   };
   it("imports again, while it waits for a late check, a video whose failed status was taken away", async () => {
     const t = episodic();
-    t.put("Other.mov", "other");
+    t.put("Other.mov", "another video");
     t.put("Talk.mov");
     const ok = failing(t, "Other.mov");
     let n = 0;
@@ -2161,7 +2161,7 @@ describe("a failed import taken again by a run that is still at work (retry with
   });
   it("looks once more before it ends, so a failed status taken away while it worked is acted on", async () => {
     const t = episodic();
-    t.put("Other.mov", "other");
+    t.put("Other.mov", "another video");
     const ok = failing(t, "Other.mov");
     // As retry would, once the run has seen the failed status: it is taken away at the run's next look at its clock, which is
     // its last look in the drop folder.
@@ -2205,7 +2205,7 @@ describe("the lead's re-check of PR 11", () => {
       t.logs.push(line);
       if (!dropped && line.startsWith("Video of 13 Oct, 10:00 (Mac Studio): the late check passed")) {
         dropped = true;
-        t.put("Other.mov", "other");
+        t.put("Other.mov", "another video");
       }
     };
     await uneditedFolder(t.drop, t.deps);
@@ -2558,7 +2558,7 @@ describe("the light import", () => {
     // This Mac saw Talk.mov at 14:52 and Talk two.mov at 14:57, as the import notes each video it finds, and imports both at 15:00.
     const t = episodeImport();
     noteSeen(t.home, t.drop, Date.parse("2026-10-20T14:52:00"));
-    t.put("Talk two.mov");
+    t.put("Talk two.mov", "video two");
     noteSeen(t.home, t.drop, Date.parse("2026-10-20T14:57:00"));
     await uneditedFolder(t.drop, t.deps);
     const labels = ["Video of 20 Oct, 14:52 (Mac Studio)", "Video of 20 Oct, 14:57 (Mac Studio)"];
@@ -2581,7 +2581,7 @@ describe("the light import", () => {
     // This Mac saw Talk.mov and Talk two.mov at one look, at 14:52, and imports both at 15:00: Talk two.mov first, as the
     // import takes them in order of their names.
     const t = episodeImport();
-    t.put("Talk two.mov");
+    t.put("Talk two.mov", "video two");
     noteSeen(t.home, t.drop, Date.parse("2026-10-20T14:52:00"));
     await uneditedFolder(t.drop, t.deps);
     const labels = ["Video of 20 Oct, 14:52 (Mac Studio)", "Video of 20 Oct, 14:52 (Mac Studio) (2)"];
@@ -2594,7 +2594,7 @@ describe("the light import", () => {
     // Once their late checks have passed, their statuses are gone, and their records still hold the labels: a third video
     // seen at that look is numbered after them.
     assert.deepEqual(readStatusesIn([importingFolder(t.root)]), []);
-    t.put("Talk three.mov");
+    t.put("Talk three.mov", "video three");
     noteSeen(t.home, t.drop, Date.parse("2026-10-20T14:52:00"));
     await uneditedFolder(t.drop, t.deps);
     assert.equal(t.record("Talk three.mov").label, "Video of 20 Oct, 14:52 (Mac Studio) (3)");
@@ -2655,11 +2655,11 @@ describe("the light import", () => {
   it("files a new drop of an answered video's words with that episode as its match, and one of a video not yet answered with none", async () => {
     const t = episodeImport();
     await uneditedFolder(t.drop, t.deps);
-    t.put("Talk again.mov");
+    t.put("Talk again.mov", "video again");
     await uneditedFolder(t.drop, t.deps);
     assert.equal(t.record("Talk again.mov").answer.match, null);
     answered(t, "Talk.mov");
-    t.put("Talk v2.mov");
+    t.put("Talk v2.mov", "video v2");
     await uneditedFolder(t.drop, t.deps);
     const r = t.record("Talk v2.mov");
     // The match is only what her card offers first: the record is a version of the other only once she says so.
@@ -2676,7 +2676,7 @@ describe("the light import", () => {
       const words = join(t.episodeFolder(), "Talk.words.json");
       if (how === "not whole") t.deps.isWhole = (path) => path !== words;
       else writeFileSync(words, "{");
-      t.put("Talk v2.mov");
+      t.put("Talk v2.mov", "video v2");
       await uneditedFolder(t.drop, t.deps);
       assert.equal(t.record("Talk v2.mov").answer.match, null, how);
       const said = how === "not whole" ? `${LABEL}: its words are not on this Mac, so it was not compared.` : `${LABEL}: its words could not be read, so it was not compared.`;
@@ -3498,7 +3498,7 @@ describe("an episode filed on a Mac with a drop folder of its own (Phase 3, L3)"
     assert.equal(others.length, 0);
     assert.deepEqual([status.video, status.bytes, status.step, status.held, status.duplicate], [RENAMED, "video".length, "Held", r.held, true]);
     // The status carries the import's own label, which the log names it by.
-    assert.match(status.label, /^Video of 13 Oct, 10:00 \(Mac Studio\)/);
+    assert.match(status.label, /^Video of 13 Oct, \d\d:\d\d \(Mac Studio\)/);
     assert.ok(t.logs.includes(`${status.label}: ${r.held}`), t.logs.join("\n"));
     const calls = t.calls.length;
     const [again] = await uneditedFolder(t.drop, t.deps);

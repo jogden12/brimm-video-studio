@@ -49,7 +49,7 @@ import { stillsArgs } from "./reframe.js";
 import { reelCandidates, reelsFile, readReels, mergeCandidates, REELS_FILE } from "./reel-candidates.js";
 import { reporter, progressFolder, noProgress } from "./progress.js";
 import { isWhole, readThrough, textWriter, replaceIn, sameBytes, startsAlike, LATE_CHECK_MS } from "./dropbox.js";
-import { heldFolderOf, episodeMode, episodeKind, fileEpisode, pendingFor, statusReporter, statusWriteFolder, statusReadFolders, importEpisodes, writePending, removePending, readPendings, dueAt, fileId, importIdOf, commitOf, thisCheckout, readSeen, seenKey } from "./filing.js";
+import { heldFolderOf, episodeMode, episodeKind, fileEpisode, hold, holdWords, pendingFor, statusReporter, statusWriteFolder, statusReadFolders, importEpisodes, writePending, removePending, readPendings, dueAt, fileId, importIdOf, commitOf, thisCheckout, readSeen, seenKey } from "./filing.js";
 import { readSettings, runsFolder, episodeWork, episodesFolder, importingFolder, importingFolderOf, statusFoldersOf, isLocal, needsFilesAccess, episodeFilesFolder, rootGone } from "./settings.js";
 import { shownName, localStamp, readEpisode, writeEpisode, undone, heldText, heldElsewhere, RECORD_DIR, recordNumbers, conflictedCopies, conflictedOf, kindOf } from "./episode.js";
 import { cameFrom, guessKind, labelFor, namesOf, numbered, seenLine, withoutNames } from "./kinds.js";
@@ -57,6 +57,7 @@ import { fingerprintOf, matchVersion } from "./versions.js";
 import { LEFT, leftAlone, sessionNotCleared } from "./gate.js";
 import { STUDIO_NAME } from "./name.js";
 import { readStatusesIn, importState, shownStep } from "./importing.js";
+import { markOf, matchingEpisode, spendMark } from "./duplicates.js";
 import { ORIGINALS_FOLDER, fileAt, filePlace, folderAt, keptOnAMac, notWholeHere, recordingAt } from "./where.js";
 import { putHereNow } from "./put-here.js";
 import { hasXcodeTools, helperCommand, ownBin } from "./helpers.js";
@@ -656,10 +657,14 @@ async function workOn(file, deps) {
       log(`${shown}: copied into Dropbox, but its late check could not be kept (${e.code || e.message}), so it is not made, and the video stays in the drop folder.`);
     }
   };
+  // The mark "Add it anyway" left on the video, when it has one (duplicates.js markOf): read once its length is known, and spent at its filing.
+  let mark = null;
   /** What follows an episode's filing. A Mac with a drop folder of its own has filed the video on this Mac and has no late check to wait for: its
       status is taken away (its record is in Dropbox, and the drop file is gone or held by its episode), and the run's folder is kept only for the
       hook that was told of the record's work copy. Any other Mac keeps the run's folder and its late check. */
   const afterFiling = (filed) => {
+    // A file she marked "Add it anyway" is taken once: its mark is spent, whichever way it was filed, so the next copy of it is held again.
+    if (mark) spendMark(episode.home, mark);
     if (episode.local && !into) {
       progress.drop();
       keepWork = Boolean(deps.onRecordCopy);
@@ -709,6 +714,21 @@ async function workOn(file, deps) {
     const probe = await run(tools.ffprobe, probeArgs(file, probed));
     const printed = probe.code === 0 && existsSync(probed) ? readFileSync(probed, "utf8") : "";
     const facts = printed ? factsOf(printed) : null;
+    // A video Episodes already holds, found by its size and its length whatever its name (spec 5.9), as one renamed, or one that went out
+    // and came back, is not imported again: it is held in the drop folder by a status that says so in the words of a copy under its own
+    // name, and the next run holds it by that status, with no ffprobe, until it leaves or changes size. A silent clip is looked at too. A
+    // video she marked "Add it anyway" is imported, once.
+    if (episode && !into && facts) {
+      mark = markOf(episode.home, file, { now: (deps.clock || Date.now)() });
+      const match = mark ? null : matchingEpisode({ root: episode.root, bytes: statSync(file).size, seconds: facts.duration });
+      if (match && !match.unknown) {
+        const held = holdWords({ name: match.name, record: match.record }, { local: Boolean(episode.local) });
+        progress.drop();
+        hold(basename(file), dirname(file), deps, undefined, { held, label, duplicate: true });
+        log(`${shown}: ${held}`);
+        return { ok: true, name, held };
+      }
+    }
     // A video with a picture and no sound (PR H5a) can only be footage for a planned video: nothing is said in it to read, so the
     // import of an episode files it alone, with its record waiting for her answer. Any other file with no sound fails, as it always
     // did: one with no picture too, and one given to the import alone.
