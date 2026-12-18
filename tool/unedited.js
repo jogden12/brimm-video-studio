@@ -49,7 +49,7 @@ import { stillsArgs } from "./reframe.js";
 import { reelCandidates, reelsFile, readReels, mergeCandidates, REELS_FILE } from "./reel-candidates.js";
 import { reporter, progressFolder, noProgress } from "./progress.js";
 import { isWhole, readThrough, textWriter, replaceIn, sameBytes, startsAlike, LATE_CHECK_MS } from "./dropbox.js";
-import { heldFolderOf, episodeMode, episodeKind, fileEpisode, hold, holdWords, pendingFor, statusReporter, statusWriteFolder, statusReadFolders, importEpisodes, writePending, removePending, readPendings, dueAt, fileId, importIdOf, commitOf, thisCheckout, readSeen, seenKey } from "./filing.js";
+import { heldFolderOf, episodeMode, episodeKind, fileEpisode, hold, duplicateHoldWords, pendingFor, statusReporter, statusWriteFolder, statusReadFolders, importEpisodes, writePending, removePending, readPendings, dueAt, fileId, importIdOf, commitOf, thisCheckout, readSeen, seenKey } from "./filing.js";
 import { readSettings, runsFolder, episodeWork, episodesFolder, importingFolder, importingFolderOf, statusFoldersOf, isLocal, needsFilesAccess, episodeFilesFolder, rootGone } from "./settings.js";
 import { shownName, localStamp, readEpisode, writeEpisode, undone, heldText, heldElsewhere, RECORD_DIR, recordNumbers, conflictedCopies, conflictedOf, kindOf } from "./episode.js";
 import { cameFrom, guessKind, labelFor, namesOf, numbered, seenLine, withoutNames } from "./kinds.js";
@@ -739,7 +739,7 @@ async function workOn(file, deps) {
       // (`whole`) is for the dropped video alone.
       const match = mark ? null : matchingEpisode({ root: episode.root, bytes: statSync(file).size, seconds: facts.duration, whole: () => true });
       if (match && !match.unknown) {
-        const held = holdWords({ name: match.name, record: match.record }, { local: Boolean(episode.local) });
+        const held = duplicateHoldWords(match, { root: episode.root, local: Boolean(episode.local) });
         progress.drop();
         hold(basename(file), dirname(file), deps, undefined, { held, label, duplicate: true });
         log(`${shown}: ${held}`);

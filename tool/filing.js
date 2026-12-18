@@ -15,7 +15,7 @@ import { isMedia } from "./lib.js";
 import { LATE_CHECK_MS, cloneFile, cloneIn, isWhole, lateCheck, onSameDisk, replaceIn, sameBytes, startsAlike, textWriter } from "./dropbox.js";
 import { RECORD_DIR, recordFile, conflictedCopies, conflictedOf, lastWritten, newEpisode, newId, localStamp, readEpisode, recordNumbers, writeEpisode, shownName } from "./episode.js";
 import { episodeFolderName, fileSafe } from "./names.js";
-import { episodeFolders, markOf as addAnywayMark } from "./duplicates.js";
+import { episodeFolders, markOf as addAnywayMark, sessionHoldOf } from "./duplicates.js";
 import { putHereNow } from "./put-here.js";
 import { downloadsFolder, dropFolderOf, episodeFilesFolder, episodeWork, episodesFolder, importingFolder, pendingFolder, rootGone, runsFolder, sameFolder, seenFile, workFolder } from "./settings.js";
 // detached.js takes caffeinate and thisCheckout from here: each is used only when called, as kinds.js's are, so the cycle costs nothing at load.
@@ -27,7 +27,7 @@ import { isRunning } from "./run.js";
 import { lookAt, lookLog, lookerOf, noteState, placeWordsOf, postIfDue, readAccess } from "./access.js";
 // kinds.js takes episodeKind from here: each is used only when called, so neither needs the other to have been read first.
 import { isZoomName, namesOf, withoutNames, zoomTimeOf } from "./kinds.js";
-import { gated, gatedAsOf, withShortId } from "./gate.js";
+import { gated, gatedAsOf, isLabelled, withShortId } from "./gate.js";
 import { keptOnAMac } from "./where.js";
 // originals.js imports this file, as finish.js does: checkOriginal is a function declaration, bound before any module of the cycle runs.
 import { checkOriginal, oweForgotten } from "./originals.js";
@@ -624,6 +624,19 @@ export function holdWords(held, { gatedAs = (record) => (gated(record) ? shownNa
   const as = gatedAs(held.record);
   const stays = held.record.local || local ? "It stays in the drop folder for you to delete." : "It stays in the drop folder until Dropbox's check of its copies passes, or for a person to delete.";
   return `already imported as ${as ? withShortId(as, held.record) : held.name}. ${stays}`;
+}
+
+/** Why the episode `match` (duplicates.js matchingEpisode: one found by its size and length) holds a video in the drop folder, named as the
+    library names it (spec 5.9): a gated record by its label, and so, by the one rule that holds an answered video as a session or is unsure of
+    it (duplicates.js sessionHoldOf, as edit.js episodeAt and add.js ask it), a video held beside a session, or one that may be while a folder
+    is set aside. A renamed copy brings in its episode's folder's name, which she never dropped and which may be a client's, so it fails closed
+    as the library does. `root` is the root of Episodes; `local` as holdWords'. */
+export function duplicateHoldWords(match, { root, local = false }) {
+  let links = null;
+  const linked = () => (links = links || linksOf(root, { skip: match.skip }));
+  const hold = sessionHoldOf({ records: match.records, newer: match.newer, folder: match.folder, linked });
+  const gatedAs = (record) => (gated(record) ? shownName(record) : hold.held || hold.unsure ? (isLabelled(record) ? record.label : "a video") : "");
+  return holdWords({ name: match.name, record: match.record }, { gatedAs, local });
 }
 
 /** Take away the status files this Mac's runs left when they stopped before they were done: a status of this Mac, `machine`,

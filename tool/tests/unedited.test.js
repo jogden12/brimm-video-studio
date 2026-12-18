@@ -31,6 +31,7 @@ import { zoomTimeOf } from "../kinds.js";
 import { accessLog, placeWordsOf } from "../access.js";
 import { UPDATING, UPDATING_HOLD_MS, markUpdating, updatingWaitedFile } from "../busy.js";
 import { NEWER_SAY } from "../build.js";
+import { episodeAs } from "./episodes.js";
 
 const FACTS = { duration: 23.423, width: 1280, height: 720, fps: "30000/1001", sound: true, soundStart: 0, device: { make: "", model: "" } };
 /** Where ffmpeg heard silence in the made-up recording. */
@@ -3604,6 +3605,34 @@ describe("an episode filed on a Mac with a drop folder of its own (Phase 3, L3)"
     assert.deepEqual([r.ok, r.name, r.folder], [true, RENAMED, undefined], t.logs.join("\n"));
     assert.match(r.held, HELD);
     assert.deepEqual([asked, t.folders()], [[], [FOLDER]]);
+    t.done();
+  });
+  it("names a renamed copy of a video held beside a session by its label, never by its folder's name, in its status, the log and `episodes`", async () => {
+    const t = local();
+    const ANSWERED = { state: "answered", guess: null, seen: "", came: "camera", by: "Mac Studio", on: "Mac Studio", at: "2026-12-02T08:00:00-05:00", private: "no" };
+    const LABEL = "Video of 2 Dec, 10:00 (Mac Studio)";
+    // An answered raw video, named for a client by its folder, whose other version is a session not cleared: the library names it by its label.
+    const beside = episodeAs(t, { id: "e-20261202-a1b2c3", name: "2026-12-02 ZZCLIENTZZ coaching edit (Mac Studio)", record: {
+      kind: "raw", answer: ANSWERED, label: LABEL, name: { text: "ZZCLIENTZZ coaching", placeholder: false },
+      video: { file: "ZZCLIENTZZ coaching.mov", bytes: "video".length, seconds: 120, recorded: "2026-12-02", recordedFrom: "video" }, imported: { on: "Mac Studio", at: "2026-12-02T10:00:00-05:00" }
+    } });
+    episodeAs(t, { id: "e-20261202-d4e5f6", name: "2026-12-02 Session (Mac Studio)", record: {
+      kind: "session", answer: { ...ANSWERED, private: "yes" }, label: "Video of 2 Dec, 11:00 (Mac Studio)", name: { text: "Session, 2026-12-02", placeholder: false },
+      session: { marked: "2026-12-02T08:00:00-05:00", on: "Mac Studio", teachings: null, cleared: null }, versionOf: beside.record.id, imported: { on: "Mac Studio", at: "2026-12-02T11:00:00-05:00" }
+    } });
+    t.put("clip.mov");
+    const [r] = await uneditedFolder(t.drop, t.deps);
+    assert.deepEqual([r.ok, r.name, r.folder], [true, "clip.mov", undefined], t.logs.join("\n"));
+    assert.equal(r.held, `already imported as ${LABEL} (a1b2c3). It stays in the drop folder for you to delete.`);
+    const [status] = duplicates(t);
+    assert.equal(status.held, r.held);
+    const said = [];
+    const code = await editMain(["episodes"], { home: t.home, build: { mode: "dev" }, settings: { ...t.deps.settings, import: "light", handoffVersion: 2 }, isWhole: () => true, say: (line) => said.push(line) });
+    assert.equal(code, 0, said.join("\n"));
+    assert.ok(said.join("\n").includes(`already imported as ${LABEL} (a1b2c3)`), said.join("\n"));
+    for (const [what, text] of [["status", JSON.stringify(readStatusesIn([t.statuses]))], ["log", t.logs.join("\n")], ["episodes", said.join("\n")]]) {
+      assert.equal(text.includes("ZZCLIENTZZ"), false, `no folder's name in the ${what}: ${text}`);
+    }
     t.done();
   });
   it("imports a marked copy once, and spends the mark", async () => {
