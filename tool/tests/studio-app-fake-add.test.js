@@ -325,6 +325,30 @@ describe("the stand-in add.js", () => {
     }
   });
 
+  it("answers as the real add.js does where the two could differ", () => {
+    const temp = tempWith("mixed");
+    const internal = '{"add":1,"error":{"code":"internal","words":"Couldn\'t look at these videos. Ask Jason."}}';
+    // A command that is not look or add, or more than one word: add.js says look's internal error and ends 2.
+    for (const argv of [["nonsense"], ["look", "add"], []]) {
+      const ran = runOf(temp, argv, "");
+      assert.equal(ran.status, 2, JSON.stringify(argv));
+      assert.deepEqual(ran.lines, [internal], JSON.stringify(argv));
+    }
+    // look takes only paths that are all strings.
+    assert.deepEqual(runOf(temp, ["look"], `${JSON.stringify({ paths: ["a.mov", 7] })}\n`).lines, [internal]);
+    // add takes a request only when every file is whole in shape (add.js filesOf); else it adds nothing and says done.
+    const { look, paths } = lookIn("mixed", temp);
+    const request = requestOf(look, paths);
+    const { how, ...unshaped } = request.files[0];
+    assert.deepEqual(addIn("mixed", temp, { files: [unshaped, ...request.files.slice(1)] }), [{ event: "done", added: 0, failed: 0, stopped: false }]);
+    // A Dropbox file not whole here is brought down, and then copied: its last progress before added is the copy's, in Adding's words.
+    const events = addIn("mixed", temp, request);
+    const own = events.filter((e) => e.index === 1);
+    assert.equal(own.at(-1).event, "added");
+    assert.deepEqual(own.at(-2), { event: "progress", index: 1, done: look.items[1].bytes, total: look.items[1].bytes, words: "Adding · 4.2 of 4.2 GB" });
+    assert.match(own[0].words, /^Bringing it from Dropbox · 0\.0 of 4\.2 GB$/);
+  });
+
   it("shows mixed with no scenario, or one it does not know", () => {
     const mixed = lookIn("mixed").text;
     assert.equal(lookIn("nonsense").text, mixed);
