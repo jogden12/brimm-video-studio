@@ -365,6 +365,31 @@ describe("the marks file, written by add.js and the import at once", () => {
     t.done();
   });
 
+  it("says false within its wait, and never loops, when the lock is there but cannot be read (a folder in its place)", async () => {
+    const t = setup();
+    const lock = join(dirname(addAnywayFile(t.home)), "add-anyway.lock");
+    mkdirSync(lock, { recursive: true });
+    // Run in a process of its own, ended after a few seconds, so that a write that never gives up fails here and does not hang the suite.
+    const code = `import { writeMark, spendMark } from ${JSON.stringify(new URL("../duplicates.js", import.meta.url).href)};
+      const home = ${JSON.stringify(t.home)};
+      const timed = (run) => { const at = Date.now(); const said = run(); return { said, ms: Date.now() - at }; };
+      console.log(JSON.stringify([timed(() => writeMark(home, "aaaaaaaaaaaa", { now: Date.now(), lockMs: 50 })), timed(() => spendMark(home, "aaaaaaaaaaaa", { lockMs: 50 }))]));`;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    child.stdout.on("data", (chunk) => (out += chunk));
+    const killer = setTimeout(() => child.kill("SIGKILL"), 5000);
+    const status = await new Promise((resolve) => child.on("close", (code, signal) => resolve(signal || code)));
+    clearTimeout(killer);
+    assert.equal(status, 0, "writeMark and spendMark came back");
+    for (const { said, ms } of JSON.parse(out)) {
+      assert.equal(said, false);
+      assert.ok(ms < 50 + 1000, `came back in ${ms} ms`);
+    }
+    assert.equal(existsSync(addAnywayFile(t.home)), false, "nothing is written");
+    assert.ok(statSync(lock).isDirectory(), "the folder in its place is left as it is");
+    t.done();
+  });
+
   it("says false, and never throws, when what it writes through cannot be written or taken away", () => {
     const t = setup();
     const file = addAnywayFile(t.home);

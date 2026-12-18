@@ -245,6 +245,10 @@ function withMarks(home, change, { lockMs = LOCK_MS } = {}) {
       pid = Number(readFileSync(lock, "utf8")) || 0;
       age = Date.now() - statSync(lock).mtimeMs;
     } catch (e) {
+      // Gone between the try and the read, or there but not readable (a folder in its place, or no leave to read it): wait and try again,
+      // and give up at the deadline as for a lock another holds, so that this never loops for ever.
+      if (Date.now() >= until) return false;
+      pause(LOCK_STEP_MS);
       continue;
     }
     if (pid ? pid === process.pid || !running(pid) : age > EMPTY_LOCK_MS) {
