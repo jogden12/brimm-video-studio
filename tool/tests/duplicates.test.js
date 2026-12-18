@@ -408,16 +408,14 @@ describe("the marks file, written by add.js and the import at once", () => {
 });
 
 describe("the approval list's lines for L2", () => {
-  it("lists every pending line in a section, once", () => {
-    assert.equal(WORDS.status, "L1 approved by Jason word for word, 17 Dec 2026; the lines in pending await his word");
+  it("holds L2's lines in the add section, all approved, with nothing pending", () => {
+    assert.equal(WORDS.status, "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026");
     assert.ok(Array.isArray(WORDS.add) && WORDS.add.length > 0, "the list has an add section");
-    assert.ok(Array.isArray(WORDS.pending) && WORDS.pending.length > 0, "the list has a pending section");
-    assert.equal(new Set(WORDS.pending).size, WORDS.pending.length, "pending lists no line twice");
-    // A line said by two speakers (a ruling of the plan's pre-flight, F11) may sit in two sections; each is in one at least.
-    const sections = ["engine", "window", "add", "replies"];
-    for (const line of WORDS.pending) assert.ok(sections.some((s) => (WORDS[s] || []).includes(line)), `"${line}" is in a section`);
-    // Every add line awaits his word.
-    for (const line of WORDS.add) assert.ok(WORDS.pending.includes(line), `"${line}" is pending`);
+    assert.equal("pending" in WORDS, false, "no line awaits his word (Jason, 18 Dec 2026)");
+    assert.deepEqual(Object.keys(WORDS).sort(), ["add", "engine", "replies", "status", "window"]);
+    assert.equal(WORDS.add.length, 31, "the 31 lines he approved");
+    assert.ok(WORDS.add.includes("Already in your library as “<name>”"), "the name in curly quotes (Jason, 18 Dec 2026)");
+    assert.ok(!WORDS.add.includes("Already in your library as <name>"));
     assert.equal(new Set(WORDS.add).size, WORDS.add.length, "each add line once");
     assert.ok(!WORDS.add.some((w) => /undefined|NaN|^\s|\s$|\s{2}/.test(w)));
   });

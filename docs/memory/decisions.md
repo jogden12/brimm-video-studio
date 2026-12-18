@@ -338,7 +338,7 @@ The design is `docs/superpowers/specs/2026-12-16-library-window-design.md`, the 
 5. **Any file that isn't whole here (Dropbox or iCloud) is brought down through Studio's reader first**, after the room check. Progress comes from the reader's own byte counts, so `dropbox.js` is unchanged. Only a Dropbox file's row says "Bringing it from Dropbox"; any other reads "Adding".
 6. **A dropped link is worked on by its real file, and is only ever copied.** This narrows spec 5.9 a second time: 5.9's one exception to her choice is a file in Dropbox. A link gets a line of its own beside a Move line from the same place (Task 5's ruling), so the window keys lines by index, never by place.
 7. **Folders and non-videos are turned away** ("Only videos can be added."), and so is a file already in the drop folder, BRIMM Video or BRIMM Video Work ("This one is already in Studio's folders.") and a Zoom download, in the import's own words.
-8. **A name taken in the drop folder gets " 2", " 3" and so on, up to 99, as Finder does.** One add runs at a time (`adding.lock`); a second ends 3 and the app waits for the first. Node has no `RENAME_EXCL`, so a name that appears between the free-name look and the rename (a Finder drag at that moment) is written over: a known risk. The final review proposed a hard link, which refuses a taken name, but design K1 (`tests/no-hard-link.test.js`) allows a hard link only where Jason has, so it waits on his ruling.
+8. **A name taken in the drop folder gets " 2", " 3" and so on, up to 99, as Finder does.** One add runs at a time (`adding.lock`); a second ends 3 and the app waits for the first. Node has no `RENAME_EXCL`, so a name that appears between the free-name look and the rename (a Finder drag at that moment) is written over: a known risk. The final review proposed a hard link, which refuses a taken name, but design K1 (`tests/no-hard-link.test.js`) allows a hard link only where Jason has, so it waited on his ruling: he allowed it on 18 Dec (below).
 9. **A drop folder of this Mac's own that is in Dropbox is written as one in Dropbox** (final review): `add.js` asks where the folder really is, not the setting alone, so nothing half-made is put there, nothing there is swept, and a Move goes in through `cloneIn` and then the Trash.
 10. **The marks file is changed under a lock of its own** (`add-anyway.lock`, final review), since `add.js` and the import both change it, and a mark that can't be spent when its video is filed lapses in a day (the log says so).
 
@@ -358,6 +358,18 @@ The design is `docs/superpowers/specs/2026-12-16-library-window-design.md`, the 
 
 - **The two clients share one child's plumbing** (ledger ruling after Task 13): `LineChild.swift` owns the launch, the pipes and the one end; `EngineClient` keeps `tell` and `send`, `AddClient` its writing queue and `closeInput`.
 - **The stand-in's add pictures replace the library's picture in that run** (Task 17): with `add/drop` there, the hook draws only the sheet (and, for `progress`, the window in In progress after the first event), so each run's PNGs are exactly the ones asked for. A row picture is drawn in In progress, since the adding rows are drawn only there and in All.
+
+## L2 (adding videos): Jason's answers, 18 Dec 2026
+
+From his L2 words page, 18 Dec 2026.
+
+- **hardlink: "Allow the hard link."** `add.js` puts its own finished copy in the drop folder with `linkSync(temp, free)` (`giveName`): the copy, whole in its half-made folder inside the drop folder, is linked to the first free name beside it, which link refuses (EEXIST) when a file Finder moved in has taken it, so the next free name is tried and her file is never written over; the copy's name in the half-made folder then goes. Both ends are in the drop folder, on one disk; nothing is linked out of a gated place. The line is allowed in `tests/no-hard-link.test.js` ("add.js puts its own finished copy in the drop folder (Jason, 18 Dec 2026)"). On a disk that makes no hard link the copy is renamed in, as before. A Move on the drop folder's own disk is still one rename of the original (`moveIn`), so its free name looked at can still be taken in that instant: the hard link was allowed for the copy only.
+- **title: the sheet's title counts only the videos that can be added.** `look`'s `videos` leaves out every file turned away (a Zoom download, one already in Studio's folders, one that is no video, one Studio can't read), so the title and the button agree; a duplicate still counts, since "Add it anyway" adds it.
+- **length: "length when it's here" stays** for both cases (a file Dropbox keeps online only, and a whole file ffprobe can't read).
+- **quote: "Already in your library as “<name>”"**, the name in curly quotes as other lines quote names.
+- **Words: all 31 L2a lines approved word for word**, with the quote's change. `library-words.json` has no `pending` section; its status is "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026".
+- **L2b:** Stop stops only an add still waiting; the running rows carry "Stop all adding". A row not yet begun reads "Waiting to be added". Move | Copy is one two-part control. Move's line shows whenever Move is offered.
+- **Both PRs (L2a and L2b) are approved to push.**
 
 ## How the work is done
 

@@ -496,18 +496,17 @@ describe("the window's words", () => {
     ];
     for (const line of added) {
       assert.ok(window.includes(line), line);
-      assert.ok(APPROVAL.pending.includes(line), `"${line}" is pending`);
     }
     // A run of add.js add that ends with no done when she stopped nothing (final review, swift-add-end-words): the lock still held,
-    // or add.js that could not start or threw. The window's own lines, each pending.
+    // or add.js that could not start or threw. The window's own lines, approved by Jason (18 Dec 2026).
     for (const line of ["Another add is still finishing. Try again in a moment.", "Couldn't add this video. Ask Jason."]) {
       assert.ok(window.includes(line), line);
-      assert.ok(APPROVAL.pending.includes(line), `"${line}" is pending`);
     }
-    // A look that cannot run, or says nothing the window can read, is said in add.js's own line (Task 14): pending once, as add's.
+    // A look that cannot run, or says nothing the window can read, is said in add.js's own line (Task 14), as add's.
     assert.ok(window.includes("Couldn't look at these videos. Ask Jason."));
     assert.ok(APPROVAL.add.includes("Couldn't look at these videos. Ask Jason."));
-    assert.ok(APPROVAL.pending.includes("Couldn't look at these videos. Ask Jason."));
+    // Jason approved every L2 line word for word (18 Dec 2026): none is pending.
+    assert.equal("pending" in APPROVAL, false);
     // "Drop videos here" retires the box's old line.
     assert.ok(!window.includes("Add videos: open your drop folder"));
   });

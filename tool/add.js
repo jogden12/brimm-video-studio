@@ -3,15 +3,15 @@
 // It answers where a dropped file really is, links followed, and whether it is moved or copied by default; it holds every line add.js can
 // say, each on the approval list (tests/fixtures/library-words.json, `add`), which Jason approves word for word; `look` gives the sheet's
 // lines for the files the window was given, with no name of a file or a folder in any of them; and `add` puts each file in the drop folder,
-// written whole in a hidden folder of its own there and then renamed in under its own name, never through a link. A Move on the drop
-// folder's own disk is one rename of the original; any other Move puts the original in the Trash once its copy is whole, never unlinked,
-// and nothing in Dropbox is ever moved, renamed, trashed or unlinked.
+// written whole in a hidden folder of its own there and then given its own name, never through a link and never over a name a file Finder
+// moves in meanwhile takes (giveName). A Move on the drop folder's own disk is one rename of the original; any other Move puts the original
+// in the Trash once its copy is whole, never unlinked, and nothing in Dropbox is ever moved, renamed, trashed or unlinked.
 //   node add.js look    reads one line, {"paths":[…]}, and prints one line, {"add":1,…} (look), or {"add":1,"error":{code,words}}
 //   node add.js add     reads one line, {"files":[{index,path,key,bytes,how,anyway}]}, and prints one event a line, `done` last
 import { spawn } from "node:child_process";
 import {
-  closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, read, readFileSync, readdirSync, realpathSync, renameSync,
-  rmSync, rmdirSync, statSync, statfsSync, unlinkSync, write
+  closeSync, constants, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, read, readFileSync, readdirSync, realpathSync,
+  renameSync, rmSync, rmdirSync, statSync, statfsSync, unlinkSync, write
 } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
 import { promisify } from "node:util";
@@ -53,7 +53,7 @@ export const ADD_WORDS = frozen({
   count: (n) => (n === 1 ? "1 video" : `${n} videos`),
   lengthLater: "length when it's here",
   dropboxNote: "Files in Dropbox are always copied.",
-  already: (name) => `Already in your library as ${name}`,
+  already: (name) => `Already in your library as “${name}”`,
   // The import's own line, said where the import says it (filing.js), so it lives in one place (the plan's ruling F3).
   zoom: ZOOM_HELD,
   onlyVideos: "Only videos can be added.",
@@ -199,7 +199,8 @@ function duplicateOf(match, { root, machine, shared = { links: null } }) {
       no Move and no duplicate. A duplicate's line says "1 video" and the library's name.
     - `move` is the place's Move line, or "" on a fixed line; `note` is the Dropbox line's "always copied", a duplicate's or a refusal's line,
       else "".
-    - `videos` counts the items whose own file's name is a video's (lib.js isMedia); `copy` is the Copy line.
+    - `videos`, the sheet's title, counts the items that can be added, a duplicate among them: none turned away (Jason, 18 Dec 2026), so
+      the title and the button agree; `copy` is the Copy line.
     `ctx` is { home, settings, env, deps }: `deps.stat`, `deps.realpath`, `deps.isWhole`, `deps.canTrash`, `deps.ffprobe` and `deps.run` are
     a test's stand-ins. An error that is no file's or folder's is thrown. */
 export function look(paths, ctx) {
@@ -269,7 +270,6 @@ export function look(paths, ctx) {
     }
     const item = s && s.isFile() ? { key: dropKey(s), name: unlabelled(name, s.size), bytes: s.size, seconds: null } : null;
     items.push(item);
-    if (item && isMedia(name)) videos += 1;
     const place = placeOf(spelled, ctx);
     const refused = !isMedia(name) || (s && !s.isFile()) ? ADD_WORDS.onlyVideos
       : studio.some((dir) => under(spelled, dir)) ? ADD_WORDS.inStudio
@@ -280,6 +280,7 @@ export function look(paths, ctx) {
       placed.push({ i, place, by: { how: "copy", fixed: true }, refused });
       continue;
     }
+    videos += 1;
     const by = how(place, { link, canTrash });
     if (whole(real)) item.seconds = lengthOf(real);
     else arriving.add(item);
@@ -426,8 +427,8 @@ function sweep(run) {
 }
 
 /** Inside a pin: the first name in the folder the process is in that nothing has: `name` itself, then "<stem> 2<ext>" up to "<stem>
-    99<ext>". lstat, so a link, even one to nothing, takes its name. Throws EEXIST when all are taken. Node has no RENAME_EXCL: a name taken
-    between this look and the rename is the known risk (the plan's Global Constraints). */
+    99<ext>". lstat, so a link, even one to nothing, takes its name. Throws EEXIST when all are taken. Only a look: Node has no RENAME_EXCL,
+    so a copy is given its name by giveName, which refuses a name taken since; a Move by one rename (moveIn) is given the name looked at. */
 function freeName(name) {
   const ext = extname(name);
   const stem = ext ? name.slice(0, -ext.length) : name;
@@ -438,6 +439,31 @@ function freeName(name) {
     } catch (e) {
       if (e?.code === "ENOENT") return candidate;
       throw e;
+    }
+  }
+  throw fault("EEXIST");
+}
+
+/** What a hard link fails with on a disk that makes none: there the copy is renamed in, as before. */
+const NO_HARD_LINKS = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "EMLINK"]);
+
+/** Inside a pin: put add.js's own finished copy, `temp` in its half-made folder in the drop folder, in place under the first free name for
+    `name` in the drop folder (freeName), the folder the process is in (Jason, 18 Dec 2026: the hard link allowed). A rename would write over
+    a file Finder moved in under that name since the look; a hard link refuses a taken name (EEXIST), and the next free name is tried. Both names
+    are in the drop folder, on its one disk. Gives { free, linked }: `linked` true when `temp` keeps its name too, for the caller to take
+    away once it has checked the file; false on a disk that makes no hard link, where the copy is renamed in, a name taken in that instant
+    being the known risk there. */
+function giveName(temp, name) {
+  for (let n = 1; n <= NAMES; n++) {
+    const free = freeName(name);
+    try {
+      linkSync(temp, free);
+      return { free, linked: true };
+    } catch (e) {
+      if (e?.code === "EEXIST") continue;
+      if (!NO_HARD_LINKS.has(e?.code)) throw e;
+      renameSync(temp, free);
+      return { free, linked: false };
     }
   }
   throw fault("EEXIST");
@@ -841,21 +867,25 @@ async function addOne(file, run) {
     const now = deps.now ? deps.now() : Date.now();
     let key;
     if (run.local) {
-      // 8. Added anyway: the mark, on the made file's own inode, which the rename keeps, before the import can see it.
+      // 8. Added anyway: the mark, on the made file's own inode, which giveName keeps, before the import can see it.
       // A mark that can't be written fails the file now, while nothing has entered the drop folder: added without it, the import would
       // hold it as a copy, and "Add it anyway" would have done nothing.
       if (file.anyway && !writeMark(run.home, dropKey(made), { now })) {
         cleanUp();
         return failed("drop");
       }
-      // 9. Renamed in under the first free name, and the empty half-made folder removed.
+      // 9. Given the first free name (giveName: a name a file Finder moved in took meanwhile is never written over), its name in the
+      // half-made folder taken away, and the empty half-made folder removed. The link keeps the inode: what has the name is the copy made.
       into(() => {
         checkHalf(half);
         checkMade(to(), idOf(made));
-        const free = freeName(name);
-        renameSync(to(), free);
+        const { free, linked } = giveName(to(), name);
+        const s = lstatSync(free);
+        if (idOf(s) !== idOf(made)) throw fault(NOT_OURS);
+        key = dropKey(s);
+        // Its name in the private half-made folder, which only this run writes in, goes; one left by a failure is the sweep's.
+        if (linked) quietly(() => unlinkSync(to()));
         made = null;
-        key = dropKey(lstatSync(free));
         quietly(() => rmdirSync(half.name));
       });
       half = null;

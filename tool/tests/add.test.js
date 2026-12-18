@@ -330,6 +330,54 @@ describe("add: each video whole in the drop folder", () => {
     t.done();
   });
 
+  // A file Finder moves into the drop folder under the copy's name at the very moment the copy is put in place (Jason, 18 Dec 2026: the hard
+  // link allowed). link(2) refuses a taken name, where a rename would write over it.
+  for (const how of ["copy", "move"]) {
+    it(`keeps a file that takes the name just as the copy is put in place, and gives the copy the next free name (${how} from a drive)`, async () => {
+      const t = addWorld();
+      const hers = "hers, moved in by Finder";
+      const src = t.put("drive", "Talk.mov", "the talk added");
+      let planted = 0;
+      const { result: run, calls } = await watched(() => addOn(t, requestFor(t, [src], { how })), {
+        names: ["renameSync", "linkSync", "unlinkSync"],
+        deny: (name, path) => {
+          if (name !== "unlinkSync" && !planted && HALF.test(path.split("/")[0]) && /^video\.mov$/.test(path.split("/")[1] || "")) {
+            planted += 1;
+            writeFileSync(join(t.drop, "Talk.mov"), hers);
+          }
+          return null;
+        }
+      });
+      assert.equal(planted, 1);
+      const added = run.events.filter((e) => e.event === "added");
+      assert.equal(added.length, 1, JSON.stringify(run.events));
+      assert.deepEqual(listing(t.drop), ["Talk 2.mov", "Talk.mov"], "no half-made folder is left");
+      assert.equal(readFileSync(join(t.drop, "Talk.mov"), "utf8"), hers, "hers stays as she put it");
+      assert.equal(readFileSync(join(t.drop, "Talk 2.mov"), "utf8"), "the talk added");
+      assert.equal(added[0].key, dropKey(lstatSync(join(t.drop, "Talk 2.mov"))));
+      assert.equal(lstatSync(join(t.drop, "Talk 2.mov")).nlink, 1, "one name for the copy, in the drop folder");
+      // The copy is hard-linked in from its half-made folder, both in the drop folder, and its name there then taken away.
+      const placing = calls.filter((c) => ["renameSync", "linkSync"].includes(c.name) && HALF.test(c.path.split("/")[0]));
+      assert.deepEqual(placing.map((c) => c.name), ["linkSync", "linkSync"], "the taken name refused, the next one given");
+      assert.ok(calls.some((c) => c.name === "unlinkSync" && c.path === placing[0].path), "its name in the half-made folder goes");
+      assert.equal(existsSync(src), how === "copy", "a Move's original goes to the drive's Trash once the copy is in");
+      t.done();
+    });
+  }
+
+  it("renames the copy in, as before, on a disk that makes no hard link", async () => {
+    const t = addWorld();
+    const src = t.put("drive", "Talk.mov", "the talk added");
+    const { result: run } = await watched(() => addOn(t, requestFor(t, [src])), {
+      names: ["linkSync"],
+      deny: (name, path) => Object.assign(new Error(`ENOTSUP: operation not supported, link '${path}'`), { code: "ENOTSUP" })
+    });
+    assert.deepEqual(run.events.map((e) => e.event).filter((e) => e !== "progress"), ["added", "done"], JSON.stringify(run.events));
+    assert.deepEqual(listing(t.drop), ["Talk.mov"]);
+    assert.equal(readFileSync(join(t.drop, "Talk.mov"), "utf8"), "the talk added");
+    t.done();
+  });
+
   it("refuses when there isn't room, before writing", async () => {
     const t = addWorld();
     const src = t.put("drive", "Talk.mov", 64);
@@ -364,21 +412,21 @@ describe("add: each video whole in the drop folder", () => {
     t.done();
   });
 
-  it("refuses a duplicate without anyway, and with anyway writes the mark before the rename", async () => {
+  it("refuses a duplicate without anyway, and with anyway writes the mark before the copy is put in place", async () => {
     const t = addWorld();
     episodeOf(t, { id: "e-20261206-a10006", day: "06", bytes: 64, seconds: 48 });
     const src = t.put("downloads", "Talk.mov", 64);
     const note = look([src], t.ctx).lines[0].note;
-    assert.match(note, /^Already in your library as /);
+    assert.match(note, /^Already in your library as “.+”$/);
     const refused = await addOn(t, requestFor(t, [src]));
     assert.deepEqual(refused.events[0], { event: "failed", index: 0, code: "refused", words: note });
     assert.deepEqual(readdirSync(t.drop), []);
 
     const marked = [];
     const { result: run } = await watched(() => addOn(t, requestFor(t, [src], { anyway: true })), {
-      names: ["renameSync"],
+      names: ["renameSync", "linkSync"],
       deny: (name, path) => {
-        // The rename into the drop folder is made inside it, from the half-made folder: the mark is there already.
+        // The copy is put in place inside the drop folder, from the half-made folder: the mark is there already.
         if (HALF.test(path.split("/")[0])) marked.push(markOf(t.home, path, { now: t.now() }));
         return null;
       }
@@ -386,7 +434,7 @@ describe("add: each video whole in the drop folder", () => {
     const final = join(t.drop, "Talk.mov");
     const added = run.events.find((e) => e.event === "added");
     assert.equal(added.key, dropKey(lstatSync(final)));
-    assert.deepEqual(marked, [added.key], "the mark is written before the rename");
+    assert.deepEqual(marked, [added.key], "the mark is written before the copy is put in place");
     assert.equal(markOf(t.home, final, { now: t.now() }), added.key, "the import's world sees the mark");
     t.done();
   });
@@ -424,11 +472,12 @@ describe("add: each video whole in the drop folder", () => {
     const far = t.put("drive", "Raw.mov", "a raw video");
     const files = requestFor(t, [near, far], { anyway: true });
     const support = realOf(dirname(settingsFile(t.home)));
-    const { result: run, calls } = await watched(() => addOn(t, files), { names: ["renameSync", "unlinkSync", "rmSync", "rmdirSync", "openSync"] });
+    const { result: run, calls } = await watched(() => addOn(t, files), { names: ["renameSync", "linkSync", "unlinkSync", "rmSync", "rmdirSync", "openSync"] });
     assert.equal(run.events.filter((e) => e.event === "added").length, 2);
     assert.deepEqual(t.clonedIn.map(([, to]) => to), [join(t.drop, "Talk.mov"), join(t.drop, "Raw.mov")]);
     // Nothing in the Dropbox drop folder was renamed, removed or written but by cloneIn: every rename is the marks file's own.
     assert.deepEqual(calls.filter((c) => c.name === "renameSync" && !realOf(c.path).startsWith(support)), []);
+    assert.deepEqual(calls.filter((c) => c.name === "linkSync"), [], "nothing is hard-linked into a drop folder in Dropbox");
     assert.deepEqual(calls.filter((c) => ["unlinkSync", "rmSync", "rmdirSync", "openSync"].includes(c.name) && c.path.startsWith("/") && realOf(c.path).startsWith(realOf(t.drop))), []);
     assert.deepEqual(listing(t.drop), ["Raw.mov", "Talk.mov"]);
     assert.equal(readFileSync(join(t.drop, "Talk.mov"), "utf8"), "a talk");

@@ -64,9 +64,8 @@ describe("the stage table", () => {
     assert.deepEqual(LIFECYCLE, ["waiting", "progress", "handed", "planned", "left"]);
     assert.deepEqual(VIEWS.map((v) => v.words), ["Waiting on you", "In progress", "Handed off", "Planned", "Sessions", "Left alone", "All"]);
     assert.equal(VIEWS.find((v) => v.id === "all").empty, "No videos yet. Drop one here, or choose Add videos.");
-    // All's empty line from L2 is in engine, awaiting Jason's word, and the L1 line is gone from the list.
+    // All's empty line from L2 is in engine, approved by Jason (18 Dec 2026), and the L1 line is gone from the list.
     assert.ok(ENGINE.has("No videos yet. Drop one here, or choose Add videos."));
-    assert.ok(APPROVAL.pending.includes("No videos yet. Drop one here, or choose Add videos."));
     assert.ok(!ENGINE.has("No videos yet. Put a video in your drop folder and it shows here."));
     assert.equal(VIEWS.find((v) => v.id === "waiting").empty, "Nothing is waiting on you.");
     for (const view of VIEWS) assert.ok(view.empty, `${view.id} has its empty line`);
@@ -149,7 +148,7 @@ describe("the stage table", () => {
   });
 
   it("uses only words in the approval list", () => {
-    assert.equal(APPROVAL.status, "L1 approved by Jason word for word, 17 Dec 2026; the lines in pending await his word");
+    assert.equal(APPROVAL.status, "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026");
     assert.ok(Array.isArray(APPROVAL.window));
     for (const id of Object.keys(STAGES)) {
       assert.ok(ENGINE.has(wordsOf(id)), `${id}'s words "${wordsOf(id)}" are in the approval list`);
