@@ -128,6 +128,17 @@ describe("the Add sheet", { skip: noChecker }, () => {
     }
   });
 
+  it("puts up a sheet only for a look with an item for each path dropped, since its Add could send nothing otherwise", () => {
+    const outcome = (line, paths) => ask("look-outcome", line, pathArgs(paths));
+    assert.deepEqual(outcome(lineOf("mixed.json"), MIXED_PATHS), { sheet: true, words: null });
+    // One path more or fewer than the look's items: no sheet, and the window's own words in the foot.
+    for (const paths of [MIXED_PATHS.slice(0, 2), [...MIXED_PATHS, "/Users/sallie/Downloads/More.mov"]]) {
+      assert.deepEqual(outcome(lineOf("mixed.json"), paths), { sheet: false, words: "Couldn't look at these videos. Ask Jason." }, String(paths.length));
+    }
+    assert.deepEqual(outcome(lineOf("error.json"), []), { sheet: false, words: "Couldn't look at these videos: your drop folder can't be reached." });
+    assert.deepEqual(outcome(lineOf("garbled.json"), MIXED_PATHS), { sheet: false, words: "Couldn't look at these videos. Ask Jason." });
+  });
+
   it("sends each file's size with it", () => {
     const sent = ask("add-request", lineOf("mixed.json"), [...pathArgs(MIXED_PATHS), "--anyway", "2"]);
     assert.ok(!sent.includes("\n"), "the request is one line");
@@ -619,7 +630,7 @@ describe("the Add sheet's view", () => {
     assert.match(text, /ForEach\(Array\(sheet\.notes\(\)\.enumerated\(\)\), id: \\\.offset\)/);
     assert.match(text, /LibraryWords\.cancel\)[\s\S]*model\.cancelSheet\(\)/);
     assert.match(text, /\.keyboardShortcut\(\.cancelAction\)/);
-    assert.match(text, /sheet\.button[\s\S]*model\.startAdding\(\)[\s\S]*\.buttonStyle\(MainButtonStyle\(\)\)[\s\S]*\.disabled\(sheet\.count == 0\)/);
+    assert.match(text, /sheet\.button[\s\S]*model\.startAdding\(\)[\s\S]*\.buttonStyle\(MainButtonStyle\(\)\)[\s\S]*\.disabled\(sheet\.count == 0 \|\| model\.quitting\)/);
   });
 
   it("is put up over the library while the model has a sheet, and its close is Cancel", () => {

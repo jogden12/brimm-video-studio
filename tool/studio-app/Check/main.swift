@@ -1266,6 +1266,16 @@ func checkAddLook(_ args: [String]) -> Never {
     ])
 }
 
+/// look-outcome [--path <p>]…: stdin is add.js look's line. Prints what the window makes of it for a drop of those paths (lookOutcome):
+/// { sheet: true, words: null } for the sheet, or { sheet: false, words } for the foot's words.
+func checkLookOutcome(_ args: [String]) -> Never {
+    let paths = manyFlags(args, ["path"], "look-outcome")["path"] ?? []
+    switch lookOutcome(readAddLook(inputText().first ?? ""), paths: paths) {
+    case .sheet: emit(["sheet": true, "words": NSNull()])
+    case .say(let words): emit(["sheet": false, "words": words])
+    }
+}
+
 /// add-request, with add-look's flags: the one line the sheet sends `add.js add`, as a JSON string.
 func checkAddRequest(_ args: [String]) -> Never {
     guard let sheet = addSheetOf(args, "add-request").sheet else { fail("add-request was given no look.") }
@@ -1556,6 +1566,7 @@ case "library-clock": checkLibraryClock(rest)
 case "window-size": checkWindowSize(rest)
 case "add-look": checkAddLook(rest)
 case "add-request": checkAddRequest(rest)
+case "look-outcome": checkLookOutcome(rest)
 case "adding-rows": checkAddingRows(rest)
 case "adding-shown": checkAddingShown(rest)
 case "add-run-code": checkAddRunCode(rest)

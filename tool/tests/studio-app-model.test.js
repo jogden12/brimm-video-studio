@@ -505,6 +505,15 @@ describe("the app's sources", () => {
     assert.ok(body(text, "func flushDrops()").includes("dropsFlushed(pendingDrops)"), "flushDrops keeps its own rule");
   });
 
+  it("a look's sheet is put up only through lookOutcome, and its Add is off once the app is quitting", () => {
+    const text = source("AppModel.swift");
+    const dropped = body(text, "func dropped(_ paths: [String])");
+    assert.match(dropped, /switch lookOutcome\(said\.map \{ readAddLook\(\$0\) \} \?\? \.garbled, paths: paths\)/);
+    assert.ok(!dropped.includes("AddSheet(look:"), "the look's onEnd makes a sheet of its own");
+    // The views can see that the app is quitting, so that Add, which would start nothing, is drawn off.
+    assert.match(text, /@Published private\(set\) var quitting = false/);
+  });
+
   it("a look at a drop is given up at its limit: SIGTERMed, its late line dropped, the foot told, and the drops that waited looked at", () => {
     const text = source("AppModel.swift");
     const dropped = body(text, "func dropped(_ paths: [String])");

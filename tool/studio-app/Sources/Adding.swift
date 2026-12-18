@@ -246,6 +246,25 @@ struct AddSheet {
     }
 }
 
+/// What one look at a drop comes to: the sheet, or the foot's words.
+enum LookOutcome {
+    case sheet(AddSheet)
+    case say(String)
+}
+
+/// What the look `read` makes of the drop of `paths`: the sheet, for a look with an item for each path; its own words, for its error;
+/// and lookFailed for a line the window cannot read, or a look with more or fewer items than paths, whose Add could send nothing.
+func lookOutcome(_ read: AddLookRead, paths: [String]) -> LookOutcome {
+    switch read {
+    case .look(let look) where look.items.count == paths.count:
+        return .sheet(AddSheet(look: look, paths: paths))
+    case .look, .garbled:
+        return .say(LibraryWords.lookFailed)
+    case .error(let words):
+        return .say(words)
+    }
+}
+
 // MARK: What add sends back
 
 /// One event of `add.js add`, for the video at `index` of the look: its progress words, added (with the drop key of the file now in

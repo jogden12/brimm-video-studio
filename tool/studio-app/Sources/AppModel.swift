@@ -155,8 +155,8 @@ final class AppModel: ObservableObject {
         let chosen: Run?
     }
     private var beginAsked: BeginAsked?
-    /// True once the app has been asked to quit: no run starts after that.
-    private var quitting = false
+    /// True once the app has been asked to quit: no run starts after that, and the Add sheet's Add is off.
+    @Published private(set) var quitting = false
     /// The sentence that the last guide could not be made into a PDF, kept for the screens that follow until a guide is made.
     private var guideNotice: String?
     private var timer: Timer?
@@ -670,14 +670,11 @@ final class AppModel: ObservableObject {
         client.onEnd = { [weak self] _ in
             guard let self else { return }
             self.addLook = nil
-            let read = said.map { readAddLook($0) } ?? .garbled
-            switch read {
-            case .look(let look):
-                self.addSheet = AddSheet(look: look, paths: paths)
-            case .error(let words):
+            switch lookOutcome(said.map { readAddLook($0) } ?? .garbled, paths: paths) {
+            case .sheet(let sheet):
+                self.addSheet = sheet
+            case .say(let words):
                 self.libraryState.said(words)
-            case .garbled:
-                self.libraryState.said(LibraryWords.lookFailed)
             }
             // Drops that came during the look: looked at now, unless the sheet it made is up.
             self.flushDrops()

@@ -6,8 +6,8 @@
 import SwiftUI
 
 /// The Add sheet: its title in Bodoni, the lines, keyed by their index since one place can have two, the notes, and Cancel and the
-/// Add button, which is off while nothing would be added. Return runs nothing; Escape is Cancel. A sheet does not take the window's
-/// ground, words or buttons, so it sets its own.
+/// Add button, which is off while nothing would be added or once the app is quitting. Return runs nothing; Escape is Cancel. A sheet
+/// does not take the window's ground, words or buttons, so it sets its own.
 struct AddSheetView: View {
     @ObservedObject var model: AppModel
 
@@ -34,9 +34,10 @@ struct AddSheetView: View {
                     Spacer()
                     SheetButton(words: LibraryWords.cancel) { model.cancelSheet() }
                         .keyboardShortcut(.cancelAction)
+                    // Off while nothing would be added, and once the app is quitting, when Add would start nothing.
                     SheetButton(words: sheet.button) { model.startAdding() }
                         .buttonStyle(MainButtonStyle())
-                        .disabled(sheet.count == 0)
+                        .disabled(sheet.count == 0 || model.quitting)
                 }
             }
             .padding(24)
