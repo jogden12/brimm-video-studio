@@ -137,7 +137,8 @@ describe("the stand-in add.js", () => {
         assert.match(item.name, /^a (video|Zoom download) of /);
         assert.ok(item.name.endsWith(` of ${sizeText(item.bytes)}`), item.name);
       }
-      assert.ok(Number.isInteger(look.videos) && look.videos <= look.items.filter(Boolean).length, scenario);
+      // The title counts the videos that can be added, a duplicate among them, and none turned away (add.js look; Jason, 18 Dec 2026).
+      assert.equal(look.videos, look.lines.filter((line) => !line.refused).flatMap((line) => line.items).length, scenario);
       const placed = [];
       for (const line of look.lines) {
         assert.deepEqual(Object.keys(line), LINE_KEYS, scenario);
@@ -157,7 +158,7 @@ describe("the stand-in add.js", () => {
         } else if (line.duplicate) {
           assert.deepEqual(Object.keys(line.duplicate), ["name", "show"]);
           assert.equal(line.detail, "1 video");
-          assert.equal(line.note, `Already in your library as ${line.duplicate.name}`);
+          assert.equal(line.note, `Already in your library as “${line.duplicate.name}”`);
         } else {
           assert.equal(line.detail, detailOf(items), scenario);
         }
@@ -182,12 +183,13 @@ describe("the stand-in add.js", () => {
         ["From Downloads", "1 video · 0:48 · 310 MB", "", "move", false, null],
         ["From Dropbox", "1 video · 4.2 GB · length when it's here", "Files in Dropbox are always copied.", "copy", true, null],
         // Spring offer is layout A's video in the stand-in library, so the window offers Show it.
-        ["From Dropbox", "1 video", "Already in your library as Spring offer", "copy", true, { name: "Spring offer", show: "v20261210-0900-b2" }]
+        ["From Dropbox", "1 video", "Already in your library as “Spring offer”", "copy", true, { name: "Spring offer", show: "v20261210-0900-b2" }]
       ]
     );
     assert.equal(mixed.lines[0].move, "Move: Studio takes it out of Downloads once its own copy is whole.");
     const refused = lookIn("refused").look;
-    assert.equal(refused.videos, 2);
+    // Every video is turned away, so none can be added: the title's count is 0, as add.js look's (Jason, 18 Dec 2026).
+    assert.equal(refused.videos, 0);
     assert.ok(refused.lines.every((l) => l.refused));
     assert.deepEqual(refused.lines.map((l) => l.note), [
       "Zoom downloads are taken from a later version. Put this one in BRIMM VIDEO Transfer.",

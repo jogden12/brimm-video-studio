@@ -50,7 +50,7 @@ describe("the Add sheet", { skip: noChecker }, () => {
     assert.deepEqual(sheet.lines, [
       { words: "From Downloads", detail: "1 video · 0:48 · 310 MB", note: "", control: "choice", choice: "move", show: null },
       { words: "From Dropbox", detail: "1 video · 4.2 GB · length when it's here", note: "Files in Dropbox are always copied.", control: "fixed", choice: "copy", show: null },
-      { words: "From Dropbox", detail: "1 video", note: "Already in your library as Spring offer", control: "anyway", choice: null, show: null }
+      { words: "From Dropbox", detail: "1 video", note: "Already in your library as “Spring offer”", control: "anyway", choice: null, show: null }
     ]);
     assert.deepEqual(sheet.notes, [DOWNLOADS_MOVE, COPY_NOTE]);
   });
@@ -91,7 +91,8 @@ describe("the Add sheet", { skip: noChecker }, () => {
   it("disables Add when nothing would be added", () => {
     const sheet = ask("add-look", lineOf("refused.json"), []);
     assert.equal(sheet.screen, "sheet");
-    assert.equal(sheet.title, "Add 2 videos");
+    // The title counts only the videos that can be added (add.js look's videos; Jason, 18 Dec 2026): the duplicate, not the two turned away.
+    assert.equal(sheet.title, "Add 1 video");
     assert.equal(sheet.enabled, false);
     assert.equal(sheet.button, "Add 0 videos");
     assert.deepEqual(
@@ -99,11 +100,19 @@ describe("the Add sheet", { skip: noChecker }, () => {
       [
         { control: "none", choice: null, note: "Only videos can be added." },
         { control: "none", choice: null, note: "Zoom downloads are taken from a later version. Put this one in BRIMM VIDEO Transfer." },
-        { control: "anyway", choice: null, note: "Already in your library as Holiday hours" }
+        { control: "anyway", choice: null, note: "Already in your library as “Holiday hours”" }
       ]
     );
     // A refused line never counts, whatever is chosen for it.
     assert.equal(ask("add-look", lineOf("refused.json"), ["--anyway", "0", "--how", "1=move"]).enabled, false);
+    // A drop that holds only videos turned away: add.js look's count is 0, so the title and the button agree, each in the approved
+    // "Add <n> videos", and every line says why in its own note.
+    const look = JSON.parse(lineOf("refused.json"));
+    const none = JSON.stringify({ ...look, videos: 0, lines: look.lines.filter((line) => line.refused) });
+    const turned = ask("add-look", none, []);
+    assert.deepEqual([turned.screen, turned.title, turned.button, turned.enabled], ["sheet", "Add 0 videos", "Add 0 videos", false]);
+    assert.deepEqual(turned.notes, []);
+    assert.ok(turned.lines.every((line) => line.control === "none" && line.note !== ""));
   });
 
   it("says a look's error in its own words, and a line it cannot read as garbled", () => {

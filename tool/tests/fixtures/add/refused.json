@@ -1,6 +1,6 @@
 {
   "add": 1,
-  "videos": 2,
+  "videos": 1,
   "items": [
     { "key": "0a1b2c3d4e5f", "name": "a file of 2 KB", "bytes": 2048, "seconds": null },
     { "key": "6a7b8c9d0e1f", "name": "a video of 900 MB", "bytes": 900000000, "seconds": 3000 },
@@ -36,7 +36,7 @@
       "place": "desktop",
       "words": "From the Desktop",
       "detail": "1 video",
-      "note": "Already in your library as Holiday hours",
+      "note": "Already in your library as “Holiday hours”",
       "how": "move",
       "fixed": false,
       "move": "Move: Studio takes it off the Desktop once its own copy is whole.",
