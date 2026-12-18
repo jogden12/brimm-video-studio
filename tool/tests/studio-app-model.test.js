@@ -457,6 +457,53 @@ describe("the app's sources", () => {
     assert.ok(closure(model, "onSkipped = {").includes("replyToQuit"), "a skip never replies to a quit that waits");
   });
 
+  it("a quit while videos are being added asks first, then follows today's rule (plan L2 Task 16)", () => {
+    const text = source("AppDelegate.swift");
+    const asked = text.slice(text.indexOf("func applicationShouldTerminate"), text.indexOf("private func cancelWaitEnded"));
+    const ask = asked.indexOf("if addQuit(adding: model.isAdding) == .ask");
+    assert.ok(ask >= 0, "applicationShouldTerminate never asks addQuit(adding: model.isAdding)");
+    assert.ok(ask < asked.indexOf("switch model.quit"), "addQuit is asked after today's rule");
+    assert.ok(!asked.includes("switch addQuit"), "applicationShouldTerminate switches on addQuit");
+    // The alert says the four quit lines, in the window's own words.
+    const alert = asked.slice(ask, asked.indexOf("switch model.quit"));
+    for (const words of ["NSAlert()", "LibraryWords.quitTitle", "LibraryWords.quitText", "LibraryWords.quitStop", "LibraryWords.quitWait"]) {
+      assert.ok(alert.includes(words), `the quit's alert never names ${words}`);
+    }
+    assert.ok(alert.indexOf("LibraryWords.quitStop") < alert.indexOf("LibraryWords.quitWait"), "Stop and quit is not the first button");
+    // Stop and quit stops adding, waits for its end or the cancel's limit, and SIGTERMs it then.
+    for (const words of ["model.stopAdding()", "cancelWaitLimit", "return .terminateLater"]) assert.ok(alert.includes(words), `a quit while adding never holds ${words}`);
+    assert.ok(!alert.includes(".terminateNow"), "a quit while adding ends at once");
+    assert.ok(!text.includes(".terminateCancel"), "AppDelegate.swift cancels a quit");
+    assert.ok(body(text, "private func addWaitEnded()").includes("model.stopAddingNow()"), "the limit never stops add.js");
+    // Once adding has ended, today's rule runs, as it would have at once.
+    const ended = body(text, "private func addingDone()");
+    assert.ok(ended.includes("quitByRule()"), "the end of adding never asks today's rule");
+    assert.ok(ended.includes("quitNow()"), "the end of adding never quits");
+    // Closing the window is quitting, through it.
+    assert.match(body(text, "func windowShouldClose("), /NSApp\.terminate\(nil\)/);
+  });
+
+  it("one add.js add runs at a time: an Add while one runs is queued, and starts at the running one's end (plan L2 Task 16)", () => {
+    const text = source("AppModel.swift");
+    assert.match(text, /@Published private\(set\) var adding: \[AddingRow\] = \[\]/);
+    assert.match(text, /private\(set\) var queuedAdds: \[String\] = \[\]/);
+    assert.match(text, /var isAdding: Bool \{ adder != nil \|\| !queuedAdds\.isEmpty \}/);
+    const start = body(text, "func startAdding()");
+    assert.ok(!start.includes("adder == nil"), "startAdding refuses an Add while one runs");
+    assert.ok(start.includes("addingRows(sheet)"), "startAdding makes no rows at once");
+    const queues = start.indexOf("if isAdding");
+    assert.ok(queues >= 0 && start.indexOf("queuedAdds.append(request)", queues) > queues, "startAdding never queues while adding");
+    assert.ok(start.indexOf("addingRows(sheet)") < queues, "the rows wait for the run instead of coming at once");
+    const ended = body(text, "private func addEnded(");
+    for (const words of ["adder = nil", "addingEnded", "queuedAdds.removeFirst()", "startAdd(", "LibraryLog.added("]) assert.ok(ended.includes(words), `addEnded never holds ${words}`);
+    assert.ok(ended.indexOf("queuedAdds.removeFirst()") < ended.indexOf("startAdd("), "addEnded starts no queued request");
+    // Each event goes through Adding.swift's rule, and Stop empties the queue before it asks add.js to stop.
+    assert.ok(body(text, "private func addSaid(").includes("addingAfter("), "add.js's events change no row");
+    const stop = body(text, "func stopAdding()");
+    assert.ok(stop.indexOf("queuedAdds = []") >= 0 && stop.indexOf("queuedAdds = []") < stop.indexOf(".cancel()"), "stopAdding leaves the queue");
+    assert.ok(body(text, "func stopAddingNow()").includes(".stop()"), "stopAddingNow never SIGTERMs add.js");
+  });
+
   it("an update window's cycle that failed ends the check, and answers a quit that waits", () => {
     const text = source("AppModel.swift");
     const ended = closure(text, "onEnded = {");

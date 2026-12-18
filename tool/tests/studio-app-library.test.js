@@ -490,7 +490,9 @@ describe("the window's words", () => {
       "Studio is still adding videos.",
       "Stop now and the copy that isn't finished is removed, or quit once adding is done.",
       "Stop and quit",
-      "Quit when done"
+      "Quit when done",
+      // A row still running when its run ends (plan ruling F11, Task 16): add's line, said by the window too.
+      "Stopped."
     ];
     for (const line of added) {
       assert.ok(window.includes(line), line);
@@ -1017,6 +1019,39 @@ describe("the window's code", () => {
     // FSEvents' paths are never read: an event is only a sign.
     assert.match(codeOf(window), /FSEventStreamCreate/);
     assert.doesNotMatch(codeOf(window), /eventPaths\s*\)|unsafeBitCast\(eventPaths/);
+  });
+
+  it("logs one line per run of add.js add with its time, code and exit only, each public (plan L2 Task 16)", () => {
+    const window = codeOf(swiftSource("LibraryWindow.swift"));
+    const added = member(window, "    static func added(seconds: Double, code: String, status: Int)");
+    const logLines = added.split("\n").filter((line) => /\blog\("/.test(line));
+    assert.equal(logLines.length, 1, "added logs one line");
+    const parts = [...logLines[0].matchAll(/\\\(((?:[^()]|\([^()]*\))*)\)/g)].map((m) => m[1]);
+    assert.deepEqual(parts.map((part) => part.split(",")[0].trim()), ["seconds", "code", "status"]);
+    for (const part of parts) assert.match(part, /privacy: \.public/);
+    // Its code is Adding.swift's, made of counts and add.js's own codes: never words, a key or a path.
+    const model = codeOf(swiftSource("AppModel.swift"));
+    assert.match(model, /LibraryLog\.added\(seconds: clock - addBegan, code: addRunCode\(addEvents\), status: Int\(status\)\)/);
+  });
+
+  it("draws the rows being added first in In progress and All, each with a plain tile, its name, its words and Stop adding while running (plan L2 Task 16)", () => {
+    const views = codeOf(swiftSource("LibraryViews.swift"));
+    const list = topLevel(views, "struct LibraryListPane");
+    assert.match(list, /addingShown\(model\.adding, list: model\.libraryState\.list, now: /);
+    assert.match(list, /\["progress", "all"\]\.contains\(model\.chosenView\)/);
+    // The rows being added come before the list's own.
+    const each = list.indexOf("ForEach(adding");
+    assert.ok(each >= 0 && each < list.indexOf("ForEach(ListItem.of(shown)"), "the rows being added are not drawn first");
+    // Keyed by their run and index, never by a name or a place.
+    assert.match(list, /ForEach\(adding, id: \\\.id\)/);
+    const row = topLevel(views, "private struct AddingRowView");
+    assert.match(row, /Tile\(tile: nil, chosen: false\)/);
+    assert.match(row, /Text\(row\.name\)\.font\(LibraryFont\.uiMedium\)/);
+    assert.match(row, /Text\(row\.words\)\.font\(LibraryFont\.small\)/);
+    assert.match(row, /if row\.running \{\s*LibraryButton\(model: model, words: LibraryWords\.stopAdding\) \{ model\.stopAdding\(\) \}/);
+    assert.doesNotMatch(row, /LibraryFont\.(heading|name)\b/);
+    // The model takes an added row away once listed or after a minute, so the list is drawn again.
+    assert.match(member(codeOf(swiftSource("AppModel.swift")), "    private func libraryTick()"), /addingShown\(adding, list: libraryState\.list, now: clock\)/);
   });
 
   it("runs edit.js through studioCommand off the main thread, only what allowedRun lets it, and copies through say", () => {

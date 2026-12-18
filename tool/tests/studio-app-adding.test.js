@@ -210,12 +210,93 @@ describe("the Add sheet", { skip: noChecker }, () => {
       { event: "progress", index: 0, words: "Adding · 1.2 of 4.2 GB" },
       { event: "added", index: 0, key: "5e6f7a8b9c0d", words: "Added" },
       { event: "progress", index: 1, words: "Bringing it from Dropbox · 0 of 310 MB" },
-      { event: "failed", index: 1, words: "Couldn't add it: Dropbox didn't bring it to this Mac." },
+      { event: "failed", index: 1, code: "dropbox", words: "Couldn't add it: Dropbox didn't bring it to this Mac." },
       { event: "stopped", index: 2, words: "Stopped." },
       null,
       null,
       { event: "done", added: 1, failed: 1, stopped: true }
     ]);
+  });
+
+  it("reads a failed event with no code as one with none", () => {
+    const failed = ask("add-event", `${JSON.stringify({ event: "failed", index: 0, words: "Couldn't add it: Studio can't read it." })}\n`);
+    assert.deepEqual(failed, [{ event: "failed", index: 0, code: null, words: "Couldn't add it: Studio can't read it." }]);
+    // A code that is not text is no event.
+    assert.deepEqual(ask("add-event", `${JSON.stringify({ event: "failed", index: 0, code: 3, words: "x" })}\n`), [null]);
+  });
+
+  describe("the rows as add.js's events come (Task 16)", () => {
+    const EVENTS = () => readFileSync(join(FIXTURES, "events.jsonl"), "utf8").trim().split("\n");
+    /** The rows shown at `now` after the rows the sheet made with `args`, then each of `lines` in turn, the events taken at 1000. */
+    const after = (lines, args = [], now = "1000") => {
+      const rows = JSON.stringify(ask("adding-rows", lineOf("mixed.json"), [...pathArgs(MIXED_PATHS), ...args]));
+      return ask("adding-shown", [rows, ...lines].map((line) => `${line}\n`).join(""), [now, "1000"]);
+    };
+    const row = (rows, index) => rows.find((r) => r.index === index);
+
+    it("gives \"\", then add.js's progress, then Added, then nothing once the list holds its key", () => {
+      const events = EVENTS();
+      assert.equal(row(after([]), 0).words, "");
+      assert.equal(row(after(events.slice(0, 1)), 0).words, "Adding · 1.2 of 4.2 GB");
+      assert.deepEqual(row(after(events.slice(0, 2)), 0), {
+        index: 0,
+        name: "a video of 310 MB",
+        words: "Added",
+        key: "5e6f7a8b9c0d",
+        running: false,
+        addedAt: 1000
+      });
+      const layout = JSON.parse(libraryLine("layout-a.json"));
+      layout.videos[0].key = "5e6f7a8b9c0d";
+      assert.equal(row(after([...events.slice(0, 2), JSON.stringify(layout)]), 0), undefined);
+      // Without the list, a minute takes it away.
+      assert.equal(row(after(events.slice(0, 2), [], "1059"), 0).words, "Added");
+      assert.equal(row(after(events.slice(0, 2), [], "1060"), 0), undefined);
+    });
+
+    it("words a failed or stopped row as add.js does, and it stays", () => {
+      const all = after(EVENTS(), ["--anyway", "2"]);
+      assert.deepEqual(all.map((r) => [r.index, r.words, r.running]), [
+        [0, "Added", false],
+        [1, "Couldn't add it: Dropbox didn't bring it to this Mac.", false],
+        [2, "Stopped.", false]
+      ]);
+      // Hours later, only the added row has gone.
+      assert.deepEqual(after(EVENTS(), ["--anyway", "2"], "99999").map((r) => r.index), [1, 2]);
+    });
+
+    it("says Stopped. on every row not begun when done comes", () => {
+      const events = EVENTS();
+      const done = after([events[1], JSON.stringify({ event: "done", added: 1, failed: 0, stopped: true })], ["--anyway", "2"]);
+      assert.deepEqual(done.map((r) => [r.index, r.words, r.running]), [
+        [0, "Added", false],
+        [1, "Stopped.", false],
+        [2, "Stopped.", false]
+      ]);
+    });
+
+    it("says Stopped. on every row still running when a run ends with no done, as add.js's code 3 for adding.lock", () => {
+      const ended = after([EVENTS()[0], "end"]);
+      assert.deepEqual(ended.map((r) => [r.index, r.words, r.running, r.addedAt]), [
+        [0, "Stopped.", false, null],
+        [1, "Stopped.", false, null]
+      ]);
+      // An event for a row already ended changes nothing.
+      const late = after([EVENTS()[0], "end", EVENTS()[1]]);
+      assert.equal(row(late, 0).words, "Stopped.");
+    });
+  });
+
+  it("gives the log a code of counts and add.js's own failure codes, never its words", () => {
+    const code = (lines) => ask("add-run-code", lines.map((line) => `${line}\n`).join(""));
+    const events = readFileSync(join(FIXTURES, "events.jsonl"), "utf8").trim().split("\n");
+    assert.equal(code(events), "added 1, failed 1, stopped, dropbox");
+    assert.equal(code([]), "no done");
+    assert.equal(code(events.slice(0, 4)), "no done, dropbox");
+    const odd = JSON.stringify({ event: "failed", index: 0, code: "ZZCLIENTZZ talk", words: "x" });
+    const room = JSON.stringify({ event: "failed", index: 1, code: "room", words: "y" });
+    const done = JSON.stringify({ event: "done", added: 0, failed: 3, stopped: false });
+    assert.equal(code([odd, room, room, done]), "added 0, failed 3, other, room");
   });
 
   it("tells files from a promise", () => {

@@ -220,7 +220,8 @@
     "Stop now and the copy that isn't finished is removed, or quit once adding is done.",
     "Stop and quit",
     "Quit when done",
-    "Couldn't look at these videos. Ask Jason."
+    "Couldn't look at these videos. Ask Jason.",
+    "Stopped."
   ],
   "replies": [
     "a video of <size>",
