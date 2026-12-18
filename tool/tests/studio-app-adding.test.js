@@ -319,6 +319,12 @@ describe("the Add sheet", { skip: noChecker }, () => {
     assert.equal(ready("library", "laptop", "none", "none"), true);
   });
 
+  it("gives a look at a drop the library's two minutes, and ffprobe's own ten seconds for each file", () => {
+    assert.equal(ask("add-look-limit", "", ["1"]), 130);
+    assert.equal(ask("add-look-limit", "", ["40"]), 520);
+    assert.equal(ask("add-look-limit", "", ["0"]), 120);
+  });
+
   it("asks before quitting only while adding", () => {
     assert.equal(ask("add-quit", "", ["yes"]), "ask");
     assert.equal(ask("add-quit", "", ["no"]), "go");

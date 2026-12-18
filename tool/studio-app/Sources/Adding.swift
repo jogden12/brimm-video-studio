@@ -18,6 +18,10 @@ func addCommand(app: String, dev: Bool, checkout: String?, verb: AddVerb) -> Com
     studioScript(app: app, dev: dev, checkout: checkout, script: "add.js", arguments: [verb.rawValue])
 }
 
+/// The longest `add.js look` at `paths` dropped paths may take, in seconds: the library's own look's two minutes, and ffprobe's own ten
+/// seconds for each file, since look reads each one's length. A look stuck on a drive that slept or went away is given up then.
+func addLookLimit(paths: Int) -> Double { 120 + 10 * Double(max(0, paths)) }
+
 // MARK: What look says
 
 /// How a video comes into the drop folder: moved, so the original leaves its place once Studio's copy is whole, or copied.

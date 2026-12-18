@@ -1370,6 +1370,12 @@ func checkDropReady(_ args: [String]) -> Never {
     emit(dropReady(screen: screenOf(words[0]), onDevMac: words[1] == "dev", checkout: words[2] == "none" ? nil : words[2], sheetOpen: words[3] == "sheet"))
 }
 
+/// add-look-limit <n>: the longest add.js look at n dropped paths may take, in seconds.
+func checkAddLookLimit(_ args: [String]) -> Never {
+    guard let paths = Int(exactly(1, args, "add-look-limit")[0]) else { fail("\"\(args[0])\" is not a count of paths.") }
+    emit(addLookLimit(paths: paths))
+}
+
 /// add-quit <yes|no>: what a quit does while videos are (yes) or are not (no) being added: "go" or "ask".
 func checkAddQuit(_ args: [String]) -> Never {
     switch addQuit(adding: yesNo(exactly(1, args, "add-quit")[0])) {
@@ -1517,6 +1523,7 @@ case "add-command": checkAddCommand(rest)
 case "drop-kind": checkDropKind(rest)
 case "drop-ready": checkDropReady(rest)
 case "add-quit": checkAddQuit(rest)
+case "add-look-limit": checkAddLookLimit(rest)
 case "add-client": checkAddClient(rest)
 default: fail("studio-check does not know the command \"\(command)\".")
 }

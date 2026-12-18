@@ -83,9 +83,11 @@ final class AppModel: ObservableObject {
     /// The paths dropped while the window could not look at them (dropReady), in the order they came: held for this run only, and
     /// nothing is written.
     private(set) var pendingDrops: [String] = []
-    /// add.js look, from its start until its end: a drop that comes meanwhile waits in pendingDrops (the plan's ruling F21), and the
-    /// client is kept here, since its own callbacks hold it weakly.
+    /// add.js look, from its start until its end or its limit: a drop that comes meanwhile waits in pendingDrops (the plan's ruling
+    /// F21), and the client is kept here, since its own callbacks hold it weakly.
     private var addLook: AddClient?
+    /// Each look given up at its limit (lookGivenUp), kept from then until its end, which may never come.
+    private var givenUpLooks: [ObjectIdentifier: AddClient] = [:]
     /// add.js add, from its start until its end, kept here since its own callbacks hold it weakly.
     private var adder: AddClient?
     /// The rows of the videos being added (design 5.9), drawn first in In progress and All: each run's, made at once when Add is
@@ -651,8 +653,8 @@ final class AppModel: ObservableObject {
     /// Videos dropped on the window or its box, on the Dock icon, or chosen in the Open panel. While the window may not look at them
     /// (dropReady: not on the library, a sheet or a look under way, or the Mac Studio's checkout not yet learned), they wait in
     /// pendingDrops. Otherwise `add.js look` is run through an AddClient with {"paths":[…]}, and its line becomes the Add sheet; its
-    /// error's words, or the window's own when it could not run or said nothing it can read, go in the foot. The paths are never
-    /// drawn: the sheet keeps them only to send back to add.js.
+    /// error's words, or the window's own when it could not run or said nothing it can read, go in the foot. A look that outlasts
+    /// addLookLimit is given up (lookGivenUp). The paths are never drawn: the sheet keeps them only to send back to add.js.
     func dropped(_ paths: [String]) {
         guard !paths.isEmpty else { return }
         guard dropReady(screen: screen, onDevMac: onDevMac, checkout: checkout, sheetOpen: addSheet != nil || addLook != nil) else {
@@ -690,6 +692,27 @@ final class AppModel: ObservableObject {
             libraryState.said(LibraryWords.lookFailed)
             return
         }
+        // A look that outlasts its limit, on a drive that slept or went away, is given up, so that drops are never held for good.
+        let limit = addLookLimit(paths: paths.count)
+        DispatchQueue.main.asyncAfter(deadline: .now() + limit) { [weak self, weak client] in
+            guard let self, let client, self.addLook === client else { return }
+            self.lookGivenUp(client)
+        }
+    }
+
+    /// add.js look has outlasted its limit: its late line and end are dropped, it is sent SIGTERM (look sets no handler, so it ends),
+    /// and it is kept in givenUpLooks until its end. The window does not wait for that end, since a look stuck in the kernel may never
+    /// send it: the foot says the look failed, and the drops that waited are looked at now.
+    private func lookGivenUp(_ client: AddClient) {
+        guard addLook === client else { return }
+        let id = ObjectIdentifier(client)
+        client.onLine = { _ in }
+        client.onEnd = { [weak self] _ in self?.givenUpLooks[id] = nil }
+        givenUpLooks[id] = client
+        client.stop()
+        addLook = nil
+        libraryState.said(LibraryWords.lookFailed)
+        flushDrops()
     }
 
     /// The drops that waited, once the window may look at them: all of them, in order and without repeats, as one drop. Asked at each

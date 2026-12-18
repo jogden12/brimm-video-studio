@@ -504,6 +504,31 @@ describe("the app's sources", () => {
     assert.ok(body(text, "func stopAddingNow()").includes(".stop()"), "stopAddingNow never SIGTERMs add.js");
   });
 
+  it("a look at a drop is given up at its limit: SIGTERMed, its late line dropped, the foot told, and the drops that waited looked at", () => {
+    const text = source("AppModel.swift");
+    const dropped = body(text, "func dropped(_ paths: [String])");
+    // The limit is sized to the drop (ffprobe's own 10 s for each file) and armed once the look has started.
+    assert.ok(dropped.includes("let limit = addLookLimit(paths: paths.count)"), "the look has no limit sized to the drop");
+    const started = dropped.indexOf("client.start(request:");
+    const armed = dropped.indexOf("DispatchQueue.main.asyncAfter(deadline: .now() + limit)");
+    assert.ok(started >= 0 && armed > started, "the look's limit is not armed after it starts");
+    // The timer holds the look weakly and gives up only the look it was armed for.
+    const timer = dropped.slice(armed);
+    assert.match(timer, /\[weak self, weak client\]/);
+    assert.match(timer, /self\.addLook === client/);
+    assert.match(timer, /lookGivenUp\(client\)/);
+    // Given up: its late line and end are dropped, it is SIGTERMed and kept until its end, and the window does not wait for that end,
+    // since a look stuck in the kernel may never send it.
+    const given = body(text, "private func lookGivenUp(_ client: AddClient)");
+    for (const words of ["client.onLine = { _ in }", "client.stop()", "addLook = nil", "libraryState.said(LibraryWords.lookFailed)", "flushDrops()", "givenUpLooks[id] = client"]) {
+      assert.ok(given.includes(words), `lookGivenUp never holds ${words}`);
+    }
+    assert.ok(given.indexOf("client.onLine = { _ in }") < given.indexOf("client.stop()"), "its late line could still be read");
+    assert.ok(given.indexOf("addLook = nil") < given.indexOf("flushDrops()"), "the drops that waited are asked before the look is let go");
+    assert.match(given, /client\.onEnd = \{ \[weak self\] _ in self\?\.givenUpLooks\[id\] = nil \}/);
+    assert.match(text, /private var givenUpLooks: \[ObjectIdentifier: AddClient\] = \[:\]/);
+  });
+
   it("an update window's cycle that failed ends the check, and answers a quit that waits", () => {
     const text = source("AppModel.swift");
     const ended = closure(text, "onEnded = {");
