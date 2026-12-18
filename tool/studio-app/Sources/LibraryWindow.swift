@@ -349,8 +349,8 @@ final class LibraryPictures {
         }
         // Each published value comes before it is set, so the value given is the one used. The sheet is drawn once, a moment after
         // it is up.
-        model.$addSheet.sink { [weak self] sheet in
-            guard let self, sheet != nil else { return }
+        model.$addSheet.first(where: { $0 != nil }).sink { [weak self] _ in
+            guard let self else { return }
             self.watching.removeAll()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.drawSheet() }
         }.store(in: &watching)
@@ -374,8 +374,8 @@ final class LibraryPictures {
     /// progress's second Add: the same paths are dropped again while the first Add runs, and once their sheet is up, Add is chosen,
     /// so that it waits its turn; then the rows are drawn.
     private func queueSecond(_ drop: [String]) {
-        model.$addSheet.sink { [weak self] sheet in
-            guard let self, sheet != nil else { return }
+        model.$addSheet.first(where: { $0 != nil }).sink { [weak self] _ in
+            guard let self else { return }
             self.watching.removeAll()
             // The sheet is set once its value has been published, so Add is chosen a moment later.
             DispatchQueue.main.async { [weak self] in
@@ -389,8 +389,9 @@ final class LibraryPictures {
 
     /// The rows, drawn a moment after add.js's first words; for progress, then stopped.
     private func drawRows() {
-        model.$adds.sink { [weak self] adds in
-            guard let self, adds.rows.contains(where: { $0.words != LibraryWords.waiting }) else { return }
+        // A value already there is met at once, before the wait is stored, so the wait is met only once.
+        model.$adds.first(where: { adds in adds.rows.contains(where: { $0.words != LibraryWords.waiting }) }).sink { [weak self] _ in
+            guard let self else { return }
             self.watching.removeAll()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
                 guard let self else { return }
@@ -402,8 +403,8 @@ final class LibraryPictures {
 
     /// progress's Add, stopped as Stop adding stops it: once every row has ended, the window is drawn again, its rows saying Stopped.
     private func drawStopped() {
-        model.$adds.sink { [weak self] adds in
-            guard let self, !adds.rows.isEmpty, adds.rows.allSatisfy({ !$0.running }) else { return }
+        model.$adds.first(where: { adds in !adds.rows.isEmpty && adds.rows.allSatisfy({ !$0.running }) }).sink { [weak self] _ in
+            guard let self else { return }
             self.watching.removeAll()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
                 guard let self else { return }
