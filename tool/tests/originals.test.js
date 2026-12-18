@@ -1,7 +1,9 @@
 // The recordings moved into Original files after the hand-off (Phase 3, L6; design D6). A video kept on this Mac, handed off, owes each recording she
 // dropped for it a copy in its episode's Original files/ in Dropbox; the Mac's copy is deleted only once Dropbox's check of that copy has passed and
-// Dropbox says it is uploaded (a stand-in gives that flag, or, in O12, two stand-in helpers, short shell scripts in the test's own folder. No test runs swift). A session's recording never moves. Nothing here runs a real program,
-// touches Dropbox or asks launchctl: each test has a root and a home of its own, episodes.js's clone and clock, and a kick stand-in.
+// Dropbox says it is uploaded (a stand-in gives that flag, or, in O12, two stand-in helpers, short shell scripts in the test's own folder. No test runs swift). A session's
+// recording moves as any other does (L3), and only its recording: nothing in Original files is removed because a video is a session. Every notice and log line names a
+// video by its label, never by a name that may be a client's. Nothing here runs a real program, touches Dropbox or asks launchctl: each test has a root and a home of
+// its own, episodes.js's clone and clock, and a kick stand-in.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync as renameSyncSafe, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
@@ -13,9 +15,12 @@ import { lockOf, releaseEpisodeLock, takeEpisodeLock } from "../detached.js";
 import { episodeFilesFolder, episodeWork, pendingFolder, runsFolder } from "../settings.js";
 import { footageCopyPaths, workCopyKey, workCopyLockOf } from "../workcopy.js";
 import { planProject } from "../plan-project.js";
-import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, ORIGINALS_SESSION, UPLOAD_LOOK_MS, asSession, checkOriginal, listsOriginal, moved, oweForgotten, oweOriginals, originalsOf } from "../originals.js";
+import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, UPLOAD_LOOK_MS, checkOriginal, listsOriginal, moved, nameIn, oweForgotten, oweOriginals, originalsOf } from "../originals.js";
 import { linksOf } from "../finish.js";
 import * as filing from "../filing.js";
+import { logTo } from "../filing.js";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { setup } from "./episodes.js";
 import { agentRun, finishRun, localExported, makeLocal } from "./local-world.js";
 import { finishedWorld } from "./reels-world.js";
@@ -201,21 +206,20 @@ describe("L6: the owe", () => {
     u.done();
   });
 
-  it("M5: a session's recording is never owed", () => {
+  it("owes a session's recording too, and only its recording", () => {
     const t = world();
     const s = session(t);
-    assert.deepEqual(oweOriginals(t.ctx2, s), { owed: [] });
-    const held = local(t, { id: "e-20261014-dddddd", name: "2026-10-14 Jane Doe pricing (Mac Studio)", stem: "Jane Doe pricing", record: { versionOf: SESSION_ID } });
-    assert.deepEqual(oweOriginals(t.ctx2, held), { owed: [] });
+    assert.deepEqual(oweOriginals(t.ctx2, s), { owed: [SESSION_ID] });
+    const p = pendingOf(t, SESSION_ID);
+    assert.deepEqual([p.owed, p.file, p.of], [true, "Coaching call Jane Doe.mov", { id: SESSION_ID, name: SESSION_FOLDER }]);
+    look(t, depsOf(t), SESSION_ID);
+    // In Dropbox: its record, and Original files/<its recording> alone. Its transcript, its words and its cut plan stay on this Mac.
+    assert.deepEqual(readdirSync(s.folder).sort(), ["Original files", "record"]);
+    assert.deepEqual(readdirSync(join(s.folder, "Original files")), ["Coaching call Jane Doe.mov"]);
+    assert.deepEqual(Object.keys(reread(s).files).filter((rel) => rel.startsWith("Original files/")), ["Original files/Coaching call Jane Doe.mov"]);
+    for (const rel of Object.keys(OWN("Coaching call Jane Doe"))) assert.equal(existsSync(join(s.video, rel)), true, rel);
+    assert.equal(reread(s).kind, "session");
     t.done();
-    const u = world();
-    const sess = session(u);
-    const p = part(u, 1, { as: "talking", match: SESSION_ID });
-    const q = part(u, 2, { as: "b-roll" });
-    const plan = planMade(u, [p, q]);
-    assert.deepEqual(oweOriginals(u.ctx2, plan), { owed: [q.id] });
-    assert.equal(existsSync(sess.folder), true);
-    u.done();
   });
 });
 
@@ -244,7 +248,8 @@ function moveIt(t, found, deps = depsOf(t)) {
 const RECORDING = "the recording";
 const FILE = "Pricing talk.mov";
 const originalOf = (found) => join(found.folder, "Original files", found.file);
-const SHOWN = "Pricing talk";
+/** How every line of the move and the check names the video: by its label, with its short id (nameIn), never by its name. */
+const SHOWN = "Video of 14 Oct, 09:00 (Mac Studio) (3fa9c1)";
 const MOVED = `${SHOWN}: its recording is copied into Original files in Dropbox. It leaves this Mac once Dropbox has it uploaded.`;
 const TAKEN = `${SHOWN}: Dropbox has its copy in Original files uploaded, so the recording is taken off this Mac.`;
 const count = (t, line) => t.logs.filter((l) => l === line).length;
@@ -441,71 +446,97 @@ describe("L6: the move", () => {
   });
 });
 
-describe("L6: sessions", () => {
-  it("N1: answered a session between the owe and the move: nothing moves", () => {
+describe("L3: sessions go too", () => {
+  it("moves a video marked a session after it was owed", () => {
+    // Marked before the look.
     const t = world();
     const found = local(t);
     oweOriginals(t.ctx2, found);
     writeRecord(found, 3, sessionRecord(found));
     look(t, depsOf(t));
-    assert.equal(readPendingAt(t.home, `original/${ID}.json`), null);
-    assert.equal(existsSync(join(found.folder, "Original files")), false);
+    assert.equal(textOf(originalOf(found)), RECORDING);
+    assert.deepEqual([reread(found).kind, reread(found).rev, reread(found).files["Original files/Pricing talk.mov"]], ["session", 4, Buffer.byteLength(RECORDING)]);
+    assert.equal(readPendingAt(t.home, `original/${ID}.json`).owed, false);
     assert.equal(existsSync(join(found.video, FILE)), true);
-    const said = t.logs.filter((l) => l.includes("it is held as a session now"));
-    assert.deepEqual(said, ["Video of 14 Oct, 09:00 (Mac Studio) (3fa9c1): it is held as a session now, so its recording stays on this Mac."]);
-    assert.ok(!said[0].includes("mov"));
+    assert.equal(count(t, MOVED), 1);
     t.done();
+    // Marked while the move settles the earlier writes, after its first look at the gate (F2's world).
+    const u = world();
+    const other = local(u, { record: { files: { ...Object.fromEntries(Object.entries(OWN("Pricing talk")).map(([k, v]) => [k, Buffer.byteLength(v)])), "final/x.srt": 5 } } });
+    const entry = { from: join(u.dir, "work", "x.srt"), to: join(other.folder, "final", "x.srt"), bytes: 5 };
+    writePending(u.home, { version: 1, kind: "final", id: ID, name: FOLDER, folder: other.folder, root: u.root, machine: STUDIO, revision: 2, rev: 3, entries: [entry], took: [], work: null, lastCopy: u.now(), reading: { pid: 999999, at: u.now(), to: [entry.to], nonce: "n", rev: 3 } });
+    oweOriginals(u.ctx2, other);
+    let written = false;
+    look(u, depsOf(u, { log: (line) => { u.logs.push(line); if (!written) { written = true; writeRecord(other, 3, sessionRecord(other)); } } }));
+    assert.equal(written, true);
+    assert.equal(textOf(originalOf(other)), RECORDING);
+    assert.equal(reread(other).kind, "session");
+    assert.equal(reread(other).files["Original files/Pricing talk.mov"], Buffer.byteLength(RECORDING));
+    assert.equal(readPendingAt(u.home, `original/${ID}.json`).owed, false);
+    u.done();
+    // A move stopped after its clone and before its record: the clone is kept, listed, and never made a second time.
+    const v = world();
+    const stopped = local(v);
+    mkdirSync(join(stopped.folder, "Original files"), { recursive: true });
+    copyFileSync(join(stopped.video, FILE), originalOf(stopped));
+    oweOriginals(v.ctx2, stopped);
+    writeRecord(stopped, 3, sessionRecord(stopped));
+    look(v, depsOf(v));
+    assert.equal(textOf(originalOf(stopped)), RECORDING);
+    assert.equal(reread(stopped).files["Original files/Pricing talk.mov"], Buffer.byteLength(RECORDING));
+    assert.deepEqual(v.clones, []);
+    v.done();
   });
 
-  it("N2: a session after a move stopped before its record: its clone is taken away", () => {
+  it("moves a video held beside a session", () => {
     const t = world();
     const found = local(t);
-    mkdirSync(join(found.folder, "Original files"), { recursive: true });
-    copyFileSync(join(found.video, FILE), originalOf(found));
-    oweOriginals(t.ctx2, found);
-    writeRecord(found, 3, sessionRecord(found));
+    local(t, { id: "e-20261014-cccccc", name: "2026-10-14 Later version (Mac Studio)", stem: "Later", record: { kind: "session", versionOf: ID, answer: { ...ANSWERED, private: "yes" }, session: { marked: "2026-10-14T08:00:00-05:00", on: STUDIO, teachings: null, cleared: null } } });
+    assert.deepEqual(oweOriginals(t.ctx2, found), { owed: [ID] });
     look(t, depsOf(t));
-    assert.equal(existsSync(originalOf(found)), false);
-    assert.equal(readPendingAt(t.home, `original/${ID}.json`), null);
+    assert.equal(textOf(originalOf(found)), RECORDING);
+    t.advance(LATE_CHECK_MS);
+    look(t, depsOf(t));
+    assert.equal(existsSync(join(found.video, FILE)), false);
+    assert.equal(textOf(originalOf(found)), RECORDING);
+    assert.equal(count(t, TAKEN), 1);
     t.done();
+    // A video that is a version of a session is owed as well.
+    const u = world();
+    session(u);
+    const held = local(u, { id: "e-20261014-dddddd", name: "2026-10-14 Jane Doe pricing (Mac Studio)", stem: "Jane Doe pricing", record: { versionOf: SESSION_ID } });
+    assert.deepEqual(oweOriginals(u.ctx2, held), { owed: [held.id] });
+    look(u, depsOf(u), held.id);
+    assert.deepEqual(readdirSync(join(held.folder, "Original files")), ["Jane Doe pricing.mov"]);
+    u.done();
   });
 
-  it("B0-F24 N2 with the clone a placeholder: it is left, and the log says it is there and unlisted", () => {
+  it("moves a video whose words matched a session", () => {
     const t = world();
-    const found = local(t);
-    mkdirSync(join(found.folder, "Original files"), { recursive: true });
-    copyFileSync(join(found.video, FILE), originalOf(found));
-    oweOriginals(t.ctx2, found);
-    writeRecord(found, 3, sessionRecord(found));
-    look(t, depsOf(t, { isWhole: (path) => path !== originalOf(found) }));
-    assert.equal(existsSync(originalOf(found)), true);
-    assert.equal(readPendingAt(t.home, `original/${ID}.json`), null);
-    assert.equal(t.logs.filter((l) => l.includes("the record does not list it. Jason removes it by hand")).length, 1, t.logs.join("|"));
+    session(t);
+    const found = local(t, { record: { answer: { ...ANSWERED, match: SESSION_ID } } });
+    assert.deepEqual(oweOriginals(t.ctx2, found), { owed: [ID] });
+    look(t, depsOf(t));
+    assert.equal(textOf(originalOf(found)), RECORDING);
+    t.advance(LATE_CHECK_MS);
+    look(t, depsOf(t));
+    assert.equal(existsSync(join(found.video, FILE)), false);
+    assert.equal(count(t, TAKEN), 1);
     t.done();
+    // A plan's part whose words matched a session is owed beside the others.
+    const u = world();
+    session(u);
+    const p = part(u, 1, { as: "talking", match: SESSION_ID });
+    const q = part(u, 2, { as: "b-roll" });
+    const plan = planMade(u, [p, q]);
+    assert.deepEqual(oweOriginals(u.ctx2, plan).owed.sort(), [p.id, q.id].sort());
+    look(u, depsOf(u), p.id);
+    assert.deepEqual(readdirSync(join(p.folder, "Original files")), [p.file]);
+    u.done();
   });
 
-  it("B1-F11 the unlisted file beside a session is named by the gate's name, 'a copy of' only when the Mac's copy is alike, and left when the Mac's copy is gone (B1-F18)", () => {
-    for (const how of ["alike", "other", "gone"]) {
-      const t = world();
-      const found = local(t);
-      mkdirSync(join(found.folder, "Original files"), { recursive: true });
-      if (how === "other") writeFileSync(originalOf(found), "another recording, longer than the Mac's");
-      else copyFileSync(join(found.video, FILE), originalOf(found));
-      if (how === "gone") rmSync(join(found.video, FILE));
-      oweOriginals(t.ctx2, found);
-      writeRecord(found, 3, sessionRecord(found));
-      look(t, depsOf(t, { isWhole: (path) => how === "alike" ? path !== originalOf(found) : true }));
-      assert.equal(existsSync(originalOf(found)), true, how);
-      const told = t.logs.filter((l) => l.includes("the record does not list it. Jason removes it by hand"));
-      assert.equal(told.length, 1, `${how}: ${t.logs.join("|")}`);
-      assert.ok(told[0].startsWith("Video of 14 Oct, 09:00 (Mac Studio)"), told[0]);
-      assert.doesNotMatch(told[0], /Pricing talk/);
-      assert.match(told[0], how === "other" ? /a file of its recording's name is in Original files/ : /a copy of its recording is in Original files|a file of its recording's name is in Original files/);
-      t.done();
-    }
-  });
-
-  it("N3: a session after the move: nothing in Dropbox changes, and the Mac keeps its copy", () => {
+  it("deletes the Mac's copy of a session once uploaded", () => {
+    // Marked after the move.
     const t = world();
     const found = local(t);
     moveIt(t, found);
@@ -513,30 +544,103 @@ describe("L6: sessions", () => {
     writeRecord(found, 4, sessionRecord(found));
     t.advance(LATE_CHECK_MS);
     const asked = [];
-    look(t, depsOf(t, { uploaded: (path) => { asked.push(path); return true; } }));
+    const freed = [];
+    look(t, depsOf(t, { uploaded: (path) => { asked.push(path); return true; }, onlineOnly: (path) => { freed.push(path); return true; } }));
     assert.equal(readPendingAt(t.home, `original/${ID}.json`), null);
+    assert.equal(existsSync(join(found.video, FILE)), false);
     assert.equal(textOf(originalOf(found)), RECORDING);
     assert.equal(reread(found).files["Original files/Pricing talk.mov"], listed.files["Original files/Pricing talk.mov"]);
-    assert.equal(existsSync(join(found.video, FILE)), true);
-    assert.equal(count(t, ORIGINALS_SESSION("Video of 14 Oct, 09:00 (Mac Studio)")), 1);
-    assert.deepEqual(asked, []);
+    assert.deepEqual(asked, [originalOf(found)]);
+    assert.deepEqual(freed, [originalOf(found)]);
+    assert.equal(count(t, TAKEN), 1);
     t.done();
+    // Marked after the flag was asked and before the delete (F1's world).
+    const u = world();
+    const other = local(u);
+    moveIt(u, other);
+    u.advance(LATE_CHECK_MS);
+    look(u, depsOf(u, { uploaded: () => { writeRecord(other, 4, sessionRecord(other)); return true; } }));
+    assert.equal(reread(other).kind, "session");
+    assert.equal(existsSync(join(other.video, FILE)), false);
+    assert.equal(readPendingAt(u.home, `original/${ID}.json`), null);
+    assert.equal(textOf(originalOf(other)), RECORDING);
+    u.done();
   });
 
-  it("N4: so for a video held beside a session", () => {
+  it("names every video by its label in its notices and its log", () => {
+    const CLIENT = "ZZCLIENTZZ";
+    const LABEL = "Video of 14 Oct, 11:00 (Mac Studio)";
+    const named = `${LABEL} (bbbbbb)`;
+    const stem = `Coaching call ${CLIENT}`;
+    const client = (t) => local(t, {
+      id: SESSION_ID, name: `2026-10-14 Coaching call ${CLIENT} (Mac Studio)`, stem, own: { ...OWN(stem), [`${stem}.vtt`]: "WEBVTT\n" },
+      record: { kind: "session", answer: { ...ANSWERED, private: "yes" }, label: LABEL, name: { text: `Session with ${CLIENT}`, placeholder: false }, session: { marked: "2026-10-14T08:00:00-05:00", on: STUDIO, teachings: null, cleared: null } }
+    });
+    const toFile = (t) => ({ log: logTo(t.home), once: logTo(t.home) });
+    // Through M, with the clone refused: the problem is posted.
     const t = world();
-    const found = local(t);
-    moveIt(t, found);
-    local(t, { id: "e-20261014-cccccc", name: "2026-10-14 Later version (Mac Studio)", stem: "Later", record: { kind: "session", versionOf: ID, answer: { ...ANSWERED, private: "yes" }, session: { marked: "2026-10-14T08:00:00-05:00", on: STUDIO, teachings: null, cleared: null } } });
-    t.advance(LATE_CHECK_MS);
-    const asked = [];
-    look(t, depsOf(t, { uploaded: (path) => { asked.push(path); return true; } }));
-    assert.equal(readPendingAt(t.home, `original/${ID}.json`), null);
-    assert.equal(existsSync(join(found.video, FILE)), true);
-    assert.equal(textOf(originalOf(found)), RECORDING);
-    assert.equal(count(t, ORIGINALS_SESSION("Video of 14 Oct, 09:00 (Mac Studio)")), 1);
-    assert.deepEqual(asked, []);
+    const s = client(t);
+    assert.equal(nameIn(s.record), named);
+    assert.deepEqual(oweOriginals(t.ctx2, s), { owed: [SESSION_ID] });
+    look(t, depsOf(t, { ...toFile(t), clone: () => { throw new Error(`${stem}.mov could not be cloned`); } }), SESSION_ID);
+    assert.deepEqual(t.notices, [ORIGINALS_PROBLEM(named)]);
+    assert.ok(t.fileLog().some((l) => l.startsWith(`${named}: `)), t.fileLog().join("\n"));
+    for (const line of [...t.notices, ...t.fileLog()]) assert.doesNotMatch(line, /ZZCLIENTZZ/);
     t.done();
+    // Owed at a run's start, then through M and O: not uploaded yet, then uploaded, deleted and made online-only.
+    const u = world();
+    const v = client(u);
+    assert.deepEqual(oweForgotten({ episode: { root: u.root, machine: STUDIO, home: u.home }, clock: () => u.now(), log: logTo(u.home) }).owed, [SESSION_ID]);
+    look(u, depsOf(u, toFile(u)), SESSION_ID);
+    u.advance(LATE_CHECK_MS);
+    look(u, depsOf(u, { ...toFile(u), uploaded: () => false }), SESSION_ID);
+    u.advance(UPLOAD_LOOK_MS);
+    look(u, depsOf(u, toFile(u)), SESSION_ID);
+    assert.equal(existsSync(join(v.video, `${stem}.mov`)), false);
+    const lines = u.fileLog();
+    for (const ending of [": its recording is noted to go into Original files.", ": its recording is copied into Original files in Dropbox.", ": Dropbox has not uploaded its copy in Original files yet", ": Dropbox has its copy in Original files uploaded", ": its recording in Original files is made online-only."]) {
+      assert.ok(lines.some((l) => l.startsWith(`${named}${ending}`)), `${ending}\n${lines.join("\n")}`);
+    }
+    for (const line of [...u.notices, ...lines]) assert.doesNotMatch(line, /ZZCLIENTZZ/);
+    u.done();
+  });
+
+  it("removes nothing from Original files when the record is a session", () => {
+    // Each world is a session at the check: a clone a stopped move made, unlisted; the same as a placeholder; another file at its name; the Mac's copy gone;
+    // and a session moved, at its delete.
+    for (const how of ["stopped", "placeholder", "other", "gone", "moved"]) {
+      const t = world();
+      const found = local(t);
+      if (how === "moved") {
+        moveIt(t, found);
+        writeRecord(found, 4, sessionRecord(found));
+        t.advance(LATE_CHECK_MS);
+      } else {
+        mkdirSync(join(found.folder, "Original files"), { recursive: true });
+        if (how === "other") writeFileSync(originalOf(found), "another recording, longer than the Mac's");
+        else copyFileSync(join(found.video, FILE), originalOf(found));
+        if (how === "gone") rmSync(join(found.video, FILE));
+        oweOriginals(t.ctx2, found);
+        writeRecord(found, 3, sessionRecord(found));
+      }
+      const p = readPendingAt(t.home, `original/${ID}.json`);
+      const real = fs.rmSync;
+      const removed = [];
+      fs.rmSync = (path, ...rest) => {
+        if (String(path).startsWith(p.folder)) removed.push(String(path));
+        return real(path, ...rest);
+      };
+      syncBuiltinESMExports();
+      try {
+        checkOriginal(p, depsOf(t, { isWhole: (path) => (how === "placeholder" ? path !== originalOf(found) : true) }));
+      } finally {
+        fs.rmSync = real;
+        syncBuiltinESMExports();
+      }
+      assert.deepEqual(removed, [], how);
+      assert.equal(existsSync(originalOf(found)), true, how);
+      t.done();
+    }
   });
 });
 
@@ -900,36 +1004,6 @@ describe("L6: P2 her command during the move", () => {
 });
 
 describe("L6: the review's fix round", () => {
-  it("F1 a session mark written after the flag was asked and before the delete keeps the Mac's copy", () => {
-    const t = world();
-    const found = local(t);
-    moveIt(t, found);
-    t.advance(LATE_CHECK_MS);
-    const deps = depsOf(t, { uploaded: () => { writeRecord(found, 4, sessionRecord(found)); return true; } });
-    look(t, deps);
-    assert.equal(existsSync(join(found.video, FILE)), true);
-    assert.equal(readPendingAt(t.home, `original/${ID}.json`), null);
-    assert.equal(textOf(originalOf(found)), RECORDING);
-    assert.equal(count(t, ORIGINALS_SESSION("Video of 14 Oct, 09:00 (Mac Studio)")), 1);
-    t.done();
-  });
-
-  it("F2 a session mark written after the move's gate and before its clone moves nothing", () => {
-    const t = world();
-    const found = local(t, { record: { files: { ...Object.fromEntries(Object.entries(OWN("Pricing talk")).map(([k, v]) => [k, Buffer.byteLength(v)])), "final/x.srt": 5 } } });
-    const entry = { from: join(t.dir, "work", "x.srt"), to: join(found.folder, "final", "x.srt"), bytes: 5 };
-    writePending(t.home, { version: 1, kind: "final", id: ID, name: FOLDER, folder: found.folder, root: t.root, machine: STUDIO, revision: 2, rev: 3, entries: [entry], took: [], work: null, lastCopy: t.now(), reading: { pid: 999999, at: t.now(), to: [entry.to], nonce: "n", rev: 3 } });
-    oweOriginals(t.ctx2, found);
-    let written = false;
-    const deps = depsOf(t, { log: (line) => { t.logs.push(line); if (!written) { written = true; writeRecord(found, 3, sessionRecord(found)); } } });
-    look(t, deps);
-    assert.equal(written, true);
-    assert.equal(existsSync(join(found.folder, "Original files")), false);
-    assert.equal(readPendingAt(t.home, `original/${ID}.json`), null);
-    assert.equal(existsSync(join(found.video, FILE)), true);
-    t.done();
-  });
-
   it("F3 an unlisted placeholder at the target is a problem, and the Mac's copy stays", () => {
     const t = world();
     const found = local(t);
@@ -1002,14 +1076,6 @@ describe("L6b: the copy in Original files made online-only", () => {
       assert.deepEqual(asked, []);
       t.done();
     }
-    const t = world();
-    const found = local(t);
-    moveIt(t, found);
-    t.advance(LATE_CHECK_MS);
-    const asked = [];
-    look(t, depsOf(t, { uploaded: () => { writeRecord(found, 4, sessionRecord(found)); return true; }, onlineOnly: (path) => { asked.push(path); return true; } }));
-    assert.deepEqual(asked, []);
-    t.done();
   });
 
   it("a copy that cannot be made online-only is logged, and the check is still done", () => {

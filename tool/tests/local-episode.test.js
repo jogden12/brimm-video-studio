@@ -24,7 +24,7 @@ import { reelCopyKey, reelCopyPaths, workCopyKey, workCopyPaths } from "../workc
 import { LATE_CHECK_MS } from "../dropbox.js";
 import { readPendingAt, writePending } from "../filing.js";
 import { lockOf, takeEpisodeLock } from "../detached.js";
-import { ORIGINALS_PROBLEM, ORIGINALS_SESSION, checkOriginal, oweOriginals } from "../originals.js";
+import { ORIGINALS_PROBLEM, checkOriginal, oweOriginals } from "../originals.js";
 import { changedSince, copyIsMade, fromOf } from "../app.js";
 import { readResult } from "../detached.js";
 import { TEACHINGS_FORMAT } from "../teachings.js";
@@ -1331,13 +1331,12 @@ describe("L6: the words of the move", () => {
       const told = await on(w.studio, "guide");
       assert.ok(told.text.includes(ORIGINALS_PROBLEM("Pricing talk (3fa9c1)")), told.text);
       writePending(w.home, p);
-      // Made a session after its move: said under its step, and on its line in `episodes`.
+      // Made a session after its move: a session's recording goes too (L3), so neither the guide nor `episodes` says it was copied before it became one.
       writeFileSync(recordFile(found.folder, 4), recordText({ ...found.record, rev: 4, ...SESSION_MARK }));
-      const label = found.record.label;
       const guide = await on(w.studio, "guide");
       const episodes = await on(w.studio, "episodes");
-      assert.ok(guide.text.includes(ORIGINALS_SESSION(label)), guide.text);
-      assert.ok(episodes.text.includes(`    ${ORIGINALS_SESSION(label)}`), episodes.text);
+      assert.ok(!guide.text.includes("before it became a session"), guide.text);
+      assert.ok(!episodes.text.includes("before it became a session"), episodes.text);
     } finally {
       w.done();
     }
