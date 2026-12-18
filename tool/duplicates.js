@@ -5,6 +5,7 @@
 //   recordFilesIn(folder)           the record files of an episode folder that a read may read
 //   matchingEpisode({ … })          the episode that already holds a video of this size and length, wherever it came from
 //   writeMark, markOf, spendMark    the one-day mark "Add it anyway" leaves on a file, so the import takes it once all the same
+//   knownMacsOf({ machine, root }, records)   the Macs Studio knows, by which library.js nameOf says the Mac in a folder's name
 // This file is a leaf: it imports only episode.js, dropbox.js, settings.js, gate.js and drop-key.js, and never library.js, filing.js,
 // edit.js, finish.js or unedited.js, so that filing.js may import it with no cycle. What it needs of finish.js (linksOf) is given by its caller.
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -13,7 +14,7 @@ import { dropKey } from "./drop-key.js";
 import { isWhole } from "./dropbox.js";
 import { RECORD_DIR, conflictedOf, kindOf, readEpisode, recordCopies } from "./episode.js";
 import { gated } from "./gate.js";
-import { episodesFolder, settingsFile } from "./settings.js";
+import { episodesFolder, settingsFile, statusFileName, studioStatusFolder } from "./settings.js";
 
 /** Whether a record, or a conflicted copy of one, is shaped as a record: an object with an id and a version. What is not (`{}`, a file by the
     name of a record) says nothing of the video and is not asked (edit.js recordShaped, filing.js holdingEpisode). */
@@ -100,6 +101,8 @@ export const SAME_SECONDS = 0.1;
       hand), as library.js rowKey takes them. `records` are the folder's records as episodeFolders read them, `newer` the record a newer
       brimm-video wrote (else null), and `skip` the folders set aside: what sessionHoldOf and finish.js linksOf need to name it as the
       library does.
+    `read` are the records in force of every folder read but one a newer brimm-video wrote: what knownMacsOf is given, as the library gives it
+    its pass's, to name a newer record by its folder's day and its Mac.
     Episodes not there holds nothing (null); Episodes that cannot be listed may hold it ({ unknown: true }). */
 export function matchingEpisode({ root, bytes, seconds, whole = isWhole }) {
   const episodes = episodesFolder(root);
@@ -127,7 +130,24 @@ export function matchingEpisode({ root, bytes, seconds, whole = isWhole }) {
   const id = (inForce || record).id;
   const twins = typeof id === "string" ? read.filter((one) => one !== found && one.inForce && one.inForce.id === id).map((one) => one.name) : [];
   const newer = found.read.newer ? found.read.record : found.past && found.past.newer ? found.past.record : null;
-  return { name, folder, record, twins, records, newer, skip };
+  const isNewer = (one) => Boolean(one.read.newer || (one.past && one.past.newer));
+  return { name, folder, record, twins, records, newer, skip, read: read.filter((one) => one.inForce && !isNewer(one)).map((one) => one.inForce) };
+}
+
+/** The status file names (settings.js statusFileName) of the Macs Studio knows, by which library.js nameOf says the Mac in a folder's brackets
+    (`knownMacs`): this Mac's (`machine`), the Mac each of `records` is kept or was imported on, and each Mac with a status file in BRIMM
+    Video's .studio-status (health.js), in the root `root`. edit.js's library and add.js's sheet both ask it, so that both name a folder alike. */
+export function knownMacsOf({ machine, root }, records) {
+  const known = new Set([statusFileName(machine)]);
+  for (const r of records) {
+    for (const part of [r.local, r.imported]) if (part !== null && typeof part === "object" && typeof part.on === "string" && part.on !== "") known.add(statusFileName(part.on));
+  }
+  try {
+    for (const name of readdirSync(studioStatusFolder(root))) if (!name.startsWith(".") && name.endsWith(".json")) known.add(name);
+  } catch {
+    // No Mac has a status file yet.
+  }
+  return known;
 }
 
 /** How long the mark "Add it anyway" leaves on a file holds (spec 5.9): a day, long enough for the import to reach it. */

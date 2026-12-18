@@ -19,7 +19,7 @@ import { promisify } from "node:util";
 import { chainUp, claudeAbove, processTable, readProcesses } from "./chain.js";
 import { dropKey } from "./drop-key.js";
 import { cloneFile, cloneIn, isWhole, readThrough } from "./dropbox.js";
-import { matchingEpisode, sessionHoldOf, spendMark, writeMark } from "./duplicates.js";
+import { knownMacsOf, matchingEpisode, sessionHoldOf, spendMark, writeMark } from "./duplicates.js";
 import { ZOOM_HELD, holdsZoom } from "./filing.js";
 import { linksOf } from "./finish.js";
 import { homeRefusal, studioHome } from "./home.js";
@@ -168,12 +168,18 @@ function detailOf(of) {
 
 /** What the sheet says of the episode `match` (duplicates.js matchingEpisode) that already holds a dropped video: { name, show }. The name is
     the library's (library.js nameOf), by the one rule that holds an answered video as a session or is unsure of it (duplicates.js
-    sessionHoldOf, as edit.js episodeAt asks it), so that a gated video is named by its label; `show` is its row's key (library.js rowKey). */
-function duplicateOf(match, root) {
+    sessionHoldOf, as edit.js episodeAt asks it), so that a gated video is named by its label, and a record a newer Studio wrote by its
+    folder's day and its Mac alone (duplicates.js knownMacsOf, as edit.js passedOverRows names it); `show` is its row's key (library.js
+    rowKey). `root` is BRIMM Video's folder and `machine` this Mac's name, from its settings. */
+function duplicateOf(match, { root, machine }) {
+  const show = rowKey(match.record.id, match.name, match.twins);
+  // A record a newer Studio wrote is named as the library names it: by its folder's day and its Mac alone, since its label and its gating are
+  // in a layout this Studio cannot read (edit.js passedOverRows).
+  if (match.newer) return { name: nameOf({ kind: "unread", folder: match.name, knownMacs: knownMacsOf({ machine, root }, match.read) }), show };
   let links = null;
   const linked = () => (links = links || linksOf(root, { skip: match.skip }));
   const hold = sessionHoldOf({ records: match.records, newer: match.newer, folder: match.folder, linked });
-  return { name: nameOf({ kind: "video", record: match.record, held: hold.held || hold.unsure }), show: rowKey(match.record.id, match.name, match.twins) };
+  return { name: nameOf({ kind: "video", record: match.record, held: hold.held || hold.unsure }), show };
 }
 
 /** The sheet's lines for the files at `paths` (spec 5.9; plan L2 Task 5): { add: 1, videos, items, lines, copy }, or { add: 1, error: { code:
@@ -270,7 +276,7 @@ export function look(paths, ctx) {
     item.seconds = whole(real) ? lengthOf(real) : null;
     const match = matchingEpisode({ root: settings.root, bytes: item.bytes, seconds: item.seconds, whole });
     // { unknown: true } is no match here: the import's own check comes later.
-    placed.push(match && !match.unknown ? { i, place, by, duplicate: duplicateOf(match, settings.root) } : { i, place, by });
+    placed.push(match && !match.unknown ? { i, place, by, duplicate: duplicateOf(match, { root: settings.root, machine: settings.machine }) } : { i, place, by });
   }
 
   const lineOf = ({ place, by }, fields) => ({ place, words: ADD_WORDS.places[place], detail: "", note: "", how: by.how, fixed: by.fixed, move: by.fixed ? "" : ADD_WORDS.moveNote[place] || "", items: [], duplicate: null, refused: false, ...fields });

@@ -3,7 +3,7 @@
 // touches the real Downloads, Desktop, Dropbox, a drive, a drop folder, ps or ffprobe.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { join } from "node:path";
 import { ADD_WORDS, addMain, look } from "../add.js";
@@ -179,6 +179,29 @@ describe("look: the sheet's lines", () => {
     }
     // Each is named by its label, as a gated row is: never by its own name.
     assert.deepEqual([0, 1, 2].map((at) => got.lines.find((one) => one.items.includes(at)).duplicate.name), ["Session, 2026-12-02", "Video of 4 Dec, 10:00 (Mac Studio)", "Video of 5 Dec, 10:00 (Mac Studio)"]);
+    t.done();
+  });
+
+  it("names a duplicate a newer Studio wrote as the library does: by its folder's day and Mac alone", async () => {
+    const t = addWorld();
+    const id = "e-20261208-a10008";
+    // An answered video whose record a newer Studio wrote: its label and its gating are in a layout this Studio cannot read.
+    const newer = episodeOf(t, { id, day: "08", bytes: 808, seconds: 80, record: { name: { text: "ZZCLIENTZZ coaching", placeholder: false } } });
+    const file = recordFile(newer.folder, 1);
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), version: 99 }, null, 2) + "\n");
+    const dropped = t.put("downloads", "Clip.mov", 808);
+    t.seconds.set(realOf(dropped), 80);
+    const got = look([dropped], t.ctx);
+    const said = [];
+    const code = await editMain(["library"], { ...t.editCtx.deps, settings: { ...t.editCtx.settings, import: "light", handoffVersion: 2 }, isWhole: () => true, say: (line) => said.push(line) });
+    assert.deepEqual([code, said.length], [0, 1], said.join("\n"));
+    const row = JSON.parse(said[0]).videos.find((v) => v.id === id);
+    assert.ok(row, said[0]);
+    const [line] = got.lines;
+    assert.ok(line.duplicate, JSON.stringify(got));
+    assert.deepEqual(line.duplicate, { name: row.name, show: row.key });
+    assert.equal(line.note, ADD_WORDS.already(row.name));
+    assert.equal(JSON.stringify(got).includes("ZZCLIENTZZ"), false, JSON.stringify(got));
     t.done();
   });
 
