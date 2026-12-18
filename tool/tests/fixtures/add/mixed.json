@@ -1,0 +1,48 @@
+{
+  "add": 1,
+  "videos": 3,
+  "items": [
+    { "key": "3f1a9c0b2d4e", "name": "a video of 310 MB", "bytes": 310000000, "seconds": 48 },
+    { "key": "8b2c7d1e0f9a", "name": "a video of 4.2 GB", "bytes": 4200000000, "seconds": null },
+    { "key": "c4d5e6f7a8b9", "name": "a video of 1.1 GB", "bytes": 1100000000, "seconds": 600 }
+  ],
+  "lines": [
+    {
+      "place": "downloads",
+      "words": "From Downloads",
+      "detail": "1 video · 0:48 · 310 MB",
+      "note": "",
+      "how": "move",
+      "fixed": false,
+      "move": "Move: Studio takes it out of Downloads once its own copy is whole.",
+      "items": [0],
+      "duplicate": null,
+      "refused": false
+    },
+    {
+      "place": "dropbox",
+      "words": "From Dropbox",
+      "detail": "1 video · 4.2 GB · length when it's here",
+      "note": "Files in Dropbox are always copied.",
+      "how": "copy",
+      "fixed": true,
+      "move": "",
+      "items": [1],
+      "duplicate": null,
+      "refused": false
+    },
+    {
+      "place": "dropbox",
+      "words": "From Dropbox",
+      "detail": "1 video",
+      "note": "Already in your library as Spring offer",
+      "how": "copy",
+      "fixed": true,
+      "move": "",
+      "items": [2],
+      "duplicate": { "name": "Spring offer", "show": "v20261210-0900-b2" },
+      "refused": false
+    }
+  ],
+  "copy": "Copy: the original stays where it is."
+}

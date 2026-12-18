@@ -1,0 +1,313 @@
+// Adding videos to the library, the logic that needs no screen (library window design 5.9, plan L2 Task 12): where add.js runs from,
+// what its look says, the Add sheet's choices and the request it sends, the events add.js sends back, the rows they make, what a drop
+// holds, when a drop may be looked at, and whether a quit must ask. add.js keeps every rule (places, duplicates, words); this file only
+// reads what it sends. Nothing here ever draws a path: the window passes paths in, and look hands back indexes, keys and words. It is
+// Foundation only, so studio-check is compiled with it and the tests ask it through studio-check.
+import Foundation
+
+// MARK: Where add.js runs from
+
+/// add.js's two commands: `look` at the videos dropped, and `add` the ones she chose.
+enum AddVerb: String {
+    case look, add
+}
+
+/// The command line of add.js `verb`, routed as edit.js is (`studioScript`): on the Mac Studio, the checkout's add.js once the checkout
+/// is known, and nothing before; on any other Mac, the app's own.
+func addCommand(app: String, dev: Bool, checkout: String?, verb: AddVerb) -> Command? {
+    studioScript(app: app, dev: dev, checkout: checkout, script: "add.js", arguments: [verb.rawValue])
+}
+
+// MARK: What look says
+
+/// How a video comes into the drop folder: moved, so the original leaves its place once Studio's copy is whole, or copied.
+enum AddHow: String {
+    case move, copy
+}
+
+/// One video look found: its key (the drop key of its device and inode), the name add.js gives it, which names no file ("a video of
+/// 310 MB"), and its size in bytes, which the request sends back so that add.js can tell a file that changed since.
+struct AddItem: Equatable {
+    let key: String
+    let name: String
+    let bytes: Int
+}
+
+/// One line of the Add sheet, as look sends it: its place's words, its detail ("1 video · 0:48 · 310 MB"), its note, its place's
+/// Move line ("" when it is only copied), the choice it starts with, whether that choice is fixed (only Copy), whether it is turned
+/// away (`refused`, with its reason in `note`), the indexes of its items, and, for a video already in the library, that video's name
+/// and the key of its row (`show`, nil when it has none).
+struct AddLine {
+    let words: String
+    let detail: String
+    let note: String
+    let move: String
+    let how: AddHow
+    let fixed: Bool
+    let refused: Bool
+    let items: [Int]
+    let duplicate: (name: String, show: String?)?
+}
+
+/// What one look says: how many of the paths are videos (the sheet's title), an item for each path (nil for one that is no file, or
+/// a second path to a file already given), the sheet's lines, and the line under them for Copy.
+struct AddLook {
+    let videos: Int
+    let items: [AddItem?]
+    let lines: [AddLine]
+    let copy: String
+}
+
+/// A look's line read: the look, its error's words, or a line this window cannot read.
+enum AddLookRead {
+    case look(AddLook)
+    case error(String)
+    case garbled
+}
+
+extension LineFields {
+    /// A list of JSON whole numbers, or nil when the field is not a list or any item is not one.
+    func ints(_ name: String) -> [Int]? {
+        guard let values = object[name] as? [Any] else { return nil }
+        var made: [Int] = []
+        for value in values {
+            guard let int = LineFields(object: ["n": value]).int("n") else { return nil }
+            made.append(int)
+        }
+        return made
+    }
+}
+
+/// The look `line` holds, add.js's `{"add":1,…}`. Any field missing or of another type, a line's item out of range, or an item that
+/// is not there on a line that is not turned away, makes the whole line garbled: the sheet never shows half a look.
+func readAddLook(_ line: String) -> AddLookRead {
+    guard let object = objectOf(line) else { return .garbled }
+    let f = LineFields(object: object)
+    guard f.int("add") == 1 else { return .garbled }
+    if !f.isAbsent("error") {
+        guard let words = f.fields("error")?.string("words") else { return .garbled }
+        return .error(words)
+    }
+    guard let videos = f.int("videos"), videos >= 0, let copy = f.string("copy"),
+          let givenItems = object["items"] as? [Any], let givenLines = object["lines"] as? [Any] else { return .garbled }
+    var items: [AddItem?] = []
+    for given in givenItems {
+        if given is NSNull {
+            items.append(nil)
+            continue
+        }
+        guard let fields = (given as? [String: Any]).map(LineFields.init), let key = fields.string("key"), let name = fields.string("name"),
+              let bytes = fields.int("bytes"), bytes >= 0 else { return .garbled }
+        items.append(AddItem(key: key, name: name, bytes: bytes))
+    }
+    var lines: [AddLine] = []
+    for given in givenLines {
+        guard let fields = (given as? [String: Any]).map(LineFields.init), let line = addLineOf(fields, items: items) else { return .garbled }
+        lines.append(line)
+    }
+    return .look(AddLook(videos: videos, items: items, lines: lines, copy: copy))
+}
+
+/// One line of a look, or nil when it is not whole.
+private func addLineOf(_ f: LineFields, items: [AddItem?]) -> AddLine? {
+    guard let words = f.string("words"), let detail = f.string("detail"), let note = f.string("note"), let move = f.string("move"),
+          let how = f.string("how").flatMap(AddHow.init(rawValue:)), let fixed = f.bool("fixed"), let refused = f.bool("refused"),
+          let indexes = f.ints("items"), !indexes.isEmpty else { return nil }
+    for index in indexes {
+        guard index >= 0, index < items.count else { return nil }
+        if !refused && items[index] == nil { return nil }
+    }
+    var duplicate: (name: String, show: String?)?
+    if !f.isAbsent("duplicate") {
+        guard let given = f.fields("duplicate"), let name = given.string("name") else { return nil }
+        let show: String?
+        if given.isAbsent("show") {
+            show = nil
+        } else {
+            guard let key = given.string("show") else { return nil }
+            show = key
+        }
+        duplicate = (name, show)
+    }
+    return AddLine(words: words, detail: detail, note: note, move: move, how: how, fixed: fixed, refused: refused, items: indexes, duplicate: duplicate)
+}
+
+// MARK: The sheet
+
+/// The Add sheet: the look, the paths the window gave it (in the look's item order, sent back in the request and never drawn), her
+/// choice of Move or Copy on each line that offers one, and the duplicate lines she turned Add it anyway on for.
+struct AddSheet {
+    let look: AddLook
+    let paths: [String]
+    var how: [Int: AddHow] = [:]
+    var anyway: Set<Int> = []
+
+    /// The choice on line `line`: Copy on a fixed or turned-away line, else hers, else the one look gave.
+    func choice(_ line: Int) -> AddHow {
+        let given = look.lines[line]
+        if given.fixed || given.refused { return .copy }
+        return how[line] ?? given.how
+    }
+
+    /// Whether line `line`'s videos would be added: not turned away, and not a duplicate unless Add it anyway is on.
+    func counts(_ line: Int) -> Bool {
+        let given = look.lines[line]
+        return !given.refused && (given.duplicate == nil || anyway.contains(line))
+    }
+
+    /// Each video that would be added, as its line and its item's index, in the order of the lines.
+    var counted: [(line: Int, item: Int)] {
+        look.lines.indices.filter { counts($0) }.flatMap { line in
+            look.lines[line].items.filter { $0 < look.items.count && look.items[$0] != nil }.map { (line: line, item: $0) }
+        }
+    }
+
+    /// How many videos would be added.
+    var count: Int { counted.count }
+
+    /// The sheet's title, for every video look found.
+    var title: String { LibraryWords.addTitle(look.videos) }
+
+    /// The sheet's button, for the videos that would be added.
+    var button: String { LibraryWords.addTitle(count) }
+
+    /// The lines under the sheet's lines: the Move line of each place whose videos would be moved, once each, then the Copy line when
+    /// any would be copied.
+    func notes() -> [String] {
+        var said: [String] = []
+        var copies = false
+        for line in look.lines.indices where counts(line) {
+            switch choice(line) {
+            case .move:
+                let words = look.lines[line].move
+                if !words.isEmpty && !said.contains(words) { said.append(words) }
+            case .copy:
+                copies = true
+            }
+        }
+        return copies ? said + [look.copy] : said
+    }
+
+    /// The key of the library row line `line` is a duplicate of, when the library she sees lists it (`listed`, its rows' keys), so that
+    /// Show it can go to it; nil for any other line, and for a row that is not listed.
+    func showable(_ line: Int, listed: Set<String>) -> String? {
+        guard let show = look.lines[line].duplicate?.show, listed.contains(show) else { return nil }
+        return show
+    }
+
+    /// The one line `add.js add` reads: each video that would be added, with its index, its path, its item's key and size, its choice
+    /// and whether it is added anyway.
+    func request() -> String {
+        var files: [[String: Any]] = []
+        for (line, index) in counted where index < paths.count {
+            guard let item = look.items[index] else { continue }
+            files.append([
+                "index": index, "path": paths[index], "key": item.key, "bytes": item.bytes, "how": choice(line).rawValue,
+                "anyway": look.lines[line].duplicate != nil && anyway.contains(line)
+            ])
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: ["files": files], options: [.sortedKeys, .withoutEscapingSlashes]) else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
+// MARK: What add sends back
+
+/// One event of `add.js add`, for the video at `index` of the look: its progress words, added (with the drop key of the file now in
+/// the drop folder, which is its library row's key), failed, or stopped, each with its words; and last, done, with its counts.
+enum AddEvent: Equatable {
+    case progress(Int, String)
+    case added(Int, String, String)
+    case failed(Int, String)
+    case stopped(Int, String)
+    case done(added: Int, failed: Int, stopped: Bool)
+}
+
+/// The event `line` holds, or nil for a line that is not one.
+func readAddEvent(_ line: String) -> AddEvent? {
+    guard let object = objectOf(line) else { return nil }
+    let f = LineFields(object: object)
+    guard let event = f.string("event") else { return nil }
+    if event == "done" {
+        guard let added = f.int("added"), let failed = f.int("failed"), let stopped = f.bool("stopped") else { return nil }
+        return .done(added: added, failed: failed, stopped: stopped)
+    }
+    guard let index = f.int("index"), index >= 0, let words = f.string("words") else { return nil }
+    switch event {
+    case "progress": return .progress(index, words)
+    case "added":
+        guard let key = f.string("key") else { return nil }
+        return .added(index, key, words)
+    case "failed": return .failed(index, words)
+    case "stopped": return .stopped(index, words)
+    default: return nil
+    }
+}
+
+// MARK: The rows while adding
+
+/// A row of a video being added: its item's index and name, its words ("" until add.js says any), the key of its library row once
+/// added, whether it is still running, and when it was added.
+struct AddingRow: Equatable {
+    let index: Int
+    let name: String
+    var words: String
+    var key: String?
+    var running: Bool
+    var addedAt: Double?
+}
+
+/// A row for each video the sheet would add, made at once, before add.js says anything.
+func addingRows(_ sheet: AddSheet) -> [AddingRow] {
+    sheet.counted.compactMap { counted in
+        sheet.look.items[counted.item].map { AddingRow(index: counted.item, name: $0.name, words: "", key: nil, running: true, addedAt: nil) }
+    }
+}
+
+/// How long an added row stays when the library never lists it by its key, in seconds: a video held, or filed at once, may never be.
+let addedRowLasts: Double = 60
+
+/// The rows to show at `now`: each, but an added one once `list` holds its key, or a minute after it was added.
+func addingShown(_ rows: [AddingRow], list: LibraryList?, now: Double) -> [AddingRow] {
+    let listed = Set((list?.videos ?? []).map(\.key))
+    return rows.filter { row in
+        guard let at = row.addedAt else { return true }
+        if now - at >= addedRowLasts { return false }
+        if let key = row.key, listed.contains(key) { return false }
+        return true
+    }
+}
+
+// MARK: Drops
+
+/// What a drop holds: files, by their paths; only a promise of a file, which the window does not take; or nothing it can use.
+enum DropKind: Equatable {
+    case files([String])
+    case promised
+    case nothing
+}
+
+/// What a drop holds, from its file paths and its pasteboard types. Any path makes it files. Otherwise a type of `promiseTypes` (the
+/// window passes AppKit's NSFilePromiseReceiver.readableDraggedTypes) makes it a promise. Anything else is nothing.
+func dropKind(paths: [String], types: [String], promiseTypes: [String]) -> DropKind {
+    if !paths.isEmpty { return .files(paths) }
+    if types.contains(where: promiseTypes.contains) { return .promised }
+    return .nothing
+}
+
+/// Whether the window may look at a drop now: only on the library, with no sheet up, and, on the Mac Studio, once its checkout is
+/// known, as `addCommand` needs. Until then, drops wait.
+func dropReady(screen: Screen, onDevMac: Bool, checkout: String?, sheetOpen: Bool) -> Bool {
+    guard screen == .library, !sheetOpen else { return false }
+    return !onDevMac || checkout?.hasPrefix("/") == true
+}
+
+// MARK: Quitting
+
+/// What a quit does while videos may be being added: go on as today, or ask first.
+enum AddQuit {
+    case go, ask
+}
+
+/// Whether a quit asks first: only while videos are being added.
+func addQuit(adding: Bool) -> AddQuit { adding ? .ask : .go }

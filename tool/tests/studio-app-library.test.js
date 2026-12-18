@@ -86,8 +86,8 @@ describe("the library line", { skip: noChecker }, () => {
     assert.deepEqual(answer.views, LAYOUT_A_VIEWS);
     assert.deepEqual(rowsOf(answer), LAYOUT_A_ROWS);
     assert.deepEqual(answer.foot, { left: "This Mac: 212 GB free · Studio 1.5.0", notice: null, fault: false, update: null });
-    // Nothing waits in the drop folder, so the box offers to open it.
-    assert.deepEqual(answer.drop, { words: "Add videos: open your drop folder", offer: true });
+    // Nothing waits in the drop folder, so the box takes drops and offers Add videos.
+    assert.deepEqual(answer.drop, { words: "Drop videos here", offer: true });
     assert.deepEqual(answer.refused, []);
   });
 
@@ -474,6 +474,30 @@ describe("the window's words", () => {
     for (const line of ["Find a video", "Studio Status…", "Next: ", "This Mac: <n> GB free · Studio <v>", "Couldn't look again: this list is from <time>."]) {
       assert.ok(window.includes(line), line);
     }
+    // L2's lines (plan Task 12): the box, the Add sheet, the rows' Stop, the Videos menu and a quit during a copy, each also pending.
+    const added = [
+      "Drop videos here",
+      "Add 1 video",
+      "Add <n> videos",
+      "Move",
+      "Copy",
+      "Cancel",
+      "Show it",
+      "Add it anyway",
+      "Drag the video from Finder, or save it first.",
+      "Stop adding",
+      "Add videos…",
+      "Studio is still adding videos.",
+      "Stop now and the copy that isn't finished is removed, or quit once adding is done.",
+      "Stop and quit",
+      "Quit when done"
+    ];
+    for (const line of added) {
+      assert.ok(window.includes(line), line);
+      assert.ok(APPROVAL.pending.includes(line), `"${line}" is pending`);
+    }
+    // "Drop videos here" retires the box's old line.
+    assert.ok(!window.includes("Add videos: open your drop folder"));
   });
 });
 
