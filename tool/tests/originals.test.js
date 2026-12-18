@@ -1550,6 +1550,8 @@ describe("L3: the run's start owes what a hand-off or an import missed (oweMissi
   const LATER_FOLDER = "2026-10-14 Later talk (Mac Studio)";
   /** When L3 reached this Mac, in these tests: after local()'s import at 09:00, before the later one's at 10:00 and every hand-off at 13:00. */
   const FROM = Date.parse("2026-10-14T09:30:00-05:00");
+  /** How long the release of a Mac copy that could not be taken off is not owed again by a run's start. */
+  const DAY = 24 * 60 * 60 * 1000;
 
   it("the run's start owes a missed upload, but not one from before L3", () => {
     const t = world();
@@ -1688,8 +1690,13 @@ describe("L3: the run's start owes what a hand-off or an import missed (oweMissi
     }
     assert.equal(count(t, KEPT), 1);
     assert.equal(textOf(found.video, FILE), RECORDING);
+    // A copy kept because it changed is kept for good: a day later, its release is still not owed.
+    t.advance(DAY);
+    assert.deepEqual(runStart(t), { owed: [], released: [] });
+    assert.equal(pendingOf(t), null);
     t.done();
-    // The Mac's copy could not be taken off (a folder she locked): the check keeps it, and it is not owed again once the folder is open either.
+    // The Mac's copy could not be taken off (a folder she locked): the check keeps it, and its release is not owed again for a day from then, even
+    // with the folder open. After a day it is owed once more, and the folder now open, the Mac's copy is taken off.
     const u = world();
     startMark(u.home, FROM);
     const other = local(u);
@@ -1703,12 +1710,25 @@ describe("L3: the run's start owes what a hand-off or an import missed (oweMissi
     }
     assert.equal(count(u, STAYS), 1, u.logs.join("\n"));
     assert.equal(pendingOf(u), null);
+    const lockedAt = u.now();
     for (let run = 0; run < 2; run += 1) {
       assert.deepEqual(runStart(u), { owed: [], released: [] });
       assert.equal(pendingOf(u), null);
       u.advance(LATE_CHECK_MS);
     }
     assert.equal(textOf(other.video, FILE), RECORDING);
+    // Just short of a day from when it was kept: not owed.
+    u.advance(lockedAt + DAY - 1 - u.now());
+    assert.deepEqual(runStart(u), { owed: [], released: [] });
+    assert.equal(pendingOf(u), null);
+    // A day from then: owed once more, and released at its check.
+    u.advance(1);
+    assert.deepEqual(runStart(u), { owed: [], released: [ID] });
+    assert.equal(pendingOf(u).stage, "release");
+    u.advance(LATE_CHECK_MS);
+    look(u, depsOf(u));
+    assert.equal(existsSync(join(other.video, FILE)), false, u.logs.join("\n"));
+    assert.equal(pendingOf(u), null);
     u.done();
   });
 
