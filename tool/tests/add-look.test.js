@@ -10,6 +10,7 @@ import { ADD_WORDS, addMain, look } from "../add.js";
 import { dropKey } from "../drop-key.js";
 import { recordFile } from "../episode.js";
 import { editMain } from "../edit.js";
+import { sizeText } from "../kinds.js";
 import { realOf } from "../places.js";
 import { addWorld } from "./add-world.js";
 import { episodeAs } from "./episodes.js";
@@ -180,6 +181,20 @@ describe("look: the sheet's lines", () => {
     // Each is named by its label, as a gated row is: never by its own name.
     assert.deepEqual([0, 1, 2].map((at) => got.lines.find((one) => one.items.includes(at)).duplicate.name), ["Session, 2026-12-02", "Video of 4 Dec, 10:00 (Mac Studio)", "Video of 5 Dec, 10:00 (Mac Studio)"]);
     t.done();
+  });
+
+  it("says \"length when it's here\" only of a file that is not here yet: a whole file ffprobe can't read gives its count and size", () => {
+    for (const [why, deps] of [["ffprobe can't read it", { run: () => ({ status: 1, stdout: "", stderr: "Invalid data found" }) }], ["no ffprobe", { ffprobe: null }]]) {
+      const t = addWorld();
+      const whole = t.put("downloads", "Talk.mov", 640);
+      const [line] = look([whole], { ...t.ctx, deps: { ...t.ctx.deps, ...deps } }).lines;
+      assert.equal(line.detail, [ADD_WORDS.count(1), sizeText(640)].join(" · "), why);
+      // One not here yet, beside it, still gets the line: its length comes once it is.
+      const coming = t.put("downloads", "Coming.mov", 360);
+      const both = look([whole, coming], { ...t.ctx, deps: { ...t.ctx.deps, ...deps, isWhole: (path) => realOf(path) !== realOf(coming) } }).lines;
+      assert.deepEqual(both.map((one) => one.detail), [[ADD_WORDS.count(2), sizeText(1000), ADD_WORDS.lengthLater].join(" · ")], why);
+      t.done();
+    }
   });
 
   it("names a duplicate a newer Studio wrote as the library does: by its folder's day and Mac alone", async () => {

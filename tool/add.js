@@ -159,11 +159,14 @@ const trashThere = () => existsSync("/usr/bin/trash");
 const lookError = (code) => ({ add: 1, error: { code, words: ADD_WORDS.lookFailed[code] } });
 
 /** A line's detail for the files `of` (look's items): the count, the length in all and the size in all, when every length is known; else the
-    count, the size and "length when it's here". */
-function detailOf(of) {
+    count and the size, and "length when it's here" only when a file whose length is not known is not here yet (`arriving`, the items not whole
+    on this Mac): a whole file ffprobe can't read, or one on a Mac with no ffprobe, will never have its length, and every line must be true
+    when she reads it. */
+function detailOf(of, arriving) {
   const bytes = of.reduce((sum, item) => sum + item.bytes, 0);
   if (of.every((item) => item.seconds !== null)) return [ADD_WORDS.count(of.length), lengthWords(of.reduce((sum, item) => sum + item.seconds, 0)), sizeText(bytes)].join(SEP);
-  return [ADD_WORDS.count(of.length), sizeText(bytes), ADD_WORDS.lengthLater].join(SEP);
+  const later = of.some((item) => item.seconds === null && arriving.has(item));
+  return [ADD_WORDS.count(of.length), sizeText(bytes), ...(later ? [ADD_WORDS.lengthLater] : [])].join(SEP);
 }
 
 /** What the sheet says of the episode `match` (duplicates.js matchingEpisode) that already holds a dropped video: { name, show }. The name is
@@ -225,6 +228,8 @@ export function look(paths, ctx) {
 
   const seen = new Set();
   const items = [];
+  /** The items not whole on this Mac, whose length is read once they are here (detailOf). */
+  const arriving = new Set();
   let videos = 0;
   /** What each path came to: { i, place, by, refused } or { i, place, by, duplicate }, or { i, place, by } for one to add. */
   const placed = [];
@@ -273,7 +278,8 @@ export function look(paths, ctx) {
       continue;
     }
     const by = how(place, { link, canTrash });
-    item.seconds = whole(real) ? lengthOf(real) : null;
+    if (whole(real)) item.seconds = lengthOf(real);
+    else arriving.add(item);
     const match = matchingEpisode({ root: settings.root, bytes: item.bytes, seconds: item.seconds, whole });
     // { unknown: true } is no match here: the import's own check comes later.
     placed.push(match && !match.unknown ? { i, place, by, duplicate: duplicateOf(match, { root: settings.root, machine: settings.machine }) } : { i, place, by });
@@ -286,7 +292,7 @@ export function look(paths, ctx) {
     for (const fixed of [false, true]) {
       const group = here.filter((one) => !one.refused && !one.duplicate && one.by.fixed === fixed);
       if (group.length === 0) continue;
-      lines.push(lineOf(group[0], { detail: detailOf(group.map((one) => items[one.i])), note: fixed && place === "dropbox" ? ADD_WORDS.dropboxNote : "", items: group.map((one) => one.i) }));
+      lines.push(lineOf(group[0], { detail: detailOf(group.map((one) => items[one.i]), arriving), note: fixed && place === "dropbox" ? ADD_WORDS.dropboxNote : "", items: group.map((one) => one.i) }));
     }
     for (const one of here.filter((each) => each.duplicate)) lines.push(lineOf(one, { detail: ADD_WORDS.count(1), note: ADD_WORDS.already(one.duplicate.name), items: [one.i], duplicate: one.duplicate }));
     for (const one of here.filter((each) => each.refused)) lines.push(lineOf(one, { note: one.refused, items: [one.i], refused: true }));
