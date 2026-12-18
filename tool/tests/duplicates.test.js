@@ -265,6 +265,23 @@ describe("matchingEpisode: a copy of a video already in Episodes", () => {
     assert.deepEqual(JSON.parse(readFileSync(addAnywayFile(t.home), "utf8")), { version: 1, marks: [{ key: "dddddddddddd", at: now }] });
     t.done();
   });
+
+  it("treats a mark dated after now as lapsed, as a clock set back would leave one", () => {
+    const t = setup();
+    const drop = join(t.dir, "Drop");
+    mkdirSync(drop, { recursive: true });
+    const file = join(drop, "ZZCLIENTZZ talk.mov");
+    writeFileSync(file, "a video");
+    const key = dropKey(statSync(file));
+    const now = Date.parse("2026-12-17T10:00:00-05:00");
+    writeMark(t.home, key, { now: now + 1000 });
+    assert.equal(markOf(t.home, file, { now }), null, "a mark from the future holds nothing");
+    assert.equal(markOf(t.home, file, { now: now + 1000 }), key, "it holds from the moment it was written");
+    // Writing another mark drops one dated after now, as it drops one older than a day.
+    writeMark(t.home, "eeeeeeeeeeee", { now });
+    assert.deepEqual(JSON.parse(readFileSync(addAnywayFile(t.home), "utf8")).marks, [{ key: "eeeeeeeeeeee", at: now }]);
+    t.done();
+  });
 });
 
 describe("the approval list's lines for L2", () => {

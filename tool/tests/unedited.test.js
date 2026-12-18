@@ -3549,10 +3549,25 @@ describe("an episode filed on a Mac with a drop folder of its own (Phase 3, L3)"
     assert.deepEqual([r.ok, r.held, t.folders().length, namesOf(t.drop)], [true, undefined, 2, []], t.logs.join("\n"));
     t.done();
   });
+  it("holds a copy whose length is within a tenth of a second", async () => {
+    const { t } = await imported({ probed: probed({ duration: "48.200000" }) });
+    assert.equal(t.record().video.seconds, 48.2);
+    const run = t.deps.run;
+    t.deps.run = async (cmd, args, asked) => {
+      const r = await run(cmd, args, asked);
+      if (cmd === "FFPROBE") writeFileSync(args[args.indexOf("-o") + 1], probed({ duration: "48.250000" }));
+      return r;
+    };
+    const [r] = await uneditedFolder(t.drop, t.deps);
+    assert.deepEqual([r.ok, r.name, r.folder], [true, RENAMED, undefined], t.logs.join("\n"));
+    assert.match(r.held, HELD);
+    assert.deepEqual([t.folders(), namesOf(t.drop)], [[FOLDER], [RENAMED]]);
+    t.done();
+  });
   it("imports a marked copy once, and spends the mark", async () => {
     const { t, renamed } = await imported();
     const ids = statSync(renamed);
-    assert.equal(writeMark(t.home, dropKey(ids)), true);
+    assert.equal(writeMark(t.home, dropKey(ids), { now: t.deps.clock() }), true);
     const [r] = await uneditedFolder(t.drop, t.deps);
     assert.deepEqual([r.ok, r.held, t.folders().length, namesOf(t.drop)], [true, undefined, 2, []], t.logs.join("\n"));
     assert.equal(markOf(t.home, renamed, { stat: () => ids }), null);
@@ -3570,6 +3585,35 @@ describe("an episode filed on a Mac with a drop folder of its own (Phase 3, L3)"
     const [r] = await uneditedFolder(t.drop, t.deps);
     assert.deepEqual([r.ok, r.name, t.folders()], [true, RENAMED, [FOLDER]], t.logs.join("\n"));
     assert.match(r.held, HELD);
+    t.done();
+  });
+  it("takes away this Mac's duplicate hold of a file once it is added anyway, in a drop folder in Dropbox", async () => {
+    // A drop folder in Dropbox keeps the file after its import, for the late check, so the hold's status would stay beside the
+    // episode the file became, until the file left: the mark takes it away when it is read.
+    const t = episodic();
+    t.put("Talk.mov");
+    const [first] = await uneditedFolder(t.drop, t.deps);
+    assert.deepEqual([first.ok, first.folder], [true, FOLDER], t.logs.join("\n"));
+    const renamed = t.put(RENAMED);
+    const statuses = statusFoldersOf(t.deps.settings, t.home);
+    const held = () => readStatusesIn(statuses).map(({ status }) => status).filter((status) => status && status.duplicate === true);
+    const [r] = await uneditedFolder(t.drop, t.deps);
+    assert.match(String(r.held), /^already imported as /, t.logs.join("\n"));
+    assert.deepEqual(held().map((s) => [s.video, s.machine]), [[RENAMED, "Mac Studio"]]);
+    assert.equal(writeMark(t.home, dropKey(statSync(renamed)), { now: t.deps.clock() }), true);
+    // What the statuses hold while the late check waits, with the file still in the drop folder.
+    const during = [];
+    const wait = t.deps.wait;
+    t.deps.wait = async (ms) => {
+      if (ms === 60000 && !during.length) during.push([held(), readdirSync(t.drop).sort()]);
+      return wait(ms);
+    };
+    const [again] = await uneditedFolder(t.drop, t.deps);
+    assert.deepEqual([again.ok, again.held], [true, undefined], t.logs.join("\n"));
+    assert.equal(t.folders().length, 2);
+    assert.deepEqual(during, [[[], [RENAMED]]]);
+    assert.deepEqual(held(), []);
+    assert.equal(t.logs.some((line) => line.includes("ZZCLIENTZZ")), false, t.logs.join("\n"));
     t.done();
   });
 });
