@@ -441,9 +441,9 @@ private struct LibraryRowView: View {
     }
 }
 
-/// A row of a video being added: a plain tile, its name ("a video of 310 MB", never a file's), its words (add.js's, "" until it says
-/// any), and Stop adding while it runs, which stops the whole run and the Adds waiting their turn. It is never chosen: it is no
-/// video of the library's yet. Rows are 64 high.
+/// A row of a video being added: a plain tile, its name ("a video of 310 MB", never a file's), its words (add.js's, Waiting to be
+/// added until it says any), and Stop adding while it runs, which stops the whole run and the Adds waiting their turn. It is never
+/// chosen: it is no video of the library's yet. Rows are 64 high.
 private struct AddingRowView: View {
     @ObservedObject var model: AppModel
     let row: AddingRow

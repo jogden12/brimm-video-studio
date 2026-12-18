@@ -363,7 +363,7 @@ final class LibraryPictures {
         guard ["progress", "failed"].contains(addScenario) else { return }
         model.choose(view: "progress")
         model.$adds.sink { [weak self] adds in
-            guard let self, adds.rows.contains(where: { !$0.words.isEmpty }) else { return }
+            guard let self, adds.rows.contains(where: { $0.words != LibraryWords.waiting }) else { return }
             self.watching.removeAll()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
                 guard let self else { return }

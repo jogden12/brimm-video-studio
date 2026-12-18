@@ -304,7 +304,7 @@ func readAddEvent(_ line: String) -> AddEvent? {
 
 // MARK: The rows while adding
 
-/// A row of a video being added: its item's index and name, its words ("" until add.js says any), the key of its library row once
+/// A row of a video being added: its item's index and name, its words (Waiting to be added until add.js says any), the key of its library row once
 /// added, whether it is still running, when it was added, and the run of `add.js add` it belongs to (the window counts them), since
 /// two runs' rows can have the same index.
 struct AddingRow: Equatable {
@@ -320,10 +320,12 @@ struct AddingRow: Equatable {
     var id: String { "adding \(run) \(index)" }
 }
 
-/// A row for each video the sheet would add, made at once, before add.js says anything.
+/// A row for each video the sheet would add, made at once, before add.js says anything: each Waiting to be added until it does.
 func addingRows(_ sheet: AddSheet) -> [AddingRow] {
     sheet.counted.compactMap { counted in
-        sheet.look.items[counted.item].map { AddingRow(index: counted.item, name: $0.name, words: "", key: nil, running: true, addedAt: nil) }
+        sheet.look.items[counted.item].map {
+            AddingRow(index: counted.item, name: $0.name, words: LibraryWords.waiting, key: nil, running: true, addedAt: nil)
+        }
     }
 }
 

@@ -72,6 +72,8 @@ enum LibraryWords {
     static let stopAdding = "Stop adding"
     /// A row still running when its run of add.js ends: add.js's own line, said by the window for the rows it never reached.
     static let stopped = "Stopped."
+    /// A row add.js has not reached yet, in the running Add or one waiting its turn (Jason, 18 Dec 2026).
+    static let waiting = "Waiting to be added"
     /// A row still running, and the foot, when its run of add.js ends with no done though she stopped nothing: another add.js still
     /// holds adding.lock (it ended 3), or add.js could not start or threw.
     static let addBusy = "Another add is still finishing. Try again in a moment."

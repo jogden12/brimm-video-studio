@@ -223,7 +223,8 @@
     "Couldn't look at these videos. Ask Jason.",
     "Stopped.",
     "Another add is still finishing. Try again in a moment.",
-    "Couldn't add this video. Ask Jason."
+    "Couldn't add this video. Ask Jason.",
+    "Waiting to be added"
   ],
   "replies": [
     "a video of <size>",
