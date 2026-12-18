@@ -3,7 +3,9 @@
 // It answers where a dropped file really is, links followed, and whether it is moved or copied by default; it holds every line add.js can
 // say, each on the approval list (tests/fixtures/library-words.json, `add`), which Jason approves word for word; `look` gives the sheet's
 // lines for the files the window was given, with no name of a file or a folder in any of them; and `add` puts each file in the drop folder,
-// written whole in a hidden folder of its own there and then renamed in under its own name, never through a link.
+// written whole in a hidden folder of its own there and then renamed in under its own name, never through a link. A Move on the drop
+// folder's own disk is one rename of the original; any other Move puts the original in the Trash once its copy is whole, never unlinked,
+// and nothing in Dropbox is ever moved, renamed, trashed or unlinked.
 //   node add.js look    reads one line, {"paths":[…]}, and prints one line, {"add":1,…} (look), or {"add":1,"error":{code,words}}
 //   node add.js add     reads one line, {"files":[{index,path,key,bytes,how,anyway}]}, and prints one event a line, `done` last
 import { spawn } from "node:child_process";
@@ -30,6 +32,7 @@ import { footageSeconds } from "./reel-kit-hf.js";
 import { isRunning, takeLock } from "./run.js";
 import { cloudFolder, downloadsFolder, dropFolderOf, isLocal, readSettings, runsFolder, settingsFile, workFolder } from "./settings.js";
 import { jsonLine, readerOf } from "./setup/protocol.js";
+import { trashCopy } from "./take-over-copies.js";
 import { findPrograms } from "./unedited.js";
 
 /** Deeply frozen: no caller changes a line. */
@@ -494,8 +497,79 @@ async function streamCopy({ real, own, into, half, to, made, tell, stopping, rea
   }
 }
 
+/** Whether the file at `real` may be renamed or put in the Trash: a regular file, no link, still `own` (its device and inode as first seen),
+    and not in Dropbox, from which nothing is ever removed. */
+function stillOwn(real, own, ctx) {
+  if (placeOf(real, ctx) === "dropbox") return false;
+  try {
+    const s = lstatSync(real);
+    return s.isFile() && idOf(s) === idOf(own);
+  } catch (e) {
+    if (coded(e)) return false;
+    throw e;
+  }
+}
+
+/** Move by one rename (plan L2 Task 7): the original, on the drop folder's own disk, renamed into the drop folder (this Mac's own) under the
+    first free name, inside the pin, so it keeps its inode and no half-made file is made. With `anyway`, the mark is written first, keyed by
+    the original's own inode, which the rename keeps. The original is looked at once more inside the pin, just before the rename. Gives
+    "added" or "failed". */
+function moveIn({ file, run, real, own, name, into, failed }) {
+  const { ctx, deps, emit } = run;
+  const key = dropKey(own);
+  const marked = file.anyway;
+  if (marked && !writeMark(run.home, key, { now: deps.now ? deps.now() : Date.now() })) return failed("drop");
+  let moved = false;
+  let changed = false;
+  try {
+    into(() => {
+      if (!stillOwn(real, own, ctx)) {
+        changed = true;
+        return;
+      }
+      const free = freeName(name);
+      renameSync(real, free);
+      moved = true;
+      // The rename keeps the inode: what is in the drop folder now is the file that was looked at.
+      if (dropKey(lstatSync(free)) !== key) throw fault(NOT_OURS);
+    });
+  } catch (e) {
+    if (!moved && marked) quietly(() => spendMark(run.home, key));
+    if (!coded(e)) throw e;
+    if (!moved) return failed(e.code === "ENOENT" ? "changed" : "drop");
+    // In, and no longer the file it was: it is not said to be added under a key that is not its own.
+    return failed("changed");
+  }
+  if (changed) {
+    if (marked) quietly(() => spendMark(run.home, key));
+    return failed("changed");
+  }
+  emit({ event: "progress", index: file.index, done: file.bytes, total: file.bytes, words: ADD_WORDS.adding(partWords(file.bytes, file.bytes)) });
+  emit({ event: "added", index: file.index, key, words: ADD_WORDS.added });
+  return "added";
+}
+
+/** Move, once the copy is whole and in the drop folder (plan L2 Task 7): the original, looked at again (stillOwn), is put in the Trash
+    (take-over-copies.js trashCopy, or `deps.trash`), never unlinked. Gives the added row's words: "Added" when it went, or when it is not a
+    drive's (a file of this Mac's own disk always reaches the home's Trash); "Added. The original is still on the drive." when a drive's
+    original stays, because its Trash refused it or it is no longer the file copied. */
+function trashOriginal({ run, line, real, own }) {
+  const { ctx, deps } = run;
+  const kept = line.place === "drive" ? ADD_WORDS.addedKept : ADD_WORDS.added;
+  if (!stillOwn(real, own, ctx)) return kept;
+  let gone;
+  try {
+    gone = (deps.trash || ((path) => trashCopy(path, { home: run.home })))(real);
+  } catch (e) {
+    // trashCopy never throws; anything else that does has left the original, which is kept.
+    gone = { trashed: false };
+  }
+  return gone?.trashed === true ? ADD_WORDS.added : kept;
+}
+
 /** Add one file of the request, `file` ({ index, path, key, bytes, how, anyway }), by the steps of plan L2 Task 6, telling the window as it
-    goes. Gives "added", "failed" or "stopped". Copy only: Move (Task 7) is copied for now, and its original left where it is. */
+    goes. Gives "added", "failed" or "stopped". A Move (Task 7) on the drop folder's own disk, into a drop folder of this Mac's own, is one
+    rename (moveIn); any other Move is the Copy, and then the original goes to the Trash (trashOriginal). */
 async function addOne(file, run) {
   const { ctx, deps, emit } = run;
   const { index } = file;
@@ -529,6 +603,9 @@ async function addOne(file, run) {
   if (!base) return failed("drop");
 
   const fromDropbox = line.place === "dropbox";
+  // Nothing in Dropbox is ever moved: its line is Copy only, so a Move of it is refused above; this asks again of the file itself.
+  const moving = file.how === "move";
+  if (moving && (fromDropbox || placeOf(real, ctx) === "dropbox")) return failed("refused", ADD_WORDS.dropboxNote);
   const readCode = fromDropbox ? "dropbox" : "read";
   const stat = deps.stat || statSync;
   const whole = deps.isWhole || ((path) => isWhole(path));
@@ -595,10 +672,23 @@ async function addOne(file, run) {
     return failed("changed");
   }
 
-  // 5-9. Made whole in a private half-made folder, checked, then renamed in (or, for a drop folder in Dropbox, cloned in).
   const into = (fn) => pinned(base.dir, fn, { root: base.id });
   const name = basename(real);
-  const to = () => `${half.name}/video${extname(name)}`;
+  // Move, the original on the drop folder's own disk, the drop folder this Mac's own: the original itself goes in, by one rename.
+  if (moving && run.local) {
+    let near;
+    try {
+      near = sameDisk();
+    } catch (e) {
+      if (!coded(e)) throw e;
+      return failed(existsSync(real) ? "drop" : "changed");
+    }
+    if (near) return moveIn({ file, run, real, own, name, into, failed });
+  }
+
+  // 5-9. Made whole in a private half-made folder, checked, then renamed in (or, for a drop folder in Dropbox, cloned in); for a Move, the
+  // original then goes to the Trash.
+  const to =() => `${half.name}/video${extname(name)}`;
   let half = null;
   let made = null;
   /** What was made and not given over is removed: the file only when it is still the one made, and the folder only when it is empty. */
@@ -748,7 +838,8 @@ async function addOne(file, run) {
       // The clone is in, and stays (nothing is removed from Dropbox), but unmarked the import holds it as a copy: not added as asked.
       if (!marked) return failed("drop");
     }
-    emit({ event: "added", index, key, words: ADD_WORDS.added });
+    // Move: only now, the copy whole and in, the original goes to the Trash (trashOriginal).
+    emit({ event: "added", index, key, words: moving ? trashOriginal({ run, line, real, own }) : ADD_WORDS.added });
     return "added";
   } catch (e) {
     cleanUp();

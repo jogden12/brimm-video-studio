@@ -51,12 +51,11 @@ const episodeOf = (t, { id, day, bytes, seconds }) =>
     }
   });
 
-/** The request the window sends for `paths`, from look's own items: each file's index, path, key and bytes, its line's `how` (or `how`),
-    and `anyway`. */
-function requestFor(t, paths, { how, anyway = false } = {}) {
+/** The request the window sends for `paths`, from look's own items: each file's index, path, key and bytes, `how` (Copy, which this file
+    tests, unless said: Move is add-move.test.js's), and `anyway`. */
+function requestFor(t, paths, { how = "copy", anyway = false } = {}) {
   const seen = look(paths, t.ctx);
-  const howOf = (i) => seen.lines.find((line) => line.items.includes(i))?.how || "copy";
-  return paths.map((path, index) => ({ index, path, key: seen.items[index].key, bytes: seen.items[index].bytes, how: how || howOf(index), anyway }));
+  return paths.map((path, index) => ({ index, path, key: seen.items[index].key, bytes: seen.items[index].bytes, how, anyway }));
 }
 
 /** addMain add run in this process on the world of `t`, given `files` on its one stdin line (or `line`, as given): its code, its events, its
@@ -229,7 +228,7 @@ describe("add: each video whole in the drop folder", () => {
     let whole = false;
     t.ctx.deps.isWhole = () => whole;
     const files = requestFor(t, [src]);
-    assert.equal(files[0].how, "copy");
+    assert.deepEqual([look([src], t.ctx).lines[0].how, look([src], t.ctx).lines[0].fixed], ["copy", true], "a Dropbox file is only copied");
     const before = stateOf(src);
     const reader = readerSaying(t, [32, 64], { then: () => (whole = true) });
     const run = await addOn(t, files, { deps: { readAll: reader.readAll, spawn: reader.spawn, progressBytes: 16 } });

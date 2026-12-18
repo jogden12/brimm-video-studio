@@ -4,12 +4,12 @@
 // the real Downloads, Desktop, Dropbox, a drive, a drop folder, the Trash, ps or a program, which are stand-ins.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, lstatSync, readFileSync, readdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import { ADD_WORDS, addMain, look } from "../add.js";
 import { dropKey } from "../drop-key.js";
-import { markOf } from "../duplicates.js";
+import { addAnywayFile, markOf } from "../duplicates.js";
 import { realOf } from "../places.js";
 import { runsFolder, settingsFile } from "../settings.js";
 import { addWorld } from "./add-world.js";
@@ -104,17 +104,26 @@ const stateOf = (path) => {
   return { bytes: readFileSync(path, "utf8"), ino: s.ino };
 };
 
+/** Put another file at `path`, holding `bytes`: made beside it first, so it has an inode of its own (an inode freed by an unlink may be
+    given again at once), then renamed over it. */
+const swap = (path, bytes) => {
+  writeFileSync(`${path}.swap`, bytes);
+  renameSync(`${path}.swap`, path);
+};
+
 /** The non-progress events of a run. */
 const told = (run) => run.events.filter((e) => e.event !== "progress");
 
-/** Every call of a function in `names` given a path, made absolute where the call was made, as it was made: watched's calls, each with
-    `abs`, so a name given inside a pin (relative to the drop folder) is known for where it is. `check(name, abs)` may throw to fail the call. */
+/** Every call of a function in `names` given a path, as it was made: watched's calls, each with `abs`, the path made absolute where the call
+    was made (so a name given inside a pin, relative to the drop folder, is known for where it is) and its folder's real path (as realOf
+    gives a world's folders), the last name not followed. `check(name, abs)` may throw to fail the call. */
 async function watchedAbs(run, names, check = () => {}) {
   const seen = [];
   const { result } = await watched(run, {
     names,
     deny: (name, path) => {
-      const abs = resolve(process.cwd(), path);
+      const at = resolve(process.cwd(), path);
+      const abs = join(realOf(dirname(at)), basename(at));
       seen.push({ name, path, abs });
       check(name, abs);
       return null;
@@ -181,6 +190,35 @@ describe("add: Move", () => {
     const final = join(t.drop, "Talk.mov");
     assert.equal(told(run)[0].key, key);
     assert.equal(markOf(t.home, final, { now: t.now() }), key, "the import's world sees the mark");
+    t.done();
+  });
+
+  it("moves nothing when the mark can't be written, or the original is swapped just before the rename", async () => {
+    const t = addWorld();
+    episodeOf(t, { id: "e-20261206-a10006", day: "06", bytes: 64, seconds: 48 });
+    const src = t.put("downloads", "Talk.mov", 64);
+    const before = stateOf(src);
+    const files = requestFor(t, [src], { anyway: true });
+    // A folder where the marks file goes: the mark can't be written, so nothing is moved.
+    mkdirSync(addAnywayFile(t.home), { recursive: true });
+    const run = await addOn(t, files);
+    assert.deepEqual(told(run), [
+      { event: "failed", index: 0, code: "drop", words: ADD_WORDS.failed.drop },
+      { event: "done", added: 0, failed: 1, stopped: false }
+    ]);
+    assert.deepEqual(stateOf(src), before, "the original stays in Downloads");
+    assert.deepEqual(listing(t.drop), []);
+    rmdirSync(addAnywayFile(t.home));
+
+    // The original swapped for another file as the mark is written: the file now there is not the one looked at, and is not moved.
+    const support = realOf(dirname(settingsFile(t.home)));
+    const { result: swapped } = await watchedAbs(() => addOn(t, requestFor(t, [src], { anyway: true })), ["renameSync"], (name, abs) => {
+      if (abs.startsWith(support) && readFileSync(src, "utf8") === before.bytes) swap(src, "y".repeat(64));
+    });
+    assert.deepEqual(told(swapped)[0], { event: "failed", index: 0, code: "changed", words: ADD_WORDS.failed.changed });
+    assert.equal(readFileSync(src, "utf8"), "y".repeat(64), "the file now there stays");
+    assert.deepEqual(listing(t.drop), []);
+    assert.equal(markOf(t.home, src, { now: t.now() }), null, "and no mark is left for it");
     t.done();
   });
 
@@ -278,10 +316,7 @@ describe("add: Move", () => {
     const files = requestFor(t, [src], { how: "move" });
     // Between the copy and the Trash, another file is put at the original's path.
     const { result: run } = await watchedAbs(() => addOn(t, files), ["renameSync"], (name, abs) => {
-      if (HALF.test(abs.split("/").at(-2) || "")) {
-        unlinkSync(src);
-        writeFileSync(src, "something else");
-      }
+      if (HALF.test(abs.split("/").at(-2) || "")) swap(src, "something else");
     });
     assert.deepEqual(t.trashed, [], "the file now there is not the one copied, and is left");
     assert.equal(readFileSync(src, "utf8"), "something else");
