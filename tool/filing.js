@@ -1993,8 +1993,9 @@ export async function importEpisodes(dir, deps, importOne) {
   } catch (e) {
     log(`Recordings owed to Original files could not be looked for (${e.code || "an error"}).`);
   }
-  // A session's recording that another Mac took in, and Dropbox brought down whole here, is asked to stay online-only on this Mac (L3, question 9); the
-  // run says how many were asked for.
+  // The recording that another Mac took in of a session, of a video held beside one (Jason's answer C), or of a video whose words matched one (Claude's
+  // call, for Jason to overturn), that Dropbox brought down whole here, is asked to stay online-only on this Mac (L3, question 9); the run says how many
+  // were asked for.
   try {
     const { asked } = keepOthersOnline({ episode, isWhole: deps.isWhole, onlineOnly: deps.onlineOnly, log, tools: deps.tools });
     if (asked > 0) log(`Recordings in Original files that another Mac took in, asked to stay online-only on this Mac: ${asked}.`);

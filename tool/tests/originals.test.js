@@ -1746,9 +1746,10 @@ describe("L3: a session's original stays online-only on the other Macs (keepOthe
   const keep = (t, over = {}) => keepOthersOnline({ episode: { root: t.root, machine: STUDIO, home: t.home }, isWhole: () => true, log: (line) => t.logs.push(line), tools: {}, ...over });
   const recordsOf = (found) => readdirSync(join(found.folder, "record")).sort();
 
-  it("asks for a session's original on another Mac to be online-only", () => {
+  it("asks for the original on another Mac of a session, its mark cleared or not, of a video held beside one, and (Claude's call) of a video whose words matched one", () => {
     const t = world();
-    // A session kept on the MacBook; one whose mark is cleared; a video held beside a session (a version of it); a video whose words matched one.
+    // A session kept on the MacBook; one whose mark is cleared; a video held beside a session (a version of it): Jason's answer C, with its default (call 8).
+    // A video whose words matched one: Claude's call, for Jason to overturn.
     const s = kept(t, { id: SESSION_ID, name: SESSION_FOLDER, stem: "Coaching call Jane Doe", record: SESSION_ON });
     const cleared = kept(t, { id: "e-20261014-cccccc", name: "2026-10-14 Cleared call (MacBook)", stem: "Cleared call", record: { kind: "raw", session: CLEARED } });
     const held = kept(t, { id: "e-20261014-dddddd", name: "2026-10-14 Jane Doe pricing (MacBook)", stem: "Jane Doe pricing", record: { versionOf: SESSION_ID } });

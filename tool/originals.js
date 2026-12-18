@@ -277,9 +277,10 @@ export function oweMissing({ episode: { root, machine, home }, clock = Date.now,
 }
 
 /** At a run's start, ask Dropbox to keep online-only on this Mac (`episode.machine`) the copy in Original files of each recording that is a session's, or of a
-    video held beside one, that another Mac took in (spec 5.10, question 9): each record of Episodes kept on another Mac (keptOnAMac, `local.on` not this Mac's)
-    that is a session, its mark cleared or not (isSessionRecord), or that one of its other versions holds as a session (finish.js linksOf sessionsBeside), or whose
-    words matched one (matchedSession), and that lists its copy (listsOriginal). A copy Dropbox holds whole on this Mac (`isWhole`) is asked for once; one already
+    video held beside one, that another Mac took in (spec 5.10, question 9; Jason's answer C, 18 Dec, with its default: decisions.md, L3a call 8): each record
+    of Episodes kept on another Mac (keptOnAMac, `local.on` not this Mac's) that is a session, its mark cleared or not (isSessionRecord), or that one of its other
+    versions holds as a session (finish.js linksOf sessionsBeside), or, by Claude's call for Jason to overturn, whose words matched one (matchedSession), and that
+    lists its copy (listsOriginal). A copy Dropbox holds whole on this Mac (`isWhole`) is asked for once; one already
     online-only, or not brought down, is not whole, and is not asked for. Episodes are walked once, with one linksOf for the call. It logs by the label alone
     (nameIn), never Dropbox's own words, which may name the file; it posts no notice, and writes no record and no pending. A copy that cannot be made online-only
     is asked for again at the next run. `onlineOnly` is (path, said) => true | false | null, Dropbox's helper (makeOnlineOnly) unless a test gives one. Gives
