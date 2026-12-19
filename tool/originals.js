@@ -26,6 +26,7 @@ import { isSessionRecord } from "./library-gate.js";
 import { releaseEpisodeLock, takeEpisodeLock, lockOf, runningRun } from "./detached.js";
 import { episodeFilesFolder, episodeWork, episodesFolder, rootGone, runsFolder, settingsFile, workFolder } from "./settings.js";
 import { workCopyLockOf } from "./workcopy.js";
+import { posterBeforeRelease } from "./posters.js";
 import { ORIGINALS_FOLDER, keptOnAMac } from "./where.js";
 
 /** The name the move's and the check's lock holds for the episode's own lock, what `status` and a stopped command say it is. */
@@ -665,6 +666,10 @@ export function checkOriginal(p, deps) {
         log(`${shown}: the record no longer lists its copy in Original files, so it is listed again.`);
         return;
       }
+      if (!sameFile(e.from, p.macCopy)) return changed();
+      // The poster of the video, made once from this copy while it is still here (posters.js; spec 5.10), under this lock. A wait or a failure is logged by the label, and
+      // the release goes on: a poster is never worth keeping a recording for. It may take a while, so the copy is looked at again after it.
+      posterBeforeRelease({ p, record: L, deps });
       if (!sameFile(e.from, p.macCopy)) return changed();
       try {
         rmSync(e.from, { force: true });

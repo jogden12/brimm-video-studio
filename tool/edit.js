@@ -89,7 +89,8 @@ import { HELD, MATCHED_SESSION, NOT_FOR_SESSION, SESSION as SESSION_COMMANDS, SE
 import { isSeenLine, isZoomName, namesOf, sessionLabel, sizeText, spokenMac, unlabelled, withoutNames } from "./kinds.js";
 import { FOLDER_NAME, OTHER_PLACES, REVEAL_ROLES, STAGES as LIBRARY_STAGES, VIEWS as LIBRARY_VIEWS, WORDS as LIBRARY_WORDS, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, isSessionRecord, kindWords, lineDetail, lineOf, linePlace, macViewId, macViews, nameOf, notesOf, opsOf, orderRows, otherMacStage, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "./library.js";
 import { aboutLeft, progressFolder, readRates, reporter } from "./progress.js";
-import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, listsOriginal } from "./originals.js";
+import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, listsOriginal, nameIn } from "./originals.js";
+import { owePoster } from "./posters.js";
 import { spawnDetached, startDetached, startWhenReady, runDetached, runningCommand, runningRun, readResult, takeEpisodeLock, releaseEpisodeLock } from "./detached.js";
 import { cloneIn, isWhole, onSameDisk, readThrough, replaceIn, textWriter, LATE_CHECK_MS } from "./dropbox.js";
 import { fileSafe, timelineFile } from "./names.js";
@@ -5717,6 +5718,14 @@ async function answerKind(ctx, found, plan, began) {
   if (ctx.hidden) {
     ctx.hidden.names.length = 0;
     ctx.hidden.keep.length = 0;
+  }
+  // Its poster is owed, when the video is kept on this Mac and its poster may be made (posters.js; spec 5.10): the launch agent makes it from this Mac's own copy.
+  // Not for a session, and never at import. Named in the log by its label alone. A failure costs only the poster.
+  try {
+    const answered = readEpisode(found.folder).record;
+    if (answered && owePoster(ctx, { folder: found.folder, name: found.name, record: answered }).owed) askAgent(ctx, nameIn(answered));
+  } catch (e) {
+    // The next run's start owes it.
   }
   if (ctx.settings.readings === false) {
     say(`${name}: answered. Readings are off on this Mac: ask Jason.`);

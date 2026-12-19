@@ -33,6 +33,8 @@ import { gated, gatedAsOf, isLabelled, withShortId } from "./gate.js";
 import { keptOnAMac } from "./where.js";
 // originals.js imports this file, as finish.js does: checkOriginal is a function declaration, bound before any module of the cycle runs.
 import { checkOriginal, keepOthersOnline, oweMissing } from "./originals.js";
+// posters.js is in the same cycle: checkPoster is a function declaration too.
+import { checkPoster, owePostersMissing } from "./posters.js";
 // finish.js, finish-check.js and finish-ended.js each import this file, directly or through detached.js: their names are used only inside functions.
 import { linksOf } from "./finish.js";
 import { clearChecking, clearProblem, flagProblem, problemNotice } from "./finish-check.js";
@@ -670,8 +672,8 @@ export function clearCrashes({ statusFolders, machine, now = Date.now(), alive =
 const pendingFile = (home, id) => join(pendingFolder(home), `${id}.json`);
 
 /** The kinds of pending a Mac keeps besides the import's own (no `kind`): each in a folder of its own under pending/. `record` is a
-    local import's first record, `final` a finish's copies in final/ (one per revision), `original` L6's. */
-export const PENDING_KINDS = ["record", "final", "original"];
+    local import's first record, `final` a finish's copies in final/ (one per revision), `original` L6's, `poster` L3's (posters.js: a video's poster in Dropbox). */
+export const PENDING_KINDS = ["record", "final", "original", "poster"];
 
 /** A pending's key: its file's path from pendingFolder. */
 export const pendingKeyOf = (pending) => (!pending.kind ? `${pending.id}.json` : pending.kind === "final" ? `final/${pending.id}-${pending.revision}.json` : `${pending.kind}/${pending.id}.json`);
@@ -1517,6 +1519,7 @@ export function checkFinal(p, deps) {
 
 CHECKS.final = checkFinal;
 CHECKS.original = checkOriginal;
+CHECKS.poster = checkPoster;
 
 /** A time of day as a person reads it, "10:15". */
 export const clockTime = (ms) => new Date(ms).toTimeString().slice(0, 5);
@@ -1992,6 +1995,12 @@ export async function importEpisodes(dir, deps, importOne) {
     oweMissing({ episode, clock, log });
   } catch (e) {
     log(`Recordings owed to Original files could not be looked for (${e.code || "an error"}).`);
+  }
+  // The poster of each video kept on this Mac that has none and is owed none (L3b): what an answer missed, and every video answered before posters. Never at import.
+  try {
+    owePostersMissing({ episode, clock, log, isWhole: deps.isWhole });
+  } catch (e) {
+    log(`Posters owed to Dropbox could not be looked for (${e.code || "an error"}).`);
   }
   // The recording that another Mac took in of a session, of a video held beside one (Jason's answer C), or of a video whose words matched one (Claude's
   // call, for Jason to overturn), that Dropbox brought down whole here, is asked to stay online-only on this Mac (L3, question 9); the run says how many
