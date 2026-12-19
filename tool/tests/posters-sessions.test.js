@@ -249,6 +249,30 @@ describe("dropPosters", () => {
   });
 });
 
+describe("a mark whose posters could not be looked for says so, by the label", () => {
+  it("logs one line naming the video by its label and no path, and still marks it", async () => {
+    const t = world();
+    const found = video(t, ID1);
+    posterWritten(found);
+    // Only once the mark is written is a record file asked of isWhole and refused: the look for the posters of its versions then throws.
+    const isWhole = (path) => {
+      if (path.endsWith("0002.json")) throw Object.assign(new Error(`boom ${path}`), { code: "EIO" });
+      return true;
+    };
+    const said = [];
+    const code = await editMain(["kind", found.record.label, "session", "--private", "yes", "--again"], { ...t.ctx.deps, isWhole, say: (line) => said.push(line) });
+    const log = readFileSync(join(t.home, "Library", "Logs", "brimm-video.log"), "utf8");
+    const mine = log.split("\n").filter((line) => line.includes("posters of its versions could not be looked for"));
+    assert.equal(mine.length, 1, `${log}\n${said.join("\n")}`);
+    assert.ok(mine[0].startsWith("Video of 21 Oct"), mine[0]);
+    assert.equal(mine[0].includes(t.root), false, "no path");
+    assert.equal(mine[0].includes("boom"), false, "nor the error's own words");
+    assert.match(mine[0], /\(EIO\)/);
+    assert.equal(readEpisode(found.folder).record.kind, "session", `${code}: the mark was written all the same`);
+    done(t);
+  });
+});
+
 describe("what the sweep and the mark take out of Dropbox", () => {
   it("removes nothing in Dropbox but the exact poster files, and a conflicted copy of a poster, when it runs by itself", async () => {
     const t = world();

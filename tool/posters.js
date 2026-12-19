@@ -219,12 +219,14 @@ export function owePostersMissing({ episode: { root, machine, home }, clock = Da
       const folder = join(episodesFolder(root), name);
       const read = readEpisode(folder);
       const record = read.record;
-      if (!believed(folder, read, whole) || record.archived || !keptOnAMac(record) || record.local.on !== machine || !record.video || typeof record.video.file !== "string" || !record.video.file) continue;
+      if (!recordReadable(folder, read) || record.archived || !keptOnAMac(record) || record.local.on !== machine || !record.video || typeof record.video.file !== "string" || !record.video.file) continue;
       if (readPendingAt(home, pendingKey(record.id)) !== null || lstatOf(posterPath(folder, record))) continue;
       // What no look at Episodes can change is settled first: a video not answered or left alone, a session, a part, or a recording of sound alone is owed none, and
       // the walk over every record that posterAllowed needs is made only for a video that may have one.
       if (gated(record) || isSessionRecord(record) || isPart(record) || (record.answer && record.answer.came === "sound")) continue;
       if (!posterSource(home, name, record, whole)) continue;
+      // Only for a video that may have a poster is a record file asked whether it is whole here: a record still arriving may be newer than the one read.
+      if (!believed(folder, read, whole)) continue;
       if (links === null) {
         try {
           links = linksOf(root, { skip: arrivingFolders(root, { whole }) });

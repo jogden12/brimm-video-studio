@@ -5695,7 +5695,8 @@ async function answerKind(ctx, found, plan, began) {
     try {
       dropPosters({ home: ctx.home, log: logTo(ctx.home) }, linksOf(ctx.root, { skip: arrivingIn(ctx) }), { folder: found.folder, record: next });
     } catch (e) {
-      // The next run's sweep takes it away.
+      // The next run's sweep takes it away; the log says so, by the label alone and by the error's code, never its words (which may hold a path).
+      logTo(ctx.home)(`${nameIn(next)}: the posters of its versions could not be looked for (${(e && e.code) || "an error"}). The next run takes away what is left.`);
     }
     // It is a session from now on: nothing the command says after this holds the names it had. Its other versions are held as
     // sessions from now on too, and she is told which she must answer as one (sayVersionsToMark).
