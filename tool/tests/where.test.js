@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { ON_OTHER_MAC, ORIGINALS_FOLDER, PLAN_FILES, fileAt, filePlace, folderAt, onOtherMac, recordingAt, recordingStat } from "../where.js";
+import { ON_OTHER_MAC, ORIGINALS_FOLDER, PLAN_FILES, POSTER_FOLDER, fileAt, filePlace, folderAt, onOtherMac, recordingAt, recordingStat } from "../where.js";
 import { PLAN_FILE_NAMES } from "../plan.js";
 import { spokenMac } from "../kinds.js";
 import { episodeFilesFolder } from "../settings.js";
@@ -49,6 +49,11 @@ describe("filePlace, where a file a record lists is", () => {
     assert.equal(filePlace(LOCAL, "notes/teleprompter.txt"), "local");
     assert.equal(filePlace(LOCAL, "teleprompter.txt.bak"), "local");
     assert.equal(filePlace(LOCAL, "finals/IMG.mp4"), "local", "a folder whose name only starts as final/'s is no final/");
+  });
+  it("keeps a poster in Dropbox, by the folder poster/ alone", () => {
+    assert.equal(filePlace(LOCAL, "poster/e-1.jpg"), "dropbox");
+    assert.equal(POSTER_FOLDER, "poster");
+    assert.equal(filePlace(LOCAL, "posters/x.jpg"), "local", "a folder whose name only starts as poster/'s is no poster/");
   });
   it("names a plan's three files as plan.js does", () => {
     assert.deepEqual([...PLAN_FILES], [...PLAN_FILE_NAMES]);
