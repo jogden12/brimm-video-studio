@@ -92,6 +92,7 @@ import { aboutLeft, progressFolder, readRates, reporter } from "./progress.js";
 import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, listsOriginal, nameIn } from "./originals.js";
 import { dropPosters, owePoster } from "./posters.js";
 import { spawnDetached, startDetached, startWhenReady, runDetached, runningCommand, runningRun, readResult, takeEpisodeLock, releaseEpisodeLock } from "./detached.js";
+import { posterPath } from "./posters.js";
 import { cloneIn, isWhole, onSameDisk, readThrough, replaceIn, textWriter, LATE_CHECK_MS } from "./dropbox.js";
 import { fileSafe, timelineFile } from "./names.js";
 import { REELS_FILE, readReels, reelsText, uncropped, notMadeWords } from "./reel-candidates.js";
@@ -7360,7 +7361,9 @@ function libraryRow(ctx, item, { notes, now, folders, downloads, partsOf = new M
   const { kind, seconds, bytes } = drop ? { kind: null, seconds: null, bytes: null } : videoFieldsOf(record);
   const rule = LIBRARY_STAGES[id];
   const folder = drop ? "" : basename(item.folder);
-  const details = drop ? NO_DETAILS : otherMac ? otherMacDetails({ facts, gated, label: name }, record, otherMac) : libraryDetails(ctx, { name: folder, folder: item.folder, facts, gated, label: name }, record, { notes, downloads });
+  // A poster is sent only for a video that is certainly no session: not gated (which an `unsure` row is), no drop file.
+  const posterAt = !drop && !gated ? posterStatOf(ctx, item.folder, record) : null;
+  const details = drop ? NO_DETAILS : otherMac ? otherMacDetails({ facts, gated, label: name, posterAt }, record, otherMac) : libraryDetails(ctx, { name: folder, folder: item.folder, facts, gated, label: name, posterAt }, record, { notes, downloads });
   let lead = "";
   if (rule.button && rule.button.lead) {
     try {
@@ -7380,6 +7383,7 @@ function libraryRow(ctx, item, { notes, now, folders, downloads, partsOf = new M
       gated,
       session,
       tile: tileOf({ gated: gated && !unsure, session, seconds }),
+      poster: posterWhole(posterAt) ? posterPath(item.folder, record) : null,
       kind: kindWords(kind),
       seconds,
       bytes: drop ? finiteOr(facts.source.bytes) : bytes,
@@ -7404,6 +7408,23 @@ function libraryRow(ctx, item, { notes, now, folders, downloads, partsOf = new M
   };
 }
 
+/** The most a poster's file may weigh for the row to send it (plan L3, Task 14): posters are 288 pixels wide. */
+const POSTER_MOST_BYTES = 524288;
+
+/** The stat of the poster of `record`, the video of the episode in `folder`, when there is one: a plain file, from a video that is no gated row's
+    (the caller asks). A stat alone (ctx.stat), never a read, a spawn or isWhole, which would ask Dropbox about a placeholder. Else null. */
+function posterStatOf(ctx, folder, record) {
+  if (!folder || !record || typeof record !== "object" || typeof record.id !== "string" || !record.video) return null;
+  const found = statOrNull(ctx, posterPath(folder, record));
+  return found && typeof found.isFile === "function" && found.isFile() && Number.isFinite(found.size) ? found : null;
+}
+
+/** Whether a poster's stat says the picture is here, whole: its blocks cover its size (a placeholder has none) and it is small. */
+const posterWhole = (found) => Boolean(found) && Number.isFinite(found.blocks) && found.blocks * 512 >= found.size && found.size <= POSTER_MOST_BYTES;
+
+/** The FILES row of a poster whose stat is `found`, built from that one stat alone (no isWhole, no spawn): in Dropbox, online only when its blocks do not cover it. */
+const posterFileRow = (found) => fileRow("poster", { place: "dropbox", cloud: Number.isFinite(found.blocks) && found.blocks * 512 < found.size, bytes: found.size });
+
 /** The button of a row the library is unsure of (episodeAt's `unsure`): Talk to Claude's sentence, naming it as the row does, where its stage
     gives one; none where it gives none. Any other row's is `button` as it is. */
 const unsureButton = (unsure, name, button) => (unsure && button ? { do: "say", label: "Talk to Claude", say: LIBRARY_WORDS.talk(name) } : button);
@@ -7427,6 +7448,7 @@ function otherMacDetails(e, record, mac) {
   const own = Object.keys(record.files !== null && typeof record.files === "object" ? record.files : {}).filter((rel) => !rel.includes("/") && WORDS_ROLES.has(roleOf(rel)));
   if (own.length) files.push(fileRow("words", { place: placeOfFile(own[0]), mac }));
   files.push(fileRow("record", { place: "dropbox" }));
+  if (!e.gated && e.posterAt) files.push(posterFileRow(e.posterAt));
   const done = record.finished !== null && typeof record.finished === "object" ? record.finished : null;
   if (done && typeof done.handoff === "string" && done.handoff !== "") files.push(fileRow("final", { place: placeOfFile(done.handoff), mac }));
   if (e.gated) return { ...NO_DETAILS, files };
@@ -7538,6 +7560,8 @@ function libraryDetails(ctx, e, record, pass) {
   }
   const rev = Number.isInteger(record.rev) ? record.rev : recordNumbers(e.folder)[0];
   if (Number.isInteger(rev)) row("record", [recordFile(e.folder, rev)], false);
+  // A poster, only for a row the library does not gate and only when its file is there: from the one stat the row was given, never through row().
+  if (!e.gated && e.posterAt) files.push(posterFileRow(e.posterAt));
   const done = record.finished !== null && typeof record.finished === "object" ? record.finished : null;
   if (done && typeof done.handoff === "string" && done.handoff !== "") {
     const parts = Object.values(done.parts !== null && typeof done.parts === "object" ? done.parts : {}).map((part) => (part && typeof part.file === "string" ? part.file : "")).filter(Boolean);
@@ -7612,6 +7636,7 @@ function ownRow({ id = null, key, name, gated = true, plain = gated, session = f
     row: {
       id, key, name, gated, session,
       tile: tileOf({ gated: plain, session, seconds }),
+      poster: null,
       kind: kindWords(kind),
       seconds, bytes, recorded,
       mac: "",

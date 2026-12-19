@@ -148,7 +148,7 @@ describe("the stage table", () => {
   });
 
   it("uses only words in the approval list", () => {
-    assert.equal(APPROVAL.status, "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026; L3a's lines 22 Dec 2026");
+    assert.equal(APPROVAL.status, "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026; L3's lines 22 Dec 2026");
     assert.ok(Array.isArray(APPROVAL.window));
     // A line awaiting his word (plan L3, Task 0) is a line of some section, word for word, marker in place. None is now (Jason, 22 Dec 2026).
     assert.deepEqual(APPROVAL.pending, []);
@@ -712,7 +712,7 @@ describe("a row's details", () => {
     assert.deepEqual(fileRow("recording", { place: "here", bytes: 300 }), { role: "recording", words: "Recording, for editing", place: "here", where: "This Mac", cloud: false, bytes: 300, actions: [] });
     assert.deepEqual(fileRow("original", { place: "other", mac: "Sallie's laptop", cloud: true }), { role: "original", words: "Original", place: "other", where: "On Sallie's laptop", cloud: true, bytes: null, actions: [] });
     assert.deepEqual(fileRow("exports", { place: null, bytes: Number.NaN }), { role: "exports", words: "Exports", place: null, where: "", cloud: false, bytes: null, actions: [] });
-    assert.throws(() => fileRow("poster", { place: "here" }));
+    assert.throws(() => fileRow("thumbnail", { place: "here" }));
   });
 
   it("plays through which --copy-only, and shows in Finder only the roles reveal takes", () => {
