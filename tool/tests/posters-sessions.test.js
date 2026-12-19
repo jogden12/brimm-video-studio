@@ -113,7 +113,7 @@ describe("a poster goes when its video is marked a session", () => {
     const t = world();
     const found = video(t, ID1);
     posterMade(t, found);
-    const r = await run(t, "kind", found.record.label, "session", "--private", "yes");
+    const r = await run(t, "kind", found.record.label, "session", "--private", "yes", "--again");
     assert.equal(r.code, 0, r.text);
     assert.equal(existsSync(posterOf(found)), false);
     assert.equal(pendingOf(t, found), null);
@@ -127,7 +127,7 @@ describe("a poster goes when its video is marked a session", () => {
     const matched = video(t, "e-20261021-d1d1d1", { record: { answer: { ...ANSWERED, match: ID1 }, label: "Video of 21 Oct, 12:00 (Mac Studio)" } });
     const unrelated = video(t, "e-20261021-e1e1e1", { record: { label: "Video of 21 Oct, 13:00 (Mac Studio)" } });
     for (const one of [found, other, matched, unrelated]) posterWritten(one);
-    const r = await run(t, "kind", found.record.label, "session", "--private", "yes");
+    const r = await run(t, "kind", found.record.label, "session", "--private", "yes", "--again");
     assert.equal(r.code, 0, r.text);
     for (const one of [found, other, matched]) assert.equal(existsSync(posterOf(one)), false, one.name);
     assert.equal(readFileSync(posterOf(unrelated), "utf8"), JPEG, "a video of no relation keeps its poster");
@@ -252,7 +252,7 @@ describe("dropPosters", () => {
 describe("what the sweep and the mark take out of Dropbox", () => {
   it("removes nothing in Dropbox but poster files", () => {
     watching = false;
-    const inDropbox = removed.filter((path) => path.includes(`${sep}BRIMM Video${sep}`));
+    const inDropbox = removed.filter((path) => path.includes(`${sep}Episodes${sep}`));
     watching = true;
     assert.ok(inDropbox.length > 0, "the tests above took posters out");
     for (const path of inDropbox) assert.match(path, new RegExp(`${sep}Episodes${sep}[^${sep}]+${sep}poster${sep}[^${sep}]+$`), path);

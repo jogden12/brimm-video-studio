@@ -34,7 +34,7 @@ import { keptOnAMac } from "./where.js";
 // originals.js imports this file, as finish.js does: checkOriginal is a function declaration, bound before any module of the cycle runs.
 import { checkOriginal, keepOthersOnline, oweMissing } from "./originals.js";
 // posters.js is in the same cycle: checkPoster is a function declaration too.
-import { checkPoster, owePostersMissing } from "./posters.js";
+import { checkPoster, owePostersMissing, sweepPosters } from "./posters.js";
 // finish.js, finish-check.js and finish-ended.js each import this file, directly or through detached.js: their names are used only inside functions.
 import { linksOf } from "./finish.js";
 import { clearChecking, clearProblem, flagProblem, problemNotice } from "./finish-check.js";
@@ -1995,6 +1995,13 @@ export async function importEpisodes(dir, deps, importOne) {
     oweMissing({ episode, clock, log });
   } catch (e) {
     log(`Recordings owed to Original files could not be looked for (${e.code || "an error"}).`);
+  }
+  // A poster whose video is now certainly a session, or that is held beside one, is taken away from Dropbox on any Mac (L3b, spec 5.10 question 11), and every conflicted
+  // copy in poster/, before the posters owed are looked for. A folder of Episodes still arriving is skipped.
+  try {
+    sweepPosters({ episode, log, isWhole: deps.isWhole });
+  } catch (e) {
+    log(`Posters in Dropbox could not be looked at (${e.code || "an error"}).`);
   }
   // The poster of each video kept on this Mac that has none and is owed none (L3b): what an answer missed, and every video answered before posters. Never at import.
   try {

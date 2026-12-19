@@ -286,10 +286,34 @@ export function makePosterNow({ p, record, deps }) {
   }
 }
 
+/** Take away each conflicted copy Dropbox kept of a poster, in `poster/` of the episode's folder `folder` (plain files only, never a link or a folder), whatever the video
+    is. Logged without a name: a copy's own name is the video's id and a Mac's. Gives how many went; never throws. */
+function dropConflictedPosters(folder, log) {
+  let dropped = 0;
+  const dir = join(folder, POSTER_FOLDER);
+  try {
+    for (const name of readdirSync(dir)) {
+      const found = /conflicted copy/i.test(name) ? lstatOf(join(dir, name)) : null;
+      if (!found || !found.isFile() || found.isSymbolicLink()) continue;
+      try {
+        rmSync(join(dir, name), { force: true });
+        dropped += 1;
+      } catch (e) {
+        log(`a conflicted copy of a poster could not be taken away (${code(e)}).`);
+      }
+    }
+  } catch (e) {
+    // No poster/ folder, or it cannot be read: nothing to take away from it.
+  }
+  if (dropped) log(`${dropped === 1 ? "A conflicted copy" : `${dropped} conflicted copies`} of a poster taken away from Dropbox.`);
+  return dropped;
+}
+
 /** Take away what Studio made of the poster of the video of `record` in the episode's folder `folder` (spec 5.10, question 11): `poster/<id>.jpg` when it is a plain
     file (never a link), each `(conflicted copy)` file Dropbox kept of it in `poster/`, and this Mac's pending of it with its work folder. Never the `poster/` folder itself
     (another Mac's poster check may be making it: ruling F7), and nothing else in Dropbox. `home` is this Mac's. It logs by the label alone, and never throws. */
 export function dropPosterFiles(folder, record, { home, log = noop }) {
+  let dropped = 0;
   try {
     const shown = nameIn(record);
     const dir = join(folder, POSTER_FOLDER);
@@ -297,7 +321,6 @@ export function dropPosterFiles(folder, record, { home, log = noop }) {
       const found = lstatOf(path);
       return Boolean(found) && found.isFile() && !found.isSymbolicLink();
     };
-    let dropped = 0;
     const poster = posterPath(folder, record);
     if (plainFile(poster)) {
       rmSync(poster, { force: true });
@@ -331,6 +354,63 @@ export function dropPosterFiles(folder, record, { home, log = noop }) {
       // A log that fails costs nothing but itself.
     }
   }
+  return dropped;
+}
+
+/** At the mark of a video as a session (edit.js answerKind), take away the posters of the video of `record` in `folder`, of each of its other versions (`links.besideOf`) and
+    of each video whose words matched any of them (`links.matchedBy`): dropPosterFiles for each. `ctx` is { home, log }; `links` are finish.js linksOf of Episodes. Never throws.
+    Gives the number of posters taken away. */
+export function dropPosters(ctx, links, { folder, record }) {
+  let dropped = 0;
+  try {
+    const beside = links.besideOf(record, folder);
+    const seen = new Set();
+    for (const one of [{ folder, record }, ...beside, ...[record, ...beside.map((o) => o.record)].flatMap((r) => links.matchedBy(r.id))]) {
+      if (!one.record || seen.has(one.record.id)) continue;
+      seen.add(one.record.id);
+      dropped += dropPosterFiles(one.folder, one.record, { home: ctx.home, log: ctx.log });
+    }
+  } catch (e) {
+    try {
+      ctx.log(`${record && record.id ? nameIn(record) : "a video"}: the posters of its versions could not be looked for (${code(e)}). The next run takes away what is left.`);
+    } catch (ignored) {
+      // A log that fails costs nothing but itself.
+    }
+  }
+  return dropped;
+}
+
+/** At the start of every Mac's run: the catch-all for a session mark that dropPosters missed (a Mac that was off, a write that stopped, a mark made by another
+    path). For each folder of Episodes with a `poster/`, whose record files are all whole on this Mac (`isWhole`; a folder still arriving is skipped and looked at next run,
+    its poster already hidden by the library's gate), its poster is taken away when the video is certainly gated (posterGated, ruling F6: never while unsure), and every
+    conflicted copy in `poster/` is taken away whatever the video is, so that writeEpisode's CONFLICTED never holds for longer than one run. It removes nothing but poster
+    files (dropPosterFiles). `episode` is { root, home }. Gives { dropped }: the files taken away. Never throws. */
+export function sweepPosters({ episode: { root, home }, log = noop, isWhole: whole = isWhole }) {
+  let dropped = 0;
+  try {
+    const episodes = episodesFolder(root);
+    // Nothing is read, and nothing asked of Dropbox, unless some folder has a poster/ at all.
+    const withPosters = readdirSync(episodes).filter((n) => !n.startsWith(".") && isFolder(join(episodes, n, POSTER_FOLDER)));
+    if (withPosters.length === 0) return { dropped };
+    const arriving = arrivingFolders(root, { whole });
+    const links = linksOf(root, { skip: arriving });
+    for (const name of withPosters) {
+      if (arriving.has(name)) continue;
+      try {
+        const folder = join(episodes, name);
+        // The conflicted copies go first: while one is there the episode's record cannot be read at all (episode.js CONFLICTED).
+        dropped += dropConflictedPosters(folder, log);
+        const read = readEpisode(folder);
+        if (!read.record || read.newer) continue;
+        if (posterGated({ folder, record: read.record, links })) dropped += dropPosterFiles(folder, read.record, { home, log });
+      } catch (e) {
+        log(`an episode's poster could not be looked at (${code(e)}). The next run looks at it again.`);
+      }
+    }
+  } catch (e) {
+    log(`Posters in Dropbox could not be looked at (${code(e)}).`);
+  }
+  return { dropped };
 }
 
 /** Make the check of a `poster` pending, under the episode's own lock (as originals.js takes it), with the pending read again; synchronous; writes or removes its own

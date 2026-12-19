@@ -326,6 +326,8 @@ const heldSession = (record) => kindOf(record) !== null && gated(record);
     - `besideOf(record, folder)`: the other versions of the record's video, as { folder, record }: every episode of Episodes whose
       walk ends at the id the record's own walk ends at (the members of setOf, as the hand-off writers read them), the record's own
       episode left out by its id. Episodes are grouped so once, the first time it is asked;
+    - `matchedBy(id)`: the episodes, as { folder, record }, whose import matched the video with that id (answer.match is `id`): a
+      video whose words matched a session's goes with it (posters.js dropPosters);
     - `sessionsBeside(record, folder)`: those of them that hold a session not cleared (holdsSession). A video one of whose versions
       does is held as a session (edit.js), fail closed, until it is answered as one itself or that mark is cleared.
     The folders named in `skip` (viewOf) are read as if they were not in Episodes yet: none of their records is read. `skipped` says
@@ -367,6 +369,7 @@ export function linksOf(root, { skip = NO_SKIP } = {}) {
     holdsSession,
     besideOf,
     sessionsBeside: (record, folder) => besideOf(record, folder).filter(holdsSession),
+    matchedBy: (id) => view.all().filter((one) => one.record && one.record.answer && typeof one.record.answer === "object" && one.record.answer.match === id),
     skipped: skip.size > 0
   };
 }

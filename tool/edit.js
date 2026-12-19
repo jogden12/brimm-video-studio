@@ -90,7 +90,7 @@ import { isSeenLine, isZoomName, namesOf, sessionLabel, sizeText, spokenMac, unl
 import { FOLDER_NAME, OTHER_PLACES, REVEAL_ROLES, STAGES as LIBRARY_STAGES, VIEWS as LIBRARY_VIEWS, WORDS as LIBRARY_WORDS, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, isSessionRecord, kindWords, lineDetail, lineOf, linePlace, macViewId, macViews, nameOf, notesOf, opsOf, orderRows, otherMacStage, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "./library.js";
 import { aboutLeft, progressFolder, readRates, reporter } from "./progress.js";
 import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, listsOriginal, nameIn } from "./originals.js";
-import { owePoster } from "./posters.js";
+import { dropPosters, owePoster } from "./posters.js";
 import { spawnDetached, startDetached, startWhenReady, runDetached, runningCommand, runningRun, readResult, takeEpisodeLock, releaseEpisodeLock } from "./detached.js";
 import { cloneIn, isWhole, onSameDisk, readThrough, replaceIn, textWriter, LATE_CHECK_MS } from "./dropbox.js";
 import { fileSafe, timelineFile } from "./names.js";
@@ -5687,6 +5687,13 @@ async function answerKind(ctx, found, plan, began) {
       } catch (e) {
         // Noted at the next read.
       }
+    }
+    // Its poster in Dropbox, those of its other versions and those of a video whose words matched it are taken away at once (posters.js; spec 5.10, question 11). Folders
+    // still arriving are set aside; the run's sweep takes away what is then left. A failure costs only a poster that stays until the next run.
+    try {
+      dropPosters({ home: ctx.home, log: logTo(ctx.home) }, linksOf(ctx.root, { skip: arrivingIn(ctx) }), { folder: found.folder, record: next });
+    } catch (e) {
+      // The next run's sweep takes it away.
     }
     // It is a session from now on: nothing the command says after this holds the names it had. Its other versions are held as
     // sessions from now on too, and she is told which she must answer as one (sayVersionsToMark).
