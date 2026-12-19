@@ -150,7 +150,9 @@ describe("a poster carries no metadata", { skip: !hasFfmpeg }, () => {
       const after = spawnSync("ffprobe", ["-v", "error", "-show_format", "-show_streams", out], { encoding: "utf8" });
       assert.equal(after.status, 0);
       assert.doesNotMatch(after.stdout, /ZZCLIENTZZ/);
-      assert.doesNotMatch(after.stdout, /location/i);
+      assert.doesNotMatch(after.stdout, /TAG:/i, "no tag of any name (chroma_location is a stream's own field, not a tag)");
+      assert.doesNotMatch(after.stdout, /TAG:location/i);
+      assert.match(probed.stdout, /TAG:location=ZZCLIENTZZ/i, "the clip had the location");
       assert.equal(readFileSync(out).includes("ZZCLIENTZZ"), false, "nor its bytes");
     } finally {
       rmSync(dir, { recursive: true, force: true });
