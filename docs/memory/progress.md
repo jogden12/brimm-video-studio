@@ -4,10 +4,12 @@ Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cu
 
 ## 2026-12-19: the library window, L3b (posters), on `claude/library-l3b`, not pushed, not merged
 
-- Plan Tasks 11-16, cut from L3a at 380162e1. Task 11 (4d78b3f9); lanes C (Tasks 12-13) and D (Tasks 14-15) joined at ad9631e1, 10871 of 10871. The whole-branch review found no Critical, 5 Important and 8 Minor; the one fix wave is 58dd88e3..ec5dfcbb, 10900 of 10900.
+- Plan Tasks 11-16, cut from L3a at 380162e1. Task 11 (4d78b3f9); lanes C (Tasks 12-13) and D (Tasks 14-15) joined at ad9631e1, 10871 of 10871. The whole-branch review found no Critical, 5 Important and 8 Minor; the one fix wave is 58dd88e3..ec5dfcbb, 10900 of 10900. Its re-review found 1 Important (the window could show a poster its own gate refuses) and 4 Minor, fixed in 5a9f8102: 10904 of 10904.
 - What it does: each answered video that is certainly not a session gets a small picture, `poster/<id>.jpg`, in its episode's folder in Dropbox, and the library's tile shows it. A poster goes when its video becomes a session. Under Jason's Dropbox word, like the originals.
 - Pictures (stand-in, light and dark): the ungated row shows its poster, the gated rows show "?" and "S", corners are square, and the log holds no path.
 - Lock: `tool/where.js` (its comments and `DROPBOX_FOLDERS`), so one lock pass, or `--lock-checked`, covers L3a and L3b in one release. No contract file and no launch agent changed.
+- One video whose record can't be read, or whose `record/` is empty, stops every new poster on that Mac, on purpose; the log says "Posters wait: …" once a run. A count on 19 Dec found none among the live Episodes' 10 folders.
+- Jason's page holds both parts: https://claude.ai/artifact/6pfPQMEACcxdNhY84kPPPB (section `posters`, decisions `l3bpr`, `postermatch`, `posterconflict`).
 - Open: Jason's word on "Poster", decisions.md's line on what goes through Dropbox, and brimm-operations' guide line at `:555` (its own small PR on `claude/posters`, merged in step); calls 10-17; then, once L3a is merged, rebase onto main, empty `pending`, run the suite, push and open the PR. Merge only on Jason's yes.
 - Follow-up, older than L3: a library row whose record has a Dropbox conflicted copy that says it is a session still shows the video's name.
 
