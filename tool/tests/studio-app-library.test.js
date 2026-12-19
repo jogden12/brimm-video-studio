@@ -1687,4 +1687,11 @@ describe("a poster on a row", { skip: noChecker }, () => {
     const answer = shown(made.line);
     for (const row of answer.rows) for (const word of row.words) assert.equal(word.includes("poster"), false, word);
   });
+
+  it("draws the poster in the 72 × 44 tile, cut square and skipped by a screen reader, reads it off the main thread without following a link, and never when it is dataless", () => {
+    const views = readFileSync(join(dirname(LIBRARY_SWIFT), "LibraryViews.swift"), "utf8");
+    assert.match(views, /Image\(nsImage: poster\)\.resizable\(\)\.scaledToFill\(\)\.frame\(width: 72, height: 44\)\.clipped\(\)\.accessibilityHidden\(true\)/);
+    const images = readFileSync(join(dirname(LIBRARY_SWIFT), "PosterImages.swift"), "utf8");
+    for (const want of ["O_NOFOLLOW", "0x4000_0000", "CGImageSourceCreateThumbnailAtIndex", "queue.async", "final class PosterImages: ObservableObject"]) assert.ok(images.includes(want), want);
+  });
 });

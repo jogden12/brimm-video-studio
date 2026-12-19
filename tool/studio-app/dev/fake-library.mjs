@@ -1,7 +1,7 @@
 // A stand-in for edit.js's library, for looking at the library window by hand (library window design, section 6, "L1 (pictures)"; plan
 // Task 18). A --fake-engine build copies it to tool/edit.js of an app that holds nothing else of Studio, so it imports only node's own
 // modules. It reads one word, its scenario, from <TMPDIR>/brimm-fake-engine/library/scenario, beside the setup stand-in's needs file:
-//   empty, layout-a, gated, three-hundred, dropbox-gone, arriving, error, other-mac, update-ready or dev
+//   empty, layout-a, gated, three-hundred, dropbox-gone, arriving, error, other-mac, update-ready, dev or posters
 // (layout A when the file is not there or holds another word). It answers `library` with that scenario's one line, `library places <id>`
 // with layout A's other places (none in any other scenario), and every command the window may run with a --json reply, and appends each
 // run's argv as one JSON line
@@ -11,7 +11,7 @@
 // `scenario` and `picture`, so a scenario written while the window is open shows at once; ran.jsonl is kept out of it so that a run never
 // starts another look, and nothing the window makes (its pictures) may be written into it, for the same reason. `picture` in that folder
 // ("light" or "dark") asks the window's picture hook for a picture of the scenario; this stand-in does not read it.
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -20,9 +20,12 @@ const SCENARIO_FILE = join(FOLDER, "scenario");
 /** Where each run is recorded: beside the watched folder, never in it. */
 const RAN_FOLDER = join(tmpdir(), "brimm-fake-engine", "library-ran");
 const RAN_FILE = join(RAN_FOLDER, "ran.jsonl");
-const SCENARIOS = ["empty", "layout-a", "gated", "three-hundred", "dropbox-gone", "arriving", "error", "other-mac", "update-ready", "dev"];
+const SCENARIOS = ["empty", "layout-a", "gated", "three-hundred", "dropbox-gone", "arriving", "error", "other-mac", "update-ready", "dev", "posters"];
 /** When every scenario's Node looked. */
 const AT = "2026-12-16T10:42:00-05:00";
+/** A small JPEG (72 by 44, a Lavender to Evergreen wash): the poster the posters scenario writes, once, for a row that has one. */
+const POSTER_JPEG = "/9j/4AAQSkZJRgABAQAASABIAAD/4QBMRXhpZgAATU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQAAAABAAAASKADAAQAAAABAAAALAAAAAD/7QA4UGhvdG9zaG9wIDMuMAA4QklNBAQAAAAAAAA4QklNBCUAAAAAABDUHYzZjwCyBOmACZjs+EJ+/8AAEQgALABIAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/bAEMACQkJCQkJEAkJEBYQEBAWHhYWFhYeJh4eHh4eJi4mJiYmJiYuLi4uLi4uLjc3Nzc3N0BAQEBASEhISEhISEhISP/bAEMBCwwMEhESHxERH0szKjNLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS//dAAQABf/aAAwDAQACEQMRAD8A6aSqMlXpKoyV3MplOSqUlXZKpSVDIZSkqlJV2SqUlQzNlKSqUlXZKpSVmzNlKSoamkqGpIP/0OmkqjJV6SqMldzKZTkqlJV2SqUlQyGUpKpSVdkqlJUMzZSkqlJV2SqUlZszZSkqGppKhqSD/9HppKoyVekqjJXcymU5KpSVdkqlJUMhlKSqUlXZKpSVDM2UpKpSVdkqlJWbM2UpKhqaSoakg//Z";
+
 /** The word a client's name stands for, in the gated scenario's fields that the window never shows. */
 const SENTINEL = "ZZCLIENTZZ";
 
@@ -169,7 +172,9 @@ function row(f, thisMac) {
     projects: gated ? [] : (f.projects ?? []).map((p) => (p.action?.do === "run" ? { ...p, action: { ...p.action, say: openInSay(f.name) } } : p)),
     reelKit: gated ? [] : (f.reelKit ?? []),
     ops: f.ops ?? null,
-    problem: f.problem ?? null
+    problem: f.problem ?? null,
+    // A poster's path, as Node sends it (Task 14): only for a row that is not gated, and null for every other.
+    poster: f.poster && !gated ? f.poster : null
   };
 }
 
@@ -276,6 +281,29 @@ function gatedRows() {
   ];
 }
 
+/** Where the posters scenario keeps the poster of the video `id`, under its own folder: <scenario folder>/<episode>/poster/<id>.jpg. */
+const posterAt = (id) => join(FOLDER, `episode-${id}`, "poster", `${id}.jpg`);
+
+/** The poster file of the video `id`, made when it is not there (and only then, so that a look does not wake the folder's watch again). */
+function writePoster(id) {
+  const at = posterAt(id);
+  if (existsSync(at)) return at;
+  mkdirSync(join(FOLDER, `episode-${id}`, "poster"), { recursive: true });
+  writeFileSync(at, Buffer.from(POSTER_JPEG, "base64"));
+  return at;
+}
+
+/** The posters scenario: layout A's Spring offer, which is not gated, has its poster, and so do two gated videos' files, which Node never
+    sends (a video not yet answered, a session), so that the window's tile for each is the plain one. */
+function posterRows() {
+  const rows = layoutA("Mac Studio").filter((f) => ["v20261214-1042-a1", "v20261210-0900-b2", "s20261212-1000-e5"].includes(f.id));
+  for (const f of rows) {
+    const at = writePoster(f.id);
+    if (!(f.gated || f.session)) f.poster = at;
+  }
+  return rows;
+}
+
 /** 300 made-up videos of this Mac, at the stages a long list mostly holds. */
 function threeHundred() {
   const stages = ["ops", "exported", "in-app", "open-app", "spellings"];
@@ -320,6 +348,7 @@ function libraryLine(scenario) {
     // An error nobody foresaw says only its code (design 5.2, "Errors"): the window keeps its last list and says when it is from.
     case "error": return { library: 1, error: { code: "internal" } };
     case "arriving": return listOf(arrivingRows());
+    case "posters": return listOf(posterRows());
     case "other-mac": return listOf(otherMacRows(), { drop: { waiting: 1, words: "1 video is waiting in your drop folder." } });
     case "update-ready": return listOf(layoutA("Mac Studio"), { ready: true });
     // The development Mac: the Mac Studio, run from Studio's checkout at its commit.

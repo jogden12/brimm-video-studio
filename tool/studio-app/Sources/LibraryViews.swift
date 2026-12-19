@@ -313,6 +313,8 @@ private enum ListItem {
 /// plain list, since the system's selection is rounded and every corner here is square.
 struct LibraryListPane: View {
     @ObservedObject var model: AppModel
+    /// The posters the rows draw, loaded off the main thread (PosterImages).
+    @StateObject private var posters = PosterImages()
     let shown: LibraryShown
 
     var body: some View {
@@ -347,7 +349,7 @@ struct LibraryListPane: View {
                                 SectionLabel(words: words).padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 6)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             case .row(let row):
-                                LibraryRowView(model: model, row: row, look: buttonLook(row, chosen: model.chosenKey))
+                                LibraryRowView(model: model, posters: posters, row: row, look: buttonLook(row, chosen: model.chosenKey))
                             }
                         }
                         .listRowInsets(EdgeInsets())
@@ -411,13 +413,14 @@ struct PlaceListPane: View {
 /// Lilac ground (Pine in dark). Rows are 64 high.
 private struct LibraryRowView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var posters: PosterImages
     let row: LibraryRow
     let look: ButtonLook?
 
     var body: some View {
         let chosen = model.chosenKey == row.key
         HStack(spacing: 12) {
-            Tile(tile: row.tile, chosen: chosen)
+            Tile(tile: row.tile, poster: posters.image(for: row), chosen: chosen)
             VStack(alignment: .leading, spacing: 4) {
                 Text(row.name).font(LibraryFont.uiMedium).foregroundColor(Brand.text).lineLimit(1)
                 Text(model.fetches.line(row)).font(LibraryFont.small).foregroundColor(Brand.muted).lineLimit(1)
@@ -469,13 +472,23 @@ private struct AddingRowView: View {
     }
 }
 
-/// A row's 72 × 44 tile. In L1 every tile is plain: "?", "S", the video's length, or nothing. Lilac with Evergreen words (Pine with
+/// A row's 72 × 44 tile: the video's poster when there is one (never a gated row's: Library.swift keeps none), square and cut to the
+/// tile, which a screen reader skips; else a plain one: "?", "S", the video's length, or nothing. Lilac with Evergreen words (Pine with
 /// Cream in dark); the chosen row's is Plum with white words (Lavender with Evergreen in dark).
 private struct Tile: View {
     let tile: LibraryTile?
+    var poster: NSImage? = nil
     let chosen: Bool
 
     var body: some View {
+        if let poster {
+            Image(nsImage: poster).resizable().scaledToFill().frame(width: 72, height: 44).clipped().accessibilityHidden(true)
+        } else {
+            plain
+        }
+    }
+
+    private var plain: some View {
         Text(tile?.words ?? "")
             .font(LibraryFont.uiMedium)
             .foregroundColor(chosen ? Brand.chosenTileWords : Brand.tileWords)
