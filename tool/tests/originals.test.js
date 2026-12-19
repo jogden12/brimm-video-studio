@@ -2232,8 +2232,10 @@ describe("L3b: a poster is made before the release deletes the Mac's copy (Task 
     assert.equal(existsSync(join(found.video, FILE)), false, "the copy is then taken off");
     assert.equal(textOf(posterPath(found.folder, reread(found))), "a JPEG");
     assert.equal(count(t, TAKEN), 1);
-    assert.deepEqual(readdirSync(runsFolder(t.home)).filter((n) => n.startsWith("poster-")), [], "its work folder goes");
-    assert.deepEqual(readEveryPending(t.home), [], "no pending is kept for it");
+    // M-6: a poster's pending is kept, with its picture, so that its late check puts it back if Dropbox undoes it (the Mac's copy is gone by then).
+    const kept = readEveryPending(t.home).filter((p) => p.kind === "poster");
+    assert.deepEqual(kept.map((p) => [p.owed, p.entries.length]), [[false, 1]]);
+    assert.deepEqual(readdirSync(runsFolder(t.home)).filter((n) => n.startsWith("poster-")), [basename(kept[0].work)], "its work folder is kept with it");
     assert.equal(reread(found).files["poster/" + reread(found).id + ".jpg"], undefined);
     t.done();
   });

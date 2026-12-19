@@ -49,6 +49,11 @@ export const moved = (record) => keptOnAMac(record) && ((typeof record.local.ori
     want of a label. Never by its name or its file's: a session's own chosen name may be a client's. */
 export const nameIn = (record) => withShortId(heldName(record), record);
 
+/** Whether `read`, readEpisode's answer for the episode in `folder`, is the record in force and can be believed: it read, no newer brimm-video wrote it, and no record file
+    is numbered above the one read (readEpisode passes over a newest record that is half-written or not yet here, and gives the older one). The one rule that says a record
+    can be believed, for the move and its checks (checkOriginal) and for the posters (posters.js), which delete and make nothing on a record that cannot. */
+export const recordReadable = (folder, read) => Boolean(read.record) && !read.newer && (recordNumbers(folder)[0] || 0) <= read.record.rev;
+
 /** The recordings of a video, as { name, folder, record }: for a video made from a plan, each of its parts (partsOf); for any other, itself. Of those, each kept on this
     Mac (`ctx.machine`) with a recording named. A session's are among them as any other's, and so is one moved already: whether one is owed now is its caller's to say.
     `ctx` is { root, machine }. */
@@ -462,7 +467,7 @@ export function checkOriginal(p, deps) {
   }
   // 2. The record in force.
   const recordLater = `${who}: its check waits: the episode's record cannot be read now. It is looked at again later.`;
-  const unreadable = (found) => !found.record || found.newer || (recordNumbers(p.folder)[0] || 0) > found.record.rev;
+  const unreadable = (found) => !recordReadable(p.folder, found);
   let read = readEpisode(p.folder);
   if (unreadable(read)) return wait(recordLater);
   shown = nameIn(read.record);

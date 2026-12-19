@@ -20,17 +20,17 @@ import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { postOriginalsWaitIfDue } from "./access.js";
-import { releaseEpisodeLock, takeEpisodeLock, lockOf } from "./detached.js";
+import { runningCommand } from "./detached.js";
 import { cloneIn, isWhole, replaceIn } from "./dropbox.js";
 import { readWordSync, wordCurrent } from "./dropbox-word.js";
-import { isPart, readEpisode } from "./episode.js";
+import { RECORD_DIR, conflictedOf, isPart, readEpisode, recordNumbers } from "./episode.js";
 import { LOCK_AGAIN_MS, WAIT_LOOK_FOR_MS, WAIT_LOOK_MS, logTo, readPendingAt, removePending, ruleOpts, writePending } from "./filing.js";
 import { recordFilesIn, sessionHoldOf } from "./duplicates.js";
 import { gated } from "./gate.js";
 import { isLibraryGated, isSessionRecord } from "./library-gate.js";
 import { linksOf, matchedSession } from "./finish.js";
-import { nameIn } from "./originals.js";
-import { episodeFilesFolder, episodeWork, episodesFolder, rootGone, runsFolder, workFolder } from "./settings.js";
+import { nameIn, recordReadable } from "./originals.js";
+import { episodeFilesFolder, episodesFolder, rootGone, runsFolder, workFolder } from "./settings.js";
 import { POSTER_FOLDER, keptOnAMac } from "./where.js";
 
 /** The poster's path from its episode's folder: named by its video's id, never by a file's name, which may be a client's. */
@@ -58,21 +58,39 @@ export function posterAllowed({ folder, record, links }) {
   if (record.answer && record.answer.came === "sound") return false;
   const hold = sessionHoldOf({ records: [record], newer: null, folder, linked: () => links });
   if (isLibraryGated(record, { held: hold.held || hold.unsure, part: isPart(record) })) return false;
+  // Fail closed on what cannot be seen: a version whose earlier versions are not all here, and a match with an episode that is not here, may be a session's.
+  if (links.gapOf(record, folder)) return false;
+  const match = record.answer && typeof record.answer === "object" ? record.answer.match : null;
+  if (typeof match === "string" && match !== record.id && !links.find(match)) return false;
   return !matchedSession(links, record, { folder });
 }
 
-/** The names of the folders in Episodes of `root` with a record file (duplicates.js recordFilesIn) that `whole` says is not whole on this Mac: what a
-    pass over Episodes sets aside, and reads nothing of (finish.js linksOf `skip`), since reading it would bring it down (edit.js arrivingIn). */
+/** Whether the folder of an episode may hold something Studio cannot see: a record/ that cannot be listed or has no record file in it yet, a record file `whole` says is not
+    whole on this Mac, or a newest record that cannot be read (numbered above the one read). A folder with no record/ at all is none: it is a stray folder, and says nothing. */
+function setAside(folder, whole) {
+  try {
+    readdirSync(join(folder, RECORD_DIR));
+  } catch (e) {
+    return !["ENOENT", "ENOTDIR"].includes(e && e.code);
+  }
+  const files = recordFilesIn(folder);
+  if (files.length === 0 || !files.every((file) => whole(file))) return true;
+  const read = readEpisode(folder, { pastCopies: true });
+  return !read.record || (recordNumbers(folder)[0] || 0) > read.record.rev;
+}
+
+/** The names of the folders in Episodes of `root` that a pass over Episodes sets aside and reads nothing of (finish.js linksOf `skip`), since reading one would bring it down, or
+    what it holds cannot be seen: those with a record file (duplicates.js recordFilesIn) that `whole` says is not whole on this Mac (edit.js arrivingIn), with a record/ that is empty
+    or cannot be listed, or whose newest record cannot be read. Throws when Episodes cannot be listed: nothing may then be made or deleted. */
 export function arrivingFolders(root, { whole }) {
   const episodes = episodesFolder(root);
-  let names;
-  try {
-    names = readdirSync(episodes).filter((name) => !name.startsWith("."));
-  } catch (e) {
-    return new Set();
-  }
-  return new Set(names.filter((name) => !recordFilesIn(join(episodes, name)).every((file) => whole(file))));
+  const names = readdirSync(episodes).filter((name) => !name.startsWith("."));
+  return new Set(names.filter((name) => setAside(join(episodes, name), whole)));
 }
+
+/** Whether the record `read` of the episode in `folder` can be believed now: it is the record in force (originals.js recordReadable) and every record file of the folder is whole
+    on this Mac (`whole`), so that no newer one is still coming. */
+const believed = (folder, read, whole) => recordReadable(folder, read) && recordFilesIn(folder).every((file) => whole(file));
 
 /** Whether the video of `record` is certainly gated, in the library's own words (library-gate.js isLibraryGated, with a hold that is certain: `held`, never `unsure`),
     or its words matched a session's (finish.js matchedSession). The only reason a poster already made is deleted: it is never deleted while a folder of Episodes is
@@ -85,8 +103,6 @@ export function posterGated({ folder, record, links }) {
 
 // --- The making (plan L3, Task 12) ---
 
-/** What the episode's lock holds a poster's check as, what `status` and a stopped command say it is. */
-export const POSTER_COMMAND = "poster";
 /** How long ffmpeg may take over a poster's one frame. */
 export const POSTER_FFMPEG_MS = 60 * 1000;
 
@@ -130,11 +146,12 @@ export function posterSource(home, name, record, whole = isWhole) {
 const owedPoster = ({ root, machine, now }, { folder, name, record }) => ({ version: 1, kind: "poster", id: record.id, name, folder, root, machine, label: nameIn(record), owed: true, entries: [], work: null, lastCopy: now() });
 
 /** Where the record of the episode in `folder` stands now, and what its poster may be: { record, allowed, gated }, with a fresh look at every other version
-    (finish.js linksOf, the folders arriving set aside: arrivingFolders with `whole`, as edit.js recordsWhole has it). null when the record cannot be read now. */
+    (finish.js linksOf, the folders arriving set aside: arrivingFolders with `whole`, as edit.js recordsWhole has it). null when the record cannot be believed now
+    (it cannot be read, a newer record is half-written or not whole here yet, or Episodes cannot be listed): nothing is then made, and nothing deleted. */
 function askNow(root, folder, whole) {
   try {
     const read = readEpisode(folder);
-    if (!read.record || read.newer) return null;
+    if (!believed(folder, read, whole)) return null;
     const links = linksOf(root, { skip: arrivingFolders(root, { whole }) });
     const record = read.record;
     return { record, allowed: posterAllowed({ folder, record, links }), gated: posterGated({ folder, record, links }) };
@@ -202,13 +219,21 @@ export function owePostersMissing({ episode: { root, machine, home }, clock = Da
       const folder = join(episodesFolder(root), name);
       const read = readEpisode(folder);
       const record = read.record;
-      if (!record || read.newer || record.archived || !keptOnAMac(record) || record.local.on !== machine || !record.video || typeof record.video.file !== "string" || !record.video.file) continue;
+      if (!believed(folder, read, whole) || record.archived || !keptOnAMac(record) || record.local.on !== machine || !record.video || typeof record.video.file !== "string" || !record.video.file) continue;
       if (readPendingAt(home, pendingKey(record.id)) !== null || lstatOf(posterPath(folder, record))) continue;
       // What no look at Episodes can change is settled first: a video not answered or left alone, a session, a part, or a recording of sound alone is owed none, and
       // the walk over every record that posterAllowed needs is made only for a video that may have one.
       if (gated(record) || isSessionRecord(record) || isPart(record) || (record.answer && record.answer.came === "sound")) continue;
       if (!posterSource(home, name, record, whole)) continue;
-      links ??= linksOf(root, { skip: arrivingFolders(root, { whole }) });
+      if (links === null) {
+        try {
+          links = linksOf(root, { skip: arrivingFolders(root, { whole }) });
+        } catch (e) {
+          // Episodes cannot be listed: nothing is owed now, and the next run looks again.
+          log(`Posters owed to Dropbox could not be looked for (${code(e)}). The launch agent looks again at its next run.`);
+          return { owed };
+        }
+      }
       if (!posterAllowed({ folder, record, links })) continue;
       writePending(home, owedPoster({ root, machine, now: clock }, { folder, name, record }));
       owed.push(record.id);
@@ -286,20 +311,40 @@ export function makePosterNow({ p, record, deps }) {
   }
 }
 
-/** Take away each conflicted copy Dropbox kept of a poster, in `poster/` of the episode's folder `folder` (plain files only, never a link or a folder), whatever the video
-    is. Logged without a name: a copy's own name is the video's id and a Mac's. Gives how many went; never throws. */
+/** Whether `name`, in poster/, is a conflicted copy Dropbox kept of a poster: its name without Dropbox's bracketed words (episode.js conflictedOf, which says "(Case Conflict)" too)
+    is a poster's own, <id>.jpg, and is not the name itself. With `id`, of that video's poster alone. */
+const POSTER_NAME = /^e-\d{8}-[0-9a-f]{6}\.jpg$/;
+const isPosterCopy = (name, id) => {
+  const own = conflictedOf(name);
+  return own !== name && (id ? own === `${id}.jpg` : POSTER_NAME.test(own));
+};
+/** The poster/ folder of the episode's folder `folder`, when it is a real folder (never a link, which is followed to nothing of Studio's); else null. */
+const posterDirOf = (folder) => {
+  const dir = join(folder, POSTER_FOLDER);
+  const found = lstatOf(dir);
+  return found && found.isDirectory() && !found.isSymbolicLink() ? dir : null;
+};
+/** A plain file at `path`: never a link or a folder. */
+const plainFileAt = (path) => {
+  const found = lstatOf(path);
+  return Boolean(found) && found.isFile() && !found.isSymbolicLink();
+};
+
+/** Take away each conflicted copy Dropbox kept of a poster (isPosterCopy), in the real `poster/` folder of the episode's folder `folder` (plain files only, never a link or a
+    folder, and no other file whatever its name), whatever the video is. Logged without a name: a copy's own name is the video's id and a Mac's. Gives how many went; never throws. */
 function dropConflictedPosters(folder, log) {
   let dropped = 0;
-  const dir = join(folder, POSTER_FOLDER);
   try {
-    for (const name of readdirSync(dir)) {
-      const found = /conflicted copy/i.test(name) ? lstatOf(join(dir, name)) : null;
-      if (!found || !found.isFile() || found.isSymbolicLink()) continue;
-      try {
-        rmSync(join(dir, name), { force: true });
-        dropped += 1;
-      } catch (e) {
-        log(`a conflicted copy of a poster could not be taken away (${code(e)}).`);
+    const dir = posterDirOf(folder);
+    if (dir) {
+      for (const name of readdirSync(dir)) {
+        if (!isPosterCopy(name) || !plainFileAt(join(dir, name))) continue;
+        try {
+          rmSync(join(dir, name), { force: true });
+          dropped += 1;
+        } catch (e) {
+          log(`a conflicted copy of a poster could not be taken away (${code(e)}).`);
+        }
       }
     }
   } catch (e) {
@@ -310,30 +355,31 @@ function dropConflictedPosters(folder, log) {
 }
 
 /** Take away what Studio made of the poster of the video of `record` in the episode's folder `folder` (spec 5.10, question 11): `poster/<id>.jpg` when it is a plain
-    file (never a link), each `(conflicted copy)` file Dropbox kept of it in `poster/`, and this Mac's pending of it with its work folder. Never the `poster/` folder itself
+    file (never a link), each conflicted copy Dropbox kept of that poster (isPosterCopy) in a real `poster/` folder, and this Mac's pending of it with its work folder. Never the `poster/` folder itself
     (another Mac's poster check may be making it: ruling F7), and nothing else in Dropbox. `home` is this Mac's. It logs by the label alone, and never throws. */
 export function dropPosterFiles(folder, record, { home, log = noop }) {
   let dropped = 0;
   try {
     const shown = nameIn(record);
-    const dir = join(folder, POSTER_FOLDER);
-    const plainFile = (path) => {
-      const found = lstatOf(path);
-      return Boolean(found) && found.isFile() && !found.isSymbolicLink();
-    };
+    const dir = posterDirOf(folder);
     const poster = posterPath(folder, record);
-    if (plainFile(poster)) {
-      rmSync(poster, { force: true });
-      dropped += 1;
+    // Each removal has its own try: a poster that cannot be taken away does not keep its pending, its work folder or its conflicted copies.
+    if (dir && plainFileAt(poster)) {
+      try {
+        rmSync(poster, { force: true });
+        dropped += 1;
+      } catch (e) {
+        log(`${shown}: its poster could not be taken away (${code(e)}).`);
+      }
     }
     let names = [];
     try {
-      names = readdirSync(dir);
+      names = dir ? readdirSync(dir) : [];
     } catch (e) {
-      // No poster/ folder, or it cannot be read: nothing to take away from it.
+      // The poster/ folder cannot be read: nothing to take away from it.
     }
     for (const name of names) {
-      if (!/conflicted copy/i.test(name) || !plainFile(join(dir, name))) continue;
+      if (!isPosterCopy(name, record.id) || !plainFileAt(join(dir, name))) continue;
       try {
         rmSync(join(dir, name), { force: true });
         dropped += 1;
@@ -385,12 +431,21 @@ export function dropPosters(ctx, links, { folder, record }) {
     its poster already hidden by the library's gate), its poster is taken away when the video is certainly gated (posterGated, ruling F6: never while unsure), and every
     conflicted copy in `poster/` is taken away whatever the video is, so that writeEpisode's CONFLICTED never holds for longer than one run. It removes nothing but poster
     files (dropPosterFiles). `episode` is { root, home }. Gives { dropped }: the files taken away. Never throws. */
-export function sweepPosters({ episode: { root, home }, log = noop, isWhole: whole = isWhole }) {
+export function sweepPosters({ episode: { root, home }, log = noop, isWhole: whole = isWhole, rootGone: gone = rootGone }) {
   let dropped = 0;
   try {
+    // Quiet while there is nothing to look at: BRIMM Video's folder or Episodes is not there (a Mac with Dropbox signed out says so elsewhere).
+    if (gone(root)) return { dropped };
     const episodes = episodesFolder(root);
+    let listed;
+    try {
+      listed = readdirSync(episodes);
+    } catch (e) {
+      if (["ENOENT", "ENOTDIR"].includes(e && e.code)) return { dropped };
+      throw e;
+    }
     // Nothing is read, and nothing asked of Dropbox, unless some folder has a poster/ at all.
-    const withPosters = readdirSync(episodes).filter((n) => !n.startsWith(".") && isFolder(join(episodes, n, POSTER_FOLDER)));
+    const withPosters = listed.filter((n) => !n.startsWith(".") && posterDirOf(join(episodes, n)));
     if (withPosters.length === 0) return { dropped };
     const arriving = arrivingFolders(root, { whole });
     const links = linksOf(root, { skip: arriving });
@@ -401,7 +456,8 @@ export function sweepPosters({ episode: { root, home }, log = noop, isWhole: who
         // The conflicted copies go first: while one is there the episode's record cannot be read at all (episode.js CONFLICTED).
         dropped += dropConflictedPosters(folder, log);
         const read = readEpisode(folder);
-        if (!read.record || read.newer) continue;
+        // Deleted only on a record that can be believed: a newest record half-written or not whole here, which readEpisode passes over for an older one, deletes nothing.
+        if (!believed(folder, read, whole)) continue;
         if (posterGated({ folder, record: read.record, links })) dropped += dropPosterFiles(folder, read.record, { home, log });
       } catch (e) {
         log(`an episode's poster could not be looked at (${code(e)}). The next run looks at it again.`);
@@ -469,22 +525,18 @@ export function checkPoster(p, deps) {
     if (putAway()) log(`${who}: its poster is no longer owed: its folder in Episodes is not there.`);
     return;
   }
-  mkdirSync(episodeWork(home, p.name), { recursive: true });
-  const took = takeEpisodeLock(lockOf(home, p.name), POSTER_COMMAND, alive);
-  if (!took.taken) {
+  // No lock of the episode is taken: the check writes no record, a reading or a mark of a session must not be refused for ffmpeg's minute, and finishDue holds the late check's
+  // own lock. Only a run at work on the episode is looked for, and the check put off if one is.
+  if (runningCommand(home, p.name, alive)) {
     writePending(home, { ...p, nextLook: clock() + LOCK_AGAIN_MS });
     once(`${who}: its poster waits for the run at work on it to end.`);
     return;
   }
-  try {
-    const asked = askNow(p.root, p.folder, whole);
-    if (!asked) return later(recordLater);
-    shown = nameIn(asked.record);
-    if (p.owed === true) make(asked);
-    else late(asked);
-  } finally {
-    releaseEpisodeLock(lockOf(home, p.name), took.text);
-  }
+  const asked = askNow(p.root, p.folder, whole);
+  if (!asked) return later(recordLater);
+  shown = nameIn(asked.record);
+  if (p.owed === true) make(asked);
+  else late(asked);
 
   function make(asked) {
     const { record } = asked;
@@ -495,7 +547,11 @@ export function checkPoster(p, deps) {
     const made = makePosterNow({ p, record, deps: { ...deps, onWait: waitFor } });
     if (made === "wait") return;
     if (made === "no") {
-      if (putAway()) once(`${shown}: its poster could not be made now, so none is kept. It is owed again at the next run.`);
+      // Said only while the video may still have a poster: one that became a session meanwhile is owed none again.
+      if (putAway()) {
+        const still = askNow(p.root, p.folder, whole);
+        if (still && still.allowed) once(`${shown}: its poster could not be made now, so none is kept. It is owed again at the next run.`);
+      }
       return;
     }
     // The poster is in Dropbox. A session's mark may have come while it was made (spec 5.10): asked again with a fresh look, and deleted when the video is certainly gated.
@@ -584,7 +640,17 @@ export function posterBeforeRelease({ p, record, deps }) {
       return "wait";
     }
     if (made === "no") return "no";
-    removeWork(home, made.made);
+    // Kept as a poster's check keeps one made in a run, so that its late check puts the picture back if Dropbox undoes it: the Mac's copy of the recording is about to go, and the
+    // picture is then the only thing left to make it again from.
+    const from = join(made.made, `${record.id}.jpg`);
+    const to = posterPath(p.folder, record);
+    let bytes = null;
+    try {
+      bytes = statSync(from).size;
+    } catch (e) {
+      removeWork(home, made.made);
+    }
+    if (bytes !== null) writePending(home, { ...owedPoster({ root: p.root, machine: deps.episode.machine, now: deps.clock || Date.now }, { folder: p.folder, name: p.name, record }), owed: false, work: made.made, entries: [{ from, to, bytes }] });
     const after = askNow(p.root, p.folder, deps.isWhole || isWhole);
     if (after && after.gated) dropPosterFiles(p.folder, record, { home, log });
     return "made";

@@ -4,7 +4,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isLibraryGated } from "../library-gate.js";
@@ -12,10 +12,10 @@ import { LOCAL_VERSION, isPart, layoutOf, readEpisode, recordFile, recordText } 
 import { sessionHoldOf, episodeFolders } from "../duplicates.js";
 import { linksOf } from "../finish.js";
 import { keptOnAMac } from "../where.js";
-import { arrivingFolders, checkPoster, dropPosterFiles, makePosterNow, owePoster, owePostersMissing, posterAllowed, posterArgs, posterPath, posterRel } from "../posters.js";
+import { arrivingFolders, checkPoster, dropPosterFiles, makePosterNow, owePoster, owePostersMissing, posterAllowed, posterArgs, posterBeforeRelease, posterPath, posterRel, sweepPosters } from "../posters.js";
 import { ORIGINALS_WAIT } from "../access.js";
 import { editMain } from "../edit.js";
-import { clearRuns, readEveryPending, readPendingAt, removePending, LOCK_AGAIN_MS } from "../filing.js";
+import { clearRuns, logTo, readEveryPending, readPendingAt, removePending, LOCK_AGAIN_MS } from "../filing.js";
 import { nameIn } from "../originals.js";
 import { episodeFilesFolder, episodeWork, runsFolder } from "../settings.js";
 import { lockOf, releaseEpisodeLock, takeEpisodeLock } from "../detached.js";
@@ -29,6 +29,8 @@ const LOCAL = { on: "Mac Studio" };
 /** An answered video kept on this Mac, with a picture: what a poster may be made of. */
 const VIDEO = { kind: "short video", answer: ANSWERED, label: "Video of 21 Oct, 10:00 (Mac Studio)", local: LOCAL };
 const SESSION = { ...VIDEO, kind: "session", answer: { ...ANSWERED, private: "yes" }, session: MARK };
+/** An answer still asked for: a record that reads, and a video that is not answered. */
+const WAITING = { kind: null, answer: { state: "needs your answer", guess: "raw", seen: "wide, 2:00", came: "camera", match: null } };
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0 && spawnSync("ffprobe", ["-version"]).status === 0;
 
 describe("posterRel and posterPath: a poster is named by its video's id", () => {
@@ -247,7 +249,7 @@ describe("a poster is owed, and made from the Mac's own copy", () => {
 
   it("owes nothing for a video that is not answered, is a session, is kept elsewhere, or already has a poster or a pending", () => {
     const t = world();
-    const waiting = video(t, "e-20261021-a1a1a1", { record: { kind: null, answer: { state: "waiting" } } });
+    const waiting = video(t, "e-20261021-a1a1a1", { record: WAITING });
     const session = video(t, "e-20261021-a2a2a2", { record: asSession });
     const elsewhere = video(t, "e-20261021-a3a3a3", { record: { local: { on: "Jason's MacBook" } } });
     const had = video(t, "e-20261021-a4a4a4");
@@ -267,7 +269,9 @@ describe("a poster is owed, and made from the Mac's own copy", () => {
     const t = world();
     const found = video(t, ID1);
     owe(t, found);
-    const deps = depsOf(t, { isWhole: () => false, spawnSync: () => assert.fail("ffmpeg was called") });
+    // Only the video's own file is online-only: every record is whole, so it is the copy that stops the poster, not the gate.
+    const own = join(episodeFilesFolder(t.home, found.name), "Talk.mp4");
+    const deps = depsOf(t, { isWhole: (path) => path !== own, spawnSync: () => assert.fail("ffmpeg was called") });
     assert.equal(makePosterNow({ p: pendingOf(t, found), record: found.record, deps }), "no");
     look(t, found, deps);
     assert.equal(existsSync(join(found.folder, "poster")), false);
@@ -497,22 +501,28 @@ describe("a poster names nothing but the label", () => {
   it("holds no client's name in a notice or a log line, through every path", () => {
     const t = world();
     const found = video(t, ID1, { file: "ZZCLIENTZZ call.mp4", name: "2026-10-21 ZZCLIENTZZ (Mac Studio)", record: { name: { text: "ZZCLIENTZZ call", placeholder: false } } });
+    // Each line the checks log also goes to the tool's own log file, which is then read whole: the test fails if nothing was written to it.
+    const toFile = logTo(t.home);
+    const deps = (over = {}) => depsOf(t, { log: (line) => { t.logs.push(line); toFile(line); }, ...over });
     owe(t, found);
     takeWord(t.root);
-    look(t, found);
+    look(t, found, deps());
     giveWord(t.root, t.at());
-    look(t, found, depsOf(t, { rootGone: () => true }));
-    look(t, found);
+    look(t, found, deps({ rootGone: () => true }));
+    look(t, found, deps());
     t.advance(LATE_CHECK_MS);
     rmSync(posterOf(found));
-    look(t, found);
+    look(t, found, deps());
     rmSync(posterOf(found));
     owe(t, found);
-    look(t, found);
+    look(t, found, deps());
     rewrite(found, asSession);
     t.advance(LATE_CHECK_MS);
-    look(t, found);
-    const seen = [...t.logs, ...t.notices, existsSync(join(t.home, "Library", "Logs", "brimm-video.log")) ? readFileSync(join(t.home, "Library", "Logs", "brimm-video.log"), "utf8") : ""];
+    look(t, found, deps());
+    const logFile = join(t.home, "Library", "Logs", "brimm-video.log");
+    assert.equal(existsSync(logFile), true, "the log file was written");
+    assert.ok(readFileSync(logFile, "utf8").trim().split("\n").length > 3, "and holds the lines");
+    const seen = [...t.logs, ...t.notices, readFileSync(logFile, "utf8")];
     assert.ok(t.logs.length > 3, "the paths said something");
     assert.equal(seen.some((line) => line.includes("ZZCLIENTZZ")), false);
     assert.ok(t.logs.every((line) => line.startsWith(nameIn(readEpisode(found.folder).record)) || line.startsWith("an episode")), t.logs.join("\n"));
@@ -550,6 +560,281 @@ describe("answering a video as a kind owes its poster", () => {
     const r = await run(t, ...ARGS("session"));
     assert.equal(r.code, 0, r.said.join("\n"));
     assert.equal(readPendingAt(t.home, `poster/${found.record.id}.json`), null);
+    t.done();
+  });
+});
+
+// --- The final review's fixes (L3b fix wave): whatever cannot be read for certain makes nothing and deletes nothing ---
+
+const TRUNCATED = '{"id": "e-2026';
+const brokenNewest = (found, n = 2) => writeFileSync(recordFile(found.folder, n), TRUNCATED);
+const putPoster = (found, text = JPEG) => {
+  mkdirSync(join(found.folder, "poster"), { recursive: true });
+  writeFileSync(posterOf(found), text);
+};
+const sweepOf = (t, over = {}) => {
+  const lines = [];
+  const r = sweepPosters({ episode: { root: t.root, home: t.home }, log: (line) => lines.push(line), isWhole: () => true, ...over });
+  return { ...r, lines };
+};
+/** The record of `found` written back over its rev 1, as `over` says. */
+const rewriteFirst = (found, over) => writeFileSync(recordFile(found.folder, 1), recordText({ ...readEpisode(found.folder).record, ...over }));
+
+describe("I-1: a newest record that cannot be read is never passed over for an older one", () => {
+  it("the sweep keeps a good poster whose newest record is half-written, and still deletes a certain one", () => {
+    const t = world();
+    const found = video(t, ID1, { record: WAITING });
+    putPoster(found);
+    brokenNewest(found);
+    assert.equal(readEpisode(found.folder).record.rev, 1, "readEpisode itself falls back to the older record");
+    assert.deepEqual(sweepOf(t).dropped, 0);
+    assert.equal(existsSync(posterOf(found)), true, "not deleted from a record that cannot be believed");
+    const sure = video(t, "e-20261021-b2b2b2", { record: WAITING });
+    putPoster(sure);
+    assert.equal(sweepOf(t).dropped, 1, "a record that can be read for certain still deletes");
+    assert.equal(existsSync(posterOf(sure)), false);
+    assert.equal(existsSync(posterOf(found)), true);
+    t.done();
+  });
+
+  for (const [what, isWhole] of [["half-written", () => true], ["a placeholder that cannot be read", (path) => !path.endsWith("0002.json")]]) {
+    it(`the late check keeps its poster, and makes nothing, when the newest record is ${what}`, () => {
+      const t = world();
+      const found = video(t, ID1);
+      owe(t, found);
+      look(t, found);
+      assert.equal(existsSync(posterOf(found)), true);
+      rewriteFirst(found, { ...WAITING, rev: 1 });
+      brokenNewest(found);
+      t.advance(LATE_CHECK_MS);
+      look(t, found, depsOf(t, { isWhole }));
+      assert.equal(existsSync(posterOf(found)), true, "the poster is not deleted");
+      assert.notEqual(pendingOf(t, found), null, "it is looked at again later");
+      assert.ok(t.logs.some((l) => l.includes("record cannot be read now")), t.logs.join("\n"));
+      t.done();
+    });
+  }
+
+  it("makes no poster, and owes none, when the newest record (the session mark) is half-written", () => {
+    const t = world();
+    const owed = video(t, ID1);
+    owe(t, owed);
+    const fresh = video(t, "e-20261021-b2b2b2");
+    const released = video(t, "e-20261021-b3b3b3");
+    for (const found of [owed, fresh, released]) brokenNewest(found);
+    look(t, owed);
+    assert.equal(t.ffmpeg.length, 0, "ffmpeg was never started");
+    assert.equal(existsSync(join(owed.folder, "poster")), false);
+    assert.deepEqual(owePostersMissing({ episode: { root: t.root, machine: STUDIO, home: t.home }, clock: t.at, isWhole: () => true }).owed, [], "none is owed either");
+    const before = t.ffmpeg.length;
+    assert.equal(posterBeforeRelease({ p: { root: t.root, folder: released.folder, name: released.name }, record: released.record, deps: depsOf(t) }), "skipped");
+    assert.equal(t.ffmpeg.length, before);
+    assert.equal(existsSync(posterOf(released)), false);
+    t.done();
+  });
+
+  it("makes no poster while a record file of the folder is not whole on this Mac, though the older one reads", () => {
+    const t = world();
+    const found = video(t, ID1);
+    owe(t, found);
+    writeFileSync(recordFile(found.folder, 2), recordText({ ...readEpisode(found.folder).record, rev: 2 }));
+    look(t, found, depsOf(t, { isWhole: (path) => !path.endsWith("0002.json") }));
+    assert.equal(t.ffmpeg.length, 0);
+    assert.equal(existsSync(join(found.folder, "poster")), false);
+    t.done();
+  });
+});
+
+describe("I-2: the gate fails closed on what it cannot see of other episodes", () => {
+  const session = (t, id = "e-20261021-5e5e5e") => episodeAs(t, { id, name: `2026-10-21 ${id.slice(-6)} (Mac Studio)`, record: SESSION });
+  const whole = () => true;
+
+  it("arrivingFolders throws when Episodes cannot be listed, so nothing is made or deleted", () => {
+    const t = world();
+    assert.throws(() => arrivingFolders(join(t.dir, "nowhere"), { whole }), /ENOENT/);
+    t.done();
+  });
+
+  it("sets aside a folder whose record/ is empty, cannot be listed, or whose newest record cannot be read; never one with no record/ at all", () => {
+    const t = world();
+    const empty = session(t, "e-20261021-5e0001");
+    rmSync(recordFile(empty.folder, 1));
+    const closed = session(t, "e-20261021-5e0002");
+    const half = session(t, "e-20261021-5e0003");
+    brokenNewest(half);
+    const stray = join(t.root, "Episodes", "2026-10-21 stray");
+    mkdirSync(stray);
+    const sound = session(t, "e-20261021-5e0004");
+    chmodSync(join(closed.folder, "record"), 0);
+    try {
+      assert.deepEqual([...arrivingFolders(t.root, { whole })].sort(), [empty.name, closed.name, half.name].sort());
+    } finally {
+      chmodSync(join(closed.folder, "record"), 0o755);
+    }
+    assert.equal(arrivingFolders(t.root, { whole }).has(sound.name), false);
+    t.done();
+  });
+
+  it("makes no poster of a version of a session while the session's record cannot be seen, but one stray folder stops nothing", () => {
+    const t = world();
+    const s = session(t);
+    const v = video(t, ID1, { record: { versionOf: s.record.id } });
+    const ask = () => owePostersMissing({ episode: { root: t.root, machine: STUDIO, home: t.home }, clock: t.at, isWhole: whole }).owed;
+    rmSync(recordFile(s.folder, 1));
+    assert.deepEqual(ask(), [], "the session's record/ is empty");
+    writeFileSync(recordFile(s.folder, 1), recordText(s.record));
+    brokenNewest(s);
+    assert.deepEqual(ask(), [], "the session's newest record cannot be read");
+    rmSync(recordFile(s.folder, 2));
+    mkdirSync(join(t.root, "Episodes", "2026-10-21 stray"));
+    assert.deepEqual(ask(), [], "a version of a session that is read is held");
+    const plain = video(t, "e-20261021-b2b2b2");
+    assert.deepEqual(ask(), [plain.record.id], "a stray folder with no record/ stops no one else's poster");
+    assert.equal(v.record.versionOf, s.record.id);
+    t.done();
+  });
+
+  it("posterAllowed is false for a video whose chain of versions has a gap, or whose matched episode is not known", () => {
+    const t = world();
+    const gap = video(t, ID1, { record: { versionOf: "e-20261021-fafafa" } });
+    const guess = video(t, "e-20261021-b2b2b2", { record: { answer: { ...ANSWERED, match: "e-20261021-fbfbfb" } } });
+    const plain = video(t, "e-20261021-b3b3b3");
+    const links = linksOf(t.root);
+    assert.equal(posterAllowed({ folder: gap.folder, record: gap.record, links }), false, "its first version is not here");
+    assert.equal(posterAllowed({ folder: guess.folder, record: guess.record, links }), false, "the session it matched is not here");
+    assert.equal(posterAllowed({ folder: plain.folder, record: plain.record, links }), true);
+    t.done();
+  });
+});
+
+describe("I-3: a poster's check holds no lock of the episode through ffmpeg", () => {
+  it("lets the episode's lock be taken, and a reading run, while ffmpeg works", () => {
+    const t = world();
+    const found = video(t, ID1);
+    owe(t, found);
+    const taken = [];
+    look(t, found, depsOf(t, { spawnSync: (cmd, args) => {
+      mkdirSync(episodeWork(t.home, found.name), { recursive: true });
+      const got = takeEpisodeLock(lockOf(t.home, found.name), "read", () => true);
+      taken.push(got.taken);
+      if (got.taken) releaseEpisodeLock(lockOf(t.home, found.name), got.text);
+      return t.spawn(cmd, args);
+    } }));
+    assert.deepEqual(taken, [true], "the lock was free while ffmpeg ran");
+    assert.equal(readFileSync(posterOf(found), "utf8"), JPEG);
+    t.done();
+  });
+
+  it("is put off, and starts nothing, while a reading holds the episode's lock", () => {
+    const t = world();
+    const found = video(t, ID1);
+    owe(t, found);
+    mkdirSync(episodeWork(t.home, found.name), { recursive: true });
+    const took = takeEpisodeLock(lockOf(t.home, found.name), "read", () => true);
+    look(t, found);
+    assert.equal(t.ffmpeg.length, 0);
+    assert.equal(pendingOf(t, found).nextLook, t.at() + LOCK_AGAIN_MS);
+    releaseEpisodeLock(lockOf(t.home, found.name), took.text);
+    t.done();
+  });
+});
+
+describe("M-1, M-2: only a poster's own conflicted copies go, and never through a link", () => {
+  const COPY = (id) => `${id} (Jason's MacBook's conflicted copy 2026-12-19).jpg`;
+  it("leaves a linked poster/ folder and what is in it alone, in the sweep and in dropPosterFiles", () => {
+    const t = world();
+    const found = video(t, ID1, { record: WAITING });
+    const other = join(t.dir, "elsewhere");
+    mkdirSync(other);
+    writeFileSync(join(other, "x (conflicted copy 2026-12-19).key"), "mine");
+    writeFileSync(join(other, `${ID1}.jpg`), "mine too");
+    symlinkSync(other, join(found.folder, "poster"));
+    sweepOf(t);
+    dropPosterFiles(found.folder, found.record, { home: t.home, log: () => {} });
+    assert.deepEqual(readdirSync(other).sort(), [`${ID1}.jpg`, "x (conflicted copy 2026-12-19).key"]);
+    assert.equal(lstatSync(join(found.folder, "poster")).isSymbolicLink(), true);
+    t.done();
+  });
+
+  it("takes away exactly <id>.jpg's conflicted copies, 'Case Conflict' ones too, and no other file with those words", () => {
+    const t = world();
+    const found = video(t, ID1);
+    owe(t, found);
+    look(t, found);
+    const dir = join(found.folder, "poster");
+    const keep = ["notes (conflicted copy 2026-12-19).txt", "e-20261021-b9b9b9 (Case Conflict) other.key", `${ID1}.jpg.bak (conflicted copy).jpg`];
+    for (const name of [...keep, COPY("e-20261021-d1d1d1"), COPY(ID1), `${ID1} (Case Conflict).jpg`]) writeFileSync(join(dir, name), "x");
+    const lines = [];
+    // The sweep: every conflicted copy of any poster by id, whatever the video is.
+    assert.equal(sweepOf(t, { log: (line) => lines.push(line) }).dropped, 3);
+    assert.deepEqual(readdirSync(dir).sort(), [...keep, `${ID1}.jpg`].sort());
+    writeFileSync(join(dir, COPY(ID1)), "x");
+    writeFileSync(join(dir, COPY("e-20261021-d1d1d1")), "x");
+    dropPosterFiles(found.folder, found.record, { home: t.home, log: () => {} });
+    assert.deepEqual(readdirSync(dir).sort(), [...keep, COPY("e-20261021-d1d1d1")].sort(), "only this video's own copies go");
+    t.done();
+  });
+
+  it("goes on to the pending and its work folder when the poster itself cannot be removed", () => {
+    const t = world();
+    const found = video(t, ID1);
+    owe(t, found);
+    look(t, found);
+    const work = pendingOf(t, found).work;
+    const dir = join(found.folder, "poster");
+    chmodSync(dir, 0o500);
+    try {
+      assert.doesNotThrow(() => dropPosterFiles(found.folder, found.record, { home: t.home, log: () => {} }));
+    } finally {
+      chmodSync(dir, 0o755);
+    }
+    assert.equal(pendingOf(t, found), null, "the pending is put away");
+    assert.equal(existsSync(work), false);
+    t.done();
+  });
+});
+
+describe("the sweep is quiet while there is nothing to look at", () => {
+  it("says nothing when BRIMM Video's folder or Episodes is not there", () => {
+    const t = world();
+    assert.deepEqual(sweepOf(t, { episode: { root: join(t.dir, "No BRIMM Video"), home: t.home } }).lines, []);
+    rmSync(join(t.root, "Episodes"), { recursive: true });
+    assert.deepEqual(sweepOf(t).lines, []);
+    t.done();
+  });
+});
+
+describe("a poster made just before the release keeps a pending, to be put back", () => {
+  it("is looked at again 15 minutes on, and put back if Dropbox undid it", () => {
+    const t = world();
+    const found = video(t, ID1);
+    assert.equal(posterBeforeRelease({ p: { root: t.root, folder: found.folder, name: found.name }, record: found.record, deps: depsOf(t) }), "made");
+    const p = pendingOf(t, found);
+    assert.equal(p.owed, false);
+    assert.ok(existsSync(p.work), "its picture is kept");
+    rmSync(posterOf(found));
+    t.advance(LATE_CHECK_MS);
+    look(t, found);
+    assert.equal(readFileSync(posterOf(found), "utf8"), JPEG);
+    assert.equal(pendingOf(t, found), null);
+    t.done();
+  });
+});
+
+describe("a poster that could not be made says it is owed again only while it still may be", () => {
+  it("is silent about it for a video that has become a session meanwhile", () => {
+    const t = world();
+    const found = video(t, ID1);
+    owe(t, found);
+    look(t, found, depsOf(t, { spawnSync: () => {
+      rewrite(found, asSession);
+      return { status: 1 };
+    } }));
+    assert.equal(t.logs.some((l) => l.includes("owed again")), false, t.logs.join("\n"));
+    const other = video(t, "e-20261021-b2b2b2");
+    owe(t, other);
+    look(t, other, depsOf(t, { spawnSync: () => ({ status: 1 }) }));
+    assert.ok(t.logs.some((l) => l.includes("owed again")), "a video that is still allowed says it");
     t.done();
   });
 });

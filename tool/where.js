@@ -2,7 +2,7 @@
 // files (the recording, its transcript, words, cut plan, notes, Reel suggestions, the rough cut's captions and a session's teachings) are kept on
 // the Mac that took the video in, in its work folder's video/ (settings.js episodeFilesFolder), and its record says so: `local: { on: "<Mac>" }`,
 // at layout 6 (episode.js LOCAL_VERSION). Its folder in Dropbox keeps record/, final/, history/, Original files/ (a recording copied in at import,
-// and kept there once it is handed off, L3), poster/ (a video's picture, made at import) and a plan's three files. A
+// and kept there once it is handed off, L3), poster/ (a video's picture, made after her answer) and a plan's three files. A
 // file's place is its name, and `files` keeps its shape. A record without `local` keeps every file in its folder in Dropbox, as before.
 // An episode with `local` is changed only on its Mac (D3): on any other, every command that names it says ON_OTHER_MAC and changes nothing.
 // This module writes nothing, and reads nothing but whether a recording is on this Mac (recordingAt, recordingStat): it says places and builds paths. It imports only what episode.js imports already (settings.js), so that
@@ -14,7 +14,7 @@ import { episodeFilesFolder } from "./settings.js";
 
 /** The folder of an episode in Dropbox that keeps the recordings copied in at import (D6; L3: copied in at import, no longer only after the hand-off). */
 export const ORIGINALS_FOLDER = "Original files";
-/** The folder of an episode in Dropbox that keeps its video's poster, a small picture of it made at import, one file named by the video's id
+/** The folder of an episode in Dropbox that keeps its video's poster, a small picture of it made after her answer, one file named by the video's id
     (posters.js posterRel), never by a file's name. */
 export const POSTER_FOLDER = "poster";
 /** The folders of an episode's folder in Dropbox whose files stay in Dropbox on a record with `local`: its records, the hand-off's (final/), what
