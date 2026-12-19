@@ -10,6 +10,7 @@ Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cu
 - Lock: `tool/where.js` (its comments and `DROPBOX_FOLDERS`), so one lock pass, or `--lock-checked`, covers L3a and L3b in one release. No contract file and no launch agent changed.
 - One video whose record can't be read, or whose `record/` is empty, stops every new poster on that Mac, on purpose; the log says "Posters wait: …" once a run. A count on 19 Dec found none among the live Episodes' 10 folders.
 - Jason's page holds both parts: https://claude.ai/artifact/6pfPQMEACcxdNhY84kPPPB (section `posters`, decisions `l3bpr`, `postermatch`, `posterconflict`).
+- Paused 19 Dec to save credits: pick up from `docs/handoffs/2026-12-19-library-l3-finish.md`.
 - Open: Jason's word on "Poster", decisions.md's line on what goes through Dropbox, and brimm-operations' guide line at `:555` (its own small PR on `claude/posters`, merged in step); calls 10-17; then, once L3a is merged, rebase onto main, empty `pending`, run the suite, push and open the PR. Merge only on Jason's yes.
 - Follow-up, older than L3: a library row whose record has a Dropbox conflicted copy that says it is a session still shows the video's name.
 
