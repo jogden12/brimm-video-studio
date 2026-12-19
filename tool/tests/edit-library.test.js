@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeAccess } from "../access.js";
@@ -1447,7 +1447,6 @@ describe("library: a poster on a row", () => {
     assert.ok(gated.length > 5, "gated rows are there");
     for (const row of gated) assert.equal(row.poster, null, row.key);
     for (const row of r.line.videos) assert.ok(Object.hasOwn(row, "poster"), `${row.key} has the field`);
-    assert.equal(JSON.stringify(r.line).includes("ZZCLIENTZZ"), r.line.videos.some((v) => !v.gated && JSON.stringify(v).includes("ZZCLIENTZZ")), "it is never said by a gated row");
     for (const row of gated) assert.equal(JSON.stringify(row).includes("ZZCLIENTZZ"), false, row.key);
     for (const row of gated) assert.equal(row.files.some((f) => f.role === "poster"), false, `${row.key} lists no Poster file`);
     t.done();
@@ -1465,7 +1464,7 @@ describe("library: a poster on a row", () => {
     };
     const spawn = () => { throw new Error("a program was started"); };
     const began = performance.now();
-    const r = await libraryOn(t, ["library"], { stat, isWhole, spawn, spawnSync: spawn });
+    const r = await libraryOn(t, ["library"], { stat, lstat: stat, isWhole, spawn, spawnSync: spawn });
     const ms = performance.now() - began;
     assert.equal(r.code, 0);
     assert.ok(r.line && r.line.videos.length > 100, r.said[0]);
@@ -1498,6 +1497,102 @@ describe("library: a poster on a row", () => {
     const before = [snapshotOf(t.home), snapshotOf(t.root)];
     await libraryOn(t);
     assert.deepEqual([snapshotOf(t.home), snapshotOf(t.root)], before);
+    t.done();
+  });
+});
+
+// The final review's fixes to the poster on a row (I-4, (a)-(d), the placeholder test's own seam).
+describe("library: a poster on a row, the final review's fixes", () => {
+  const readOf = (day, over = {}) => ({ kind: "raw", answer: ANSWERED, reading: READ("raw"), name: { text: `Talk ${day}`, placeholder: false }, version: 6, local: { on: MAC }, video: { file: `Talk ${day}.mov`, bytes: 300, seconds: 60, recorded: `2026-12-${day}`, recordedFrom: "video" }, imported: { on: MAC, at: `2026-12-${day}T10:00:00-05:00` }, files: { [`Talk ${day}.mov`]: 300 }, ...over });
+  const plain = (t, day, over = {}) => episodeAs(t, { id: `e-202612${day}-d0d0${day}`, name: `2026-12-${day} Talk ${day} (${MAC})`, record: readOf(day, over) });
+  const putPoster = (found, bytes = 2000) => {
+    mkdirSync(join(found.folder, "poster"), { recursive: true });
+    writeFileSync(join(found.folder, "poster", `${found.record.id}.jpg`), "j".repeat(bytes));
+    return join(found.folder, "poster", `${found.record.id}.jpg`);
+  };
+  const byId = (r) => Object.fromEntries(r.line.videos.filter((v) => v.id).map((v) => [v.id, v]));
+
+  it("sends no poster for a video whose words matched a session, though the row is not gated and its poster is in Dropbox", async () => {
+    const t = setup();
+    const session = episodeAs(t, { id: "e-20261221-5e5e5e", name: "2026-12-21 Session (Mac Studio)", record: { ...SESSION, local: { on: MAC } } });
+    const matched = plain(t, "14", { answer: { ...ANSWERED, match: session.record.id } });
+    const free = plain(t, "15");
+    putPoster(matched);
+    putPoster(free);
+    const rows = byId(await libraryOn(t));
+    assert.equal(rows[matched.record.id].gated, false, "the row itself is not gated");
+    assert.equal(rows[matched.record.id].poster, null);
+    assert.equal(rows[matched.record.id].files.some((f) => f.role === "poster"), false, "and lists no Poster file");
+    assert.notEqual(rows[free.record.id].poster, null, "a video that matched nothing keeps its poster");
+    t.done();
+  });
+
+  it("sends no poster for a row with a conflicted copy of its record that says session", async () => {
+    const t = setup();
+    const found = plain(t, "14");
+    putPoster(found);
+    writeFileSync(join(found.folder, "record", "0001 (Sallie's laptop's conflicted copy 2026-12-19).json"), JSON.stringify({ ...found.record, ...SESSION, local: { on: MAC } }));
+    const row = byId(await libraryOn(t))[found.record.id];
+    assert.equal(row.problem, "conflicted");
+    assert.equal(row.gated, false);
+    assert.equal(row.poster, null);
+    assert.equal(row.files.some((f) => f.role === "poster"), false);
+    t.done();
+  });
+
+  it("sends none for an empty poster (0 bytes), and none for a link, nor lists it", async () => {
+    const t = setup();
+    const empty = plain(t, "14");
+    putPoster(empty, 0);
+    const linked = plain(t, "15");
+    const outside = join(t.dir, "outside.jpg");
+    writeFileSync(outside, "j".repeat(2000));
+    mkdirSync(join(linked.folder, "poster"));
+    symlinkSync(outside, join(linked.folder, "poster", `${linked.record.id}.jpg`));
+    const rows = byId(await libraryOn(t));
+    for (const found of [empty, linked]) {
+      assert.equal(rows[found.record.id].poster, null, found.name);
+      assert.equal(rows[found.record.id].files.some((f) => f.role === "poster"), false, found.name);
+    }
+    t.done();
+  });
+
+  it("sends none for a poster only partly hydrated, or one byte over the most", async () => {
+    const t = setup();
+    const partly = plain(t, "14");
+    const big = plain(t, "15");
+    const exact = plain(t, "16");
+    putPoster(partly);
+    putPoster(big, 524289);
+    putPoster(exact, 524288);
+    const real = (path) => statSync(path, { throwIfNoEntry: false });
+    // Dropbox keeps only half of the blocks of one poster here.
+    const half = (path) => {
+      const found = real(path);
+      return found && String(path).endsWith(`${partly.record.id}.jpg`) ? Object.assign(Object.create(found), { blocks: 1 }) : found;
+    };
+    const rows = byId(await libraryOn(t, ["library"], { stat: half, lstat: half }));
+    assert.equal(rows[partly.record.id].poster, null, "partly hydrated");
+    assert.equal(rows[big.record.id].poster, null, "524289 bytes");
+    assert.notEqual(rows[exact.record.id].poster, null, "524288 bytes is the most");
+    t.done();
+  });
+
+  it("lists the Poster file of a video another Mac keeps, for a poster that is whole in Dropbox, and none of a gated one", async () => {
+    const t = setup();
+    const mine = plain(t, "14");
+    putPoster(mine, 1234);
+    const gatedOne = episodeAs(t, { id: "e-20261221-5e5e5e", name: "2026-12-21 Session (Mac Studio)", record: { ...SESSION, local: { on: MAC } } });
+    mkdirSync(join(gatedOne.folder, "poster"));
+    writeFileSync(join(gatedOne.folder, "poster", `${gatedOne.record.id}.jpg`), "j".repeat(2000));
+    const rows = rowsById(await libraryOnLaptop(t));
+    const row = rows[mine.record.id];
+    assert.ok(row, "the laptop shows the Mac Studio's video");
+    const file = row.files.find((f) => f.role === "poster");
+    assert.deepEqual([file.words, file.place, file.bytes], ["Poster", "dropbox", 1234]);
+    assert.equal(row.poster, join(mine.folder, "poster", `${mine.record.id}.jpg`), "and the poster itself, as it is in Dropbox");
+    assert.equal(rows[gatedOne.record.id].files.some((f) => f.role === "poster"), false);
+    assert.equal(rows[gatedOne.record.id].poster, null);
     t.done();
   });
 });

@@ -90,9 +90,8 @@ import { isSeenLine, isZoomName, namesOf, sessionLabel, sizeText, spokenMac, unl
 import { FOLDER_NAME, OTHER_PLACES, REVEAL_ROLES, STAGES as LIBRARY_STAGES, VIEWS as LIBRARY_VIEWS, WORDS as LIBRARY_WORDS, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, isSessionRecord, kindWords, lineDetail, lineOf, linePlace, macViewId, macViews, nameOf, notesOf, opsOf, orderRows, otherMacStage, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "./library.js";
 import { aboutLeft, progressFolder, readRates, reporter } from "./progress.js";
 import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, listsOriginal, nameIn } from "./originals.js";
-import { dropPosters, owePoster } from "./posters.js";
+import { dropPosters, owePoster, posterPath } from "./posters.js";
 import { spawnDetached, startDetached, startWhenReady, runDetached, runningCommand, runningRun, readResult, takeEpisodeLock, releaseEpisodeLock } from "./detached.js";
-import { posterPath } from "./posters.js";
 import { cloneIn, isWhole, onSameDisk, readThrough, replaceIn, textWriter, LATE_CHECK_MS } from "./dropbox.js";
 import { fileSafe, timelineFile } from "./names.js";
 import { REELS_FILE, readReels, reelsText, uncropped, notMadeWords } from "./reel-candidates.js";
@@ -565,6 +564,8 @@ export function contextFor(deps = {}) {
     now: deps.now || Date.now,
     statfs: deps.statfs || statfsSync,
     stat: deps.stat || ((path) => statSync(path, { throwIfNoEntry: false })),
+    // A look that is never through a link: a poster is never read through one (posterStatOf).
+    lstat: deps.lstat || ((path) => lstatSync(path, { throwIfNoEntry: false })),
     alive: deps.alive || isRunning,
     isWhole: deps.isWhole || ((path) => isWhole(path)),
     start: deps.start || startProgram,
@@ -5728,14 +5729,18 @@ async function answerKind(ctx, found, plan, began) {
     ctx.hidden.keep.length = 0;
   }
   // Its poster is owed, when the video is kept on this Mac and its poster may be made (posters.js; spec 5.10): the launch agent makes it from this Mac's own copy.
-  // Not for a session, and never at import. Named in the log by its label alone. A failure costs only the poster.
-  try {
-    const answered = readEpisode(found.folder).record;
-    if (answered && owePoster(ctx, { folder: found.folder, name: found.name, record: answered }).owed) askAgent(ctx, nameIn(answered));
-  } catch (e) {
-    // The next run's start owes it.
-  }
+  // Not for a session, and never at import. It is owed after Claude's reading and the working copy have been started, never before: the agent's check takes none of the
+  // episode's locks, but the answer comes first. Named in the log by its label alone. A failure costs only the poster, and is logged by the label.
+  const oweThePoster = () => {
+    try {
+      const answered = readEpisode(found.folder).record;
+      if (answered && owePoster(ctx, { folder: found.folder, name: found.name, record: answered }).owed) askAgent(ctx, nameIn(answered));
+    } catch (e) {
+      logTo(ctx.home)(`${nameIn(next)}: its poster could not be noted to be made (${(e && e.code) || "an error"}). The launch agent notes it at its next run.`);
+    }
+  };
   if (ctx.settings.readings === false) {
+    oweThePoster();
     say(`${name}: answered. Readings are off on this Mac: ask Jason.`);
     return 0;
   }
@@ -5747,6 +5752,7 @@ async function answerKind(ctx, found, plan, began) {
   }
   const running = runningCommand(ctx.home, found.name, ctx.alive);
   if (running) {
+    oweThePoster();
     say(`${name}: answered, but ${running} is running for it, so Claude's reading was not started. Say your answer again with --again when it has finished.`);
     return 1;
   }
@@ -5759,6 +5765,7 @@ async function answerKind(ctx, found, plan, began) {
   // late check of the video is still to come: its run waits for that itself (waitForImport). A video not here yet is made into one by
   // `app`, which asks for it when it is not there.
   if (copyWanted(ctx, stored, wrote.record) && ((keptOnAMac(wrote.record) && onOtherMac(ctx, wrote.record) === "" ? existsSync(recordingAt(ctx, { folder: found.folder, record: wrote.record })) : ctx.isWhole(recordingAt(ctx, { folder: found.folder, record: wrote.record }))))) requestWorkCopy(ctx, { folder: found.name });
+  oweThePoster();
   if (holdsUntil !== null) {
     // When its rough cut is ready too, as the guide says it (guideReading), once this Mac has measured the speeds of Claude's call and of
     // the rough cut.
@@ -7244,7 +7251,7 @@ export function guidePass(ctx, { note = true, whole = false } = {}) {
     const facts = { ...guideFacts(ctx, e, links, rates, notes, downloads, footageIn), kitReady };
     // A plan that has a part which shows a client says, after its step, which are waiting for the client's agreement.
     const waiting = facts.planned && Array.isArray(facts.planned.waiting) ? facts.planned.waiting.map((label) => `${label} shows a client: it stays out until you say "the client agreed".`) : [];
-    const item = { facts, next: nextFor(facts, notes, ctx.now()), folder: e.folder, record: r, held: Boolean(e.held), unsure: Boolean(e.unsure), also: [...waiting, ...(facts.checking ? [`${checkSentence(facts.checking)} ${ON_THE_CHECK}`] : []), ...(problemOf.has(r.id) ? [ORIGINALS_PROBLEM(facts.name)] : [])] };
+    const item = { facts, next: nextFor(facts, notes, ctx.now()), folder: e.folder, record: r, held: Boolean(e.held), unsure: Boolean(e.unsure), matched: matchedSession(links, r, { folder: e.folder }), also: [...waiting, ...(facts.checking ? [`${checkSentence(facts.checking)} ${ON_THE_CHECK}`] : []), ...(problemOf.has(r.id) ? [ORIGINALS_PROBLEM(facts.name)] : [])] };
     items.push(item);
     episodeOf.set(item, e);
   }
@@ -7361,8 +7368,9 @@ function libraryRow(ctx, item, { notes, now, folders, downloads, partsOf = new M
   const { kind, seconds, bytes } = drop ? { kind: null, seconds: null, bytes: null } : videoFieldsOf(record);
   const rule = LIBRARY_STAGES[id];
   const folder = drop ? "" : basename(item.folder);
-  // A poster is sent only for a video that is certainly no session: not gated (which an `unsure` row is), no drop file.
-  const posterAt = !drop && !gated ? posterStatOf(ctx, item.folder, record) : null;
+  // A poster is sent only for a video that is certainly no session, by the poster's own gate (posters.js posterAllowed, as far as a row can ask it): not gated (which an
+  // `unsure` row is), no drop file, its words matched no session (`matched`), and no conflicted copy of its record that may say it is one.
+  const posterAt = !drop && !gated && item.matched !== true && id !== "conflicted" ? posterStatOf(ctx, item.folder, record) : null;
   const details = drop ? NO_DETAILS : otherMac ? otherMacDetails({ facts, gated, label: name, posterAt }, record, otherMac) : libraryDetails(ctx, { name: folder, folder: item.folder, facts, gated, label: name, posterAt }, record, { notes, downloads });
   let lead = "";
   if (rule.button && rule.button.lead) {
@@ -7411,12 +7419,17 @@ function libraryRow(ctx, item, { notes, now, folders, downloads, partsOf = new M
 /** The most a poster's file may weigh for the row to send it (plan L3, Task 14): posters are 288 pixels wide. */
 const POSTER_MOST_BYTES = 524288;
 
-/** The stat of the poster of `record`, the video of the episode in `folder`, when there is one: a plain file, from a video that is no gated row's
-    (the caller asks). A stat alone (ctx.stat), never a read, a spawn or isWhole, which would ask Dropbox about a placeholder. Else null. */
+/** The stat of the poster of `record`, the video of the episode in `folder`, when there is one: a plain file, never a link (a look that does not follow one, ctx.lstat),
+    from a video that is no gated row's (the caller asks). A stat alone, never a read, a spawn or isWhole, which would ask Dropbox about a placeholder. Else null. */
 function posterStatOf(ctx, folder, record) {
   if (!folder || !record || typeof record !== "object" || typeof record.id !== "string" || !record.video) return null;
-  const found = statOrNull(ctx, posterPath(folder, record));
-  return found && typeof found.isFile === "function" && found.isFile() && Number.isFinite(found.size) ? found : null;
+  let found = null;
+  try {
+    found = ctx.lstat(posterPath(folder, record)) || null;
+  } catch {
+    found = null;
+  }
+  return found && typeof found.isFile === "function" && found.isFile() && !(typeof found.isSymbolicLink === "function" && found.isSymbolicLink()) && Number.isFinite(found.size) && found.size > 0 ? found : null;
 }
 
 /** Whether a poster's stat says the picture is here, whole: its blocks cover its size (a placeholder has none) and it is small. */

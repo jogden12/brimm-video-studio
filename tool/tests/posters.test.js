@@ -554,6 +554,28 @@ describe("answering a video as a kind owes its poster", () => {
     assert.ok(t.kicks.includes("kickstart"));
     t.done();
   });
+  it("starts Claude's reading first, and owes the poster and asks the agent after it", async () => {
+    const t = setup();
+    const found = waitingHere(t);
+    const order = [];
+    const said = [];
+    const code = await editMain(ARGS("finished"), { ...t.ctx.deps, say: (line) => said.push(line), start: (cmd, args) => order.push(`start ${args[1]}`), kickstart: () => order.push("kick") });
+    assert.equal(code, 0, said.join("\n"));
+    assert.deepEqual(order, ["start read", "kick"], "the reading is started before the agent is kicked");
+    assert.notEqual(readPendingAt(t.home, `poster/${found.record.id}.json`), null);
+    t.done();
+  });
+  it("owes the poster when readings are off on this Mac, as before", async () => {
+    const t = setup();
+    const found = waitingHere(t);
+    const said = [];
+    const code = await editMain(ARGS("finished"), { ...t.ctx.deps, say: (line) => said.push(line), settings: { ...t.ctx.settings, readings: false } });
+    assert.equal(code, 0, said.join("\n"));
+    assert.ok(said.some((l) => l.includes("Readings are off")), said.join("\n"));
+    assert.notEqual(readPendingAt(t.home, `poster/${found.record.id}.json`), null);
+    assert.ok(t.kicks.includes("kickstart"));
+    t.done();
+  });
   it("owes none for a session", async () => {
     const t = setup();
     const found = waitingHere(t);
