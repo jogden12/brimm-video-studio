@@ -250,11 +250,37 @@ describe("dropPosters", () => {
 });
 
 describe("what the sweep and the mark take out of Dropbox", () => {
-  it("removes nothing in Dropbox but poster files", () => {
+  it("removes nothing in Dropbox but the exact poster files, and a conflicted copy of a poster, when it runs by itself", async () => {
+    const t = world();
+    const marked = video(t, ID1);
+    const swept = video(t, "e-20261021-c1c1c1", { record: { label: "Video of 21 Oct, 11:00 (Mac Studio)", kind: null, answer: { state: "needs your answer", guess: "raw", seen: "wide, 2:00", came: "camera", match: null } } });
+    const kept = video(t, "e-20261021-d1d1d1", { record: { label: "Video of 21 Oct, 12:00 (Mac Studio)" } });
+    for (const one of [marked, swept, kept]) posterWritten(one);
+    const copy = (one) => `${one.record.id} (Jason's MacBook's conflicted copy 2026-12-19).jpg`;
+    // Files that are not a poster, in every folder a poster may sit beside: none of them may be taken out.
+    for (const one of [marked, swept, kept]) {
+      writeFileSync(join(one.folder, "poster", "notes.txt"), "mine");
+      writeFileSync(join(one.folder, "poster", "ZZCLIENTZZ.key"), "mine");
+      writeFileSync(join(one.folder, "poster", copy(one)), "copy");
+    }
+    // Beside the poster/ folders: a file of the record folder, which nothing here may take out.
+    const recordFileOf = join(kept.folder, "record", "0001.json");
+    const recordBefore = readFileSync(recordFileOf, "utf8");
+    const before = removed.length;
+    sweep(t);
+    const r = await run(t, "kind", marked.record.label, "session", "--private", "yes", "--again");
+    assert.equal(r.code, 0, r.text);
     watching = false;
-    const inDropbox = removed.filter((path) => path.includes(`${sep}Episodes${sep}`));
+    const inDropbox = removed.slice(before).filter((path) => path.includes(`${sep}Episodes${sep}`));
     watching = true;
-    assert.ok(inDropbox.length > 0, "the tests above took posters out");
-    for (const path of inDropbox) assert.match(path, new RegExp(`${sep}Episodes${sep}[^${sep}]+${sep}poster${sep}[^${sep}]+$`), path);
+    const expected = [
+      posterOf(marked), join(marked.folder, "poster", copy(marked)),
+      posterOf(swept), join(swept.folder, "poster", copy(swept)), join(kept.folder, "poster", copy(kept))
+    ];
+    assert.deepEqual([...new Set(inDropbox)].sort(), expected.sort(), "exactly the posters and conflicted copies of posters that were meant to go");
+    assert.equal(existsSync(posterOf(kept)), true, "a poster of a video that is no session is kept");
+    assert.equal(readFileSync(recordFileOf, "utf8"), recordBefore);
+    for (const one of [marked, swept, kept]) assert.equal(readFileSync(join(one.folder, "poster", "notes.txt"), "utf8"), "mine");
+    done(t);
   });
 });

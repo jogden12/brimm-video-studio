@@ -7,10 +7,10 @@ import ImageIO
 
 /// What `st_flags` says of a file whose contents are in the cloud only (SF_DATALESS).
 private let datalessFlag: UInt32 = 0x4000_0000
-/// The most a poster file may weigh to be read (posters are 288 pixels wide; Node sends none above this either).
-private let mostBytes = 2_000_000
-/// The longest side of the picture kept: twice the tile's 72 points, rounded up for a sharp one.
-private let thumbnailPixels = 176
+/// The most a poster file may weigh to be read (posters are 288 pixels wide; Node sends none above this either: edit.js POSTER_MOST_BYTES).
+private let mostBytes = 524_288
+/// The longest side of the picture kept: a poster's own 288 pixels, which for an upright clip leaves 162 across, a little over twice the tile's 72 points.
+private let thumbnailPixels = 288
 /// How long a poster's answer, a picture or none, stands before its file is looked at again.
 private let looksAgain: TimeInterval = 30
 

@@ -8,7 +8,8 @@
 // to <TMPDIR>/brimm-fake-engine/library-ran/ran.jsonl, beside the scenario's folder, which with the two folders is all it writes. It
 // opens, moves and reads no video, and never looks at this Mac's settings or folders. Every word it says is the library's own
 // (tool/library.js), copied, and a test holds the two to each other. Every list's `watch` is the scenario's folder, which holds only
-// `scenario` and `picture`, so a scenario written while the window is open shows at once; ran.jsonl is kept out of it so that a run never
+// `scenario` and `picture` and, in the posters scenario, the poster files it writes once under it (episode-<id>/poster/<id>.jpg, for its one video that has one
+// and for two gated videos, whose files the window must still not draw), so a scenario written while the window is open shows at once; ran.jsonl is kept out of it so that a run never
 // starts another look, and nothing the window makes (its pictures) may be written into it, for the same reason. `picture` in that folder
 // ("light" or "dark") asks the window's picture hook for a picture of the scenario; this stand-in does not read it.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";

@@ -1685,7 +1685,14 @@ describe("a poster on a row", { skip: noChecker }, () => {
   it("never holds a poster's path among the words a row may draw or copy", () => {
     const made = world();
     const answer = shown(made.line);
-    for (const row of answer.rows) for (const word of row.words) assert.equal(word.includes("poster"), false, word);
+    for (const row of answer.rows) {
+      for (const word of row.words) {
+        assert.equal(word.includes("poster"), false, word);
+        assert.equal(word.includes(made.root), false, `a word holds the world's root: ${word}`);
+        assert.equal(word.includes(made.episodes), false, `a word holds the Episodes folder: ${word}`);
+      }
+    }
+    assert.ok(answer.rows.some((row) => row.words.length > 0), "the rows have words to check");
   });
 
   it("draws the poster in the 72 × 44 tile, cut square and skipped by a screen reader, reads it off the main thread without following a link, and never when it is dataless", () => {
@@ -1693,5 +1700,8 @@ describe("a poster on a row", { skip: noChecker }, () => {
     assert.match(views, /Image\(nsImage: poster\)\.resizable\(\)\.scaledToFill\(\)\.frame\(width: 72, height: 44\)\.clipped\(\)\.accessibilityHidden\(true\)/);
     const images = readFileSync(join(dirname(LIBRARY_SWIFT), "PosterImages.swift"), "utf8");
     for (const want of ["O_NOFOLLOW", "0x4000_0000", "CGImageSourceCreateThumbnailAtIndex", "queue.async", "final class PosterImages: ObservableObject"]) assert.ok(images.includes(want), want);
+    // The most a poster may weigh is Node's (edit.js POSTER_MOST_BYTES), and the longest side kept is the poster's own, so that an upright clip fills a 72 × 44 tile at twice its size.
+    assert.match(images, /private let mostBytes = 524_288\b/);
+    assert.match(images, /private let thumbnailPixels = 288\b/);
   });
 });
