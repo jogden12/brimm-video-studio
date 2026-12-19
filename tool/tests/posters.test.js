@@ -697,6 +697,39 @@ describe("I-2: the gate fails closed on what it cannot see of other episodes", (
     t.done();
   });
 
+  it("sets aside a folder with a conflicted copy of a record that cannot be read, or whose newest record a newer Studio wrote; not one whose copy reads", () => {
+    const t = world();
+    const copyOf = (found) => join(found.folder, "record", "0001 (Sallie's laptop's conflicted copy 2026-10-21).json");
+    const cut = session(t, "e-20261021-5e0001");
+    writeFileSync(copyOf(cut), recordText(cut.record).slice(0, 60));
+    const newer = session(t, "e-20261021-5e0002");
+    writeFileSync(recordFile(newer.folder, 2), JSON.stringify({ ...newer.record, rev: 2, version: 99 }));
+    const reads = session(t, "e-20261021-5e0003");
+    writeFileSync(copyOf(reads), recordText(reads.record));
+    assert.deepEqual([...arrivingFolders(t.root, { whole })].sort(), [cut.name, newer.name].sort());
+    t.done();
+  });
+
+  it("says once a run, with a count and no name, why posters wait, and says nothing when none is refused for it", () => {
+    const t = world();
+    const owing = () => owePostersMissing({ episode: { root: t.root, machine: STUDIO, home: t.home }, clock: t.at, log: (line) => t.logs.push(line), isWhole: whole }).owed;
+    video(t, ID1);
+    video(t, "e-20261021-b2b2b2");
+    const bad = [session(t, "e-20261021-5e0001"), session(t, "e-20261021-5e0002")];
+    for (const one of bad) brokenNewest(one);
+    assert.deepEqual(owing(), []);
+    assert.deepEqual(t.logs, ["Posters wait: the records of 2 episodes cannot be read whole on this Mac."]);
+    rmSync(recordFile(bad[0].folder, 2));
+    t.logs.length = 0;
+    assert.deepEqual(owing(), []);
+    assert.deepEqual(t.logs, ["Posters wait: the records of 1 episode cannot be read whole on this Mac."]);
+    rmSync(recordFile(bad[1].folder, 2));
+    t.logs.length = 0;
+    assert.equal(owing().length, 2);
+    assert.equal(t.logs.some((line) => line.startsWith("Posters wait")), false);
+    t.done();
+  });
+
   it("makes no poster of a version of a session while the session's record cannot be seen, but one stray folder stops nothing", () => {
     const t = world();
     const s = session(t);
@@ -827,6 +860,20 @@ describe("the sweep is quiet while there is nothing to look at", () => {
 });
 
 describe("a poster made just before the release keeps a pending, to be put back", () => {
+  it("is taken away at once, with its pending, when the video is marked a session while it is put in", () => {
+    const t = world();
+    const found = video(t, ID1);
+    const deps = depsOf(t, { clone: (from, to) => {
+      t.ctx.deps.clone(from, to);
+      rewrite(found, asSession);
+    } });
+    posterBeforeRelease({ p: { root: t.root, folder: found.folder, name: found.name }, record: found.record, deps });
+    assert.equal(t.ffmpeg.length, 1, "it was made");
+    assert.equal(existsSync(posterOf(found)), false);
+    assert.equal(pendingOf(t, found), null);
+    t.done();
+  });
+
   it("is looked at again 15 minutes on, and put back if Dropbox undid it", () => {
     const t = world();
     const found = video(t, ID1);

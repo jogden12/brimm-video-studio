@@ -1540,6 +1540,24 @@ describe("library: a poster on a row, the final review's fixes", () => {
     t.done();
   });
 
+  it("sends no poster where the poster's own gate would refuse one: a newest record cut off, an earlier version that is not here, and a match that is not here", async () => {
+    const t = setup();
+    const cut = plain(t, "14");
+    writeFileSync(join(cut.folder, "record", "0002.json"), JSON.stringify({ ...cut.record, rev: 2, ...SESSION }).slice(0, 120));
+    const gap = plain(t, "15", { versionOf: "e-20261201-fafafa" });
+    const guess = plain(t, "16", { answer: { ...ANSWERED, match: "e-20261201-fbfbfb" } });
+    const free = plain(t, "17");
+    for (const one of [cut, gap, guess, free]) putPoster(one);
+    const rows = byId(await libraryOn(t));
+    for (const [why, one] of [["cut off", cut], ["a gap", gap], ["an unknown match", guess]]) {
+      assert.ok(rows[one.record.id], why);
+      assert.equal(rows[one.record.id].poster, null, why);
+      assert.equal(rows[one.record.id].files.some((f) => f.role === "poster"), false, why);
+    }
+    assert.notEqual(rows[free.record.id].poster, null);
+    t.done();
+  });
+
   it("sends none for an empty poster (0 bytes), and none for a link, nor lists it", async () => {
     const t = setup();
     const empty = plain(t, "14");

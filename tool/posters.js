@@ -23,7 +23,7 @@ import { postOriginalsWaitIfDue } from "./access.js";
 import { runningCommand } from "./detached.js";
 import { cloneIn, isWhole, replaceIn } from "./dropbox.js";
 import { readWordSync, wordCurrent } from "./dropbox-word.js";
-import { RECORD_DIR, conflictedOf, isPart, readEpisode, recordNumbers } from "./episode.js";
+import { RECORD_DIR, conflictedOf, isPart, readEpisode, recordCopies, recordNumbers } from "./episode.js";
 import { LOCK_AGAIN_MS, WAIT_LOOK_FOR_MS, WAIT_LOOK_MS, logTo, readPendingAt, removePending, ruleOpts, writePending } from "./filing.js";
 import { recordFilesIn, sessionHoldOf } from "./duplicates.js";
 import { gated } from "./gate.js";
@@ -58,7 +58,13 @@ export function posterAllowed({ folder, record, links }) {
   if (record.answer && record.answer.came === "sound") return false;
   const hold = sessionHoldOf({ records: [record], newer: null, folder, linked: () => links });
   if (isLibraryGated(record, { held: hold.held || hold.unsure, part: isPart(record) })) return false;
-  // Fail closed on what cannot be seen: a version whose earlier versions are not all here, and a match with an episode that is not here, may be a session's.
+  return noSessionSeen({ folder, record, links });
+}
+
+/** Whether nothing says that `record`, the video of the episode in `folder`, may be a session's beyond the library's own hold rule: its words matched none, and nothing it
+    names is missing. Fails closed on what cannot be seen: a version whose earlier versions are not all here, and a match with an episode that is not here, may be a session's.
+    The library's row asks it too (edit.js guidePass), so that a poster the gate would refuse is never shown. */
+export function noSessionSeen({ folder, record, links }) {
   if (links.gapOf(record, folder)) return false;
   const match = record.answer && typeof record.answer === "object" ? record.answer.match : null;
   if (typeof match === "string" && match !== record.id && !links.find(match)) return false;
@@ -66,7 +72,7 @@ export function posterAllowed({ folder, record, links }) {
 }
 
 /** Whether the folder of an episode may hold something Studio cannot see: a record/ that cannot be listed or has no record file in it yet, a record file `whole` says is not
-    whole on this Mac, or a newest record that cannot be read (numbered above the one read). A folder with no record/ at all is none: it is a stray folder, and says nothing. */
+    whole on this Mac, a conflicted copy of a record that cannot be read, or a newest record that cannot be believed (originals.js recordReadable). A folder with no record/ at all is none: it is a stray folder, and says nothing. */
 function setAside(folder, whole) {
   try {
     readdirSync(join(folder, RECORD_DIR));
@@ -75,8 +81,9 @@ function setAside(folder, whole) {
   }
   const files = recordFilesIn(folder);
   if (files.length === 0 || !files.every((file) => whole(file))) return true;
-  const read = readEpisode(folder, { pastCopies: true });
-  return !read.record || (recordNumbers(folder)[0] || 0) > read.record.rev;
+  // A conflicted copy that cannot be read (recordCopies drops it) may say the video is a session.
+  if (recordCopies(folder).length < files.length - recordNumbers(folder).length) return true;
+  return !recordReadable(folder, readEpisode(folder, { pastCopies: true }));
 }
 
 /** The names of the folders in Episodes of `root` that a pass over Episodes sets aside and reads nothing of (finish.js linksOf `skip`), since reading one would bring it down, or
@@ -212,6 +219,8 @@ export function owePostersMissing({ episode: { root, machine, home }, clock = Da
     return { owed };
   }
   let links = null;
+  let aside = new Set();
+  let waits = false;
   for (const name of names) {
     if (name.startsWith(".")) continue;
     try {
@@ -229,14 +238,20 @@ export function owePostersMissing({ episode: { root, machine, home }, clock = Da
       if (!believed(folder, read, whole)) continue;
       if (links === null) {
         try {
-          links = linksOf(root, { skip: arrivingFolders(root, { whole }) });
+          aside = arrivingFolders(root, { whole });
+          links = linksOf(root, { skip: aside });
         } catch (e) {
           // Episodes cannot be listed: nothing is owed now, and the next run looks again.
           log(`Posters owed to Dropbox could not be looked for (${code(e)}). The launch agent looks again at its next run.`);
           return { owed };
         }
       }
-      if (!posterAllowed({ folder, record, links })) continue;
+      if (!posterAllowed({ folder, record, links })) {
+        // One folder whose record cannot be seen refuses every video's poster, so it is said: once a run, by a count alone, since a folder's name may be a client's.
+        if (aside.size > 0 && !waits) log(`Posters wait: the records of ${aside.size} ${aside.size === 1 ? "episode" : "episodes"} cannot be read whole on this Mac.`);
+        waits = waits || aside.size > 0;
+        continue;
+      }
       writePending(home, owedPoster({ root, machine, now: clock }, { folder, name, record }));
       owed.push(record.id);
       log(`${nameIn(record)}: its poster is noted to be made.`);

@@ -107,10 +107,11 @@ describe("posters wait for imports, one a pass, and every one owed is still made
           order.push(`import ${name}`);
           tick();
           tick();
+          order.push("import done");
           return { ok: true, name };
         }
       });
-      assert.deepEqual(order, ["import B.mov", "ffmpeg", "ffmpeg", "ffmpeg"], r.logs.join("|"));
+      assert.deepEqual(order, ["import B.mov", "import done", "ffmpeg", "ffmpeg", "ffmpeg"], r.logs.join("|"));
       for (const one of found) assert.equal(existsSync(posterOf(one)), true, one.name);
     } finally {
       w.done();
