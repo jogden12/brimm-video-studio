@@ -15,7 +15,7 @@ import { check, checkerPath, noChecker } from "./studio-app-check.js";
 const LIBRARY = fileURLToPath(new URL("../studio-app/dev/fake-library.mjs", import.meta.url));
 const SETTINGS = fileURLToPath(new URL("../studio-app/dev/fake-settings.mjs", import.meta.url));
 
-const SCENARIOS = ["empty", "layout-a", "gated", "three-hundred", "dropbox-gone", "arriving", "error", "other-mac", "update-ready", "dev"];
+const SCENARIOS = ["empty", "layout-a", "gated", "three-hundred", "dropbox-gone", "arriving", "error", "other-mac", "update-ready", "dev", "posters"];
 /** The scenarios whose `library` line is Node's error line rather than a list. */
 const ERRORS = ["dropbox-gone", "error"];
 const LISTS = SCENARIOS.filter((s) => !ERRORS.includes(s));
@@ -287,12 +287,45 @@ describe("the stand-in library", () => {
   });
 
   it("holds no path in any word outside watch", () => {
-    // Only `watch` may hold a path (global constraints): every other string of every line, the gated scenario's hidden fields too.
-    const strings = (value) => (typeof value === "string" ? [value] : value && typeof value === "object" ? Object.values(value).flatMap(strings) : []);
+    // Only `watch` and a row's `poster` (Task 14's path, which the window never draws) may hold a path (global constraints): every other
+    // string of every line, the gated scenario's hidden fields too.
+    const strings = (value) =>
+      typeof value === "string" ? [value] : value && typeof value === "object" ? Object.entries(value).filter(([key]) => key !== "poster").flatMap(([, v]) => strings(v)) : [];
     for (const scenario of SCENARIOS) {
       const { watch, ...rest } = libraryIn(scenario);
       for (const words of strings(rest)) assert.ok(!words.includes("/"), `${scenario}: ${words}`);
     }
+  });
+
+  it("the posters scenario sends a poster for its one row that is not gated, and none for a gated row whose file is there too", () => {
+    const temp = tempWith("posters");
+    const line = lineOf(temp, "library").json;
+    const [folder] = line.watch;
+    assert.equal(folder, scenarioFolder(temp));
+    const sent = line.videos.filter((row) => row.poster !== null);
+    assert.equal(sent.length, 1);
+    const [row] = sent;
+    assert.equal(row.gated, false);
+    assert.ok(row.poster.startsWith(`${folder}/`), "its poster is under the folder the line watches");
+    assert.ok(row.poster.endsWith(`/poster/${row.id}.jpg`));
+    const bytes = readFileSync(row.poster);
+    assert.deepEqual([...bytes.subarray(0, 2)], [0xff, 0xd8], "a JPEG");
+    assert.ok(bytes.length < 2000, "a small one");
+    // A gated row has its poster file there too, and Node sends none, as it sends none for a row it gates.
+    const gated = line.videos.filter((r) => r.gated);
+    assert.ok(gated.length >= 1);
+    for (const r of gated) {
+      assert.equal(r.poster, null, r.key);
+      assert.ok(listing(temp).some((path) => path.endsWith(`/poster/${r.id}.jpg`)), `${r.key} has a poster file`);
+    }
+    // Every other scenario sends the field, and none.
+    for (const scenario of LISTS.filter((s) => s !== "posters")) {
+      for (const r of libraryIn(scenario).videos) assert.equal(r.poster ?? null, null, `${scenario} ${r.key}`);
+    }
+    // A second look makes nothing new, so a watch on the folder is not woken again and again.
+    const before = listing(temp);
+    lineOf(temp, "library");
+    assert.deepEqual(listing(temp).filter((path) => !before.includes(path)), []);
   });
 
   it("it writes only inside its own folder", () => {
@@ -406,6 +439,21 @@ describe("the stand-in library and the window", { skip: noChecker }, () => {
     const { stdout, json } = shown(textIn("gated"));
     assert.ok(json.rows.length >= 4);
     assert.equal(stdout.includes(SENTINEL), false, stdout);
+  });
+
+  it("the window draws the posters scenario's one poster, and the plain tile for a gated row with a poster file", () => {
+    const temp = tempWith("posters");
+    const line = lineOf(temp, "library");
+    const { json, stdout } = shown(line.text);
+    const names = line.json.videos.map((r) => (r.poster ? "yes" : "no"));
+    assert.deepEqual(json.rows.map((r) => r.poster), names);
+    assert.equal(names.filter((n) => n === "yes").length, 1);
+    assert.equal(stdout.includes(scenarioFolder(temp)), false, "the window's answer holds no path");
+    // The same line with the poster made a gated row's own is refused.
+    const bent = JSON.parse(line.text);
+    const gated = bent.videos.find((r) => r.gated);
+    gated.poster = join(scenarioFolder(temp), "episode", "poster", `${gated.id}.jpg`);
+    assert.deepEqual(shown(JSON.stringify(bent)).json.rows.map((r) => r.poster), names);
   });
 
   it("the window's own gate hides a gated row's HyperFrames and Reel Kit sections and its Show in Finder, were Node to send them", () => {
