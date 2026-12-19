@@ -3102,6 +3102,14 @@ describe("an episode filed on a Mac with a drop folder of its own (Phase 3, L3)"
       assert.deepEqual(namesOf(join(t.episodes, FOLDER)), ["record"]);
       t.done();
     });
+    it("owes no poster at import, and makes none: a poster waits for her answer", async () => {
+      const t = local();
+      t.put("Talk.mov");
+      await uneditedFolder(t.drop, t.deps);
+      assert.equal(existsSync(join(pendingFolder(t.home), "poster")), false);
+      assert.equal(namesOf(join(t.episodes, FOLDER)).includes("poster"), false);
+      t.done();
+    });
     it("clones the recording into Original files within the run", async () => {
       const t = local();
       t.put("Talk.mov", "the whole talk");

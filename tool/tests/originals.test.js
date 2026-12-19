@@ -17,6 +17,7 @@ import { footageCopyPaths, workCopyKey, workCopyLockOf } from "../workcopy.js";
 import { planProject } from "../plan-project.js";
 import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, UPLOAD_LOOK_MS, checkOriginal, keepOthersOnline, listsOriginal, moved, nameIn, noteUploaded, originalUploaded, originalUploading, originalsNote, oweAtImport, oweMissing, releaseOriginals, startMark, originalsOf, readOriginalsNote, releaseDue, stageOf } from "../originals.js";
 import { linksOf } from "../finish.js";
+import { posterPath } from "../posters.js";
 import * as filing from "../filing.js";
 import { logTo } from "../filing.js";
 import fs from "node:fs";
@@ -2204,5 +2205,85 @@ describe("L3: the upload waits for Jason's word and for Dropbox, with one notice
     assert.equal(textOf(originalOf(found)), RECORDING);
     assert.equal(told(t), undefined);
     t.done();
+  });
+});
+
+describe("L3b: a poster is made before the release deletes the Mac's copy (Task 12)", () => {
+  /** ffmpeg's stand-in: it writes its one frame, and notes whether the Mac's copy was still there. */
+  const ffmpeg = (found, seen, { status = 0 } = {}) => (cmd, args) => {
+    seen.push({ cmd, from: args[args.indexOf("-i") + 1], copy: existsSync(join(found.video, FILE)) });
+    if (status === 0) writeFileSync(args[args.length - 1], "a JPEG");
+    return { status };
+  };
+  /** A moved video whose release is now due: the check that deletes the Mac's copy is the next one. */
+  const due = (t, found, deps) => {
+    moveIt(t, found, deps);
+    t.advance(LATE_CHECK_MS);
+  };
+
+  it("makes the poster from the Mac's copy, while it is still there, and then the copy is taken off", () => {
+    const t = world();
+    const found = local(t);
+    const seen = [];
+    const deps = depsOf(t, { tools: { ffmpeg: "FFMPEG" }, spawnSync: ffmpeg(found, seen) });
+    due(t, found, deps);
+    look(t, deps);
+    assert.deepEqual(seen, [{ cmd: "FFMPEG", from: join(found.video, FILE), copy: true }]);
+    assert.equal(existsSync(join(found.video, FILE)), false, "the copy is then taken off");
+    assert.equal(textOf(posterPath(found.folder, reread(found))), "a JPEG");
+    assert.equal(count(t, TAKEN), 1);
+    assert.deepEqual(readdirSync(runsFolder(t.home)).filter((n) => n.startsWith("poster-")), [], "its work folder goes");
+    assert.deepEqual(readEveryPending(t.home), [], "no pending is kept for it");
+    assert.equal(reread(found).files["poster/" + reread(found).id + ".jpg"], undefined);
+    t.done();
+  });
+
+  it("goes on with the release when the poster waits for the word or cannot be made, and says so by the label", () => {
+    const t = world();
+    const found = local(t);
+    const seen = [];
+    const deps = depsOf(t, { tools: { ffmpeg: "FFMPEG" }, spawnSync: ffmpeg(found, seen) });
+    due(t, found, deps);
+    takeWord(t.root);
+    look(t, deps);
+    assert.deepEqual(seen, [], "no word: no picture");
+    assert.equal(existsSync(join(found.video, FILE)), false);
+    assert.equal(count(t, TAKEN), 1);
+    assert.equal(existsSync(join(found.folder, "poster")), false);
+    assert.deepEqual(t.notices, [], "no notice from a release");
+    assert.ok(t.logs.some((line) => line.startsWith(SHOWN) && line.includes("poster")), t.logs.join("\n"));
+    const u = world();
+    const other = local(u);
+    const failed = [];
+    const failing = depsOf(u, { tools: { ffmpeg: "FFMPEG" }, spawnSync: ffmpeg(other, failed, { status: 1 }) });
+    due(u, other, failing);
+    look(u, failing);
+    assert.equal(failed.length, 1);
+    assert.equal(existsSync(join(other.video, FILE)), false, "the release goes on");
+    assert.equal(existsSync(join(other.folder, "poster", `${ID}.jpg`)), false);
+    t.done();
+    u.done();
+  });
+
+  it("makes none for a session, and none when there is one already", () => {
+    const t = world();
+    const s = session(t);
+    const seen = [];
+    const deps = depsOf(t, { tools: { ffmpeg: "FFMPEG" }, spawnSync: ffmpeg(s, seen) });
+    moveIt(t, s, deps);
+    t.advance(LATE_CHECK_MS);
+    look(t, deps, s.id);
+    assert.deepEqual(seen, []);
+    assert.equal(existsSync(join(s.folder, "poster")), false);
+    t.done();
+    const u = world();
+    const found = local(u);
+    const had = depsOf(u, { tools: { ffmpeg: "FFMPEG" }, spawnSync: () => assert.fail("a poster was there already") });
+    due(u, found, had);
+    mkdirSync(join(found.folder, "poster"));
+    writeFileSync(posterPath(found.folder, reread(found)), "there");
+    look(u, had);
+    assert.equal(textOf(posterPath(found.folder, reread(found))), "there");
+    u.done();
   });
 });
