@@ -319,9 +319,9 @@ describe("places and roles", () => {
     assert.throws(() => placeOf("nowhere"), /nowhere/);
   });
 
-  it("lists the seven roles in the FILES table's order", () => {
-    assert.deepEqual(ROLES.map((r) => r.id), ["original", "recording", "copy", "words", "exports", "record", "final"]);
-    assert.deepEqual(ROLES.map((r) => r.words), ["Original", "Recording, for editing", "Copy for HyperFrames", "Words and captions", "Exports", "Record", "Final video and hand-off"]);
+  it("lists the eight roles in the FILES table's order", () => {
+    assert.deepEqual(ROLES.map((r) => r.id), ["original", "recording", "copy", "words", "exports", "record", "poster", "final"]);
+    assert.deepEqual(ROLES.map((r) => r.words), ["Original", "Recording, for editing", "Copy for HyperFrames", "Words and captions", "Exports", "Record", "Poster", "Final video and hand-off"]);
   });
 });
 
