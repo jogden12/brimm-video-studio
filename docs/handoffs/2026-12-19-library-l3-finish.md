@@ -27,6 +27,16 @@ Read "/Users/jasonogden/Claude Code/brimm-video-studio/.claude/worktrees/library
 - Posters and uploads have been tested only on made-up files, never in the real Dropbox.
 - The last five poster fixes (`5a9f8102`) have tests, but no second reviewer has read them.
 
+## His answers (read 22 Dec 2026, 8:52 am Eastern, from the words page)
+
+- **Every line approved as written:** `dropbox` 0-16, `rules` 0-4 and `posters` 0-2. Nothing to change.
+- `pr`: Yes, push and open it. `ops`: Yes, open it. `l3bpr`: Yes, push and open it. Each is his yes to that push and pull request only; every merge is a separate yes.
+- `matched`: Keep it online-only. `cleared`: Yes, the same rule. `posterconflict`: Yes, delete them. These keep the code as it is.
+- `giveline`: Add that line. This is one code change, test first, in `give` in `tool/dropbox-word.js` on L3a's branch. The new line, approved by this answer, is "Written, but a conflicted copy in BRIMM Video/.studio-checks keeps it from counting. Remove that copy and give it again." It also goes in `library-words.json`.
+- `postermatch` was **not answered**. Ask him once: "Give no poster to a video whose words matched a session?" Keep the code as it is (no poster) unless he says otherwise.
+
+Step 1 below is done in the sense that his answers are read: start at "Change L3a's words", which here means only the `giveline` line and the approvals in `library-words.json` and `decisions.md`.
+
 ## For Claude: the steps left
 
 Worktrees are under `/Users/jasonogden/Claude Code/brimm-video-studio/.claude/worktrees/`: `library-l3` (L3a) and `library-l3b` (L3b). The full plan is `docs/superpowers/plans/2026-12-18-library-window-l3.md` in `library-l3b`, Tasks 10, 16 and 17. Read only those tasks. Claude's calls 1-17 and their reasons are in `docs/memory/decisions.md`, under "Library L3a" and "Library L3b".
