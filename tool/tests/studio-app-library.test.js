@@ -508,8 +508,11 @@ describe("the window's words", () => {
     // A look that cannot run, or says nothing the window can read, is said in add.js's own line (Task 14), as add's.
     assert.ok(window.includes("Couldn't look at these videos. Ask Jason."));
     assert.ok(APPROVAL.add.includes("Couldn't look at these videos. Ask Jason."));
-    // Jason approved every L2 line word for word (18 Dec 2026): none is pending.
-    assert.equal("pending" in APPROVAL, false);
+    // Jason approved every L2 line word for word (18 Dec 2026): none of the window's or add's lines is pending again (plan L3, Task 0).
+    for (const line of APPROVAL.pending ?? []) {
+      assert.ok(!APPROVAL.window.includes(line), `"${line}" is no window line`);
+      assert.ok(!APPROVAL.add.includes(line), `"${line}" is no add line`);
+    }
     // "Drop videos here" retires the box's old line.
     assert.ok(!window.includes("Add videos: open your drop folder"));
   });

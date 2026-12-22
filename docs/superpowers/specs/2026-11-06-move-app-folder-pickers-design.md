@@ -36,7 +36,7 @@ The same day he chose "Phase 3, then the app": Studio's side first, then the app
 - D11 says what a drop folder may be, and words the cloud warning.
 - D12 makes the exports folder Studio's second place to look, besides Downloads.
 - D10 says the MacBooks stay on their drop folders in Dropbox until each moves. Moving is this app's job.
-- Phase 3's own goal: "A session's recording never goes to Dropbox."
+- Phase 3's own goal: "A session's recording never goes to Dropbox." *(Note, 18 Dec 2026: kept as written. Since L3a of the library window, every recording, a session's too, goes into `Original files` in Dropbox at its import, under Jason's 90-day Dropbox check, and the Mac's copy is deleted after the hand-off; for a session only the recording goes. Jason, 2026-12-15 answer 4, and 2026-12-16 questions 2(b), 2(e) and 9; `docs/memory/decisions.md`, "Library L3a".)*
 
 This design works when, on either MacBook at its move:
 - the person at the Mac takes the suggested drop folder with a y, or picks or makes another in macOS's own folder chooser;

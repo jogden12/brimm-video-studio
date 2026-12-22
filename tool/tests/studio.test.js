@@ -2110,6 +2110,9 @@ describe("her skill's words for the local working folder, in both locks (Phase 3
         assert.match(keeping, /Original files/);
         assert.match(keeping, /Make available offline/);
         assert.match(keeping, /Make online-only/);
+        // Since L3a (18 Dec 2026) the recording goes up at its import, a session's too, and the Mac's copy goes after the hand-off.
+        assert.ok(keeping.includes("A video kept on this Mac needs neither: its files are in its folder on this Mac, Studio copies its recording into Dropbox, in Original files, by itself as soon as it is taken in, a session's too, and takes the Mac's copy away after its hand-off once Dropbox says it is uploaded."), name);
+        assert.ok(!keeping.includes("after its hand-off Studio copies"), name);
       });
       it("keeps the export row of L1b", () => {
         assert.ok(text.includes("in the exports folder this Mac was set up with"), name);

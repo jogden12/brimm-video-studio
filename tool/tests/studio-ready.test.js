@@ -11,7 +11,10 @@ const LANDED = ["captions", "spelling", "words on screen", "lower third", "graph
 
 describe("her skill's Not ready yet", () => {
   const skill = studioFiles({ checkout: "/c", node: "/n" })[".claude/skills/brimm-edit/SKILL.md"];
-  const notReady = skill.slice(skill.indexOf("## Not ready yet"), skill.indexOf("## In HyperFrames, to hand it off"));
+  // The section alone, to the next heading: since L3a (18 Dec 2026) the section after it, "Keeping an episode's folder on this Mac", says a session's
+  // recording goes into Dropbox too, which is ready, and is no part of what is not.
+  const at = skill.indexOf("## Not ready yet");
+  const notReady = skill.slice(at, skill.indexOf("\n## ", at + 1));
   it("names nothing that is ready", () => {
     for (const word of LANDED) assert.doesNotMatch(notReady, new RegExp(`\\b${word}\\b`, "i"), word);
   });

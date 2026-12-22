@@ -25,13 +25,14 @@ import { releaseEpisodeLock, runningCommand, takeEpisodeLock } from "./detached.
 import { askedAt, endedSinceYes } from "./finish-ended.js";
 import { holdsVideo, importState, leftByCrash, readStatusesIn, removeStatusIn, writeStatusIn } from "./importing.js";
 import { isRunning } from "./run.js";
-import { lookAt, lookLog, lookerOf, noteState, placeWordsOf, postIfDue, readAccess } from "./access.js";
+import { lookAt, lookLog, lookerOf, noteState, placeWordsOf, postIfDue, postOriginalsWaitIfDue, readAccess } from "./access.js";
+import { bringWordDown, readWordSync, wordCurrent } from "./dropbox-word.js";
 // kinds.js takes episodeKind from here: each is used only when called, so neither needs the other to have been read first.
 import { isZoomName, namesOf, withoutNames, zoomTimeOf } from "./kinds.js";
 import { gated, gatedAsOf, isLabelled, withShortId } from "./gate.js";
 import { keptOnAMac } from "./where.js";
 // originals.js imports this file, as finish.js does: checkOriginal is a function declaration, bound before any module of the cycle runs.
-import { checkOriginal, oweForgotten } from "./originals.js";
+import { checkOriginal, keepOthersOnline, oweMissing } from "./originals.js";
 // finish.js, finish-check.js and finish-ended.js each import this file, directly or through detached.js: their names are used only inside functions.
 import { linksOf } from "./finish.js";
 import { clearChecking, clearProblem, flagProblem, problemNotice } from "./finish-check.js";
@@ -1985,11 +1986,34 @@ export async function importEpisodes(dir, deps, importOne) {
   lookEpisodes();
   const before = labelsNow();
   for (const video of clearCrashes({ statusFolders: statusReadFolders(episode), machine: episode.machine, ...(deps.alive ? { alive: deps.alive } : {}) })) log(`${named(video, before)}: an import of it on this Mac stopped before it was done, so it is imported again.`);
-  // A hand-off writer that stopped before it owed its video's recordings (or whose owe could not be written) is made good here (L6).
+  // What an import or a hand-off writer that stopped before it owed (or whose owe could not be written) missed is owed here (L6; L3: oweMissing), and the
+  // moment L3 reached this Mac is marked at its first run.
   try {
-    oweForgotten({ episode, clock, log });
+    oweMissing({ episode, clock, log });
   } catch (e) {
     log(`Recordings owed to Original files could not be looked for (${e.code || "an error"}).`);
+  }
+  // The recording that another Mac took in of a session, of a video held beside one (Jason's answer C), or of a video whose words matched one (Claude's
+  // call, for Jason to overturn), that Dropbox brought down whole here, is asked to stay online-only on this Mac (L3, question 9); the run says how many
+  // were asked for.
+  try {
+    const { asked } = keepOthersOnline({ episode, isWhole: deps.isWhole, onlineOnly: deps.onlineOnly, log, tools: deps.tools });
+    if (asked > 0) log(`Recordings in Original files that another Mac took in, asked to stay online-only on this Mac: ${asked}.`);
+  } catch (e) {
+    log(`Sessions' recordings in Original files could not be looked at to keep them online-only on this Mac (${e.code || "an error"}).`);
+  }
+  // Jason's Dropbox word (dropbox-word.js), which every upload into Original files waits for: brought down once here when Dropbox holds it as a
+  // placeholder, before any check reads it; a read that fails leaves it unread, and the run goes on. Once BRIMM Video's folder is there and the word
+  // is current, the mark of a notice that an upload waited is taken away, so that the next wait is told (access.js postOriginalsWaitIfDue).
+  try {
+    await bringWordDown(episode.root, { ...(deps.readThrough ? { readThrough: deps.readThrough } : {}), ...(deps.isWhole ? { whole: deps.isWhole } : {}) });
+  } catch (e) {
+    log(`Jason's Dropbox check could not be brought down to this Mac (${e.code || "an error"}).`);
+  }
+  try {
+    if (!rootGone(episode.root) && wordCurrent(readWordSync(episode.root, deps.isWhole ? { whole: deps.isWhole } : {}), clock())) postOriginalsWaitIfDue(null, { home: episode.home });
+  } catch (e) {
+    // Read again at the next run's start.
   }
   finishDue(true);
   await importWaiting(true);

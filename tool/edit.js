@@ -89,7 +89,7 @@ import { HELD, MATCHED_SESSION, NOT_FOR_SESSION, SESSION as SESSION_COMMANDS, SE
 import { isSeenLine, isZoomName, namesOf, sessionLabel, sizeText, spokenMac, unlabelled, withoutNames } from "./kinds.js";
 import { FOLDER_NAME, OTHER_PLACES, REVEAL_ROLES, STAGES as LIBRARY_STAGES, VIEWS as LIBRARY_VIEWS, WORDS as LIBRARY_WORDS, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, isSessionRecord, kindWords, lineDetail, lineOf, linePlace, macViewId, macViews, nameOf, notesOf, opsOf, orderRows, otherMacStage, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "./library.js";
 import { aboutLeft, progressFolder, readRates, reporter } from "./progress.js";
-import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, ORIGINALS_SESSION, asSession as recordingHeld, listsOriginal } from "./originals.js";
+import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, listsOriginal } from "./originals.js";
 import { spawnDetached, startDetached, startWhenReady, runDetached, runningCommand, runningRun, readResult, takeEpisodeLock, releaseEpisodeLock } from "./detached.js";
 import { cloneIn, isWhole, onSameDisk, readThrough, replaceIn, textWriter, LATE_CHECK_MS } from "./dropbox.js";
 import { fileSafe, timelineFile } from "./names.js";
@@ -1196,8 +1196,6 @@ function episodeLines(ctx, e, left, all, links) {
   if (record.editing) lines.push(`    Editing: ${record.editing.by}, since ${shownAt(record.editing.since)}`);
   if (record.title && !isGated(e)) lines.push(`    Title: ${record.title.text}${record.title.approved ? "" : " (recommended)"}`);
   if (record.finished) lines.push(`    Finished: revision ${record.finished.revision}, on ${record.finished.on}`);
-  // A video that became a session after its recording was copied into Original files says so, for as long as the copy is listed (L6).
-  if (listsOriginal(record) && recordingHeld(links, { folder: e.folder, record })) lines.push(`    ${ORIGINALS_SESSION(heldName(record))}`);
   if (there) return lines;
   // A script file changed outside the chat is said in its own plain line, not as "Not right" (plan-script.js; review changes R5).
   const handEdited = scriptHandEdited(e.folder, record);
@@ -7229,7 +7227,7 @@ export function guidePass(ctx, { note = true, whole = false } = {}) {
     const facts = { ...guideFacts(ctx, e, links, rates, notes, downloads, footageIn), kitReady };
     // A plan that has a part which shows a client says, after its step, which are waiting for the client's agreement.
     const waiting = facts.planned && Array.isArray(facts.planned.waiting) ? facts.planned.waiting.map((label) => `${label} shows a client: it stays out until you say "the client agreed".`) : [];
-    const item = { facts, next: nextFor(facts, notes, ctx.now()), folder: e.folder, record: r, held: Boolean(e.held), unsure: Boolean(e.unsure), also: [...waiting, ...(facts.checking ? [`${checkSentence(facts.checking)} ${ON_THE_CHECK}`] : []), ...(problemOf.has(r.id) ? [ORIGINALS_PROBLEM(facts.name)] : []), ...(listsOriginal(r) && recordingHeld(links, { folder: e.folder, record: r }) ? [ORIGINALS_SESSION(heldName(r))] : [])] };
+    const item = { facts, next: nextFor(facts, notes, ctx.now()), folder: e.folder, record: r, held: Boolean(e.held), unsure: Boolean(e.unsure), also: [...waiting, ...(facts.checking ? [`${checkSentence(facts.checking)} ${ON_THE_CHECK}`] : []), ...(problemOf.has(r.id) ? [ORIGINALS_PROBLEM(facts.name)] : [])] };
     items.push(item);
     episodeOf.set(item, e);
   }

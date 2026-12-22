@@ -43,8 +43,8 @@ import { findPrograms } from "./unedited.js";
 import { approvedSession, undecided } from "./sessions.js";
 import { TEACHINGS_FORMAT, SESSION_LABEL, SESSION_NAME_MOST, herWordsName, isFilesName, isTeachingsName, itemsOf, readTeachings, seenFrom, sessionSeen } from "./teachings.js";
 import { fileAt, folderAt, keptOnAMac } from "./where.js";
-// originals.js imports this file, as filing.js does: oweOriginals is used only inside functions.
-import { oweOriginals } from "./originals.js";
+// originals.js imports this file, as filing.js does: releaseOriginals is used only inside functions.
+import { nameIn, releaseOriginals } from "./originals.js";
 
 /** The path of a file of the episode `found` (where.js fileAt): in its folder in Dropbox, or in its video/ folder on this Mac when its record keeps its own files there. */
 const fileOf = (ctx, found, rel) => fileAt(ctx, { folder: found.folder, record: found.record ?? found.read?.record }, rel);
@@ -1155,10 +1155,10 @@ export async function finishNow(ctx, found, deps = {}) {
           // The check finds the record by its file (recordHolds).
         }
       }
-      // The recordings dropped for this video go into Original files (L6): owed at once. On a video kept on this Mac the one kick below serves both; any other
-      // (an old plan's local parts) asks for itself.
+      // The recordings dropped for this video are released into Original files (L6, L3): owed at once. On a video kept on this Mac the one kick below serves both;
+      // any other (an old plan's local parts) asks for itself.
       try {
-        oweOriginals(ctx, { folder: found.folder, record: nextRecord }, { ask: !keptOnAMac(record) });
+        releaseOriginals(ctx, { folder: found.folder, record: nextRecord }, { ask: !keptOnAMac(record) });
       } catch (e) {
         logTo(ctx.home)(`${shownName(nextRecord)}: its recording could not be noted to go into Original files (${e.code || "an error"}). The launch agent notes it at its next run.`);
       }
@@ -1662,15 +1662,14 @@ export async function finishFinished(ctx, found, { record = found.record } = {})
     if (step && step.end) step.end({ put: false });
     rmSync(work, { recursive: true, force: true });
   }
-  // The recordings dropped for this video go into Original files (L6): owed now that its record holds the hand-off, and the launch agent is asked once, for this and for a
-  // check that was reopened.
-  let owed = { owed: [] };
+  // The recordings dropped for this video are released into Original files (L6, L3): owed now that its record holds the hand-off, and the launch agent is asked once,
+  // for a check that was reopened, or else by releaseOriginals, for what it owed or for an upload past its hour of looks.
   try {
-    owed = oweOriginals(ctx, { folder, record: wrote }, { ask: false });
+    releaseOriginals(ctx, { folder, record: wrote }, { ask: !reopened });
   } catch (e) {
     logTo(ctx.home)(`${shownName(wrote)}: its recording could not be noted to go into Original files (${e.code || "an error"}). The launch agent notes it at its next run.`);
   }
-  if (reopened || owed.owed.length) askAgent(ctx, shownName(wrote));
+  if (reopened) askAgent(ctx, shownName(wrote));
   // Shown in Finder for her to drop in BRIMM Ops, only now that the record says it is the hand-off: on an open-lock Mac a
   // copy of it (reveal.js), and `shown` is false when that copy could not be made.
   let shown = true;
@@ -1784,6 +1783,9 @@ export async function finishSession(ctx, found, { host } = {}) {
   let aside = null;
   let was = null;
   let wrote = false;
+  // The record as its hand-off wrote it, and whether that write reopened the check of the episode's copies (which asked the launch agent already).
+  let handedOff = null;
+  let reopened = false;
   // On a video kept on this Mac it takes what it puts and sets aside out of the check of the episode's copies (ruling 18). What it writes is made from the
   // teachings, and a session's earlier hand-off is in no check, so it reads nothing in final/.
   let step = null;
@@ -1812,8 +1814,9 @@ export async function finishSession(ctx, found, { host } = {}) {
       finished: { revision: target.revision, at, on: ctx.machine, handoff: handoffRel, parts: {} },
       ...(record.editing && record.editing.by === ctx.machine ? { editing: null } : {})
     };
-    writeEpisode(folder, next, { expectRev: record.rev, writeText: textWriter({ work: join(work, "record"), ...opts }), writer, home: ctx.home });
-    if (step && step.end && step.end({ put: true }).reopened) askAgent(ctx, who);
+    handedOff = writeEpisode(folder, next, { expectRev: record.rev, writeText: textWriter({ work: join(work, "record"), ...opts }), writer, home: ctx.home });
+    reopened = Boolean(step && step.end && step.end({ put: true }).reopened);
+    if (reopened) askAgent(ctx, who);
   } catch (e) {
     // What this call put in is put back as it was, and only while it is still this call's: another Mac's is left as it is. The
     // copy set aside goes again: the hand-off it is of is still in final/.
@@ -1850,6 +1853,13 @@ export async function finishSession(ctx, found, { host } = {}) {
   } finally {
     if (step && step.end) step.end({ put: false });
     rmSync(work, { recursive: true, force: true });
+  }
+  // Its recording is released into Original files (L3), as any video's is at its hand-off: owed now that its record holds the hand-off, the launch agent asked
+  // once (not again when the reopened check asked it). Only its recording: its transcript and its teachings stay on this Mac.
+  try {
+    releaseOriginals(ctx, { folder, record: handedOff }, { ask: !reopened });
+  } catch (e) {
+    logTo(ctx.home)(`${nameIn(record)}: its recording could not be noted to go into Original files (${e.code || "an error"}). The launch agent notes it at its next run.`);
   }
   // The earlier hand-off, whole in history/ and listed there by the record, leaves final/.
   if (prior) {

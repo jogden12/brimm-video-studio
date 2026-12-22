@@ -1,5 +1,5 @@
 {
-  "status": "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026",
+  "status": "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026; L3a's lines 22 Dec 2026",
   "engine": [
     "Waiting on you",
     "In progress",
@@ -369,5 +369,26 @@
     "Couldn't add it: Studio can't read it.",
     "Couldn't look at these videos: your drop folder can't be reached.",
     "Couldn't look at these videos. Ask Jason."
-  ]
+  ],
+  "dropbox": {
+    "wordWaiting": "New recordings are staying on this Mac for now: Jason's check of Dropbox is due. Ask Jason.",
+    "rootGone": "New recordings are staying on this Mac for now: BRIMM Video's folder in Dropbox can't be found. Check that Dropbox is open and signed in on this Mac.",
+    "help": "Use: node tool/dropbox-word.js give --ai-off --only-sallie-and-jason, or show, or take-back.",
+    "given": "Recorded: Dropbox's AI features are off, and only you and Sallie can open the episode folders. Good until <date>.",
+    "givenAfter": "Recordings waiting on this Mac go up now. On another Mac they go up the next time it takes a video in, or at its next login.",
+    "current": "Jason's Dropbox check is current, until <date>.",
+    "lapsed": "Jason's Dropbox check lapsed on <date>. Recordings stay on each Mac until he gives it again.",
+    "none": "Jason's Dropbox check has not been given. Recordings stay on each Mac until he gives it.",
+    "unread": "Jason's Dropbox check can't be read on this Mac, so it counts as not given. Recordings stay on each Mac.",
+    "conflicted": "Written, but a conflicted copy in BRIMM Video/.studio-checks keeps it from counting. Remove that copy and give it again.",
+    "takenBack": "Taken back. Recordings stay on each Mac until you give it again.",
+    "notClaude": "Only Jason gives this, in his own Terminal. Nothing was written.",
+    "noRoot": "BRIMM Video's folder in Dropbox can't be found on this Mac. Nothing was written.",
+    "notWritten": "It could not be written (<code>). Nothing changed.",
+    "noteSoon": "Note: Jason's Dropbox check lapses in <n> days.",
+    "noteSoonOne": "Note: Jason's Dropbox check lapses in 1 day.",
+    "noteLapsed": "Note: Jason's Dropbox check has lapsed; recordings stay on each Mac.",
+    "noteNone": "Note: Jason's Dropbox check has not been given; recordings stay on each Mac."
+  },
+  "pending": []
 }

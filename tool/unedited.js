@@ -60,6 +60,7 @@ import { readStatusesIn, importState, shownStep } from "./importing.js";
 import { markOf, matchingEpisode, spendMark } from "./duplicates.js";
 import { ORIGINALS_FOLDER, fileAt, filePlace, folderAt, keptOnAMac, notWholeHere, recordingAt } from "./where.js";
 import { putHereNow } from "./put-here.js";
+import { oweAtImport } from "./originals.js";
 import { hasXcodeTools, helperCommand, ownBin } from "./helpers.js";
 import { noteWaited, updatingWhy } from "./busy.js";
 
@@ -687,6 +688,9 @@ async function workOn(file, deps) {
           log(`${shown}: its first record is in Dropbox, but its check could not note it (${e.code || "an error"}).`);
         }
       }
+      // Its recording is owed to Original files, at the upload stage (L3 of the library window): the run's own checks clone it in. Never for a video filed
+      // `into` a plan (the join's, a HeyGen voice), which this branch never sees. It never throws.
+      oweAtImport({ home: episode.home, root: episode.root, machine: episode.machine, now: deps.clock || Date.now }, { folder: filed.path, name: filed.name, record: filed.record });
       return;
     }
     // A video made for a plan kept on this Mac was filed into the plan's video/ here: nothing is in Dropbox to check, and the run's folder goes.

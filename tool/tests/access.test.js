@@ -12,6 +12,7 @@ import { seenFile, settingsFile } from "../settings.js";
 import {
   ASKING_MS, UNSEEN_MS, BANNER_AGAIN_MS, DOWNLOADS_SAY_MS, accessFile, accessBanner, accessLine, accessLog, blocksDrop, bracket, findingOf, lookAt, lookLog, noteState,
   lookerOf, main as accessMain, placeWordsOf, postIfDue, postNewNodeIfDue, readAccess, saysInEpisodes, saysInOverview, setupLine, stepLine, switchFor, writeAccess,
+  ORIGINALS_WAIT, postOriginalsWaitIfDue,
 } from "../access.js";
 import { watched } from "./watched-fs.js";
 
@@ -716,6 +717,55 @@ describe("postIfDue and postNewNodeIfDue (A3)", () => {
     assert.equal(said.length, 1);
     assert.deepEqual(note.told.newNode, { node: NODE2, at: T0 });
     assert.deepEqual(readAccess(home).told.newNode, { node: NODE2, at: T0 });
+  });
+});
+
+describe("postOriginalsWaitIfDue: an upload that waits for Jason's word or for Dropbox (L3 of the library window)", () => {
+  const T0 = 1_000_000;
+  const WORDS = JSON.parse(readFileSync(new URL("./fixtures/library-words.json", import.meta.url), "utf8")).dropbox;
+
+  it("holds the two notices to the approved words", () => {
+    assert.deepEqual(ORIGINALS_WAIT, { word: WORDS.wordWaiting, gone: WORDS.rootGone });
+  });
+
+  it("posts once per state, again only after the state changes", () => {
+    const said = [];
+    const opts = (at) => ({ notify: (t) => said.push(t), clock: () => at, home });
+    assert.equal(postOriginalsWaitIfDue("word", opts(T0)), true);
+    assert.deepEqual(readAccess(home).told.originals, { key: "word", at: T0 });
+    // Never again while the state lasts, an hour later or a day later.
+    assert.equal(postOriginalsWaitIfDue("word", opts(T0 + BANNER_AGAIN_MS + 1)), false);
+    assert.equal(postOriginalsWaitIfDue("word", opts(T0 + DOWNLOADS_SAY_MS)), false);
+    // Another state is told at once.
+    assert.equal(postOriginalsWaitIfDue("gone", opts(T0 + 1)), true);
+    assert.equal(postOriginalsWaitIfDue("gone", opts(T0 + 2)), false);
+    assert.deepEqual(readAccess(home).told.originals, { key: "gone", at: T0 + 1 });
+    // No state takes the mark away, posts nothing, and the next is told.
+    assert.equal(postOriginalsWaitIfDue(null, opts(T0 + 3)), false);
+    assert.equal("originals" in readAccess(home).told, false);
+    assert.equal(postOriginalsWaitIfDue("gone", opts(T0 + 4)), true);
+    assert.deepEqual(said, [ORIGINALS_WAIT.word, ORIGINALS_WAIT.gone, ORIGINALS_WAIT.gone]);
+  });
+
+  it("writes the mark and posts nothing for Dropbox gone when the import said so within its hour: one outage, one notice", () => {
+    const said = [];
+    const opts = (at) => ({ notify: (t) => said.push(t), clock: () => at, home });
+    writeAccess(home, { ...readAccess(home), told: { root: { key: "gone", at: T0 } } });
+    assert.equal(postOriginalsWaitIfDue("gone", opts(T0 + BANNER_AGAIN_MS)), false);
+    assert.deepEqual(readAccess(home).told.originals, { key: "gone", at: T0 + BANNER_AGAIN_MS });
+    assert.deepEqual(readAccess(home).told.root, { key: "gone", at: T0 });
+    assert.deepEqual(said, []);
+    // The word is another matter: told.
+    assert.equal(postOriginalsWaitIfDue("word", opts(T0 + BANNER_AGAIN_MS + 1)), true);
+    // Once the import's notice is more than an hour old, Dropbox gone is told.
+    postOriginalsWaitIfDue(null, opts(T0));
+    assert.equal(postOriginalsWaitIfDue("gone", opts(T0 + BANNER_AGAIN_MS + 1)), true);
+    assert.deepEqual(said, [ORIGINALS_WAIT.word, ORIGINALS_WAIT.gone]);
+  });
+
+  it("leaves the mark unwritten when the notice cannot be posted, and never throws", () => {
+    assert.equal(postOriginalsWaitIfDue("word", { notify: () => { throw new Error("no notifier"); }, clock: () => T0, home }), false);
+    assert.equal("originals" in readAccess(home).told, false);
   });
 });
 

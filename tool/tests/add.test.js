@@ -16,6 +16,7 @@ import { sizeText } from "../kinds.js";
 import { isMedia } from "../lib.js";
 import { realOf } from "../places.js";
 import { runsFolder, settingsFile } from "../settings.js";
+import { underClaude } from "../under-claude.js";
 import { addWorld } from "./add-world.js";
 import { episodeAs } from "./episodes.js";
 import { watched } from "./watched-fs.js";
@@ -582,6 +583,13 @@ describe("add: each video whole in the drop folder", () => {
     const byChain = await addOn(t, files, { deps: { ps: claudeAboveTable } });
     assert.deepEqual([byChain.code, byChain.out, byChain.err], [2, "", ""]);
     assert.deepEqual(readdirSync(t.drop), []);
+    // The check itself, a leaf of its own (under-claude.js, plan L3 Task 0), which add.js and dropbox-word.js both ask.
+    assert.equal(underClaude({ CLAUDECODE: "1" }, { ps: () => assert.fail("CLAUDECODE alone answers") }), true);
+    assert.equal(underClaude({}, { ps: claudeAboveTable }), true);
+    const noClaude = () => [`    1     0 ${START} /sbin/launchd`, `${String(process.pid).padStart(5)}     1 ${START} node add.js add`, ""].join("\n");
+    assert.equal(underClaude({}, { ps: noClaude }), false);
+    assert.equal(underClaude({}, { ps: () => null }), false, "a process table that cannot be read is no claude");
+    assert.equal(underClaude({}, { ps: claudeAboveTable, pid: 1 }), false, "asked of another process, launchd's");
     t.done();
   });
 

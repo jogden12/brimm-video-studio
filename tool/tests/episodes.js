@@ -13,6 +13,7 @@ import { captionsOf } from "../lib.js";
 import { noProgress } from "../progress.js";
 import { probed, told } from "./fixtures.js";
 import { putDesign } from "./designs.js";
+import { wordFile } from "../dropbox-word.js";
 
 /** The folder the Final Cut days saved Shares and exports into. Nothing in the tool looks there now: a file a test leaves in it is a
     leftover, which no command takes or names. */
@@ -37,10 +38,23 @@ export const SHAPE = { main: { width: 1280, height: 720, seconds: 11.878 }, "ree
 /** The part a file is of: by the project name in its name, its run folder's name, or the import's name for a clip. */
 export const partOf = (path) => Object.keys(PROJECT).find((key) => path.includes(PROJECT[key]) || path.includes(`/${key.replace(" ", "-")}/`) || path.includes(`.${key.replace(" ", "-")}.`)) || "";
 
+/** Jason's Dropbox word, given at `at` (ms, or a time with its offset), written into the made-up BRIMM Video at `root` as dropbox-word.js `give`
+    writes it (L3 of the library window, Task 8). A world's word is given at the world's own clock, never the real date (the plan's ruling F3): a
+    word later than the world's clock reads as from the future, which counts as not given. */
+export function giveWord(root, at) {
+  const stamp = typeof at === "number" ? new Date(at).toISOString() : at;
+  mkdirSync(dirname(wordFile(root)), { recursive: true });
+  writeFileSync(wordFile(root), `${JSON.stringify({ version: 1, given: true, aiOff: true, onlySallieAndJason: true, at: stamp }, null, 2)}\n`);
+}
+
+/** Take Jason's Dropbox word away from the made-up BRIMM Video at `root`: no word, as on a Mac before he gives it. */
+export const takeWord = (root) => rmSync(dirname(wordFile(root)), { recursive: true, force: true });
+
 /** A folder for one test, and a ctx as phase 1a's contextFor gives one, with stand-ins: `programs` answers for ffprobe,
     ffmpeg and the transcriber by default as the real ones would of the made-up episode's finished videos; a test may give
-    its own for any of them. The clock moves only when the work waits. */
-export function setup({ machine = "Mac Studio", programs = {} } = {}) {
+    its own for any of them. The clock moves only when the work waits. `word` is "given" (Jason's Dropbox word given at the clock's
+    start, giveWord) unless a test of the path that waits for it says "none". */
+export function setup({ machine = "Mac Studio", programs = {}, word = "given" } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "brimm-phase-2-"));
   const root = join(dir, "BRIMM Video");
   const home = join(dir, "home");
@@ -57,6 +71,7 @@ export function setup({ machine = "Mac Studio", programs = {} } = {}) {
   const notices = [];
   const kicks = [];
   let clock = Date.parse("2026-10-20T15:00:00-05:00");
+  if (word === "given") giveWord(root, clock);
   // A clone never writes over a file: the rule deletes one first (replaceIn). This stand-in refuses, so a test fails if
   // anything is ever written in place. And it keeps the file's times, as cp -c (clonefile) does.
   const clone = (from, to) => {

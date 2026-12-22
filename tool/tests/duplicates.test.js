@@ -408,11 +408,14 @@ describe("the marks file, written by add.js and the import at once", () => {
 });
 
 describe("the approval list's lines for L2", () => {
-  it("holds L2's lines in the add section, all approved, with nothing pending", () => {
-    assert.equal(WORDS.status, "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026");
+  it("holds L2's lines in the add section, all approved, with none pending again", () => {
+    assert.equal(WORDS.status, "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026; L3a's lines 22 Dec 2026");
     assert.ok(Array.isArray(WORDS.add) && WORDS.add.length > 0, "the list has an add section");
-    assert.equal("pending" in WORDS, false, "no line awaits his word (Jason, 18 Dec 2026)");
-    assert.deepEqual(Object.keys(WORDS).sort(), ["add", "engine", "replies", "status", "window"]);
+    assert.deepEqual(Object.keys(WORDS).sort(), ["add", "dropbox", "engine", "pending", "replies", "status", "window"]);
+    // Only L3a's own lines await his word (plan L3, Task 0): each is in the dropbox section, and no L2 line is pending again (Jason, 18 Dec 2026).
+    const dropbox = new Set(Object.values(WORDS.dropbox));
+    for (const line of WORDS.pending) assert.ok(dropbox.has(line), `"${line}" is a dropbox line`);
+    assert.ok(!WORDS.pending.some((line) => WORDS.add.includes(line)), "no add line is pending");
     assert.equal(WORDS.add.length, 31, "the 31 lines he approved");
     assert.ok(WORDS.add.includes("Already in your library as “<name>”"), "the name in curly quotes (Jason, 18 Dec 2026)");
     assert.ok(!WORDS.add.includes("Already in your library as <name>"));
