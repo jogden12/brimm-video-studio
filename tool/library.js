@@ -363,7 +363,7 @@ export function placeOf(place, { mac = "" } = {}) {
   }
 }
 
-/** The rows of the FILES table, in its order: each role's id and its words. From L3 a poster joins them. */
+/** The rows of the FILES table, in its order: each role's id and its words. A poster (L3) follows the record. */
 export const ROLES = Object.freeze([
   { id: "original", words: "Original" },
   { id: "recording", words: "Recording, for editing" },
@@ -371,6 +371,7 @@ export const ROLES = Object.freeze([
   { id: "words", words: "Words and captions" },
   { id: "exports", words: "Exports" },
   { id: "record", words: "Record" },
+  { id: "poster", words: "Poster" },
   { id: "final", words: "Final video and hand-off" },
 ].map((r) => Object.freeze(r)));
 

@@ -3,7 +3,7 @@
 // reply, when the window looks again, and the window's own words, each held to the approval list, tests/fixtures/library-words.json.
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -1611,5 +1611,97 @@ describe("the window's code for the other places", () => {
     const open = member(model, "    func runPlace(");
     assert.match(open, /allowedRun\(/);
     assert.match(open, /runAllowed\(/);
+  });
+});
+
+// Task 15 (plan L3, lane D): the tile shows a poster only for a row that is not gated and whose path the rules allow; the window's
+// output says yes or no and never the path.
+describe("a poster on a row", { skip: noChecker }, () => {
+  const dirs = [];
+  after(() => {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** A made-up Episodes folder with one episode holding the poster of `id` at poster/<named>.jpg, and the layout A line whose `watch`
+      names it, whose second row (not gated) has the video `id` and `at(world)` as its poster. */
+  function world({ id = "v20261210-0900-b2", named = id, at = (w) => w.path, gated = false } = {}) {
+    const root = mkdtempSync(join(tmpdir(), "brimm-poster-row-"));
+    dirs.push(root);
+    const episodes = join(root, "Episodes");
+    const folder = join(episodes, "2026-12-10 Spring offer");
+    mkdirSync(join(folder, "poster"), { recursive: true });
+    const path = join(folder, "poster", `${named}.jpg`);
+    writeFileSync(path, "jpeg");
+    const layout = JSON.parse(lineOf("layout-a.json"));
+    layout.watch = [episodes, ...layout.watch.slice(1)];
+    const row = layout.videos[1];
+    assert.equal(row.id, "v20261210-0900-b2");
+    row.gated = gated;
+    row.poster = at({ path, root, episodes, folder });
+    return { line: JSON.stringify(layout), root, episodes, folder, path };
+  }
+
+  const posterOf = (made) => {
+    const answer = shown(made.line);
+    assert.equal(JSON.stringify(answer).includes(made.root), false, "the window's answer holds a path");
+    return answer.rows.map((r) => r.poster);
+  };
+
+  it("keeps the path of a plain file under Episodes, named poster/<id>.jpg, for a row that is not gated, and says only yes", () => {
+    const posters = posterOf(world());
+    assert.deepEqual(posters, ["no", "yes", "no", "no", "no"]);
+  });
+
+  it("keeps none for a gated row, even when the path and the file are right", () => {
+    assert.deepEqual(posterOf(world({ gated: true })), ["no", "no", "no", "no", "no"]);
+  });
+
+  it("refuses a path outside Episodes, one named for another id, one with .., a relative one and a link", () => {
+    assert.deepEqual(posterOf(world({ at: (w) => join(w.root, "elsewhere", "x", "poster", "v20261210-0900-b2.jpg") })), ["no", "no", "no", "no", "no"], "outside");
+    assert.deepEqual(posterOf(world({ named: "v20261210-0900-zz" })), ["no", "no", "no", "no", "no"], "another id");
+    assert.deepEqual(posterOf(world({ at: (w) => `${w.folder}/poster/../poster/v20261210-0900-b2.jpg` })), ["no", "no", "no", "no", "no"], "dot dot");
+    assert.deepEqual(posterOf(world({ at: () => "poster/v20261210-0900-b2.jpg" })), ["no", "no", "no", "no", "no"], "relative");
+    assert.deepEqual(posterOf(world({ at: (w) => join(w.folder, "v20261210-0900-b2.jpg") })), ["no", "no", "no", "no", "no"], "not in poster/");
+    assert.deepEqual(posterOf(world({ at: (w) => join(w.folder, "other", "v20261210-0900-b2.jpg") })), ["no", "no", "no", "no", "no"], "wrong folder name");
+    const linked = world({ at: (w) => join(w.folder, "poster", "v20261210-0900-b2.jpg") });
+    rmSync(linked.path);
+    const real = join(linked.root, "real.jpg");
+    writeFileSync(real, "jpeg");
+    symlinkSync(real, linked.path);
+    assert.deepEqual(posterOf(linked), ["no", "no", "no", "no", "no"], "link");
+    // A file that is not there, and a folder where the file should be.
+    const gone = world();
+    rmSync(gone.path);
+    assert.deepEqual(posterOf(gone), ["no", "no", "no", "no", "no"], "gone");
+  });
+
+  it("refuses every poster when the line names no Episodes folder", () => {
+    const made = world();
+    const layout = JSON.parse(made.line);
+    layout.watch = [];
+    assert.deepEqual(shown(JSON.stringify(layout)).rows.map((r) => r.poster), ["no", "no", "no", "no", "no"]);
+  });
+
+  it("never holds a poster's path among the words a row may draw or copy", () => {
+    const made = world();
+    const answer = shown(made.line);
+    for (const row of answer.rows) {
+      for (const word of row.words) {
+        assert.equal(word.includes("poster"), false, word);
+        assert.equal(word.includes(made.root), false, `a word holds the world's root: ${word}`);
+        assert.equal(word.includes(made.episodes), false, `a word holds the Episodes folder: ${word}`);
+      }
+    }
+    assert.ok(answer.rows.some((row) => row.words.length > 0), "the rows have words to check");
+  });
+
+  it("draws the poster in the 72 × 44 tile, cut square and skipped by a screen reader, reads it off the main thread without following a link, and never when it is dataless", () => {
+    const views = readFileSync(join(dirname(LIBRARY_SWIFT), "LibraryViews.swift"), "utf8");
+    assert.match(views, /Image\(nsImage: poster\)\.resizable\(\)\.scaledToFill\(\)\.frame\(width: 72, height: 44\)\.clipped\(\)\.accessibilityHidden\(true\)/);
+    const images = readFileSync(join(dirname(LIBRARY_SWIFT), "PosterImages.swift"), "utf8");
+    for (const want of ["O_NOFOLLOW", "0x4000_0000", "CGImageSourceCreateThumbnailAtIndex", "queue.async", "final class PosterImages: ObservableObject"]) assert.ok(images.includes(want), want);
+    // The most a poster may weigh is Node's (edit.js POSTER_MOST_BYTES), and the longest side kept is the poster's own, so that an upright clip fills a 72 × 44 tile at twice its size.
+    assert.match(images, /private let mostBytes = 524_288\b/);
+    assert.match(images, /private let thumbnailPixels = 288\b/);
   });
 });

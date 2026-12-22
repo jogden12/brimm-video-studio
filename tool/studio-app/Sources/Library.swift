@@ -348,6 +348,8 @@ struct LibraryRow: Equatable {
     let opsWords: String?
     let opsNote: String?
     let problem: String?
+    /// The path of the video's poster, when Node sent one for a row that is not gated and `allowedPoster` holds; never in `words`.
+    let poster: String?
 
     /// Every command the row's buttons run, in the order they are read: its button, its actions, its files' and its projects'.
     var runs: [[String]] {
@@ -435,9 +437,26 @@ private func readAll<T>(_ f: LineFields, _ name: String, strict: Bool, _ read: (
     return made
 }
 
+/// Whether `path` may be drawn as the poster of the video `id`: absolute with no `.` or `..`, under `episodes` (the Episodes folder the
+/// line's `watch` names), ending in `poster/<id>.jpg`, and, by `lstat`, a plain file and no link. Foundation only.
+func allowedPoster(_ path: String, id: String, episodes: String) -> Bool {
+    func parts(_ text: String) -> [String]? {
+        guard text.hasPrefix("/") else { return nil }
+        var made = text.split(separator: "/", omittingEmptySubsequences: false).dropFirst().map(String.init)
+        if made.last == "" { made.removeLast() }
+        return made.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) ? nil : made
+    }
+    guard !id.isEmpty, !id.contains("/"), let own = parts(path), let base = parts(episodes), !base.isEmpty else { return false }
+    guard own.count >= base.count + 3, Array(own.prefix(base.count)) == base, own[own.count - 2] == "poster", own[own.count - 1] == "\(id).jpg" else { return false }
+    var found = stat()
+    return lstat(path, &found) == 0 && (found.st_mode & S_IFMT) == S_IFREG
+}
+
 /// Reads the row facts of one line, noting each command it refuses.
 private struct RowReader {
     var refused: [[String]] = []
+    /// The Episodes folder: the first of the line's `watch`.
+    var episodes: String?
 
     /// A button, or nil: one that runs a command not on the list is refused and noted; one of no kind this window knows is left out.
     mutating func action(_ f: LineFields?) -> LibraryAction? {
@@ -494,14 +513,20 @@ private struct RowReader {
         }
         let next = f.fields("next")
         let ops = f.fields("ops")
+        let id = f.string("id")
+        // A poster only for a row that is not gated, whose path the rules allow; a gated row's is never kept.
+        let poster = f.string("poster").flatMap { path -> String? in
+            guard !gated, let id, let episodes, allowedPoster(path, id: id, episodes: episodes) else { return nil }
+            return path
+        }
         return LibraryRow(
-            id: f.string("id"), key: key, name: name, gated: gated, session: f.bool("session") ?? false, tile: tile, kind: f.string("kind"),
+            id: id, key: key, name: name, gated: gated, session: f.bool("session") ?? false, tile: tile, kind: f.string("kind"),
             seconds: f.double("seconds").flatMap { abs($0) < 1e15 ? Int($0.rounded()) : nil }, bytes: f.int("bytes"), recorded: f.string("recorded"), mac: f.string("mac"), here: f.bool("here") ?? false,
             stage: stage, line: line ?? "", nextText: next?.string("text"), nextAfter: next?.string("after"), trail: trail, button: button,
             actions: rowActions, views: f.strings("views") ?? [], files: files,
             projects: gated ? [] : projects,
             reelKit: gated ? [] : (f.list("reelKit") ?? []).compactMap { $0.string("words") },
-            opsWords: ops?.string("words"), opsNote: ops?.string("note"), problem: f.string("problem"))
+            opsWords: ops?.string("words"), opsNote: ops?.string("note"), problem: f.string("problem"), poster: poster)
     }
 }
 
@@ -509,7 +534,7 @@ private struct RowReader {
 /// in another shape only what can be read is kept.
 private func readList(_ f: LineFields, shape: Int, strict: Bool) -> LibraryList? {
     guard let views = readAll(f, "views", strict: strict, readView) else { return nil }
-    var reader = RowReader()
+    var reader = RowReader(episodes: f.strings("watch")?.first)
     guard let videos = readAll(f, "videos", strict: strict, { reader.row($0, strict: strict) }) else { return nil }
     let studio = f.fields("studio")
     let drop = f.fields("drop")

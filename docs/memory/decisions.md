@@ -13,7 +13,7 @@ Choices made for Studio, newest first within each heading, with who decided and 
 
 ## Where files live (Phase 3, the local working folder, merged #47 on 2026-11-07)
 
-- **Records, the hand-off from `final/` and `Original files` go through Dropbox** (Jason, 2026-11-05: "the working folder is local, and the export folder is on dropbox. the video file does not hit dropbox until it is edited and ready to post", kept as said; changed by his answer 4 of 2026-12-15: `Original files` from the import). Why: every copy into Dropbox carried a 15-minute late check, which held up each edit.
+- **Records, the hand-off from `final/`, `Original files` and a poster per video go through Dropbox** (Jason, 2026-11-05: "the working folder is local, and the export folder is on dropbox. the video file does not hit dropbox until it is edited and ready to post", kept as said; changed by his answer 4 of 2026-12-15: `Original files` from the import; and by his answer 7 of 2026-12-15: posters in Dropbox, never a session's). Why: every copy into Dropbox carried a 15-minute late check, which held up each edit.
 - **Edits are never handed between Macs**: each video is edited start to finish on the Mac that took it in (`release` is gone).
 - **Each Mac picks its own drop folder and exports folder.** A drop folder may be anywhere, with a warning (never a refusal) for a cloud folder; an exports folder may be anywhere, cloud fine. Default drop folder: `~/BRIMM Video Work/Drop`.
 - **Every recording is copied into the episode's `Original files` in Dropbox at its import, sessions too** (Jason, 2026-12-15 answer 4; 2026-12-16 questions 2(b), 2(e) and 9), while his Dropbox check is current. For a session only the recording goes. The Mac's copy is deleted after the hand-off once Dropbox says it is uploaded, a session's too; on the other Macs a session's original, or a video's held beside one, is kept online-only, and, by Claude's call (L3a call 8 below), a video's whose words matched one. A footage part's recording goes into its own episode's folder.
@@ -390,6 +390,26 @@ Originals at import, and Jason's Dropbox word (`claude/library-l3a`, plan `docs/
 **Two places the spec (`docs/superpowers/specs/2026-12-16-library-window-design.md`) was wrong, put right by the plan:**
 - **The lock.** §7 said "No lock pass". L3a changes her skill's line on originals (`tool/studio/SKILL.md`, `SKILL-open.md`, under `LOCK_FOLDER`), and L3b changes `tool/where.js` (in `LOCK_FILES`), so the release needs Jason's lock pass or his `--lock-checked`, and her folder is re-written at the Mac Studio's pull.
 - **brimm-operations.** §7 said L1 to L3 need no change there. Its guide quoted the retired `ORIGINALS_SESSION` sentence and said Original files came "after the hand-off" (`docs/guide/brimm-ops-guide.html:547`, `:555`; `app/tests/guide-card.test.js:59`), so L3a goes with a brimm-operations PR on `claude/originals-at-import`, merged in step, and L3b with a second.
+
+## Library L3b (19 Dec 2026)
+
+Posters (`claude/library-l3b`, cut from L3a; the same plan, Tasks 11-16). Claude's calls, for Jason to overturn:
+
+10. **Posters are not listed in the record,** so no record write, claim or `fileProblems` entry ever comes from one. Whether one is there is a `stat`.
+11. **A poster is named by the video's id** (`poster/<id>.jpg`), never by a file's name: 288 px wide, from a third of the way in and no later than 5 seconds, with no metadata.
+12. **The first poster is owed at her answer,** caught up at each run's start, and made just before a release deletes the Mac's copy. A video handed off before L3b keeps a plain tile.
+13. **Every Mac may delete a session's poster.** Only the Mac that keeps the video makes one.
+14. **A poster's path is sent to the window only when the file is whole on this Mac,** judged by its blocks, with nothing run. One that is online-only shows the plain tile.
+15. **No poster for a video whose words matched a session,** though its row shows its title. It keeps a plain tile.
+16. **Studio deletes Dropbox's conflicted copy of a poster,** by its exact name, at each run's start. Neither spec 5.10 nor question 11 names this removal.
+17. **A short poster is replaced,** as a short original is; a missing one is put back.
+
+**Jason's answers of 22 Dec 2026** (the words page): "Poster", the line above on what goes through Dropbox and the brimm-operations guide line approved as written; call 16 stands ("Yes, delete them"). He did not answer call 15 there, so its default stands until he says otherwise.
+
+**Settled by the reviews (rulings in the plan's ledger):**
+- A poster is made only when the video is certainly not a session, and deleted only when it certainly is. While a record can't be read, or hasn't arrived, nothing is made and nothing is deleted.
+- New videos are always taken in before posters are made, and posters are made one at a time.
+- Making a poster holds no lock on the video, so it never stops Claude's reading or her marking a session.
 
 ## How the work is done
 

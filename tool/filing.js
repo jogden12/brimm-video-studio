@@ -33,6 +33,8 @@ import { gated, gatedAsOf, isLabelled, withShortId } from "./gate.js";
 import { keptOnAMac } from "./where.js";
 // originals.js imports this file, as finish.js does: checkOriginal is a function declaration, bound before any module of the cycle runs.
 import { checkOriginal, keepOthersOnline, oweMissing } from "./originals.js";
+// posters.js is in the same cycle: checkPoster is a function declaration too.
+import { checkPoster, owePostersMissing, sweepPosters } from "./posters.js";
 // finish.js, finish-check.js and finish-ended.js each import this file, directly or through detached.js: their names are used only inside functions.
 import { linksOf } from "./finish.js";
 import { clearChecking, clearProblem, flagProblem, problemNotice } from "./finish-check.js";
@@ -670,8 +672,8 @@ export function clearCrashes({ statusFolders, machine, now = Date.now(), alive =
 const pendingFile = (home, id) => join(pendingFolder(home), `${id}.json`);
 
 /** The kinds of pending a Mac keeps besides the import's own (no `kind`): each in a folder of its own under pending/. `record` is a
-    local import's first record, `final` a finish's copies in final/ (one per revision), `original` L6's. */
-export const PENDING_KINDS = ["record", "final", "original"];
+    local import's first record, `final` a finish's copies in final/ (one per revision), `original` L6's, `poster` L3's (posters.js: a video's poster in Dropbox). */
+export const PENDING_KINDS = ["record", "final", "original", "poster"];
 
 /** A pending's key: its file's path from pendingFolder. */
 export const pendingKeyOf = (pending) => (!pending.kind ? `${pending.id}.json` : pending.kind === "final" ? `final/${pending.id}-${pending.revision}.json` : `${pending.kind}/${pending.id}.json`);
@@ -1517,6 +1519,7 @@ export function checkFinal(p, deps) {
 
 CHECKS.final = checkFinal;
 CHECKS.original = checkOriginal;
+CHECKS.poster = checkPoster;
 
 /** A time of day as a person reads it, "10:15". */
 export const clockTime = (ms) => new Date(ms).toTimeString().slice(0, 5);
@@ -1757,6 +1760,12 @@ export async function importEpisodes(dir, deps, importOne) {
   };
   const mine = () => readEveryPending(episode.home).filter((p) => p.machine === episode.machine && resolve(p.root) === resolve(episode.root) && !checked.has(checkedKey(p)) && hasCheck(p));
   const stillOpen = (p) => isOpen(p, clock()) || lookOwed.has(checkedKey(p));
+  // A poster still owed (posters.js) waits for imports and goes one a pass: ffmpeg takes up to a minute, and a video dropped meanwhile must not wait behind a backfill of them. A
+  // poster put off so is looked at again, as one a run's start could not make yet is (lookOwed), and made in a later pass of the same run, or the next run's.
+  const owedPoster = (p) => p.kind === "poster" && p.owed === true;
+  // Whether an import is at work, and how many owed posters this run has begun (the loop goes to the drop folder after each).
+  let importing = false;
+  let postersBegun = 0;
   /** Whether the check of `p` is to be made now: the table of ruling 24 (an import's is today's test). */
   const dueNow = (p, atStart, now) => {
     const key = checkedKey(p);
@@ -1784,9 +1793,15 @@ export async function importEpisodes(dir, deps, importOne) {
       is read again, so that what a writer took out of it is out of the check, and the check is made of that. Gives back how many checks it put off. */
   const finishDue = (atStart) => {
     let putOff = 0;
+    let posterBegun = false;
     woke = wokeAt();
     for (const pending of mine()) {
       if (!dueNow(pending, atStart, clock())) continue;
+      // Imports come before posters: not at the run's start, not while an import is at work, and one poster only in a pass.
+      if (owedPoster(pending) && (atStart || importing || posterBegun)) {
+        lookOwed.add(checkedKey(pending));
+        continue;
+      }
       wake();
       const key = pendingKeyOf(pending);
       const who = pending.kind ? pending.label || `an episode (${String(pending.id).slice(-6)})` : pending.label || pending.video;
@@ -1809,6 +1824,10 @@ export async function importEpisodes(dir, deps, importOne) {
           // Written again since the loop chose it (a finish's own over a dead finish's key, a writer's reopening): made at its own due.
           if (checkedKey(fresh) !== checkedKey(pending) || dueAt(fresh, woke) > clock()) continue;
           const check = { ...CHECKS, ...deps.checks }[fresh.kind];
+          if (owedPoster(fresh)) {
+            posterBegun = true;
+            postersBegun += 1;
+          }
           try {
             check(fresh, { ...deps, clock, alive, once: (line) => sayOnce(`said:${key}:${line}`, line) });
           } catch (e) {
@@ -1959,9 +1978,11 @@ export async function importEpisodes(dir, deps, importOne) {
       }, LOOK_AGAIN_MS);
       if (keep && typeof keep.unref === "function") keep.unref();
       let result;
+      importing = true;
       try {
         result = await importOne(name);
       } finally {
+        importing = false;
         cancel(keep);
       }
       if (result.changed) changed = true;
@@ -1993,6 +2014,19 @@ export async function importEpisodes(dir, deps, importOne) {
   } catch (e) {
     log(`Recordings owed to Original files could not be looked for (${e.code || "an error"}).`);
   }
+  // A poster whose video is now certainly a session, or that is held beside one, is taken away from Dropbox on any Mac (L3b, spec 5.10 question 11), and every conflicted
+  // copy in poster/, before the posters owed are looked for. A folder of Episodes still arriving is skipped.
+  try {
+    sweepPosters({ episode, log, isWhole: deps.isWhole });
+  } catch (e) {
+    log(`Posters in Dropbox could not be looked at (${e.code || "an error"}).`);
+  }
+  // The poster of each video kept on this Mac that has none and is owed none (L3b): what an answer missed, and every video answered before posters. Never at import.
+  try {
+    owePostersMissing({ episode, clock, log, isWhole: deps.isWhole });
+  } catch (e) {
+    log(`Posters owed to Dropbox could not be looked for (${e.code || "an error"}).`);
+  }
   // The recording that another Mac took in of a session, of a video held beside one (Jason's answer C), or of a video whose words matched one (Claude's
   // call, for Jason to overturn), that Dropbox brought down whole here, is asked to stay online-only on this Mac (L3, question 9); the run says how many
   // were asked for.
@@ -2023,6 +2057,7 @@ export async function importEpisodes(dir, deps, importOne) {
   }
   // When the drop folder was last looked in and the waiting statuses last written, by the clock.
   let lastLook = clock();
+  let postersLooked = 0;
   for (;;) {
     const open = mine().filter(stillOpen);
     if (!open.length) {
@@ -2052,7 +2087,18 @@ export async function importEpisodes(dir, deps, importOne) {
     }
     // A check put off because a reading holds its lock is looked at again in a moment: the loop never goes round with no wait. A long
     // hold must not stop the rest: each LOOK_AGAIN_MS the waiting statuses are written again and the drop folder is looked in, as above.
-    if (finishDue(false)) {
+    const putOffNow = finishDue(false);
+    // After each poster begun, the drop folder is looked in before the next: a video dropped meanwhile is imported first.
+    if (postersBegun !== postersLooked) {
+      postersLooked = postersBegun;
+      await importWaiting(false);
+      while (changed) {
+        changed = false;
+        await importWaiting(false);
+      }
+      lastLook = clock();
+    }
+    if (putOffNow) {
       await wait(LOCK_AGAIN_MS);
       if (clock() - lastLook >= LOOK_AGAIN_MS) {
         for (const pending of mine().filter((p) => !p.kind && !p.problem)) waitingStatus(pending, deps, "Waiting for its late check");

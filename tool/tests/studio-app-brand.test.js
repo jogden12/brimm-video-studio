@@ -26,7 +26,7 @@ function topLevel(text, start) {
 
 // The library window's files are held to the same bans as the rest from the day they are made (library window design, 5.1), the Add
 // sheet's among them (5.9).
-const VIEWS = ["SetupViews.swift", "StatusViews.swift", "AppDelegate.swift", "LibraryViews.swift", "LibraryWindow.swift", "AddViews.swift"];
+const VIEWS = ["SetupViews.swift", "StatusViews.swift", "AppDelegate.swift", "LibraryViews.swift", "LibraryWindow.swift", "AddViews.swift", "PosterImages.swift"];
 const setup = source("SetupViews.swift");
 const status = source("StatusViews.swift");
 const brand = topLevel(setup, "enum Brand");
