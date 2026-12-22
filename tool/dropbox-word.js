@@ -42,6 +42,7 @@ export const WORD_WORDS = Object.freeze({
   lapsed: "Jason's Dropbox check lapsed on <date>. Recordings stay on each Mac until he gives it again.",
   none: "Jason's Dropbox check has not been given. Recordings stay on each Mac until he gives it.",
   unread: "Jason's Dropbox check can't be read on this Mac, so it counts as not given. Recordings stay on each Mac.",
+  conflicted: "Written, but a conflicted copy in BRIMM Video/.studio-checks keeps it from counting. Remove that copy and give it again.",
   takenBack: "Taken back. Recordings stay on each Mac until you give it again.",
   notClaude: "Only Jason gives this, in his own Terminal. Nothing was written.",
   noRoot: "BRIMM Video's folder in Dropbox can't be found on this Mac. Nothing was written.",
@@ -145,7 +146,8 @@ const GIVE_FLAGS = ["--ai-off", "--only-sallie-and-jason"];
 /** What `node dropbox-word.js` does: resolves to its exit code.
     - `give --ai-off --only-sallie-and-jason` (both flags, in either order) writes the given word, reads it back as every Mac does, says
       `given` and `givenAfter`, kicks the import (a kick that fails is passed over), and ends 0. A word written that does not read back as
-      current (a conflicted copy beside it in .studio-checks, or a file not whole here) says `unread`, kicks nothing, and ends 1. Without
+      current says `conflicted` (a conflicted copy beside it in .studio-checks) or `unread` (a file not whole here), kicks nothing, and
+      ends 1. Without
       both flags it says `help` and ends 2.
     - `take-back` writes the taken-back word, says `takenBack`, and ends 0.
     - Each of these is refused under Claude (`notClaude`, 2), and when this Mac's settings can't be read or BRIMM Video's folder is gone
@@ -201,8 +203,9 @@ export async function wordMain(argv, { home, env = process.env, ps, pid, now = D
     return 0;
   }
   // Read back as every Mac reads it: a word this Mac can't read as current (a conflicted copy beside it, or a file not whole here) is not
-  // given, whatever was written, so it is said unread, and nothing is asked to look.
-  if (wordState(readWordSync(root, whole ? { whole } : {}), time).state !== "ok") return ended(WORD_WORDS.unread, 1);
+  // given, whatever was written, so it is said why, and nothing is asked to look.
+  const { state } = wordState(readWordSync(root, whole ? { whole } : {}), time);
+  if (state !== "ok") return ended(state === "conflicted" ? WORD_WORDS.conflicted : WORD_WORDS.unread, 1);
   say(filled(WORD_WORDS.given, { date: dayOf(Date.parse(at) + WORD_DAYS * DAY_MS) }));
   say(WORD_WORDS.givenAfter);
   try {

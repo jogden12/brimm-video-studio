@@ -352,13 +352,14 @@ describe("wordMain", () => {
     }
   });
 
-  it("give that can't read its word back as current says unread, kicks nothing, and ends 1", async () => {
+  it("give that can't read its word back as current says why, kicks nothing, and ends 1", async () => {
     const t = world();
     try {
       // A conflicted copy beside the word, as Dropbox leaves one when two Macs wrote it before syncing.
       put(t, givenAt(NOW - DAY), "dropbox-word (Jason's conflicted copy 2026-12-08).json");
       const ran = await run(t, ["give", "--ai-off", "--only-sallie-and-jason"]);
-      assert.deepEqual([ran.code, ran.said, ran.kicks], [1, [WORD_WORDS.unread], []]);
+      assert.equal(WORD_WORDS.conflicted, "Written, but a conflicted copy in BRIMM Video/.studio-checks keeps it from counting. Remove that copy and give it again.");
+      assert.deepEqual([ran.code, ran.said, ran.kicks], [1, [WORD_WORDS.conflicted], []]);
       // The word was written; it is the conflicted copy that keeps it from being read.
       assert.deepEqual(JSON.parse(readFileSync(wordFile(t.root), "utf8")), givenAt(NOW));
       // And a word that is not whole on this Mac once written.

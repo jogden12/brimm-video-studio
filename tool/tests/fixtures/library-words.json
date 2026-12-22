@@ -1,5 +1,5 @@
 {
-  "status": "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026; the lines in pending await his word",
+  "status": "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026; L3a's lines 22 Dec 2026",
   "engine": [
     "Waiting on you",
     "In progress",
@@ -380,6 +380,7 @@
     "lapsed": "Jason's Dropbox check lapsed on <date>. Recordings stay on each Mac until he gives it again.",
     "none": "Jason's Dropbox check has not been given. Recordings stay on each Mac until he gives it.",
     "unread": "Jason's Dropbox check can't be read on this Mac, so it counts as not given. Recordings stay on each Mac.",
+    "conflicted": "Written, but a conflicted copy in BRIMM Video/.studio-checks keeps it from counting. Remove that copy and give it again.",
     "takenBack": "Taken back. Recordings stay on each Mac until you give it again.",
     "notClaude": "Only Jason gives this, in his own Terminal. Nothing was written.",
     "noRoot": "BRIMM Video's folder in Dropbox can't be found on this Mac. Nothing was written.",
@@ -389,23 +390,5 @@
     "noteLapsed": "Note: Jason's Dropbox check has lapsed; recordings stay on each Mac.",
     "noteNone": "Note: Jason's Dropbox check has not been given; recordings stay on each Mac."
   },
-  "pending": [
-    "New recordings are staying on this Mac for now: Jason's check of Dropbox is due. Ask Jason.",
-    "New recordings are staying on this Mac for now: BRIMM Video's folder in Dropbox can't be found. Check that Dropbox is open and signed in on this Mac.",
-    "Use: node tool/dropbox-word.js give --ai-off --only-sallie-and-jason, or show, or take-back.",
-    "Recorded: Dropbox's AI features are off, and only you and Sallie can open the episode folders. Good until <date>.",
-    "Recordings waiting on this Mac go up now. On another Mac they go up the next time it takes a video in, or at its next login.",
-    "Jason's Dropbox check is current, until <date>.",
-    "Jason's Dropbox check lapsed on <date>. Recordings stay on each Mac until he gives it again.",
-    "Jason's Dropbox check has not been given. Recordings stay on each Mac until he gives it.",
-    "Jason's Dropbox check can't be read on this Mac, so it counts as not given. Recordings stay on each Mac.",
-    "Taken back. Recordings stay on each Mac until you give it again.",
-    "Only Jason gives this, in his own Terminal. Nothing was written.",
-    "BRIMM Video's folder in Dropbox can't be found on this Mac. Nothing was written.",
-    "It could not be written (<code>). Nothing changed.",
-    "Note: Jason's Dropbox check lapses in <n> days.",
-    "Note: Jason's Dropbox check lapses in 1 day.",
-    "Note: Jason's Dropbox check has lapsed; recordings stay on each Mac.",
-    "Note: Jason's Dropbox check has not been given; recordings stay on each Mac."
-  ]
+  "pending": []
 }
