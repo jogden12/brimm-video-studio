@@ -404,6 +404,8 @@ Posters (`claude/library-l3b`, cut from L3a; the same plan, Tasks 11-16). Claude
 16. **Studio deletes Dropbox's conflicted copy of a poster,** by its exact name, at each run's start. Neither spec 5.10 nor question 11 names this removal.
 17. **A short poster is replaced,** as a short original is; a missing one is put back.
 
+**Jason's answers of 22 Dec 2026** (the words page): "Poster", the line above on what goes through Dropbox and the brimm-operations guide line approved as written; call 16 stands ("Yes, delete them"). He did not answer call 15 there, so its default stands until he says otherwise.
+
 **Settled by the reviews (rulings in the plan's ledger):**
 - A poster is made only when the video is certainly not a session, and deleted only when it certainly is. While a record can't be read, or hasn't arrived, nothing is made and nothing is deleted.
 - New videos are always taken in before posters are made, and posters are made one at a time.

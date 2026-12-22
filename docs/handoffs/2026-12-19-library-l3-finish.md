@@ -37,6 +37,8 @@ Read "/Users/jasonogden/Claude Code/brimm-video-studio/.claude/worktrees/library
 
 Step 1 below is done in the sense that his answers are read: start at "Change L3a's words", which here means only the `giveline` line and the approvals in `library-words.json` and `decisions.md`.
 
+**22 Dec, evening:** steps 1 and 2 are done. L3a is merged (#119, 4915dcde) with brimm-operations #79. L3b is rebased onto main; step 3 goes on from its pull requests.
+
 ## For Claude: the steps left
 
 Worktrees are under `/Users/jasonogden/Claude Code/brimm-video-studio/.claude/worktrees/`: `library-l3` (L3a) and `library-l3b` (L3b). The full plan is `docs/superpowers/plans/2026-12-18-library-window-l3.md` in `library-l3b`, Tasks 10, 16 and 17. Read only those tasks. Claude's calls 1-17 and their reasons are in `docs/memory/decisions.md`, under "Library L3a" and "Library L3b".
