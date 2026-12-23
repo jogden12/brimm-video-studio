@@ -2137,9 +2137,10 @@ function checkProblemLines(ctx, folder, shown, gated_) {
     left before it became one included, and with nothing said of what to say next. Words fit such an episode only when they
     are its label or its id, and a light import's status only by its label. A finish at work that has written its hand-off and only
     waits for its late check (finish-check.js) is said so, in place of that it is running: that the hand-off is written, and when
-    Studio checks Dropbox's copies and then takes away the originals it took. An archived video (isArchived) is in none of the lines about the
-    episodes, named by the words or not: it is in no view but Archived, and the gate refuses what its runs left to say next. Once it is unarchived,
-    they are said again. */
+    Studio checks Dropbox's copies and then takes away the originals it took. Of an archived video (isArchived), named by the words or not, nothing is
+    said but a problem a check of its copies found (checkProblemLines): it is in no view but Archived, and the gate refuses what its runs left to say
+    next. The problem is said because its notice sends her here to see it (finish-check.js problemNotice), nothing else tells her that the export stays
+    in Downloads, and it gives her no step the gate refuses. Once the video is unarchived, the rest is said again. */
 export async function status(ctx, rest) {
   const { say } = ctx;
   const words = plainly(rest.join(" ")).split(/\s+/).filter(Boolean);
@@ -2180,8 +2181,11 @@ export async function status(ctx, rest) {
   }
   for (const folder of local) {
     const e = episodeAt(ctx, folder, links);
-    if (isArchived(e)) continue;
     const shown = listedAs(ctx, e);
+    if (isArchived(e)) {
+      for (const line of checkProblemLines(ctx, folder, shown, isGated(e))) lines.push(line);
+      continue;
+    }
     const clean = cleanFor(ctx, e);
     const run = runningRun(ctx.home, folder, ctx.alive);
     const command = run ? run.command : "";

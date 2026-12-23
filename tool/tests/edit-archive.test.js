@@ -2,9 +2,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { LATE_CHECK_MS } from "../dropbox.js";
 import { HELP, editMain } from "../edit.js";
 import { newPlannedEpisode, recordFile, recordText } from "../episode.js";
+import { problemNotice } from "../finish-check.js";
 import { ARCHIVED_WHY } from "../gate.js";
 import { lockOf, resultFile, takeEpisodeLock } from "../detached.js";
 import { workCopyLockOf } from "../workcopy.js";
@@ -12,7 +14,9 @@ import { episodeWork } from "../settings.js";
 import { PIN } from "../hyperframes.js";
 import { entryOf, projectFolderOf, writeState } from "../reel-kit-project.js";
 import { enqueue } from "../reel-kit-worker.js";
-import { setup, episodeAs, listAll, reread } from "./episodes.js";
+import { on, seeing } from "./checking-world.js";
+import { FOLDER, ID as HANDED, setup, episodeAs, listAll, reread } from "./episodes.js";
+import { agentRun, finalPending, finishRun, localExported } from "./local-world.js";
 
 const AT = "2026-10-22T10:00:00-05:00";
 const LABEL = "Video of 22 Oct, 09:12 (Mac Studio)";
@@ -39,6 +43,28 @@ const planAs = (t, id, title, over = {}) => {
   writeFileSync(recordFile(folder, 1), recordText(record));
   return { folder, name: `2026-11-04 ${id}`, record };
 };
+/** A video kept on this Mac and handed off (local-world.js; its id is HANDED), with the check of its copies in Dropbox still to come: { w, does, loses,
+    checks }. `does` runs a command, which must end well, and gives the lines it said. `loses` has Dropbox lose the main video, whose copy on this Mac is
+    gone too, so that no check can put it back, and gives its file's `name` and `back`, which puts it right. `checks` is the launch agent's run `later` ms
+    after the check is due, and gives the notices it posted. */
+async function handedOff() {
+  const w = await localExported("raw");
+  assert.equal(await finishRun(w), 0, w.t.said());
+  const { entries, lastCopy } = finalPending(w, 1);
+  const does = async (...words) => {
+    const { code, said } = await on(seeing(w), ...words);
+    assert.equal(code, 0, `${words.join(" ")}: ${said.join(" ")}`);
+    return said;
+  };
+  const loses = () => {
+    const { from, to } = entries.find((entry) => entry.to.endsWith(".mp4"));
+    const bytes = readFileSync(to);
+    for (const file of [from, to]) rmSync(file);
+    return { name: basename(to), back: () => writeFileSync(to, bytes) };
+  };
+  const checks = async (later = 0) => (await agentRun(w, { at: lastCopy + LATE_CHECK_MS + 1 + later })).notices;
+  return { w, does, loses, checks };
+}
 /** A record without what every write changes. */
 const same = ({ rev, writer, archived, ...rest }) => rest;
 
@@ -212,6 +238,36 @@ describe("archive and unarchive", () => {
     assert.match((await run(t, ["status"])).text, /Too many SKUs/);
     assert.equal((await run(t, ["plan", plan.record.id, "drop"])).code, 0);
     assert.deepEqual(await run(t, ["status"]), { code: 0, text: oldLine });
+  });
+  it("still says there a problem the check of its copies in Dropbox found, which the notice of it sends her there to see, and nothing else of it", async () => {
+    const nothing = ["Nothing is running, and nothing is waiting."];
+    for (const when of ["before the check", "after the check"]) {
+      const { w, does, loses, checks } = await handedOff();
+      if (when === "before the check") {
+        await does("archive", HANDED);
+        assert.deepEqual(await does("status"), nothing, "its check is still to come");
+      }
+      const lost = loses();
+      assert.deepEqual(await checks(), [problemNotice("Pricing: what to charge?")], when);
+      if (when === "after the check") await does("archive", HANDED);
+      const problem = `${FOLDER}: the check of its copies in Dropbox found a problem: ${lost.name} in final/ is not whole in Dropbox (it is not there), and its copy on this Mac is gone, so it could not be put back. The exports stay in Downloads. Ask Jason.`;
+      for (const words of [[], [FOLDER], [HANDED]]) assert.deepEqual(await does("status", ...words), [problem], `archived ${when}: status ${words.join(" ")}`);
+      // Once the copy is whole again the next check passes, and nothing of the video is said.
+      lost.back();
+      await checks(60 * 60 * 1000);
+      assert.equal(finalPending(w, 1), null, when);
+      assert.deepEqual(await does("status"), nothing, `archived ${when}, and put right`);
+      w.t.done();
+    }
+  });
+  it("says such a problem of an archived session by its label, with none of the problem's own words, which name its files", async () => {
+    const { w, does, loses, checks } = await handedOff();
+    loses();
+    await checks();
+    await does("kind", FOLDER, "session", "--private", "yes", "--again");
+    await does("archive", HANDED);
+    assert.deepEqual(await does("status"), ["Session, 2026-10-14 (3fa9c1): the check of its copies in Dropbox found a problem, and Studio checks them again in a few minutes."]);
+    w.t.done();
   });
   it("is not named among the videos there are when no name fits what she said, and is again once it is back", async () => {
     const t = setup();
