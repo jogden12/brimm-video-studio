@@ -361,11 +361,14 @@ describe("what Studio doesn't do", () => {
     // Archiving is the library window's (plan L4a): the chat never does it.
     assert.equal(notHereLine("archive"), "Archive it in the library window: choose the video, then Archive.");
     assert.deepEqual(NOT_HERE.find((n) => n.key === "archive").asks, ["archive a video"]);
+    // Freeing space is the library window's too (plan L4b, Task 8): the chat never runs `free`.
+    assert.equal(notHereLine("free"), "Do it in the library window: choose the video, then Free up space.");
+    assert.deepEqual(NOT_HERE.find((n) => n.key === "free").asks, ["free up space"]);
     assert.equal(notHereLine("nope"), null);
     // The seventh, last: what is on no list, near no prompt and on no route ends here (Task 4's review), a draft for Jason's approval.
     assert.equal(notHereLine("elsewhere"), "Studio is only for your videos. For anything else, ask Jason.");
     assert.deepEqual(NOT_HERE.find((n) => n.key === "elsewhere").asks, ["anything that isn't about your videos"]);
-    assert.deepEqual(NOT_HERE.map((n) => n.key), ["post", "ai-sallie", "session-out", "opusclip", "change-studio", "delete", "archive", "elsewhere"]);
+    assert.deepEqual(NOT_HERE.map((n) => n.key), ["post", "ai-sallie", "session-out", "opusclip", "change-studio", "delete", "archive", "free", "elsewhere"]);
   });
 
   it("notHereList gives each key and the asks it covers, one line each", () => {

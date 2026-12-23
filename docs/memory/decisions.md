@@ -381,6 +381,23 @@ Jason, 22 Dec 2026 ("Yes, build it", with the plan's three defaults; plan `docs/
 
 Claude's calls: an archived video gives up its name to one that is not (`findEpisode`), and Show it on a file dropped again goes to Archived; an archived row shows no poster, and its projects and Reels offer nothing to open; a plan dropped before L4a is in Archived too, and Unarchive brings it back.
 
+## Library L4b-1: Free up space, Copy to…, Download, Keep in the cloud only (23 Dec 2026)
+
+Jason has accepted every default of the plan's "Decisions for Jason" (`docs/superpowers/plans/2026-12-22-library-window-l4b.md`), as the build was told; the plan's words still wait for his approval. What they mean for these four buttons:
+
+1. **Sessions and other private videos get none of them**, as they have no Show in Finder; neither does a video another Mac took in. An archived video gets Copy to…, Download and Keep in the cloud only, none of which changes it, and no Free up space (the gate refuses `free` until it is unarchived).
+2. **Keep in the cloud only is not offered while this Mac has its own copy of the recording**, so before the hand-off, or on an archived video, an original she downloaded may stay a while.
+3. **Copy to… puts its finished copy in place with a hard link**, as he allowed Add on 18 Dec 2026, so it never writes over a file; a disk with no hard links gets a rename. From a hand-off it copies the main video alone.
+4. **Free up space asks nothing first**: Studio makes the video for HyperFrames again. What HyperFrames rendered is deleted for good, so `free` refuses while a render may be the only copy.
+5. **Her chat points her to the library window** for freeing space and never runs `free`; "delete a video" stays "That isn't ready yet. Ask Jason." until L4c.
+
+Claude's calls, from the build and its reviews; Jason may overturn any:
+
+- A render in a project no hand-off takes from any more (one kept for an earlier kind, a dropped Reel's) holds the whole of Free up space for that video, however old it is.
+- The file buttons believe no record Dropbox has taken back, and while any episode's record cannot be read, an answered video that could be a session is named by its label and refused.
+- While Keep in the cloud only holds a video, her chat says "Studio is still at work on <name>. Try again when that is done.", never the lock's name.
+- A copy of a video still called by its file's name is named for its label. A copy needs the file's size and 1 GiB free where it goes.
+
 ## Library L3a (18 Dec 2026)
 
 Originals at import, and Jason's Dropbox word (`claude/library-l3a`, plan `docs/superpowers/plans/2026-12-18-library-window-l3.md` Tasks 0-10). Jason answered open calls A, B and C on 18 Dec 2026, each with its default (calls 1, 2 and 8 below); he may overturn any call.

@@ -562,8 +562,10 @@ describe("free: Sallie's chat does not run it", () => {
       assert.doesNotMatch(text, /`free[ `]/, `${name} runs free`);
       assert.doesNotMatch(text, /edit\.js free\b/, `${name} names edit.js free`);
       assert.doesNotMatch(text, /\bfree "</, `${name} gives free an episode`);
-      // The line about freeing space says it is not ready, and sends her to Jason.
-      assert.match(text, /- Checking the setup, freeing space: "That isn't ready yet; ask Jason\."/, name);
+      // Freeing space is done in the library window (plan L4b), never by the chat; only checking the setup is not ready.
+      assert.ok(text.includes('Freeing space: "Do it in the library window: choose the video, then Free up space."'), name);
+      assert.ok(text.includes('- Checking the setup: "That isn\'t ready yet; ask Jason."'), name);
+      assert.doesNotMatch(text, /freeing space: "That isn't ready yet/i, name);
       // Archiving is done in the library window (plan L4a), never by the chat.
       assert.ok(text.includes('Archiving a video: "Archive it in the library window: choose the video, then Archive."'), name);
       assert.doesNotMatch(text, /edit\.js (un)?archive\b|`(un)?archive[ `]/, `${name} runs archive`);
