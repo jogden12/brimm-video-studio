@@ -415,7 +415,7 @@ Claude's calls, from the build; Jason may overturn any:
 
 ## Library L4c: Delete from Dropbox… (23 Dec 2026)
 
-Jason, 23 Dec 2026, in chat: `lastcopy` yes, with the warning, then every other default of the plan's "Decisions for Jason" (`docs/superpowers/plans/2026-12-23-library-window-l4c.md`). The words still wait for his approval, line by line.
+Jason, 23 Dec 2026, in chat: `lastcopy` yes, with the warning, then every other default of the plan's "Decisions for Jason" (`docs/superpowers/plans/2026-12-23-library-window-l4c.md`). He approved the words the same evening.
 
 1. **Every video kept on this Mac whose recording is in `Original files` gets the button**, a session and any other private one (by its label) and an archived one too. Others have no button: Jason removes them by hand (`every`).
 2. **The dialog says whether a copy is left, and claims it only when Studio can tell** (`nocopy`); a private video's other files stay and it says so (`history`, `rest`); it warns when a finished video or iPhone clip handed off as it is has no other video to post (`topost`); it does not name the poster (`posterword`).
