@@ -1,5 +1,5 @@
 {
-  "status": "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026; L3's lines 22 Dec 2026",
+  "status": "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026; L3's lines 22 Dec 2026; L4a's lines 22 Dec 2026",
   "engine": [
     "Waiting on you",
     "In progress",
@@ -404,19 +404,5 @@
     "noteLapsed": "Note: Jason's Dropbox check has lapsed; recordings stay on each Mac.",
     "noteNone": "Note: Jason's Dropbox check has not been given; recordings stay on each Mac."
   },
-  "pending": [
-    "Archived",
-    "Nothing archived.",
-    "Unarchive",
-    "Archive",
-    "<name> is archived. Unarchive brings it back.",
-    "<name> is archived already.",
-    "<name> is back in your videos.",
-    "<name> isn't archived.",
-    "Studio is still at work on <name>. Archive it when that is done.",
-    "<name> is footage for a planned video, so it isn't archived on its own.",
-    "This video is archived. Unarchive it first, in the library's Archived view.",
-    "Another plan is called <name> now, so this one can't come back under that name.",
-    "\"<name>\" has footage: <footage>. To drop it, first say \"that's not footage for <name>\" for each."
-  ]
+  "pending": []
 }

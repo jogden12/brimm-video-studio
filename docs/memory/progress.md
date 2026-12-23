@@ -2,9 +2,9 @@
 
 Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cutout, effects, C11 and RK21 sections only, and the final render's follow-up), and their merges and release 1 that evening, at main 2d81651, and the review's fix pull request after it (merged as #83 on 3 December) and its follow-up's branch; the release 2 section, and #83's merge, were brought up to date on 2026-12-03, and so was the #85 section (its merge, and release 2's taking it in), and the worker's sign-in section (RK7-11) was added, and later its merge (#86); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
-## 2026-12-22: the library window, L4a (Archive), built, not pushed
+## 2026-12-22: the library window, L4a (Archive), built, pull requests open
 
-- Plan `docs/superpowers/plans/2026-12-22-library-window-l4a.md`, on `claude/library-l4a`; its brimm-operations half is `claude/archive` there (the guide's "Not ready yet"), to be merged together. Both local until Jason approves the words (`library-words.json` `pending`) and the push.
+- Plan `docs/superpowers/plans/2026-12-22-library-window-l4a.md`, on `claude/library-l4a`; its brimm-operations half is `claude/archive` there (the guide's "Not ready yet"), to be merged together. Jason approved the words and the push on 22 Dec. Not merged.
 - `gate.js` and her skill change, so its promotion needs the lock pass or `--lock-checked`, and her folder is re-written at the Mac Studio's pull.
 - Pictures (stand-in; layout-a, gated and empty, light and dark): Archived is in the sidebar with its count. The Archived view open and the Archive button were checked by `studio-check`, not pictured: both need a click.
 
