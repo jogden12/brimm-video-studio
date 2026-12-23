@@ -398,6 +398,21 @@ Claude's calls, from the build and its reviews; Jason may overturn any:
 - While Keep in the cloud only holds a video, her chat says "Studio is still at work on <name>. Try again when that is done.", never the lock's name.
 - A copy of a video still called by its file's name is named for its label. A copy needs the file's size and 1 GiB free where it goes.
 
+## Library L4b-2: Move to Trash… (23 Dec 2026)
+
+Jason's accepted defaults (the plan's "Decisions for Jason"); the plan's words still wait for his approval.
+
+1. **The Trash may take an archived video's Mac copy.** L4a's rule, that archiving changes and removes nothing, stands: it is Move to Trash…, on her own click, that removes.
+2. **Captions, transcripts and notes go only once the video is archived.** Before that they stay, and the sheet says so.
+3. **It refuses everything while the recording's only copy may be on this Mac**, rather than taking the rest.
+4. **Sessions get this button** (not the other file buttons), named by their label.
+
+Claude's calls, from the build; Jason may overturn any:
+
+- The button is offered only where the look's own record checks can pass, and it is taken by the window on the foot alone.
+- A project's folder, or a folder of the work folder that is a link or resolves into Dropbox, refuses the whole move: "Something went wrong with the files of <name>. Ask Jason."
+- A quit waits for a move under way; with only the sheet up, the app quits and the sheet goes with it.
+
 ## Library L3a (18 Dec 2026)
 
 Originals at import, and Jason's Dropbox word (`claude/library-l3a`, plan `docs/superpowers/plans/2026-12-18-library-window-l3.md` Tasks 0-10). Jason answered open calls A, B and C on 18 Dec 2026, each with its default (calls 1, 2 and 8 below); he may overturn any call.
