@@ -383,7 +383,7 @@ Claude's calls: an archived video gives up its name to one that is not (`findEpi
 
 ## Library L4b-1: Free up space, Copy to…, Download, Keep in the cloud only (23 Dec 2026)
 
-Jason has accepted every default of the plan's "Decisions for Jason" (`docs/superpowers/plans/2026-12-22-library-window-l4b.md`), as the build was told; the plan's words still wait for his approval. What they mean for these four buttons:
+Jason has accepted every default of the plan's "Decisions for Jason" (`docs/superpowers/plans/2026-12-22-library-window-l4b.md`), and on 23 Dec 2026 its words, line by line. What they mean for these four buttons:
 
 1. **Sessions and other private videos get none of them**, as they have no Show in Finder; neither does a video another Mac took in. An archived video gets Copy to…, Download and Keep in the cloud only, none of which changes it, and no Free up space (the gate refuses `free` until it is unarchived).
 2. **Keep in the cloud only is not offered while this Mac has its own copy of the recording**, so before the hand-off, or on an archived video, an original she downloaded may stay a while.
