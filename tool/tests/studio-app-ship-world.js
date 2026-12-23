@@ -47,6 +47,8 @@ const timedOut = (n) =>
   `Step ${n}, ${STEPS[n - 1]}, ran out of time. A question may be waiting on the Mac Studio's screen, such as macOS asking whether a program may use the keychain. Nothing more was done.`;
 const NOT_ON_MAIN = "That commit is not on origin/main, so it is not released. Merge it first.";
 const NO_SHIP_THERE = "That commit has no ship.sh of its own, so this one does not release it.";
+/** What step 1 says of a commit with no tool/deleted-note.js (plan L4c, Task 7): its code would copy a deleted recording back. */
+const NO_DELETED_MARK = "That commit is from before Delete from Dropbox…, and would put a deleted recording back, so it is not released.";
 /** What step 1 says when the copy of ship.sh that was started is not origin/main's, its ship.js judged by its git blob. */
 const NOT_MAIN_COPY = "The ship.sh that was started is not origin/main's (its ship.js differs), so nothing was built: start ship.sh from a copy at origin/main.";
 const TESTS_FAILED = "The tests did not all pass in a clean copy of that commit, so nothing was built.";
@@ -150,13 +152,15 @@ const ago = (ms) => new Date(Math.floor((START - ms) / 1000) * 1000).toISOString
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z$/;
 
 /** The files of this checkout's tool/ that the world's repository holds, as paths from tool/: storyboard-opening.js for step 1, which
-    reads its kinds of page from each commit, and Reel Kit's starting style's style.json, which step 1 holds to the design file. */
+    reads its kinds of page from each commit, deleted-note.js, which step 1 looks for in each, and Reel Kit's starting style's style.json,
+    which step 1 holds to the design file. */
 const COPIED = [
   "package.json",
   "is-main.js",
   "build.js",
   "update-check.js",
   "storyboard-opening.js",
+  "deleted-note.js",
   "brand/reel-kit/style.json",
   ...["ship.sh", "ship.js", "release.js", "vendor.js", "vendor.pin.json", "common.zsh", "sparkle.js", "sparkle.pin.json", "Sources/Core.swift", "get-studio.sh"].map(
     (p) => `studio-app/${p}`,
@@ -675,6 +679,7 @@ export {
   timedOut,
   NOT_ON_MAIN,
   NO_SHIP_THERE,
+  NO_DELETED_MARK,
   NOT_MAIN_COPY,
   TESTS_FAILED,
   DESIGN_UNCHECKED,
