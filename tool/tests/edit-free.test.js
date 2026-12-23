@@ -334,6 +334,35 @@ describe("free: an episode HyperFrames was opened on", () => {
     assert.deepEqual([treeOf(w.work), listAll(w.found.folder), reread(w.found).rev], before);
     w.t.done();
   });
+  it("keeps a video HyperFrames rendered in the project of an earlier kind when the hand-off took another project's export: that project is measured by no part (the review of Task 1)", async () => {
+    const w = await worked();
+    const took = reread(w.found).finished.parts.main.source.mtimeMs;
+    const render = join(w.at, "renders", "again.mp4");
+    writeFileSync(render, "a newer render, kept nowhere else");
+    utimesSync(render, new Date(took + 60000), new Date(took + 60000));
+    assert.equal((await plain(w.t.ctx.deps, "free", FOLDER)).code, 1, "it refuses while its own project is the one handed off");
+    // She corrects the kind: the project is kept for the earlier one, and `app` makes another, from the copy made again.
+    const corrected = await on(w.t.ctx.deps, "kind", NAME, "clip", "--private", "no", "--again");
+    assert.equal(corrected.code, 0, corrected.text);
+    assert.equal((await plain(w.t.ctx.deps, "free", FOLDER)).code, 1, "it refuses while nothing is handed off as the new kind");
+    mkdirSync(w.paths.dir, { recursive: true });
+    writeFileSync(w.paths.video, WORKING_COPY);
+    const opened = await on(w.t.ctx.deps, "app", FOLDER);
+    assert.equal(opened.code, 0, opened.text);
+    const record = reread(w.found);
+    const [kept, second] = record.app.projects;
+    assert.deepEqual([kept.name, kept.state, second.key, second.name === kept.name], [w.project.name, "kept for an earlier kind", "main", false]);
+    // The second project is exported after that render, and handed off: the hand-off's part names the project it took, as finish.js writes it.
+    const main = { v: 0, file: "final/Pricing talk main.mp4", bytes: 18, seconds: 23.4, source: { bytes: 18, mtimeMs: took + 120000 }, project: second.name };
+    writeFileSync(join(w.found.folder, "final", "Pricing- what to charge-.brimm-ops.json"), "{}");
+    writeFileSync(recordFile(w.found.folder, record.rev), recordText({ ...record, finished: { revision: 1, at: "2026-10-20T18:05:00-05:00", on: "Mac Studio", parts: { main } } }));
+    const before = [treeOf(w.work), listAll(w.found.folder)];
+    const r = await plain(w.t.ctx.deps, "free", FOLDER);
+    assert.equal(r.code, 1, r.text);
+    assert.equal(readFileSync(render, "utf8"), "a newer render, kept nowhere else");
+    assert.deepEqual([treeOf(w.work), listAll(w.found.folder)], before);
+    w.t.done();
+  });
   it("says it cannot tell, and takes nothing, when nothing says whether HyperFrames is open", async () => {
     const w = await worked();
     const before = treeOf(w.work);

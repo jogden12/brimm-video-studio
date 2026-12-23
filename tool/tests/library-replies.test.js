@@ -278,8 +278,8 @@ describe("the library's replies, on the approval list", () => {
       const work = episodeWork(t.home, "2026-12-14 Kept here (Mac Studio)");
       const recorded = new Date("2026-10-14T09:00:00-05:00");
       const project = (key, called) => ({ key, name: called, madeAt: "2026-10-20T10:00:00-05:00", on: "Mac Studio", from: { file: "Kept here.mov", bytes: 300, modified: localStamp(recorded) }, workingCopy: { bytes: 16, seconds: 60, fps: 30 }, opened: [], handover: false, fromSuggestion: null, state: "opened" });
-      const part = { v: 0, file: "final/Kept here.mp4", bytes: 9, seconds: 60, source: { bytes: 9, mtimeMs: TOOK } };
-      const found = keptHere(t, { app: { toolchain: "0.8.208", projects: [...(main ? [project("main", name)] : []), project("reel 2", reel)] }, ...(handed ? { finished: { revision: 1, at: "2026-10-20T14:05:00-05:00", on: "Mac Studio", handoff: "final/Kept here.brimm-ops.json", parts: { main: part, "reel 2": part } } } : {}) });
+      const part = (called) => ({ v: 0, file: "final/Kept here.mp4", bytes: 9, seconds: 60, source: { bytes: 9, mtimeMs: TOOK }, project: called });
+      const found = keptHere(t, { app: { toolchain: "0.8.208", projects: [...(main ? [project("main", name)] : []), project("reel 2", reel)] }, ...(handed ? { finished: { revision: 1, at: "2026-10-20T14:05:00-05:00", on: "Mac Studio", handoff: "final/Kept here.brimm-ops.json", parts: { main: part(name), "reel 2": part(reel) } } } : {}) });
       utimesSync(found.recording, recorded, recorded);
       for (const called of main ? [name, reel] : [reel]) {
         mkdirSync(join(work, called, "renders"), { recursive: true });

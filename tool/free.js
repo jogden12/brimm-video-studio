@@ -25,8 +25,8 @@
 //   - It refuses before it takes anything: while the other Mac has the episode, while HyperFrames is running or cannot be told (its
 //     project may be open on the video), while a run is at work on the episode, when a project's renders holds a video and the
 //     episode is not handed off yet (a render the agent made lands there, and may be the only copy: architecture 8.1 takes such a
-//     file only with her yes), when it is handed off and a project's renders holds a video changed since the export its hand-off took,
-//     or one no part of the hand-off can be measured against (it may be kept nowhere else: plan 2026-12-22 L4b), and when the video
+//     file only with her yes), when it is handed off and a project's renders holds a video changed since the export its hand-off took
+//     from that very project, or any video when it took none from it (it may be kept nowhere else: plan 2026-12-22 L4b), and when the video
 //     could not be made again (the recording is not in the episode, or has changed since the project was made from it: that video
 //     would be gone for good).
 // It writes no record, takes no claim and starts nothing: it is a Mac's own business, and `app` finds a project's video gone by
@@ -251,11 +251,13 @@ function holdsVideo(path, list, counts = () => true) {
 }
 
 /** Whether a project's renders (`target`, lookAt's) may hold the only copy of a video once the episode is handed off: a video changed since the
-    export the hand-off's part of that project's key was made from (`source.mtimeMs`, finish.js), at any depth, or any video at all when the
-    record says no such part or no time for it, or when a video's own time cannot be read. The finish's own `at` is not asked: a spelling
-    corrected in the hand-off moves it on, past a render made since. `look(path)` is a video's stat, as lstatSync. */
+    export the hand-off's part of that project's key was made from (`source.mtimeMs`, finish.js), at any depth; or any video at all when no part
+    is of that very project (the part says its `project`: one kept for an earlier kind has none, since another took its key, and so has a project
+    whose key was handed off from a Reel Kit edit) or none says its time, or when a video's own time cannot be read. The finish's own `at` is
+    not asked: a spelling corrected in the hand-off moves it on, past a render made since. `look(path)` is a video's stat, as lstatSync. */
 function holdsLaterVideo(target, record, list, look) {
-  const took = record.finished?.parts?.[target.key]?.source?.mtimeMs;
+  const part = record.finished?.parts?.[target.key];
+  const took = part?.project === target.project ? part.source?.mtimeMs : undefined;
   return holdsVideo(target.path, list, (path) => {
     if (!Number.isFinite(took)) return true;
     try {

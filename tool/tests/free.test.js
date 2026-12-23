@@ -83,8 +83,8 @@ const entry = (key, name, raw, over = {}) => ({
 const TOOK = Date.parse("2026-10-28T13:00:00-04:00");
 const DRAFTED = new Date(TOOK - 3600000);
 /** The record of an episode that was handed off: its finish, which is all free reads of it, with a part for the main video and for Reel 2, each
-    from an export made after the drafts in world()'s renders. */
-const FINISHED = { revision: 1, at: "2026-10-28T14:00:00-04:00", on: "Mac Studio", parts: { main: { v: 0, file: "final/Pricing talk main.mp4", source: { bytes: 9, mtimeMs: TOOK } }, "reel 2": { v: 0, file: "final/Pricing talk reel 2.mp4", source: { bytes: 9, mtimeMs: TOOK } } } };
+    from an export of its project in use, made after the drafts in world()'s renders. */
+const FINISHED = { revision: 1, at: "2026-10-28T14:00:00-04:00", on: "Mac Studio", parts: { main: { v: 0, file: "final/Pricing talk main.mp4", source: { bytes: 9, mtimeMs: TOOK }, project: MAIN }, "reel 2": { v: 0, file: "final/Pricing talk reel 2.mp4", source: { bytes: 9, mtimeMs: TOOK }, project: REEL } } };
 
 /** A made-up Mac in a folder of its own: its home (BRIMM Video Work with a toolchain in it, and Downloads with an export in it), the
     Dropbox root with the episode in it (the recording, an export in final/), and the episode's work folder holding the working
@@ -113,13 +113,16 @@ function world(c, { names = [KEPT, MAIN, REEL, CLIP, UNLISTED], listed = [KEPT, 
     put(join(work, "working copy", `${key}.json`), "{}");
   }
   /** A project folder, as the writer makes one and the app and its agent go on with it: its text files, what the app keeps in
-      `.hyperframes/`, its video and its renders; and beside them files that only look like what free takes. */
+      `.hyperframes/`, its video and its renders; and beside them files that only look like what free takes. The renders of the project
+      kept for an earlier kind hold no video: no hand-off's part is of it, so free takes nothing while one is there. */
   const project = (name) => {
     const at = join(work, name);
     for (const file of ["index.html", "meta.json", "hyperframes.json", "package.json", "transcript.json", "CLAUDE.md", "AGENTS.md", ".claude/settings.json", "brimm/facts.json", "brimm/cut-suggestions.json", "brimm/graphic-cues.json", "brimm/brand.md", "compositions/title.html", "assets/fonts/Allison-Regular.ttf", "vendor/gsap.min.js", ".hyperframes/app-history.jsonl", ".hyperframes/transcripts/t.json"]) put(join(at, file), `${name}: ${file}`);
     put(join(at, "media", "recording.mp4"), "v".repeat(2000));
-    put(join(at, "renders", "draft.mp4"), "r".repeat(300));
-    utimesSync(join(at, "renders", "draft.mp4"), DRAFTED, DRAFTED);
+    if (name !== KEPT) {
+      put(join(at, "renders", "draft.mp4"), "r".repeat(300));
+      utimesSync(join(at, "renders", "draft.mp4"), DRAFTED, DRAFTED);
+    }
     put(join(at, "renders", "draft_2026-10-28_11-00.meta.json"), META);
     put(join(at, "renders", "frames", "0001.png"), "p".repeat(50));
     put(join(at, "media", "recording.mp4.bak"), "decoy");
@@ -228,7 +231,7 @@ describe("free: what it takes", () => {
     const around = [treeOf(w.episode), treeOf(w.downloads), treeOf(join(w.home, "BRIMM Video Work", ".toolchain"))];
     assert.equal(await w.run(), 0, w.said.join("\n"));
     const after = treeOf(w.work);
-    const renders = (name) => [`${name}/renders`, `${name}/renders/draft.mp4`, `${name}/renders/draft_2026-10-28_11-00.meta.json`, `${name}/renders/frames`, `${name}/renders/frames/0001.png`];
+    const renders = (name) => [`${name}/renders`, ...(name === KEPT ? [] : [`${name}/renders/draft.mp4`]), `${name}/renders/draft_2026-10-28_11-00.meta.json`, `${name}/renders/frames`, `${name}/renders/frames/0001.png`];
     const taken = [`${MAIN}/media/recording.mp4`, ...[MAIN, KEPT, REEL].flatMap(renders)];
     const copies = Object.keys(before).filter((rel) => rel === "working copy" || rel.startsWith("working copy/"));
     assert.equal(copies.length, 3);
@@ -317,7 +320,7 @@ describe("free: the room it gives back, in words", () => {
     const after = treeOf(w.work);
     const gone = Object.entries(before).filter(([rel, text]) => !(rel in after) && text !== "dir");
     const bytes = gone.reduce((sum, [, text]) => sum + Buffer.byteLength(text), 0);
-    assert.equal(bytes, 2000 + 3 * (300 + Buffer.byteLength(META) + 50) + 1500 + 2);
+    assert.equal(bytes, 2000 + 2 * 300 + 3 * (Buffer.byteLength(META) + 50) + 1500 + 2);
     assert.deepEqual(w.said, [
       `Took away the video made for HyperFrames and what HyperFrames rendered for Pricing talk. That gave back ${sizeText(bytes)} on this Mac.`,
       "Its HyperFrames projects, and everything done in them, stay.",
@@ -760,9 +763,9 @@ describe("free: what makes it refuse, before it takes anything", () => {
 
 describe("free: a video HyperFrames rendered, before the episode is handed off", () => {
   const KEPT_RENDER = "HyperFrames made a video for Pricing talk that may be kept nowhere else, and the episode is not handed off yet. Nothing was taken away. Hand it off first, or keep that video somewhere else, then try again.";
-  /** The renders of the projects `free` takes from, with the one video of each taken out. */
+  /** The renders of the projects `free` takes from, with every video taken out (the kept one's hold none). */
   const noVideos = (w) => {
-    for (const name of [MAIN, KEPT, REEL]) rmSync(join(w.work, name, "renders", "draft.mp4"));
+    for (const name of [MAIN, REEL]) rmSync(join(w.work, name, "renders", "draft.mp4"));
   };
   it("refuses, taking nothing, not even the working copy, when a project's renders holds a video and the episode has no hand-off yet", async (c) => {
     const w = world(c, { handedOff: false });
@@ -863,7 +866,26 @@ describe("free: a video HyperFrames rendered since the hand-off, which may be ke
     render(w, MAIN, "same.mp4", 0);
     render(w, REEL, "frames/first.mov", -1);
     assert.equal(await w.run({ running: () => false }), 0, w.said.join("\n"));
-    for (const project of [MAIN, KEPT, REEL]) assert.equal(existsSync(join(w.work, project, "renders")), false, project);
+    for (const project of [MAIN, REEL]) assert.equal(existsSync(join(w.work, project, "renders")), false, project);
+  });
+  it("refuses for any render, however old, in a project the hand-off's part of its key did not come from: one kept for an earlier kind, beside the project in use", async (c) => {
+    for (const ms of [-86400000, -1000, 0]) {
+      const w = world(c);
+      render(w, KEPT, "draft.mp4", ms);
+      await refuses(w, String(ms));
+      assert.equal(readFileSync(join(w.work, KEPT, "renders", "draft.mp4"), "utf8"), "a render", String(ms));
+    }
+  });
+  it("refuses for a draft in the project in use when the part of its key came from another project: a Reel Kit edit, an earlier project of a Reel, or a part that names none", async (c) => {
+    for (const [what, key, project] of [
+      ["the main video handed off from its Reel Kit edit", "main", "Pricing talk main 3fa9c1 Reel Kit v1"],
+      ["the Reel handed off from another project", "reel 2", "Pricing talk reel 2 2 3fa9c1"],
+      ["a part that names no project", "main", undefined],
+      ["a part whose project is nothing", "reel 2", null]
+    ]) {
+      const w = world(c);
+      await refuses(w, what, { record: withParts(w, { ...FINISHED.parts, [key]: { ...FINISHED.parts[key], project } }) });
+    }
   });
   it("measures by the export the part was made from, never by the finish's own time, which a corrected spelling moves on", async (c) => {
     const w = world(c);
@@ -873,16 +895,16 @@ describe("free: a video HyperFrames rendered since the hand-off, which may be ke
   it("measures each project by its own part: a Reel's later export says nothing of the main video's render", async (c) => {
     const w = world(c);
     render(w, MAIN, "take 2.mp4", 1000);
-    await refuses(w, "the Reel's part is later", { record: withParts(w, { ...FINISHED.parts, "reel 2": { source: { bytes: 9, mtimeMs: TOOK + 60000 } } }) });
+    await refuses(w, "the Reel's part is later", { record: withParts(w, { ...FINISHED.parts, "reel 2": { source: { bytes: 9, mtimeMs: TOOK + 60000 }, project: REEL } }) });
   });
   it("refuses for any render in a project whose part the hand-off does not hold, or holds with no time", async (c) => {
     for (const [what, parts] of Object.entries({
       "no part of the Reel": { main: FINISHED.parts.main },
       "no parts": {}, "parts not there": undefined, "parts that are nothing": null,
-      "a part with no source": { ...FINISHED.parts, "reel 2": { file: "final/Pricing talk reel 2.mp4" } },
+      "a part with no source": { ...FINISHED.parts, "reel 2": { file: "final/Pricing talk reel 2.mp4", project: REEL } },
       "a part that is nothing": { ...FINISHED.parts, "reel 2": null },
-      "a source with no time": { ...FINISHED.parts, "reel 2": { source: { bytes: 9 } } },
-      "a time that is no number": { ...FINISHED.parts, "reel 2": { source: { bytes: 9, mtimeMs: String(TOOK) } } }
+      "a source with no time": { ...FINISHED.parts, "reel 2": { source: { bytes: 9 }, project: REEL } },
+      "a time that is no number": { ...FINISHED.parts, "reel 2": { source: { bytes: 9, mtimeMs: String(TOOK) }, project: REEL } }
     })) {
       const w = world(c);
       await refuses(w, what, { record: withParts(w, parts) });
@@ -943,7 +965,8 @@ describe("free: when one path cannot be taken", () => {
     assert.deepEqual(w.said, ["Took away 2.0 KB, but part of it could not be taken away. Ask Jason."]);
     const after = treeOf(w.work);
     assert.equal(`${MAIN}/media/recording.mp4` in after, false);
-    assert.equal(after[`${KEPT}/renders/draft.mp4`], before[`${KEPT}/renders/draft.mp4`]);
+    assert.equal(after[`${KEPT}/renders/frames/0001.png`], before[`${KEPT}/renders/frames/0001.png`]);
+    assert.equal(after[`${REEL}/renders/draft.mp4`], before[`${REEL}/renders/draft.mp4`]);
     assert.equal(after[`${REEL}/media/recording.mp4`], before[`${REEL}/media/recording.mp4`]);
     assert.ok("working copy" in after);
     assert.equal(after[`${MAIN}/index.html`], before[`${MAIN}/index.html`]);
