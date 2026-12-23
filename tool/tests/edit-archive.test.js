@@ -1,12 +1,12 @@
 // `archive` and `unarchive` (library window design 5.11, L4a): each writes the record's `archived` mark, or clears it, and changes nothing else.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { HELP, editMain } from "../edit.js";
 import { newPlannedEpisode, recordFile, recordText } from "../episode.js";
 import { ARCHIVED_WHY } from "../gate.js";
-import { lockOf, takeEpisodeLock } from "../detached.js";
+import { lockOf, resultFile, takeEpisodeLock } from "../detached.js";
 import { workCopyLockOf } from "../workcopy.js";
 import { episodeWork } from "../settings.js";
 import { enqueue } from "../reel-kit-worker.js";
@@ -152,6 +152,41 @@ describe("archive and unarchive", () => {
     assert.equal((await run(t, ["archive", OTHER])).code, 0);
     assert.match((await run(t, ["name", ID, "x"])).text, /archived/);
     assert.match((await run(t, ["name", "Pricing", "x"])).text, /^More than one episode fits/);
+  });
+  it("is not in \"How far is it?\" while it is archived, asked with no words or by its name, and is again once it is back", async () => {
+    const t = setup();
+    // Each video's last run left a result here, whose next step the gate refuses while the video is archived.
+    const ran = (found, next) => {
+      mkdirSync(episodeWork(t.home, found.name), { recursive: true });
+      writeFileSync(resultFile(t.home, found.name, "bring"), JSON.stringify({ version: 1, command: "bring", started: t.now() - 120000, ended: t.now() - 60000, ok: true, made: [], failed: [], next }));
+    };
+    const old = made(t, ALL.raw);
+    const kept = made(t, { ...ALL.raw, name: { text: "Budget", placeholder: false } }, "e-20261023-bbbbb2", "2026-10-23 clip two (Mac Studio)");
+    ran(old, 'Say "open Pricing".');
+    ran(kept, 'Say "open Budget".');
+    const oldLine = `${old.name}: bring ended 1 minute ago. Say "open Pricing".`;
+    const keptLine = `${kept.name}: bring ended 1 minute ago. Say "open Budget".`;
+    const nothing = "Nothing is running, and nothing is waiting.";
+    assert.deepEqual(await run(t, ["status"]), { code: 0, text: `${oldLine}\n${keptLine}` });
+    assert.equal((await run(t, ["archive", ID])).code, 0);
+    assert.deepEqual(await run(t, ["status"]), { code: 0, text: keptLine });
+    for (const words of ["Pricing", ID, old.name]) assert.deepEqual(await run(t, ["status", words]), { code: 0, text: nothing }, words);
+    assert.deepEqual(await run(t, ["status", "Budget"]), { code: 0, text: keptLine });
+    // Nor when Dropbox left it in two copies: its record in force is archived still.
+    const copy = join(old.folder, "record", "0002 (Mac Studio's conflicted copy 2026-10-28).json");
+    writeFileSync(copy, readFileSync(recordFile(old.folder, 2), "utf8").replace("Pricing", "Prices"));
+    assert.deepEqual(await run(t, ["status"]), { code: 0, text: keptLine });
+    rmSync(copy);
+    assert.equal((await run(t, ["archive", kept.record.id])).code, 0);
+    assert.deepEqual(await run(t, ["status"]), { code: 0, text: nothing });
+    assert.equal((await run(t, ["unarchive", ID])).code, 0);
+    assert.deepEqual(await run(t, ["status"]), { code: 0, text: oldLine });
+    // A plan she dropped is archived as a video is.
+    const plan = planAs(t, "e-20261104-ccccc1", "Too many SKUs");
+    ran(plan, 'Say "show me the plan for Too many SKUs".');
+    assert.match((await run(t, ["status"])).text, /Too many SKUs/);
+    assert.equal((await run(t, ["plan", plan.record.id, "drop"])).code, 0);
+    assert.deepEqual(await run(t, ["status"]), { code: 0, text: oldLine });
   });
   it("is in the help, and gives it for words it does not know", async () => {
     const t = setup();

@@ -747,6 +747,10 @@ const isGated = (e) => e.records.filter(recordShaped).some(gated) || e.held;
     force. */
 const gatedRecord = (e) => e.records.filter(recordShaped).find(gated) || (e.held ? e.inForce : undefined);
 
+/** Whether the episode `e` is archived (library window design 5.11), a dropped plan among them: by its record in force, as the library puts it in its
+    Archived view (guidePass), past a conflicted copy of it. */
+const isArchived = (e) => Boolean(e.inForce && e.inForce.archived);
+
 /** The Mac the episode `e` is kept on, when it is not this one (Phase 3, L2; D3): any record it is known by that holds `local` on another Mac
     (where.js onOtherMac) says so, a conflicted copy's too, as the gate asks every record; "" when none does. A copy that is not shaped as a
     record is not asked. Such an episode is changed only on that Mac: findEpisode's gate refuses every command that names it (gateOf), and
@@ -2130,7 +2134,9 @@ function checkProblemLines(ctx, folder, shown, gated_) {
     left before it became one included, and with nothing said of what to say next. Words fit such an episode only when they
     are its label or its id, and a light import's status only by its label. A finish at work that has written its hand-off and only
     waits for its late check (finish-check.js) is said so, in place of that it is running: that the hand-off is written, and when
-    Studio checks Dropbox's copies and then takes away the originals it took. */
+    Studio checks Dropbox's copies and then takes away the originals it took. An archived video (isArchived) is in none of the lines about the
+    episodes, named by the words or not: it is in no view but Archived, and the gate refuses what its runs left to say next. Once it is unarchived,
+    they are said again. */
 export async function status(ctx, rest) {
   const { say } = ctx;
   const words = plainly(rest.join(" ")).split(/\s+/).filter(Boolean);
@@ -2171,6 +2177,7 @@ export async function status(ctx, rest) {
   }
   for (const folder of local) {
     const e = episodeAt(ctx, folder, links);
+    if (isArchived(e)) continue;
     const shown = listedAs(ctx, e);
     const clean = cleanFor(ctx, e);
     const run = runningRun(ctx.home, folder, ctx.alive);
