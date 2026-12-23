@@ -1,5 +1,5 @@
 {
-  "status": "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026; L3's lines 22 Dec 2026; L4a's lines 22 Dec 2026; L4b-1's lines 23 Dec 2026",
+  "status": "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026; L3's lines 22 Dec 2026; L4a's lines 22 Dec 2026; L4b-1's lines 23 Dec 2026; L4b-2's lines 23 Dec 2026",
   "engine": [
     "Waiting on you",
     "In progress",
@@ -492,32 +492,5 @@
     "<name>, from BRIMM Video Studio",
     "<name>, from BRIMM Video Studio <n>"
   ],
-  "pending": [
-    "In the Trash",
-    "Move to Trash…",
-    "Move <name> to the Trash?",
-    "Move to Trash",
-    "These go to the Trash:",
-    "The copy for HyperFrames, <size>",
-    "The recording, <size>. Its original stays in Dropbox.",
-    "The rough cut, <size>",
-    "Claude's working files, <size>",
-    "The record and the original in Dropbox stay.",
-    "The record, the final video and the original in Dropbox stay.",
-    "The record, the hand-off and the original in Dropbox stay.",
-    "Its HyperFrames projects stay too.",
-    "Its Reel Kit edits stay too.",
-    "Its captions and Claude's notes stay on this Mac.",
-    "To edit it again, you would need these files back from the Trash.",
-    "<name>: <size> moved to the Trash. Empty the Trash to get the room back.",
-    "There is nothing of <name> to move to the Trash on this Mac.",
-    "The only copy of the recording of <name> may be on this Mac, so nothing was moved.",
-    "Quit HyperFrames first, then try again. Nothing was moved.",
-    "Studio can't tell whether HyperFrames is open. Quit it if it is, then try again. Nothing was moved.",
-    "The files of <name> changed while you were looking. Nothing was moved. Try again.",
-    "The Trash wouldn't take the files of <name>. They are where they were.",
-    "Something went wrong with the files of <name>. Ask Jason.",
-    "<name>, from BRIMM Video Studio",
-    "<name>, from BRIMM Video Studio <n>"
-  ]
+  "pending": []
 }
