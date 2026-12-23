@@ -2,12 +2,16 @@
 
 Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cutout, effects, C11 and RK21 sections only, and the final render's follow-up), and their merges and release 1 that evening, at main 2d81651, and the review's fix pull request after it (merged as #83 on 3 December) and its follow-up's branch; the release 2 section, and #83's merge, were brought up to date on 2026-12-03, and so was the #85 section (its merge, and release 2's taking it in), and the worker's sign-in section (RK7-11) was added, and later its merge (#86); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
-## 2026-12-23: the library window, L4b-1 built, not pushed
+## 2026-12-23: the library window, L4b-1 built, its words approved
 
 - Plan Tasks 1-8 on `claude/library-l4b` (local): Free up space, Copy to…, Download and Keep in the cloud only, the chat line and these documents. The guide's half is a local commit on `claude/l4b-1-guide` in brimm-operations (worktree `.claude/worktrees/l4b-1`), to be merged together.
-- Waits on Jason: the plan's words (they are in `pending` in `library-words.json`, so one test fails on purpose until he approves them). Then, per Task 8: empty `pending`, date `status` "L4b-1's lines", put the three `pending` checks back to `[]` and change the two tests that pin `status`; then push, two pull requests, the Mac Studio's pull and her folder re-written, on his yes. The BRIMM Guide page and a release are later steps too.
+- Jason approved the words on 23 Dec 2026. Then: two pull requests merged together, the Mac Studio's pull and her folder re-written, each on his yes. The BRIMM Guide page and a release are later steps too.
 - `tool/studio/SKILL.md` and `SKILL-open.md` change (one line), so the promotion needs the lock pass or `--lock-checked`. No contract file, no launch agent and no other lock file changes.
 - Not proved by any test: that macOS lets the installed app's Node evict a Dropbox file, and that the new buttons work in the built app on real files.
+
+## 2026-12-23: L4a's follow-ups merged, and the Mac Studio pulled
+
+- #124 (97a10bc7): Archive is offered only where it works, and an archived video leaves chat's lists. The Mac Studio's live checkout was pulled to it the same morning; no skill file changed, so her folder was not re-written. Not released to the laptops yet: it goes out with L4b.
 
 ## 2026-12-22: the library window, L4b, planned only
 
