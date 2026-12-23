@@ -45,6 +45,7 @@ describe("the prompt guide page", () => {
     for (const n of NOT_HERE) assert.ok(notHere.includes(esc(n.line)), `the "not here" line for "${n.key}"`);
     assert.ok(notHere.includes(esc("Do it in the library window: choose the video, then Free up space.")), "freeing space is said to be the library window's");
     assert.ok(notHere.includes(esc("Do it in the library window: choose the video, then Move to Trash….")), "the Trash is said to be the library window's");
+    assert.ok(notHere.includes(esc("To delete a video, use the library window: choose the video. Delete from Dropbox… takes its recording out of Dropbox; Move to Trash… takes this Mac's files.")), "deleting a video is said to be the library window's");
   });
 
   it("shows a placeholder as written, escaped", () => {
@@ -164,7 +165,8 @@ describe("the prompt guide page", () => {
 // A change meant to change the page (prompts.js's list, or how prompts-page.js draws it) sets it anew, as the test's message says.
 // Set anew on 15 Dec for the brand's version 2.0 (its colours, square boxes and Bodoni Moda headings); before it, e28b2c76….
 // Set anew on 23 Dec for the "not here" line of freeing space (the library window, plan L4b); before it, e617568b….
-const TODAY_SHA = "a5b156c31bfd7ef91776906b45eeead5eaafa5e6eba815fe3d6f5046ca45b0ea";
+// Set anew on 23 Dec for the "not here" line of deleting a video (Delete from Dropbox…, plan L4c); before it, a5b156c3….
+const TODAY_SHA = "c19c7619238fe2f72bb34e28f9c40c1caef54909c73e01228da663084448359a";
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 
 /** The rule a page with a step first adds at the end of its style, and only such a page: room between that step's section and the flowchart. */

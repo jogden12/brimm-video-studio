@@ -571,6 +571,11 @@ describe("free: Sallie's chat does not run it", () => {
       assert.doesNotMatch(text, /trash\.js|`trash[ `]/, `${name} runs trash`);
       // Archiving is done in the library window (plan L4a), never by the chat.
       assert.ok(text.includes('Archiving a video: "Archive it in the library window: choose the video, then Archive."'), name);
+      // Deleting from Dropbox is the window's too (plan L4c, Task 7): no command is named, since there is none for the chat; and a recording she
+      // deleted keeps its copy here, which the paragraph on originals says.
+      assert.ok(text.includes('Deleting a video: "To delete a video, use the library window: choose the video. Delete from Dropbox… takes its recording out of Dropbox; Move to Trash… takes this Mac\'s files."'), name);
+      assert.ok(text.includes("once Dropbox says it is uploaded. She does nothing for it. If the guide says its recording stays on this Mac, tell her so, and to ask Jason. A recording she deleted from Dropbox herself keeps its copy on this Mac."), name);
+      assert.doesNotMatch(text, /dropdelete/, `${name} runs dropdelete`);
       assert.doesNotMatch(text, /edit\.js (un)?archive\b|`(un)?archive[ `]/, `${name} runs archive`);
     }
   });

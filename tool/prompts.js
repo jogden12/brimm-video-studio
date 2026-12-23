@@ -149,7 +149,7 @@ export const NOT_HERE = freeze([
   { key: "session-out", asks: ["send a session to HeyGen", "send a session to Higgsfield"], line: "A session stays off HeyGen and Higgsfield to keep clients private." },
   { key: "opusclip", asks: ["OpusClip"], line: 'OpusClip isn\'t used anymore. Reels are made here: say "Show me the Reels".' },
   { key: "change-studio", asks: ["change Studio itself", "change Studio's settings", "change this Mac's set-up"], line: "That's Jason's to change. Tell him what you'd like." },
-  { key: "delete", asks: ["delete a video"], line: "That isn't ready yet. Ask Jason." },
+  { key: "delete", asks: ["delete a video"], line: "To delete a video, use the library window: choose the video. Delete from Dropbox… takes its recording out of Dropbox; Move to Trash… takes this Mac's files." },
   { key: "archive", asks: ["archive a video"], line: "Archive it in the library window: choose the video, then Archive." },
   { key: "free", asks: ["free up space"], line: "Do it in the library window: choose the video, then Free up space." },
   { key: "trash", asks: ["put a video in the Trash"], line: "Do it in the library window: choose the video, then Move to Trash…." },
