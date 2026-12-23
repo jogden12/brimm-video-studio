@@ -16,6 +16,8 @@ Read "/Users/jasonogden/Claude Code/brimm-video-studio/.claude/worktrees/library
 
 ## Where it stands
 
+**22 December 2026:** steps 1 to 3 are done: L3a (#119) and L3b (#120) are merged, each with its BRIMM Ops change (#79, #80). Of step 4, the Mac Studio is pulled to `8cb2c95f`, Sallie's folder is re-written, and the Dropbox word is on the By-Hand List. Left: the release, the backup, the promotion, and his word. The table and list below are as of 19 December.
+
 | Part | What it does | Branch | Commit | Tests |
 |---|---|---|---|---|
 | L3a | Copies each recording, sessions too, into Dropbox's Original files as soon as it is taken in | `claude/library-l3a` | `380162e1` | 10,815 pass |
