@@ -213,6 +213,17 @@ describe("one files job at work", { skip: noChecker }, () => {
     assert.ok(APPROVAL.window.includes(FAILED));
   });
 
+  it("may start, and so may a look, only while no job runs, no look runs and no sheet is up", () => {
+    const yes = ["no", "yes"];
+    const may = yes.flatMap((running) => yes.flatMap((looking) => yes.map((sheet) => [running, looking, sheet].join(" ")))).filter((state) => ask("files-may-start", state.split(" ")) === true);
+    assert.deepEqual(may, ["no no no"]);
+  });
+
+  it("gives a look or a take of the Trash 120 seconds, and the other jobs no limit", () => {
+    assert.equal(ask("files-limit", ["trash"]), 120);
+    for (const job of ["download", "online", "copy-original", "copy-final"]) assert.equal(ask("files-limit", [job]), null, job);
+  });
+
   it("is stopped once, and never Keep in the cloud only, which hears no Stop", () => {
     for (const job of ["download", "copy-original", "copy-final"]) {
       const run = told(job, "stop", "stop", end(false, "stopped", "Stopped. Nothing was left behind."));
@@ -328,7 +339,7 @@ describe("the window's code for the files jobs", () => {
 
   it("starts one job at a time, on the library and before a quit, through AddClient, and says how it ended and looks again", () => {
     const start = member(model(), "    func startFiles(");
-    assert.match(start, /guard screen == \.library, filesRun == nil, !quitting/);
+    assert.match(start, /guard screen == \.library, filesMayStartNow, !quitting/);
     assert.match(start, /filesCommand\(app: app, dev: onDevMac, checkout: checkout, job: job\)/);
     assert.match(start, /filesRequest\(job: job, id: id, to: folder\)/);
     // A run that cannot start ends at once.
@@ -355,7 +366,7 @@ describe("the window's code for the files jobs", () => {
       assert.ok(asked.includes(want), want);
     }
     // The panel runs the app's loop: a quit, or a screen that changed, while it was up starts nothing.
-    assert.match(asked, /guard panel\.runModal\(\) == \.OK, let url = panel\.url, screen == \.library, filesRun == nil, !quitting else \{ return \}/);
+    assert.match(asked, /guard panel\.runModal\(\) == \.OK, let url = panel\.url, screen == \.library, filesMayStartNow, !quitting else \{ return \}/);
   });
 
   it("stops by closing the script's stdin, and only what Stop is offered for", () => {
@@ -369,7 +380,8 @@ describe("the window's code for the files jobs", () => {
   it("offers Move to Trash…'s sheet from a look, moves on its button alone, and keeps no drop behind the sheet", () => {
     assert.match(member(model(), "    func run(_ action: LibraryAction"), /case \.files\(\.trash, let id\):\s*startTrashLook\(on: id\)\s*case \.files\(let job, let id\):/);
     const start = member(model(), "    func startTrashLook(");
-    assert.match(start, /guard screen == \.library, filesRun == nil, trashLook == nil, trashSheet == nil, !quitting/);
+    assert.match(start, /guard screen == \.library, filesMayStartNow, !quitting/);
+    assert.match(model(), /var filesMayStartNow: Bool \{ filesMayStart\(running: filesRun != nil, looking: trashLook != nil, sheet: trashSheet != nil\) \}/);
     assert.match(start, /trashLookCommand\(app: app, dev: onDevMac, checkout: checkout\)/);
     assert.match(start, /filesRequest\(job: \.trash, id: id, to: nil\)/);
     // A look moves nothing: it is no files run, and it takes nothing on itself.
@@ -378,6 +390,8 @@ describe("the window's code for the files jobs", () => {
     assert.match(move, /trashRequest\(id: sheet\.id, keys: sheet\.look\.keys\)/);
     assert.match(move, /filesCommand\(app: app, dev: onDevMac, checkout: checkout, job: \.trash\)/);
     assert.match(move, /runFiles\(\.trash, command: command, request: request\)/);
+    // What she chose is never dropped without a word.
+    assert.match(move, /guard screen == \.library, filesMayStartNow, !quitting,[\s\S]*else \{\s*libraryState\.said\(LibraryWords\.filesFailed\)\s*return\s*\}/);
     assert.match(member(model(), "    func cancelTrash()"), /trashSheet = nil/);
     assert.match(model(), /sheetOpen: addSheet != nil \|\| addLook != nil \|\| trashSheet != nil \|\| trashLook != nil/);
     assert.match(views(), /\.sheet\(isPresented: Binding\(get: \{ model\.trashSheet != nil \}, set: \{ if !\$0 \{ model\.cancelTrash\(\) \} \}\)\) \{\s*TrashSheetView\(model: model\)/);
@@ -387,12 +401,30 @@ describe("the window's code for the files jobs", () => {
     assert.match(sheet, /model\.moveToTrash\(\)/);
   });
 
+  it("shows the turning mark while a look runs, and gives a look up at its limit, saying it didn't finish", () => {
+    assert.match(model(), /@Published private var trashLook: AddClient\?/);
+    assert.match(model(), /var trashLooking: Bool \{ trashLook != nil \}/);
+    assert.match(topLevel(views(), "struct LibraryFoot"), /\} else if model\.trashLooking \{\s*ProgressView\(\)\.controlSize\(\.small\)/);
+    const start = member(model(), "    func startTrashLook(");
+    assert.match(start, /if let limit = filesLimit\(for: \.trash\) \{\s*DispatchQueue\.main\.asyncAfter\(deadline: \.now\(\) \+ limit\) \{ \[weak self, weak client\] in\s*guard let self, let client, self\.trashLook === client else \{ return \}\s*self\.trashLookGivenUp\(client\)/);
+    const given = member(model(), "    private func trashLookGivenUp(");
+    for (const words of ["guard trashLook === client else { return }", "client.onLine = { _ in }", "givenUpLooks[id] = client", "client.stop()", "trashLook = nil", "libraryState.said(LibraryWords.filesFailed)", "flushDrops()"]) {
+      assert.ok(given.includes(words), words);
+    }
+  });
+
   it("stops the job and goes on a quit or an update's restart, asking nothing, but waits out a move to the Trash", () => {
     const app = codeOf(source("AppDelegate.swift"));
     const rule = member(app, "    private func quitByRule()");
     assert.match(rule, /model\.quitAsked\(\)\s*model\.endFilesForQuit\(\)/);
     // Only a move to the Trash holds the quit: AppKit is told to wait, and today's rule is asked when it has ended.
-    assert.match(rule, /if model\.filesHoldQuit \{\s*filesWaiting = true\s*model\.onFilesDone = \{ \[weak self\] in self\?\.filesDone\(\) \}\s*return \.terminateLater/);
+    assert.match(rule, /if model\.filesHoldQuit \{\s*filesWaiting = true\s*model\.onFilesDone = \{ \[weak self\] in self\?\.filesDone\(\) \}[\s\S]*?return \.terminateLater/);
+    // A take that never answers holds no quit or logout for good.
+    assert.match(rule, /if let limit = filesLimit\(for: \.trash\) \{\s*DispatchQueue\.main\.asyncAfter\(deadline: \.now\(\) \+ limit\) \{ \[weak self\] in self\?\.filesWaitEnded\(\) \}/);
+    assert.match(member(app, "    private func filesWaitEnded()"), /guard filesWaiting, !mayQuit else \{ return \}\s*model\.letFilesGo\(\)\s*filesDone\(\)/);
+    assert.match(member(model(), "    func letFilesGo()"), /filesWaitOver = true/);
+    assert.match(model(), /var filesHoldQuit: Bool \{ !filesWaitOver && /);
+    assert.match(member(model(), "    private func runFiles("), /filesWaitOver = false/);
     assert.match(member(app, "    private func filesDone()"), /guard filesWaiting, !mayQuit[\s\S]*quitByRule\(\) == \.terminateNow[\s\S]*quitNow\(\)/);
     assert.match(member(app, "    func applicationShouldTerminate("), /if addWaiting \|\| filesWaiting \{ return \.terminateLater \}/);
     assert.match(member(model(), "    private func filesEnded("), /onFilesDone\?\(\)/);
@@ -406,13 +438,13 @@ describe("the window's code for the files jobs", () => {
     assert.match(sheet, /struct TrashSheetView[\s\S]*\.background\(QuitsWithTheApp\(\)\)/);
   });
 
-  it("turns the files buttons off while a job runs, and wraps the buttons of a file's row and of the details' foot", () => {
+  it("turns the files buttons off while a job or a look runs, and wraps the buttons of a file's row and of the details' foot", () => {
     const details = topLevel(views(), "struct LibraryDetails");
     const table = topLevel(views(), "private struct FilesTable");
     assert.match(details, /WrappedButtons \{\s*ForEach\(Array\(row\.actions\.enumerated\(\)\)/);
     assert.match(table, /WrappedButtons \{\s*ForEach\(Array\(file\.actions\.enumerated\(\)\)/);
-    assert.match(table, /off: action\.isFiles && model\.filesRun != nil/);
-    assert.match(details, /off: action\.isFiles && model\.filesRun != nil/);
+    assert.match(table, /off: action\.isFiles && !model\.filesMayStartNow/);
+    assert.match(details, /off: action\.isFiles && !model\.filesMayStartNow/);
     assert.match(topLevel(views(), "private struct LibraryButton"), /\.disabled\(off\)/);
     assert.match(topLevel(views(), "private struct WrappedButtons"), /wrappedRows\(/);
   });

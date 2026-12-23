@@ -587,7 +587,7 @@ struct LibraryDetails: View {
                     if !row.actions.isEmpty {
                         WrappedButtons {
                             ForEach(Array(row.actions.enumerated()), id: \.offset) { _, action in
-                                LibraryButton(model: model, words: action.label, off: action.isFiles && model.filesRun != nil) { model.run(action, on: row) }
+                                LibraryButton(model: model, words: action.label, off: action.isFiles && !model.filesMayStartNow) { model.run(action, on: row) }
                             }
                         }
                     }
@@ -689,7 +689,7 @@ private struct FilesTable: View {
                     if !file.actions.isEmpty {
                         WrappedButtons {
                             ForEach(Array(file.actions.enumerated()), id: \.offset) { _, action in
-                                LibraryButton(model: model, words: action.label, off: action.isFiles && model.filesRun != nil) {
+                                LibraryButton(model: model, words: action.label, off: action.isFiles && !model.filesMayStartNow) {
                                     model.run(action, on: row)
                                 }
                             }
@@ -735,6 +735,8 @@ struct LibraryFoot: View {
                             LibraryButton(model: model, words: LibraryWords.stop) { model.stopFiles() }
                         }
                     }
+                } else if model.trashLooking {
+                    ProgressView().controlSize(.small)
                 }
                 if let notice = model.filesRun == nil ? state.footNotice : state.footNoticeWhileWorking {
                     if state.footFault {

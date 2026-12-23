@@ -313,6 +313,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if model.filesHoldQuit {
             filesWaiting = true
             model.onFilesDone = { [weak self] in self?.filesDone() }
+            // A take that never answers holds no quit or logout for good.
+            if let limit = filesLimit(for: .trash) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + limit) { [weak self] in self?.filesWaitEnded() }
+            }
             return .terminateLater
         }
         switch model.quit {
@@ -357,6 +361,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             replyOwed = true
             quitNow()
         }
+    }
+
+    /// The quit's wait for a move to the Trash has passed its limit and the move has not ended.
+    private func filesWaitEnded() {
+        guard filesWaiting, !mayQuit else { return }
+        model.letFilesGo()
+        filesDone()
     }
 
     /// A move to the Trash that a quit waited for has ended: today's rule is asked, as addingDone does after adding.

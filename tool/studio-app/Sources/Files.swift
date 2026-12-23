@@ -47,6 +47,15 @@ enum FilesJob: String {
 /// Whether the app's quit waits for `job` to end rather than asks it to stop: a move to the Trash, which is soon over.
 func quitWaits(for job: FilesJob) -> Bool { job == .trash }
 
+/// The longest `job` may be waited for, in seconds: a look of the Trash, a take, and the quit that waits for a take. A look or a take
+/// that never answers, on a drive that slept or Dropbox not answering, would else hold the button, the drops and the quit for good.
+/// Nil for every other job, which may rightly take long.
+func filesLimit(for job: FilesJob) -> Double? { job == .trash ? 120 : nil }
+
+/// Whether a files job, or Move to Trash…'s look, may start: only while no job runs, no look runs and no sheet is up, so that no sheet
+/// ever opens over a job.
+func filesMayStart(running: Bool, looking: Bool, sheet: Bool) -> Bool { !running && !looking && !sheet }
+
 /// The command line of `job`'s script and verb, routed as edit.js is (`studioScript`): on the Mac Studio, the checkout's script once the
 /// checkout is known, and nothing before; on any other Mac, the app's own.
 func filesCommand(app: String, dev: Bool, checkout: String?, job: FilesJob) -> Command? {

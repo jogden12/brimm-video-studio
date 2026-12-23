@@ -1394,6 +1394,17 @@ func checkAddCommand(_ args: [String]) -> Never {
 
 // MARK: Files.swift
 
+/// files-may-start <yes|no> <yes|no> <yes|no>: whether a files job may start while one runs, a look runs and a sheet is up.
+func checkFilesMayStart(_ args: [String]) -> Never {
+    let words = exactly(3, args, "files-may-start")
+    emit(filesMayStart(running: yesNo(words[0]), looking: yesNo(words[1]), sheet: yesNo(words[2])))
+}
+
+/// files-limit <job>: the longest that job is waited for, in seconds, or null.
+func checkFilesLimit(_ args: [String]) -> Never {
+    emit(filesLimit(for: filesJobOf(exactly(1, args, "files-limit")[0])) as Any? ?? NSNull())
+}
+
 /// trash-command <app> <dev|laptop> <checkout|none>: the command line of trash.js look, { program, arguments }, or null.
 func checkTrashCommand(_ args: [String]) -> Never {
     let words = exactly(3, args, "trash-command")
@@ -1745,6 +1756,8 @@ case "files-row": checkFilesRow(rest)
 case "files-run": checkFilesRun(rest)
 case "files-foot": checkFilesFoot(rest)
 case "files-quit": checkFilesQuit(rest)
+case "files-may-start": checkFilesMayStart(rest)
+case "files-limit": checkFilesLimit(rest)
 case "trash-command": checkTrashCommand(rest)
 case "trash-look": checkTrashLook(rest)
 case "trash-request": checkTrashRequest(rest)
