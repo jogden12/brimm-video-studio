@@ -24,6 +24,7 @@ const VERBS = ["look", "take"];
 /** The videos of the stand-in library that offer Move to Trash…: layout A's and the gated scenario's archived session. */
 const NAMES = {
   "v20261120-0900-a9": "Autumn promo",
+  "v20261110-0900-l1": "Summer recap",
   "s20261118-1000-k5": "Session, 2026-11-18"
 };
 
