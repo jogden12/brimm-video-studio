@@ -730,6 +730,24 @@ describe("the three panes", { skip: noChecker }, () => {
     ]);
   });
 
+  it("shows an archived video in Archived alone, with Unarchive as its button, and Archive beside Play for one that is not", () => {
+    const layout = JSON.parse(lineOf("layout-a.json"));
+    const [first, second] = layout.videos;
+    const say = (row) => `What's next for “${row.name}”?`;
+    const archived = { ...first, id: "v-one", key: "v-one", gated: true, stage: { id: "archived", words: "Archived", view: "archived" }, views: ["archived"], button: { do: "run", label: "Unarchive", run: ["unarchive", "v-one", "--json"], say: say(first) }, actions: [{ do: "run", label: "Play", run: ["which", "v-one", "--copy-only", "--json"], say: say(first) }] };
+    const kept = { ...second, actions: [{ do: "run", label: "Archive", run: ["archive", second.id, "--json"], say: say(second) }] };
+    const line = JSON.stringify({ ...layout, views: [...layout.views, { id: "archived", words: "Archived", empty: "Nothing archived.", count: 1 }], videos: [archived, kept] });
+    const view = panes(line, { view: "archived", choose: "v-one" });
+    assert.deepEqual([view.shown.heading, sectionsOf(view), view.refused], ["Archived", [{ label: null, rows: [first.name] }], []]);
+    assert.deepEqual([view.shown.sections[0].rows[0].button, view.details.actions], ["Unarchive", ["Play"]]);
+    const all = panes(line, { view: "all", choose: second.id });
+    assert.equal(JSON.stringify(sectionsOf(all)).includes(first.name), false);
+    assert.deepEqual(all.details.actions, ["Archive"]);
+    // A word more than the form is refused.
+    const bent = panes(JSON.stringify({ ...layout, videos: [{ ...kept, actions: [{ ...kept.actions[0], run: ["archive", second.id, "--json", "more"] }] }] }), { view: "all", choose: second.id });
+    assert.deepEqual([bent.details.actions, bent.refused.length], [[], 1]);
+  });
+
   it("groups All and a Mac's view by lifecycle view in sidebar order, each under its view's words", () => {
     const layout = JSON.parse(lineOf("layout-a.json"));
     // Node sends the rows in the guide's order; the window groups them, keeping that order within a group.

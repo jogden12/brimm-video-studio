@@ -688,6 +688,8 @@ The contract files do not change.
 - No poster exists for any video the gate names by its label.
 - Nothing else of a session is in Dropbox: not its transcript, not Zoom's own files, not who was who.
 
+*Note, 22 Dec 2026 (plan `docs/superpowers/plans/2026-12-22-library-window-l4a.md`, L4a).* §7's "No lock pass" is wrong for L4a too: it changes `tool/gate.js` (in `LOCK_FILES`) and her skill (under `LOCK_FOLDER`), so its promotion needs Jason's lock pass or his `--lock-checked`, and her folder is re-written when the Mac Studio pulls. Three things 5.11 leaves unsaid, by Jason's answers of 22 Dec: an archived video takes no command but Unarchive, Play, `show`, `reveal` and `resolve`; its recording still goes to Dropbox; and her chat points her to the window. An older version of a hand-off stays out of the lists when the newest is archived.
+
 *Note, 18 Dec 2026 (plan `docs/superpowers/plans/2026-12-18-library-window-l3.md`, L3a).* Two places in §7 below were wrong for L3, and the plan put them right. (1) **The lock:** L3 changes her skill's line on originals (`tool/studio/SKILL.md`, `SKILL-open.md`, under `LOCK_FOLDER`) and `tool/where.js` (in `LOCK_FILES`), so L3's release needs Jason's lock pass or his `--lock-checked`, and her folder is re-written when the Mac Studio pulls. (2) **brimm-operations:** its guide quoted the retired `ORIGINALS_SESSION` sentence and said Original files came after the hand-off (`docs/guide/brimm-ops-guide.html:547`, `:555`; `app/tests/guide-card.test.js:59`), so L3a and L3b each go with a brimm-operations PR, merged in step. Jason's word on Dropbox (5.10's "like the training gate") is one file in Dropbox, read by every Mac (his answer B, 18 Dec 2026).
 
 ### 5.11 L4: Looking after files
