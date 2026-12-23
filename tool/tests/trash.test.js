@@ -476,6 +476,22 @@ describe("trash.js take: moving it", () => {
     t.done();
   });
 
+  it("cuts a very long title in the folder's name, on a whole character, so that the Trash still takes it", async () => {
+    const t = setup();
+    // 300 characters, most of them of two bytes and some of four: far past the 255 bytes a name may be.
+    const title = "é👩‍🎤 ".repeat(75);
+    const one = video(t, 1, { over: { archived: ARCHIVED, name: { text: title, placeholder: false } } });
+    assert.equal((await move(t, one)).last.code, "done");
+    const [folder, ...others] = readdirSync(join(t.home, ".Trash"));
+    assert.deepEqual(others, []);
+    assert.ok(Buffer.byteLength(folder) <= 255 && folder.endsWith(", from BRIMM Video Studio"), folder);
+    const kept = folder.slice(0, -", from BRIMM Video Studio".length);
+    assert.ok(Buffer.byteLength(kept) > 150 && Buffer.byteLength(kept) <= 200 && title.startsWith(`${kept} `.slice(0, kept.length)), kept);
+    assert.match(kept, /(é|👩‍🎤)$/u, "no character is cut in two");
+    assert.deepEqual(listAll(join(t.home, ".Trash", folder)), [...one.own].sort());
+    t.done();
+  });
+
   it("puts everything back when the Trash will not take the folder", async () => {
     for (const code of ["EPERM", "EXDEV"]) {
       const t = setup();

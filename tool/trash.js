@@ -277,12 +277,24 @@ function stage(items, rename) {
   }
 }
 
+/** The most bytes of a video's name the folder in the Trash takes: a name on this disk is 255 at most, and the words and number after it need the rest. */
+const NAME_BYTES = 200;
+/** `text` cut to at most `bytes` bytes, no character cut in two. */
+function cutToBytes(text, bytes) {
+  let kept = "";
+  for (const { segment } of new Intl.Segmenter().segment(text)) {
+    if (Buffer.byteLength(kept + segment) > bytes) break;
+    kept += segment;
+  }
+  return kept.trimEnd();
+}
+
 /** With the process in the work folder: STAGING renamed into the Trash as a folder of the video's name, with the next number while the one of that
     name holds something. false when the Trash will not have it: it is then where it was. */
 function toTrash(trash, name, rename) {
   for (let n = 1; n <= 99; n += 1) {
     try {
-      rename(STAGING, join(trash, fileSafe(W.folder(name, n))));
+      rename(STAGING, join(trash, W.folder(cutToBytes(fileSafe(name), NAME_BYTES), n)));
       return true;
     } catch (e) {
       if (!coded(e)) throw e;
