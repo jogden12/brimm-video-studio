@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { archiveAction, freeAction, OTHER_PLACES, RUNNABLE, ROLES, STAGES, VIEWS, WORDS, buttonOf, mayRun, placeOf, playAction, revealAction, stageOf, tileOf, trailFor } from "../library.js";
+import { archiveAction, filesAction, freeAction, OTHER_PLACES, RUNNABLE, ROLES, STAGES, VIEWS, WORDS, buttonOf, mayRun, placeOf, playAction, revealAction, stageOf, tileOf, trailFor } from "../library.js";
 import { check, checkerPath, noChecker } from "./studio-app-check.js";
 
 const LIBRARY = fileURLToPath(new URL("../studio-app/dev/fake-library.mjs", import.meta.url));
@@ -159,6 +159,15 @@ describe("the stand-in library", () => {
         for (const file of row.files) {
           assert.equal(file.words, ROLES.find((r) => r.id === file.role).words, at);
           assert.equal(file.where, placeOf(file.place, { mac: row.mac }), at);
+          // Download, Keep in the cloud only and Copy to…, as edit.js offers them (mayOfferFiles), each as library.js builds it: on a video of this Mac
+          // that is not gated, and never of a file that is missing.
+          const macCopy = row.files.some((f) => f.role === "recording" && f.place === "here");
+          const listed = row.files.some((f) => f.role === "original");
+          const jobs = !row.id || !row.here || row.gated || file.place === "missing" ? []
+            : file.role === "original" ? [...(file.cloud ? ["download"] : macCopy ? [] : ["online"]), "copy-original"]
+              : file.role === "recording" && !listed ? ["copy-original"]
+                : file.role === "final" ? ["copy-final"] : [];
+          assert.deepEqual(file.actions, jobs.map((job) => filesAction(job, row.id, row.name)), `${at} ${file.role}`);
         }
       }
     }
@@ -173,6 +182,10 @@ describe("the stand-in library", () => {
     assert.ok(layout.videos.length >= 8, "layout A has a row of each kind");
     assert.equal(layout.dev, false);
     assert.equal(layout.update.ready, false);
+    // Layout A has an Original row in each state, for the window's pictures: online only (Download), whole with this Mac's copy there (Copy to… alone),
+    // and whole with it gone (Keep in the cloud only); and a Final row, and a row whose Recording row is the one to copy from.
+    const offered = new Set(layout.videos.flatMap((r) => r.files).map((f) => `${f.role}: ${f.actions.map((a) => a.job).join(" ")}`));
+    for (const state of ["original: download copy-original", "original: copy-original", "original: online copy-original", "final: copy-final"]) assert.ok(offered.has(state), `${state} in ${[...offered].join("; ")}`);
     // Every lifecycle view, Sessions and Archived has a row in layout A; the gated scenario has an archived session.
     assert.ok(libraryIn("gated").videos.some((r) => r.session && r.stage.id === "archived"));
     for (const view of VIEWS) assert.ok(layout.views.find((v) => v.id === view.id).count > 0, view.id);

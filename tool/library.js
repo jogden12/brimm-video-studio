@@ -10,7 +10,7 @@
 //   viewsOf, countsOf, orderRows, macViewId, macViews   which views a row is in, their counts, the list's order, and each Mac's view (5.1)
 //   dropKey, KINDS, kindWords                           a drop file's key (5.2), and the words of a video's kind
 //   otherMacStage, rowKey                               another Mac's video's stage from its record alone, and a row's key (5.2; plan L1 Task 12)
-//   dayWords, fileRow, REVEAL_ROLES, playAction, archiveAction, freeAction, revealAction, projectRows, reelKitRows, opsOf   a row's details (5.1 Details, 5.2)
+//   dayWords, fileRow, REVEAL_ROLES, playAction, archiveAction, freeAction, revealAction, FILES_JOBS, filesAction, projectRows, reelKitRows, opsOf   a row's details (5.1 Details, 5.2)
 //   NOTE_PLACES, notesOf                                the line's notes (5.2 Output): the drop folder that cannot be read, the import's finding
 //   OTHER_PLACES                                        the other places, read-only (5.7): their ids and words
 // Everything here is pure: nothing is read or written, and this file never imports edit.js. Every line she reads is Jason's to approve
@@ -516,6 +516,19 @@ export function revealAction(id, role, name) {
   return { do: "run", label: WORDS.showInFinder, run: ["reveal", id, role, "--json"], say: WORDS.talk(name) };
 }
 
+/** The jobs a FILES row offers that only the app runs (5.11): Download and Keep in the cloud only (cloud.js down and online), and Copy to… of the original
+    recording or of the main video of the hand-off (copyout.js copy). */
+export const FILES_JOBS = Object.freeze(["download", "online", "copy-original", "copy-final"]);
+
+/** A FILES row's button for the job `job`, one of FILES_JOBS (any other throws), of the video `id` named `name` (nameOf): { do: "files", label, job, id,
+    name }. It holds no path and no command: the window starts the script for the job and sends it the id alone. An app from before it knows no "files",
+    and shows no button. Which rows get one is edit.js's to say (mayOfferFiles). */
+export function filesAction(job, id, name) {
+  if (!FILES_JOBS.includes(job)) throw new Error(`The library has no job "${job}".`);
+  const label = job === "download" ? WORDS.download : job === "online" ? WORDS.keepCloud : WORDS.copyTo;
+  return { do: "files", label, job, id, name };
+}
+
 const REEL_KEY = /^reel ([1-9]\d*)$/;
 /** A part's words, "Main video" or "Reel <n>", with the day it was exported when one is known. */
 const partWords = (key, day = "") => (key === "main" ? WORDS.main(day) : WORDS.reel(REEL_KEY.exec(key)[1], day));
@@ -635,6 +648,10 @@ export const WORDS = Object.freeze({
   archive: "Archive",
   free: "Free up space",
   showInFinder: "Show in Finder",
+  // The jobs a FILES row offers that only the app runs (5.11; plan 2026-12-22 L4b, Task 6; filesAction).
+  download: "Download",
+  keepCloud: "Keep in the cloud only",
+  copyTo: "Copy to…",
   opsNote: (done, of) => `Steps done, as you told the guide: ${done} of ${of}`,
   askJason: "Ask Jason.",
   // What `library fetch` replies when it could not bring a record still arriving down from Dropbox (5.2 "Online-only"; plan L1 Task 13). The
